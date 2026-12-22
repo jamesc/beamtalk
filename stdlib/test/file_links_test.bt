@@ -1,0 +1,115 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// File makeLink:to:, makeSymlink:to:, FileInfo inode and device, and the reason
+// in File listDirectory: errors (BT-6825).
+
+TestCase subclass: FileLinksTest
+
+  setUp =>
+    self removeTree
+    (File mkdirAll: "target/bt-test-tmp/flk/dir") unwrap
+    (File writeAll: "target/bt-test-tmp/flk/dir/inside.txt" contents: "in") unwrap
+    (File writeAll: "target/bt-test-tmp/flk/file.txt" contents: "data") unwrap
+    self
+
+  tearDown => self removeTree
+
+  // Links to a directory go first: on Windows `File deleteAll:` fails on a
+  // directory that contains one.
+  internal removeTree -> Nil =>
+    #("to_dir") do: [:name |
+      path := "target/bt-test-tmp/flk/" ++ name
+      (File isSymlink: path) ifTrue: [(File delete: path) unwrap]
+    ]
+    (File isDirectory: "target/bt-test-tmp/flk")
+      ifTrue: [(File deleteAll: "target/bt-test-tmp/flk") unwrap]
+    nil
+
+  internal skipOnWindows -> Nil =>
+    System osFamily =:= "win32" ifTrue: [self skip: "needs relative symbolic links"]
+    nil
+
+  testMakeLink =>
+    result := File makeLink: "target/bt-test-tmp/flk/second" to: "target/bt-test-tmp/flk/file.txt"
+    self assert: result isOk
+    self assert: (File readAll: "target/bt-test-tmp/flk/second") unwrap equals: "data"
+    self deny: (File isSymlink: "target/bt-test-tmp/flk/second")
+
+  testMakeLinkNeverReplaces =>
+    result := File
+      makeLink: "target/bt-test-tmp/flk/file.txt"
+      to: "target/bt-test-tmp/flk/dir/inside.txt"
+    self assert: result error kind equals: #already_exists
+    self assert: (File readAll: "target/bt-test-tmp/flk/file.txt") unwrap equals: "data"
+
+  testMakeLinkToAMissingTarget =>
+    result := File makeLink: "target/bt-test-tmp/flk/second" to: "target/bt-test-tmp/flk/no"
+    self assert: result error kind equals: #file_not_found
+    self assert: result error reason equals: #enoent
+
+  testMakeLinkToADirectory =>
+    result := File makeLink: "target/bt-test-tmp/flk/second" to: "target/bt-test-tmp/flk/dir"
+    self assert: result error kind equals: #unsupported
+
+  testMakeSymlinkToAFile =>
+    self skipOnWindows
+    self assert: (File makeSymlink: "target/bt-test-tmp/flk/to_file" to: "file.txt") isOk
+    self assert: (File readLink: "target/bt-test-tmp/flk/to_file") unwrap equals: "file.txt"
+    self assert: (File readAll: "target/bt-test-tmp/flk/to_file") unwrap equals: "data"
+
+  testMakeSymlinkToADirectory =>
+    self skipOnWindows
+    self assert: (File makeSymlink: "target/bt-test-tmp/flk/to_dir" to: "dir") isOk
+    self assert: (File isDirectory: "target/bt-test-tmp/flk/to_dir")
+    self
+      assert: (File entryType: "target/bt-test-tmp/flk/to_dir") unwrap
+      equals: #symlink
+    self
+      assert: (File listDirectory: "target/bt-test-tmp/flk/to_dir") unwrap
+      equals: #("inside.txt")
+
+  testMakeBrokenSymlink =>
+    self skipOnWindows
+    path := "target/bt-test-tmp/flk/broken"
+    self assert: (File makeSymlink: path to: "no_such_target") isOk
+    self deny: (File exists: path)
+    self assert: (File entryType: path) unwrap equals: #symlink
+    result := File makeSymlink: path to: "file.txt"
+    self assert: result error kind equals: #already_exists
+
+  // `exists:` is for files; `entryType:` answers for anything at the path.
+  testExistsIsFalseForADirectory =>
+    self deny: (File exists: "target/bt-test-tmp/flk/dir")
+    self assert: (File entryType: "target/bt-test-tmp/flk/dir") isOk
+    self assert: (File entryType: "target/bt-test-tmp/flk/no") error kind equals: #file_not_found
+
+  testInfoTellsWhetherTwoPathsAreOneFile =>
+    System osFamily =:= "win32" ifTrue: [self skip: "no inodes"]
+    (File makeLink: "target/bt-test-tmp/flk/second" to: "target/bt-test-tmp/flk/file.txt") unwrap
+    first := (File info: "target/bt-test-tmp/flk/file.txt") unwrap
+    second := (File info: "target/bt-test-tmp/flk/second") unwrap
+    other := (File info: "target/bt-test-tmp/flk/dir/inside.txt") unwrap
+    self assert: first inode equals: second inode
+    self assert: first device equals: second device
+    self deny: first inode =:= other inode
+
+  // An instance built before the fields existed is a map without those keys.
+  testFileInfoBuiltBeforeInodeWasAdded =>
+    info := (File info: "target/bt-test-tmp/flk") unwrap
+    @expect type
+    old := Erlang maps remove: #device with: (Erlang maps remove: #inode with: info)
+    self assert: (old perform: #type) equals: #directory
+    self assert: (old perform: #inode) equals: nil
+    self assert: (old perform: #device) equals: nil
+
+  testListDirectoryOfAFileCarriesTheReason =>
+    result := File listDirectory: "target/bt-test-tmp/flk/file.txt"
+    self assert: result error kind equals: #not_a_directory
+    self assert: result error reason equals: #enotdir
+
+  testNonStringPathRaises =>
+    @expect type
+    self should: [File makeLink: 42 to: "a"] raise: #type_error
+    @expect type
+    self should: [File makeSymlink: "a" to: 42] raise: #type_error

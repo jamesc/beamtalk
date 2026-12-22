@@ -120,7 +120,8 @@ unencodable_answer(PeerNode) ->
 
 stopped(PeerNode) ->
     Pid = remote(PeerNode, 'ArithmeticActor'),
-    true = rpc:call(PeerNode, erlang, suspend_process, [Pid]),
+    %% Not `erlang:suspend_process/1`: it ends with the process that called it, here the `rpc` one.
+    ok = sys:suspend(Pid),
     Call = beamtalk_pending_call:send(getValue, actor(Pid)),
     exit(Pid, kill),
     ?assertMatch(#beamtalk_error{kind = actor_dead}, error_of(answer(Call))).

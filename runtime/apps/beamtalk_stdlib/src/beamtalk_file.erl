@@ -27,10 +27,12 @@ beamtalk_error records.
 | `writeNew:contents:mode:`    | The same, with given permissions       |
 | `writeNewBinary:contents:`   | `writeNew:contents:` for bytes         |
 | `writeNewBinary:contents:mode:` | `writeNew:contents:mode:` for bytes |
+| `makeLink:to:`               | Give a file a second name (hard link)  |
+| `makeSymlink:to:`            | Create a symbolic link                 |
 | `isSymlink:`                 | Is the path a symbolic link            |
 | `readLink:`                  | Target of a symbolic link              |
 | `entryType:`                 | Type of an entry, links not followed   |
-| `info:`                      | Type, size, executable flag, mode      |
+| `info:`                      | Type, size, mode, inode, device        |
 | `setMode:mode:`              | Set the permission bits                |
 | `syncDirectory:`             | Force a directory's entries to disk    |
 | `lines:`                     | Lazy Stream of lines (constant memory) |
@@ -74,6 +76,8 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
     writeNewBinary/3,
     setMode/2,
     syncDirectory/1,
+    makeLink/2,
+    makeSymlink/2,
     lines/1,
     open/3,
     isDirectory/1,
@@ -113,6 +117,8 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
 -export([create_with_mode/5, set_mode/4, sync_directory/2]).
 %% The answers of a file system without modes or hard links.
 -export([staging_error/4, set_mode_error/3]).
+%% The answers of Windows and of file systems that cannot link.
+-export([make_symlink/4, symlink_error/5, hard_link_error/5, windows_path_type/1]).
 -endif.
 
 %% Entry points for (Erlang beamtalk_file) dispatch
@@ -482,7 +488,10 @@ staging_error(Selector, Path, Mode, group_not_kept) ->
         Selector,
         Path,
         Mode,
-        <<"You are not in the directory's group, so the file cannot be given to it">>
+        <<
+            "The file cannot be given the directory's group, most likely because you are "
+            "not in it"
+        >>
     ),
     beamtalk_result:from_tagged_tuple({error, Error});
 staging_error(Selector, Path, _Mode, {Step, Reason}) when Step =:= chmod; Step =:= link ->
@@ -529,33 +538,214 @@ link_new(Staged, Path) ->
 -doc "The error for a file that could not be created.".
 -spec new_file_error(atom(), binary(), term()) -> beamtalk_result:t().
 new_file_error(Selector, Path, Reason) ->
-    Exists = <<"Something is already at this path">>,
-    %% POSIX answers `eexist` for anything at the path. Windows refuses a
-    %% directory with another reason, so look at what is there. This only
-    %% names the failure; it decides nothing.
-    Taken =
-        case Reason =:= eacces orelse Reason =:= eisdir of
-            true ->
-                case file:read_link_info(Path) of
-                    {ok, _} -> [{Reason, already_exists, Exists}];
-                    {error, _} -> []
-                end;
-            false ->
-                []
-        end,
     file_error_result(
         Selector,
         path_detail(Path),
         Reason,
-        Taken ++
+        taken_failures(Path, Reason) ++
             [
-                {eexist, already_exists, Exists},
                 {enoent, directory_not_found, <<"Parent directory does not exist">>},
                 {enotdir, not_a_directory, <<"A parent in the path is not a directory">>},
                 {eacces, permission_denied, <<"Check directory permissions">>}
             ],
         undefined
     ).
+
+-doc """
+The classification of a `Reason` that means something is already at `Path`, or
+none. POSIX answers `eexist` for anything there. Windows may refuse a directory
+with another reason, so look at what is there. This only names the failure; it
+decides nothing.
+""".
+-spec taken_failures(binary(), term()) -> [{atom(), atom(), binary()}].
+taken_failures(Path, Reason) ->
+    Taken =
+        Reason =:= eexist orelse
+            ((Reason =:= eacces orelse Reason =:= eisdir) andalso
+                element(1, file:read_link_info(Path)) =:= ok),
+    case Taken of
+        true -> [{Reason, already_exists, <<"Something is already at this path">>}];
+        false -> []
+    end.
+
+%%% ============================================================================
+%%% Links
+%%% ============================================================================
+
+-doc """
+Give the file at `Target` the second name `Path` (a hard link). The arguments
+are the reverse of `file:make_link/2`: the new name comes first. Nothing at
+`Path` is replaced.
+""".
+-spec makeLink(beamtalk_string:t() | binary(), Target :: beamtalk_string:t() | binary()) ->
+    beamtalk_result:t().
+makeLink(Path0, Target0) ->
+    Selector = 'makeLink:to:',
+    Path = new_path(Selector, Path0),
+    Target = new_path(Selector, Target0),
+    case file:make_link(Target, Path) of
+        ok -> beamtalk_result:from_tagged_tuple({ok, nil});
+        {error, Reason} -> hard_link_error(os:type(), Selector, Path, Target, Reason)
+    end.
+
+-spec hard_link_error({atom(), atom()}, atom(), binary(), binary(), term()) ->
+    beamtalk_result:t().
+hard_link_error(Os, Selector, Path, Target, Reason) ->
+    OneFileSystem = <<"A hard link needs both paths on one file system">>,
+    NoHardLinks = <<"This file system has no hard links">>,
+    %% Windows answers `einval` for a file system without them (FAT).
+    Unsupported =
+        case Os of
+            {win32, _} -> [einval | ?UNSUPPORTED_REASONS];
+            _ -> ?UNSUPPORTED_REASONS
+        end,
+    Specific =
+        case Reason of
+            enoent ->
+                %% macOS follows a symbolic link given as the target.
+                Looked =
+                    case Os of
+                        {unix, darwin} -> file:read_file_info(Target);
+                        _ -> file:read_link_info(Target)
+                    end,
+                case Looked of
+                    {error, enoent} ->
+                        [{enoent, file_not_found, <<"The file to link to does not exist">>}];
+                    _ ->
+                        []
+                end;
+            _ when Reason =:= eperm; Reason =:= eacces ->
+                case filelib:is_dir(Target) of
+                    true ->
+                        Hint = <<"A directory cannot have a hard link; use makeSymlink:to:">>,
+                        [{Reason, unsupported, Hint}];
+                    false ->
+                        []
+                end;
+            _ ->
+                []
+        end,
+    link_error(
+        Selector,
+        Path,
+        Target,
+        Reason,
+        Specific ++
+            [
+                {eperm, permission_denied, <<
+                    "The system refused the link: you may not link to that file, "
+                    "or the file system has no hard links"
+                >>},
+                {exdev, unsupported, OneFileSystem}
+                | [{R, unsupported, NoHardLinks} || R <- Unsupported]
+            ]
+    ).
+
+-doc """
+Create the symbolic link `Path`, holding `Target` as given. The arguments are
+the reverse of `file:make_symlink/2`: the new name comes first.
+""".
+-spec makeSymlink(beamtalk_string:t() | binary(), Target :: beamtalk_string:t() | binary()) ->
+    beamtalk_result:t().
+makeSymlink(Path0, Target0) ->
+    Selector = 'makeSymlink:to:',
+    Path = new_path(Selector, Path0),
+    Target = new_path(Selector, Target0),
+    make_symlink(os:type(), Selector, Path, Target).
+
+-doc """
+`makeSymlink/2` for the given `os:type/0`.
+
+OTP on Windows stores a relative target as an absolute path from the current
+directory, which is a link to somewhere else; so it is refused there.
+""".
+-spec make_symlink({atom(), atom()}, atom(), binary(), binary()) -> beamtalk_result:t().
+make_symlink(_Os, Selector, Path, <<>>) ->
+    target_refused(argument_error, Selector, Path, <<>>, <<"The target must not be empty">>);
+make_symlink(Os, Selector, Path, Target) ->
+    case element(1, Os) =:= win32 andalso windows_path_type(Target) =:= relative of
+        true ->
+            target_refused(
+                unsupported,
+                Selector,
+                Path,
+                Target,
+                <<
+                    "A relative target would be stored as a different path on Windows; give "
+                    "an absolute one, such as the link's folder plus the relative path"
+                >>
+            );
+        false ->
+            case file:make_symlink(Target, Path) of
+                ok -> beamtalk_result:from_tagged_tuple({ok, nil});
+                {error, Reason} -> symlink_error(Os, Selector, Path, Target, Reason)
+            end
+    end.
+
+-doc """
+Whether a Windows path names one place whatever the current directory and drive:
+a drive with a separator (`C:/x`) or a UNC path. `filename:pathtype/1` answers
+for the system it runs on, so it cannot be tested elsewhere.
+""".
+-spec windows_path_type(binary()) -> absolute | relative.
+windows_path_type(<<Drive, $:, Separator, _/binary>>) when
+    (Separator =:= $/ orelse Separator =:= $\\),
+    ((Drive >= $a andalso Drive =< $z) orelse (Drive >= $A andalso Drive =< $Z))
+->
+    absolute;
+windows_path_type(<<First, Second, _/binary>>) when
+    (First =:= $/ orelse First =:= $\\), (Second =:= $/ orelse Second =:= $\\)
+->
+    absolute;
+windows_path_type(_) ->
+    relative.
+
+-spec symlink_error({atom(), atom()}, atom(), binary(), binary(), term()) ->
+    beamtalk_result:t().
+symlink_error(Os, Selector, Path, Target, Reason) ->
+    NoLinks = <<"This file system has no symbolic links">>,
+    %% Windows answers `eperm` to a user without the right to create links; POSIX
+    %% answers it for a file system without them.
+    NotPermitted =
+        case Os of
+            {win32, _} ->
+                {eperm, permission_denied, <<
+                    "Windows needs the \"Create symbolic links\" right: run as "
+                    "administrator, or have it granted to your account"
+                >>};
+            _ ->
+                {eperm, unsupported, NoLinks}
+        end,
+    link_error(
+        Selector,
+        Path,
+        Target,
+        Reason,
+        [NotPermitted | [{R, unsupported, NoLinks} || R <- ?UNSUPPORTED_REASONS]]
+    ).
+
+-doc "The error for a link that could not be created at `Path`.".
+-spec link_error(atom(), binary(), binary(), term(), [{atom(), atom(), binary()}]) ->
+    beamtalk_result:t().
+link_error(Selector, Path, Target, Reason, Specific) ->
+    file_error_result(
+        Selector,
+        (path_detail(Path))#{target => text_detail(Target)},
+        Reason,
+        taken_failures(Path, Reason) ++ Specific ++
+            [
+                {enoent, directory_not_found, <<"Parent directory does not exist">>},
+                {enotdir, not_a_directory, <<"A parent in the path is not a directory">>},
+                {eacces, permission_denied, <<"Check directory permissions">>}
+            ],
+        undefined
+    ).
+
+-spec target_refused(atom(), atom(), binary(), binary(), binary()) -> beamtalk_result:t().
+target_refused(Kind, Selector, Path, Target, Hint) ->
+    Error = beamtalk_error:new(Kind, 'File', Selector, Hint),
+    Details = (path_detail(Path))#{target => text_detail(Target)},
+    beamtalk_result:from_tagged_tuple({error, beamtalk_error:with_details(Error, Details)}).
 
 %%% ============================================================================
 %%% Permissions
@@ -1295,8 +1485,10 @@ entry_type(symlink) -> symlink;
 entry_type(_) -> other.
 
 -doc """
-The type, size, owner-execute bit and permission bits of the entry at a path,
-without following a symbolic link.
+The type, size, owner-execute bit, permission bits, inode and device of the
+entry at a path, without following a symbolic link. `inode` and `device` are nil
+on Windows, where Erlang answers 0 for the inode and the drive's number for the
+device.
 
 Returns a Result ok map holding a `FileInfo`. A symbolic link answers for the
 link itself: `size` is that of the link, and it is never executable (the
@@ -1308,19 +1500,27 @@ attribute.
 info(Path0) ->
     Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'info:', ?PATH_HINT),
     case file:read_link_info(Path) of
-        {ok, #file_info{type = Type, size = Size, mode = Mode}} ->
+        {ok, #file_info{type = Type, size = Size, mode = Mode} = Info} ->
+            {Inode, Device} = identity(os:type(), Info),
             beamtalk_result:from_tagged_tuple(
                 {ok, #{
                     ?BT_CLASS_TAG_KEY => 'FileInfo',
                     type => entry_type(Type),
                     size => Size,
                     isExecutable => Type =:= regular andalso Mode band ?S_IXUSR =/= 0,
-                    mode => permission_bits(os:type(), Type, Mode)
+                    mode => permission_bits(os:type(), Type, Mode),
+                    inode => Inode,
+                    device => Device
                 }}
             );
         {error, Reason} ->
             file_error_result('info:', path_detail(Path), Reason, entry_failures(), undefined)
     end.
+
+-spec identity({atom(), atom()}, #file_info{}) ->
+    {non_neg_integer() | nil, non_neg_integer() | nil}.
+identity({win32, _}, _Info) -> {nil, nil};
+identity(_Os, #file_info{inode = Inode, major_device = Device}) -> {Inode, Device}.
 
 -spec permission_bits({atom(), atom()}, atom(), non_neg_integer()) -> non_neg_integer() | nil.
 permission_bits({win32, _}, _Type, _Mode) -> nil;
@@ -1503,11 +1703,7 @@ listDirectory(Path0) ->
     %% error on all platforms.
     case filelib:is_regular(Path) of
         true ->
-            Error0 = beamtalk_error:new(
-                not_a_directory, 'File', 'listDirectory:', <<"Path is not a directory">>
-            ),
-            Error = beamtalk_error:with_details(Error0, path_detail(Path)),
-            beamtalk_result:from_tagged_tuple({error, Error});
+            list_error_result(Path, enotdir);
         false ->
             %% `list_dir_all`, not `list_dir`: the latter skips names that are
             %% not valid in the file name encoding.
@@ -1515,15 +1711,15 @@ listDirectory(Path0) ->
                 {ok, Entries} ->
                     list_result(Path, [beamtalk_native_text:from_native(E) || E <- Entries]);
                 {error, Reason} ->
-                    file_error_result(
-                        'listDirectory:',
-                        path_detail(Path),
-                        Reason,
-                        directory_failures(),
-                        undefined
-                    )
+                    list_error_result(Path, Reason)
             end
     end.
+
+-spec list_error_result(binary(), term()) -> beamtalk_result:t().
+list_error_result(Path, Reason) ->
+    file_error_result(
+        'listDirectory:', path_detail(Path), Reason, directory_failures(), undefined
+    ).
 
 -spec list_result(binary(), [binary()]) -> beamtalk_result:t().
 list_result(Path, Names) ->

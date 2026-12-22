@@ -145,6 +145,7 @@ send_request(Receiver, Name, Class, Selector, Args) ->
                 Span = fun() ->
                     Ctx = beamtalk_actor_send:get_propagated_ctx(),
                     Msg = beamtalk_actor_send:call_request(Receiver, Selector, Args, Ctx),
+                    %% The span covers the send only: the answer is read long after it.
                     {gen_server:send_request(Receiver, Msg), cast}
                 end,
                 beamtalk_telemetry:dispatch_span(Receiver, Class, Selector, cast, Span)

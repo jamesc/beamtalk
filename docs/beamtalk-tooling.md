@@ -1046,7 +1046,7 @@ Some things can still show that an instance is old:
 - **`self`.** In a method that reads a missing field through `self.field`, `self` is a copy with the fields filled in. So `self =:= other` compares that copy, and a `self` that the method answers or sends on has the new fields, while the caller's instance does not. The same holds for a variable or catch-all arm of a `match:` whose map patterns name a missing field.
 - **`with*:`** copies the instance as it is and sets one field; other missing fields stay missing.
 - **A map pattern inside another pattern** matches the stored fields only.
-- **A removed field** the instance still holds is still printed, matches a map pattern that names it, and `hasField:` answers `true` for it.
+- **A removed field** the instance still holds is still listed when the value is printed, with `"[redacted]"` as its value (it may have been a [secret field](beamtalk-language-features.md#secret-fields-of-a-value-bt-6812)); it matches a map pattern that names it, and `hasField:` answers `true` for it.
 
 A field read on an instance that has all its fields costs what it did before.
 

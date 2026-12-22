@@ -60,6 +60,7 @@ pub mod supervisor_kind_writeback;
 pub mod trait_expansion;
 pub mod type_checker;
 pub mod validators;
+pub mod value_secrets;
 
 // Property-based tests for semantic analysis (ADR 0011 Phase 2)
 #[cfg(test)]
@@ -1784,6 +1785,12 @@ fn run_class_aware_validators(
     );
     // BT-4567: `class secretState` / `class secretSelectors` declarations
     actor_secrets::check_actor_secret_declarations(
+        module,
+        &result.class_hierarchy,
+        &mut result.diagnostics,
+    );
+    // BT-6812: `class secretFields` declarations
+    value_secrets::check_value_secret_declarations(
         module,
         &result.class_hierarchy,
         &mut result.diagnostics,

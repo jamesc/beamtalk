@@ -196,6 +196,10 @@
 %% crash report's process dictionary (BT-4666).
 -define(PENDING_CONTINUE_KEY, '$bt_pending_continue').
 
+%% @doc What a view, a log or a printed text shows in place of a secret
+%% (`beamtalk_actor_redaction`, `beamtalk_value_redaction`).
+-define(BT_REDACTED, <<"[redacted]">>).
+
 %% @doc ADR 0126 §3 timeout (ms) for a bounded `erpc:call/5` to a peer node —
 %% remote spawn/lookup (`beamtalk_actor`), `Node>>shapeManifest`, and
 %% `beamtalk_node_monitor`'s connect-/reload-time shape-skew comparison
