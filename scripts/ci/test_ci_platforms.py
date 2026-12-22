@@ -1,14 +1,13 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
-"""platform-checks.yml's (ci-platforms.yml and nightly.yml call it) macOS platform-check shards run every test once (BT-5771).
+"""platform-checks.yml's (ci-platforms.yml and nightly.yml call it) macOS and Windows platform-check shards run every test once (BT-5771, BT-6846).
 
-The macOS leg runs `just test-rust-platform` as nextest `count:i/N` partitions
+Each leg runs `just test-rust-platform` as nextest `count:i/N` partitions
 across N jobs. These tests pin that:
 
-* the macOS matrix entries are shards 1..N of one N (N >= 2, the table's
-  `platform-checks-macos` entry), and every other OS runs unsharded;
-* an unsharded leg runs the whole subset and lints; a shard runs its
-  partition, and the last shard lints;
+* each OS's matrix entries are shards 1..N of one N (N >= 2, the table's
+  `platform-checks` entry);
+* a shard runs its partition, and the last shard lints;
 * shard 1 runs the partition check with the same N, and only one shard saves
   the Rust cache the shards share;
 * ci.yml's Linux `test-rust` job (BT-6076) is a matrix of shards 1..N, N being
@@ -49,37 +48,24 @@ def step(name):
 
 
 class Matrix(unittest.TestCase):
-    def test_macos_shards_are_one_to_n(self):
+    def test_each_oss_shards_are_one_to_n(self):
         include = job()["strategy"]["matrix"]["include"]
-        mac = [e for e in include if e["os"].startswith("macos")]
-        self.assertGreaterEqual(len(mac), 2)
-        counts = {e["shards"] for e in mac}
-        self.assertEqual(len(counts), 1, "every macOS shard names the same shard count")
-        n = counts.pop()
-        self.assertEqual(n, ci_table.load()["other"]["platform-checks-macos"]["shards"])
-        self.assertEqual(sorted(e["shard"] for e in mac), list(range(1, n + 1)))
-
-    def test_other_oses_run_unsharded(self):
-        include = job()["strategy"]["matrix"]["include"]
-        others = [e for e in include if not e["os"].startswith("macos")]
-        self.assertTrue(others)
-        for e in others:
-            self.assertNotIn("shard", e, e["os"])
-            self.assertNotIn("shards", e, e["os"])
+        n = ci_table.load()["other"]["platform-checks"]["shards"]
+        self.assertGreaterEqual(n, 2)
+        self.assertEqual({e["os"] for e in include}, {"macos-latest", "windows-2022"})
+        for os_name in {e["os"] for e in include}:
+            shards = [e for e in include if e["os"] == os_name]
+            self.assertEqual(sorted(e["shard"] for e in shards), list(range(1, n + 1)), os_name)
+            self.assertEqual({e["shards"] for e in shards}, {n}, os_name)
 
     def test_job_name_tells_shards_apart(self):
         self.assertIn("matrix.shard", job()["name"])
 
 
 class Steps(unittest.TestCase):
-    def test_unsharded_legs_run_the_whole_subset(self):
-        s = step("Build, lint, and fast tests")
-        self.assertEqual(s["if"], "${{ !matrix.shard }}")
-        self.assertEqual(s["run"].strip(), "just build platform-lint test-rust-platform")
-
     def test_a_shard_runs_its_partition_and_the_last_lints(self):
-        s = step("Build, lint, and fast tests (shard)")
-        self.assertEqual(s["if"], "${{ matrix.shard }}")
+        s = step("Build, lint, and fast tests")
+        self.assertNotIn("if", s)
         self.assertEqual(s["env"]["SHARD"], "${{ matrix.shard }}")
         self.assertEqual(s["env"]["SHARDS"], "${{ matrix.shards }}")
         self.assertIn('just test-rust-platform-shard "count:$SHARD/$SHARDS"', s["run"])
@@ -93,7 +79,7 @@ class Steps(unittest.TestCase):
     def test_one_shard_saves_the_shared_rust_cache(self):
         # The cache is the setup-beamtalk action's (BT-6339): the input is rust-cache's `save-if`.
         s = step("Set up Beamtalk toolchain")
-        self.assertIn("(!matrix.shard || matrix.shard == matrix.shards)", s["with"]["rust-cache-save-if"])
+        self.assertIn("matrix.shard == matrix.shards", s["with"]["rust-cache-save-if"])
 
 
 class Partition(unittest.TestCase):

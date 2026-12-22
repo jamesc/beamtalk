@@ -29,6 +29,7 @@ eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_failure_class_tes
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_global_scope_tests.erl	14 raises: baseline; boots peer BEAM node(s) and waits on distributed calls
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_local_pg_tests.erl	1 raise: baseline; boots peer BEAM node(s) and waits on distributed calls
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_partition_tests.erl	1 raise: baseline; boots peer BEAM node(s) and waits on distributed calls
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_pending_call_tests.erl	1 raise: boots a peer BEAM node, and a partition and heal wait on distributed calls
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_registered_send_tests.erl	1 raise: baseline; boots peer BEAM node(s) and waits on distributed calls
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_remote_spawn_tests.erl	2 raises: baseline; boots peer BEAM node(s) and waits on distributed calls
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_shape_skew_tests.erl	27 raises: baseline; boots peer BEAM node(s) and waits on distributed calls
@@ -81,5 +82,5 @@ eunit-timeout	runtime/apps/beamtalk_test_support/test/beamtalk_test_model.erl	1 
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_class_registry_model_tests.erl	1 raise: BT-6442 waits for the restart-limit window (3 s, shrunk through the application variable) to pass; the code under test has no shorter bound
 eunit-timeout	runtime/apps/beamtalk_stdlib/test/beamtalk_file_tests.erl	1 raises: boots a peer node per file name encoding (BT-6752)
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_value_print_tests.erl	1 raises: boots a one-scheduler peer node, which can exceed 5 s on a loaded runner
-eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_source_path_tests.erl	2 raises: each boots a +fnl peer node, which can exceed 5 s on a loaded runner
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_source_path_tests.erl	3 raises: each boots a +fnl or +fnu peer node, which can exceed 5 s on a loaded runner
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_actor_call_arguments_tests.erl	3 raises: boots a peer BEAM node and waits on distributed calls and a partition (BT-6770)

@@ -101,6 +101,8 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
 
 %% Shared with beamtalk_file_handle for its error details (BT-4229).
 -export([text_detail/1]).
+%% Shared with the workspace's project-root check (BT-6823).
+-export([stored_link_target/1]).
 
 -type file_handle() :: beamtalk_file_handle:t().
 -export_type([file_handle/0]).
@@ -630,7 +632,7 @@ hard_link_error(Os, Selector, Path, Target, Reason) ->
         Path,
         Target,
         Reason,
-        Specific ++
+        windows_parent_failures(Os, Path, Reason) ++ Specific ++
             [
                 {eperm, permission_denied, <<
                     "The system refused the link: you may not link to that file, "
@@ -721,8 +723,23 @@ symlink_error(Os, Selector, Path, Target, Reason) ->
         Path,
         Target,
         Reason,
-        [NotPermitted | [{R, unsupported, NoLinks} || R <- ?UNSUPPORTED_REASONS]]
+        windows_parent_failures(Os, Path, Reason) ++
+            [NotPermitted | [{R, unsupported, NoLinks} || R <- ?UNSUPPORTED_REASONS]]
     ).
+
+-doc """
+Windows answers the vague `einval` for a new name whose parent is a file; look
+at the parent, so that the error names it, as `enoent` does elsewhere there.
+""".
+-spec windows_parent_failures({atom(), atom()}, binary(), term()) ->
+    [{atom(), atom(), binary()}].
+windows_parent_failures({win32, _}, Path, einval) ->
+    case filelib:is_dir(filename:dirname(Path)) of
+        true -> [];
+        false -> [{einval, directory_not_found, <<"The parent is not a directory">>}]
+    end;
+windows_parent_failures(_Os, _Path, _Reason) ->
+    [].
 
 -doc "The error for a link that could not be created at `Path`.".
 -spec link_error(atom(), binary(), binary(), term(), [{atom(), atom(), binary()}]) ->
@@ -1053,9 +1070,9 @@ process, or a send through the File class gen_server):
    (`class_send_dispatch/3`, ADR 0081), so `get/1` answers correctly on either
    path. It outlives the per-statement eval worker, which is what lets a handle
    survive across REPL turns.
-2. Otherwise the caller. On the gen_server path that is
-   `beamtalk_object_class:dispatch_caller_pid/0`, mirrored by
-   `dispatch_class_method/5` from the `From` of the `handle_call`. With no
+2. Otherwise the caller. In a class process, and in a constructor owner (ADR 0167 §4), that is
+   `beamtalk_class_session:dispatch_caller_pid/0`, mirrored by
+   `beamtalk_class_session:with_caller/3` from the `From` of the `handle_call`. With no
    mirror the key is unset, and `self()` *is* the caller: a direct call, and
    (ADR 0142, BT-4300) a dynamic send, since `File` declares no class variables
    and so runs its class methods in the calling process. Any process can own a handle:
@@ -1080,7 +1097,7 @@ resolve_owner() ->
         SessionPid when is_pid(SessionPid) ->
             SessionPid;
         _ ->
-            case beamtalk_object_class:dispatch_caller_pid() of
+            case beamtalk_class_session:dispatch_caller_pid() of
                 CallerPid when is_pid(CallerPid) -> CallerPid;
                 undefined -> self()
             end
@@ -1582,10 +1599,7 @@ other path OTP answers there.
 link_target({win32, _}, Path) ->
     case file:read_link_info(Path) of
         {ok, #file_info{type = symlink}} ->
-            case beamtalk_exec_port:read_link(Path) of
-                {ok, Target} -> {ok, windows_target(Target)};
-                {error, _} = Error -> Error
-            end;
+            stored_link_target(Path);
         {ok, _} ->
             {error, einval};
         {error, _} = Error ->
@@ -1595,6 +1609,18 @@ link_target(_, Path) ->
     %% `read_link_all`, not `read_link`: the latter fails on a target that is
     %% not valid in the file name encoding.
     file:read_link_all(Path).
+
+-doc """
+The target stored in the Windows link `Path`, read by the `beamtalk-exec`
+helper, whether or not the target exists. Any error means that it could not be
+read; `Path` may then not be a link at all.
+""".
+-spec stored_link_target(binary()) -> {ok, binary()} | {error, enotsup | eio}.
+stored_link_target(Path) ->
+    case beamtalk_exec_port:read_link(Path) of
+        {ok, Target} -> {ok, windows_target(Target)};
+        {error, _} = Error -> Error
+    end.
 
 -doc """
 A target as Windows stores it, in the form OTP answers a path there: `/`
@@ -1774,7 +1800,7 @@ delete(Path0) ->
             end;
         Info ->
             %% A file, a link, or a non-existent path
-            case delete_non_directory(Path, Info) of
+            case beamtalk_file_tree:delete_non_directory(Path, Info) of
                 ok ->
                     beamtalk_result:from_tagged_tuple({ok, nil});
                 {error, Reason} ->
@@ -1791,25 +1817,6 @@ delete(Path0) ->
             end
     end.
 
-%% Windows removes a link to a directory with `del_dir` only (`file:delete/1`
-%% answers `eperm` or `eacces`), and that removes the link, never its target.
-%% Elsewhere `del_dir` refuses every link, so the first error stands. A link
-%% swapped for an empty directory between the two calls would be removed.
--spec delete_non_directory(binary(), {ok, file:file_info()} | {error, term()}) ->
-    ok | {error, file:posix() | badarg}.
-delete_non_directory(Path, {ok, #file_info{type = symlink}}) ->
-    case file:delete(Path) of
-        {error, Reason} = Error when Reason =:= eperm; Reason =:= eacces ->
-            case file:del_dir(Path) of
-                ok -> ok;
-                {error, _} -> Error
-            end;
-        Result ->
-            Result
-    end;
-delete_non_directory(Path, _Info) ->
-    file:delete(Path).
-
 -doc """
 Recursively delete a directory tree.
 
@@ -1818,7 +1825,7 @@ Returns a Result ok map on success, Result error map on failure.
 -spec deleteAll(beamtalk_string:t() | binary()) -> beamtalk_result:t().
 deleteAll(Path0) ->
     Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'deleteAll:', ?PATH_HINT),
-    case file:del_dir_r(Path) of
+    case beamtalk_file_tree:delete(Path) of
         ok ->
             beamtalk_result:from_tagged_tuple({ok, nil});
         {error, Reason} ->
@@ -1827,6 +1834,10 @@ deleteAll(Path0) ->
                 path_detail(Path),
                 Reason,
                 [
+                    {follows_link, io_error, <<
+                        "A link with a trailing / names the directory it points at; nothing was "
+                        "deleted. Write it without the / to delete the link"
+                    >>},
                     {enoent, file_not_found, <<"Path does not exist">>},
                     {eacces, permission_denied, <<"Check permissions">>}
                 ],

@@ -198,14 +198,13 @@ module_less_class_makes_no_code_server_call() ->
 
 module_less_class_paths_make_no_code_server_call() ->
     %% BT-4056: module-less ancestors and the class itself must not be probed
-    %% by `new`, dispatch lookup or has_method_local/2. `new` runs inside the
-    %% class gen_server, so trace that process as well as the worker.
+    %% by `new`, dispatch lookup or has_method_local/2. Trace the class processes too.
     Base = beamtalk_test_class:start('ZzMlBase', class_info(undefined, 'Object', [foo])),
     Sub = beamtalk_test_class:start('ZzMlSub', class_info(undefined, 'ZzMlBase')),
     try
         {Result, Calls} = calls_during([{code_server, call, 1}], [Base, Sub], fun() ->
-            _ = gen_server:call(Sub, {new, []}),
-            _ = gen_server:call(Base, {new, []}),
+            _ = beamtalk_class_dispatch:class_send(Sub, new, []),
+            _ = beamtalk_class_dispatch:class_send(Base, new, []),
             %% `foo` is defined on Base, so the walk reaches
             %% dispatchable_module/1 (and its class-name thunk).
             _ = beamtalk_dispatch:lookup(

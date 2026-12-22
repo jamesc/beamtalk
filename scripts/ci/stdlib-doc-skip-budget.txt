@@ -108,6 +108,7 @@ stdlib/src/node_up.bt#unasserted	1
 stdlib/src/node_version_skew.bt#unasserted	1
 stdlib/src/object.bt#unasserted	8
 stdlib/src/object_state_changed.bt#unasserted	1
+stdlib/src/pending_call.bt#unasserted	2
 stdlib/src/persistent_term.bt#unasserted	1
 stdlib/src/process_navigation.bt#unasserted	4
 stdlib/src/proto_object.bt#unasserted	1

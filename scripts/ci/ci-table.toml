@@ -218,14 +218,15 @@ recipes = ["run-test-integration", "run-test-mcp", "run-test-parity", "unpack-bu
 # (a job there has no `changes` job to read this from) and `bt-ci ci-table check` fails
 # when they differ from `shards` here.
 #   corpus.yml          the two `test-corpus` shards above
-#   platform-checks.yml the macOS `test-rust-platform` shards (a different filterset
-#                       from `test-rust`, so its own count; BT-5771)
+#   platform-checks.yml the macOS and Windows `test-rust-platform` shards (a different
+#                       filterset from `test-rust`, so its own count, the same for
+#                       each OS; BT-5771, BT-6846)
 [other.corpus-yml]
 file = ".github/workflows/corpus.yml"
 job = "test-corpus"
 shards_of = "test-corpus"
 
-[other.platform-checks-macos]
+[other.platform-checks]
 file = ".github/workflows/platform-checks.yml"
 job = "platform-check"
 shards = 2

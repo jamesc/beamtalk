@@ -339,9 +339,10 @@ Every actor has a compiled `format_status/1` that applies the declarations:
 | `inspect` (the Inspector), and the REPL, MCP and workspace views of an actor's state | each `secretState` slot's value becomes `"[redacted]"`; for a `native:` actor, each slot its backing module exports (see below) |
 | the separate `proc_lib` crash report a crashing actor also writes | secret sends still queued in its mailbox (`messages`), and in its process dictionary (`dictionary`) secret-selector entries in the pending `continueWith:` queue and secret slots in any actor state still held there, redacted as above by a logger filter the runtime installs |
 | a supervisor's reports about a child (start, crash, restart, failed start), the report of a supervisor that itself crashes, and the Inspector's view of a supervisor | in the child's start arguments (`withArgs:`, `startChild:`), the value given for each `secretState` slot becomes `"[redacted]"`, by the same filter (BT-6768). This includes `startChild:` requests still queued when a dynamic supervisor crashes |
+| the same logged events, last message and mailbox, for the answer of a `PendingCall` | nothing needs declaring: the answer becomes `"[redacted]"` in every actor, because the message does not say which selector it answers ([ADR 0168](ADR/0168-pending-calls.md)) |
 | the caller of a send that fails (dead actor, timeout, unreachable node) | nothing needs declaring: the `actor_dead`, `timeout` or `node_down` error names the selector and holds no arguments, for any selector, and the dispatch telemetry events and traces of that send leave the request out. If the actor crashed, its own crash reason is still in those events and traces, with any value that reason carries (see below). Erlang code that uses `gen_server:call` on the actor's pid itself gets OTP's exit reason, which holds the whole request |
 
-- Both methods default to `#()` on `Actor`, which leaves status output exactly as before. A subclass's lists **add to** its superclass's.
+- Both methods default to `#()` on `Actor`, which leaves status output as it is, except for the answers of pending calls. A subclass's lists **add to** its superclass's.
 - The body must be a **literal list of symbols**: the compiler reads it at compile time and bakes it into the actor module, so no user code runs while OTP formats a status or crash report. Anything else is a compile error. A `secretState` name that is not a state slot, or a `secretSelectors` name the class does not understand, is a compile warning. Calling `SessionStore secretState` still answers the class's own list.
 - **Plain messages (BT-6762).** A message sent with `aServer pid send: msg`, a timer or a monitor has no selector to list. List `#handleInfo:` in `secretSelectors` to redact all of them for that server: `{#loaded, definition}` shows as `{#loaded, "[redacted]"}`, a Value shows its class name in the same form, a message that is a bare symbol (`#tick`) is unchanged, and anything else (a String, a List, a tuple that does not start with a symbol) shows only `"[redacted]"`. It applies to every plain message, so one nobody thought to list is covered too.
 - **This protects logs and views; it is not an access control.** Anyone with Erlang access to the node (a remote shell, `observer`, or FFI calls such as `Erlang sys get_state:`) can read an actor's memory. `sys:get_state`, `sys:log(Pid, get)`, `sys:log(Pid, print)`, `sys:log_to_file`, `sys:trace`, and the raw process dictionary and debug terms that `sys:get_status` returns beside the formatted status all show raw values, and with `sys:log` on that debug term holds the whole raw log. Don't print or log those results for an actor with secrets.
@@ -1163,6 +1164,26 @@ Binary operators follow standard math precedence (highest to lowest):
 - `-` - Subtraction: `10 - 3` → `7`
 - `++` - String concatenation: `"Hello" ++ " World"` → `"Hello World"`
 
+##### The type of a number operation
+
+A declared return type cannot depend on the argument, so the type checker has one rule for a message between two numbers. `+ - *` compute their result from both operands, and `min:` / `max:` answer one of them:
+
+| Operands | `+ - *` | `min:` `max:` |
+|---|---|---|
+| `Integer` and `Integer` | `Integer` | `Integer` |
+| `Integer` and `Float` | `Float` | `Integer \| Float` |
+| `Float` and `Float` | `Float` | `Float` |
+| `Number` and `Float` | `Float` | `Number` |
+| `Number` and `Integer` or `Number` | `Number` | `Number` |
+
+So a method declared `-> Integer` may answer `3 max: 5` but not `3 + 2.5`, nor `3 + n` with `n :: Number`. `/` always answers a `Float` for an `Integer` or `Float` receiver. A `Character` counts as an `Integer`, and a union operand gives the union over its members.
+
+- A `Dynamic` argument says nothing, so the send has its declared type: `3 + x` is an `Integer`, `3 max: x` a `Number`.
+- An argument that is not a number makes `+ - * /` answer the declared type of its reflected method, described next. `min:` and `max:` keep their declared `Number`.
+- A class that overrides one of these methods keeps the type it declares, when the receiver's static type is that class. A receiver known only as a `Number` is taken to be an `Integer` or a `Float`, so `n + 2.5` is a `Float` even if `n` holds a user subclass of `Number` at run time.
+
+Every other number method has the type it declares. `**` and `raisedTo:` on an `Integer` stay `Number`, because `2 ** -1` is the `Float` `0.5`.
+
 ##### Number-on-the-left coercion (`plusFromNumber:` etc.)
 
 `+ - * /` are receiver-dispatched messages, so a value type can overload them as the receiver — `aVector + 5` works because `Vector` defines `+`. That says nothing about `5 + aVector`: a numeric literal (or other statically-numeric receiver) on the **left**, with a non-numeric value type on the right. For that shape, Beamtalk dispatches to a **reflected method** on the right operand instead of crashing, named by a `<verb>FromNumber:` convention:
@@ -1578,16 +1599,26 @@ MathUtils fibonacci: 10    // => 55
 Common uses:
 - **Factory methods:** `Counter spawn`, `Point x: 3 y: 4` (auto-generated from `field:` declarations)
 - **FFI namespaces:** `File readAll: path`, `Json parse: str` — class methods wrapping Erlang modules
-  **Where a class method runs (ADR 0142, ADR 0153).** A class has no state of its own, so a class method runs in the *caller's* process, like a function in an Erlang module. The class's gen_server (the class process) runs it only when the selector is process-bound. A class method installed as a runtime fun (ADR 0084, such as one from `ClassBuilder classMethods:`) follows the same rule: it runs in the caller too, and only installing it goes through the class process:
+  **Where a class method runs (ADR 0142, ADR 0153).** A class has no state of its own, so a class method runs in the *caller's* process, like a function in an Erlang module. Only a process-bound selector runs elsewhere: a constructor in the class's *constructor owner* (below), the rest in the class's gen_server (the class process). A class method installed as a runtime fun (ADR 0084, such as one from `ClassBuilder classMethods:`) follows the same rule: it runs in the caller too, and only installing it goes through the class process. The process-bound selectors:
   - `new`, `new:`, `startLink`, `startLink:`, `supervise`, `spawnAs:` and `spawnWith:as:`. These keep their routing whatever the class declares, even when a class defines a class method of that name. (`spawn` and `spawnWith:` start the actor in the caller, not linked to it, whether the class is written literally or held in a variable. The `TestCase` run selectors `runAll`, `run:` and `run:replay:` run the tests in a process of their own, which the caller waits for: up to 5 minutes by default, then a `timeout` error. ADR 0167.) A `Value`'s synthesized `new`/`new:` builds in the caller anyway. So does a class-side `new`, `new:`, `startLink` or `startLink:` that the compiler can prove creates nothing tied to the process that runs it (ADR 0167 §4). All of these must hold:
     - The class is concrete, is not an actor, and its whole superclass chain is known to the compiler.
     - The whole body is one FFI call with only literals or the method's own parameters as arguments (`class new => (Erlang erlang) make_ref`), or `self delegate` on a `native:` class. For `new:`, `startLink` and `startLink:` it can also forward to one of the class's own class methods, whose body is such a call or its selector primitive (`class new: elements => self withAll: elements`).
-    - The Erlang function is on the compiler's list of functions known to create nothing (`make_ref`, some of `lists` and `maps`, and the functions behind the stdlib constructors below). An Erlang function that is not on the list, one of your own included, keeps the constructor in the class process.
+    - The Erlang function is on the compiler's list of functions known to create nothing (`make_ref`, some of `lists` and `maps`, and the functions behind the stdlib constructors below). An Erlang function that is not on the list, one of your own included, keeps the constructor in the constructor owner.
 
-    In the stdlib these are `Reference new`, `Random new`, `Queue new`, `List new:`, `Set new:`, `Array new:`, `Tuple new:` and `AtomicCounter new:`. A constructor that the compiler cannot prove works as before; it only costs a message to the class process.
+    In the stdlib these are `Reference new`, `Random new`, `Queue new`, `List new:`, `Set new:`, `Array new:`, `Tuple new:` and `AtomicCounter new:`. A constructor that the compiler cannot prove only costs a message to the constructor owner.
+
+  **The constructor owner (ADR 0167 §4).** Every other user-written `new`, `new:`, `startLink` or `startLink:` runs in a process that the class gets the first time one of them runs, one per class. That process owns what the constructor creates, so an ETS table, a port or a linked process outlives the caller:
+    - The owner lives until the class is removed (or the node stops); removing the class stops it and deletes the ETS tables its constructors made. A reload or a redefinition keeps it, and the next constructor runs the new code. A rename takes it along to the new name.
+    - An error in a constructor is raised in the caller, and the owner goes on. A linked process that exits is logged and does not stop it.
+    - Constructors of one class run one at a time. A caller waits for its turn and its result together for at most 7 seconds (`new`, `new:`) or 60 seconds (`startLink`, `startLink:`), and then gets a `timeout` error. Different classes do not wait for each other. Two classes whose constructors each construct the other can wait for one another until that timeout.
+    - `Console`, `Session current` and `File` ownership are the caller's, as if the constructor ran there.
+    - A constructor cannot remove its own class (`dispatch_error`).
+    - If the owner is killed, its ports and links end with it. Its ETS tables stay, and the next constructor starts another owner. The constructor that was running raises `class_unavailable` and is not run again. An ETS table made while another process deletes one is only noticed once the owner has been idle for a second; if the owner is killed before that, the table is lost.
+
+    A class whose constructors all run in the caller never gets an owner.
 
   `sealed` and `class sealed` play no part. The rule is decided once, in the compiler (`ClassHierarchy::runs_class_method_in_caller`), and re-checked at run time against the class's published process-bound list (memoised per class and selector), so it holds however the method is reached: a literal send, a class in a variable, `perform:`, `Beamtalk classNamed:`, a class passed as an argument, or an Erlang caller of `class_send`. A class that needs a serialising home, or state, delegates to an Actor. For a pure wrapper the difference is invisible; it matters for FFI that depends on which process runs it, and for resources the method creates, which now belong to the caller and die with it. One lint warns at a direct `(Erlang mod) fn …` call in a class method that runs in the caller:
-  - **`class-method-process-resource`** — the method runs in the caller, and the call creates a resource tied to the calling process (`ets:new`, `erlang:open_port`, `spawn_link`, `link`, `monitor`, `register`, `erlang:send_after`/`start_timer`, `timer:send_after`/`send_interval`/`apply_interval`/`apply_repeatedly`) or acts on the calling process itself (`self()`, the process dictionary, `process_flag`, `unlink`, `demonitor`). The resource is the caller's, not the class process's. The fix is to move ownership to an Actor (create the resource in its `initialize`). Suppress with `@expect class_method_process_resource`, or package-wide with `class-method-process-resource = "off"`.
+  - **`class-method-process-resource`** — the method runs in the caller, and the call creates a resource tied to the calling process (`ets:new`, `erlang:open_port`, `spawn_link`, `link`, `monitor`, `register`, `erlang:send_after`/`start_timer`, `timer:send_after`/`send_interval`/`apply_interval`/`apply_repeatedly`) or acts on the calling process itself (`self()`, the process dictionary, `process_flag`, `unlink`, `demonitor`). The resource is the caller's, and dies with it. The fix is to move ownership to an Actor (create the resource in its `initialize`). Suppress with `@expect class_method_process_resource`, or package-wide with `class-method-process-resource = "off"`.
 
   v1 limits: one curated table of `erlang`/`ets`/`timer` functions (the `Ets` constructors are not flagged: a table the caller owns is what they are for), direct calls only (a helper that does the FFI is not followed), process-bound selectors (`new`, `startLink`, …) are not inspected, and `ClassBuilder classMethods:` blocks are not inspected.
 - **Supervisor lifecycle:** `class supervise`, `class current` (configuration such as `childSpecs` and `strategy` is instance-side, ADR 0135)
@@ -4464,7 +4495,7 @@ c increment             // => 2
 c getValue              // => 2
 ```
 
-The method's return value is the reply. A sync method can instead **defer** its reply with `self deferReply` (OTP `{noreply, State}` + `gen_server:reply/2`) and answer the caller later; see [Deferred Replies](#deferred-replies-deferreply).
+The method's return value is the reply. A sync method can instead **defer** its reply with `self deferReply` (OTP `{noreply, State}` + `gen_server:reply/2`) and answer the caller later; see [Deferred Replies](#deferred-replies-deferreply). A `Server` that must not wait for an answer sends a [Pending Call](#pending-calls-pendingcall).
 
 ### REPL and Compiled Code
 
@@ -4691,11 +4722,12 @@ Collection subclass: Batch
   printString -> String => "Batch"
 ```
 
-**When there is a hop.** Only a process-bound selector (`new`, `new:`, `startLink`, ...) runs in the class object's gen_server process; a class method installed as a runtime fun runs in the caller like any other. A block passed *into* such a method runs there too, not where it was written ([BT-3022](https://linear.app/beamtalk/issue/BT-3022)). Arguments and return values cross that boundary as copies, so blocks that compute answers work normally. Two things do *not* survive the hop:
+**When there is a hop.** Only a process-bound selector runs in another process: `new`, `new:`, `startLink` and `startLink:` in the class's constructor owner (unless proven to run in the caller, see [Class-Side Methods](#class-side-methods-adr-0048)), the others in the class object's gen_server process. A class method installed as a runtime fun runs in the caller like any other. A block passed *into* such a method runs there too, not where it was written ([BT-3022](https://linear.app/beamtalk/issue/BT-3022)). Arguments and return values cross that boundary as copies, so blocks that compute answers work normally. Two things do *not* survive the hop:
 
-- **Process-local side effects.** A block that writes to the process dictionary (`Erlang erlang put:value:`), reads `self()`, or otherwise depends on running in a particular process affects the *class* process. The caller sees none of it.
-- **Re-entrant class sends.** If the block messages the same class whose method is driving it, the class process would have to `gen_server:call` itself. That raises a structured `dispatch_error` naming the selector rather than deadlocking. Read what you need before the call, or hold the resource yourself instead of using the block form. The exception is the class-object protocol that only reads the class: a selector the class itself does not define as a class method (`name`, `superclass`, `doc`, `printString`, `includesSelector:`, ...) answers in place, the same as `self name` in a class method does ([BT-4262](https://linear.app/beamtalk/issue/BT-4262)). Every protocol method that changes or messages the class still raises `dispatch_error` from inside the class's own class method: `removeFromSystem`, `renameTo:`, `reload`, `removeSelector:`, `renameSelector:to:`, `compile:source:`, `tryCompile:source:`, `doc:` and `setDocForMethod:to:`. These are refused before they do anything. From a block running in another class's class method while this class waits on it, they cannot reach the class either: `removeFromSystem` and `renameTo:` see that the class is waiting on the caller, directly or through other classes and actors, and raise a structured `timeout` after 5 seconds, before changing anything (a class that is only busy is waited for, as before, unless its own wait chain passes a process that monitors the caller and it stays busy for more than 5 seconds), and the others fail when their call to the class times out ([BT-4290](https://linear.app/beamtalk/issue/BT-4290)). Change a class from outside it.
-- **Own-class sends from an inherited method are cross-class sends.** `Base foo` inside a class method that a subclass `C` inherits goes to `Base`, not to the process running the method ([BT-4317](https://linear.app/beamtalk/issue/BT-4317)). If `Base` and `C` both run the method in their class processes (a process-bound selector), a `Base` class method running in `Base`'s process that sends to `C`, whose inherited method then sends `Base bar`, is a cycle between two class processes, like any other: `Base` waits on `C` while `C` waits on `Base`, and the send fails when the class call times out. Likewise, a block created in `C`'s inherited method that runs inside a `Base` class method and sends to `Base` is a re-entrant class send and raises `dispatch_error`, as the same block would from outside both classes.
+- **Process-local side effects.** A block that writes to the process dictionary (`Erlang erlang put:value:`), reads `self()`, or otherwise depends on running in a particular process affects the process that runs the method. The caller sees none of it.
+- **Removing the class from its own constructor.** `removeFromSystem` stops the class's constructor owner, so from a constructor of that class it raises a structured `dispatch_error`. Any other send to the class works there, a nested `new` included: it runs in place.
+- **Re-entrant class sends.** If a block running in the class process messages the same class, the class process would have to `gen_server:call` itself. That raises a structured `dispatch_error` naming the selector rather than deadlocking. Read what you need before the call, or hold the resource yourself instead of using the block form. The exception is the class-object protocol that only reads the class: a selector the class itself does not define as a class method (`name`, `superclass`, `doc`, `printString`, `includesSelector:`, ...) answers in place, the same as `self name` in a class method does ([BT-4262](https://linear.app/beamtalk/issue/BT-4262)). Every protocol method that changes or messages the class still raises `dispatch_error` from inside the class's own class method: `removeFromSystem`, `renameTo:`, `reload`, `removeSelector:`, `renameSelector:to:`, `compile:source:`, `tryCompile:source:`, `doc:` and `setDocForMethod:to:`. These are refused before they do anything. From a block running in another class's class method while this class waits on it, they cannot reach the class either: `removeFromSystem` and `renameTo:` see that the class is waiting on the caller, directly or through other classes and actors, and raise a structured `timeout` after 5 seconds, before changing anything (a class that is only busy is waited for, as before, unless its own wait chain passes a process that monitors the caller and it stays busy for more than 5 seconds), and the others fail when their call to the class times out ([BT-4290](https://linear.app/beamtalk/issue/BT-4290)). Change a class from outside it.
+- **Own-class sends from an inherited method are cross-class sends.** `Base foo` inside a class method that a subclass `C` inherits goes to `Base`, not to the process running the method ([BT-4317](https://linear.app/beamtalk/issue/BT-4317)). If `Base` and `C` both have a constructor that runs in their constructor owners, a `Base new:` that sends `C new:`, which then sends `Base new:`, is a cycle between two owners, like any other: `Base` waits on `C` while `C` waits on `Base`, and the send fails when the call times out.
 
 Non-local return (`^`) *does* cross the boundary: the signal is relayed back and unwinds the enclosing method as it would without the hop.
 
@@ -4955,12 +4987,55 @@ Server subclass: Connection
 - **Only on `self`, in a call:** `actor deferReply` from another process (sync, async, `!` or `perform:`) raises `invalid_defer`, as does `self deferReply` from a cast, `handleInfo:`, a continuation, or any code with no sync call in flight. A helper that a sync method calls may defer the outer caller.
 - **Cost:** one process-dictionary put/erase per sync call; nothing otherwise.
 
+### Pending Calls (`PendingCall`)
+
+An ordinary send keeps the sender inside its method until the answer comes. When that takes minutes, the sender serves nobody else meanwhile, and it is killed if its class is reloaded twice. `PendingCall` ([ADR 0168](ADR/0168-pending-calls.md)) sends the same request and returns at once; the answer arrives in `handleInfo:`. It is the caller's side of what `deferReply` is for the receiver, and OTP's `gen_server:send_request/2`.
+
+```beamtalk
+typed Server subclass: Asker
+  state: call :: PendingCall | Nil = nil
+  state: outcome :: String = "none"
+
+  ask: worker :: Actor -> Nil =>
+    call := PendingCall send: #add:to: to: worker withArguments: #(3, 4)
+    Timer send: {#tooSlow, call} to: self after: (Duration seconds: 600)
+    self.call := call
+    nil
+
+  handleInfo: msg :: Object -> Nil =>
+    call := self.call
+    call isNil ifTrue: [^nil]
+    (call answerIn: msg) match: [
+      Result ok: value -> self finish: "done: {value}";
+      Result error: e -> self finish: "failed: {e message}";
+      _ -> msg =:= {#tooSlow, call} ifTrue: [
+        call cancel
+        self finish: "gave up: {call timeoutError hint}"
+      ]
+    ]
+    nil
+
+  finish: outcome :: String -> Nil =>
+    self.call := nil
+    self.outcome := outcome
+    nil
+```
+
+- **`send:to:` and `send:to:withArguments:`** take the selector, the actor and a `List`. The receiver is any actor: compiled or `native:`, named, on another node, or behind `withTimeout:`. They raise only for a mistake in the call itself: something that is not an actor (`type_error`), the sender itself (`invalid_pending_call`), an argument that can't go to another node (`not_serialisable`), or a selector that is answered in the caller, such as `stop` or `pid` (`unsupported_operation`).
+- **`answerIn: msg`** answers `nil` when `msg` is about something else, so one `handleInfo:` can hold many calls. Otherwise it answers `Result ok:` with the value, or `Result error:` with the exception the ordinary send would have raised, also when the receiver was already dead.
+- **No timeout of its own.** Use a `Timer`, as above. `cancel` guarantees that no answer reaches `handleInfo:` afterwards; the receiver is not told and may still do the work. `timeoutError` is the error an ordinary send would raise now, and its `hint` says so if a failed migration has suspended the receiver.
+- **Reloads:** the call goes on across any number of reloads and a state migration of the sender's class, and the newest code gets the answer. Pass data, not blocks: a block is code of the sender's class.
+- **Only the process that made a call can use it.** `answerIn:` and `cancel` raise `invalid_pending_call` in another process, and a call can't be sent to another node.
+- **Only a `Server` gets the answer.** The lint `pending-call-unanswered` warns about a `PendingCall send:` in a class that is no `Server`, or that has no `handleInfo:`.
+- **Hidden in crash logs:** the answer of a pending call is redacted in every actor's status and crash reports, with nothing to declare.
+
 ### BEAM Mapping
 
 | Beamtalk | BEAM |
 |----------|------|
 | `Server subclass:` | gen_server with `handle_info/2` dispatch |
 | `self deferReply` / `replyTo reply:` | `{noreply, State}` / `gen_server:reply(From, _)` |
+| `PendingCall send:to:` / `answerIn:` / `cancel` | `gen_server:send_request/2` / `check_response/2` / `receive_response(_, 0)` |
 | `handleInfo: msg` | `handle_info(Msg, State)` callback |
 | `self continueWith: #sel` | `{noreply, State, {continue, _}}` + `handle_continue/2` |
 | `Actor subclass:` | gen_server with `handle_info/2` ignore stub |

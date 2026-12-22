@@ -19,8 +19,7 @@ escript "$root/runtime/perf/bench_telemetry_facade.escript" 3 2000 >/dev/null
 escript "$root/runtime/perf/bench_actor_state_home.escript" "$root/runtime/_build/default/lib/beamtalk_runtime/ebin" 2 200 >/dev/null
 erlc -I "$root/runtime/apps" -o "$tmp" "$root/runtime/perf/bench_block_threading.erl"
 escript "$root/runtime/perf/bench_loop_modes.escript" "$tmp" 1 >/dev/null
-# BT-6596: the timing ratio of a super send to a cached read (3x bound). Real counts, not tiny ones: the
-# ratio check lives here, off the default BUnit suite, because it is wall-clock.
+# BT-6596, BT-6619: the cost ratio of a super send to a self send (5x bound), counted in reductions.
 # The fixtures are the ones stdlib/test/super_send_cost_test.bt uses, copied not duplicated.
 cp -R "$root/runtime/perf/super_send_bench" "$tmp/super_bench"
 mkdir -p "$tmp/super_bench/src"

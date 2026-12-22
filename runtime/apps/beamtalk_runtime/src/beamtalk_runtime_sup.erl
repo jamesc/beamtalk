@@ -56,6 +56,9 @@ init([]) ->
             type => worker,
             modules => [beamtalk_xref]
         },
+        %% Supervisor of the constructor owners (ADR 0167 §4). MUST come before
+        %% beamtalk_class_sup, so that at shutdown the owners outlive the classes.
+        beamtalk_constructor_owner_sup:child_spec(),
         %% Supervisor for class gen_servers. MUST come before
         %% beamtalk_bootstrap so the stub classes (Class/Metaclass/
         %% ClassBuilder) already register through the supervision tree.

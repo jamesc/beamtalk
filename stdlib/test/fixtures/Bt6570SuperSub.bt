@@ -16,8 +16,10 @@ Bt6570SuperMid subclass: Bt6570SuperSub
 
   superPrintString => super printString
 
-  /// Microseconds for `n` sends of `self foo:` (each one a `super` send).
-  timeSuper: n =>
-    t0 := Time monotonic: #microsecond
-    1 to: n do: [:i | self foo: i]
-    (Time monotonic: #microsecond) - t0
+  bar: x => x
+
+  /// `n` sends of `self foo:` (each one a `super` send).
+  sendSuper: n => 1 to: n do: [:i | self foo: i]
+
+  /// `n` sends of `self bar:`, the baseline `sendSuper:` is compared with.
+  sendSelf: n => 1 to: n do: [:i | self bar: i]

@@ -120,7 +120,9 @@ TestCase subclass: ClassBuilderClassMethodTest
     classPid := (Erlang beamtalk_class_registry) whereis_class: #BT5161InCaller
     self assert: self.cls whereAmI equals: here
     self assert: (self.cls run: [(Erlang erlang) self]) equals: here
-    // `startLink:` is process-bound: its fun, and the block passed in, still run
-    // in the class process.
-    self assert: (self.cls startLink: [(Erlang erlang) self]) equals: classPid
-    self deny: classPid =:= here
+    // `startLink:` is a constructor: its fun, and the block passed in, run in the
+    // class's constructor owner (ADR 0167 §4).
+    owner := self.cls startLink: [(Erlang erlang) self]
+    self assert: (self.cls startLink: [(Erlang erlang) self]) equals: owner
+    self deny: owner =:= classPid
+    self deny: owner =:= here

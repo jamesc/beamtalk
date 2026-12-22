@@ -21,9 +21,9 @@ TestCase subclass: ClassMethodInCallerTest
     self assert: (self pidThrough: InCallerProbe) equals: me
     self assert: (InCallerProbe perform: #call: withArguments: #([Erlang erlang self])) equals: me
 
-  // ADR 0142 §1 rule 3: a process-bound selector keeps the class process,
-  // even on a stateless class.
-  testProcessBoundSelectorRunsInTheClassProcess =>
+  // ADR 0167 §4: a constructor that is not proven to create nothing runs in the
+  // class's constructor owner.
+  testProcessBoundSelectorRunsOutsideTheCaller =>
     self deny: (InCallerProbe startLink: [Erlang erlang self]) == Erlang erlang self
 
   // ADR 0167 §3: the test run selectors are not process-bound any more.

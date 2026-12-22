@@ -95,6 +95,14 @@ a call's request (`{loaded, [Secret]}` has the shape of `{Selector, Args}`),
 so with `#handleInfo:` listed anything without a known envelope is redacted
 as a plain message.
 
+## Answers of pending calls (ADR 0168)
+
+The answer of a `PendingCall` reaches its sender as `{[alias | Ref], Reply}`. The
+sender can't tell which selectors of the receiver are secret, so the reply is
+`<<"[redacted]">>` in every actor's status, log and crash report, also when its
+class declares no secrets. A death notice (`'DOWN'`) can't be told from an ordinary
+monitor's, so it is a plain message.
+
 ## Start arguments (BT-6768)
 
 A child's start arguments (`supervisionSpec withArgs:`, `startChild:`) are a
@@ -233,9 +241,9 @@ merge_secrets({ParentSlots, ParentSelectors}, OwnSlots, OwnSelectors) ->
 
 -doc """
 The body of every compiled actor's `format_status/1`. Reads `Module`'s
-compiled secret metadata and redacts `Status`. Answers `Status` unchanged
-when the class declares no secrets. Never raises: on any failure the state,
-message and log are all replaced.
+compiled secret metadata and redacts `Status`. When the class declares no
+secrets, only the answers of pending calls are redacted. Never raises: on any
+failure the state, message and log are all replaced.
 """.
 -spec format_status(module(), map()) -> map().
 format_status(Module, Status) ->
@@ -247,8 +255,6 @@ format_status(Module, Status) ->
 -spec redact_declared(module(), map()) -> map().
 redact_declared(Module, Status) ->
     try Module:'__beamtalk_secrets'() of
-        {[], []} ->
-            Status;
         {Slots, Selectors} when is_list(Slots), is_list(Selectors) ->
             redact_status(Status, Slots, Selectors);
         _Malformed ->
@@ -309,10 +315,10 @@ go through its `format_status/1`.
 The `proc_lib` crash report (`label => {proc_lib, crash}`) lists the process's
 mailbox (`messages`) and process dictionary (`dictionary`) raw.
 
-For an actor whose class declares secrets, a queued send of a secret
-selector keeps its selector but its arguments become `<<"[redacted]">>`, as
-in format_status/2; so do secret-selector entries in the pending
-`continueWith:` queue in the dictionary, and secret slots in the actor-state
+A queued answer of a pending call is redacted in every actor's report. For an
+actor whose class declares secrets, a queued send of a secret selector keeps its
+selector but its arguments become `<<"[redacted]">>`, as in format_status/2; so do
+secret-selector entries in the pending `continueWith:` queue in the dictionary, and secret slots in the actor-state
 cell if one is still installed, or in a map in `error_info`. The actor is
 found by the report's `initial_call`, `{Module, init, _}`, and its compiled
 `'__beamtalk_secrets'/0`; no user code runs.
@@ -355,8 +361,10 @@ redact_actor_report(
         none ->
             ignore;
         Module ->
-            RedactedInfo = redact_crash_info(Module, Info),
-            Event#{msg := {report, Report#{report := [RedactedInfo | Linked]}}}
+            case redact_crash_info(Module, Info) of
+                Info -> ignore;
+                Redacted -> Event#{msg := {report, Report#{report := [Redacted | Linked]}}}
+            end
     end;
 redact_actor_report(
     #{msg := {report, #{label := {supervisor, _}, report := Items} = Report}} = Event
@@ -400,8 +408,6 @@ actor_module(Info) ->
 redact_crash_info(Module, Info) ->
     try
         case Module:'__beamtalk_secrets'() of
-            {[], []} ->
-                Info;
             {Slots, Selectors} when is_list(Slots), is_list(Selectors) ->
                 [redact_info_item(Item, Slots, Selectors) || Item <- Info]
         end
@@ -683,6 +689,8 @@ redact_state(State, _Slots) ->
 %%% Messages
 
 -spec redact_msg(term(), [atom()]) -> term().
+redact_msg({[alias | Ref] = Tag, _Reply}, _Selectors) when is_reference(Ref) ->
+    {Tag, ?REDACTED};
 redact_msg(Msg, []) ->
     Msg;
 redact_msg({'$gen_call', From, Call}, Selectors) ->
