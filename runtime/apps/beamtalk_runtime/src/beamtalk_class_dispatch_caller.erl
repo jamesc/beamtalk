@@ -7,9 +7,9 @@
 
 -moduledoc """
 Class sends with a dedicated route that run in the caller (ADR 0167 §3): `spawn`,
-`spawnWith:`, `spawnAs:` and `spawnWith:as:` on an actor class (`spawn_actor/4`), and the run selectors a class inherits
-from `TestCase` (`run_tests/5`). Split out of `beamtalk_class_dispatch`, which decides
-that a send takes one of these routes.
+`spawnWith:`, `spawnAs:` and `spawnWith:as:` on an actor class (`spawn_actor/4`), and the
+run selectors a class inherits from `TestCase` (`run_tests/5`). Split out of
+`beamtalk_class_dispatch`, which decides that a send takes one of these routes.
 
 Neither asks the class process anything: the class's module and abstract flag come from
 its metadata row, so both work while that process is busy or suspended. What the process

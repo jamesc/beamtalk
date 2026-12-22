@@ -7,10 +7,6 @@
 
 Supervisor subclass: StarterProbeSup
 
-  childSpecs => StarterProbeSup workers
-
-  initialize => (Erlang erlang) put: #starter val: (Erlang erlang) self
-
   class workers => #(Bt3963Worker)
 
   class make => self spawnWith: nil
@@ -19,3 +15,7 @@ Supervisor subclass: StarterProbeSup
 
   // Process-bound: runs in the class process.
   class startLink => self supervise
+
+  childSpecs => StarterProbeSup workers
+
+  initialize => (Erlang erlang) put: #starter val: (Erlang erlang) self
