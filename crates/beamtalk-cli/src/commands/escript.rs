@@ -459,7 +459,7 @@ fn generate_boot_module(
     // A keyword entry receives argv as one List(String); a unary entry takes none.
     let (arg_binding, dispatch_args) = if is_keyword {
         (
-            "    BinArgs = [unicode:characters_to_binary(A) || A <- Args],\n",
+            "    BinArgs = [beamtalk_native_text:argument(A) || A <- Args],\n",
             "[BinArgs]",
         )
     } else {
@@ -484,7 +484,7 @@ fn generate_boot_module(
          \x20   {{ok, _}} = application:ensure_all_started(beamtalk_workspace),\n\
          {root_package_line}\
          \x20   application:set_env(beamtalk_runtime, program_name,\n\
-         \x20       unicode:characters_to_binary(filename:basename(escript:script_name()))),\n\
+         \x20       filename:basename(beamtalk_native_text:argument(escript:script_name()))),\n\
          \x20   {{ok, _}} = beamtalk_workspace_sup:start_link(\n\
          \x20       #{{workspace_id => <<\"escript\">>, project_path => undefined,\n\
          \x20         mode => run, start_compiler => false,\n\
@@ -563,6 +563,7 @@ fn assemble_escript(
         .arg(boot_beam.as_str())
         .arg(boot_module)
         .arg(list.as_str())
+        .arg(beamtalk_process::erl::utf8_boot_flags())
         .status()
         .into_diagnostic()
         .wrap_err("Failed to run the escript builder (is Erlang/OTP installed?)")?;
@@ -603,18 +604,19 @@ fn set_executable(path: &Path) -> Result<()> {
 /// every application they need is in the archive or part of Erlang/OTP, and
 /// emits a shebang escript with the archive.
 const ESCRIPT_BUILDER: &str = r#"%% Generated escript builder — packs the listed files into the archive.
-main([OutFile, BootBeam, BootMod, ListFile]) ->
+%%! +fnu
+main([OutFile, BootBeam, BootMod, ListFile, Utf8Flags]) ->
     {ok, Entries} = file:consult(ListFile),
     check_applications([Source || {_, Source} <- Entries, filename:extension(Source) =:= ".app"]),
     Files = [{BootMod ++ ".beam", readf(BootBeam)}
              | [{Path, readf(Source)} || {Path, Source} <- Entries]],
-    EmuArgs = "-kernel standard_io_encoding unicode -escript main " ++ BootMod,
+    EmuArgs = Utf8Flags ++ " -escript main " ++ BootMod,
     case escript:create(OutFile, [shebang, {emu_args, EmuArgs}, {archive, Files, []}]) of
         ok -> halt(0);
         {error, Reason} -> fail("escript:create failed: ~tp", [Reason])
     end;
 main(_) ->
-    io:format(standard_error, "usage: builder OutFile BootBeam BootMod ListFile~n", []),
+    io:format(standard_error, "usage: builder OutFile BootBeam BootMod ListFile Utf8Flags~n", []),
     halt(2).
 
 %% An application that is neither bundled nor part of Erlang/OTP would only
@@ -773,7 +775,7 @@ mod tests {
             "{src}"
         );
         assert!(src.contains("['dep', 'gun']),"), "{src}");
-        assert!(src.contains("BinArgs = [unicode:characters_to_binary(A) || A <- Args]"));
+        assert!(src.contains("BinArgs = [beamtalk_native_text:argument(A) || A <- Args]"));
         assert!(src.contains("dispatch(ClassPid, 'main:', [BinArgs])"));
     }
 

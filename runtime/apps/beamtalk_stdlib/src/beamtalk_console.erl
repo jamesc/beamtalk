@@ -40,7 +40,8 @@ not `"abc"`.
 ## Text and bytes (BT-6597)
 
 Text is UTF-8: the node boots with `-kernel standard_io_encoding unicode`
-(BT-6585), so `print:` and friends write a `String` as UTF-8 and `readLine`
+(BT-6585; `+fnu` does the same for arguments, environment variables and file
+names, BT-6926), so `print:` and friends write a `String` as UTF-8 and `readLine`
 decodes UTF-8. A `Binary` handed to `print:` is *text*, so bytes that are not
 valid UTF-8 cannot go through it. `writeBytes:` is the byte path: it writes a
 `Binary` to stdout unchanged, whatever its bytes. It switches the device to
