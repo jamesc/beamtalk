@@ -72,12 +72,10 @@ dead processes.
 """.
 -spec is_beamtalk_actor(term()) -> boolean().
 is_beamtalk_actor(Pid) when is_pid(Pid) ->
-    case erlang:process_info(Pid, dictionary) of
-        {dictionary, Dict} when is_list(Dict) ->
-            lists:keymember('$beamtalk_actor', 1, Dict);
-        undefined ->
-            %% Process is dead
-            false
+    case beamtalk_process_dictionary:read(Pid, '$beamtalk_actor') of
+        {ok, _Class} -> true;
+        undefined -> false;
+        dead -> false
     end;
 is_beamtalk_actor(_) ->
     false.
@@ -440,7 +438,7 @@ registered_name_for_pid(Pid) when is_pid(Pid) ->
 %% `nil` wins as the single sentinel — see `registered_name_for_pid/1` above.
 %%
 %% A `native:` actor's backing gen_server (ADR 0056) has no marker; its class
-%% comes from the `'$initial_call'` fallback (`native_pid_class_candidates/1`,
+%% comes from the `'$initial_call'` fallback (`native_class_candidates/1`,
 %% BT-4657), so native actors also get a class label in the inspector and are
 %% resolvable via `named:` / `allRegistered`. (Process navigation still
 %% classifies via the marker-only `is_beamtalk_actor/1`.)
@@ -464,37 +462,20 @@ compiled actor (marker) or a `native:` actor with an unshared backing module,
 several classes for a `native:` actor whose backing module is shared, and `[]`
 for a non-Beamtalk process. Local-pid only; see
 `pid_class_candidates_remote_safe/1`.
+
+Reads the marker keys only (`beamtalk_actor_scan:info/1`), so the cost does not
+depend on the state of an actor that is running a method (BT-6848).
 """.
 -spec pid_class_candidates(pid()) -> [atom()].
 pid_class_candidates(Pid) ->
-    case erlang:process_info(Pid, dictionary) of
-        {dictionary, Dict} when is_list(Dict) ->
-            case lists:keyfind('$beamtalk_actor', 1, Dict) of
-                {'$beamtalk_actor', Class} when is_atom(Class) -> [Class];
-                _ -> native_pid_class_candidates(Dict)
-            end;
-        _ ->
-            []
-    end.
-
-%% BT-4657: a `native:` actor's hand-written backing gen_server (ADR 0056)
-%% never plants the `'$beamtalk_actor'` marker. Its classes are read from the
-%% process's `'$initial_call'` (`{BackingModule, init, 1}`, set by
-%% `proc_lib`) through the backing-module index. A backing module shared by
-%% several classes yields all of them (BT-4664).
--spec native_pid_class_candidates(list()) -> [atom()].
-native_pid_class_candidates(Dict) ->
-    case lists:keyfind('$initial_call', 1, Dict) of
-        {'$initial_call', InitialCall} -> native_class_candidates(InitialCall);
-        _ -> []
-    end.
+    [Class || {_Pid, Class, _StartedAt} <- beamtalk_actor_scan:info(Pid)].
 
 -doc """
 The live classes whose `native:` backing module (ADR 0056) is the module of a
 process's `'$initial_call'` (`{BackingModule, init, 1}`, set by `proc_lib`),
 or `[]` for any other initial call. Single implementation of the
-backing-module match: `pid_class_candidates/1` and `beamtalk_actor_scan`
-(ADR 0150) both call it with the `'$initial_call'` they read.
+backing-module match: `beamtalk_actor_scan` (ADR 0150), and through it
+`pid_class_candidates/1`, calls it with the `'$initial_call'` it reads.
 """.
 -spec native_class_candidates(term()) -> [atom()].
 native_class_candidates({Backing, init, 1}) when is_atom(Backing) ->
@@ -761,12 +742,7 @@ Local-only read of `Pid`'s start-time marker — the `erpc` target
 """.
 -spec started_at_from_dictionary(pid()) -> integer() | undefined.
 started_at_from_dictionary(Pid) ->
-    case erlang:process_info(Pid, dictionary) of
-        {dictionary, Dict} when is_list(Dict) ->
-            case lists:keyfind('$beamtalk_actor_started_at', 1, Dict) of
-                {'$beamtalk_actor_started_at', T} when is_integer(T) -> T;
-                _ -> undefined
-            end;
-        _ ->
-            undefined
+    case beamtalk_process_dictionary:read(Pid, '$beamtalk_actor_started_at') of
+        {ok, T} when is_integer(T) -> T;
+        _ -> undefined
     end.
