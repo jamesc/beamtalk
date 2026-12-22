@@ -120,9 +120,11 @@ so it runs for ALL spawn paths — direct, supervised, and named.
 
 A `native:` actor's facade module (ADR 0056) has no `init/1`. Its own
 `spawn/0,1`, and the paths above that are handed the facade (a supervised
-child, `spawnAs:`), all start `BackingModule:start_link/1` with exits trapped
-(`safe_start_native/4`, BT-4577, BT-6743), through `safe_spawn_linked/2` or
-`safe_spawn_named/5`. There is no Beamtalk `initialize` to await.
+child, `spawnAs:`, a remote `spawnOn:`), all start
+`BackingModule:start_link/1` with exits trapped (`safe_start_native/4`,
+BT-4577, BT-6743), through `safe_spawn_linked/2`, `safe_spawn_named/5` or, for
+an unlinked anonymous start, `safe_spawn/2` (BT-6753). There is no Beamtalk
+`initialize` to await.
 
 unnamed `Module:spawn/0,1` (via `beamtalk_actor:safe_spawn/2`)
 spawns unlinked in the common case — the caller (which can be a class
@@ -539,6 +541,10 @@ send-and-receive), the key is still visible here. When it is set, this
 delegates to `safe_spawn_linked/2` instead, staying linked exactly like
 `safe_spawn_named/5` already does for the named-child case.
 
+A `native:` class's facade module has no `init/1`: its backing module is
+started instead, unlinked too (BT-6753). Only a remote spawn hands this
+function a facade; the facade's own `spawn` calls `safe_spawn_linked/2`.
+
 This consolidates the await_initialize logic so generated spawn
 functions stay simple.
 """.
@@ -548,12 +554,18 @@ safe_spawn(Module, InitArgs) ->
         true ->
             safe_spawn_linked(Module, InitArgs);
         _ ->
-            %% start_monitor (not start + monitor): the monitor must exist before
-            %% the actor can possibly die, or a fast-failing initialize reports
-            %% `noproc` instead of its real stop reason (BT-3677).
-            case beamtalk_actor_start:start_monitor_and_await(Module, InitArgs, release) of
-                {ok, {Pid, _ReleasedRef}} -> {ok, Pid};
-                {error, Reason} -> {error, Reason}
+            case beamtalk_actor_start:native_backing_module(Module) of
+                none ->
+                    %% start_monitor (not start + monitor): the monitor must
+                    %% exist before the actor can possibly die, or a
+                    %% fast-failing initialize reports `noproc` instead of its
+                    %% real stop reason (BT-3677).
+                    case beamtalk_actor_start:start_monitor_and_await(Module, InitArgs, release) of
+                        {ok, {Pid, _ReleasedRef}} -> {ok, Pid};
+                        {error, Reason} -> {error, Reason}
+                    end;
+                Backing ->
+                    beamtalk_actor_start:safe_start_native(Backing, InitArgs, none, unlinked)
             end
     end.
 

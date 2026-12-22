@@ -12,9 +12,8 @@ use super::{
     StateDeclaration, TypeAliasDefinition, TypeAnnotation, TypeParamDecl, break_, concat, docvec,
     fill, fits_within, group, if_broken, join_docs, leading_ends_with_orphaned_doc_comment, leaf,
     line, nest, nil, statement_expression_docs, unparse_comment,
-    unparse_comment_attachment_leading, unparse_doc_comment, unparse_expression,
-    unparse_expression_statement, unparse_literal, unparse_literal_at,
-    unparse_method_signature_doc_with, unparse_selector_and_params_with, unparse_type_annotation,
+    unparse_comment_attachment_leading, unparse_declaration_signature, unparse_doc_comment,
+    unparse_expression, unparse_expression_statement, unparse_literal, unparse_literal_at,
     unparse_type_annotation_wrapping, value_with_separator,
 };
 
@@ -651,22 +650,16 @@ fn unparse_protocol_method_signature(
     // The signature itself (BT-6372): like a method header, the keyword parts
     // are separated by a break and the later ones are indented two levels
     // (BT-6374), so a signature that does not fit puts each part on its own
-    // line with the return type after the last. The optional prefix (e.g. `class `) appears
+    // line with the return type after the last, or below it (BT-6668). The optional prefix (e.g. `class `) appears
     // on the signature line, after doc comments, and counts toward the width.
     let prefix_doc = prefix.map_or_else(nil, Document::Str);
-    let selector_and_params =
-        unparse_selector_and_params_with(&sig.selector, &sig.parameters, &break_("", " "));
-    let return_type = sig
-        .return_type
-        .as_ref()
-        .map_or_else(nil, |ret| docvec![" -> ", unparse_type_annotation(ret)]);
-    docs.push(group(docvec![
-        prefix_doc,
-        nest(
-            METHOD_HEADER_CONTINUATION_INDENT,
-            docvec![selector_and_params, return_type]
-        )
-    ]));
+    let signature = unparse_declaration_signature(
+        &sig.selector,
+        &sig.parameters,
+        sig.return_type.as_ref(),
+        METHOD_HEADER_CONTINUATION_INDENT,
+    );
+    docs.push(group(docvec![prefix_doc, signature]));
 
     concat(docs)
 }
@@ -898,7 +891,7 @@ const METHOD_HEADER_CONTINUATION_INDENT: isize = 4;
 /// Builds the method signature (selector + parameters + return type + arrow).
 ///
 /// Delegates the selector/parameters/return-type portion to
-/// [`unparse_method_display_signature_doc`] and adds the declaration-only
+/// [`unparse_declaration_signature`] and adds the declaration-only
 /// wrapping: `sealed `/`internal ` prefixes and the trailing ` =>`.
 fn unparse_method_signature(method: &MethodDefinition) -> Document<'static> {
     let sealed = if method.is_sealed {
@@ -917,9 +910,11 @@ fn unparse_method_signature(method: &MethodDefinition) -> Document<'static> {
     // parts are indented two levels under the method, so a header that does
     // not fit puts each part on its own line, `=>` ending the last. The
     // enclosing group (see `unparse_method_definition_inner`) decides.
-    let signature = nest(
+    let signature = unparse_declaration_signature(
+        &method.selector,
+        &method.parameters,
+        method.return_type.as_ref(),
         METHOD_HEADER_CONTINUATION_INDENT,
-        unparse_method_signature_doc_with(method, &break_("", " ")),
     );
 
     docvec![
@@ -995,7 +990,7 @@ pub(crate) fn unparse_state_declaration(state: &StateDeclaration) -> Document<'s
 
     if let Some(ty) = &state.type_annotation {
         decl.push(Document::Str(" :: "));
-        decl.push(unparse_type_annotation(ty));
+        decl.push(group(unparse_type_annotation_wrapping(ty)));
     }
 
     if let Some(default) = &state.default_value {
@@ -1035,7 +1030,7 @@ fn unparse_protocol_use(use_line: &ProtocolUse) -> Document<'static> {
             if i > 0 {
                 decl.push(Document::Str(", "));
             }
-            decl.push(unparse_type_annotation(ta));
+            decl.push(unparse_type_annotation_wrapping(ta));
         }
         decl.push(Document::Str(")"));
     }
