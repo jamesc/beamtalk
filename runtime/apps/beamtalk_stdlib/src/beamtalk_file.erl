@@ -86,7 +86,7 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
 -ifdef(TEST).
 %% Expose the posix-failure classifier for EUnit (BT-3970): `eacces` cannot be
 %% provoked portably from a test that may run as root.
--export([file_error/5, 'open:do:'/2, 'open:mode:'/2]).
+-export([file_error/5, 'open:do:'/2, 'open:mode:'/2, name_bytes/2]).
 -endif.
 
 %% Entry points for (Erlang beamtalk_file) dispatch
@@ -896,13 +896,21 @@ entry_failures() ->
         {eacces, permission_denied, <<"Check directory permissions">>}
     ].
 
--doc """
-A file name as `file` answers it (a charlist, or a binary when it is not valid
-in the file name encoding) as bytes.
-""".
+-doc "`name_bytes/2` under this node's file name encoding.".
 -spec name_bytes(file:filename_all()) -> binary().
-name_bytes(Name) when is_binary(Name) -> Name;
-name_bytes(Name) -> unicode:characters_to_binary(Name).
+name_bytes(Name) ->
+    name_bytes(Name, file:native_name_encoding()).
+
+-doc """
+The bytes on disk of a file name as `file` answers it.
+
+A binary is a raw name already. A charlist holds characters in `utf8` mode, and
+one character per byte in `latin1` mode (a node started under `LANG=C`).
+""".
+-spec name_bytes(file:filename_all(), latin1 | utf8) -> binary().
+name_bytes(Name, _Encoding) when is_binary(Name) -> Name;
+name_bytes(Name, latin1) -> list_to_binary(Name);
+name_bytes(Name, utf8) -> unicode:characters_to_binary(Name).
 
 -doc "A `parse_error` Result for file system text that is not valid UTF-8.".
 -spec encoding_error_result(atom(), binary(), map()) -> beamtalk_result:t().
