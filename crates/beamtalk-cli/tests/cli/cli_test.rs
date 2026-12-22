@@ -767,3 +767,119 @@ fn test_without_profile_prints_no_table() {
         .stdout(contains("Profile: ").not())
         .stdout(contains("Pinger>>ping").not());
 }
+
+/// Writes `source`, with the licence header, to `path` under `root`.
+fn write_bt(root: &std::path::Path, path: &str, source: &str) {
+    let path = root.join(path);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        path,
+        format!(
+            "// Copyright 2026 James Casey\n// SPDX-License-Identifier: Apache-2.0\n\n{source}"
+        ),
+    )
+    .unwrap();
+}
+
+/// A fixture project whose test classes reach `TestCase` through shared base
+/// classes declared in other test files (BT-6694). `aleaf_test.bt` sorts before
+/// its base.
+fn base_class_project() -> tempfile::TempDir {
+    let project = cli_common::fixture_project();
+    let root = project.path();
+    std::fs::remove_file(root.join("test/GreeterTest.bt")).unwrap();
+    write_bt(
+        root,
+        "test/aleaf_test.bt",
+        "ZBaseTest subclass: ALeafTest\n  testLeaf => self assert: self helper equals: 7\n",
+    );
+    write_bt(
+        root,
+        "test/zbase_test.bt",
+        "TestCase subclass: ZBaseTest\n  helper => 7\n  testBase => self assert: true\n",
+    );
+    // A base with only helpers, an intermediate one, and a leaf below them.
+    write_bt(
+        root,
+        "test/support/bare_base_test.bt",
+        "TestCase subclass: BareBaseTest\n  field: n = 3\n  helper => self.n\n",
+    );
+    write_bt(
+        root,
+        "test/support/bare_mid_test.bt",
+        "BareBaseTest subclass: BareMidTest\n  twice => self helper * 2\n",
+    );
+    write_bt(
+        root,
+        "test/sub/bare_leaf_test.bt",
+        "BareMidTest subclass: BareLeafTest\n  testBare => self assert: self twice equals: 6\n",
+    );
+    project
+}
+
+#[test]
+fn test_runs_subclass_of_base_class_in_another_test_file() {
+    let project = base_class_project();
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .args(["test"])
+        .assert()
+        .success()
+        // ALeafTest runs its own test and the inherited one; the bases holding
+        // only helpers are not run.
+        .stdout(contains("ALeafTest: 2 tests, 2 passed"))
+        .stdout(contains("ZBaseTest: 1 tests, 1 passed"))
+        .stdout(contains("BareLeafTest: 1 tests, 1 passed"))
+        .stdout(contains("BareBaseTest").not())
+        .stdout(contains("BareMidTest").not())
+        .stdout(contains("4 tests, 4 passed, 0 failed"));
+}
+
+#[test]
+fn test_scoped_run_loads_base_classes_from_other_test_files() {
+    let project = base_class_project();
+    for (path, expected) in [
+        ("test/aleaf_test.bt", "2 tests, 2 passed, 0 failed"),
+        ("test/sub", "1 tests, 1 passed, 0 failed"),
+    ] {
+        cli_common::beamtalk()
+            .current_dir(project.path())
+            .args(["test", path])
+            .assert()
+            .success()
+            .stdout(contains(expected));
+    }
+}
+
+#[test]
+fn test_runs_subclass_of_dependency_test_base_class() {
+    let dir = tempfile::tempdir().unwrap();
+    write_bt(
+        dir.path(),
+        "dep/src/DepBase.bt",
+        "TestCase subclass: DepBase\n  testInherited => self assert: true\n",
+    );
+    std::fs::write(
+        dir.path().join("dep/beamtalk.toml"),
+        "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    write_bt(
+        dir.path(),
+        "app/test/FromDepTest.bt",
+        "DepBase subclass: FromDepTest\n  testOwn => self assert: true\n",
+    );
+    std::fs::write(
+        dir.path().join("app/beamtalk.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n\
+         [dependencies]\ndep = { path = \"../dep\" }\n",
+    )
+    .unwrap();
+
+    cli_common::beamtalk()
+        .current_dir(dir.path().join("app"))
+        .args(["test"])
+        .assert()
+        .success()
+        .stdout(contains("FromDepTest: 2 tests, 2 passed"));
+}
