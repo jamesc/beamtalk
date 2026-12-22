@@ -135,8 +135,8 @@ sealed typed Object subclass: File native: beamtalk_file
   ///
   /// To do this the file is first written in a private directory
   /// (`.bt-new.<random>`) beside `path`, given its permissions, and then linked
-  /// to `path` in one step. If the system stops in between, that directory is
-  /// left behind.
+  /// to `path` in one step. If the system stops or the calling process is
+  /// killed in between, that directory is left behind.
   ///
   /// Linux and macOS: a file system without permissions or without hard links
   /// (FAT, some network shares) answers `Result error:` with kind
@@ -407,7 +407,8 @@ sealed typed Object subclass: File native: beamtalk_file
   /// `File info:` answers the current one. A symbolic link is followed.
   ///
   /// Returns `Result ok: nil` when every bit was set. Returns `Result error:`
-  /// with kind `file_not_found`, `permission_denied` (the file is not yours),
+  /// with kind `file_not_found`, `permission_denied` (the file is not yours, or
+  /// the file system lets nobody change it),
   /// `argument_error` (not from 0 to `8r7777`), or `unsupported` when the
   /// system cannot apply the mode, and then the `#actualMode` detail, if
   /// present, is what the file has now.

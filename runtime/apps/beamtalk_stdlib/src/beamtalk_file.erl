@@ -109,6 +109,8 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
 -export([file_error/5, 'open:do:'/2, 'open:mode:'/2]).
 %% The Windows answers, on any platform.
 -export([create_with_mode/5, set_mode/4, sync_directory/2]).
+%% The answers of a file system without modes or hard links.
+-export([staging_error/4, set_mode_error/3]).
 -endif.
 
 %% Entry points for (Erlang beamtalk_file) dispatch
@@ -125,6 +127,8 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
 -define(S_ISGID, 8#2000).
 %% Every bit `chmod` sets: rwx for owner, group and others, setuid, setgid, sticky.
 -define(PERMISSION_BITS, 8#7777).
+%% How a file system says that it has no such operation.
+-define(UNSUPPORTED_REASONS, [enotsup, eopnotsupp, enosys]).
 
 %%% ============================================================================
 %%% Public API (called directly by codegen)
@@ -458,26 +462,28 @@ link_with_mode(Selector, Path, Contents, Mode, Dir, Staged) ->
         ok ?= link_new(Staged, Path),
         beamtalk_result:from_tagged_tuple({ok, nil})
     else
-        {error, {mode_not_applied, Actual}} ->
-            mode_not_applied_error(Selector, Path, Mode, Actual);
-        {error, {link, Reason}} when
-            Reason =:= eperm; Reason =:= enotsup; Reason =:= eopnotsupp; Reason =:= enosys
-        ->
-            file_error_result(
-                Selector,
-                path_detail(Path),
-                Reason,
-                [
-                    {Reason, unsupported,
-                        <<"Creating a file with a mode needs a file system with hard links">>}
-                ],
-                undefined
-            );
-        {error, {link, Reason}} ->
-            new_file_error(Selector, Path, Reason);
-        {error, Reason} ->
-            new_file_error(Selector, Path, Reason)
+        {error, Reason} -> staging_error(Selector, Path, Mode, Reason)
     end.
+
+-doc """
+The error for a step of `link_with_mode/6`. Its files are the caller's own, so
+an `eperm` there is the file system's: it has no modes or no hard links.
+""".
+-spec staging_error(atom(), binary(), non_neg_integer(), term()) -> beamtalk_result:t().
+staging_error(Selector, Path, Mode, {mode_not_applied, Actual}) ->
+    mode_not_applied_error(Selector, Path, Mode, Actual);
+staging_error(Selector, Path, _Mode, {Step, Reason}) when Step =:= chmod; Step =:= link ->
+    case Reason =:= eperm orelse lists:member(Reason, ?UNSUPPORTED_REASONS) of
+        true ->
+            Hint = <<"A mode needs a file system with permissions and hard links">>,
+            file_error_result(
+                Selector, path_detail(Path), Reason, [{Reason, unsupported, Hint}], undefined
+            );
+        false ->
+            new_file_error(Selector, Path, Reason)
+    end;
+staging_error(Selector, Path, _Mode, Reason) ->
+    new_file_error(Selector, Path, Reason).
 
 %% Keeps an inherited setgid bit: on Linux it is what gives the new file the
 %% group of the directory it ends up in.
@@ -558,18 +564,26 @@ set_mode(Os, Selector, Path, Mode) ->
             mode_not_applied_error(Selector, Path, Mode, Actual);
         {error, #beamtalk_error{}} = Refused ->
             beamtalk_result:from_tagged_tuple(Refused);
+        {error, {chmod, Reason}} ->
+            set_mode_error(Selector, Path, Reason);
         {error, Reason} ->
-            file_error_result(
-                Selector,
-                path_detail(Path),
-                Reason,
-                [
-                    {eperm, permission_denied, <<"Only the owner may change the mode">>}
-                    | entry_failures()
-                ],
-                undefined
-            )
+            set_mode_error(Selector, Path, Reason)
     end.
+
+-spec set_mode_error(atom(), binary(), term()) -> beamtalk_result:t().
+set_mode_error(Selector, Path, Reason) ->
+    Unsupported = <<"This file system has no permissions to set">>,
+    file_error_result(
+        Selector,
+        path_detail(Path),
+        Reason,
+        [
+            {eperm, permission_denied,
+                <<"Only the owner may change the mode, and some file systems let nobody">>}
+            | [{R, unsupported, Unsupported} || R <- ?UNSUPPORTED_REASONS]
+        ] ++ entry_failures(),
+        undefined
+    ).
 
 -spec mode_argument(atom(), term()) -> integer().
 mode_argument(_Selector, Mode) when is_integer(Mode) ->
@@ -609,15 +623,19 @@ Set the mode and read it back. A system may drop bits and still answer `ok`: a
 FAT mount has no modes, and setgid is cleared for a group the caller is not in.
 """.
 -spec apply_mode(binary(), non_neg_integer()) ->
-    ok | {error, {mode_not_applied, non_neg_integer()} | term()}.
+    ok | {error, {mode_not_applied, non_neg_integer()} | {chmod, term()} | term()}.
 apply_mode(Path, Mode) ->
-    maybe
-        ok ?= file:change_mode(Path, Mode),
-        {ok, #file_info{mode = Actual0}} ?= file:read_file_info(Path),
-        case Actual0 band ?PERMISSION_BITS of
-            Mode -> ok;
-            Actual -> {error, {mode_not_applied, Actual}}
-        end
+    case file:change_mode(Path, Mode) of
+        ok ->
+            case file:read_file_info(Path) of
+                {ok, #file_info{mode = Actual}} when Actual band ?PERMISSION_BITS =:= Mode -> ok;
+                {ok, #file_info{mode = Actual}} ->
+                    {error, {mode_not_applied, Actual band ?PERMISSION_BITS}};
+                {error, _} = Error ->
+                    Error
+            end;
+        {error, Reason} ->
+            {error, {chmod, Reason}}
     end.
 
 -spec mode_not_applied_error(atom(), binary(), non_neg_integer(), non_neg_integer()) ->

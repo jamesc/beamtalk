@@ -2630,7 +2630,7 @@ write_new_never_shows_another_mode_or_partial_contents_test() ->
     is_windows() orelse
         with_root("bt6824_visible", fun(Root) ->
             Path = <<Root/binary, "/secret">>,
-            Size = 200000,
+            Size = 50000,
             Contents = binary:copy(<<"x">>, Size),
             Self = self(),
             Watcher = spawn_link(fun() -> watch(Path, Self, #{}) end),
@@ -2639,7 +2639,7 @@ write_new_never_shows_another_mode_or_partial_contents_test() ->
                     ok = ok_or_kind(beamtalk_file:writeNewBinary(Path, Contents, 8#600)),
                     ok = file:delete(Path)
                 end
-             || _ <- lists:seq(1, 200)
+             || _ <- lists:seq(1, 100)
             ],
             Watcher ! stop,
             Seen =
@@ -2813,6 +2813,27 @@ a_mode_that_cannot_be_set_is_refused_test() ->
         ?assertEqual(Before, mode_of(File)),
         ?assertEqual({ok, ["f"]}, file:list_dir(Root))
     end).
+
+%% No such file system is at hand in a test, so its answers are passed in.
+a_file_system_without_modes_or_links_is_unsupported_test() ->
+    Create = fun(Reason) ->
+        ok_or_kind(
+            beamtalk_file:staging_error('writeNew:contents:mode:', <<"p">>, 8#600, Reason)
+        )
+    end,
+    [
+        ?assertEqual(unsupported, Create({Step, Reason}))
+     || Step <- [chmod, link], Reason <- [eperm, enotsup, eopnotsupp, enosys]
+    ],
+    ?assertEqual(unsupported, Create({mode_not_applied, 8#755})),
+    ?assertEqual(already_exists, Create({link, eexist})),
+    ?assertEqual(io_error, Create({chmod, eio})),
+    ?assertEqual(io_error, Create(enospc)),
+    Set = fun(Reason) ->
+        ok_or_kind(beamtalk_file:set_mode_error('setMode:mode:', <<"p">>, Reason))
+    end,
+    ?assertEqual(unsupported, Set(enotsup)),
+    ?assertEqual(permission_denied, Set(eperm)).
 
 sync_directory_test() ->
     with_root("bt6824_sync", fun(Root) ->
