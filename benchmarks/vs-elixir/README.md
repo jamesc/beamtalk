@@ -597,6 +597,12 @@ side, main → PR. Rows not listed did not move.
   after: 8b with a raise 2425 red / 22,970 w / 183 µs → **123 / 171 /
   5.0 µs** (Elixir 13.1 / 36 / 0.6 µs). 8a without a raise is unchanged at
   21.1 / 21.
+- **BT-6688** memoises the `on:do:` class match in the derived cache and copies
+  the caught stacktrace only when a frame holds arguments (7 rounds,
+  `results/bench-bt6688-before.md`, `results/bench-bt6688-after.md`). Beamtalk
+  side, before → after: 8b with a raise 69 calls / 107 red / 836 w / 3.2 µs →
+  **25 / 35 / 148 / 1.0 µs** (Elixir 11 / 13.1 / 36 / 0.2 µs on that machine).
+  8a without a raise is unchanged.
 - **BT-4113 (#4656)** makes the actor dispatch telemetry events opt-in
   (the always-on `{Class, Selector}` aggregates are recorded directly), passes
   the class with the send, drops the liveness pre-check and empty context

@@ -114,7 +114,30 @@ impl TypeChecker {
             TypeAnnotation::SelfType { .. } => {
                 type_resolver::receiver_type_for_class(class_name, hierarchy)
             }
-            TypeAnnotation::SelfClass { .. } => return,
+            TypeAnnotation::SelfClass { .. } => {
+                self.check_self_class_return(method, body_type, class_name, hierarchy, site);
+                return;
+            }
+            // Inside the declaring method, `Self(T1, …)` is the declaring
+            // class re-parameterised (`Collection(R)`), `R` a rigid
+            // method-local variable: every receiver's resolution is
+            // assignable to it.
+            TypeAnnotation::SelfApplied { arguments, span } => {
+                let declaring = TypeAnnotation::generic(
+                    crate::ast::Identifier::new(class_name.clone(), *span),
+                    arguments.clone(),
+                    *span,
+                );
+                let (expected, deps) = type_resolver::resolve_type_annotation_with_alias_deps_in(
+                    &declaring,
+                    &type_resolver::SubstitutionMap::new(),
+                    None,
+                    self.alias_registry.as_deref(),
+                    Some(hierarchy),
+                );
+                self.referenced_aliases.extend(deps);
+                expected
+            }
             _ => {
                 // ADR 0108 hot-reload re-check trigger: a declared
                 // `-> RestartStrategy` return type is an annotation site too
@@ -402,6 +425,47 @@ impl TypeChecker {
     /// which keeps return checking's unknown-class escape). A declared
     /// `P class` the class misses gets the ADR 0144 conformance wording with
     /// the missing selectors. A `Dynamic` declared return accepts anything.
+    /// `-> Self class` promises the receiver's own class object: a body
+    /// answering another class's (`species -> Self class => List` on a
+    /// class that is not a `List`) is an error, since a subclass's receiver
+    /// gets the wrong class back. The class itself or a subclass of it fits;
+    /// a body that is not a known class object is not judged here.
+    fn check_self_class_return(
+        &mut self,
+        method: &crate::ast::MethodDefinition,
+        body_type: &InferredType,
+        class_name: &EcoString,
+        hierarchy: &ClassHierarchy,
+        site: ReturnSite,
+    ) {
+        let InferredType::Meta {
+            class_name: answered,
+            ..
+        } = body_type
+        else {
+            return;
+        };
+        if !hierarchy.has_class(answered)
+            || !hierarchy.has_class(class_name)
+            || hierarchy.is_subclass_of(answered, class_name)
+        {
+            return;
+        }
+        let selector = method.selector.name();
+        let actual = format!("{answered} class");
+        self.diagnostics.push(
+            Diagnostic::error(
+                site.message(&selector, class_name, "Self class", &actual),
+                site.span(method),
+            )
+            .with_hint(format!(
+                "`-> Self class` answers the receiver's own class or a subclass of it; \
+                 declare `-> {answered} class` to answer `{answered}`"
+            ))
+            .with_category(DiagnosticCategory::Type),
+        );
+    }
+
     fn check_class_object_return(
         &mut self,
         method: &crate::ast::MethodDefinition,
