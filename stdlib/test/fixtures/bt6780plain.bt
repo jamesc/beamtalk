@@ -1,0 +1,5 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6780: has no `class a:` of its own, so the generated one answers.
+Bt6780Base subclass: Bt6780Plain
