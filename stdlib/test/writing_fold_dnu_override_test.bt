@@ -11,6 +11,10 @@
 
 TestCase subclass: WritingFoldDnuOverrideTest
 
+  // BT-6776: one test walks every loaded class, so it must not overlap a test
+  // that removes one: a removed class raises `class_not_found` when asked.
+  class serial -> Boolean => true
+
   writingCollect: r =>
     n := 0
     r collect: [:e | n := n + 1]
