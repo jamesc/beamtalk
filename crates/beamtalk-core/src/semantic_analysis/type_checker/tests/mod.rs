@@ -153,6 +153,7 @@ mod nil_type_match_exhaustiveness;
 mod on_do_and_if_not_nil;
 mod protocol;
 mod result_and_type_args;
+mod self_applied;
 mod self_class;
 mod self_type;
 mod sendability_checking;

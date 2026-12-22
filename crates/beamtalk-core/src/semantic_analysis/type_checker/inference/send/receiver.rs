@@ -17,6 +17,7 @@ use crate::construct_descriptors::Construct;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType, MethodInfo};
 use crate::semantic_analysis::protocol_registry::ProtocolMethodRequirement;
 use crate::semantic_analysis::receiver_knowledge;
+use crate::semantic_analysis::type_checker::inference::generics::SelfAppliedTarget;
 use crate::semantic_analysis::type_checker::known_remote;
 use crate::semantic_analysis::type_checker::narrowing::extract::extract_variable_name;
 use crate::semantic_analysis::type_checker::narrowing::facts::{CondFacts, Facts, FactsCtx};
@@ -1706,6 +1707,30 @@ impl TypeChecker {
             self.alias_registry.as_deref(),
         );
 
+        if let DeclaredType::SelfApplied(arguments) = ret_ty {
+            let merged =
+                type_resolver::merge_substitutions(&subst, &method_subst, Some(site.nested_self));
+            let resolved: Vec<InferredType> = arguments
+                .iter()
+                .map(|arg| {
+                    match self.resolution_context(hierarchy).resolve_declared_type(
+                        arg,
+                        &merged,
+                        self.protocol_registry.as_deref(),
+                        TypeStringContext::Substitution,
+                    ) {
+                        // A method-local parameter no argument bound (an
+                        // untyped block): unknown, so `Foo(Dynamic)`.
+                        InferredType::TypeVar { .. } => {
+                            InferredType::Dynamic(DynamicReason::Unknown)
+                        }
+                        other => other,
+                    }
+                })
+                .collect();
+            return Self::self_applied_return(hierarchy, site, &method.defined_in, resolved);
+        }
+
         // Substitute when there are type args, method-local params, or a
         // `Self` nested inside a generic/union that must become the receiver
         // type (with its type args, via the reserved `Self` key).
@@ -1741,6 +1766,60 @@ impl TypeChecker {
             self.protocol_registry.as_deref(),
             TypeStringContext::Declared,
         )
+    }
+
+    /// The type a `-> Self(T1, …, Tn)` declared on `declaring_class` gives
+    /// for the receiver `site`, the `Ti` already resolved to `arguments`:
+    /// the receiver's class with the declaring class's parameters replaced
+    /// where they land, the bare receiver for an unparameterised one, or the
+    /// declaring class re-parameterised (see [`SelfAppliedTarget`]).
+    fn self_applied_return(
+        hierarchy: &ClassHierarchy,
+        site: &ReturnSite<'_>,
+        declaring_class: &EcoString,
+        arguments: Vec<InferredType>,
+    ) -> InferredType {
+        let provenance = crate::semantic_analysis::type_checker::TypeProvenance::Substituted(
+            crate::source_analysis::Span::default(),
+        );
+        match Self::self_applied_target(hierarchy, site.subst_class, declaring_class) {
+            SelfAppliedTarget::Receiver(positions) => {
+                let class_name = match &site.self_ty {
+                    InferredType::Known { class_name, .. } => class_name.clone(),
+                    _ => EcoString::from(site.subst_class),
+                };
+                let arity = hierarchy
+                    .get_class(site.subst_class)
+                    .map_or(0, |info| info.type_params.len());
+                let mut type_args: Vec<InferredType> = (0..arity)
+                    .map(|i| {
+                        site.type_args
+                            .get(i)
+                            .cloned()
+                            .unwrap_or(InferredType::Dynamic(DynamicReason::Unknown))
+                    })
+                    .collect();
+                for (j, position) in positions.into_iter().enumerate() {
+                    if let Some(slot) = type_args.get_mut(position) {
+                        *slot = arguments
+                            .get(j)
+                            .cloned()
+                            .unwrap_or(InferredType::Dynamic(DynamicReason::Unknown));
+                    }
+                }
+                InferredType::Known {
+                    class_name,
+                    type_args,
+                    provenance,
+                }
+            }
+            SelfAppliedTarget::Raw => site.self_ty.clone(),
+            SelfAppliedTarget::Declaring => InferredType::Known {
+                class_name: declaring_class.clone(),
+                type_args: arguments,
+                provenance,
+            },
+        }
     }
 
     /// A protocol `class` requirement's declared parameter types, with any

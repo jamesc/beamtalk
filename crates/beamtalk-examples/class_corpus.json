@@ -686,8 +686,6 @@
       "do:",
       "asArray",
       "collect:",
-      "parallelCollect:",
-      "parallelCollect:maxConcurrency:",
       "select:",
       "inject:into:",
       "reversed",
@@ -750,16 +748,6 @@
         "selector": "collect:",
         "signature": "collect: block",
         "doc": "Map a block over the array, returning a new Array.\n\n## Examples\n```beamtalk\n#[1, 2, 3] collect: [:x | x * 2]   // => #[2, 4, 6]\n```"
-      },
-      {
-        "selector": "parallelCollect:",
-        "signature": "parallelCollect: block",
-        "doc": "Like `collect:`, but evaluates `block` for every element concurrently.\n\nOverrides `Collection>>parallelCollect:` so the result is typed\n`Array(R)`, the block's result type, exactly as `collect:` is.\n\n## Examples\n```beamtalk\n#[1, 2, 3] parallelCollect: [:x | x * 2]  // => #[2, 4, 6]\n```"
-      },
-      {
-        "selector": "parallelCollect:maxConcurrency:",
-        "signature": "parallelCollect: block maxConcurrency: maxConcurrency",
-        "doc": "Like `parallelCollect:`, but bounds concurrency to `maxConcurrency`.\n\nOverrides `Collection>>parallelCollect:maxConcurrency:` for the same\ntyping reason as `parallelCollect:`.\n\n## Examples\n```beamtalk\n#[1, 2, 3] parallelCollect: [:x | x * 2] maxConcurrency: 2  // => #[2, 4, 6]\n```"
       },
       {
         "selector": "select:",
@@ -2433,7 +2421,7 @@
       {
         "selector": "collect:",
         "signature": "collect: block",
-        "doc": "Collect results of evaluating `block` on each element.\n\nReturns a collection of the same type as the receiver (species pattern).\nBuilds the result in reverse using `addFirst:` then converts via `species withAll:`.\n\n## Examples\n```beamtalk\n#(1, 2, 3) collect: [:x | x * 2]  // => #(2, 4, 6)\n```"
+        "doc": "Collect results of evaluating `block` on each element.\n\nReturns a collection of the same type as the receiver (species pattern),\ntyped `Self(R)`: the receiver's class with the block's result type as\nits element type, so a `List(Integer)` mapped to strings is a\n`List(String)`. Builds the result in reverse using `addFirst:` then\nconverts via `species withAll:`.\n\n## Examples\n```beamtalk\n#(1, 2, 3) collect: [:x | x * 2]  // => #(2, 4, 6)\n```"
       },
       {
         "selector": "parallelCollect:",
@@ -5043,8 +5031,6 @@
       "do:",
       "asList",
       "collect:",
-      "parallelCollect:",
-      "parallelCollect:maxConcurrency:",
       "select:",
       "reject:",
       "inject:into:",
@@ -5159,16 +5145,6 @@
         "selector": "collect:",
         "signature": "collect: block",
         "doc": "Collect results of evaluating `block` on each element.\n\n## Examples\n```beamtalk\n#(1, 2, 3) collect: [:x | x * 2]   // => #(2, 4, 6)\n```"
-      },
-      {
-        "selector": "parallelCollect:",
-        "signature": "parallelCollect: block",
-        "doc": "Like `collect:`, but evaluates `block` for every element concurrently.\n\nOverrides `Collection>>parallelCollect:` so the result is typed\n`List(R)`, the block's result type, exactly as `collect:` is.\n\n## Examples\n```beamtalk\n#(1, 2, 3) parallelCollect: [:x | x * 2]  // => #(2, 4, 6)\n```"
-      },
-      {
-        "selector": "parallelCollect:maxConcurrency:",
-        "signature": "parallelCollect: block maxConcurrency: maxConcurrency",
-        "doc": "Like `parallelCollect:`, but bounds concurrency to `maxConcurrency`.\n\nOverrides `Collection>>parallelCollect:maxConcurrency:` for the same\ntyping reason as `parallelCollect:`.\n\n## Examples\n```beamtalk\n#(1, 2, 3) parallelCollect: [:x | x * 2] maxConcurrency: 2  // => #(2, 4, 6)\n```"
       },
       {
         "selector": "select:",

@@ -1300,6 +1300,22 @@ pub enum TypeAnnotation {
         /// Source location.
         span: Span,
     },
+    /// `Self(T1, …, Tn)` — the receiver's class with the *declaring* class's
+    /// type parameters replaced, positionally, by `T1…Tn`.
+    ///
+    /// Only valid as the whole of a method's return type. Resolved at call
+    /// sites through the inheritance substitution (ADR 0068 Phase 1b): the
+    /// receiver's own parameters that the declaring class's parameters land
+    /// in are replaced, the rest keep their arguments.
+    ///
+    /// Example: `collect: block :: Block(E, R) -> Self(R)`
+    SelfApplied {
+        /// The type arguments, positional against the declaring class's
+        /// type parameters.
+        arguments: Vec<TypeAnnotation>,
+        /// Source location of the whole `Self( … )` form.
+        span: Span,
+    },
     /// The `<ClassName> class` metatype — resolves to the metaclass of a specific class.
     ///
     /// Denotes a class object whose instance protocol is the class-side of `class_name`
@@ -1395,6 +1411,7 @@ impl TypeAnnotation {
             | Self::Intersection { span, .. }
             | Self::SelfType { span }
             | Self::SelfClass { span }
+            | Self::SelfApplied { span, .. }
             | Self::ClassOf { span, .. }
             | Self::Shape { span, .. } => *span,
         }
@@ -1419,6 +1436,7 @@ impl TypeAnnotation {
             | Self::Intersection { span: s, .. }
             | Self::SelfType { span: s }
             | Self::SelfClass { span: s }
+            | Self::SelfApplied { span: s, .. }
             | Self::ClassOf { span: s, .. }
             | Self::Shape { span: s, .. } => *s = span,
         }
@@ -1557,6 +1575,17 @@ impl TypeAnnotation {
             }
             Self::SelfType { .. } => "Self".into(),
             Self::SelfClass { .. } => "Self class".into(),
+            Self::SelfApplied { arguments, .. } => {
+                let mut result = EcoString::from("Self(");
+                for (i, ty) in arguments.iter().enumerate() {
+                    if i > 0 {
+                        result.push_str(", ");
+                    }
+                    result.push_str(&ty.type_name());
+                }
+                result.push(')');
+                result
+            }
             Self::ClassOf { class_name, .. } => eco_format!("{} class", class_name.name),
             Self::Shape { fields, open, .. } => render_shape(
                 fields
