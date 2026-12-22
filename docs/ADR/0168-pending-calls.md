@@ -1,7 +1,7 @@
 # ADR 0168: Pending Calls: a Send Whose Answer Arrives as a Message
 
 ## Status
-Accepted (2026-12-22)
+Implemented (2026-12-22), BT-6742. Accepted 2026-12-22.
 
 The owner accepted it with three decisions on the points this ADR raised:
 
@@ -48,7 +48,7 @@ typed Server subclass: Reviewer
       Result error: e -> self finish: "failed: {e message}";
       _ -> msg =:= {#tooSlow, call} ifTrue: [
         call cancel
-        self finish: "gave up: {call timeoutError message}"
+        self finish: "gave up: {call timeoutError hint}"
       ]
     ]
     nil
@@ -103,7 +103,7 @@ The rule: `Result error:` holds the exception that `on:do:` around the same sync
 - **the receiver is the sender itself**: `invalid_pending_call`. OTP's request would never be answered (measured below). Use `self foo!` or `continueWith:`;
 - a selector that a sync send answers in the caller (`kill`, `pid`, `monitor`, `onExit:`, `stop`, ...): `unsupported_operation`. The runtime already has this list (`needs_resolved_pid/1`), and the new check reads it.
 
-**No timeout of its own.** A call waits until it is answered, cancelled, or the receiver dies. Use a `Timer`, as above. A suspended receiver is the case where nothing ever arrives; there `timeoutError` says why, with the text a timed-out sync send gives: *"Worker <0.1022.0> is suspended because its migration failed during a reload: ..."*. It asks the receiver's node, for 200 ms at most.
+**No timeout of its own.** A call waits until it is answered, cancelled, or the receiver dies. Use a `Timer`, as above. A suspended receiver is the case where nothing ever arrives; there the `hint` of `timeoutError` says why, with the text a timed-out sync send gives: *"Worker <0.1022.0> is suspended because its migration failed during a reload: ..."*. It asks the receiver's node, for 200 ms at most.
 
 **Only the process that made a call can use it.** `answerIn:` and `cancel` elsewhere raise `invalid_pending_call`. Unchecked, a `cancel` from another process looks successful and the answer still arrives.
 

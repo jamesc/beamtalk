@@ -1,0 +1,30 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Fixture for pending_call_test.bt (ADR 0168): the receiver of the calls. `park`
+// answers only when `release:` says so, so a test decides when an answer comes.
+
+Actor subclass: PendingCallWorker
+  state: parked = nil
+
+  value => "value"
+
+  nothing => nil
+
+  add: a to: b => a + b
+
+  fail => self error: "worker failed"
+
+  crash => Erlang erlang exit: #oops
+
+  park =>
+    self.parked := self deferReply
+    nil
+
+  release: value =>
+    self.parked reply: value
+    self.parked reply: "a second answer"
+
+  ask: caller => caller count
+
+  run: block => block value: 1

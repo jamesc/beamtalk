@@ -146,6 +146,7 @@ const DIAGNOSTIC_CATEGORY_ORDER: &[DiagnosticCategory] = &[
     DiagnosticCategory::CascadeDropsUpdate,
     DiagnosticCategory::DiscardedUpdate,
     DiagnosticCategory::HandleInfoNoCatchAll,
+    DiagnosticCategory::PendingCallUnanswered,
     DiagnosticCategory::NarrowingCast,
     DiagnosticCategory::LongLine,
 ];
@@ -1335,6 +1336,7 @@ binary-string-compare = "off"
 cascade-drops-update = "off"
 discarded-update = "off"
 handleinfo-no-catch-all = "error"
+pending-call-unanswered = "error"
 narrowing-cast = "lint"
 long-line = "off"
 "#;

@@ -444,7 +444,8 @@ impl CoreErlangGenerator {
     /// ADR 0079: Generate the `$beamtalk_actor` process-dictionary
     /// marker call. Every Beamtalk actor init/1 sets this so `all_registered/0`,
     /// `class named:`, and future tooling can distinguish compiled Beamtalk
-    /// actors from raw OTP processes via `erlang:process_info(Pid, dictionary)`.
+    /// actors from raw OTP processes via
+    /// `erlang:process_info(Pid, {dictionary, '$beamtalk_actor'})`.
     ///
     /// Guarded by `__skip_initialize__` so that when a subclass's init/1 calls
     /// the parent as a state-building helper, the parent does not overwrite

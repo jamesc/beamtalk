@@ -25,6 +25,8 @@
 //! - `operator_validators` — non-dispatchable operator declaration checks
 //! - `package_validators` — package qualifiers name a known package
 //!   (ADR 0070)
+//! - `pending_call_validators` — a pending call in an actor that never sees its
+//!   answer (ADR 0168 § 5)
 //! - `reserved_name_validators` — reserved internal-namespace name checks
 //! - `sendability_validators` — sendability checks that need data the type
 //!   checker does not carry (ADR 0103)
@@ -47,6 +49,7 @@ mod match_validators;
 mod native_validators;
 mod operator_validators;
 pub(crate) mod package_validators;
+mod pending_call_validators;
 mod reserved_name_validators;
 mod sendability_validators;
 mod structural_validators;
@@ -96,6 +99,7 @@ pub(crate) use native_validators::{
 };
 pub(crate) use operator_validators::{check_hash_methods, check_non_overridable_operator_methods};
 pub(crate) use package_validators::check_package_qualifiers;
+pub(crate) use pending_call_validators::check_pending_call_receiver;
 pub use reserved_name_validators::MODULE_INFO_FUNCTION;
 pub(crate) use reserved_name_validators::{
     check_reserved_internal_names, check_reserved_module_info,

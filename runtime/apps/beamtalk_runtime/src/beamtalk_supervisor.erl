@@ -1022,14 +1022,14 @@ sup_dictionary_value(Pid, Key) when Pid =:= self() ->
         Value -> {ok, Value}
     end;
 sup_dictionary_value(Pid, Key) when node(Pid) =:= node() ->
-    dictionary_info(erlang:process_info(Pid, {dictionary, Key}));
+    beamtalk_process_dictionary:read(Pid, Key);
 sup_dictionary_value(Pid, Key) ->
     try
         erpc:call(
             node(Pid), erlang, process_info, [Pid, {dictionary, Key}], ?BT_REMOTE_CALL_TIMEOUT
         )
     of
-        Info -> dictionary_info(Info)
+        Info -> beamtalk_process_dictionary:from_info(Info)
     catch
         Class:Reason ->
             case classify_call_failure(Class, Reason) of
@@ -1037,11 +1037,6 @@ sup_dictionary_value(Pid, Key) ->
                 _ -> dead
             end
     end.
-
--spec dictionary_info(term()) -> {ok, term()} | undefined | dead.
-dictionary_info(undefined) -> dead;
-dictionary_info({{dictionary, _Key}, undefined}) -> undefined;
-dictionary_info({{dictionary, _Key}, Value}) -> {ok, Value}.
 
 -doc """
 Return the running supervisor instance, or nil if not started.
