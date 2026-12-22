@@ -1,0 +1,84 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0168 § 4: a pending call goes on while the waiting actor's class is reloaded,
+// any number of times, and the newest code gets the answer. An actor blocked in a
+// sync send in its place is killed at the second reload.
+
+:load tests/repl-protocol/fixtures/pending_reload_worker.bt
+// => Loaded: PendingReloadWorker
+
+:load tests/repl-protocol/fixtures/pending_reload_waiter.bt
+// => Loaded: PendingReloadWaiter
+
+prWorker := PendingReloadWorker spawn
+// => Actor(PendingReloadWorker, _)
+
+prWaiter := PendingReloadWaiter spawn
+// => Actor(PendingReloadWaiter, _)
+
+prPid := prWaiter pid
+// => _
+
+prWaiter start: prWorker
+// => nil
+
+// ---------------------------------------------------------------------------
+// Three reloads while the call is pending.
+// ---------------------------------------------------------------------------
+
+:load tests/repl-protocol/fixtures/pending_reload_waiter_v2.bt
+// => Loaded: PendingReloadWaiter
+
+prWaiter version
+// => 2
+
+:load tests/repl-protocol/fixtures/pending_reload_waiter.bt
+// => Loaded: PendingReloadWaiter
+
+prWaiter version
+// => 1
+
+:load tests/repl-protocol/fixtures/pending_reload_waiter_v2.bt
+// => Loaded: PendingReloadWaiter
+
+prWaiter got
+// => nil
+
+prWorker release: "first"
+// => #ok
+
+// The answer was sent before `release:` answered, so it is ahead of this send.
+prWaiter got
+// => {#v2, "first"}
+
+prWaiter pid =:= prPid
+// => true
+
+// ---------------------------------------------------------------------------
+// A migration that fails suspends the waiting actor. The answer waits in its
+// mailbox until a reload fixes the migration; the slot moves with the state.
+// ---------------------------------------------------------------------------
+
+prWaiter start: prWorker
+// => nil
+
+:load tests/repl-protocol/fixtures/pending_reload_waiter_v3_broken.bt
+// => Loaded: PendingReloadWaiter
+
+prWorker release: "second"
+// => #ok
+
+// A call to an actor in that state gets no answer; the hint of
+// `timeoutError` says why.
+(PendingCall send: #got to: prWaiter) timeoutError hint includesSubstring: "suspended because its migration failed"
+// => true
+
+:load tests/repl-protocol/fixtures/pending_reload_waiter_v3.bt
+// => Loaded: PendingReloadWaiter
+
+prWaiter got
+// => {#v3, true, "second"}
+
+prWaiter pid =:= prPid
+// => true

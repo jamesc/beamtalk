@@ -37,7 +37,7 @@ just test-rust           # fast tier: cargo-nextest over every test binary (minu
 just test-rust-shard 2   # one `slice:2/N` shard of the fast tier, as CI's `test-rust (2)` runs it (N = the `test-rust` row's `shards` in `scripts/ci/ci-table.toml`)
 just check-rust-linux-partition  # proves the N shards together run every fast-tier test exactly once
 just test-benches-smoke  # criterion benches in test mode, one pass each (~1-2 min serial); nightly only, not in `ci` (BT-3886)
-just test-perf-smoke     # runtime/perf escripts run once with tiny counts, so they cannot rot silently (BT-5059), plus the super-vs-self timing ratio (BT-6596); nightly only, not in `ci`
+just test-perf-smoke     # runtime/perf escripts run once with tiny counts, so they cannot rot silently (BT-5059), plus the super-vs-self cost ratio, counted in reductions (BT-6596, BT-6619); nightly only, not in `ci`
 just test-corpus         # slow tier: the state-threading agreement/corpus proofs (~10 min); `ci-changed` runs it only when `scripts/ci/corpus-gate.sh` matches the diff (the compiler crates, `stdlib/`, `examples/`, the runtime's shared test fixtures); CI runs it (`corpus.yml`) on every push to `main` and on a PR labelled `ci:corpus`, whatever the paths
 just test-stdlib         # Bootstrap expression tests (fast, ~14s)
 just test-bunit          # BUnit TestCase tests (grows continuously — see "BUnit Tests" below for a count command)
@@ -1686,7 +1686,7 @@ branch-protection rule changes.
 - **Every test runs once.** `just check-rust-linux-partition` (shard 2) lists the
   unsharded fast tier and each `slice:i/N` shard with `cargo nextest list` and
   fails on a gap, an overlap or a stray test. It is `check-rust-partition
-  FILTERSET MODE N`, the check `check-rust-platform-partition` (macOS) also uses.
+  FILTERSET MODE N`, the check `check-rust-platform-partition` (macOS and Windows) also uses.
 - **Where the extras run.** Doctests, which nextest cannot partition, run in the
   `build` job, for every package. Shard 1 runs `just run-test-hermetic-home` (the
   archived `beamtalk-cli` test binaries, no compile). Shard 2 also runs the
@@ -2046,7 +2046,7 @@ list cannot go stale. Counts of tracked top-level entries: 99 before BT-6054, 80
 | `package-desktop-release.sh`, `package-liveview-release.sh`, `package-release.sh`, `publish-coverage-badge.sh`, `publish-rolling-release.sh`, `sign-macos-nested-binaries.sh`, `uat-dispatch-payload.sh`, `verify-release-assets.sh`, `vscode-marketplace.sh` | release packaging and publishing: sequences of `tar`, `zip`, `gh`, `codesign`, `docker` that the release workflows call; each has a bash test below |
 | `test-check-stdlib-class-beams.sh`, `test-install.sh`, `test-lint-eunit-timeouts.sh`, `test-lint-stamp.sh`, `test-liveview-version.sh`, `test-liveview-workspace-test-files.sh`, `test-publish-rolling-release.sh`, `test-refresh-edge.sh`, `test-sign-macos-nested-binaries.sh`, `test-uat-dispatch-payload.sh`, `test-vscode-marketplace.sh` | bash tests of the bash scripts above; they stay with them |
 | `lint-banned-patterns.sh`, `lint-compiler-made-names.sh`, `lint-coverage-skips.sh`, `lint-duplicate-erlang-modules.sh`, `lint-nlr-tuple-matches.sh`, `lint-removed-facade-names.sh`, `lint-workaround-comments.sh` | one `git grep` per rule plus an allowlist: thin wrappers around one external command |
-| `eunit-isolation.escript`, `lint-binary-literal-encoding.escript`, `lint-eunit-timeouts.escript`, `lint-old-style-catch.escript`, `lint-test-hygiene.escript` | escripts that parse Erlang forms; they need Erlang (the issue excludes them) |
+| `eunit-isolation.escript`, `lint-binary-literal-encoding.escript`, `lint-dictionary-reads.escript`, `lint-eunit-timeouts.escript`, `lint-old-style-catch.escript`, `lint-test-hygiene.escript` | escripts that parse Erlang forms; they need Erlang (the issue excludes them) |
 | `adr-status-allowlist.txt`, `banned-patterns-allowlist.txt`, `doc-skip-budget.txt` (the not-run budget of `just test-learn`, see Documentation examples), `stdlib-doc-skip-budget.txt` (the same for `just test-stdlib-docs`), `compiler-made-name-patterns.txt`, `compiler-made-names-allowlist.txt`, `docs-refs-allowlist.txt`, `duplicate-tests-allowlist.txt`, `generated-files-allowlist.txt`, `release-binaries.txt` (the one list of shipped binaries), `retired-syntax-allowlist.txt`, `eunit-timeout-allowlist.txt`, `runtime-owned-ets-tables.txt`, `test-hygiene-allowlist.txt`, `workaround-comments-allowlist.txt`, `ci-recipes.toml`, `ci-table.toml`, `ci-budget.toml`, `fixtures` | data the scripts above read |
 
 ### Duplicate tests (`just lint-duplicate-tests`, BT-6321)
@@ -2078,7 +2078,7 @@ AGENTS.md (Opt-in CI labels) says when to add each label.
 | `ci:core-diff` | `core-diff.yml` (corpus `.core` diff vs the PR base) | Never | A codegen refactor should leave generated Core Erlang unchanged |
 | `core-diff:enforce` | `core-diff.yml`, failing on any diff | Never | As above, and any difference must fail the PR |
 | `ci:uat` | `uat-pr.yml` (builds the linux-x86_64 bundle with `scripts/ci/package-release.sh`, uploads it, then calls beamtalk-uat's reusable `pr-gate.yml`: contracts, J2, J4 and @fast adversarial tests; J1 and J8 need a published release and do not run). Informational, never a required check (BT-5327). Also `full-env.yml`, the in-repo full-environment tier (BT-6049): `test-install`, `test-cluster` and `test-cli-slow` (the slow `beamtalk-cli` end-to-end tests), none of them a required check | `full-env.yml`: every merge, and nightly (without `test-install`, which the nightly's per-platform legs run) | The PR changes release machinery or the launcher (packaging, installers, bundle layout, `otp-support.toml`, `uat-pr.yml` itself), the cluster or distribution code, the install layout, or `cli_release.rs` |
-| `ci:all-platforms` | `ci-platforms.yml`, which calls `platform-checks.yml` (macOS, Windows, desktop; macOS `platform-check` runs `test-rust-platform` in two nextest shards, `just test-rust-platform-shard count:i/2`, and shard 1 proves with `just check-rust-platform-partition 2` that they run every test once, BT-5771) | Nightly (`nightly.yml` calls the same `platform-checks.yml`; `ci-platforms.yml` has no schedule of its own since BT-6051), and a push to `main` that changes `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or `ci-platforms.yml` (runs `platform-check` only, to warm the Rust cache, BT-5273) | The PR is platform-sensitive (paths, processes, file system) |
+| `ci:all-platforms` | `ci-platforms.yml`, which calls `platform-checks.yml` (macOS, Windows, desktop; `platform-check` runs `test-rust-platform` on each OS in two nextest shards, `just test-rust-platform-shard count:i/2`, and shard 1 of each proves with `just check-rust-platform-partition 2` that they run every test once, BT-5771, BT-6846) | Nightly (`nightly.yml` calls the same `platform-checks.yml`; `ci-platforms.yml` has no schedule of its own since BT-6051), and a push to `main` that changes `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or `ci-platforms.yml` (runs `platform-check` only, to warm the Rust cache, BT-5273) | The PR is platform-sensitive (paths, processes, file system) |
 
 `uat-pr.yml` triggers on `pull_request`, never `pull_request_target`: it runs the
 PR's own code, so it gets a read-only token and no secrets, and the uat gate is
@@ -2140,7 +2140,10 @@ nightly).
 
 `platform-checks.yml` (a reusable workflow) holds the macOS and Windows build, platform
 lint, `test-rust-platform`, surface-drift check, the path-confinement EUnit subset and
-the desktop crate tests. `ci-platforms.yml` calls it for a PR with `ci:all-platforms`,
+the desktop crate tests. Each OS is two jobs, because one job did not fit the
+45-minute step limit (macOS BT-5771, Windows BT-6846): each builds and runs half the
+tests, shard 2 also lints, and shard 1 runs the doctests, the EUnit and drift steps and
+the partition proof. `ci-platforms.yml` calls it for a PR with `ci:all-platforms`,
 a dispatch and a cache-warming push to `main`; `nightly.yml` calls it every night.
 `ci-platforms.yml` no longer has its own schedule, which ran the same job a second
 time. In the nightly call `runtime-paths` is off: the nightly `macos (erlang)` and

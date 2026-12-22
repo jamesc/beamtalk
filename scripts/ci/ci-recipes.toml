@@ -47,6 +47,7 @@ recipes = [
   "lint-binary-literal-encoding",
   "lint-compiler-made-names",
   "lint-coverage-skips",
+  "lint-dictionary-reads",
   "lint-duplicate-erlang-modules",
   "lint-eunit-timeouts",
   "lint-nlr-tuple-matches",

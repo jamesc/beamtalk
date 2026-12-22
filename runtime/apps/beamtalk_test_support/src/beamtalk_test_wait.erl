@@ -182,17 +182,14 @@ sync(Name) when is_atom(Name) ->
         Pid -> sync(Pid)
     end;
 sync(Pid) when is_pid(Pid) ->
-    case process_info(Pid, dictionary) of
-        {dictionary, Dict} ->
-            case lists:keymember('$ancestors', 1, Dict) of
-                true ->
-                    _ = sys:get_state(Pid, ?DEFAULT_TIMEOUT_MS),
-                    ok;
-                false ->
-                    idle(Pid)
-            end;
+    case process_info(Pid, {dictionary, '$ancestors'}) of
         undefined ->
-            error({noproc, Pid})
+            error({noproc, Pid});
+        {_, undefined} ->
+            idle(Pid);
+        {_, _Ancestors} ->
+            _ = sys:get_state(Pid, ?DEFAULT_TIMEOUT_MS),
+            ok
     end.
 
 -doc """

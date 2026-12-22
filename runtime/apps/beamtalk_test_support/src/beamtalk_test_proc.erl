@@ -135,14 +135,9 @@ stop_if_bare(Name) ->
         undefined ->
             ok;
         Pid ->
-            case process_info(Pid, dictionary) of
-                {dictionary, Dict} ->
-                    case proplists:get_value('$ancestors', Dict) of
-                        [Starter | _] when is_pid(Starter) -> stop(Pid);
-                        _ -> ok
-                    end;
-                undefined ->
-                    ok
+            case process_info(Pid, {dictionary, '$ancestors'}) of
+                {_, [Starter | _]} when is_pid(Starter) -> stop(Pid);
+                _ -> ok
             end
     end.
 
@@ -159,8 +154,8 @@ restart(Name) ->
 %% proc_lib-started processes (gen_server, supervisor, ...) record `$ancestors`.
 %% White-box: reads the process dictionary for `'$ancestors'`, the marker proc_lib-started processes carry; no public reader.
 is_otp_process(Pid) ->
-    case process_info(Pid, dictionary) of
-        {dictionary, Dict} -> lists:keymember('$ancestors', 1, Dict);
+    case process_info(Pid, {dictionary, '$ancestors'}) of
+        {_, Ancestors} -> Ancestors =/= undefined;
         undefined -> false
     end.
 
