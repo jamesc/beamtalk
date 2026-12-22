@@ -842,7 +842,14 @@ Reloaded 3 of 3 files; dependencies reloaded: json, http
 - A project that did not change is synced without a build and without the network.
 - The workspace does not have every variable of your terminal, for example `SSH_AUTH_SOCK`. If a fetch needs one, run `beamtalk deps build` in the terminal, then sync.
 
-One thing still needs a restart: a new version of a rebar3 package (`[native.dependencies]`) that the workspace is already using. The sync refuses it, names the package, and loads nothing.
+rebar3 packages (`[native.dependencies]`) are updated too, with less help, since they are plain Erlang applications:
+
+- Their changed modules are loaded together, after all other dependency code. A package that is new is started; one that is already running is not restarted.
+- There is no `migrateFromV…:` and no appup for them. The processes of a package go on with the state they have, so a version that changes its shape can make them fail. Restart the workspace for such a version.
+- A process that still runs the code from before the *last* change is not ended. The sync waits for it for a moment, then is refused and names the package, the module and the process. Sync again when it has finished.
+- A module that runs code when it is loaded (`-on_load`, as modules with native C code do) cannot be replaced this way. The sync is refused, and the new version needs a restart.
+- The VM loads a module of a package when it is first used. After a refused sync, a module that was not used before therefore comes from the new version.
+- A package that is no longer a dependency goes on running until the workspace stops.
 
 A release has no `:sync`; it takes new code, dependencies included, by [upgrade and restart](ADR/0125-otp-releases-and-upgrade-compatibility.md).
 
