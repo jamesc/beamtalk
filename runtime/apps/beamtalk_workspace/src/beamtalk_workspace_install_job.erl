@@ -18,7 +18,7 @@ code and stored source disagreeing, and the next save of another method
 silently dropped the live one.
 
 `beamtalk_workspace_edit_executor` queues edits and starts each in a job built
-here (`new_job/1`, `start_wrapper/1`, `await/3`):
+here (`new_job/2`, `start_wrapper/1`, `await/3`):
 
 * The job is linked to its supervisor only, so it is not killed with the
   eval worker, WebSocket handler or class process that asked for the edit.
@@ -79,7 +79,7 @@ caller. A job started while the supervisor is restarting runs unsupervised.
 %% edit's turn comes, and the submitter awaits the reply.
 -export([
     refuse_own_class/1,
-    new_job/1,
+    new_job/2,
     track_caller/1,
     untrack_caller/1,
     start_wrapper/1,
@@ -100,6 +100,9 @@ caller. A job started while the supervisor is restarting runs unsupervised.
 -define(COMMITS, beamtalk_install_job_commits).
 -define(DEFAULT_MAX_HEAP_MB, 512).
 -define(DEFAULT_DEADLINE_MS, 300000).
+-define(CHECK_SOURCE_HINT,
+    <<"If the class had already loaded, its source may not have been stored; check it before editing it again.">>
+).
 -define(ROLLED_FORWARD_HINT,
     <<"The class had already loaded, so the edit was completed by recovery: it is live, its source is stored and it is in the ChangeLog.">>
 ).
@@ -109,6 +112,8 @@ caller. A job started while the supervisor is restarting runs unsupervised.
     wrapper => pid(),
     ref := reference(),
     fun_ := fun(() -> term()),
+    %% What a failure message calls the edit: the classes it touches, or a file.
+    subject := [binary()],
     group_leader := pid(),
     max_heap_mb := non_neg_integer(),
     deadline := timeout()
@@ -412,11 +417,14 @@ own_class_edit_error(Name) ->
 
 -doc """
 The job record for running `Fun` on behalf of the calling process: its
-group leader snapshotted, its bounds read. Nothing is started.
+group leader snapshotted, its bounds read. Nothing is started. `Subject` names
+what the edit is of (its classes, or the file it reloads) in the error of a job
+that dies; `[]` when that is not known.
 """.
--spec new_job(fun(() -> term())) -> job().
-new_job(Fun) ->
+-spec new_job([binary()], fun(() -> term())) -> job().
+new_job(Subject, Fun) ->
     #{
+        subject => Subject,
         caller => self(),
         ref => make_ref(),
         fun_ => Fun,
@@ -427,7 +435,7 @@ new_job(Fun) ->
 
 -doc """
 Start the unlinked wrapper that runs `Job` and recovers it if it dies. Its exit
-means the edit is over, recovery included. The caller of `new_job/1` (or the
+means the edit is over, recovery included. The caller of `new_job/2` (or the
 process queueing it) starts it; the reply goes to the job's caller.
 """.
 -spec start_wrapper(job()) -> pid().
@@ -444,7 +452,7 @@ structured error: for a wrapper, that the edit stopped; for the executor, that
 the queue stopped.
 """.
 -spec await(job(), reference(), pid()) -> {done, term()} | {refused, #beamtalk_error{}}.
-await(#{ref := Ref}, Mon, Pid) ->
+await(#{ref := Ref} = Job, Mon, Pid) ->
     receive
         {Ref, {refused, Error}, _} ->
             erlang:demonitor(Mon, [flush]),
@@ -452,7 +460,7 @@ await(#{ref := Ref}, Mon, Pid) ->
             {refused, Error};
         {Ref, {died, Reason, Outcomes}, _} ->
             erlang:demonitor(Mon, [flush]),
-            erlang:error(job_died_error(Reason, Outcomes));
+            erlang:error(job_died_error(Job, Reason, Outcomes));
         {Ref, Result, Warnings} ->
             erlang:demonitor(Mon, [flush]),
             ok = beamtalk_refactor_support:requeue_changelog_warnings(Warnings),
@@ -462,7 +470,7 @@ await(#{ref := Ref}, Mon, Pid) ->
             end;
         {'DOWN', Mon, process, Pid, Reason} ->
             untrack_caller(self()),
-            erlang:error(job_died_error(Reason, []))
+            erlang:error(job_died_error(Job, Reason, []))
     end.
 
 -spec start_job(job()) -> pid().
@@ -528,9 +536,9 @@ env_deadline() ->
         _ -> ?DEFAULT_DEADLINE_MS
     end.
 
--spec job_died_error(term(), [term()]) -> #beamtalk_error{}.
-job_died_error(Reason, Outcomes) ->
-    Error = job_died_error(Reason),
+-spec job_died_error(job(), term(), [term()]) -> #beamtalk_error{}.
+job_died_error(Job, Reason, Outcomes) ->
+    Error = job_died_error(Job, Reason),
     case lists:member(rolled_forward, Outcomes) of
         true ->
             beamtalk_error:with_hint(Error, ?ROLLED_FORWARD_HINT);
@@ -538,28 +546,47 @@ job_died_error(Reason, Outcomes) ->
             Error
     end.
 
--spec job_died_error(term()) -> #beamtalk_error{}.
-job_died_error({install_job_deadline, Ms}) ->
+-spec job_died_error(job(), term()) -> #beamtalk_error{}.
+job_died_error(Job, {install_job_deadline, Ms}) ->
     error_with(
         iolist_to_binary([
-            <<"The edit did not finish within ">>,
+            edit_of(Job),
+            <<" did not finish within ">>,
             integer_to_binary(Ms),
             <<" ms and was stopped">>
         ]),
-        <<"If the class had already loaded, its source may not have been stored; check it before editing it again.">>
+        ?CHECK_SOURCE_HINT
     );
-job_died_error(killed) ->
-    error_with(
-        <<"The edit was killed, most likely for using more memory than an install may (install_job_max_heap_mb)">>,
-        <<"If the class had already loaded, its source may not have been stored; check it before editing it again.">>
-    );
-job_died_error(Reason) ->
+job_died_error(#{max_heap_mb := Mb} = Job, killed) when Mb > 0 ->
     error_with(
         iolist_to_binary([
-            <<"The edit stopped before it finished: ">>, io_lib:format("~0p", [Reason])
+            edit_of(Job),
+            <<" was killed, most likely for needing more than the ">>,
+            integer_to_binary(Mb),
+            <<" MB of memory an edit may use (install_job_max_heap_mb)">>
         ]),
-        <<"If the class had already loaded, its source may not have been stored; check it before editing it again.">>
+        iolist_to_binary([
+            <<"To raise the limit in this workspace: `Erlang application set_env: #beamtalk_workspace par: #install_job_max_heap_mb val: ">>,
+            integer_to_binary(2 * Mb),
+            <<"`. ">>,
+            ?CHECK_SOURCE_HINT
+        ])
+    );
+job_died_error(Job, Reason) ->
+    error_with(
+        iolist_to_binary([
+            edit_of(Job),
+            <<" stopped before it finished: ">>,
+            io_lib:format("~0p", [Reason])
+        ]),
+        ?CHECK_SOURCE_HINT
     ).
+
+-spec edit_of(job()) -> iodata().
+edit_of(#{subject := []}) ->
+    <<"The edit">>;
+edit_of(#{subject := Subject}) ->
+    [<<"The edit of ">>, lists:join(<<", ">>, Subject)].
 
 -spec error_with(binary(), binary()) -> #beamtalk_error{}.
 error_with(Message, Hint) ->

@@ -456,10 +456,8 @@ impl CoreErlangGenerator {
             // Erlang's 255-char atom limit.
             let safe_fn =
                 crate::core_erlang::selector_mangler::safe_class_method_fn_name(&selector_atom);
-            // The generated keyword constructor ignores its class-self
-            // argument (`fun (_ClassSelf, ...)`, `value_accessors`); it gets
-            // the receiver like every other class method (BT-4301: no `nil`
-            // class self).
+            // The constructor gets the receiver like every other class
+            // method, and builds an instance of it (BT-6750).
             let call_doc = docvec![
                 "call ",
                 leaf::atom(module),

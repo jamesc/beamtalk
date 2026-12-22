@@ -83,7 +83,8 @@ do it", and the cost of each answer should be weighed against that.
   (`gen_server/native_facade.rs`, ADR 0056).
 - **Codegen writes every binary one segment per byte**
   (`beamtalk-cerl-doc`, `byte_segments`): about 41 characters of Core text per
-  byte. The stdlib has about 645 KB of `///` text.
+  byte. The stdlib has about 645 KB of `///` text. (Since BT-6764 the embedded
+  text of a class is one string literal instead: `leaf::embedded_text`.)
 - **REPL and workspace loads do not point at a `.beam`.**
   `beamtalk_repl_eval` calls `code:load_binary(M, "", Bin)`, and
   `beamtalk_repl_loader` passes the `.bt` source path. After a class from a

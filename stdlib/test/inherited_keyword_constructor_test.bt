@@ -1,0 +1,45 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6750: a keyword constructor a Value subclass inherits builds an instance
+// of the class it was sent to, not of the class that declares the fields.
+// Reload is covered by tests/repl-protocol/cases/value_defaults_reload.btscript.
+//
+// Fixtures: fixtures/bt6750base.bt, bt6750sub.bt, bt6750leaf.bt.
+TestCase subclass: InheritedKeywordConstructorTest
+
+  // The class held as a Dynamic value: sends to it are dispatched at run time.
+  lookUp: name :: Symbol -> Dynamic => Beamtalk classNamed: name
+
+  testTheDeclaringClassIsUnchanged =>
+    self assert: (Bt6750Base a: 1) class equals: Bt6750Base
+    self assert: (Bt6750Base a: 1) equals: (Bt6750Base new: #{#a => 1})
+
+  testTwoLevels =>
+    self assert: (Bt6750Sub a: 1) class equals: Bt6750Sub
+    self assert: (Bt6750Sub a: 1) equals: (Bt6750Sub new: #{#a => 1})
+    self assert: (Bt6750Sub a: 1) who equals: "sub"
+
+  testThreeLevelsTakesTheSubclassesOwnDefaults =>
+    self assert: (Bt6750Leaf a: 1) class equals: Bt6750Leaf
+    self assert: (Bt6750Leaf a: 1) a equals: 1
+    self assert: (Bt6750Leaf a: 1) b equals: 7
+    self assert: (Bt6750Leaf a: 1) who equals: "leaf"
+    self assert: (Bt6750Leaf b: 2) equals: (Bt6750Leaf new: #{#b => 2})
+
+  testUntypedReceiver =>
+    #(#Bt6750Base, #Bt6750Sub, #Bt6750Leaf) do: [:name |
+      cls := self lookUp: name
+      self assert: (cls a: 1) class equals: cls
+      self assert: (cls a: 1) equals: (cls new: #{#a => 1})
+    ]
+
+  testSelfSendInAnInheritedClassMethod =>
+    self assert: (Bt6750Sub build: 3) class equals: Bt6750Sub
+    self assert: (Bt6750Leaf build: 3) b equals: 7
+
+  // The static type is the receiver's class: only the leaf defines `b`, so
+  // this would not compile if `Bt6750Leaf a:` were typed as the base.
+  testStaticTypeIsTheReceivingClass =>
+    leaf := Bt6750Leaf a: 1
+    self assert: leaf b equals: 7

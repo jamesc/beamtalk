@@ -9,7 +9,7 @@
 Batch compiler worker for `beamtalk build' (ADR 0022, Phase 3).
 
 Compiles in memory (the former `compile.escript' backend was removed in BT-5198).
-Uses `core_scan:string/1' → `core_parse:parse/1' → `compile:forms/2'
+Uses `beamtalk_core_text:parse/1' → `compile:forms/2'
 to compile Core Erlang to BEAM bytecode without temporary files.
 Includes `debug_info' for hot code reload support.
 
@@ -228,7 +228,7 @@ worker_loop(Parent, OutDir, ExtraOpts) ->
     end.
 
 %% Compile a single .core file using in-memory compilation.
-%% Reads the file, compiles via core_scan/core_parse/compile:forms,
+%% Reads the file, compiles via beamtalk_core_text:parse/1 and compile:forms,
 %% and writes the resulting .beam file to OutDir.
 -ifdef(TEST).
 compile_core_file(CoreFile, OutDir) ->
@@ -294,17 +294,9 @@ compile_core_erlang(CoreErlangBin) when is_binary(CoreErlangBin) ->
 -spec compile_core_erlang(binary(), [atom()]) ->
     {ok, atom(), binary()} | {error, term()}.
 compile_core_erlang(CoreErlangBin, ExtraOpts) when is_binary(CoreErlangBin) ->
-    CoreErlangStr = binary_to_list(CoreErlangBin),
-    case core_scan:string(CoreErlangStr) of
-        {ok, Tokens, _} ->
-            case core_parse:parse(Tokens) of
-                {ok, CoreModule} ->
-                    compile_core_forms(CoreModule, ExtraOpts);
-                {error, ParseError} ->
-                    {error, {core_parse_error, ParseError}}
-            end;
-        {error, ScanError, _Loc} ->
-            {error, {core_scan_error, ScanError}}
+    case beamtalk_core_text:parse(CoreErlangBin) of
+        {ok, CoreModule} -> compile_core_forms(CoreModule, ExtraOpts);
+        {error, _} = Error -> Error
     end.
 
 %% Internal: shared `compile:forms/2' arm used by both wire shapes.
