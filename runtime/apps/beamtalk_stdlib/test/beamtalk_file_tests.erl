@@ -3105,7 +3105,7 @@ make_link_errors_test() ->
         ?assertEqual(already_exists, Link(Dir, File)),
         ?assertEqual(file_not_found, Link(New, <<Root/binary, "/no">>)),
         ?assertEqual(directory_not_found, Link(<<Root/binary, "/no/new">>, File)),
-        %% Windows answers `enoent` for a parent that is a file.
+        %% Windows has no error of its own for a parent that is a file.
         ?assertEqual(
             case is_windows() of
                 true -> directory_not_found;
@@ -3184,6 +3184,48 @@ make_symlink_on_windows_test() ->
             beamtalk_file:symlink_error({unix, linux}, 'makeSymlink:to:', <<"p">>, <<"t">>, eperm)
         )
     ).
+
+%% The real calls, on every platform; an absolute target, as Windows needs.
+make_symlink_below_a_file_test() ->
+    with_root("bt6825_symlink_parent", fun(Root) ->
+        File = <<Root/binary, "/f">>,
+        ok = file:write_file(File, <<"x">>),
+        Result = beamtalk_file:makeSymlink(<<File/binary, "/new">>, File),
+        case is_windows() andalso ok_or_kind(Result) =:= permission_denied of
+            %% An account without the right to create links.
+            true ->
+                ok;
+            false ->
+                ?assertEqual(
+                    case is_windows() of
+                        true -> directory_not_found;
+                        false -> not_a_directory
+                    end,
+                    ok_or_kind(Result)
+                )
+        end
+    end).
+
+%% The Windows answer `einval`, passed in on any platform.
+windows_link_errors_look_at_the_parent_test() ->
+    with_root("bt6825_windows_parent", fun(Root) ->
+        File = <<Root/binary, "/f">>,
+        ok = file:write_file(File, <<"x">>),
+        Hard = fun(Os, Path) ->
+            ok_or_kind(beamtalk_file:hard_link_error(Os, 'makeLink:to:', Path, File, einval))
+        end,
+        Soft = fun(Os, Path) ->
+            ok_or_kind(beamtalk_file:symlink_error(Os, 'makeSymlink:to:', Path, File, einval))
+        end,
+        Windows = {win32, nt},
+        BelowFile = <<File/binary, "/new">>,
+        BelowDir = <<Root/binary, "/new">>,
+        ?assertEqual(directory_not_found, Hard(Windows, BelowFile)),
+        ?assertEqual(directory_not_found, Soft(Windows, BelowFile)),
+        ?assertEqual(unsupported, Hard(Windows, BelowDir)),
+        ?assertEqual(io_error, Soft(Windows, BelowDir)),
+        ?assertEqual(io_error, Hard({unix, linux}, BelowFile))
+    end).
 
 %% No second file system is at hand, so the answers are passed in.
 a_hard_link_the_system_cannot_make_is_unsupported_test() ->
