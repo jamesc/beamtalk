@@ -76,11 +76,21 @@ TestCase subclass: PerformClassConformanceTest
 
   testClassObjectRespondsTo =>
     k := Counter
-    self assert: (k perform: #respondsTo: withArguments: #(#spawn)) equals: (k respondsTo: #spawn)
-    self assert: (k perform: #respondsTo: withArguments: #(#new)) equals: (k respondsTo: #new)
-    self assert: (k perform: #respondsTo: withArguments: #(#new)) equals: true
-    self assert: (k perform: #respondsTo: withArguments: #(#fieldAt:)) equals: (k respondsTo: #fieldAt:)
-    self assert: (k perform: #respondsTo: withArguments: #(#fieldAt:)) equals: false
+    self
+      assert: (k perform: #respondsTo: withArguments: #(#spawn))
+      equals: (k respondsTo: #spawn)
+    self
+      assert: (k perform: #respondsTo: withArguments: #(#new))
+      equals: (k respondsTo: #new)
+    self
+      assert: (k perform: #respondsTo: withArguments: #(#new))
+      equals: true
+    self
+      assert: (k perform: #respondsTo: withArguments: #(#fieldAt:))
+      equals: (k respondsTo: #fieldAt:)
+    self
+      assert: (k perform: #respondsTo: withArguments: #(#fieldAt:))
+      equals: false
 
   testNestedPerformReachesClassMethods =>
     k := Bt6023RootAssignClass
