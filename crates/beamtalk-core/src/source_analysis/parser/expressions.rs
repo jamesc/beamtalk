@@ -2010,6 +2010,9 @@ impl Parser {
         self.reject_nested_optional_keys(&pattern);
         let pat_span = pattern.span();
 
+        // Comments between the pattern, `when:`, `->` and the body are filed
+        // once the node they are anchored at has been parsed (BT-6739).
+        let guard_gap = self.gap_before_current();
         // Check for optional guard: `when: [guard_expr]`
         let guard = if matches!(self.current_kind(), TokenKind::Keyword(k) if k.as_str() == "when:")
         {
@@ -2017,7 +2020,11 @@ impl Parser {
             // Guard must be in a block [expr]
             if self.check(&TokenKind::LeftBracket) {
                 self.advance(); // consume [
+                let anchor = self.current_token().span().start();
                 let guard_expr = self.parse_expression();
+                if guard_expr.span().start() == anchor {
+                    self.record_gap(anchor, GapSlot::BeforeMatchGuard, guard_gap);
+                }
                 self.expect(
                     &TokenKind::RightBracket,
                     "Expected ']' to close guard expression",
@@ -2032,9 +2039,12 @@ impl Parser {
         };
 
         // Expect -> separator (Arrow token, ADR 0047)
+        let before_arrow = self.gap_before_current();
         if !self.match_token(&TokenKind::Arrow) {
             self.error("Expected '->' after pattern in match arm");
         }
+        let after_arrow = self.gap_before_current();
+        let body_start = self.current_token().span().start();
 
         // Parse body expression.  We use keyword-message level as the base
         // because `parse_cascade` would consume `;` (the arm separator) as
@@ -2084,6 +2094,10 @@ impl Parser {
             }
         };
         let span = pat_span.merge(body.span());
+        if !body.is_error() && body.span().start() == body_start {
+            self.record_gap(body_start, GapSlot::BeforeMatchArrow, before_arrow);
+            self.record_gap(body_start, GapSlot::AfterMatchArrow, after_arrow);
+        }
 
         let mut arm = if let Some(guard_expr) = guard {
             MatchArm::with_guard(pattern, guard_expr, body, span)
