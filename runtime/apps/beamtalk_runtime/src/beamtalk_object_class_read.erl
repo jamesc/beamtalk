@@ -103,12 +103,37 @@ removed (`Behaviour liveName`, BT-6291). The one place that decides what
 "live" means: `class_name_or_undefined/1` with `nil` for a miss, so it never
 sends a message and cannot exit `noproc`. The `liveName` primitive and the
 class and metaclass send intercepts in `beamtalk_class_dispatch` all call it.
+
+A removal takes effect when it drops the class's metadata row (BT-6499), and it
+drops the reverse-index row only after that. In between, reads of the class
+answer `class_not_found`, so it is `nil` here too (BT-6776). With no removal
+running, a missing metadata row is read again: a removal that finished since the
+first read has dropped the reverse-index row, and a class without a metadata row
+that was not removed still answers its name.
 """.
 -spec live_name(pid()) -> beamtalk_object_class:class_name() | nil.
 live_name(ClassPid) ->
     case class_name_or_undefined(ClassPid) of
         undefined -> nil;
-        ClassName -> ClassName
+        ClassName -> name_unless_removed(ClassName, ClassPid)
+    end.
+
+-spec name_unless_removed(beamtalk_object_class:class_name(), pid()) ->
+    beamtalk_object_class:class_name() | nil.
+name_unless_removed(ClassName, ClassPid) ->
+    case lookup_named_superclass(ClassName) of
+        {ok, _} ->
+            ClassName;
+        not_found ->
+            case beamtalk_class_removal:in_progress(ClassName) of
+                true ->
+                    nil;
+                false ->
+                    case class_name_or_undefined(ClassPid) of
+                        undefined -> nil;
+                        Still -> Still
+                    end
+            end
     end.
 
 -doc """

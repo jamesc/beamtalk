@@ -777,7 +777,11 @@ class_all_field_names_test_() ->
                         class_not_found, beamtalk_behaviour_intrinsics:classLocalMethods(ClassObj)
                     ),
                     ?assertEqual(nil, beamtalk_behaviour_intrinsics:classLiveName(ClassObj)),
-                    ?assertEqual(nil, beamtalk_behaviour_intrinsics:classLiveName(MetaObj))
+                    ?assertEqual(nil, beamtalk_behaviour_intrinsics:classLiveName(MetaObj)),
+                    %% A real send is intercepted in class dispatch and never
+                    %% reaches the primitive.
+                    ?assertEqual(nil, beamtalk_message_dispatch:send(ClassObj, liveName, [])),
+                    ?assertEqual(nil, beamtalk_message_dispatch:send(MetaObj, liveName, []))
                 after
                     ok = beamtalk_class_removal:unmark('BT6776MidRemoval')
                 end
