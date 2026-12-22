@@ -915,6 +915,9 @@ trapping_exits(Fun) ->
 
 %% Give the trapped exits of the `Linked` processes the effect they would have had.
 -spec deliver_trapped_exits(#{pid() | port() => true}) -> ok.
+deliver_trapped_exits(Linked) when map_size(Linked) =:= 0 ->
+    %% The `receive` below reads the whole mailbox.
+    ok;
 deliver_trapped_exits(Linked) ->
     receive
         {'EXIT', From, normal} when is_map_key(From, Linked) ->

@@ -12,8 +12,10 @@ TestCase subclass: SupervisorInitializeTest
   class serial -> Boolean => true
 
   tearDown =>
-    sup := SupWithInitialize current
-    sup isNil ifFalse: [[sup stop] on: Error do: [:e | nil]]
+    #(SupWithInitialize, StarterProbeSup) do: [:cls |
+      sup := cls current
+      sup isNil ifFalse: [[sup stop] on: Error do: [:e | nil]]
+    ]
 
   // The hook runs once, in the caller, after the children started; `self` is
   // the new supervisor, so `self which:` reaches a sibling.
@@ -46,6 +48,7 @@ TestCase subclass: SupervisorInitializeTest
   // `startLink` is process-bound, so a start in it does not run in the caller.
   testStartInOwnStartLinkRunsInTheClassProcess =>
     (Erlang erlang) erase: #starter
+    self assert: StarterProbeSup current equals: nil
     sup := StarterProbeSup startLink unwrap
     self deny: ((Erlang erlang) get: #starter) =:= (Erlang erlang) self
     self assert: sup count equals: 1

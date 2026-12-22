@@ -503,6 +503,7 @@ held(Sender) ->
 bounds_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
         {"an explicit timeout bounds a spawn", fun spawn_timeout/0},
+        {"a named spawn that times out stops its actor", fun named_spawn_timeout/0},
         {"a spawn with an explicit timeout answers and raises as one without", fun() ->
             Pid = beamtalk_class_registry:whereis_class('Counter'),
             #beamtalk_object{pid = Actor} = beamtalk_class_dispatch:class_send(
@@ -527,6 +528,33 @@ spawn_timeout() ->
             spawn,
             beamtalk_class_dispatch:class_send(ClassPid, spawn, [], 50)
         )
+    end).
+
+named_spawn_timeout() ->
+    Name = beamtalk_test_unique:atom("caller_spawn"),
+    Test = self(),
+    with_actor_class('Bt6706Slow', test_init_ack_actor, fun() ->
+        ClassPid = beamtalk_class_registry:whereis_class('Bt6706Slow'),
+        {Sender, Ref} = spawn_monitor(fun() ->
+            Args = [#{mode => slow_initialize, delay => 4000}, Name],
+            ?assertBtError(
+                timeout,
+                'Bt6706Slow',
+                'spawnWith:as:',
+                beamtalk_class_dispatch:class_send(ClassPid, 'spawnWith:as:', Args, 300)
+            ),
+            Test ! timed_out
+        end),
+        ok = beamtalk_test_wait:until(fun() -> is_pid(whereis(Name)) end),
+        Actor = monitor(process, Name),
+        ?awaitMessage(timed_out),
+        %% Killed with the helper it is linked to, long before its `initialize` is over.
+        receive
+            {'DOWN', Actor, process, _, Reason} -> ?assertEqual(killed, Reason)
+        after 2000 -> erlang:error(still_running)
+        end,
+        ?assertEqual(undefined, whereis(Name)),
+        ?awaitMessage({'DOWN', Ref, process, Sender, normal})
     end).
 
 run_timeout() ->

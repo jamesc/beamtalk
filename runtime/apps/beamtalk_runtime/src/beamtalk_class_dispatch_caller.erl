@@ -61,8 +61,8 @@ Start an actor of the class at `ClassPid` in the calling process and answer it
 The actor's `initialize` has its own bound, so a `default` timeout adds none. An explicit
 one bounds the whole start: the start then runs in a helper process, and running out of
 time raises `timeout`. As with any start that times out, an actor whose `initialize` is
-still running then is not stopped. A `native:` one is: it is still linked to the helper,
-which is killed.
+still running then is not stopped. A named or a `native:` one is: it is still linked to the
+helper, which is killed. That frees the name.
 """.
 -spec spawn_actor(
     pid(), beamtalk_class_dispatch:selector(), list(), beamtalk_class_dispatch:call_timeout()
