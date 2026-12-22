@@ -340,7 +340,10 @@ runtime_fun_test_() ->
                     'Bt5161NoNew1Root',
                     #{'new:' => fun(_Self, _X) -> self() end},
                     fun(Leaf) ->
-                        ?assertEqual(Leaf, send(Leaf, 'new:', [#{}])),
+                        Owner = send(Leaf, 'new:', [#{}]),
+                        ?assertEqual(
+                            {ok, Owner}, beamtalk_constructor_owner:lookup('Bt5161NoNew1Leaf')
+                        ),
                         ?assertEqual(decline, memo(Leaf, 'new:')),
                         %% The parent's compiled method runs in the caller.
                         ?assertEqual(self(), send(Leaf, testSelf, []))

@@ -296,6 +296,7 @@ deny_list_parity_test() ->
         beamtalk_subprocess_sup,
         beamtalk_reactive_subprocess_sup,
         beamtalk_class_sup,
+        beamtalk_constructor_owner_sup,
         beamtalk_class_monitor
     ],
     lists:foreach(

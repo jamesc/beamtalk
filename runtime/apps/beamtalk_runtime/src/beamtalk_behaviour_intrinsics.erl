@@ -1408,13 +1408,14 @@ Safety checks (raises errors for):
 
 Cleanup sequence:
   1. Stop all live actors of this class (found by the process scan)
-  2. Stop the class gen_server (terminate/2 removes ETS entry and pg group); for a
+  2. Stop the class's constructor owner, with what its constructors made (ADR 0167 §4)
+  3. Stop the class gen_server (terminate/2 removes ETS entry and pg group); for a
      class that is down (BT-6480), remove its dead registration instead
-  3. Purge the BEAM module (code:soft_purge + code:delete)
-  4. Purge derived registries — xref, protocol registry,
+  4. Purge the BEAM module (code:soft_purge + code:delete)
+  5. Purge derived registries — xref, protocol registry,
      compiler cache, workspace class_sources (via
      beamtalk_class_lifecycle:class_removed/2)
-  5. Notify the workspace layer / REPL sessions (publish_class_removed/2)
+  6. Notify the workspace layer / REPL sessions (publish_class_removed/2)
 """.
 -spec classRemoveFromSystemByName(atom()) -> 'nil'.
 classRemoveFromSystemByName(ClassName) ->
@@ -1426,6 +1427,7 @@ classRemoveFromSystemByName(ClassName) ->
 -spec remove_class_by_name_recorded(atom(), beamtalk_refactor_support:author()) ->
     non_neg_integer() | undefined.
 remove_class_by_name_recorded(ClassName, Author) ->
+    ok = beamtalk_refactor_support:refuse_in_own_constructor(ClassName, removeFromSystem),
     ok = beamtalk_refactor_support:require_class_capability(
         removeFromSystem, ClassName, <<"removeFromSystem">>
     ),
@@ -1508,6 +1510,16 @@ remove_class(ClassName, Module, Target, Author) ->
     ActorPids = class_actor_pids(ClassName),
     ok = refuse_if_supervised(ClassName, Module, ActorPids),
     ok = refuse_if_caller_is_instance(ClassName, ActorPids),
+    %% The constructor owner is stopped below too, so it is held to the same check as the
+    %% class process (`remove_recovered/3`).
+    lists:foreach(
+        fun(Owner) ->
+            ok = beamtalk_refactor_support:require_class_responsive(
+                Owner, ClassName, removeFromSystem
+            )
+        end,
+        beamtalk_constructor_owner:owners(ClassName)
+    ),
     %% BT-6427: a lazy restart that is part-way through reads this mark and stops itself.
     ok = beamtalk_class_removal:mark(ClassName),
     try
@@ -1518,6 +1530,8 @@ remove_class(ClassName, Module, Target, Author) ->
         %% Stop eager crash recovery for this class before killing its actors.
         beamtalk_class_monitor:unwatch(ClassName),
         stop_class_actors(ActorPids),
+        %% Before the code is unloaded: what a constructor linked may run it.
+        ok = beamtalk_constructor_owner:stop_all(ClassName),
         case remove_class_process(ClassName, Module, Target) of
             {alive, _Pid} ->
                 retry;
