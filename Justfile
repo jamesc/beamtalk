@@ -1235,7 +1235,7 @@ test-core-diff-normalise:
 test-threading-mode-histogram:
     @cd scripts/ci && python3 -m unittest -q test_threading_mode_histogram
 
-# Test (BT-4844): the parser and the 25% time gate of the nightly vs-elixir
+# Test (BT-4844): the parser and the time gate of the nightly vs-elixir
 # subset (scripts/ci/vs_elixir_nightly.py).
 test-vs-elixir-nightly:
     @cd scripts/ci && python3 -m unittest -q test_vs_elixir_nightly
