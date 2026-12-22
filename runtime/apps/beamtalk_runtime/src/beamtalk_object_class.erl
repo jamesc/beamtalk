@@ -1395,18 +1395,21 @@ handle_call(
 %% helper process waits for the load and hands the request back (`handle_info/2`), which
 %% then answers the original caller; this process stays free for the load meanwhile.
 %%
-%% The check runs until one request ran after it, and again after an update. A module whose
+%% The check runs until one request ran after it, and again after an update. A class can name
+%% a module that does not exist (`moduleName:` of a ClassBuilder), and without the
+%% `module_loaded` mark each of its requests would search the code path in a helper. A module whose
 %% code is deleted under a live class and loads again is therefore not covered when the class
 %% answered such a request before; removing a class stops its process, so only a
 %% `code:delete/1` by hand does that.
 -spec when_module_loaded(term(), gen_server:from(), #class_state{}) ->
     {reply, term(), #class_state{}} | {noreply, #class_state{}}.
 when_module_loaded(Request, From, #class_state{name = ClassName, module = Module} = State) ->
-    case erlang:module_loaded(Module) orelse beamtalk_class_metadata:is_module_less(ClassName) of
+    case beamtalk_class_metadata:is_code_loaded(ClassName, Module) of
         true ->
             handle_call(Request, From, State#class_state{module_loaded = true});
         false ->
             Class = self(),
+            %% Not linked or supervised on purpose: it ends when the code server ends the load.
             _ = spawn(fun() ->
                 %% A load that fails is answered by the request itself, as it always was.
                 _ = code:ensure_loaded(Module),

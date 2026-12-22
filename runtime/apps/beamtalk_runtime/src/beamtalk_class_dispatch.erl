@@ -1484,8 +1484,7 @@ is_loading(ClassPid) ->
         {ok, ClassName} ->
             case beamtalk_class_metadata:lookup_module(ClassName) of
                 {ok, Module} ->
-                    not (erlang:module_loaded(Module) orelse
-                        beamtalk_class_metadata:is_module_less(ClassName));
+                    not beamtalk_class_metadata:is_code_loaded(ClassName, Module);
                 not_found ->
                     false
             end;
