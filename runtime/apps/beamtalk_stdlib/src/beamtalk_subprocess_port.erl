@@ -18,7 +18,7 @@ other while keeping both DRY.
 * `split_lines/1` — split binary on newlines, return {Lines, Remainder}
 * `flush_and_collect/2` — prepend pending fragment, split on newlines
 * `bt_array_to_list/4` — coerce Beamtalk Array to Erlang list
-* `validate_config/2` — validate a `spawnWith:` config (both classes)
+* `validate_config/3` — validate a `spawnWith:` config (both classes)
 * `normalize_args/4`, `normalize_env/4` — validate text args/env and unwrap to bytes
   (the raising form both classes use; `Hint` is the error hint, or `undefined`)
 * `enter_call/1` — the `handle_call` prelude (clear the author, restore the context)
