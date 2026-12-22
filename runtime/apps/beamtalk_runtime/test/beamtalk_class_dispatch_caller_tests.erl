@@ -20,6 +20,8 @@ and the bounds. `beamtalk_class_load_window_tests` covers a class that is loadin
 
 %% Called by the source of `held_source/2`.
 -export([held_spawn/2]).
+%% Called by the source of `with_native/2`.
+-export([start_while_peer_exits/1]).
 
 setup() ->
     ok = beamtalk_test_boot:boot_real_stdlib('TestCase'),
@@ -100,7 +102,15 @@ native_test_() ->
             native_outlives_sender("beamtalk_test_native_counter:start_link(C)")
         end},
         {"in a supervised child's factory it stays linked", fun native_supervised/0},
-        {"a start that fails is raised, and the sender lives", fun native_start_fails/0}
+        {"in that factory, with an explicit timeout, it is linked too",
+            fun native_supervised_with_timeout/0},
+        {"a start that fails is raised, and the sender lives", fun native_start_fails/0},
+        {"a process linked to the sender that crashes meanwhile still ends the sender", fun() ->
+            ?assertEqual(boom, native_start_while_peer_exits(boom))
+        end},
+        {"one that ends normally leaves no message", fun() ->
+            ?assertEqual({messages, []}, native_start_while_peer_exits(normal))
+        end}
     ]}.
 
 native_outlives_sender(Start) ->
@@ -134,6 +144,58 @@ native_supervised() ->
             erase(?BT_SUPERVISOR_SPAWN_CONTEXT_KEY)
         end
     end).
+
+native_supervised_with_timeout() ->
+    with_native("beamtalk_actor:safe_spawn_linked(?MODULE, C)", fun(Class) ->
+        ClassPid = beamtalk_class_registry:whereis_class(Class),
+        %% White-box: the mark `start_child_via_class_method/4` sets around a factory.
+        put(?BT_SUPERVISOR_SPAWN_CONTEXT_KEY, true),
+        try
+            #beamtalk_object{pid = Pid} = beamtalk_class_dispatch:class_send(
+                ClassPid, spawn, [], 4000
+            ),
+            {links, Links} = process_info(self(), links),
+            ?assert(lists:member(Pid, Links)),
+            true = unlink(Pid),
+            beamtalk_test_proc:kill_and_wait(Pid)
+        after
+            erase(?BT_SUPERVISOR_SPAWN_CONTEXT_KEY)
+        end
+    end).
+
+%% The sender's exit reason: that of the peer it is linked to, which exits with `Reason`
+%% while the actor starts, or its messages when it got the actor and went on.
+native_start_while_peer_exits(Reason) ->
+    Test = self(),
+    with_native("beamtalk_class_dispatch_caller_tests:start_while_peer_exits(C)", fun(Class) ->
+        {Sender, Ref} = spawn_monitor(fun() ->
+            Peer = spawn_link(fun() ->
+                receive
+                    stop -> exit(Reason)
+                end
+            end),
+            _ = class_send(Class, 'spawnWith:', [#{peer => Peer, test => Test}]),
+            exit(process_info(self(), messages))
+        end),
+        receive
+            {started, Actor} -> beamtalk_test_proc:kill_and_wait(Actor)
+        after 4000 -> erlang:error(not_started)
+        end,
+        receive
+            {'DOWN', Ref, process, Sender, Exit} -> Exit
+        after 4000 -> erlang:error(no_answer)
+        end
+    end).
+
+start_while_peer_exits(#{peer := Peer, test := Test}) ->
+    Peer ! stop,
+    ok = beamtalk_test_wait:until(fun() ->
+        {links, Links} = process_info(self(), links),
+        not lists:member(Peer, Links)
+    end),
+    {ok, Pid} = beamtalk_test_native_counter:start_link(#{initial => 0}),
+    Test ! {started, Pid},
+    {ok, Pid}.
 
 native_start_fails() ->
     with_native("{error, {instantiation_error, C}}", fun(Class) ->

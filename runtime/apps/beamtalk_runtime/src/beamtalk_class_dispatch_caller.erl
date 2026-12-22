@@ -60,7 +60,8 @@ Start an actor of the class at `ClassPid` in the calling process and answer it
 The actor's `initialize` has its own bound, so a `default` timeout adds none. An explicit
 one bounds the whole start: the start then runs in a helper process, and running out of
 time raises `timeout`. As with any start that times out, an actor whose `initialize` is
-still running then is not stopped.
+still running then is not stopped. A `native:` one is: it is still linked to the helper,
+which is killed.
 """.
 -spec spawn_actor(
     pid(), beamtalk_class_dispatch:selector(), list(), beamtalk_class_dispatch:call_timeout()
@@ -161,11 +162,23 @@ bounded(ClassName, #send{deadline = Deadline} = Send, Start) ->
     %% The new actor runs `initialize` for the session author it is started for.
     Helper = beamtalk_refactor_support:with_session_author(Start),
     case beamtalk_bounded:run(Helper, remaining(Deadline)) of
-        {ok, Result} -> Result;
+        {ok, Result} -> supervised(Result);
         {raised, Class, Reason, Stack} -> erlang:raise(Class, Reason, Stack);
         {down, Reason} -> exit(Reason);
         timeout -> raise_timeout(ClassName, Send)
     end.
+
+%% In a supervised child's factory the supervisor makes the send, and the actor is linked to
+%% it. One started in a helper process gets its link here.
+-spec supervised(T) -> T.
+supervised({ok, #beamtalk_object{pid = Pid}} = Result) ->
+    case get(?BT_SUPERVISOR_SPAWN_CONTEXT_KEY) of
+        true -> true = link(Pid);
+        _ -> ok
+    end,
+    Result;
+supervised(Result) ->
+    Result.
 
 %%====================================================================
 %% TestCase run selectors
