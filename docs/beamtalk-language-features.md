@@ -7758,13 +7758,23 @@ first.
 
 | Context | `Program exit: N` | `System halt: N` |
 |---------|-------------------|-------------------|
-| `beamtalk run` (script/service) | Stops with exit status `N` | Immediate halt with status `N` |
+| `beamtalk run` (script) | Stops with exit status `N` | Immediate halt with status `N` |
+| `beamtalk run .` while the service starts | Stops with exit status `N` | Raises `unsupported` |
+| Running `beamtalk run .` service | As in a workspace: ends only the session; an actor raises `program_exit_outside_entry` | Raises `unsupported` |
 | Release `foreground` / `eval` | Stops with exit status `N` | Immediate halt with status `N` |
 | Escript | Stops with exit status `N` | Immediate halt with status `N` |
 | Actor in a node-owning context | Stops the node gracefully | Immediate halt |
 | Workspace (actor send) | Raises `program_exit_outside_entry` | Raises `unsupported` |
 | `beamtalk test` | Raises `#program_exit` with `status` | Raises `unsupported` |
 | Release console REPL | Ends this session; the release node keeps running | Allowed (the release owns the node) |
+
+While a service starts, `Program exit: N` on the start's own call chain (the
+root supervisor's and its children's `childSpecs` and `initialize`) is a
+deliberate end: `beamtalk run .` prints the errors logged during the start
+(`Logger error:`) and exits `N`. With status `0` it prints one line, since the
+service is not running. An error that stops the start is reported the same way,
+as a crash, with exit status `1`. A `Program exit:` from an actor is not on
+that call chain.
 
 ### `SystemNavigation` — Cross-class code queries
 

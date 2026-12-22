@@ -728,7 +728,7 @@ fn run_package_as_otp_application(
         caller_env: true,
     };
 
-    let (node_info, is_new, workspace_id) = workspace::get_or_start_workspace(
+    let (node_info, is_new, workspace_id) = match workspace::get_or_start_workspace(
         env,
         paths,
         project_root.as_std_path(),
@@ -736,7 +736,10 @@ fn run_package_as_otp_application(
         &beam_paths,
         &extra_code_paths,
         &ws_config,
-    )?;
+    ) {
+        Ok(started) => started,
+        Err(error) => return report_startup_failure(&pkg.name, error),
+    };
 
     if !is_new {
         let already_running = ensure_otp_app_in_workspace(
@@ -773,6 +776,19 @@ fn run_package_as_otp_application(
 
     info!("OTP service started");
     Ok(())
+}
+
+/// Report a service whose node ended during start-up, and take over its exit
+/// status: `Program exit: N` while starting makes `beamtalk run .` exit `N`
+/// (BT-6761). Any other error is passed back.
+fn report_startup_failure(app_name: &str, error: miette::Report) -> Result<()> {
+    let ended = error.downcast::<workspace::StartupEnded>()?;
+    eprintln!("{}", ended.message(app_name));
+    match ended.ending {
+        workspace::Ending::Exited(0) => Ok(()),
+        workspace::Ending::Exited(status) => std::process::exit(i32::from(status)),
+        workspace::Ending::Crashed | workspace::Ending::Unknown => std::process::exit(1),
+    }
 }
 
 /// Choose `-sname` or `-name` based on the node name's host part.
