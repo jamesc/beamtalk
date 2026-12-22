@@ -851,17 +851,21 @@ clean_environment_values_are_not_kept_test() ->
     {Notify, Collector} = make_collector(),
     {Exe, Args} = sleep_cmd(),
     Env = #{<<"TOKEN">> => <<"zqxv-planted-value">>},
+    Ref = make_ref(),
     {ok, State, Continue} = beamtalk_reactive_subprocess:init(#{
         executable => Exe,
         args => Args,
         clean_env => Env,
         notify => Notify,
-        opener => {self(), make_ref()}
+        opener => {self(), Ref}
     }),
     try
         {noreply, State} = beamtalk_reactive_subprocess:handle_continue(
             element(2, Continue), State
         ),
+        %% This process is the opener, so the answer is its own to take: left in
+        %% the mailbox it reaches the next test run by the same process.
+        ?awaitMessage({Ref, ok}),
         Text = lists:flatten(io_lib:format("~p", [{State, Continue}])),
         ?assertEqual(nomatch, string:find(Text, "zqxv-planted-value"))
     after
