@@ -70,6 +70,7 @@ this module only exports `start_link/1` and gen_server callbacks.
 -endif.
 
 %% gen_server callbacks
+-export([format_status/1, '__beamtalk_secrets'/0]).
 -export([
     init/1,
     handle_call/3,
@@ -288,6 +289,24 @@ handle_port_info({read_timeout, Channel}, State) ->
     end;
 handle_port_info(_Msg, State) ->
     {noreply, State}.
+
+-doc """
+Redact what `writeLine:` writes from `sys:get_status` and crash reports
+(BT-6730): callers send secrets that way. A `native:` class cannot declare
+`class secretSelectors`, so its backing module does it here.
+""".
+-spec format_status(map()) -> map().
+format_status(Status) ->
+    beamtalk_actor_redaction:format_status(?MODULE, Status).
+
+-doc """
+The `{Slots, Selectors}` metadata a compiled actor bakes in. Exported for the
+runtime's `proc_lib` crash report filter, which looks it up by this module.
+No state slot is secret: the child's environment is not kept.
+""".
+-spec '__beamtalk_secrets'() -> beamtalk_actor_redaction:secrets().
+'__beamtalk_secrets'() ->
+    {[], ['writeLine:']}.
 
 -doc "No-op hot reload — state schema is stable.".
 -spec code_change(term(), map(), term()) -> {ok, map()}.

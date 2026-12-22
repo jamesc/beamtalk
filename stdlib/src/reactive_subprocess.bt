@@ -125,6 +125,10 @@ typed Actor subclass: ReactiveSubprocess native: beamtalk_reactive_subprocess
   /// pipe. A line the child has not read yet when it exits is lost after
   /// `nil`, as with any pipe: `nil` means written, not read.
   ///
+  /// `data` is shown as `[redacted]` in `sys:get_status` and in crash reports of
+  /// this actor, so a secret can be written. The crash reason of a caller whose
+  /// call fails is not redacted.
+  ///
   /// ## Examples
   /// ```beamtalk
   /// proc writeLine: "\{\"jsonrpc\":\"2.0\",\"method\":\"ping\"}"
