@@ -8,15 +8,21 @@
 TestCase subclass: FileSymlinkTest
 
   setUp =>
-    (File isDirectory: "target/bt-test-tmp/fsl")
-      ifTrue: [(File deleteAll: "target/bt-test-tmp/fsl") unwrap]
+    self removeTree
     (File mkdirAll: "target/bt-test-tmp/fsl/dir") unwrap
     (File writeAll: "target/bt-test-tmp/fsl/file.txt" contents: "data") unwrap
     self
 
-  tearDown =>
+  tearDown => self removeTree
+
+  // The link to a directory goes first: on Windows `File deleteAll:` fails on a
+  // directory that contains one (OTP's `del_dir_r` cannot remove it).
+  internal removeTree -> Nil =>
+    (File isSymlink: "target/bt-test-tmp/fsl/to_dir")
+      ifTrue: [(File delete: "target/bt-test-tmp/fsl/to_dir") unwrap]
     (File isDirectory: "target/bt-test-tmp/fsl")
       ifTrue: [(File deleteAll: "target/bt-test-tmp/fsl") unwrap]
+    nil
 
   // Make a link named `name` pointing at `target` (relative to the link's
   // directory). Windows needs a privilege to create links, so skip there.
