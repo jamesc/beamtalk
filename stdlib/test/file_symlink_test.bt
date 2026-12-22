@@ -78,6 +78,43 @@ TestCase subclass: FileSymlinkTest
     self assert: (File info: path) error kind equals: #file_not_found
     self assert: (File readLink: path) error kind equals: #file_not_found
 
+  testDeleteLinkToDirectory =>
+    (File writeAll: "target/bt-test-tmp/fsl/dir/keep.txt" contents: "kept") unwrap
+    self link: "del_dir" to: "dir"
+    path := "target/bt-test-tmp/fsl/del_dir"
+    self assert: (File delete: path) isOk
+    self deny: (File isSymlink: path)
+    self assert: (File readAll: "target/bt-test-tmp/fsl/dir/keep.txt") unwrap equals: "kept"
+
+  testDeleteLinkToEmptyDirectory =>
+    self link: "del_empty" to: "dir"
+    path := "target/bt-test-tmp/fsl/del_empty"
+    self assert: (File delete: path) isOk
+    self deny: (File isSymlink: path)
+    self assert: (File entryType: "target/bt-test-tmp/fsl/dir") unwrap equals: #directory
+
+  testDeleteLinkToFile =>
+    self link: "del_file" to: "file.txt"
+    path := "target/bt-test-tmp/fsl/del_file"
+    self assert: (File delete: path) isOk
+    self deny: (File isSymlink: path)
+    self assert: (File readAll: "target/bt-test-tmp/fsl/file.txt") unwrap equals: "data"
+
+  testDeleteBrokenLink =>
+    self link: "del_broken" to: "no_such_target"
+    path := "target/bt-test-tmp/fsl/del_broken"
+    self assert: (File delete: path) isOk
+    self deny: (File isSymlink: path)
+    self deny: (File exists: "target/bt-test-tmp/fsl/no_such_target")
+
+  testDeletePlainDirectory =>
+    self assert: (File delete: "target/bt-test-tmp/fsl/dir") isOk
+    self deny: (File exists: "target/bt-test-tmp/fsl/dir")
+    (File mkdir: "target/bt-test-tmp/fsl/full") unwrap
+    (File writeAll: "target/bt-test-tmp/fsl/full/a.txt" contents: "a") unwrap
+    result := File delete: "target/bt-test-tmp/fsl/full"
+    self assert: result error kind equals: #not_empty
+
   testRegularFileAndDirectory =>
     self deny: (File isSymlink: "target/bt-test-tmp/fsl/file.txt")
     self deny: (File isSymlink: "target/bt-test-tmp/fsl/dir")
