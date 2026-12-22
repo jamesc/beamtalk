@@ -93,36 +93,17 @@ compile_native_erl_files(ErlFiles, ProjectRoot, ExtraIncludeDirs) ->
             ErlMtimeSnapshot = beamtalk_workspace_project_files:get_file_mtime(ErlPath),
             case compile:file(ErlPath, IncludeOpts) of
                 {ok, ModName, Binary, Warnings} ->
-                    %% Load the compiled binary into the VM.
-                    case code:load_binary(ModName, ErlPath, Binary) of
-                        {module, ModName} ->
-                            set_native_compile_mtime(ModName, ErlMtimeSnapshot),
+                    case load_native(ModName, ErlPath, Binary, ErlMtimeSnapshot) of
+                        ok ->
                             log_erl_warnings(ErlPath, Warnings),
                             {ErrsAcc, CountAcc + 1};
-                        {error, LoadErr} ->
-                            ErrMap = #{
-                                <<"path">> => beamtalk_native_text:from_native(ErlPath),
-                                <<"kind">> => <<"load_error">>,
-                                <<"message">> => beamtalk_error:chars_to_binary(
-                                    io_lib:format("Failed to load compiled module: ~tp", [LoadErr])
-                                )
-                            },
+                        {error, ErrMap} ->
                             {[ErrMap | ErrsAcc], CountAcc}
                     end;
                 {ok, ModName, Binary} ->
-                    case code:load_binary(ModName, ErlPath, Binary) of
-                        {module, ModName} ->
-                            set_native_compile_mtime(ModName, ErlMtimeSnapshot),
-                            {ErrsAcc, CountAcc + 1};
-                        {error, LoadErr} ->
-                            ErrMap = #{
-                                <<"path">> => beamtalk_native_text:from_native(ErlPath),
-                                <<"kind">> => <<"load_error">>,
-                                <<"message">> => beamtalk_error:chars_to_binary(
-                                    io_lib:format("Failed to load compiled module: ~tp", [LoadErr])
-                                )
-                            },
-                            {[ErrMap | ErrsAcc], CountAcc}
+                    case load_native(ModName, ErlPath, Binary, ErlMtimeSnapshot) of
+                        ok -> {ErrsAcc, CountAcc + 1};
+                        {error, ErrMap} -> {[ErrMap | ErrsAcc], CountAcc}
                     end;
                 {error, CompileErrors, Warnings} ->
                     log_erl_warnings(ErlPath, Warnings),
@@ -140,6 +121,29 @@ compile_native_erl_files(ErlFiles, ProjectRoot, ExtraIncludeDirs) ->
         {[], 0},
         ErlFiles
     ).
+
+%% Load a compiled native module the way a class is loaded (BT-6784): processes
+%% that still run its old code get a moment to finish, and the ones the load ends
+%% are named in the reply's warnings and the log.
+-spec load_native(atom(), string(), binary(), calendar:datetime()) -> ok | {error, map()}.
+load_native(ModName, ErlPath, Binary, ErlMtime) ->
+    case beamtalk_repl_loader_support:load_module_binary(ModName, ErlPath, Binary) of
+        {module, ModName} ->
+            set_native_compile_mtime(ModName, ErlMtime);
+        {error, LoadErr} ->
+            Reason =
+                case LoadErr of
+                    #beamtalk_error{} -> beamtalk_error:format(LoadErr);
+                    _ -> io_lib:format("~tp", [LoadErr])
+                end,
+            {error, #{
+                <<"path">> => beamtalk_native_text:from_native(ErlPath),
+                <<"kind">> => <<"load_error">>,
+                <<"message">> => beamtalk_error:chars_to_binary(
+                    io_lib:format("Failed to load compiled module: ~ts", [Reason])
+                )
+            }}
+    end.
 
 -doc "Format Erlang compile errors into structured error maps.".
 -spec format_erl_compile_errors(string(), [{string(), [term()]}]) -> [map()].

@@ -28,6 +28,7 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     class_name_atoms/1,
     is_stdlib_path/1,
     load_binary_scoped/4,
+    load_module_binary/3,
     load_class_binary/4,
     load_class_binary/5,
     install_step/2,
@@ -227,6 +228,15 @@ load_binary_scoped(ModuleName, LoadPath, Binary, Classes) ->
         end,
         fun(Busy) -> {error, Busy} end
     ).
+
+-doc """
+`code:load_binary/3` for a module that defines no class (a project's native
+`.erl`): the same wait for processes that run its old code, and the same warning
+naming those the load ended, as for a class (BT-6784).
+""".
+-spec load_module_binary(atom(), string(), binary()) -> {module, atom()} | {error, term()}.
+load_module_binary(ModuleName, LoadPath, Binary) ->
+    load_binary_retrying(ModuleName, LoadPath, Binary, ?NOT_PURGED_RETRIES, []).
 
 -doc """
 The error for an edit refused while another edit is running (`no_wait`, or a
