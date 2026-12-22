@@ -14,7 +14,6 @@ use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::semantic_analysis::type_checker::TypeCx;
 use crate::semantic_analysis::type_checker::assignability::{Mode, assignable_in};
-use crate::semantic_analysis::type_checker::binary_string_compare;
 use crate::semantic_analysis::type_checker::diagnostic_facts::{
     AssignmentTypeMismatch, ClassObjectType, CrossObjectFieldMutation,
 };
@@ -675,11 +674,7 @@ impl TypeChecker {
 
         // BT-4257: classify before the write below clears the target's own
         // raw-Binary fact (`x := x concat: y` reads it).
-        let value_is_raw_binary = binary_string_compare::is_raw_binary(
-            value,
-            &|name| env.is_raw_binary_local(name),
-            &self.type_map,
-        );
+        let value_is_raw_binary = self.assigns_raw_binary(value, env);
         // A local some block writes may change behind the flow fact's back.
         let target_written_by_block = matches!(target, Expression::Identifier(ident)
             if self.block_written_locals.contains(&ident.name));

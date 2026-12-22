@@ -104,11 +104,7 @@ const SET_ELEMENT_SELECTORS: &[&str] = &["includes:", "add:"];
 ///
 /// Read on assignment values (which keep their parentheses) as well as on
 /// send operands, hence the peel.
-pub(super) fn is_raw_binary(
-    expr: &Expression,
-    is_raw_local: &dyn Fn(&str) -> bool,
-    types: &TypeMap,
-) -> bool {
+fn is_raw_binary(expr: &Expression, is_raw_local: &dyn Fn(&str) -> bool, types: &TypeMap) -> bool {
     match expr.unwrap_parens() {
         Expression::Identifier(ident) => is_raw_local(&ident.name),
         // `<<...>>` always builds bytes, never a String (ADR 0143); the
@@ -194,6 +190,11 @@ fn is_known(ty: &InferredType, class: &str) -> bool {
 }
 
 impl TypeChecker {
+    /// Whether assigning `value` makes a local provably raw ([`is_raw_binary`]).
+    pub(super) fn assigns_raw_binary(&self, value: &Expression, env: &TypeEnv) -> bool {
+        is_raw_binary(value, &|name| env.is_raw_binary_local(name), &self.type_map)
+    }
+
     /// Emits the `binary-string-compare` hint (BT-4257) for a send that
     /// compares a provably raw `Binary` with a `String` — an equality
     /// operator with one operand of each, or a `Dictionary(String, V)` key
