@@ -5336,3 +5336,54 @@ fn super_in_builder_instance_block_needs_a_literal_name() {
         other => panic!("expected UnsupportedFeature, got: {other:?}"),
     }
 }
+
+#[test]
+fn a_nested_builders_super_is_not_the_computed_name_builders() {
+    let src = "Object classBuilder name: aName; superclass: Object; methods: #{ #a => [:inst | \
+               Object classBuilder name: #Inner; superclass: Object; \
+               methods: #{ #b => [:j | super b] }; register] }; register";
+    try_codegen(src).expect("the inner `super` has a literal-named class to start above");
+}
+
+#[test]
+fn a_super_outside_a_nested_builders_method_blocks_is_the_computed_name_builders() {
+    let src = "Object classBuilder name: aName; superclass: Object; methods: #{ #a => [:inst | \
+               Object classBuilder name: #Inner; superclass: (super a); register] }; register";
+    match try_codegen(src) {
+        Err(CodeGenError::UnsupportedFeature { .. }) => {}
+        other => panic!("expected UnsupportedFeature, got: {other:?}"),
+    }
+}
+
+#[test]
+fn a_nested_builders_class_method_super_is_not_the_computed_name_builders() {
+    let src = "Object classBuilder name: aName; superclass: Object; methods: #{ #a => [:inst | \
+               Object classBuilder name: #Inner; superclass: Object; \
+               classMethods: #{ #b => [:s | super b] }; register] }; register";
+    try_codegen(src).expect("the inner `super` is the nested class method's");
+}
+
+#[test]
+fn a_nested_builders_added_class_method_super_is_not_the_computed_name_builders() {
+    let src = "Object classBuilder name: aName; superclass: Object; methods: #{ #a => [:inst | \
+               Object classBuilder name: #Inner; superclass: Object; \
+               addClassMethod: #b body: [:s | super b]; register] }; register";
+    try_codegen(src).expect("the inner `super` is the nested class method's");
+}
+
+#[test]
+fn a_super_in_a_nested_builders_computed_key_class_method_is_the_computed_name_builders() {
+    for setter in [
+        "classMethods: #{ aKey => [:s | super b] }",
+        "addClassMethod: #'at:put' body: [:s | super b]",
+    ] {
+        let src = format!(
+            "Object classBuilder name: aName; superclass: Object; methods: #{{ #a => [:inst | \
+             Object classBuilder name: #Inner; superclass: Object; {setter}; register] }}; register"
+        );
+        match try_codegen(&src) {
+            Err(CodeGenError::UnsupportedFeature { .. }) => {}
+            other => panic!("{setter}: expected UnsupportedFeature, got: {other:?}"),
+        }
+    }
+}

@@ -1,0 +1,10 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6727: a supervisor handle is dispatched in the caller, like a value.
+
+Supervisor subclass: Bt6727SupervisorProxy
+
+  childSpecs => #()
+
+  doesNotUnderstand: _selector args: _arguments => "dnu"

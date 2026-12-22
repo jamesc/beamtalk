@@ -79,3 +79,18 @@ TestCase subclass: ClassBuilderSuperInstanceTest
     self assert: self.cls new greet equals: "base-sub"
     self.cls removeFromSystem
     self.cls := base
+
+  testSuperDisplayStringSendsTheReceiversPrintString =>
+    Object classBuilder name: #BT6693Shown;
+      superclass: Object;
+      methods: #{#shown => [:inst | super displayString]};
+      register
+    base := Beamtalk classNamed: #BT6693Shown
+    Object classBuilder name: #BT6693ShownSub;
+      superclass: base;
+      methods: #{#printString => [:inst | "sub"]};
+      register
+    self.cls := Beamtalk classNamed: #BT6693ShownSub
+    self assert: self.cls new shown equals: "sub"
+    self.cls removeFromSystem
+    self.cls := base
