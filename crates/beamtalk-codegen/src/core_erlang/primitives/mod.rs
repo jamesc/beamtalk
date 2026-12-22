@@ -1029,7 +1029,7 @@ mod tests {
                 "Pid",
                 "isAlive",
                 &[],
-                "call 'erlang':'is_process_alive'(Self)",
+                "call 'beamtalk_pid':'isAlive'(Self)",
             ),
             (
                 "test_pid_kill",

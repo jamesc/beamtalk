@@ -74,6 +74,10 @@ typed Value subclass: ProcessNavigation
   /// supervisor is **not** an error — it yields `Result ok:` with a single-node
   /// tree.
   ///
+  /// The walk covers the local node only. A root on another node surfaces as
+  /// `Result error: (beamtalk_error unsupported_operation)`, whose hint and
+  /// details name that node; use `on:` for the other node's own tree.
+  ///
   /// ## Examples
   /// ```beamtalk
   /// (ProcessNavigation from: aSup) unwrap tree

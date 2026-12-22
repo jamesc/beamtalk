@@ -326,6 +326,12 @@ run_edit(Fun) ->
     {ok, Result} = beamtalk_workspace_edit_executor:run(#{keys => []}, Fun),
     Result.
 
+%% The job's wrapper drops the commit row after it has replied to the caller
+%% (BT-6838). The executor starts the next edit only once that wrapper has
+%% ended, so an edit that has run means the row is gone.
+await_edit_over() ->
+    run_edit(fun() -> ok end).
+
 message_text(#beamtalk_error{message = {beamtalk_string, Text}}) -> Text;
 message_text(#beamtalk_error{message = Text}) -> Text.
 
@@ -380,6 +386,7 @@ interrupt_after_the_claim_reports_committed(_) ->
         Job ! release,
         ?assertEqual(done, await_done(Caller)),
         %% The row goes with the job.
+        ok = await_edit_over(),
         ?assertEqual(none, beamtalk_workspace_install_job:interrupt(Caller))
     end.
 
@@ -457,10 +464,6 @@ the_row_outlives_the_reply_until_the_job_ends(_) ->
         ?assertEqual(committed, beamtalk_workspace_install_job:interrupt(Caller)),
         Job ! release,
         ?assertEqual(done, await_done(Caller)),
-        JobMon = erlang:monitor(process, Job),
-        receive
-            {'DOWN', JobMon, process, Job, _} -> ok
-        after 5000 -> error(job_did_not_end)
-        end,
+        ok = await_edit_over(),
         ?assertEqual(none, beamtalk_workspace_install_job:interrupt(Caller))
     end.
