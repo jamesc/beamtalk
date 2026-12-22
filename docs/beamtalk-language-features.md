@@ -1179,7 +1179,7 @@ So a method declared `-> Integer` may answer `3 max: 5` but not `3 + 2.5`, nor `
 
 - A `Dynamic` argument says nothing, so the send has its declared type: `3 + x` is an `Integer`, `3 max: x` a `Number`.
 - An argument that is not a number makes `+ - * /` answer the declared type of its reflected method, described next. `min:` and `max:` keep their declared `Number`.
-- A class that overrides one of these methods keeps the type it declares.
+- A class that overrides one of these methods keeps the type it declares, when the receiver's static type is that class. A receiver known only as a `Number` is taken to be an `Integer` or a `Float`, so `n + 2.5` is a `Float` even if `n` holds a user subclass of `Number` at run time.
 
 Every other number method has the type it declares. `**` and `raisedTo:` on an `Integer` stay `Number`, because `2 ** -1` is the `Float` `0.5`.
 
