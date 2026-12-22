@@ -85,7 +85,12 @@ gated_helper(Gate) ->
     Real = beamtalk_exec_port:find_exec_binary(),
     Dir = filename:dirname(Gate),
     script([
-        "'", Real, "' \"$@\" | { while [ ! -e '", Gate, "' ] && [ -d '", Dir,
+        "'",
+        Real,
+        "' \"$@\" | { while [ ! -e '",
+        Gate,
+        "' ] && [ -d '",
+        Dir,
         "' ]; do sleep 0.02; done; exec cat; }"
     ]).
 
