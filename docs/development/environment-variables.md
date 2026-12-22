@@ -46,6 +46,7 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `BEAMTALK_STUBS_DIR` | Overrides the sysroot-derived directory of distribution stubs; an invalid value only logs a warning. |
 | `BEAMTALK_CACHE_DIR` | Base directory of the shared OTP type-spec cache; default is the platform cache directory. |
 | `BEAMTALK_ALLOW_INSECURE_GIT` | `1` lets a plaintext (`http://`, `git://`) git URL be used for a dependency, a native dependency (manifest or `beamtalk.lock`) or the registry index; otherwise it is refused on first resolve and on locked builds alike (`ALLOW_INSECURE_GIT_ENV`, `crates/beamtalk-package/src/manifest/git_url.rs`). |
+| `BEAMTALK_ALLOW_OLDER_TOOLCHAIN` | `1` turns the error for a package whose `min-beamtalk` is newer than the running toolchain into a warning (`crates/beamtalk-project/src/min_beamtalk.rs`; BT-6837). Forwarded to a workspace node, which reads it when it starts. |
 | `BEAMTALK_GIT_TIMEOUT_SECS` | Whole seconds a network git command (clone, fetch, pull, push, ls-remote) run by the CLI may take before it is stopped; default 300 (30 for the tag-exists probe `beamtalk publish` makes before tagging). A timeout names the operation and the remote. Local git commands have a fixed 120s limit (`crates/beamtalk-cli/src/commands/git_exec.rs`). |
 | `BEAMTALK_REGISTRY` | Overrides the package registry index location (`crates/beamtalk-cli/src/commands/deps/registry.rs`). |
 | `BEAMTALK_REGISTRY_CACHE_DIR` | Overrides where a git-backed registry index is cached. |

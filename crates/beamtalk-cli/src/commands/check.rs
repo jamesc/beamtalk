@@ -36,6 +36,7 @@ use crate::commands::build::{
     lock_check_build, new_compile_context, pass2_inputs, prepare_options,
     resolve_and_validate_dependencies, setup_check_environment, warn_if_otp_out_of_window,
 };
+use crate::commands::deps::toolchain::explain_manifest_error;
 
 /// [`run_check`] with `--format json`: the human rendering still goes to
 /// stderr and the exit code is unchanged, and stdout gets exactly one JSON
@@ -106,7 +107,9 @@ pub fn run_check(env: &Env, path: &str, options: &beamtalk_core::CompilerOptions
     // when the project has `native/` or `_build/dev/native/ebin` (BT-5815).
     let project_lock = lock_check_build(env, path)?;
 
-    let build_env = setup_check_environment(path)?;
+    let build_env = setup_check_environment(path).map_err(|e| {
+        explain_manifest_error(env, &crate::commands::build::project_root_of(path), e)
+    })?;
 
     // Same `CompilerOptions` shaping as `build`, by the same function.
     let options = prepare_options(&build_env, path, options);

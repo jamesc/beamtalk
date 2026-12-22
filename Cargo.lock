@@ -261,6 +261,7 @@ dependencies = [
  "beamtalk-build",
  "beamtalk-codegen",
  "beamtalk-core",
+ "beamtalk-env",
  "beamtalk-etf",
  "beamtalk-language-service",
  "beamtalk-project",

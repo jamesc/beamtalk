@@ -1,6 +1,7 @@
 [
   "alias_name",
   "aliases",
+  "allowed",
   "ambiguous",
   "announcement_class",
   "assigned_var",
@@ -59,6 +60,7 @@
   "recursive",
   "recv",
   "referenced_aliases",
+  "refused",
   "reserved_test_directory",
   "return_type",
   "selector",
@@ -80,6 +82,7 @@
   "subject",
   "super",
   "superclass",
+  "supported",
   "target_module",
   "trailing_core_erlang",
   "true",
@@ -87,6 +90,7 @@
   "undefined",
   "unknown_selector",
   "unresolved_class",
+  "verdict",
   "version",
   "warnings"
 ]
