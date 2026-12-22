@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6727: the same override in a `typed` Value subclass.
+
+typed Value subclass: Bt6727TypedValueProxy
+
+  doesNotUnderstand: _selector :: Symbol args: _arguments :: List -> String => "dnu"

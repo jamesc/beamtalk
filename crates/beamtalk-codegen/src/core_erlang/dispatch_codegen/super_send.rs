@@ -15,6 +15,7 @@ use crate::core_erlang::{CodeGenContext, CoreErlangGenerator, Result};
 
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
+use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Expression, MessageSelector, WellKnownSelector};
 
@@ -204,17 +205,16 @@ impl CoreErlangGenerator {
             return Ok(Self::class_of_object_call_doc(leaf::var(receiver)));
         }
         let (args_preamble, args_doc) = self.thread_args(arguments)?;
-        let call_doc = docvec![
-            "call 'beamtalk_primitive':'builder_super_send'(",
-            leaf::atom(selector.name().to_string()),
-            ", [",
-            args_doc,
-            "], ",
-            leaf::var(receiver),
-            ", ",
-            leaf::atom(class),
-            ")",
-        ];
+        let call_doc = form::call(
+            "beamtalk_primitive",
+            "builder_super_send",
+            [
+                leaf::atom(selector.name().to_string()),
+                docvec!["[", args_doc, "]"],
+                leaf::var(receiver),
+                leaf::atom(class),
+            ],
+        );
         Ok(self.close_prelude(&args_preamble, call_doc, "SuperRes"))
     }
 

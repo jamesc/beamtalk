@@ -682,6 +682,9 @@ impl TypeChecker {
             TypeAnnotation::SelfClass { .. } | TypeAnnotation::ClassOf { .. } => {
                 return body_type;
             }
+            TypeAnnotation::SelfApplied { arguments, span } => {
+                self.self_applied_in_declaring_method(arguments, *span, class_name, hierarchy)
+            }
             _ => self.resolution_context(hierarchy).resolve_type_annotation(
                 declared,
                 &type_resolver::SubstitutionMap::new(),
