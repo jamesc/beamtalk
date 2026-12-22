@@ -567,7 +567,7 @@ sync_call(ActorPid, Selector, Args, CallTimeout, Class) ->
             %% ADR 0126 §7.1: a partitioned or never-connected node is
             %% `node_down` (the actor may be alive on the far side), not
             %% `actor_dead`; a `noproc` from a pid is `actor_dead`.
-            raise_call_exit(Reason, Stack, Selector, node(ActorPid), actor_dead)
+            raise_call_exit(Reason, Stack, Selector, ActorPid, actor_dead)
     end.
 
 -doc """
@@ -599,7 +599,7 @@ sync_call_registered(Name, Node, Selector, Args, CallTimeout) ->
         end)
     catch
         exit:Reason:Stack ->
-            raise_call_exit(Reason, Stack, Selector, Node, {no_such_process, Name})
+            raise_call_exit(Reason, Stack, Selector, Dest, {no_such_process, Name})
     end.
 
 -doc """
@@ -644,14 +644,20 @@ unwrap_call_reply(DirectValue, _Selector, _Class) ->
 
 -doc """
 Map the exit of a failed `gen_server:call` to its structured error (BT-4676:
-classification lives in `beamtalk_call_failure`). `Node` is the target's
-node, named by `node_down` when the exit reason carries none. `NoProc` is
+classification lives in `beamtalk_call_failure`). `Dest` is the target; its
+node is named by `node_down` when the exit reason carries none. `NoProc` is
 what a `noproc` means for this target: `actor_dead` for a pid,
 `{no_such_process, Name}` for a registered name.
 """.
--spec raise_call_exit(term(), list(), atom(), node(), actor_dead | {no_such_process, atom()}) ->
+-spec raise_call_exit(
+    term(),
+    list(),
+    atom(),
+    pid() | {atom(), node()},
+    actor_dead | {no_such_process, atom()}
+) ->
     no_return().
-raise_call_exit(Reason, Stack, Selector, Node, NoProc) ->
+raise_call_exit(Reason, Stack, Selector, Dest, NoProc) ->
     case beamtalk_call_failure:classify(exit, Reason) of
         dead when NoProc =:= actor_dead ->
             raise_actor_dead(Selector);
@@ -659,8 +665,13 @@ raise_call_exit(Reason, Stack, Selector, Node, NoProc) ->
             {no_such_process, Name} = NoProc,
             beamtalk_exception_handler:reraise(no_such_process_error_record(Name, Selector));
         timeout ->
-            raise_timeout(Selector);
+            raise_timeout(Dest, Selector);
         {unreachable, _Why} ->
+            Node =
+                case Dest of
+                    {_, NameNode} -> NameNode;
+                    Pid -> node(Pid)
+                end,
             raise_node_down(beamtalk_call_failure:unreachable_node(Reason, Node), Selector);
         other when is_tuple(Reason), tuple_size(Reason) =:= 2 ->
             %% `{normal, _}`, `{shutdown, _}`, `{killed, _}`, custom stop
@@ -983,11 +994,12 @@ Raise a structured timeout error as an Erlang exception.
 
 Used by sync_send/3 when gen_server:call exceeds the timeout (default 5000ms).
 A timeout means the actor didn't respond in time, NOT that it's dead —
-it may be slow, overloaded, or deadlocked.
+it may be slow, overloaded, or deadlocked, or a reload may have left it suspended,
+which the error then says (`beamtalk_migration_status:timeout_error/2`).
 """.
--spec raise_timeout(atom()) -> no_return().
-raise_timeout(Selector) ->
-    Error = beamtalk_error:actor_timeout(Selector),
+-spec raise_timeout(pid() | {atom(), node()}, atom()) -> no_return().
+raise_timeout(Dest, Selector) ->
+    Error = beamtalk_migration_status:timeout_error(Dest, Selector),
     beamtalk_exception_handler:reraise(Error).
 
 -doc "Construct a structured actor_dead error record for the given selector.".

@@ -7092,7 +7092,7 @@ Cart reload
 The reload reports an `instances_suspended` finding with `error` severity (the suspended pids are in its `pids`):
 
 ```text
-1 instance(s) of Cart suspended: migration failed — fix the hook and reload again, or stop them via Node current actors
+1 instance(s) of Cart suspended: Cart class >> migrateFromV1: raised Dictionary does not understand 'item' — fix the hook and reload again, or stop them via Node current actors
 ```
 
 The suspended instance's state is intact and inspectable — but not through
@@ -7123,10 +7123,22 @@ cart getTotal            // now answers on the new shape
 // => 7
 ```
 
-A synchronous caller blocked on the suspended actor simply times out with
-the usual structured timeout error until the author fixes the hook (or kills
-the instance) — the actor never silently continues on a wrong-shaped map,
-and nothing is lost in the meantime.
+A synchronous caller of the suspended actor waits out its timeout until the
+author fixes the hook (or kills the instance) — the actor never silently
+continues on a wrong-shaped map, and nothing is lost in the meantime. The
+error is a `#timeout` like any other, and its hint says why there is no answer:
+
+```text
+Cart <0.412.0> is suspended because its migration failed during a reload: Cart class >> migrateFromV1: raised Dictionary does not understand 'item'. Fix it and reload Cart, or end the actor with 'kill'
+```
+
+A registered actor is shown by its name. What the hook raised can quote field
+values, so for a class with `secretState` the hint and the finding name the hook
+only. Finding the reason adds at most 0.2 seconds to a call that has already timed
+out. If the actor is on a node that can't be asked, or that runs an older version,
+the caller gets the general timeout error. A cast (`!`) has no waiting caller, so
+it is not told: the message stays in the actor's mailbox until the actor is
+upgraded.
 
 #### Busy actors
 
@@ -7150,7 +7162,9 @@ can fail for them. If that matters, reload while the actor has no backlog.
 The migration methods of these instances run at the same time, while the other
 instances are suspended. A `migrateFromVN:` method must therefore not send a
 message to another instance that is being upgraded and wait for its answer. Two
-that wait for each other both fail, and both instances stay suspended.
+that wait for each other both fail, and both instances stay suspended. With more
+than 50 instances a one-way wait can fail too, because the instance asked may
+still be waiting for its turn. The error names this rule.
 
 See
 [ADR 0123](ADR/0123-versioned-state-migration.md) for the full design,

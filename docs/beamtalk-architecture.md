@@ -544,7 +544,7 @@ code_change(OldVsn, State, Extra) ->
 | New field without a default | `nil` on an untyped class; a runtime `shape_migration_failed` error on a `typed` class (a `late` field stays absent) |
 | Removed field | Dropped from the state, with a `?LOG_WARNING` |
 
-None of these is a compile error. A failed migration leaves the actor suspended.
+None of these is a compile error. A failed migration leaves the actor suspended, and a send that times out on it says so (`beamtalk_migration_status`).
 
 ### Triggering Hot Reload
 

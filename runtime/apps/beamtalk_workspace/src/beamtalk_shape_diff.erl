@@ -312,11 +312,20 @@ suspended_finding(_ClassNameBin, _ToVersion, #{suspended := []}) ->
 suspended_finding(ClassNameBin, ToVersion, #{migrated := Migrated, suspended := Suspended}) ->
     Pids = [Pid || {Pid, _Reason} <- Suspended],
     Count = length(Suspended),
+    [Text | OtherTexts] = lists:usort([
+        beamtalk_runtime_api:migration_failure_text(Reason)
+     || {_Pid, Reason} <- Suspended
+    ]),
+    More =
+        case OtherTexts of
+            [] -> "";
+            _ -> io_lib:format(" (and ~p other reason(s), in the log)", [length(OtherTexts)])
+        end,
     Message = unicode:characters_to_binary(
         io_lib:format(
-            "~p instance(s) of ~s suspended: migration failed — fix the hook and reload "
+            "~p instance(s) of ~s suspended: ~ts~ts — fix the hook and reload "
             "again, or stop them via Node current actors",
-            [Count, ClassNameBin]
+            [Count, ClassNameBin, Text, More]
         )
     ),
     [
