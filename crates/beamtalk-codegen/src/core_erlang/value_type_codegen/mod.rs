@@ -672,13 +672,16 @@ impl CoreErlangGenerator {
                 own.push((field.name.name.to_string(), leaf::var(var)));
             }
             let inherited = self.known_fields_of(class.superclass_name());
-            return Ok(docvec![
-                "'new'/0 = fun () ->\n    ",
+            let body = docvec![
                 form::let_header(leaf::var("ParentState"), form::call(super_mod, "new", [])),
                 "\n    ",
                 prelude,
                 concat(bindings),
                 Self::inheriting_instance_doc(&class_name, inherited.as_deref(), &own),
+            ];
+            return Ok(docvec![
+                "'new'/0 = fun () ->\n    ",
+                self.checked_value_new_body(class, body),
                 "\n\n",
             ]);
         }
@@ -699,9 +702,7 @@ impl CoreErlangGenerator {
             ]);
         }
 
-        Ok(docvec![
-            "'new'/0 = fun () ->\n",
-            "    ",
+        let body = docvec![
             prelude,
             "~{",
             leaf::atom(sentinel_tags::CLASS_TAG),
@@ -709,8 +710,12 @@ impl CoreErlangGenerator {
             leaf::var(class_name),
             "'",
             concat(field_parts),
-            "}~\n",
-            "\n",
+            "}~",
+        ];
+        Ok(docvec![
+            "'new'/0 = fun () ->\n    ",
+            self.checked_value_new_body(class, body),
+            "\n\n",
         ])
     }
 

@@ -25,6 +25,7 @@ use beamtalk_core::ast::Module;
 use beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo;
 use beamtalk_core::semantic_analysis::{AliasInfo, AnalysedModule, PackageContext};
 use beamtalk_core::source_analysis::Diagnostic;
+use beamtalk_etf::{map_get, term_to_bool};
 use eetf::{Map, Term};
 
 use crate::decode::extract_optional_string_map;
@@ -119,6 +120,15 @@ pub(super) fn extract_class_indexes(request: &Map) -> Result<ClassIndexes, Term>
     let class_module_index = extract_optional_string_map(request, "class_module_index")?;
     let class_superclass_index = extract_optional_string_map(request, "class_superclass_index")?;
     Ok((class_module_index, class_superclass_index))
+}
+
+/// Whether the node wants the development check of the constructors that run in
+/// the caller (`CodegenOptions::with_constructor_check`). Only a development
+/// workspace asks for it; a release that ships a compiler does not.
+pub(super) fn constructor_check_requested(request: &Map) -> bool {
+    map_get(request, "constructor_check")
+        .and_then(term_to_bool)
+        .unwrap_or(false)
 }
 
 /// `(class name, superclass name)` for every class in `module`, for the

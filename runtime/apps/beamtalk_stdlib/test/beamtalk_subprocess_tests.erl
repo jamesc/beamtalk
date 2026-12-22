@@ -723,43 +723,194 @@ caller_killed_while_waiting_leaves_no_program() ->
     end.
 
 %%% ============================================================================
-%%% BT-6730: the answer to a clean-environment spawn
+%%% BT-6882, BT-6730: the answer to a start
 %%% ============================================================================
 
-%% A binary too old to know `spawn_clean` refuses it: that is an error, and the
+confirm(Answer) ->
+    Port = make_ref(),
+    self() ! {Port, {data, term_to_binary(Answer)}},
+    beamtalk_subprocess_port:confirm_start('Subprocess', Port, 0, #{executable => <<"prog">>}).
+
+message_of({error, #beamtalk_error{kind = runtime_error, message = Message}}) ->
+    beamtalk_text:unwrap_or_raise(Message, t, t, t).
+
+contains(Text, Part) ->
+    binary:match(Text, Part) =/= nomatch.
+
+confirm_start_started_test() ->
+    ?assertEqual(ok, confirm({started, 0})).
+
+confirm_start_failed_names_program_and_reason_test() ->
+    Result = confirm({start_failed, 0, not_found, <<"No such file or directory">>}),
+    ?assert(contains(message_of(Result), <<"cannot start 'prog': program not found">>)),
+    ?assertMatch(
+        {error, #beamtalk_error{details = #{program := <<"prog">>, reason := not_found}}},
+        Result
+    ).
+
+%% A binary too old to know `start` refuses it: that is an error, and the
 %% caller never carries on as if the child had started.
-confirm_spawn_refused_by_an_old_binary_test() ->
-    Port = make_ref(),
-    Refusal = {error, 0, spawn_clean, <<"unknown command: spawn_clean">>},
-    self() ! {Port, {data, term_to_binary(Refusal)}},
-    {error, #beamtalk_error{kind = runtime_error, message = Message}} =
-        beamtalk_subprocess_port:confirm_spawn('Subprocess', Port, 0, #{clean_env => #{}}),
-    ?assertNotEqual(
-        nomatch, binary:match(beamtalk_text:unwrap_or_raise(Message, t, t, t), <<"out of date">>)
-    ).
+confirm_start_refused_by_an_old_binary_test() ->
+    Result = confirm({error, 0, start, <<"unknown command: start">>}),
+    ?assert(contains(message_of(Result), <<"out of date">>)).
 
-confirm_spawn_accepted_test() ->
-    Port = make_ref(),
-    self() ! {Port, {data, term_to_binary({spawn_accepted, 0})}},
-    ?assertEqual(
-        ok, beamtalk_subprocess_port:confirm_spawn('Subprocess', Port, 0, #{clean_env => #{}})
-    ).
+confirm_start_unexpected_answer_test() ->
+    ?assert(contains(message_of(confirm({stdout, 0, <<>>})), <<"unexpected answer">>)).
 
-confirm_spawn_unexpected_answer_test() ->
-    Port = make_ref(),
-    self() ! {Port, {data, term_to_binary({stdout, 0, <<>>})}},
-    ?assertMatch(
-        {error, #beamtalk_error{kind = runtime_error}},
-        beamtalk_subprocess_port:confirm_spawn('Subprocess', Port, 0, #{clean_env => #{}})
-    ).
+confirm_start_unanswered_test() ->
+    Result = beamtalk_subprocess_port:confirm_start(
+        'Subprocess', make_ref(), 0, #{executable => <<"prog">>}, 0
+    ),
+    ?assert(contains(message_of(Result), <<"did not answer">>)).
 
-confirm_spawn_unanswered_test() ->
-    ?assertMatch(
-        {error, #beamtalk_error{kind = runtime_error}},
-        beamtalk_subprocess_port:confirm_spawn(
-            'Subprocess', make_ref(), 0, #{clean_env => #{}}, 0
-        )
-    ).
+%%% ============================================================================
+%%% BT-6883: the helper dies, or stops reading, around a command
+%%% ============================================================================
+
+%% Each way a write to a dead helper can go (Unix only: the stand-ins are shell
+%% scripts). `gone`: the port has closed, so `port_command` raises `badarg`.
+%% `deaf`: the helper has closed its input, so the write ends the port with
+%% `epipe` and no exit status. `reads`: the helper takes the command and exits.
+helper_dies_before_starting_test_() ->
+    case os:type() of
+        {unix, _} ->
+            [
+                {atom_to_list(Mod) ++ ", " ++ atom_to_list(How), fun() ->
+                    helper_dies_before_starting(Mod, How)
+                end}
+             || Mod <- [beamtalk_subprocess, beamtalk_reactive_subprocess],
+                How <- [gone, deaf, reads]
+            ];
+        {win32, _} ->
+            []
+    end.
+
+helper_dies_before_starting(Mod, How) ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    Flag = filename:join(beamtalk_test_fs:tmp_dir("bt6883"), "deaf"),
+    Nobody = #beamtalk_object{class = 'Nobody', class_mod = nobody, pid = self()},
+    Config = #{executable => <<"/bin/cat">>, args => [], notify => Nobody},
+    {Body, Ready} =
+        case How of
+            gone ->
+                {"exit 3", fun(Port) -> erlang:port_info(Port) =:= undefined end};
+            deaf ->
+                {
+                    ["exec 0<&-; : > '", Flag, "'; exec sleep 5"],
+                    fun(_Port) -> filelib:is_regular(Flag) end
+                };
+            reads ->
+                {"head -c 4 >/dev/null; exit 3", fun(_Port) -> true end}
+        end,
+    %% Holds the command back until the helper is in the state under test.
+    meck:new(beamtalk_exec_port, [passthrough]),
+    meck:expect(beamtalk_exec_port, start_child, fun(Port, Id, Exe, Args, Options) ->
+        beamtalk_test_wait:until(fun() -> Ready(Port) end),
+        meck:passthrough([Port, Id, Exe, Args, Options])
+    end),
+    Old = process_flag(trap_exit, true),
+    try
+        Result = beamtalk_subprocess_test_helpers:with_exec_binary(
+            beamtalk_subprocess_test_helpers:script(Body), fun() -> Mod:start_link(Config) end
+        ),
+        ?assert(
+            contains(message_of(Result), <<"beamtalk-exec exited before starting the process">>)
+        ),
+        assert_no_port_message()
+    after
+        process_flag(trap_exit, Old),
+        meck:unload(beamtalk_exec_port),
+        file:del_dir_r(filename:dirname(Flag))
+    end.
+
+%% The server's own exit reaches a caller that traps exits; nothing from the
+%% port does.
+assert_no_port_message() ->
+    receive
+        {'EXIT', Server, _} when is_pid(Server) -> assert_no_port_message();
+        {'EXIT', Port, _} = Stray when is_port(Port) -> error({stray_message, Stray});
+        {Port, _} = Stray when is_port(Port) -> error({stray_message, Stray})
+    after 0 -> ok
+    end.
+
+%% A helper that stops reading once the program has started: the `writeLine:`
+%% that finds out is answered `port_closed`, and the actor lives.
+helper_dies_before_a_write_test_() ->
+    case os:type() of
+        {unix, _} ->
+            [
+                {atom_to_list(Mod), fun() -> helper_dies_before_a_write(Mod) end}
+             || Mod <- [beamtalk_subprocess, beamtalk_reactive_subprocess]
+            ];
+        {win32, _} ->
+            []
+    end.
+
+helper_dies_before_a_write(Mod) ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    Dir = beamtalk_test_fs:tmp_dir("bt6883"),
+    Flag = filename:join(Dir, "deaf"),
+    Answer = filename:join(Dir, "answer"),
+    Started = term_to_binary({started, 0}),
+    ok = file:write_file(Answer, [<<(byte_size(Started)):32>>, Started]),
+    Nobody = #beamtalk_object{
+        class = 'Nobody', class_mod = nobody, pid = spawn(fun() -> ok end)
+    },
+    Helper = beamtalk_subprocess_test_helpers:script(
+        ["head -c 4 >/dev/null; cat '", Answer, "'; exec 0<&-; : > '", Flag, "'; exec sleep 5"]
+    ),
+    try
+        beamtalk_subprocess_test_helpers:with_exec_binary(Helper, fun() ->
+            {ok, Pid} = Mod:start(#{
+                executable => <<"/bin/cat">>, args => [], notify => Nobody
+            }),
+            beamtalk_test_wait:until(fun() -> filelib:is_regular(Flag) end),
+            ?assertMatch(
+                {error, #beamtalk_error{kind = port_closed}},
+                gen_server:call(Pid, {'writeLine:', [<<"x">>]})
+            ),
+            ?assert(is_process_alive(Pid)),
+            beamtalk_test_proc:stop(Pid)
+        end)
+    after
+        file:del_dir_r(Dir)
+    end.
+
+%% `spawnWith:` hands both servers Beamtalk values as they are.
+spawn_with_config_is_validated_test_() ->
+    case os:type() of
+        {unix, _} ->
+            [
+                {atom_to_list(Mod), fun() -> spawn_with_config_is_validated(Mod) end}
+             || Mod <- [beamtalk_subprocess, beamtalk_reactive_subprocess]
+            ];
+        {win32, _} ->
+            []
+    end.
+
+spawn_with_config_is_validated(Mod) ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    Nobody = #beamtalk_object{class = 'Nobody', class_mod = nobody, pid = self()},
+    String = beamtalk_primitive:string_from_binary(<<"/bin/cat">>),
+    {ok, Pid} = Mod:start(#{executable => String, notify => Nobody}),
+    beamtalk_test_proc:stop(Pid),
+    CleanKey =
+        case Mod of
+            beamtalk_subprocess -> cleanEnv;
+            beamtalk_reactive_subprocess -> clean_env
+        end,
+    Base = #{executable => String, notify => Nobody},
+    [
+        ?assertMatch({error, #beamtalk_error{kind = type_error}}, Mod:start(Config))
+     || Config <- [
+            #{notify => Nobody},
+            #{executable => 42, notify => Nobody},
+            Base#{dir => 42},
+            Base#{env => 42},
+            Base#{CleanKey => 42},
+            Base#{env => #{}, CleanKey => #{}}
+        ]
+    ].
 
 clean_env_with_env_is_refused_test() ->
     Config = #{executable => <<"env">>, env => #{}, cleanEnv => #{}},

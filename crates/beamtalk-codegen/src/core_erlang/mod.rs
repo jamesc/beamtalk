@@ -127,6 +127,7 @@ mod class_builder_source;
 mod class_meta;
 mod class_method_codegen;
 mod class_registry;
+mod constructor_check;
 mod control_flow;
 #[cfg(test)]
 mod cross_language_contract_tests;

@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0167 §4: a `Value` whose generated `new` runs code, a field default that
+// creates an ETS table. The table belongs to whichever process ran `new`.
+
+Value subclass: CheckedDefaultValue
+  field: name = #checkedDefault
+  field: table = (Erlang ets) new: #checked_default_value options: #(#set)

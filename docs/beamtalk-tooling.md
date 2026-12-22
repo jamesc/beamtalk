@@ -14,6 +14,9 @@ beamtalk check              # Check for errors without compiling
 beamtalk agents refresh     # Rewrite the generated region of AGENTS.md and .github/copilot-instructions.md from this toolchain's template
 beamtalk agents check       # Exit non-zero if either generated region is out of date (BT-5228)
 
+# Command-line tools (ADR 0099)
+beamtalk build --escript --entry "Main main:" -o mytool   # One file that runs with only Erlang/OTP installed
+
 # Dependencies (see Package Management guide)
 beamtalk deps add json --git https://github.com/jamesc/beamtalk-json --tag v1.0.0
 beamtalk deps list          # Show resolved dependencies
@@ -44,6 +47,8 @@ beamtalk generate native MyActor # Generate skeleton gen_server from a native: A
 ```
 
 For full details on `beamtalk.toml`, dependencies, lockfiles, qualified names, and collision detection, see the [Package Management](beamtalk-packages.md) guide.
+
+**`beamtalk build --escript`** packs the project, all of its dependencies (path, git, registry and native, transitive ones included) and the Beamtalk runtime into one executable file. The machine that runs it needs Erlang/OTP, not Beamtalk. Files in a package's `priv/` cannot be used from inside it: a native library (`.so`, `.dll`, `.dylib`) fails the build, and any other file is a warning that names the package and the file. A link in `priv/` to a directory outside its package fails the build too (except in a path dependency, whose `priv/` the build copies with links followed). Use `beamtalk release` for a program that needs them.
 
 ### Project Types
 
@@ -117,7 +122,7 @@ Every build runs through three sequential phases:
 
 3. **BEAM compilation (`erlc`)** — Invoke OTP's `compile` module to turn each `.core` file into a `.beam` file. This is the standard Erlang compiler — Beamtalk delegates BEAM bytecode generation entirely to OTP.
 
-   **Dev and optimised BEAM profiles (BT-5993).** The BEAM compile is most of a package build, and about half of it is `erlc`'s SSA optimiser. `beamtalk build`, `run`, `test` and the project build the REPL starts with compile with `no_ssa_opt`, which leaves behaviour unchanged and makes the generated code slower. `beamtalk release` and `beamtalk build --escript` produce deliverables and keep every optimisation pass. The profile is part of the build provenance stamp, so moving between the two rebuilds the package once. **Opting in (BT-6099).** `beamtalk build --optimize`, `beamtalk run --optimize` and `beamtalk test --optimize` keep every optimisation pass, for benchmarks, profiling and timing your own code; the profile switch rebuilds once, each way. Every `beamtalk run` mode, service mode (`beamtalk run .`) included, and the REPL use the dev profile unless `--optimize` is given, so a `build` after a `run .` finds a warm build (BT-6201). Only package builds are affected: the stdlib, the native `native/*.erl` modules and the REPL's per-expression compiles are unchanged.
+   **Dev and optimised BEAM profiles (BT-5993).** The BEAM compile is most of a package build, and about half of it is `erlc`'s SSA optimiser. `beamtalk build`, `run`, `test` and the project build the REPL starts with compile with `no_ssa_opt`, which leaves behaviour unchanged and makes the generated code slower. `beamtalk release` and `beamtalk build --escript` produce deliverables and keep every optimisation pass. The profile is part of the build provenance stamp, so moving between the two rebuilds the package once. **Opting in (BT-6099).** `beamtalk build --optimize`, `beamtalk run --optimize` and `beamtalk test --optimize` keep every optimisation pass, for benchmarks, profiling and timing your own code; the profile switch rebuilds once, each way. Every `beamtalk run` mode, service mode (`beamtalk run .`) included, and the REPL use the dev profile unless `--optimize` is given, so a `build` after a `run .` finds a warm build (BT-6201). The dev profile also adds the check of constructors that run in the caller (ADR 0167 §4, [the development check](beamtalk-language-features.md#class-side-methods-adr-0048)); an optimised build contains none of it. Only package builds are affected: the stdlib, the native `native/*.erl` modules and the REPL's per-expression compiles are unchanged.
 
 ### Incremental Compilation
 
