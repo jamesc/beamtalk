@@ -88,7 +88,7 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
         in_caller_owner/2,
         in_caller_declined/6,
         class_method_owner/2,
-        class_method_owner/3,
+        class_method_owner_nowait/2,
         in_caller_or/6,
         send_in_caller_or/4
     ]}
@@ -502,7 +502,7 @@ in_caller_owner(ClassPid, Selector) ->
     %% lock in `static_call_ref/4`, and must take no lock itself. Nor may it wait for
     %% a class that is starting (BT-6781): `init/1` takes that lock to publish the row.
     %% It declines, and the dynamic send waits with no lock held.
-    case local_class_alive(ClassPid) andalso class_method_owner(ClassPid, Selector, nowait) of
+    case local_class_alive(ClassPid) andalso class_method_owner_nowait(ClassPid, Selector) of
         {owner, ClassName, Tag, Module, DefiningClass, DefiningModule, FunName, _DefiningTag} ->
             case beamtalk_class_shadow_flags:is_ready() of
                 true -> {owner, ClassName, Tag, Module, DefiningClass, DefiningModule, FunName};
@@ -539,20 +539,26 @@ A class is registered by name before its `init/1` runs, so a send can reach one 
 first start has not returned (BT-6781). Its chain walk would find nothing, since readers
 by name do not see that class yet (`beamtalk_class_metadata:is_acknowledged/1`), and the
 send would answer `does_not_understand` for a method the class has. So on a memo miss the
-caller first waits for the start (`started_class_name/3`); a hit costs nothing more. With
-`nowait` such a class answers `decline`, for a caller that holds a lock the start needs.
+caller first waits for the start (`started_class_name/3`); a hit costs nothing more. In
+`class_method_owner_nowait/2` such a class answers `decline`, for a caller that holds a
+lock the start needs.
 """.
 -spec class_method_owner(pid(), selector()) -> verdict().
 class_method_owner(ClassPid, Selector) ->
-    class_method_owner(ClassPid, Selector, wait).
-
--spec class_method_owner(pid(), selector(), wait | nowait) -> verdict().
-class_method_owner(ClassPid, Selector, Wait) ->
     %% BT-5987: `fetch_cold/2` keeps this send path's read budget at the
-    %% generation plus the definer's flag (BT-5267).
+    %% generation plus the definer's flag (BT-5267). The send path is this function
+    %% alone: a call to a shared `Wait` variant would cost every send one more call.
     beamtalk_class_derived_cache:fetch_cold(
         {ClassPid, Selector},
-        fun() -> compute_class_method_owner(ClassPid, Selector, Wait) end
+        fun() -> compute_class_method_owner(ClassPid, Selector, wait) end
+    ).
+
+%% `class_method_owner/2` for a caller that must not wait for a class's start.
+-spec class_method_owner_nowait(pid(), selector()) -> verdict().
+class_method_owner_nowait(ClassPid, Selector) ->
+    beamtalk_class_derived_cache:fetch_cold(
+        {ClassPid, Selector},
+        fun() -> compute_class_method_owner(ClassPid, Selector, nowait) end
     ).
 
 -spec compute_class_method_owner(pid(), selector(), wait | nowait) ->
