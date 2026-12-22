@@ -160,7 +160,7 @@ cycle_guard_self_referencing_map_test() ->
     %% Simulate a "cycle" by having two tagged maps with the same phash2.
     %% In practice, a Value referencing itself (impossible with immutable Values,
     %% but the guard protects against it). We test by nesting the same map twice.
-    Shared = #{'$beamtalk_class' => 'Node', value => 42},
+    Shared = #{'$beamtalk_class' => 'TreeNode', value => 42},
     %% Nesting the same map at two positions — phash2 is identical, so the second
     %% occurrence triggers the cycle guard.
     Fields = [{left, Shared}, {right, Shared}],
@@ -168,7 +168,7 @@ cycle_guard_self_referencing_map_test() ->
     %% One of them will render fully, the other will be elided as "...".
     %% Since fields are sorted (left, right), left renders first.
     ?assertEqual(
-        <<"Tree(left: Node(value: 42), right: ...)">>,
+        <<"Tree(left: TreeNode(value: 42), right: ...)">>,
         Result
     ).
 

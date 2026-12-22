@@ -26,6 +26,7 @@ use beamtalk_core::ast::{
     ClassDefinition, ClassKind, MethodDefinition, Module, SlotKind, StateDeclaration,
     TypeParamDecl, declared_shape_migrations,
 };
+use beamtalk_core::semantic_analysis::alias_registry::AliasRegistry;
 use beamtalk_core::semantic_analysis::class_hierarchy::{ClassInfo, DeclaredType};
 
 /// The runtime ABI a compiled module declares as `module_abi` in
@@ -113,6 +114,9 @@ pub(crate) struct MetaProvenance<'a> {
     /// BT-4475: where this class's `new:` runs; [`ClassNew1Routing::InCaller`]
     /// leaves `new:` out of its published `process_bound_class_selectors`.
     pub class_new1_routing: ClassNew1Routing,
+    /// The unit's type aliases, to tell whether a field's declared type admits
+    /// `nil` ([`CoreErlangGenerator::meta_required_fields_entry`]).
+    pub aliases: Option<&'a AliasRegistry>,
 }
 
 /// BT-4475: where a `new:` sent to the class runs. `InCaller` when the
@@ -486,6 +490,7 @@ impl CoreErlangGenerator {
             // (each omitted at their own default).
             shape_version_doc,
             shape_migrations_doc,
+            Self::meta_required_fields_entry(class, provenance.aliases),
             // ADR 0098 Phase 3: producing-toolchain identity (omitted when unknown).
             Self::meta_provenance_entries(provenance),
             Self::meta_process_bound_class_selectors_entry(provenance.class_new1_routing),
@@ -520,6 +525,35 @@ impl CoreErlangGenerator {
             },
             extra_entries,
             "\n    }~",
+        ]
+    }
+
+    /// BT-6773: `'required_fields' => ['x', ...]`, including its leading
+    /// separator: a `Value` class's own fields that have no default and whose
+    /// type does not admit `nil`. `beamtalk_value_shape` reads it to answer
+    /// `nil` for a missing field only where the type allows it. Omitted when
+    /// empty.
+    fn meta_required_fields_entry(
+        class: &ClassDefinition,
+        aliases: Option<&AliasRegistry>,
+    ) -> Document<'static> {
+        let Some(aliases) = aliases.filter(|_| class.class_kind == ClassKind::Value) else {
+            return Document::Nil;
+        };
+        let required: Vec<String> = class
+            .state
+            .iter()
+            .filter(|decl| {
+                beamtalk_core::semantic_analysis::requires_definite_assignment(decl, aliases)
+            })
+            .map(|decl| decl.name.name.to_string())
+            .collect();
+        if required.is_empty() {
+            return Document::Nil;
+        }
+        docvec![
+            ",\n      'required_fields' => ",
+            Self::meta_atom_list(&required)
         ]
     }
 

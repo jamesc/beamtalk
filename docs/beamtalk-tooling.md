@@ -1006,6 +1006,42 @@ Error: Integer has no source file; stdlib classes cannot be reloaded
 
 `sourceFile` answers the absolute path of the file that was loaded.
 
+#### Values built before a reload
+
+An actor's state is migrated when its class is reloaded. A `Value` has no process: an instance can sit in a binding, an actor's state, an ETS table, a message or a file, so a reload changes none of them. An instance keeps the fields it was built with, and is read in its class's **current** shape:
+
+| The class now | Reading the field on an older instance |
+|---|---|
+| declares a field with a default | answers the default, the expression `new` evaluates, evaluated again at each read |
+| declares a field without a default | answers `nil`; in a `typed` class whose field type does not allow `nil`, raises `shape_migration_failed`, naming the class and the field |
+| no longer declares the field | the stored value is ignored |
+
+These are the rules for an actor's state, except that the error comes when the field is read, not at the reload. A method that reads such a field through `self` raises on entry. They hold for `self.field`, the getter, `fieldAt:`, `hasField:`, `fieldNames`, a map pattern or destructure (`#{#field => v}`), printing and the Inspector, for inherited fields when only the parent was reloaded, and for an instance that a new [release](development/deploying.md) reads back from storage. Printing never raises: a field with no value prints as `<unassigned>`.
+
+```text
+> p := Point x: 1 y: 2
+Point(x: 1, y: 2)
+
+// Edit point.bt to add `field: z = 0`, then:
+> Point reload
+Point
+
+> p z
+0
+
+> (p withZ: 5) z
+5
+```
+
+These use the stored fields:
+
+- **`==`, `=:=` and `hash`.** An older instance equals another one with the same stored fields, and does not equal one built after the reload until the new fields are set (`p withZ: p z`). So a reload does not lose a `Value` used as a `Dictionary` key.
+- **`with*:`** copies the instance as it is and sets one field; other missing fields stay missing.
+- **A map pattern inside another pattern** matches the stored fields only.
+- **A removed field** the instance still holds matches a map pattern that names it, and `hasField:` answers `true` for it.
+
+An instance that has all its fields pays nothing for this.
+
 ### Workspace and Reflection Facades
 
 `Beamtalk` and `Workspace` are ordinary sealed, stateless classes whose API is entirely class-side (ADR 0129) — no `current` accessor, no injected name. `Beamtalk` works in the REPL, in compiled code and via the MCP server; `Workspace` works wherever a workspace runs and raises `no_workspace` elsewhere (`Workspace isAvailable` asks without raising). See the [language reference](beamtalk-language-features.md#workspace-and-reflection-api) for the full tables.

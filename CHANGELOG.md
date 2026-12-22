@@ -71,6 +71,7 @@
 
 ### Runtime
 
+- **Fix: a hot reload that adds a field to a `Value` class no longer breaks existing instances (BT-6773).** Reading the field on an older instance raised `key not found`. It now answers the field's default, else `nil`, or raises a `shape_migration_failed` error that names the class and field when a `typed` class's field type does not allow `nil`. This covers `self.field`, getters, `fieldAt:`, map patterns, printing, the Inspector, inherited fields, and instances a new release reads back from storage. `==` and `hash` still compare the stored fields.
 - **`(a to: b) do: [...]` with a block that writes compiles to a counted loop (BT-6689).** So does `(a to: b by: s) do:`. No `Interval` is built and no list is made; the answers, errors and hot-loaded replacements of `Interval>>do:` or `Integer>>to:` are unchanged. Summing 1 to 100 this way takes 269 ns instead of 2006 ns, about the same as `1 to: 100 do:`.
 - **A caught raise is about 3x faster and allocates under a fifth of the memory (BT-6688).** `on:do:` remembers which classes a filter catches, until a class is changed, instead of walking the superclass chain per raise, and the stacktrace is copied only when a frame holds argument values.
 - **Fix: renaming a class carries its subclasses and its `uses:` list (#6808), and hierarchy walks and class-object reads follow a rename of an ancestor (#6802, #6786, #6782).** Before, `B classSubclasses` answered `[]` after `A renameTo: #B`, and a subclass instance stopped understanding inherited messages.

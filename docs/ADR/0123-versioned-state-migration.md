@@ -871,7 +871,10 @@ See Steelman Analysis.
   suspend-all-first deadlocks under sync-by-default messaging.
 - `Extra` changes shape; `beamtalk_hot_reload_tests` and the one caller are
   updated together.
-- Live **Values of an old shape** (held in a binding or another actor's
+- *(Amended by BT-6773: an old Value is not migrated or versioned, but reads
+  answer in the class's current shape, by the structural fallback's rules; see
+  `docs/beamtalk-tooling.md` § Values built before a reload.)*
+  Live **Values of an old shape** (held in a binding or another actor's
   state across a reload of the Value's class) are not migrated — same as
   today, now documented. Follow-up: either version Value instances or
   deep-reconcile actor state on reload of an embedded Value class.

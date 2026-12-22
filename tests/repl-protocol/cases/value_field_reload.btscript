@@ -1,0 +1,310 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6773: a hot reload that adds a field to a Value class does not touch the
+// instances built before it. Every way to read or copy such an instance uses
+// the class's current shape: a field it lacks answers its default. The old
+// instance is `old`, one built after the reload is `new`.
+
+// ===========================================================================
+// Instances built before the reload
+// ===========================================================================
+
+:load tests/repl-protocol/fixtures/vfr_point_v1.bt
+// => Loaded: VfrPoint
+
+:load tests/repl-protocol/fixtures/vfr_plain_v1.bt
+// => Loaded: VfrPlain
+
+:load tests/repl-protocol/fixtures/vfr_typed_v1.bt
+// => Loaded: VfrTyped
+
+:load tests/repl-protocol/fixtures/vfr_parent_v1.bt
+// => Loaded: VfrParent
+
+:load tests/repl-protocol/fixtures/vfr_child_v1.bt
+// => Loaded: VfrChild
+
+:load tests/repl-protocol/fixtures/vfr_item_v1.bt
+// => Loaded: VfrItem
+
+:load tests/repl-protocol/fixtures/vfr_holder.bt
+// => Loaded: VfrHolder
+
+old := VfrPoint x: 1 y: 2
+// => VfrPoint(x: 1, y: 2)
+
+plain := VfrPlain new
+// => VfrPlain(a: 1)
+
+strict := VfrTyped new
+// => VfrTyped(a: 1)
+
+child := VfrChild new
+// => VfrChild(c: 2, p: 1)
+
+holder := VfrHolder spawn
+// => Actor(VfrHolder, _)
+
+holder hold: VfrItem new
+// => _
+
+:load tests/repl-protocol/fixtures/vfr_point_v2.bt
+// => Loaded: VfrPoint
+
+:load tests/repl-protocol/fixtures/vfr_plain_v2.bt
+// => Loaded: VfrPlain
+
+:load tests/repl-protocol/fixtures/vfr_typed_v2.bt
+// => Loaded: VfrTyped
+
+:load tests/repl-protocol/fixtures/vfr_parent_v2.bt
+// => Loaded: VfrParent
+
+:load tests/repl-protocol/fixtures/vfr_item_v2.bt
+// => Loaded: VfrItem
+
+// ===========================================================================
+// A field with a default
+// ===========================================================================
+
+// self.field, alone and with other reads, in a branch, a block and after a send
+old zNow
+// => 7
+
+old sum
+// => 10
+
+old zIf: true
+// => 7
+
+old zIf: false
+// => 1
+
+old zInBlock
+// => #(8, 9)
+
+old zAfterSend: old
+// => 17
+
+// The accessor, typed and untyped
+old z
+// => 7
+
+old perform: #z
+// => 7
+
+#(old, old) collect: [:p | p z]
+// => #(7, 7)
+
+// Setters: of the new field, and of an old one, which leaves the new one unset
+(old withZ: 9) sum
+// => 12
+
+(old withX: 5) sum
+// => 14
+
+old moved sum
+// => 20
+
+// Reflection
+old fieldAt: #z
+// => 7
+
+old reflectZ
+// => 7
+
+old hasField: #z
+// => true
+
+old fieldNames
+// => #(#x, #y, #z)
+
+old fieldAt: #x
+// => 1
+
+// Printing and inspecting
+old printString
+// => "VfrPoint(x: 1, y: 2, z: 7)"
+
+old displayString
+// => "VfrPoint(x: 1, y: 2, z: 7)"
+
+old
+// => VfrPoint(x: 1, y: 2, z: 7)
+
+#(old) printString
+// => "#(VfrPoint(x: 1, y: 2, z: 7))"
+
+old inspect
+// => _
+
+(Inspector on: old) fields collect: [:f | f name]
+// => #(#x, #y, #z)
+
+(Inspector on: old) fields collect: [:f | f value]
+// => #(1, 2, 7)
+
+// Equality and hash use what the instance holds, so they do not change when
+// the class is reloaded: `old` still finds itself in a Dictionary, and is not
+// equal to a new instance until it is rebuilt.
+new := VfrPoint x: 1 y: 2 z: 7
+// => VfrPoint(x: 1, y: 2, z: 7)
+
+old =:= old
+// => true
+
+old =:= new
+// => false
+
+(old withZ: old z) =:= new
+// => true
+
+(old withZ: old z) hash =:= new hash
+// => true
+
+(#{} at: old put: #found) at: old
+// => #found
+
+// Pattern matching on the class
+old match: [
+  p :: VfrPoint -> p z;
+  _ -> #other
+]
+// => 7
+
+// Map patterns, in a match: and in a destructure
+old match: [
+  #{#z => v} -> v;
+  _ -> #none
+]
+// => 7
+
+old match: [
+  #{#nope => v} -> v;
+  _ -> #none
+]
+// => #none
+
+#{#x => dx, #z => dz} := old
+// => _
+
+dz
+// => 7
+
+// ===========================================================================
+// A field without a default
+// ===========================================================================
+
+// Not a typed class: nil, whatever the field's type
+plain both
+// => #(1, nil, nil)
+
+plain b
+// => nil
+
+plain printString
+// => "VfrPlain(a: 1, b: nil, c: nil)"
+
+// A typed class: nil where the type allows it, else an error that names the
+// field, the class and the reload
+strict readA
+// => 1
+
+strict readOpt
+// => nil
+
+strict opt
+// => nil
+
+strict req
+// => ERROR: field 'req' of VfrTyped has no value: a hot reload added it
+
+strict readReq
+// => ERROR: field 'req' of VfrTyped has no value: a hot reload added it
+
+strict fieldAt: #req
+// => ERROR: field 'req' of VfrTyped has no value: a hot reload added it
+
+[strict req] on: Error do: [:e | #(e kind, e errorClass, e selector)]
+// => #(#shape_migration_failed, #VfrTyped, #req)
+
+strict hasField: #req
+// => false
+
+// Printing never raises
+strict printString
+// => "VfrTyped(a: 1, opt: nil, req: <unassigned>)"
+
+(strict withReq: 5) readReq
+// => 5
+
+// ===========================================================================
+// Inherited fields: the parent alone is reloaded
+// ===========================================================================
+
+child readQ
+// => 10
+
+child pq
+// => 11
+
+child q
+// => 10
+
+child total
+// => 3
+
+child fieldAt: #q
+// => 10
+
+child printString
+// => "VfrChild(c: 2, p: 1, q: 10)"
+
+(child withQ: 20) pq
+// => 21
+
+// ===========================================================================
+// Held by a live actor
+// ===========================================================================
+
+holder tag
+// => #fresh
+
+holder itemTag: (holder fieldAt: #item)
+// => #fresh
+
+holder stop
+// => _
+
+// ===========================================================================
+// A removed field is ignored, and the child is reloaded too
+// ===========================================================================
+
+:load tests/repl-protocol/fixtures/vfr_point_v3.bt
+// => Loaded: VfrPoint
+
+:load tests/repl-protocol/fixtures/vfr_child_v3.bt
+// => Loaded: VfrChild
+
+old sum
+// => 9
+
+old printString
+// => "VfrPoint(y: 2, z: 7)"
+
+old fieldNames
+// => #(#y, #z)
+
+old fieldAt: #x
+// => nil
+
+// hasField: asks the instance first, and it still holds x
+old hasField: #x
+// => true
+
+old x
+// => ERROR: does_not_understand
+
+child total
+// => 18

@@ -14,6 +14,7 @@
 //!   Phase A)
 //! - [`optional_map_keys`] — `match:` arms whose map pattern has an
 //!   optional key (ADR 0155)
+//! - [`old_values`] — map patterns on a `Value` that predates a hot reload
 //! - [`destructure`] — the general-purpose destructuring-assignment
 //!   extraction helpers shared by block bodies, loop/conditional/exception
 //!   bodies, and the REPL (`beamtalk-repl`)
@@ -25,6 +26,7 @@ mod array_patterns;
 pub(in crate::core_erlang) mod binary_patterns;
 mod destructure;
 pub(in crate::core_erlang) mod match_lowering;
+mod old_values;
 mod optional_map_keys;
 mod type_tests;
 

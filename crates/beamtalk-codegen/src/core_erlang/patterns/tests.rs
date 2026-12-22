@@ -383,7 +383,7 @@ fn destructure_bindings_from_var_tuple_emits_element_extractions() {
 // generate_destructure_bindings (which calls generate_destructure_extractions)
 // with a Map pattern: exercises the Map arm at line 107 in destructure.rs.
 #[test]
-fn destructure_bindings_map_pattern_emits_map_get() {
+fn destructure_bindings_map_pattern_matches_the_key() {
     let mut generator = CoreErlangGenerator::new("test");
     let pat = map_pat(vec![sym_pair("key", var_pat("v"))]);
     let docs = generator
@@ -394,12 +394,12 @@ fn destructure_bindings_map_pattern_emits_map_get() {
         .map(beamtalk_cerl_doc::Document::to_pretty_string)
         .collect();
     assert!(
-        out.contains("'erlang':'map_get'"),
-        "Map destructuring should use erlang:map_get. Got: {out}"
+        out.contains("<~{'key' := "),
+        "Map destructuring should match the key. Got: {out}"
     );
     assert!(
-        out.contains("'key'"),
-        "Map key atom should appear. Got: {out}"
+        out.contains("call 'beamtalk_value_shape':'pattern_key'('key', "),
+        "an absent key should be left to the runtime (BT-6773). Got: {out}"
     );
 }
 

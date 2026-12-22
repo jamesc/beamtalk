@@ -628,6 +628,7 @@ mod undefined_function_handler;
 mod value_immutable_slot_hint_conformance;
 mod value_inherited_target;
 mod value_position_assignment_agreement;
+mod value_slot_reads;
 mod value_type_conditional_family_verifier_corpus;
 mod value_type_fold_family_corpus;
 mod value_type_letrec_self_corpus;

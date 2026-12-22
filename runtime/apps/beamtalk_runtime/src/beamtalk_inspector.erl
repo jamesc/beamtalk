@@ -496,8 +496,16 @@ sizeOf(_) ->
 %% (`beamtalk`) never reinterpret an integer list; foreign-scoped slots do.
 -spec slot_fields(map(), provenance()) -> [field_map()].
 slot_fields(State, Prov) ->
-    Keys = lists:sort(beamtalk_tagged_map:user_field_keys(State)),
-    [field_record(K, coerce_foreign_value(maps:get(K, State, nil), Prov)) || K <- Keys].
+    Values =
+        case beamtalk_value_shape:view(State) of
+            current -> maps:with(beamtalk_tagged_map:user_field_keys(State), State);
+            %% BT-6773: a field with no value in the current shape shows as `nil`.
+            #{fields := Fields, unset := Unset} -> maps:merge(Fields, #{K => nil || K <- Unset})
+        end,
+    [
+        field_record(K, coerce_foreign_value(V, Prov))
+     || {K, V} <- lists:sort(maps:to_list(Values))
+    ].
 
 %% A `#slot` InspectorField for one field key/value pair (value already
 %% provenance-coerced by the caller).

@@ -226,7 +226,9 @@ render_value(Value, _Depth, _Width, _Length, Seen) ->
 -doc """
 Build the `{Name, Value}` field list for a tagged map's structural render:
 its assigned user fields plus a `?LATE_UNASSIGNED`-valued entry for every
-declared `late` field the map has no key for (ADR 0124 §9/B8).
+declared `late` field the map has no key for (ADR 0124 §9/B8). A `Value` built
+before a hot reload changed its class's fields renders in the class's current
+shape (BT-6773); a field that has no value there renders the same way.
 
 Shared by `structural_from_state/1` (top-level entry point) and
 `render_value/5`'s nested-Value branch, so a `late` slot renders the same
@@ -235,9 +237,14 @@ one source of truth rather than two independent field-collection sites.
 """.
 -spec fields_for_state(atom(), map()) -> [{atom(), term()}].
 fields_for_state(ClassName, State) ->
-    UserKeys = beamtalk_tagged_map:user_field_keys(State),
-    Assigned = [{K, maps:get(K, State)} || K <- UserKeys],
-    Assigned ++ unassigned_late_fields(ClassName, State).
+    case beamtalk_value_shape:view(State) of
+        current ->
+            UserKeys = beamtalk_tagged_map:user_field_keys(State),
+            Assigned = [{K, maps:get(K, State)} || K <- UserKeys],
+            Assigned ++ unassigned_late_fields(ClassName, State);
+        #{fields := Fields, unset := Unset} ->
+            maps:to_list(Fields) ++ [{K, ?LATE_UNASSIGNED} || K <- Unset]
+    end.
 
 -doc """
 Declared-`late` fields of `ClassName` that `State` has no key for — the

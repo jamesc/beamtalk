@@ -1,0 +1,12 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6773, value_field_reload.btscript: an actor that holds a Value across the reload.
+Actor subclass: VfrHolder
+  state: item = nil
+
+  hold: i => self.item := i
+
+  tag => self.item tag
+
+  itemTag: i :: VfrItem => i tag
