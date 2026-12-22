@@ -1,0 +1,84 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6787: a value's own `printString` is used when it is a field of another
+// value, in the REPL's answer too, and a hot reload that adds, changes or
+// removes the override shows in the next print of an instance made before it.
+
+Value subclass: NprToken
+  field: secret :: String = "s3cret"
+// => "NprToken"
+
+Value subclass: NprHolder
+  field: token :: Object = nil
+// => "NprHolder"
+
+holder := NprHolder token: (NprHolder token: NprToken new)
+// => NprHolder(token: NprHolder(token: NprToken(secret: "s3cret")))
+
+// Added.
+Value subclass: NprToken
+  field: secret :: String = "s3cret"
+  printString -> String => "NprToken(hidden)"
+// => "NprToken"
+
+holder
+// => NprHolder(token: NprHolder(token: NprToken(hidden)))
+
+holder printString
+// => "NprHolder(token: NprHolder(token: NprToken(hidden)))"
+
+#(holder)
+// => ["NprHolder(token: NprHolder(token: NprToken(hidden)))"]
+
+{holder, 1}
+// => {NprHolder(token: NprHolder(token: NprToken(hidden))), 1}
+
+#{#a => Result ok: holder}
+// => #{#a => Result ok: NprHolder(token: NprHolder(token: NprToken(hidden)))}
+
+holder inspect printString
+// => "Inspector(NprHolder)\n  token: NprHolder(token: NprToken(hidden))"
+
+// Changed.
+Value subclass: NprToken
+  field: secret :: String = "s3cret"
+  printString -> String => "NprToken(still hidden)"
+// => "NprToken"
+
+holder
+// => NprHolder(token: NprHolder(token: NprToken(still hidden)))
+
+// Removed.
+Value subclass: NprToken
+  field: secret :: String = "s3cret"
+// => "NprToken"
+
+holder
+// => NprHolder(token: NprHolder(token: NprToken(secret: "s3cret")))
+
+// Patched in.
+NprToken >> printString -> String => "patched"
+// => _
+
+holder
+// => NprHolder(token: NprHolder(token: patched))
+
+// An override inherited from a reloaded superclass.
+Value subclass: NprBase
+  printString -> String => "base"
+// => "NprBase"
+
+NprBase subclass: NprLeaf
+  field: secret :: String = "s3cret"
+// => "NprLeaf"
+
+leaf := NprHolder token: NprLeaf new
+// => NprHolder(token: base)
+
+Value subclass: NprBase
+  other => 1
+// => "NprBase"
+
+leaf
+// => NprHolder(token: NprLeaf(secret: "s3cret"))

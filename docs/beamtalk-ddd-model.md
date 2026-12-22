@@ -848,7 +848,7 @@ code_change(_OldVsn, State, #{module := Module}) when is_map(State) ->
             %% stamp NewShapeVersion — see beamtalk_hot_reload:migrate_state/2
             {ok, reassemble(Module, NewFields, NewShapeVersion)};
         {error, BeamtalkError} ->
-            %% try_change_code/3 treats this as "leave the pid suspended,
+            %% beamtalk_hot_reload treats this as "leave the pid suspended,
             %% state intact" — never resumed onto new code with old state.
             {error, BeamtalkError}
     end.

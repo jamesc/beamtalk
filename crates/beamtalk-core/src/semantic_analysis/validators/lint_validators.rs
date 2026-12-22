@@ -8,17 +8,20 @@
 //! Validators that check for code quality issues:
 //! - Redundant assignment `x := x`
 //! - Literal boolean conditions
+//! - Stored loop conditions that cannot see the body's writes
 //! - Empty method bodies
 //! - Effect-free statements
 
 use crate::ast::{
-    Expression, Identifier, MessageSelector, Module, TypeAnnotation, WellKnownSelector,
+    Block, Expression, Identifier, MessageSelector, Module, TypeAnnotation, WellKnownSelector,
 };
 use crate::ast_walker::{
-    SendRef, cascade_sends, cascade_shared_receiver, later_cascade_sends, walk_expression,
-    walk_module,
+    SendRef, cascade_sends, cascade_shared_receiver, for_each_child, for_each_expr_seq,
+    later_cascade_sends, walk_expression, walk_module,
 };
 use crate::semantic_analysis::ClassHierarchy;
+use crate::semantic_analysis::block_facts::{outer_local_writes, while_body_block};
+use crate::semantic_analysis::facts::block_has_nlr;
 use crate::semantic_analysis::type_checker::{DynamicReason, InferredType, TypeMap};
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, MethodSide, Span};
 use ecow::EcoString;
@@ -55,6 +58,159 @@ pub(crate) fn check_redundant_assignment(module: &Module, diagnostics: &mut Vec<
             );
         }
     });
+}
+
+// ── Stored loop condition ─────────────────────────────────────────────────────
+
+/// Warn when a `whileTrue:`/`whileFalse:` condition held in a variable reads a
+/// local that the loop body assigns (BT-6751). The condition may read other
+/// things that do change, so the message does not claim the loop cannot end.
+///
+/// A block keeps the values its locals had when it was created, so in
+/// `c := [x < 3]. c whileTrue: [x := x + 1]` the condition never sees the new
+/// `x`; here it answers the same on every turn and the loop never ends.
+///
+/// Silent when the variable holds anything but one block literal in this method
+/// (it is reassigned, or it is a parameter), when the condition is inline, when
+/// the body leaves the loop with `^`, and when the condition assigns the local
+/// itself.
+pub(crate) fn check_stored_loop_condition(module: &Module, diagnostics: &mut Vec<Diagnostic>) {
+    for_each_expr_seq(module, |seq| {
+        // Every assignment to each name anywhere in the method: `Some` only
+        // while there is a single one and its value is a block literal.
+        let mut stored: HashMap<&str, Option<(&Block, Span)>> = HashMap::new();
+        let mut loops = Vec::new();
+        for stmt in seq {
+            collect_stored_blocks_and_loops(
+                &stmt.expression,
+                &mut Vec::new(),
+                &mut stored,
+                &mut loops,
+            );
+        }
+        for StoredLoop {
+            condition,
+            selector,
+            body,
+            span,
+        } in loops
+        {
+            let Some(Some((block, defined))) = stored.get(condition) else {
+                continue;
+            };
+            if defined.start() >= span.start() || block_has_nlr(body) {
+                continue;
+            }
+            let assigned_by_condition = outer_local_writes(block, &|_| true);
+            for write in outer_local_writes(body, &|_| true) {
+                let name = write.name.as_str();
+                if assigned_by_condition.iter().any(|w| w.name == write.name)
+                    || !block.body.iter().any(|s| reads_free(&s.expression, name))
+                {
+                    continue;
+                }
+                diagnostics.push(
+                    Diagnostic::warning(
+                        format!(
+                            "Loop condition `{condition}` never sees the new value of `{name}`: \
+                             a stored block keeps the values it captured when it was created, \
+                             so assigning `{name}` in the loop body does not change what the condition reads"
+                        ),
+                        span,
+                    )
+                    .with_hint(format!(
+                        "Write the condition inline as the loop's receiver, so it reads \
+                         `{name}` on every turn: `[...] {} [...]`.",
+                        selector.name()
+                    ))
+                    .with_category(DiagnosticCategory::Lint),
+                );
+            }
+        }
+    });
+}
+
+/// A `whileTrue:`/`whileFalse:` whose receiver is a variable and whose body is
+/// a block literal.
+struct StoredLoop<'a> {
+    condition: &'a str,
+    selector: &'a MessageSelector,
+    body: &'a Block,
+    span: Span,
+}
+
+fn collect_stored_blocks_and_loops<'a>(
+    expr: &'a Expression,
+    block_params: &mut Vec<&'a str>,
+    stored: &mut HashMap<&'a str, Option<(&'a Block, Span)>>,
+    loops: &mut Vec<StoredLoop<'a>>,
+) {
+    match expr {
+        Expression::Assignment {
+            target,
+            value,
+            span,
+            ..
+        } => {
+            if let Expression::Identifier(id) = target.as_ref() {
+                let block = match value.as_ref() {
+                    Expression::Block(block) => Some((block, *span)),
+                    _ => None,
+                };
+                stored
+                    .entry(id.name.as_str())
+                    .and_modify(|entry| *entry = None)
+                    .or_insert(block);
+            }
+        }
+        Expression::MessageSend {
+            receiver,
+            selector,
+            arguments,
+            span,
+            ..
+        } => {
+            if matches!(
+                selector.well_known(),
+                Some(WellKnownSelector::WhileTrue | WellKnownSelector::WhileFalse)
+            ) && let Expression::Identifier(condition) = receiver.as_ref()
+                && let [argument] = arguments.as_slice()
+                && let Some(body) = while_body_block(argument)
+                // A block parameter of that name is another variable.
+                && !block_params.contains(&condition.name.as_str())
+            {
+                loops.push(StoredLoop {
+                    condition: condition.name.as_str(),
+                    selector,
+                    body,
+                    span: *span,
+                });
+            }
+        }
+        _ => {}
+    }
+    let outer = block_params.len();
+    if let Expression::Block(block) = expr {
+        block_params.extend(block.parameters.iter().map(|p| p.name.as_str()));
+    }
+    for_each_child(expr, &mut |child| {
+        collect_stored_blocks_and_loops(child, block_params, stored, loops);
+    });
+    block_params.truncate(outer);
+}
+
+/// Whether `expr` reads the variable `name` from an enclosing scope: a nested
+/// block with a parameter of that name reads its own.
+fn reads_free(expr: &Expression, name: &str) -> bool {
+    match expr {
+        Expression::Identifier(id) => id.name == name,
+        Expression::Block(block) if block.parameters.iter().any(|p| p.name == name) => false,
+        _ => {
+            let mut found = false;
+            for_each_child(expr, &mut |child| found = found || reads_free(child, name));
+            found
+        }
+    }
 }
 
 // ── Literal boolean condition ─────────────────────────────────────────────────
@@ -2567,5 +2723,77 @@ mod tests {
         let diags = narrowing_lints(src);
         assert_eq!(diags.len(), 1, "{diags:?}");
         assert!(diags[0].message.contains("Object"), "{}", diags[0].message);
+    }
+
+    // ── Stored loop condition (BT-6751) ───────────────────────────────────────
+
+    fn stored_condition_warnings(source: &str) -> Vec<String> {
+        let module = parse_ok(source);
+        let mut diagnostics = Vec::new();
+        check_stored_loop_condition(&module, &mut diagnostics);
+        diagnostics
+            .into_iter()
+            .map(|d| d.message.to_string())
+            .collect()
+    }
+
+    fn in_method(body: &str) -> String {
+        format!("Object subclass: Foo\n  run: flag =>\n{body}\n")
+    }
+
+    #[test]
+    fn stored_condition_reading_a_local_the_body_assigns_warns() {
+        for source in [
+            in_method("    x := 0.\n    c := [x < 3].\n    c whileTrue: [x := x + 1]"),
+            in_method("    x := 0.\n    c := [x > 3].\n    c whileFalse: [x := x + 1]"),
+            in_method(
+                "    x := 0.\n    c := [x < 3].\n    c whileTrue: [flag ifTrue: [x := x + 1]]",
+            ),
+            in_method(
+                "    x := 0.\n    flag ifTrue: [\n      c := [x < 3].\n      c whileTrue: [x := x + 1]\n    ]",
+            ),
+            "x := 0.\nc := [x < 3].\nc whileTrue: [x := x + 1]".to_string(),
+        ] {
+            let warnings = stored_condition_warnings(&source);
+            assert_eq!(warnings.len(), 1, "{source}: {warnings:?}");
+            assert!(warnings[0].contains("`c`") && warnings[0].contains("`x`"));
+        }
+    }
+
+    #[test]
+    fn a_condition_that_also_reads_something_live_warns_only_about_the_local() {
+        let warnings = stored_condition_warnings(&in_method(
+            "    x := 0.\n    c := [x < 3 and: [flag hasNext]].\n    c whileTrue: [x := x + 1]",
+        ));
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("does not change what the condition reads"));
+        assert!(!warnings[0].contains("cannot end"), "{warnings:?}");
+    }
+
+    #[test]
+    fn stored_condition_that_can_end_or_is_unknown_is_silent() {
+        for body in [
+            // inline
+            "    x := 0.\n    [x < 3] whileTrue: [x := x + 1]",
+            // the body assigns nothing the condition reads
+            "    x := 0.\n    n := 0.\n    c := [x < 3].\n    c whileTrue: [n := n + 1]",
+            // the condition variable is reassigned in the body
+            "    x := 0.\n    c := [x < 3].\n    c whileTrue: [x := x + 1. c := [x < 3]]",
+            // the condition variable holds different things
+            "    x := 0.\n    c := [x < 3].\n    flag ifTrue: [c := [false]].\n    c whileTrue: [x := x + 1]",
+            // a parameter
+            "    x := 0.\n    flag whileTrue: [x := x + 1]",
+            // the body leaves the loop
+            "    x := 0.\n    c := [x < 3].\n    c whileTrue: [x := x + 1. x > 2 ifTrue: [^x]]",
+            // the condition assigns the local itself
+            "    x := 0.\n    c := [x := x + 1. x < 3].\n    c whileTrue: [x := x + 1]",
+            // the receiver is a block parameter, not the stored block
+            "    x := 0.\n    c := [x < 3].\n    #(c) do: [:c | c whileTrue: [x := x + 1]]",
+            // a block parameter of the same name
+            "    x := 0.\n    c := [#(1) anySatisfy: [:x | x > 3]].\n    c whileTrue: [x := x + 1]",
+        ] {
+            let warnings = stored_condition_warnings(&in_method(body));
+            assert!(warnings.is_empty(), "{body}: {warnings:?}");
+        }
     }
 }

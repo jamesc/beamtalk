@@ -115,9 +115,14 @@ setup() ->
     {ok, Peer, PeerNode} = beamtalk_dist_test_helper:start_peer(
         "bt3602_skew", #{connection => standard_io}
     ),
-    {Peer, PeerNode}.
+    %% BT-6792: only `reconnect/1` connects the two nodes again after
+    %% `force_disconnect/1`, so each scenario's `nodeup` comes after it has
+    %% subscribed.
+    AutoConnect = beamtalk_dist_test_helper:forbid_auto_connect(Peer),
+    {Peer, PeerNode, AutoConnect}.
 
-cleanup({Peer, _PeerNode}) ->
+cleanup({Peer, _PeerNode, AutoConnect}) ->
+    ok = beamtalk_dist_test_helper:restore_auto_connect(AutoConnect),
     beamtalk_dist_test_helper:stop_peer(Peer).
 
 -doc """
@@ -166,7 +171,7 @@ install_shape_version_stub(ClassName, StubBasename, ShapeVersion) ->
 
 shape_skew_test_() ->
     {timeout, 120,
-        {setup, fun setup/0, fun cleanup/1, fun({Peer, PeerNode}) ->
+        {setup, fun setup/0, fun cleanup/1, fun({Peer, PeerNode, _AutoConnect}) ->
             [
                 %% First: it asserts exact skew_count values, and the later
                 %% scenarios leave other fixture classes skewed for good.
@@ -177,6 +182,10 @@ shape_skew_test_() ->
                     "announces exactly one NodeShapeSkew for it",
                     {timeout, 60, fun() -> skew_announced_once_on_connect(Peer, PeerNode) end}
                 },
+                {"nothing but the scenario's own reconnect brings a dropped link back",
+                    {timeout, 60, fun() -> dropped_link_stays_down(Peer, PeerNode) end}},
+                {"a connect-time check that times out against the peer is retried",
+                    {timeout, 60, fun() -> timed_out_connect_check_retried(Peer, PeerNode) end}},
                 {
                     "a shared class at matching versions, and a class not shared "
                     "with the peer at all, announce no skew",
@@ -270,6 +279,63 @@ skew_announced_once_on_connect(Peer, PeerNode) ->
         expect_no_skew_event('ShapeSkewCart', 1000)
     after
         beamtalk_announcements:unsubscribe(Sub)
+    end.
+
+-doc """
+BT-6792: after `force_disconnect/1` a message from either node must not
+bring the link back. OTP's `global` sends several per connection, and one
+sent just after the drop used to reconnect the nodes before the scenario had
+subscribed: the skew was announced to nobody, and `reconnect/1` found the
+link already up. A ping from each side stands in for that message.
+""".
+dropped_link_stays_down(Peer, PeerNode) ->
+    Class = 'ShapeSkewCart',
+    force_disconnect(PeerNode),
+    ok = load_fixture_settled(shape_skew_cart, Class),
+    ok = peer_call(Peer, ensure_shape_version_stub, [
+        Class, shape_skew_cart, shape_skew_cart_v2_stub, 2
+    ]),
+    ?assertEqual(pang, net_adm:ping(PeerNode)),
+    ?assertEqual(pang, peer:call(Peer, net_adm, ping, [node()])),
+    ?assertNot(lists:member(PeerNode, nodes())),
+    Sub = subscribe_self('NodeShapeSkew'),
+    try
+        reconnect(PeerNode),
+        Event = expect_skew_event(PeerNode, Class),
+        ?assertEqual(2, maps:get(remoteVersion, Event))
+    after
+        beamtalk_announcements:unsubscribe(Sub)
+    end,
+    await_connect_checks_done(Peer).
+
+-doc """
+BT-6792: a connect-time check whose `erpc` to the peer times out is run
+again, so a peer that is slow just after it connects does not hide a skew
+until the next reconnect. The peer's monitor is stopped, so no `hello` gives
+this node a second check: only the retry can find the skew.
+""".
+timed_out_connect_check_retried(Peer, PeerNode) ->
+    flush_events(),
+    Class = 'ShapeSkewCart',
+    force_disconnect(PeerNode),
+    ok = peer_call(Peer, stop_monitor, []),
+    ok = peer_call(Peer, ensure_shape_version_stub, [
+        Class, shape_skew_cart, shape_skew_cart_v2_stub, 2
+    ]),
+    ok = load_fixture_settled(shape_skew_cart, Class),
+    ok = peer_call(Peer, fake_class_shape_entry_slow_once, []),
+    Sub = subscribe_self('NodeShapeSkew'),
+    try
+        beamtalk_test_boot:with_app_env(beamtalk_runtime, remote_call_timeout_ms, 1000, fun() ->
+            reconnect(PeerNode),
+            Event = expect_skew_event(PeerNode, Class),
+            ?assertEqual(2, maps:get(remoteVersion, Event)),
+            await_local_checks_done()
+        end)
+    after
+        beamtalk_announcements:unsubscribe(Sub),
+        ok = peer_call(Peer, unfake_class_shape_entry, []),
+        ok = peer_call(Peer, start_monitor, [])
     end.
 
 %%====================================================================
@@ -1396,6 +1462,8 @@ flush_class_loaded_seen() ->
 Disconnect from `PeerNode` and wait until `nodes()` no longer lists it, so
 the following `reconnect/1` produces a fresh, unambiguous `nodeup` for the
 scenario under test rather than racing a disconnect already in flight.
+Nothing else reconnects the nodes meanwhile (`forbid_auto_connect/1` in
+`setup/0`, BT-6792).
 `standard_io` peer connection (see `setup/0`) means disconnecting from our
 side never halts the peer.
 """.

@@ -291,7 +291,7 @@ struct CompilerState {
 
 ## BEAM Node Integration
 
-There is no compiler-to-node connection to manage: inside a workspace the compiler is a port owned by `beamtalk_compiler_server` in the node itself (see [Compiler Port](#compiler-port)), and no separate loader process exists. Loading a compiled module is done by the workspace loader (`beamtalk_repl_loader*`, activation in `beamtalk_repl_loader_activate`). Upgrading live instances is `beamtalk_hot_reload:try_change_code/4`, which calls `sys:change_code/5` on each instance.
+There is no compiler-to-node connection to manage: inside a workspace the compiler is a port owned by `beamtalk_compiler_server` in the node itself (see [Compiler Port](#compiler-port)), and no separate loader process exists. Loading a compiled module is done by the workspace loader (`beamtalk_repl_loader*`, activation in `beamtalk_repl_loader_activate`). Upgrading live instances is `beamtalk_hot_reload:trigger_code_changes/2`, which calls `sys:change_code/5` on each instance.
 
 ---
 
@@ -548,7 +548,7 @@ None of these is a compile error. A failed migration leaves the actor suspended.
 
 ### Triggering Hot Reload
 
-The workspace loader (`beamtalk_repl_loader_activate`) loads the new module, and `beamtalk_hot_reload:try_change_code/4` calls `sys:change_code/5` on each live instance of the class, which runs the module's `code_change/3` (above). BEAM also calls `code_change/3` on its own for a process that reaches the new code through a qualified call.
+The workspace loader (`beamtalk_repl_loader_activate`) loads the new module, and `beamtalk_hot_reload:trigger_code_changes/2` calls `sys:change_code/5` on each live instance of the class, in parallel and under one deadline, which runs the module's `code_change/3` (above). BEAM also calls `code_change/3` on its own for a process that reaches the new code through a qualified call.
 
 ### Limitations and Safety
 

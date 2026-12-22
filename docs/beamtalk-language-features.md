@@ -532,7 +532,7 @@ Modifiers can be combined: `sealed typed Collection subclass: Array`.
 
 Most stdlib classes are `sealed` — this prevents user code from subclassing built-in types like `Integer`, `String`, `Array`, `Result`, and `Stream`. If you need custom behaviour, compose with these types rather than subclassing them.
 
-**Method-level `sealed`.** A `sealed` method cannot be overridden in a subclass. Write it only in a class that can be subclassed (an open or `abstract` class), where it protects one method of an otherwise extensible class: `sealed area => ...` or `class sealed make => ...`. In a `sealed` class that is not `abstract` it is redundant: the class cannot be subclassed, so none of its methods can be overridden. Every method of such a class counts as sealed whether or not it carries the keyword (class metadata, `beamtalk doc` and hover report it as sealed), and `beamtalk lint` reports the keyword as ``redundant `sealed` `` (suppress with `@expect lint`). An `abstract sealed` class (the stdlib's `Boolean`, which has the internal subclasses `True` and `False`) is exempt from both rules: only the methods that carry the keyword are sealed, and the lint stays quiet.
+**Method-level `sealed`.** A `sealed` method cannot be overridden in a subclass. Write it only in a class that can be subclassed (an open or `abstract` class), where it protects one method of an otherwise extensible class: `sealed area => ...` or `class sealed make => ...`. Overriding one is a compile error wherever the superclass is defined: the same file, another file, or a package you depend on. The error names the class that seals the method. A `ClassBuilder` refuses it when the class is registered. If you reload a superclass with a newly sealed method while a loaded subclass overrides it, the reload succeeds, the running override keeps answering, and a warning names the subclass; the subclass does not compile again until the method is renamed or removed. In a `sealed` class that is not `abstract` it is redundant: the class cannot be subclassed, so none of its methods can be overridden. Every method of such a class counts as sealed whether or not it carries the keyword (class metadata, `beamtalk doc` and hover report it as sealed), and `beamtalk lint` reports the keyword as ``redundant `sealed` `` (suppress with `@expect lint`). An `abstract sealed` class (the stdlib's `Boolean`, which has the internal subclasses `True` and `False`) is exempt from both rules: only the methods that carry the keyword are sealed, and the lint stays quiet.
 
 **Performance:** Sealed actor classes benefit from a direct-call optimization — self-sends within the class emit direct function calls instead of dynamic dispatch, since the compiler knows no subclass can override the method. This is automatic and requires no user intervention.
 
@@ -3370,7 +3370,7 @@ An Actor class may override `printString`, and the REPL, MCP `evaluate` and a re
 
 Value forms carry `field:` **labels** while process forms are **positional**; the process heads (`Actor` / `Supervisor` / `DynamicSupervisor`) are **reserved kind words** no user Value class may shadow, so the two shapes are unambiguous. Raw platform primitives (`Pid`, `Port`, `Reference`, `Tuple`) keep their Erlang-native `#Pid<…>` / `#Port<…>` rendering — they *are* Erlang terms.
 
-Nested `Value` fields expand recursively (so `Line(from: Point(x: 0, y: 0), to: Point(x: 3, y: 4))` shows in full), each rendered via its own `printString` (Debug form — strings stay quoted), bounded by depth (default 5), width, and total-length caps with a cycle guard; truncated positions render as `...`.
+Nested `Value` fields expand recursively (so `Line(from: Point(x: 0, y: 0), to: Point(x: 3, y: 4))` shows in full), each rendered via its own `printString` (Debug form — strings stay quoted), bounded by depth (default 5), width, and total-length caps with a cycle guard; truncated positions render as `...`. A nested value whose class overrides `printString` shows the override's text at any depth, so an override can hide a field; one that raises, does not answer in time or prints its own holder shows as `ClassName(...)`, never as its fields. The override runs in a process of its own.
 
 ### Printable Protocol and Display Methods
 
@@ -4051,6 +4051,8 @@ These message sends are Tier 1 optimized — the compiler generates inlined tail
 `to:by:do:` accepts a Float step, while `to:by:` (the [Interval](#interval--arithmetic-sequences) constructor) accepts only an Integer step and raises `TypeError` otherwise ([BT-5217](https://linear.app/beamtalk/issue/BT-5217)). So `1 to: 2 by: 0.5 do: [...]` loops over 1, 1.5 and 2.0, but `(1 to: 2 by: 0.5) do: [...]` raises. The start of `to:do:` and `to:by:do:` must be an Integer: only `Integer` defines them, so `1.5 to: 3 do: [...]` raises `does_not_understand` ([BT-5235](https://linear.app/beamtalk/issue/BT-5235)).
 
 The unary `[...] whileTrue` / `[...] whileFalse` is the keyword loop with an empty body (`[...] whileTrue: []`), so its receiver follows the rule for a `whileTrue:` condition ([BT-4313](https://linear.app/beamtalk/issue/BT-4313)). A local written in a `whileTrue:`/`whileFalse:` condition threads in every method kind and at the REPL, the unary forms included, whatever the condition or body does ([BT-4602](https://linear.app/beamtalk/issue/BT-4602)): `count := 0. [count := count + 1. count < 10] whileTrue` leaves `count` at 10. The condition runs once more than the body. The one exception is a keyword loop whose body is not a block literal (`[count := count + 1. count < 10] whileTrue: aBlock`): the loop runs its condition as a closure, so a local written in it is a compile error ([BT-4062](https://linear.app/beamtalk/issue/BT-4062)); wrap the block value in a literal (`whileTrue: [aBlock value]`).
+
+A loop condition may also be held in a variable (`more := [queue hasNext]. more whileTrue: [...]`). The receiver of `whileTrue:` / `whileFalse:` is evaluated once and the block it answers runs on every turn; so is an argument that is not a block literal. A stored block keeps the values its locals had when it was created, so it never sees a local that the loop body assigns: in `c := [x < 3]. c whileTrue: [x := x + 1]` the condition is always `true`. The compiler warns about this shape; write such a condition inline, `[x < 3] whileTrue: [x := x + 1]` ([BT-6751](https://linear.app/beamtalk/issue/BT-6751)).
 
 A `repeat` sent to a block literal is the loop `[true] whileTrue: [...]` ([BT-4589](https://linear.app/beamtalk/issue/BT-4589)), so its receiver is a loop body: the locals and REPL bindings it writes are carried from one iteration to the next, and are visible after a `^` ends the loop. An error that ends it follows the protected-region rule like any other loop.
 
@@ -7124,7 +7126,33 @@ cart getTotal            // now answers on the new shape
 A synchronous caller blocked on the suspended actor simply times out with
 the usual structured timeout error until the author fixes the hook (or kills
 the instance) — the actor never silently continues on a wrong-shaped map,
-and nothing is lost in the meantime. See
+and nothing is lost in the meantime.
+
+#### Busy actors
+
+A reload upgrades all live instances of the class and its subclasses in
+parallel (at most 50 migrations at once) and waits at most 5 seconds for all of
+them together. An actor still in one of its methods by then does not hold the
+reload up. The reload reports it in an `instances_busy` finding with `warning`
+severity: `migrated` is the number upgraded, `pids` are the ones still busy.
+
+```text
+2 instance(s) of Cart too busy to upgrade during the reload (98 upgraded) — each is upgraded as soon as it is free
+```
+
+Such an actor finishes its method on the old code and is then upgraded, before
+it handles any message that arrived after the reload asked for the upgrade.
+Messages that were already waiting in its mailbox come first: an Erlang process
+takes them in order, and the request cannot jump the queue. They run the **new**
+methods on the **old** state, so a method that reads a field added by the reload
+can fail for them. If that matters, reload while the actor has no backlog.
+
+The migration methods of these instances run at the same time, while the other
+instances are suspended. A `migrateFromVN:` method must therefore not send a
+message to another instance that is being upgraded and wait for its answer. Two
+that wait for each other both fail, and both instances stay suspended.
+
+See
 [ADR 0123](ADR/0123-versioned-state-migration.md) for the full design,
 including the runtime-only versioned envelope (`pack/1`/`unpack/1`) that the
 persistence and distribution ADRs will consume — not yet exposed as a
@@ -8832,7 +8860,10 @@ SystemAnnouncer current when: NodeVersionSkew do: [:e |
   guard: when a node connects, and again whenever a class reloads while
   peers stay connected, this node compares its own `Beamtalk shapeManifest`
   against each connected peer's and announces one event per class whose
-  version differs. A skew is announced once per connection: again only if
+  version differs. A peer too slow to answer is asked again a few times
+  while it stays connected. Only handlers already subscribed get an event,
+  so subscribe before connecting; `aNode shapeSkew` answers the count at any
+  time. A skew is announced once per connection: again only if
   the class matches and then skews again, its versions change, or the peer
   reconnects. It **never refuses the connection** — doing so would make
   ADR 0125's rolling-upgrade procedure impossible — it only makes skew

@@ -62,14 +62,19 @@ handle_term(<<"load-project">>, Params, _Msg, SessionPid) ->
         session_pid => SessionPid,
         package_name => maps:get(<<"package_name">>, Params, undefined)
     },
-    case beamtalk_workspace_project_sync:sync_project(Path, Options) of
-        {error, Err} ->
+    %% Native modules are loaded in this process, so what their load has to say is
+    %% queued here; a session's own loads report through `Result` (BT-6784).
+    Synced = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+        beamtalk_workspace_project_sync:sync_project(Path, Options)
+    end),
+    case Synced of
+        {{error, Err}, _} ->
             {error, Err};
-        {ok, Result} ->
+        {{ok, Result}, LoadWarnings} ->
             %% Surface collision warnings to the load-project caller
             %% so that cross-project class collisions produce a clear
             %% diagnostic instead of silent eviction.
-            Warnings = maps:get(warnings, Result, []),
+            Warnings = maps:get(warnings, Result, []) ++ LoadWarnings,
             {load_project, maps:get(classes, Result),
                 beamtalk_workspace_project_sync:sync_errors(Result), maps:get(summary, Result),
                 Warnings}
@@ -118,7 +123,15 @@ handle_term(<<"save-native-source">>, Params, _Msg, _SessionPid) ->
     %% native is writable — deps/stdlib are rejected read-only.
     ModuleBin = maps:get(<<"module">>, Params, <<>>),
     Source = maps:get(<<"source">>, Params, <<>>),
-    save_native_source(ModuleBin, Source);
+    Saved = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+        save_native_source(ModuleBin, Source)
+    end),
+    case Saved of
+        {{value, Value}, LoadWarnings} ->
+            {value, beamtalk_repl_ops:with_warnings(Value, LoadWarnings)};
+        {{error, _} = Error, _} ->
+            Error
+    end;
 handle_term(<<"save-section">>, Params, _Msg, _SessionPid) ->
     %% Add/rename a `// === Name ===` section-divider comment at the
     %% file/class level. Exactly one of `old_name` (rename) / `before_selector`
@@ -136,7 +149,7 @@ handle_term(<<"save-section">>, Params, _Msg, _SessionPid) ->
 Save (edit → compile → reload → write-back) a project-owned native `.erl` module.
 
 The flow, in order, is fail-safe — the on-disk `.erl` is only overwritten after a
-clean compile + load, so a compile error leaves the source untouched:
+clean compile, and gets its previous content back if the load refuses the module:
 
   1. **Authorize** server-side via `native_module_editable_target/1`: resolve the
      module to its on-disk `.erl` path from its *own* compile info and confirm it
@@ -145,14 +158,14 @@ clean compile + load, so a compile error leaves the source untouched:
      client's `editable` flag is never trusted.
   2. **Compile** the edited buffer to a temp `.erl` alongside the real one (so the
      erlc include path — `native/include` + the generated header — resolves) via
-     `compile_native_erl_files/2`. On error, return the structured
+     `check_native_erl_file/3`, which loads nothing. On error, return the structured
      `format_erl_compile_errors/2` maps for inline display; the real `.erl` is
      left untouched.
-  3. **Reload** is done by `compile_native_erl_files/2` itself (`code:load_binary`
-     + mtime stamp), so the live VM runs the new code.
-  4. **Write-back**: overwrite the real `.erl` with the edited source, atomically
-     (temp file + rename), and refresh its compile-mtime so the incremental
-     native build does not see it as stale (freshness).
+  3. **Write-back**: overwrite the real `.erl` with the edited source, atomically
+     (temp file + rename).
+  4. **Reload** from the real `.erl` via `compile_native_erl_files/2`, once, so the
+     live VM runs the new code; it also refreshes the compile-mtime so the
+     incremental native build does not see the file as stale (freshness).
 
 Returns `{value, Map}` — `Map` carries `module`, `source_file`, and either
 `ok => true` (clean) or `errors => [ErrMap]` (compile errors, same shape as the
@@ -215,8 +228,8 @@ native_not_editable_error(ModuleBin) ->
 
 -doc """
 Compile the edited buffer (fail-safe: against a temp `.erl`, real source
-untouched on error), reload on success, then write the source to disk and refresh
-the compile-mtime. The project root for the erlc include path is derived from the
+untouched on error) without loading it, then write the source to disk and load
+the module from there, once, which also refreshes the compile-mtime. The project root for the erlc include path is derived from the
 `.erl` path (it lives under `<ProjectRoot>/native/...`).
 """.
 -spec compile_and_write_native(atom(), binary(), string(), binary()) -> {value, map()}.
@@ -272,8 +285,8 @@ compile_and_write_native(Module, ModuleBin, ErlPath, Source) ->
                 ]
             }};
         ok ->
-            {Errors, _Count} = beamtalk_workspace_native_build:compile_native_erl_files(
-                [TempPath], CompileRoot, [filename:dirname(ErlPath)]
+            Errors = beamtalk_workspace_native_build:check_native_erl_file(
+                TempPath, CompileRoot, [filename:dirname(ErlPath)]
             ),
             remove_staging(StagingDir, TempPath),
             case Errors of
@@ -311,21 +324,22 @@ remove_staging(StagingDir, TempPath) ->
 
 -doc """
 The clean-compile tail: atomically write the edited source to the real `.erl`,
-then recompile + reload the module FROM that real path so its compile-info
-`source` points at the real file (and the compile-mtime is stamped fresh), and
-return the success result.
+then compile and load the module FROM that real path, and return the success
+result. This is the only load of a save (BT-6802): the VM keeps two versions of
+a module, so a second one would end a process that waits in the module.
 
-Recompiling from the real path is essential: the validation compile above loaded
-the binary from the temp `.erl` (now deleted), which would otherwise leave the
-module's `module_info(compile)` `source` pointing at a deleted temp file. A later
-save re-derives the editable target from that compile-info source
-(`native_module_editable_target/1`), so a stale temp path there would make the
-next save write to the wrong (deleted) file and leave the real `.erl` stale.
+Loading from the real path is essential: the validation compile read a temp
+`.erl` (now deleted), and a later save re-derives the editable target from the
+module's compile-info `source` (`native_module_editable_target/1`).
+
+A module can compile and still be refused by the load (its `-on_load` hook
+fails). The version that ran stays loaded then, so the file gets its previous
+content back.
 
 Uses `atomic_write_file/2` (no pre-rename recheck): unlike
 `save-section`, `Source` here is the client's freshly edited buffer, not a
 splice computed from a prior read of `ErlPath` — there is no "expected prior
-content" to recheck against, only the already-validated (compiled + loaded)
+content" to recheck against, only the already-validated (compiled)
 new source, which should win regardless of what currently sits on disk. The
 concurrent-writer *corruption* bug (a shared fixed temp path) is still fixed
 here: `atomic_write_file/2` now always uses a unique-per-call temp path.
@@ -333,15 +347,13 @@ here: `atomic_write_file/2` now always uses a unique-per-call temp path.
 -spec finish_native_write(atom(), binary(), string(), binary(), binary(), string()) ->
     {value, map()}.
 finish_native_write(_Module, ModuleBin, ErlPath, SourceFileBin, Source, CompileRoot) ->
+    Previous = file:read_file(ErlPath),
     case atomic_write_file(ErlPath, Source) of
         ok ->
-            %% Recompile + reload from the REAL `.erl` (not the validation temp)
-            %% so compile-info `source` = ErlPath and the compile-mtime is
-            %% stamped against the real file (image == disk).
-            {ReErrors, _Count} = beamtalk_workspace_native_build:compile_native_erl_files(
+            {Errors, _Count} = beamtalk_workspace_native_build:compile_native_erl_files(
                 [ErlPath], CompileRoot
             ),
-            case ReErrors of
+            case Errors of
                 [] ->
                     ?LOG_INFO(
                         "save-native-source: wrote + reloaded native module ~s",
@@ -354,32 +366,14 @@ finish_native_write(_Module, ModuleBin, ErlPath, SourceFileBin, Source, CompileR
                         <<"ok">> => true
                     }};
                 _ ->
-                    %% Defensive: the identical source just compiled cleanly
-                    %% against the temp, so a failure here is an environment
-                    %% transient (I/O error, a stale include regenerated mid-run,
-                    %% etc.). Disk and VM are coherent (both carry the new code),
-                    %% but module_info(compile) source may still point at the
-                    %% deleted temp — so the next save could re-derive the wrong
-                    %% target until a reload corrects it. Log prominently so an
-                    %% operator can recover (ClassName reload / workspace restart).
-                    ?LOG_WARNING(
-                        "save-native-source: wrote ~s but recompiling from the real "
-                        "path failed (module_info source may point at a deleted temp; "
-                        "a reload may be needed before the next save) — ~p",
-                        [ModuleBin, ReErrors],
-                        #{domain => [beamtalk, runtime]}
-                    ),
-                    RetargetedErrors = [E#{<<"path">> => SourceFileBin} || E <- ReErrors],
+                    ok = restore_native_source(ErlPath, Previous, Source),
                     {value, #{
                         <<"module">> => ModuleBin,
                         <<"source_file">> => SourceFileBin,
-                        <<"errors">> => RetargetedErrors
+                        <<"errors">> => Errors
                     }}
             end;
         {error, WriteReason} ->
-            %% The module is already compiled + loaded (the live VM has the new
-            %% code), but the on-disk write failed — surface it so the IDE does
-            %% not show a false "saved" with a stale file behind it.
             {value, #{
                 <<"module">> => ModuleBin,
                 <<"source_file">> => SourceFileBin,
@@ -389,13 +383,33 @@ finish_native_write(_Module, ModuleBin, ErlPath, SourceFileBin, Source, CompileR
                         <<"kind">> => <<"write_error">>,
                         <<"message">> => beamtalk_error:chars_to_binary(
                             io_lib:format(
-                                "Compiled and reloaded, but writing the source to disk failed: ~tp",
+                                "Compiled, but not loaded: writing the source to disk failed: ~tp",
                                 [WriteReason]
                             )
                         )
                     }
                 ]
             }}
+    end.
+
+%% Put a source the load refused back to what it was, unless someone else has
+%% written the file since.
+-spec restore_native_source(string(), {ok, binary()} | {error, term()}, binary()) -> ok.
+restore_native_source(ErlPath, Previous, Written) ->
+    Restored =
+        case Previous of
+            {ok, Content} -> atomic_write_file(ErlPath, Content, Written);
+            {error, _} = Unread -> Unread
+        end,
+    case Restored of
+        ok ->
+            ok;
+        {error, Reason} ->
+            ?LOG_WARNING(
+                "save-native-source: the module was not loaded, and its previous source "
+                "could not be put back",
+                #{path => ErlPath, reason => Reason, domain => [beamtalk, runtime]}
+            )
     end.
 
 -doc """

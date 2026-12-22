@@ -396,7 +396,5 @@ Return a developer-readable string representation of the Array.
 Format: `#[elem1, elem2, ...]`
 """.
 -spec print_string(map()) -> binary().
-print_string(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}) ->
-    Parts = [beamtalk_primitive:print_string(E) || E <- data_to_list(Data)],
-    Joined = lists:join(<<", ">>, Parts),
-    iolist_to_binary(["#[", Joined, "]"]).
+print_string(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := _} = Array) ->
+    beamtalk_primitive:print_string(Array).

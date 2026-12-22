@@ -132,9 +132,9 @@ register_under(BuilderState, SuperclassRef, StartedAt) ->
             %% each class-method fun's arity here and surface a structured
             %% #beamtalk_error{} naming the selector and expected shape instead.
             ClassMethodSpecs = maps:get(classMethods, BuilderState, #{}),
-            case validate_class_method_arities(ClassName, ClassMethodSpecs) of
-                {error, _} = ArityErr ->
-                    ArityErr;
+            case validate_methods(ClassName, SuperclassRef, BuilderState) of
+                {error, _} = MethodsErr ->
+                    MethodsErr;
                 ok ->
                     %% Probed before the registration (afterwards the class's module is
                     %% the new row's), logged only once it succeeded (ADR 0166 decision 12).
@@ -165,6 +165,23 @@ register_under(BuilderState, SuperclassRef, StartedAt) ->
 %%% ============================================================================
 %%% Internal functions
 %%% ============================================================================
+
+%% The checks on the methods themselves. A compiled class (`moduleName`) skips the
+%% sealed one, which the compiler made (BT-6769, see `beamtalk_sealed_methods`).
+-spec validate_methods(atom(), term(), map()) -> ok | {error, #beamtalk_error{}}.
+validate_methods(ClassName, SuperclassRef, BuilderState) ->
+    ClassMethodSpecs = maps:get(classMethods, BuilderState, #{}),
+    case validate_class_method_arities(ClassName, ClassMethodSpecs) of
+        ok when is_map(ClassMethodSpecs), not is_map_key(moduleName, BuilderState) ->
+            beamtalk_sealed_methods:check_builder(
+                ClassName,
+                resolve_superclass_name(SuperclassRef),
+                maps:keys(maps:get(methodSpecs, BuilderState, #{})),
+                maps:keys(ClassMethodSpecs)
+            );
+        Result ->
+            Result
+    end.
 
 %% BT-6558: a superclass named by a rename that is in flight (`mark_renaming/2`) is waited for
 %% (`beamtalk_class_registry:await_rename/1`, bounded as a reader's wait is) and then resolved
