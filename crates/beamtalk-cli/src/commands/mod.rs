@@ -146,6 +146,7 @@ pub mod generate;
 pub(crate) mod git_exec;
 pub mod lint;
 pub mod logs;
+pub(crate) mod native_beams;
 pub mod new;
 pub mod protocol;
 pub mod publish;

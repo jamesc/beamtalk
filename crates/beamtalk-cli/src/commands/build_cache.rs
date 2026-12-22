@@ -680,6 +680,81 @@ pub(crate) fn record_native_outputs(sidecar_dir: &Utf8Path, apps: &[NativeApp]) 
     );
 }
 
+/// Name of the sidecar recording what each beam that `erlc` compiled from a
+/// `native/` source was built from (BT-6808). It lies next to the `ebin` it
+/// describes.
+const NATIVE_BEAMS_FILENAME: &str = ".beamtalk-native-beams.json";
+
+/// Format version for the native-beams sidecar. Bump when the layout or the
+/// meaning of `inputs` changes.
+const NATIVE_BEAMS_VERSION: u32 = 1;
+
+/// What one native beam was built from (BT-6808).
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct NativeBeamRecord {
+    /// The source and every file it includes.
+    pub(crate) files: Vec<String>,
+    /// Digest of the contents of `files` and of the compiler's options.
+    pub(crate) inputs: String,
+    /// Content hash of the beam.
+    pub(crate) output: String,
+}
+
+/// Module name to what its beam was built from.
+pub(crate) type NativeBeamRecords = HashMap<String, NativeBeamRecord>;
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct NativeBeams {
+    version: u32,
+    modules: NativeBeamRecords,
+}
+
+impl Sidecar for NativeBeams {
+    const FILENAME: &'static str = NATIVE_BEAMS_FILENAME;
+    const LABEL: &'static str = "native-beams record";
+    const VERSION: u32 = NATIVE_BEAMS_VERSION;
+    const MISS_EFFECT: &'static str = "compiling every native module";
+    fn version(&self) -> u32 {
+        self.version
+    }
+    fn entry_count(&self) -> usize {
+        self.modules.len()
+    }
+    /// The keys are module names, not paths: nothing to re-spell.
+    fn rekey(&mut self, _f: &dyn Fn(&str) -> Option<String>) {}
+}
+
+/// The record of the native beams next to `sidecar_dir`; empty on any miss, which
+/// compiles every module again.
+pub(crate) fn load_native_beam_records(sidecar_dir: &Utf8Path) -> NativeBeamRecords {
+    load_sidecar::<NativeBeams>(sidecar_dir)
+        .unwrap_or_default()
+        .modules
+}
+
+/// Save the record. Call only after the beams it describes are in place.
+pub(crate) fn save_native_beam_records(sidecar_dir: &Utf8Path, modules: NativeBeamRecords) {
+    save_sidecar(
+        sidecar_dir,
+        NativeBeams {
+            version: NATIVE_BEAMS_VERSION,
+            modules,
+        },
+    );
+}
+
+/// Forget the record, so the next build compiles every native module again
+/// (`--force`, or another toolchain). The beams stay until then.
+pub(crate) fn discard_native_beam_records(sidecar_dir: &Utf8Path) {
+    let path = sidecar_dir.join(NATIVE_BEAMS_FILENAME);
+    match fs::remove_file(&path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            warn!(error = %e, "Failed to discard the native-beams record at {path}");
+        }
+        _ => {}
+    }
+}
+
 /// Name of the sidecar file recording, for each source file, the diagnostics
 /// produced the last time it was actually compiled.
 const DIAGNOSTICS_CACHE_FILENAME: &str = ".beamtalk-diagnostics-cache.json";

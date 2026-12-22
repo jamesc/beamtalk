@@ -1284,12 +1284,14 @@ impl TypeEnv {
     }
 
     /// BT-4257: record that the local `key` is bound to a provably raw
-    /// `Binary`. Call after the binding is written — a write clears it.
+    /// `Binary`, or to a `Result` holding one. Call after the binding is
+    /// written — a write clears it.
     fn mark_raw_binary(&mut self, key: EnvKey) {
         self.raw_binary.insert(key);
     }
 
-    /// BT-4257: whether the local `name` is bound to a provably raw `Binary`.
+    /// BT-4257: whether the local `name` is bound to a provably raw `Binary`,
+    /// or to a `Result` holding one.
     fn is_raw_binary_local(&self, name: &str) -> bool {
         self.raw_binary.contains(&EnvKey::local(name))
     }
