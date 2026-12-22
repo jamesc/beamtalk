@@ -240,9 +240,10 @@ absolute_utf8(ModuleName, Path) ->
                 unresolvable ->
                     nil;
                 {ok, Resolved} ->
-                    case unicode:characters_to_binary(Resolved) of
-                        Bin when is_binary(Bin) -> Bin;
-                        _ -> Utf8
+                    Bin = beamtalk_native_text:from_native(Resolved),
+                    case beamtalk_primitive:is_utf8(Bin) of
+                        true -> Bin;
+                        false -> Utf8
                     end
             end
     end.

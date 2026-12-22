@@ -46,9 +46,18 @@ The bytes on disk of a name as `file`, `filelib` or `os` answers it: the
 inverse of `to_native/1`.
 
 A binary is a raw name already. A charlist holds characters in `utf8` mode, and
-one character per byte in `latin1` mode (a node started under `LANG=C`).
+one character per byte in `latin1` mode (a node started under `LANG=C`). A
+charlist with a character above U+00FF cannot be a `latin1` name (it came from
+elsewhere, such as the compile info of a module built on another machine), so
+it is encoded as UTF-8.
 """.
 -spec from_native(file:filename_all(), latin1 | utf8) -> binary().
 from_native(Name, _Encoding) when is_binary(Name) -> Name;
-from_native(Name, latin1) -> list_to_binary(Name);
-from_native(Name, utf8) -> unicode:characters_to_binary(Name).
+from_native(Name, latin1) ->
+    try
+        list_to_binary(Name)
+    catch
+        error:badarg -> unicode:characters_to_binary(Name)
+    end;
+from_native(Name, utf8) ->
+    unicode:characters_to_binary(Name).

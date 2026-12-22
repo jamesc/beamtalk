@@ -951,7 +951,7 @@ frame_source_path(#{module := Module} = Frame) ->
                 false ->
                     %% BT-4957: an unreadable source root is no file at all.
                     case beamtalk_source_path:resolve_strict(Module, Path) of
-                        {ok, Resolved} -> unicode:characters_to_binary(Resolved);
+                        {ok, Resolved} -> beamtalk_native_text:from_native(Resolved);
                         unresolvable -> nil
                     end
             end

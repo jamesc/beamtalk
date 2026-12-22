@@ -58,9 +58,10 @@ resolve_source_path(ModName) ->
         Attrs = erlang:get_module_info(ModName, attributes),
         case proplists:get_value(beamtalk_source, Attrs) of
             [Path] when is_list(Path), Path =/= "" ->
-                case beamtalk_source_path:resolve_strict(ModName, Path) of
-                    {ok, Resolved} -> Resolved;
-                    unresolvable -> "unknown"
+                %% The attribute holds UTF-8 bytes, not a native string.
+                case beamtalk_reflection:source_file_from_module(ModName) of
+                    nil -> "unknown";
+                    Resolved -> beamtalk_native_text:to_native(Resolved)
                 end;
             _ ->
                 "unknown"

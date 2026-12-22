@@ -26,7 +26,7 @@ beamtalk_error records.
 | `isSymlink:`                 | Is the path a symbolic link            |
 | `readLink:`                  | Target of a symbolic link              |
 | `entryType:`                 | Type of an entry, links not followed   |
-| `info:`                      | Type, size, executable bit of an entry |
+| `info:`                      | Type, size, executable-file flag       |
 | `lines:`                     | Lazy Stream of lines (constant memory) |
 | `open:do:`                   | Block-scoped read handle, auto-closed  |
 | `open:mode:`                 | Open a FileHandle the caller closes    |
