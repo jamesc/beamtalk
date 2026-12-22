@@ -34,7 +34,10 @@ scope — ADR 0105 Phase 2.
 %% omitted, so two signatures are always directly comparable.
 %% `shapes_erased` marks a signature read from `__beamtalk_meta/0` that names
 %% `Dictionary`: the metadata renders a map-shape annotation (ADR 0147) as
-%% `Dictionary`, so it may stand for any shape.
+%% `Dictionary`, so it may stand for any shape. Against such a baseline a shape
+%% edit (`#{x :: Integer}` to `#{x :: String}`), or a change from `Dictionary`
+%% to a shape, is therefore not reported. The next generation records the full
+%% text, so only the first save after a compile is affected.
 -type signature() :: #{
     return_type := binary(),
     param_types := [binary()],

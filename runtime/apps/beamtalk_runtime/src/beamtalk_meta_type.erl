@@ -101,24 +101,49 @@ member_classes({difference, Base, _Excluded}) ->
     member_classes(Base);
 member_classes(Type) ->
     %% One class, or the flat text of a whole type (before BT-6772).
-    [
-        Class
-     || Member <- split_union(to_binary(Type), 0, <<>>, []),
-        [Head | _] <- [binary:split(Member, <<"(">>)],
-        {ok, Class} <- [beamtalk_text:to_existing_atom(Head)]
-    ].
+    text_classes(to_binary(Type)).
 
-%% The members of a type's text, split at each `|` outside parentheses.
--spec split_union(binary(), non_neg_integer(), binary(), [binary()]) -> [binary()].
-split_union(<<>>, _Depth, Current, Done) ->
+%% `member_classes/1` for a type's text: `|` and `&` join members, `\` excludes
+%% what follows it, and a whole operand may be parenthesised.
+-spec text_classes(binary()) -> [atom()].
+text_classes(Text) ->
+    case split_outside_parens(Text, [<<"|">>, <<"&">>]) of
+        [Member] ->
+            [Base | _] = split_outside_parens(Member, [<<"\\">>]),
+            case Base of
+                <<"(", Grouped/binary>> ->
+                    text_classes(binary:part(Grouped, 0, max(byte_size(Grouped) - 1, 0)));
+                _ ->
+                    [Head | _] = binary:split(Base, <<"(">>),
+                    case beamtalk_text:to_existing_atom(Head) of
+                        {ok, Class} -> [Class];
+                        error -> []
+                    end
+            end;
+        Members ->
+            lists:flatmap(fun text_classes/1, Members)
+    end.
+
+%% The trimmed parts of a type's text, split at each of `Operators` that is
+%% outside parentheses.
+-spec split_outside_parens(binary(), [binary()]) -> [binary()].
+split_outside_parens(Text, Operators) ->
+    split_outside_parens(Text, Operators, 0, <<>>, []).
+
+-spec split_outside_parens(binary(), [binary()], non_neg_integer(), binary(), [binary()]) ->
+    [binary()].
+split_outside_parens(<<>>, _Operators, _Depth, Current, Done) ->
     lists:reverse([string:trim(Current) | Done]);
-split_union(<<"|", Rest/binary>>, 0, Current, Done) ->
-    split_union(Rest, 0, <<>>, [string:trim(Current) | Done]);
-split_union(<<Char, Rest/binary>>, Depth, Current, Done) ->
-    NewDepth =
-        case Char of
-            $( -> Depth + 1;
-            $) -> max(Depth - 1, 0);
-            _ -> Depth
-        end,
-    split_union(Rest, NewDepth, <<Current/binary, Char>>, Done).
+split_outside_parens(<<Char, Rest/binary>>, Operators, Depth, Current, Done) ->
+    case Depth =:= 0 andalso lists:member(<<Char>>, Operators) of
+        true ->
+            split_outside_parens(Rest, Operators, 0, <<>>, [string:trim(Current) | Done]);
+        false ->
+            NewDepth =
+                case Char of
+                    $( -> Depth + 1;
+                    $) -> max(Depth - 1, 0);
+                    _ -> Depth
+                end,
+            split_outside_parens(Rest, Operators, NewDepth, <<Current/binary, Char>>, Done)
+    end.

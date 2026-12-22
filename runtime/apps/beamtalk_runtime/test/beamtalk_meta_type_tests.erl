@@ -66,7 +66,12 @@ member_classes_test_() ->
             {['List', 'Nil'], {union, [{generic, 'List', ['Port']}, 'Nil']}},
             {['Dictionary', 'Port'], 'Dictionary(Symbol, Integer | Nil) | Port'},
             {['Integer', 'String'], {intersection, 'Integer', 'String'}},
-            {['Symbol'], {difference, 'Symbol', {singleton, a}}}
+            {['Symbol'], {difference, 'Symbol', {singleton, a}}},
+            %% The flat atoms of the two forms above, and a grouped operand.
+            {['Integer', 'String'], 'Integer & String'},
+            {['Symbol'], 'Symbol \\ #a'},
+            {['Integer', 'String', 'Port'], '(Integer | String) & Port'},
+            {['Integer', 'Port'], '(Integer \\ Nil) | Port'}
         ]
     ].
 
