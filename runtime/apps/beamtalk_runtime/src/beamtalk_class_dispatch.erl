@@ -2006,11 +2006,71 @@ apply_class_method_body(
                 Body, ClassName, DefiningClass, DefiningModule, Selector, FunName, ST
             );
         ErrClass:Error:ErrST ->
-            log_relayed_raise(
-                class_method_failed_format(Body), ClassName, Selector, ErrClass, Error, ErrST
-            ),
-            {error, {raised, ErrClass, Error, ErrST}}
+            case
+                is_stale_export_dnu(
+                    Body,
+                    DefiningClass,
+                    DefiningModule,
+                    Selector,
+                    FunName,
+                    length(Args) + 1,
+                    ErrClass,
+                    Error
+                )
+            of
+                true ->
+                    %% BT-6632: the same answer, unlogged, as `classify_undef/6`
+                    %% gave this race, naming the class the message went to.
+                    Receiver = beamtalk_class_object:name(ClassSelf),
+                    Hint = method_not_found_hint(Receiver, DefiningClass, Selector),
+                    {error, beamtalk_error:new(does_not_understand, Receiver, Selector, Hint)};
+                false ->
+                    log_relayed_raise(
+                        class_method_failed_format(Body),
+                        ClassName,
+                        Selector,
+                        ErrClass,
+                        Error,
+                        ErrST
+                    ),
+                    {error, {raised, ErrClass, Error, ErrST}}
+            end
     end.
+
+%% Is this raise the `does_not_understand` of a reload race, where this apply
+%% reached a `class_<sel>` its module does not export? The module's
+%% `'$handle_undefined_function'/2` answered it (ADR 0166 §6a), naming the
+%% module's own class. A missing export means no method body ran, so no other
+%% raise is taken for it.
+-spec is_stale_export_dnu(
+    {runtime_fun, fun()} | compiled,
+    class_name(),
+    atom(),
+    selector(),
+    atom(),
+    arity(),
+    atom(),
+    term()
+) -> boolean().
+is_stale_export_dnu(
+    compiled,
+    DefiningClass,
+    DefiningModule,
+    Selector,
+    FunName,
+    Arity,
+    error,
+    #{
+        error := #beamtalk_error{
+            kind = does_not_understand, class = DefiningClass, selector = Selector
+        }
+    }
+) ->
+    not erlang:function_exported(DefiningModule, FunName, Arity);
+is_stale_export_dnu(
+    _Body, _DefiningClass, _DefiningModule, _Selector, _FunName, _Arity, _ErrClass, _Error
+) ->
+    false.
 
 -doc """
 Which body a class-side `Selector` resolved to `DefiningClass` runs: its ADR
