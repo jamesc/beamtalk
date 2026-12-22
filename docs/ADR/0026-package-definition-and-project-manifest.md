@@ -3,6 +3,8 @@
 ## Status
 Implemented (2026-02-17)
 
+> **Correction (2026-12-22, BT-6873).** `beamtalk_actor_sup` is removed. No actor was ever started under it: `spawn`, `spawnWith:`, `spawnAs:` and `spawnWith:as:` start actors with no supervisor and no link to their creator ([ADR 0059](0059-supervision-tree-syntax.md)), so a crash is logged and the actor stays gone. A restart needs a `Supervisor` class. The `start` method's spawned actors are not "auto-supervised" as described below.
+
 ## Context
 
 ### The Problem

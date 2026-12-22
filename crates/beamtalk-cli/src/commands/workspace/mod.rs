@@ -18,7 +18,6 @@
 //! │     ├─ beamtalk_repl           (TCP server + eval)       │
 //! │     ├─ beamtalk_workspace_meta                           │
 //! │     ├─ beamtalk_idle_monitor                             │
-//! │     ├─ beamtalk_actor_sup                                │
 //! │     └─ beamtalk_session_sup                              │
 //! └──────────────────────────────────────────────────────────┘
 //! ```
@@ -67,14 +66,11 @@ pub mod storage;
 pub use lifecycle::{
     create_workspace, get_or_start_workspace, list_workspaces, prune_workspaces, workspace_status,
 };
-pub use node_state::is_node_running;
+pub use node_state::{is_node_running, unresponsive_node_error};
 pub use orphan::run_spawn_orphan;
 pub use shutdown::stop_workspace;
 pub use startup_report::{Ending, StartupEnded};
-pub use storage::{
-    cleanup_stale_node_info, get_node_info, get_workspace_metadata, read_workspace_cookie,
-    workspace_exists,
-};
+pub use storage::{get_node_info, get_workspace_metadata, read_workspace_cookie, workspace_exists};
 
 /// Shared configuration parameters for workspace startup.
 ///
@@ -133,9 +129,9 @@ mod tests {
     #[cfg(target_os = "linux")]
     use super::storage::read_proc_start_time;
     use super::storage::{
-        NodeInfo, WorkspaceMetadata, generate_cookie, read_port_file, read_workspace_cookie,
-        save_node_info, save_workspace_cookie, save_workspace_metadata, validate_workspace_name,
-        workspace_dir, workspace_id_for, workspace_lockfile_path,
+        NodeInfo, WorkspaceMetadata, cleanup_stale_node_info, generate_cookie, read_port_file,
+        read_workspace_cookie, save_node_info, save_workspace_cookie, save_workspace_metadata,
+        validate_workspace_name, workspace_dir, workspace_id_for, workspace_lockfile_path,
     };
     use super::*;
     use beamtalk_cli::env::{BeamtalkPaths, Env};
@@ -2033,6 +2029,69 @@ mod tests {
         .expect("create straight after stop must succeed");
         let _second_guard = NodeGuard::new(&second);
         assert!(started, "a new node should have been started");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    #[ignore = "integration test — requires Erlang/OTP runtime"]
+    #[serial(workspace_integration)]
+    fn test_node_with_output_stuck_in_a_port_exits_by_itself_integration() {
+        // This test evaluates code, so its node needs the compiler. The node runs
+        // outside the checkout and CI runs this binary from an archive, so
+        // neither finds it: name it, one directory above this test binary.
+        let test_exe = std::env::current_exe().unwrap();
+        let compiler_port = beamtalk_cli::compiler_port::compiler_port_in(
+            test_exe.parent().and_then(|deps| deps.parent()).unwrap(),
+        )
+        .expect("beamtalk-compiler-port is built");
+        let env = &beamtalk_cli::env::Env::from_process().with(
+            beamtalk_cli::compiler_port::COMPILER_PORT_BIN_ENV,
+            compiler_port,
+        );
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        // BT-6894: a child that does not read its stdin, with output queued
+        // for it, kept the node's final `halt` flushing for ever: its port was
+        // closed but its process never exited.
+        let tw = TestWorkspace::new(paths, "integ_stuck_port");
+        let project_path = crate::commands::test_support::stable_project_dir();
+        let beam_paths = beam_dirs_for_tests();
+        let config = test_workspace_config();
+        let (info, _, _) = get_or_start_workspace_with_retry(
+            env,
+            paths,
+            &project_path,
+            &tw.id,
+            &beam_paths,
+            &config,
+        );
+        let _guard = NodeGuard::new(&info);
+        let cookie = read_workspace_cookie(paths, &tw.id).unwrap();
+        let mut client = crate::commands::protocol::ProtocolClient::connect(
+            &paths.workspaces_base_dir().unwrap(),
+            info.connect_host(),
+            info.port,
+            &cookie,
+            Some(std::time::Duration::from_secs(20)),
+        )
+        .expect("connect to the node");
+        let reply = client
+            .send_request::<serde_json::Value>(&beamtalk_repl_protocol::RequestBuilder::eval(
+                "p := Erlang erlang open_port: \
+                 (Tuple withAll: #(#spawn_executable, \"/bin/sleep\")) \
+                 with: #((Tuple withAll: #(#args, #(\"40\"))), #binary). \
+                 Erlang erlang port_command: p with: (\"x\" repeat: 1000000)",
+            ))
+            .expect("queue output for the child");
+        assert!(reply.get("error").is_none(), "eval failed: {reply}");
+
+        // The `shutdown` alone: `stop` would kill the node if it did not exit.
+        super::shutdown::tcp_send_shutdown(paths, info.connect_host(), info.port, &cookie)
+            .expect("shutdown accepted");
+        assert!(
+            super::shutdown::wait_for_process_exit(&info, std::time::Duration::from_secs(20)),
+            "the node must exit by itself"
+        );
     }
 
     #[test]

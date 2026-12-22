@@ -3,6 +3,8 @@
 ## Status
 Implemented (2026-03-10)
 
+> **Correction (2026-12-22, BT-6873).** `beamtalk_actor_sup` is removed. No actor was ever started under it: `spawn`, `spawnWith:`, `spawnAs:` and `spawnWith:as:` start actors with no supervisor and no link to their creator ([ADR 0059](0059-supervision-tree-syntax.md)), so a crash is logged and the actor stays gone. A restart needs a `Supervisor` class. The `run`-mode child list below no longer includes it.
+
 **Amended by ADR 0099** (2026-06-25): the entry selector may also be a single
 arity-1 keyword selector (any name, e.g. `main:` — not a hard-coded literal)
 that receives argv as a `List(String)` — see ADR 0099 §"Amendment to ADR 0061".

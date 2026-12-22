@@ -105,6 +105,18 @@ describe("fromFiles stale port file (BT-5069)", () => {
     const base = setup({ ...live, port: 4001 });
     await expect(WorkspaceClient.fromFiles("ws1", { baseDir: base })).rejects.toThrow(/Stale/);
   });
+  // The CLI records a node whose start timed out before it reported its port
+  // as port 0 without a nonce; the node writes the port file once it is up.
+  it("accepts a node recorded before its port was known", async () => {
+    const base = setup({ port: 0, pid: process.pid, nonce: null });
+    await expect(WorkspaceClient.fromFiles("ws1", { baseDir: base })).resolves.toBeDefined();
+  });
+  it("still checks the process of a node recorded before its port was known", async () => {
+    const base = setup({ port: 0, pid: 2147483646, nonce: null });
+    await expect(WorkspaceClient.fromFiles("ws1", { baseDir: base })).rejects.toThrow(
+      /is not running/
+    );
+  });
 });
 
 // BT-5189: the CLI records a start time on Windows and macOS too

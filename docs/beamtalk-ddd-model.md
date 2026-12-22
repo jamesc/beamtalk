@@ -201,7 +201,7 @@ The context map shows how bounded contexts relate and communicate:
 | CONCURRENCY | ACTOR SYSTEM | Partnership | Bidirectional dependencies |
 | HOT RELOAD | ACTOR SYSTEM | Customer-Supplier | Triggers state migration |
 | ACTOR SYSTEM | REPL SESSION | Anti-Corruption Layer | REPL wraps raw gen_server |
-| WORKSPACE | REPL SESSION | Customer-Supplier | Workspace provides actor sup, module registry |
+| WORKSPACE | REPL SESSION | Customer-Supplier | Workspace provides session supervisor, module registry |
 | WORKSPACE | HOT RELOAD | Customer-Supplier | Workspace triggers code upgrades via loader |
 | WORKSPACE | OBJECT SYSTEM | Customer-Supplier | Workspace reads class registry, dispatches methods, reflects on fields |
 | BEAMTALK GLOBAL | WORKSPACE | Façade | Single entry point exposing workspace state to user code |
@@ -886,7 +886,6 @@ code_change(_OldVsn, State, #{module := Module}) when is_map(State) ->
 
 **Domain Services:**
 - `IdleMonitor` (`beamtalk_idle_monitor`): Periodic timer; calls `init:stop/0` if idle time exceeds `max_idle_seconds`. Started only in `workspace` mode — never in `run` or `release` mode (ADR 0125 §1.4); `auto_cleanup => false` disables it.
-- `ActorSupervisor` (`beamtalk_actor_sup`): a `simple_one_for_one` supervisor that is started with the workspace but currently has no children. Actors started with `spawn` are unlinked, unsupervised processes; they outlive the session because nothing links them to it.
 - `SessionSupervisor` (`beamtalk_session_sup`): `simple_one_for_one` supervisor for REPL session shell processes; sessions are `temporary`
 - `WorkspaceBootstrap` (`beamtalk_workspace_bootstrap`): Owns the `bind:as:` user-bindings ETS table and activates compiled project modules at startup (dependency ebins, then `_build/dev/ebin/bt@*.beam`)
 - `Workspace` (`bt@stdlib@workspace` + `beamtalk_workspace_facade`): sealed, stateless class-side facade over the running workspace (ADR 0129); each call is guarded by `beamtalk_capability:require_workspace/1`
