@@ -2424,14 +2424,12 @@ fn e2e_load_project_refuses_a_newer_min_beamtalk() {
     );
     let manager = ProcessManager::start();
     let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
-    let response = client
+    let message = client
         .send_op(&RequestBuilder::load_project(
             &project.to_string_lossy(),
             false,
         ))
-        .expect("load-project failed");
-    assert!(response.is_error(), "loaded a project that is too new");
-    let message = response.error_message().unwrap_or_default().to_string();
+        .expect_err("loaded a project that is too new");
     assert!(
         message.contains("newer_dep 1.0.0 (required by newer_app) needs Beamtalk 999.0.0 or newer"),
         "{message}"

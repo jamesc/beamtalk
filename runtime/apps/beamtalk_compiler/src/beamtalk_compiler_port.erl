@@ -1115,7 +1115,7 @@ check_min_beamtalk(_Port, _ProjectRoot) ->
     supported | {refused | allowed, binary()} | {error, atom(), binary()}.
 handle_check_min_beamtalk_response(#{status := ok, verdict := supported}) ->
     supported;
-handle_check_min_beamtalk_response(#{status := ok, verdict := Verdict, packages := Message}) when
+handle_check_min_beamtalk_response(#{status := ok, verdict := Verdict, message := Message}) when
     Verdict =:= refused orelse Verdict =:= allowed, is_binary(Message)
 ->
     {Verdict, Message};
@@ -1259,6 +1259,7 @@ reply_atoms() ->
     [
         alias_name,
         aliases,
+        allowed,
         ambiguous,
         announcement_class,
         assigned_var,
@@ -1317,6 +1318,7 @@ reply_atoms() ->
         recursive,
         recv,
         referenced_aliases,
+        refused,
         reserved_test_directory,
         return_type,
         selector,
@@ -1338,6 +1340,7 @@ reply_atoms() ->
         subject,
         super,
         superclass,
+        supported,
         target_module,
         trailing_core_erlang,
         'true',
@@ -1345,6 +1348,7 @@ reply_atoms() ->
         undefined,
         unknown_selector,
         unresolved_class,
+        verdict,
         version,
         warnings
     ].

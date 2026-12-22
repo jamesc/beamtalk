@@ -17,7 +17,7 @@ use crate::respond::error_response;
 /// - `project_root` (binary): the package root (the directory of `beamtalk.toml`)
 ///
 /// Response: `#{status => ok, verdict => supported}`, or `verdict => refused |
-/// allowed` with `packages => Message`, the text `beamtalk build` gives, less
+/// allowed` with `message => Message`, the text `beamtalk build` gives, less
 /// the registry's alternative versions, which only the CLI looks up. `allowed`
 /// means the user accepted the risk with `BEAMTALK_ALLOW_OLDER_TOOLCHAIN=1`,
 /// read from the workspace node's environment.
@@ -45,7 +45,7 @@ fn check(request: &Map, allowed: bool) -> Term {
             atom(if allowed { "allowed" } else { "refused" }),
         ),
         (
-            atom("packages"),
+            atom("message"),
             binary(&min_beamtalk::message(running, &packages)),
         ),
     ]))
@@ -68,7 +68,7 @@ mod tests {
         };
         (
             map_get(&response, "verdict").cloned(),
-            map_get(&response, "packages").and_then(term_to_string),
+            map_get(&response, "message").and_then(term_to_string),
         )
     }
 
