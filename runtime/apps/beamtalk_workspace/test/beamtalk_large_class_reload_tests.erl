@@ -80,7 +80,7 @@ source(Rev) ->
     ]).
 
 method(N, Rev) ->
-    Comment = <<"    // A line of prose, with a \"quote\", a \\ and an accent: caf\303\251.\n">>,
+    Comment = <<"    // A line of prose, with a \"quote\", a \\ and an accent: café.\n"/utf8>>,
     iolist_to_binary([
         io_lib:format("  step~b -> Integer =>\n", [N]),
         binary:copy(Comment, 80),
