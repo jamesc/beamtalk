@@ -845,3 +845,30 @@ native_start_failure_hides_start_args_test() ->
         beamtalk_actor:safe_spawn('bt@secret_native_actor', Args)
     end),
     ?assertMatch({function_clause, [{?MODULE, _, [#{token := ?R, count := 1}], _} | _]}, Reason).
+
+%% A secret slot named like a key of the report does not replace that key, which
+%% would leave the report unprintable.
+supervisor_crash_report_keeps_its_own_keys_test() ->
+    with_secrets_override({[label, state, reason, token], []}, fun() ->
+        Args = #{label => ?START_ARG, state => ?START_ARG, token => ?START_ARG, count => 1},
+        State = {state, s, [{beamtalk_supervisor, start_actor_child, [?MODULE, Args]}]},
+        Report = #{
+            label => {gen_server, terminate},
+            name => s,
+            last_message => {'EXIT', self(), Args},
+            state => State,
+            log => [],
+            reason => {crash, Args},
+            client_info => undefined,
+            process_label => undefined
+        },
+        Event = #{level => error, msg => {report, Report}, meta => #{}},
+        #{msg := {report, Out}} = beamtalk_actor_redaction:crash_report_filter(Event, []),
+        ?assertMatch(
+            #{label := {gen_server, terminate}, state := {state, s, [_]}, reason := {crash, _}},
+            Out
+        ),
+        assert_no_start_arg(Out),
+        {Format, FormatArgs} = gen_server:format_log(Out),
+        ?assertNotEqual(nomatch, string:find(io_lib:format(Format, FormatArgs), "terminating"))
+    end).

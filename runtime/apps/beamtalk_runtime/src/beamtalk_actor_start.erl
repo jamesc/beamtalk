@@ -522,7 +522,7 @@ start_native_trapped(Backing, Config, Registration, Link) ->
             {ok, Pid} when is_pid(Pid) -> register_native_started(Registration, Pid);
             {error, Reason} -> {error, start_failure(Backing, Reason)};
             ignore -> {error, ignore};
-            Other -> {error, {bad_start_link_return, Other}}
+            Other -> {error, {bad_start_link_return, start_failure(Backing, Other)}}
         catch
             _:CrashReason -> {error, start_failure(Backing, CrashReason)}
         end,

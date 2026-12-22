@@ -291,7 +291,8 @@ crash_report_filter(
         Redacted -> Event#{msg := {report, Report#{report := Redacted}}}
     end;
 %% OTP's `supervisor` keeps its state, child specs included, in a `#state{}`
-%% record and has no `format_status/1`.
+%% record and has no `format_status/1`. Any other server with a `#state{}` that
+%% names no such class passes unchanged, after one walk of its state.
 crash_report_filter(
     #{msg := {report, #{label := {gen_server, terminate}, state := State} = Report}} = Event,
     _Extra
@@ -429,7 +430,19 @@ fail_closed_supervisor_item(Item) ->
 -spec redact_supervisor_crash(map()) -> map().
 redact_supervisor_crash(#{state := State} = Report) ->
     try
-        redact_slots(Report, mentioned_slots(State))
+        Slots = mentioned_slots(State),
+        %% Only inside these values: a slot may be named like a report key.
+        maps:map(
+            fun
+                (Key, Value) when
+                    Key =:= state; Key =:= last_message; Key =:= reason; Key =:= log
+                ->
+                    redact_slots(Value, Slots);
+                (_Key, Value) ->
+                    Value
+            end,
+            Report
+        )
     catch
         _:_ -> maps:merge(Report, #{state => ?REDACTED, last_message => ?REDACTED, log => []})
     end.
