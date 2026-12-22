@@ -421,8 +421,7 @@ directory_named_error(Selector, Path) ->
             true ->
                 {eisdir, already_exists, <<"Something is already at this path">>};
             false ->
-                {eisdir, io_error,
-                    <<"A path that ends in a slash names a directory, not a file">>}
+                {eisdir, io_error, <<"A path that ends in a slash names a directory, not a file">>}
         end,
     file_error_result(Selector, path_detail(Path), eisdir, [Classified], undefined).
 
