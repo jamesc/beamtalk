@@ -525,6 +525,13 @@ assert_nothing_planted(Term) ->
 %% secret slot, and logged one as a secret argument and in plain messages.
 start_planted_inbox() ->
     {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    %% `inspect` is inherited, so it is resolved through the class. The module's
+    %% `on_load` registered it once; an earlier suite may have cleared it.
+    {module, _} = code:ensure_loaded('bt@secret_inbox_server'),
+    case beamtalk_class_registry:whereis_class('SecretInboxServer') of
+        undefined -> ok = 'bt@secret_inbox_server':register_class();
+        _ -> ok
+    end,
     Pid = element(4, 'bt@secret_inbox_server':spawn()),
     ok = sys:log(Pid, true),
     {ok, ?UNLOCK_REPLY} = gen_server:call(Pid, {'unlock:', [?UNLOCK_ARG], #{}}),
