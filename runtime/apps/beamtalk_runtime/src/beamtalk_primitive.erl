@@ -755,6 +755,9 @@ display_string_1(X) when is_map(X) ->
 display_string_1({beamtalk_supervisor, _, _, _} = Sup) ->
     %% See the matching print_string/1 clause.
     process_label(Sup);
+display_string_1({beamtalk_future, Pid} = Future) when is_pid(Pid) ->
+    %% See the matching print_string/1 clause (BT-6887).
+    print_string(Future);
 display_string_1(X) when is_function(X) ->
     %% See the matching print_string/1 clause.
     block_label(X);
