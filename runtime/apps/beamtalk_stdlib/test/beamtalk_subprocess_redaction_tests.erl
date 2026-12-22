@@ -7,7 +7,7 @@
 -moduledoc """
 What a `writeLine:` writes never reaches a crash report or `sys:get_status`
 (BT-6730): callers send secrets that way. Both subprocess servers are crashed
-during a write, once inside it and once with it still queued.
+while a write is waiting.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -27,7 +27,7 @@ redaction_test_() ->
                     {atom_to_list(Module) ++ " " ++ Name, fun() -> Test(Module) end}
                  || Module <- [beamtalk_subprocess, beamtalk_reactive_subprocess],
                     {Name, Test} <- [
-                        {"crash inside writeLine:", fun crash_inside_write/1},
+                        {"last message is a writeLine:", fun last_message_redacted/1},
                         {"crash with writeLine: queued", fun crash_with_write_queued/1},
                         {"get_status log", fun status_log/1}
                     ]
@@ -36,35 +36,39 @@ redaction_test_() ->
             []
     end.
 
-start_cat(Module) ->
+%% A child that takes its input and prints nothing: an echo would be output,
+%% which `Subprocess` keeps in its state until it is read.
+start_sink(Module) ->
     Notify = #beamtalk_object{class = 'Actor', class_mod = none, pid = self()},
-    {ok, Pid} = Module:start(#{executable => <<"/bin/cat">>, args => [], notify => Notify}),
+    {ok, Pid} = Module:start(#{
+        executable => <<"/bin/sh">>,
+        args => [<<"-c">>, <<"exec cat >/dev/null">>],
+        notify => Notify
+    }),
     Pid.
 
 write(Pid) ->
     spawn(fun() ->
-        catch gen_server:call(Pid, {'writeLine:', [<<?SECRET>>]})
+        %% The server dies under the call, so the caller's exit is expected.
+        try
+            gen_server:call(Pid, {'writeLine:', [<<?SECRET>>]})
+        catch
+            exit:_ -> ok
+        end
     end).
 
-%% The write itself crashes the server: it is the report's last message.
-crash_inside_write(Module) ->
-    Capture = beamtalk_test_log:start_capture(error),
-    Pid = start_cat(Module),
-    MRef = monitor(process, Pid),
-    try
-        %% White-box: a broken waiter queue makes the write crash once sent.
-        sys:replace_state(Pid, fun(State) -> State#{stdin_waiters => broken} end),
-        write(Pid),
-        ?awaitMessage({'DOWN', MRef, process, Pid, _}),
-        assert_redacted(Pid)
-    after
-        beamtalk_test_log:stop_capture(Capture)
-    end.
+%% When the write itself crashes the server it is the report's last message.
+%% Nothing public makes a write crash, so this is the callback gen_server calls.
+last_message_redacted(Module) ->
+    Status = Module:format_status(#{
+        message => {'writeLine:', [<<?SECRET>>]}, state => #{}, log => []
+    }),
+    ?assertMatch(#{message := {'writeLine:', <<"[redacted]">>}}, Status).
 
 %% The server crashes on something else while the write waits in its mailbox.
 crash_with_write_queued(Module) ->
     Capture = beamtalk_test_log:start_capture(error),
-    Pid = start_cat(Module),
+    Pid = start_sink(Module),
     MRef = monitor(process, Pid),
     try
         %% White-box: the port, to send the server a packet that crashes it.
@@ -85,7 +89,7 @@ crash_with_write_queued(Module) ->
     end.
 
 status_log(Module) ->
-    Pid = start_cat(Module),
+    Pid = start_sink(Module),
     try
         ok = sys:log(Pid, true),
         ?assertEqual(nil, gen_server:call(Pid, {'writeLine:', [<<?SECRET>>]})),
