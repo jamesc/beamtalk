@@ -110,7 +110,7 @@ pub fn colour_spans(source: &str) -> Vec<ColourSpan> {
         let span = token.span();
         // A string's error token can point inside a literal already passed.
         if span.start() >= end {
-            colour_gap(source, end, span.start(), &mut spans);
+            colour_gap(source, end, span.start(), previous.as_ref(), &mut spans);
             if let Some(class) = class_of(&token, previous.as_ref()) {
                 push(&mut spans, span.start(), span.end(), class);
             }
@@ -119,16 +119,27 @@ pub fn colour_spans(source: &str) -> Vec<ColourSpan> {
         previous = Some(token);
     }
     let length = u32::try_from(source.len()).unwrap_or(u32::MAX);
-    colour_gap(source, end, length, &mut spans);
+    colour_gap(source, end, length, previous.as_ref(), &mut spans);
     spans
 }
 
 /// Between two tokens is only trivia, and the braces of an interpolation, which
-/// no token covers.
-fn colour_gap(source: &str, start: u32, end: u32, spans: &mut Vec<ColourSpan>) {
+/// no token covers. After an error there can also be the rest of what the lexer
+/// gave up on (a string with an unknown escape), which has no colour.
+fn colour_gap(
+    source: &str,
+    start: u32,
+    end: u32,
+    previous: Option<&Token>,
+    spans: &mut Vec<ColourSpan>,
+) {
     let Some(gap) = source.get(start as usize..end as usize) else {
         return;
     };
+    let after_error = previous.is_some_and(|p| matches!(p.kind(), TokenKind::Error(_)));
+    if after_error && !gap.trim_start().starts_with("//") {
+        return;
+    }
     let mut at = start;
     for line in gap.split_inclusive('\n') {
         let mut offset = at;
@@ -214,4 +225,37 @@ fn class_of(token: &Token, previous: Option<&Token>) -> Option<ColourClass> {
         | TokenKind::At => ColourClass::Punctuation,
         TokenKind::Eof | TokenKind::Error(_) => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ColourClass, colour_spans};
+
+    fn colours(source: &str) -> Vec<(&str, ColourClass)> {
+        colour_spans(source)
+            .into_iter()
+            .map(|c| {
+                (
+                    &source[c.span.start() as usize..c.span.end() as usize],
+                    c.class,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_rest_of_a_string_the_lexer_gave_up_on_has_no_colour() {
+        for source in [r#""a \q http://x" foo"#, r#""\q {y}" foo"#] {
+            assert_eq!(colours(source), [("foo", ColourClass::Name)], "{source}");
+        }
+    }
+
+    #[test]
+    fn a_comment_after_an_error_is_still_a_comment() {
+        let colours = colours("x § // why\ny");
+        assert!(
+            colours.contains(&("// why", ColourClass::Comment)),
+            "{colours:?}"
+        );
+    }
 }
