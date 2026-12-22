@@ -337,7 +337,8 @@ raise_timeout(ClassName, #send{selector = Selector, wait = Wait}) ->
         Selector,
         <<"It may legitimately take longer: send it with a longer timeout">>
     ),
-    Message = beamtalk_error:chars_to_binary(
-        io_lib:format("~ts ~ts did not finish within ~tp ms", [ClassName, Selector, Wait])
-    ),
-    beamtalk_error:raise(beamtalk_error:with_message(Error, Message)).
+    beamtalk_error:raise(
+        beamtalk_error:with_message_fmt(
+            Error, "~ts ~ts did not finish within ~tp ms", [ClassName, Selector, Wait]
+        )
+    ).
