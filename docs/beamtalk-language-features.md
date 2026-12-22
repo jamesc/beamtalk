@@ -1350,6 +1350,8 @@ Both containers use `=:=` for identity, so they agree with each other and with `
 
 For the same reason, **declaring `hash` is a compile error**, on either side of a class, in a `>>` method or extension, in a protocol, and in a `ClassBuilder` (which refuses it at `register`). `x hash` is compiled to Erlang's `phash2` of the value, and `Set`, `Dictionary` and `List>>unique` never ask an object for one. `Object>>hash` is `sealed`, and `x perform: #hash` answers the same as `x hash`. A class that wants a key of its own gives the method another name, such as `cacheKey`, or stores its data in one normal form. A class compiled before this rule still loads. A value class compiled that way still runs its own `hash` for `perform: #hash` until it is recompiled.
 
+Several selectors are compiled inline, so a direct send never asks an actor: `yourself`, `class`, `hash`, `isNil`, `notNil`, `ifNil:`, `respondsTo:`, `=:=`, `=/=`, `==` and `/=`. Sent to an actor through `perform:`, they are answered the same way, from the reference you hold. This works for a stopped or unreachable actor too.
+
 <!-- btskip: does not run as written: `hash` cannot be defined -->
 ```beamtalk
 Value subclass: Money
@@ -7429,7 +7431,7 @@ Node current actors unwrap size
 
 ### Text and bytes (`Console`)
 
-Text is UTF-8. Every launcher (`beamtalk run`, `beamtalk test`, releases, the escript) boots the node with `-kernel standard_io_encoding unicode`, so `Console printLine: "café"` writes the UTF-8 bytes `63 61 66 c3 a9` to a pipe, a file or a terminal alike, and `Console readLine` decodes UTF-8 from stdin. `String` is text; `Binary` is bytes. Files are byte-oriented: `File readBinary:` / `writeBinary:` move bytes unchanged, and decoding to a `String` is an explicit, checked step (`File readAll:` and `Binary asString` answer an error `Result` for invalid UTF-8). `Binary split:` cuts bytes at a separator without decoding them. File names follow the same rule: `File listDirectory:` and `File readLink:` answer an error `Result` carrying the raw bytes for a name that is not valid UTF-8, never a shortened list. `File isFile:` and `isDirectory:` follow symbolic links; `File isSymlink:`, `readLink:`, `entryType:` and `info:` look at the link itself (`info:` answers a `FileInfo` with `type`, `size` and `isExecutable`). `File delete:`, `deleteAll:` and `rename:to:` act on a link itself and never on its target, unless the path is written with a trailing `/`, which names what the link points at (`deleteAll: "link/"` then deletes the target's contents). A path names the file whose name is the UTF-8 bytes of the `String`, whatever the locale, so non-ASCII names work under `LANG=C`.
+Text is UTF-8. Every launcher (`beamtalk run`, `beamtalk test`, releases, the escript) boots the node with `-kernel standard_io_encoding unicode`, so `Console printLine: "café"` writes the UTF-8 bytes `63 61 66 c3 a9` to a pipe, a file or a terminal alike, and `Console readLine` decodes UTF-8 from stdin. `String` is text; `Binary` is bytes. Files are byte-oriented: `File readBinary:` / `writeBinary:` move bytes unchanged, and decoding to a `String` is an explicit, checked step (`File readAll:` and `Binary asString` answer an error `Result` for invalid UTF-8). `Binary split:` cuts bytes at a separator without decoding them. File names follow the same rule: `File listDirectory:` and `File readLink:` answer an error `Result` carrying the raw bytes for a name that is not valid UTF-8, never a shortened list. `File isFile:` and `isDirectory:` follow symbolic links; `File isSymlink:`, `readLink:`, `entryType:` and `info:` look at the link itself (`info:` answers a `FileInfo` with `type`, `size`, `isExecutable`, `mode`, `inode` and `device`). `File makeLink:to:` (hard) and `makeSymlink:to:` create links; the first argument is the new name. `File delete:`, `deleteAll:` and `rename:to:` act on a link itself and never on its target, unless the path is written with a trailing `/`, which names what the link points at (`deleteAll: "link/"` then deletes the target's contents). A path names the file whose name is the UTF-8 bytes of the `String`, whatever the locale, so non-ASCII names work under `LANG=C`.
 
 **Reading input.** `Console readLine` answers one line of stdin with its newline stripped, or `nil` at end of input. `Console readAll` answers everything left on stdin as one `String`, line endings kept, or `""` at end of input. Use `readAll` for a program that consumes piped input as a whole (a filter, a parser): it reads through the same io server in large chunks, several times faster than joining `readLine` results, and it can follow `readLine` calls, answering what they left. Under the REPL stdin is closed, so `readLine` answers `nil` and `readAll` answers `""`.
 
@@ -9931,12 +9933,14 @@ File open: "data.csv" do: [:handle |
 
 | Method | Returns | Description |
 |--------|---------|-------------|
-| `File exists: path` | `Boolean` | Test if a file exists |
+| `File exists: path` | `Boolean` | A file (not a directory) is at the path; `entryType:` answers for any entry |
 | `File readAll: path` | `Result(String, Error)` | Read entire file contents |
 | `File writeAll: path contents: text` | `Result(Nil, Error)` | Write text to file (create/overwrite) |
 | `File writeNew: path contents: text` | `Result(Nil, Error)` | Create a file only if nothing is at the path (`already_exists` otherwise); `writeNewBinary:contents:` for bytes |
 | `File writeNew: path contents: text mode: 8r600` | `Result(Nil, Error)` | The same, with the given permissions from the start; `writeNewBinary:contents:mode:` for bytes |
-| `File info: path` | `Result(FileInfo, Error)` | `type`, `size`, `isExecutable` and `mode`, links not followed |
+| `File info: path` | `Result(FileInfo, Error)` | `type`, `size`, `isExecutable`, `mode`, `inode` and `device`, links not followed |
+| `File makeLink: newPath to: existingPath` | `Result(Nil, Error)` | Hard link: a second name for a file |
+| `File makeSymlink: linkPath to: target` | `Result(Nil, Error)` | Symbolic link holding `target` as given |
 | `File setMode: path mode: 8r600` | `Result(Nil, Error)` | Set the permissions |
 | `File isFile: path` | `Boolean` | Test if path is a regular file |
 | `File isDirectory: path` | `Boolean` | Test if path is a directory |
