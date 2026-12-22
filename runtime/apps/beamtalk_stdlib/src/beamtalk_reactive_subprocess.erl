@@ -67,9 +67,10 @@ The `notify` actor must implement:
 -endif.
 %% Class-side constructors (ADR 0101): called via FFI from the compiled
 %% `bt@stdlib@reactive_subprocess` native facade's class methods.
--export([open/3, open/5]).
+-export([open/3, open/5, openClean/5]).
 
 %% gen_server callbacks
+-export([format_status/1, '__beamtalk_secrets'/0]).
 -export([
     init/1,
     handle_call/3,
@@ -87,6 +88,7 @@ The `notify` actor must implement:
     executable := binary(),
     args => [binary()],
     env => #{binary() => binary()},
+    clean_env => #{binary() => binary()},
     dir => binary(),
     notify := #beamtalk_object{}
 }.
@@ -124,34 +126,49 @@ open(_Command, _Args, _Notify) ->
 Open a reactive subprocess with environment and working directory.
 
 Class-side constructor for `ReactiveSubprocess open:args:env:dir:notify:`; see
-`open/3` for the validation/spawn contract.
+`open/3` for the validation/spawn contract. `Env` is added to the inherited
+environment.
 """.
 -spec open(term(), term(), term(), term(), term()) -> beamtalk_result:t().
-open(Command, Args, Env, Dir, Notify) when is_map(Env), is_record(Notify, beamtalk_object) ->
-    Executable = unwrap_text_arg(Command, 'open:args:env:dir:notify:'),
-    BinDir = unwrap_text_arg(Dir, 'open:args:env:dir:notify:'),
+open(Command, Args, Env, Dir, Notify) ->
+    open_with_env(env, 'open:args:env:dir:notify:', Command, Args, Env, Dir, Notify).
+
+-doc """
+As `open/5`, but `Env` is the child's whole environment (BT-6730).
+
+Class-side constructor for `ReactiveSubprocess open:args:cleanEnv:dir:notify:`.
+""".
+-spec openClean(term(), term(), term(), term(), term()) -> beamtalk_result:t().
+openClean(Command, Args, Env, Dir, Notify) ->
+    open_with_env(clean_env, 'open:args:cleanEnv:dir:notify:', Command, Args, Env, Dir, Notify).
+
+open_with_env(Key, Selector, Command, Args, Env, Dir, Notify) when
+    is_map(Env), is_record(Notify, beamtalk_object)
+->
+    Executable = unwrap_text_arg(Command, Selector),
+    BinDir = unwrap_text_arg(Dir, Selector),
     ArgsList = beamtalk_subprocess_port:bt_array_to_list(
-        'ReactiveSubprocess', Args, 'open:args:env:dir:notify:', undefined
+        'ReactiveSubprocess', Args, Selector, undefined
     ),
     BinArgs = beamtalk_subprocess_port:normalize_args(
-        'ReactiveSubprocess', ArgsList, 'open:args:env:dir:notify:', undefined
+        'ReactiveSubprocess', ArgsList, Selector, undefined
     ),
     EnvMap = maps:without([?BT_CLASS_TAG_KEY], Env),
     BinEnv = beamtalk_subprocess_port:normalize_env(
-        'ReactiveSubprocess', EnvMap, 'open:args:env:dir:notify:', undefined
+        'ReactiveSubprocess', EnvMap, Selector, undefined
     ),
     start_subprocess(
         #{
             executable => Executable,
             args => BinArgs,
-            env => BinEnv,
+            Key => BinEnv,
             dir => BinDir,
             notify => Notify
         },
-        'open:args:env:dir:notify:'
+        Selector
     );
-open(_Command, _Args, _Env, _Dir, _Notify) ->
-    beamtalk_error:raise_type_error('ReactiveSubprocess', 'open:args:env:dir:notify:', undefined).
+open_with_env(_Key, Selector, _Command, _Args, _Env, _Dir, _Notify) ->
+    beamtalk_error:raise_type_error('ReactiveSubprocess', Selector, undefined).
 
 %% BT-4173: command/dir arrive tagged from Beamtalk — unwrap to bytes.
 unwrap_text_arg(Value, Selector) ->
@@ -174,6 +191,8 @@ start_subprocess(Config, Selector) ->
                     pid = Pid
                 }}
             );
+        {error, #beamtalk_error{} = Err} ->
+            beamtalk_result:from_tagged_tuple({error, Err});
         {error, Reason} ->
             Err0 = beamtalk_error:new(runtime_error, 'ReactiveSubprocess', Selector),
             Err1 = beamtalk_error:with_message(
@@ -215,15 +234,26 @@ start(Config) ->
 
 -doc "Open the exec port, spawn the child subprocess, and store self-reference.".
 -spec init(config()) -> {ok, map()} | {stop, term()}.
+init(#{cleanEnv := _}) ->
+    %% A `spawnWith:` key this class does not take: starting anyway would hand
+    %% the child the whole inherited environment.
+    Err0 = beamtalk_error:new(type_error, 'ReactiveSubprocess', 'spawnWith:'),
+    {stop, beamtalk_error:with_hint(Err0, <<"Use open:args:cleanEnv:dir:notify: for cleanEnv">>)};
 init(Config) ->
     beamtalk_logging_config:set_domain(stdlib),
     Executable = maps:get(executable, Config),
     Args = maps:get(args, Config, []),
-    Options = maps:with([env, dir], Config),
+    Options = maps:with([env, clean_env, dir], Config),
     Notify = maps:get(notify, Config),
     Port = beamtalk_exec_port:open(),
     ChildId = 0,
     beamtalk_exec_port:spawn_child(Port, ChildId, Executable, Args, Options),
+    case beamtalk_subprocess_port:confirm_spawn('ReactiveSubprocess', Port, ChildId, Options) of
+        {error, Err} -> {stop, Err};
+        ok -> start_state(Executable, Port, ChildId, Notify)
+    end.
+
+start_state(Executable, Port, ChildId, Notify) ->
     ?LOG_INFO("ReactiveSubprocess spawned", #{executable => Executable, child_id => ChildId}),
     SelfRef = #beamtalk_object{
         class = 'ReactiveSubprocess',
@@ -329,6 +359,24 @@ handle_port_info({Port, {exit_status, _N}}, #{port := Port} = State) ->
     {noreply, NewState};
 handle_port_info(_Msg, State) ->
     {noreply, State}.
+
+-doc """
+Redact what `writeLine:` writes from `sys:get_status` and crash reports
+(BT-6730): callers send secrets that way. A `native:` class cannot declare
+`class secretSelectors`, so its backing module does it here.
+""".
+-spec format_status(map()) -> map().
+format_status(Status) ->
+    beamtalk_actor_redaction:format_status(?MODULE, Status).
+
+-doc """
+The `{Slots, Selectors}` metadata a compiled actor bakes in. Exported for the
+runtime's `proc_lib` crash report filter, which looks it up by this module.
+No state slot is secret: the child's environment is not kept.
+""".
+-spec '__beamtalk_secrets'() -> beamtalk_actor_redaction:secrets().
+'__beamtalk_secrets'() ->
+    {[], ['writeLine:']}.
 
 -doc "No-op hot reload.".
 -spec code_change(term(), map(), term()) -> {ok, map()}.
