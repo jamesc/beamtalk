@@ -321,9 +321,9 @@ class_send_plain(ClassPid, 'spawnWith:', [Map], Timeout) ->
 %%
 %% The remaining 4 instantiation selectors (new, new:, spawn, spawnWith:) retain
 %% explicit clauses because `new`/`new:` must route to the gen_server's {new, _} handler
-%% and `spawn`/`spawnWith:` to the start in the caller, not to class_method_call. Moving them to the Behaviour/Class chain
-%% is future work (ADR 0032 Phase 4+). Real class-method bodies for all four
-%% live on actor.bt (`class sealed new`/`new:`/`spawn`/`spawnWith:`), but this
+%% and `spawn`/`spawnWith:` to the start in the caller, not to class_method_call. Moving
+%% them to the Behaviour/Class chain is future work (ADR 0032 Phase 4+). Real
+%% class-method bodies for all four live on actor.bt (`class sealed new`/`new:`/`spawn`/`spawnWith:`), but this
 %% routing deliberately does not use them — those bodies are the documented,
 %% xref-visible definition of dynamic-dispatch behaviour, not the code path
 %% an external `Counter spawn` actually runs today.
@@ -1487,9 +1487,9 @@ class_process_call(ClassPid, Tag, Selector, Args, Timeout) ->
 -doc """
 BT-5021: the `gen_server:call` behind `new` and `new:`.
 
-The class process runs the instantiation, and a constructor may start an actor, whose `initialize` may
-take up to `?BT_INITIALIZE_TIMEOUT`. The caller's timer starts before the
-class process's, so under the default 5000 ms call timeout a slow
+The class process runs the instantiation, and a constructor may start an actor,
+whose `initialize` may take up to `?BT_INITIALIZE_TIMEOUT`. The caller's timer
+starts before the class process's, so under the default 5000 ms call timeout a slow
 `initialize` reached the caller as a raw `gen_server:call` exit before the
 class process could reply with its structured timeout error. With no
 caller timeout the call therefore waits the init timeout plus a margin;

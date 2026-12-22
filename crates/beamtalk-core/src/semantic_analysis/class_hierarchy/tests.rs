@@ -2737,7 +2737,10 @@ fn spawn_and_the_test_run_selectors_run_in_the_caller() {
         "run:method:",
     ] {
         assert!(!ClassInfo::is_process_bound_class_selector(sel), "{sel}");
-        assert!(hierarchy.runs_class_method_in_caller("Worker", sel), "{sel}");
+        assert!(
+            hierarchy.runs_class_method_in_caller("Worker", sel),
+            "{sel}"
+        );
     }
 }
 

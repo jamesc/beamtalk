@@ -73,9 +73,9 @@ TestCase subclass: ClassFieldReflectionDnuTest
   testFieldReflectionFromTheClassProcessIsDoesNotUnderstand =>
     cls := ClassFieldReflectionProbe
     @expect dnu
-    self should: [cls run: [ClassFieldReflectionProbe hasField: #x]] raise: #does_not_understand
+    self should: [cls startLink: [ClassFieldReflectionProbe hasField: #x]] raise: #does_not_understand
     @expect dnu
-    self should: [cls run: [ClassFieldReflectionProbe fieldAt: #x]] raise: #does_not_understand
+    self should: [cls startLink: [ClassFieldReflectionProbe fieldAt: #x]] raise: #does_not_understand
 
   // A class that defines its own class method of one of these names: that
   // method answers on every route, and `respondsTo:` agrees.
