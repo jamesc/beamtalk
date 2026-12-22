@@ -155,7 +155,9 @@ lookup(Selector, Args, Self, State, CurrentClass) ->
     case resolve_owner(CurrentClass, Selector) of
         {no_method, _} = Miss ->
             %% Only "nothing defines it" goes to the override: an unregistered
-            %% class or a hierarchy cycle keeps its own error.
+            %% class or a hierarchy cycle keeps its own error. An actor instance
+            %% runs its override from its own dispatch. Class and metaclass
+            %% objects also pass the guard, but no override is found for them.
             case (not is_actor_instance(Self)) andalso dnu_override(CurrentClass) of
                 Override when is_tuple(Override) ->
                     act_on_outcome(

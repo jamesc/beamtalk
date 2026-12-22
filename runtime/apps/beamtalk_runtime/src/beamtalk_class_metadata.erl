@@ -577,6 +577,8 @@ publish_with(Name, Mode, #{method_records := Records, runtime_funs := Funs}, Bui
     ClassRecords = maps:get(class, Records),
     %% BT-4473: a watched selector is raised before its record can be seen.
     beamtalk_default_method:note_overrides(Name, InstanceRecords),
+    %% BT-6689: likewise a method that compiled code stands in for.
+    beamtalk_inlined_method:note_publish(Name, Records),
     ok = write_method_records(Name, instance, InstanceRecords),
     ok = write_method_records(Name, class, ClassRecords),
     maps:foreach(fun(Sel, Info) -> put_class_method_fun(Name, Sel, Info) end, Funs),

@@ -69,6 +69,8 @@ const OUTERS: &[&str] = &[
     "1 to: 2 do: [:k | {s}]",
     "2 timesRepeat: [{s}]",
     "1 to: 4 by: 2 do: [:k | {s}]",
+    // BT-6689: a `do:` over an Interval written in place is a counted loop.
+    "(1 to: 2) do: [:k | {s}]",
     "j := 0. [j < 2] whileTrue: [j := j + 1. {s}]",
 ];
 
@@ -77,6 +79,8 @@ const INNERS: &[&str] = &[
     "1 to: 2 do: [:x | t := t + x]",
     "2 timesRepeat: [t := t + 1]",
     "1 to: 4 by: 2 do: [:x | t := t + x]",
+    // BT-6689: a `do:` over an Interval written in place is a counted loop.
+    "(1 to: 4 by: 2) do: [:x | t := t + x]",
     // Two levels down: the middle loop writes `t` through the innermost.
     "1 to: 2 do: [:y | 1 to: 2 do: [:x | t := t + x]]",
 ];

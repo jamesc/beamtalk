@@ -25,6 +25,7 @@
 ### Standard Library
 
 - **Fix: a `doesNotUnderstand:args:` override on a `Value` is called (BT-6727).** An unknown message to an instance raised "does not understand" although the class, or a superclass, overrides `doesNotUnderstand:args:`; the override now answers a direct send, an untyped send and `perform:`, as it always did on an `Actor`. The same goes for `ClassBuilder` instances and supervisor handles.
+- **Fix: printing an improper Erlang list no longer raises.** `printString` and `displayString` show the tail, `#(1 | 2)`, at any depth, as do the REPL result display and `signal:reason:` reports. It used to raise `{bad_generator, _}`, which made printing a `sys get_status:` answer fail. `size`, `do:`, `collect:` and the other `List` methods still raise on one (BT-6740).
 - **`File isSymlink:`, `File readLink:` and `File entryType:`** look at a symbolic link itself instead of following it, and **`Binary split:`** splits bytes at every match of a separator, answering `List(Binary)` (BT-6703).
 - **Fix: `File listDirectory:` no longer drops names that are not valid UTF-8.** It now answers a `parse_error` carrying them in `#invalidNames`, with the other names in `#entries` (BT-6703).
 - **Fix: a subprocess sees the SIGTERM sent to close it.** Children of `Subprocess` and `ReactiveSubprocess` started with SIGTERM and SIGHUP blocked (and SIGFPE ignored), so `close` left them running until the SIGKILL 2 s later and their cleanup handlers never ran. They now start with an empty signal mask and default dispositions; a killed child's exit code is 143 (SIGTERM) instead of 137 (BT-6719).
@@ -66,6 +67,7 @@
 
 ### Runtime
 
+- **`(a to: b) do: [...]` with a block that writes compiles to a counted loop (BT-6689).** So does `(a to: b by: s) do:`. No `Interval` is built and no list is made; the answers, errors and hot-loaded replacements of `Interval>>do:` or `Integer>>to:` are unchanged. Summing 1 to 100 this way takes 269 ns instead of 2006 ns, about the same as `1 to: 100 do:`.
 - **A caught raise is about 3x faster and allocates under a fifth of the memory (BT-6688).** `on:do:` remembers which classes a filter catches, until a class is changed, instead of walking the superclass chain per raise, and the stacktrace is copied only when a frame holds argument values.
 - **Fix: renaming a class carries its subclasses and its `uses:` list (#6808), and hierarchy walks and class-object reads follow a rename of an ancestor (#6802, #6786, #6782).** Before, `B classSubclasses` answered `[]` after `A renameTo: #B`, and a subclass instance stopped understanding inherited messages.
 - **Fix: an interrupted request answers `interrupted` over WebSocket (BT-6414, #6679).** On a connection that opted in to same-connection interrupts, the interrupt's verdict was dropped and the request answered a crash error instead; it now answers `interrupted`. A verdict that arrives after the job already replied is ignored and the reply stands.
