@@ -1,7 +1,13 @@
 # ADR 0168: Pending Calls: a Send Whose Answer Arrives as a Message
 
 ## Status
-Proposed (2026-12-22)
+Accepted (2026-12-22)
+
+The owner accepted it with three decisions on the points this ADR raised:
+
+1. The arguments keyword is `withArguments:`, not the `args:` of the first proposal (§1).
+2. `timeoutError` is part of the class (§2).
+3. The answer of a pending call is always hidden in every actor's crash log, with nothing to declare (§8).
 
 ## Context
 
