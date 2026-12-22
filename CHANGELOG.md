@@ -25,6 +25,7 @@
 
 ### Standard Library
 
+- **Fix: printing an improper Erlang list no longer raises.** `printString` and `displayString` show the tail, `#(1 | 2)`, at any depth, as do the REPL result display and `signal:reason:` reports. It used to raise `{bad_generator, _}`, which made printing a `sys get_status:` answer fail. `size`, `do:`, `collect:` and the other `List` methods still raise on one (BT-6740).
 - **`File isSymlink:`, `File readLink:` and `File entryType:`** look at a symbolic link itself instead of following it, and **`Binary split:`** splits bytes at every match of a separator, answering `List(Binary)` (BT-6703).
 - **`File info:`** answers a `FileInfo` with an entry's `type`, `size` and `isExecutable` (the owner's execute bit), without following a symbolic link (BT-6752).
 - **Fix: `File` works with non-ASCII paths under any locale.** Under `LANG=C` (common in containers and services) a path with a character above U+00FF failed, or `exists:`, `isFile:` and `isDirectory:` answered `false`; a `Binary` path that is not valid UTF-8 did not work in any locale. Every method now passes the path's bytes to the file system. The workspace's load, save and refactoring operations also name the right file under a non-ASCII project path (BT-6752).
@@ -47,6 +48,7 @@
 
 ### Tooling
 
+- **Fix: `beamtalk fmt` wraps a declaration that is too long, so it no longer disagrees with the `long-line` lint.** A return type that does not fit moves below the last parameter, led by `->` (before, a unary or one-keyword signature could not be wrapped and a hand-written break was joined again), and a parameter, return, field or local type that is too long by itself breaks inside its type arguments or before each `|` (BT-6668, BT-6748).
 - **A `// =>` comment inside a `TestCase` method now warns (BT-6699).** It was silently ignored, so a test written with it asserted nothing and passed. Use `self assert: actual equals: expected`; `// =>` asserts only in `.btscript` files and doc examples.
 - **Fix: `beamtalk test` finds tests in a subclass of a shared test base class.** A class reaching `TestCase` through a base declared in another test file or in a dependency package was reported as "No tests found". Inherited `test*` methods run once in each concrete subclass; mark the base `abstract` to stop it running them itself. Running one file also compiles the bases it needs (BT-6694).
 - **New lint `untyped-element-send` (ADR 0166).** `beamtalk lint` and MCP `lint` report a collection declaration with no element type (`bodies :: List`, a field, a local or a `-> List` return) whose elements are sent messages, once per annotation with the number of sends: those sends are dynamic. Name the element type (`List(Body)`) so they can compile to guarded direct calls, or write `List(Dynamic)` to keep them dynamic on purpose. On by default; `beamtalk build` never reports it. The four findings in the stdlib and its tests are cleared. Packages may see new findings on their first `beamtalk lint` after upgrading.
