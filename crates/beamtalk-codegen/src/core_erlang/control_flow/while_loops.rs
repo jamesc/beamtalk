@@ -339,35 +339,34 @@ impl CoreErlangGenerator {
         // the loop, and only the block it answers runs on every turn.
         let mut ahead: Vec<Document<'static>> = Vec::new();
         let mut receiver_var = None;
-        let (cond_bind, cond_scrutinee) = if let Some(expr) =
-            self.inlined_block_expr_doc(condition)?
-        {
-            let value = self.fresh_temp_var("CondVal");
-            (
-                docvec![" let ", leaf::var(value.clone()), " = ", expr, " in"],
-                docvec![leaf::var(value)],
-            )
-        } else {
-            let cond_var = self.fresh_temp_var("CondFun");
-            let cond_code = self.inlined_block_doc(condition, construct, "condition")?;
-            // BT-4366: the condition apply sits inside the loop's `letrec`,
-            // so it carries the send's line itself.
-            let apply = self.annotate_current_send_call(docvec![
-                "apply ",
-                leaf::var(cond_var.clone()),
-                " ()"
-            ]);
-            if Self::extract_block_literal(condition).is_some() {
+        let (cond_bind, cond_scrutinee) =
+            if let Some(expr) = self.inlined_block_expr_doc(condition)? {
+                let value = self.fresh_temp_var("CondVal");
                 (
-                    docvec![" let ", leaf::var(cond_var), " = ", cond_code, " in"],
-                    apply,
+                    docvec![" let ", leaf::var(value.clone()), " = ", expr, " in"],
+                    docvec![leaf::var(value)],
                 )
             } else {
-                ahead.push(form::let_prefix(leaf::var(cond_var.clone()), cond_code));
-                receiver_var = Some(cond_var);
-                (Document::Nil, apply)
-            }
-        };
+                let cond_var = self.fresh_temp_var("CondFun");
+                let cond_code = self.inlined_block_doc(condition, construct, "condition")?;
+                // BT-4366: the condition apply sits inside the loop's `letrec`,
+                // so it carries the send's line itself.
+                let apply = self.annotate_current_send_call(docvec![
+                    "apply ",
+                    leaf::var(cond_var.clone()),
+                    " ()"
+                ]);
+                if Self::extract_block_literal(condition).is_some() {
+                    (
+                        docvec![" let ", leaf::var(cond_var), " = ", cond_code, " in"],
+                        apply,
+                    )
+                } else {
+                    ahead.push(form::let_prefix(leaf::var(cond_var.clone()), cond_code));
+                    receiver_var = Some(cond_var);
+                    (Document::Nil, apply)
+                }
+            };
         let mut checked_body = None;
         let body_step = if let Some(expr) = self.inlined_block_expr_doc(body)? {
             docvec![" let _ = ", expr, " in"]

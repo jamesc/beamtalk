@@ -82,7 +82,12 @@ pub(crate) fn check_stored_loop_condition(module: &Module, diagnostics: &mut Vec
         for stmt in seq {
             collect_stored_blocks_and_loops(&stmt.expression, &mut stored, &mut loops);
         }
-        for StoredLoop { condition, body, span } in loops {
+        for StoredLoop {
+            condition,
+            body,
+            span,
+        } in loops
+        {
             let Some(Some((block, defined))) = stored.get(condition) else {
                 continue;
             };
@@ -93,10 +98,7 @@ pub(crate) fn check_stored_loop_condition(module: &Module, diagnostics: &mut Vec
             for write in outer_local_writes(body, &|_| true) {
                 let name = write.name.as_str();
                 if assigned_by_condition.iter().any(|w| w.name == write.name)
-                    || !block
-                        .body
-                        .iter()
-                        .any(|s| reads_free(&s.expression, name))
+                    || !block.body.iter().any(|s| reads_free(&s.expression, name))
                 {
                     continue;
                 }
@@ -134,7 +136,12 @@ fn collect_stored_blocks_and_loops<'a>(
     loops: &mut Vec<StoredLoop<'a>>,
 ) {
     match expr {
-        Expression::Assignment { target, value, span, .. } => {
+        Expression::Assignment {
+            target,
+            value,
+            span,
+            ..
+        } => {
             if let Expression::Identifier(id) = target.as_ref() {
                 let block = match value.unwrap_parens() {
                     Expression::Block(block) => Some((block, *span)),
@@ -2760,5 +2767,4 @@ mod tests {
             assert!(warnings.is_empty(), "{body}: {warnings:?}");
         }
     }
-
 }
