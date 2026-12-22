@@ -52,7 +52,7 @@ other while keeping both DRY.
 -export([
     flush_and_collect/2,
     bt_array_to_list/4,
-    validate_config/2,
+    validate_config/3,
     normalize_args/4,
     normalize_env/4,
     confirm_start/4,
@@ -175,11 +175,12 @@ Validate and normalize a `spawnWith:` config map, for both subprocess classes.
 
 Coerces Beamtalk Arrays to Erlang lists, strips $beamtalk_class from env,
 unwraps text to bytes and answers only `executable`, `args`, `env` or
-`clean_env` (from `cleanEnv`), and `dir`. A missing or ill-typed key raises a
-`type_error` whose hint names it.
+`clean_env`, and `dir`. `CleanKey` is the key the class reads the clean
+environment from. A missing or ill-typed key, or both `env` and `CleanKey`,
+raises a `type_error` whose hint names it.
 """.
--spec validate_config(atom(), term()) -> config() | no_return().
-validate_config(Class, Config) when is_map(Config) ->
+-spec validate_config(atom(), cleanEnv | clean_env, term()) -> config() | no_return().
+validate_config(Class, CleanKey, Config) when is_map(Config) ->
     Executable =
         case maps:get(executable, Config, undefined) of
             undefined -> config_error(Class, <<"Missing required config key: executable">>);
@@ -197,10 +198,11 @@ validate_config(Class, Config) when is_map(Config) ->
     Base = #{executable => Executable, args => Args},
     WithEnv =
         case Config of
-            #{env := _, cleanEnv := _} ->
-                config_error(Class, <<"Give config key env or cleanEnv, not both">>);
-            #{cleanEnv := CleanEnv} ->
-                Base#{clean_env => config_env(Class, CleanEnv, cleanEnv)};
+            #{env := _, CleanKey := _} ->
+                Name = atom_to_binary(CleanKey, utf8),
+                config_error(Class, <<"Give config key env or ", Name/binary, ", not both">>);
+            #{CleanKey := CleanEnv} ->
+                Base#{clean_env => config_env(Class, CleanEnv, CleanKey)};
             #{env := Env} ->
                 Base#{env => config_env(Class, Env, env)};
             _ ->
@@ -210,7 +212,7 @@ validate_config(Class, Config) when is_map(Config) ->
         undefined -> WithEnv;
         Dir -> WithEnv#{dir => config_text(Class, Dir, dir, <<"must be a String">>)}
     end;
-validate_config(Class, _Other) ->
+validate_config(Class, _CleanKey, _Other) ->
     config_error(Class, config_hint(config, <<"must be a Dictionary">>)).
 
 config_env(Class, Env, Key) when is_map(Env) ->

@@ -184,7 +184,7 @@ field has its `$beamtalk_class` key stripped if present.
 -spec init(config()) -> {ok, map()} | {stop, term()}.
 init(Config) ->
     ok = beamtalk_logging_config:set_domain(stdlib),
-    try beamtalk_subprocess_port:validate_config('Subprocess', Config) of
+    try beamtalk_subprocess_port:validate_config('Subprocess', cleanEnv, Config) of
         #{executable := Executable, args := Args} = ValidConfig ->
             Options = maps:with([env, clean_env, dir], ValidConfig),
             Port = beamtalk_exec_port:open(),

@@ -894,12 +894,21 @@ spawn_with_config_is_validated(Mod) ->
     String = beamtalk_primitive:string_from_binary(<<"/bin/cat">>),
     {ok, Pid} = Mod:start(#{executable => String, notify => Nobody}),
     beamtalk_test_proc:stop(Pid),
+    CleanKey =
+        case Mod of
+            beamtalk_subprocess -> cleanEnv;
+            beamtalk_reactive_subprocess -> clean_env
+        end,
+    Base = #{executable => String, notify => Nobody},
     [
         ?assertMatch({error, #beamtalk_error{kind = type_error}}, Mod:start(Config))
      || Config <- [
             #{notify => Nobody},
             #{executable => 42, notify => Nobody},
-            #{executable => String, dir => 42, notify => Nobody}
+            Base#{dir => 42},
+            Base#{env => 42},
+            Base#{CleanKey => 42},
+            Base#{env => #{}, CleanKey => #{}}
         ]
     ].
 

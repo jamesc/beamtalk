@@ -318,29 +318,18 @@ init(Config) ->
         error:#{error := #beamtalk_error{} = Err} -> {stop, Err}
     end.
 
-%% `open…` has already validated its arguments; `spawnWith:` has not. Its
-%% `clean_env` is `open:args:cleanEnv:dir:notify:`'s (`cleanEnv` is refused
-%% above).
+%% `open…` has already validated its arguments; `spawnWith:` has not. The clean
+%% environment's key is `clean_env` here (`cleanEnv` is refused above).
 validated_config(Config) ->
     Class = 'ReactiveSubprocess',
-    Valid = beamtalk_subprocess_port:validate_config(Class, Config),
-    Notify =
-        case Config of
-            #{notify := Given} ->
-                Given;
-            _ ->
-                beamtalk_error:raise_type_error(
-                    Class, 'spawnWith:', <<"Missing required config key: notify">>
-                )
-        end,
+    Valid = beamtalk_subprocess_port:validate_config(Class, clean_env, Config),
     case Config of
-        #{clean_env := CleanEnv} ->
-            Clean = beamtalk_subprocess_port:normalize_env(
-                Class, CleanEnv, 'spawnWith:', <<"Config key clean_env must hold Strings">>
-            ),
-            {Valid#{clean_env => Clean}, Notify};
+        #{notify := Notify} ->
+            {Valid, Notify};
         _ ->
-            {Valid, Notify}
+            beamtalk_error:raise_type_error(
+                Class, 'spawnWith:', <<"Missing required config key: notify">>
+            )
     end.
 
 open_port_and_start(#{executable := Executable, args := Args} = Valid, Notify, Config) ->
