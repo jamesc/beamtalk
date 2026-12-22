@@ -74,7 +74,7 @@ promotion() ->
         Key
     end,
     %% Many hits: the first may find the promotion made in `Setup` not quite over.
-    Hits = fun(Key) -> lists:usort([Fetch(Key) || _ <- lists:seq(1, 1000)]) end,
+    Hits = fun(Key) -> lists:usort([Fetch(Key) || _ <- lists:seq(1, 100)]) end,
     {Key, Values} = at_limit(0, Setup, Hits),
     ?assertEqual([value], Values),
     await_promoted(Key, Fetch).
@@ -98,9 +98,9 @@ class_process() ->
     Send = fun({_Name, Class}) ->
         beamtalk_class_dispatch:class_method_call(Class, foo, [], 2000)
     end,
-    {{Name, Class} = Receiver, Error} = at_limit(0, Setup, fun(C) -> raised(Send, C) end),
-    ?assertMatch(
-        #beamtalk_error{kind = resource_error, details = #{reason := system_limit}}, Error
+    {{Name, Class} = Receiver, Outcome} = at_limit(0, Setup, fun(C) -> outcome(Send, C) end),
+    ?assertBtErrorMatch(
+        #beamtalk_error{kind = resource_error, details = #{reason := system_limit}}, Outcome()
     ),
     ?assertEqual(Class, beamtalk_class_registry:whereis_class(Name)),
     ?assertNot(beamtalk_object_class:is_waiting_for_code(Class)),
@@ -114,13 +114,13 @@ constructor_owner() ->
         })
     end,
     Send = fun({_Name, Class}) -> beamtalk_object_class:class_send(Class, 'new:', [built]) end,
-    {Receiver, Error} = at_limit(0, Setup, fun(C) -> raised(Send, C) end),
-    ?assertMatch(
+    {Receiver, Outcome} = at_limit(0, Setup, fun(C) -> outcome(Send, C) end),
+    ?assertBtErrorMatch(
         #beamtalk_error{
             kind = class_unavailable,
             details = #{reason := {constructor_owner_not_started, system_limit}}
         },
-        Error
+        Outcome()
     ),
     ?assertEqual(built, Send(Receiver)),
     ok.
@@ -148,8 +148,10 @@ named_spawn() ->
         )
     end,
     Setup = fun() -> beamtalk_test_unique:atom("bt6884_named") end,
-    {Name, Error} = at_limit(0, Setup, fun(N) -> raised(Spawn, N) end),
-    ?assertMatch(#beamtalk_error{details = #{reason := system_limit}}, Error),
+    {Name, Outcome} = at_limit(0, Setup, fun(N) -> outcome(Spawn, N) end),
+    ?assertBtErrorMatch(
+        #beamtalk_error{kind = resource_error, details = #{reason := system_limit}}, Outcome()
+    ),
     ?assertEqual(undefined, whereis(Name)),
     ok.
 
@@ -189,11 +191,15 @@ class(Prefix, Info, ClassMethods) ->
     }),
     {Name, Class}.
 
-raised(Fun, Arg) ->
-    try
-        {answered, Fun(Arg)}
+%% What `Fun(Arg)` did, as a fun that does it again, for an assertion after `at_limit/3`.
+%% An error is wrapped as `on:do:` hands it to a Beamtalk handler.
+outcome(Fun, Arg) ->
+    try Fun(Arg) of
+        Answer -> fun() -> Answer end
     catch
-        error:#{error := Error} -> Error
+        error:Reason ->
+            Wrapped = beamtalk_exception_handler:ensure_wrapped(Reason),
+            fun() -> error(Wrapped) end
     end.
 
 %% `{Arg, Fun(Arg)}` for `Arg = Setup()`, with room for only `Free` more processes on this

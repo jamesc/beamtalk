@@ -542,8 +542,7 @@ claim_and_promote(Key, Gen, Ref, Value) ->
     %% runs ETS-only until it restarts.
     try atomics:compare_exchange(Ref, ?PROMOTING_SLOT, 0, 1) of
         ok -> start_promotion(Key, Gen, Ref, Value);
-        _Claimed ->
-            ok
+        _Claimed -> ok
     catch
         error:badarg -> ok
     end.
