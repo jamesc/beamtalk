@@ -1,0 +1,63 @@
+{
+  "comment": "BT-6774: ProtoObject/Object selectors the compiler inlines. from_reference/3 answers the first list without the actor. Checked by actor_reference_selectors_drift.rs and beamtalk_message_dispatch_tests.",
+  "answered": [
+    {
+      "selector": "yourself",
+      "argument": "none"
+    },
+    {
+      "selector": "class",
+      "argument": "none"
+    },
+    {
+      "selector": "hash",
+      "argument": "none"
+    },
+    {
+      "selector": "isNil",
+      "argument": "none"
+    },
+    {
+      "selector": "notNil",
+      "argument": "none"
+    },
+    {
+      "selector": "respondsTo:",
+      "argument": "symbol"
+    },
+    {
+      "selector": "ifNil:",
+      "argument": "block"
+    },
+    {
+      "selector": "=:=",
+      "argument": "receiver"
+    },
+    {
+      "selector": "=/=",
+      "argument": "receiver"
+    },
+    {
+      "selector": "==",
+      "argument": "receiver"
+    },
+    {
+      "selector": "/=",
+      "argument": "receiver"
+    }
+  ],
+  "not_answered": [
+    {
+      "selector": "ifNotNil:",
+      "reason": "the block is run by whoever answers"
+    },
+    {
+      "selector": "ifNil:ifNotNil:",
+      "reason": "the block is run by whoever answers"
+    },
+    {
+      "selector": "ifNotNil:ifNil:",
+      "reason": "the block is run by whoever answers"
+    }
+  ]
+}
