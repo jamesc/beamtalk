@@ -214,11 +214,13 @@ unregistered_names() ->
 %% The receiver may call back, so the sender must not be in the call chain.
 request_carries_no_call_chain() ->
     Actor = actor(),
+    %% White-box: only an actor's own dispatch sets the chain, and this is a plain process.
     put(?BT_CALL_STACK_KEY, [self()]),
     try
         #{'okValue' := Ctx} = answer(beamtalk_pending_call:send(context, Actor)),
         ?assertNot(is_map_key(call_stack, Ctx))
     after
+        %% White-box: undoes the put above.
         erase(?BT_CALL_STACK_KEY),
         gen_server:stop(pid(Actor))
     end.

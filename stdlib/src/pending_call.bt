@@ -48,7 +48,8 @@
 /// - **Pass data, not blocks.** A block is code of the sender's class. After two
 ///   reloads of that class it can no longer be called.
 /// - **Only the process that made a call can use it.** `answerIn:` and `cancel`
-///   raise `invalid_pending_call` in another process.
+///   raise `invalid_pending_call` in another process. At the REPL every entry runs in
+///   a process of its own.
 /// - A supervisor that restarts the sender gives it a fresh state without the call.
 ///   The old answer is dropped, but the receiver may still do the work.
 /// - The answer is hidden in the crash log of every actor. The call holds no
@@ -72,7 +73,7 @@ sealed typed Object subclass: PendingCall native: beamtalk_pending_call
   /// c := Counter spawn
   /// call := PendingCall send: #increment to: c
   /// call class      // => PendingCall
-  /// c getValue      // => 1
+  /// c count         // => 1
   /// ```
   class send: sel :: Symbol to: actor :: Actor -> PendingCall => self delegate
 
@@ -105,8 +106,7 @@ sealed typed Object subclass: PendingCall native: beamtalk_pending_call
   ///
   /// ## Examples
   /// ```beamtalk
-  /// call := PendingCall send: #increment to: Counter spawn
-  /// call answerIn: #tick    // => nil
+  /// (PendingCall send: #increment to: Counter spawn) answerIn: #tick    // => nil
   /// ```
   answerIn: msg :: Object -> Result(Dynamic, Exception) | Nil => self delegate
 
@@ -118,9 +118,7 @@ sealed typed Object subclass: PendingCall native: beamtalk_pending_call
   ///
   /// ## Examples
   /// ```beamtalk
-  /// call := PendingCall send: #increment to: Counter spawn
-  /// call cancel    // => _
-  /// call cancel    // => false
+  /// [:call | call cancel. call cancel] value: (PendingCall send: #increment to: Counter spawn)    // => false
   /// ```
   cancel -> Boolean => self delegate
 
