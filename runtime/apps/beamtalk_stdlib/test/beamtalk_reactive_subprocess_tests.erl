@@ -866,7 +866,7 @@ refused_spawn_without_an_opener_fails_the_start_test_() ->
 refused_spawn_without_an_opener_fails_the_start() ->
     {Notify, Collector} = make_collector(),
     {Exe, Args} = sleep_cmd(),
-    Config = #{executable => Exe, args => Args, clean_env => #{}, notify => Notify},
+    Config = #{executable => Exe, args => Args, cleanEnv => #{}, notify => Notify},
     ?assertMatch(
         {error, #beamtalk_error{kind = runtime_error, class = 'ReactiveSubprocess'}},
         beamtalk_subprocess_test_helpers:with_exec_binary(
@@ -886,7 +886,7 @@ clean_environment_values_are_not_kept_test() ->
     {ok, State, Continue} = beamtalk_reactive_subprocess:init(#{
         executable => Exe,
         args => Args,
-        clean_env => Env,
+        cleanEnv => Env,
         notify => Notify,
         opener => {self(), Ref}
     }),
@@ -1036,7 +1036,7 @@ stalled_helper() ->
 supervisor_reports_hide_the_environment_test_() ->
     [
         {atom_to_list(Open), fun() -> supervisor_reports_hide_the_environment(Open, Key) end}
-     || {Open, Key} <- [{open, env}, {openClean, clean_env}]
+     || {Open, Key} <- [{open, env}, {openClean, cleanEnv}]
     ].
 
 supervisor_reports_hide_the_environment(Open, Key) ->
@@ -1100,5 +1100,5 @@ failed_start_error_hides_the_environment_test_() ->
             ?assertNotEqual(nomatch, string:find(Text, "[redacted]")),
             ?assertEqual(nomatch, string:find(Text, "zqxv-env-marker"))
         end}
-     || Key <- [env, clean_env]
+     || Key <- [env, cleanEnv]
     ].

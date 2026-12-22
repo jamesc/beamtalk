@@ -229,6 +229,16 @@ TestCase subclass: JsonMappingTest
     m := JsonMapping entries: #(#{#field => #seq, #key => "n", #using => nil})
     self assert: (m encode: (JsonMappedEvent eventType: #x seq: 3)) equals: #{"n" => 3}
 
+  // BT-6933: a misspelt `#using` would send the value unconverted.
+  testUnknownEntryKeyRaises =>
+    m := JsonMapping new withEntries: #(
+      #{#field => #seq, #key => "n", #usng => [:v | 0]}
+    )
+    self should: [m encode: (JsonMappedEvent eventType: #x seq: 5)] raise: #argument_error
+    msg := [m validate] on: Error do: [:e | e message]
+    self assert: (msg includesSubstring: "#usng")
+    self assert: (msg includesSubstring: "#using")
+
   testEntryWithoutUsingMeansNoConverter =>
     m := JsonMapping new withEntries: #(#{#field => #seq, #key => "n"})
     self assert: (m encode: (JsonMappedEvent eventType: #x seq: 5)) equals: #{"n" => 5}

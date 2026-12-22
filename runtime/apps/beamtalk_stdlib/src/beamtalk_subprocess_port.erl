@@ -21,6 +21,7 @@ other while keeping both DRY.
 * `validate_config/3` — validate a `spawnWith:` config (both classes)
 * `normalize_args/4`, `normalize_env/4` — validate text args/env and unwrap to bytes
   (the raising form both classes use; `Hint` is the error hint, or `undefined`)
+* `start_crashed/4` — the error of a server that did not start, naming why
 * `enter_call/1` — the `handle_call` prelude (clear the author, restore the context)
 * `unknown_call_meta/1` — the log metadata of a call the server does not know
 * `handle_write_line/4` — the `writeLine:` call: unwrap, sticky drop, closed check, submit
@@ -55,6 +56,7 @@ other while keeping both DRY.
     validate_config/3,
     normalize_args/4,
     normalize_env/4,
+    start_crashed/4,
     confirm_start/4,
     confirm_start/5,
     confirm_start_unless_down/5,
@@ -175,12 +177,17 @@ Validate and normalize a `spawnWith:` config map, for both subprocess classes.
 
 Coerces Beamtalk Arrays to Erlang lists, strips $beamtalk_class from env,
 unwraps text to bytes and answers only `executable`, `args`, `env` or
-`clean_env`, and `dir`. `CleanKey` is the key the class reads the clean
-environment from. A missing or ill-typed key, or both `env` and `CleanKey`,
-raises a `type_error` whose hint names it.
+`clean_env` (the exec port's name for `cleanEnv`), and `dir`. `ClassKeys` are
+the keys the class reads besides those every subprocess takes. A key that is in
+neither raises an `argument_error` naming it (BT-6933). A missing or ill-typed
+key, or both `env` and `cleanEnv`, raises a `type_error` whose hint names it.
 """.
--spec validate_config(atom(), cleanEnv | clean_env, term()) -> config() | no_return().
-validate_config(Class, CleanKey, Config) when is_map(Config) ->
+-spec validate_config(atom(), [atom()], term()) -> config() | no_return().
+validate_config(Class, ClassKeys, Config) when is_map(Config) ->
+    %% First, so that a misspelt `executable` is reported as such and not as a
+    %% missing one.
+    Known = [executable, args, env, cleanEnv, dir] ++ ClassKeys,
+    nil = beamtalk_option_keys:check(Class, 'spawnWith:', Known, Config),
     Executable =
         case maps:get(executable, Config, undefined) of
             undefined -> config_error(Class, <<"Missing required config key: executable">>);
@@ -198,11 +205,10 @@ validate_config(Class, CleanKey, Config) when is_map(Config) ->
     Base = #{executable => Executable, args => Args},
     WithEnv =
         case Config of
-            #{env := _, CleanKey := _} ->
-                Name = atom_to_binary(CleanKey, utf8),
-                config_error(Class, <<"Give config key env or ", Name/binary, ", not both">>);
-            #{CleanKey := CleanEnv} ->
-                Base#{clean_env => config_env(Class, CleanEnv, CleanKey)};
+            #{env := _, cleanEnv := _} ->
+                config_error(Class, <<"Give config key env or cleanEnv, not both">>);
+            #{cleanEnv := CleanEnv} ->
+                Base#{clean_env => config_env(Class, CleanEnv, cleanEnv)};
             #{env := Env} ->
                 Base#{env => config_env(Class, Env, env)};
             _ ->
@@ -212,7 +218,7 @@ validate_config(Class, CleanKey, Config) when is_map(Config) ->
         undefined -> WithEnv;
         Dir -> WithEnv#{dir => config_text(Class, Dir, dir, <<"must be a String">>)}
     end;
-validate_config(Class, _CleanKey, _Other) ->
+validate_config(Class, _ClassKeys, _Other) ->
     config_error(Class, config_hint(config, <<"must be a Dictionary">>)).
 
 config_env(Class, Env, Key) when is_map(Env) ->
@@ -236,6 +242,30 @@ config_hint(Key, Expectation) ->
 -spec config_error(atom(), binary()) -> no_return().
 config_error(Class, Hint) ->
     beamtalk_error:raise_type_error(Class, 'spawnWith:', Hint).
+
+%%% ============================================================================
+%%% Failed starts
+%%% ============================================================================
+
+-doc """
+The `runtime_error` of a server that stopped while starting with a `Reason`
+that is no Beamtalk error, such as a `beamtalk-exec` that is not installed
+(BT-6933). The message is `Prefix` and the reason, without its stack trace,
+which stays in the details with it. `Reason` must be redacted already.
+""".
+-spec start_crashed(atom(), atom(), string(), term()) -> #beamtalk_error{}.
+start_crashed(Class, Selector, Prefix, Reason) ->
+    Why =
+        case Reason of
+            {Error, [{_, _, _, _} | _]} -> Error;
+            _ -> Reason
+        end,
+    Err0 = beamtalk_error:new(runtime_error, Class, Selector),
+    Err1 = beamtalk_error:with_message(
+        Err0, beamtalk_error:format_text("~ts: ~tp", [Prefix, Why])
+    ),
+    %% BT-4236: keep the term for `Exception>>reason`.
+    beamtalk_error:with_details(Err1, #{reason => Reason}).
 
 %%% ============================================================================
 %%% Shared gen_server steps

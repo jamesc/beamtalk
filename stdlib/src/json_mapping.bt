@@ -112,14 +112,24 @@ Value subclass: JsonMapping
   /// ```
   omittingNil -> JsonMapping => self withOmitNil: true
 
-  /// Check the entry list and answer the receiver. Raises a `user_error` for
-  /// an entry that is not a Dictionary with a Symbol `#field`, a String (or Symbol)
+  /// Check the entry list and answer the receiver. Raises an `argument_error`
+  /// naming a key of an entry that is none of `#field`, `#key` and `#using`,
+  /// and a `user_error` for an entry that is not a Dictionary with a Symbol `#field`, a String (or Symbol)
   /// `#key` and a Block or nil `#using`, or for a repeated wire key. `encode:` calls
   /// it, so an entry list built with `withEntries:` cannot skip it.
   validate -> JsonMapping =>
     self.entries
       inject: Set new
       into: [:seen :entry |
+        // A misspelt `#using` would send the value unconverted, so an unknown
+        // key is refused (before the shape, to name a misspelt `#key`).
+        (entry isKindOf: Dictionary) ifTrue: [
+          (Erlang beamtalk_option_keys)
+            check: #JsonMapping
+            selector: #validate
+            known: #(#field, #key, #using)
+            options: entry
+        ]
         (self isWellFormedEntry: entry) ifFalse: [
           self error: "JsonMapping: malformed entry " ++ entry printString
             ++ " (expected #field Symbol, #key String or Symbol, #using Block or nil)"

@@ -151,7 +151,7 @@ Class-side constructor for `ReactiveSubprocess open:args:cleanEnv:dir:notify:`.
 """.
 -spec openClean(term(), term(), term(), term(), term()) -> beamtalk_result:t().
 openClean(Command, Args, Env, Dir, Notify) ->
-    open_with_env(clean_env, 'open:args:cleanEnv:dir:notify:', Command, Args, Env, Dir, Notify).
+    open_with_env(cleanEnv, 'open:args:cleanEnv:dir:notify:', Command, Args, Env, Dir, Notify).
 
 open_with_env(Key, Selector, Command, Args, Env, Dir, Notify) when
     is_map(Env), is_record(Notify, beamtalk_object)
@@ -238,16 +238,10 @@ start_subprocess(Config, Selector) ->
         {error, Reason0} ->
             %% A stack frame of the failed start can hold the environment (BT-6798).
             Reason = beamtalk_actor_redaction:redact_start_failure(?MODULE, Reason0),
-            Err0 = beamtalk_error:new(runtime_error, 'ReactiveSubprocess', Selector),
-            Err1 = beamtalk_error:with_message(
-                Err0,
-                beamtalk_error:format_text("Failed to start reactive subprocess: ~tp", [
-                    Reason
-                ])
+            Err = beamtalk_subprocess_port:start_crashed(
+                'ReactiveSubprocess', Selector, "Failed to start reactive subprocess", Reason
             ),
-            %% BT-4236: keep the supervisor's term for `Exception>>reason`.
-            Err2 = beamtalk_error:with_details(Err1, #{reason => Reason}),
-            beamtalk_result:from_tagged_tuple({error, Err2})
+            beamtalk_result:from_tagged_tuple({error, Err})
     end.
 
 %% The server's answer, or its exit reason if it dies without one. It answers
@@ -304,11 +298,6 @@ only answer, so it is confirmed here and a program that does not start fails
 it.
 """.
 -spec init(config()) -> {ok, map()} | {ok, map(), {continue, term()}} | {stop, term()}.
-init(#{cleanEnv := _}) ->
-    %% A `spawnWith:` key this class does not take: starting anyway would hand
-    %% the child the whole inherited environment.
-    Err0 = beamtalk_error:new(type_error, 'ReactiveSubprocess', 'spawnWith:'),
-    {stop, beamtalk_error:with_hint(Err0, <<"Use open:args:cleanEnv:dir:notify: for cleanEnv">>)};
 init(Config) ->
     beamtalk_logging_config:set_domain(stdlib),
     try validated_config(Config) of
@@ -318,11 +307,18 @@ init(Config) ->
         error:#{error := #beamtalk_error{} = Err} -> {stop, Err}
     end.
 
-%% `open…` has already validated its arguments; `spawnWith:` has not. The clean
-%% environment's key is `clean_env` here (`cleanEnv` is refused above).
+%% `open…` has already validated its arguments; `spawnWith:` has not.
 validated_config(Config) ->
     Class = 'ReactiveSubprocess',
-    Valid = beamtalk_subprocess_port:validate_config(Class, clean_env, Config),
+    %% `opener` is `start_subprocess/2`'s own, never an option.
+    Options =
+        case Config of
+            #{opener := {Pid, Ref}} when is_pid(Pid), is_reference(Ref) ->
+                maps:remove(opener, Config);
+            _ ->
+                Config
+        end,
+    Valid = beamtalk_subprocess_port:validate_config(Class, [notify], Options),
     case Config of
         #{notify := Notify} ->
             {Valid, Notify};
