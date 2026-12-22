@@ -145,6 +145,7 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
             stdlib_mode,
             stdlib_shadowing: !stdlib_mode,
             extra: package_errors,
+            source: Some(&source),
         },
     );
     let referenced_aliases = analysis.referenced_aliases.clone();

@@ -2093,4 +2093,17 @@ A writing block over an Interval (`(1 to: 100) do: [:i | sum := sum + i]`) is an
 | 11r | `[i <= 100] whileTrue:` summing | 999 | 994 | 305 | 305 | 8 | 8 |
 | 11a | `1 to: 100 do:` summing (control) | 204 | 203 | 103 | 103 | 7 | 7 |
 
-`(1 to: 100) do:` went from 15x to 1.8x the `whileTrue:` loop. What is left is the `to:` send that builds the Interval, the list (two words an element) and the `lists:foldl` closure call per element. Inlining `(a to: b) do:` into the counted loop that `a to: b do:` already compiles to would remove those too, but it needs a second copy of the body for the non-Integer fallback; it is not needed for the 3x target.
+`(1 to: 100) do:` went from 15x to 1.8x the `whileTrue:` loop. What is left is the `to:` send that builds the Interval, the list (two words an element) and the `lists:foldl` closure call per element. BT-6689 removed those too: see the next section.
+
+## `(a to: b) do:` as a counted loop (BT-6689)
+
+`(a to: b) do: [...]` and `(a to: b by: s) do: [...]` with a literal block that writes now compile to the counted loop of `a to: b do: [...]`: no `to:` send, no `Interval`, no list and no closure call per element. Seven rounds, before and after on one host. Full tables: [`benchmarks/vs-elixir/results/bench-bt6689.md`](../../benchmarks/vs-elixir/results/bench-bt6689.md).
+
+| Row | Operation | before ns | after ns | before red | after red | before words | after words |
+|---|---|--:|--:|--:|--:|--:|--:|
+| 11q | `(1 to: 100) do:` summing | 2006 | **269** | 412 | **103** | 255 | **7** |
+| 11a | `1 to: 100 do:` summing (control) | 240 | 242 | 102 | 102 | 7 | 7 |
+
+- **The entry test.** One `persistent_term` read (`beamtalk_inlined_method`: has `Integer>>to:`, `Integer>>to:by:`, `Interval>>do:` or a method under them been hot-loaded with other source?) and an `is_integer` test per bound that is not a literal. When it fails, the `to:` send runs as written and a second loop walks `to_list/1` of its answer.
+- **Two loops, not one.** A single loop whose counter is either an integer or the rest of a list measured 1212 ns: the BEAM compiler cannot prove the element is an integer, so every `+` keeps its `try`. The body is therefore emitted twice. An interval nested in the second loop has only the second form, so *n* nested intervals emit the innermost body *n* + 1 times.
+- **Not covered.** A block that writes nothing still goes through the `Interval` (as `to:do:` still sends), and so does an Interval held in a variable. A value-type body that writes a field stays a fold.

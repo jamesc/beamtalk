@@ -1,0 +1,48 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6689: `(a to: b) do: [...]` with a block that writes compiles to a counted
+// loop. A REPL input threads its bindings map through the loop, so the writes
+// are visible to the next input, and the errors are the Interval's own.
+
+t := 0
+// => 0
+
+(1 to: 4) do: [:i | t := t + i]
+// => nil
+
+t
+// => 10
+
+(9 to: 1 by: -4) do: [:i | t := t + i]
+// => nil
+
+t
+// => 25
+
+(1 to: 0) do: [:i | t := t + i]
+// => nil
+
+n := 3
+// => 3
+
+(1 to: n) do: [:i | (i to: n) do: [:j | t := t + (i * j)]]
+// => nil
+
+t
+// => 50
+
+x := (n to: n + 1) do: [:i | t := i]
+// => nil
+
+t
+// => 4
+
+(1 to: n by: n - 3) do: [:i | t := t + i]
+// => ERROR: Interval step cannot be zero
+
+(1 to: n asFloat) do: [:i | t := t + i]
+// => ERROR: Argument 1 of 'to:' on Integer expects Integer, got Float
+
+t
+// => 4

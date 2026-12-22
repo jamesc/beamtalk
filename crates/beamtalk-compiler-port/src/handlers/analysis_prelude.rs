@@ -48,6 +48,9 @@ pub(super) struct AmbientContext<'a> {
     /// finalized with the rest so `@expect` and the `[diagnostics]` table
     /// apply to them.
     pub(super) extra: Vec<Diagnostic>,
+    /// The source `module` was parsed from, when it is a whole file or class
+    /// definition (`None` for a synthesised single-method module).
+    pub(super) source: Option<&'a str>,
 }
 
 /// The request's classes, wrapped once so analysis and codegen share them
@@ -103,6 +106,7 @@ pub(super) fn analyse_module(
             extra,
             ..Default::default()
         },
+        ctx.source,
     )
 }
 

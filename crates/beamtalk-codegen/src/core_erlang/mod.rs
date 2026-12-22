@@ -741,6 +741,28 @@ impl CoreErlangGenerator {
         ]
     }
 
+    /// BT-6689: `call 'persistent_term':'get'({'beamtalk_inlined_method',
+    /// 'replaced', '<Family>'}, 'false')`: whether a stdlib method that an
+    /// inlined lowering of `family` stands in for has been replaced on this node
+    /// since the stdlib was loaded (`beamtalk_inlined_method:is_replaced/1`).
+    /// Read on every execution, so a hot load takes effect at the next one. The
+    /// key shape is pinned to `beamtalk_inlined_method:flag_key/1` by the shared
+    /// fixture `inlined_method_flag_key_conformance.json`.
+    pub(in crate::core_erlang) fn inlined_method_replaced_doc(family: &str) -> Document<'static> {
+        form::call(
+            "persistent_term",
+            "get",
+            [
+                form::tuple([
+                    leaf::atom("beamtalk_inlined_method"),
+                    leaf::atom("replaced"),
+                    leaf::atom(family.to_string()),
+                ]),
+                leaf::atom("false"),
+            ],
+        )
+    }
+
     /// BT-4295: a class literal used only for its name, such as an `on:do:`
     /// filter (`beamtalk_exception_handler:matches_class/2` takes the class
     /// name atom as well as the class object, and reads only the name):

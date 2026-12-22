@@ -220,6 +220,9 @@ pub fn compute_diagnostics_with_known_vars_classes_and_aliases(
 /// codegen hand the analysis to `generate_analysed_module`
 /// instead of re-deriving it from scratch.
 ///
+/// `source` is the module's text when the caller holds the whole file or
+/// class definition; it enables the `// =>`-in-`TestCase` warning.
+///
 /// `package` is the caller's cross-file knowledge: classes, protocols
 /// (signature-only metadata for conformance/Dnu diagnostics), aliases, and,
 /// ADR 0127 §10a / BT-3593, the full AST of every provision-bearing protocol
@@ -228,7 +231,7 @@ pub fn compute_diagnostics_with_known_vars_classes_and_aliases(
 /// such protocol to carry (a bare expression or a single-method patch, where
 /// `uses:` cannot appear standalone) leaves the protocol ASTs empty: a `uses:`
 /// then only resolves against protocols defined in the SAME module.
-// Eight inputs, each independently load-bearing: the package is one bag, the rest are per-request.
+// Nine inputs, each independently load-bearing: the package is one bag, the rest are per-request.
 #[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn compute_diagnostics_and_analysis(
@@ -240,6 +243,7 @@ pub fn compute_diagnostics_and_analysis(
     project: &beamtalk_core::semantic_analysis::ProjectAnalysisContext,
     options: &beamtalk_core::CompilerOptions,
     pre_checks: PreChecks<'_>,
+    source: Option<&str>,
 ) -> (Vec<Diagnostic>, semantic_analysis::AnalysedModule) {
     let mut ctx = beamtalk_core::semantic_analysis::AnalysisContext::default()
         .with_options(options)
@@ -261,6 +265,14 @@ pub fn compute_diagnostics_and_analysis(
     let unresolved_ffi_checked = analysis_result.unresolved_ffi_checked;
     let mut diagnostics = parse_diagnostics;
     diagnostics.extend(analysis_diagnostics);
+    if let Some(source) = source {
+        semantic_analysis::check_testcase_assertion_comments(
+            module,
+            source,
+            &analysis_result.class_hierarchy,
+            &mut diagnostics,
+        );
+    }
     let diagnostics = finalize_repl_diagnostics(
         module,
         diagnostics,

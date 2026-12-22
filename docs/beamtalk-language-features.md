@@ -9657,6 +9657,8 @@ An `Interval` represents an arithmetic sequence of integers without materialisin
 
 A step of `0` raises, and a step or limit that is `nil` or not a number raises `TypeError`. An `Interval` holds integers only, so `to:by:` also raises `TypeError` ("Interval step must be an Integer") for a step that is a number but not an Integer, such as `1 to: 2 by: 0.5` or `1 to: 10 by: 2.0` ([BT-5217](https://linear.app/beamtalk/issue/BT-5217)). Likewise `to:` and `to:by:` raise `TypeError` ("Interval limit must be an Integer") for a limit that is not an Integer, such as `1 to: 2.5` ([BT-5245](https://linear.app/beamtalk/issue/BT-5245)); `to:do:` and `to:by:do:` still take any number as the limit. In typed code the `to:by:do:` block parameter is `Integer` when the start and the step are both statically `Integer`, and `Number` otherwise ([BT-5246](https://linear.app/beamtalk/issue/BT-5246)).
 
+`(a to: b) do: [...]` and `(a to: b by: s) do: [...]` with a literal block that writes a captured variable or a field compile to the same counted loop as `a to: b do: [...]`: no `Interval` is built. The answers and errors are those of the `Interval`, and a hot-loaded replacement of `Interval>>do:` or `Integer>>to:` takes effect the next time the loop is entered ([BT-6689](https://linear.app/beamtalk/issue/BT-6689)).
+
 The counted loop `to:by:do:` is not an `Interval` and takes any `Number` step: `1 to: 2 by: 0.5 do: [:x | ...]` runs with `x` = 1, 1.5, 2.0. Its block is declared `Block(Number, Object)`, so the type checker treats the loop variable as a `Number` ([BT-5216](https://linear.app/beamtalk/issue/BT-5216)), except when the start and the step are both statically `Integer`, where it is an `Integer` ([BT-5246](https://linear.app/beamtalk/issue/BT-5246)). A step of `0` or `0.0` raises, and a step or limit that is `nil` or not a number raises `TypeError`; the compiled counted-loop path raises the same errors. See [Control Flow Constructs](#control-flow-constructs).
 
 ### Bag(E) — Multisets
@@ -10388,6 +10390,8 @@ Each `AtomicCounter` owns its own named ETS table. When `delete` is called, the 
 ### TestCase — BUnit Testing
 
 `TestCase` is a `Value subclass:` — setUp returns a new self with fields set (functional pattern), matching Erlang's EUnit and Elixir's ExUnit. The test runner threads the setUp return value to each test method. Each test gets a fresh copy, so tests cannot corrupt state for each other.
+
+A test asserts with `self assert:equals:` and the other assertion methods. A `// =>` comment in a `TestCase` method is not checked, and the compiler warns about it; `// =>` asserts only in `.btscript` expression tests and documentation examples.
 
 <!-- btskip: illustrative BUnit test class: it uses classes the page does not define -->
 ```beamtalk

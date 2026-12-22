@@ -70,6 +70,8 @@ pub(super) const LOOPS: &[&str] = &[
     "1 to: 3 do: [:i | {S}]",
     "1 to: 5 by: 2 do: [:i | {S}]",
     "#(1, 2) do: [:e | {S}]",
+    // BT-6689: a `do:` over an Interval written in place is a counted loop.
+    "(1 to: 3) do: [:i | {S}]",
     "{S}",
     "(n > 0) ifTrue: [{S}]",
     "[{S}] on: Error do: [:err | 0]",
