@@ -292,9 +292,11 @@ impl CoreErlangGenerator {
     /// ```
     ///
     /// BT-6136: that is the shape for a block literal that runs in place in a
-    /// cell-mode method. Any other condition or body keeps the per-iteration
+    /// cell-mode method. A block literal that cannot keeps the per-iteration
     /// `let _CondFun = fun () -> .. in case apply _CondFun ()` /
-    /// `let _BodyFun = fun () -> .. in let _ = apply _BodyFun ()` form.
+    /// `let _BodyFun = fun () -> .. in let _ = apply _BodyFun ()` form. Any
+    /// other receiver or argument is bound once ahead of the `letrec` and only
+    /// applied inside it (BT-6751).
     #[allow(clippy::too_many_lines)] // one loop shape, with its ADR 0160 entry check
     fn generate_while_simple(
         &mut self,
@@ -332,121 +334,80 @@ impl CoreErlangGenerator {
         // independent: one that cannot (a captured-local write, a non-literal
         // block, outside a cell-mode method) keeps its per-iteration fun.
         let construct = if negate { "whileFalse:" } else { "whileTrue:" };
-        let (cond_bind, cond_scrutinee) =
-            if let Some(expr) = self.inlined_block_expr_doc(condition)? {
-                {
-                    let value = self.fresh_temp_var("CondVal");
-                    (
-                        docvec![" let ", leaf::var(value.clone()), " = ", expr, " in"],
-                        docvec![leaf::var(value)],
-                    )
-                }
+        // BT-6751: a receiver or argument that is not a block literal is an
+        // ordinary expression of the send, so it is evaluated once, ahead of
+        // the loop, and only the block it answers runs on every turn.
+        let mut ahead: Vec<Document<'static>> = Vec::new();
+        let mut receiver_var = None;
+        let (cond_bind, cond_scrutinee) = if let Some(expr) =
+            self.inlined_block_expr_doc(condition)?
+        {
+            let value = self.fresh_temp_var("CondVal");
+            (
+                docvec![" let ", leaf::var(value.clone()), " = ", expr, " in"],
+                docvec![leaf::var(value)],
+            )
+        } else {
+            let cond_var = self.fresh_temp_var("CondFun");
+            let cond_code = self.inlined_block_doc(condition, construct, "condition")?;
+            // BT-4366: the condition apply sits inside the loop's `letrec`,
+            // so it carries the send's line itself.
+            let apply = self.annotate_current_send_call(docvec![
+                "apply ",
+                leaf::var(cond_var.clone()),
+                " ()"
+            ]);
+            if Self::extract_block_literal(condition).is_some() {
+                (
+                    docvec![" let ", leaf::var(cond_var), " = ", cond_code, " in"],
+                    apply,
+                )
             } else {
-                {
-                    let cond_var = self.fresh_temp_var("CondFun");
-                    let cond_code = self.inlined_block_doc(condition, construct, "condition")?;
-                    // BT-4366: the condition apply sits inside the loop's `letrec`,
-                    // so it carries the send's line itself.
-                    let apply = self.annotate_current_send_call(docvec![
-                        "apply ",
-                        leaf::var(cond_var.clone()),
-                        " ()"
-                    ]);
-                    (
-                        docvec![" let ", leaf::var(cond_var), " = ", cond_code, " in"],
-                        apply,
-                    )
-                }
-            };
-        // ADR 0160 §2a: a non-literal body is checked, naming the receiver's
-        // class (decision 4). One rule:
-        // - A variable body, with a literal-block or variable condition, is
-        //   checked once at loop entry, as the callee would, so a zero-iteration
-        //   loop still reports it. A variable condition is read there too, so a
-        //   non-block receiver is named by its class; a literal block is
-        //   exactly a `Block`.
-        // - Any other condition expression is evaluated only per iteration, so
-        //   its class is unknown at entry. The body (a variable, or any other
-        //   expression) is checked per iteration, once bound, before it is
-        //   applied, after the condition applied as a function, so `Block` is
-        //   its true class. Known divergence from the callee for this shape: a
-        //   loop that runs zero times does not report a bad body.
-        let body_is_checked = Self::extract_block_literal(body).is_none()
-            && self.call_site_checks_active("Block", construct, &[0]);
-        let body_is_identifier = matches!(body, Expression::Identifier(..))
-            && (Self::extract_block_literal(condition).is_some()
-                || matches!(condition, Expression::Identifier(..)));
+                ahead.push(form::let_prefix(leaf::var(cond_var.clone()), cond_code));
+                receiver_var = Some(cond_var);
+                (Document::Nil, apply)
+            }
+        };
+        let mut checked_body = None;
         let body_step = if let Some(expr) = self.inlined_block_expr_doc(body)? {
             docvec![" let _ = ", expr, " in"]
         } else {
-            {
-                let body_var = self.fresh_temp_var("BodyFun");
-                let body_code = self.inlined_block_doc(body, construct, "body")?;
-                let apply = self.annotate_current_send_call(docvec![
-                    "apply ",
-                    leaf::var(body_var.clone()),
-                    " ()"
-                ]);
-                let apply = if body_is_checked && !body_is_identifier {
-                    self.with_call_site_arg_checks(
-                        "Block",
-                        construct,
-                        None,
-                        &[(0, &body_var)],
-                        apply,
-                    )
-                } else {
-                    apply
-                };
-                docvec![
-                    " let ",
-                    leaf::var(body_var),
-                    " = ",
-                    body_code,
-                    " in let _ = ",
-                    apply,
-                    " in"
-                ]
+            let body_var = self.fresh_temp_var("BodyFun");
+            let body_code = self.inlined_block_doc(body, construct, "body")?;
+            let apply = self.annotate_current_send_call(docvec![
+                "apply ",
+                leaf::var(body_var.clone()),
+                " ()"
+            ]);
+            let step = docvec![" let _ = ", apply, " in"];
+            if Self::extract_block_literal(body).is_some() {
+                docvec![" let ", leaf::var(body_var), " = ", body_code, " in", step]
+            } else {
+                ahead.push(form::let_prefix(leaf::var(body_var.clone()), body_code));
+                checked_body = Some(body_var);
+                step
             }
         };
         let doc =
             self.plain_while_letrec_doc(loop_fn, cond_bind, cond_scrutinee, body_step, negate);
 
-        if body_is_checked && body_is_identifier {
-            // The entry check names the receiver's class (ADR 0160 decision
-            // 4): a literal-block condition is exactly a `Block`; a variable
-            // condition is read here too (a read has no effect).
-            let entry_var = self.fresh_temp_var("BodyChk");
-            let entry_read = self.expression_doc(body)?;
-            let receiver_bind = if matches!(condition, Expression::Identifier(..)) {
-                let var = self.fresh_temp_var("CondChk");
-                let read = self.expression_doc(condition)?;
-                Some((var, read))
-            } else {
-                None
-            };
-            let checked = self.with_call_site_arg_checks(
-                "Block",
-                construct,
-                receiver_bind.as_ref().map(|(var, _)| var.as_str()),
-                &[(0, &entry_var)],
-                doc,
-            );
-            let checked = match receiver_bind {
-                Some((var, read)) => docvec!["let ", leaf::var(var), " = ", read, " in ", checked],
-                None => checked,
-            };
-            return Ok(docvec![
-                "let ",
-                leaf::var(entry_var),
-                " = ",
-                entry_read,
-                " in ",
-                checked
-            ]);
-        }
+        // ADR 0160 §2a: a body that is not a literal block is checked once at
+        // loop entry, as the callee would, so a loop that runs zero times
+        // still reports it. The receiver is named by its class (decision 4); a
+        // literal-block receiver is exactly a `Block`.
+        let doc = match checked_body {
+            Some(body_var) if self.call_site_checks_active("Block", construct, &[0]) => self
+                .with_call_site_arg_checks(
+                    "Block",
+                    construct,
+                    receiver_var.as_deref(),
+                    &[(0, &body_var)],
+                    doc,
+                ),
+            _ => doc,
+        };
 
-        Ok(doc)
+        Ok(docvec![Document::Vec(ahead), doc])
     }
 
     /// Shared implementation for `whileTrue:` and `whileFalse:` stateful loops.

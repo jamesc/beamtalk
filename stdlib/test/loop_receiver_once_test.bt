@@ -1,0 +1,91 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6751: the receiver of `whileTrue:` / `whileFalse:`, and an argument that is
+// not a block literal, are evaluated once, whether the receiver is typed as a
+// `Block` or not. A refusal of a loop names the loop.
+
+TestCase subclass: LoopReceiverOnceTest
+
+  // A condition true three times, then false. `made` counts the evaluations.
+  condition: made :: Bt6751Tally -> Block(Boolean) =>
+    made note
+    turns := Bt6751Tally spawn
+    [
+      turns note
+      turns count <= 3
+    ]
+
+  negated: made :: Bt6751Tally -> Block(Boolean) =>
+    made note
+    turns := Bt6751Tally spawn
+    [
+      turns note
+      turns count > 3
+    ]
+
+  untypedCondition: made :: Bt6751Tally => self condition: made
+
+  untypedNegated: made :: Bt6751Tally => self negated: made
+
+  body: made :: Bt6751Tally into: turns :: Bt6751Tally -> Block =>
+    made note
+    [turns note]
+
+  testTypedReceiver =>
+    made := Bt6751Tally spawn
+    ran := Bt6751Tally spawn
+    (self condition: made) whileTrue: [ran note]
+    self assert: made count equals: 1
+    self assert: ran count equals: 3
+
+  testTypedReceiverWhileFalse =>
+    made := Bt6751Tally spawn
+    ran := Bt6751Tally spawn
+    (self negated: made) whileFalse: [ran note]
+    self assert: made count equals: 1
+    self assert: ran count equals: 3
+
+  testTypedReceiverWithAWritingBody =>
+    made := Bt6751Tally spawn
+    n := 0
+    (self condition: made) whileTrue: [n := n + 1]
+    self assert: made count equals: 1
+    self assert: n equals: 3
+    (self negated: made) whileFalse: [n := n + 1]
+    self assert: made count equals: 2
+    self assert: n equals: 6
+
+  testUntypedReceiver =>
+    made := Bt6751Tally spawn
+    ran := Bt6751Tally spawn
+    (self untypedCondition: made) whileTrue: [ran note]
+    (self untypedNegated: made) whileFalse: [ran note]
+    self assert: made count equals: 2
+    self assert: ran count equals: 6
+
+  testUntypedReceiverWithAWritingBody =>
+    made := Bt6751Tally spawn
+    n := 0
+    (self untypedCondition: made) whileTrue: [n := n + 1]
+    (self untypedNegated: made) whileFalse: [n := n + 1]
+    self assert: made count equals: 2
+    self assert: n equals: 6
+
+  testArgumentExpression =>
+    made := Bt6751Tally spawn
+    ran := Bt6751Tally spawn
+    (self condition: Bt6751Tally spawn) whileTrue: (self body: made into: ran)
+    self assert: made count equals: 1
+    self assert: ran count equals: 3
+
+  writingLoop: condition =>
+    n := 0
+    condition whileTrue: [n := n + 1]
+    n
+
+  testRefusalNamesTheLoop =>
+    e := [self writingLoop: [:x | x]] on: RuntimeError do: [:ex | ex]
+    self assert: e kind equals: #stateful_block_dispatch
+    self assert: (e message includesSubstring: "'whileTrue:' loop")
+    self deny: (e message includesSubstring: "fold")
