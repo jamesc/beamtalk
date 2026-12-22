@@ -1363,10 +1363,10 @@ Producers record it under different `details` keys, checked in order:
 * `original_reason` — raw errors escaping a runtime-defined actor method or
   DNU handler (`beamtalk_actor`).
 
-Under the last three keys, a recorded value that is itself a Beamtalk exception (a `#beamtalk_error{}` or
-its wrapped map, e.g. `Error signal:` inside a runtime-defined actor method) is
-not a raw Erlang term, so it answers `nil`, as does an exception with no
-recorded term.
+Under the last three keys, a recorded value that is itself a Beamtalk exception
+(a `#beamtalk_error{}` or its wrapped map, e.g. `Error signal:` inside a
+runtime-defined actor method) is not a raw Erlang term, so it answers `nil`, as
+does an exception with no recorded term.
 """.
 -spec raw_reason(map()) -> term().
 raw_reason(#{?BT_START_CAUSE_KEY := Cause}) ->

@@ -71,8 +71,9 @@ TestCase subclass: SpawnFailureReasonTest
   // === The original error ===
   testReasonKeepsTheStackTraceOfTheRaise =>
     e := self raisedBy: [Bt6835CustomErrorStart spawn]
-    selectors := e reason stackTrace collect: [:frame | frame method]
-    self assert: (selectors includes: #open)
+    self assert: (e reason stackTrace first printString
+      includesSubstring: "Bt6835CustomErrorStart>>open"
+    )
 
   testReasonOfAnErrorFromACallToErlangIsTheException =>
     // The call out to Erlang already made an exception of the `badarg`.
@@ -136,7 +137,7 @@ TestCase subclass: SpawnFailureReasonTest
     pool stop
 
   testSupervisorInitialize =>
-    e := Bt3994FailingInitSup supervise error
+    e :: Dynamic := Bt3994FailingInitSup supervise error
     self assert: e reason message equals: "bt3994 initialize failed"
 
   // === Helpers ===
