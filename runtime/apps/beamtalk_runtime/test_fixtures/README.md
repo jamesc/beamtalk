@@ -212,7 +212,7 @@ reload in `tests/repl-protocol/cases/hot_reload_shape_hook.btscript`.
 A sibling of `shape_hook_cart.bt` whose `migrateFromV1:` always raises
 (`self error:`). Proves `maybe_apply_migration_hook/3` does not swallow a
 raising hook: it propagates through `code_change/3` into the existing
-BT-3534 suspend-on-failure path (`try_change_code/3`), leaving the actor
+BT-3534 suspend-on-failure path (`beamtalk_hot_reload:trigger_code_changes/2`), leaving the actor
 suspended with its state intact rather than resumed on top of a
 partially-migrated map.
 

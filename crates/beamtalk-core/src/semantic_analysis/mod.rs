@@ -1745,6 +1745,8 @@ fn run_class_aware_validators(
     validators::check_redundant_assignment(module, &mut result.diagnostics);
     // Warn on literal boolean conditions (always true / always false)
     validators::check_literal_boolean_condition(module, &mut result.diagnostics);
+    // BT-6751: a stored loop condition that reads a local the body assigns
+    validators::check_stored_loop_condition(module, &mut result.diagnostics);
     // Warn on redundant `super initialize` in Actor initialize methods (ADR 0078 Phase 2)
     validators::check_redundant_super_initialize(
         module,
