@@ -1,0 +1,13 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Fixture for spawn_failure_reason_test.bt (BT-6835): an `initialize` that raises an
+// `Error` subclass with a reason.
+
+Bt6835FailingStart subclass: Bt6835CustomErrorStart
+
+  class supervisionPolicy -> Symbol => #temporary
+
+  initialize => self open
+
+  open => Bt6835StartError signal: "cannot listen" reason: #eaddrinuse

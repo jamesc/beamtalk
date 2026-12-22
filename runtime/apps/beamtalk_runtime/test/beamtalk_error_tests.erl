@@ -897,3 +897,23 @@ raise_subclass_responsibility_class_side_test() ->
             <<"`withAll:` is abstract in Collection class: MyBag class must define it">>},
         Error#beamtalk_error.message
     ).
+
+%%% BT-6835: with_start_cause/2
+
+%% Only `Exception>>reason` answers the original error: message, hint and details
+%% are those of the error without it.
+with_start_cause_adds_only_the_reason_test() ->
+    Error = beamtalk_error:with_details(
+        beamtalk_error:new(instantiation_error, 'Counter', spawn, <<"spawn failed: boom">>),
+        #{reason => {boom, []}}
+    ),
+    Wrapped = beamtalk_exception_handler:wrap(Error),
+    WithCause = beamtalk_exception_handler:wrap(beamtalk_error:with_start_cause(Error, boom)),
+    ?assertEqual(boom, beamtalk_exception_handler:dispatch(reason, [], WithCause)),
+    [
+        ?assertEqual(
+            beamtalk_exception_handler:dispatch(Selector, [], Wrapped),
+            beamtalk_exception_handler:dispatch(Selector, [], WithCause)
+        )
+     || Selector <- [message, hint, details, kind, printString]
+    ].

@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Fixture for spawn_failure_reason_test.bt (BT-6835): an `initialize` that raises with
+// `self error:`.
+
+Bt6835FailingStart subclass: Bt6835PlainErrorStart
+
+  initialize => self error: "no such port"

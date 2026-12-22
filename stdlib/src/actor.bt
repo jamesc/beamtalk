@@ -37,6 +37,9 @@ Object subclass: Actor
   /// the *dynamic* dispatch path (workspace bindings, `perform:`), not the
   /// method actually invoked by those fast paths.
   ///
+  /// If `initialize` raises, `spawn` raises an `InstantiationError` whose
+  /// `reason` is the original error. This holds for every way to spawn.
+  ///
   /// ## Examples
   /// ```beamtalk
   /// c := Counter spawn

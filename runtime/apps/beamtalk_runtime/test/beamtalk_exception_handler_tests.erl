@@ -1993,3 +1993,45 @@ catch_signal(Fun) ->
     catch
         error:Wrapped -> Wrapped
     end.
+
+%%% ============================================================================
+%%% start_cause/1 (BT-6835): the original error in the reason of a failed start
+%%% ============================================================================
+
+start_cause_test_() ->
+    Stack = [{some_module, initialize, 2, [{file, "x.erl"}, {line, 1}]}],
+    Exception = beamtalk_exception_handler:wrap(
+        beamtalk_error:new(type_error, 'Counter', initialize)
+    ),
+    [
+        {Name, ?_assertEqual(Expected, beamtalk_exception_handler:start_cause(Reason))}
+     || {Name, Expected, Reason} <- [
+            {"an Erlang error of `initialize`", badarith, {error, badarith, Stack}},
+            {"an exit of `initialize`", bye, {exit, bye, Stack}},
+            {"a throw of `initialize`", {oops, 1}, {throw, {oops, 1}, Stack}},
+            {"an Erlang error of a callback", {badmatch, 1}, {{badmatch, 1}, Stack}},
+            {"an opaque stacktrace", badarith, {error, badarith, {1 bsl 200, true, []}}},
+            {"a plain reason", timeout, timeout},
+            {"a structured reason", Exception, maps:get(error, Exception)},
+            {"an exception object", Exception, Exception},
+            %% Not a stacktrace: the term itself is the reason.
+            {"a pair", {shutdown, [a, b]}, {shutdown, [a, b]}},
+            {"a pair with a list of nothing", {shutdown, []}, {shutdown, []}},
+            {"a triple", {failed, a, b}, {failed, a, b}}
+        ]
+    ].
+
+%% The exception object keeps where it was raised, as one caught by `on:do:` does.
+start_cause_keeps_the_stacktrace_of_an_exception_test() ->
+    Stack = [{some_module, initialize, 2, [{file, "x.erl"}, {line, 1}]}],
+    Error = beamtalk_error:new(type_error, 'Counter', initialize),
+    Exception = beamtalk_exception_handler:wrap(Error),
+    [
+        ?assertMatch(
+            #{error := Error, raw_stacktrace := [{some_module, initialize, 2, _}]},
+            beamtalk_exception_handler:start_cause(Reason)
+        )
+     || Reason <- [
+            {error, Exception, Stack}, {error, Error, Stack}, {Exception, Stack}, {Error, Stack}
+        ]
+    ].
