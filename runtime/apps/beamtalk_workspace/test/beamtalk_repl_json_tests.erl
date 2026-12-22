@@ -1182,6 +1182,68 @@ looping_value_object_print_string_is_bounded_test_() ->
             ]
         end}.
 
+%% BT-6809: an override may hide a field, so when it fails the value shows as
+%% `ClassName(...)`, and the reply says why.
+failed_override_shows_no_field_test_() ->
+    {setup,
+        fun() ->
+            beamtalk_test_boot:registry(),
+            [
+                beamtalk_test_class:start(Name, #{
+                    name => Name,
+                    module => Name,
+                    superclass => none,
+                    instance_methods => #{'printString' => #{block => Print, arity => 0}},
+                    class_methods => #{}
+                })
+             || {Name, Print} <- [
+                    {'BtJsonRaises', fun(_) -> error(boom) end},
+                    {'BtJsonLoops', fun(_) -> spin() end},
+                    {'BtJsonNotText', fun(_) -> 42 end},
+                    {'BtJsonFine', fun(_) -> {beamtalk_string, <<"fine">>} end}
+                ]
+            ]
+        end,
+        fun(Pids) -> [beamtalk_test_class:stop(Pid) || Pid <- Pids] end,
+        [
+            {atom_to_list(Class), fun() ->
+                Value = #{'$beamtalk_class' => Class, secret => {beamtalk_string, <<"s3cret">>}},
+                Label = <<(atom_to_binary(Class))/binary, "(...)">>,
+                {ok, Msg} = beamtalk_repl_protocol:decode_map(#{<<"op">> => <<"eval">>}),
+                [
+                    begin
+                        Reply = json:decode(
+                            beamtalk_repl_ops:encode({ok, Shown, <<>>, [<<"first">>]}, Msg)
+                        ),
+                        ?assertEqual(Expected, maps:get(<<"value">>, Reply)),
+                        [<<"first">>, Warning] = maps:get(<<"warnings">>, Reply),
+                        Prefix = <<"printString of ", (atom_to_binary(Class))/binary, " failed">>,
+                        ?assertEqual(0, element(1, binary:match(Warning, Prefix)))
+                    end
+                 || {Shown, Expected} <- [
+                        {Value, Label},
+                        {[Value, Value], [Label, Label]},
+                        {{Value}, <<"{", Label/binary, "}">>}
+                    ]
+                ]
+            end}
+         || Class <- ['BtJsonRaises', 'BtJsonLoops', 'BtJsonNotText']
+        ] ++
+            [
+                {"a printString that got no time is not said to have failed", fun() ->
+                    Loops = #{'$beamtalk_class' => 'BtJsonLoops'},
+                    Fine = #{'$beamtalk_class' => 'BtJsonFine'},
+                    %% Each one that loops spends half of what is left of the budget.
+                    Result = lists:duplicate(20, Loops) ++ [Fine],
+                    {Json, Warnings} = beamtalk_repl_json:term_to_json_with_warnings(Result),
+                    ?assertEqual(<<"BtJsonFine(...)">>, lists:last(Json)),
+                    ?assertMatch(
+                        [<<"printString of BtJsonFine was not run", _/binary>>],
+                        [W || W <- Warnings, binary:match(W, <<"BtJsonFine">>) =/= nomatch]
+                    )
+                end}
+            ]}.
+
 notify_spinner_worker() ->
     case whereis(spinner_collector) of
         undefined -> ok;
