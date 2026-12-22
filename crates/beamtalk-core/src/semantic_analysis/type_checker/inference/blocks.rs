@@ -1418,7 +1418,9 @@ impl TypeChecker {
             }
             // A `doesNotUnderstand:args:` override, own or inherited, does not
             // matter here: it answers only what no method does, so a method
-            // found below is the one that runs.
+            // found below is the one that runs. `infer_union_message_send`
+            // is more cautious about the return type: it answers `Dynamic`
+            // for such a member.
             let method_lookup = if is_class_side_send {
                 hierarchy.find_class_method(resolve_name, selector_name)
             } else {

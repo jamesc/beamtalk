@@ -5,6 +5,8 @@
 //! subclass of an override gets no "does not understand" hint (BT-6775).
 
 use super::common::*;
+use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
+use crate::semantic_analysis::receiver_knowledge::classify_receiver;
 
 const ROOTS: [&str; 3] = ["Value", "Object", "Actor"];
 
@@ -98,4 +100,27 @@ fn a_method_inherited_through_an_override_keeps_its_block_parameter_types() {
         "Leaf new visit: [:n | n zork]",
     );
     assert_eq!(dnu_count(&messages), 1, "{messages:?}");
+}
+
+/// The block parameters of a method found on a union member stay typed when the
+/// member inherits an override.
+#[test]
+fn a_union_member_inheriting_an_override_contributes_its_block_parameter_types() {
+    let messages = chain(
+        "Value",
+        "  doesNotUnderstand: selector args: arguments => 1\n\n  \
+         visit: block :: Block(Integer, Object) => block value: 1",
+        "Value subclass: Other\n  visit: block :: Block(Integer, Object) => block value: 2\n\n\
+         Value subclass: Probe\n  probe: u :: Leaf | Other => u visit: [:n | n zork]",
+    );
+    assert_eq!(dnu_count(&messages), 1, "{messages:?}");
+}
+
+/// `ProtoObject`'s own definition is the root default, so a receiver typed
+/// `ProtoObject` is fully known, like one typed `Object`.
+#[test]
+fn the_root_default_is_not_an_override() {
+    let hierarchy = ClassHierarchy::with_builtins();
+    assert!(!hierarchy.has_instance_dnu_override("ProtoObject"));
+    assert!(classify_receiver("ProtoObject", &hierarchy, false).is_closed_complete());
 }
