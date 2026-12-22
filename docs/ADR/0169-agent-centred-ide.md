@@ -196,6 +196,8 @@ Then it moves to `/`, and the old screens, their tests and their styles are dele
 
 ### What the trial must answer
 
+A first run with one agent is in [the evidence file](0169-agent-trial-evidence.md). It has not been worked into the decisions yet; two results there contradict provisional text.
+
 1. **Can the agent be kept from editing files itself?** Most agents have file and shell tools of their own, which bypass the ChangeLog. ACP does not say how to turn them off. Candidates: the agent's own settings (`ex_mcp`'s Claude adapter accepts `disallowed_tools`), or a read-only view of the project. If neither holds up, the IDE must detect and show edits made outside it.
 2. **Do agents try again** after a refusal that says approval is needed, or must the IDE send a follow-up message?
 3. **Can an agent be signed in on a server from a browser?**
