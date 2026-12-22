@@ -873,6 +873,15 @@ shared helpers:
   same name), `with_class/2`, `snapshot_instances/1` + `stop_instances_since/1`
   (stop actors a suite spawned through the evaluator), `beamtalk_test_proc`.
 
+#### The constructor sweep (ADR 0167 §4)
+
+`beamtalk_constructor_sweep` (in `beamtalk_test_support`) runs every class-side constructor that the compiler lets run in the caller, each in a fresh process, and fails when one leaves that process with a link, a port, a monitor or an ETS table. The failure names the class and selector. It reads the constructors from what the classes published, so a new one is swept without a change. `beamtalk_constructor_sweep_tests` sweeps the stdlib (`just test-runtime`), and `just test-examples` sweeps each example package after its tests.
+
+- **`{left, ...}`**: the constructor creates something tied to its process. If it is an entry of the allow-list (`RESOURCE_FREE_FFI` in `class_process_ffi_validators.rs`) that is wrong, remove the entry.
+- **`no_arguments`**: the constructor takes an argument the sweep does not know. Add a representative one to `arguments/2`; it is never skipped.
+
+User code is covered by the development check that codegen adds to these constructors in a build without `--optimize` (`beamtalk_constructor_check`; tests: `beamtalk_constructor_check_tests`).
+
 ### 5a. Model tests (ADR 0162, BT-6423)
 
 A model test generates a list of commands from a state machine, runs it against the real
@@ -3040,8 +3049,6 @@ generator coverage rather than adding a second generator elsewhere.
 **How a test is written:** compile the real module, stub only what it calls (`stubs/`), and assert the contract on the messages the owner sees, in arrival order. Concuerror does not support `process_info(Pid, parent)`; `build_jobs.sh` routes that one call through a shim in a *copy* of the module. `erlang:monitor/3` is unsupported too: `build_heir.sh` routes the heir's `gen_server:call` (BT-6417; OTP 28's `gen:call` uses `erlang:monitor/3`) through `cc_shim:call/2`. `build_stop.sh` routes the `sys:terminate/3` call of `beamtalk_stop` (BT-6415, `cc_stop_tests`) through `stubs/cc_sys.erl`. Concuerror also models `demonitor(Ref, [flush])` of a monitor on an already-dead pid as leaving the `noproc` `'DOWN'` behind, which the VM never does; `cc_stop_tests` lets exactly that one message through. The test-run stops test (BT-6416, `cc_stops_tests`: `cancel-tests` racing a run that registers late or finishes, 52 and 64 schedules) uses the real `beamtalk_repl_test_runs` and a *copy* of `beamtalk_repl_test_stops` with two edits: `gen_server:call/3` (it uses `monitor/3`) goes to `cc_shim:call/2`, and the self-re-arming sweep timer (an infinite schedule) is dropped. A test must fail when the contract is broken: before relying on one, break the code (swap two lines) and watch it fail.
 
 **What runs:** `interrupt_vs_finish` (the job interrupt, BT-6414) and four `beamtalk_local_pg` tests (BT-6418): a member joining twice while it is left, joining once while it is left, dying while a join and a leave for it are in flight, and a reader listing while it joins and dies. The `local_pg` tests run the real module over a real `pg` scope, on renamed copies of `gen_server`/`gen`/`pg` that `build_pg.sh` patches (Concuerror lacks `erlang:monitor/3`, `net_kernel:monitor_nodes` and `nodes()`). At every snapshot of the scope they check the join count, that the scope's monitors and its table agree (a member is listed exactly when it is monitored, so a handled `'DOWN'` leaves nothing listed and no monitor outlives the last group). They cannot wait for a dying member's `'DOWN'` to arrive: Concuerror starves a retry loop, so "the dead member is gone in the end" is not checked.
-
-`beamtalk_class_builder:start_or_update/2` against a removal or a kill of the same class (BT-6440, `cc_class_tests`: 13, 7 and 13 schedules, about 3 s each): the real builder over a *model* of `beamtalk_object_class:start/2`, `update_class/2` and a removal (`stubs/beamtalk_object_class.erl`, about 100 lines). The model is a class process that registers its name, then publishes its row, then answers; it takes the answers the real calls document. These tests therefore pin the builder's retry logic, not the real class process: the real `start/2`'s "an error leaves no class" is the model's assumption, covered by the EUnit tests. `build_class.sh DIR noretry` builds the pre-fix builder; all three fail on it.
 
 **Install:** `run.sh` clones Concuerror at a pinned commit into `runtime/_build/concuerror` (git-ignored) and builds it with the `erl` on `PATH` (the `.tool-versions` OTP). It is not in `rebar.config` or `rebar.lock`, so it is not a dependency of anything we build or ship. It was run on OTP 28, the lower bound of the supported window; it was not run on OTP 29.
 

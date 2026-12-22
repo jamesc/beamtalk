@@ -1151,7 +1151,7 @@ start_module_class(Name, Mod) ->
         fields => [],
         method_info => #{}
     }),
-    {ok, Pid} = beamtalk_class_builder:start_or_update(Name, #{
+    {ok, Pid} = beamtalk_class_registrar:register(Name, #{
         superclass => none,
         instance_methods => #{},
         class_methods => #{},
@@ -1180,6 +1180,34 @@ remove_from_system_of_a_down_class_test_() ->
             ?assertEqual(ok, beamtalk_class_restart_limit:check(Name)),
             %% The BEAM module is unloaded, as for a live class.
             ?assertNot(erlang:module_loaded(bt6480_down_remove))
+        end),
+        %% The registrar could not remove the row: the class stays whole, nothing is
+        %% unloaded or announced, and a second removal works.
+        ?_test(begin
+            Name = 'BT5940DownNotRemoved',
+            Mod = bt5940_down_not_removed,
+            make_down_class(Name, Mod),
+            ok = meck:new(beamtalk_object_class_teardown, [passthrough, no_link]),
+            Announced = count_class_removed(Name, fun() ->
+                try
+                    ok = meck:expect(
+                        beamtalk_object_class_teardown,
+                        remove_dead_class_registration,
+                        fun(_, _, _) -> {error, {registrar_down, killed}} end
+                    ),
+                    ?assertBtError(
+                        class_unavailable,
+                        beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Name)
+                    )
+                after
+                    meck:unload(beamtalk_object_class_teardown)
+                end
+            end),
+            ?assertEqual(0, Announced),
+            ?assert(erlang:module_loaded(Mod)),
+            ?assert(beamtalk_class_metadata:is_published(Name)),
+            ?assertEqual(nil, beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Name)),
+            ?assertNot(erlang:module_loaded(Mod))
         end),
         %% The instances of a down class outlive its process: they are stopped.
         ?_test(begin
@@ -1373,39 +1401,6 @@ remove_from_system_windows_test_() ->
                 end
             end),
             ?assertEqual(not_found, beamtalk_class_metadata:lookup_owner(Name)),
-            ?assertEqual(1, Removed),
-            beamtalk_test_module:unload(Mod)
-        end),
-        %% 3. Another teardown wins the claim on the row between this removal's look-ups and
-        %% its delete: this one removed nothing, so it announces nothing.
-        ?_test(begin
-            Name = 'BT6493LostClaim',
-            Mod = bt6493_lost_claim,
-            make_down_class(Name, Mod),
-            Removed = count_class_removed(Name, fun() ->
-                ok = meck:new(beamtalk_class_metadata, [passthrough, no_link]),
-                Counter = counters:new(1, []),
-                ok = meck:expect(beamtalk_class_metadata, delete_if_owner, fun(N, Owner) ->
-                    case counters:get(Counter, 1) of
-                        0 ->
-                            counters:add(Counter, 1, 1),
-                            ok = beamtalk_object_class_teardown:remove_dead_class_registration(
-                                N, Mod
-                            );
-                        _ ->
-                            ok
-                    end,
-                    meck:passthrough([N, Owner])
-                end),
-                try
-                    ?assertBtError(
-                        class_not_found,
-                        beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Name)
-                    )
-                after
-                    meck:unload(beamtalk_class_metadata)
-                end
-            end),
             ?assertEqual(1, Removed),
             beamtalk_test_module:unload(Mod)
         end),
@@ -2473,84 +2468,25 @@ classRenameTo_collision_refused_test_() ->
 %% `beamtalk_stdlib` in the dependency graph and has no stdlib classes
 %% registered to exercise that branch against.
 
-%% TOCTOU guard (review feedback on PR #3523): a target name registered
-%% AFTER `rename/2`'s own `whereis/1` pre-check would previously crash the
-%% class gen_server on the plain `true = erlang:register(...)` inside the
-%% `{rename_class, NewName}` handler. Simulated deterministically here by
-%% calling that handler directly (`gen_server:call/2`, bypassing `rename/2`'s
-%% pre-check entirely) against an already-registered target name — exactly
-%% the state a real race would leave the registry in by the time the
-%% handler runs. Asserts a clean `{error, {already_registered, _}}` reply,
-%% the process stays alive, and its identity rolls back to the OLD name
-%% rather than being left unreachable under either name.
-object_class_rename_class_rejects_toctou_collision_test_() ->
+%% A rename to a name that a class holds is refused, and changes nothing: the check and the
+%% move are one request to the registrar, so no class can take the name in between (the race
+%% of PR #3523). It does not wait for the class process, which is suspended here.
+object_class_rename_to_a_taken_name_test_() ->
     %% Own fixture (differs from the shared per-test setup): kept as {setup, ...}.
     {setup, fun setup/0, fun teardown/1, fun(_) ->
         {_ClassObj, Pid} = register_class('BT3278RenameToctouSource', #{}, #{}),
         {_ExistingObj, _ExistingPid} = register_class('BT3278RenameToctouExisting', #{}, #{}),
-        Reply = gen_server:call(Pid, {rename_class, 'BT3278RenameToctouExisting'}),
+        ok = sys:suspend(Pid),
+        Reply = beamtalk_object_class:rename(
+            'BT3278RenameToctouSource', 'BT3278RenameToctouExisting'
+        ),
+        ok = sys:resume(Pid),
         [
             ?_assertEqual({error, {already_registered, 'BT3278RenameToctouExisting'}}, Reply),
             ?_assert(erlang:is_process_alive(Pid)),
             ?_assertEqual('BT3278RenameToctouSource', gen_server:call(Pid, class_name)),
             ?_assertEqual(
                 Pid, beamtalk_class_registry:whereis_class('BT3278RenameToctouSource')
-            )
-        ]
-    end}.
-
-%% Closes the exact coverage gap the prior review round on PR #3523 flagged:
-%% the test above calls the `{rename_class, ...}` handler DIRECTLY, bypassing
-%% `beamtalk_object_class:rename/2`'s own `whereis/1` pre-check entirely — so
-%% it never exercised the bug that pre-check's caller actually had (`ok =
-%% gen_server:call(...)` badmatch-crashing on the handler's `{error, _}`
-%% reply, moving the crash one process further out instead of fixing it).
-%% This test goes through the real public `rename/2` API and forces the
-%% precise TOCTOU window deterministically via `sys:suspend/resume` (a
-%% standard technique for testing gen_server races without timing luck)
-%% rather than bypassing anything: `Pid` is suspended before `rename/2` is
-%% even called, so its `whereis/1` pre-check genuinely observes the target
-%% name as free and proceeds to the (now-blocked) `gen_server:call`; the
-%% colliding class is registered under that name while `Pid` is suspended;
-%% only then is `Pid` resumed, so the handler's own `erlang:register/2`
-%% genuinely loses the race `rename/2`'s pre-check could not have caught.
-object_class_rename_toctou_through_public_api_test_() ->
-    %% Own fixture (differs from the shared per-test setup): kept as {setup, ...}.
-    {setup, fun setup/0, fun teardown/1, fun(_) ->
-        {_ClassObj, Pid} = register_class('BT3278RenamePublicApiSource', #{}, #{}),
-        ok = sys:suspend(Pid),
-        Caller = self(),
-        _ = spawn(fun() ->
-            Result = beamtalk_object_class:rename(
-                'BT3278RenamePublicApiSource', 'BT3278RenamePublicApiExisting'
-            ),
-            Caller ! {rename_result, Result}
-        end),
-        %% `Pid` is suspended, so the spawned call's `whereis/1` pre-check
-        %% (unaffected by suspension — a registry lookup, not a message to
-        %% `Pid`) has already run once its `gen_server:call/2` request sits in
-        %% the suspended `Pid`'s mailbox; wait for exactly that.
-        ok = beamtalk_test_wait:until(fun() ->
-            {message_queue_len, N} = process_info(Pid, message_queue_len),
-            N >= 1
-        end),
-        {_ExistingObj, _ExistingPid} = register_class(
-            'BT3278RenamePublicApiExisting', #{}, #{}
-        ),
-        ok = sys:resume(Pid),
-        RenameResult =
-            receive
-                {rename_result, R} -> R
-            after 5000 -> timeout
-            end,
-        [
-            ?_assertEqual(
-                {error, {already_registered, 'BT3278RenamePublicApiExisting'}}, RenameResult
-            ),
-            ?_assert(erlang:is_process_alive(Pid)),
-            ?_assertEqual('BT3278RenamePublicApiSource', gen_server:call(Pid, class_name)),
-            ?_assertEqual(
-                Pid, beamtalk_class_registry:whereis_class('BT3278RenamePublicApiSource')
             )
         ]
     end}.

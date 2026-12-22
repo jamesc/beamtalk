@@ -1630,6 +1630,8 @@ Common uses:
 
     In the stdlib these are `Reference new`, `Random new`, `Queue new`, `List new:`, `Set new:`, `Array new:`, `Tuple new:` and `AtomicCounter new:`. A constructor that the compiler cannot prove only costs a message to the constructor owner.
 
+    **The development check.** The proof rests on a list that can be wrong, and code that a proven constructor reaches (the `asList` of its argument, or a field default of a `Value`) can still create something. So a build without `--optimize`, and a class compiled in the REPL's workspace, checks each constructor that runs in the caller, and a `Value`'s generated `new` whose field defaults run code. When one leaves a link, a port, a monitor or an ETS table with the calling process, a warning is logged with the class, the selector and what was left; in a workspace it is in `workspace.log`. The fix is the same as for `class-method-process-resource` below: create the resource in an Actor. `beamtalk release`, an escript and `--optimize` builds contain no check. Timers are not checked, and because the ETS count is of the whole node, a table made by another process at the same moment can make the check name a table that the caller already owned.
+
   **The constructor owner (ADR 0167 §4).** Every other user-written `new`, `new:`, `startLink` or `startLink:` runs in a process that the class gets the first time one of them runs, one per class. That process owns what the constructor creates, so an ETS table, a port or a linked process outlives the caller:
     - The owner lives until the class is removed (or the node stops); removing the class stops it and deletes the ETS tables its constructors made. A reload or a redefinition keeps it, and the next constructor runs the new code. A rename takes it along to the new name.
     - An error in a constructor is raised in the caller, and the owner goes on. A linked process that exits is logged and does not stop it.
@@ -6788,7 +6790,7 @@ name is resolved in this order:
    `ClassBuilder` class) reads the same way: the kill removes the class and the rename
    record that led to it (BT-6559).
 
-**Known gap (BT-6561).** A `ClassBuilder` subclass define waits for a rename of its superclass that is in progress and then names the renamed class. A define that read the old superclass name in the instant before the rename began, and finishes just after the rename, can still name the old superclass; if another class later takes that name, the subclass inherits from it. Define the subclass again after the rename to fix it.
+A subclass that is defined while its superclass is being renamed becomes a subclass of the renamed class.
 
 Because dispatch always walks the class chain live (ADR 0032 — no flattened
 method-table cache), removing an overriding method instantly re-exposes

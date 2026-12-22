@@ -55,6 +55,7 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     get_method_return_type/2,
     get_class_method_return_type/2,
     restart_class/1,
+    is_gone_without_module/1,
     ensure_class/1,
     ensure_available/1,
     raise_if_down/1,
@@ -83,12 +84,8 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     rename_wait_deadline/0,
     rename_in_flight/1,
     record_rename/2,
-    record_rename/3,
-    move_renames/3,
-    renames_leading_to/1,
     current_name/1,
-    forget_rename_from/2,
-    record_rename_from/4,
+    forget_renames_from/1,
     loaded_class_entries/0,
     meta_backing_module/1,
     ensure_static_call_keys_table/0,
@@ -103,7 +100,6 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     prune_dead_class_pids/1,
     %% No production caller (BT-6486: an in-place rename moves the rows it snapshotted).
     rename_class_pids/2,
-    repoint_renames/2,
     %% No production caller; definitions are test-only too (BT-4903).
     loaded_class_names/0,
     drain_class_warnings_by_qualified_names/1
@@ -126,8 +122,7 @@ Extracted from `beamtalk_object_class` for single-responsibility.
 
 -doc """
 Look up a class's process by its registered name. This is the raw process lookup: it
-sees a first start from before `init/1` runs, which readers by name treat as no class
-until the start is acknowledged (BT-6484). Ask `ensure_class/1` whether a class exists.
+sees a new class just before its row is there, which readers by name treat as no class. Ask `ensure_class/1` whether a class exists.
 """.
 -spec whereis_class(class_name()) -> pid() | undefined.
 whereis_class(ClassName) ->
@@ -151,29 +146,21 @@ a teardown, a wait for registration.
 A kill is not a removal (BT-6467). A class that is killed while this runs is
 restarting, not gone, so it answers the restarted process, never `undefined`.
 A restart that another caller (the monitor's eager restart, another lookup) has
-in flight is waited for: the starts queue on `beamtalk_class_sup`, and the later
+in flight is waited for: the starts queue on `beamtalk_class_registrar`, and the later
 one finds the class registered. A restart of this call's own that is killed
-during `init/1` is attempted again. Every attempt spends a slot of the restart
+at once is attempted again. Every attempt spends a slot of the restart
 limit, and at most `max` kills are retried: once the limit is spent the class is
 down (BT-6442) and this answers `undefined`, which `recover_class/1` reports as the
 restart-limit error. A class still killed as fast as it restarts after `max`
 retries answers `undefined` too (`recover_class/1`: `{error, killed}`).
 
 A read-only caller (REPL completion, browse, docs) restarts a crashed class too,
-and spends a slot of the restart limit the first time it does; a class whose
-`init/1` always crashes stops being tried once the limit is spent.
+and spends a slot of the restart limit the first time it does; a class that
+always crashes stops being tried once the limit is spent.
 
-A class whose first start has not returned does not exist yet (BT-6484). A define
-(`beamtalk_object_class:start/2`) registers the name before `init/1` runs, but the
-class is acknowledged only once its `init/1` has returned, by `start/2` when it has
-`{ok, Pid}` back or by the class process itself
-(`beamtalk_class_metadata:is_acknowledged/1`). Until then this answers `undefined`
-at once, without waiting: the define is not linearized yet, and the answer is that
-of a read before the define. A kill inside that `init/1`, which makes
-`beamtalk_class_builder:start_or_update/2` start the class again, is then never seen
-by a reader: kill-then-define holds for readers too. A restart of a class that
-existed stays visible while its `init/1` runs (BT-6467): its row is acknowledged,
-and nothing clears the mark.
+A class exists once its row is there (`beamtalk_class_metadata:is_published/1`): a define that
+has registered the name and not yet written the row answers `undefined` at once, as before
+the define. A restart of a class that existed stays visible throughout (BT-6467).
 """.
 -spec ensure_class(class_name()) -> pid() | undefined.
 ensure_class(ClassName) ->
@@ -285,11 +272,9 @@ raise_if_down(ClassName, Selector) ->
 `ensure_class/1` with the reason.
 
 Returns `{ok, Pid}` for a live or restarted class; `{error, not_registered}` when
-there is no class of that name (no metadata row, or a first start not yet
-acknowledged, BT-6484); `{error, in_class_process}`
+there is no class of that name (no metadata row); `{error, in_class_process}`
 when the caller is itself a class process and the class is down (a class process
-must not start a class: `beamtalk_class_sup:start_child/2` blocks the supervisor
-for the whole of the new class's `init/1`, which can call back); 
+starts no class);
 `{error, unregistered_alive}` when a live process still owns the class's row but
 holds no registered name and no rename of the class is in flight (not a crash), or when a
 rename is still in flight after the wait below; or the
@@ -306,7 +291,7 @@ A kill that overlaps the call never makes it answer an error for a class that
 still exists (BT-6467). A restart that registers while the row is checked is
 answered (the row's new owner is that restart, not a rename), and a row owner
 killed while it is checked is recovered from. A restart of this call's own that is
-killed during `init/1` (`{error, killed}`) is attempted again, the kills counted
+killed at once (`{error, killed}`) is attempted again, the kills counted
 together at most `max` times (`beamtalk_class_restart_limit:limit/0`). Each attempt
 spends a slot of the limit, so the retries normally end in the restart-limit error:
 the class is down. If the kills were more than the limit counts (row owners killed
@@ -323,10 +308,10 @@ recover_class(ClassName) ->
 
 -spec recover_class(class_name(), wait_mode()) -> {ok, pid()} | {error, term()}.
 recover_class(ClassName, Mode) ->
-    %% BT-6570: a live, acknowledged class (every send's common case) answers
+    %% BT-6570: a live class (every send's common case) answers
     %% without reading the restart limit, whose `application:get_env/2` was the
     %% largest single cost of a `super` send. Only a recovery needs it.
-    case beamtalk_class_metadata:is_acknowledged(ClassName) of
+    case beamtalk_class_metadata:is_published(ClassName) of
         false ->
             {error, not_registered};
         true ->
@@ -341,16 +326,6 @@ recover_class(ClassName, Mode) ->
 
 -spec recover_class(class_name(), non_neg_integer(), wait_mode()) -> {ok, pid()} | {error, term()}.
 recover_class(ClassName, KilledLeft, Mode) ->
-    %% BT-6484: a first start not yet acknowledged is no class, whether its process is
-    %% inside `init/1` or was killed there (no row is an unacknowledged row too).
-    case beamtalk_class_metadata:is_acknowledged(ClassName) of
-        false -> {error, not_registered};
-        true -> recover_acknowledged(ClassName, KilledLeft, Mode)
-    end.
-
--spec recover_acknowledged(class_name(), non_neg_integer(), wait_mode()) ->
-    {ok, pid()} | {error, term()}.
-recover_acknowledged(ClassName, KilledLeft, Mode) ->
     case whereis_class(ClassName) of
         Pid when is_pid(Pid) ->
             {ok, Pid};
@@ -425,10 +400,7 @@ wait (one second, monotonic): `ok` at once when there is none, `ok` once it has 
 `{error, timeout}`. A rename has finished when the class holds its new name, the new name's
 row is published and the old name's row and records are settled (`clear_renaming/2`).
 
-A reader that finds the class alive and nameless waits here (BT-6501), and so does the
-starter of a first start of the old name (BT-6520, `beamtalk_object_class:start/2`): the
-start can register the name the rename has released, and its define must answer after the
-rename, not inside it. The starter waits outside the class supervisor, never in `init/1`.
+A reader that finds the class alive and nameless waits here (BT-6501).
 """.
 -spec await_rename(class_name()) -> ok | {error, timeout}.
 await_rename(ClassName) ->
@@ -450,8 +422,8 @@ await_rename(ClassName, Deadline) ->
 rename_wait_deadline() ->
     erlang:monotonic_time(millisecond) + ?RENAME_WAIT_MS.
 
-%% BT-6467: a kill is not a removal. A restart killed during its `init/1` leaves the
-%% class's row (`beamtalk_object_class:restart/2` keeps it), so the class still
+%% BT-6467: a kill is not a removal. A restart that is killed leaves the
+%% class's row, so the class still
 %% exists: recover it again, from the top, so that a restart someone else has
 %% registered meanwhile is answered and a removal that began meanwhile is seen. Each
 %% killed attempt has spent a slot of the restart limit (`start_restarted_class_1/4`
@@ -496,7 +468,7 @@ owner_alive(ClassName) ->
         not_found -> false
     end.
 
-%% Only a class gen_server is in the pid reverse index (`init/1` records it).
+%% Only a class gen_server is in the pid reverse index (the registrar records it).
 %% A supervisor running a `withClassMethod:` factory is not a class process
 %% and may restart a class like any caller.
 -spec in_class_process() -> boolean().
@@ -528,8 +500,8 @@ filtered out. Returns [] if the metadata table does not exist.
 Sends no messages to local class processes (BT-3820): name and module come from the
 metadata ETS rows (`class_name_safe/1`, `module_name_safe/1`), and a dead local
 pid is dropped with `is_process_alive/1`. Only local, fully registered classes are
-returned for local members (a class still inside `init/1` is skipped until it
-finishes registering). `all_classes/0` lists this node's classes only, so no
+returned for local members (a class that is being defined is skipped until it
+has a row). `all_classes/0` lists this node's classes only, so no
 remote class is ever resolved (BT-5192). This upholds the class-process
 invariant (a class process never makes a blocking call into another class
 process while handling a call); this function runs inside class handlers
@@ -561,9 +533,8 @@ live_class_entries() ->
 %% skipped when:
 %%   * dead, including one killed untrappably whose reverse-index row survives
 %%     for auto-restart recovery;
-%%   * inside `beamtalk_object_class:init/1`'s window before `record_class_pid/2`
-%%     (the metadata row is published whole, by `beamtalk_class_publish:
-%%     publish_class/5`) -- it appears once registration completes.
+%%   * started, and not yet recorded by the registrar (`record_class_pid/2`) or without a
+%%     row -- it appears once the row is there.
 %% Liveness is best-effort: a class that dies right after the check is still
 %% reported, exactly as a class dying right after the old call-based read.
 %%
@@ -678,8 +649,8 @@ backing_module(ClassName) ->
 
 -doc """
 The class name in the name `ClassPid` is registered under (the inverse of
-`registry_name/1`), `unknown` when it holds none. For a class that is still inside its
-`init/1`, which `class_name_for_pid/1` does not know yet and which answers no call.
+`registry_name/1`), `unknown` when it holds none. For a class that has just
+started, which `class_name_for_pid/1` does not know yet.
 """.
 -spec registered_class_name(pid()) -> class_name() | unknown.
 registered_class_name(ClassPid) ->
@@ -1062,17 +1033,11 @@ Walked with `beamtalk_hierarchy:walk_or_warn/4`, bounded by
 the metadata answers `false` (with a warning) rather than looping forever on
 a hot dispatch path.
 
-A class whose first start has not returned (BT-6484, BT-6496,
-`beamtalk_class_metadata:visible_superclass/1`) ends the walk as a missing class does, so
-`inherits_from/2` answers `false` through it, even when it is `Ancestor`.
 """.
 -spec inherits_from(class_name() | none, class_name()) -> boolean().
 inherits_from(ClassName, Ancestor) ->
     Step = fun(Name, _Depth) ->
-        case beamtalk_class_metadata:visible_superclass(Name) of
-            %% BT-6496: a class whose first start has not returned is not on the chain
-            %% yet, so the walk ends there as at a class that is not there.
-            hidden -> not_found;
+        case beamtalk_class_metadata:lookup_superclass(Name) of
             _ when Name =:= Ancestor -> {found, true};
             {ok, Super} -> {next, Super};
             not_found -> not_found
@@ -1103,7 +1068,7 @@ subclasses. Returns sorted atom list for deterministic output.
 Each class is visited once, so a superclass cycle in the metadata (nothing
 stops a reload from re-parenting a class under its own descendant)
 terminates instead of looping forever. That matters because the walk also
-runs inside a class gen_server, from the reload-time stale-verdict warning
+runs inside the registrar, from the reload-time stale-verdict warning
 (BT-4126).
 """.
 -spec all_subclasses(class_name()) -> [class_name()].
@@ -1240,8 +1205,7 @@ clear_renaming(ClassName, Pid) ->
 
 -doc """
 Whether a rename of `ClassName` is in flight (`mark_renaming/2`, by a live process). Never
-blocks: a first start's `beamtalk_object_class:init/1` asks it, and refuses to publish while
-it is true, so the starter waits for the rename outside the class supervisor (BT-6520).
+blocks.
 """.
 -spec rename_in_flight(class_name()) -> boolean().
 rename_in_flight(ClassName) ->
@@ -1264,58 +1228,24 @@ renamer(ClassName) ->
 -doc """
 Record a class pid→classname mapping.
 
-Called from `beamtalk_object_class:init/1` after the class process starts.
+Called by `beamtalk_class_registrar` before it publishes the class's row.
 """.
 -spec record_class_pid(pid(), class_name()) -> ok.
 record_class_pid(Pid, ClassName) ->
     ensure_pid_table(),
     ets:insert(beamtalk_class_pids, {Pid, ClassName}),
-    %% A class now holds the name, so a rename away from it is history: the name stands
-    %% for this class (step 1 of `current_name/1`), and a record left behind would
-    %% resurrect the renamed class once this one is removed. Not yet for a first start
-    %% that is not acknowledged (BT-6512): it holds the name for no reader yet, so a class
-    %% object held under the name still follows the record, and the acknowledgement drops
-    %% it (`beamtalk_object_class`). A start killed before then leaves it. Every record goes,
-    %% the class's own included: this runs in the class process, so none of its renames is
-    %% recorded yet, and a record from the name to where it was renamed before (a rename
-    %% back) would become a self-loop when the rename moves it (`move_renames/3`).
-    case beamtalk_class_metadata:acknowledged_owner(ClassName) of
-        {ok, _} -> drop_renames_from(ClassName);
-        not_found -> ok
-    end.
-
--spec drop_renames_from(class_name()) -> ok.
-drop_renames_from(ClassName) ->
-    try ets:delete(beamtalk_class_renames, ClassName) of
-        true -> ok
-    catch
-        error:badarg -> ok
-    end.
+    ok.
 
 -doc """
-Drop the rename record that leads away from `ClassName` (BT-6479, BT-6512): the class
-`Holder` holds the name now, for every reader, so a record of an earlier class's rename
-away from it is history. `beamtalk_object_class` calls it for a first start when its
-acknowledgement makes it visible, and `record_rename_from/4` for a class that took the name
-inside a rename. (`record_class_pid/2`, in the class's own process, drops every record.)
-
-A record whose target `Holder` owns is kept: it is `Holder`'s own rename away from the name.
-The starter of a first start drops after the acknowledgement, from another process, and the
-class, visible from the acknowledgement, can be renamed before that drop runs.
+Drop the rename records that lead away from `ClassName`: a class holds the name now
+(`beamtalk_class_registrar` calls this once its row is there), so an earlier class's rename
+away from it is history. A record left behind would lead an object of this class to the
+renamed one once this class is removed.
 """.
--spec forget_rename_from(class_name(), pid()) -> ok.
-forget_rename_from(ClassName, Holder) ->
-    try ets:lookup(beamtalk_class_renames, ClassName) of
-        Records ->
-            lists:foreach(
-                fun({_, Target, _Token} = Record) ->
-                    case beamtalk_class_metadata:lookup_owner(Target) of
-                        {ok, Holder} -> ok;
-                        _ -> ets:delete_object(beamtalk_class_renames, Record)
-                    end
-                end,
-                Records
-            )
+-spec forget_renames_from(class_name()) -> ok.
+forget_renames_from(ClassName) ->
+    try ets:delete(beamtalk_class_renames, ClassName) of
+        true -> ok
     catch
         error:badarg -> ok
     end.
@@ -1530,11 +1460,11 @@ forget_dead_incarnations(ClassName) ->
 %% old process of an ordinary rename drops nothing a chain still needs.
 -spec forget_renames_to(class_name()) -> ok.
 forget_renames_to(ClassName) ->
-    %% Skipped while another live process holds the name: a caller-side teardown can run after a
-    %% class was renamed to `ClassName` (or defined under it), and the records that now lead
-    %% to that live class must stay. The dying class's own process (`self()`) does not count.
+    %% Skipped while a live process holds the name: a removal can finish after a class was
+    %% renamed to `ClassName` (or defined under it), and the records that now lead to that
+    %% live class must stay.
     case whereis_class(ClassName) of
-        Holder when is_pid(Holder), Holder =/= self() ->
+        Holder when is_pid(Holder) ->
             ok;
         _ ->
             try
@@ -1593,17 +1523,6 @@ move_class_pids(Pids, OldName, NewName) ->
         error:badarg -> ok
     end.
 
--ifdef(TEST).
--doc """
-Records that lead to `OldName` now lead to `NewName`, so a chain survives the old name's
-removal (`forget_renames_to/1`). Test-only. An in-place rename does not call it:
-it moves the records it snapshotted before it released its old name (`move_renames/3`, BT-6486).
-""".
--spec repoint_renames(class_name(), class_name()) -> ok.
-repoint_renames(OldName, NewName) ->
-    move_renames(renames_leading_to(OldName), OldName, NewName).
--endif.
-
 %% The records are the caller's snapshot (`renames_leading_to/1`), not read here.
 -spec move_renames([rename_ref()], class_name(), class_name()) -> ok.
 move_renames(Refs, OldName, NewName) ->
@@ -1620,9 +1539,7 @@ move_renames(Refs, OldName, NewName) ->
     ok.
 
 -doc """
-The names whose rename record leads to `Name` (BT-6486). A rename in place takes this
-before it releases its old name and repoints exactly these, so a record another rename writes
-in between (a class renamed to `Name` once it is free) is not moved with it.
+The names whose rename record leads to `Name` (BT-6486).
 """.
 -spec renames_leading_to(class_name()) -> [rename_ref()].
 renames_leading_to(Name) ->
@@ -1632,71 +1549,26 @@ renames_leading_to(Name) ->
 -doc """
 Record that the class named `OldName` is now named `NewName` (BT-6479), keyed by the
 old name so a class object that holds `OldName` can follow the rename. Written by both
-renames, in place (`beamtalk_object_class` `rename_class`) and by a new process
-(`beamtalk_class_refactor:classRenameTo/3`). Dropped when a class registers `OldName`
-again (`record_class_pid/2`).
+renames, in place (`beamtalk_class_registrar:rename/2`) and by a new process
+(`beamtalk_class_refactor:classRenameTo/3`). Dropped when a class is defined as `OldName`
+again (`forget_renames_from/1`).
 """.
 -spec record_rename(class_name(), class_name()) -> ok.
-record_rename(OldName, NewName) ->
-    record_rename(OldName, NewName, renames_leading_to(OldName)).
-
--doc """
-`record_rename/2` for the records `Leading` (`renames_leading_to/1`, taken by the caller
-before it released `OldName`).
-""".
--spec record_rename(class_name(), class_name(), [rename_ref()]) -> ok.
-record_rename(OldName, NewName, Leading) when OldName =/= NewName ->
-    ok = move_renames(Leading, OldName, NewName),
+record_rename(OldName, NewName) when OldName =/= NewName ->
+    ok = move_renames(renames_leading_to(OldName), OldName, NewName),
     ets:insert(beamtalk_class_renames, {OldName, NewName, erlang:unique_integer([monotonic])}),
     ok;
-record_rename(Name, Name, _Leading) ->
+record_rename(Name, Name) ->
     ok.
-
--doc """
-Record, for a rename in place by the class process `Renamer`, that `OldName` now leads to
-`NewName` (BT-6479), with the records `Leading` that led to `OldName` (`record_rename/3`).
-
-Not when another class holds `OldName` for readers since the rename released it: a record
-from `OldName` would then outlive that class and lead its old objects here. Only those
-records move on to `NewName` (`move_renames/3`). A class holds the name when it owns an
-acknowledged row (BT-6512), not when it has only registered the name: a define's first
-start that took the name inside the rename holds it for no reader until it is
-acknowledged, so the record is written, and the acknowledgement drops it
-(`forget_rename_from/2`). An acknowledgement that lands between the check
-and the insert has already run its drop, so the check is made again after the insert.
-""".
--spec record_rename_from(class_name(), class_name(), [rename_ref()], pid()) -> ok.
-record_rename_from(OldName, NewName, Leading, Renamer) ->
-    case held_by_another(OldName, Renamer) of
-        {true, _Holder} ->
-            move_renames(Leading, OldName, NewName);
-        false ->
-            ok = record_rename(OldName, NewName, Leading),
-            case held_by_another(OldName, Renamer) of
-                {true, Holder} -> forget_rename_from(OldName, Holder);
-                false -> ok
-            end
-    end.
-
-%% Whether a class other than `Renamer` holds `Name` for readers (`holds_name/1`): it owns
-%% the row, and the row is acknowledged.
--spec held_by_another(class_name(), pid()) -> {true, pid()} | false.
-held_by_another(Name, Renamer) ->
-    case beamtalk_class_metadata:acknowledged_owner(Name) of
-        {ok, Renamer} -> false;
-        {ok, Holder} -> {true, Holder};
-        not_found -> false
-    end.
 
 -doc """
 The name a class object that holds `HeldName` stands for now (BT-6479), or `not_found`.
 
 A class object stands for its name, and follows a rename:
 
-1. a class holds `HeldName` (an acknowledged row: a registered process, a class that is
-   down, or a row not yet unregistered by an in-flight rename; not a first start whose
-   define has not returned, BT-6512): `HeldName`. A different class defined under the old
-   name after a rename wins here, once its define is acknowledged;
+1. a class holds `HeldName` (it has a row: a registered process, a class that is
+   down, or a class that an in-flight rename has not moved yet): `HeldName`. A different class
+   defined under the old name after a rename wins here, once its row is there (BT-6512);
 2. else the rename record leads from `HeldName` to the class's current name (a chain of
    renames is followed; the end must hold a class);
 3. else `not_found`, which a read answers empty and an edit raises as `class_not_found`.
@@ -1714,7 +1586,7 @@ current_name(HeldName) ->
     {ok, class_name()} | not_found.
 follow_rename(Name, _Held, Depth) when Depth > ?MAX_RENAME_HOPS ->
     %% A cycle cannot be recorded (a class that takes a name drops the record from it:
-    %% `record_class_pid/2`, or the acknowledgement of a first start, `forget_rename_from/2`),
+    %% `forget_renames_from/1`),
     %% so this is a backstop, not a path.
     ?LOG_WARNING("Rename record chain too long", #{
         class => Name, domain => [beamtalk, runtime]
@@ -1731,13 +1603,13 @@ follow_rename(Name, Held, Depth) ->
             end
     end.
 
-%% A class holds a name for a reader when it has a row that is acknowledged (BT-6512): a
+%% A class holds a name for a reader when it has a row (BT-6512): a
 %% class that is live, restarting, down, or being renamed away (its row stays until the new
-%% name's is in place). A first start that is not yet acknowledged holds it for no reader
-%% (BT-6484): its define is not linearized, so the name answers as before it, by the record.
+%% name's is in place). A define that has not published its row yet holds it for no reader: the
+%% name answers as before the define, by the record.
 -spec holds_name(class_name()) -> boolean().
 holds_name(Name) ->
-    beamtalk_class_metadata:is_acknowledged(Name).
+    beamtalk_class_metadata:is_published(Name).
 
 -spec rename_target(class_name()) -> {ok, class_name()} | not_found.
 rename_target(Name) ->
@@ -1767,8 +1639,7 @@ loaded_class_names() ->
 Return the live `{ClassName, Pid}` pairs of every loaded class: the owners of
 the class-metadata rows (`beamtalk_class_metadata:owners/0`) that are also
 registered class processes (`class_name_for_pid/1` names the same class, which
-`beamtalk_object_class:init/1` records once the class is fully registered; a
-row written by anything else, or by a class still inside `init/1`, is not a
+`beamtalk_class_registrar` records; a row written by anything else is not a
 loaded class). One ETS scan with a local `is_process_alive/1` and an ETS lookup
 per row, and no gen_server hop. `beamtalk_xref:loaded_unindexed_classes/0` uses
 the pids to interrogate only the (typically empty) loaded-but-unindexed set.
@@ -1791,7 +1662,7 @@ Extract the native backing-module atom from a class's `__beamtalk_meta/0` map
 key, or a non-atom / `undefined` / `none` value).
 
 Single authority for this guard: the write side
-(`beamtalk_object_class:init/1` and `apply_class_info/2`, which already hold
+(`beamtalk_class_publish:publish_class/5`, whose caller already holds
 the class's `Meta` map) and the read side
 (`beamtalk_repl_ops_browse_native:delegate_rows_for_class_name/2`, which re-derives
 one class's backing module for its per-class isolation check) both call this
@@ -1864,53 +1735,43 @@ restart_class(ClassName) ->
             end
     end.
 
-%% BT-4646: a crashed module-less class is removed, not restarted. A live
-%% process under the name (a concurrent restart or redefinition) wins.
+-doc """
+Whether the process of `ClassName` has died and there is no module code to restart it from, with
+the module its row names. Loads nothing: the caller can be inside a module's `on_load`.
+""".
+-spec is_gone_without_module(class_name()) -> {true, module()} | false.
+is_gone_without_module(ClassName) ->
+    maybe
+        {ok, Owner} ?= beamtalk_class_metadata:lookup_owner(ClassName),
+        false ?= is_process_alive(Owner),
+        {ok, Module} ?= beamtalk_class_metadata:lookup_module(ClassName),
+        not_available ?= beamtalk_class_metadata:read_meta(Module),
+        non_existing ?= code:which(Module),
+        {true, Module}
+    else
+        _ -> false
+    end.
+
+%% BT-4646: a crashed module-less class is removed, not restarted. Of the callers that reach
+%% here for one crash (the eager monitor restart, a lazy recovery), the one whose removal the
+%% registrar ran first announces it.
 -spec remove_module_less_class(class_name(), module()) -> {ok, pid()} | {error, term()}.
 remove_module_less_class(ClassName, Module) ->
-    %% Serialised per class and re-checked under the lock: the eager monitor
-    %% restart and a lazy-recovery caller can both reach here for one crash,
-    %% and `ClassRemoved` must be announced exactly once. The loser finds the
-    %% metadata row gone. The lock is the node-local FIFO mutex with a bounded
-    %% wait (BT-3994), not `global:trans/4`: one caller is the class monitor.
-    Locked = beamtalk_fifo_lock:with_lock(
-        {remove_module_less_class, ClassName},
-        5000,
-        fun() ->
-            case whereis_class(ClassName) of
-                Pid when is_pid(Pid) ->
-                    {ok, Pid};
-                undefined ->
-                    case beamtalk_class_metadata:lookup_module(ClassName) of
-                        not_found ->
-                            {error, {no_module_for_class, ClassName}};
-                        {ok, _} ->
-                            ?LOG_WARNING(
-                                "Class process for module-less class '~p' crashed; it "
-                                "cannot be restarted and was removed",
-                                [ClassName],
-                                #{
-                                    class => ClassName,
-                                    module => Module,
-                                    domain => [beamtalk, runtime]
-                                }
-                            ),
-                            case
-                                beamtalk_object_class_teardown:remove_dead_class_registration(
-                                    ClassName, Module
-                                )
-                            of
-                                ok -> {error, {module_less_class_removed, ClassName}};
-                                gone -> {error, {module_less_class_removed, ClassName}};
-                                {alive, NewPid} -> {ok, NewPid}
-                            end
-                    end
-            end
-        end
-    ),
-    case Locked of
-        {ok, Result} -> Result;
-        {error, LockReason} -> {error, {remove_lock_unavailable, ClassName, LockReason}}
+    case beamtalk_object_class_teardown:remove_dead_class_registration(ClassName, Module) of
+        ok ->
+            ?LOG_WARNING(
+                "Class process for module-less class '~p' crashed; it "
+                "cannot be restarted and was removed",
+                [ClassName],
+                #{class => ClassName, module => Module, domain => [beamtalk, runtime]}
+            ),
+            {error, {module_less_class_removed, ClassName}};
+        gone ->
+            {error, {module_less_class_removed, ClassName}};
+        {alive, Pid} ->
+            {ok, Pid};
+        {error, _} = Failed ->
+            Failed
     end.
 
 -spec restart_compiled_class(
@@ -1938,10 +1799,13 @@ restart_compiled_class(ClassName, Module, Superclass, Meta, Generation) ->
     prune_dead_class_pids(ClassName),
     %% BT-6250: one limit for every caller. A class already restarted by a
     %% concurrent caller is returned and spends no slot (`start_restarted_class/3`).
-    case whereis_class(ClassName) of
-        Pid when is_pid(Pid) ->
-            {ok, Pid};
-        undefined ->
+    %% The row names the process once the restart is complete. Before that, the registrar is
+    %% still at it, or was killed at it; asked again, it completes the restart.
+    Restarted = whereis_class(ClassName),
+    case beamtalk_class_metadata:lookup_owner(ClassName) of
+        {ok, Restarted} ->
+            {ok, Restarted};
+        _ ->
             case beamtalk_class_restart_limit:check(ClassName) of
                 ok -> start_restarted_class(ClassName, Module, ClassInfo, Generation);
                 {error, _} = LimitErr -> LimitErr
@@ -2020,8 +1884,8 @@ log_restarted_class(ClassName, Module, NewPid) ->
 
 %% BT-6427: a restart that finished while the class was removed must not
 %% leave it live. Unwatch it (the restarted class is on the class monitor) and
-%% stop it; its `terminate/2` drops the metadata and index rows it just wrote.
-%% Its `init/1` also registered the derived registries (xref, compiler cache,
+%% stop it; its `terminate/2` has the registrar drop the metadata and index rows.
+%% The start also registered the derived registries (xref, compiler cache,
 %% protocol index) after the removal's own purge ran, and `terminate/2` does not
 %% purge them, so the purge runs again here (idempotent) once nothing holds the
 %% name. The slot of the restart limit a stopped restart spent goes with the class's

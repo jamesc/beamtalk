@@ -87,7 +87,7 @@ start_actor(#send{selector = Selector} = Send) ->
     ClassName = started_class(Send),
     {ClassName, start_actor(ClassName, settled_generation(ClassName, Selector), Send)}.
 
-%% The name of the class, once its first start has returned.
+%% The name of the class, once it is published.
 -spec started_class(#send{}) -> atom().
 started_class(#send{class_pid = ClassPid, selector = Selector, wait = Wait}) ->
     case beamtalk_class_dispatch:started_class_name(ClassPid, Selector, Wait) of

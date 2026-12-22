@@ -1512,8 +1512,8 @@ so it must not reach `code_server` for a class that is already known
    package class (`bt@catalina@handler_result`), a workspace class
    (`bt@point`) or a module-less builder class — has no stdlib dispatch
    module, so the answer is `undefined` without probing the code path.
-   That row is written by the class gen_server at `init/1` and on every
-   hot reload (`publish/3`) and removed in `terminate/2`, so this is
+   That row is written by `beamtalk_class_registrar` at registration and on every
+   hot reload, and removed with the class, so this is
    not a cache that can go stale on redefinition.
 3. Only for a class with no metadata row (unregistered, or a stdlib module
    on disk that has not been loaded yet) fall back to `code:ensure_loaded/1`,
@@ -1700,8 +1700,8 @@ runtime_instance_method(Class, Selector) ->
 Deadlock-free resolution of a fun-backed instance method from inside the class
 gen_server.
 
-Reads the local class's instance-method record from its row (published on
-`init/1` and on every hot reload). On a miss, walks the superclass chain — those
+Reads the local class's instance-method record from its row (published at
+registration and on every hot reload). On a miss, walks the superclass chain — those
 are distinct processes, so the ordinary `gen_server:call`-based resolution is
 safe.
 """.
@@ -1816,9 +1816,8 @@ instance, so the common case must not touch `code_server`):
 2. The class's registered module from `beamtalk_class_metadata` — one ETS
    read. This is how package-qualified (`bt@{package}@{snake_case}`) and
    stdlib (`bt@stdlib@{snake_case}`) classes resolve. The row is maintained
-   by the class gen_server itself (written at `init/1`, updated by
-   `publish/3` on hot reload or redefinition, deleted in
-   `terminate/2`), so there is no separate cache to invalidate.
+   by `beamtalk_class_registrar` (written at registration, replaced on
+   hot reload or redefinition, deleted with the class), so there is no separate cache to invalidate.
 3. Cold path, for a class with no metadata row: `code:ensure_loaded/1` on
    the static name, then the class registry, then the static name as a
    last resort (the caller's `function_exported/3` checks then fail and it
@@ -1826,7 +1825,7 @@ instance, so the common case must not touch `code_server`):
 
 The returned module is loaded if it is loadable at all, so callers need no
 `code:ensure_loaded/1` of their own. A module-less (builder-built) class
-registers its own class name as its module (`beamtalk_object_class:init/1`'s
+registers its own class name as its module (`beamtalk_class_facts:new/2`'s
 default); that is never a real module, so it is returned without a load
 attempt.
 """.

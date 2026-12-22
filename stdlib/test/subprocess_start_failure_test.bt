@@ -1,0 +1,156 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6882: a program that cannot be started is an error `Result` naming the
+// program and the reason, the same for every constructor of `Subprocess` and
+// `ReactiveSubprocess`. The arguments and environment are never in it.
+//
+// On Windows there is no executable bit, so the not-executable case is Unix
+// only, and a file that is not a program fails with the system's own message.
+
+TestCase subclass: SubprocessStartFailureTest
+  field: isUnix = false
+
+  setUp => self withIsUnix: (System osFamily == "unix")
+
+  scratch => "target/bt-test-tmp/start failure"
+
+  workDir => File tempDirectory
+
+  secretArgs => #("--token=planted-arg")
+
+  secretEnv => #{"BT_TOKEN" => "planted-env"}
+
+  // Every way to start `program`, as `#(name, result)` pairs.
+  startsOf: program =>
+    delegate := StubDelegate spawn
+    #(
+      #("open:args:", Subprocess open: program args: self secretArgs),
+      #("open:args:dir:", Subprocess open: program args: self secretArgs dir: self workDir),
+      #(
+        "open:args:env:dir:",
+        Subprocess open: program args: self secretArgs env: self secretEnv dir: self workDir
+      ),
+      #(
+        "open:args:cleanEnv:dir:",
+        Subprocess open: program args: self secretArgs cleanEnv: self secretEnv dir: self workDir
+      ),
+      #(
+        "reactive open:args:notify:",
+        ReactiveSubprocess open: program args: self secretArgs notify: delegate
+      ),
+      #(
+        "reactive open:args:env:dir:notify:",
+        ReactiveSubprocess
+          open: program
+          args: self secretArgs
+          env: self secretEnv
+          dir: self workDir
+          notify: delegate
+      ),
+      #(
+        "reactive open:args:cleanEnv:dir:notify:",
+        ReactiveSubprocess
+          open: program
+          args: self secretArgs
+          cleanEnv: self secretEnv
+          dir: self workDir
+          notify: delegate
+      )
+    )
+
+  // `result` is an error that says `reason` about `program`, and nothing about
+  // what the program was to be given.
+  assertFailedStart: result program: program reason: reason =>
+    self assert: result isError
+    text := result error message
+    self assert: (text includesSubstring: program)
+    self assert: (text includesSubstring: reason)
+    shown := result error printString
+    self deny: (shown includesSubstring: "planted-arg")
+    self deny: (shown includesSubstring: "planted-env")
+
+  assertEveryStartOf: program failsWith: reason =>
+    (self startsOf: program)
+      do: [:each | self assertFailedStart: (each at: 2) program: program reason: reason]
+
+  testProgramNotOnPath =>
+    self assertEveryStartOf: "no-such-program-bt6882" failsWith: "program not found"
+
+  testAbsolutePathThatDoesNotExist =>
+    path := File tempDirectory ++ "/no-such-program-bt6882"
+    self assertEveryStartOf: path failsWith: "program not found"
+
+  testFileThatIsNotExecutable =>
+    self.isUnix ifTrue: [
+      (File mkdirAll: self scratch) unwrap
+      path := self scratch ++ "/not executable"
+      (File writeAll: path contents: "#!/bin/sh\nexit 0\n") unwrap
+      // An absolute path, so that `dir:` does not move where it is looked for.
+      absolute := (File absolutePath: path) unwrap
+      [self assertEveryStartOf: absolute failsWith: "not executable"]
+        ensure: [(File deleteAll: self scratch) unwrap]
+    ]
+
+  testDirectoryThatDoesNotExist =>
+    missing := File tempDirectory ++ "/no-such-directory-bt6882"
+    program := self.isUnix ifTrue: ["/bin/sh"] ifFalse: ["cmd"]
+    delegate := StubDelegate spawn
+    results := #(
+      Subprocess open: program args: self secretArgs dir: missing,
+      Subprocess open: program args: self secretArgs env: self secretEnv dir: missing,
+      Subprocess open: program args: self secretArgs cleanEnv: self secretEnv dir: missing,
+      ReactiveSubprocess
+        open: program
+        args: self secretArgs
+        env: self secretEnv
+        dir: missing
+        notify: delegate,
+      ReactiveSubprocess
+        open: program
+        args: self secretArgs
+        cleanEnv: self secretEnv
+        dir: missing
+        notify: delegate
+    )
+    results do: [:result |
+      self assertFailedStart: result program: program reason: "cannot use the directory"
+      self assert: (result error message includesSubstring: missing)
+    ]
+
+  // A bare name is looked up in the `PATH` the program is given, not in this
+  // node's.
+  testProgramIsLookedUpInTheGivenPath =>
+    self.isUnix ifTrue: [
+      (File mkdirAll: self scratch) unwrap
+      path := self scratch ++ "/bt6882-tool"
+      (File writeAll: path contents: "#!/bin/sh\necho found\n") unwrap
+      (OS run: "chmod +x '" ++ path ++ "'")
+      bin := (File absolutePath: self scratch) unwrap
+      [
+        #(
+          Subprocess open: "bt6882-tool" args: #() env: #{"PATH" => bin} dir: self workDir,
+          Subprocess open: "bt6882-tool" args: #() cleanEnv: #{"PATH" => bin} dir: self workDir
+        )
+          do: [:result |
+            agent := result unwrap
+            self assert: agent readLine equals: "found"
+            agent stop
+          ]
+        // `sh` is on this node's PATH, but not on the one given.
+        self
+          assertFailedStart: (Subprocess
+            open: "sh"
+            args: #()
+            cleanEnv: #{"PATH" => bin}
+            dir: self workDir
+          )
+          program: "sh"
+          reason: "program not found"
+      ] ensure: [(File deleteAll: self scratch) unwrap]
+    ]
+
+  // `OS run:` starts a shell, not the program, and does not report the exit
+  // status: a program that does not exist answers what was written to stdout.
+  testOSRunDoesNotReportAProgramThatDoesNotExist =>
+    self.isUnix ifTrue: [self assert: (OS run: "no-such-program-bt6882 2>/dev/null") equals: ""]

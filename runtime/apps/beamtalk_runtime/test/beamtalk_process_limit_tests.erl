@@ -186,7 +186,7 @@ start_worker() ->
 
 class(Prefix, Info, ClassMethods) ->
     Name = beamtalk_test_unique:atom(Prefix),
-    {ok, Class} = beamtalk_class_builder:start_or_update(Name, Info#{
+    {ok, Class} = beamtalk_class_registrar:register(Name, Info#{
         superclass => none, instance_methods => #{}, class_methods => ClassMethods
     }),
     {Name, Class}.

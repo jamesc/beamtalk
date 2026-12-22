@@ -1314,7 +1314,7 @@ classSetDoc(Self, DocBinary) ->
     %% and does not follow a racing rename (`held_read/2` is for reads, BT-6519).
     ClassPid = beamtalk_refactor_support:current_class_pid(Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, 'doc:'),
-    ok = gen_server:call(ClassPid, {set_doc, DocBinary}),
+    ok = documented(Self, beamtalk_class_registrar:set_doc(class_name_of(ClassPid), DocBinary)),
     Self.
 
 -doc """
@@ -1327,8 +1327,26 @@ classSetMethodDoc(Self, Selector, DocBinary) ->
     %% An edit, not a read, as `classSetDoc/2`.
     ClassPid = beamtalk_refactor_support:current_class_pid(Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, 'setDocForMethod:to:'),
-    ok = gen_server:call(ClassPid, {set_method_doc, Selector, DocBinary}),
+    ok = documented(
+        Self,
+        beamtalk_class_registrar:set_method_doc(class_name_of(ClassPid), Selector, DocBinary)
+    ),
     Self.
+
+-spec class_name_of(pid()) -> atom().
+class_name_of(ClassPid) ->
+    beamtalk_object_class_read:class_name_safe(ClassPid).
+
+%% The class was removed between the look-up and the edit.
+-spec documented(beamtalk_class_object:t(), ok | {error, term()}) -> ok.
+documented(_Self, ok) ->
+    ok;
+documented(Self, {error, class_not_found}) ->
+    beamtalk_refactor_support:raise_class_not_found(beamtalk_class_object:name(Self));
+documented(Self, {error, Reason}) ->
+    beamtalk_error:raise(
+        beamtalk_class_registrar:request_error(beamtalk_class_object:name(Self), Reason)
+    ).
 
 -doc """
 Get the documentation string for a specific method selector, or nil.
@@ -1409,7 +1427,7 @@ Safety checks (raises errors for):
 Cleanup sequence:
   1. Stop all live actors of this class (found by the process scan)
   2. Stop the class's constructor owner, with what its constructors made (ADR 0167 §4)
-  3. Stop the class gen_server (terminate/2 removes ETS entry and pg group); for a
+  3. Stop the class gen_server (`beamtalk_class_registrar` removes what it held); for a
      class that is down (BT-6480), remove its dead registration instead
   4. Purge the BEAM module (code:soft_purge + code:delete)
   5. Purge derived registries — xref, protocol registry,
@@ -1595,7 +1613,7 @@ rerun_removal(ClassName, Author) ->
         Recovered -> remove_recovered(ClassName, Recovered, Author)
     end.
 
-%% Stop the class gen_server (`terminate/2` removes the ETS entry and pg group) or, for a
+%% Stop the class gen_server (`beamtalk_class_registrar` removes what it held) or, for a
 %% down class, remove its dead registration without announcing it. `{alive, Pid}` says the
 %% class was revived meanwhile. Once the row is gone, the removal records that it dropped it
 %% (`beamtalk_class_removal:row_dropped/1`): from then on a read that overlapped the removal
@@ -1610,6 +1628,10 @@ remove_class_process(ClassName, Module, down) ->
     case beamtalk_object_class_teardown:remove_dead_class_registration(ClassName, Module, silent) of
         {alive, _} = Revived ->
             Revived;
+        {error, Reason} ->
+            %% The class is still there: nothing is unloaded or announced, and the user can
+            %% remove it again.
+            beamtalk_error:raise(beamtalk_class_registrar:request_error(ClassName, Reason));
         Dropped ->
             ok = beamtalk_class_removal:row_dropped(ClassName),
             Dropped
@@ -1827,8 +1849,7 @@ header clause or the `ClassBuilder shapeVersion:` builder keyword, default
 `1` (ADR 0123 §1). Reads the `shape_version` flag of the row the class publishes
 (`beamtalk_object_class:shape_version/1`), not `__beamtalk_meta/0`
 directly — same as `classDoc`/`classIsSealed`-shaped reflection above: the
-class process seeds it at registration from meta-then-ClassInfo (see
-`beamtalk_object_class:init/1`/`apply_class_info/2`) and publishes it, so this
+registrar publishes it from meta-then-ClassInfo (see `beamtalk_class_facts:new/2`), so this
 answers correctly for a compiled class *and* a `ClassBuilder`-registered dynamic one
 with no `__beamtalk_meta/0` at all. The class is the one the object's name holds now
 (`beamtalk_refactor_support:current_class_pid/1`), so a stale object reads the class that
@@ -2004,8 +2025,8 @@ superclass, etc.). Result is deduplicated and sorted.
 We walk the instance method chain of 'Class' directly in Erlang to avoid
 dispatching through the Metaclass chain (which would recurse into this method).
 
-Now uses walk_hierarchy/3 directly, since apply_class_info/2 updates the
-gen_server superclass from __beamtalk_meta/0, so walk_hierarchy/3
+Now uses walk_hierarchy/3 directly, since a redefinition takes the
+superclass from __beamtalk_meta/0, so walk_hierarchy/3
 correctly traverses Class → Behaviour → Object.
 """.
 -spec metaclassAllMethods(beamtalk_class_object:t()) -> [atom()].
@@ -2351,8 +2372,8 @@ meta_for_module(Module) ->
 %% These answer for printing (`beamtalk_object_printer`), reflective field reads
 %% (`beamtalk_reflection`) and shape migration, which degrade for a class they cannot read
 %% rather than fail: a class that is down (restart limit spent, BT-6490) answers `#{}`
-%% here, where the walk raises the restart-limit error. A class nobody holds, or a first
-%% start not yet acknowledged (BT-6484), answers `#{}` as well. A killed class on the chain
+%% here, where the walk raises the restart-limit error. A class nobody holds
+%% answers `#{}` as well. A killed class on the chain
 %% is restarted by the walk, as every walk does.
 -spec flattened_meta_map(atom(), atom(), fun((pid()) -> map())) -> map().
 flattened_meta_map(ClassName, Key, Fallback) ->
@@ -2542,7 +2563,7 @@ walk_step(ClassName, Fun, Acc, Attempts, Hops) ->
 
 %% The class a walk visits under `ClassName` (BT-6533): the class's process when the name
 %% is available (`ensure_available_for_row/1`, which restarts a killed class and raises for
-%% one that is down), else the live owner of an acknowledged row under the name: a class
+%% one that is down), else the live owner of the row under the name: a class
 %% being renamed away, which has unregistered the name and still holds it for readers until
 %% it drops the row (`beamtalk_class_registry:current_name/1`). The class answers by pid for
 %% the old name and the new one alike, so the step reads it as before the rename.
@@ -2550,7 +2571,7 @@ walk_step(ClassName, Fun, Acc, Attempts, Hops) ->
 walk_class(ClassName) ->
     case beamtalk_class_registry:ensure_available_for_row(ClassName) of
         undefined ->
-            case beamtalk_class_metadata:acknowledged_owner(ClassName) of
+            case beamtalk_class_metadata:lookup_owner(ClassName) of
                 {ok, Owner} ->
                     case is_process_alive(Owner) of
                         true -> Owner;

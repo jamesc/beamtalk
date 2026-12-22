@@ -69,6 +69,25 @@
 /// system directories and then this node's `PATH`. An absolute path always
 /// works.
 ///
+/// ## A program that cannot be started
+///
+/// Every `open:…` answers an error `Result` that names the program and why it
+/// was not started: it was not found, it is not executable, or `dir:` cannot be
+/// used. The arguments and environment are never in the error.
+///
+/// ```beamtalk
+/// failed := Subprocess open: "no-such-program" args: #()
+/// failed isError.   // => true
+/// failed error message.
+/// // => "cannot start 'no-such-program': program not found"
+/// ```
+///
+/// A bare name is looked up in the `PATH` the program is given: the one in
+/// `env:` or `cleanEnv:`, else the one this node has.
+///
+/// `OS run:` is different: it starts a shell, not the program, and does not
+/// report a program the shell could not start.
+///
 /// ## Streaming stdout
 ///
 /// ```beamtalk
@@ -89,7 +108,7 @@ typed Actor subclass: Subprocess native: beamtalk_subprocess
   /// agent := (Subprocess open: "ls" args: #("-la")) unwrap
   /// ```
   class open: command :: String args: args :: List(String) -> Result(Subprocess, Exception) =>
-    Result tryDo: [self spawnWith: #{#executable => command, #args => args}]
+    (Erlang beamtalk_subprocess) open: command args: args
 
   /// Convenience factory — open a subprocess with command, args, and working directory.
   ///
@@ -100,7 +119,7 @@ typed Actor subclass: Subprocess native: beamtalk_subprocess
   class open: command :: String
       args: args :: List(String)
       dir: dir :: String -> Result(Subprocess, Exception) =>
-    Result tryDo: [self spawnWith: #{#executable => command, #args => args, #dir => dir}]
+    (Erlang beamtalk_subprocess) open: command args: args dir: dir
 
   /// Convenience factory — open a subprocess with command, args, environment, and working
   /// directory.
@@ -113,8 +132,7 @@ typed Actor subclass: Subprocess native: beamtalk_subprocess
       args: args :: List(String)
       env: env :: Dictionary
       dir: dir :: String -> Result(Subprocess, Exception) =>
-    Result
-      tryDo: [self spawnWith: #{#executable => command, #args => args, #env => env, #dir => dir}]
+    (Erlang beamtalk_subprocess) open: command args: args env: env dir: dir
 
   /// As `open:args:env:dir:`, but `env` is the child's whole environment: it
   /// inherits no variables (see "A clean environment" above).

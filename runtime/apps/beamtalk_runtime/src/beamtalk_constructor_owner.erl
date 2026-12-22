@@ -64,6 +64,8 @@ each construct the other wait for one another until the call times out.
     ensure/1,
     construct/5,
     is_owner_of/1,
+    is_owner/0,
+    owned_tables/0,
     owners/1,
     stop_all/1,
     class_gone/1,
@@ -172,6 +174,17 @@ construct(Owner, Kind, ClassPid, {Selector, Args}, Timeout) ->
 -spec is_owner_of(class_name()) -> boolean().
 is_owner_of(ClassName) ->
     owned_class() =:= {ok, ClassName}.
+
+-doc "Whether the calling process is a constructor owner, of whatever class.".
+-spec is_owner() -> boolean().
+is_owner() ->
+    owned_class() =/= not_found.
+
+-doc "The ETS tables that the calling process owns. Looks at every table of the node.".
+-spec owned_tables() -> [ets:table()].
+owned_tables() ->
+    Self = self(),
+    [Table || Table <- ets:all(), ets:info(Table, owner) =:= Self].
 
 -doc "Every live owner of `ClassName`: the one in use, and those a rename brought with it.".
 -spec owners(class_name()) -> [pid()].
@@ -456,10 +469,9 @@ move(OldName, NewName) ->
 %% are not proven to create nothing come here.
 -spec adopt_tables(class_name()) -> ok.
 adopt_tables(ClassName) ->
-    Self = self(),
     lists:foreach(
         fun(Table) ->
-            case ets:info(Table, owner) =:= Self andalso ets:info(Table, heir) of
+            case ets:info(Table, heir) of
                 none ->
                     ok = beamtalk_ets_heir:maybe_set_heir(Table),
                     ets:insert(?TABLE, {{table, ets:info(Table, id)}, ClassName});
@@ -467,7 +479,7 @@ adopt_tables(ClassName) ->
                     ok
             end
         end,
-        ets:all()
+        owned_tables()
     ),
     lists:foreach(
         fun([Tid]) ->

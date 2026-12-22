@@ -8,12 +8,11 @@
 -moduledoc """
 Outbound publication of a class's facts to the rest of the runtime.
 
-A class gen_server (`beamtalk_object_class`) owns its state, but several other
-contexts read facts *about* the class without messaging it. This module holds
-the writers for those facts, none of which touch the `#class_state{}` record:
+Several contexts read facts *about* a class without messaging it. This module holds
+the writers for those facts. `beamtalk_class_registrar` is their caller:
 
 * the unified `beamtalk_class_metadata` ETS row, published whole in one insert
-  (`publish_class/5`, used by `init/1`, the reload path and rename;
+  (`publish_class/5`, used by a start, a redefinition and a rename;
   `publish_reflection/1` for every later change, BT-5938); the row is the
   only store of these facts, with no process-dictionary copy (ADR 0158);
 * the `beamtalk_xref` cross-reference index (`register_xref/2`,
@@ -23,8 +22,7 @@ the writers for those facts, none of which touch the `#class_state{}` record:
   (`announce_class_lifecycle/2`).
 
 `publish_reflection/1` and `notify_hot_patch/1` take a `reflection_view()`, a
-plain map of the class fields they read that `beamtalk_object_class` builds with
-`reflection_view/1`, so the private `#class_state{}` record is never shared.
+plain map of the class fields they read, which `beamtalk_class_facts` builds.
 """.
 
 -include_lib("kernel/include/logger.hrl").
@@ -71,9 +69,8 @@ plain map of the class fields they read that `beamtalk_object_class` builds with
     class_method_source := #{selector() => binary()},
     class_method_signatures := #{selector() => binary()},
     class_method_docs := #{selector() => binary()},
-    %% BT-6484: `init/1` of a first start (`beamtalk_object_class:start/2`) sets it, so
-    %% the row is published unacknowledged (`beamtalk_class_metadata:is_acknowledged/1`).
-    first_start => boolean()
+    %% The class process, for a class that is published for the first time or renamed.
+    owner => pid()
 }.
 -type xref_inputs() :: {MethodXref :: [map()], StateVarXref :: [map()]}.
 -export_type([reflection_view/0, xref_inputs/0]).
@@ -240,8 +237,7 @@ announce_class_lifecycle(EventClass, ClassName) ->
 
 -doc """
 ADR 0050 Phase 3: notify the compiler server of a class (re)registration —
-shared by the on_load registration path (`handle_call({start, …})`) and the
-hot-reload/redefinition path (`handle_call({update_class, …})`), which both
+shared by a start and a redefinition (`beamtalk_class_registrar`), which both
 call this with the class's fresh `__beamtalk_meta/0` map.
 
 Cast is fire-and-forget — silently dropped if the compiler server is not
@@ -284,9 +280,8 @@ caller-safe primitives, process-bound selectors, the native backing module and i
 reverse index, ADR 0056), field defaults, reflection,
 flags, doc, plus the per-method records and runtime class-method funs that sit
 in their own tables (`beamtalk_class_metadata:publish/3` orders those around the
-row). `Mode` is `create` for `init/1` and `reload` for `apply_class_info/2`.
-A `View` with `first_start => true` (a first start's `init/1`) publishes the row
-unacknowledged (BT-6484, `beamtalk_class_metadata:is_acknowledged/1`).
+row). `Mode` is `create` for a start or a rename and `reload` for a redefinition.
+The row belongs to the class process `owner` names; a `reload` keeps the owner it has.
 
 `ExplicitConstructible` is the `ClassBuilder isConstructible:` value, `undefined`
 when none was set; it rides in the same insert, so a reader never sees the new
@@ -312,7 +307,7 @@ publish_class(
         fields := Fields
     } = View,
     {DefinesNew1, DefinesNew0} = defines_user_class_new_facts(Meta),
-    beamtalk_class_metadata:publish(ClassName, Mode, #{
+    beamtalk_class_metadata:publish(ClassName, Mode, (maps:with([owner], View))#{
         module => Module,
         selectors => maps:keys(ClassMethods),
         superclass => Superclass,
@@ -334,7 +329,6 @@ publish_class(
         doc => maps:get(doc, View),
         field_defaults => maps:get(field_defaults, View),
         is_constructible => ExplicitConstructible,
-        first_start => maps:get(first_start, View, false),
         method_xref => MethodXref,
         state_var_xref => StateVarXref,
         backing_module => beamtalk_class_registry:meta_backing_module(Meta),

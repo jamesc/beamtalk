@@ -1540,7 +1540,7 @@ crash_recovery_restart_group() ->
                 class_methods => #{}
             },
             {ok, Pid} = beamtalk_object_class:start_link(ClassInfo),
-            ok = gen_server:call(Pid, {set_doc, <<"A documented class.">>}),
+            ok = beamtalk_class_registrar:set_doc('DocSetGetTest', <<"A documented class.">>),
             ?assertEqual(<<"A documented class.">>, beamtalk_object_class_read:class_doc_safe(Pid))
         end),
         ?_test(begin
@@ -1554,7 +1554,9 @@ crash_recovery_restart_group() ->
                 class_methods => #{}
             },
             {ok, Pid} = beamtalk_object_class:start_link(ClassInfo),
-            ok = gen_server:call(Pid, {set_method_doc, 'doSomething', <<"Does something.">>}),
+            ok = beamtalk_class_registrar:set_method_doc(
+                'MethodDocTest', 'doSomething', <<"Does something.">>
+            ),
             %% Verify method doc is embedded in method lookup result
             Result = beamtalk_object_class_read:compiled_method_safe(Pid, instance, 'doSomething'),
             ?assertEqual(<<"Does something.">>, maps:get('__doc__', Result))
