@@ -63,7 +63,8 @@ pub(crate) fn check_redundant_assignment(module: &Module, diagnostics: &mut Vec<
 // ── Stored loop condition ─────────────────────────────────────────────────────
 
 /// Warn when a `whileTrue:`/`whileFalse:` condition held in a variable reads a
-/// local that the loop body assigns (BT-6751).
+/// local that the loop body assigns (BT-6751). The condition may read other
+/// things that do change, so the message does not claim the loop cannot end.
 ///
 /// A block keeps the values its locals had when it was created, so in
 /// `c := [x < 3]. c whileTrue: [x := x + 1]` the condition answers the same on
@@ -113,7 +114,7 @@ pub(crate) fn check_stored_loop_condition(module: &Module, diagnostics: &mut Vec
                         format!(
                             "Loop condition `{condition}` never sees the new value of `{name}`: \
                              a stored block keeps the values it captured when it was created, \
-                             so assigning `{name}` in the loop body cannot end this loop"
+                             so assigning `{name}` in the loop body does not change what the condition reads"
                         ),
                         span,
                     )
@@ -2757,6 +2758,16 @@ mod tests {
             assert_eq!(warnings.len(), 1, "{source}: {warnings:?}");
             assert!(warnings[0].contains("`c`") && warnings[0].contains("`x`"));
         }
+    }
+
+    #[test]
+    fn a_condition_that_also_reads_something_live_warns_only_about_the_local() {
+        let warnings = stored_condition_warnings(&in_method(
+            "    x := 0.\n    c := [x < 3 and: [flag hasNext]].\n    c whileTrue: [x := x + 1]",
+        ));
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("does not change what the condition reads"));
+        assert!(!warnings[0].contains("cannot end"), "{warnings:?}");
     }
 
     #[test]
