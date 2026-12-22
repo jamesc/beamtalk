@@ -114,7 +114,7 @@ impl CoreErlangGenerator {
         arguments: &[Expression],
     ) -> Result<Document<'static>> {
         // The bound-value branch dispatches to an instance, so it uses the raw
-        // selector; the class fallback uses the class-method mangled selector.
+        // selector, as the class fallback does.
         let raw = selector.name().to_string();
         let instance_selector = crate::core_erlang::selector_mangler::safe_atom_name(&raw);
         let bound_var = self.fresh_var("BindingVal");
@@ -253,8 +253,7 @@ impl CoreErlangGenerator {
         // Hash long selector atoms (e.g. keyword constructors with many
         // fields) to stay within Erlang's 255-char atom limit.
         // Hoist the arguments' preludes ahead of the call.
-        let selector_atom =
-            crate::core_erlang::selector_mangler::safe_class_method_selector(&raw_selector);
+        let selector_atom = crate::core_erlang::selector_mangler::safe_atom_name(&raw_selector);
         let class_pid_var = self.fresh_var("ClassPid");
         let (args_preamble, args_doc) = self.thread_class_send_args(arguments)?;
 
@@ -626,8 +625,7 @@ impl CoreErlangGenerator {
         hit_doc: Document<'static>,
     ) -> Document<'static> {
         let static_ref_var = self.fresh_temp_var("StaticRef");
-        let selector_atom =
-            crate::core_erlang::selector_mangler::safe_class_method_selector(raw_selector);
+        let selector_atom = crate::core_erlang::selector_mangler::safe_atom_name(raw_selector);
         let fallback = self.generate_class_send_fallback(class_name, raw_selector, args_doc);
         // BT-4442: the class's one static call key (`util::static_calls_key`).
         let class_key_doc = leaf::atom(crate::core_erlang::util::static_calls_key(class_name));
@@ -705,8 +703,7 @@ impl CoreErlangGenerator {
         raw_selector: &str,
         args_doc: Document<'static>,
     ) -> Document<'static> {
-        let class_selector =
-            crate::core_erlang::selector_mangler::safe_class_method_selector(raw_selector);
+        let class_selector = crate::core_erlang::selector_mangler::safe_atom_name(raw_selector);
         let class_pid_var = self.fresh_var("ClassPid");
         docvec![
             "let ",

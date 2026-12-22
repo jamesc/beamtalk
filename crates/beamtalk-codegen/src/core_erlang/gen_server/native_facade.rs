@@ -14,7 +14,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 
 use super::super::errors::{BeamtalkErrorChain, ErrorBinding};
-use super::super::selector_mangler::dispatch_fn_name;
+use super::super::selector_mangler::{dispatch_fn_name, safe_atom_name};
 use super::super::spec_codegen;
 use super::super::{CodeGenContext, CoreErlangGenerator, Result};
 use super::spawn::SpawnVariant;
@@ -518,7 +518,7 @@ impl CoreErlangGenerator {
                 let source_str =
                     self.extract_method_source(class.name.name.as_str(), false, method);
                 method_source_docs.push(docvec![
-                    leaf::atom(method.selector.name()),
+                    leaf::atom(safe_atom_name(&method.selector.name())),
                     " => ",
                     leaf::embedded_text(&source_str),
                 ]);
@@ -533,7 +533,7 @@ impl CoreErlangGenerator {
                 }
                 let sig_str = unparse_method_display_signature(method);
                 method_sig_docs.push(docvec![
-                    leaf::atom(method.selector.name()),
+                    leaf::atom(safe_atom_name(&method.selector.name())),
                     " => ",
                     leaf::embedded_text(&sig_str),
                 ]);
@@ -548,7 +548,7 @@ impl CoreErlangGenerator {
                 }
                 let sig_str = unparse_method_display_signature(method);
                 class_method_sig_docs.push(docvec![
-                    leaf::atom(method.selector.name()),
+                    leaf::atom(safe_atom_name(&method.selector.name())),
                     " => ",
                     leaf::embedded_text(&sig_str),
                 ]);
@@ -565,7 +565,7 @@ impl CoreErlangGenerator {
                 }
                 let source_str = self.extract_method_source(class.name.name.as_str(), true, method);
                 class_method_source_docs.push(docvec![
-                    leaf::atom(method.selector.name()),
+                    leaf::atom(safe_atom_name(&method.selector.name())),
                     " => ",
                     leaf::embedded_text(&source_str),
                 ]);
@@ -587,7 +587,7 @@ impl CoreErlangGenerator {
                         method_docs_parts.push(Document::Str(", "));
                     }
                     method_docs_parts.push(docvec![
-                        leaf::atom(method.selector.name()),
+                        leaf::atom(safe_atom_name(&method.selector.name())),
                         " => ",
                         leaf::embedded_text(doc),
                     ]);

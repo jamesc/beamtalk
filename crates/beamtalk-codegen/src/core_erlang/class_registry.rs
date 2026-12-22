@@ -18,6 +18,7 @@
 //! in name but carried this shared logic.
 
 use super::gen_server::extract_package_from_module_name;
+use super::selector_mangler::safe_atom_name;
 use super::value_accessors::has_opaque_native_representation;
 use super::{CodeGenContext, CoreErlangGenerator};
 use beamtalk_cerl_doc::docvec;
@@ -368,7 +369,7 @@ impl CoreErlangGenerator {
                 parts.push(Document::Str(", "));
             }
             parts.push(docvec![
-                leaf::atom(method.selector.name()),
+                leaf::atom(safe_atom_name(&method.selector.name())),
                 " => ",
                 value_fn(method),
             ]);
@@ -389,7 +390,11 @@ impl CoreErlangGenerator {
                 if !parts.is_empty() {
                     parts.push(Document::Str(", "));
                 }
-                parts.push(docvec![leaf::atom(method.selector.name()), " => ", val,]);
+                parts.push(docvec![
+                    leaf::atom(safe_atom_name(&method.selector.name())),
+                    " => ",
+                    val,
+                ]);
             }
         }
         Document::Vec(parts)
