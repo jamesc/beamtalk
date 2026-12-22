@@ -589,7 +589,7 @@ check_applications(AppFiles) ->
                                     proplists:get_value(included_applications, Keys, []),
                              not lists:member(Dep, proplists:get_value(optional_applications, Keys, [])),
                              not lists:member(Dep, Bundled),
-                             code:lib_dir(Dep) =:= {error, bad_name}],
+                             not is_otp_app(Dep)],
     case Missing of
         [] -> ok;
         _ ->
@@ -597,6 +597,14 @@ check_applications(AppFiles) ->
                  [[io_lib:format("  application '~ts' needs '~ts', which was not built and is "
                                  "not part of this Erlang/OTP~n", [App, Dep])
                    || {App, Dep} <- Missing]])
+    end.
+
+%% Found under Erlang/OTP's own lib directory: one that only ERL_LIBS reaches
+%% is not on the machine the escript runs on.
+is_otp_app(App) ->
+    case code:lib_dir(App) of
+        {error, bad_name} -> false;
+        Dir -> lists:prefix(code:lib_dir() ++ "/", Dir)
     end.
 
 spec(File) ->
@@ -822,6 +830,20 @@ mod tests {
                 "dep/ebin/dep.app",
             ]
         );
+    }
+
+    /// An installed toolchain names one directory as both source ebins of
+    /// `beamtalk_stdlib`.
+    #[test]
+    fn test_archive_entries_lists_each_file_once() {
+        let dir = ScratchDir::new("same-ebin-twice");
+        let mut app = app_with(
+            &dir.path,
+            "beamtalk_stdlib",
+            &["bt@stdlib@list.beam", "beamtalk_stdlib.app"],
+        );
+        app.source_ebins.push(app.source_ebins[0].clone());
+        assert_eq!(archive_entries(&[app]).expect("entries").len(), 2);
     }
 
     #[test]

@@ -84,7 +84,9 @@ fn stage_one_app(
 /// `closure.rs` actually read `vsn`/`declared_deps` from — that would ship a
 /// `.app` whose `{modules, …}` doesn't match what was staged. It comes only
 /// from the first source ebin that has it (the same one `read_staged_app`
-/// picked); every other file, from every source ebin, is listed normally.
+/// picked). Any other file name is listed once too, from the last source that
+/// has it: an installed toolchain names one directory as both of
+/// `beamtalk_stdlib`'s source ebins.
 ///
 /// Only `.beam` and the app's own `.app` file are runtime artifacts (ADR
 /// 0125's own staged-tree shape: "the project's `bt@orders@*.beam` +
@@ -98,8 +100,7 @@ fn stage_one_app(
 /// problem, one level down).
 pub fn ebin_files(app: &StagedApp) -> Result<Vec<(Utf8PathBuf, String)>> {
     let app_file_name = format!("{}.app", app.name);
-    let mut app_file_found = false;
-    let mut files = Vec::new();
+    let mut files = std::collections::BTreeMap::new();
 
     for src in &app.source_ebins {
         let entries = src
@@ -113,27 +114,26 @@ pub fn ebin_files(app: &StagedApp) -> Result<Vec<(Utf8PathBuf, String)>> {
             }
             let file_name = entry.file_name();
             if file_name == app_file_name {
-                if app_file_found {
+                if files.contains_key(file_name) {
                     continue;
                 }
-                app_file_found = true;
             } else if !Utf8Path::new(file_name)
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("beam"))
             {
                 continue;
             }
-            files.push((entry.path().to_path_buf(), file_name.to_string()));
+            files.insert(file_name.to_string(), entry.path().to_path_buf());
         }
     }
 
     // The native beams this app owns, from the shared native ebin (BT-5784).
     for beam in &app.native_beams {
         if let Some(file_name) = beam.file_name() {
-            files.push((beam.clone(), file_name.to_string()));
+            files.insert(file_name.to_string(), beam.clone());
         }
     }
-    Ok(files)
+    Ok(files.into_iter().map(|(name, src)| (src, name)).collect())
 }
 
 /// The existing `priv/` directories of `app`.

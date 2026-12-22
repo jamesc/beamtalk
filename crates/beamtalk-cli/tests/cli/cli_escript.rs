@@ -342,7 +342,18 @@ fn escript_build_fails_for_an_application_that_is_not_there_bt_6911() {
         ],
     );
 
+    // One that only this machine's ERL_LIBS reaches does not count.
+    let libs = root.path().join("libs");
+    write_files(
+        &libs,
+        &[(
+            "not_built/ebin/not_built.app",
+            "{application, not_built, [{vsn, \"1\"}, {applications, []}]}.\n",
+        )],
+    );
+
     build_command(&app)
+        .env("ERL_LIBS", &libs)
         .assert()
         .failure()
         .stderr(contains("application 'foo' needs 'not_built'"));
