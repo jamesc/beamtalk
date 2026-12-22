@@ -1,0 +1,59 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6769: a sealed method cannot be overridden from another file, however the
+// overriding class is loaded. Reloading a superclass that has newly sealed a
+// method keeps the loaded override working; only compiling the subclass again is
+// an error.
+
+// @load-error tests/repl-protocol/fixtures/bt6769_value_new.bt => Cannot override sealed method `new` from class `Value`
+
+:load tests/repl-protocol/fixtures/bt6769_live_base_v1.bt
+// => Loaded: Bt6769LiveBase
+
+:load tests/repl-protocol/fixtures/bt6769_live_sub.bt
+// => Loaded: Bt6769LiveSub
+
+sub := Bt6769LiveSub new
+// => _
+
+// Warm calls before the reload.
+#(sub answer, sub answer, sub open)
+// => [2,2,1]
+
+:load tests/repl-protocol/fixtures/bt6769_live_base_v2.bt
+// => Loaded: Bt6769LiveBase
+
+// The running override still answers; the inherited method is the new one.
+#(sub answer, sub answer, sub open)
+// => [2,2,10]
+
+Bt6769LiveSub new answer
+// => 2
+
+Bt6769LiveBase new answer
+// => 10
+
+:load tests/repl-protocol/fixtures/bt6769_live_other.bt
+// => ERROR: Cannot override sealed method `answer` from class `Bt6769LiveBase`
+
+:load tests/repl-protocol/fixtures/bt6769_live_sub.bt
+// => ERROR: Cannot override sealed method `answer` from class `Bt6769LiveBase`
+
+// The refused reload left the loaded class alone.
+sub answer
+// => 2
+
+// A single method compiled into the live class.
+Bt6769LiveSub >> answer => 5
+// => ERROR: Cannot override sealed method `answer` from class `Bt6769LiveBase`
+
+Bt6769LiveSub compile: #answer source: "answer => 5"
+// => ERROR: Cannot override sealed method `answer` from class `Bt6769LiveBase`
+
+sub answer
+// => 2
+
+// A class built at run time.
+Object classBuilder name: #Bt6769Built; superclass: Bt6769LiveBase; methods: #{#answer => [:_self | 4]}; register
+// => ERROR: Cannot call 'methods:' on ClassBuilder

@@ -705,6 +705,85 @@ fn build_root_class_corpus_lists_only_its_own_classes() {
     assert_eq!(unique.len(), all.len(), "duplicate corpus entries: {all:?}");
 }
 
+/// BT-6769: a sealed method cannot be overridden from another file of the same
+/// package, nor when the superclass comes from a dependency's compiled package.
+/// The dependency is built first, so only its class metadata is read. `check`,
+/// `build` and an incremental `build` after the superclass seals the method agree.
+#[test]
+fn build_rejects_overriding_a_method_sealed_in_another_file_or_dependency() {
+    let root = tempfile::tempdir().expect("create tempdir");
+    let write_package = |name: &str, deps: &str, files: &[(&str, &str)]| {
+        let dir = root.path().join(name);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("beamtalk.toml"),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n{deps}"),
+        )
+        .unwrap();
+        for (file, source) in files {
+            std::fs::write(dir.join("src").join(file), source).unwrap();
+        }
+        dir
+    };
+    let run = |dir: &std::path::Path, command: &str| {
+        cli_common::beamtalk()
+            .current_dir(dir)
+            .arg(command)
+            .assert()
+    };
+
+    write_package(
+        "sealeddep",
+        "",
+        &[(
+            "dep_base.bt",
+            "Object subclass: DepBase\n  sealed frozen => 1\n\n  class sealed make => 1\n",
+        )],
+    );
+    let consumer = write_package(
+        "consumer",
+        "\n[dependencies]\nsealeddep = { path = \"../sealeddep\" }\n",
+        &[
+            (
+                "local_base.bt",
+                "Object subclass: LocalBase\n  answer => 1\n",
+            ),
+            (
+                "local_sub.bt",
+                "LocalBase subclass: LocalSub\n  answer => 2\n",
+            ),
+        ],
+    );
+    run(&consumer, "build").success();
+
+    // Incremental: only the superclass's file changes.
+    let sealed_base = "Object subclass: LocalBase\n  sealed answer => 1\n";
+    std::fs::write(consumer.join("src/local_base.bt"), sealed_base).unwrap();
+    for command in ["build", "check"] {
+        run(&consumer, command)
+            .failure()
+            .stderr(contains("Cannot override sealed method `answer`"));
+    }
+
+    let open_base = "Object subclass: LocalBase\n  answer => 1\n";
+    std::fs::write(consumer.join("src/local_base.bt"), open_base).unwrap();
+    for (method, selector) in [("frozen => 2", "frozen"), ("class make => 2", "make")] {
+        std::fs::write(
+            consumer.join("src/dep_sub.bt"),
+            format!("DepBase subclass: DepSub\n  {method}\n"),
+        )
+        .unwrap();
+        for command in ["build", "check"] {
+            run(&consumer, command)
+                .failure()
+                .stderr(contains(format!(
+                    "Cannot override sealed method `{selector}`"
+                )))
+                .stderr(contains("sealeddep"));
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------

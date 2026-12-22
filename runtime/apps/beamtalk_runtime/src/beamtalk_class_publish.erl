@@ -561,23 +561,25 @@ notify_hot_patch(#{
     %% Build selector→arity maps from the live instance_methods and class_methods.
     %% param_types uses atom `none` (not empty list) per ADR 0050 format.
     MethodInfo = maps:map(
-        fun(Sel, #{arity := Arity}) ->
+        fun(Sel, #{arity := Arity} = Info) ->
             %% Return types are cleared for hot-patched selectors — the compiler
             %% will treat them as dynamic (none).
             #{
                 arity => Arity,
                 return_type => maps:get(Sel, MethodReturnTypes, none),
-                param_types => none
+                param_types => none,
+                is_sealed => maps:get(is_sealed, Info, false)
             }
         end,
         InstanceMethods
     ),
     ClassMethodInfo = maps:map(
-        fun(Sel, #{arity := Arity}) ->
+        fun(Sel, #{arity := Arity} = Info) ->
             #{
                 arity => Arity,
                 return_type => maps:get(Sel, ClassMethodReturnTypes, none),
-                param_types => none
+                param_types => none,
+                is_sealed => maps:get(is_sealed, Info, false)
             }
         end,
         ClassMethods

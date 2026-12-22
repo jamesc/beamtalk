@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6769: overrides `answer`, which only version 2 of its superclass seals.
+Bt6769LiveBase subclass: Bt6769LiveSub
+
+  answer => 2
