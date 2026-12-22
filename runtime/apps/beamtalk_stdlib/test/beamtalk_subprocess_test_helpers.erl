@@ -75,12 +75,18 @@ with_exec_binary(Path, Fun) ->
 A stand-in that runs the real helper, which starts the program, but holds the
 helper's answers back until the file `Gate` exists (Unix only). Call it before
 `with_exec_binary/2` replaces the helper.
+
+The wait also ends when `Gate`'s directory is removed. A test creates the gate
+and then removes the directory, which the loop can miss; a stand-in left
+waiting holds the test run's output open.
 """.
 -spec gated_helper(file:filename()) -> file:filename().
 gated_helper(Gate) ->
     Real = beamtalk_exec_port:find_exec_binary(),
+    Dir = filename:dirname(Gate),
     script([
-        "'", Real, "' \"$@\" | { while [ ! -e '", Gate, "' ]; do sleep 0.02; done; exec cat; }"
+        "'", Real, "' \"$@\" | { while [ ! -e '", Gate, "' ] && [ -d '", Dir,
+        "' ]; do sleep 0.02; done; exec cat; }"
     ]).
 
 -doc """
