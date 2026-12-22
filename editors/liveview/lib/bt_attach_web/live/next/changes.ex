@@ -49,7 +49,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
     case Facade.dispatch(:changes, %{}, RequestContext.build(socket)) do
       {:ok, rows, cut} when is_list(rows) ->
         assign(socket,
-          changes: Enum.map(rows, &change/1),
+          changes: rows |> Enum.map(&change/1) |> with_applied(),
           changes_cut: cut == true,
           changes_error: nil
         )
@@ -66,6 +66,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
     %{
       key: Enum.join([row.class, side, row.selector], " "),
       class: row.class,
+      selector: if(method?, do: row.selector),
       name: name(row, method?),
       what: what(row.kind),
       by: if(row.author_kind == "agent", do: "Agent", else: "You"),
@@ -74,6 +75,20 @@ defmodule BtAttachWeb.Live.Next.Changes do
       confirm: Map.get(@confirmed, row.kind),
       savable: row.flushable
     }
+  end
+
+  # What confirming a change applies: a method's rename alone; a class's change with
+  # every other one of that class that asks first, because the workspace saves a
+  # class as a whole.
+  defp with_applied(changes) do
+    for change <- changes do
+      applied = if change.selector, do: [change], else: asking_in(changes, change)
+      Map.put(change, :applies, applied |> Enum.map(& &1.name) |> Enum.uniq())
+    end
+  end
+
+  defp asking_in(changes, change) do
+    [change | Enum.filter(changes, &(&1.class == change.class and &1.confirm != nil))]
   end
 
   defp name(%{class: class, side: "class", selector: selector}, true),
@@ -120,8 +135,14 @@ defmodule BtAttachWeb.Live.Next.Changes do
   @doc "Write one change that deletes or renames on disk."
   def save_confirmed(socket, key) do
     case Enum.find(socket.assigns.changes, &(&1.key == key and &1.confirm != nil)) do
-      %{class: class} -> flush(socket, %{class: class, confirm_destructive: true})
-      nil -> socket
+      %{class: class, selector: nil} ->
+        flush(socket, %{class: class, confirm_destructive: true})
+
+      %{class: class, selector: selector} ->
+        flush(socket, %{class: class, selector: selector, confirm_destructive: true})
+
+      nil ->
+        socket
     end
   end
 

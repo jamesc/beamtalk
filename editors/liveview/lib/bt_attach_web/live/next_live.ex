@@ -142,15 +142,13 @@ defmodule BtAttachWeb.NextLive do
   @impl true
   def handle_params(params, _uri, socket) do
     place = socket.assigns.live_action
-    socket = if socket.assigns.view == :code, do: socket, else: Code.reopen_editor(socket)
 
     socket =
       assign(socket,
         place: place,
         view: Map.fetch!(@view_of, place),
         params: params,
-        list_open: false,
-        edit_note: if(place == :method, do: socket.assigns.edit_note)
+        list_open: false
       )
 
     {:noreply, socket |> Find.close() |> read()}

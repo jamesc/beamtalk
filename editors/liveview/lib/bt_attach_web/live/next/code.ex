@@ -403,9 +403,21 @@ defmodule BtAttachWeb.Live.Next.Code do
   @new_method "newMethod =>\n  self"
 
   @doc "Open the editor on the method shown, or on a new one."
-  def edit(%{assigns: %{method: %{source: source} = m}} = socket, "method")
-      when is_binary(source),
-      do: open_editor(socket, {m.class, m.side, m.selector}, source)
+  def edit(%{assigns: %{method: %{source: source} = m}} = socket, "method") do
+    key = {m.class, m.side, m.selector}
+
+    cond do
+      # Gone from the running system: only what was typed for it can be edited.
+      not listed?(socket.assigns.page, m) and draft?(socket.assigns.drafts, m) ->
+        open_editor(socket, key, socket.assigns.drafts[key].base)
+
+      is_binary(source) ->
+        open_editor(socket, key, source)
+
+      true ->
+        socket
+    end
+  end
 
   def edit(%{assigns: %{page: %{name: class, sections: _}}} = socket, "new-" <> side)
       when side in ["instance", "class"],
@@ -414,7 +426,12 @@ defmodule BtAttachWeb.Live.Next.Code do
   def edit(socket, _what), do: socket
 
   defp open_editor(socket, key, source) do
-    draft = Map.get(socket.assigns.drafts, key, %{base: source, text: source})
+    # A draft in which nothing was typed is only the code as it was then.
+    draft =
+      case Map.get(socket.assigns.drafts, key) do
+        %{base: base, text: text} = typed when base != text -> typed
+        _ -> %{base: source, text: source}
+      end
 
     socket
     |> assign(edit_error: nil, edit_note: nil)
@@ -423,19 +440,16 @@ defmodule BtAttachWeb.Live.Next.Code do
   end
 
   @doc """
-  Another view was on the page, so the editor's element is gone from it: start a
-  new one from what was typed, not from the text the edit began with.
+  Keep what is typed: as a draft, so that it survives leaving the page, and in the
+  open edit, so that an editor which left the page (another view, a filter) and
+  comes back starts from it.
   """
-  def reopen_editor(%{assigns: %{editing: %{key: key} = editing, drafts: drafts}} = socket) do
-    rev = System.unique_integer([:positive])
-    assign(socket, :editing, %{editing | text: drafts[key].text, rev: rev})
+  def keep_draft(%{assigns: %{editing: %{key: key} = editing}} = socket, text)
+      when is_binary(text) do
+    socket
+    |> assign(:editing, %{editing | text: text})
+    |> update(:drafts, &Map.update!(&1, key, fn draft -> %{draft | text: text} end))
   end
-
-  def reopen_editor(socket), do: socket
-
-  @doc "Keep what is typed, so that it survives leaving the page."
-  def keep_draft(%{assigns: %{editing: %{key: key}}} = socket, text) when is_binary(text),
-    do: update(socket, :drafts, &Map.update!(&1, key, fn draft -> %{draft | text: text} end))
 
   def keep_draft(socket, _text), do: socket
 
@@ -506,20 +520,33 @@ defmodule BtAttachWeb.Live.Next.Code do
       params = %{class: class, side: side, selector: target, source: source}
 
       case Facade.dispatch(:save, params, RequestContext.build(socket)) do
-        {:ok, _class} -> {:saved, class, side, target, accepted(socket, key, nil)}
-        {:ok, _class, warnings} -> {:saved, class, side, target, accepted(socket, key, warnings)}
-        other -> {:refused, assign(socket, :edit_error, error_text(other))}
+        {:ok, _class} ->
+          {:saved, class, side, target, accepted(socket, key)}
+
+        {:ok, _class, warnings} ->
+          note = %{key: {class, side, target}, text: Enum.join(warnings, " ")}
+          {:saved, class, side, target, socket |> accepted(key) |> assign(:edit_note, note)}
+
+        other ->
+          {:refused, assign(socket, :edit_error, error_text(other))}
       end
     end
   end
 
   def accept(socket, _source), do: {:refused, socket}
 
-  defp accepted(socket, key, warnings) do
+  defp accepted(socket, key) do
     socket
     |> update(:drafts, &Map.delete(&1, key))
-    |> assign(editing: nil, edit_error: nil, edit_note: warnings && Enum.join(warnings, " "))
+    |> assign(editing: nil, edit_error: nil, edit_note: nil)
   end
+
+  @doc "What the compiler said when `method` was accepted, if that was the last thing done."
+  def note(%{key: {class, side, selector}, text: text}, method)
+      when method.class == class and method.side == side and method.selector == selector,
+      do: text
+
+  def note(_note, _method), do: nil
 
   # ── Shared ──────────────────────────────────────────────────────────────────
 
