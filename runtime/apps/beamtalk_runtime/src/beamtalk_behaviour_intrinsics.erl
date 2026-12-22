@@ -1837,7 +1837,7 @@ Never sends a message to the class process: it reads the pid's reverse-index
 row (`beamtalk_object_class_read:class_name_or_undefined/1`, pure ETS), which
 `terminate/2` deletes on a deliberate removal. Like `className/1` (which
 reads the object's current name, BT-6479) it cannot exit; unlike it, it answers `nil`
-for a removed class. A crashed class keeps its row until it is removed, so it still
+for a removed class, from the moment the removal drops the class's row. A crashed class keeps its row until it is removed, so it still
 answers its name (BT-4552). Called directly, a class object whose pid is on
 another node answers `nil` (the row table is node-local; BT-5192). A message
 send never gets there: dispatch resolves a foreign class object by name on

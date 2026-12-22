@@ -4559,6 +4559,94 @@ bt4090_reply_to_deferred_answers_tagged_test() ->
     ?awaitMessage({Tag, {ok, 42}}, 1000),
     ?awaitMessage({Tag, {error, boom}}, 1000).
 
+%% BT-6793: a handle from `deferReply` sends one answer, and every copy of it
+%% shares that. (The hand-made handle above has no flag, like one made before a
+%% hot reload, and sends both.)
+bt6793_deferred_handle_answers_once_test() ->
+    bt4090_clean(),
+    Tag = make_ref(),
+    ok = beamtalk_actor:install_call_from({self(), Tag}),
+    First = beamtalk_actor:takeDeferredCall(self_placeholder),
+    Second = beamtalk_actor:takeDeferredCall(self_placeholder),
+    ?assert(beamtalk_actor:uninstall_call_from()),
+    ok = beamtalk_actor:replyToDeferred(First, 1),
+    ok = beamtalk_actor:replyToDeferred(Second, 2),
+    ok = beamtalk_actor:replyErrorToDeferred(First, boom),
+    ?awaitMessage({Tag, {ok, 1}}, 1000),
+    ?assertNoMessage({Tag, _}, 0),
+    %% The method raised after it had answered: no second reply.
+    ?assertEqual({noreply, state}, beamtalk_actor:error_reply(true, {error, boom}, state)).
+
+%% A raise after deferring, without an answer, replies the error and spends
+%% the handle.
+bt6793_error_reply_spends_an_unanswered_handle_test() ->
+    bt4090_clean(),
+    Tag = make_ref(),
+    ok = beamtalk_actor:install_call_from({self(), Tag}),
+    Handle = beamtalk_actor:takeDeferredCall(self_placeholder),
+    ?assert(beamtalk_actor:uninstall_call_from()),
+    ?assertEqual(
+        {reply, {error, boom}, state},
+        beamtalk_actor:error_reply(true, {error, boom}, state)
+    ),
+    ok = beamtalk_actor:replyToDeferred(Handle, 1),
+    ?assertNoMessage({Tag, _}, 0).
+
+%% Processes that answer at the same moment send one reply between them: the
+%% flag is taken before the send. Each answers `ok`.
+bt6793_concurrent_answers_send_one_reply_test() ->
+    bt4090_clean(),
+    Tag = make_ref(),
+    ok = beamtalk_actor:install_call_from({self(), Tag}),
+    Handle = beamtalk_actor:takeDeferredCall(self_placeholder),
+    ?assert(beamtalk_actor:uninstall_call_from()),
+    Writers = [
+        spawn_monitor(fun() ->
+            receive
+                go -> exit({answered, beamtalk_actor:replyToDeferred(Handle, N)})
+            end
+        end)
+     || N <- lists:seq(1, 50)
+    ],
+    _ = [Pid ! go || {Pid, _} <- Writers],
+    [?awaitMessage({'DOWN', Ref, _, _, {answered, ok}}, 1000) || {_, Ref} <- Writers],
+    ?awaitMessage({Tag, {ok, _}}, 1000),
+    ?assertNoMessage({Tag, _}, 0).
+
+%% A caller whose call timed out receives neither a later answer nor a second
+%% one.
+bt6793_answer_after_caller_timeout_is_silent_test() ->
+    Test = self(),
+    Server = spawn(fun() ->
+        receive
+            {'$gen_call', From, defer} ->
+                ok = beamtalk_actor:install_call_from(From),
+                Handle = beamtalk_actor:takeDeferredCall(self_placeholder),
+                true = beamtalk_actor:uninstall_call_from(),
+                receive
+                    answer -> ok
+                end,
+                First = beamtalk_actor:replyToDeferred(Handle, 1),
+                Second = beamtalk_actor:replyToDeferred(Handle, 2),
+                Test ! {answered, First, Second}
+        end
+    end),
+    ?assertExit({timeout, _}, gen_server:call(Server, defer, 10)),
+    Server ! answer,
+    ?awaitMessage({answered, ok, ok}, 1000),
+    ?assertEqual({messages, []}, process_info(self(), messages)).
+
+%% White-box: a `'$bt_call_from'` cell in the shape the previous version of
+%% the module wrote, as a reload during a dispatch leaves it.
+bt6793_uninstall_call_from_reads_the_previous_cell_shape_test() ->
+    bt4090_clean(),
+    From = {self(), make_ref()},
+    put('$bt_call_from', {deferred, From}),
+    ?assertMatch(#{from := From}, beamtalk_actor:takeDeferredCall(self_placeholder)),
+    ?assert(beamtalk_actor:uninstall_call_from()),
+    put('$bt_call_from', {deferred, From}),
+    ?assert(beamtalk_actor:uninstall_call_from()).
+
 bt4090_reply_to_dead_caller_is_silent_test() ->
     Dead = spawn(fun() -> ok end),
     Ref = monitor(process, Dead),

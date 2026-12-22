@@ -337,6 +337,27 @@ held_read_after_kill_of_a_renamed_module_less_class_test_() ->
         ?assertEqual(class_not_found, class_includes(Held, alpha))
     end).
 
+%% BT-6814: the removal of a dead class deletes its row and then drops the rename records
+%% that lead to its name. A class defined under the name between the two is not reached from
+%% them. The case takes the removal's steps itself, with the class unwatched.
+held_read_when_the_name_is_defined_inside_a_removal_test_() ->
+    down_case(fun() ->
+        ok = define('BT0162RegD', [alpha]),
+        Held = resolve('BT0162RegD'),
+        ok = rename('BT0162RegD', 'BT0162RegE'),
+        ?assertEqual({ok, [alpha]}, class_methods(Held)),
+        Pid = beamtalk_class_registry:whereis_class('BT0162RegE'),
+        ok = beamtalk_class_monitor:unwatch('BT0162RegE'),
+        ok = beamtalk_test_proc:kill_and_wait(Pid),
+        ?assert(beamtalk_class_metadata:delete_if_owner('BT0162RegE', Pid)),
+        ?assertEqual(class_not_found, class_methods(Held)),
+        ok = define('BT0162RegE', [beta, gamma]),
+        ?assertEqual(class_not_found, class_methods(Held)),
+        ok = beamtalk_class_registry:forget_dead_incarnations('BT0162RegE'),
+        ?assertEqual(class_not_found, class_methods(Held)),
+        ?assertEqual({ok, [beta, gamma]}, class_methods(resolve('BT0162RegE')))
+    end).
+
 %% BT-6491: a held read of a removed class answers `class_not_found`, through `held_all/3`
 %% as through `held/5`: define, resolve, remove, then `class_methods` of the held object.
 held_all_removed_class_test_() ->

@@ -121,6 +121,55 @@ fn concat_and_part_of_a_raw_binary_stay_raw() {
 // ── Dictionary keys and Set elements ────────────────────────────────────
 
 #[test]
+fn file_reads_that_answer_bytes_hint() {
+    // BT-6811: these three always answer a Result holding a raw Binary.
+    for read in ["h read: 1", "h readAll", "File readBinary: \"x\""] {
+        let run = |body: String| probe_with("s :: String handle: h :: FileHandle", &body);
+        assert_one_hint(&run(format!("({read}) unwrap =:= s")));
+        assert_one_hint(&run(format!("s =:= ({read}) unwrap")));
+        assert_one_hint(&run(format!("b := ({read}) unwrap\n    b =:= s")));
+        assert_one_hint(&run(format!("r := {read}\n    r unwrap =:= s")));
+        assert_no_hint(&run(format!("({read}) unwrap asStringUnchecked =:= s")));
+        assert_no_hint(&run(format!("({read}) unwrap asString unwrap =:= s")));
+    }
+}
+
+#[test]
+fn file_handle_block_parameter_hints() {
+    // The reported shape: the handle's type comes from `do:`'s signature.
+    assert_one_hint(&probe(
+        "File open: \"x\" mode: #read do: [:h | (h read: 1) unwrap =:= s]",
+    ));
+}
+
+#[test]
+fn other_reads_and_results_are_silent() {
+    // `File readAll:` answers text.
+    assert_no_hint(&probe("(File readAll: \"x\") unwrap =:= s"));
+    // `read:` / `readAll` on anything not known to be a FileHandle.
+    assert_no_hint(&probe_with(
+        "s :: String from: h",
+        "(h read: 1) unwrap =:= s",
+    ));
+    assert_no_hint(
+        "Object subclass: Source\n  readAll -> Result(Binary, Error) => Result ok: \"x\"\n\n\
+         Object subclass: Probe\n  \
+         run: s :: String from: h :: Source =>\n    \
+         h readAll unwrap =:= s\n",
+    );
+    // A declared Result(Binary, _) may hold a String.
+    assert_no_hint(&probe_with(
+        "s :: String result: r :: Result(Binary, Error)",
+        "r unwrap =:= s",
+    ));
+    // A rebound Result local loses the fact.
+    assert_no_hint(&probe_with(
+        "s :: String handle: h :: FileHandle result: other :: Result(Binary, Error)",
+        "r := h read: 1\n    r := other\n    r unwrap =:= s",
+    ));
+}
+
+#[test]
 fn string_keyed_dictionary_operations_hint() {
     for call in [
         "d at: b",

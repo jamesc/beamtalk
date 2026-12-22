@@ -24,6 +24,10 @@
 //!   `hmacSha256:key:` / `hmacSha512:key:`;
 //! - a `<<...>>` binary construction (ADR 0143);
 //! - `concat:` or `part:size:` sent to a raw Binary;
+//! - `unwrap` sent to the `Result` of a file read that always answers bytes:
+//!   `File readBinary:`, and `read:` / `readAll` sent to a receiver whose
+//!   static type is `FileHandle` (sealed). A local holding such a `Result`
+//!   counts too (BT-6811);
 //! - a local whose most recent assignment was one of the above (a flow
 //!   fact on [`TypeEnv`](super::TypeEnv), like ADR 0126's known-remote
 //!   fact: any later write to the local clears it, and it does not
@@ -51,7 +55,7 @@ use ecow::EcoString;
 
 use crate::ast::{Expression, ExpressionStatement, MessageSelector};
 use crate::semantic_analysis::block_facts;
-use crate::semantic_analysis::type_checker::{InferredType, TypeChecker, TypeEnv};
+use crate::semantic_analysis::type_checker::{InferredType, TypeChecker, TypeEnv, TypeMap};
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
 
 /// Class-side selectors on `Binary` that always answer a raw binary.
@@ -76,6 +80,10 @@ const DIGEST_SELECTORS: &[&str] = &[
 /// Instance selectors that answer a raw binary when sent to a raw binary.
 const RAW_PRESERVING_SELECTORS: &[&str] = &["concat:", "part:size:"];
 
+/// `FileHandle` selectors that answer a `Result` holding the raw bytes read
+/// (`file:read/2`). `File readAll:`, by contrast, answers text.
+const FILE_HANDLE_READ_SELECTORS: &[&str] = &["read:", "readAll"];
+
 /// `Dictionary` selectors whose first argument is a key.
 const DICTIONARY_KEY_SELECTORS: &[&str] = &[
     "at:",
@@ -89,12 +97,14 @@ const DICTIONARY_KEY_SELECTORS: &[&str] = &[
 const SET_ELEMENT_SELECTORS: &[&str] = &["includes:", "add:"];
 
 /// Whether `expr`'s value is provably a raw `Binary` — never a `String` —
-/// by construction (see the module doc). `is_raw_local` answers the
-/// flow fact for a bare local name.
+/// by construction (see the module doc), or a `Result` whose value is one: the
+/// caller's `Binary` type check tells the two apart. `is_raw_local` answers
+/// the flow fact for a bare local name; `types` holds the inferred type of
+/// `expr`'s subexpressions.
 ///
 /// Read on assignment values (which keep their parentheses) as well as on
 /// send operands, hence the peel.
-pub(super) fn is_raw_binary(expr: &Expression, is_raw_local: &dyn Fn(&str) -> bool) -> bool {
+fn is_raw_binary(expr: &Expression, is_raw_local: &dyn Fn(&str) -> bool, types: &TypeMap) -> bool {
     match expr.unwrap_parens() {
         Expression::Identifier(ident) => is_raw_local(&ident.name),
         // `<<...>>` always builds bytes, never a String (ADR 0143); the
@@ -113,11 +123,18 @@ pub(super) fn is_raw_binary(expr: &Expression, is_raw_local: &dyn Fn(&str) -> bo
                 } => match name.name.as_str() {
                     "Binary" => BINARY_FACTORY_SELECTORS.contains(&selector_name.as_str()),
                     "Digest" => DIGEST_SELECTORS.contains(&selector_name.as_str()),
+                    "File" => selector_name == "readBinary:",
                     _ => false,
                 },
                 other => {
-                    RAW_PRESERVING_SELECTORS.contains(&selector_name.as_str())
-                        && is_raw_binary(other, is_raw_local)
+                    let selector_name = selector_name.as_str();
+                    if FILE_HANDLE_READ_SELECTORS.contains(&selector_name) {
+                        return types
+                            .get(other.span())
+                            .is_some_and(|ty| is_known(ty, "FileHandle"));
+                    }
+                    (selector_name == "unwrap" || RAW_PRESERVING_SELECTORS.contains(&selector_name))
+                        && is_raw_binary(other, is_raw_local, types)
                 }
             }
         }
@@ -173,6 +190,11 @@ fn is_known(ty: &InferredType, class: &str) -> bool {
 }
 
 impl TypeChecker {
+    /// Whether assigning `value` makes a local provably raw ([`is_raw_binary`]).
+    pub(super) fn assigns_raw_binary(&self, value: &Expression, env: &TypeEnv) -> bool {
+        is_raw_binary(value, &|name| env.is_raw_binary_local(name), &self.type_map)
+    }
+
     /// Emits the `binary-string-compare` hint (BT-4257) for a send that
     /// compares a provably raw `Binary` with a `String` — an equality
     /// operator with one operand of each, or a `Dictionary(String, V)` key
@@ -198,9 +220,11 @@ impl TypeChecker {
         let written_after_arg0 = assigned_locals(arguments.get(1..).unwrap_or_default());
         let is_raw = |expr: &Expression, ty: &InferredType, written_later: &HashSet<EcoString>| {
             is_known(ty, "Binary")
-                && is_raw_binary(expr, &|name| {
-                    env.is_raw_binary_local(name) && !written_later.contains(name)
-                })
+                && is_raw_binary(
+                    expr,
+                    &|name| env.is_raw_binary_local(name) && !written_later.contains(name),
+                    &self.type_map,
+                )
         };
 
         let mismatch = match selector {

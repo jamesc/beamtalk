@@ -1299,7 +1299,7 @@ class_method_call(ClassPid, Selector, Args, Timeout) ->
     %% `[ClassPid | _]` match leaves any other exit unchanged.
     %% BT-6472: the class is named, and its removals counted, before the call: once the
     %% process has gone its reverse-index row may be gone too.
-    Name = beamtalk_object_class_read:class_name_or_undefined(ClassPid),
+    Name = name_before_call(ClassPid),
     Generation = removal_generation(Name),
     {LivePid, Reply} =
         try
@@ -1313,6 +1313,20 @@ class_method_call(ClassPid, Selector, Args, Timeout) ->
                 retry_after_class_exit(ClassPid, Name, Generation, Selector, Args, Timeout)
         end,
     class_method_result(LivePid, Selector, Args, Reply).
+
+%% The class `ClassPid` is for, from its reverse-index row, or from the record a
+%% removal leaves when it takes the row (BT-6776).
+-spec name_before_call(pid()) -> class_name() | undefined.
+name_before_call(ClassPid) ->
+    case beamtalk_object_class_read:class_name_or_undefined(ClassPid) of
+        undefined ->
+            case beamtalk_class_registry:removed_class_name(ClassPid) of
+                {ok, Removed} -> Removed;
+                not_found -> undefined
+            end;
+        Name ->
+            Name
+    end.
 
 -spec removal_generation(class_name() | undefined) -> non_neg_integer().
 removal_generation(undefined) -> 0;
@@ -1476,20 +1490,13 @@ raise_class_timeout(ClassPid, Selector, Timeout) ->
         false -> raise_class_busy(ClassPid, Selector, Timeout)
     end.
 
-%% Whether the class is in its first start, or its module's code is not loaded yet
-%% (BT-6804): the class process then puts a request that runs that code off.
+%% Whether the class is in its first start, or has put requests off until its module is
+%% loaded (BT-6804).
 -spec is_loading(pid()) -> boolean().
 is_loading(ClassPid) ->
     case acknowledged_class_name(ClassPid) of
-        {ok, ClassName} ->
-            case beamtalk_class_metadata:lookup_module(ClassName) of
-                {ok, Module} ->
-                    not beamtalk_class_metadata:is_code_loaded(ClassName, Module);
-                not_found ->
-                    false
-            end;
-        not_found ->
-            is_starting(ClassPid)
+        {ok, _} -> beamtalk_object_class:is_waiting_for_code(ClassPid);
+        not_found -> is_starting(ClassPid)
     end.
 
 -spec raise_class_busy(pid(), selector(), timeout()) -> no_return().

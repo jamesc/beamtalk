@@ -76,6 +76,7 @@ and are enumerated through the owner of their metadata row
 %% gen_server callbacks
 -export([
     init/1,
+    is_waiting_for_code/1,
     handle_call/3,
     handle_continue/2,
     handle_cast/2,
@@ -94,6 +95,9 @@ and are enumerated through the owner of their metadata row
     block => fun(),
     is_sealed => boolean()
 }.
+
+%% Process dictionary key of the class process: see `is_waiting_for_code/1`.
+-define(WAITING_FOR_CODE_KEY, '$beamtalk_class_waiting_for_code').
 
 -record(class_state, {
     name :: class_name(),
@@ -1082,6 +1086,11 @@ init_done(true, #class_state{name = ClassName} = State) ->
             announce_loaded(ClassName),
             {ok, State, {continue, watch_first_start}};
         false ->
+            %% BT-6814: no class held the name for a reader, so a rename record that leads
+            %% here is of a class that was removed. Its removal drops the record after the
+            %% row, and keeps it when a class is registered by then. Dropped before the
+            %% class is visible, so an object of the removed class never answers for it.
+            ok = beamtalk_class_registry:forget_renames_to(ClassName),
             {ok, State, {continue, acknowledge_first_start}}
     end;
 init_done(false, #class_state{name = ClassName} = State) ->
@@ -1401,6 +1410,7 @@ when_module_loaded(Request, From, #class_state{name = ClassName, module = Module
             handle_call(Request, From, State#class_state{module_loaded = true});
         false ->
             Class = self(),
+            _ = put(?WAITING_FOR_CODE_KEY, true),
             %% Not linked or supervised on purpose: it ends when the code server ends the load.
             _ = spawn(fun() ->
                 %% A load that fails is answered by the request itself, as it always was.
@@ -1409,6 +1419,16 @@ when_module_loaded(Request, From, #class_state{name = ClassName, module = Module
             end),
             {noreply, State}
     end.
+
+-doc """
+Whether the class at `ClassPid` has put requests off until its module is loaded. Asks
+without a call, so also while the class process is busy (BT-6804). The code server cannot
+tell a load that is running from a module that does not exist.
+""".
+-spec is_waiting_for_code(pid()) -> boolean().
+is_waiting_for_code(ClassPid) ->
+    erlang:process_info(ClassPid, {dictionary, ?WAITING_FOR_CODE_KEY}) =:=
+        {{dictionary, ?WAITING_FOR_CODE_KEY}, true}.
 
 %% ADR 0114: see rename/2's doc.
 -spec call_rename_class(class_name(), #class_state{}) -> {reply, term(), #class_state{}}.
@@ -1742,6 +1762,7 @@ handle_cast(_Msg, State) ->
 
 %% BT-6804: a request `when_module_loaded/3` put off.
 handle_info({module_load_done, Module, Request, From}, #class_state{module = Current} = State0) ->
+    _ = erase(?WAITING_FOR_CODE_KEY),
     %% An update may have given the class another module since: check that one as well.
     State =
         case Module of

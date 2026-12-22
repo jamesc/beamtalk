@@ -581,8 +581,9 @@ impl CoreErlangGenerator {
                     Self::pdict_restore(
                         &vars,
                         // BT-4090: remove the `From` cell; `true` when the method deferred
-                        // its reply. Only the success arm acts on it — error arms reply
-                        // the error, so a raise after deferring never hangs the caller.
+                        // its reply. The success arm then answers `noreply`; the error
+                        // arm still replies the error, so a raise after deferring never
+                        // hangs the caller, unless the method had answered (BT-6793).
                         bind(
                             leaf::var("_CallDeferred"),
                             form::call("beamtalk_actor", "uninstall_call_from", []),
@@ -652,16 +653,23 @@ impl CoreErlangGenerator {
     // Unlike the success arm, this one stays on the
     // untagged encode_reply_for/3, not the _tagged variant
     // — both of its branches already converge on the same
-    // {'reply', {'error', _}, ErrState} outer shape, so
+    // `{'error', _}` reply handed to `error_reply/3`, so
     // there's no {'ok', _} vs {'error', _} choice for a
     // payload shape collision to corrupt.
     fn call_error_arm() -> Document<'static> {
+        // BT-6793: the runtime decides between `{'reply', ...}` and
+        // `{'noreply', ErrState}`, the latter for a method that answered its
+        // `ReplyTo` before it raised.
         let error_reply = |error: Document<'static>| {
-            form::tuple([
-                leaf::atom("reply"),
-                form::tuple([leaf::atom("error"), error]),
-                leaf::var("ErrState"),
-            ])
+            form::call(
+                "beamtalk_actor",
+                "error_reply",
+                [
+                    leaf::var("_CallDeferred"),
+                    form::tuple([leaf::atom("error"), error]),
+                    leaf::var("ErrState"),
+                ],
+            )
         };
         arm(
             [form::tuple([
