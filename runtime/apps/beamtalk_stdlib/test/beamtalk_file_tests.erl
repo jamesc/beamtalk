@@ -2578,6 +2578,9 @@ windows_link_target_is_the_stored_text_test() ->
                 {<<"dir">>, <<"dir">>},
                 {<<"no_such_target">>, <<"no_such_target">>},
                 {<<"..\\up\\", ?NIHON>>, <<"../up/", ?NIHON>>},
+                {<<"\\\\?\\C:\\dir\\", ?NIHON>>, <<"C:/dir/", ?NIHON>>},
+                {<<"\\\\?\\UNC\\server\\share">>, <<"//server/share">>},
+                {<<"\\\\?\\Volume{1-2}\\x">>, <<"//?/Volume{1-2}/x">>},
                 {<<"a \"quoted\" name/", ?NIHON, " x">>, <<"a \"quoted\" name/", ?NIHON, " x">>}
             ])
         ]

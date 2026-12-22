@@ -15,11 +15,13 @@ TestCase subclass: FileSymlinkTest
 
   tearDown => self removeTree
 
-  // The link to a directory goes first: on Windows `File deleteAll:` fails on a
+  // Links to a directory go first: on Windows `File deleteAll:` fails on a
   // directory that contains one (OTP's `del_dir_r` cannot remove it).
   internal removeTree -> Nil =>
-    (File isSymlink: "target/bt-test-tmp/fsl/to_dir")
-      ifTrue: [(File delete: "target/bt-test-tmp/fsl/to_dir") unwrap]
+    #("to_dir", "del_dir", "del_empty") do: [:name |
+      path := "target/bt-test-tmp/fsl/" ++ name
+      (File isSymlink: path) ifTrue: [(File delete: path) unwrap]
+    ]
     (File isDirectory: "target/bt-test-tmp/fsl")
       ifTrue: [(File deleteAll: "target/bt-test-tmp/fsl") unwrap]
     nil
@@ -82,6 +84,13 @@ TestCase subclass: FileSymlinkTest
     self link: "to_up" to: "../fsl/file.txt"
     path := "target/bt-test-tmp/fsl/to_up"
     self assert: (File readLink: path) unwrap equals: "../fsl/file.txt"
+    self assert: (File readAll: path) unwrap equals: "data"
+
+  testReadLinkAnswersAnAbsoluteTargetAsGiven =>
+    target := (File absolutePath: "target/bt-test-tmp/fsl/file.txt") unwrap
+    self link: "to_absolute" to: target
+    path := "target/bt-test-tmp/fsl/to_absolute"
+    self assert: (File readLink: path) unwrap equals: target
     self assert: (File readAll: path) unwrap equals: "data"
 
   testLinkWithSpacesAndNonAsciiCharacters =>

@@ -938,7 +938,7 @@ link_target({win32, _}, Path) ->
     case file:read_link_info(Path) of
         {ok, #file_info{type = symlink}} ->
             case beamtalk_exec_port:read_link(Path) of
-                {ok, Target} -> {ok, binary:replace(Target, <<"\\">>, <<"/">>, [global])};
+                {ok, Target} -> {ok, windows_target(Target)};
                 {error, _} = Error -> Error
             end;
         {ok, _} ->
@@ -950,6 +950,22 @@ link_target(_, Path) ->
     %% `read_link_all`, not `read_link`: the latter fails on a target that is
     %% not valid in the file name encoding.
     file:read_link_all(Path).
+
+-doc """
+A target as Windows stores it, in the form OTP answers a path there: `/`
+between names, and no `\\\\?\\` in front of a drive or a network share, which
+the helper answers for every absolute target. The prefix stays where the path
+means nothing without it (`\\\\?\\Volume{…}`).
+""".
+-spec windows_target(binary()) -> binary().
+windows_target(Target) ->
+    Plain =
+        case Target of
+            <<"\\\\?\\UNC\\", Share/binary>> -> <<"\\\\", Share/binary>>;
+            <<"\\\\?\\", Drive, ":", Rest/binary>> -> <<Drive, ":", Rest/binary>>;
+            _ -> Target
+        end,
+    binary:replace(Plain, <<"\\">>, <<"/">>, [global]).
 
 -doc "Classification for operations that look at a directory entry itself.".
 -spec entry_failures() -> [{atom(), atom(), binary()}].
