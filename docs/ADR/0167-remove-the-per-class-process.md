@@ -51,6 +51,17 @@ D3 said: reopen when a class process mailbox is measurably a bottleneck on real 
   | 16 | 12.79 µs | 5.50 µs | 2.3 | 1.13 M | 2.45 M |
 
   Beamtalk's total grows 5% from 8 to 16 callers against Elixir's 22%: the start of a queue, at over a million starts a second for one class.
+
+  **Correction (2026-12-22, BT-6706).** Row 16c does not call into the class process, so this table says nothing about contention there. `VbCounter spawn` names the class literally and compiles to a direct call to the module's `spawn` in the caller. Only a dynamic spawn (`cls spawn`, `perform: #spawn`) went through the class process, and there the queue was real. Starts and stops per second of one class, median of three 1.5 s runs, 4 cores, OTP 28.5, before and after §3 moved it to the caller:
+
+  | Parallel callers | dynamic, before | dynamic, after | literal, after |
+  |--:|--:|--:|--:|
+  | 1 | 38 K | 50 K | 58 K |
+  | 4 | 51 K | 167 K | 188 K |
+  | 8 | 53 K | 166 K | 186 K |
+  | 16 | 50 K | 143 K | 183 K |
+
+  16c did not move (1.80x Elixir before, 1.77x after, 16 callers). Row 16e, the same as 16c with the class in a variable, now measures the dynamic spawn. The decision is not affected: it rests on simplicity and identity.
 - **The real cost is per use, not per message.** The identity checks above are paid on every class reference and many class sends, never show up in a mailbox, and are spread across the runtime.
 
 So the case for removal is simplicity and identity, and D3 did not weigh it.
@@ -276,5 +287,5 @@ No source changes. A class-side constructor that relies on the class process own
 ## References
 - Related issues: BT-5940, BT-6701, BT-5850, BT-4464, BT-4475, BT-5275, BT-6687
 - Related ADRs: ADR 0158 (reopened here), ADR 0031 and ADR 0070 (flat class namespace), ADR 0142, ADR 0153, ADR 0157 (workspace edit executor), ADR 0166 (guarded sends; BT-5268, the parked read-free static class send), ADR 0126 (distribution), ADR 0036 (metaclass tower)
-- Benchmarks: `benchmarks/vs-elixir/results/bench-main-ad7388a88.md`, `benchmarks/boot` (`just bench-boot`; BT-6701 profiles the rest of boot), `just bench-vs-elixir-benchee` with `BENCHEE_ROWS=16c BENCHEE_PARALLEL=1,4,8,16`
+- Benchmarks: `benchmarks/vs-elixir/results/bench-main-ad7388a88.md`, `benchmarks/boot` (`just bench-boot`; BT-6701 profiles the rest of boot), `just bench-vs-elixir-benchee` with `BENCHEE_ROWS=16c,16e`, once per `BENCHEE_PARALLEL` of 1, 4, 8 and 16 (16e is the dynamic spawn, see the correction above)
 - Principles: `docs/beamtalk-principles.md` §4

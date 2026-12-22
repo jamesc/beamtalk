@@ -233,7 +233,9 @@ Build the `{Name, Value}` field list for a tagged map's structural render:
 its assigned user fields plus a `?LATE_UNASSIGNED`-valued entry for every
 declared `late` field the map has no key for (ADR 0124 §9/B8). A `Value` built
 before a hot reload added a field renders that field too (BT-6773), the same way
-if it has no value. Whatever the map stores is shown, declared or not.
+if it has no value. Every key the map stores is listed, declared or not; the
+value of a secret field, or of one that may be secret, is replaced
+(`beamtalk_value_redaction`, BT-6812).
 
 Shared by `structural_from_state/1` (top-level entry point) and
 `render_value/4`, so a `late` slot renders the same
@@ -242,13 +244,17 @@ one source of truth rather than two independent field-collection sites.
 """.
 -spec fields_for_state(atom(), map()) -> [{atom(), term()}].
 fields_for_state(ClassName, State) ->
-    Stored = maps:with(beamtalk_tagged_map:user_field_keys(State), State),
     case beamtalk_value_shape:view(State) of
         current ->
-            maps:to_list(Stored) ++ unassigned_late_fields(ClassName, State);
+            shown_fields(State) ++ unassigned_late_fields(ClassName, State);
         #{fields := Fields, unset := Unset} ->
-            maps:to_list(maps:merge(Stored, Fields)) ++ [{K, ?LATE_UNASSIGNED} || K <- Unset]
+            shown_fields(maps:merge(State, Fields)) ++ [{K, ?LATE_UNASSIGNED} || K <- Unset]
     end.
+
+-spec shown_fields(map()) -> [{atom(), term()}].
+shown_fields(State) ->
+    Shown = beamtalk_value_redaction:redact_fields(State),
+    maps:to_list(maps:with(beamtalk_tagged_map:user_field_keys(Shown), Shown)).
 
 -doc """
 Declared-`late` fields of `ClassName` that `State` has no key for — the

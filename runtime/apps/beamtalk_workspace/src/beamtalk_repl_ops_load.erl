@@ -278,8 +278,8 @@ compile_and_write_native(Module, ModuleBin, ErlPath, Source) ->
                     #{
                         <<"path">> => SourceFileBin,
                         <<"kind">> => <<"write_error">>,
-                        <<"message">> => beamtalk_error:chars_to_binary(
-                            io_lib:format("Could not stage source for compile: ~tp", [WriteReason])
+                        <<"message">> => beamtalk_error:format_text(
+                            "Could not stage source for compile: ~tp", [WriteReason]
                         )
                     }
                 ]
@@ -381,11 +381,9 @@ finish_native_write(_Module, ModuleBin, ErlPath, SourceFileBin, Source, CompileR
                     #{
                         <<"path">> => SourceFileBin,
                         <<"kind">> => <<"write_error">>,
-                        <<"message">> => beamtalk_error:chars_to_binary(
-                            io_lib:format(
-                                "Compiled, but not loaded: writing the source to disk failed: ~tp",
-                                [WriteReason]
-                            )
+                        <<"message">> => beamtalk_error:format_text(
+                            "Compiled, but not loaded: writing the source to disk failed: ~tp",
+                            [WriteReason]
                         )
                     }
                 ]
@@ -933,7 +931,7 @@ section_io_error(ClassBin, Verb, Reason) ->
             <<" source for '">>,
             ClassBin,
             <<"': ">>,
-            beamtalk_error:chars_to_binary(io_lib:format("~tp", [Reason]))
+            beamtalk_error:term_text(Reason)
         ]),
         <<"Check file permissions and try again.">>
     ).

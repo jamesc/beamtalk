@@ -67,9 +67,9 @@ resolve(#beamtalk_object{class = ClassTag, pid = ClassPid} = Obj, _Selector) whe
     Error1 = beamtalk_error:new(type_error, ClassTag, '>>'),
     Error2 = beamtalk_error:with_hint(
         Error1,
-        beamtalk_error:chars_to_binary(
-            io_lib:format(">> expects a class, got instance ~tp", [Obj])
-        )
+        beamtalk_error:format_text(">> expects a class, got instance ~tp", [
+            Obj
+        ])
     ),
     beamtalk_error:raise(Error2);
 resolve(ClassName, Selector) when is_atom(ClassName) ->
@@ -79,9 +79,7 @@ resolve(Other, _Selector) ->
     Error1 = beamtalk_error:new(type_error, Class, '>>'),
     Error2 = beamtalk_error:with_hint(
         Error1,
-        beamtalk_error:chars_to_binary(
-            io_lib:format(">> expects a class, got ~tp", [Other])
-        )
+        beamtalk_error:format_text(">> expects a class, got ~tp", [Other])
     ),
     beamtalk_error:raise(Error2).
 

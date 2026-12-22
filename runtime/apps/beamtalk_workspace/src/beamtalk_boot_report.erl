@@ -69,7 +69,11 @@ record_failure(Class, Reason, Stacktrace, LogPath) ->
             {ok, N} ->
                 {["exit ", integer_to_list(N)], N, Logged, []};
             none ->
-                Trace = io_lib:format("~tp:~tp~n~tp~n", [Class, Reason, Stacktrace]),
+                Trace = io_lib:format("~tp:~tp~n~tp~n", [
+                    Class,
+                    beamtalk_value_redaction:redact(Reason),
+                    beamtalk_value_redaction:redact(Stacktrace)
+                ]),
                 {"crash", 1, Logged ++ [error_text(Reason)], Trace}
         end,
     Report = [
@@ -188,7 +192,7 @@ find_first(Find, [Term | Rest]) ->
 error_text(Reason) ->
     case find_error(Reason) of
         {ok, Error} -> beamtalk_error:format_safe(Error);
-        none -> io_lib:format("~tP", [unwrap(Reason), 30])
+        none -> io_lib:format("~tP", [beamtalk_value_redaction:redact(unwrap(Reason)), 30])
     end.
 
 -spec unwrap(term()) -> term().

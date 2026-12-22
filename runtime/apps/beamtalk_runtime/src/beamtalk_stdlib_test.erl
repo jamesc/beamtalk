@@ -107,7 +107,9 @@ report_results(TestModule, Results) ->
                     [Location, Expected, Actual]
                 );
             ({crash, Location, Class, Reason, _Stack}) ->
-                io:format("FAIL ~s~n  crashed:  ~p:~p~n", [Location, Class, Reason]);
+                io:format("FAIL ~s~n  crashed:  ~p:~p~n", [
+                    Location, Class, beamtalk_value_redaction:redact(Reason)
+                ]);
             ({test_failure, Location, Message}) ->
                 %% Indent every line so the parser keeps a multi-line
                 %% message inside this FAIL block.
@@ -198,7 +200,7 @@ run_one({error, EvalMod, ExpectedKind, _VarName, Location}, Bindings) ->
             {Bindings, {pass, Location}};
         %% Other errors
         error:OtherReason ->
-            OtherBin = beamtalk_error:chars_to_binary(io_lib:format("~tp", [OtherReason])),
+            OtherBin = beamtalk_error:term_text(OtherReason),
             ExpectedBin = atom_to_binary(ExpectedKind, utf8),
             {Bindings,
                 {fail, Location, <<"ERROR: ", ExpectedBin/binary>>, <<"ERROR: ", OtherBin/binary>>}};
@@ -299,7 +301,7 @@ format_result(V) when is_list(V) ->
                     )
                 )
             catch
-                _:_ -> beamtalk_error:chars_to_binary(io_lib:format("~tp", [V]))
+                _:_ -> beamtalk_error:term_text(V)
             end
     end;
 format_result({beamtalk_supervisor, _, _, _} = Sup) ->
@@ -311,7 +313,7 @@ format_result({beamtalk_future, _} = Future) ->
     Value = beamtalk_future:await(Future),
     format_result(Value);
 format_result(V) ->
-    beamtalk_error:chars_to_binary(io_lib:format("~tp", [V])).
+    beamtalk_error:term_text(V).
 
 %% ──────────────────────────────────────────────────────────────────────────
 %% matches_pattern/2 — glob-style wildcard matching

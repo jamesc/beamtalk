@@ -135,18 +135,17 @@ with_lock_or_raise(Key, DisplayKey, TimeoutMs, {Class, Selector}, Fun) ->
         {ok, Result} ->
             Result;
         {error, Reason} ->
-            Msg = beamtalk_error:chars_to_binary(
+            Msg =
                 case TimeoutMs of
                     infinity ->
-                        io_lib:format("could not take lock ~0tp: ~ts", [DisplayKey, Reason]);
+                        beamtalk_error:format_text("could not take lock ~0tp: ~ts", [
+                            DisplayKey, Reason
+                        ]);
                     _ ->
-                        io_lib:format(
-                            "could not take lock ~0tp: ~ts after ~p ms", [
-                                DisplayKey, Reason, TimeoutMs
-                            ]
-                        )
-                end
-            ),
+                        beamtalk_error:format_text("could not take lock ~0tp: ~ts after ~p ms", [
+                            DisplayKey, Reason, TimeoutMs
+                        ])
+                end,
             Err0 = beamtalk_error:new(runtime_error, Class, Selector),
             Err1 = beamtalk_error:with_message(Err0, Msg),
             beamtalk_error:raise(
