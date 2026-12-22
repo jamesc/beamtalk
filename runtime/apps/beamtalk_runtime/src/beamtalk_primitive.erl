@@ -1526,10 +1526,17 @@ module_less_object_send(Self, Class, Start, Selector, Args) ->
         false -> module_less_chain_send(Self, Class, Start, Selector, Args)
     end.
 
-%% A chain miss is the `does_not_understand` for the receiver's class.
+%% A chain miss is the `does_not_understand` for the receiver's class. A plain
+%% send (`Start` is `Class`) goes to a `doesNotUnderstand:args:` override first
+%% (`lookup/5`); a `super` send never does (BT-6727), so it walks with `super/5`.
 -spec module_less_chain_send(map(), atom(), atom(), atom(), list()) -> term().
 module_less_chain_send(Self, Class, Start, Selector, Args) ->
-    case beamtalk_dispatch:lookup(Selector, Args, Self, Self, Start) of
+    Outcome =
+        case Start of
+            Class -> beamtalk_dispatch:lookup(Selector, Args, Self, Self, Class);
+            _ -> beamtalk_dispatch:super(Selector, Args, Self, Self, Class)
+        end,
+    case Outcome of
         {reply, Result, _State} ->
             Result;
         {error, #beamtalk_error{}} ->

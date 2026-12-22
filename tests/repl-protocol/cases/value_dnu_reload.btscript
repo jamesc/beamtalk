@@ -1,0 +1,87 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6727: adding, changing or removing a `doesNotUnderstand:args:` override on
+// a Value takes effect on the next send without a restart, for a caller that is
+// not recompiled, for an instance that already exists and for a subclass that
+// only inherits it. Needs a live workspace (it reloads the class).
+
+:load tests/repl-protocol/fixtures/dnu_reload_proxy.bt
+// => Loaded: DnuReloadProxy
+
+:load tests/repl-protocol/fixtures/dnu_reload_proxy_sub.bt
+// => Loaded: DnuReloadProxySub
+
+// Compiled once, before the override exists; never reloaded below.
+:load tests/repl-protocol/fixtures/dnu_reload_caller.bt
+// => Loaded: DnuReloadCaller
+
+p := DnuReloadProxy new
+// => _
+
+sub := DnuReloadProxySub new
+// => _
+
+DnuReloadCaller typed: p
+// => ERROR: does not understand
+
+DnuReloadCaller untyped: p
+// => ERROR: does not understand
+
+DnuReloadCaller performed: p
+// => ERROR: does not understand
+
+DnuReloadCaller untyped: sub
+// => ERROR: does not understand
+
+// Add the override by reloading the class.
+:load tests/repl-protocol/fixtures/dnu_reload_proxy_v2.bt
+// => Loaded: DnuReloadProxy
+
+DnuReloadCaller typed: p
+// => "dnu"
+
+DnuReloadCaller untyped: p
+// => "dnu"
+
+DnuReloadCaller performed: p
+// => "dnu"
+
+DnuReloadCaller untyped: sub
+// => "dnu"
+
+// Change it with a live patch.
+DnuReloadProxy >> doesNotUnderstand: _sel args: _args => "patched"
+// => "DnuReloadProxy>>doesNotUnderstand:args:"
+
+DnuReloadCaller untyped: p
+// => "patched"
+
+DnuReloadCaller untyped: sub
+// => "patched"
+
+// A real method for the selector wins over the override.
+DnuReloadProxy >> foo => "method"
+// => "DnuReloadProxy>>foo"
+
+DnuReloadCaller untyped: p
+// => "method"
+
+DnuReloadCaller untyped: sub
+// => "method"
+
+// Remove both by reloading the first version.
+:load tests/repl-protocol/fixtures/dnu_reload_proxy.bt
+// => Loaded: DnuReloadProxy
+
+DnuReloadCaller typed: p
+// => ERROR: does not understand
+
+DnuReloadCaller untyped: p
+// => ERROR: does not understand
+
+DnuReloadCaller performed: p
+// => ERROR: does not understand
+
+DnuReloadCaller untyped: sub
+// => ERROR: does not understand
