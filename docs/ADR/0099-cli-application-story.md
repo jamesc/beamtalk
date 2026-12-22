@@ -369,12 +369,12 @@ Hello, Alice!
   `.dylib`) is therefore a build error that names the package and the files.
   Any other file in `priv/` is a warning that names them (an error with
   `--warnings-as-errors`): the program cannot read or run it, but many packages
-  never do at run time. The same goes for the project's own `priv/`. In
-  that directory, and in a native package's, a link to a directory outside the
-  package is an error, as in a release: a native library could be behind it. (A
-  Beamtalk dependency's `priv/` is checked as its build copied it, with links
-  already followed.) An application that a bundled one needs and that is neither built nor part of
-  the building machine's Erlang/OTP is an error. Unpacking `priv/` when the
+  never do at run time. The same goes for the project's own `priv/`. A link in
+  `priv/` to a directory outside its package is an error, as in a release: a
+  native library could be behind it. (A path dependency's `priv/` is the
+  exception: it is checked as its build copied it, with links already
+  followed.) An application that a bundled one needs and that is neither built
+  nor part of the building machine's Erlang/OTP is an error. Unpacking `priv/` when the
   program starts was rejected: it needs a writable directory that outlives the
   run, or a clean-up after every exit. Use `beamtalk release` for a program
   that needs those files.

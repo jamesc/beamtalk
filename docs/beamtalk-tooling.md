@@ -47,7 +47,7 @@ beamtalk generate native MyActor # Generate skeleton gen_server from a native: A
 
 For full details on `beamtalk.toml`, dependencies, lockfiles, qualified names, and collision detection, see the [Package Management](beamtalk-packages.md) guide.
 
-**`beamtalk build --escript`** packs the project, all of its dependencies (path, git, registry and native, transitive ones included) and the Beamtalk runtime into one executable file. The machine that runs it needs Erlang/OTP, not Beamtalk. Files in a package's `priv/` cannot be used from inside it: a native library (`.so`, `.dll`, `.dylib`) fails the build, and any other file is a warning that names the package and the file. In the project's own `priv/` and a native package's, a link to a directory outside the package fails the build too. Use `beamtalk release` for a program that needs them.
+**`beamtalk build --escript`** packs the project, all of its dependencies (path, git, registry and native, transitive ones included) and the Beamtalk runtime into one executable file. The machine that runs it needs Erlang/OTP, not Beamtalk. Files in a package's `priv/` cannot be used from inside it: a native library (`.so`, `.dll`, `.dylib`) fails the build, and any other file is a warning that names the package and the file. A link in `priv/` to a directory outside its package fails the build too (except in a path dependency, whose `priv/` the build copies with links followed). Use `beamtalk release` for a program that needs them.
 
 ### Project Types
 
