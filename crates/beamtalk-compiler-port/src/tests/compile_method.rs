@@ -474,3 +474,72 @@ fn compile_method_refuses_class_header_on_instance_side() {
         "the method should land on the class side:\n{merged}"
     );
 }
+
+/// The message of the first diagnostic in an error response, `None` for `ok`.
+fn first_diagnostic(request: Map) -> Option<String> {
+    let response = handle_request(&Term::from(request));
+    if response_status(&response).as_deref() == Some("ok") {
+        return None;
+    }
+    let first = response_diagnostics(&response)
+        .and_then(|list| list.elements.first())
+        .unwrap_or_else(|| panic!("error without diagnostics: {response:?}"));
+    match first {
+        Term::Map(map) => map_get(map, "message").and_then(term_to_string),
+        other => term_to_string(other),
+    }
+}
+
+/// BT-6839: a live patch reports what the whole-file compile reports for the
+/// same method text. Every body here used to reach codegen (a raw
+/// `core_parse_error`) or panic on the merged source's re-parse.
+#[test]
+fn compile_method_reports_the_whole_file_diagnostic_for_a_misused_expect() {
+    for method in [
+        "probe => @expect type nil",
+        "probe => @expect type",
+        "probe => @expect nil",
+        "probe => @expect type \"why\" nil",
+        "probe =>\n    @expect type nil",
+        "probe =>\n    @expect type, dnu self foo",
+        "probe =>\n    x := @expect type\n    x",
+        "probe => 1 + @expect type",
+        "probe => ^@expect type",
+        "probe =>\n    (@expect type) nil",
+        "probe =>\n    [@expect type nil] value",
+        "probe =>\n    self foo: @expect type",
+    ] {
+        let whole_file = first_diagnostic(Map::from([
+            (atom("command"), atom("compile")),
+            (
+                atom("source"),
+                binary(&format!("Object subclass: Probe\n  {method}\n")),
+            ),
+        ]));
+        let live = first_diagnostic(Map::from([
+            (atom("command"), atom("compile_method")),
+            (atom("class_source"), binary("Object subclass: Probe\n")),
+            (atom("method_source"), binary(method)),
+            (atom("is_class_method"), atom("false")),
+        ]));
+        assert!(whole_file.is_some(), "{method:?} must be rejected");
+        assert_eq!(live, whole_file, "{method:?}");
+    }
+}
+
+#[test]
+fn compile_method_accepts_a_bare_body_that_opens_with_expect() {
+    let request = Term::from(Map::from([
+        (atom("command"), atom("compile_method")),
+        (atom("class_source"), binary(COMPILE_METHOD_CLASS)),
+        (atom("method_source"), binary("@expect dnu\n  self missing")),
+        (atom("selector"), binary("probe")),
+        (atom("is_class_method"), atom("false")),
+    ]));
+    let response = handle_request(&request);
+    assert_eq!(
+        response_status(&response).as_deref(),
+        Some("ok"),
+        "{response:?}"
+    );
+}

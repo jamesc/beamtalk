@@ -37,6 +37,14 @@ capture never touches.
                 is_sealed => false,
                 visibility => public
             },
+            %% A map-shape annotation (ADR 0147): the metadata says `Dictionary`.
+            'shaped:' => #{
+                arity => 1,
+                param_types => [{generic, 'List', ['Dictionary']}],
+                return_type => 'Dictionary',
+                is_sealed => false,
+                visibility => public
+            },
             generic_result => #{
                 arity => 0,
                 param_types => [],

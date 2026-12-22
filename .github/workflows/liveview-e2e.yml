@@ -86,7 +86,6 @@ jobs:
       - name: Set up Beamtalk toolchain
         uses: ./.github/actions/setup-beamtalk
         with:
-          rust-cache-save-if: 'true'
           erlang-cache: 'true'
 
       # Node builds the JS bundle (CodeMirror, BT-2538) and runs the Playwright

@@ -262,13 +262,21 @@ signature_from_meta(Meta, Selector, Side) ->
     SelectorAtom = binary_to_existing_atom(Selector, utf8),
     case maps:find(SelectorAtom, MethodInfoMap) of
         {ok, Entry} ->
-            #{
-                return_type => beamtalk_meta_type:to_binary(maps:get(return_type, Entry, none)),
-                param_types => [
-                    beamtalk_meta_type:to_binary(T)
-                 || T <- maps:get(param_types, Entry, [])
-                ]
-            };
+            Return = beamtalk_meta_type:to_binary(maps:get(return_type, Entry, none)),
+            Params = [
+                beamtalk_meta_type:to_binary(T)
+             || T <- maps:get(param_types, Entry, [])
+            ],
+            Signature = #{return_type => Return, param_types => Params},
+            case
+                lists:any(
+                    fun(Text) -> binary:match(Text, <<"Dictionary">>) =/= nomatch end,
+                    [Return | Params]
+                )
+            of
+                true -> Signature#{shapes_erased => true};
+                false -> Signature
+            end;
         error ->
             undefined
     end.

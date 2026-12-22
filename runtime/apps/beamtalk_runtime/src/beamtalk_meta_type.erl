@@ -20,7 +20,7 @@ both forms and answers the same for them.
 Nothing here creates an atom.
 """.
 
--export([to_binary/1, head_class/1]).
+-export([to_binary/1, member_classes/1]).
 
 -export_type([repr/0]).
 
@@ -87,11 +87,63 @@ operand(Type, _Grouped) ->
     to_binary(Type).
 
 -doc """
-The name in front of a type's first `(`: `List` for `List(Port)`, the name
-itself for a plain class. `error` when that is not an existing atom, so no
-loaded class has the name.
+The classes a value of this type may be an instance of: each member of a union
+or intersection, the base of a difference, and the head of any other type
+(`List(Port)` is a `List`; type arguments are not members). A name with no
+existing atom is left out.
 """.
--spec head_class(repr()) -> {ok, atom()} | error.
-head_class(Type) ->
-    [Head | _] = binary:split(to_binary(Type), <<"(">>),
-    beamtalk_text:to_existing_atom(Head).
+-spec member_classes(repr()) -> [atom()].
+member_classes({union, Members}) when is_list(Members) ->
+    lists:flatmap(fun member_classes/1, Members);
+member_classes({intersection, Left, Right}) ->
+    member_classes(Left) ++ member_classes(Right);
+member_classes({difference, Base, _Excluded}) ->
+    member_classes(Base);
+member_classes(Type) ->
+    %% One class, or the flat text of a whole type (before BT-6772).
+    text_classes(to_binary(Type)).
+
+%% `member_classes/1` for a type's text: `|` and `&` join members, `\` excludes
+%% what follows it, and a whole operand may be parenthesised.
+-spec text_classes(binary()) -> [atom()].
+text_classes(Text) ->
+    case split_outside_parens(Text, [<<"|">>, <<"&">>]) of
+        [Member] ->
+            [Base | _] = split_outside_parens(Member, [<<"\\">>]),
+            case Base of
+                <<"(", Grouped/binary>> ->
+                    text_classes(binary:part(Grouped, 0, max(byte_size(Grouped) - 1, 0)));
+                _ ->
+                    [Head | _] = binary:split(Base, <<"(">>),
+                    case beamtalk_text:to_existing_atom(Head) of
+                        {ok, Class} -> [Class];
+                        error -> []
+                    end
+            end;
+        Members ->
+            lists:flatmap(fun text_classes/1, Members)
+    end.
+
+%% The trimmed parts of a type's text, split at each of `Operators` that is
+%% outside parentheses.
+-spec split_outside_parens(binary(), [binary()]) -> [binary()].
+split_outside_parens(Text, Operators) ->
+    split_outside_parens(Text, Operators, 0, <<>>, []).
+
+-spec split_outside_parens(binary(), [binary()], non_neg_integer(), binary(), [binary()]) ->
+    [binary()].
+split_outside_parens(<<>>, _Operators, _Depth, Current, Done) ->
+    lists:reverse([string:trim(Current) | Done]);
+split_outside_parens(<<Char, Rest/binary>>, Operators, Depth, Current, Done) ->
+    case Depth =:= 0 andalso lists:member(<<Char>>, Operators) of
+        true ->
+            split_outside_parens(Rest, Operators, 0, <<>>, [string:trim(Current) | Done]);
+        false ->
+            NewDepth =
+                case Char of
+                    $( -> Depth + 1;
+                    $) -> max(Depth - 1, 0);
+                    _ -> Depth
+                end,
+            split_outside_parens(Rest, Operators, NewDepth, <<Current/binary, Char>>, Done)
+    end.

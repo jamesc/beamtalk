@@ -48,6 +48,8 @@ jobs:
         uses: ./.github/actions/setup-beamtalk
         with:
           erlang: 'false'
+          rust-cache-shared-key: linux-test
+          rust-cache-save-if: 'false'
 
       - name: Compute OTP support-window matrix
         id: otp-matrix

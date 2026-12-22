@@ -175,8 +175,9 @@ jobs:
       - name: Set up Beamtalk toolchain
         uses: ./.github/actions/setup-beamtalk
         with:
-          rust-cache-key-prefix: profile-${{ matrix.part }}
-          rust-cache-save-if: 'true'
+          # Restores edge.yml's entry: the release dependencies, same image.
+          rust-cache-shared-key: dist
+          rust-cache-save-if: 'false'
           erlang-cache: 'true'
           erlang-cache-infix: -nightly-arm64-${{ matrix.part }}
 
@@ -268,7 +269,9 @@ jobs:
       - name: Set up Beamtalk toolchain
         uses: ./.github/actions/setup-beamtalk
         with:
-          rust-cache-save-if: 'true'
+          # Restores platform-checks.yml's entry (debug dependencies, same image).
+          rust-cache-shared-key: platform-check
+          rust-cache-save-if: 'false'
           erlang-cache: 'true'
           erlang-cache-infix: -nightly
 
@@ -359,7 +362,8 @@ jobs:
       - name: Set up Beamtalk toolchain
         uses: ./.github/actions/setup-beamtalk
         with:
-          rust-cache-save-if: 'true'
+          # No push job builds on Intel macOS, so there is no entry to restore.
+          rust-cache: 'false'
           erlang-cache: 'true'
           erlang-cache-infix: -nightly-x86_64
 
@@ -398,7 +402,9 @@ jobs:
       - name: Set up Beamtalk toolchain
         uses: ./.github/actions/setup-beamtalk
         with:
-          rust-cache-save-if: 'true'
+          # Restores edge.yml's entry: the release dependencies, same image.
+          rust-cache-shared-key: dist
+          rust-cache-save-if: 'false'
           erlang-cache: 'true'
           erlang-cache-infix: -nightly
 
@@ -472,7 +478,6 @@ jobs:
       - uses: ./.github/actions/beam-suite-order
         with:
           mode: ${{ matrix.mode }}
-          rust-cache-save-if: 'true'
 
   # ─── Model soak (BT-6423, ADR 0162) ──────────────────────────────────
   # The model-based tests of the concurrent cores (PropEr `proper_statem`), run for
@@ -501,6 +506,8 @@ jobs:
         uses: ./.github/actions/setup-beamtalk
         with:
           erlang: 'false'
+          rust-cache-shared-key: linux-test
+          rust-cache-save-if: 'false'
 
       # `just otp-matrix` is the one reader of otp-support.toml (ADR 0125 section 3.1).
       - name: Newest OTP in the support window
@@ -567,7 +574,7 @@ jobs:
         uses: ./.github/actions/setup-beamtalk
         with:
           rust-cache-shared-key: linux-test
-          rust-cache-save-if: 'true'
+          rust-cache-save-if: 'false'
           erlang-cache: 'true'
 
       - name: EUnit node groups, shadow (rebar3 eunit, then node groups, then the case check)

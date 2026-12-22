@@ -1274,7 +1274,9 @@ impl Parser {
     /// preserved as-is since a declaration always has *some* target to
     /// attach an `@expect` to (there's no "no valid expression" case to
     /// recover from, unlike the statement-level form's `Expression::Error`).
-    fn parse_declaration_expect(&mut self) -> (Vec<ExpectCategory>, Option<EcoString>, Span) {
+    pub(super) fn parse_declaration_expect(
+        &mut self,
+    ) -> (Vec<ExpectCategory>, Option<EcoString>, Span) {
         let start_token = self.advance(); // consume AtExpect
         let (mut categories, reason, span, _) = self.parse_expect_tail(start_token.span());
         if categories.is_empty() {
@@ -1598,7 +1600,7 @@ impl Parser {
 
 /// The error for an `@expect` in a class body that does not precede a
 /// state/field or method declaration.
-fn misplaced_class_body_expect(span: Span) -> Diagnostic {
+pub(super) fn misplaced_class_body_expect(span: Span) -> Diagnostic {
     Diagnostic::error(
         "@expect in a class body must precede a state/field or method declaration",
         span,

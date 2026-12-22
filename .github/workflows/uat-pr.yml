@@ -62,6 +62,9 @@ jobs:
       - name: Set up Beamtalk toolchain
         uses: ./.github/actions/setup-beamtalk
         with:
+          # Restores edge.yml's entry: the same `just dist` on the same image.
+          rust-cache-shared-key: dist
+          rust-cache-save-if: 'false'
           erlang-cache: 'true'
 
       - name: Build distribution
