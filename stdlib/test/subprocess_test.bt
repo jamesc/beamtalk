@@ -232,3 +232,60 @@ TestCase subclass: SubprocessTest
     self assert: result isError
     self assert: result error selector equals: #open:args:cleanEnv:dir:
     self deny: (result error printString includesSubstring: "s3cret")
+
+  // --- BT-6840: a list argument is never shell syntax ---
+
+  // Each would run a command, expand, or split if a shell read it.
+  hostileArgs =>
+    #(
+      "two  words", "a&echo INJECTED", "a|echo INJECTED", "a&&echo INJECTED", "%BT_TEST_SEED%",
+      "%PATH%", "a^b", "^&echo INJECTED", "x>injected.txt", "(p)", "!PATH!", "$HOME;echo INJECTED",
+      "`echo INJECTED`", "héllo ✓", ""
+    )
+
+  // The lines printed by a script `name` that prints each argument it gets on
+  // a line of its own. In a batch file `%1` is the argument in the double
+  // quotes it was passed in.
+  argumentsSeenBy: name :: String given: args =>
+    dir := "target/bt-test-tmp/sub proc args"
+    path := dir ++ "/" ++ name
+    script := self.isUnix
+      ifTrue: ["#!/bin/sh\nprintf '%s\\n' ""$@""\n"]
+      ifFalse: ["@echo off\r\nchcp 65001 >nul\r\n:next\r\nif [%1]==[] exit /b\r\necho %1\r\nshift\r\ngoto next\r\n"]
+    (File mkdirAll: dir) unwrap
+    (File writeAll: path contents: script) unwrap
+    exe := self.isUnix ifTrue: ["/bin/sh"] ifFalse: [path]
+    all := self.isUnix ifTrue: [#(path) ++ args] ifFalse: [args]
+    [
+      agent := (Subprocess open: exe args: all) unwrap
+      [agent lines asList] ensure: [agent stop]
+    ] ensure: [(File deleteAll: dir) unwrap]
+
+  testListArgumentsAreNotShellSyntax =>
+    names := self.isUnix ifTrue: [#("args.sh")] ifFalse: [#("args.bat", "args.cmd", "ARGS.BAT")]
+    expected := self.isUnix
+      ifTrue: [self hostileArgs]
+      ifFalse: [self hostileArgs collect: [:each | """{each}"""]]
+    names do: [:name |
+      self assert: (self argumentsSeenBy: name given: self hostileArgs) equals: expected
+    ]
+    self deny: (File exists: "injected.txt")
+
+  testListArgumentsWithQuotesAreNotShellSyntax =>
+    // A batch file sees `""` for a quote, and a doubled backslash at the end.
+    args := #("say ""hi"" & echo INJECTED", "a""&echo INJECTED", "ends in \\")
+    self.isUnix
+      ifTrue: [self assert: (self argumentsSeenBy: "args.sh" given: args) equals: args]
+      ifFalse: [
+        self
+          assert: (self argumentsSeenBy: "args.bat" given: args)
+          equals: #(
+            """say """"hi"""" & echo INJECTED""", """a""""&echo INJECTED""", """ends in \\\\"""
+          )
+      ]
+
+  testBatchFileIsNotStartedWithALineBreakInAnArgument =>
+    self.isUnix ifFalse: [
+      seen := self argumentsSeenBy: "args.bat" given: #("a\r\necho INJECTED")
+      self assert: seen equals: #()
+    ]

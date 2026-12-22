@@ -40,9 +40,9 @@ TestCase subclass: FileSymlinkTest
           ifTrue: ["/D "]
           ifFalse: [""]
         names := """{path}"" ""{target}""" replaceAll: "/" with: "\\"
-        // `os:cmd`, not `OS run:`, which escapes the quotes on Windows. The
-        // success message has the names in the console's code page: drop it.
-        out := (Erlang os cmd: "mklink {kind}{names} >nul") asString
+        // UTF-8, since `OS run:` answers nothing else. The success message
+        // goes to stdout and is dropped; an error is kept.
+        out := OS run: "chcp 65001 >nul& mklink {kind}{names} 2>&1 >nul"
         (File isSymlink: path) ifFalse: [
           // The message is in the system's language, so ask OTP for a link too.
           (Erlang file make_symlink: target with: path) isOk
