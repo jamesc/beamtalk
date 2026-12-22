@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """`just test-os-dependent`: the tests that depend on the operating system, and no others.
 
-CI runs it on macOS and Windows (BT-6871, BT-6879). `[gate.os_dependent]` of
+CI runs it on macOS (BT-6871, BT-6879). `[gate.os_dependent]` of
 ci-table.toml is the one list: its patterns decide when the job runs, and the test
 files and fixtures they match are what it runs. A file the patterns do not match
 still runs on Linux on every pull request and in the nightly on every platform.

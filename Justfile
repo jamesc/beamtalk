@@ -767,7 +767,7 @@ coverage-build: build-erlang
 
 # The tests that depend on the operating system (BT-6871, BT-6879): the EUnit modules, BUnit
 # files and fixtures that ci-table.toml's `[gate.os_dependent]` names, and beamtalk-exec's
-# tests. CI runs it on macOS and Windows when a path of that gate changes; `just test`
+# tests. CI runs it on macOS when a path of that gate changes; `just test`
 # covers the same tests.
 test-os-dependent: build-erlang
     @{{py}} -I scripts/ci/os_tests.py '--epmd-port={{ test_epmd_port }}'

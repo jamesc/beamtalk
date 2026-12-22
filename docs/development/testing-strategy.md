@@ -2137,10 +2137,9 @@ in `test-rust` and `test-runtime` on every PR, TypeScript in `test-vscode`.
 Coverage is not on the PR path at all: see § Code Coverage (`coverage.yml`,
 nightly).
 
-### The OS-dependent tests on macOS and Windows (BT-6871, BT-6879)
+### The OS-dependent tests on macOS (BT-6871, BT-6879)
 
-`ci.yml`'s `test-os-dependent` job runs `just test-os-dependent` on `macos-15` and
-`windows-2022`. It runs on a pull request that changes a path of `[gate.os_dependent]`
+`ci.yml`'s `test-macos-os` job runs `just test-os-dependent` on `macos-15`. It runs on a pull request that changes a path of `[gate.os_dependent]`
 in `scripts/ci/ci-table.toml` (files, subprocesses, console, paths, the exec helper, and
 their tests), and never on a push to `main`: the pull request has run it, and the
 nightly runs everything on every platform. A failure makes `ci-ok` fail; a skip does not.
@@ -2153,6 +2152,11 @@ The same patterns are the list of what it runs (`scripts/ci/os_tests.py`):
   whole fixture directory would cost minutes where these cost seconds. A test that needs
   another fixture fails to compile: add the fixture to the gate;
 * `cargo test -p beamtalk-exec`.
+
+It does not run on Windows: there the same recipe took 10m18s with warm caches, over
+the 10 minute limit for this job (BUnit 106 s against 9 s on macOS). Windows runs
+everything nightly, and a PR with `ci:all-platforms` runs the Rust tests and the
+path-sensitive EUnit modules there.
 
 Every other test runs on Linux on every pull request (`test-beam`, `test-runtime`) and
 on macOS and Windows in the nightly. `test_os_tests.py` (in `just test-ci-ok`) fails when

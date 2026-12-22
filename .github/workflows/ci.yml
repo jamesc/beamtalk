@@ -137,7 +137,7 @@ jobs:
       # check-exec-windows cross-checks it for Windows (BT-5057).
       exec: ${{ steps.filter.outputs.exec }}
       # Code whose behaviour depends on the operating system, or its tests:
-      # test-os-dependent runs (BT-6871). Never true on a push to main: the pull
+      # test-macos-os runs (BT-6871). Never true on a push to main: the pull
       # request ran it, and the nightly runs everything on every platform.
       os_dependent: ${{ steps.filter.outputs.os_dependent }}
       # The VS Code extension, or something its tests read from outside
@@ -209,7 +209,7 @@ jobs:
                   if printf '%s\n' "$queue_changed" | scripts/ci/corpus-gate.sh; then corpus=true; else corpus=false; fi
                 fi
               fi
-              # BT-6879: macOS and Windows runners are few and slow, and the
+              # BT-6879: macOS runners are few, and the
               # pull request has already run these tests.
               os_dependent=true
               if [ "$EVENT_NAME" = push ]; then os_dependent=false; fi
@@ -862,25 +862,21 @@ jobs:
       - name: Compare snapshot-only with full, and with the relocated worktree
         run: just core-diff-compare-ci
 
-  # ─── The OS-dependent tests on macOS and Windows (BT-6871, BT-6879) ────
-  # Everything else here runs on Linux only, so a macOS- or Windows-only failure
-  # in file, subprocess, console or path behaviour first showed in the nightly
+  # ─── The OS-dependent tests on macOS (BT-6871, BT-6879) ────────────────
+  # Everything else here runs on Linux only, so a macOS-only failure in file,
+  # subprocess, console or path behaviour first showed in the nightly
   # (BT-6852). This runs the tests `[gate.os_dependent]` of scripts/ci/ci-table.toml
   # names, and only for a pull request that changes a path it matches. It is a job
   # here, not a call of platform-checks.yml, because `ci-ok` can only wait for
   # jobs of this workflow and that file's checks are opt-in. It builds for itself
-  # (the `build` job's artifacts are Linux ones) on the images nightly.yml uses,
-  # and restores platform-check's Rust cache without saving one. If the wait for
-  # a macOS runner gets much worse, take macOS out of `ci-ok` (informational).
-  test-os-dependent:
-    name: test-os-dependent (${{ matrix.os }})
+  # (the `build` job's artifacts are Linux ones) on the image nightly.yml's `macos`
+  # job uses, and restores platform-check's Rust cache without saving one. If the
+  # wait for a macOS runner gets much worse, take it out of `ci-ok` (informational).
+  # No Windows leg: it took 10m18s warm, over the 10 minute limit (BT-6879).
+  test-macos-os:
     needs: changes
     if: needs.changes.outputs.os_dependent == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, windows-2022]
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-15
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1196,7 +1192,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: ${{ always() }}
-    needs: [changes, docs-checks, lint, build, test-rust, test-vscode, test-desktop, test-os-dependent, check-release-build, check-exec-windows, core-diff-snapshot-only, core-diff-full, core-diff-relocated, core-diff-modes, test-corpus, otp-matrix, test-beam, test-runtime, test-runtime-order, test-dialyzer, test-integration-a, test-integration-b]
+    needs: [changes, docs-checks, lint, build, test-rust, test-vscode, test-desktop, test-macos-os, check-release-build, check-exec-windows, core-diff-snapshot-only, core-diff-full, core-diff-relocated, core-diff-modes, test-corpus, otp-matrix, test-beam, test-runtime, test-runtime-order, test-dialyzer, test-integration-a, test-integration-b]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

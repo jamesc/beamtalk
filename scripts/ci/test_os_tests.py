@@ -30,7 +30,7 @@ BEAMTALK_API = re.compile(
     r"\b(?:File|FileHandle|FileInfo|Subprocess|ReactiveSubprocess|Port|OS|Console|System)\s+"
     r"(?:class\s+)?[a-z]\w*")
 
-# Test files that name one of those APIs and do not run on macOS and Windows with the
+# Test files that name one of those APIs and do not run on macOS with the
 # rest. All of them run on Linux on every pull request and in the nightly everywhere.
 NOT_RUN = {
     "stdlib/test/binary_string_equality_test.bt": "String against Binary; a file only supplies the bytes",

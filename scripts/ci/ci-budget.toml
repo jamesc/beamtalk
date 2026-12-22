@@ -76,10 +76,10 @@ timeout = "2x"
 budget = 5
 timeout = "2x"
 
-[jobs.test-os-dependent] # PROVISIONAL (BT-6879): macOS and Windows runners, path-gated; no sample yet.
-budget = 15
+[jobs.test-macos-os]     # PROVISIONAL (BT-6871): a macOS runner, path-gated; two warm samples of 6.2.
+budget = 10
 timeout = "generous"  # 40
-reason = "builds on macOS and Windows, cold when the lockfile changed and no cache matches"
+reason = "builds on macOS, cold when the lockfile changed and no cache matches"
 
 [jobs.test-desktop] # p90 4.3, max 4.3 (8 runs: path-gated)
 budget = 5

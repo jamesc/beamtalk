@@ -163,7 +163,7 @@ class CiWorkflow(unittest.TestCase):
             _, out = self.run_gates(event)
             self.assertEqual(out.get("erlang_order"), want, event)
 
-    def test_a_push_takes_no_macos_or_windows_runner(self):
+    def test_a_push_takes_no_macos_runner(self):
         # BT-6879: the pull request ran those tests; a dispatch or a queue entry runs them.
         for event, want in (("push", "false"), ("merge_group", "true"), ("workflow_dispatch", "true")):
             _, out = self.run_gates(event)

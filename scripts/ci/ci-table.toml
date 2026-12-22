@@ -214,10 +214,10 @@ gates = ["code"]
 shards = 1
 recipes = ["run-test-integration", "run-test-mcp", "run-test-parity", "unpack-build"]
 
-# BT-6871, BT-6879: the tests that depend on the operating system, on macOS and Windows
+# BT-6871, BT-6879: the tests that depend on the operating system, on macOS
 # (a pull request that changes a path of `[gate.os_dependent]`). It builds for itself:
 # the `build` job's artifacts are Linux ones.
-[job.test-os-dependent]
+[job.test-macos-os]
 group = "beam"
 needs = ["changes"]
 gates = ["os_dependent"]
