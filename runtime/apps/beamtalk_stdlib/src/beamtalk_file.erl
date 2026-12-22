@@ -101,6 +101,8 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
 
 %% Shared with beamtalk_file_handle for its error details (BT-4229).
 -export([text_detail/1]).
+%% Shared with the workspace's project-root check (BT-6823).
+-export([stored_link_target/1]).
 
 -type file_handle() :: beamtalk_file_handle:t().
 -export_type([file_handle/0]).
@@ -1582,10 +1584,7 @@ other path OTP answers there.
 link_target({win32, _}, Path) ->
     case file:read_link_info(Path) of
         {ok, #file_info{type = symlink}} ->
-            case beamtalk_exec_port:read_link(Path) of
-                {ok, Target} -> {ok, windows_target(Target)};
-                {error, _} = Error -> Error
-            end;
+            stored_link_target(Path);
         {ok, _} ->
             {error, einval};
         {error, _} = Error ->
@@ -1595,6 +1594,18 @@ link_target(_, Path) ->
     %% `read_link_all`, not `read_link`: the latter fails on a target that is
     %% not valid in the file name encoding.
     file:read_link_all(Path).
+
+-doc """
+The target stored in the Windows link `Path`, read by the `beamtalk-exec`
+helper, whether or not the target exists. Any error means that it could not be
+read; `Path` may then not be a link at all.
+""".
+-spec stored_link_target(binary()) -> {ok, binary()} | {error, enotsup | eio}.
+stored_link_target(Path) ->
+    case beamtalk_exec_port:read_link(Path) of
+        {ok, Target} -> {ok, windows_target(Target)};
+        {error, _} = Error -> Error
+    end.
 
 -doc """
 A target as Windows stores it, in the form OTP answers a path there: `/`

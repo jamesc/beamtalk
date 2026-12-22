@@ -36,7 +36,8 @@ re-derivable from the in-memory ChangeLog and the source tree. This helper is
 the one place the workspace syncs; its callers (flush, ChangeLog bodies,
 `metadata.json`, native saves) add no sync of their own.
 
-A leaf module: it calls only OTP.
+A leaf module: it calls only OTP, and `beamtalk_file` to read a broken link on
+Windows.
 """.
 
 -include_lib("kernel/include/file.hrl").
@@ -60,7 +61,8 @@ A leaf module: it calls only OTP.
 
 -ifdef(TEST).
 -export([
-    case_insensitive_fs/1, parts_inside/4, root_folds/2, windows_move_args/2, is_otp_swap_name/1
+    case_insensitive_fs/1, parts_inside/4, root_folds/2, windows_move_args/2, is_otp_swap_name/1,
+    link_step/3
 ]).
 -endif.
 
@@ -91,6 +93,11 @@ inside the root that points outside it is not inside either. A component that
 does not exist yet is taken as written, so a file about to be created is
 judged by its real parent.
 
+A link to something that does not exist yet is judged by where it points, since
+a write through it creates the file there. OTP cannot read such a link on
+Windows (it opens the target), so `beamtalk-exec` reads it. If that fails, the
+path is not inside: a link that cannot be read may lead anywhere (BT-6823).
+
 The root's own name and the components below it compare case-insensitively
 only when the directory holding the root ignores case (the Windows and macOS
 default, or a casefolded Linux directory), which is probed by looking the
@@ -119,14 +126,18 @@ path_inside(Root, Path) ->
                 true ->
                     false;
                 false ->
-                    RealRoot = real_path(R),
                     OsType = os:type(),
-                    parts_inside(
-                        filename:split(RealRoot),
-                        filename:split(real_path(P)),
-                        OsType,
-                        root_folds(RealRoot, OsType)
-                    )
+                    case {real_path(R), real_path(P)} of
+                        {{ok, RealRoot}, {ok, RealPath}} ->
+                            parts_inside(
+                                filename:split(RealRoot),
+                                filename:split(RealPath),
+                                OsType,
+                                root_folds(RealRoot, OsType)
+                            );
+                        _ ->
+                            false
+                    end
             end;
         _ ->
             %% Not valid unicode: cannot be judged, so not inside.
@@ -170,16 +181,18 @@ to_list(Path) ->
 %% Symlink links followed before giving up and taking the rest as written.
 -define(MAX_LINK_HOPS, 40).
 
-%% `Path` with every existing symlink component replaced by its target.
--spec real_path(file:filename()) -> file:filename().
+%% `Path` with every existing symlink component replaced by its target, or
+%% `error` when one of them cannot be read.
+-spec real_path(file:filename()) -> {ok, file:filename()} | error.
 real_path(Path) ->
     real_path(filename:split(Path), "", 0).
 
--spec real_path([file:filename()], string(), non_neg_integer()) -> file:filename().
+-spec real_path([file:filename()], string(), non_neg_integer()) ->
+    {ok, file:filename()} | error.
 real_path([], Acc, _Hops) ->
-    Acc;
+    {ok, Acc};
 real_path(Rest, Acc, Hops) when Hops > ?MAX_LINK_HOPS ->
-    filename:join([Acc | Rest]);
+    {ok, filename:join([Acc | Rest])};
 real_path(["." | Rest], Acc, Hops) ->
     real_path(Rest, Acc, Hops);
 real_path([".." | Rest], Acc, Hops) ->
@@ -191,13 +204,36 @@ real_path([C | Rest], Acc, Hops) ->
             "" -> C;
             _ -> filename:join(Acc, C)
         end,
-    case file:read_link_all(Cur) of
-        {ok, Target} ->
+    case link_step(os:type(), Cur, file:read_link_all(Cur)) of
+        {link, Target} ->
             Abs = filename:absname(Target, filename:dirname(Cur)),
             real_path(filename:split(Abs) ++ Rest, "", Hops + 1);
-        {error, _} ->
-            real_path(Rest, Cur, Hops)
+        not_a_link ->
+            real_path(Rest, Cur, Hops);
+        unreadable ->
+            error
     end.
+
+%% What `Path` is, from the answer of `file:read_link_all/1` for it. On Windows
+%% that opens what a link points at: `einval` is a path that is no link, and any
+%% other error on a path that exists is a link that leads nowhere (BT-6823).
+-spec link_step(
+    {atom(), atom()}, file:filename(), {ok, file:filename_all()} | {error, file:posix() | badarg}
+) -> {link, file:filename_all()} | not_a_link | unreadable.
+link_step(_OsType, _Path, {ok, Target}) ->
+    {link, Target};
+link_step({win32, _}, Path, {error, Reason}) when Reason =/= einval ->
+    case file:read_link_info(Path) of
+        {ok, _} ->
+            case beamtalk_file:stored_link_target(beamtalk_native_text:from_native(Path)) of
+                {ok, Target} -> {link, beamtalk_native_text:to_native(Target)};
+                {error, _} -> unreadable
+            end;
+        {error, _} ->
+            not_a_link
+    end;
+link_step(_OsType, _Path, {error, _}) ->
+    not_a_link.
 
 %% `Parts` case-folded when `Fold`, else as written (BT-5122, BT-5727).
 -spec fold_components([file:filename()], boolean()) -> [file:filename()].
