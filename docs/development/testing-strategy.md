@@ -1686,7 +1686,7 @@ branch-protection rule changes.
 - **Every test runs once.** `just check-rust-linux-partition` (shard 2) lists the
   unsharded fast tier and each `slice:i/N` shard with `cargo nextest list` and
   fails on a gap, an overlap or a stray test. It is `check-rust-partition
-  FILTERSET MODE N`, the check `check-rust-platform-partition` (macOS) also uses.
+  FILTERSET MODE N`, the check `check-rust-platform-partition` (macOS and Windows) also uses.
 - **Where the extras run.** Doctests, which nextest cannot partition, run in the
   `build` job, for every package. Shard 1 runs `just run-test-hermetic-home` (the
   archived `beamtalk-cli` test binaries, no compile). Shard 2 also runs the
@@ -2078,7 +2078,7 @@ AGENTS.md (Opt-in CI labels) says when to add each label.
 | `ci:core-diff` | `core-diff.yml` (corpus `.core` diff vs the PR base) | Never | A codegen refactor should leave generated Core Erlang unchanged |
 | `core-diff:enforce` | `core-diff.yml`, failing on any diff | Never | As above, and any difference must fail the PR |
 | `ci:uat` | `uat-pr.yml` (builds the linux-x86_64 bundle with `scripts/ci/package-release.sh`, uploads it, then calls beamtalk-uat's reusable `pr-gate.yml`: contracts, J2, J4 and @fast adversarial tests; J1 and J8 need a published release and do not run). Informational, never a required check (BT-5327). Also `full-env.yml`, the in-repo full-environment tier (BT-6049): `test-install`, `test-cluster` and `test-cli-slow` (the slow `beamtalk-cli` end-to-end tests), none of them a required check | `full-env.yml`: every merge, and nightly (without `test-install`, which the nightly's per-platform legs run) | The PR changes release machinery or the launcher (packaging, installers, bundle layout, `otp-support.toml`, `uat-pr.yml` itself), the cluster or distribution code, the install layout, or `cli_release.rs` |
-| `ci:all-platforms` | `ci-platforms.yml`, which calls `platform-checks.yml` (macOS, Windows, desktop; macOS `platform-check` runs `test-rust-platform` in two nextest shards, `just test-rust-platform-shard count:i/2`, and shard 1 proves with `just check-rust-platform-partition 2` that they run every test once, BT-5771) | Nightly (`nightly.yml` calls the same `platform-checks.yml`; `ci-platforms.yml` has no schedule of its own since BT-6051), and a push to `main` that changes `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or `ci-platforms.yml` (runs `platform-check` only, to warm the Rust cache, BT-5273) | The PR is platform-sensitive (paths, processes, file system) |
+| `ci:all-platforms` | `ci-platforms.yml`, which calls `platform-checks.yml` (macOS, Windows, desktop; `platform-check` runs `test-rust-platform` on each OS in two nextest shards, `just test-rust-platform-shard count:i/2`, and shard 1 of each proves with `just check-rust-platform-partition 2` that they run every test once, BT-5771, BT-6846) | Nightly (`nightly.yml` calls the same `platform-checks.yml`; `ci-platforms.yml` has no schedule of its own since BT-6051), and a push to `main` that changes `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or `ci-platforms.yml` (runs `platform-check` only, to warm the Rust cache, BT-5273) | The PR is platform-sensitive (paths, processes, file system) |
 
 `uat-pr.yml` triggers on `pull_request`, never `pull_request_target`: it runs the
 PR's own code, so it gets a read-only token and no secrets, and the uat gate is
@@ -2140,7 +2140,10 @@ nightly).
 
 `platform-checks.yml` (a reusable workflow) holds the macOS and Windows build, platform
 lint, `test-rust-platform`, surface-drift check, the path-confinement EUnit subset and
-the desktop crate tests. `ci-platforms.yml` calls it for a PR with `ci:all-platforms`,
+the desktop crate tests. Each OS is two jobs, because one job did not fit the
+45-minute step limit (macOS BT-5771, Windows BT-6846): each builds and runs half the
+tests, shard 2 also lints, and shard 1 runs the doctests, the EUnit and drift steps and
+the partition proof. `ci-platforms.yml` calls it for a PR with `ci:all-platforms`,
 a dispatch and a cache-warming push to `main`; `nightly.yml` calls it every night.
 `ci-platforms.yml` no longer has its own schedule, which ran the same job a second
 time. In the nightly call `runtime-paths` is off: the nightly `macos (erlang)` and
