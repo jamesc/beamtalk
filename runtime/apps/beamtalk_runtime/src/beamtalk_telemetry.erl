@@ -570,6 +570,11 @@ run_timed(Pid, Class, Selector, Mode, Fun) ->
 Dispatch events on: the causal IDs trace capture links spans with (only
 while tracing; an atomics add), then the full span, recording the aggregate
 and trace event from its exit hook.
+
+A failed `gen_server:call` exits with its whole request. The event and the
+trace get that reason without the arguments, which may be secret (BT-6770);
+the sender turns the exit into a structured error that holds none. Cleaned here,
+not where the call is made, so a send with events off pays nothing for it.
 """.
 run_dispatch_events(Metadata, Fun) ->
     case beamtalk_trace_store:is_enabled() of
@@ -590,8 +595,12 @@ run_dispatch_events(Metadata, Fun) ->
         ?DISPATCH_PREFIX,
         Metadata,
         fun() ->
-            {Result, Outcome} = Fun(),
-            {Result, Metadata#{outcome => Outcome}}
+            try Fun() of
+                {Result, Outcome} -> {Result, Metadata#{outcome => Outcome}}
+            catch
+                exit:Reason:Stack ->
+                    erlang:raise(exit, beamtalk_call_failure:without_arguments(Reason), Stack)
+            end
         end,
         fun record_dispatch_exit/1
     ).

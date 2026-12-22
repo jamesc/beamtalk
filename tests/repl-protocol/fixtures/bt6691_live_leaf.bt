@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6691: never reloaded while the base changes.
+Bt6691LiveMid subclass: Bt6691LiveLeaf
+  field: l = 7
+
+  class build -> Bt6691LiveLeaf => self l: 9

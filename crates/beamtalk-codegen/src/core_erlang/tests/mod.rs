@@ -311,7 +311,43 @@ pub(crate) fn codegen_named(src: &str, module_name: &str) -> String {
         &module,
         crate::core_erlang::CodegenOptions::new(module_name),
     )
+    .map(|code| elide_embedded_text(&code))
     .expect("codegen should succeed")
+}
+
+/// `code` with every `leaf::embedded_text` emptied: the module still compiles.
+///
+/// A module carries its Beamtalk source as readable text, so a test that looks
+/// for a marker of its own source (a literal, a variable name) in the generated
+/// code would find it there too. The shared helpers below return elided code; a
+/// test of the embedded text itself calls `generate_module` directly.
+pub(crate) fn elide_embedded_text(code: &str) -> String {
+    let empty = beamtalk_cerl_doc::leaf::embedded_text("").to_pretty_string();
+    let open = empty.strip_suffix("\")").expect("a string argument");
+    let mut elided = String::with_capacity(code.len());
+    let mut parts = code.split(open);
+    elided.push_str(parts.next().unwrap_or_default());
+    for part in parts {
+        // The text ends at the first quote that is not escaped.
+        let bytes = part.as_bytes();
+        let mut end = 0;
+        while bytes[end] != b'"' {
+            end += if bytes[end] == b'\\' { 2 } else { 1 };
+        }
+        elided.push_str(open);
+        elided.push_str(&part[end..]);
+    }
+    elided
+}
+
+#[test]
+fn elided_code_keeps_everything_but_the_embedded_text() {
+    let text = |s: &str| beamtalk_cerl_doc::leaf::embedded_text(s).to_pretty_string();
+    let code = format!("a {} b {} c", text("x \\\"y\") é\\"), text(""));
+    assert_eq!(
+        elide_embedded_text(&code),
+        format!("a {} b {} c", text(""), text(""))
+    );
 }
 
 /// BT-6053: [`codegen`]'s stricter sibling. Differs on purpose: parses with
@@ -332,7 +368,7 @@ pub(crate) fn codegen_checked(src: &str, module_name: &str) -> String {
     )
     .expect("codegen should succeed");
     assert_compiles_through_erlc(module_name, &code);
-    code
+    elide_embedded_text(&code)
 }
 
 /// `analyse_full` + `generate_analysed_module` over an already parsed
@@ -347,6 +383,7 @@ fn codegen_module_with_full_analysis(module: &beamtalk_core::ast::Module) -> Str
         analysis,
         crate::core_erlang::CodegenOptions::new("test"),
     )
+    .map(|code| elide_embedded_text(&code))
     .expect("codegen should succeed")
 }
 
@@ -475,6 +512,7 @@ pub(crate) fn compile(src: &str) -> std::result::Result<String, String> {
     let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
     let (module, _) = beamtalk_core::source_analysis::parse(tokens);
     crate::core_erlang::generate_module(&module, crate::core_erlang::CodegenOptions::new("test"))
+        .map(|code| elide_embedded_text(&code))
         .map_err(|e| e.to_string())
 }
 

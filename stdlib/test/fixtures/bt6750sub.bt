@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6750: no fields of its own.
+Bt6750Base subclass: Bt6750Sub
+
+  who -> String => "sub"

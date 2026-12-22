@@ -845,17 +845,13 @@ send({?BT_METACLASS_OBJECT_TAG, _Name, Pid} = Self, Selector, Args) ->
     %% ADR 0036: Route metaclass objects through the Metaclass dispatch chain.
     %% Must be matched before the generic tuple clauses below.
     beamtalk_class_dispatch:metaclass_send(Pid, Selector, Args, Self);
-send(#beamtalk_object{pid = Pid}, Selector, Args) ->
-    gen_server:call(Pid, {Selector, Args});
+send(#beamtalk_object{} = Actor, Selector, Args) ->
+    %% BT-6770: an actor send is the dispatcher's, so its reply is unwrapped and
+    %% a failed call is a structured error without the arguments. A bare
+    %% `gen_server:call` here exited with the whole request in its reason.
+    beamtalk_message_dispatch:send(Actor, Selector, Args);
 send(X, Selector, Args) when is_tuple(X) ->
-    %% Handle tuples that might be beamtalk_objects not matching the record pattern
-    case tuple_size(X) >= 2 andalso element(1, X) =:= beamtalk_object of
-        true ->
-            Pid = element(4, X),
-            gen_server:call(Pid, {Selector, Args});
-        false ->
-            dispatch_via_module(X, Selector, Args)
-    end;
+    dispatch_via_module(X, Selector, Args);
 send(#{?BT_CLASS_TAG_KEY := Class} = X, Selector, Args) when
     is_atom(Class), Selector =/= ?IMMUTABLE_SLOT_SELECTOR, not is_map_key(Class, ?PROXY_ROUTES)
 ->

@@ -554,8 +554,21 @@ the metadata text itself: scanning and parsing 20 MB of per-byte segments costs 
 the 2.8 s (table above). Emitting the metadata as `call 'erlang':'list_to_binary'("...")` instead
 compiles to the same literal (checked on a small module: `erlc` folds it to a `{literal, <<...>>}`)
 and is about 4 bytes of text per byte of data instead of 48, and would also shorten release builds.
-It changes the generated `.core` of every class, so it touches hundreds of codegen snapshots, and
-it was left for its own change.
+It was left for its own change.
+
+**Done in BT-6764.** Method sources, doc comments, signatures and protocol sources are now written that
+way (`leaf::embedded_text`), and the `.core` text is scanned a line at a time (`beamtalk_core_text`).
+Generated classes of about half comments, half code; "heap" is the smallest `max_heap_size` that
+scan and parse fit in, which is what a live reload's install job is limited on (512 MB by default):
+
+| class source | `.core` before | after | heap before | after | live reload before | after |
+|---|---|---|---|---|---|---|
+| 10 KB | 0.8 MB | 0.2 MB | 80 MB | 12 MB | 0.7 s | 0.6 s |
+| 50 KB | 3.5 MB | 0.8 MB | 576 MB | 52 MB | 3.1 s | 2.2 s |
+| 200 KB | 14.1 MB | 3.1 MB | 2–2.5 GB | 208 MB | refused | 9.2 s |
+
+`beamtalk build --force` of the three went from 8.1 s to 5.0 s (median of 3). Every `.beam` file, the
+stdlib's 135 included, is byte-identical. String literals in user code are still one segment per byte.
 
 ## What was not measured
 

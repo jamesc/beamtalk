@@ -258,22 +258,6 @@ fn closure_nlr_keeps_its_frame() {
     );
 }
 
-/// The text of every binary literal in `code`, decoded (Core Erlang writes a
-/// binary as `#{#<Byte>(8,1,...),...}#`), one per line.
-fn binary_literal_texts(code: &str) -> String {
-    let mut out = Vec::new();
-    for binary in code.split("#{").skip(1) {
-        let binary = binary.split("}#").next().unwrap_or_default();
-        let bytes: Vec<u8> = binary
-            .split("#<")
-            .skip(1)
-            .filter_map(|seg| seg.split('>').next()?.parse().ok())
-            .collect();
-        out.push(String::from_utf8_lossy(&bytes).into_owned());
-    }
-    out.join("\n")
-}
-
 #[test]
 fn reflected_source_keeps_the_guard_as_written() {
     let src = "Object subclass: G\n\
@@ -282,10 +266,16 @@ fn reflected_source_keeps_the_guard_as_written() {
                \x20   0\n";
     let code = codegen_checked(src, "guards");
     assert_no_nlr_frame(&code);
-    let texts = binary_literal_texts(&code);
+    let (module, _) = parse_normalised(src);
+    let code = crate::core_erlang::generate_module(
+        &module,
+        crate::core_erlang::CodegenOptions::new("guards").with_source(src),
+    )
+    .expect("codegen should succeed");
+    let source = "sign: x :: Integer =>\n  x > 0 ifTrue: [^1]\n  0";
     assert!(
-        texts.contains("x > 0 ifTrue: [^1]"),
-        "the method's reflected source is its text as written:\n{texts}"
+        code.contains(&super::paren_transparency::source_entry("sign:", source)),
+        "the method's reflected source is its text as written:\n{code}"
     );
 }
 

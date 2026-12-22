@@ -31,12 +31,13 @@
 //! | [`bigint_lit`]   | `26729` (any width)        | the folded string value of a binary segment |
 //! | [`fname`]        | `'escaped_name'/arity`     | `docvec!["'", Document::String(f), "'/", …]` |
 //! | [`binary_lit`]   | `#{#<…>(…), …}#`            | `Document::String(Self::binary_string_literal(s))` |
+//! | [`embedded_text`] | `call 'erlang':'list_to_binary'("…")` | [`binary_lit`] of a source, doc or signature |
 //! | [`annotated`]    | `( Expr -\| [Line, {'file', F}] )` | hand-rolled `-\|` annotation docvecs |
 
 use crate::Document;
 use crate::binary::{binary_byte_segments, binary_string_literal, byte_segments};
 use crate::docvec;
-use crate::escape::{escape_atom_chars, escape_core_erlang_string};
+use crate::escape::{escape_atom_chars, escape_core_erlang_bytes, escape_core_erlang_string};
 
 /// `'escaped_name'` — a quoted Core Erlang atom.
 ///
@@ -248,6 +249,33 @@ pub fn fname(name: impl Into<String>, arity: usize) -> Document<'static> {
 #[must_use]
 pub fn binary_lit(s: impl AsRef<str>) -> Document<'static> {
     Document::Owned(binary_string_literal(s.as_ref()))
+}
+
+/// `call 'erlang':'list_to_binary'("…")` — a binary holding the UTF-8 bytes of
+/// a text the module carries as data: a method's source, a doc comment, a
+/// signature (BT-6764).
+///
+/// The same value as [`binary_lit`], and the same BEAM code: erlc folds the call
+/// to a binary literal. The difference is what it costs to compile.
+/// [`binary_lit`] writes one segment per byte, which is about 48 characters of
+/// `.core` and 20 scanner tokens; here the text is one string token. A class
+/// carries all its source, so with [`binary_lit`] the scan of a 50 KB class
+/// needed over 500 MB.
+///
+/// It is a call until erlc folds it, so use it in expressions only: not in a
+/// pattern, a map-pattern key or a guard, and not in `'__beamtalk_meta'/0`,
+/// which readers take as a constant straight from the parsed `.core`.
+///
+/// ```text
+/// embedded_text("hi") => call 'erlang':'list_to_binary'("hi")
+/// ```
+#[must_use]
+pub fn embedded_text(s: impl AsRef<str>) -> Document<'static> {
+    docvec![
+        "call 'erlang':'list_to_binary'(\"",
+        Document::Owned(escape_core_erlang_bytes(s.as_ref())),
+        "\")"
+    ]
 }
 
 /// `{'beamtalk_string', #{…}#}` — a Beamtalk `String` value (BT-4170).
@@ -563,6 +591,18 @@ mod tests {
     fn binary_lit_empty_string() {
         let expected = binary_string_literal("");
         assert_eq!(binary_lit("").to_pretty_string(), expected);
+    }
+
+    #[test]
+    fn embedded_text_renders_one_string_literal() {
+        assert_eq!(
+            embedded_text("say: \"é\"\n").to_pretty_string(),
+            r#"call 'erlang':'list_to_binary'("say: \"\303\251\"\n")"#
+        );
+        assert_eq!(
+            embedded_text("").to_pretty_string(),
+            r#"call 'erlang':'list_to_binary'("")"#
+        );
     }
 
     #[test]

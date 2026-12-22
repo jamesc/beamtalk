@@ -131,16 +131,13 @@ pub fn synthesized_copy_return_type() -> DeclaredType {
     DeclaredType::SelfType
 }
 
-/// The declared return type of the synthesized keyword constructor on the
-/// value class `class_name`: the class itself, not `Self`. The constructor
-/// ignores its class-self argument and always builds an instance of the
-/// defining class, so a subclass that inherits it (`Sub item: 3`) gets a
-/// `class_name` instance, which `Self` would mistype as the subclass
-/// (BT-4648). A class-side send has no receiver type arguments to keep.
-/// Read by the same consumers as [`synthesized_copy_return_type`].
+/// The declared return type of the synthesized keyword constructor: `Self`,
+/// the class it is sent to. A subclass that inherits it (`Sub item: 3`) gets a
+/// `Sub` instance (BT-6750). Read by the same consumers as
+/// [`synthesized_copy_return_type`].
 #[must_use]
-pub fn synthesized_constructor_return_type(class_name: &str) -> DeclaredType {
-    DeclaredType::simple(class_name)
+pub fn synthesized_constructor_return_type() -> DeclaredType {
+    DeclaredType::SelfType
 }
 
 /// The declared return type of the synthesized getter for `slot`: the
@@ -267,7 +264,7 @@ pub fn synthesized_value_methods(
             .join(", ");
         SynthesizedMethod {
             selector,
-            return_type: Some(synthesized_constructor_return_type(class_name)),
+            return_type: Some(synthesized_constructor_return_type()),
             param_types: class
                 .state
                 .iter()
@@ -375,11 +372,11 @@ mod tests {
     }
 
     #[test]
-    fn constructor_return_type_is_the_defining_class() {
-        // Not `Self`: an inherited constructor still builds the defining class.
+    fn constructor_return_type_is_self_type() {
+        // `Self`: an inherited constructor builds the class it was sent to.
         assert_eq!(
-            synthesized_constructor_return_type("Point"),
-            DeclaredType::simple("Point")
+            synthesized_constructor_return_type(),
+            DeclaredType::SelfType
         );
     }
 
