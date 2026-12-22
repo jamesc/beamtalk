@@ -112,7 +112,8 @@ typed Value subclass: RetryPolicy
     effectiveInitialInterval := self.initialInterval < 0 ifTrue: [0] ifFalse: [self.initialInterval]
     (self.backoffCoefficient > 1.0 or: [self.backoffCoefficient < 0])
       ifTrue: [
-        // Limited to the cap first: a huge Integer has no Float.
+        // Limited to the cap first, which keeps the default (unset) cap case
+        // finite as a Float. A cap beyond Float range is not handled.
         start := effectiveInitialInterval < effectiveCap
           ifTrue: [effectiveInitialInterval]
           ifFalse: [effectiveCap]
