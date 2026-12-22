@@ -300,7 +300,7 @@ An ancestor's own (un-flattened) `field_types` — the per-level reader
 wrapper over `ancestor_own_field_map/2` (see its doc for the shared
 tolerant-degrade behaviour).
 """.
--spec ancestor_field_types(atom()) -> #{atom() => atom()}.
+-spec ancestor_field_types(atom()) -> #{atom() => beamtalk_meta_type:repr()}.
 ancestor_field_types(ClassAtom) ->
     ancestor_own_field_map(ClassAtom, field_types).
 
@@ -328,7 +328,7 @@ on the live side (a different implementation, since the live side reads a
 qualified `Module:'__beamtalk_meta'()` call directly rather than going
 through this build-time-shared resolver — see that module's own doc for why).
 """.
--spec ancestor_own_field_map(atom(), atom()) -> #{atom() => atom()}.
+-spec ancestor_own_field_map(atom(), atom()) -> #{atom() => beamtalk_meta_type:repr()}.
 ancestor_own_field_map(ClassAtom, MetaKey) ->
     case beamtalk_shape_migration:resolve_migrations(ClassAtom) of
         {ok, _Module, Meta, _Migrations} -> maps:get(MetaKey, Meta, #{});
@@ -336,29 +336,29 @@ ancestor_own_field_map(ClassAtom, MetaKey) ->
     end.
 
 -doc """
-Flattened `field_types` (atom -> atom, `none` for untyped) -> shapes.json
+Flattened `field_types` (atom -> type, `none` for untyped) -> shapes.json
 `fields` (binary -> binary | `null`) — `none` becomes JSON `null`
 (ADR 0125 §3.4's own example: `"startedAt": null`), not the `<<"Dynamic">>`
-sentinel `beamtalk_workspace_shape_store:field_type_to_binary/1` uses for the
+sentinel `beamtalk_meta_type:to_binary/1` uses for the
 same case on the live/REPL side. The two sentinels serve different readers:
 a REPL display always wants a printable type name, while a machine-readable
 manifest a deploy tool diffs structurally is better served by JSON's own
 "no declared type" value than by a string a naive diff would treat as just
 another type name.
 """.
--spec normalize_fields(#{atom() => atom()}) -> #{binary() => binary() | null}.
+-spec normalize_fields(#{atom() => beamtalk_meta_type:repr()}) -> #{binary() => binary() | null}.
 normalize_fields(FieldTypes) ->
     maps:fold(
-        fun(FieldAtom, TypeAtom, Acc) ->
-            Acc#{atom_to_binary(FieldAtom, utf8) => field_type_json(TypeAtom)}
+        fun(FieldAtom, Type, Acc) ->
+            Acc#{atom_to_binary(FieldAtom, utf8) => field_type_json(Type)}
         end,
         #{},
         FieldTypes
     ).
 
--spec field_type_json(atom()) -> binary() | null.
+-spec field_type_json(beamtalk_meta_type:repr()) -> binary() | null.
 field_type_json(none) -> null;
-field_type_json(TypeAtom) when is_atom(TypeAtom) -> atom_to_binary(TypeAtom, utf8).
+field_type_json(Type) -> beamtalk_meta_type:to_binary(Type).
 
 -doc """
 `shape_migrations` (integer -> atom selector) -> shapes.json `migrations`

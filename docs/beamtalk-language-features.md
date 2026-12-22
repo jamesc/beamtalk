@@ -2630,7 +2630,7 @@ A `-> Self class` method must answer the receiver's own class or a subclass of i
 
 ### Current Semantics
 
-- Type mismatch diagnostics are warnings, never compile-stopping errors. The exceptions are a `-> Self class` method that answers a class outside its own hierarchy (see above), and a destructuring pattern that is certain to fail (the wrong number of elements, or a literal of the wrong kind).
+- Type mismatch diagnostics are warnings, never compile-stopping errors. The exceptions are a `-> Self class` method that answers a class outside its own hierarchy (see above), a destructuring pattern that is certain to fail (the wrong number of elements, or a literal of the wrong kind), and [match exhaustiveness](#match-expression): a `matchExhaustive:` that is not proven exhaustive, and a `match:` with constructor arms (`Result ok:`) that leaves out a variant.
 - Invalid annotation forms (e.g., `Self` in parameter position) are errors.
 - `typed` classes require parameter/return annotations on non-primitive methods.
 - Data annotations (`field: x :: Integer = 0` on Value, `state: x :: Integer = 0` on Actor) are checked for defaults and assignments. When a type annotation is present, the default value is optional (`field: x :: Integer` / `state: x :: Integer`) — the type annotation is the contract, and `nil` is used internally.

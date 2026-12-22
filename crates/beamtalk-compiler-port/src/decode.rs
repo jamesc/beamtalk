@@ -34,7 +34,8 @@ pub(crate) fn term_to_atom_list(term: &Term) -> Vec<ecow::EcoString> {
 }
 
 /// Deserialize a single `method_info`/`class_method_info`
-/// `return_type`/`param_types` entry — the `MetaTypeRepr` wire shape codegen
+/// `return_type`/`param_types` entry, or a `field_types` value — the
+/// `MetaTypeRepr` wire shape codegen
 /// emits (`crate::codegen::core_erlang::gen_server::methods::MetaTypeRepr`'s
 /// `meta_type_repr_doc`, beamtalk-core) — into a structured
 /// [`DeclaredType`](beamtalk_core::semantic_analysis::class_hierarchy::DeclaredType).
@@ -50,8 +51,8 @@ pub(crate) fn term_to_atom_list(term: &Term) -> Vec<ecow::EcoString> {
 /// - `'none'` → `None` (the `Option` wrapper, not `DeclaredType::None` — no
 ///   such variant exists).
 /// - A bare atom (e.g. `'Integer'`) → [`DeclaredType::parse`] — handles
-///   legacy artifacts (older compiled modules only ever emitted flat
-///   atoms) and the old return-type writeback union strings the same way
+///   legacy artifacts (older compiled modules emitted flat atoms, for
+///   `field_types`, `&` and `\` as recently as BT-6772) and the old return-type writeback union strings the same way
 ///   `resolve_type_string` used to. `parse` also recognises the flat
 ///   self-type renderings codegen still emits for method signatures
 ///   (`'Self'`, `'Self class'`, `'<Name> class'` — the `MetaTypeRepr::Atom`
@@ -68,6 +69,12 @@ pub(crate) fn term_to_atom_list(term: &Term) -> Vec<ecow::EcoString> {
 ///   `DeclaredType::SelfApplied(parameters)`.
 /// - `{'union', [Members]}` → `DeclaredType::Union(members)`, recursively.
 /// - `{'singleton', Name}` → `DeclaredType::Singleton(Name)`.
+/// - `{'intersection', Left, Right}` → `DeclaredType::Intersection`, and
+///   `{'difference', Base, Excluded}` → `DeclaredType::Difference`,
+///   recursively. An operand that does not decode drops the whole type.
+/// - A binary → [`DeclaredType::parse`] of its text: a signature that is not
+///   installed yet (`beamtalk_recheck:trigger_pending/5`), sent as text
+///   because its names may have no atom.
 /// - Anything else (malformed/unknown tag) → `None`, matching this parser's
 ///   existing graceful-degradation convention.
 pub(crate) fn term_to_declared_type(
@@ -84,7 +91,16 @@ pub(crate) fn term_to_declared_type(
                 Some(DeclaredType::parse(&name))
             }
         }
+        Term::Binary(text) => std::str::from_utf8(&text.bytes)
+            .ok()
+            .map(DeclaredType::parse),
         Term::Tuple(t) => {
+            let operand = |i: usize| {
+                t.elements
+                    .get(i)
+                    .and_then(term_to_declared_type)
+                    .map(Box::new)
+            };
             let tag = t.elements.first().and_then(term_to_atom)?;
             match tag.as_str() {
                 "type_param" => {
@@ -116,6 +132,14 @@ pub(crate) fn term_to_declared_type(
                     let name = t.elements.get(1).and_then(term_to_atom)?;
                     Some(DeclaredType::singleton(name))
                 }
+                "intersection" => Some(DeclaredType::Intersection {
+                    left: operand(1)?,
+                    right: operand(2)?,
+                }),
+                "difference" => Some(DeclaredType::Difference {
+                    base: operand(1)?,
+                    excluded: operand(2)?,
+                }),
                 _ => None,
             }
         }
@@ -165,16 +189,12 @@ pub(crate) fn term_to_declared_type_list(
 /// Deserialize an atom→`DeclaredType` map (for `field_types` /
 /// `ClassInfo::state_types`).
 ///
-/// `field_types` is still emitted by codegen as flat atoms (`'Integer'`, or
-/// `'none'` for an untyped field — `meta_field_types_map`, beamtalk-core) —
-/// unlike `method_info`/`class_method_info`, it never carries the tagged
-/// `MetaTypeRepr` tuples, so every value here goes through
-/// [`DeclaredType::parse`] rather than the full [`term_to_declared_type`].
-/// The `'none'` sentinel is intentionally *not* filtered out here — it
-/// round-trips as `DeclaredType::Simple("none")`, preserving this map's
-/// this map's original behaviour verbatim (the old atom→atom reader never
-/// special-cased it either) rather than fixing that latent quirk as a
-/// drive-by change.
+/// Each value is a [`term_to_declared_type`] wire shape; a module compiled
+/// before BT-6772 has the whole type as one flat atom, which that function
+/// parses. The `'none'` sentinel of an untyped field is intentionally *not*
+/// filtered out here — it round-trips as `DeclaredType::Simple("none")`,
+/// preserving this map's original behaviour verbatim rather than fixing that
+/// latent quirk as a drive-by change.
 pub(crate) fn term_to_declared_type_atom_map(
     term: &Term,
 ) -> std::collections::HashMap<
@@ -189,11 +209,12 @@ pub(crate) fn term_to_declared_type_atom_map(
             .iter()
             .filter_map(|(k, v)| {
                 let key = term_to_atom(k)?;
-                let val = term_to_atom(v)?;
-                Some((
-                    ecow::EcoString::from(key.as_str()),
-                    DeclaredType::parse(&val),
-                ))
+                let ty = if term_to_atom(v).as_deref() == Some("none") {
+                    DeclaredType::simple("none")
+                } else {
+                    term_to_declared_type(v)?
+                };
+                Some((ecow::EcoString::from(key.as_str()), ty))
             })
             .collect(),
         _ => std::collections::HashMap::new(),
