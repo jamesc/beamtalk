@@ -52,7 +52,8 @@ typed Value subclass: RetryPolicy
 
   /// The backoff delay before attempt `attempt + 1`, in milliseconds.
   ///
-  /// Computed as `initialInterval * backoffCoefficient ^ (attempt - 1)`,
+  /// Computed as `initialInterval * backoffCoefficient ^ (attempt - 1)` in
+  /// Float arithmetic, rounded up to a whole millisecond once at the end,
   /// capped at `maximumInterval` when set (or at an internal near-unlimited
   /// sentinel when not — see `unlimitedIntervalCap`), then randomized within
   /// `[0, cappedDelay]` when `jitter` is true.
@@ -72,6 +73,9 @@ typed Value subclass: RetryPolicy
   /// rp intervalForAttempt: 1    // => 1000
   /// rp intervalForAttempt: 2    // => 2000
   /// rp intervalForAttempt: 3    // => 4000
+  ///
+  /// slow := RetryPolicy new: #{#initialInterval => 1, #backoffCoefficient => 1.01}
+  /// slow intervalForAttempt: 3   // => 2
   ///
   /// capped := RetryPolicy new: #{#initialInterval => 1000, #maximumInterval => 1500}
   /// capped intervalForAttempt: 3   // => 1500
@@ -107,51 +111,44 @@ typed Value subclass: RetryPolicy
     effectiveCap := self.maximumInterval ifNil: [self class unlimitedIntervalCap] ifNotNil: [:m | m]
     effectiveInitialInterval := self.initialInterval < 0 ifTrue: [0] ifFalse: [self.initialInterval]
     (self.backoffCoefficient > 1.0 or: [self.backoffCoefficient < 0])
-      ifTrue: [self growInterval: effectiveInitialInterval remaining: attempt - 1 cap: effectiveCap]
+      ifTrue: [
+        // Limited to the cap first, which keeps the default (unset) cap case
+        // finite as a Float. A cap beyond Float range is not handled.
+        start := effectiveInitialInterval < effectiveCap
+          ifTrue: [effectiveInitialInterval]
+          ifFalse: [effectiveCap]
+        self growInterval: start asFloat remaining: attempt - 1 cap: effectiveCap
+      ]
       ifFalse: [
         raw := (effectiveInitialInterval * (self.backoffCoefficient raisedTo: attempt - 1)) ceiling
         raw < effectiveCap ifTrue: [raw] ifFalse: [effectiveCap]
       ]
 
   /// Multiplies `current` by `backoffCoefficient`, `remaining` times, never
-  /// stepping past `cap`. Checks *before* each multiplication whether it
-  /// would cross `cap` (via division, itself overflow-free) so the running
-  /// value never has to grow past a cap that is always far below Float's
-  /// overflow point — the multiplication that would overflow never happens.
+  /// stepping past `cap`. The running value stays unrounded, and is rounded
+  /// up only as the answer: rounding after every step adds up to a
+  /// millisecond per attempt for a coefficient near 1 (BT-6844). Checks
+  /// *before* each multiplication whether it would cross `cap` (via division,
+  /// itself overflow-free) so the running value never has to grow past a cap
+  /// that is always far below Float's overflow point — the multiplication
+  /// that would overflow never happens.
   ///
   /// Only reached for `backoffCoefficient > 1` (real growth, the overflow
   /// risk this exists to guard against) or `backoffCoefficient < 0` — `[0,
   /// 1]` is handled by `cappedRawIntervalForAttempt:`'s O(1) closed-form
   /// path instead, which can never overflow either way. A negative
-  /// coefficient skips the division check entirely (`cap /
-  /// backoffCoefficient` would itself raise for `backoffCoefficient = 0`,
-  /// though that case can no longer reach here): it would otherwise
-  /// alternate the sign of `current` on each multiplication — clamped at 0
-  /// (a "negative delay" isn't meaningful, and an actual negative value
-  /// reaching `Timer sleep:` would raise there instead), so
-  /// `intervalForAttempt:` stays a non-negative Integer for every
-  /// `backoffCoefficient`.
-  internal growInterval: current :: Integer
+  /// coefficient makes the first product negative, and a "negative delay"
+  /// isn't meaningful (it would raise in `Timer sleep:`), so every later
+  /// attempt is 0 and `intervalForAttempt:` stays a non-negative Integer for
+  /// every `backoffCoefficient`.
+  internal growInterval: current :: Float
       remaining: remaining :: Integer
       cap: cap :: Integer -> Integer =>
-    (remaining <= 0 or: [current >= cap])
-      ifTrue: [current > cap ifTrue: [cap] ifFalse: [current]]
-      ifFalse: [
-        self.backoffCoefficient <= 0
-          ifTrue: [
-            raw := (current * self.backoffCoefficient) ceiling
-            next := raw < 0 ifTrue: [0] ifFalse: [raw]
-            self growInterval: next remaining: remaining - 1 cap: cap
-          ]
-          ifFalse: [
-            (current > (cap / self.backoffCoefficient))
-              ifTrue: [cap]
-              ifFalse: [
-                next := (current * self.backoffCoefficient) ceiling
-                self growInterval: next remaining: remaining - 1 cap: cap
-              ]
-          ]
-      ]
+    current >= cap ifTrue: [^cap]
+    remaining <= 0 ifTrue: [^current ceiling]
+    self.backoffCoefficient < 0 ifTrue: [^0]
+    current > (cap / self.backoffCoefficient) ifTrue: [^cap]
+    self growInterval: current * self.backoffCoefficient remaining: remaining - 1 cap: cap
 
   /// Full-jitter randomization: a random integer in `[0, cappedDelay]`.
   internal jitteredDelay: cappedDelay :: Integer -> Integer =>

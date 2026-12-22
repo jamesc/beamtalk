@@ -291,8 +291,18 @@ pub fn parse(tokens: Vec<Token>) -> (Module, Vec<Diagnostic>) {
 /// cannot accidentally compile a fragment.
 #[must_use]
 pub fn parse_method(tokens: Vec<Token>) -> (Option<crate::ast::MethodDefinition>, Vec<Diagnostic>) {
+    // Looked for before parsing, which takes the tokens' kinds.
+    let header_expect = expect_on_header_line(&tokens);
     let mut parser = Parser::new(tokens);
     let method = parser.parse_method_definition();
+
+    // The method is an edit unit of a class body, where an `@expect` on the
+    // `=>` line is a declaration-level directive in the wrong place. Outside a
+    // class body the statement loop reads it as a statement instead, so report
+    // what the whole-file compile reports for the same text (BT-6839).
+    if let Some(diagnostics) = header_expect {
+        return (method, diagnostics);
+    }
 
     // A well-formed method body consumes everything up to EOF. Anything left
     // over means the caller handed us more than one method — reject it loudly
@@ -308,6 +318,23 @@ pub fn parse_method(tokens: Vec<Token>) -> (Option<crate::ast::MethodDefinition>
     }
 
     (method, drop_cascaded_errors(parser.diagnostics))
+}
+
+/// The diagnostics a class body gives for an `@expect` written on a method
+/// header's `=>` line, if the source (one method definition) has one.
+fn expect_on_header_line(tokens: &[Token]) -> Option<Vec<Diagnostic>> {
+    let arrow = tokens
+        .iter()
+        .position(|t| matches!(t.kind(), TokenKind::FatArrow))?;
+    let directive = tokens.get(arrow + 1)?;
+    if !matches!(directive.kind(), TokenKind::AtExpect) || directive.has_leading_newline() {
+        return None;
+    }
+    let mut parser = Parser::new(tokens[arrow + 1..].to_vec());
+    let (_, _, span) = parser.parse_declaration_expect();
+    let mut diagnostics = parser.diagnostics;
+    diagnostics.push(declarations::misplaced_class_body_expect(span));
+    Some(diagnostics)
 }
 
 /// Drops an error that repeats an earlier one: the same message at the same
@@ -1224,6 +1251,10 @@ pub(super) struct Parser {
     pub(super) current: usize,
     /// Accumulated diagnostics.
     pub(super) diagnostics: Vec<Diagnostic>,
+    /// The index of the token after the last consumed one that waits for an
+    /// operand (`:=`, `^`, a keyword, a binary selector, `(` or `;`).
+    /// [`Self::advance`] records it, because it takes the token's kind.
+    pub(super) operand_at: Option<usize>,
     /// Whether the parser is currently inside a method body.
     pub(super) in_method_body: bool,
     /// The selector of the method whose body is currently being parsed.
@@ -1398,6 +1429,7 @@ impl Parser {
             tokens,
             current: 0,
             diagnostics: Vec::new(),
+            operand_at: None,
             in_method_body: false,
             current_method_selector: None,
             in_class_body: false,
@@ -1471,6 +1503,17 @@ impl Parser {
             let idx = self.current;
             self.current += 1;
             let kind = self.tokens[idx].take_kind();
+            if matches!(
+                kind,
+                TokenKind::Assign
+                    | TokenKind::Caret
+                    | TokenKind::Keyword(_)
+                    | TokenKind::BinarySelector(_)
+                    | TokenKind::LeftParen
+                    | TokenKind::Semicolon
+            ) {
+                self.operand_at = Some(self.current);
+            }
             Token::new(kind, self.tokens[idx].span())
         }
     }
