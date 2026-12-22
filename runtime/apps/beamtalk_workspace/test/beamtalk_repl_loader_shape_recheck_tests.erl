@@ -28,6 +28,8 @@ counterpart.
 
 %% Called from the compiled `LoaderShapeBusy`.
 -export([waitFor/1]).
+%% Called from the compiled `LoaderShapeHookMutual`.
+-export([askPeer/1]).
 
 -define(PREFIX, <<"LoaderShape">>).
 
@@ -732,6 +734,168 @@ instances_busy_test_() ->
                 [beamtalk_test_proc:stop(A#beamtalk_object.pid) || A <- [Busy, Idle]]
             end)
         ]}}.
+
+%% A failed migration leaves the actor suspended (ADR 0123 section 3). The finding
+%% and the error of a caller that times out name the migration method and what it
+%% raised; a fixed reload brings the actor back with its state.
+failed_migration_is_named_test_() ->
+    migration_test("LoaderShapeHookRaises", fun(Reload, Spawn) ->
+        Actor = Spawn(),
+        _ = beamtalk_message_dispatch:send(Actor, 'peer:', [41]),
+        Reload("", "    old bogusSelector\n"),
+        Event = receive_shape_reload_findings_announcement(),
+        #{message := Message} = find_finding(instances_suspended, maps:get(findings, Event)),
+        assert_mentions(Message, [
+            <<"1 instance(s) of LoaderShapeHookRaises suspended: ">>,
+            <<"LoaderShapeHookRaises class >> migrateFromV1: raised">>,
+            <<"bogusSelector">>
+        ]),
+        Error = timeout_of(Actor),
+        ?assertMatch(
+            #beamtalk_error{
+                class = 'LoaderShapeHookRaises',
+                selector = peer,
+                details = #{cause := migration_failed}
+            },
+            Error
+        ),
+        assert_mentions(Error, [
+            pid_to_list(Actor#beamtalk_object.pid),
+            <<"LoaderShapeHookRaises class >> migrateFromV1: raised">>,
+            <<"bogusSelector">>,
+            <<"Fix it and reload LoaderShapeHookRaises, or end the actor">>
+        ]),
+        %% A cast has no waiting caller: it still answers at once.
+        ok = beamtalk_message_dispatch:cast(Actor, 'peer:', [42]),
+        Reload("", "    old\n"),
+        ?assertEqual(42, beamtalk_message_dispatch:send(Actor, peer, []))
+    end).
+
+%% The text of an error can quote the state, so a class with `secretState` shows
+%% neither it nor the state.
+failed_migration_of_a_class_with_secrets_test_() ->
+    migration_test("LoaderShapeHookSecret", fun(Reload, Spawn) ->
+        Actor = Spawn(),
+        _ = beamtalk_message_dispatch:send(Actor, 'peer:', [<<"hunter2">>]),
+        Reload(
+            "\n  class secretState -> List(Symbol) => #(#peer)\n",
+            "    self error: (old at: #peer)\n"
+        ),
+        Event = receive_shape_reload_findings_announcement(),
+        #{message := Message} = find_finding(instances_suspended, maps:get(findings, Event)),
+        #beamtalk_error{details = Details} = Error = timeout_of(Actor),
+        [
+            begin
+                assert_mentions(Text, [<<"LoaderShapeHookSecret class >> migrateFromV1: raised">>]),
+                ?assertEqual(nomatch, binary:match(to_text(Text), <<"hunter2">>))
+            end
+         || Text <- [Message, Error, maps:get(reason, Details)]
+        ]
+    end).
+
+%% BT-6766: the migrations of one reload overlap, so two that wait for each other
+%% both fail. Their errors say why, and a fixed reload brings both actors back.
+migrations_that_wait_for_each_other_test_() ->
+    migration_test("LoaderShapeHookMutual", fun(Reload, Spawn) ->
+        [A, B] = [Spawn(), Spawn()],
+        _ = beamtalk_message_dispatch:send(A, 'peer:', [B]),
+        _ = beamtalk_message_dispatch:send(B, 'peer:', [A]),
+        Reload(
+            "",
+            [
+                "    Erlang ",
+                atom_to_list(?MODULE),
+                " askPeer: (old at: #peer).\n    old\n"
+            ]
+        ),
+        Event = receive_shape_reload_findings_announcement(),
+        #{message := Message, pids := Pids} =
+            find_finding(instances_suspended, maps:get(findings, Event)),
+        ?assertEqual(
+            lists:sort([A#beamtalk_object.pid, B#beamtalk_object.pid]), lists:sort(Pids)
+        ),
+        assert_mentions(Message, [
+            <<"must not wait for another instance that the same reload upgrades">>
+        ]),
+        Reload("", "    old\n"),
+        ?assertMatch(#beamtalk_object{}, beamtalk_message_dispatch:send(A, peer, [])),
+        ?assertMatch(#beamtalk_object{}, beamtalk_message_dispatch:send(B, peer, []))
+    end).
+
+%% Called from the `LoaderShapeHookMutual` migration: a send with a short timeout.
+askPeer(Peer) ->
+    beamtalk_message_dispatch:send(Peer, peer, [], 300).
+
+%% Run `Test(Reload, Spawn)` with version 1 of the actor class `Name` loaded.
+%% `Reload(Extra, HookBody)` loads version 2 with that body of `migrateFromV1:`.
+migration_test(Name, Test) ->
+    {timeout, 30,
+        {foreach, fun shape_loader_setup/0, fun shape_loader_teardown/1, [
+            ?_test(begin
+                beamtalk_test_recheck_fixtures:subscribe_self_to_reload_check(),
+                Path = filename:join(
+                    beamtalk_test_fs:base_dir(),
+                    "loader_shape_hook_" ++ beamtalk_test_unique:id() ++ ".bt"
+                ),
+                Load = fun(Version, Rest) ->
+                    ok = file:write_file(Path, [
+                        "Actor subclass: ",
+                        Name,
+                        "\n",
+                        Version,
+                        "  state: peer = nil\n",
+                        "  peer => self.peer\n",
+                        "  peer: other => self.peer := other\n",
+                        Rest
+                    ]),
+                    {ok, _, _} = beamtalk_repl_loader:handle_load(
+                        Path, state0(), beamtalk_repl_compiler:build_class_indexes()
+                    )
+                end,
+                Load("", ""),
+                Class = beamtalk_class_registry:whereis_class(list_to_atom(Name)),
+                Spawn = fun() -> beamtalk_class_dispatch:class_send(Class, spawn, []) end,
+                Reload = fun(Extra, HookBody) ->
+                    Load("  shapeVersion: 2\n", [
+                        Extra,
+                        "\n  class migrateFromV1: old :: Dictionary -> Dictionary =>\n",
+                        HookBody
+                    ])
+                end,
+                try
+                    Test(Reload, Spawn)
+                after
+                    [
+                        beamtalk_test_proc:stop(Pid)
+                     || Pid <- beamtalk_runtime_api:all_instances(list_to_atom(Name))
+                    ]
+                end
+            end)
+        ]}}.
+
+%% The error of a caller that `Actor` does not answer in time.
+timeout_of(Actor) ->
+    ?assertBtErrorWith(
+        timeout,
+        _,
+        peer,
+        fun(Error) -> self() ! {timed_out, Error} end,
+        beamtalk_message_dispatch:send(Actor, peer, [], 50)
+    ),
+    receive
+        {timed_out, Error} -> Error
+    end.
+
+assert_mentions(Text, Parts) ->
+    [
+        ?assertNotEqual({nomatch, Part, to_text(Text)}, {
+            binary:match(to_text(Text), iolist_to_binary(Part)), Part, to_text(Text)
+        })
+     || Part <- Parts
+    ].
+
+to_text(#beamtalk_error{} = Error) -> beamtalk_error:format(Error);
+to_text(Text) when is_binary(Text) -> Text.
 
 %% Called from the compiled `LoaderShapeBusy`: keeps the actor in its method until
 %% the test releases it.
