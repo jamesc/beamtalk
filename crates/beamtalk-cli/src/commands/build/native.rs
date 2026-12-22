@@ -17,6 +17,8 @@ use tracing::{debug, info, instrument, warn};
 
 use crate::commands::deps::lockfile::{NativeLockSource, NativePackageLock};
 use crate::commands::git_exec;
+use crate::commands::native_beams::compile_native_beams;
+use crate::commands::util::write_atomic_if_changed;
 use beamtalk_core::build_layout::BuildLayout;
 use beamtalk_core::compilation::GitReference;
 use beamtalk_package::manifest::{
@@ -208,7 +210,7 @@ pub(crate) fn generate_class_header(
 
     content.push_str("\n-endif. %% BEAMTALK_CLASSES_HRL\n");
 
-    fs::write(&hrl_path, &content)
+    write_atomic_if_changed(&hrl_path, &content, ".beamtalk-classes.")
         .into_diagnostic()
         .wrap_err_with(|| format!("Failed to write {hrl_path}"))?;
 
@@ -1321,8 +1323,9 @@ pub(crate) fn own_native_step_writes_build(project_root: &Utf8Path) -> bool {
 /// - `ERL_LIBS` → rebar3 lib dir (for hex dep headers like cowboy, gun)
 /// - `-I` → beamtalk runtime apps dir (for `beamtalk_runtime` headers)
 ///
-/// Outputs `.beam` files to `_build/dev/native/ebin/`.
-/// Returns the ebin path if any files were compiled.
+/// Outputs `.beam` files to `_build/dev/native/ebin/`. A module whose inputs did not
+/// change keeps its file, and a new one replaces the old by a rename (BT-6808).
+/// Returns the ebin path if there are any native sources.
 pub(crate) fn compile_native_erlang_with_deps(
     project_root: &Utf8Path,
     resolved_bt_deps: &[crate::commands::deps::path::ResolvedDependency],
@@ -1355,19 +1358,8 @@ pub(crate) fn compile_native_erlang_with_deps(
     let build_layout = BuildLayout::new(project_root);
     let ebin_dir = build_layout.native_ebin_dir();
 
-    if erl_files.is_empty() {
-        // BT-5074: the last `native/*.erl` is gone, so its beams must go too.
-        prune_stale_native_beams(&ebin_dir, &erl_files)?;
-        return Ok(None);
-    }
-
     // Sort for deterministic compilation order across platforms.
     erl_files.sort();
-
-    // Create output directory
-    fs::create_dir_all(&ebin_dir)
-        .into_diagnostic()
-        .wrap_err_with(|| format!("Failed to create native ebin directory '{ebin_dir}'"))?;
 
     let mut invocation = beamtalk_cli::erlc::ErlcInvocation::new(&ebin_dir)
         .debug_info()
@@ -1381,38 +1373,22 @@ pub(crate) fn compile_native_erlang_with_deps(
         invocation = invocation.include_dir(inc);
     }
 
-    invocation = invocation.source_files(&erl_files);
-
-    info!(
-        count = erl_files.len(),
-        ebin = %ebin_dir,
-        "Compiling native Erlang files via erlc"
-    );
-
-    invocation.run("Native Erlang compilation")?;
-    prune_stale_native_beams(&ebin_dir, &erl_files)?;
+    include_dirs.push(build_layout.native_include_dir());
+    let count = compile_native_beams(
+        &ebin_dir,
+        &erl_files,
+        &include_dirs,
+        invocation,
+        "Native Erlang compilation",
+    )?;
 
     // User-visible output confirming native Erlang compilation.
-    let count = erl_files.len();
-    let plural = if count == 1 { "" } else { "s" };
-    eprintln!("Compiled {count} native Erlang file{plural}");
-
-    Ok(Some(ebin_dir))
-}
-
-/// BT-5074: remove beams in the native ebin that no current `native/*.erl`
-/// produces. `erlc` never deletes the output of a removed source, so without
-/// this `old.beam` stays on the code path, in spec extraction and in the
-/// known-module set after `native/old.erl` is deleted.
-fn prune_stale_native_beams(ebin_dir: &Utf8Path, erl_files: &[Utf8PathBuf]) -> Result<()> {
-    let keep: std::collections::HashSet<String> = erl_files
-        .iter()
-        .filter_map(|f| f.file_stem().map(str::to_owned))
-        .collect();
-    for module in beamtalk_cli::path_util::remove_beams_not_in(ebin_dir, &keep)? {
-        info!(module = %module, "Removed stale native beam (its source is gone)");
+    if count > 0 {
+        let plural = if count == 1 { "" } else { "s" };
+        eprintln!("Compiled {count} native Erlang file{plural}");
     }
-    Ok(())
+
+    Ok((!erl_files.is_empty()).then_some(ebin_dir))
 }
 
 /// Run `rebar3 compile` (`cmd`), first removing any dependency output that
