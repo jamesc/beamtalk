@@ -176,6 +176,7 @@ Only affect test, coverage, bless and benchmark runs. None changes shipped behav
 | `PHX_PLAYWRIGHT` | Selects the Playwright browser suite in LiveView tests. |
 | `PLAYWRIGHT_HEADLESS` | `false` runs the browser suite headed. |
 | `CARGO_TARGET_DIR` | Target directory used by the example corpus builder. |
+| `BOOT_BENCH_LOAD` | Benchmarks (boot, `just bench-boot`): colon-separated directories whose `bt@*.beam` modules are loaded and timed after the boot; default none. |
 | `VS_BENCH_BT_EBIN` | Benchmarks (vs-elixir): Beamtalk ebin directory. |
 | `VS_BENCH_BT_PROFILE` | Benchmarks (vs-elixir): BEAM profile label `run.sh` built with, printed in the run header (BT-6099). |
 | `VS_BENCH_DEBUG` | Benchmarks (vs-elixir): debug output. |
