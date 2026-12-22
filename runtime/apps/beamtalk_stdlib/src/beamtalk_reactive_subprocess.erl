@@ -303,8 +303,9 @@ init(Config) ->
     try validated_config(Config) of
         {Valid, Notify} -> open_port_and_start(Valid, Notify, Config)
     catch
-        %% A bad `spawnWith:` config reaches the caller as a structured error.
-        error:#{error := #beamtalk_error{} = Err} -> {stop, Err}
+        %% A bad `spawnWith:` config is the caller's error, not a failed start.
+        error:#{error := #beamtalk_error{} = Err} ->
+            {stop, beamtalk_error:as_config_rejection(Err)}
     end.
 
 %% `open…` has already validated its arguments; `spawnWith:` has not.

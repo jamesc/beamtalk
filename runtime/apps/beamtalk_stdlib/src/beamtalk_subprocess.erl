@@ -193,9 +193,9 @@ init(Config) ->
             beamtalk_exec_port:start_child(Port, ChildId, Executable, Args, Options),
             start_state(Executable, Port, ChildId, Options)
     catch
-        %% A bad `spawnWith:` config reaches the caller as a structured error,
-        %% not a bare tuple.
-        error:#{error := #beamtalk_error{} = Err} -> {stop, Err}
+        %% A bad `spawnWith:` config is the caller's error, not a failed start.
+        error:#{error := #beamtalk_error{} = Err} ->
+            {stop, beamtalk_error:as_config_rejection(Err)}
     end.
 
 start_state(Executable, Port, ChildId, Options) ->

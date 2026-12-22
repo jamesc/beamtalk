@@ -296,6 +296,7 @@ impl CoreErlangGenerator {
             docvec![
                 BeamtalkErrorChain::new("instantiation_error", leaf::atom(class.to_string()))
                     .selector(leaf::atom("spawnWith:"))
+                    .hint(leaf::var("Reason"))
                     .details(form::map_literal([(
                         leaf::atom("reason"),
                         leaf::var("Reason"),
@@ -304,6 +305,7 @@ impl CoreErlangGenerator {
                         vec![
                             ErrorBinding::plain("SpawnErr0"),
                             ErrorBinding::plain("SpawnErr1"),
+                            ErrorBinding::plain("SpawnHinted"),
                             ErrorBinding::plain("SpawnErr2"),
                         ],
                         line(),
@@ -386,7 +388,37 @@ impl CoreErlangGenerator {
                                                 INDENT,
                                                 docvec![
                                                     line(),
-                                                    spawn_error_with_reason(&class_name),
+                                                    // The backing's rejection of the
+                                                    // options is raised as itself
+                                                    // (BT-6933), as a compiled actor
+                                                    // raises `unknown_field`.
+                                                    docvec![
+                                                        "case ",
+                                                        form::call(
+                                                            "beamtalk_error",
+                                                            "is_config_rejection",
+                                                            [leaf::var("Reason")],
+                                                        ),
+                                                        " of",
+                                                    ],
+                                                    nest(
+                                                        INDENT,
+                                                        docvec![
+                                                            line(),
+                                                            "<'true'> when 'true' -> call 'beamtalk_error':'raise'(Reason)",
+                                                            line(),
+                                                            "<'false'> when 'true' ->",
+                                                            nest(
+                                                                INDENT,
+                                                                docvec![
+                                                                    line(),
+                                                                    spawn_error_with_reason(&class_name),
+                                                                ]
+                                                            ),
+                                                        ]
+                                                    ),
+                                                    line(),
+                                                    "end",
                                                 ]
                                             ),
                                         ]
