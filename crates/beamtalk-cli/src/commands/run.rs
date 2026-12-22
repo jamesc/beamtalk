@@ -76,7 +76,9 @@ pub fn run(
     let project_root = beamtalk_core::paths::canonicalize_utf8(Utf8PathBuf::from("."))
         .map_err(|e| miette!("Failed to resolve current directory: {e}"))?;
 
-    let Some(pkg) = manifest::find_manifest(&project_root)? else {
+    let Some(pkg) = manifest::find_manifest(&project_root)
+        .map_err(|e| super::deps::toolchain::explain_manifest_error(env, &project_root, e))?
+    else {
         return Err(miette!(
             "No beamtalk.toml found in the current directory.\n\
              The run command requires a package manifest.\n\

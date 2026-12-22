@@ -27,9 +27,11 @@ use tracing::{debug, info};
 
 use beamtalk_package::manifest::{self, ParsedManifest};
 use beamtalk_project::dependency_graph::path_dep_within_checkout;
+use beamtalk_project::min_beamtalk;
 
 use super::lockfile::{LockEntry, Lockfile, RegistryVersion};
 use super::registry::{self, RegistryLocation};
+use super::toolchain;
 
 use super::path::{ResolvedDependency, canonicalize_dep_path};
 
@@ -166,6 +168,9 @@ pub fn resolve_dependency_graph(
 /// Walk the root manifest's dependency graph against `lockfile`, fetching
 /// whatever the lock does not pin. Returns the discovered graph and the lock
 /// entries produced along the way; nothing is written to disk here.
+///
+/// Fails when the project or a package needs a newer Beamtalk, before anything
+/// is compiled or locked, naming every such package at once (BT-6837).
 fn discover_dependency_graph(
     env: &Env,
     project_root: &Utf8Path,
@@ -190,9 +195,22 @@ fn discover_dependency_graph(
             root_manifest.registry.as_ref(),
         ),
         registry_identity: registry::registry_identity(env, root_manifest.registry.as_ref()),
+        checkouts: BTreeMap::new(),
     };
 
-    discover_deps(env, &mut ctx, project_root, &root_name, root_manifest, None)?;
+    let discovered = discover_deps(env, &mut ctx, project_root, &root_name, root_manifest, None);
+    let supported = toolchain::enforce(
+        env,
+        &ctx.registry_location,
+        project_root,
+        ctx.too_new(root_manifest),
+    );
+    match (discovered, supported) {
+        (Ok(()), supported) => supported?,
+        (Err(e), Ok(())) => return Err(e),
+        // Both: the version is the likelier reason, the failure its cause.
+        (Err(e), Err(too_new)) => return Err(e.wrap_err(too_new.to_string())),
+    }
     Ok((ctx.graph, ctx.new_lock_entries))
 }
 
@@ -429,6 +447,40 @@ struct DiscoveryContext<'a> {
     /// and compared against on later builds. Distinct from
     /// `registry_location.to_string()` — see [`registry::registry_identity`].
     registry_identity: String,
+    /// Every checkout reached, and whether it came from the registry, noted
+    /// before its manifest is validated: the `min-beamtalk` check covers a
+    /// package this toolchain cannot even read (BT-6837).
+    checkouts: BTreeMap<String, (Utf8PathBuf, bool)>,
+}
+
+impl DiscoveryContext<'_> {
+    /// The packages found so far that need a newer Beamtalk (BT-6837).
+    fn too_new(&self, root_manifest: &ParsedManifest) -> Vec<min_beamtalk::TooNew> {
+        let project_dependencies: Vec<String> =
+            root_manifest.dependencies.keys().cloned().collect();
+        let dependencies: Vec<min_beamtalk::CheckedDependency> = self
+            .checkouts
+            .iter()
+            .map(
+                |(name, (root, from_registry))| min_beamtalk::CheckedDependency {
+                    name: name.clone(),
+                    root: root.clone(),
+                    from_registry: *from_registry,
+                    dependencies: self
+                        .graph
+                        .get(name)
+                        .map(|node| node.deps.clone())
+                        .unwrap_or_default(),
+                },
+            )
+            .collect();
+        min_beamtalk::too_new(
+            crate::commands::build_stamp::current_beamtalk_version(),
+            self.project_root,
+            &project_dependencies,
+            &dependencies,
+        )
+    }
 }
 
 /// Record `id` as the source of `dep_name`, or fail if a different source was
@@ -748,6 +800,8 @@ fn resolve_registry_dep(
         )
     })?;
 
+    ctx.checkouts
+        .insert(dep_name.to_string(), (resolved.checkout_path.clone(), true));
     validate_checkout_version(dep_name, version, &resolved.checkout_path, &url, &reference)?;
 
     let checkout_root = resolved.checkout_path.clone();
@@ -854,6 +908,9 @@ fn discover_single_dep(
         );
     }
 
+    ctx.checkouts
+        .entry(dep_name.to_string())
+        .or_insert_with(|| (dep_root.to_path_buf(), false));
     let dep_manifest = manifest::parse_dependency_manifest_full(&dep_manifest_path)
         .wrap_err_with(|| format!("Failed to parse manifest for dependency '{dep_name}'"))?;
 

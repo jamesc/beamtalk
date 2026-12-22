@@ -86,14 +86,16 @@ grandchildren, but not a process that started its own session (`setsid`).
     spawn_child/5,
     kill_child/2,
     write_stdin/3,
-    close/1
+    close/1,
+    read_link/1
 ]).
 
 -ifdef(TEST).
 -export([
     find_exec_binary/0,
     find_project_root/0,
-    find_in_project/1
+    find_in_project/1,
+    read_link/2
 ]).
 -endif.
 
@@ -177,7 +179,76 @@ write_stdin(Port, ChildId, Data) ->
 close(Port) ->
     port_close(Port).
 
+-doc """
+The target stored in the symbolic link `Path`, not followed: the bytes the
+helper's `--read-link` mode writes (UTF-8 on Windows). No port stays open.
+
+Answers `{error, enotsup}` when the helper is not installed, and
+`{error, eio}` when it cannot be started, cannot read the link, is too old to
+know the mode, or has not answered after 5 s.
+""".
+-spec read_link(binary()) -> {ok, binary()} | {error, enotsup | eio}.
+read_link(Path) ->
+    read_link(Path, 5000).
+
+-doc "`read_link/1` that waits up to `Timeout` milliseconds for each answer.".
+-spec read_link(binary(), timeout()) -> {ok, binary()} | {error, enotsup | eio}.
+read_link(Path, Timeout) ->
+    try
+        open_port({spawn_executable, find_exec_binary()}, [
+            %% `=`: a path that starts with `-` is not an option.
+            {args, [beamtalk_native_text:to_native(<<"--read-link=", Path/binary>>)]},
+            binary,
+            exit_status,
+            hide,
+            use_stdio
+        ])
+    of
+        Port ->
+            Result = collect_output(Port, [], Timeout),
+            %% The port is linked: a caller that traps exits must not find its
+            %% `'EXIT'`. `unlink/1` first, so none can arrive after the receive.
+            true = unlink(Port),
+            receive
+                {'EXIT', Port, _} -> Result
+            after 0 -> Result
+            end
+    catch
+        error:{exec_not_found, _} -> {error, enotsup};
+        %% `open_port/2` raises the posix reason, e.g. `eacces`.
+        error:Reason when is_atom(Reason) -> {error, eio}
+    end.
+
 %%% Internal helpers
+
+-doc """
+The output of a one-shot helper run, once it has exited. A helper silent for
+`Timeout` milliseconds is an error: its port is closed, and nothing it sent
+stays in the mailbox.
+""".
+-spec collect_output(port(), [binary()], timeout()) -> {ok, binary()} | {error, eio}.
+collect_output(Port, Acc, Timeout) ->
+    receive
+        {Port, {data, Data}} -> collect_output(Port, [Data | Acc], Timeout);
+        {Port, {exit_status, 0}} -> {ok, iolist_to_binary(lists:reverse(Acc))};
+        {Port, {exit_status, _}} -> {error, eio}
+    after Timeout ->
+        %% `badarg`: it closed by itself just now.
+        try
+            port_close(Port)
+        catch
+            error:badarg -> true
+        end,
+        flush_port(Port),
+        {error, eio}
+    end.
+
+-spec flush_port(port()) -> ok.
+flush_port(Port) ->
+    receive
+        {Port, _} -> flush_port(Port)
+    after 0 -> ok
+    end.
 
 -doc """
 Find the exec binary.
