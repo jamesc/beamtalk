@@ -22,7 +22,7 @@
 //! selector→string authority (selector text needs no mangling of
 //! its own to become atom content). This module provides the
 //! atom-*length*-safe mangling utilities layered on top —
-//! [`safe_class_method_selector`], [`safe_class_method_fn_name`],
+//! [`safe_atom_name`], [`safe_class_method_fn_name`],
 //! [`sealed_fn_name`], and [`dispatch_fn_name`].
 //!
 //! Quoting an atom string for Core Erlang output is **not** done here: that is
@@ -61,9 +61,8 @@ const DISPATCH_PREFIX: &str = "dispatch_";
 /// If `name` is ≤255 bytes it is returned unchanged.  Otherwise it is replaced
 /// with a deterministic FNV-1a 64-bit hash: `"kw_<16-hex-digits>"` (19 chars).
 ///
-/// Use this for atoms that don't carry the `class_` prefix (e.g. instance
-/// dispatch selectors).  For class method atoms, prefer
-/// [`safe_class_method_selector`] instead.
+/// This is the atom a send carries and a class registers the method under, on
+/// both the instance and the class side.
 #[must_use]
 pub fn safe_atom_name(name: &str) -> String {
     if name.len() <= MAX_ATOM_BYTES {
@@ -74,36 +73,18 @@ pub fn safe_atom_name(name: &str) -> String {
     }
 }
 
-/// Returns a safe selector atom for use in `class_send` calls and meta entries.
+/// Returns a safe function name atom for class method definitions and direct
+/// calls: `"class_" + selector`, or `"class_kw_<16-hex>"` when that exceeds
+/// Erlang's 255-byte atom limit.
 ///
-/// Hashes the selector when the corresponding `class_`-prefixed function name
-/// would exceed Erlang's 255-char atom limit.  The hash trigger is based on
-/// the *function name* length (`"class_" + selector`), not the selector alone,
-/// so that [`safe_class_method_fn_name`] and this function stay in lock-step.
-///
-/// **Invariant:** `safe_class_method_fn_name(sel) == "class_" + safe_class_method_selector(sel)`
-///
-/// This matches how the runtime constructs function names:
-/// `class_method_fun_name(Selector) -> list_to_atom("class_" ++ atom_to_list(Selector))`.
-#[must_use]
-pub fn safe_class_method_selector(selector: &str) -> String {
-    if CLASS_METHOD_PREFIX.len() + selector.len() <= MAX_ATOM_BYTES {
-        selector.to_string()
-    } else {
-        let hash = fnv1a_64(selector.as_bytes());
-        format!("kw_{hash:016x}")
-    }
-}
-
-/// Returns a safe function name atom for class method definitions and direct calls.
-///
-/// Always equal to `"class_" + safe_class_method_selector(selector)`.
+/// The limit applies to the function name, so a selector of 250 to 255 bytes
+/// has a hashed function name but is itself sent and registered as written
+/// ([`safe_atom_name`], BT-6797). The runtime derives the same name from either
+/// (`beamtalk_class_dispatch:class_method_fun_name/1`):
+/// `safe_class_method_fn_name(sel) == safe_class_method_fn_name(safe_atom_name(sel))`.
 #[must_use]
 pub fn safe_class_method_fn_name(selector: &str) -> String {
-    format!(
-        "{CLASS_METHOD_PREFIX}{}",
-        safe_class_method_selector(selector)
-    )
+    prefixed_fn_name(CLASS_METHOD_PREFIX, selector)
 }
 
 /// Returns a safe function name atom for a sealed-method standalone function.
@@ -114,7 +95,7 @@ pub fn safe_class_method_fn_name(selector: &str) -> String {
 ///
 /// If `"__sealed_" + selector` would exceed Erlang's 255-char atom limit, the
 /// selector is replaced with a deterministic FNV-1a hash (`"kw_<16-hex>"`),
-/// mirroring [`safe_class_method_selector`]. For all realistic selectors
+/// mirroring [`safe_class_method_fn_name`]. For all realistic selectors
 /// (≤ 246 chars) the result is exactly `"__sealed_" + selector`.
 #[must_use]
 pub fn sealed_fn_name(selector: &str) -> String {
@@ -142,7 +123,7 @@ pub fn dispatch_fn_name(selector: &str) -> String {
 /// atom limit, or `"{prefix}kw_{hash:016x}"` (a deterministic FNV-1a 64-bit
 /// hash fallback) when it does not.
 ///
-/// Used by [`sealed_fn_name`] and [`dispatch_fn_name`], which share this
+/// Used by [`safe_class_method_fn_name`], [`sealed_fn_name`] and [`dispatch_fn_name`], which share this
 /// length-capped prefix pattern. The hash fallback retains the prefix so that
 /// tools and runtime patterns that inspect the name by prefix still work for
 /// long selectors.
@@ -160,12 +141,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn safe_class_method_selector_short_unchanged() {
-        assert_eq!(safe_class_method_selector("x:y:"), "x:y:");
-        assert_eq!(safe_class_method_selector("defaultValue"), "defaultValue");
-    }
-
-    #[test]
     fn safe_class_method_fn_name_short() {
         assert_eq!(safe_class_method_fn_name("x:y:"), "class_x:y:");
         assert_eq!(
@@ -174,32 +149,23 @@ mod tests {
         );
     }
 
+    /// The function name is hashed from 250 bytes on, the selector only from
+    /// 256; the function name is the same whichever form it is derived from.
     #[test]
-    fn safe_class_method_selector_boundary() {
-        // Selector that fits alone but "class_" + selector > 255
-        let sel = "a".repeat(250); // "class_" + 250 = 256 > 255
-        let safe_sel = safe_class_method_selector(&sel);
-        assert!(safe_sel.starts_with("kw_"));
-        // Verify fn_name invariant
-        assert_eq!(safe_class_method_fn_name(&sel), format!("class_{safe_sel}"));
-    }
-
-    #[test]
-    fn safe_class_method_selector_exactly_fits() {
-        // "class_" is 6 chars; 249 + 6 = 255, exactly at limit
-        let sel = "a".repeat(249);
-        assert_eq!(safe_class_method_selector(&sel), sel);
-        assert_eq!(safe_class_method_fn_name(&sel), format!("class_{sel}"));
-    }
-
-    #[test]
-    fn safe_class_method_selector_deterministic() {
-        let long = "codexInputTokens:codexOutputTokens:codexModelName:codexCachedTokens:codexReasoning:codexReasoningEffort:codexMaxOutputTokens:codexSystemFingerprint:codexServiceTier:operationTokens:operationCost:operationDuration:apiCallCount:errorCount:retryCount:totalLatency:averageLatency:peakMemoryUsage:";
-        let r1 = safe_class_method_selector(long);
-        let r2 = safe_class_method_selector(long);
-        assert_eq!(r1, r2);
-        assert!(r1.starts_with("kw_"));
-        assert_eq!(r1.len(), 19); // "kw_" + 16 hex digits
+    fn class_method_names_at_the_atom_limit() {
+        for (len, hashed_fn, hashed_selector) in [
+            (249, false, false),
+            (250, true, false),
+            (255, true, false),
+            (256, true, true),
+        ] {
+            let sel = "a".repeat(len);
+            let fn_name = safe_class_method_fn_name(&sel);
+            let atom = safe_atom_name(&sel);
+            assert_eq!(fn_name != format!("class_{sel}"), hashed_fn, "{len}");
+            assert_eq!(atom != sel, hashed_selector, "{len}");
+            assert_eq!(fn_name, safe_class_method_fn_name(&atom), "{len}");
+        }
     }
 
     #[test]
@@ -266,21 +232,6 @@ mod tests {
         let r2 = dispatch_fn_name(&long);
         assert_eq!(r1, r2);
         assert!(r1.starts_with("dispatch_kw_"));
-    }
-
-    #[test]
-    fn safe_class_method_fn_name_invariant() {
-        // The invariant: fn_name(sel) == "class_" + selector(sel)
-        let long = "codexInputTokens:codexOutputTokens:codexModelName:codexCachedTokens:codexReasoning:codexReasoningEffort:codexMaxOutputTokens:codexSystemFingerprint:codexServiceTier:operationTokens:operationCost:operationDuration:apiCallCount:errorCount:retryCount:totalLatency:averageLatency:peakMemoryUsage:";
-        assert_eq!(
-            safe_class_method_fn_name(long),
-            format!("class_{}", safe_class_method_selector(long))
-        );
-        // Also for short selectors
-        assert_eq!(
-            safe_class_method_fn_name("x:y:"),
-            format!("class_{}", safe_class_method_selector("x:y:"))
-        );
     }
 
     /// The Erlang runtime's `beamtalk_class_dispatch:class_method_fun_name/1`
