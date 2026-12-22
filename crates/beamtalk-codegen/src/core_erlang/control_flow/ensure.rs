@@ -56,7 +56,7 @@ impl CoreErlangGenerator {
 
         // Capture expression outputs (ADR 0018 bridge pattern)
         let receiver_code = self.expression_doc(receiver)?;
-        let cleanup_code = self.expression_doc(cleanup)?;
+        let cleanup_arg = self.bind_block_arg(cleanup, &cleanup_var, selector)?;
 
         let carry = self.nlr_slot().carry();
         let (writes_cell, relay) = self.closure_cleanup_relay(cleanup, &cleanup_var, carry);
@@ -124,12 +124,16 @@ impl CoreErlangGenerator {
         } else {
             protected
         };
-        let args = vec![leaf::var(cleanup_var.clone())];
-        let protected =
-            self.block_or_ordinary_send_doc((receiver, &block_var), selector, args, protected);
+        let protected = self.block_or_ordinary_send_doc(
+            (receiver, &block_var),
+            selector,
+            vec![leaf::var(cleanup_var)],
+            &cleanup_arg,
+            protected,
+        );
         Ok(Lowered::Value(docvec![
             form::let_prefix(leaf::var(block_var), receiver_code),
-            form::let_prefix(leaf::var(cleanup_var.clone()), cleanup_code),
+            cleanup_arg.ahead,
             protected,
         ]))
     }

@@ -135,6 +135,15 @@ impl ExceptionOuterState {
     }
 }
 
+/// The binding of a Block-intrinsic send's block argument
+/// ([`CoreErlangGenerator::bind_block_arg`]).
+pub(super) struct BlockArg {
+    /// Goes ahead of the send, in operand order.
+    pub(super) ahead: Document<'static>,
+    /// Opens each arm of a guarded send; empty when `ahead` binds the variable.
+    in_arm: Document<'static>,
+}
+
 impl CoreErlangGenerator {
     fn state_acc_var_doc(state_version: usize) -> Document<'static> {
         match state_version {
@@ -604,7 +613,7 @@ impl CoreErlangGenerator {
         // boundary's store, and its own call has to store.
         let receiver_code = self.expression_doc(receiver)?;
         let ex_class_code = self.on_do_filter_doc(ex_class)?;
-        let handler_code = self.expression_doc(handler)?;
+        let handler_arg = self.bind_block_arg(handler, &handler_var, selector)?;
 
         let handler_apply =
             self.make_handler_apply(handler_var.clone(), ex_obj_var, handler_takes_arg);
@@ -652,7 +661,8 @@ impl CoreErlangGenerator {
             self.block_or_ordinary_send_doc(
                 (receiver, &block_var),
                 selector,
-                vec![ex_class_value, leaf::var(handler_var.clone())],
+                vec![ex_class_value, leaf::var(handler_var)],
+                &handler_arg,
                 catch_boundary,
             )
         } else {
@@ -661,22 +671,24 @@ impl CoreErlangGenerator {
         Ok(Lowered::Value(docvec![
             form::let_prefix(leaf::var(block_var.clone()), receiver_code),
             form::let_prefix(leaf::var(ex_class_term.clone()), ex_class_code),
-            form::let_prefix(leaf::var(handler_var.clone()), handler_code),
+            handler_arg.ahead,
             catch_boundary
         ]))
     }
 
     /// BT-6664: `intrinsic`, the lowering of a Block-intrinsic send, guarded
     /// when its receiver may or may not be a `Block`
-    /// ([`MessageSelector::needs_block_guard`]): `intrinsic` when the value bound to `receiver.1` is a block of no
-    /// arguments, else the ordinary message with the bound `args`. Every
-    /// operand is bound ahead of the guard, so each is evaluated once whichever
-    /// arm runs.
+    /// ([`MessageSelector::needs_block_guard`]): `intrinsic` when the value
+    /// bound to `receiver.1` is a block of no arguments, else the ordinary
+    /// message with the bound `args`. Every operand is bound ahead of the
+    /// guard, so each is evaluated once whichever arm runs; `block_arg` is the
+    /// last argument, bound by [`Self::bind_block_arg`].
     pub(super) fn block_or_ordinary_send_doc(
         &mut self,
         receiver: (&Expression, &str),
         selector: &MessageSelector,
         args: Vec<Document<'static>>,
+        block_arg: &BlockArg,
         intrinsic: Document<'static>,
     ) -> Document<'static> {
         if !selector.needs_block_guard() {
@@ -690,7 +702,43 @@ impl CoreErlangGenerator {
             &selector.name(),
             args,
         );
-        zero_arg_block_case(receiver_var, intrinsic, send)
+        zero_arg_block_case(
+            receiver_var,
+            docvec![block_arg.in_arm.clone(), intrinsic],
+            docvec![block_arg.in_arm.clone(), send],
+        )
+    }
+
+    /// Binds `var` to `arg`, the block argument of a Block-intrinsic send.
+    ///
+    /// Behind a guard, a block literal is a `letrec` function ahead of it that
+    /// each arm binds to `var`. The intrinsic arm only applies it, a direct
+    /// call; a `let` ahead of the guard would build the closure on that path
+    /// too, since the ordinary message needs the value (erlc does not sink
+    /// it).
+    pub(super) fn bind_block_arg(
+        &mut self,
+        arg: &Expression,
+        var: &str,
+        selector: &MessageSelector,
+    ) -> Result<BlockArg> {
+        let var = var.to_string();
+        if let Expression::Block(block) = arg
+            && selector.needs_block_guard()
+        {
+            let (capture, fun) =
+                self.with_current_span(arg.span(), |this| this.generate_block_parts(block))?;
+            let name = leaf::fname(var.clone(), block.parameters.len());
+            return Ok(BlockArg {
+                ahead: docvec![capture, "letrec ", name.clone(), " = ", fun, " in "],
+                in_arm: form::let_prefix(leaf::var(var), name),
+            });
+        }
+        let value = self.expression_doc(arg)?;
+        Ok(BlockArg {
+            ahead: form::let_prefix(leaf::var(var), value),
+            in_arm: Document::Nil,
+        })
     }
 
     /// The `on:do:` class filter. A literal class is passed by name

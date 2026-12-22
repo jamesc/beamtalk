@@ -65,6 +65,7 @@ rows() ->
         {"e2", exceptions, "ensure: without a raise", 100000, 'ensureNoRaise:', []},
         {"e3", exceptions, "untyped Block on: Error do: without a raise", 100000, 'onDoUntyped:b:', [block]},
         {"e4", exceptions, "untyped Block ensure: without a raise", 100000, 'ensureUntyped:b:', [block]},
+        {"e5", exceptions, "untyped Block ensure:, result used", 100000, 'ensureUntypedSum:b:', [block]},
         {"r1", nlr, "`^` in an inlined ifTrue:", 100000, 'retInlinedIf:', []},
         {"r2", nlr, "`^` in a do: block, taken", 50000, 'retInDo:l:', [list10]},
         {"r3", nlr, "`^` in an inlined to:do:, taken", 100000, 'retInToDo:', []},

@@ -169,6 +169,15 @@ impl CoreErlangGenerator {
         self.with_actor_closure(|this| this.generate_block_fun(block))
     }
 
+    /// [`Self::generate_block`] with the closure's capture binding apart from
+    /// the `fun` ([`Self::with_actor_closure_parts`]).
+    pub(in crate::core_erlang) fn generate_block_parts(
+        &mut self,
+        block: &Block,
+    ) -> Result<(Document<'static>, Document<'static>)> {
+        self.with_actor_closure_parts(|this| this.generate_block_fun(block))
+    }
+
     /// BT-6094: lowers `expr`, the condition or body of a loop the method runs
     /// in place (`whileTrue:`, `repeat`, ...). Such a block never leaves the
     /// method, so in a cell-mode method body it is not an actor closure: its

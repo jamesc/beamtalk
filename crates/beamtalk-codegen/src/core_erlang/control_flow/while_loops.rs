@@ -182,15 +182,15 @@ impl CoreErlangGenerator {
     /// of no arguments, else the ordinary message.
     ///
     /// ```text
-    /// let _CondFun = <receiver> in let _BodyFun = <body> in
+    /// let _CondFun = <receiver> in letrec '_BodyFun'/0 = <body> in
     ///   case call 'erlang':'is_function'(_CondFun, 0) of
-    ///     <'true'>  when 'true' -> letrec '_LoopN'/0 = ...
-    ///     <'false'> when 'true' -> <send>
+    ///     <'true'>  when 'true' -> let _BodyFun = '_BodyFun'/0 in letrec '_LoopN'/0 = ...
+    ///     <'false'> when 'true' -> let _BodyFun = '_BodyFun'/0 in <send>
     ///   end
     /// ```
     ///
-    /// The body is a closure bound once, not inlined, as the ordinary message
-    /// passes it on.
+    /// The body is one function, not inlined in the loop, as the ordinary
+    /// message passes it on.
     fn generate_while_guarded(
         &mut self,
         condition: &Expression,
@@ -202,7 +202,7 @@ impl CoreErlangGenerator {
         let cond_var = self.fresh_temp_var("CondFun");
         let cond_code = self.expression_doc(condition)?;
         let body_var = self.fresh_temp_var("BodyFun");
-        let body_code = self.expression_doc(body)?;
+        let body_arg = self.bind_block_arg(body, &body_var, selector)?;
         let apply = |this: &Self, var: &str| {
             this.annotate_current_send_call(docvec!["apply ", leaf::var(var.to_string()), " ()"])
         };
@@ -226,12 +226,13 @@ impl CoreErlangGenerator {
         let guarded = self.block_or_ordinary_send_doc(
             (condition, &cond_var),
             selector,
-            vec![leaf::var(body_var.clone())],
+            vec![leaf::var(body_var)],
+            &body_arg,
             loop_doc,
         );
         Ok(docvec![
             form::let_prefix(leaf::var(cond_var), cond_code),
-            form::let_prefix(leaf::var(body_var), body_code),
+            body_arg.ahead,
             guarded,
         ])
     }

@@ -215,6 +215,12 @@ sealed Object subclass: VdBench
     n timesRepeat: [last := b ensure: [2]]
     last
 
+  // As above with the result used in the loop, not only carried to the next pass.
+  class ensureUntypedSum: n :: Integer b: b -> Object =>
+    last := 0
+    n timesRepeat: [last := last + (b ensure: [2])]
+    last
+
   // === `^` in blocks ===
   // Plain `ifTrue: [^x]` in the method body: inlined, no throw expected.
   class retInlinedIf: n :: Integer -> Integer =>
