@@ -197,7 +197,7 @@ fn test_synthetic_keyword_constructor_long_selector_is_hashed() {
     // raw selector as a `classMethodSignatures`/`classMethodDocs` map *key*
     // atom (it would blow the limit exactly like the dispatch function name
     // once did). The key must match
-    // `safe_class_method_selector`, the same hash the runtime meta entry and
+    // `safe_atom_name`, the same hash the runtime meta entry and
     // dispatch already use for this selector — the doc/signature *text* still
     // carries the full readable field names since it is a binary, not atom.
     let long_field = "a".repeat(60);
@@ -220,7 +220,7 @@ fn test_synthetic_keyword_constructor_long_selector_is_hashed() {
     );
     assert_eq!(
         *sel,
-        crate::core_erlang::selector_mangler::safe_class_method_selector(&raw_kw_sel),
+        crate::core_erlang::selector_mangler::safe_atom_name(&raw_kw_sel),
         "map key must match the same hash the runtime meta entry/dispatch use"
     );
     // The signature text keeps the full readable field names (a binary, not

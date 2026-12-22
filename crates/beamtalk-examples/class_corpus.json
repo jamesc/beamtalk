@@ -3848,7 +3848,7 @@
   {
     "name": "File",
     "superclass": "Object",
-    "doc": "File — File system operations.\n\nProvides file I/O operations and lazy file streaming using Erlang's\n`file` module. All operations are class methods. Errors use structured\n`#beamtalk_error{}` records.\n\nA path names the file whose name is the UTF-8 bytes of the String, whatever\nthe locale the node started under.\n\n## Examples\n```beamtalk\nFile exists: \"test.txt\"\nFile readAll: \"test.txt\"\nFile writeAll: \"output.txt\" contents: \"hello\"\nFile readBinary: \"image.png\"\nFile writeBinary: \"output.bin\" contents: data\nFile appendBinary: \"log.bin\" contents: data\n(File lines: \"data.csv\") do: [:line | Transcript show: line]\nFile open: \"data.csv\" do: [:handle | handle lines take: 10]\nFile open: \"events.log\" mode: #append do: [:h | h writeLine: \"e\". h sync]\n```\n\n@see System (for environment variables and OS information)\n@see Json (for reading/writing JSON files)",
+    "doc": "File — File system operations.\n\nProvides file I/O operations and lazy file streaming using Erlang's\n`file` module. All operations are class methods. Errors use structured\n`#beamtalk_error{}` records.\n\nA path names the file whose name is the UTF-8 bytes of the String, whatever\nthe locale the node started under.\n\n## Examples\n```beamtalk\nFile exists: \"test.txt\"\nFile readAll: \"test.txt\"\nFile writeAll: \"output.txt\" contents: \"hello\"\nFile readBinary: \"image.png\"\nFile writeBinary: \"output.bin\" contents: data\nFile appendBinary: \"log.bin\" contents: data\nFile writeNew: \"app.lock\" contents: \"taken\"\n(File lines: \"data.csv\") do: [:line | Transcript show: line]\nFile open: \"data.csv\" do: [:handle | handle lines take: 10]\nFile open: \"events.log\" mode: #append do: [:h | h writeLine: \"e\". h sync]\n```\n\n@see System (for environment variables and OS information)\n@see Json (for reading/writing JSON files)",
     "methods": [
       "exists:",
       "readAll:",
@@ -3856,6 +3856,10 @@
       "readBinary:",
       "writeBinary:contents:",
       "appendBinary:contents:",
+      "writeNew:contents:",
+      "writeNew:contents:mode:",
+      "writeNewBinary:contents:",
+      "writeNewBinary:contents:mode:",
       "lines:",
       "open:do:",
       "open:mode:",
@@ -3867,12 +3871,14 @@
       "readLink:",
       "entryType:",
       "info:",
+      "setMode:mode:",
       "mkdir:",
       "mkdirAll:",
       "listDirectory:",
       "delete:",
       "deleteAll:",
       "rename:to:",
+      "syncDirectory:",
       "absolutePath:",
       "cwd",
       "tempDirectory",
@@ -3913,6 +3919,30 @@
         "selector": "appendBinary:contents:",
         "signature": "appendBinary: path contents: binary",
         "doc": "Append binary data to a file, creating it if needed (class method).\n\nReturns `Result ok: nil` on success, or `Result error: err` on failure.\n\n## Examples\n```beamtalk\nFile appendBinary: \"log.bin\" contents: data\n```",
+        "class_side": true
+      },
+      {
+        "selector": "writeNew:contents:",
+        "signature": "writeNew: path contents: text",
+        "doc": "Create a file holding text, only if nothing is at the path yet (class\nmethod).\n\nThe test and the creation are one step, so when many processes create the\nsame file at once exactly one gets `Result ok: nil`; use it for a lock or\na claim. The others get `Result error:` with kind `already_exists`, as for\nanything else at the path: a directory, or a symbolic link, even a broken\none. The parent directory must exist (`directory_not_found`); unlike\n`writeAll:contents:`, this does not create it.\n\nAnother process can see the file before all of its contents are written.\nIf writing fails part way, the file is deleted again.\n\nThe same on Linux, macOS and Windows. On Linux and macOS the file has the\ndefault permissions (the umask); see `writeNew:contents:mode:`.\n\n## Examples\n```beamtalk\npath := File tempDirectory ++ \"/bt-write-new-\" ++ Uuid v4 asString\n(File writeNew: path contents: \"one\") isOk             // => true\n(File writeNew: path contents: \"two\") error kind       // => #already_exists\n(File readAll: path) unwrap                            // => \"one\"\n(File delete: path) isOk                               // => true\n```",
+        "class_side": true
+      },
+      {
+        "selector": "writeNew:contents:mode:",
+        "signature": "writeNew: path contents: text mode: mode",
+        "doc": "Create a file with the given permissions, only if nothing is at the path\nyet (class method).\n\n`mode` is as for `setMode:mode:`; the umask does not apply to it. The file\nnever exists with other permissions, so nobody whom `mode` keeps out can\nopen it, not even for a moment: use `8r600` for a secret. It also appears\ncomplete, unlike with `writeNew:contents:`. Otherwise the two answer\nalike.\n\nTo do this the file is first written in a private directory\n(`.bt-new.<random>`) beside `path`, given its permissions, and then linked\nto `path` in one step. If the system stops or the calling process is\nkilled in between, that directory is left behind.\n\nLinux and macOS: a file system without permissions or without hard links\n(FAT, some network shares) answers `Result error:` with kind\n`unsupported`, and nothing is created. So does a `mode` that lets the group\nin, in a setgid directory whose group you are not in. An access control list that the\ndirectory hands down still applies on top of `mode`.\n\nWindows: always `unsupported`; it has no permission mode.\n\n## Examples\n```beamtalk\npath := File tempDirectory ++ \"/bt-secret-\" ++ Uuid v4 asString\n(File writeNew: path contents: \"s3cret\" mode: 8r600) isOk   // => true\n(File info: path) unwrap mode =:= 8r600                     // => true\n(File delete: path) isOk                                    // => true\n```",
+        "class_side": true
+      },
+      {
+        "selector": "writeNewBinary:contents:",
+        "signature": "writeNewBinary: path contents: binary",
+        "doc": "Create a file holding bytes, only if nothing is at the path yet (class\nmethod). As `writeNew:contents:`, for a Binary.\n\n## Examples\n```beamtalk\npath := File tempDirectory ++ \"/bt-bytes-\" ++ Uuid v4 asString\ndata := Binary fromBytes: #(0, 255)\n(File writeNewBinary: path contents: data) isOk          // => true\n(File writeNewBinary: path contents: data) error kind    // => #already_exists\n(File delete: path) isOk                                 // => true\n```",
+        "class_side": true
+      },
+      {
+        "selector": "writeNewBinary:contents:mode:",
+        "signature": "writeNewBinary: path contents: binary mode: mode",
+        "doc": "Create a file holding bytes with the given permissions, only if nothing is\nat the path yet (class method). As `writeNew:contents:mode:`, for a Binary;\nalways `unsupported` on Windows.\n\n## Examples\n```beamtalk\npath := File tempDirectory ++ \"/bt-key-\" ++ Uuid v4 asString\nkey := Binary fromBytes: #(0, 255)\n(File writeNewBinary: path contents: key mode: 8r600) isOk   // => true\n(File info: path) unwrap mode =:= 8r600                      // => true\n(File delete: path) isOk                                     // => true\n```",
         "class_side": true
       },
       {
@@ -3978,7 +4008,13 @@
       {
         "selector": "info:",
         "signature": "info: path",
-        "doc": "Return the type, size and executable bit of the entry at a path, without\nfollowing a symbolic link (class method).\n\nReturns `Result ok:` with a `FileInfo`, or `Result error: err` if the path\nis missing or cannot be examined. A link answers for the link itself\n(`#symlink`, not executable), not for its target.\n\n## Examples\n```beamtalk\n(File info: \".\") unwrap type            // => #directory\n(File info: \"no/such/path\") isError     // => true\n```",
+        "doc": "Return the type, size, executable bit and permissions of the entry at a\npath, without following a symbolic link (class method).\n\nReturns `Result ok:` with a `FileInfo`, or `Result error: err` if the path\nis missing or cannot be examined. A link answers for the link itself\n(`#symlink`, not executable, `mode` nil), not for its target. On Windows\n`mode` is always nil.\n\n## Examples\n```beamtalk\n(File info: \".\") unwrap type            // => #directory\n(File info: \"no/such/path\") isError     // => true\n```",
+        "class_side": true
+      },
+      {
+        "selector": "setMode:mode:",
+        "signature": "setMode: path mode: mode",
+        "doc": "Set the permissions of a file or directory (class method).\n\n`mode` is an Integer of permission bits, written in octal: `8r600` is read\nand write for the owner only, `8r755` adds read and execute for everyone.\n`File info:` answers the current one. A symbolic link is followed.\n\nReturns `Result ok: nil` when every bit was set. Returns `Result error:`\nwith kind `file_not_found`, `permission_denied` (the file is not yours, or\nthe file system lets nobody change it),\n`argument_error` (not from 0 to `8r7777`), or `unsupported` when the\nsystem cannot apply the mode, and then the `#actualMode` detail, if\npresent, is what the file has now.\n\nLinux and macOS: the sticky bit (`8r1000`) is `unsupported`, since Erlang\ncannot set it; setting any mode on a directory that has it clears it.\nA file system without permissions (FAT) is `unsupported` too.\n\nWindows: always `unsupported`, and the file is not changed. Windows uses\naccess control lists, not a mode.\n\n## Examples\n```beamtalk\npath := File tempDirectory ++ \"/bt-script-\" ++ Uuid v4 asString\n(File writeAll: path contents: \"#!/bin/sh\") isOk   // => true\n(File setMode: path mode: 8r755) isOk              // => true\n(File info: path) unwrap isExecutable              // => true\n(File delete: path) isOk                           // => true\n```",
         "class_side": true
       },
       {
@@ -4015,6 +4051,12 @@
         "selector": "rename:to:",
         "signature": "rename: from to: to",
         "doc": "Rename or move a file or directory (class method).\n\nA symbolic link is moved itself; its target stays where it is.\n\nReturns `Result ok: nil` on success, or `Result error: err` on failure.\n\n## Examples\n```beamtalk\nFile rename: \"old.txt\" to: \"new.txt\"\n```",
+        "class_side": true
+      },
+      {
+        "selector": "syncDirectory:",
+        "signature": "syncDirectory: path",
+        "doc": "Force the entries of a directory to disk (class method).\n\nA rename, a new file or a deletion is seen by every process at once, but a\npower cut can still undo it until the directory itself is on disk. After\n`Result ok: nil` it stays. This covers the names in the directory, not\nwhat is in the files and not the directories below it.\n\nTo replace a file so that after a power cut it holds either the old or the\nnew contents: write a new file beside it, `sync` its handle, rename it,\nthen sync the directory, as below.\n\n- Linux: `fsync` on the directory. A file system that cannot do it answers\n  an `io_error`.\n- macOS: `F_FULLFSYNC`, which also empties the drive's own cache, so it can\n  be slow. A file system that cannot do it answers an `io_error`.\n- Windows: always `Result error:` with kind `unsupported`; a directory\n  cannot be synced there, and a rename is only as safe as the file system\n  makes it.\n\n## Examples\n```beamtalk\ndir := File tempDirectory ++ \"/bt-sync-\" ++ Uuid v4 asString\n(File open: dir ++ \"/state.new\" mode: #write do: [:h |\n  (h writeLine: \"v2\") unwrap.\n  h sync unwrap\n]) isOk                                                        // => true\n(File rename: dir ++ \"/state.new\" to: dir ++ \"/state\") isOk    // => true\n(File syncDirectory: dir) isOk                                 // => true\n(File deleteAll: dir) isOk                                     // => true\n```",
         "class_side": true
       },
       {
@@ -4125,7 +4167,7 @@
   {
     "name": "FileInfo",
     "superclass": "Value",
-    "doc": "FileInfo — the type, size and executable bit of one file system entry.\n\nAnswered by `File info:`, which does not follow symbolic links. It is a\nsnapshot: it does not change when the file does.\n\n## Examples\n```beamtalk\n(File info: \".\") unwrap type   // => #directory\n```",
+    "doc": "FileInfo — the type, size, executable bit and mode of one file system entry.\n\nAnswered by `File info:`, which does not follow symbolic links. It is a\nsnapshot: it does not change when the file does.\n\n## Examples\n```beamtalk\n(File info: \".\") unwrap type   // => #directory\n```",
     "methods": [],
     "is_sealed": true,
     "is_abstract": false
