@@ -82,9 +82,7 @@ use comments::{
 pub(crate) use declarations::*;
 pub use expressions::prints_as_pipeline;
 pub(crate) use expressions::*;
-use types::{
-    unparse_type_annotation, unparse_type_annotation_opt, unparse_type_annotation_wrapping,
-};
+use types::{unparse_type_annotation, unparse_type_annotation_wrapping};
 
 // --- Public entry points ---
 
@@ -511,82 +509,100 @@ pub fn unparse_literal_display(lit: &Literal) -> String {
     unparse_literal(lit).to_pretty_string()
 }
 
-/// Builds a [`Document`] for a method display signature (no `sealed`, no ` =>`).
+/// Builds a [`Document`] for a method display signature (no `sealed`, no ` =>`),
+/// always on one line.
 fn unparse_method_display_signature_doc(method: &MethodDefinition) -> Document<'static> {
-    unparse_method_signature_doc_with(method, &Document::Str(" "))
+    let parts = signature_parts(
+        &method.selector,
+        &method.parameters,
+        unparse_type_annotation,
+    );
+    let return_type = method
+        .return_type
+        .as_ref()
+        .map_or_else(nil, |ret| docvec![" -> ", unparse_type_annotation(ret)]);
+    docvec![join_docs(parts, " "), return_type]
 }
 
-/// [`unparse_method_display_signature_doc`] with `keyword_separator` between
-/// the keyword parts. The display form passes a plain space; the `next`
-/// declaration layout passes a width-dependent break (BT-6288).
-fn unparse_method_signature_doc_with(
-    method: &MethodDefinition,
-    keyword_separator: &Document<'static>,
+/// The signature of a declaration (method header, protocol or native
+/// signature), laid out to fit: the keyword parts after the first go on lines
+/// of their own, `continuation_indent` in; then a return type that still does
+/// not fit beside the last part moves to such a line too, `->` leading it
+/// (BT-6668, BT-6748); and a type that is too long by itself breaks inside its
+/// type arguments. The caller supplies the enclosing [`group`].
+fn unparse_declaration_signature(
+    selector: &MessageSelector,
+    parameters: &[ParameterDefinition],
+    return_type: Option<&TypeAnnotation>,
+    continuation_indent: isize,
 ) -> Document<'static> {
-    let sig =
-        unparse_selector_and_params_with(&method.selector, &method.parameters, keyword_separator);
-
-    let return_type = if let Some(ret) = &method.return_type {
-        docvec![" -> ", unparse_type_annotation(ret)]
-    } else {
-        nil()
-    };
-
-    docvec![sig, return_type]
+    let mut parts =
+        signature_parts(selector, parameters, unparse_type_annotation_wrapping).into_iter();
+    let mut first = parts.next().unwrap_or_else(nil);
+    // A union (or `\`, `&`) that breaks in the first part has no `)` to mark
+    // where it ends, so its members go in past the body's indent.
+    if parameters.first().is_some_and(|p| {
+        matches!(
+            p.type_annotation,
+            Some(
+                TypeAnnotation::Union { .. }
+                    | TypeAnnotation::Difference { .. }
+                    | TypeAnnotation::Intersection { .. }
+            )
+        )
+    }) {
+        first = nest(continuation_indent, first);
+    }
+    let mut rest: Vec<Document<'static>> = parts.flat_map(|part| [break_("", " "), part]).collect();
+    if let Some(ret) = return_type {
+        // Its own group: a return type breaks away only when it has to, not
+        // whenever the keyword parts do.
+        rest.push(group(docvec![
+            break_("", " "),
+            "-> ",
+            unparse_type_annotation_wrapping(ret)
+        ]));
+    }
+    docvec![first, nest(continuation_indent, concat(rest))]
 }
 
-/// Builds the selector-and-parameters portion of a signature — no return
-/// type, no `sealed`/`internal`/`class` prefix, no trailing ` =>`: `foo`,
-/// `+ other :: Number`, or `at: index :: Integer put: value`.
+/// The selector-and-parameters portion of a signature — no return type, no
+/// `sealed`/`internal`/`class` prefix, no trailing ` =>` — one [`Document`]
+/// per keyword part (`at: index :: Integer`, `put: value`), or a single one
+/// for a unary (`foo`) or binary (`+ other :: Number`) selector.
 ///
 /// This is the one place that interleaves keyword parts with parameter
-/// names/types — shared by [`unparse_method_display_signature_doc`]
-/// (and, through it, [`unparse_method_signature`]) and
-/// [`unparse_protocol_method_signature`], rather than each keeping its own
+/// names/types — shared by [`unparse_method_display_signature_doc`] and
+/// [`unparse_declaration_signature`], rather than each keeping its own
 /// independently-drifting copy of the same loop. A missing binary
 /// parameter (`parameters.first()` returns `None` — not producible by the
 /// parser for a real method definition, but reachable for a
 /// hand-constructed/synthesized one) degrades to the bare operator rather
 /// than panicking, matching protocol signatures' existing behaviour and
 /// AGENTS.md's "never panic on user input" rule.
-///
-/// `keyword_separator` goes between the keyword parts of a keyword selector
-/// (and nowhere else): a plain space, or a break so that a signature that
-/// does not fit puts each part on its own line.
-fn unparse_selector_and_params_with(
+fn signature_parts(
     selector: &MessageSelector,
     parameters: &[ParameterDefinition],
-    keyword_separator: &Document<'static>,
-) -> Document<'static> {
+    annotation: fn(&TypeAnnotation) -> Document<'static>,
+) -> Vec<Document<'static>> {
+    let parameter = |keyword: Document<'static>, param: Option<&ParameterDefinition>| {
+        let Some(param) = param else {
+            return keyword;
+        };
+        let type_annotation = param
+            .type_annotation
+            .as_ref()
+            .map_or_else(nil, |ty| docvec![" :: ", annotation(ty)]);
+        docvec![keyword, " ", leaf::ident(&param.name.name), type_annotation]
+    };
     match selector {
-        MessageSelector::Unary(name) => leaf::ident(name),
-        MessageSelector::Binary(op) => {
-            if let Some(param) = parameters.first() {
-                docvec![
-                    leaf::ident(op),
-                    " ",
-                    leaf::ident(&param.name.name),
-                    unparse_type_annotation_opt(param.type_annotation.as_ref()),
-                ]
-            } else {
-                leaf::ident(op)
-            }
-        }
-        MessageSelector::Keyword(parts) => {
-            let mut sig_docs: Vec<Document<'static>> = Vec::new();
-            for (i, part) in parts.iter().enumerate() {
-                if i > 0 {
-                    sig_docs.push(keyword_separator.clone());
-                }
-                sig_docs.push(unparse_keyword_part(part));
-                if let Some(param) = parameters.get(i) {
-                    sig_docs.push(Document::Str(" "));
-                    sig_docs.push(leaf::ident(&param.name.name));
-                    sig_docs.push(unparse_type_annotation_opt(param.type_annotation.as_ref()));
-                }
-            }
-            concat(sig_docs)
-        }
+        MessageSelector::Unary(name) => vec![leaf::ident(name)],
+        MessageSelector::Binary(op) => vec![parameter(leaf::ident(op), parameters.first())],
+        MessageSelector::Keyword(parts) => parts
+            .iter()
+            .enumerate()
+            .map(|(i, part)| parameter(unparse_keyword_part(part), parameters.get(i)))
+            .collect(),
     }
 }
 

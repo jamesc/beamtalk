@@ -353,7 +353,7 @@ fn test_value_subclass_keyword_constructor_function() {
     assert_has(
         "Should generate keyword constructor function",
         &code,
-        &["'class_x:y:'/3 = fun (_ClassSelf, SlotArg0, SlotArg1) ->"],
+        &["'class_x:y:'/3 = fun (ClassSelf, SlotArg0, SlotArg1) ->"],
     );
     assert_has(
         "Keyword constructor should set $beamtalk_class",
@@ -708,17 +708,15 @@ Actor subclass: Counter
         &["'return_type' => 'Integer'"],
     );
 
-    // `methodSource` bakes as a Core Erlang binary literal (per-byte
-    // segments, not a plain string) — compare the whole `'methodSource' =>
-    // ~{'getValue' => #{...}#}~` entry against the same byte-segment
-    // encoding codegen itself produces for the exact bare (unannotated)
+    // Compare the whole `'methodSource' => ~{'getValue' => ...}~` entry
+    // against the text codegen produces for the exact bare (unannotated)
     // source. Scoped to just this entry (rather than a bare "-> Integer"
     // search over the whole module) since `methodSignatures` legitimately
     // keeps showing the inferred type for `:help` — only the browsable,
     // ChangeLog-diffed `methodSource` must drop it.
     let expected_method_source_entry = format!(
-        "'methodSource' => ~{{'getValue' => #{{{}}}#}}~",
-        beamtalk_cerl_doc::binary::binary_byte_segments("getValue => value")
+        "'methodSource' => ~{{'getValue' => {}}}~",
+        beamtalk_cerl_doc::leaf::embedded_text("getValue => value").to_pretty_string()
     );
     assert!(
         code.contains(&expected_method_source_entry),
@@ -1008,13 +1006,9 @@ Actor subclass: Counter
     );
     // a genuine user-written annotation must still round-trip
     // untouched into the browsable `methodSource` text (only inference-
-    // written ones get stripped). `methodSource` bakes as a Core Erlang
-    // binary literal (per-byte segments, not a plain string), so compare
-    // against the same byte-segment encoding codegen itself produces.
-    let expected_signature_bytes =
-        beamtalk_cerl_doc::binary::binary_byte_segments("getValue -> Integer =>");
+    // written ones get stripped).
     assert!(
-        code.contains(&expected_signature_bytes),
+        code.contains("'methodSource' => ~{'getValue' => call 'erlang':'list_to_binary'(\"getValue -> Integer =>"),
         "explicit user-written return-type annotation must survive in \
          methodSource. Got:\n{code}"
     );

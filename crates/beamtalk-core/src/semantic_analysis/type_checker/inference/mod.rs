@@ -41,7 +41,7 @@ pub(super) mod block_outer_writes;
 pub(super) mod blocks;
 mod cascade;
 mod flow;
-mod generics;
+pub(in crate::semantic_analysis::type_checker) mod generics;
 mod literals;
 mod loop_head;
 mod send;
@@ -103,6 +103,10 @@ impl TypeChecker {
         // Test-only instrumentation — see `CHECK_MODULE_CALL_COUNT`'s doc.
         #[cfg(any(test, feature = "test"))]
         super::CHECK_MODULE_CALL_COUNT.with(|c| c.set(c.get() + 1));
+
+        // `Self(T)` is only a return type, on a generic class, with one
+        // argument per type parameter.
+        self.check_self_applied_in_module(module, hierarchy);
 
         let mut env = TypeEnv::new();
 
@@ -678,6 +682,9 @@ impl TypeChecker {
             TypeAnnotation::SelfClass { .. } | TypeAnnotation::ClassOf { .. } => {
                 return body_type;
             }
+            TypeAnnotation::SelfApplied { arguments, span } => {
+                self.self_applied_in_declaring_method(arguments, *span, class_name, hierarchy)
+            }
             _ => self.resolution_context(hierarchy).resolve_type_annotation(
                 declared,
                 &type_resolver::SubstitutionMap::new(),
@@ -993,6 +1000,9 @@ impl TypeChecker {
             // `Concrete` for `IntBase extends Base(Integer)`). Falls back to
             // the parent's symbolic placeholders when no extends-annotation
             // mapping is recorded.
+            Expression::Super(_) if self.builder_method_depth > 0 => {
+                InferredType::Dynamic(DynamicReason::Unknown)
+            }
             Expression::Super(_) => {
                 if let Some(InferredType::Known {
                     class_name,

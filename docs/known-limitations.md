@@ -36,6 +36,15 @@ These Smalltalk reflection features cannot be implemented on the BEAM VM ([ADR 0
 
 At run time a `Character` is its Integer code point, with no tag. Only statically Character-typed forms (a literal such as `$a`, `Character value: 97`, and the other forms listed in [Character Methods](beamtalk-language-features.md#character-methods)) dispatch as `Character`. A Character stored in a local or REPL binding, read from a collection or `Dictionary`, or passed through a `:: Character` parameter, field or `-> Character` result dispatches as an `Integer`: `class` answers `Integer` and `printString` shows `97`, not `$a`. Use `Character value: x` to get the Character view back. This is a documented limit, not a bug; tagging Characters at run time is not planned.
 
+### `on:do:`, `ensure:`, `whileTrue:` and `whileFalse:` on a Class of Your Own
+
+These four selectors are Block intrinsics, but a class may define a method with the same name (`Registry>>on:do:`), and a send to an instance calls that method, whether or not the receiver has a type annotation. When the compiler can't tell whether the receiver is a `Block` (it is untyped, or typed `Object`), the generated code tests it at run time.
+
+Two limits remain, because the compiler must accept the send for a `Block` too:
+
+- A loop body that assigns a variable of the enclosing method (`r whileTrue: [x := x + 1]`) works when `r` is a `Block`. Your own `whileTrue:` receives the body as a block value, which cannot hand the assignment back, so the send raises `stateful_block_dispatch`. With an annotated receiver (`r :: Registry`) the same code is a compile error.
+- A literal block argument must take the number of arguments the `Block` method allows: `r on: key do: [:a :b | ...]` with an untyped `r` is a compile error. Annotate the receiver.
+
 ### Classes Are First-Class Values, Not Actors
 
 Classes are first-class objects — you can store them in variables, send messages to them, and introspect them via the full metaclass tower (ADR 0036). However, class objects are not actors: they are not supervised, have no `state:` declarations, and do not participate in OTP lifecycle. The backing `beamtalk_object_class` gen_server processes are runtime infrastructure, not user-visible actors. See [ADR 0074](ADR/0074-deferred-metaprogramming.md) for rationale.

@@ -53,29 +53,6 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// Array `parallelCollect:`, parameter `block` :: `Block(E, R)`, passed a user object
-  /// implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Array is migrated, so a
-  /// non-block now raises type_error.
-  testArrayParallelCollectP1WithUserObjectImpl =>
-    recv := self id: (Array withAll: #(1, 2))
-    x0 := self id: (ArgRatchetThunk new)
-    call := [recv parallelCollect: x0]
-    out := self describeClass: call
-    expected := "error:#type_error"
-    self assert: out equals: expected
-
-  /// Array `parallelCollect:maxConcurrency:`, parameter `block` :: `Block(E, R)`, passed a user
-  /// object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Array is migrated, so a
-  /// non-block now raises type_error.
-  testArrayParallelCollectMaxConcurrencyP1WithUserObjectImpl =>
-    recv := self id: (Array withAll: #(1, 2))
-    x0 := self id: (ArgRatchetThunk new)
-    x1 := self id: 10
-    call := [recv parallelCollect: x0 maxConcurrency: x1]
-    out := self describeClass: call
-    expected := "error:#type_error"
-    self assert: out equals: expected
-
   /// Array `select:`, parameter `block` :: `Block(E, Boolean)`, passed a user object implementing
   /// value: EXPECTED TO CHANGE (ADR 0160 decision 6): Array is migrated, so a non-block now raises
   /// type_error.
@@ -239,6 +216,26 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     call := [recv indexOf: x0]
     out := self describeValue: call
     expected := "ok:UndefinedObject=nil"
+    self assert: out equals: expected
+
+  /// Binary `split:`, parameter `separator` :: `Binary`, passed a Binary: must keep returning what
+  /// it returns today.
+  testBinarySplitP1WithBinary =>
+    recv := self id: (Binary fromBytes: #(1, 2))
+    x0 := self id: (Binary fromBytes: #(97, 98))
+    call := [recv split: x0]
+    out := self describeClass: call
+    expected := "ok:List"
+    self assert: out equals: expected
+
+  /// Binary `split:`, parameter `separator` :: `Binary`, passed a String: must keep returning what
+  /// it returns today.
+  testBinarySplitP1WithString =>
+    recv := self id: (Binary fromBytes: #(1, 2))
+    x0 := self id: "ab"
+    call := [recv split: x0]
+    out := self describeClass: call
+    expected := "ok:List"
     self assert: out equals: expected
 
   /// Block `whileTrue:`, parameter `bodyBlock` :: `Block(R)`, passed a user object implementing
@@ -429,36 +426,6 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     call := [recv or: x0]
     out := self describeClass: call
     expected := "error:#type_error"
-    self assert: out equals: expected
-
-  /// Collection class `withAll:`, parameter `list` :: `List(E)`, passed a Array: must keep
-  /// returning what it returns today.
-  testCollectionClassWithAllP1WithArray =>
-    recv := self id: Collection
-    x0 := self id: (Array withAll: #(1, 2))
-    call := [recv withAll: x0]
-    out := self describeClass: call
-    expected := "ok:Array"
-    self assert: out equals: expected
-
-  /// Collection class `withAll:`, parameter `list` :: `List(E)`, passed a Interval: must keep
-  /// returning what it returns today.
-  testCollectionClassWithAllP1WithInterval =>
-    recv := self id: Collection
-    x0 := self id: (1 to: 3)
-    call := [recv withAll: x0]
-    out := self describeValue: call
-    expected := "ok:Interval=(1 to: 3)"
-    self assert: out equals: expected
-
-  /// Collection class `withAll:`, parameter `list` :: `List(E)`, passed a Set: must keep returning
-  /// what it returns today.
-  testCollectionClassWithAllP1WithSet =>
-    recv := self id: Collection
-    x0 := self id: (Set withAll: #(1, 2))
-    call := [recv withAll: x0]
-    out := self describeValue: call
-    expected := "ok:Set=Set(1, 2)"
     self assert: out equals: expected
 
   /// Collection `do:`, parameter `_block` :: `Block(E, Object)`, passed a user object implementing
@@ -830,6 +797,29 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#type_error"
     self assert: out equals: expected
 
+  /// Dictionary `parallelCollect:`, parameter `block` :: `Block(V, R)`, passed a user object
+  /// implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Dictionary is migrated, so a
+  /// non-block now raises type_error.
+  testDictionaryParallelCollectP1WithUserObjectImpl =>
+    recv := self id: #{#a => 1, #b => 2}
+    x0 := self id: (ArgRatchetThunk new)
+    call := [recv parallelCollect: x0]
+    out := self describeClass: call
+    expected := "error:#type_error"
+    self assert: out equals: expected
+
+  /// Dictionary `parallelCollect:maxConcurrency:`, parameter `block` :: `Block(V, R)`, passed a
+  /// user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Dictionary is
+  /// migrated, so a non-block now raises type_error.
+  testDictionaryParallelCollectMaxConcurrencyP1WithUserObjectImpl =>
+    recv := self id: #{#a => 1, #b => 2}
+    x0 := self id: (ArgRatchetThunk new)
+    x1 := self id: 10
+    call := [recv parallelCollect: x0 maxConcurrency: x1]
+    out := self describeClass: call
+    expected := "error:#type_error"
+    self assert: out equals: expected
+
   /// Dictionary `select:`, parameter `block` :: `Block(V, Boolean)`, passed a user object
   /// implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Dictionary is migrated, so a
   /// non-block now raises type_error.
@@ -1009,6 +999,50 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     call := [recv hmacSha512: x0 key: x1]
     out := self describeClass: call
     expected := "ok:Binary"
+    self assert: out equals: expected
+
+  /// Digest class `constantTimeEqual:to:`, parameter `a` :: `Binary`, passed a Binary: must keep
+  /// returning what it returns today.
+  testDigestClassConstantTimeEqualToP1WithBinary =>
+    recv := self id: Digest
+    x0 := self id: (Binary fromBytes: #(97, 98))
+    x1 := self id: (Binary fromBytes: #(1))
+    call := [recv constantTimeEqual: x0 to: x1]
+    out := self describeValue: call
+    expected := "ok:False=false"
+    self assert: out equals: expected
+
+  /// Digest class `constantTimeEqual:to:`, parameter `a` :: `Binary`, passed a String: must keep
+  /// returning what it returns today.
+  testDigestClassConstantTimeEqualToP1WithString =>
+    recv := self id: Digest
+    x0 := self id: "ab"
+    x1 := self id: (Binary fromBytes: #(1))
+    call := [recv constantTimeEqual: x0 to: x1]
+    out := self describeValue: call
+    expected := "ok:False=false"
+    self assert: out equals: expected
+
+  /// Digest class `constantTimeEqual:to:`, parameter `b` :: `Binary`, passed a Binary: must keep
+  /// returning what it returns today.
+  testDigestClassConstantTimeEqualToP2WithBinary =>
+    recv := self id: Digest
+    x0 := self id: (Binary fromBytes: #(1))
+    x1 := self id: (Binary fromBytes: #(97, 98))
+    call := [recv constantTimeEqual: x0 to: x1]
+    out := self describeValue: call
+    expected := "ok:False=false"
+    self assert: out equals: expected
+
+  /// Digest class `constantTimeEqual:to:`, parameter `b` :: `Binary`, passed a String: must keep
+  /// returning what it returns today.
+  testDigestClassConstantTimeEqualToP2WithString =>
+    recv := self id: Digest
+    x0 := self id: (Binary fromBytes: #(1))
+    x1 := self id: "ab"
+    call := [recv constantTimeEqual: x0 to: x1]
+    out := self describeValue: call
+    expected := "ok:False=false"
     self assert: out equals: expected
 
   /// False `ifTrue:ifFalse:`, parameter `_trueBlock` :: `Block(R)`, passed a user object
@@ -1407,29 +1441,6 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     recv := self id: #(1, 2, 3)
     x0 := self id: (ArgRatchetThunk new)
     call := [recv collect: x0]
-    out := self describeClass: call
-    expected := "error:#type_error"
-    self assert: out equals: expected
-
-  /// List `parallelCollect:`, parameter `block` :: `Block(E, R)`, passed a user object implementing
-  /// value: EXPECTED TO CHANGE (ADR 0160 decision 6): List is migrated, so a non-block now raises
-  /// type_error.
-  testListParallelCollectP1WithUserObjectImpl =>
-    recv := self id: #(1, 2, 3)
-    x0 := self id: (ArgRatchetThunk new)
-    call := [recv parallelCollect: x0]
-    out := self describeClass: call
-    expected := "error:#type_error"
-    self assert: out equals: expected
-
-  /// List `parallelCollect:maxConcurrency:`, parameter `block` :: `Block(E, R)`, passed a user
-  /// object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): List is migrated, so a
-  /// non-block now raises type_error.
-  testListParallelCollectMaxConcurrencyP1WithUserObjectImpl =>
-    recv := self id: #(1, 2, 3)
-    x0 := self id: (ArgRatchetThunk new)
-    x1 := self id: 10
-    call := [recv parallelCollect: x0 maxConcurrency: x1]
     out := self describeClass: call
     expected := "error:#type_error"
     self assert: out equals: expected

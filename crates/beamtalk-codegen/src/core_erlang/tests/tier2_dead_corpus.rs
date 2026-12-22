@@ -187,6 +187,7 @@ const RUN_HOLDERS: &[&str] = &[
 /// Holders the validator must reject for a block that writes a local: the block
 /// is stored, returned or passed (ADR 0133).
 const REJECTED_HOLDERS: &[&str] = &[
+    "arm-block-guard",
     "stored",
     "stored-unused",
     "stored-conditional",
@@ -202,9 +203,10 @@ const REJECTED_HOLDERS: &[&str] = &[
     "cond-block-value",
 ];
 
-/// Holders the validator may accept but codegen rejects with a structured error
-/// (a guard that is not a comparison): they never compile, so never lower a block.
-const CODEGEN_REJECTED_HOLDERS: &[&str] = &["arm-block-guard"];
+/// Holders the validator may accept but codegen rejects with a structured error:
+/// they never compile, so never lower a block. Empty since BT-6659: a guard that
+/// is not a comparison is now a validator rejection (`arm-block-guard`).
+const CODEGEN_REJECTED_HOLDERS: &[&str] = &[];
 
 /// Holders that only answer the writing block, never run it: the lowering in
 /// place of BT-5919.

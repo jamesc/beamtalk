@@ -645,7 +645,7 @@ compiles_to("2c") ->
 compiles_to("2d") ->
     "guarded static `new` (BT-4409): one persistent_term:get of the class's static call key, its {bt@stdlib@bag, new, Tag} target matched in the map (BT-4442), then bt@stdlib@bag:new() in the caller (BT-4132 anchors indirect Values)";
 compiles_to("2e") ->
-    "guarded direct keyword constructor: one persistent_term:get of the static call key, then VbLeaf:'w:'(ClassRef, A) (BT-4132)";
+    "guarded direct keyword constructor: one persistent_term:get of the static call key, then VbLeaf:'w:'(ClassRef, A) (BT-4132), which matches VbBase:new() into one map literal (BT-6691)";
 compiles_to("3a") ->
     "guarded direct call: one persistent_term:get of the class's static call key (an atom), its {Mod, Fun, Tag} target matched in the map to ClassRef (BT-4316, BT-4442), then Mod:'class_double:'(ClassRef, 21)";
 compiles_to("3b") ->
@@ -691,7 +691,7 @@ compiles_to("10c") -> "send(L, 'add:', [7]) -> List primitive (++)";
 compiles_to("10d") -> "send(L, 'includes:', [50]) -> List primitive (lists:member)";
 compiles_to("10e") -> "is_list guard, iolist_to_binary([binary_to_list(S), binary_to_list(\"!\")])";
 compiles_to("11a") -> "letrec loop; + with is_number guard and coercion try";
-compiles_to("11q") -> "letrec loop over the Interval's integer bounds (BT-6595; was to: -> Interval, to_list, foldl closure)";
+compiles_to("11q") -> "as 11a, no Interval: letrec loop over the integer bounds behind one persistent_term read (Interval>>do: / Integer>>to: not replaced); a refused bound or a replaced method runs a second loop over the list of the Interval sent for (BT-6689; until then Interval, to_list, foldl closure)";
 compiles_to("11r") -> "letrec loop, sum and i threaded as loop arguments";
 compiles_to("11b") -> "erlang:'+'(A, 1)";
 compiles_to("11c") -> "is_number guard, erlang:'+'";

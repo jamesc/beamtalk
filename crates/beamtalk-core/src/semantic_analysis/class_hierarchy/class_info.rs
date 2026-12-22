@@ -112,6 +112,12 @@ pub struct MethodInfo {
     /// `discarded-update` lint stays silent on a call to such a method.
     #[cfg_attr(feature = "serde", serde(default))]
     pub answers_receiver: bool,
+    /// Whether the method's body is exactly `self subclassResponsibility`
+    /// ([`MethodDefinition::is_abstract_body`], BT-6635): an abstract method
+    /// a concrete subclass must define. The inherited-abstract-method check
+    /// reports a concrete class that inherits one without defining it.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub is_abstract: bool,
 }
 
 impl MethodInfo {
@@ -147,6 +153,7 @@ impl MethodInfo {
             primitive: m.quoted_primitive_name().cloned(),
             constant_value: Self::recorded_constant(m, class_side),
             answers_receiver: m.answers_receiver(),
+            is_abstract: m.is_abstract_body(),
         }
     }
 
@@ -184,6 +191,7 @@ impl MethodInfo {
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            is_abstract: false,
         }
     }
 
@@ -439,15 +447,13 @@ pub struct ClassInfo {
     /// class's own [`crate::ast::MethodDefinition`]s (ADR 0124 §6), both
     /// here and by `beamtalk-cli`'s `build_stdlib` for generated-builtin
     /// `ClassInfo`s (mirroring how [`Self::initialize_assigns`] is
-    /// computed in both places). `false` only for cross-file metadata that
-    /// predates this field (`#[serde(default)]`) or arrives through a wire
-    /// format that doesn't carry it (`beamtalk-compiler-port`'s
-    /// cross-package `__beamtalk_meta` decode) — a conservative
-    /// under-approximation there, not a source of false positives:
-    /// [`super::ClassHierarchy::all_initialize_assigns`]'s
-    /// `has_dynamic_writer` only *demotes* BT-1948's construction-site
-    /// finding from Warning to Hint, it never suppresses it, so missing
-    /// this signal costs confidence, not correctness.
+    /// computed in both places). `false` only for metadata that predates
+    /// this field (`#[serde(default)]`, or a `.beam` built before
+    /// `__beamtalk_meta` carried `'has_dynamic_field_writer'`, BT-6644). It
+    /// feeds [`super::ClassHierarchy::all_initialize_assigns`]'s
+    /// `has_dynamic_writer` (which only demotes BT-1948's construction-site
+    /// finding from Warning to Hint) and the undeclared-field check's
+    /// exemption for a chain that can add a field at run time.
     #[cfg_attr(feature = "serde", serde(default))]
     pub has_dynamic_field_writer: bool,
     /// Methods defined directly on this class (instance-side).

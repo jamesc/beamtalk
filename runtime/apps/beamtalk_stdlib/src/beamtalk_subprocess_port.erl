@@ -21,6 +21,7 @@ other while keeping both DRY.
 * `normalize_args/4`, `normalize_env/4` — validate text args/env and unwrap to bytes
   (the raising form both classes use; `Hint` is the error hint, or `undefined`)
 * `enter_call/1` — the `handle_call` prelude (clear the author, restore the context)
+* `unknown_call_meta/1` — the log metadata of a call the server does not know
 * `handle_write_line/4` — the `writeLine:` call: unwrap, sticky drop, closed check, submit
 * `handle_stdin_event/3` — answer parked callers from an exec-port event
 * `kill_and_close/2`, `cleanup_port/1` — tear the child and port down, best effort
@@ -33,12 +34,18 @@ other while keeping both DRY.
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
+%% How long a clean-environment spawn waits for the exec binary to accept it.
+-define(SPAWN_ACCEPT_TIMEOUT_MS, 5000).
+
 -export([
     flush_and_collect/2,
     bt_array_to_list/4,
     normalize_args/4,
     normalize_env/4,
+    confirm_spawn/4,
+    confirm_spawn/5,
     enter_call/1,
+    unknown_call_meta/1,
     handle_write_line/4,
     handle_stdin_event/3,
     kill_and_close/2,
@@ -150,6 +157,54 @@ normalize_env(Class, Env, Selector, Hint) when is_map(Env) ->
 %%% ============================================================================
 
 -doc """
+After `beamtalk_exec_port:spawn_child/5`, make sure the exec binary understood
+a clean-environment spawn (BT-6730). A plain spawn needs no answer.
+
+A `spawn_clean` is acknowledged with `spawn_accepted` before anything else; a
+binary too old to know the command refuses it instead, and starts nothing.
+Either way no other event is consumed. Call it from the process that owns
+`Port`.
+""".
+-spec confirm_spawn(atom(), port(), non_neg_integer(), map()) ->
+    ok | {error, #beamtalk_error{}}.
+confirm_spawn(Class, Port, ChildId, Options) ->
+    confirm_spawn(Class, Port, ChildId, Options, ?SPAWN_ACCEPT_TIMEOUT_MS).
+
+-doc "`confirm_spawn/4` with the time to wait for the answer.".
+-spec confirm_spawn(atom(), port(), non_neg_integer(), map(), timeout()) ->
+    ok | {error, #beamtalk_error{}}.
+confirm_spawn(Class, Port, ChildId, #{clean_env := _}, Timeout) ->
+    receive
+        {Port, {data, Packet}} ->
+            case erlang:binary_to_term(Packet, [safe]) of
+                {spawn_accepted, ChildId} ->
+                    ok;
+                {error, ChildId, spawn_clean, _Reason} ->
+                    spawn_refused(
+                        Class,
+                        <<"beamtalk-exec is out of date: it cannot start a clean environment">>
+                    );
+                _Other ->
+                    spawn_refused(Class, <<"beamtalk-exec gave an unexpected answer">>)
+            end;
+        {Port, {exit_status, _Status}} ->
+            spawn_refused(Class, <<"beamtalk-exec exited before starting the process">>)
+    after Timeout ->
+        spawn_refused(Class, <<"beamtalk-exec did not answer">>)
+    end;
+confirm_spawn(_Class, _Port, _ChildId, _Options, _Timeout) ->
+    ok.
+
+spawn_refused(Class, Message) ->
+    Selector =
+        case Class of
+            'Subprocess' -> 'open:args:cleanEnv:dir:';
+            'ReactiveSubprocess' -> 'open:args:cleanEnv:dir:notify:'
+        end,
+    Err0 = beamtalk_error:new(runtime_error, Class, Selector),
+    {error, beamtalk_error:with_message(Err0, Message)}.
+
+-doc """
 The `handle_call` prelude both subprocess servers share: every call starts
 without the session author an earlier call carried in, so a bare 2-tuple call
 never runs under it (BT-5857, BT-5860); a 3-tuple call then restores the
@@ -165,6 +220,16 @@ strip_ctx({Selector, Args, PropCtx}) when is_map(PropCtx) ->
     {Selector, Args};
 strip_ctx(Msg) ->
     Msg.
+
+-doc """
+The log metadata of a call neither server knows: its selector and arity, never
+its arguments (`perform:withArguments:` can carry a `writeLine:` line).
+""".
+-spec unknown_call_meta(term()) -> map().
+unknown_call_meta({Selector, Args}) when is_atom(Selector), length(Args) >= 0 ->
+    #{selector => Selector, arity => length(Args), domain => [beamtalk, stdlib]};
+unknown_call_meta(_Msg) ->
+    #{message_kind => unknown_call, domain => [beamtalk, stdlib]}.
 
 -doc """
 Write `Data` plus a newline to the child's stdin for the caller `From`.

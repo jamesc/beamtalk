@@ -1135,9 +1135,9 @@ On success, returns the loaded class object(s) so the REPL displays what was loa
 -spec handle_load(term()) -> term() | {error, #beamtalk_error{}}.
 %% BT-4173: a String path arrives tagged — unwrap to bytes.
 handle_load({beamtalk_string, Path}) when is_binary(Path) ->
-    handle_load(binary_to_list(Path));
+    handle_load(beamtalk_native_text:to_native(Path));
 handle_load(Path) when is_binary(Path) ->
-    handle_load(binary_to_list(Path));
+    handle_load(beamtalk_native_text:to_native(Path));
 handle_load(Path) when is_list(Path) ->
     %% Demand-driven native .erl recompilation. Previously
     %% wired into the deprecated `load-file` op handler; mirror the same
@@ -1156,7 +1156,7 @@ handle_load(Path) when is_list(Path) ->
             handle_load_after_native(Path);
         {error, NativeErrors} ->
             ?LOG_ERROR(
-                "Workspace load: native .erl compilation failed for ~s: ~p",
+                "Workspace load: native .erl compilation failed for ~ts: ~p",
                 [Path, NativeErrors],
                 #{domain => [beamtalk, workspace]}
             ),
@@ -1166,12 +1166,14 @@ handle_load(Path) when is_list(Path) ->
                 Err1,
                 iolist_to_binary([
                     <<"Native .erl compilation failed for ">>,
-                    Path
+                    beamtalk_native_text:from_native(Path)
                 ])
             ),
             Err3 = beamtalk_error:with_details(Err2, #{
                 %% BT-4229: `Path` is a charlist here; record it as a String.
-                path => beamtalk_primitive:string_from_binary(unicode:characters_to_binary(Path)),
+                path => beamtalk_primitive:string_from_binary(
+                    beamtalk_native_text:from_native(Path)
+                ),
                 errors => NativeErrors
             }),
             {error, Err3}
@@ -1202,7 +1204,9 @@ handle_load_after_native(Path) ->
             {error,
                 beamtalk_error:with_message(
                     Err1,
-                    iolist_to_binary([<<"File not found: ">>, Path])
+                    iolist_to_binary([
+                        <<"File not found: ">>, beamtalk_native_text:from_native(Path)
+                    ])
                 )};
         {error, Reason} ->
             %% Surface structured compile/semantic errors through `Workspace load:`

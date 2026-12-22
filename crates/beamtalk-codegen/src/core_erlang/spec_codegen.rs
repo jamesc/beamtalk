@@ -181,6 +181,7 @@ fn annotation_spec(
         // sites; in specs, treat as any()
         TypeAnnotation::SelfType { .. }
         | TypeAnnotation::SelfClass { .. }
+        | TypeAnnotation::SelfApplied { .. }
         | TypeAnnotation::ClassOf { .. } => Document::Str("{'type', 0, 'any', []}"),
     }
 }

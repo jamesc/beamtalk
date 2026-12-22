@@ -9,6 +9,7 @@ This is a [Beamtalk](https://www.beamtalk.dev/) example workspace — a placehol
 
 - Source files use `.bt` extension and live in `src/`
 - Tests use BUnit (TestCase subclasses) and live in `test/`
+- In a `TestCase` method, assert with `self assert:equals:` and friends; `// =>` is not checked there (it is for `.btscript` files and doc examples)
 - Build output goes to `_build/` (gitignored)
 - Package manifest is `beamtalk.toml`
 

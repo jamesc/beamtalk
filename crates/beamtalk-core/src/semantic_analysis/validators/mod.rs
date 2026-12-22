@@ -35,6 +35,7 @@
 //! - `visibility_validators` — internal-class and internal-method visibility
 //!   (ADR 0071)
 
+mod assertion_comment_validators;
 mod class_process_ffi_validators;
 mod class_validators;
 mod handleinfo_catch_all_validators;
@@ -54,6 +55,7 @@ mod unguarded_late_read_validators;
 mod visibility_validators;
 
 // Re-export all validators so callers don't need to know the submodule structure.
+pub use assertion_comment_validators::check_testcase_assertion_comments;
 pub(crate) use class_process_ffi_validators::{
     check_class_method_ffi, ffi_call_is_process_sensitive,
 };
@@ -61,9 +63,9 @@ pub(crate) use class_validators::stdlib_protocol_reservation_diagnostic;
 pub(crate) use class_validators::{
     check_abstract_instantiation, check_actor_new_usage, check_cast_on_value_type,
     check_class_side_self_field_access, check_data_keyword_class_kind,
-    check_handle_scope_on_object, check_new_field_names, check_object_new_usage,
-    check_shape_version_and_migrations, check_value_nil_return, check_value_slot_assignment,
-    check_value_slot_case_collision,
+    check_handle_scope_on_object, check_inherited_abstract_methods, check_new_field_names,
+    check_object_new_usage, check_shape_version_and_migrations, check_undeclared_self_fields,
+    check_value_nil_return, check_value_slot_assignment, check_value_slot_case_collision,
 };
 pub use class_validators::{check_stdlib_name_shadowing, check_stdlib_protocol_reservation};
 pub(crate) use handleinfo_catch_all_validators::check_handle_info_catch_all;
@@ -79,14 +81,15 @@ pub(crate) use lint_validators::{
     check_empty_method_bodies, check_literal_boolean_condition,
     check_narrowing_local_type_annotation, check_redundant_assignment,
     check_redundant_local_type_annotation, check_redundant_super_initialize,
-    check_testcase_setup_drops_field_assignments, find_narrowing_casts, is_effect_free,
+    check_stored_loop_condition, check_testcase_setup_drops_field_assignments,
+    find_narrowing_casts, is_effect_free,
 };
 pub(crate) use match_arm_block_validators::check_match_arm_block;
 pub use match_validators::STATIC_ONLY_HANDLE_CLASSES;
 pub(crate) use match_validators::{
-    ConstructorArmCoverage, check_match_exhaustiveness, check_type_pattern_classes,
-    constructor_arm_coverage, has_unguarded_catch_all, is_concrete_leaf_class,
-    sealed_type_all_constructors, warn_assignment_in_match_arms,
+    ConstructorArmCoverage, check_match_exhaustiveness, check_match_guard_expressions,
+    check_type_pattern_classes, constructor_arm_coverage, has_unguarded_catch_all,
+    is_concrete_leaf_class, sealed_type_all_constructors, warn_assignment_in_match_arms,
 };
 pub(crate) use native_validators::{
     check_native_actor_instance_method_bodies, check_native_delegate_reserved_word,

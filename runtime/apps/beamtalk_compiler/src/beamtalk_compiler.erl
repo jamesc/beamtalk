@@ -217,7 +217,7 @@ resolve_completion_type(Expression) ->
 -doc """
 Compile Core Erlang source to BEAM bytecode in memory.
 
-Uses `core_scan:string/1' → `core_parse:parse/1' → `compile:forms/2'.
+Uses `beamtalk_core_text:parse/1' → `compile:forms/2'.
 No temp files on disk.
 
 Returns `{ok, ModuleName, Binary}' or `{error, Reason}'.
@@ -245,7 +245,7 @@ Returns `not_available' when the source does not parse, defines no
 """.
 -spec class_meta_from_core_erlang(binary()) -> {ok, map()} | not_available.
 class_meta_from_core_erlang(CoreErlangBin) ->
-    case beamtalk_compiler_server:parse_core_erlang(CoreErlangBin) of
+    case beamtalk_core_text:parse(CoreErlangBin) of
         {ok, CoreModule} ->
             constant_meta(CoreModule);
         {error, _} ->

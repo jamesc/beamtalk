@@ -58,14 +58,26 @@ fn make_native_actor_module() -> Module {
 
 #[test]
 fn test_native_facade_spawn_calls_backing_module() {
-    // ADR 0056: spawn/1 should call BackingModule:start_link, not gen_server:start_link
+    // BT-6743: spawn/1 starts the backing module through the runtime's trapped
+    // start, never by calling `start_link` itself (a failing `init/1` would
+    // then kill a caller that does not trap exits).
     let module = make_native_actor_module();
     let result = generate_module(&module, CodegenOptions::new("bt@test_native"));
     let code = result.unwrap();
     assert_has(
-        "spawn/1 should call backing module's start_link",
+        "spawn/1 should use the runtime's trapped start",
         &code,
-        &["'test_backing_mod':'start_link'(Config)"],
+        &["call 'beamtalk_actor':'safe_spawn_linked'('bt@test_native', Config)"],
+    );
+    assert_has(
+        "the runtime reads the backing module from __beamtalk_meta/0",
+        &code,
+        &["'backing_module' => 'test_backing_mod'"],
+    );
+    assert_lacks(
+        "spawn/1 must not start the backing module untrapped",
+        &code,
+        &["'test_backing_mod':'start_link'"],
     );
     // Should NOT contain gen_server:start_link (that's for regular actors)
     assert_lacks(
@@ -291,53 +303,21 @@ fn test_native_facade_spawn_error_raises_instantiation_error() {
 }
 
 #[test]
-fn test_native_facade_spawn_handles_ignore() {
-    // spawn/1 should handle `ignore` from start_link (init/1 returned ignore)
+fn test_native_facade_spawn_raises_instantiation_error_with_reason() {
+    // Every failed start, `ignore` and a crash included, arrives from
+    // `safe_spawn_linked/2` as `{error, Reason}` (the runtime's
+    // `beamtalk_native_actor_start_tests` cover each shape).
     let module = make_native_actor_module();
     let result = generate_module(&module, CodegenOptions::new("bt@test_native"));
     let code = result.unwrap();
     assert_has(
-        "spawn/1 should have an 'ignore' match arm",
+        "spawn/1 should have an error arm raising instantiation_error with the reason",
         &code,
-        &["<'ignore'> when 'true' ->"],
-    );
-    assert_has(
-        "ignore case should set reason => 'ignore' in details",
-        &code,
-        &["'reason' => 'ignore'"],
-    );
-}
-
-#[test]
-fn test_native_facade_spawn_wraps_crash_in_try_catch() {
-    // spawn/1 should wrap start_link in try-catch for crash handling
-    let module = make_native_actor_module();
-    let result = generate_module(&module, CodegenOptions::new("bt@test_native"));
-    let code = result.unwrap();
-    assert_has(
-        "spawn/1 should wrap start_link in try-catch",
-        &code,
-        &["let StartResult = try call"],
-    );
-    assert_has(
-        "try-catch should have of clause for success passthrough",
-        &code,
-        &["of _StartOk -> _StartOk"],
-    );
-    assert_has(
-        "catch arm should wrap crash reason in __bt_spawn_crash tuple",
-        &code,
-        &["{'__bt_spawn_crash', SpawnCrashReason}"],
-    );
-    assert_has(
-        "case should match __bt_spawn_crash tuple",
-        &code,
-        &["<{'__bt_spawn_crash', SpawnCrashReason}> when 'true' ->"],
-    );
-    assert_has(
-        "crash case should include SpawnCrashReason in details",
-        &code,
-        &["'reason' => SpawnCrashReason"],
+        &[
+            "<{'error', Reason}> when 'true' ->",
+            "'instantiation_error'",
+            "'reason' => Reason",
+        ],
     );
 }
 

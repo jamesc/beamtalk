@@ -10,6 +10,7 @@ EUnit tests for beamtalk_exception_handler module.
 Tests exception wrapping, ensure_wrapped/1, and exception map patterns (ADR 0015).
 """.
 -include_lib("eunit/include/eunit.hrl").
+-include("beamtalk_class_derived_cache.hrl").
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 -include("beamtalk.hrl").
 
@@ -1724,3 +1725,217 @@ capture_stacktrace_drops_frame_arguments_test() ->
         [{m, f, 2, [{line, 3}]}],
         beamtalk_exception_handler:capture_stacktrace([{m, f, Args, [{line, 3}]}])
     ).
+
+%% BT-6688: a stacktrace that holds no arguments (nearly every one) is stored as
+%% caught, not copied.
+capture_stacktrace_without_arguments_is_not_copied_test() ->
+    Stacktrace = [{m, f, N, [{line, N}]} || N <- lists:seq(1, 9)],
+    ?assert(
+        erts_debug:same(Stacktrace, beamtalk_exception_handler:capture_stacktrace(Stacktrace))
+    ).
+
+%% ... and arguments are dropped wherever the frame is: `erlang:raise/3` accepts
+%% any list, so a frame below the top can hold them too.
+capture_stacktrace_drops_arguments_of_any_frame_test() ->
+    Expected = [{m, f, 2, [{line, N}]} || N <- lists:seq(1, 9)],
+    lists:foreach(
+        fun(Pos) ->
+            {Before, [{M, F, _, Loc} | After]} = lists:split(Pos - 1, Expected),
+            Stacktrace = Before ++ [{M, F, [secret, self()], Loc} | After],
+            ?assertEqual(Expected, beamtalk_exception_handler:capture_stacktrace(Stacktrace))
+        end,
+        lists:seq(1, 9)
+    ).
+
+%% BT-6688: a real `function_clause` frame carries its arguments. The wrapped
+%% exception must not hold them, so neither does the copy another process
+%% receives or a log line prints; both still show the frames.
+caught_function_clause_holds_no_arguments_test() ->
+    Secret = binary:copy(<<"argument-value">>, 100),
+    {Exception, CaughtStack} =
+        try
+            only_accepts_ok(Secret)
+        catch
+            Class:Reason:Stack ->
+                {beamtalk_exception_handler:ensure_wrapped(Class, Reason, Stack), Stack}
+        end,
+    ?assertMatch([{?MODULE, only_accepts_ok, [Secret], _} | _], CaughtStack),
+    Self = self(),
+    Relay = spawn_link(fun() ->
+        receive
+            {relay, E} -> Self ! {relayed, E}
+        end
+    end),
+    Relay ! {relay, Exception},
+    Received =
+        receive
+            {relayed, E} -> E
+        end,
+    lists:foreach(
+        fun(Ex) ->
+            ?assertMatch([{?MODULE, only_accepts_ok, 1, _} | _], maps:get(raw_stacktrace, Ex)),
+            Logged = unicode:characters_to_binary(io_lib:format("~0tp", [Ex])),
+            ?assertEqual(nomatch, binary:match(Logged, <<"argument-value">>)),
+            ?assertNotEqual(nomatch, binary:match(Logged, <<"only_accepts_ok">>)),
+            [Top | _] = beamtalk_exception_handler:dispatch('fullStackTrace', [], Ex),
+            ?assertMatch(#{module := ?MODULE, function := only_accepts_ok, arity := 1}, Top)
+        end,
+        [Exception, Received]
+    ).
+
+only_accepts_ok(ok) -> ok.
+
+%% BT-6688: the class-match verdict is memoised in the derived cache; every
+%% class write must be seen by the next match. Each case first promotes the
+%% verdicts to the warm tier, the only tier a repeated match reads.
+memoised_match_test_() ->
+    {setup, fun setup_class_system/0, fun teardown_class_system/1,
+        {foreach, fun match_fixture/0, fun match_cleanup/1, [
+            {"a warm match reads no class row, only the warm entry and the generation",
+                fun warm_match_walks_nothing/0},
+            {"a new superclass is followed", fun() ->
+                put_superclass('Bt6688Err', 'Bt6688Other'),
+                ?assertEqual({false, true}, match_verdicts())
+            end},
+            {"a new superclass of an ancestor is followed", fun() ->
+                put_superclass('Bt6688Base', 'Bt6688Other'),
+                ?assertEqual({true, true}, match_verdicts())
+            end},
+            {"a redefinition under the same superclass keeps the verdict", fun() ->
+                put_superclass('Bt6688Err', 'Bt6688Base'),
+                ?assertEqual({true, false}, match_verdicts())
+            end},
+            {"a removed class is a plain Error", fun() ->
+                ok = beamtalk_test_class_row:delete('Bt6688Err'),
+                ?assertEqual({false, false}, match_verdicts()),
+                ?assert(beamtalk_exception_handler:matches_class('Error', signalled())),
+                %% ... and registered again, it matches again.
+                add_class('Bt6688Err', 'Bt6688Base'),
+                ?assertEqual({true, false}, match_verdicts())
+            end},
+            {"a class that leaves the exception hierarchy is a plain Error", fun() ->
+                put_superclass('Bt6688Err', 'Object'),
+                ?assertEqual({false, false}, match_verdicts()),
+                ?assertMatch(
+                    #{'$beamtalk_class' := 'Error'},
+                    beamtalk_exception_handler:wrap(maps:get(error, signalled()))
+                )
+            end}
+        ]}}.
+
+match_fixture() ->
+    add_class('Bt6688Base', 'Error'),
+    add_class('Bt6688Other', 'Error'),
+    add_class('Bt6688Err', 'Bt6688Base'),
+    ?assertEqual({true, false}, match_verdicts()),
+    lists:foreach(
+        fun(Filter) ->
+            Key = ?DERIVED_CACHE_WARM_KEY({signal_match, 'Bt6688Err', Filter}),
+            beamtalk_test_wait:until(fun() ->
+                _ = match_verdicts(),
+                Gen = beamtalk_class_derived_cache:generation(),
+                case persistent_term:get(Key, undefined) of
+                    {Gen, _} -> true;
+                    _ -> false
+                end
+            end)
+        end,
+        ['Bt6688Base', 'Bt6688Other']
+    ).
+
+match_cleanup(_) ->
+    [
+        ok = beamtalk_test_class_row:delete(C)
+     || C <- ['Bt6688Err', 'Bt6688Base', 'Bt6688Other']
+    ],
+    ok.
+
+add_class(Name, Superclass) ->
+    ok = beamtalk_test_class_row:insert(Name, undefined, [], Superclass, false),
+    _ = beamtalk_class_metadata:acknowledge(Name, self()),
+    ok.
+
+put_superclass(Name, Superclass) ->
+    ok = beamtalk_test_class_row:put_facts(Name, #{superclass => Superclass}).
+
+%% Is a signalled `Bt6688Err` caught by a filter on `Bt6688Base`, `Bt6688Other`?
+match_verdicts() ->
+    {
+        beamtalk_exception_handler:matches_class('Bt6688Base', signalled()),
+        beamtalk_exception_handler:matches_class('Bt6688Other', signalled())
+    }.
+
+signalled() ->
+    catch_signal(fun() -> beamtalk_exception_handler:signal_message(<<"x">>, 'Bt6688Err') end).
+
+%% Traced in a process of its own: a tracer cannot trace itself.
+warm_match_walks_nothing() ->
+    Exception = signalled(),
+    Self = self(),
+    Matcher = spawn_link(fun() ->
+        receive
+            go -> ok
+        end,
+        Matched = beamtalk_exception_handler:matches_class('Bt6688Base', Exception),
+        Self ! {matched, self(), Matched}
+    end),
+    Session = trace:session_create(bt6688_match, self(), []),
+    try
+        1 = trace:process(Session, Matcher, true, [call]),
+        1 = trace:function(Session, {ets, lookup, 2}, true, [local]),
+        1 = trace:function(Session, {persistent_term, get, 2}, true, [local]),
+        Matcher ! go,
+        receive
+            {matched, Matcher, Matched} -> ?assert(Matched)
+        end,
+        Ref = erlang:trace_delivered(Matcher),
+        receive
+            {trace_delivered, Matcher, Ref} -> ok
+        end
+    after
+        trace:session_destroy(Session)
+    end,
+    ?assertEqual([{persistent_term, get}, {persistent_term, get}], traced_calls(Matcher)).
+
+traced_calls(Pid) ->
+    receive
+        {trace, Pid, call, {M, F, _}} -> [{M, F} | traced_calls(Pid)]
+    after 0 -> []
+    end.
+
+%% BT-6622: the errors `signal_from_class/1` and `signal_message/3` build record
+%% that `class` is the signalled class; `details` never shows the marker.
+signalled_class_marker_test() ->
+    lists:foreach(
+        fun(Raise) ->
+            #{error := #beamtalk_error{details = Details}} =
+                (catch_signal(Raise)),
+            ?assertEqual(true, maps:get(signalled_class, Details)),
+            ?assertEqual(
+                'TypeError',
+                maps:get('$beamtalk_class', catch_signal(Raise))
+            )
+        end,
+        [
+            fun() -> beamtalk_exception_handler:signal_from_class('TypeError') end,
+            fun() -> beamtalk_exception_handler:signal_message(<<"x">>, 'TypeError') end
+        ]
+    ),
+    %% An error raised on a receiver carries no marker, so is classed by kind.
+    Receiver = #beamtalk_error{
+        kind = type_error,
+        class = 'TypeError',
+        message = {beamtalk_string, <<"m">>},
+        details = #{}
+    },
+    ?assertMatch(
+        #{'$beamtalk_class' := 'TypeError'},
+        beamtalk_exception_handler:wrap(Receiver)
+    ).
+
+catch_signal(Fun) ->
+    try
+        Fun()
+    catch
+        error:Wrapped -> Wrapped
+    end.

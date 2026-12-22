@@ -122,9 +122,11 @@ fn a_wrapped_header_keeps_types_unchecked_markers_and_a_long_return_type() {
         "fetch: aKey :: String from: aSource :: Dictionary -> Result(Dictionary, String) | Nil @unchecked(aKey) @unchecked(aSource) =>",
         "aSource at: aKey",
     );
+    // The last part, its return type and the markers do not fit a line, so the
+    // return type takes one of its own (BT-6668).
     let out = next(&src);
     assert!(
-        out.contains("  fetch: aKey :: String\n      from: aSource :: Dictionary -> Result(Dictionary, String) | Nil @unchecked(aKey) @unchecked(aSource) =>\n"),
+        out.contains("  fetch: aKey :: String\n      from: aSource :: Dictionary\n      -> Result(Dictionary, String) | Nil @unchecked(aKey) @unchecked(aSource) =>\n"),
         "{out}"
     );
 }
@@ -170,9 +172,10 @@ fn a_standalone_method_header_measures_from_column_0() {
 }
 
 #[test]
-fn unary_and_binary_headers_are_unchanged() {
-    // Longer than the line, and still one line each: only keyword headers wrap.
-    let binary = "+ anotherVeryLongParameterNameThatKeepsGoingAndGoingAndGoing :: SomeVeryLongTypeNameThatKeepsGoingTooAndTooAndTooAndToo -> Number =>";
+fn headers_with_nothing_to_break_stay_on_one_line() {
+    // Longer than the line, and still one line each: there is no keyword part,
+    // return type or type argument to break at.
+    let binary = "+ anotherVeryLongParameterNameThatKeepsGoingAndGoingAndGoing :: SomeVeryLongTypeNameThatKeepsGoingTooAndTooAndTooAndToo =>";
     let unary = "aVeryLongUnarySelectorNameThatGoesOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnForever =>";
     for header in [binary, unary] {
         assert!(header.len() > 100);

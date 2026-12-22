@@ -7,8 +7,12 @@
 //! Any other `new:` shape (a variable, a computed key, an empty literal) keeps
 //! the validating `class_self_new/3` call. Value classes emit the unvalidated
 //! `__new_unchecked/1` twin of `new/1` and export it; a class with no checked
-//! `new/1` emits neither. A sub-subclass keyword constructor routes through
-//! `new_declared/4`.
+//! `new/1` emits neither.
+//!
+//! BT-6691: a sub-subclass keyword constructor (and `new/0`) builds one map
+//! literal from the parent's `new/0`, and merges when the parent's fields are
+//! not the ones it was compiled against. Only a class with its own class-side
+//! `new` still routes through `new_declared/4`.
 
 use super::*;
 
@@ -132,11 +136,56 @@ fn unchecked_twin_exists_exactly_when_new_validates() {
     }
 }
 
+const THREE_LEVELS: &str = concat!(
+    "Shape subclass: Circle\n",
+    "  field: radius = 0\n",
+    "  field: name = \"c\"\n",
+    "Base subclass: Shape\n",
+    "  field: name = \"s\"\n",
+    "Value subclass: Base\n",
+    "  field: id = 1\n",
+);
+
 #[test]
-fn sub_subclass_keyword_constructor_uses_new_declared() {
+fn sub_subclass_keyword_constructor_builds_one_map_from_the_parents_new() {
+    let code = codegen_checked(THREE_LEVELS, "circle");
+    let ctor = extract_core_fn(&code, "'class_radius:name:'/3 = fun")
+        .unwrap_or_else(|| panic!("keyword constructor missing:\n{code}"));
+    for expected in [
+        // The parent's current defaults, read by a call: a hot reload shows.
+        "let ParentState = call 'bt@shape':'new'() in",
+        // A redeclared field is only required to be there.
+        "<~{'$beamtalk_class' := _ParentTag, 'name' := Inherited0, 'id' := Inherited1}~> \
+         when call 'erlang':'=:='(call 'erlang':'map_size'(ParentState), 3) -> \
+         ~{'$beamtalk_class' => 'Circle', 'radius' => SlotArg0, 'name' => SlotArg1, \
+         'id' => Inherited1}~",
+        // The parent gained or lost a field since.
+        "<_> when 'true' -> call 'maps':'merge'(ParentState, \
+         ~{'$beamtalk_class' => 'Circle', 'radius' => SlotArg0, 'name' => SlotArg1}~)",
+    ] {
+        assert!(ctor.contains(expected), "missing {expected}\nGot:\n{ctor}");
+    }
+    assert!(!ctor.contains("'new_declared'"), "Got:\n{ctor}");
+}
+
+#[test]
+fn sub_subclass_new_shares_the_constructor_shape() {
+    let code = codegen_checked(THREE_LEVELS, "circle");
+    let new = extract_core_fn(&code, "'new'/0 = fun").expect("new/0 generated");
+    assert!(
+        new.contains("let ParentState = call 'bt@shape':'new'() in")
+            && new.contains("'id' := Inherited1}~> when")
+            && new.contains("call 'maps':'merge'(ParentState, "),
+        "Got:\n{new}"
+    );
+}
+
+#[test]
+fn sub_subclass_with_its_own_class_new_keeps_new_declared() {
     let src = concat!(
         "Shape subclass: Circle\n",
         "  field: radius = 0\n",
+        "  class new => self new: #{#name => \"c\"}\n",
         "Value subclass: Shape\n",
         "  field: name = \"s\"\n",
     );
@@ -144,13 +193,32 @@ fn sub_subclass_keyword_constructor_uses_new_declared() {
     let ctor = extract_core_fn(&code, "'class_radius:'/2 = fun")
         .unwrap_or_else(|| panic!("keyword constructor missing:\n{code}"));
     assert!(
-        ctor.contains("'beamtalk_class_instantiation':'new_declared'("),
-        "sub-subclass keyword constructor routes through new_declared/4. Got:\n{ctor}"
+        ctor.contains(
+            "call 'beamtalk_class_instantiation':'new_declared'(\
+             'Circle', 'circle', ['radius'], ~{'radius' => SlotArg0}~)"
+        ),
+        "Got:\n{ctor}"
     );
-    assert!(
-        ctor.contains("['radius'], ~{'radius' => SlotArg0}~)"),
-        "keys and the literal map agree. Got:\n{ctor}"
+}
+
+/// BT-6750: sent to a subclass that inherited it, the constructor builds an
+/// instance of that subclass; sent to its own class it builds in place.
+#[test]
+fn keyword_constructor_builds_the_class_it_was_sent_to() {
+    let code = codegen_checked(
+        "Value subclass: Point\n  field: y = 0\n  field: x = 0\n",
+        "point",
     );
+    let ctor = extract_core_fn(&code, "'class_y:x:'/3 = fun").expect("keyword constructor");
+    for expected in [
+        "case call 'erlang':'element'(2, ClassSelf) of <'Point'> when 'true' -> \
+         ~{'$beamtalk_class' => 'Point', 'y' => SlotArg0, 'x' => SlotArg1}~",
+        "<ClassName> when 'true' -> \
+         call 'beamtalk_class_instantiation':'class_self_new_declared'(\
+         ClassName, ['x', 'y'], ~{'y' => SlotArg0, 'x' => SlotArg1}~)",
+    ] {
+        assert!(ctor.contains(expected), "missing {expected}\nGot:\n{ctor}");
+    }
 }
 
 /// The special `new/1` shapes (a primitive, `Dictionary`, `List`/`Tuple`) have

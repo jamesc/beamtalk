@@ -14,6 +14,7 @@ use crate::core_erlang::intrinsics::validate_block_arity_exact;
 use crate::core_erlang::threaded_rebind::{RebindLayout, RebindNaming};
 use crate::core_erlang::{CoreErlangGenerator, Result};
 use beamtalk_cerl_doc::docvec;
+use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, concat, leaf};
 use beamtalk_core::ast::Expression;
 use beamtalk_core::construct_descriptors::Construct;
@@ -311,7 +312,8 @@ impl CoreErlangGenerator {
         let families = self.vt_loop_threaded_families(expr);
         // Generate the counted loop expression (returns {'nil', StateAcc} tuple).
         let loop_doc = self.generate_carrier_expression(expr)?.into_doc();
-        let threaded_locals = Self::counted_loop_body_block(expr)
+        let threaded_locals = self
+            .counted_loop_body_block(expr)
             .map(|body| self.loop_threaded_locals(body, None))
             .unwrap_or_default();
         Ok(self.emit_vt_loop_open_extraction(
@@ -348,7 +350,8 @@ impl CoreErlangGenerator {
             this.generate_carrier_expression(expr)
                 .map(ThreadedCarrier::into_doc)
         })?;
-        let threaded_locals = Self::foldl_list_op_body_block(expr)
+        let threaded_locals = self
+            .foldl_list_op_body_block(expr)
             .map(|_| self.producer_threaded_locals(expr))
             .unwrap_or_default();
         Ok(self.emit_vt_loop_open_extraction(
@@ -421,32 +424,26 @@ impl CoreErlangGenerator {
             return self.generate_value_type_do_open_tuple(receiver, body, &fold_plan);
         }
 
-        // Phase 1: create a fresh map and pack each captured local into it.
+        // Phase 1: pack each captured local into one fresh map expression
+        // (BT-6624), not `maps:new()` plus a `maps:put` per local.
         let init_map_var = self.fresh_temp_var("InitMap");
-        let mut pack_docs: Vec<Document<'static>> = vec![docvec![
+        let entries: Vec<_> = threaded_locals
+            .iter()
+            .map(|var_name| {
+                (
+                    leaf::atom(Self::local_state_key(var_name)),
+                    leaf::var(self.resolve_local_core_var(var_name)),
+                )
+            })
+            .collect();
+        let pack_docs: Vec<Document<'static>> = vec![docvec![
             "let ",
             leaf::var(init_map_var.clone()),
-            " = call 'maps':'new'() in ",
+            " = ",
+            form::map_literal(entries),
+            " in ",
         ]];
-        let mut current = init_map_var;
-        for var_name in &threaded_locals {
-            let packed_var = self.fresh_temp_var("Packed");
-            let core_var = self.resolve_local_core_var(var_name);
-            let key = Self::local_state_key(var_name);
-            pack_docs.push(docvec![
-                "let ",
-                leaf::var(packed_var.clone()),
-                " = call 'maps':'put'(",
-                leaf::atom(key),
-                ", ",
-                leaf::var(core_var),
-                ", ",
-                leaf::var(current),
-                ") in ",
-            ]);
-            current = packed_var;
-        }
-        let init_state_code = current;
+        let init_state_code = init_map_var;
 
         // Phase 2: generate receiver + list guard + lambda.
         let list_var = self.fresh_temp_var("temp");

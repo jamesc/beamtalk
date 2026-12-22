@@ -16,7 +16,7 @@ Split out of `beamtalk_workspace_project_sync` (BT-5048). Sits above `beamtalk_w
 
 -export([
     compile_native_erl_files/2,
-    compile_native_erl_files/3,
+    check_native_erl_file/3,
     regenerate_native_class_header/2,
     build_source_class_module_index/2,
     find_project_root/1,
@@ -40,20 +40,56 @@ Returns {Errors, CompiledCount} where Errors is a list of structured error maps.
 Include paths are set to native/include/ if present.
 """.
 -spec compile_native_erl_files([string()], string()) -> {[map()], non_neg_integer()}.
+compile_native_erl_files([], _ProjectRoot) ->
+    {[], 0};
 compile_native_erl_files(ErlFiles, ProjectRoot) ->
-    compile_native_erl_files(ErlFiles, ProjectRoot, []).
+    Opts = native_compile_opts(ProjectRoot, []),
+    lists:foldl(
+        fun(ErlPath, {ErrsAcc, CountAcc}) ->
+            ?LOG_INFO(
+                "load-project: compiling native .erl file: ~ts",
+                [ErlPath],
+                #{domain => [beamtalk, runtime]}
+            ),
+            %% Snapshot the .erl file's mtime before compiling so
+            %% is_native_erl_stale/2 can compare against it later.
+            ErlMtimeSnapshot = beamtalk_workspace_project_files:get_file_mtime(ErlPath),
+            case compile_native_erl(ErlPath, Opts) of
+                {ok, ModName, Binary, Warnings} ->
+                    case load_native(ModName, ErlPath, Binary, ErlMtimeSnapshot) of
+                        ok ->
+                            log_erl_warnings(ErlPath, Warnings),
+                            {ErrsAcc, CountAcc + 1};
+                        {error, ErrMap} ->
+                            {[ErrMap | ErrsAcc], CountAcc}
+                    end;
+                {error, ErrMaps} ->
+                    {ErrMaps ++ ErrsAcc, CountAcc}
+            end
+        end,
+        {[], 0},
+        ErlFiles
+    ).
 
 -doc """
-`compile_native_erl_files/2` with extra include directories searched after the
-generated and `native/include/` ones. `save-native-source` stages the edited
-buffer in a scratch directory and passes the real source's directory here so a
-sibling `-include("x.hrl")` still resolves as it would from the real file.
+Compile one native .erl file without loading it, so an edited source can be
+checked while the running version stays (BT-6802). Answers the structured error
+maps `compile_native_erl_files/2` would.
+
+`ExtraIncludeDirs` are searched after the generated and `native/include/` ones.
+`save-native-source` stages the edited buffer in a scratch directory and passes
+the real source's directory here so a sibling `-include("x.hrl")` still resolves
+as it would from the real file.
 """.
--spec compile_native_erl_files([string()], string(), [string()]) ->
-    {[map()], non_neg_integer()}.
-compile_native_erl_files([], _ProjectRoot, _ExtraIncludeDirs) ->
-    {[], 0};
-compile_native_erl_files(ErlFiles, ProjectRoot, ExtraIncludeDirs) ->
+-spec check_native_erl_file(string(), string(), [string()]) -> [map()].
+check_native_erl_file(ErlPath, ProjectRoot, ExtraIncludeDirs) ->
+    case compile_native_erl(ErlPath, native_compile_opts(ProjectRoot, ExtraIncludeDirs)) of
+        {ok, _ModName, _Binary, _Warnings} -> [];
+        {error, ErrMaps} -> ErrMaps
+    end.
+
+-spec native_compile_opts(string(), [string()]) -> [term()].
+native_compile_opts(ProjectRoot, ExtraIncludeDirs) ->
     NativeDir = filename:join(ProjectRoot, "native"),
     IncludeDir = filename:join(NativeDir, "include"),
     %% Native modules may `-include("beamtalk_classes.hrl")`, the
@@ -80,71 +116,56 @@ compile_native_erl_files(ErlFiles, ProjectRoot, ExtraIncludeDirs) ->
             true -> [{i, GeneratedIncludeDir} | IncludeOpts0];
             false -> IncludeOpts0
         end,
-    IncludeOpts = IncludeOpts1 ++ [{i, D} || D <- ExtraIncludeDirs],
-    lists:foldl(
-        fun(ErlPath, {ErrsAcc, CountAcc}) ->
-            ?LOG_INFO(
-                "load-project: compiling native .erl file: ~s",
-                [ErlPath],
-                #{domain => [beamtalk, runtime]}
-            ),
-            %% Snapshot the .erl file's mtime before compiling so
-            %% is_native_erl_stale/2 can compare against it later.
-            ErlMtimeSnapshot = beamtalk_workspace_project_files:get_file_mtime(ErlPath),
-            case compile:file(ErlPath, IncludeOpts) of
-                {ok, ModName, Binary, Warnings} ->
-                    %% Load the compiled binary into the VM.
-                    case code:load_binary(ModName, ErlPath, Binary) of
-                        {module, ModName} ->
-                            set_native_compile_mtime(ModName, ErlMtimeSnapshot),
-                            log_erl_warnings(ErlPath, Warnings),
-                            {ErrsAcc, CountAcc + 1};
-                        {error, LoadErr} ->
-                            ErrMap = #{
-                                <<"path">> => list_to_binary(ErlPath),
-                                <<"kind">> => <<"load_error">>,
-                                <<"message">> => beamtalk_error:chars_to_binary(
-                                    io_lib:format("Failed to load compiled module: ~tp", [LoadErr])
-                                )
-                            },
-                            {[ErrMap | ErrsAcc], CountAcc}
-                    end;
-                {ok, ModName, Binary} ->
-                    case code:load_binary(ModName, ErlPath, Binary) of
-                        {module, ModName} ->
-                            set_native_compile_mtime(ModName, ErlMtimeSnapshot),
-                            {ErrsAcc, CountAcc + 1};
-                        {error, LoadErr} ->
-                            ErrMap = #{
-                                <<"path">> => list_to_binary(ErlPath),
-                                <<"kind">> => <<"load_error">>,
-                                <<"message">> => beamtalk_error:chars_to_binary(
-                                    io_lib:format("Failed to load compiled module: ~tp", [LoadErr])
-                                )
-                            },
-                            {[ErrMap | ErrsAcc], CountAcc}
-                    end;
-                {error, CompileErrors, Warnings} ->
-                    log_erl_warnings(ErlPath, Warnings),
-                    ErrMaps = format_erl_compile_errors(ErlPath, CompileErrors),
-                    {ErrMaps ++ ErrsAcc, CountAcc};
-                error ->
-                    ErrMap = #{
-                        <<"path">> => list_to_binary(ErlPath),
-                        <<"kind">> => <<"compile_error">>,
-                        <<"message">> => <<"Erlang compilation failed">>
-                    },
-                    {[ErrMap | ErrsAcc], CountAcc}
-            end
-        end,
-        {[], 0},
-        ErlFiles
-    ).
+    IncludeOpts1 ++ [{i, D} || D <- ExtraIncludeDirs].
+
+-spec compile_native_erl(string(), [term()]) ->
+    {ok, atom(), binary(), [term()]} | {error, [map()]}.
+compile_native_erl(ErlPath, Opts) ->
+    case compile:file(ErlPath, Opts) of
+        {ok, ModName, Binary, Warnings} ->
+            {ok, ModName, Binary, Warnings};
+        {ok, ModName, Binary} ->
+            {ok, ModName, Binary, []};
+        {error, CompileErrors, Warnings} ->
+            log_erl_warnings(ErlPath, Warnings),
+            {error, format_erl_compile_errors(ErlPath, CompileErrors)};
+        error ->
+            {error, [
+                #{
+                    <<"path">> => beamtalk_native_text:from_native(ErlPath),
+                    <<"kind">> => <<"compile_error">>,
+                    <<"message">> => <<"Erlang compilation failed">>
+                }
+            ]}
+    end.
+
+%% Load a compiled native module the way a class is loaded (BT-6784): processes
+%% that still run its old code get a moment to finish, and the ones the load ends
+%% are named in the reply's warnings and the log.
+-spec load_native(atom(), string(), binary(), calendar:datetime()) -> ok | {error, map()}.
+load_native(ModName, ErlPath, Binary, ErlMtime) ->
+    case beamtalk_repl_loader_support:load_module_binary(ModName, ErlPath, Binary) of
+        {module, ModName} ->
+            set_native_compile_mtime(ModName, ErlMtime);
+        {error, LoadErr} ->
+            Reason =
+                case LoadErr of
+                    #beamtalk_error{} -> beamtalk_error:format(LoadErr);
+                    _ -> io_lib:format("~tp", [LoadErr])
+                end,
+            {error, #{
+                <<"path">> => beamtalk_native_text:from_native(ErlPath),
+                <<"kind">> => <<"load_error">>,
+                <<"message">> => beamtalk_error:chars_to_binary(
+                    io_lib:format("Failed to load compiled module: ~ts", [Reason])
+                )
+            }}
+    end.
 
 -doc "Format Erlang compile errors into structured error maps.".
 -spec format_erl_compile_errors(string(), [{string(), [term()]}]) -> [map()].
 format_erl_compile_errors(ErlPath, CompileErrors) ->
-    PathBin = list_to_binary(ErlPath),
+    PathBin = beamtalk_native_text:from_native(ErlPath),
     lists:flatmap(
         fun({_ErrFile, FileErrors}) ->
             lists:map(
@@ -187,7 +208,7 @@ log_erl_warnings(ErlPath, Warnings) ->
                     ({Line, Module, Desc}) ->
                         Msg = Module:format_error(Desc),
                         ?LOG_WARNING(
-                            "load-project: ~s:~p: ~s",
+                            "load-project: ~ts:~p: ~ts",
                             [ErlPath, Line, Msg],
                             #{domain => [beamtalk, runtime]}
                         );
@@ -286,7 +307,7 @@ write_native_class_header(IncludeDir, HrlPath, Content, ClassCount) ->
                     case file:rename(TmpPath, HrlPath) of
                         ok ->
                             ?LOG_INFO(
-                                "test-load: regenerated ~s (~B classes)",
+                                "test-load: regenerated ~ts (~B classes)",
                                 [HrlPath, ClassCount],
                                 #{domain => [beamtalk, runtime]}
                             ),
@@ -294,7 +315,7 @@ write_native_class_header(IncludeDir, HrlPath, Content, ClassCount) ->
                         {error, RenameReason} ->
                             _ = file:delete(TmpPath),
                             ?LOG_WARNING(
-                                "test-load: failed to publish ~s: ~p",
+                                "test-load: failed to publish ~ts: ~p",
                                 [HrlPath, RenameReason],
                                 #{domain => [beamtalk, runtime]}
                             ),
@@ -302,7 +323,7 @@ write_native_class_header(IncludeDir, HrlPath, Content, ClassCount) ->
                     end;
                 {error, WriteReason} ->
                     ?LOG_WARNING(
-                        "test-load: failed to write ~s: ~p",
+                        "test-load: failed to write ~ts: ~p",
                         [TmpPath, WriteReason],
                         #{domain => [beamtalk, runtime]}
                     ),
@@ -310,7 +331,7 @@ write_native_class_header(IncludeDir, HrlPath, Content, ClassCount) ->
             end;
         {error, DirReason} ->
             ?LOG_WARNING(
-                "test-load: failed to create ~s: ~p",
+                "test-load: failed to create ~ts: ~p",
                 [IncludeDir, DirReason],
                 #{domain => [beamtalk, runtime]}
             ),
@@ -378,7 +399,7 @@ index_bt_file(Path, SrcDir, PackageName, Acc) ->
     case file:read_file(Path) of
         {error, Reason} ->
             ?LOG_WARNING(
-                "build-source-class-module-index: could not read ~s: ~p",
+                "build-source-class-module-index: could not read ~ts: ~p",
                 [Path, Reason],
                 #{domain => [beamtalk, runtime]}
             ),
@@ -398,7 +419,7 @@ index_bt_file(Path, SrcDir, PackageName, Acc) ->
                     );
                 {error, Reason, Message} ->
                     ?LOG_WARNING(
-                        "build-source-class-module-index: skipping ~s (~p): ~s",
+                        "build-source-class-module-index: skipping ~ts (~p): ~ts",
                         [Path, Reason, Message],
                         #{domain => [beamtalk, runtime]}
                     ),
@@ -594,7 +615,7 @@ maybe_recompile_native_deps(Path, ProjectRoot) ->
                     {ok, 0};
                 _ ->
                     ?LOG_INFO(
-                        "reload: demand-compiling ~B stale native .erl file(s) for ~s",
+                        "reload: demand-compiling ~B stale native .erl file(s) for ~ts",
                         [length(StaleFiles), Path],
                         #{domain => [beamtalk, runtime]}
                     ),

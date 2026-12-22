@@ -28,7 +28,7 @@ shape values; `beamtalk_workspace_shape_store:capture/1` is the usual
 caller.
 """.
 
--export([diff/2, field_name/1, reload_findings/4, suspended_finding/3]).
+-export([diff/2, field_name/1, reload_findings/4, instance_findings/3]).
 
 -export_type([
     shape/0,
@@ -106,16 +106,18 @@ caller.
 %% `undefined` marks "no generation recorded yet" — mirrors `maybe_shape()`.
 -type maybe_generation() :: generation() | undefined.
 
-%% `trigger_code_change/3`'s outcome for one class's live instances (ADR 0123
-%% §3): how many were successfully migrated onto the new code, and which were
-%% left suspended (state intact) by a failing migration hook, paired with the
-%% failure reason `beamtalk_hot_reload:try_change_code/3` returned for each.
+%% `beamtalk_hot_reload:trigger_code_changes/2`'s outcome for one class's live
+%% instances (ADR 0123 §3): how many were successfully migrated onto the new code,
+%% which were left suspended (state intact) by a failing migration hook, and which
+%% had not finished at the reload's deadline (BT-6766), each with its reason.
 -type migration_outcome() :: #{
     migrated := non_neg_integer(),
-    suspended := [{pid(), term()}]
+    suspended := [{pid(), term()}],
+    busy := [{pid(), term()}]
 }.
 
-%% The five ADR 0123 §4 "Tooling" table rows, one atom each — never a free-text
+%% The five ADR 0123 §4 "Tooling" table rows, plus `instances_busy` (BT-6766),
+%% one atom each — never a free-text
 %% classification, so a consuming surface can switch on `kind` without string
 %% matching `message`.
 -type reload_finding_kind() ::
@@ -123,7 +125,8 @@ caller.
     | added_only
     | bumped_without_migration
     | version_decreased
-    | instances_suspended.
+    | instances_suspended
+    | instances_busy.
 
 -type reload_finding_severity() :: hint | warning | error.
 
@@ -217,7 +220,7 @@ field_name({retyped, Name, _OldType, _NewType}) -> Name;
 field_name({kind_changed, Name, _OldKind, _NewKind}) -> Name.
 
 %%====================================================================
-%% reload_findings/4, suspended_finding/3 (ADR 0123 §4, BT-3538)
+%% reload_findings/4, instance_findings/3 (ADR 0123 §4, BT-3538)
 %%====================================================================
 
 -doc """
@@ -230,7 +233,7 @@ with the previous and just-installed generation's `'shape_version'`/
 session — nothing to compare a version against, so every row degrades to
 `[]` (mirrors `diff/2`'s own "nothing to compare against" `no_op` rule); a
 version-independent `instances_suspended` finding can still apply even then,
-via `suspended_finding/3`, called separately.
+via `instance_findings/3`, called separately.
 
 At most one of `dropped_without_bump`/`added_only` ever fires for a given
 `DiffResult` — the first needs at least one `removed`/`retyped` entry, the
@@ -261,25 +264,68 @@ reload_findings(ClassNameBin, #{version := FromVersion}, NewGen, DiffResult) ->
     ]).
 
 -doc """
-ADR 0123 §4 row 5 — `instances_suspended`, an **error**: it reports a
-migration failure that already happened (`trigger_code_change/3`'s
-`Suspended` list, `[{pid(), Reason}]`), not a prediction like the other four
-rows. `[]` when nothing was left suspended. Independent of any shape/version
-diff — a migration hook can raise even when the reload's own field/version
-change looks innocuous (or absent), so this is always evaluated, never gated
-on `reload_findings/4`'s `PrevGen =/= undefined` precondition.
+The findings about a reloaded class's own live instances: what already happened
+to them, not a prediction like the four rows of `reload_findings/4`. Independent
+of any shape/version diff — a migration hook can raise, and an actor can be busy,
+even when the reload's own field/version change looks innocuous (or absent) — so
+this is always evaluated, never gated on `reload_findings/4`'s
+`PrevGen =/= undefined` precondition.
+
+- `instances_suspended` (ADR 0123 §4 row 5), an **error**: a migration failed.
+- `instances_busy` (BT-6766), a **warning**: the reload stopped waiting for these;
+  each is upgraded once it is free.
 """.
+-spec instance_findings(binary(), pos_integer(), migration_outcome()) -> [reload_finding()].
+instance_findings(ClassNameBin, ToVersion, Outcome) ->
+    suspended_finding(ClassNameBin, ToVersion, Outcome) ++
+        busy_finding(ClassNameBin, ToVersion, Outcome).
+
+-spec busy_finding(binary(), pos_integer(), migration_outcome()) -> [reload_finding()].
+busy_finding(_ClassNameBin, _ToVersion, #{busy := []}) ->
+    [];
+busy_finding(ClassNameBin, ToVersion, #{migrated := Migrated, busy := Busy}) ->
+    Message = unicode:characters_to_binary(
+        io_lib:format(
+            "~p instance(s) of ~s too busy to upgrade during the reload (~p upgraded) — "
+            "each is upgraded as soon as it is free",
+            [length(Busy), ClassNameBin, Migrated]
+        )
+    ),
+    [
+        #{
+            class => ClassNameBin,
+            kind => instances_busy,
+            severity => warning,
+            fields => [],
+            from_version => undefined,
+            to_version => ToVersion,
+            migrated => Migrated,
+            suspended => undefined,
+            pids => [Pid || {Pid, _Reason} <- Busy],
+            message => Message
+        }
+    ].
+
 -spec suspended_finding(binary(), pos_integer(), migration_outcome()) -> [reload_finding()].
 suspended_finding(_ClassNameBin, _ToVersion, #{suspended := []}) ->
     [];
 suspended_finding(ClassNameBin, ToVersion, #{migrated := Migrated, suspended := Suspended}) ->
     Pids = [Pid || {Pid, _Reason} <- Suspended],
     Count = length(Suspended),
+    [Text | OtherTexts] = lists:usort([
+        beamtalk_runtime_api:migration_failure_text(Reason)
+     || {_Pid, Reason} <- Suspended
+    ]),
+    More =
+        case OtherTexts of
+            [] -> "";
+            _ -> io_lib:format(" (and ~p other reason(s), in the log)", [length(OtherTexts)])
+        end,
     Message = unicode:characters_to_binary(
         io_lib:format(
-            "~p instance(s) of ~s suspended: migration failed — fix the hook and reload "
+            "~p instance(s) of ~s suspended: ~ts~ts — fix the hook and reload "
             "again, or stop them via Node current actors",
-            [Count, ClassNameBin]
+            [Count, ClassNameBin, Text, More]
         )
     ),
     [

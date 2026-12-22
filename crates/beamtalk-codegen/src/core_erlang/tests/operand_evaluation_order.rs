@@ -71,7 +71,7 @@ fn bt4296_collection_literal_elements_bind_in_source_order() {
     assert_first_bound_before(&code, "listOf:", "[_ListLit@", "bump", "n");
     assert_first_bound_before(&code, "listTailOf:", "[_ListLit@", "bump", "rest");
     assert_first_bound_before(&code, "tupleOf:", "{_TupLit@", "bump", "n");
-    assert_first_bound_before(&code, "mapOf:", "~{ 'first' => _MapLit@", "bump", "n");
+    assert_first_bound_before(&code, "mapOf:", "~{'first' => _MapLit@", "bump", "n");
     assert_first_bound_before(&code, "class_arrayOf:", "'from_list'([", "bump", "n");
     assert_compiles_through_erlc("test", &code);
 }

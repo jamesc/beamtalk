@@ -7,6 +7,7 @@
 //!
 //! Validators that require the `ClassHierarchy` to validate class relationships:
 //! - Abstract class instantiation
+//! - Concrete classes that inherit an abstract (`subclassResponsibility`) method
 //! - Actor `new` vs `spawn` usage
 //! - Field name validation in `new:` maps
 //! - `self.x` in a class method (a class has no slots, ADR 0153)
@@ -24,6 +25,7 @@ use crate::ast::{
 };
 use crate::ast_walker::{for_each_child, later_cascade_sends, walk_expression, walk_module};
 use crate::semantic_analysis::ClassHierarchy;
+use crate::semantic_analysis::string_utils::edit_distance;
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, MethodSide, Span};
 use ecow::EcoString;
@@ -39,6 +41,80 @@ pub(crate) fn check_abstract_instantiation(
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     walk_module_with_hierarchy(module, hierarchy, diagnostics, visit_abstract_instantiation);
+}
+
+/// Check that every concrete class defines the abstract methods it inherits
+/// (BT-6635).
+///
+/// A method whose body is exactly `self subclassResponsibility`
+/// (`MethodInfo::is_abstract`) is one every concrete subclass must define,
+/// on either side. A class not marked `abstract` that resolves such a method
+/// to an ancestor's placeholder gets a warning naming the method and the
+/// class that declared it: the send would raise `subclassResponsibility` at
+/// run time. Classes whose recorded surface may be incomplete (a parse error
+/// in the chain) are skipped, and the walk stops at a cross-file ancestor,
+/// so no placeholder past an unknown class is reported.
+pub(crate) fn check_inherited_abstract_methods(
+    module: &Module,
+    hierarchy: &ClassHierarchy,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for class in &module.classes {
+        let name = class.name.name.as_str();
+        if class.is_abstract
+            || hierarchy.is_abstract(name)
+            || hierarchy.has_incomplete_surface_in_chain(name)
+        {
+            continue;
+        }
+        for (side, methods) in [
+            (MethodSide::Instance, hierarchy.all_methods(name)),
+            (MethodSide::Class, hierarchy.all_class_methods(name)),
+        ] {
+            for method in methods
+                .iter()
+                .filter(|m| m.is_abstract && m.defined_in != name)
+            {
+                diagnostics.push(inherited_abstract_method_diagnostic(
+                    name,
+                    side,
+                    method,
+                    class.name.span,
+                ));
+            }
+        }
+    }
+}
+
+/// The diagnostic for `class_name` inheriting the abstract `method` on `side`.
+fn inherited_abstract_method_diagnostic(
+    class_name: &str,
+    side: MethodSide,
+    method: &crate::semantic_analysis::class_hierarchy::MethodInfo,
+    span: Span,
+) -> Diagnostic {
+    let selector = &method.selector;
+    let declared_in = &method.defined_in;
+    let shown = match side {
+        MethodSide::Class => format!("class {selector}"),
+        MethodSide::Instance => selector.to_string(),
+    };
+    let hint = if side == MethodSide::Class && selector == "withAll:" && declared_in == "Collection"
+    {
+        format!(
+            "define `class withAll:` to build a `{class_name}` from a list, or use `Enumerable` if `{class_name}` only needs iteration"
+        )
+    } else {
+        format!("define `{shown}` in `{class_name}`, or mark `{class_name}` `abstract`")
+    };
+    Diagnostic::warning(
+        format!(
+            "`{class_name}` does not define `{shown}`, which `{declared_in}` declares abstract (`self subclassResponsibility`)"
+        ),
+        span,
+    )
+    .with_hint(hint)
+    .with_category(DiagnosticCategory::Inheritance)
 }
 
 /// Returns true if the selector name is an instantiation method (spawn, new, etc.)
@@ -632,12 +708,13 @@ pub(crate) fn check_value_slot_assignment(
         let is_value = hierarchy.rejects_slot_assignment(class_name);
         let method_selector = method.selector.name();
         for stmt in &method.body {
-            walk_expression(&stmt.expression, &mut |e| {
+            walk_with_self_scope(&stmt.expression, false, &mut |e, self_rebound| {
                 check_slot_assignment_at(
                     e,
                     class_name,
                     &method_selector,
                     is_value,
+                    self_rebound,
                     hierarchy,
                     diagnostics,
                 );
@@ -707,6 +784,7 @@ fn check_slot_assignment_at(
     class_name: &str,
     method_selector: &str,
     is_value: bool,
+    self_rebound: bool,
     hierarchy: &ClassHierarchy,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
@@ -715,6 +793,11 @@ fn check_slot_assignment_at(
             receiver, field, ..
         } = target.as_ref()
         && receiver.is_self()
+        // An undeclared field is `check_undeclared_self_fields`' error; this
+        // one would point at a `withX:` that does not exist (BT-6644). That
+        // check skips a block that rebinds `self`, so it only owns the write
+        // outside one.
+        && (self_rebound || !is_undeclared_self_field(class_name, &field.name, hierarchy))
     {
         report_self_slot_assignment(
             field.name.as_str(),
@@ -1219,6 +1302,146 @@ fn class_side_self_field_error(field: &str, span: Span) -> Diagnostic {
     )
     .with_hint("`self.x` reads an instance's state. Class methods have none.")
     .with_category(DiagnosticCategory::Type)
+}
+
+/// Reading or writing `self.x` where `x` is not a declared field of the class
+/// or an ancestor is a compile error (BT-6644).
+///
+/// Without it the read compiles and fails at run time with "key not found",
+/// the typical cause being `self.msgId` written for the unary send
+/// `self msgId`. Classes whose field set is not fully known here stay exempt:
+/// - a chain with a superclass whose definition the compiler cannot see;
+/// - a chain recovered from a file with parse errors;
+/// - `TestCase` subclasses (fixture fields are set in `setUp`);
+/// - `native:` classes;
+/// - a chain with a `fieldAt:put:` / `perform:` sender (it can add a field);
+/// - classes not in the hierarchy (a standalone method on a class from
+///   another file).
+///
+/// Class-side methods are
+/// `check_class_side_self_field_access`'s territory (ADR 0153).
+pub(crate) fn check_undeclared_self_fields(
+    module: &Module,
+    hierarchy: &ClassHierarchy,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for (class_name, side, method) in module.methods_with_owner() {
+        if side != MethodSide::Instance || !fields_fully_known(class_name, hierarchy) {
+            continue;
+        }
+        let declared = hierarchy.all_state(class_name);
+        for stmt in &method.body {
+            report_undeclared_self_fields(
+                &stmt.expression,
+                class_name,
+                &declared,
+                hierarchy,
+                diagnostics,
+            );
+        }
+    }
+}
+
+/// Whether every field of `class_name` is declared in source this hierarchy has seen.
+fn fields_fully_known(class_name: &str, hierarchy: &ClassHierarchy) -> bool {
+    hierarchy.has_class(class_name)
+        // `TestCase` fixtures set fields in `setUp` with no declaration (the
+        // permanent exemption `check_value_slot_assignment` documents).
+        && !hierarchy.is_testcase_subclass(class_name)
+        && !hierarchy.has_cross_file_parent(class_name)
+        && !hierarchy.has_incomplete_surface_in_chain(class_name)
+        // `fieldAt:put:` / `perform:` can add a field at run time (ADR 0124 §6),
+        // so a chain with such a method has no closed field set.
+        && !hierarchy
+            .ancestors(class_name)
+            .any(|info| info.is_native || info.has_dynamic_field_writer)
+}
+
+/// The one rule for "`self.field` names no declared field", shared by
+/// [`check_undeclared_self_fields`] (which reports it) and
+/// [`check_slot_assignment_at`] (which stands down for it).
+fn is_undeclared_self_field(class_name: &str, field: &str, hierarchy: &ClassHierarchy) -> bool {
+    fields_fully_known(class_name, hierarchy)
+        && !hierarchy
+            .all_state(class_name)
+            .iter()
+            .any(|d| d.as_str() == field)
+}
+
+/// Pre-order walk like [`walk_expression`] that also tells `visit` whether the
+/// node sits inside a block with its own `self` parameter (`[:self | …]`,
+/// which rebinds `self`).
+fn walk_with_self_scope(
+    expr: &Expression,
+    self_rebound: bool,
+    visit: &mut dyn FnMut(&Expression, bool),
+) {
+    visit(expr, self_rebound);
+    let rebinds =
+        matches!(expr, Expression::Block(b) if b.parameters.iter().any(|p| p.name == "self"));
+    for_each_child(expr, &mut |child| {
+        walk_with_self_scope(child, self_rebound || rebinds, visit);
+    });
+}
+
+fn report_undeclared_self_fields(
+    expr: &Expression,
+    class_name: &str,
+    declared: &[EcoString],
+    hierarchy: &ClassHierarchy,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    // A block with its own `self` parameter rebinds `self` (ClassBuilder method blocks).
+    if let Expression::Block(block) = expr
+        && block.parameters.iter().any(|p| p.name == "self")
+    {
+        return;
+    }
+    if let Expression::FieldAccess {
+        receiver,
+        field,
+        span,
+    } = expr
+        && receiver.is_self()
+        && is_undeclared_self_field(class_name, &field.name, hierarchy)
+    {
+        diagnostics.push(undeclared_self_field_error(
+            &field.name,
+            class_name,
+            declared,
+            hierarchy,
+            *span,
+        ));
+    }
+    for_each_child(expr, &mut |child| {
+        report_undeclared_self_fields(child, class_name, declared, hierarchy, diagnostics);
+    });
+}
+
+fn undeclared_self_field_error(
+    field: &str,
+    class_name: &str,
+    declared: &[EcoString],
+    hierarchy: &ClassHierarchy,
+    span: Span,
+) -> Diagnostic {
+    let hint = if hierarchy.find_method(class_name, field).is_some() {
+        format!("did you mean `self {field}`? `{class_name}` has a unary method `{field}`.")
+    } else if let Some(close) = declared
+        .iter()
+        .filter(|d| edit_distance(d, field) <= 2)
+        .min_by_key(|d| edit_distance(d, field))
+    {
+        format!("did you mean `self.{close}`?")
+    } else if declared.is_empty() {
+        format!("`{class_name}` declares no fields")
+    } else {
+        let names: Vec<&str> = declared.iter().map(EcoString::as_str).collect();
+        format!("Declared fields: {}", names.join(", "))
+    };
+    Diagnostic::error(format!("unknown field `{field}` on `{class_name}`"), span)
+        .with_hint(hint)
+        .with_category(DiagnosticCategory::Type)
 }
 
 #[cfg(test)]
@@ -1894,5 +2117,104 @@ mod tests {
             diagnostics.is_empty(),
             "Expected no diagnostics for Actor subclass (auto slot methods are Value-only), got: {diagnostics:?}"
         );
+    }
+
+    // ── BT-6635: inherited abstract (`subclassResponsibility`) methods ──
+
+    fn inherited_abstract_diagnostics(src: &str) -> Vec<Diagnostic> {
+        let module = parse_ok(src);
+        let (hierarchy, _) = ClassHierarchy::build(&module);
+        let mut diagnostics = Vec::new();
+        check_inherited_abstract_methods(&module, &hierarchy, &mut diagnostics);
+        diagnostics
+    }
+
+    /// A `Collection` subclass without `class withAll:` gets the warning, with
+    /// the `Enumerable` hint.
+    #[test]
+    fn collection_subclass_without_with_all_warns() {
+        let diagnostics = inherited_abstract_diagnostics(
+            "Collection subclass: Bag2\n  size => 0\n  do: _b => nil\n  printString => \"Bag2\"",
+        );
+        assert_eq!(diagnostics.len(), 1, "got: {diagnostics:?}");
+        let d = &diagnostics[0];
+        assert_eq!(d.severity, Severity::Warning);
+        assert_eq!(d.category, Some(DiagnosticCategory::Inheritance));
+        assert_eq!(
+            d.message,
+            "`Bag2` does not define `class withAll:`, which `Collection` declares abstract (`self subclassResponsibility`)"
+        );
+        assert_eq!(
+            d.hint.as_deref(),
+            Some(
+                "define `class withAll:` to build a `Bag2` from a list, or use `Enumerable` if `Bag2` only needs iteration"
+            )
+        );
+    }
+
+    /// The same class with the builder, and the instance-side abstract methods
+    /// it inherits, is clean.
+    #[test]
+    fn collection_subclass_with_with_all_is_clean() {
+        let diagnostics = inherited_abstract_diagnostics(
+            "Collection subclass: Bag2\n  class withAll: l => self new\n  size => 0\n  do: _b => nil\n  printString => \"Bag2\"",
+        );
+        assert!(diagnostics.is_empty(), "got: {diagnostics:?}");
+    }
+
+    /// Leaving out an instance-side abstract method names it.
+    #[test]
+    fn collection_subclass_without_do_warns() {
+        let diagnostics = inherited_abstract_diagnostics(
+            "Collection subclass: Bag2\n  class withAll: l => self new\n  size => 0\n  printString => \"Bag2\"",
+        );
+        assert_eq!(diagnostics.len(), 1, "got: {diagnostics:?}");
+        assert!(
+            diagnostics[0]
+                .message
+                .starts_with("`Bag2` does not define `do:`,"),
+            "got: {diagnostics:?}"
+        );
+        assert_eq!(
+            diagnostics[0].hint.as_deref(),
+            Some("define `do:` in `Bag2`, or mark `Bag2` `abstract`")
+        );
+    }
+
+    /// A class marked `abstract` is exempt.
+    #[test]
+    fn abstract_collection_subclass_is_exempt() {
+        let diagnostics =
+            inherited_abstract_diagnostics("abstract Collection subclass: Bag2\n  size => 0");
+        assert!(diagnostics.is_empty(), "got: {diagnostics:?}");
+    }
+
+    /// The general rule, for a user hierarchy: an override anywhere between the
+    /// declaring class and the concrete class satisfies it; a class-side
+    /// abstract method is checked too; `^ self subclassResponsibility` counts.
+    #[test]
+    fn user_hierarchy_abstract_methods() {
+        let src = "abstract Object subclass: Shape\n  area => self subclassResponsibility\n  name => ^ self subclassResponsibility\n  class unit => self subclassResponsibility\n\
+                   Shape subclass: Square\n  area => 1\n\
+                   Square subclass: Tile\n  name => \"tile\"\n  class unit => #cm";
+        let diagnostics = inherited_abstract_diagnostics(src);
+        let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(
+            messages,
+            vec![
+                "`Square` does not define `name`, which `Shape` declares abstract (`self subclassResponsibility`)",
+                "`Square` does not define `class unit`, which `Shape` declares abstract (`self subclassResponsibility`)",
+            ],
+            "Tile defines `name` and `class unit` and inherits Square's `area`"
+        );
+    }
+
+    /// Only a body that is exactly `self subclassResponsibility` is abstract:
+    /// a method that raises it on one path has a real default.
+    #[test]
+    fn conditional_subclass_responsibility_is_not_abstract() {
+        let src = "abstract Object subclass: Shape\n  area => self isNil ifTrue: [self subclassResponsibility] ifFalse: [0]\n\
+                   Shape subclass: Square\n  size => 1";
+        assert!(inherited_abstract_diagnostics(src).is_empty());
     }
 }

@@ -8,12 +8,14 @@
 //!
 //! **DDD Context:** Compilation — Code Generation
 
+use crate::core_erlang::generator::BuilderInstanceSuper;
 use crate::core_erlang::method_frame::CLASS_SELF_VAR;
 use crate::core_erlang::threaded_ir::{VerifyError, VersionPrefix};
 use crate::core_erlang::{CodeGenContext, CoreErlangGenerator, Result};
 
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
+use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Expression, MessageSelector, WellKnownSelector};
 
@@ -48,6 +50,10 @@ impl CoreErlangGenerator {
         // judged on its own.
         let from_producer = std::mem::take(&mut self.in_super_send_producer);
         let selector_atom = selector.name().to_string();
+
+        if let Some(target) = self.builder_instance_super.clone() {
+            return self.builder_instance_super_send(target, selector, arguments);
+        }
 
         // A class-side `super` resolves up the metaclass chain via the runtime
         // helper, keyed on the class the method belongs to (`class_method_home`):
@@ -185,6 +191,33 @@ impl CoreErlangGenerator {
         Ok(doc)
     }
 
+    /// A `super` send in a `ClassBuilder` instance-method block. It belongs to
+    /// the built class, whatever the block is written in: it walks from that
+    /// class's superclass with the block's receiver parameter. The fun binds no
+    /// `State`, so this answers a plain value.
+    fn builder_instance_super_send(
+        &mut self,
+        BuilderInstanceSuper { class, receiver }: BuilderInstanceSuper,
+        selector: &MessageSelector,
+        arguments: &[Expression],
+    ) -> Result<Document<'static>> {
+        if matches!(selector.well_known(), Some(WellKnownSelector::Class)) && arguments.is_empty() {
+            return Ok(Self::class_of_object_call_doc(leaf::var(receiver)));
+        }
+        let (args_preamble, args_doc) = self.thread_args(arguments)?;
+        let call_doc = form::call(
+            "beamtalk_primitive",
+            "builder_super_send",
+            [
+                leaf::atom(selector.name().to_string()),
+                docvec!["[", args_doc, "]"],
+                leaf::var(receiver),
+                leaf::atom(class),
+            ],
+        );
+        Ok(self.close_prelude(&args_preamble, call_doc, "SuperRes"))
+    }
+
     /// Whether a `super` send compiled now threads the method's own `State`:
     /// `generate_super_send` answers the raw `{reply, Result, NewState}`
     /// tuple of `beamtalk_dispatch:super_reply/5`, which the caller must unpack
@@ -193,7 +226,8 @@ impl CoreErlangGenerator {
     /// wherever the send runs against the actor-state cell (a closure, a
     /// block or loop body), all of which answer a plain value.
     pub(in crate::core_erlang) fn super_send_threads_state(&self) -> bool {
-        self.builder_class_method_class().is_none()
+        self.builder_instance_super.is_none()
+            && self.builder_class_method_class().is_none()
             && !self.in_class_method()
             && self.context != CodeGenContext::ValueType
             && !self.in_cell_closure()

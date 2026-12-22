@@ -44,6 +44,8 @@ rows() ->
         ]},
         {'bt@stdlib@binary', asBase64Url, beamtalk_binary, asBase64Url, 'Binary', asBase64Url,
             instance, [[<<"abc">>], [42], [Tagged]]},
+        {'bt@stdlib@binary', asBase64UrlUnpadded, beamtalk_binary, asBase64UrlUnpadded, 'Binary',
+            asBase64UrlUnpadded, instance, [[<<"abc">>], [42], [Tagged]]},
         %% BT-4770: a `Dictionary` parameter is proved behind `is_map`; a non-map
         %% reaches the backing function's own error, a tagged String takes the
         %% fallback arm.
@@ -61,6 +63,8 @@ rows() ->
         {'bt@stdlib@file', 'class_isFile:', beamtalk_file, isFile, 'File', 'isFile:', class, [
             [<<"no_such_file_bt4765">>], [42]
         ]},
+        {'bt@stdlib@file', 'class_isSymlink:', beamtalk_file, isSymlink, 'File', 'isSymlink:',
+            class, [[<<".">>], [<<"no_such_file_bt6703">>], [42]]},
         {'bt@stdlib@system', class_osFamily, beamtalk_system, osFamily, 'System', osFamily, class, [
                 []
             ]},
@@ -83,6 +87,10 @@ rows() ->
             'hmacSha256:key:', class, [[<<"abc">>, <<"k">>]]},
         {'bt@stdlib@digest', 'class_hmacSha512:key:', beamtalk_digest, hmacSha512, 'Digest',
             'hmacSha512:key:', class, [[<<"abc">>, <<"k">>]]},
+        {'bt@stdlib@digest', 'class_constantTimeEqual:to:', beamtalk_digest, constantTimeEqual,
+            'Digest', 'constantTimeEqual:to:', class, [
+                [<<"abc">>, <<"abc">>], [<<"abc">>, <<"abd">>]
+            ]},
         {'bt@stdlib@file', 'class_isDirectory:', beamtalk_file, isDirectory, 'File', 'isDirectory:',
             class, [[<<".">>], [<<"no_such_dir_bt4765">>], [42]]},
         {'bt@stdlib@file', class_cwd, beamtalk_file, cwd, 'File', cwd, class, [[]]},

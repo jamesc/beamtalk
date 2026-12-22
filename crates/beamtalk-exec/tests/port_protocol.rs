@@ -43,7 +43,11 @@ impl PortProcess {
     /// Start a port whose events are not read for `stall`: its stdout pipe
     /// fills, so its sends block as they would under BEAM backpressure.
     fn start_stalled(stall: Duration) -> Self {
-        let mut process = Command::new(exec_binary())
+        Self::launch(Command::new(exec_binary()), stall)
+    }
+
+    fn launch(mut command: Command, stall: Duration) -> Self {
+        let mut process = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -396,4 +400,236 @@ fn cat_mode_passes_binary_input_through_unchanged() {
     let status = cat.wait().unwrap();
     assert!(status.success(), "{status:?}");
     assert_eq!(out, input);
+}
+
+// ── BT-6719: children start with a clean signal state ───────────
+
+/// The port's SIGTERM-to-SIGKILL grace (`KILL_GRACE` in `src/main.rs`).
+#[cfg(unix)]
+const KILL_GRACE: Duration = Duration::from_secs(2);
+
+#[cfg(unix)]
+impl PortProcess {
+    /// Spawn `/bin/sh -c script` as child 1 and wait for it to print a line
+    /// ending in `ready`; return the output up to then.
+    fn spawn_script(&mut self, script: &str) -> String {
+        self.send(&spawn(1, "/bin/sh", strs(&["-c", script])));
+        loop {
+            self.wait_for("output", |e| is_event(e, "stdout", 1));
+            let out = String::from_utf8_lossy(&self.output("stdout", 1)).into_owned();
+            if out.ends_with("ready\n") {
+                return out;
+            }
+        }
+    }
+
+    /// Close the port as the BEAM does, and keep collecting its events until
+    /// it has stopped every child and exited.
+    fn close_and_wait(&mut self) {
+        drop(self.commands.take());
+        let deadline = Instant::now() + HANG_GUARD;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.events.recv_timeout(left) {
+                Ok(event) => self.seen.push(event),
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                Err(e) => panic!("port did not exit ({e}); saw {:?}", self.seen),
+            }
+        }
+    }
+}
+
+/// A port whose own SIGHUP, SIGINT and SIGTERM are ignored, as inherited from
+/// a parent that ignores them (the BEAM does so for SIGFPE).
+#[cfg(unix)]
+fn start_with_ignored_signals() -> PortProcess {
+    use std::os::unix::process::CommandExt;
+    let mut command = Command::new(exec_binary());
+    // SAFETY: signal(2) is async-signal-safe and the closure allocates nothing.
+    unsafe {
+        command.pre_exec(|| {
+            for sig in [libc::SIGHUP, libc::SIGINT, libc::SIGTERM] {
+                libc::signal(sig, libc::SIG_IGN);
+            }
+            Ok(())
+        });
+    }
+    PortProcess::launch(command, Duration::ZERO)
+}
+
+/// Before BT-6719 the signal stayed pending (blocked) or was discarded
+/// (ignored), so the shell outlived its own `kill` and exited 0.
+#[test]
+#[cfg(unix)]
+fn a_child_inherits_no_blocked_or_ignored_termination_signal() {
+    for (name, number) in [
+        ("HUP", libc::SIGHUP),
+        ("INT", libc::SIGINT),
+        ("TERM", libc::SIGTERM),
+    ] {
+        let mut port = start_with_ignored_signals();
+        let script = format!("kill -{name} $$; echo survived");
+        port.send(&spawn(1, "/bin/sh", strs(&["-c", &script])));
+        let code = port.wait_for_exit(1);
+        assert_eq!(code, int_term(128 + number), "SIG{name}");
+        assert!(port.output("stdout", 1).is_empty(), "SIG{name}");
+    }
+}
+
+/// A shell and its background grandchild both die of the SIGTERM. Before
+/// BT-6719 they ran until the SIGKILL, [`KILL_GRACE`] later.
+#[test]
+#[cfg(unix)]
+fn closing_stops_a_child_and_its_grandchild_before_the_kill_grace() {
+    for kill_first in [true, false] {
+        let mut port = PortProcess::start();
+        let out = port.spawn_script("sleep 300 & echo $$ $!; echo ready; wait");
+        let pids: Vec<i32> = out
+            .lines()
+            .next()
+            .expect("pid line")
+            .split_whitespace()
+            .map(|p| p.parse().expect("pid"))
+            .collect();
+        assert_eq!(pids.len(), 2, "{out:?}");
+
+        let started = Instant::now();
+        if kill_first {
+            // `proc close` in Beamtalk: `kill`, then the port is closed.
+            port.send(&command("kill", 1, vec![]));
+        }
+        drop(port.commands.take());
+        // Time the processes, not the port's exit: it also waits for the
+        // orphaned grandchild to be reaped, which is up to the host's init.
+        for pid in pids {
+            support::wait_until_gone(pid);
+        }
+        let took = started.elapsed();
+        assert!(
+            took < KILL_GRACE * 3 / 4,
+            "kill_first={kill_first}: {took:?}"
+        );
+        port.close_and_wait();
+    }
+}
+
+/// The child's TERM handler runs, both on `kill` and when the port closes.
+#[test]
+#[cfg(unix)]
+fn a_childs_term_handler_runs_on_close() {
+    for kill_first in [true, false] {
+        let mut port = PortProcess::start();
+        // `read` waits in the shell itself: waiting for a foreground command
+        // would let `dash` unblock the signal and hide a blocked mask.
+        port.spawn_script("trap 'echo cleaned; exit 7' TERM; echo ready; read line");
+        if kill_first {
+            port.send(&command("kill", 1, vec![]));
+            assert_eq!(port.wait_for_exit(1), int_term(7));
+        }
+        port.close_and_wait();
+        let out = String::from_utf8_lossy(&port.output("stdout", 1)).into_owned();
+        assert!(out.contains("cleaned"), "kill_first={kill_first}: {out:?}");
+    }
+}
+
+/// A child that ignores SIGTERM is still killed with SIGKILL, on `kill` and on close.
+#[test]
+#[cfg(unix)]
+fn a_child_that_ignores_term_is_still_killed() {
+    for kill_first in [true, false] {
+        let mut port = PortProcess::start();
+        let out = port.spawn_script("trap '' TERM; echo $$; echo ready; exec sleep 300");
+        let pid: i32 = out.lines().next().expect("pid").parse().expect("pid");
+        if kill_first {
+            port.send(&command("kill", 1, vec![]));
+            assert_eq!(port.wait_for_exit(1), int_term(128 + libc::SIGKILL));
+        }
+        port.close_and_wait();
+        support::wait_until_gone(pid);
+    }
+}
+
+// ── BT-6730: spawn_clean ────────────────────────────────────────
+
+/// A `spawn_clean` command: `spawn`, but `env` is the whole environment.
+fn spawn_clean(child_id: i32, executable: &str, env: &[(&str, &str)]) -> Term {
+    let env: std::collections::HashMap<Term, Term> = env
+        .iter()
+        .map(|(k, v)| {
+            (
+                beamtalk_etf::binary(k.as_bytes()),
+                beamtalk_etf::binary(v.as_bytes()),
+            )
+        })
+        .collect();
+    let args = if cfg!(windows) {
+        strs(&["/c", "set"])
+    } else {
+        Vec::new()
+    };
+    let Term::Map(mut map) = spawn(child_id, executable, args) else {
+        unreachable!("spawn is a map")
+    };
+    map.map.insert(atom("command"), atom("spawn_clean"));
+    map.map
+        .insert(atom("env"), Term::from(eetf::Map::from(env)));
+    Term::from(map)
+}
+
+/// The port's own environment (which a plain `spawn` inherits) is not passed
+/// on, and the command is acknowledged before anything else about the child.
+#[test]
+#[cfg(unix)]
+fn a_clean_child_sees_exactly_the_given_variables() {
+    let mut command = Command::new(exec_binary());
+    command.env("BT_PARENT_MARKER", "secret");
+    let mut port = PortProcess::launch(command, Duration::ZERO);
+    port.send(&spawn_clean(1, "/usr/bin/env", &[("BT_ONLY", "1")]));
+    assert_eq!(port.wait_for_exit(1), int_term(0));
+    assert_eq!(port.output("stdout", 1), b"BT_ONLY=1\n");
+    assert!(
+        is_event(&port.seen[0], "spawn_accepted", 1),
+        "{:?}",
+        port.seen
+    );
+
+    port.send(&spawn(2, "/usr/bin/env", Vec::new()));
+    port.wait_for_exit(2);
+    let inherited = String::from_utf8(port.output("stdout", 2)).unwrap();
+    assert!(inherited.contains("BT_PARENT_MARKER=secret"), "{inherited}");
+}
+
+/// A bare name is still found without a `PATH`, in the system default one.
+#[test]
+#[cfg(unix)]
+fn a_clean_child_without_path_is_looked_up_in_the_default_path() {
+    let mut port = PortProcess::start();
+    port.send(&spawn_clean(1, "env", &[]));
+    assert_eq!(port.wait_for_exit(1), int_term(0));
+    assert!(port.output("stdout", 1).is_empty());
+}
+
+/// A clean spawn that fails is reported like any other failed spawn.
+#[test]
+#[cfg(unix)]
+fn a_failed_clean_spawn_is_answered_with_an_error_and_exit() {
+    let mut port = PortProcess::start();
+    port.send(&spawn_clean(1, "/no/such/executable", &[]));
+    port.wait_for("error event", |e| is_event(e, "error", 1));
+    assert_eq!(port.wait_for_exit(1), int_term(-1));
+}
+
+/// `cmd` adds a few variables of its own (`PROMPT`, `COMSPEC`, ...), so only
+/// check what came from where.
+#[test]
+#[cfg(windows)]
+fn a_clean_child_inherits_nothing_on_windows() {
+    let mut command = Command::new(exec_binary());
+    command.env("BT_PARENT_MARKER", "secret");
+    let mut port = PortProcess::launch(command, Duration::ZERO);
+    port.send(&spawn_clean(1, "cmd", &[("BT_ONLY", "1")]));
+    assert_eq!(port.wait_for_exit(1), int_term(0));
+    let out = String::from_utf8_lossy(&port.output("stdout", 1)).into_owned();
+    assert!(out.contains("BT_ONLY=1"), "{out}");
+    assert!(!out.contains("BT_PARENT_MARKER"), "{out}");
 }

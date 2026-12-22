@@ -439,7 +439,9 @@ defmodule BtAttachWeb.Live.MethodEditor do
 
   defp save_definition_eval(socket, tab, source, pid) do
     BtAttachWeb.Live.Dock.eval_async(
-      socket,
+      # BT-6777: the class's push can overtake this eval's result, so follow it
+      # from here (see `save_echo_announced/2`).
+      assign(socket, save_echo_pending: {:compiling, to_string(tab.class)}),
       pid,
       source,
       fn socket, result ->
@@ -453,7 +455,7 @@ defmodule BtAttachWeb.Live.MethodEditor do
               flush_error: nil,
               reload_warning: nil
             )
-            |> compile_clean(tab.id, source)
+            |> compile_clean(tab.id, source, echo_to_come?(socket))
             |> WorkspaceLive.assign_changes()
             # BT-2586/BT-2590: refresh the git panel when it is open AND
             # autoflush is on — only then did the save write through to disk.
@@ -463,22 +465,22 @@ defmodule BtAttachWeb.Live.MethodEditor do
             |> WorkspaceLive.maybe_refresh_git_after_save()
 
           {:error, _, _, _} = err ->
-            assign(socket, save_result: nil, save_error: FacadeError.render_eval_error(err))
+            definition_not_saved(socket, FacadeError.render_eval_error(err))
 
           {:error, _} = err ->
-            assign(socket, save_result: nil, save_error: FacadeError.render_eval_error(err))
+            definition_not_saved(socket, FacadeError.render_eval_error(err))
         end
       end,
       fn socket, message ->
         # BT-5189: refused, dropped from the queue, or its task died — say so
         # where the compile result would have landed.
-        assign(socket,
-          save_result: nil,
-          save_error: "Compiling #{tab.class} did not complete: #{message}"
-        )
+        definition_not_saved(socket, "Compiling #{tab.class} did not complete: #{message}")
       end
     )
   end
+
+  defp definition_not_saved(socket, error),
+    do: assign(socket, save_result: nil, save_error: error, save_echo_pending: false)
 
   # BT-2670: save (edit → compile → reload → write-back) the active native
   # tab's `.erl`. The save is only honoured for an editable `:native` tab —
@@ -1315,13 +1317,14 @@ defmodule BtAttachWeb.Live.MethodEditor do
   # source against it; only differ when they actually differ. With no
   # known disk body (`nil` — a runtime-only or already-diverged method) we
   # conservatively flag, matching the prior behaviour.
-  defp compile_clean(socket, nil, _source), do: socket
+  defp compile_clean(socket, tab_id, source, echo_to_come? \\ true)
+  defp compile_clean(socket, nil, _source, _echo_to_come?), do: socket
   # `""` is the empty-state hidden form's `tab=""` sentinel (no tab to
   # re-base); short-circuit to a no-op rather than try to look up a tab by
   # an empty id.
-  defp compile_clean(socket, "", _source), do: socket
+  defp compile_clean(socket, "", _source, _echo_to_come?), do: socket
 
-  defp compile_clean(socket, tab_id, source) do
+  defp compile_clean(socket, tab_id, source, echo_to_come?) do
     socket
     |> update_active_tab_by_id(tab_id, fn tab ->
       %{
@@ -1341,7 +1344,48 @@ defmodule BtAttachWeb.Live.MethodEditor do
     # comparing the tab's re-read body isn't a reliable enough signal on
     # its own (it's blind for `:def` tabs, whose editable body a push
     # refresh never re-reads at all).
-    |> assign(:save_echo_pending, true)
+    |> assign(:save_echo_pending, echo_to_come?)
+  end
+
+  # `:save_echo_pending` follows the refresh a save causes itself (its echo):
+  #
+  #   * `false` — none is expected: the next refresh clears the save banner.
+  #   * `true` — the next refresh is taken for the echo and keeps the banner.
+  #   * `{:compiling, class}` / `{:announced, class}` — a definition of `class`
+  #     compiles off this process (`save_definition_eval/4`), and the push of its
+  #     class has not / has arrived. Its refresh can run before the result is
+  #     folded; the echo is then over and the save must not wait for another
+  #     (BT-6777).
+  #
+  # Every other save finishes inside its own event handler, before its push can be
+  # handled.
+  defp echo_to_come?(socket), do: socket.assigns.save_echo_pending != false
+
+  @doc """
+  Note that `class` was loaded or removed (`WorkspaceLive`'s class-lifecycle push).
+  """
+  def save_echo_announced(socket, class) do
+    case socket.assigns.save_echo_pending do
+      {:compiling, compiling} ->
+        if to_string(class) == compiling,
+          do: assign(socket, :save_echo_pending, {:announced, compiling}),
+          else: socket
+
+      _ ->
+        socket
+    end
+  end
+
+  @doc """
+  Note that the coalesced source refresh ran (`WorkspaceLive`'s `:do_source_refresh`):
+  the echo it may have been is over. A save whose class was not announced yet still
+  expects its own.
+  """
+  def save_echo_refreshed(socket) do
+    case socket.assigns.save_echo_pending do
+      {:compiling, _class} -> socket
+      _ -> assign(socket, :save_echo_pending, false)
+    end
   end
 
   # Whether a just-compiled `:method` body diverges from its on-disk

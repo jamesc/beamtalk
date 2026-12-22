@@ -21,7 +21,7 @@ use super::gen_server::extract_package_from_module_name;
 use super::value_accessors::has_opaque_native_representation;
 use super::{CodeGenContext, CoreErlangGenerator};
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::{Document, INDENT, leaf, line, nest};
+use beamtalk_cerl_doc::{Document, INDENT, form, leaf, line, nest};
 use beamtalk_core::ast::{
     ClassDefinition, Expression, Literal, MessageSelector, MethodDefinition, Module,
     ParameterDefinition, ProtocolMethodSignature, TypeAnnotation, WellKnownSelector,
@@ -155,20 +155,20 @@ impl CoreErlangGenerator {
             // Method source
             let method_source_doc = Self::build_selector_map(&instance_methods, |m| {
                 let source_str = self.extract_method_source(class.name.name.as_str(), false, m);
-                leaf::binary_lit(&source_str)
+                leaf::embedded_text(&source_str)
             });
 
             // Method display signatures for :help command
             let method_sigs_doc = Self::build_selector_map(&instance_methods, |m| {
                 let sig_str = unparse_method_display_signature(m);
-                leaf::binary_lit(&sig_str)
+                leaf::embedded_text(&sig_str)
             });
 
             // Class-side method display signatures for :help command
             let class_method_refs: Vec<_> = class.class_methods.iter().collect();
             let class_method_sigs_doc = Self::build_selector_map(&class_method_refs, |m| {
                 let sig_str = unparse_method_display_signature(m);
-                leaf::binary_lit(&sig_str)
+                leaf::embedded_text(&sig_str)
             });
 
             // Class-side method source — mirrors method_source for the
@@ -176,7 +176,7 @@ impl CoreErlangGenerator {
             // `referencesTo:` / `methodsMatching:` to scan class-side bodies.
             let class_method_source_doc = Self::build_selector_map(&class_method_refs, |m| {
                 let source_str = self.extract_method_source(class.name.name.as_str(), true, m);
-                leaf::binary_lit(&source_str)
+                leaf::embedded_text(&source_str)
             });
 
             // ADR 0087 Phase 2: Per-method cross-reference index baked
@@ -191,7 +191,7 @@ impl CoreErlangGenerator {
 
             // Class-level doc comment
             let class_doc_value: Document<'static> = if let Some(ref doc) = class.doc_comment {
-                leaf::binary_lit(strip_skip_markers(doc))
+                leaf::embedded_text(strip_skip_markers(doc))
             } else {
                 Document::Str("'none'")
             };
@@ -200,7 +200,7 @@ impl CoreErlangGenerator {
             let method_docs_doc = Self::build_selector_map_filtered(&instance_methods, |m| {
                 m.doc_comment
                     .as_ref()
-                    .map(|doc| leaf::binary_lit(strip_skip_markers(doc)))
+                    .map(|doc| leaf::embedded_text(strip_skip_markers(doc)))
             });
 
             // Class method doc comments
@@ -208,7 +208,7 @@ impl CoreErlangGenerator {
                 Self::build_selector_map_filtered(&class_method_refs, |m| {
                     m.doc_comment
                         .as_ref()
-                        .map(|doc| leaf::binary_lit(strip_skip_markers(doc)))
+                        .map(|doc| leaf::embedded_text(strip_skip_markers(doc)))
                 });
 
             // Value-type auto-accessors (slot getters, `with*:` copy-
@@ -756,7 +756,7 @@ impl CoreErlangGenerator {
                             .doc_comment
                             .as_ref()
                             .map_or(Document::Str(", 'doc' => 'none'"), |d| {
-                                docvec![", 'doc' => ", leaf::binary_lit(d)]
+                                docvec![", 'doc' => ", leaf::embedded_text(d)]
                             });
                         build_method_map_entry(
                             &m.selector,
@@ -764,7 +764,7 @@ impl CoreErlangGenerator {
                             &m.return_type,
                             docvec![
                                 ", 'source' => ",
-                                leaf::binary_lit(self.as_written_method_source(m)),
+                                leaf::embedded_text(self.as_written_method_source(m)),
                                 doc_field,
                             ],
                         )
@@ -791,7 +791,7 @@ impl CoreErlangGenerator {
 
             // Build doc value — propagate doc comments to runtime for protocol class objects
             let doc_doc: Document<'static> = if let Some(ref doc) = protocol.doc_comment {
-                leaf::binary_lit(strip_skip_markers(doc))
+                leaf::embedded_text(strip_skip_markers(doc))
             } else {
                 Document::Str("'none'")
             };
@@ -800,21 +800,19 @@ impl CoreErlangGenerator {
                 "\nlet <_ProtoReg_",
                 leaf::var(name.clone()),
                 "> = call 'beamtalk_protocol_registry':'register_protocol'(",
-                "~{'name' => ",
-                leaf::atom(name),
-                ", 'module' => ",
-                leaf::atom(self.module_name.to_string()),
-                ", 'required_methods' => ",
-                methods_doc,
-                ", 'required_class_methods' => ",
-                class_methods_doc,
-                ", 'provided_methods' => ",
-                provided_methods_doc,
-                ", 'type_params' => ",
-                type_params_doc,
-                ", 'doc' => ",
-                doc_doc,
-                "}~) in",
+                form::map_literal([
+                    (leaf::atom("name"), leaf::atom(name)),
+                    (
+                        leaf::atom("module"),
+                        leaf::atom(self.module_name.to_string())
+                    ),
+                    (leaf::atom("required_methods"), methods_doc),
+                    (leaf::atom("required_class_methods"), class_methods_doc),
+                    (leaf::atom("provided_methods"), provided_methods_doc),
+                    (leaf::atom("type_params"), type_params_doc),
+                    (leaf::atom("doc"), doc_doc),
+                ]),
+                ") in",
             ]);
         }
 

@@ -1624,6 +1624,7 @@ Value subclass: Version
                     primitive: None,
                     constant_value: None,
                     answers_receiver: false,
+                    is_abstract: false,
                     param_names: vec![],
                     unchecked_params: std::collections::BTreeSet::new(),
                 }],

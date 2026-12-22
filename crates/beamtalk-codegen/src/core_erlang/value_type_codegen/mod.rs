@@ -26,11 +26,13 @@ use super::module_shell::core_module;
 use super::spec_codegen;
 use super::threaded_ir::{ThreadedStmt, ValueRef, VersionPrefix};
 use super::util::ClassIdentity;
-use super::value_accessors::{AutoSlotMethods, has_opaque_native_representation};
+use super::value_accessors::{
+    AutoSlotMethods, KeywordInheritance, has_opaque_native_representation,
+};
 use super::{CodeGenContext, CodeGenError, CoreErlangGenerator, Result};
 use crate::core_erlang::sentinel_tags;
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::{Document, INDENT, concat, join, leaf, line, nest};
+use beamtalk_cerl_doc::{Document, INDENT, concat, form, join, leaf, line, nest};
 use beamtalk_core::ast::{ClassDefinition, ClassKind, Module, TypeAnnotation};
 
 /// Classification of how a value-type method body expression should be handled
@@ -218,7 +220,7 @@ const MAX_HINTED_CONSTRUCTORS: usize = 6;
 fn type_mentions_class(annotation: &TypeAnnotation, class_name: &str) -> bool {
     match annotation {
         TypeAnnotation::Simple(id) => id.name == class_name,
-        TypeAnnotation::SelfType { .. } => true,
+        TypeAnnotation::SelfType { .. } | TypeAnnotation::SelfApplied { .. } => true,
         TypeAnnotation::Generic {
             base, parameters, ..
         } => {
@@ -411,11 +413,19 @@ impl CoreErlangGenerator {
         docs.push(Document::Str("\n"));
 
         // Auto-generate keyword constructor for Value subclass:
-        // Value sub-subclasses delegate to new: to include inherited fields.
-        let is_sub_subclass = class.class_kind == ClassKind::Value && {
-            let sc = class.superclass_name();
-            sc != "Value" && sc != "none"
-        };
+        // a sub-subclass also has inherited fields to fill in.
+        let inheritance = self.value_parent_module(class).map(|module| {
+            if has_explicit_class_new {
+                KeywordInheritance::OwnNew {
+                    module: self.module_name.to_string(),
+                }
+            } else {
+                KeywordInheritance::Parent {
+                    module,
+                    fields: self.known_fields_of(class.superclass_name()),
+                }
+            }
+        });
         if let Some(ref auto) = auto_methods
             && let Some(ref kw_sel) = auto.keyword_constructor
         {
@@ -428,8 +438,7 @@ impl CoreErlangGenerator {
                 &class_name_for_kw,
                 kw_sel,
                 &slots,
-                is_sub_subclass,
-                &self.module_name,
+                inheritance.as_ref(),
             ));
             docs.push(Document::Str("\n"));
         }
@@ -603,6 +612,28 @@ impl CoreErlangGenerator {
         ]
     }
 
+    /// The module of the parent whose `new/0` supplies `class`'s inherited
+    /// fields: `Some` for a Value class whose superclass is not `Value` itself.
+    /// Object subclasses don't chain.
+    fn value_parent_module(&self, class: &ClassDefinition) -> Option<String> {
+        let superclass = class.superclass_name();
+        if class.class_kind != ClassKind::Value || superclass == "Value" {
+            return None;
+        }
+        self.superclass_module_name(superclass)
+    }
+
+    /// Every field of `class_name`, inherited ones included, as far as this
+    /// compilation knows them; `None` when the class itself is unknown. A list
+    /// that is wrong at run time only costs the merge
+    /// ([`Self::inheriting_instance_doc`] checks it).
+    fn known_fields_of(&self, class_name: &str) -> Option<Vec<String>> {
+        let hierarchy = self.class_hierarchy.as_ref()?;
+        hierarchy.get_class(class_name)?;
+        let fields = hierarchy.all_state(class_name);
+        Some(fields.iter().map(ToString::to_string).collect())
+    }
+
     /// Generates the `new/0` function for a value type.
     ///
     /// - Non-instantiable primitives (Integer, String, etc.): raises `instantiation_error`
@@ -626,39 +657,28 @@ impl CoreErlangGenerator {
         // chain to the parent's new/0 and merge own fields on top.  This ensures
         // inherited fields are included in the default instance map.
         // Only applies to ClassKind::Value — Object subclasses don't chain.
-        let superclass_name = class.superclass_name();
-        if class.class_kind == ClassKind::Value
-            && superclass_name != "Value"
-            && superclass_name != "none"
-            && let Some(super_mod) = self.superclass_module_name(superclass_name)
-        {
-            let mut own_field_parts: Vec<Document<'static>> = Vec::new();
-            own_field_parts.push(docvec![
-                leaf::atom(sentinel_tags::CLASS_TAG),
-                " => ",
-                leaf::atom(class_name.clone()),
-            ]);
+        if let Some(super_mod) = self.value_parent_module(class) {
             // BT-4591: defaults that run code are bound in source order.
             let states: Vec<&beamtalk_core::ast::StateDeclaration> = class.state.iter().collect();
             let (prelude, values) = self.thread_default_values(&states)?;
-            for (field, default_code) in class.state.iter().zip(values) {
-                own_field_parts.push(docvec![
-                    leaf::atom(field.name.name.clone()),
-                    " => ",
-                    default_code,
-                ]);
+            // `inheriting_instance_doc` uses each value twice, so bind them.
+            let mut bindings: Vec<Document<'static>> = Vec::new();
+            let mut own: Vec<(String, Document<'static>)> = Vec::new();
+            for (i, (field, default_code)) in class.state.iter().zip(values).enumerate() {
+                let mut var = String::from("OwnDefault");
+                let _ = write!(&mut var, "{i}");
+                bindings.push(form::let_prefix(leaf::var(var.clone()), default_code));
+                own.push((field.name.name.to_string(), leaf::var(var)));
             }
+            let inherited = self.known_fields_of(class.superclass_name());
             return Ok(docvec![
-                "'new'/0 = fun () ->\n",
-                "    let ParentState = call ",
-                leaf::atom(super_mod),
-                ":'new'() in\n",
-                "    ",
+                "'new'/0 = fun () ->\n    ",
+                form::let_header(leaf::var("ParentState"), form::call(super_mod, "new", [])),
+                "\n    ",
                 prelude,
-                "call 'maps':'merge'(ParentState, ~{",
-                join(own_field_parts, &Document::Str(", ")),
-                "}~)\n",
-                "\n",
+                concat(bindings),
+                Self::inheriting_instance_doc(&class_name, inherited.as_deref(), &own),
+                "\n\n",
             ]);
         }
 

@@ -17,14 +17,17 @@ use super::value_type_codegen::VtBodyExprKind;
 use super::{CodeGenContext, CodeGenError, CoreErlangGenerator, Result, threaded_ir};
 use crate::core_erlang::carrier::Lowered;
 use beamtalk_cerl_doc::docvec;
+use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf::fname;
 use beamtalk_cerl_doc::{Document, INDENT, leaf, line, nest};
 use beamtalk_core::ast::{
-    Block, ClassDefinition, Expression, Identifier, Literal, MapPair, MessageSelector,
-    MethodDefinition, ParameterDefinition,
+    Block, BuilderCascade, CascadeMessage, ClassDefinition, Expression, Identifier, Literal,
+    MapPair, MessageSelector, MethodDefinition, ParameterDefinition,
 };
+use beamtalk_core::ast_walker::walk_expression;
 use beamtalk_core::semantic_analysis::InferredType;
 use beamtalk_core::semantic_analysis::type_checker::ffi_annotation_type;
+use beamtalk_core::source_analysis::Span;
 
 /// The function `error_handler` calls on a miss in a module that exports it
 /// (ADR 0166 §6a). Every class module exports it.
@@ -200,6 +203,40 @@ impl CoreErlangGenerator {
         ]
     }
 
+    /// Records the instance-method blocks of a `ClassBuilder` construction
+    /// cascade so `super` in them starts above the built class.
+    ///
+    /// A `super` in such a block of a class whose `name:` is computed has no
+    /// class to start above at compile time, and is an error.
+    pub(in crate::core_erlang) fn register_builder_instance_blocks(
+        &mut self,
+        receiver: &Expression,
+        messages: &[CascadeMessage],
+    ) -> Result<()> {
+        let Some(cascade) = BuilderCascade::read(receiver, messages) else {
+            return Ok(());
+        };
+        let blocks = cascade.instance_method_blocks;
+        let Some(class_name) = cascade.class_name else {
+            for block in blocks {
+                if let Some(span) = own_super_span(block) {
+                    return Err(CodeGenError::UnsupportedFeature {
+                        feature: "`super` in a ClassBuilder instance-method block needs a \
+                                  literal `name:` symbol in the same cascade"
+                            .to_string(),
+                        span: Some(span),
+                    });
+                }
+            }
+            return Ok(());
+        };
+        for block in blocks {
+            self.builder_instance_blocks
+                .insert(block.span, class_name.clone());
+        }
+        Ok(())
+    }
+
     /// ADR 0084: Lower the `classMethods:` argument of a programmatic
     /// `ClassBuilder` cascade — a map literal whose values are class-method block
     /// literals — into a Core Erlang map whose values are class-method funs.
@@ -220,7 +257,7 @@ impl CoreErlangGenerator {
         docs: &mut Vec<super::threaded_ir::ThreadedStmt>,
     ) -> Result<Document<'static>> {
         if pairs.is_empty() {
-            return Ok(Document::Str("~{}~"));
+            return Ok(form::map_literal([]));
         }
 
         // BT-3777: the builder class-method context is entered per literal-block
@@ -272,22 +309,17 @@ impl CoreErlangGenerator {
         let missing_split =
             || CodeGenError::Internal("classMethods: map entry lost a hoisted operand".to_string());
 
-        let mut parts: Vec<Document<'static>> = vec![Document::Str("~{ ")];
-        for (i, inline_key) in inline_keys.into_iter().enumerate() {
-            if i > 0 {
-                parts.push(Document::Str(", "));
-            }
+        let mut entries: Vec<(Document<'static>, Document<'static>)> =
+            Vec::with_capacity(inline_keys.len());
+        for inline_key in inline_keys {
             let key_doc = match inline_key {
                 Some(doc) => doc,
                 None => hoisted.next().ok_or_else(missing_split)?,
             };
             let val_doc = hoisted.next().ok_or_else(missing_split)?;
-            parts.push(key_doc);
-            parts.push(Document::Str(" => "));
-            parts.push(val_doc);
+            entries.push((key_doc, val_doc));
         }
-        parts.push(Document::Str(" }~"));
-        Ok(Document::Vec(parts))
+        Ok(form::map_literal(entries))
     }
 
     /// Lower the block argument of an incremental
@@ -332,7 +364,7 @@ impl CoreErlangGenerator {
         class_name: &str,
     ) -> Result<Document<'static>> {
         if let Expression::Literal(Literal::Symbol(sym), _) = key
-            && let Some(selector) = super::class_builder_source::selector_from_symbol(sym)
+            && let Some(selector) = MessageSelector::from_symbol(sym)
             && let Expression::Block(block) = value
         {
             // A class-method block declares `self` plus one parameter per
@@ -850,4 +882,39 @@ impl CoreErlangGenerator {
         }
         Ok(Document::Nil)
     }
+}
+
+/// The first `super` in a method block's body that belongs to that block's
+/// builder: one inside a method block of a nested builder cascade with a literal
+/// `name:` belongs to the nested class. One elsewhere in that cascade (its
+/// receiver, a `superclass:` argument) is still this block's.
+fn own_super_span(block: &Block) -> Option<Span> {
+    let mut nested: Vec<Span> = Vec::new();
+    let mut supers: Vec<Span> = Vec::new();
+    for stmt in &block.body {
+        walk_expression(&stmt.expression, &mut |expr| match expr {
+            Expression::Super(span) => supers.push(*span),
+            Expression::Cascade {
+                receiver, messages, ..
+            } => {
+                if let Some(cascade) = BuilderCascade::read(receiver, messages)
+                    && cascade.class_name.is_some()
+                {
+                    nested.extend(
+                        cascade
+                            .instance_method_blocks
+                            .iter()
+                            .chain(&cascade.class_method_blocks)
+                            .map(|b| b.span),
+                    );
+                }
+            }
+            _ => {}
+        });
+    }
+    supers.into_iter().find(|s| {
+        !nested
+            .iter()
+            .any(|n| n.start() <= s.start() && s.end() <= n.end())
+    })
 }

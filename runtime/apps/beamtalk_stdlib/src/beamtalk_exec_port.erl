@@ -23,6 +23,8 @@ Commands (BEAM → binary) — ETF maps:
 ```
 #{command => spawn,       child_id => N, executable => Bin, args => [Bin],
                           env => #{Bin => Bin}, dir => Bin}
+#{command => spawn_clean, ...}              %% as spawn, but env is the whole
+                                            %% environment (nothing inherited)
 #{command => kill,        child_id => N}
 #{command => write_stdin, child_id => N, data => Bin}
 #{command => close_stdin, child_id => N}   %% accepted by the binary; no Erlang caller
@@ -31,6 +33,7 @@ Commands (BEAM → binary) — ETF maps:
 Events (binary → BEAM) — ETF tuples on the port:
 ```
 {Port, {data, Bin}}  where binary_to_term(Bin) is one of:
+  {spawn_accepted, ChildId}          %% spawn_clean only, sent first
   {stdout, ChildId, Data}
   {stderr, ChildId, Data}
   {exit,   ChildId, ExitCode}
@@ -128,13 +131,20 @@ Spawn a subprocess through the exec port with optional env/dir.
 
 `Options` may contain:
   `env => #{binary() => binary()}` — extra environment variables
+  `clean_env => #{binary() => binary()}` — the whole environment of a child
+                                     that inherits nothing (`spawn_clean`);
+                                     used instead of `env`
   `dir => binary()`                — working directory
 """.
 -spec spawn_child(port(), non_neg_integer(), binary(), [binary()], map()) -> true.
 spawn_child(Port, ChildId, Executable, Args, Options) ->
-    Env = maps:get(env, Options, #{}),
+    {Command, Env} =
+        case Options of
+            #{clean_env := CleanEnv} -> {spawn_clean, CleanEnv};
+            _ -> {spawn, maps:get(env, Options, #{})}
+        end,
     Base = #{
-        command => spawn,
+        command => Command,
         child_id => ChildId,
         executable => Executable,
         args => Args,

@@ -1,0 +1,24 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6635: a Collection whose `species` answers `Collection`, which has no
+// builder (`Collection class withAll:` is `self subclassResponsibility`). It
+// defines its own `class withAll:`, so it compiles without the
+// inherited-abstract-method warning, but `collect:`, `select:` and `reject:`
+// reach the abstract builder at run time. Driven by collection_with_all_test.bt.
+
+Collection subclass: AbstractSpeciesCollection
+  field: items :: List = #()
+
+  class withAll: list :: List -> AbstractSpeciesCollection =>
+    self new: #{#items => list}
+
+  size -> Integer => self.items size
+
+  do: block :: Block -> Nil =>
+    self.items do: block
+    nil
+
+  species -> Collection class => Collection
+
+  printString -> String => "AbstractSpeciesCollection"

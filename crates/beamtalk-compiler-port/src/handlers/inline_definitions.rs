@@ -111,11 +111,16 @@ pub(crate) fn handle_inline_class_definition(
         .collect();
     let trailing_assignments: Vec<Option<&str>> =
         trailing_assignments.iter().map(Option::as_deref).collect();
-    let trailing_exprs: Vec<_> = module
+    let mut trailing_exprs: Vec<_> = module
         .expressions
         .iter()
         .map(|s| s.expression.clone())
         .collect();
+    // BT-6640: the ordinary-send marks of the analysis, when there is one (see
+    // `handle_compile_expression`).
+    if let Some(a) = analysis.as_ref() {
+        beamtalk_core::semantic_analysis::copy_ordinary_send_marks(&a.module, &mut trailing_exprs);
+    }
     let trailing_classes = analysis.as_ref().map(|a| {
         super::expression::statement_classes_before_early_return(
             module,
@@ -290,6 +295,7 @@ pub(crate) fn handle_inline_protocol_definition(
 pub(crate) fn handle_inline_type_alias_definition(
     module: &beamtalk_core::ast::Module,
     warnings: &[Warning],
+    registry: &beamtalk_core::semantic_analysis::AliasRegistry,
 ) -> Term {
     if module.type_aliases.len() > 1 {
         return error_response(&[
@@ -314,6 +320,9 @@ pub(crate) fn handle_inline_type_alias_definition(
         &params,
         &expansion,
         alias.doc_comment.as_deref(),
+        // ADR 0164: decided over the registry this turn's analysis built, which
+        // carries the aliases of earlier turns, so a cycle through them counts.
+        registry.is_recursive(&alias.name.name),
         warnings,
     )
 }

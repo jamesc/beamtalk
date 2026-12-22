@@ -23,6 +23,10 @@ beamtalk_error records.
 | `readBinary:`                | Read entire file as raw binary         |
 | `writeBinary:contents:`      | Write binary data to file              |
 | `appendBinary:contents:`     | Append binary data to file             |
+| `isSymlink:`                 | Is the path a symbolic link            |
+| `readLink:`                  | Target of a symbolic link              |
+| `entryType:`                 | Type of an entry, links not followed   |
+| `info:`                      | Type, size, executable-file flag       |
 | `lines:`                     | Lazy Stream of lines (constant memory) |
 | `open:do:`                   | Block-scoped read handle, auto-closed  |
 | `open:mode:`                 | Open a FileHandle the caller closes    |
@@ -38,6 +42,12 @@ File writeAll: 'output.txt' contents: 'hello world'
 File open: 'data.csv' do: [:handle | handle lines take: 10]
 File open: 'log.etf' mode: #append do: [:h | h write: record. h sync]
 ```
+
+## Paths
+
+A path goes to `file` as the UTF-8 bytes it is, never as a charlist, so it
+names the same file whatever the VM's file name encoding (`LANG=C` boots it in
+`latin1` mode).
 
 ## Security
 
@@ -56,6 +66,10 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
     open/3,
     isDirectory/1,
     isFile/1,
+    isSymlink/1,
+    readLink/1,
+    entryType/1,
+    info/1,
     mkdir/1,
     mkdirAll/1,
     listDirectory/1,
@@ -75,7 +89,7 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
 -type file_handle() :: beamtalk_file_handle:t().
 -export_type([file_handle/0]).
 %% How `do_open/4` performs the underlying `file:open/2` (see `open_for_owner/3`).
--type open_fun() :: fun((string(), [file:mode()]) -> {ok, pid()} | {error, term()}).
+-type open_fun() :: fun((binary(), [file:mode()]) -> {ok, pid()} | {error, term()}).
 
 -ifdef(TEST).
 %% Expose the posix-failure classifier for EUnit (BT-3970): `eacces` cannot be
@@ -91,6 +105,7 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
 
 -define(PATH_HINT, <<"Path must be a String">>).
+-define(S_IXUSR, 8#100).
 
 %%% ============================================================================
 %%% Public API (called directly by codegen)
@@ -115,7 +130,7 @@ Result error map if the file cannot be read.
 -spec readAll(beamtalk_string:t() | binary()) -> beamtalk_result:t().
 readAll(Path0) ->
     Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'readAll:', ?PATH_HINT),
-    case file:read_file(unicode:characters_to_list(Path)) of
+    case file:read_file(Path) of
         {ok, Contents} ->
             %% BT-4170: this is File's native text boundary — contents are
             %% only a String when valid UTF-8 (else `Result error:`, like
@@ -178,7 +193,7 @@ does not assume the contents are a UTF-8 string.
 -spec readBinary(beamtalk_string:t() | binary()) -> beamtalk_result:t().
 readBinary(Path0) ->
     Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'readBinary:', ?PATH_HINT),
-    case file:read_file(unicode:characters_to_list(Path)) of
+    case file:read_file(Path) of
         {ok, Contents} ->
             beamtalk_result:from_tagged_tuple({ok, Contents});
         {error, Reason} ->
@@ -250,11 +265,9 @@ a File error result for `Selector`.
 """.
 -spec write_with_mode(atom(), binary(), iodata(), [file:mode()]) -> beamtalk_result:t().
 write_with_mode(Selector, Path, Contents, Modes) ->
-    PathStr = unicode:characters_to_list(Path),
-    Dir = filename:dirname(PathStr),
-    case filelib:ensure_dir(filename:join(Dir, "dummy")) of
+    case filelib:ensure_dir(Path) of
         ok ->
-            case file:write_file(PathStr, Contents, Modes) of
+            case file:write_file(Path, Contents, Modes) of
                 ok ->
                     beamtalk_result:from_tagged_tuple({ok, nil});
                 {error, Reason} ->
@@ -286,7 +299,7 @@ process that created them (BEAM file handles are process-local).
 -spec lines(beamtalk_string:t() | binary()) -> beamtalk_result:t().
 lines(Path0) ->
     Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'lines:', ?PATH_HINT),
-    case open_read(unicode:characters_to_list(Path)) of
+    case open_read(Path) of
         {ok, Fd} ->
             beamtalk_result:from_tagged_tuple({ok, make_line_stream(Fd, Path)});
         {error, Reason} ->
@@ -314,7 +327,7 @@ Returns a Result ok map with the result of the block.
 
 -spec open_do(binary(), fun((map()) -> term())) -> beamtalk_result:t().
 open_do(Path, Block) ->
-    case open_read(unicode:characters_to_list(Path)) of
+    case open_read(Path) of
         {ok, Fd} ->
             Handle = beamtalk_file_handle:new(Fd, read, Path),
             try
@@ -340,11 +353,11 @@ request before returning (BT-6643). Everything else is a binary
 `file:open/2` descriptor. Both are processes that close when the caller
 exits, and both speak the I/O protocol `file:read_line/1` uses.
 """.
--spec open_read(string()) -> {ok, pid()} | {error, term()}.
-open_read(PathStr) ->
-    case beamtalk_file_stream_reader:wants_stream_reader(PathStr) of
-        true -> beamtalk_file_stream_reader:open(PathStr);
-        false -> file:open(PathStr, [read, binary])
+-spec open_read(binary()) -> {ok, pid()} | {error, term()}.
+open_read(Path) ->
+    case beamtalk_file_stream_reader:wants_stream_reader(Path) of
+        true -> beamtalk_file_stream_reader:open(Path);
+        false -> file:open(Path, [read, binary])
     end.
 
 %%% ============================================================================
@@ -388,7 +401,7 @@ Returns a Result ok map holding the handle, or a Result error map.
 -spec open_mode(binary(), atom()) -> beamtalk_result:t().
 open_mode(Path, Mode) ->
     Owner = resolve_owner(),
-    Open = fun(PathStr, Options) -> open_for_owner(PathStr, Options, Owner) end,
+    Open = fun(P, Options) -> open_for_owner(P, Options, Owner) end,
     case do_open(Path, Mode, 'open:mode:', Open) of
         {ok, Handle} ->
             beamtalk_file_handle_registry:register(Handle, Owner),
@@ -541,10 +554,9 @@ lifetime rather than the running process's.
 do_open(Path, Mode, Selector, Open) ->
     case mode_options(Mode) of
         {ok, Options} ->
-            PathStr = unicode:characters_to_list(Path),
-            case ensure_parent_dir(Mode, PathStr) of
+            case ensure_parent_dir(Mode, Path) of
                 ok ->
-                    case check_regular(PathStr, Selector, Path) of
+                    case check_regular(Selector, Path) of
                         ok ->
                             %% Do NOT add `raw` to Options. A raw descriptor may
                             %% only be used by the process that opened it, and
@@ -552,7 +564,7 @@ do_open(Path, Mode, Selector, Open) ->
                             %% File class process — every handle it hands back
                             %% would fail with not_on_controlling_process.
                             %% See mode_options/1.
-                            case Open(PathStr, Options) of
+                            case Open(Path, Options) of
                                 {ok, Fd} ->
                                     {ok, beamtalk_file_handle:new(Fd, Mode, Path)};
                                 {error, Reason} ->
@@ -604,14 +616,14 @@ goes down. Its exit closes the descriptor if it is still open.
 descriptor never dies *earlier* than its owner, nor outlives it if the
 registry has restarted and lost track of it.
 """.
--spec open_for_owner(string(), [file:mode()], pid()) -> {ok, pid()} | {error, term()}.
-open_for_owner(PathStr, Options, Owner) when Owner =:= self() ->
-    file:open(PathStr, Options);
-open_for_owner(PathStr, Options, Owner) ->
+-spec open_for_owner(binary(), [file:mode()], pid()) -> {ok, pid()} | {error, term()}.
+open_for_owner(Path, Options, Owner) when Owner =:= self() ->
+    file:open(Path, Options);
+open_for_owner(Path, Options, Owner) ->
     Caller = self(),
     Ref = make_ref(),
     {Holder, HolderMon} = spawn_monitor(fun() ->
-        hold_descriptor(Caller, Ref, PathStr, Options, Owner)
+        hold_descriptor(Caller, Ref, Path, Options, Owner)
     end),
     receive
         {Ref, Result} ->
@@ -622,10 +634,10 @@ open_for_owner(PathStr, Options, Owner) ->
     end.
 
 -doc "Body of the `open_for_owner/3` holder process.".
--spec hold_descriptor(pid(), reference(), string(), [file:mode()], pid()) -> ok.
-hold_descriptor(Caller, Ref, PathStr, Options, Owner) ->
+-spec hold_descriptor(pid(), reference(), binary(), [file:mode()], pid()) -> ok.
+hold_descriptor(Caller, Ref, Path, Options, Owner) ->
     OwnerMon = erlang:monitor(process, Owner),
-    case file:open(PathStr, Options) of
+    case file:open(Path, Options) of
         {ok, Fd} ->
             FdMon = erlang:monitor(process, Fd),
             Caller ! {Ref, {ok, Fd}},
@@ -667,12 +679,12 @@ wrong.
 
 A path that does not exist yet is fine: the write-capable modes create it.
 """.
--spec check_regular(string(), atom(), binary()) -> ok | {error, beamtalk_error:error()}.
-check_regular(PathStr, Selector, Path) ->
+-spec check_regular(atom(), binary()) -> ok | {error, beamtalk_error:error()}.
+check_regular(Selector, Path) ->
     %% read_file_info/1 follows symlinks, so a link to a regular file still opens
     %% and a link to a FIFO or device is refused. Not filelib:is_file/1: that is
     %% false for a FIFO or device, so it would let them through.
-    case file:read_file_info(PathStr) of
+    case file:read_file_info(Path) of
         {ok, #file_info{type = regular}} ->
             ok;
         {error, _} ->
@@ -696,13 +708,13 @@ check_regular(PathStr, Selector, Path) ->
     end.
 
 -doc "Create missing parent directories for write-capable modes only.".
--spec ensure_parent_dir(atom(), string()) -> ok | {error, term()}.
-ensure_parent_dir(read, _PathStr) ->
+-spec ensure_parent_dir(atom(), binary()) -> ok | {error, term()}.
+ensure_parent_dir(read, _Path) ->
     ok;
-ensure_parent_dir(_Mode, PathStr) ->
+ensure_parent_dir(_Mode, Path) ->
     %% ensure_dir/1 creates the directories the *named file* sits in, and does
     %% not create the file itself — no need to join a placeholder onto dirname.
-    filelib:ensure_dir(PathStr).
+    filelib:ensure_dir(Path).
 
 -doc """
 Build the structured error for a failed OTP file operation (BT-3970).
@@ -784,7 +796,7 @@ Does not raise errors (returns false for non-existent paths or non-binary input)
 """.
 -spec isDirectory(beamtalk_string:t() | binary()) -> boolean().
 isDirectory({beamtalk_string, Path}) when is_binary(Path) ->
-    filelib:is_dir(unicode:characters_to_list(Path));
+    filelib:is_dir(Path);
 isDirectory(Path) when is_binary(Path) -> isDirectory({beamtalk_string, Path});
 isDirectory(_) ->
     false.
@@ -797,10 +809,128 @@ Does not raise errors (returns false for non-existent paths or non-binary input)
 """.
 -spec isFile(beamtalk_string:t() | binary()) -> boolean().
 isFile({beamtalk_string, Path}) when is_binary(Path) ->
-    filelib:is_regular(unicode:characters_to_list(Path));
+    filelib:is_regular(Path);
 isFile(Path) when is_binary(Path) -> isFile({beamtalk_string, Path});
 isFile(_) ->
     false.
+
+-doc """
+Test if a path is itself a symbolic link, without following it.
+
+Returns false for anything else, including a missing path and a platform or
+file system with no symbolic links.
+
+A path that is not a String raises `type_error`. That differs on purpose from
+`isFile/1` and `isDirectory/1`, which answer false.
+""".
+-spec isSymlink(beamtalk_string:t() | binary()) -> boolean().
+isSymlink(Path0) ->
+    Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'isSymlink:', ?PATH_HINT),
+    case file:read_link_info(Path) of
+        {ok, #file_info{type = symlink}} -> true;
+        _ -> false
+    end.
+
+-doc """
+The type of the entry at a path, without following a symbolic link.
+
+Returns a Result ok map holding `file`, `directory`, `symlink` or `other`.
+""".
+-spec entryType(beamtalk_string:t() | binary()) -> beamtalk_result:t().
+entryType(Path0) ->
+    Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'entryType:', ?PATH_HINT),
+    case file:read_link_info(Path) of
+        {ok, #file_info{type = Type}} ->
+            beamtalk_result:from_tagged_tuple({ok, entry_type(Type)});
+        {error, Reason} ->
+            file_error_result(
+                'entryType:', path_detail(Path), Reason, entry_failures(), undefined
+            )
+    end.
+
+-spec entry_type(device | directory | other | regular | symlink | undefined) ->
+    file | directory | symlink | other.
+entry_type(regular) -> file;
+entry_type(directory) -> directory;
+entry_type(symlink) -> symlink;
+entry_type(_) -> other.
+
+-doc """
+The type, size and owner-execute bit of the entry at a path, without
+following a symbolic link.
+
+Returns a Result ok map holding a `FileInfo`. A symbolic link answers for the
+link itself: `size` is that of the link, and it is never executable (the
+permission bits of a link mean nothing).
+""".
+-spec info(beamtalk_string:t() | binary()) -> beamtalk_result:t().
+info(Path0) ->
+    Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'info:', ?PATH_HINT),
+    case file:read_link_info(Path) of
+        {ok, #file_info{type = Type, size = Size, mode = Mode}} ->
+            beamtalk_result:from_tagged_tuple(
+                {ok, #{
+                    ?BT_CLASS_TAG_KEY => 'FileInfo',
+                    type => entry_type(Type),
+                    size => Size,
+                    isExecutable => Type =:= regular andalso Mode band ?S_IXUSR =/= 0
+                }}
+            );
+        {error, Reason} ->
+            file_error_result('info:', path_detail(Path), Reason, entry_failures(), undefined)
+    end.
+
+-doc """
+The target of a symbolic link, as stored in the link (not resolved).
+
+Returns a Result ok map holding the target String. A target that is not valid
+UTF-8 is a `parse_error` whose `target` detail holds its bytes.
+""".
+-spec readLink(beamtalk_string:t() | binary()) -> beamtalk_result:t().
+readLink(Path0) ->
+    Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'readLink:', ?PATH_HINT),
+    %% `read_link_all`, not `read_link`: the latter fails on a target that is
+    %% not valid in the file name encoding.
+    case file:read_link_all(Path) of
+        {ok, Target0} ->
+            Target = beamtalk_native_text:from_native(Target0),
+            case beamtalk_primitive:is_utf8(Target) of
+                true ->
+                    beamtalk_result:from_tagged_tuple(
+                        {ok, beamtalk_primitive:string_from_binary(Target)}
+                    );
+                false ->
+                    encoding_error_result(
+                        'readLink:',
+                        <<"Link target is not valid UTF-8; its bytes are in the #target detail">>,
+                        (path_detail(Path))#{target => Target}
+                    )
+            end;
+        {error, Reason} ->
+            file_error_result(
+                'readLink:',
+                path_detail(Path),
+                Reason,
+                [{einval, io_error, <<"Path is not a symbolic link">>} | entry_failures()],
+                undefined
+            )
+    end.
+
+-doc "Classification for operations that look at a directory entry itself.".
+-spec entry_failures() -> [{atom(), atom(), binary()}].
+entry_failures() ->
+    [
+        {enoent, file_not_found, <<"Check that the path exists">>},
+        {enotdir, not_a_directory, <<"A parent in the path is not a directory">>},
+        {eacces, permission_denied, <<"Check directory permissions">>}
+    ].
+
+-doc "A `parse_error` Result for file system text that is not valid UTF-8.".
+-spec encoding_error_result(atom(), binary(), map()) -> beamtalk_result:t().
+encoding_error_result(Selector, Hint, Details) ->
+    Error0 = beamtalk_error:new(parse_error, 'File', Selector, Hint),
+    Error = beamtalk_error:with_details(Error0, Details),
+    beamtalk_result:from_tagged_tuple({error, Error}).
 
 -doc """
 Create a directory. Returns a Result error if the parent does not exist.
@@ -810,7 +940,7 @@ Returns a Result ok map on success, Result error map on failure.
 -spec mkdir(beamtalk_string:t() | binary()) -> beamtalk_result:t().
 mkdir(Path0) ->
     Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'mkdir:', ?PATH_HINT),
-    case file:make_dir(unicode:characters_to_list(Path)) of
+    case file:make_dir(Path) of
         ok ->
             beamtalk_result:from_tagged_tuple({ok, nil});
         {error, Reason} ->
@@ -836,7 +966,7 @@ Returns a Result ok map on success, Result error map on failure.
 mkdirAll(Path0) ->
     Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'mkdirAll:', ?PATH_HINT),
     %% filelib:ensure_path/1 creates the full path including the final component
-    case filelib:ensure_path(unicode:characters_to_list(Path)) of
+    case filelib:ensure_path(Path) of
         ok ->
             beamtalk_result:from_tagged_tuple({ok, nil});
         {error, Reason} ->
@@ -854,16 +984,19 @@ List entries in a directory as a List (Beamtalk array) of Strings.
 
 Returns only entry names (not full paths). Returns a Result error map
 if the directory does not exist or cannot be read.
+
+An entry name that is not valid UTF-8 cannot be a String, so it makes the
+whole call a `parse_error` rather than being left out: `invalidNames` holds
+those names as Binaries and `entries` the other names.
 """.
 -spec listDirectory(beamtalk_string:t() | binary()) -> beamtalk_result:t().
 listDirectory(Path0) ->
     Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'listDirectory:', ?PATH_HINT),
-    PathStr = unicode:characters_to_list(Path),
     %% Check for regular file first: file:list_dir/1 returns different
     %% error codes on different OSes when given a file path. By checking
     %% filelib:is_regular/1 upfront we get a consistent not_a_directory
     %% error on all platforms.
-    case filelib:is_regular(PathStr) of
+    case filelib:is_regular(Path) of
         true ->
             Error0 = beamtalk_error:new(
                 not_a_directory, 'File', 'listDirectory:', <<"Path is not a directory">>
@@ -871,16 +1004,11 @@ listDirectory(Path0) ->
             Error = beamtalk_error:with_details(Error0, path_detail(Path)),
             beamtalk_result:from_tagged_tuple({error, Error});
         false ->
-            case file:list_dir(PathStr) of
+            %% `list_dir_all`, not `list_dir`: the latter skips names that are
+            %% not valid in the file name encoding.
+            case file:list_dir_all(Path) of
                 {ok, Entries} ->
-                    beamtalk_result:from_tagged_tuple(
-                        {ok, [
-                            beamtalk_primitive:string_from_binary(
-                                unicode:characters_to_binary(E)
-                            )
-                         || E <- Entries
-                        ]}
-                    );
+                    list_result(Path, [beamtalk_native_text:from_native(E) || E <- Entries]);
                 {error, Reason} ->
                     file_error_result(
                         'listDirectory:',
@@ -896,22 +1024,40 @@ listDirectory(Path0) ->
             end
     end.
 
+-spec list_result(binary(), [binary()]) -> beamtalk_result:t().
+list_result(Path, Names) ->
+    {Valid, Invalid} = lists:partition(fun beamtalk_primitive:is_utf8/1, Names),
+    Strings = [beamtalk_primitive:string_from_binary(N) || N <- Valid],
+    case Invalid of
+        [] ->
+            beamtalk_result:from_tagged_tuple({ok, Strings});
+        _ ->
+            encoding_error_result(
+                'listDirectory:',
+                <<
+                    "Directory holds names that are not valid UTF-8; "
+                    "see the #invalidNames and #entries details"
+                >>,
+                (path_detail(Path))#{invalidNames => Invalid, entries => Strings}
+            )
+    end.
+
 -doc """
-Delete a file or empty directory.
+Delete a file or empty directory. A symbolic link is removed itself, whatever
+it points at, and its target is left alone.
 
 Returns a Result ok map on success, Result error map on failure.
-Uses filelib:is_dir/1 to distinguish directories from files, because
-file:delete/1 returns {error, eperm} for directories on Linux
-(not {error, eisdir} as documented in some OTP versions).
+The entry type comes from `file:read_link_info/1`, which does not follow a
+link (BT-6783), because file:delete/1 returns {error, eperm} for directories
+on Linux (not {error, eisdir} as documented in some OTP versions).
 """.
 -spec delete(beamtalk_string:t() | binary()) -> beamtalk_result:t().
 delete(Path0) ->
     Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'delete:', ?PATH_HINT),
-    PathStr = unicode:characters_to_list(Path),
-    case filelib:is_dir(PathStr) of
-        true ->
+    case file:read_link_info(Path) of
+        {ok, #file_info{type = directory}} ->
             %% It's a directory — del_dir only succeeds if empty
-            case file:del_dir(PathStr) of
+            case file:del_dir(Path) of
                 ok ->
                     beamtalk_result:from_tagged_tuple({ok, nil});
                 {error, DirReason} ->
@@ -929,9 +1075,9 @@ delete(Path0) ->
                         undefined
                     )
             end;
-        false ->
-            %% Treat as a file (or non-existent path)
-            case file:delete(PathStr) of
+        Info ->
+            %% A file, a link, or a non-existent path
+            case delete_non_directory(Path, Info) of
                 ok ->
                     beamtalk_result:from_tagged_tuple({ok, nil});
                 {error, Reason} ->
@@ -948,6 +1094,25 @@ delete(Path0) ->
             end
     end.
 
+%% Windows removes a link to a directory with `del_dir` only (`file:delete/1`
+%% answers `eperm` or `eacces`), and that removes the link, never its target.
+%% Elsewhere `del_dir` refuses every link, so the first error stands. A link
+%% swapped for an empty directory between the two calls would be removed.
+-spec delete_non_directory(binary(), {ok, file:file_info()} | {error, term()}) ->
+    ok | {error, file:posix() | badarg}.
+delete_non_directory(Path, {ok, #file_info{type = symlink}}) ->
+    case file:delete(Path) of
+        {error, Reason} = Error when Reason =:= eperm; Reason =:= eacces ->
+            case file:del_dir(Path) of
+                ok -> ok;
+                {error, _} -> Error
+            end;
+        Result ->
+            Result
+    end;
+delete_non_directory(Path, _Info) ->
+    file:delete(Path).
+
 -doc """
 Recursively delete a directory tree.
 
@@ -956,7 +1121,7 @@ Returns a Result ok map on success, Result error map on failure.
 -spec deleteAll(beamtalk_string:t() | binary()) -> beamtalk_result:t().
 deleteAll(Path0) ->
     Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'deleteAll:', ?PATH_HINT),
-    case file:del_dir_r(unicode:characters_to_list(Path)) of
+    case file:del_dir_r(Path) of
         ok ->
             beamtalk_result:from_tagged_tuple({ok, nil});
         {error, Reason} ->
@@ -989,7 +1154,7 @@ rename(From, To) ->
 
 -spec do_rename(binary(), binary()) -> beamtalk_result:t().
 do_rename(From, To) ->
-    case file:rename(unicode:characters_to_list(From), unicode:characters_to_list(To)) of
+    case file:rename(From, To) of
         ok ->
             beamtalk_result:from_tagged_tuple({ok, nil});
         {error, Reason} ->
@@ -1013,19 +1178,27 @@ Returns a Result ok map with the absolute path as a String.
 -spec absolutePath(beamtalk_string:t() | binary()) -> beamtalk_result:t().
 absolutePath(Path0) ->
     Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'absolutePath:', ?PATH_HINT),
-    PathList = unicode:characters_to_list(Path),
-    case filename:pathtype(PathList) of
+    case filename:pathtype(Path) of
         absolute ->
-            beamtalk_result:from_tagged_tuple(
-                {ok, beamtalk_primitive:string_from_binary(Path)}
-            );
+            absolute_path_result(Path, Path);
         _ ->
-            AbsPath = filename:absname(PathList),
+            %% Join as bytes: `filename` would re-encode a charlist cwd, which
+            %% double-encodes it in a `latin1` VM.
+            absolute_path_result(Path, filename:absname(Path, cwd_bytes('absolutePath:')))
+    end.
+
+-spec absolute_path_result(binary(), binary()) -> beamtalk_result:t().
+absolute_path_result(Path, AbsPath) ->
+    case beamtalk_primitive:is_utf8(AbsPath) of
+        true ->
             beamtalk_result:from_tagged_tuple(
-                {ok,
-                    beamtalk_primitive:string_from_binary(
-                        unicode:characters_to_binary(AbsPath)
-                    )}
+                {ok, beamtalk_primitive:string_from_binary(AbsPath)}
+            );
+        false ->
+            encoding_error_result(
+                'absolutePath:',
+                <<"Absolute path is not valid UTF-8; its bytes are in the #absolute detail">>,
+                (path_detail(Path))#{absolute => AbsPath}
             )
     end.
 
@@ -1038,7 +1211,7 @@ if the file does not exist.
 -spec lastModified(beamtalk_string:t() | binary()) -> beamtalk_result:t().
 lastModified(Path0) ->
     Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'lastModified:', ?PATH_HINT),
-    case filelib:last_modified(unicode:characters_to_list(Path)) of
+    case filelib:last_modified(Path) of
         0 ->
             Error0 = beamtalk_error:new(
                 file_not_found, 'File', 'lastModified:', <<"Check that the file exists">>
@@ -1066,12 +1239,30 @@ Returns the current working directory as a String (absolute path).
 """.
 -spec 'cwd'() -> beamtalk_string:t().
 'cwd'() ->
+    directory_string(
+        cwd_bytes('cwd'), 'cwd', <<"Current working directory is not valid UTF-8">>
+    ).
+
+-doc "`Dir` as a String, raising `parse_error` when its bytes are not UTF-8.".
+-spec directory_string(binary(), atom(), binary()) -> beamtalk_string:t().
+directory_string(Dir, Selector, Hint) ->
+    case beamtalk_primitive:is_utf8(Dir) of
+        true ->
+            beamtalk_primitive:string_from_binary(Dir);
+        false ->
+            Error0 = beamtalk_error:new(parse_error, 'File', Selector, Hint),
+            beamtalk_error:raise(beamtalk_error:with_details(Error0, #{path => Dir}))
+    end.
+
+-doc "The current working directory, as the bytes on disk.".
+-spec cwd_bytes(atom()) -> binary().
+cwd_bytes(Selector) ->
     case file:get_cwd() of
         {ok, Dir} ->
-            beamtalk_primitive:string_from_binary(unicode:characters_to_binary(Dir));
+            beamtalk_native_text:from_native(Dir);
         {error, Reason} ->
             Error0 = beamtalk_error:new(
-                io_error, 'File', 'cwd', <<"Could not determine current working directory">>
+                io_error, 'File', Selector, <<"Could not determine current working directory">>
             ),
             beamtalk_error:raise(beamtalk_error:with_details(Error0, #{reason => Reason}))
     end.
@@ -1094,8 +1285,10 @@ consistent contract across platforms.
             [First | _] -> First;
             [] -> default_temp_dir(os:type())
         end,
-    beamtalk_primitive:string_from_binary(
-        unicode:characters_to_binary(strip_trailing_separator(Dir))
+    directory_string(
+        beamtalk_native_text:from_native(strip_trailing_separator(Dir)),
+        'tempDirectory',
+        <<"Temporary directory path is not valid UTF-8">>
     ).
 
 default_temp_dir({win32, _}) -> "C:\\Windows\\Temp";
@@ -1149,6 +1342,7 @@ is_drive_root(_) ->
 %%%   (Erlang beamtalk_file) open: p mode: m do: b → open/3
 %%%   (Erlang beamtalk_file) isDirectory: path     → isDirectory/1
 %%%   (Erlang beamtalk_file) isFile: path          → isFile/1
+%%%   (Erlang beamtalk_file) info: path            → info/1
 %%%   (Erlang beamtalk_file) mkdir: path           → mkdir/1
 %%%   (Erlang beamtalk_file) mkdirAll: path        → mkdirAll/1
 %%%   (Erlang beamtalk_file) listDirectory: path   → listDirectory/1

@@ -290,8 +290,8 @@ recovery_test_() ->
 %% `init/1` always crashing, as `restart_class/1` sees it: every start fails.
 mock_init_always_crashes() ->
     ok = meck:new(beamtalk_object_class, [passthrough, no_link]),
-    ok = meck:expect(beamtalk_object_class, restart, fun(_Name, _Info) ->
-        {error, {init_crashed, always}}
+    ok = meck:expect(beamtalk_object_class, init, fun(_Args) ->
+        {stop, {init_crashed, always}}
     end).
 
 %% A crashed class whose restart limit (1 per 10 min) is spent by one failed restart.

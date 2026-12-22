@@ -16,10 +16,42 @@ pub(super) fn unparse_type_annotation(ty: &TypeAnnotation) -> Document<'static> 
 }
 
 /// A type annotation that wraps at its separators when it does not fit
-/// (BT-6309): the right-hand side of a type alias. Everywhere else
-/// (parameters, return types, state) an annotation stays on one line.
+/// (BT-6309): a type alias, and every declared type the file formatter lays
+/// out (parameters, return types, state, locals) (BT-6748). Single-line
+/// displays and block parameters use [`unparse_type_annotation`].
 pub(super) fn unparse_type_annotation_wrapping(ty: &TypeAnnotation) -> Document<'static> {
     annotation(ty, true)
+}
+
+/// `Head(T1, …, Tn)`: a generic type or `Self(…)`. Type arguments that do
+/// not fit go one per line (BT-6309).
+fn applied_type(
+    head: Document<'static>,
+    parameters: &[TypeAnnotation],
+    wrap: bool,
+) -> Document<'static> {
+    let param_docs: Vec<Document<'static>> =
+        parameters.iter().map(|t| annotation(t, wrap)).collect();
+    if !wrap {
+        let joined = join_docs(param_docs, ", ");
+        return docvec![head, "(", joined, ")"];
+    }
+    let last = param_docs.len().saturating_sub(1);
+    let mut body: Vec<Document<'static>> = vec![break_("", "")];
+    for (i, param) in param_docs.into_iter().enumerate() {
+        body.push(param);
+        if i < last {
+            body.push(Document::Str(","));
+            body.push(break_("", " "));
+        }
+    }
+    group(docvec![
+        head,
+        "(",
+        nest(2, concat(body)),
+        break_("", ""),
+        ")"
+    ])
 }
 
 fn annotation(ty: &TypeAnnotation, wrap: bool) -> Document<'static> {
@@ -44,30 +76,9 @@ fn annotation(ty: &TypeAnnotation, wrap: bool) -> Document<'static> {
         }
         TypeAnnotation::Generic {
             base, parameters, ..
-        } => {
-            let param_docs: Vec<Document<'static>> =
-                parameters.iter().map(|t| annotation(t, wrap)).collect();
-            if !wrap {
-                let joined = join_docs(param_docs, ", ");
-                return docvec![leaf::ident(&base.name), "(", joined, ")"];
-            }
-            // BT-6309: type arguments that do not fit go one per line.
-            let last = param_docs.len().saturating_sub(1);
-            let mut body: Vec<Document<'static>> = vec![break_("", "")];
-            for (i, param) in param_docs.into_iter().enumerate() {
-                body.push(param);
-                if i < last {
-                    body.push(Document::Str(","));
-                    body.push(break_("", " "));
-                }
-            }
-            group(docvec![
-                leaf::ident(&base.name),
-                "(",
-                nest(2, concat(body)),
-                break_("", ""),
-                ")"
-            ])
+        } => applied_type(leaf::ident(&base.name), parameters, wrap),
+        TypeAnnotation::SelfApplied { arguments, .. } => {
+            applied_type(Document::Str("Self"), arguments, wrap)
         }
         TypeAnnotation::Difference { base, excluded, .. } => {
             // Re-derive grouping parens where re-parsing would
@@ -162,13 +173,5 @@ fn unparse_grouped_type(ty: &TypeAnnotation, parens: bool, wrap: bool) -> Docume
         docvec!["(", annotation(ty, wrap), ")"]
     } else {
         annotation(ty, wrap)
-    }
-}
-
-pub(super) fn unparse_type_annotation_opt(ty: Option<&TypeAnnotation>) -> Document<'static> {
-    if let Some(t) = ty {
-        docvec![" :: ", unparse_type_annotation(t)]
-    } else {
-        nil()
     }
 }

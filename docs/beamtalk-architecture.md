@@ -291,7 +291,7 @@ struct CompilerState {
 
 ## BEAM Node Integration
 
-There is no compiler-to-node connection to manage: inside a workspace the compiler is a port owned by `beamtalk_compiler_server` in the node itself (see [Compiler Port](#compiler-port)), and no separate loader process exists. Loading a compiled module is done by the workspace loader (`beamtalk_repl_loader*`, activation in `beamtalk_repl_loader_activate`). Upgrading live instances is `beamtalk_hot_reload:try_change_code/4`, which calls `sys:change_code/5` on each instance.
+There is no compiler-to-node connection to manage: inside a workspace the compiler is a port owned by `beamtalk_compiler_server` in the node itself (see [Compiler Port](#compiler-port)), and no separate loader process exists. Loading a compiled module is done by the workspace loader (`beamtalk_repl_loader*`, activation in `beamtalk_repl_loader_activate`). Upgrading live instances is `beamtalk_hot_reload:trigger_code_changes/2`, which calls `sys:change_code/5` on each instance.
 
 ---
 
@@ -416,6 +416,11 @@ The generated `dispatch/4` calls the class's `doesNotUnderstand:args:` method
 lookup fails. Without one, the caller of a synchronous send gets a `does_not_understand`
 `#beamtalk_error{}` and the actor keeps running. For a `!` cast there is no caller to hand an error to, so an error in the method (a does-not-understand included) terminates the actor ([ADR 0134](ADR/0134-errors-in-no-reply-handlers-crash-the-actor.md)).
 
+A `Value` works the same way. Its `dispatch/3` chain ends at `ProtoObject`, whose
+default clause calls `beamtalk_dispatch:value_not_understood/3`: that looks up the
+receiver's override in the live class hierarchy, so a reload that adds or removes
+one takes effect on the next send, and raises `does_not_understand` when there is none.
+
 ---
 
 ## Code Generation Details
@@ -539,11 +544,11 @@ code_change(OldVsn, State, Extra) ->
 | New field without a default | `nil` on an untyped class; a runtime `shape_migration_failed` error on a `typed` class (a `late` field stays absent) |
 | Removed field | Dropped from the state, with a `?LOG_WARNING` |
 
-None of these is a compile error. A failed migration leaves the actor suspended.
+None of these is a compile error. A failed migration leaves the actor suspended, and a send that times out on it says so (`beamtalk_migration_status`).
 
 ### Triggering Hot Reload
 
-The workspace loader (`beamtalk_repl_loader_activate`) loads the new module, and `beamtalk_hot_reload:try_change_code/4` calls `sys:change_code/5` on each live instance of the class, which runs the module's `code_change/3` (above). BEAM also calls `code_change/3` on its own for a process that reaches the new code through a qualified call.
+The workspace loader (`beamtalk_repl_loader_activate`) loads the new module, and `beamtalk_hot_reload:trigger_code_changes/2` calls `sys:change_code/5` on each live instance of the class, in parallel and under one deadline, which runs the module's `code_change/3` (above). BEAM also calls `code_change/3` on its own for a process that reaches the new code through a qualified call.
 
 ### Limitations and Safety
 

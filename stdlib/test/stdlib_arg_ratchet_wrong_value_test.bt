@@ -69,40 +69,6 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     msg := self messageOf: call
     self assert: (msg startsWith: "Argument ") equals: true
 
-  /// Array `parallelCollect:`, parameter `block` :: `Block(E, R)`, passed Integer 42.
-  testArrayParallelCollectP1 =>
-    recv := self id: (Array withAll: #(1, 2))
-    x0 := self id: 42
-    call := [recv parallelCollect: x0]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
-  /// Array `parallelCollect:maxConcurrency:`, parameter `block` :: `Block(E, R)`, passed Integer
-  /// 42.
-  testArrayParallelCollectMaxConcurrencyP1 =>
-    recv := self id: (Array withAll: #(1, 2))
-    x0 := self id: 42
-    x1 := self id: 10
-    call := [recv parallelCollect: x0 maxConcurrency: x1]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
-  /// Array `parallelCollect:maxConcurrency:`, parameter `maxConcurrency` :: `Integer`, passed
-  /// String "bad".
-  testArrayParallelCollectMaxConcurrencyP2 =>
-    recv := self id: (Array withAll: #(1, 2))
-    x0 := self id: [:a0 | a0]
-    x1 := self id: "bad"
-    call := [recv parallelCollect: x0 maxConcurrency: x1]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
   /// Array `select:`, parameter `block` :: `Block(E, Boolean)`, passed Integer 42.
   testArraySelectP1 =>
     recv := self id: (Array withAll: #(1, 2))
@@ -337,6 +303,16 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     msg := self messageOf: call
     self assert: (msg startsWith: "Argument ") equals: true
 
+  /// Binary `split:`, parameter `separator` :: `Binary`, passed Integer 42.
+  testBinarySplitP1 =>
+    recv := self id: (Binary fromBytes: #(1, 2))
+    x0 := self id: 42
+    call := [recv split: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
   /// Block `whileTrue:`, parameter `bodyBlock` :: `Block(R)`, passed Integer 42.
   testBlockWhileTrueP1 =>
     recv := self id: [1]
@@ -476,16 +452,6 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     recv := self id: Character
     x0 := self id: "bad"
     call := [recv value: x0]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
-  /// Collection class `withAll:`, parameter `list` :: `List(E)`, passed Integer 42.
-  testCollectionClassWithAllP1 =>
-    recv := self id: Collection
-    x0 := self id: 42
-    call := [recv withAll: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
     msg := self messageOf: call
@@ -922,6 +888,240 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     msg := self messageOf: call
     self assert: (msg startsWith: "Argument ") equals: true
 
+  /// DateTime class `year:month:day:hour:minute:second:millisecond:offsetMinutes:`, parameter `y`
+  /// :: `Integer`, passed String "bad".
+  testDateTimeClassYearMonthDayHourMinuteSecondMillisecondOffsetMinutesP1 =>
+    recv := self id: DateTime
+    x0 := self id: "bad"
+    x1 := self id: 10
+    x2 := self id: 10
+    x3 := self id: 10
+    x4 := self id: 10
+    x5 := self id: 10
+    x6 := self id: 10
+    x7 := self id: 10
+    call := [
+      recv
+        year: x0
+        month: x1
+        day: x2
+        hour: x3
+        minute: x4
+        second: x5
+        millisecond: x6
+        offsetMinutes: x7
+    ]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// DateTime class `year:month:day:hour:minute:second:millisecond:offsetMinutes:`, parameter `m`
+  /// :: `Integer`, passed String "bad".
+  testDateTimeClassYearMonthDayHourMinuteSecondMillisecondOffsetMinutesP2 =>
+    recv := self id: DateTime
+    x0 := self id: 10
+    x1 := self id: "bad"
+    x2 := self id: 10
+    x3 := self id: 10
+    x4 := self id: 10
+    x5 := self id: 10
+    x6 := self id: 10
+    x7 := self id: 10
+    call := [
+      recv
+        year: x0
+        month: x1
+        day: x2
+        hour: x3
+        minute: x4
+        second: x5
+        millisecond: x6
+        offsetMinutes: x7
+    ]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// DateTime class `year:month:day:hour:minute:second:millisecond:offsetMinutes:`, parameter `d`
+  /// :: `Integer`, passed String "bad".
+  testDateTimeClassYearMonthDayHourMinuteSecondMillisecondOffsetMinutesP3 =>
+    recv := self id: DateTime
+    x0 := self id: 10
+    x1 := self id: 10
+    x2 := self id: "bad"
+    x3 := self id: 10
+    x4 := self id: 10
+    x5 := self id: 10
+    x6 := self id: 10
+    x7 := self id: 10
+    call := [
+      recv
+        year: x0
+        month: x1
+        day: x2
+        hour: x3
+        minute: x4
+        second: x5
+        millisecond: x6
+        offsetMinutes: x7
+    ]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// DateTime class `year:month:day:hour:minute:second:millisecond:offsetMinutes:`, parameter `h`
+  /// :: `Integer`, passed String "bad".
+  testDateTimeClassYearMonthDayHourMinuteSecondMillisecondOffsetMinutesP4 =>
+    recv := self id: DateTime
+    x0 := self id: 10
+    x1 := self id: 10
+    x2 := self id: 10
+    x3 := self id: "bad"
+    x4 := self id: 10
+    x5 := self id: 10
+    x6 := self id: 10
+    x7 := self id: 10
+    call := [
+      recv
+        year: x0
+        month: x1
+        day: x2
+        hour: x3
+        minute: x4
+        second: x5
+        millisecond: x6
+        offsetMinutes: x7
+    ]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// DateTime class `year:month:day:hour:minute:second:millisecond:offsetMinutes:`, parameter `mi`
+  /// :: `Integer`, passed String "bad".
+  testDateTimeClassYearMonthDayHourMinuteSecondMillisecondOffsetMinutesP5 =>
+    recv := self id: DateTime
+    x0 := self id: 10
+    x1 := self id: 10
+    x2 := self id: 10
+    x3 := self id: 10
+    x4 := self id: "bad"
+    x5 := self id: 10
+    x6 := self id: 10
+    x7 := self id: 10
+    call := [
+      recv
+        year: x0
+        month: x1
+        day: x2
+        hour: x3
+        minute: x4
+        second: x5
+        millisecond: x6
+        offsetMinutes: x7
+    ]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// DateTime class `year:month:day:hour:minute:second:millisecond:offsetMinutes:`, parameter `s`
+  /// :: `Integer`, passed String "bad".
+  testDateTimeClassYearMonthDayHourMinuteSecondMillisecondOffsetMinutesP6 =>
+    recv := self id: DateTime
+    x0 := self id: 10
+    x1 := self id: 10
+    x2 := self id: 10
+    x3 := self id: 10
+    x4 := self id: 10
+    x5 := self id: "bad"
+    x6 := self id: 10
+    x7 := self id: 10
+    call := [
+      recv
+        year: x0
+        month: x1
+        day: x2
+        hour: x3
+        minute: x4
+        second: x5
+        millisecond: x6
+        offsetMinutes: x7
+    ]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// DateTime class `year:month:day:hour:minute:second:millisecond:offsetMinutes:`, parameter `ms`
+  /// :: `Integer`, passed String "bad".
+  testDateTimeClassYearMonthDayHourMinuteSecondMillisecondOffsetMinutesP7 =>
+    recv := self id: DateTime
+    x0 := self id: 10
+    x1 := self id: 10
+    x2 := self id: 10
+    x3 := self id: 10
+    x4 := self id: 10
+    x5 := self id: 10
+    x6 := self id: "bad"
+    x7 := self id: 10
+    call := [
+      recv
+        year: x0
+        month: x1
+        day: x2
+        hour: x3
+        minute: x4
+        second: x5
+        millisecond: x6
+        offsetMinutes: x7
+    ]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// DateTime class `year:month:day:hour:minute:second:millisecond:offsetMinutes:`, parameter `off`
+  /// :: `Integer`, passed String "bad".
+  testDateTimeClassYearMonthDayHourMinuteSecondMillisecondOffsetMinutesP8 =>
+    recv := self id: DateTime
+    x0 := self id: 10
+    x1 := self id: 10
+    x2 := self id: 10
+    x3 := self id: 10
+    x4 := self id: 10
+    x5 := self id: 10
+    x6 := self id: 10
+    x7 := self id: "bad"
+    call := [
+      recv
+        year: x0
+        month: x1
+        day: x2
+        hour: x3
+        minute: x4
+        second: x5
+        millisecond: x6
+        offsetMinutes: x7
+    ]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// DateTime class `fromTimestampMillis:`, parameter `ms` :: `Integer`, passed String "bad".
+  testDateTimeClassFromTimestampMillisP1 =>
+    recv := self id: DateTime
+    x0 := self id: "bad"
+    call := [recv fromTimestampMillis: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
   /// DateTime class `fromTimestamp:`, parameter `ts` :: `Integer`, passed String "bad".
   testDateTimeClassFromTimestampP1 =>
     recv := self id: DateTime
@@ -994,6 +1194,16 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     msg := self messageOf: call
     self assert: (msg startsWith: "Argument ") equals: true
 
+  /// DateTime `addMilliseconds:`, parameter `ms` :: `Integer`, passed String "bad".
+  testDateTimeAddMillisecondsP1 =>
+    recv := self id: (DateTime fromTimestamp: 0)
+    x0 := self id: "bad"
+    call := [recv addMilliseconds: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
   /// DateTime `addDays:`, parameter `days` :: `Integer`, passed String "bad".
   testDateTimeAddDaysP1 =>
     recv := self id: (DateTime fromTimestamp: 0)
@@ -1009,6 +1219,16 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     recv := self id: (DateTime fromTimestamp: 0)
     x0 := self id: 42
     call := [recv addDuration: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// DateTime `diffMilliseconds:`, parameter `other` :: `DateTime`, passed Integer 42.
+  testDateTimeDiffMillisecondsP1 =>
+    recv := self id: (DateTime fromTimestamp: 0)
+    x0 := self id: 42
+    call := [recv diffMilliseconds: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
     msg := self messageOf: call
@@ -1059,6 +1279,16 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     recv := self id: (DateTime fromTimestamp: 0)
     x0 := self id: 42
     call := [recv differentInstant: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Dictionary class `withAll:`, parameter `source` :: `Collection`, passed Integer 42.
+  testDictionaryClassWithAllP1 =>
+    recv := self id: Dictionary
+    x0 := self id: 42
+    call := [recv withAll: x0]
     out := self kindOf: call
     self assert: out equals: #type_error
     msg := self messageOf: call
@@ -1136,6 +1366,40 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     recv := self id: #{#a => 1, #b => 2}
     x0 := self id: 42
     call := [recv collect: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Dictionary `parallelCollect:`, parameter `block` :: `Block(V, R)`, passed Integer 42.
+  testDictionaryParallelCollectP1 =>
+    recv := self id: #{#a => 1, #b => 2}
+    x0 := self id: 42
+    call := [recv parallelCollect: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Dictionary `parallelCollect:maxConcurrency:`, parameter `block` :: `Block(V, R)`, passed
+  /// Integer 42.
+  testDictionaryParallelCollectMaxConcurrencyP1 =>
+    recv := self id: #{#a => 1, #b => 2}
+    x0 := self id: 42
+    x1 := self id: 10
+    call := [recv parallelCollect: x0 maxConcurrency: x1]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Dictionary `parallelCollect:maxConcurrency:`, parameter `maxConcurrency` :: `Integer`, passed
+  /// String "bad".
+  testDictionaryParallelCollectMaxConcurrencyP2 =>
+    recv := self id: #{#a => 1, #b => 2}
+    x0 := self id: [:a0 | a0]
+    x1 := self id: "bad"
+    call := [recv parallelCollect: x0 maxConcurrency: x1]
     out := self kindOf: call
     self assert: out equals: #type_error
     msg := self messageOf: call
@@ -1240,6 +1504,28 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     x0 := self id: (Binary fromBytes: #(1))
     x1 := self id: 42
     call := [recv hmacSha512: x0 key: x1]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Digest class `constantTimeEqual:to:`, parameter `a` :: `Binary`, passed Integer 42.
+  testDigestClassConstantTimeEqualToP1 =>
+    recv := self id: Digest
+    x0 := self id: 42
+    x1 := self id: (Binary fromBytes: #(1))
+    call := [recv constantTimeEqual: x0 to: x1]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Digest class `constantTimeEqual:to:`, parameter `b` :: `Binary`, passed Integer 42.
+  testDigestClassConstantTimeEqualToP2 =>
+    recv := self id: Digest
+    x0 := self id: (Binary fromBytes: #(1))
+    x1 := self id: 42
+    call := [recv constantTimeEqual: x0 to: x1]
     out := self kindOf: call
     self assert: out equals: #type_error
     msg := self messageOf: call
@@ -1833,39 +2119,6 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     recv := self id: #(1, 2, 3)
     x0 := self id: 42
     call := [recv collect: x0]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
-  /// List `parallelCollect:`, parameter `block` :: `Block(E, R)`, passed Integer 42.
-  testListParallelCollectP1 =>
-    recv := self id: #(1, 2, 3)
-    x0 := self id: 42
-    call := [recv parallelCollect: x0]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
-  /// List `parallelCollect:maxConcurrency:`, parameter `block` :: `Block(E, R)`, passed Integer 42.
-  testListParallelCollectMaxConcurrencyP1 =>
-    recv := self id: #(1, 2, 3)
-    x0 := self id: 42
-    x1 := self id: 10
-    call := [recv parallelCollect: x0 maxConcurrency: x1]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
-  /// List `parallelCollect:maxConcurrency:`, parameter `maxConcurrency` :: `Integer`, passed String
-  /// "bad".
-  testListParallelCollectMaxConcurrencyP2 =>
-    recv := self id: #(1, 2, 3)
-    x0 := self id: [:a0 | a0]
-    x1 := self id: "bad"
-    call := [recv parallelCollect: x0 maxConcurrency: x1]
     out := self kindOf: call
     self assert: out equals: #type_error
     msg := self messageOf: call

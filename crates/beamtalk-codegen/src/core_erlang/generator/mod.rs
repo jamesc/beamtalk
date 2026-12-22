@@ -71,6 +71,15 @@ pub enum CodeGenContext {
     Repl,
 }
 
+/// `super` inside a `ClassBuilder` instance-method block: it starts above
+/// `class` (the built class) and passes `receiver` (the Core variable of the
+/// block's first parameter).
+#[derive(Debug, Clone)]
+pub(in crate::core_erlang) struct BuilderInstanceSuper {
+    pub class: String,
+    pub receiver: String,
+}
+
 /// The generator delegates to specialized submodules:
 /// - [`control_flow`] - Iteration and loop compilation
 /// - [`dispatch_codegen`] - Message sending and dispatch
@@ -338,6 +347,17 @@ pub struct CoreErlangGenerator {
     /// change, so `generate_super_send` reports it
     /// (`VerifyError::StateEffectEscapesExpression`).
     pub(in crate::core_erlang) in_super_send_producer: bool,
+    /// BT-6689: set while the listed loop of an `(a to: b) do:` lowers its
+    /// body, so an interval `do:` nested in it is a listed loop too
+    /// (`with_listed_intervals`).
+    pub(in crate::core_erlang) listed_intervals: bool,
+    /// The literal instance-method blocks of the `ClassBuilder` cascade being
+    /// lowered, by block span, with the built class's name (ADR 0084).
+    pub(in crate::core_erlang) builder_instance_blocks:
+        std::collections::HashMap<beamtalk_core::source_analysis::Span, String>,
+    /// Set while lowering the body of one of `builder_instance_blocks`: where a
+    /// `super` send in it starts, and on whom.
+    pub(in crate::core_erlang) builder_instance_super: Option<BuilderInstanceSuper>,
     /// Source file path to embed as `beamtalk_source` module attribute.
     /// Set from `CodegenOptions::source_path` before generation begins.
     pub(in crate::core_erlang) source_path: Option<String>,
@@ -359,6 +379,13 @@ pub struct CoreErlangGenerator {
     /// Selector name of the method currently being compiled.
     /// Used by Logger intrinsics to inject `beamtalk_selector` metadata.
     pub(in crate::core_erlang) current_method_selector: Option<String>,
+    /// Whether the method currently being compiled is abstract: its body is
+    /// exactly `self subclassResponsibility`
+    /// ([`MethodDefinition::is_abstract_body`](beamtalk_core::ast::MethodDefinition::is_abstract_body),
+    /// BT-6635). That send then raises naming the method
+    /// (`beamtalk_error:raise_subclass_responsibility/4`). Set by
+    /// `MethodFrame::enter`, restored on drop.
+    pub(in crate::core_erlang) current_method_is_abstract: bool,
     /// BT-5352: `field` spans of the `self.f` reads in the current method
     /// body that an earlier top-level `self.f := …` definitely assigned
     /// (`late_assigned`). Set by `MethodFrame::enter`; empty outside a method.
@@ -681,6 +708,9 @@ impl CoreErlangGenerator {
             rebind_frames: std::collections::HashMap::new(),
             in_private_scratch: false,
             in_super_send_producer: false,
+            listed_intervals: false,
+            builder_instance_blocks: std::collections::HashMap::new(),
+            builder_instance_super: None,
             source_path: None,
             codegen_warnings: Vec::new(),
             semantic_facts: beamtalk_core::semantic_analysis::SemanticFacts::default(),
@@ -688,6 +718,7 @@ impl CoreErlangGenerator {
                 .is_ok_and(|v| v == "1"),
             warn_stateacc: std::env::var("BEAMTALK_WARN_STATEACC").is_ok_and(|v| v == "1"),
             current_method_selector: None,
+            current_method_is_abstract: false,
             definitely_assigned_reads: std::collections::HashSet::new(),
             is_server_subclass: false,
             direct_call_eligible: DirectCallTable::default(),

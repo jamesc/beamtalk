@@ -215,7 +215,9 @@ When generating hints in Core Erlang, use the binary literal format:
   #<100>(8,1,'integer',['unsigned'|['big']])}#
 ```
 
-Or use a helper function in the codegen to generate this automatically.
+In codegen, `leaf::binary_lit` writes this form. For a text the module carries as data (a
+source, a doc comment, a signature) use `leaf::embedded_text`: the same literal in the `.beam`,
+at about a fiftieth of the `.core` text.
 
 ### Benefits
 
@@ -841,9 +843,10 @@ The following functions are exposed by `beamtalk_runtime_api`:
 | `pid_label/1` | `beamtalk_primitive:pid_label/1` |
 | `block_label/1` | `beamtalk_primitive:block_label/1` |
 | `character_print_string/1` | `beamtalk_character:print_string/1` |
-| `trigger_code_change/2` | `beamtalk_hot_reload:trigger_code_change/2` |
-| `trigger_code_change/3` | `beamtalk_hot_reload:trigger_code_change/3` |
+| `trigger_code_changes/1` | `beamtalk_hot_reload:trigger_code_changes/1` |
 | `failures_left_suspended/1` | `beamtalk_hot_reload:failures_left_suspended/1` |
+| `failures_still_busy/1` | `beamtalk_hot_reload:failures_still_busy/1` |
+| `migration_failure_text/1` | `beamtalk_migration_status:failure_text/1` |
 | `future_await/2` | `beamtalk_future:await/2` |
 | `hierarchy_foldl/2` | `beamtalk_class_metadata:foldl/2` |
 | `is_keyword_selector/1` | `beamtalk_class_builder:is_keyword_selector/1` |

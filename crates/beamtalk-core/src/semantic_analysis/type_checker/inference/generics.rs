@@ -25,6 +25,23 @@ use crate::semantic_analysis::type_checker::{
 use crate::source_analysis::Span;
 use ecow::EcoString;
 
+/// Where a `Self(T1, …, Tn)` return type lands for one receiver class (see
+/// [`TypeChecker::self_applied_target`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::semantic_analysis::type_checker) enum SelfAppliedTarget {
+    /// The receiver's class, with the receiver parameter at `positions[j]`
+    /// replaced by `Tj`; its other parameters keep their arguments.
+    Receiver(Vec<usize>),
+    /// The receiver's class has no type parameters and inherits the
+    /// declaring class unparameterised (`Tuple`, `Binary`): the bare
+    /// receiver class, as plain `Self` gives.
+    Raw,
+    /// The receiver's class fixes a declaring-class parameter
+    /// (`Interval` extends `Collection(Integer)`), or forwards one twice or
+    /// nested: the declaring class re-parameterised, `Collection(T1)`.
+    Declaring,
+}
+
 impl TypeChecker {
     /// Resolve a type parameter through class-level and method-local
     /// substitution maps. Returns the resolved type, or `Dynamic` if
@@ -238,6 +255,97 @@ impl TypeChecker {
         Self::build_substitution_map(hierarchy, method_class, &current_args)
     }
 
+    /// Where a `Self(T1, …, Tn)` return type declared on `declaring_class`
+    /// lands for a receiver of `receiver_class`: the inverse of
+    /// [`Self::build_inherited_substitution_map`]'s positional walk. That map
+    /// takes receiver arguments to declaring-class parameters; this takes
+    /// each declaring-class parameter to the receiver parameter it is
+    /// forwarded from, reading the `ParamRef` indices of
+    /// `superclass_type_args` (and the same match-by-name fallback where a
+    /// level declares none).
+    pub(in crate::semantic_analysis::type_checker) fn self_applied_target(
+        hierarchy: &ClassHierarchy,
+        receiver_class: &str,
+        declaring_class: &str,
+    ) -> SelfAppliedTarget {
+        use crate::semantic_analysis::class_hierarchy::SuperclassTypeArg;
+
+        let Some(receiver_info) = hierarchy.get_class(receiver_class) else {
+            return SelfAppliedTarget::Declaring;
+        };
+        let Some(declaring_info) = hierarchy.get_class(declaring_class) else {
+            return SelfAppliedTarget::Declaring;
+        };
+        // For each parameter of the current class, the receiver parameter it
+        // comes from (`None`: fixed, nested or unmapped).
+        let mut sources: Vec<Option<usize>> =
+            (0..receiver_info.type_params.len()).map(Some).collect();
+        // A level fixed a declaring-chain parameter to a type of its own
+        // (`Interval` extends `Collection(Integer)`).
+        let mut fixed = false;
+        let mut current = EcoString::from(receiver_class);
+        let mut visited = HashSet::new();
+        while current != declaring_class {
+            if !visited.insert(current.clone()) {
+                return SelfAppliedTarget::Declaring;
+            }
+            let Some(info) = hierarchy.get_class(&current) else {
+                return SelfAppliedTarget::Declaring;
+            };
+            let Some(superclass) = info.superclass.clone() else {
+                return SelfAppliedTarget::Declaring;
+            };
+            let Some(super_info) = hierarchy.get_class(&superclass) else {
+                return SelfAppliedTarget::Declaring;
+            };
+            let by_name = |name: &EcoString| {
+                info.type_params
+                    .iter()
+                    .position(|p| p == name)
+                    .and_then(|i| sources.get(i).copied().flatten())
+            };
+            sources = if info.superclass_type_args.is_empty() {
+                // No explicit mapping: same-named parameters are the same.
+                super_info.type_params.iter().map(by_name).collect()
+            } else {
+                info.superclass_type_args
+                    .iter()
+                    .map(|arg| match arg {
+                        SuperclassTypeArg::ParamRef { param_index } => {
+                            sources.get(*param_index).copied().flatten()
+                        }
+                        SuperclassTypeArg::Concrete {
+                            declared: DeclaredType::Simple(name),
+                        } if info.type_params.contains(name) => by_name(name),
+                        SuperclassTypeArg::Concrete { declared } => {
+                            // A nested use of a parameter (`Collection(List(E))`)
+                            // is unmappable; anything else is a fixed type.
+                            if !declared.mentions_any(&info.type_params) {
+                                fixed = true;
+                            }
+                            None
+                        }
+                    })
+                    .collect()
+            };
+            current = superclass;
+        }
+        let mut positions = Vec::with_capacity(declaring_info.type_params.len());
+        for i in 0..declaring_info.type_params.len() {
+            match sources.get(i).copied().flatten() {
+                Some(p) if !positions.contains(&p) => positions.push(p),
+                _ => {
+                    return if receiver_info.type_params.is_empty() && !fixed {
+                        SelfAppliedTarget::Raw
+                    } else {
+                        SelfAppliedTarget::Declaring
+                    };
+                }
+            }
+        }
+        SelfAppliedTarget::Receiver(positions)
+    }
+
     /// Does the declared type mention `Self` / `Self class`
     /// *anywhere* in its tree (including, harmlessly, at the top level —
     /// callers reach this check only after already special-casing and
@@ -250,7 +358,7 @@ impl TypeChecker {
         dt: &DeclaredType,
     ) -> bool {
         match dt {
-            DeclaredType::SelfType | DeclaredType::SelfClass => true,
+            DeclaredType::SelfType | DeclaredType::SelfClass | DeclaredType::SelfApplied(_) => true,
             DeclaredType::Simple(_) | DeclaredType::Singleton(_) | DeclaredType::ClassOf(_) => {
                 false
             }

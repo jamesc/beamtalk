@@ -274,8 +274,8 @@ signature_from_meta(Meta, Selector, Side) ->
     end.
 
 -doc """
-Render a `meta_type_repr()` (ADR 0068 — atom, `{type_param, Name, Index}`, or
-`{generic, Base, Params}`) as the same type-name string the compiler emits via
+Render a `meta_type_repr()` (ADR 0068 — atom, `{type_param, Name, Index}`,
+`{generic, Base, Params}`, `{union, Members}` or `{singleton, Name}`) as the same type-name string the compiler emits via
 `TypeAnnotation:type_name/0`, so a `__beamtalk_meta`-seeded signature compares
 equal to a freshly-compiled one when nothing actually changed.
 """.
@@ -291,6 +291,11 @@ meta_type_to_binary({generic, Base, Params}) when is_atom(Base), is_list(Params)
     iolist_to_binary([
         atom_to_binary(Base, utf8), "(", lists:join(<<", ">>, ParamBins), ")"
     ]);
+meta_type_to_binary({union, Members}) when is_list(Members) ->
+    MemberBins = [meta_type_to_binary(M) || M <- Members],
+    iolist_to_binary(lists:join(<<" | ">>, MemberBins));
+meta_type_to_binary({singleton, Name}) when is_atom(Name) ->
+    <<"#", (atom_to_binary(Name, utf8))/binary>>;
 meta_type_to_binary(Other) ->
     %% Defensive fallback for a shape this module doesn't recognise — never
     %% crash the capture hook over a cosmetic rendering gap.

@@ -1376,6 +1376,24 @@ fn substitute_type_annotation(
                 .collect(),
             *span,
         ),
+        // `Self(…)` in a provision is rejected by the type checker (its
+        // declaring class would be the protocol); only its arguments are
+        // rewritten here, so the diagnostic still sees the written form.
+        TypeAnnotation::SelfApplied { arguments, span } => TypeAnnotation::SelfApplied {
+            arguments: arguments
+                .iter()
+                .map(|t| {
+                    substitute_type_annotation(
+                        t,
+                        type_arg_subst,
+                        local_renames,
+                        self_class_name,
+                        self_class_type_params,
+                    )
+                })
+                .collect(),
+            span: *span,
+        },
         TypeAnnotation::Generic {
             base,
             parameters,

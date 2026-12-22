@@ -877,6 +877,7 @@ fn user_class_param_types_propagated() {
                 crate::ast::MessageSelector::Keyword(vec![crate::ast::KeywordPart {
                     keyword: "add:".into(),
                     span: test_span(),
+                    block_receiver: crate::ast::BlockReceiver::default(),
                 }]),
                 vec![ParameterDefinition::with_type(
                     Identifier::new("amount", test_span()),
@@ -1347,6 +1348,7 @@ fn add_from_beam_meta_inserts_non_builtin_class() {
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            is_abstract: false,
             param_names: vec![],
             unchecked_params: std::collections::BTreeSet::new(),
         }],
@@ -1380,6 +1382,7 @@ fn add_from_beam_meta_preserves_existing_entries() {
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            is_abstract: false,
             param_names: vec![],
             unchecked_params: std::collections::BTreeSet::new(),
         }],
@@ -1403,6 +1406,7 @@ fn add_from_beam_meta_preserves_existing_entries() {
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            is_abstract: false,
             param_names: vec![],
             unchecked_params: std::collections::BTreeSet::new(),
         }],

@@ -222,7 +222,11 @@ fn call_effect(module: Option<&str>, function: Option<&str>, atomic: bool) -> Ef
         return RUNS;
     }
     match (module, function) {
-        (Some("erlang"), Some("element" | "hd" | "tl" | "tuple_size" | "map_size"))
+        // `list_to_binary` is `leaf::embedded_text`: erlc folds it to a literal.
+        (
+            Some("erlang"),
+            Some("element" | "hd" | "tl" | "tuple_size" | "map_size" | "list_to_binary"),
+        )
         | (Some("maps"), Some("get" | "find"))
         | (Some("beamtalk_primitive"), Some("string_to_binary")) => QUIET,
         // BT-4722: a block literal's creation-time capture reads the live cell,

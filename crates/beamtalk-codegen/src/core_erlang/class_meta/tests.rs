@@ -1042,3 +1042,72 @@ fn module_abi_matches_the_runtime_header() {
         "beamtalk_module_abi.hrl must contain `{expected}`"
     );
 }
+
+// ─── BT-6644: 'has_dynamic_field_writer' meta emission ────────────────────
+
+#[test]
+fn test_meta_map_emits_has_dynamic_field_writer() {
+    let emit = |src: &str| {
+        let module = parse_single_class_module(src);
+        let class = module.classes.first().unwrap();
+        CoreErlangGenerator::build_meta_map_doc(
+            class,
+            &module,
+            false,
+            false,
+            None,
+            MetaProvenance::default(),
+        )
+        .to_pretty_string()
+    };
+    let dynamic =
+        emit("Actor subclass: Dyn\n  state: n = 0\n  setup => self fieldAt: #extra put: 1\n");
+    assert!(
+        dynamic.contains("'has_dynamic_field_writer' => 'true'"),
+        "a fieldAt:put: sender must be flagged. Got: {dynamic}"
+    );
+    let plain = emit("Actor subclass: Plain\n  state: n = 0\n  bump => self.n := self.n + 1\n");
+    assert!(
+        plain.contains("'has_dynamic_field_writer' => 'false'"),
+        "a class with no dynamic writer must say false. Got: {plain}"
+    );
+}
+
+#[test]
+fn test_meta_self_applied_renders_structurally_so_long_types_fit_an_atom() {
+    // `Self(List(List(…Integer)))`, well over the 255-character atom limit
+    // as one rendered string.
+    let mut inner = DeclaredType::simple("Integer");
+    for _ in 0..60 {
+        inner = DeclaredType::generic("List", vec![inner]);
+    }
+    let long = DeclaredType::SelfApplied(vec![inner]);
+    assert!(long.to_string().len() > 255);
+
+    let doc = CoreErlangGenerator::meta_type_repr_doc(
+        &CoreErlangGenerator::declared_type_to_meta_repr(&long, &[]),
+    )
+    .to_pretty_string();
+
+    assert!(
+        doc.starts_with("{'generic', 'Self', [{'generic', 'List', "),
+        "{doc}"
+    );
+    let longest = doc.split('\'').skip(1).step_by(2).map(str::len).max();
+    assert!(longest.is_some_and(|n| n <= 255), "{doc}");
+}
+
+#[test]
+fn test_meta_self_applied_union_and_singleton_arguments() {
+    // beamtalk_workspace_signature_store_tests renders this same term back to
+    // this same text.
+    let dt = DeclaredType::parse("Self(Integer | Nil, #north)");
+    let doc = CoreErlangGenerator::meta_type_repr_doc(
+        &CoreErlangGenerator::declared_type_to_meta_repr(&dt, &[]),
+    );
+    assert_eq!(
+        doc.to_pretty_string(),
+        "{'generic', 'Self', [{'union', ['Integer', 'Nil']}, {'singleton', 'north'}]}"
+    );
+    assert_eq!(dt.to_string(), "Self(Integer | Nil, #north)");
+}

@@ -193,7 +193,7 @@ actor_cursor_from_state(Pid, State, Parent, Path) ->
         kind => actor,
         pid => Pid,
         available => true,
-        subject => State,
+        subject => beamtalk_actor_redaction:redact_actor_state(State),
         page => 0,
         parent => Parent,
         path => Path,
@@ -337,7 +337,8 @@ remote_cursor(Pid, Parent, Path) ->
 actor_cursor(Pid, Parent, Path) ->
     {Available, Snapshot} =
         case beamtalk_process_navigation:guarded_state(Pid) of
-            {ok, State} -> {true, State};
+            %% BT-6762: a view never shows a `class secretState` slot.
+            {ok, State} -> {true, beamtalk_actor_redaction:redact_actor_state(State)};
             unavailable -> {false, nil}
         end,
     #{
@@ -591,7 +592,7 @@ is_collection(Subject) when is_list(Subject) ->
     %% (e.g. `[1|2]`, routine in foreign OTP process state) would crash the
     %% windowing paths — `length/1`, `lists:sublist/3`, `lists:nth/2` — so they
     %% degrade to `#value` instead (ADR 0095 "never raises").
-    is_proper_list(Subject);
+    beamtalk_list_shape:is_proper(Subject);
 is_collection(Subject) when is_map(Subject) ->
     %% 'List' has no map representation (a Beamtalk List is a bare Erlang
     %% list, handled by the is_list/1 clause above) — the shared helper
@@ -599,14 +600,6 @@ is_collection(Subject) when is_map(Subject) ->
     beamtalk_tagged_map:is_builtin_collection(Subject);
 is_collection(_) ->
     false.
-
-%% True only for a proper (nil-terminated) list; `false` for an improper list.
-%% Unlike the `is_list/1` guard, this rejects `[H | T]` where `T` is not a list,
-%% which would otherwise crash list-length/slice operations.
--spec is_proper_list(term()) -> boolean().
-is_proper_list([]) -> true;
-is_proper_list([_ | T]) -> is_proper_list(T);
-is_proper_list(_) -> false.
 
 %% Reinterpret a foreign-scoped charlist as a `String`. An Erlang string
 %% is a list of code points, so in *foreign* OTP state a printable charlist
@@ -632,7 +625,7 @@ coerce_foreign_value(Value, _Prov) ->
 %% inspector's "never raises" contract.
 -spec is_printable_charlist(term()) -> boolean().
 is_printable_charlist([_ | _] = L) ->
-    is_proper_list(L) andalso io_lib:printable_unicode_list(L);
+    beamtalk_list_shape:is_proper(L) andalso io_lib:printable_unicode_list(L);
 is_printable_charlist(_) ->
     false.
 
@@ -872,7 +865,13 @@ foreign_state_fields(Pid) ->
         {ok, State0} ->
             %% Foreign-scoped: a charlist state (an Erlang string) renders as a
             %% `String` leaf, not a drillable Integer `#collection`.
-            State = coerce_foreign_value(State0, foreign),
+            %% BT-6768: a supervisor's state holds its children's start arguments.
+            State = coerce_foreign_value(
+                beamtalk_actor_redaction:redact_actor_state(
+                    beamtalk_actor_redaction:redact_supervisor_state(State0)
+                ),
+                foreign
+            ),
             [inspector_field(state, <<"state">>, State, processInfo, is_drillable(State))];
         unavailable ->
             []
@@ -1321,7 +1320,7 @@ deep_coerce_foreign(Value) ->
 %% foreign OTP/record state) coerces each element. Scalars pass through.
 -spec deep_coerce_compound(term()) -> term().
 deep_coerce_compound(Value) when is_list(Value) ->
-    case is_proper_list(Value) of
+    case beamtalk_list_shape:is_proper(Value) of
         true -> [deep_coerce_foreign(E) || E <- Value];
         false -> Value
     end;

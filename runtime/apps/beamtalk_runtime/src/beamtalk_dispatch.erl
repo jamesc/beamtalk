@@ -84,18 +84,24 @@ never an `{error, _}` result: it propagates unchanged.
 
 -export([
     lookup/5,
+    value_not_understood/3,
     super/5,
     super_reply/5,
     super_value/4,
     inherited_target/2,
     invoke_resolved/6,
-    responds_to/2
+    invoke_stateless/5,
+    responds_to/2,
+    overrides_object/2,
+    method_owner/2
 ]).
 
 -include("beamtalk.hrl").
 -include("beamtalk_class_derived_cache.hrl").
 
 -include_lib("kernel/include/logger.hrl").
+
+-define(DNU_SELECTOR, 'doesNotUnderstand:args:').
 
 %%% ============================================================================
 %%% Types
@@ -123,7 +129,11 @@ Core dispatch entry point - walks hierarchy from CurrentClass upward.
 This is the primary method lookup function. It:
 1. Checks CurrentClass's method table for Selector
 2. If not found, recursively checks superclass chain
-3. Returns structured #beamtalk_error{} if not found in entire chain
+3. If nothing in the chain defines it, calls the class's
+   `doesNotUnderstand:args:` override (own or inherited, BT-6727) when the
+   receiver runs in the caller: a value or a supervisor handle. An actor's
+   generated `dispatch/4` calls its own override.
+4. Otherwise returns a structured #beamtalk_error{}
 
 ## Example
 
@@ -144,7 +154,67 @@ lookup(unknownMethod, [], Self, State, 'Counter')
 """.
 -spec lookup(selector(), args(), bt_self(), state(), class_name()) -> dispatch_result().
 lookup(Selector, Args, Self, State, CurrentClass) ->
-    lookup_in_class_chain(Selector, Args, Self, State, CurrentClass).
+    case resolve_owner(CurrentClass, Selector) of
+        {no_method, _} = Miss ->
+            %% Only "nothing defines it" goes to the override: an unregistered
+            %% class or a hierarchy cycle keeps its own error. An actor instance
+            %% runs its override from its own dispatch. Class and metaclass
+            %% objects also pass the guard, but no override is found for them.
+            case (not is_actor_instance(Self)) andalso dnu_override(CurrentClass) of
+                Override when is_tuple(Override) ->
+                    act_on_outcome(
+                        Override, ?DNU_SELECTOR, [Selector, Args], Self, State, CurrentClass
+                    );
+                _ ->
+                    act_on_outcome(Miss, Selector, Args, Self, State, CurrentClass)
+            end;
+        Outcome ->
+            act_on_outcome(Outcome, Selector, Args, Self, State, CurrentClass)
+    end.
+
+-doc """
+BT-6727: the end of a value's `dispatch/3` chain. No class defines `Selector`,
+so `ProtoObject`'s generated default arm asks here: the receiver's
+`doesNotUnderstand:args:` override (own or inherited) answers the send, else it
+raises `does_not_understand`.
+
+Only the root asks, so a send whose method exists pays nothing, and no
+class's compiled code records whether an override exists. The override is
+resolved per send through the derived cache, which every class write
+invalidates, so adding or removing one by a reload takes effect on the next
+send, for already compiled callers and subclasses too.
+
+A `super` send never gets here (`super_value/4` walks to the owner and raises
+on a miss), so an override that sends `super` of the unknown selector cannot
+re-enter itself, as on the class side (BT-5270). An exception raised in the
+override propagates as from any other method.
+""".
+-spec value_not_understood(selector(), args(), bt_self()) -> term().
+value_not_understood(Selector, Args, Self) ->
+    Class = beamtalk_primitive:class_of(Self),
+    case dnu_override(Class) of
+        {owner, _Owner, Module} ->
+            Module:dispatch(?DNU_SELECTOR, [Selector, Args], Self);
+        none ->
+            beamtalk_error:raise(beamtalk_error:does_not_understand(Class, Selector));
+        {runtime_fun, _, _} = Override ->
+            case act_on_outcome(Override, ?DNU_SELECTOR, [Selector, Args], Self, #{}, Class) of
+                {reply, Result, _State} -> Result;
+                {error, Error} -> beamtalk_exception_handler:reraise(Error)
+            end
+    end.
+
+%% The definer of `ClassName`'s `doesNotUnderstand:args:`, or `none` when that
+%% is `ProtoObject`'s raising default (or the class is not registered).
+-spec dnu_override(class_name()) ->
+    {owner, class_name(), module()} | {runtime_fun, class_name(), pid()} | none.
+dnu_override(ClassName) ->
+    case resolve_owner(ClassName, ?DNU_SELECTOR) of
+        {owner, 'ProtoObject', _Module} -> none;
+        {owner, _, _} = Owner -> Owner;
+        {runtime_fun, _, _} = Fun -> Fun;
+        _ -> none
+    end.
 
 -doc """
 Super send dispatch - starts at immediate superclass.
@@ -566,6 +636,52 @@ Used by Object's `respondsTo:` implementation to check the full hierarchy.
 responds_to(Selector, ClassName) ->
     beamtalk_behaviour_intrinsics:classCanUnderstandFromName(ClassName, Selector).
 
+-doc """
+Whether some class from `ClassName` up to, but not including, `Object` has its
+own method for `Selector`: one written on the class (in source, patched with
+`>>`, or given to `ClassBuilder`), so it wins over the `Object` protocol.
+
+Read from the published method records, not from `has_method_local/1`, which
+also accepts the reflection arms a compiled class's dispatch function generates
+(`class`, `fieldNames`, ...). Those are not overrides.
+""".
+-spec overrides_object(class_name(), selector()) -> boolean().
+overrides_object(ClassName, Selector) ->
+    Step = fun
+        (Root, _Depth) when Root =:= 'Object'; Root =:= 'ProtoObject' ->
+            {found, false};
+        (Name, _Depth) ->
+            case beamtalk_class_metadata:lookup_method_record(Name, instance, Selector) of
+                {ok, _} ->
+                    {found, true};
+                not_found ->
+                    case beamtalk_class_metadata:lookup_superclass(Name) of
+                        {ok, Super} when Super =/= none, Super =/= nil -> {next, Super};
+                        _ -> {found, false}
+                    end
+            end
+    end,
+    Ctx = #{start => ClassName, selector => Selector},
+    case beamtalk_hierarchy:walk_or_warn(ClassName, Step, overrides_object, Ctx) of
+        {found, Overrides} -> Overrides;
+        _ -> false
+    end.
+
+-doc """
+The class whose method answers a send of `Selector` to an instance of
+`ClassName`, and its module (`undefined` for a method held as a runtime fun, a
+module-less `ClassBuilder` class), or `none`. The same resolution, and the same
+memo, as the send itself (`resolve_owner/2`), so a hot reload shows at once.
+""".
+-spec method_owner(class_name(), selector()) ->
+    {ok, class_name(), module() | undefined} | none.
+method_owner(ClassName, Selector) ->
+    case resolve_owner(ClassName, Selector) of
+        {owner, Owner, Module} -> {ok, Owner, Module};
+        {runtime_fun, Owner, _ClassPid} -> {ok, Owner, undefined};
+        _ -> none
+    end.
+
 %%% ============================================================================
 %%% Internal Functions
 %%% ============================================================================
@@ -580,7 +696,15 @@ structured error.
 -spec lookup_in_class_chain(selector(), args(), bt_self(), state(), class_name()) ->
     dispatch_result().
 lookup_in_class_chain(Selector, Args, Self, State, ClassName) ->
-    case resolve_owner(ClassName, Selector) of
+    act_on_outcome(
+        resolve_owner(ClassName, Selector), Selector, Args, Self, State, ClassName
+    ).
+
+%% Act on what `resolve_owner(ClassName, Selector)` answered.
+-spec act_on_outcome(owner_outcome(), selector(), args(), bt_self(), state(), class_name()) ->
+    dispatch_result().
+act_on_outcome(Outcome, Selector, Args, Self, State, ClassName) ->
+    case Outcome of
         {owner, Owner, Module} ->
             invoke_resolved(Owner, Module, Selector, Args, Self, State);
         {runtime_fun, Owner, ClassPid} ->
@@ -943,6 +1067,38 @@ invoke_resolved(MethodOwner, ModuleName, Selector, Args, Self, State) ->
                 Self,
                 State
             )
+    end.
+
+-doc """
+The body of a generated value-context `dispatch/4` (Value and supervisor
+classes): call the class's state-less `dispatch/3` and answer
+`{reply, Result, State}`, or `{error, Wrapped, State}` for an `error` the method
+raised. The raised term is wrapped (with its stacktrace, unless it already
+carries one) as an exception map, so the walk reads it as "the invoked method
+raised", never as a lookup miss, even when it is a `does_not_understand` from
+inside the method body (BT-4593).
+
+Only `error` is caught. A `throw` (a `^` non-local return in flight, ADR 0041, or
+a `Program exit:`, ADR 0099 section 3) and an `exit` pass through unchanged.
+
+The `try` lives here, not in the generated module (BT-6765): these methods run
+in the caller, so a frame of the class's module would stay on the stack of every
+process that waits in one, and loading the class twice would kill it.
+
+`Dispatch` is the external fun `Module:dispatch/3`, not the module name: calling
+it saves the export lookup of a dynamic `Module:dispatch(...)` on every send, and
+like a remote call it always runs the current version of the module.
+""".
+-spec invoke_stateless(
+    selector(), args(), bt_self(), state(), fun((selector(), args(), bt_self()) -> term())
+) ->
+    {reply, term(), state()} | {error, map(), state()}.
+invoke_stateless(Selector, Args, Self, State, Dispatch) ->
+    try Dispatch(Selector, Args, Self) of
+        Result -> {reply, Result, State}
+    catch
+        error:Reason:Stack ->
+            {error, beamtalk_exception_handler:ensure_wrapped(error, Reason, Stack, #{}), State}
     end.
 
 -doc """

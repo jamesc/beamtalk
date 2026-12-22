@@ -30,6 +30,21 @@ enum ClauseSpelling {
     Bracketed,
 }
 
+/// BT-6664: a guarded Block intrinsic, `on_block` when the receiver bound to
+/// `receiver_var` is a block that takes no arguments, else `on_other`.
+pub(in crate::core_erlang) fn zero_arg_block_case(
+    receiver_var: &str,
+    on_block: Document<'static>,
+    on_other: Document<'static>,
+) -> Document<'static> {
+    is_function_case(
+        [leaf::var(receiver_var.to_string()), leaf::int_lit(0)],
+        on_block,
+        on_other,
+        ClauseSpelling::Bracketed,
+    )
+}
+
 /// `case call 'erlang':'is_function'(args) of 'true' -> on_true 'false' -> on_false end`.
 fn is_function_case(
     args: impl IntoIterator<Item = Document<'static>>,
@@ -282,6 +297,20 @@ impl CoreErlangGenerator {
     ) -> Result<Option<Lowered>> {
         // Well-known block-application / loop / exception selectors.
         // The classifier handles arity matching — intercept before the FFI path.
+        if matches!(
+            selector.well_known(),
+            Some(
+                WellKnownSelector::OnDo
+                    | WellKnownSelector::WhileTrue
+                    | WellKnownSelector::WhileFalse
+                    | WellKnownSelector::Ensure
+            )
+        ) && selector.is_ordinary_send()
+        {
+            // BT-6640: semantic analysis found the receiver can never be a
+            // `Block`: a user-defined method of the same name, sent as such.
+            return Ok(None);
+        }
         match selector.well_known() {
             Some(
                 WellKnownSelector::ValueColon
@@ -297,22 +326,22 @@ impl CoreErlangGenerator {
             }
             Some(WellKnownSelector::OnDo) => {
                 debug_assert_eq!(arguments.len(), 2);
-                let doc = self.generate_on_do(receiver, &arguments[0], &arguments[1])?;
+                let doc = self.generate_on_do(receiver, selector, &arguments[0], &arguments[1])?;
                 return Ok(Some(doc));
             }
             Some(WellKnownSelector::WhileTrue) => {
                 debug_assert_eq!(arguments.len(), 1);
-                let doc = self.generate_while_true(receiver, &arguments[0])?;
+                let doc = self.generate_while(receiver, selector, &arguments[0], false)?;
                 return Ok(Some(doc));
             }
             Some(WellKnownSelector::WhileFalse) => {
                 debug_assert_eq!(arguments.len(), 1);
-                let doc = self.generate_while_false(receiver, &arguments[0])?;
+                let doc = self.generate_while(receiver, selector, &arguments[0], true)?;
                 return Ok(Some(doc));
             }
             Some(WellKnownSelector::Ensure) => {
                 debug_assert_eq!(arguments.len(), 1);
-                let doc = self.generate_ensure(receiver, &arguments[0])?;
+                let doc = self.generate_ensure(receiver, selector, &arguments[0])?;
                 return Ok(Some(doc));
             }
             _ => {}

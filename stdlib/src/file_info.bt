@@ -1,0 +1,20 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// FileInfo — the type, size and executable bit of one file system entry.
+///
+/// Answered by `File info:`, which does not follow symbolic links. It is a
+/// snapshot: it does not change when the file does.
+///
+/// ## Examples
+/// ```beamtalk
+/// (File info: ".") unwrap type   // => #directory
+/// ```
+sealed typed Value subclass: FileInfo
+  /// `#file`, `#directory`, `#symlink` or `#other`, as `File entryType:`.
+  field: type :: Symbol = #other
+  /// The size in bytes. For a symbolic link, the size of the link itself.
+  field: size :: Integer = 0
+  /// Whether the file's owner may execute it: true only for a `#file` whose
+  /// owner-execute permission bit is set.
+  field: isExecutable :: Boolean = false

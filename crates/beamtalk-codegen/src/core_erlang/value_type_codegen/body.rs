@@ -1025,6 +1025,10 @@ impl CoreErlangGenerator {
         if !self.threads_no_actor_state() && !matches!(self.context, CodeGenContext::ValueType) {
             return false;
         }
+        // BT-6689: a counted loop (`is_counted_loop_with_vt_local_threading`).
+        if self.interval_do(expr).is_some() {
+            return false;
+        }
         if let Expression::MessageSend {
             selector: MessageSelector::Keyword(parts),
             arguments,
@@ -1071,8 +1075,8 @@ impl CoreErlangGenerator {
                 Some(WellKnownSelector::WhileTrue | WellKnownSelector::WhileFalse)
             ) && let Some(Expression::Block(body)) = arguments.first()
             {
-                // The same check `generate_while_true`/`generate_while_false`
-                // use, including a stateful condition (BT-3746: a
+                // The same check `generate_while`
+                // uses, including a stateful condition (BT-3746: a
                 // condition-only write used to produce a tuple nobody
                 // unpacked).
                 if !self.while_loop_threads(receiver, body) {
@@ -1108,7 +1112,7 @@ impl CoreErlangGenerator {
         if !self.threads_no_actor_state() && !matches!(self.context, CodeGenContext::ValueType) {
             return false;
         }
-        let Some(body) = Self::counted_loop_body_block(expr) else {
+        let Some(body) = self.counted_loop_body_block(expr) else {
             return false;
         };
         // a loop whose ONLY mutation is `self.field:=...` still
@@ -1160,7 +1164,7 @@ impl CoreErlangGenerator {
                 _ => (None, None),
             }
         } else if self.is_counted_loop_with_vt_local_threading(expr) {
-            (None, Self::counted_loop_body_block(expr))
+            (None, self.counted_loop_body_block(expr))
         } else {
             (None, None)
         };
@@ -1175,8 +1179,12 @@ impl CoreErlangGenerator {
     }
 
     /// Returns the body block of a counted loop message send
-    /// (`timesRepeat:`, `to:do:`, `to:by:do:`), or `None` if `expr` is not one.
-    pub(super) fn counted_loop_body_block(expr: &Expression) -> Option<&Block> {
+    /// (`timesRepeat:`, `to:do:`, `to:by:do:`, or a `do:` over an Interval
+    /// written in place), or `None` if `expr` is not one.
+    pub(super) fn counted_loop_body_block<'a>(&self, expr: &'a Expression) -> Option<&'a Block> {
+        if let Some(interval) = self.interval_do(expr) {
+            return Some(interval.body);
+        }
         let (selector, body) = Self::producer_body(expr)?;
         beamtalk_core::state_threading_selectors::is_counted_loop_selector(&selector)
             .then_some(body)
@@ -1205,7 +1213,7 @@ impl CoreErlangGenerator {
         if !self.threads_no_actor_state() && !matches!(self.context, CodeGenContext::ValueType) {
             return false;
         }
-        if Self::foldl_list_op_body_block(expr).is_none() {
+        if self.foldl_list_op_body_block(expr).is_none() {
             return false;
         }
         // BT-3827: a fold whose only mutation is a field write still returns a
@@ -1222,7 +1230,10 @@ impl CoreErlangGenerator {
     /// argument; `inject:into:` takes it as the second. All of these emit a `{value, StateAcc}`
     /// result (state in element 2) when their body threads captured outer locals, so the
     /// same open-let extraction applies uniformly.
-    pub(super) fn foldl_list_op_body_block(expr: &Expression) -> Option<&Block> {
+    pub(super) fn foldl_list_op_body_block<'a>(&self, expr: &'a Expression) -> Option<&'a Block> {
+        if self.interval_do(expr).is_some() {
+            return None;
+        }
         let (selector, body) = Self::producer_body(expr)?;
         (!beamtalk_core::construct_descriptors::is_while_loop_selector(&selector)
             && !beamtalk_core::state_threading_selectors::is_counted_loop_selector(&selector))

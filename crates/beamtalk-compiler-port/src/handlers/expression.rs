@@ -115,6 +115,7 @@ pub(crate) fn parse_and_check_expression(
             stdlib_mode: false,
             stdlib_shadowing: false,
             extra: Vec::new(),
+            source: Some(source),
         },
     );
     let error_diags = filter_error_diagnostics(&all_diagnostics);
@@ -362,7 +363,7 @@ fn compile_expression_request(
     // entirely at resolution time (ADR 0108 Semantics) and have no runtime
     // representation to compile.
     if !module.type_aliases.is_empty() {
-        return handle_inline_type_alias_definition(&module, &warnings);
+        return handle_inline_type_alias_definition(&module, &warnings, &analysis.alias_registry);
     }
 
     if module.expressions.is_empty() {
@@ -370,11 +371,17 @@ fn compile_expression_request(
     }
 
     // Generate Core Erlang for all expressions (multi-statement support)
-    let expressions: Vec<_> = module
+    let mut expressions: Vec<_> = module
         .expressions
         .iter()
         .map(|s| s.expression.clone())
         .collect();
+    // BT-6640: carry over the marks semantic analysis made on sends of a
+    // Block-intrinsic selector to a receiver that can never be a Block;
+    // otherwise the REPL would lower the intrinsic where a compiled file calls
+    // the user's method. The statements stay as written, so the record of
+    // removed operand parentheses is still built from them.
+    beamtalk_core::semantic_analysis::copy_ordinary_send_marks(&analysis.module, &mut expressions);
     // What the workspace needs about each top-level statement, in order, the
     // same for both modes: the variable it assigns (BT-4911; announced as
     // `BindingChanged`, BT-5833) and the static class of its value (for

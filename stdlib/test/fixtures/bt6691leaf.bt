@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6691: the leaf, with an own field that has a computed default.
+Bt6691Mid subclass: Bt6691Leaf
+  field: e = Bt6691Defaults leaf
+  field: f = 6

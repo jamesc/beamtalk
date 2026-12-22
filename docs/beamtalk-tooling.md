@@ -74,13 +74,13 @@ Every generated project includes a `Justfile` with these targets:
 
 **`beamtalk fmt` never loses source (BT-5183).** Before writing a file, the formatter re-parses its own output and checks that every comment is still there, every number keeps its spelling (`16rFF`, `1e10`) and the program is unchanged. A binary-selector symbol in an expression or a match pattern keeps its spelling too: `#+` stays `#+` and `#'+'` stays `#'+'` (BT-5781). A bare one that would land directly before a `,` (written `#+ ,`) prints quoted, since `#+,` reads as the one symbol `+,`; so does one used as a map-pattern key or in a `uses:` selector list, and `#\` (in an interpolation, `#\}` would read as the escape `\}`). If any check fails — a formatter bug — the file is left untouched, `fmt` prints what would have been lost and exits non-zero (`fmt-check` too). A file with parse errors is skipped with a warning, as before. A CRLF file keeps CRLF line endings, and a file that starts with a UTF-8 byte order mark keeps it (BT-5788). A line comment keeps its exact prefix when the text after `//` starts with a symbol (`//// banner`, `//! note`, `//-----`); `//note` becomes `// note` (BT-5726). The LSP's document formatting applies the same check and returns no edits when it fails.
 
-**`beamtalk fmt` lays out to one line length (BT-6344).** The default is 100 columns; a package sets its own with `[format] line-length` in `beamtalk.toml` (see [`[format]` Section](beamtalk-packages.md#format-section)). `fmt`, `fmt-check`, the language server and the `long-line` lint all use that value. `fmt` re-fills a `///` doc comment paragraph to it but never splits a string literal or a `//` comment, so a line can still run over; the `long-line` lint reports those. A method header or a protocol method signature that does not fit wraps one keyword part per line, the return type after the last part (BT-6372), the later parts indented two levels under the method so the header reads apart from the body (BT-6374); in a protocol, a keyword on a later line that is indented deeper than the signature's first line belongs to that signature, and one at the same indent starts the next signature. A `++` chain that does not fit fills its lines, breaking before a `++` only when its operand would overflow (BT-6375). A `match:` arm that does not fit breaks after its `->` and keeps its pattern whole. A one-keyword send stays beside its receiver unless moving the keyword down makes it fit. A parenthesised expression that spans lines closes with its `)` alone at the indent of the line it opened on, and a message after it stays on that line when it fits. A `#(...)` array or a type union whose elements are all one token fills its lines; a union that does not fit leads with its own `|` (`type Kind =` alone, then `| member` lines), which the parser accepts. A one-statement block goes under its receiver (`recv` / `  kw: [stmt]`) when that fits, and hugs the keyword only when it does not. `header => body` shares a line only when the joined line is at most 80 columns (four fifths of the line length) or the body is atomic (`@primitive`, `self delegate`, a name). In a run of consecutive sends of one multi-keyword selector, if one breaks, all of them break one keyword per line.
+**`beamtalk fmt` lays out to one line length (BT-6344).** The default is 100 columns; a package sets its own with `[format] line-length` in `beamtalk.toml` (see [`[format]` Section](beamtalk-packages.md#format-section)). `fmt`, `fmt-check`, the language server and the `long-line` lint all use that value. `fmt` re-fills a `///` doc comment paragraph to it but never splits a string literal or a `//` comment, so a line can still run over; the `long-line` lint reports those. A method header or a protocol method signature that does not fit wraps one keyword part per line, the return type after the last part (BT-6372), the later parts indented two levels under the method so the header reads apart from the body (BT-6374); in a protocol, a keyword on a later line that is indented deeper than the signature's first line belongs to that signature, and one at the same indent starts the next signature. When the last part with its return type still does not fit (or the selector is unary, binary or one keyword), the return type moves to a line of its own, led by `->`, at the same indent as a later keyword part (BT-6668, BT-6748). A declared type that is too long by itself (a parameter, return, field or local type) breaks inside its type arguments, or before each `|` of a union. A line break written by hand in a signature that fits is joined. A `++` chain that does not fit fills its lines, breaking before a `++` only when its operand would overflow (BT-6375). A `match:` arm that does not fit breaks after its `->` and keeps its pattern whole. A one-keyword send stays beside its receiver unless moving the keyword down makes it fit. A parenthesised expression that spans lines closes with its `)` alone at the indent of the line it opened on, and a message after it stays on that line when it fits. A `#(...)` array or a type union whose elements are all one token fills its lines; a union that does not fit leads with its own `|` (`type Kind =` alone, then `| member` lines), which the parser accepts. A one-statement block goes under its receiver (`recv` / `  kw: [stmt]`) when that fits, and hugs the keyword only when it does not. `header => body` shares a line only when the joined line is at most 80 columns (four fifths of the line length) or the body is atomic (`@primitive`, `self delegate`, a name). In a run of consecutive sends of one multi-keyword selector, if one breaks, all of them break one keyword per line.
 
 **Comment positions `fmt` supports (BT-5788).** A comment in one of these places is kept (it may move to its own line or to the end of the line before):
 
 - before or after a statement (a `!` cast included), at the end of a file, after a method's `=>`, and on the first line of a method or block body;
 - before a class, a method or a class method, between methods, at the end of a class, after a method body and after a `state:` declaration;
-- inside an expression: before a keyword part of a send, between a keyword and its argument, around a binary operator, around a cascade `;`, between unary messages, after `(` and before `)`, around a block's parameters, `|` and `]`, after `:=`, `^` or `=` before the value, before `match:`, after `match: [` and after a match arm;
+- inside an expression: before a keyword part of a send, between a keyword and its argument, around a binary operator, around a cascade `;`, between unary messages, after `(` and before `)`, around a block's parameters, `|` and `]`, after `:=`, `^` or `=` before the value, before `match:`, after `match: [` and after a match arm; inside a match arm, between the pattern and `when:`, before the `->` and between the `->` and the body (BT-6739);
 - before or after a class's `uses:` clause;
 - between the pairs of a map literal or map pattern and after a literal pair's `=>`, and between the elements of a list, array, tuple literal or tuple pattern.
 
@@ -89,7 +89,8 @@ A comment in one of these places is refused: `fmt` leaves the file unchanged, ex
 - inside a class header (`Object subclass: Foo`) or a method header (between selector parts, or before `=>`);
 - inside a `state:` declaration before its `=`, and inside any type annotation (`x :: Integer`, `-> Integer`);
 - inside a string interpolation (`"a{x // c\n}"`);
-- inside a map pattern after a pair's `=>` (`#{#a => // c\n v}`).
+- inside a map pattern after a pair's `=>` (`#{#a => // c\n v}`);
+- inside a match guard: between `when:` and `[`, just after `[` and just before `]`.
 
 Each position has a test in `crates/beamtalk-core/src/unparse/tests/format_comment_positions.rs`.
 
@@ -1004,6 +1005,34 @@ Error: Integer has no source file; stdlib classes cannot be reloaded
 ```
 
 `sourceFile` answers the absolute path of the file that was loaded.
+
+#### Processes that run the old code
+
+The BEAM keeps two versions of a class's code: the current one and the one before it. A process that is inside one of the class's methods when the class is reloaded finishes that method on the version it started with. That is fine for one reload. A second one needs the place of the version that process still runs, so the process is ended.
+
+A load always goes through. It first waits up to half a second for such processes to leave the old version, then ends the ones that have not, and names them in its warnings and in the workspace log:
+
+```text
+Loading Cart ended 1 process(es) that still ran its code from before the previous load: Cart <0.312.0> in gen:do_call/4, called from Cart>>waitForPayment:
+```
+
+A supervised actor that is ended this way is restarted by its supervisor, on the new code. The rule is the same for every way to load a class into a workspace: `reload`, `Workspace load:`, `:sync`, a saved method or an inline redefinition. It also holds for the native `.erl` modules of a project. Saving one in the LiveView IDE loads it once, like a `reload`.
+
+Most waiting processes are not affected, because a method whose last act is a send leaves nothing of itself behind. A process that waits in `core resultOf: id`, where the method is only `resultOf: id => self store waitFor: id`, survives any number of reloads of `core`'s class. That holds for supervisor methods, `Value` methods and class methods, which run in the process that calls them, and for a process that waits for an actor's reply.
+
+These do keep running the class's code while they wait:
+
+- a method that still has something to do after the wait: `(self store waitFor: id) + 1`, or a statement after it;
+- a wait inside `on:do:`, `ensure:` or a block with a `^`, since the method has to be there to catch what comes out;
+- a wait directly in an Erlang function whose argument types the compiler knows (`Erlang timer sleep: 60000`), since the method turns an Erlang error into a Beamtalk one;
+- an actor that is busy in one of its own methods, since the actor sends the reply and keeps the new state afterwards.
+
+To write a long wait that survives any number of reloads, do one of these:
+
+- make the wait the last thing the method does, so that the method only delegates to it, and put the wait itself in a class you don't reload;
+- wait in a process of its own, running code you don't reload, that sends the answer on as a message. The actor then stays free between messages.
+
+Outside a workspace there is no wait and no warning: `code:load_file/1` and an OTP release upgrade with `brutal_purge` end the processes on the older version, as for any Erlang module.
 
 ### Workspace and Reflection Facades
 

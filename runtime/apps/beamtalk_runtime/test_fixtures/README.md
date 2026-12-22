@@ -26,6 +26,9 @@ runtime/apps/beamtalk_runtime/test_fixtures/
 ├── shape_hook_cart.bt   # Class-side migrateFromV1: hook (BT-3535, ADR 0123 Phase 1 spike)
 ├── shape_hook_raising_cart.bt # migrateFromV1: hook that always raises (BT-3535)
 ├── secret_vault_actor.bt # Actor declaring secretState/secretSelectors, for format_status/1 (BT-4567)
+├── secret_inbox_server.bt # Server listing #handleInfo: in secretSelectors, for plain messages (BT-6762)
+├── secret_worker.bt    # Actor with a secret start argument, for supervisor reports (BT-6768)
+├── secret_native_actor.bt # `native:` actor whose backing module declares a secret start argument (BT-6768)
 └── README.md           # This file
 ```
 
@@ -209,7 +212,7 @@ reload in `tests/repl-protocol/cases/hot_reload_shape_hook.btscript`.
 A sibling of `shape_hook_cart.bt` whose `migrateFromV1:` always raises
 (`self error:`). Proves `maybe_apply_migration_hook/3` does not swallow a
 raising hook: it propagates through `code_change/3` into the existing
-BT-3534 suspend-on-failure path (`try_change_code/3`), leaving the actor
+BT-3534 suspend-on-failure path (`beamtalk_hot_reload:trigger_code_changes/2`), leaving the actor
 suspended with its state intact rather than resumed on top of a
 partially-migrated map.
 

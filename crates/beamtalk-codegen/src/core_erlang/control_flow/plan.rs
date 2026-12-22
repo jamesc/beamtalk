@@ -290,8 +290,8 @@ impl ModeChoice {
 /// loop. Read by [`ModeChoice::select`]'s `cond_has_state_effects` input
 /// so `while_loops.rs`'s mode-SELECTION check (ADR 0118 phase 3:
 /// a condition-only mutation must route a trivially-pure body to the
-/// mutation-threading path too — see `generate_while_true`/
-/// `generate_while_false`) shares one implementation with `ThreadingPlan`'s
+/// mutation-threading path too — see `generate_while`)
+/// shares one implementation with `ThreadingPlan`'s
 /// own gate, per AGENTS.md's no-duplicate-implementations rule.
 ///
 /// A class method threads no family at all (a class has no state of its
@@ -753,26 +753,40 @@ impl ThreadingPlan {
         if self.use_direct_params {
             return (Document::Nil, self.initial_state_var.clone());
         }
-        let mut pack_docs: Vec<Document<'static>> = Vec::new();
-        // Value-type methods and class methods have no actor State
-        // to pack from — start from a fresh empty map instead.
-        let mut current = if self.packs_from_fresh_map(generator) {
+        if self.packs_from_fresh_map(generator) {
+            // Value-type methods and class methods have no actor State to
+            // pack from: the locals go into one fresh map expression
+            // (BT-6624), not `maps:new()` plus a `maps:put` per local.
             if self.threaded_locals.is_empty() && !self.threads_value_self() {
                 return (Document::Nil, self.initial_state_var.clone());
             }
-            let init_map_var = generator.fresh_temp_var("InitMap");
-            pack_docs.push(docvec![
+            let packed_var = generator.fresh_temp_var("InitMap");
+            let entries: Vec<_> = self
+                .threaded_locals
+                .iter()
+                .map(|var_name| {
+                    (
+                        leaf::atom(self.state_key(var_name)),
+                        leaf::var(generator.resolve_local_core_var(var_name)),
+                    )
+                })
+                .collect();
+            let doc = docvec![
                 "let ",
-                leaf::var(init_map_var.clone()),
-                " = call 'maps':'new'() in ",
-            ]);
-            init_map_var
-        } else {
-            if self.threaded_locals.is_empty() && !self.threads_value_self() {
-                return (Document::Nil, self.initial_state_var.clone());
-            }
-            self.initial_state_var.clone()
-        };
+                leaf::var(packed_var.clone()),
+                " = ",
+                form::map_literal(entries),
+                " in ",
+            ];
+            return (doc, packed_var);
+        }
+        if self.threaded_locals.is_empty() && !self.threads_value_self() {
+            return (Document::Nil, self.initial_state_var.clone());
+        }
+        // The actor `State` is not provably a map to the BEAM validator, so
+        // it is extended with `maps:put`, never a map-update expression.
+        let mut pack_docs: Vec<Document<'static>> = Vec::new();
+        let mut current = self.initial_state_var.clone();
         for var_name in &self.threaded_locals {
             let packed_var = generator.fresh_temp_var("Packed");
             let core_var = generator.resolve_local_core_var(var_name);
@@ -1128,33 +1142,46 @@ impl ThreadingPlan {
         // is shown to fire on a real compile
         // (`tests/class_side_operand_producer_corpus.rs`).
         let force_ambient = fault!(TupleAccRepackFromAmbientState);
-        let mut docs: Vec<Document<'static>> = Vec::new();
-        let mut current = if !force_ambient && self.packs_from_fresh_map(generator) {
-            let fresh_map_var = generator.fresh_temp_var("InitMap");
-            docs.push(docvec![
+        if !force_ambient && self.packs_from_fresh_map(generator) {
+            // One fresh map expression (BT-6624), not `maps:new()` plus a
+            // `maps:put` per local.
+            let packed_var = generator.fresh_temp_var("InitMap");
+            let entries: Vec<_> = self
+                .threaded_locals
+                .iter()
+                .map(|var_name| {
+                    (
+                        leaf::atom(self.state_key(var_name)),
+                        leaf::var(generator.resolve_local_core_var(var_name)),
+                    )
+                })
+                .collect();
+            let doc = docvec![
                 "let ",
-                leaf::var(fresh_map_var.clone()),
-                " = call 'maps':'new'() in ",
-            ]);
-            fresh_map_var
-        } else {
-            // This branch reads the ambient actor `State` by construction. In
-            // a frame with none that variable is unbound (BT-4089): fail
-            // loudly here, through the shared verifier path, rather than in
-            // `erlc`. Reached with a fresh-map frame only under the fault
-            // above or a future re-routing of such a frame here.
-            if self.packs_from_fresh_map(generator) {
-                generator.report_threaded_ir_verify_errors(
-                    &[VerifyError::ActorStateInClassMethod {
-                        defect: ClassMethodDefect::TupleAccRepackFromAmbientState,
-                        at: self.span,
-                    }],
-                    "tuple-acc repack seeded from the ambient actor State in a frame with none",
-                    self.span,
-                );
-            }
-            self.initial_state_var.clone()
-        };
+                leaf::var(packed_var.clone()),
+                " = ",
+                form::map_literal(entries),
+                " in ",
+            ];
+            return (doc, packed_var);
+        }
+        // This branch reads the ambient actor `State` by construction. In
+        // a frame with none that variable is unbound (BT-4089): fail
+        // loudly here, through the shared verifier path, rather than in
+        // `erlc`. Reached with a fresh-map frame only under the fault
+        // above or a future re-routing of such a frame here.
+        if self.packs_from_fresh_map(generator) {
+            generator.report_threaded_ir_verify_errors(
+                &[VerifyError::ActorStateInClassMethod {
+                    defect: ClassMethodDefect::TupleAccRepackFromAmbientState,
+                    at: self.span,
+                }],
+                "tuple-acc repack seeded from the ambient actor State in a frame with none",
+                self.span,
+            );
+        }
+        let mut docs: Vec<Document<'static>> = Vec::new();
+        let mut current = self.initial_state_var.clone();
         for var_name in &self.threaded_locals {
             let core_var = generator.resolve_local_core_var(var_name);
             let key = self.state_key(var_name);

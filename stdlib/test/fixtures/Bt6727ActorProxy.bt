@@ -1,0 +1,10 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6727: the Actor counterpart, which always answered through its override.
+
+Actor subclass: Bt6727ActorProxy
+
+  doesNotUnderstand: _selector args: _arguments => "dnu"
+
+  selfPerform => self perform: #foo

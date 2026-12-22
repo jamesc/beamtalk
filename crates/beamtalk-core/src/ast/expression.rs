@@ -909,6 +909,47 @@ impl MessageSelector {
         super::well_known::WellKnownSelector::from_selector(self)
     }
 
+    /// BT-6640: whether semantic analysis found the receiver of this send
+    /// can never be a `Block`, making a Block-intrinsic selector
+    /// (`on:do:`, `ensure:`, `whileTrue:`, `whileFalse:`) an ordinary message
+    /// send. The one fact every state-threading classifier and the code
+    /// generator read; see [`BlockReceiver::Never`].
+    #[must_use]
+    pub fn is_ordinary_send(&self) -> bool {
+        self.block_receiver() == BlockReceiver::Never
+    }
+
+    /// BT-6664: whether semantic analysis could not tell if the receiver of
+    /// this Block-intrinsic send is a `Block` ([`BlockReceiver::Unknown`]). It
+    /// is classified as the intrinsic (a block that writes an outer local is
+    /// threaded), and codegen tests the receiver at run time: a block runs
+    /// the intrinsic, anything else gets the ordinary message.
+    #[must_use]
+    pub fn needs_block_guard(&self) -> bool {
+        self.block_receiver() == BlockReceiver::Unknown
+    }
+
+    /// What semantic analysis knows of this send's receiver, for a
+    /// Block-intrinsic selector.
+    #[must_use]
+    pub fn block_receiver(&self) -> BlockReceiver {
+        match self {
+            Self::Keyword(parts) => parts
+                .first()
+                .map_or(BlockReceiver::Assumed, |p| p.block_receiver),
+            Self::Unary(_) | Self::Binary(_) => BlockReceiver::Assumed,
+        }
+    }
+
+    /// Records what semantic analysis knows of this send's receiver.
+    pub(crate) fn set_block_receiver(&mut self, fact: BlockReceiver) {
+        if let Self::Keyword(parts) = self
+            && let Some(first) = parts.first_mut()
+        {
+            first.block_receiver = fact;
+        }
+    }
+
     /// Whether this selector evaluates a block: the `value` family
     /// ([`WellKnownSelector::is_block_value`](super::well_known::WellKnownSelector::is_block_value))
     /// or `valueWithArguments:`. `valueWithArguments:` has no
@@ -927,12 +968,51 @@ impl MessageSelector {
 /// Example: In `at: 1 put: 'x'`, there are two keyword parts:
 /// - `KeywordPart { keyword: "at:", span: ... }`
 /// - `KeywordPart { keyword: "put:", span: ... }`
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct KeywordPart {
     /// The keyword (including trailing colon).
     pub keyword: EcoString,
     /// Source location of this keyword.
     pub span: Span,
+    /// Set on the first keyword of a Block-intrinsic send by semantic
+    /// analysis, after type checking: what is known of the send's receiver.
+    /// Read it through [`MessageSelector::is_ordinary_send`] and
+    /// [`MessageSelector::needs_block_guard`].
+    pub block_receiver: BlockReceiver,
+}
+
+/// What semantic analysis knows of the receiver of a Block-intrinsic send
+/// (`on:do:`, `ensure:`, `whileTrue:`, `whileFalse:`), whose selector a user
+/// class may also define.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum BlockReceiver {
+    /// A `Block` (a block literal, or a receiver of trusted static type
+    /// `Block`), or not analysed yet: the intrinsic applies as it is.
+    #[default]
+    Assumed,
+    /// BT-6664: may or may not be a `Block` (untyped, `Object`, a protocol, a
+    /// union, ...): the intrinsic applies behind a run-time guard.
+    Unknown,
+    /// BT-6640: can never be a `Block` (`r on: k do: [...]` with
+    /// `r :: Registry`): an ordinary send to a user-defined method. No Block
+    /// intrinsic and no state-threading construct applies.
+    Never,
+}
+
+/// `Debug` omits [`KeywordPart::block_receiver`]: it is an analysis result,
+/// not syntax, so the parser AST dumps the snapshot tests pin do not change
+/// with it.
+#[allow(
+    clippy::missing_fields_in_debug,
+    reason = "block_receiver is analysis output; leaving it out keeps the pinned parser AST dumps stable"
+)]
+impl std::fmt::Debug for KeywordPart {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KeywordPart")
+            .field("keyword", &self.keyword)
+            .field("span", &self.span)
+            .finish()
+    }
 }
 
 impl KeywordPart {
@@ -942,6 +1022,7 @@ impl KeywordPart {
         Self {
             keyword: keyword.into(),
             span,
+            block_receiver: BlockReceiver::default(),
         }
     }
 }
@@ -1219,6 +1300,22 @@ pub enum TypeAnnotation {
         /// Source location.
         span: Span,
     },
+    /// `Self(T1, …, Tn)` — the receiver's class with the *declaring* class's
+    /// type parameters replaced, positionally, by `T1…Tn`.
+    ///
+    /// Only valid as the whole of a method's return type. Resolved at call
+    /// sites through the inheritance substitution (ADR 0068 Phase 1b): the
+    /// receiver's own parameters that the declaring class's parameters land
+    /// in are replaced, the rest keep their arguments.
+    ///
+    /// Example: `collect: block :: Block(E, R) -> Self(R)`
+    SelfApplied {
+        /// The type arguments, positional against the declaring class's
+        /// type parameters.
+        arguments: Vec<TypeAnnotation>,
+        /// Source location of the whole `Self( … )` form.
+        span: Span,
+    },
     /// The `<ClassName> class` metatype — resolves to the metaclass of a specific class.
     ///
     /// Denotes a class object whose instance protocol is the class-side of `class_name`
@@ -1314,6 +1411,7 @@ impl TypeAnnotation {
             | Self::Intersection { span, .. }
             | Self::SelfType { span }
             | Self::SelfClass { span }
+            | Self::SelfApplied { span, .. }
             | Self::ClassOf { span, .. }
             | Self::Shape { span, .. } => *span,
         }
@@ -1338,6 +1436,7 @@ impl TypeAnnotation {
             | Self::Intersection { span: s, .. }
             | Self::SelfType { span: s }
             | Self::SelfClass { span: s }
+            | Self::SelfApplied { span: s, .. }
             | Self::ClassOf { span: s, .. }
             | Self::Shape { span: s, .. } => *s = span,
         }
@@ -1476,6 +1575,17 @@ impl TypeAnnotation {
             }
             Self::SelfType { .. } => "Self".into(),
             Self::SelfClass { .. } => "Self class".into(),
+            Self::SelfApplied { arguments, .. } => {
+                let mut result = EcoString::from("Self(");
+                for (i, ty) in arguments.iter().enumerate() {
+                    if i > 0 {
+                        result.push_str(", ");
+                    }
+                    result.push_str(&ty.type_name());
+                }
+                result.push(')');
+                result
+            }
             Self::ClassOf { class_name, .. } => eco_format!("{} class", class_name.name),
             Self::Shape { fields, open, .. } => render_shape(
                 fields

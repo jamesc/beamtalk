@@ -121,6 +121,12 @@ const CEILINGS: &[(&str, usize)] = &[
         "beamtalk-codegen/src/core_erlang/control_flow/exception_handling.rs",
         1,
     ),
+    // BT-6689: the whole `do:` expression, which may be a statement or an
+    // assigned value.
+    (
+        "beamtalk-codegen/src/core_erlang/control_flow/interval_do.rs",
+        1,
+    ),
     // BT-5031: a non-tail while-condition statement, in the lowering loop and in
     // the verifier's write-site list.
     (

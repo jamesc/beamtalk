@@ -158,7 +158,7 @@ field_name_test_() ->
     ].
 
 %%====================================================================
-%% reload_findings/4, suspended_finding/3 (ADR 0123 §4, BT-3538)
+%% reload_findings/4, instance_findings/3 (ADR 0123 §4, BT-3538)
 %%
 %% One test per row of the findings table (BT-3538's acceptance criteria).
 %%====================================================================
@@ -277,8 +277,8 @@ version_decreased_is_a_warning_test() ->
 %% Row 5: any instance left suspended by a failed migration -> Error.
 instances_suspended_is_an_error_test() ->
     Pid1 = self(),
-    Outcome = #{migrated => 2, suspended => [{Pid1, some_reason}]},
-    [Finding] = beamtalk_shape_diff:suspended_finding(<<"Cart">>, 2, Outcome),
+    Outcome = #{migrated => 2, suspended => [{Pid1, some_reason}], busy => []},
+    [Finding] = beamtalk_shape_diff:instance_findings(<<"Cart">>, 2, Outcome),
     ?assertEqual(<<"Cart">>, maps:get(class, Finding)),
     ?assertEqual(instances_suspended, maps:get(kind, Finding)),
     ?assertEqual(error, maps:get(severity, Finding)),
@@ -289,8 +289,41 @@ instances_suspended_is_an_error_test() ->
 
 %% Row 5, negative: no suspended instances -> no finding.
 no_suspended_instances_produces_no_finding_test() ->
-    Outcome = #{migrated => 3, suspended => []},
-    ?assertEqual([], beamtalk_shape_diff:suspended_finding(<<"Cart">>, 1, Outcome)).
+    Outcome = #{migrated => 3, suspended => [], busy => []},
+    ?assertEqual([], beamtalk_shape_diff:instance_findings(<<"Cart">>, 1, Outcome)).
+
+%% BT-6766: instances still busy at the deadline -> Warning with both counts.
+instances_busy_is_a_warning_test() ->
+    Outcome = #{migrated => 3, suspended => [], busy => [{self(), timeout}]},
+    [Finding] = beamtalk_shape_diff:instance_findings(<<"Cart">>, 2, Outcome),
+    ?assertMatch(
+        #{
+            class := <<"Cart">>,
+            kind := instances_busy,
+            severity := warning,
+            migrated := 3,
+            suspended := undefined,
+            to_version := 2
+        },
+        Finding
+    ),
+    ?assertEqual([self()], maps:get(pids, Finding)),
+    ?assertMatch(
+        <<"1 instance(s) of Cart too busy to upgrade during the reload (3 upgraded)", _/binary>>,
+        maps:get(message, Finding)
+    ).
+
+suspended_and_busy_instances_are_two_findings_test() ->
+    Outcome = #{
+        migrated => 0, suspended => [{self(), some_reason}], busy => [{self(), timeout}]
+    },
+    ?assertEqual(
+        [instances_suspended, instances_busy],
+        [
+            maps:get(kind, F)
+         || F <- beamtalk_shape_diff:instance_findings(<<"Cart">>, 2, Outcome)
+        ]
+    ).
 
 %% A clean reload (no field change, version unchanged) produces no findings
 %% at all — the common case, exercised explicitly so a regression that makes

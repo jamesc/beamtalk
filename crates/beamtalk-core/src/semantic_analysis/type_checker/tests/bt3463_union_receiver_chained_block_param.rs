@@ -259,12 +259,9 @@ typed Actor subclass: Watcher
     );
 }
 
-/// Regression guard (review Suggestion on this PR): the DNU-override check in
-/// `resolve_union_block_param_types` must branch on `is_class_side_send`
-/// (`has_class_dnu_override` vs `has_instance_dnu_override`) — a union member
-/// with only an *instance*-side `doesNotUnderstand:args:` override must still
-/// contribute its *class*-side method's block-param type for a class-side
-/// send, not be wrongly treated as uncertain.
+/// A class-side send on a union takes block parameter types from every member's
+/// *class*-side method; a member's instance-side `doesNotUnderstand:args:`
+/// override does not matter.
 ///
 /// Unit-tests `resolve_union_block_param_types` directly (see its doc
 /// comment for why: a `Union` receiver combined with a class-side send isn't
@@ -276,14 +273,12 @@ typed Actor subclass: Watcher
 /// *disagreeing* concrete block-param types (`Block(String, String)` vs
 /// `Block(Integer, Integer)`). If both are correctly consulted, the merge
 /// conservatively falls back to `Dynamic` (two differing concrete types).
-/// If `WithInstanceOverride` were wrongly skipped (the pre-fix bug — its
-/// *instance*-side override incorrectly suppressed its *class*-side
-/// contribution), only `Plain` would contribute and the result would be the
+/// If `WithInstanceOverride` were skipped, only `Plain` would contribute and the result would be the
 /// single concrete type `Integer` instead — so this test would have failed
 /// before the fix.
 #[test]
 #[allow(clippy::too_many_lines)] // test fixture — length is proportional to ClassInfo fields
-fn union_class_side_send_instance_only_dnu_override_still_contributes() {
+fn union_class_side_send_consults_every_members_class_method() {
     use crate::semantic_analysis::class_hierarchy::{ClassInfo, MethodInfo};
 
     let mut hierarchy = ClassHierarchy::with_builtins();
@@ -303,6 +298,7 @@ fn union_class_side_send_instance_only_dnu_override_still_contributes() {
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            is_abstract: false,
             param_names: vec![],
             unchecked_params: std::collections::BTreeSet::new(),
         }],
@@ -321,6 +317,7 @@ fn union_class_side_send_instance_only_dnu_override_still_contributes() {
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            is_abstract: false,
             param_names: vec![],
             unchecked_params: std::collections::BTreeSet::new(),
         }],
@@ -342,6 +339,7 @@ fn union_class_side_send_instance_only_dnu_override_still_contributes() {
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            is_abstract: false,
             param_names: vec![],
             unchecked_params: std::collections::BTreeSet::new(),
         }],

@@ -14,7 +14,7 @@ use super::{
     fits_after_break, fits_first_line, fits_first_line_after_break, group, if_broken, join_docs,
     leaf, line, nest, nest_if_broken, nil, shared, unparse_comment,
     unparse_comment_attachment_leading, unparse_expect_categories, unparse_keyword_part,
-    unparse_type_annotation,
+    unparse_type_annotation, unparse_type_annotation_wrapping,
 };
 use crate::source_analysis::{TokenKind, is_binary_selector, lex_with_eof, parse_integer_literal};
 
@@ -105,7 +105,8 @@ pub(crate) fn unparse_expression(expr: &Expression) -> Document<'static> {
             let target_doc = unparse_expression(target);
             let value_doc = docvec![" :=", value_with_separator(value, " ")];
             if let Some(ann) = type_annotation {
-                docvec![target_doc, " :: ", unparse_type_annotation(ann), value_doc]
+                let ann = group(unparse_type_annotation_wrapping(ann));
+                docvec![target_doc, " :: ", ann, value_doc]
             } else {
                 docvec![target_doc, value_doc]
             }
@@ -2055,18 +2056,51 @@ fn unparse_match_arm(arm: &MatchArm) -> Document<'static> {
     }
 
     let pat = unparse_pattern(&arm.pattern);
+    // Comments between the parts of the arm (BT-6739) stay where they were
+    // written, the part after them on the next line, indented.
+    let anchor = arm.body.span().start();
+    let before_arrow = gap_comments(anchor, GapSlot::BeforeMatchArrow);
+    let after_arrow = gap_comments(anchor, GapSlot::AfterMatchArrow);
+    let mut before_guard = None;
     let guard = if let Some(g) = &arm.guard {
-        docvec![" when: [", unparse_expression(g), "]"]
+        before_guard = gap_comments(g.span().start(), GapSlot::BeforeMatchGuard);
+        let clause = docvec!["when: [", unparse_expression(g), "]"];
+        match &before_guard {
+            Some(gap) => nest(2, docvec![gap_break(gap), clause]),
+            None => docvec![" ", clause],
+        }
     } else {
         nil()
     };
     let body = unparse_expression(&arm.body);
+    let arrow = match &before_arrow {
+        Some(gap) => nest(2, docvec![gap_break(gap), "->"]),
+        None => Document::Str(" ->"),
+    };
+    if let Some(gap) = &after_arrow {
+        docs.push(docvec![
+            pat,
+            guard,
+            arrow,
+            nest(2, docvec![gap_break(gap), body])
+        ]);
+        return concat(docs);
+    }
+    if before_guard.is_some() || before_arrow.is_some() {
+        let below = if body.contains_hard_line() {
+            docvec![" ", body]
+        } else {
+            group(docvec![break_("", " "), body])
+        };
+        docs.push(docvec![pat, guard, arrow, nest(2, below)]);
+        return concat(docs);
+    }
     // BT-6375 rule 2: an arm that does not fit moves its body under the
     // pattern, after the `->`; the pattern and guard stay whole when they fit
     // a line of their own. When they cannot, they break themselves and the
     // body follows the `->` as before. A body with a newline of its own (a
     // multi-line block) hugs the arrow.
-    let head = docvec![pat, guard, " ->"];
+    let head = docvec![pat, guard, arrow];
     let hugged = docvec![head.clone(), " ", body.clone()];
     if body.contains_hard_line() {
         docs.push(hugged);

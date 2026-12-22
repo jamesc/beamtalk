@@ -82,6 +82,24 @@ typed Actor subclass: ReactiveSubprocess native: beamtalk_reactive_subprocess
       notify: notify :: Actor -> Result(ReactiveSubprocess, Error) =>
     (Erlang beamtalk_reactive_subprocess) open: command args: args env: env dir: dir notify: notify
 
+  /// As `open:args:env:dir:notify:`, but `env` is the child's whole
+  /// environment: it inherits no variables. See `Subprocess` for the variables
+  /// a program usually still needs and how the command is found.
+  ///
+  /// Returns an error Result if the `beamtalk-exec` helper is too old to start
+  /// a clean environment; nothing is started then.
+  class open: command :: String
+      args: args :: List(String)
+      cleanEnv: env :: Dictionary
+      dir: dir :: String
+      notify: notify :: Actor -> Result(ReactiveSubprocess, Error) =>
+    (Erlang beamtalk_reactive_subprocess)
+      openClean: command
+      args: args
+      env: env
+      dir: dir
+      notify: notify
+
   // === Instance Protocol ===
 
   /// Write a line to the subprocess's stdin (appends newline).
@@ -106,6 +124,10 @@ typed Actor subclass: ReactiveSubprocess native: beamtalk_reactive_subprocess
   /// No caller is told `nil` for a line that is lost before reaching the
   /// pipe. A line the child has not read yet when it exits is lost after
   /// `nil`, as with any pipe: `nil` means written, not read.
+  ///
+  /// `data` is shown as `[redacted]` in `sys:get_status` and in crash reports of
+  /// this actor, so a secret can be written. It is not in the error of a caller
+  /// whose call fails either.
   ///
   /// ## Examples
   /// ```beamtalk

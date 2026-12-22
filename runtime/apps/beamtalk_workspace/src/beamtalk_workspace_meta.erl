@@ -48,6 +48,7 @@ and can be queried by other components (e.g., idle monitor).
 %% File mtime tracking for incremental load-project.
 -export([set_file_mtime/2, get_file_mtimes/0, remove_file_mtime/1]).
 -export([get_package_name/0]).
+-export([set_project_root_if_not_project/1]).
 %% ADR 0082 Phase 4: workspace-scoped boolean settings (autoflush).
 -export([get_setting/2, set_setting/2]).
 %% per-project-path cache of the project's path below its git repository
@@ -465,6 +466,26 @@ get_setting(Key, Default) when is_atom(Key) ->
     end.
 
 -doc """
+Record `Path` as the workspace's project root when the current one is not a
+project (BT-6625): unset, or a directory with no `beamtalk.toml`.
+
+A node started outside a project has no project root (the launcher falls back
+to its cwd), so `:help <Alias>`, which reads the project's files through
+`beamtalk_repl_paths:project_root/0`, found no project after `load-project`. The
+first project loaded becomes the root. A root that is a project (the launcher's
+runtime fact, BT-3664) is never replaced. No-op when the server is not running
+(run mode).
+""".
+-spec set_project_root_if_not_project(binary()) -> ok.
+set_project_root_if_not_project(Path) when is_binary(Path) ->
+    try
+        gen_server:call(?MODULE, {set_project_root_if_not_project, Path})
+    catch
+        exit:{noproc, _} ->
+            ok
+    end.
+
+-doc """
 Set a workspace-scoped setting (ADR 0082 Phase 4).
 
 Updates the in-memory value, mirrors it to ETS, and schedules the debounced
@@ -749,6 +770,12 @@ pid_is_gone(Name) ->
             false
     end.
 
+%% A project root holds a `beamtalk.toml`. The launcher defaults `project_path` to
+%% the cwd when started outside a project, which is not one.
+-spec is_project_root(binary() | undefined) -> boolean().
+is_project_root(undefined) -> false;
+is_project_root(Path) -> filelib:is_file(filename:join(Path, "beamtalk.toml")).
+
 -spec set_runtime_project_root(binary() | undefined) -> ok.
 set_runtime_project_root(undefined) ->
     application:unset_env(beamtalk_runtime, workspace_project_root);
@@ -916,6 +943,14 @@ handle_call(get_file_mtimes, _From, State) ->
     {reply, {ok, State#state.file_mtimes}, State};
 handle_call({get_setting, Key, Default}, _From, State) ->
     {reply, maps:get(Key, State#state.settings, Default), State};
+handle_call({set_project_root_if_not_project, Path}, _From, State) ->
+    case is_project_root(State#state.project_path) of
+        true ->
+            {reply, ok, State};
+        false ->
+            ok = set_runtime_project_root(Path),
+            {reply, ok, schedule_persist(State#state{project_path = Path})}
+    end;
 handle_call({set_setting, Key, Value}, _From, State) ->
     State2 = State#state{settings = (State#state.settings)#{Key => Value}},
     {reply, ok, schedule_persist(State2)};
@@ -1272,7 +1307,7 @@ persist_metadata_to_disk(State) ->
             ok;
         {error, {_Step, Reason}} ->
             ?LOG_WARNING(
-                "Failed to persist workspace metadata to ~s: ~p",
+                "Failed to persist workspace metadata to ~ts: ~p",
                 [Path, Reason],
                 #{domain => [beamtalk, runtime]}
             ),
@@ -1305,9 +1340,9 @@ Accepts binary, list, or undefined. Returns undefined on any conversion failure.
 normalize_source_path(undefined) ->
     undefined;
 normalize_source_path(B) when is_binary(B) ->
-    case unicode:characters_to_list(B) of
-        L when is_list(L) -> L;
-        _ -> undefined
+    case beamtalk_primitive:is_utf8(B) of
+        true -> beamtalk_native_text:to_native(B);
+        false -> undefined
     end;
 normalize_source_path(S) when is_list(S) ->
     S;

@@ -21,6 +21,9 @@ const HEADER: &str = "Actor subclass: NlrFieldWriteProbe
 const LOOPS: &[(&str, &str)] = &[
     ("to_do", "    1 to: 5 do: [:i | BODY].\n"),
     ("to_by_do", "    1 to: 5 by: 2 do: [:i | BODY].\n"),
+    // BT-6689: a `do:` over an Interval written in place is a counted loop.
+    ("interval_do", "    (1 to: 5) do: [:i | BODY].\n"),
+    ("interval_by_do", "    (5 to: 1 by: -2) do: [:i | BODY].\n"),
     ("times_repeat", "    i := 3.\n    5 timesRepeat: [BODY].\n"),
     ("while_true", "    i := 3.\n    [true] whileTrue: [BODY].\n"),
     (

@@ -386,6 +386,10 @@ Expression tests for bootstrap-critical primitives that TestCase transitively de
 
 **How it works:** The `beamtalk test-stdlib` command compiles each `.bt` file, parses `// =>` assertion comments, generates a thin EUnit wrapper, and runs via `eunit:test/1`. No REPL or workspace is involved — tests compile and execute directly on BEAM.
 
+**Which assertion goes where:** `// =>` asserts in expression tests (`.btscript` files) and doc
+examples. In a `TestCase` method (BUnit, `test/*.bt`) it is an ordinary comment that asserts
+nothing, so the compiler warns about it; use `self assert: actual equals: expected` and friends.
+
 **Test file format** (same `// =>` format as E2E):
 ```beamtalk
 // Basic arithmetic

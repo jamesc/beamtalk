@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6691: the middle level: a literal and a computed default, and a
+// redeclared field.
+Bt6691Base subclass: Bt6691Mid
+  field: c = "mid"
+  field: d = Bt6691Defaults mid
+  field: shared = #mid

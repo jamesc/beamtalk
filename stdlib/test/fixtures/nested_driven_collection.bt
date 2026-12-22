@@ -17,6 +17,10 @@ Collection subclass: NestedDrivenCollection
   class of: aList :: List inner: anInner :: Collection -> NestedDrivenCollection =>
     NestedDrivenCollection new: #{#items => aList, #inner => anInner}
 
+  // The species builder `collect:`/`select:`/`reject:` answer through (BT-6635).
+  class withAll: list :: List -> NestedDrivenCollection =>
+    NestedDrivenCollection new: #{#items => list}
+
   // One element per item, plus the one yielded after the inner iteration.
   size -> Integer => self.items size + 1
 

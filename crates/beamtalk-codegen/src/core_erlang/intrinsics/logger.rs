@@ -10,6 +10,7 @@
 //! **DDD Context:** Compilation — Code Generation
 
 use super::{CoreErlangGenerator, Document, Expression, MessageSelector, Result, docvec, leaf};
+use beamtalk_cerl_doc::form;
 
 impl CoreErlangGenerator {
     /// Emits the `beamtalk_logging_config:log/3` call shared by the call-site
@@ -49,16 +50,14 @@ impl CoreErlangGenerator {
             .clone()
             .unwrap_or_else(|| "unknown".to_string());
 
-        let metadata_map_doc = docvec![
-            "~{",
-            "'domain' => ['beamtalk' | ['user']], ",
-            "'beamtalk_class' => ",
-            leaf::atom(ctx_class),
-            ", ",
-            "'beamtalk_selector' => ",
-            leaf::atom(ctx_selector),
-            "}~",
-        ];
+        let metadata_map_doc = form::map_literal([
+            (
+                leaf::atom("domain"),
+                Document::Str("['beamtalk' | ['user']]"),
+            ),
+            (leaf::atom("beamtalk_class"), leaf::atom(ctx_class)),
+            (leaf::atom("beamtalk_selector"), leaf::atom(ctx_selector)),
+        ]);
 
         let meta_doc = match user_meta_doc {
             Some(user_meta) => docvec![

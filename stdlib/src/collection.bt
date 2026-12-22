@@ -6,9 +6,12 @@
 /// Provides the shared iteration and query protocol for List, Set,
 /// Dictionary, Tuple, and String. Cannot be instantiated directly.
 ///
-/// Subclasses must implement `size` and `do:` at minimum.
+/// Subclasses must implement `size`, `do:`, `printString` and `class withAll:`.
 /// All other iteration methods have default implementations built
-/// in pure Beamtalk on those two primitives.
+/// in pure Beamtalk on those. `collect:`, `select:` and `reject:` answer the
+/// receiver's own class via `self species withAll:`; a class that only needs
+/// iteration, with derived results as a `List`, `uses: Enumerable`
+/// instead.
 ///
 /// ## Protocol
 /// ```beamtalk
@@ -18,33 +21,21 @@
 /// ```
 abstract typed Value subclass: Collection(E)
 
-  /// Factory method — create a collection of this type from a list.
+  /// Factory method — build a collection of the receiver's class from a list.
   ///
-  /// Default implementation returns the list as-is, giving `List` results
-  /// for custom user-defined Collection subclasses. Sealed built-in types
-  /// (List, Set, Array, Tuple, String) override this to produce their own type.
+  /// Required: every concrete `Collection` subclass defines `class withAll:`,
+  /// because `collect:`, `select:` and `reject:` answer the receiver's own
+  /// class through `self species withAll:`. The compiler warns about a
+  /// concrete subclass that does not define it. A class that only needs
+  /// iteration `uses: Enumerable` instead, whose derived methods answer a
+  /// `List`.
   ///
   /// ## Examples
   /// ```beamtalk
   /// List withAll: #(1, 2, 3)         // => #(1, 2, 3)
   /// Array withAll: #(1, 2, 3)        // => #[1, 2, 3]
   /// ```
-  /// unchecked(list): the declared `List(E)` is narrower than the contract: this default has always
-  /// answered an `Array`, `Interval` or `Set` as is (ADR 0160 decision 3), which a `List` guard
-  /// would reject. The body checks for a `Collection` by hand, in the one wording, so
-  /// `Collection withAll: 42` raises.
-  class withAll: list :: List(E) -> Self @unchecked(list) =>
-    list match: [
-      collection :: Collection -> list;
-      other :: Object ->
-        (self
-          rejectArgument: list
-          selector: #withAll:
-          position: 1
-          parameter: #list
-          expected: #Collection
-        )
-    ]
+  class withAll: _list :: List(E) -> Self => self subclassResponsibility
 
   // === Abstract protocol (subclasses must implement) ===
 
@@ -165,14 +156,17 @@ abstract typed Value subclass: Collection(E)
 
   /// Collect results of evaluating `block` on each element.
   ///
-  /// Returns a collection of the same type as the receiver (species pattern).
-  /// Builds the result in reverse using `addFirst:` then converts via `species withAll:`.
+  /// Returns a collection of the same type as the receiver (species pattern),
+  /// typed `Self(R)`: the receiver's class with the block's result type as
+  /// its element type, so a `List(Integer)` mapped to strings is a
+  /// `List(String)`. Builds the result in reverse using `addFirst:` then
+  /// converts via `species withAll:`.
   ///
   /// ## Examples
   /// ```beamtalk
   /// #(1, 2, 3) collect: [:x | x * 2]  // => #(2, 4, 6)
   /// ```
-  collect: block :: Block(E, R) -> Self =>
+  collect: block :: Block(E, R) -> Self(R) =>
     result := (self inject: #() into: [:acc :each | acc addFirst: (block value: each)]) reversed
     // species returns `Self class` (a metatype, ADR 0083), so `withAll:`
     // resolves class-side and returns the receiver's collection type.
@@ -197,7 +191,7 @@ abstract typed Value subclass: Collection(E)
   /// ```beamtalk
   /// #(1, 2, 3) parallelCollect: [:x | x * 2]  // => #(2, 4, 6)
   /// ```
-  parallelCollect: block :: Block(E, R) -> Self =>
+  parallelCollect: block :: Block(E, R) -> Self(R) =>
     self species withAll: (self parallelValues: block)
 
   /// Like `parallelCollect:`, but bounds concurrency to `maxConcurrency`
@@ -224,14 +218,12 @@ abstract typed Value subclass: Collection(E)
   /// #(1, 2, 3, 4, 5) parallelCollect: [:x | x * 2] maxConcurrency: 2
   ///   // => #(2, 4, 6, 8, 10)
   /// ```
-  parallelCollect: block :: Block(E, R) maxConcurrency: maxConcurrency :: Integer -> Self =>
+  parallelCollect: block :: Block(E, R) maxConcurrency: maxConcurrency :: Integer -> Self(R) =>
     self species withAll: (self parallelValues: block maxConcurrency: maxConcurrency)
 
   /// The results of `block` on every element, evaluated concurrently, as a
   /// `List(R)` in element order. Shared by `parallelCollect:` here and by the
-  /// `List(R)` / `Array(R)` / `Interval` overrides, so the result typing lives in the
-  /// override's declared return type (as with `collect:`) and the spawning
-  /// logic lives once.
+  /// `Interval` and `Dictionary` overrides, so the spawning logic lives once.
   internal parallelValues: block :: Block(E, R) -> List(R) =>
     // Built the same way `collect:` builds its own result (`inject:into:`
     // seeded by a `#()` List literal, not `self collect:`) — `Self` doesn't

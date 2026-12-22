@@ -16,4 +16,4 @@ Value subclass: Adr0133EnumerableStdlibWithAll
 
   elements -> List(Integer) => self.items
 
-  species -> Self class => List
+  species -> List class => List

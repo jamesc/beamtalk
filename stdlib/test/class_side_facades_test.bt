@@ -42,9 +42,11 @@ TestCase subclass: ClassSideFacadesTest
   testSystemNavigationImplementorsOfThroughVariable =>
     nav := SystemNavigation
     self assert: ((nav implementorsOf: #printString) includes: Object)
-    self
-      assert: (nav implementorsOf: #printString) size
-      equals: (SystemNavigation implementorsOf: #printString) size
+    // Compares a selector that only this class defines: tests of other classes run
+    // at the same time and may add or remove a `printString`.
+    own := #testSystemNavigationImplementorsOfThroughVariable
+    self assert: (nav implementorsOf: own) asArray equals: #[ClassSideFacadesTest]
+    self assert: (SystemNavigation implementorsOf: own) asArray equals: #[ClassSideFacadesTest]
 
   // --- Workspace: unavailable under `beamtalk test` ---
   testWorkspaceIsAvailableIsFalse =>

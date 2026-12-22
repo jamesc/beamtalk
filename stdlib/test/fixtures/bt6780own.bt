@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6780: its own `class a:` replaces the inherited generated constructor.
+Bt6780Base subclass: Bt6780Own
+
+  class a: n -> Self => self new: #{#a => n + 100}

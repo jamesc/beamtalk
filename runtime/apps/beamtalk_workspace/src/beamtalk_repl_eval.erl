@@ -413,6 +413,7 @@ handle_type_alias_definition(AliasInfo, Warnings, State) ->
     #{alias_name := Name, expansion := Expansion, doc_comment := DocComment} = AliasInfo,
     Entry = #{
         params => maps:get(params, AliasInfo, []),
+        recursive => maps:get(recursive, AliasInfo, false) =:= true,
         expansion => Expansion,
         doc_comment => DocComment,
         declared_in => <<"REPL">>

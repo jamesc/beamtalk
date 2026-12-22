@@ -36,6 +36,12 @@ impl CoreErlangGenerator {
 
         // Check if body is a literal block (enables mutation analysis)
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
+            // BT-6689: over an Interval written in place it is a counted loop.
+            if let Some(interval) = self.interval_do_over(receiver, body_block) {
+                return self
+                    .generate_interval_do_with_mutations(&interval)
+                    .map(Lowered::Carrier);
+            }
             return self
                 .generate_list_do_with_mutations(receiver, body_block)
                 .map(Lowered::Carrier);

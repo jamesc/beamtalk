@@ -1,0 +1,57 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6663: a class built with ClassBuilder inherits the methods of its
+// compiled superclass, and `super` sends reach it.
+
+TestCase subclass: ClassBuilderInheritCompiledTest
+  field: cls = nil
+
+  tearDown => self.cls isNil ifFalse: [self.cls removeFromSystem]
+
+  testInheritsCompiledObjectMethod =>
+    Object classBuilder name: #BT6663Plain; superclass: Object; fields: #{#a => 1}; register
+    self.cls := Beamtalk classNamed: #BT6663Plain
+    instance := self.cls new
+    self assert: instance isNil equals: false
+    self assert: (instance respondsTo: #printString) equals: true
+
+  testInheritsCollectionMethods =>
+    Collection classBuilder name: #BT6663Coll; superclass: Collection; methods: #{
+        #size => [:inst | 3],
+        #do: => [:inst :blk |
+          blk value: 1
+          blk value: 2
+          blk value: 3
+        ]
+      }; classMethods: #{#withAll: => [:_self :l | l]}; register
+    self.cls := Beamtalk classNamed: #BT6663Coll
+    instance := self.cls new
+    self assert: (instance collect: [:x | x * 2]) equals: #(2, 4, 6)
+
+  testInheritedCompiledMethodRunsOnBuilderInstance =>
+    Collection classBuilder name: #BT6663Super;
+      superclass: Collection;
+      methods: #{#size => [:inst | 0], #do: => [:inst :blk | nil]};
+      register
+    self.cls := Beamtalk classNamed: #BT6663Super
+    instance := self.cls new
+    self assert: instance isEmpty equals: true
+    self assert: (instance respondsTo: #collect:) equals: true
+    self assert: (instance respondsTo: #noSuchSelectorBT6663) equals: false
+
+  // `super` from a builder class method reaches the compiled superclass.
+  // (`Collection class withAll:` is abstract, so a super send to it raises by
+  // design — the compiled superclass here is Object, whose `printString` is concrete.)
+  testSuperSendReachesCompiledSuperclass =>
+    Object classBuilder name: #BT6663ClassSuper;
+      superclass: Object;
+      classMethods: #{#describeBT6663 => [:_self | super printString]};
+      register
+    self.cls := Beamtalk classNamed: #BT6663ClassSuper
+    self assert: self.cls describeBT6663 equals: "BT6663ClassSuper"
+
+  testUnknownSelectorStillRaisesDnu =>
+    Object classBuilder name: #BT6663Dnu; superclass: Object; register
+    self.cls := Beamtalk classNamed: #BT6663Dnu
+    self should: [self.cls new noSuchSelectorBT6663] raise: #does_not_understand

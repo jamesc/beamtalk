@@ -77,6 +77,10 @@ pub enum DeclaredType {
     SelfType,
     /// The `Self class` metatype.
     SelfClass,
+    /// `Self(T1, …, Tn)`: the receiver's class with the declaring class's
+    /// type parameters replaced, positionally, by the arguments. Only valid
+    /// as the whole of a method's return type.
+    SelfApplied(Vec<DeclaredType>),
     /// The `<ClassName> class` metatype, carrying the named class.
     ClassOf(EcoString),
     /// A map-shape type (ADR 0147): `#{#name => String, ?#age => Integer, ...}`.
@@ -132,7 +136,7 @@ impl DeclaredType {
     /// (and by codegen's `MetaTypeRepr::Atom` fallback for method-signature
     /// metadata) are recognised structurally: bare `Self` →
     /// [`DeclaredType::SelfType`], `Self class` → [`DeclaredType::SelfClass`],
-    /// and `<Name> class` (identifier followed by the single word `class`) →
+    /// `Self(T1, …)` → [`DeclaredType::SelfApplied`], and `<Name> class` (identifier followed by the single word `class`) →
     /// [`DeclaredType::ClassOf`]. This keeps a `-> Self` return type that
     /// crosses a string boundary (ETF compiler-port metadata, extension-method
     /// type info) behaving like its AST-built counterpart instead of decaying
@@ -226,6 +230,14 @@ impl DeclaredType {
         let (base_str, args) = split_generic_base(trimmed);
         if let Some(inner) = args {
             let base_trimmed = base_str.trim();
+            if base_trimmed == "Self" {
+                return DeclaredType::SelfApplied(
+                    split_top_level(inner, ',')
+                        .into_iter()
+                        .map(DeclaredType::parse)
+                        .collect(),
+                );
+            }
             if !base_trimmed.is_empty()
                 && base_trimmed
                     .chars()
@@ -496,6 +508,9 @@ impl DeclaredType {
             | Self::SelfClass
             | Self::ClassOf(_) => self.clone(),
             Self::Union(members) => Self::Union(members.iter().map(Self::erase_shapes).collect()),
+            Self::SelfApplied(arguments) => {
+                Self::SelfApplied(arguments.iter().map(Self::erase_shapes).collect())
+            }
             Self::Generic { base, parameters } => Self::Generic {
                 base: base.clone(),
                 parameters: parameters.iter().map(Self::erase_shapes).collect(),
@@ -544,6 +559,9 @@ impl DeclaredType {
             Self::Union(members) => {
                 Self::Union(members.iter().map(|m| m.substitute(bindings)).collect())
             }
+            Self::SelfApplied(arguments) => {
+                Self::SelfApplied(arguments.iter().map(|a| a.substitute(bindings)).collect())
+            }
             Self::Generic { base, parameters } => Self::Generic {
                 base: base.clone(),
                 parameters: parameters.iter().map(|p| p.substitute(bindings)).collect(),
@@ -584,7 +602,9 @@ impl DeclaredType {
             Self::Generic { base, parameters } => {
                 names.contains(base) || parameters.iter().any(|p| p.mentions_any(names))
             }
-            Self::Union(members) => members.iter().any(|m| m.mentions_any(names)),
+            Self::Union(members) | Self::SelfApplied(members) => {
+                members.iter().any(|m| m.mentions_any(names))
+            }
             Self::Difference { base, excluded } => {
                 base.mentions_any(names) || excluded.mentions_any(names)
             }
@@ -626,6 +646,10 @@ impl DeclaredType {
             ),
             Self::SelfType => TypeAnnotation::SelfType { span },
             Self::SelfClass => TypeAnnotation::SelfClass { span },
+            Self::SelfApplied(arguments) => TypeAnnotation::SelfApplied {
+                arguments: arguments.iter().map(|a| a.to_annotation(span)).collect(),
+                span,
+            },
             Self::ClassOf(name) => TypeAnnotation::ClassOf {
                 class_name: Identifier::new(name.clone(), span),
                 span,
@@ -686,6 +710,9 @@ impl From<&TypeAnnotation> for DeclaredType {
             },
             TypeAnnotation::SelfType { .. } => DeclaredType::SelfType,
             TypeAnnotation::SelfClass { .. } => DeclaredType::SelfClass,
+            TypeAnnotation::SelfApplied { arguments, .. } => {
+                DeclaredType::SelfApplied(arguments.iter().map(DeclaredType::from).collect())
+            }
             TypeAnnotation::ClassOf { class_name, .. } => {
                 DeclaredType::ClassOf(class_name.name.clone())
             }

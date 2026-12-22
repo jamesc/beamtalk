@@ -64,7 +64,8 @@ pub(crate) fn term_to_atom_list(term: &Term) -> Vec<ecow::EcoString> {
 ///   round-trips as an ordinary `Simple`, exactly like a `TypeAnnotation::
 ///   Simple` naming a generic param does everywhere else in the checker.
 /// - `{'generic', Base, [Params]}` → `DeclaredType::Generic { base, parameters }`,
-///   recursively.
+///   recursively. Base `Self` is `-> Self(Params)`:
+///   `DeclaredType::SelfApplied(parameters)`.
 /// - `{'union', [Members]}` → `DeclaredType::Union(members)`, recursively.
 /// - `{'singleton', Name}` → `DeclaredType::Singleton(Name)`.
 /// - Anything else (malformed/unknown tag) → `None`, matching this parser's
@@ -97,7 +98,11 @@ pub(crate) fn term_to_declared_type(
                         .get(2)
                         .map(term_to_declared_type_list)
                         .unwrap_or_default();
-                    Some(DeclaredType::generic(base, parameters))
+                    if base == "Self" {
+                        Some(DeclaredType::SelfApplied(parameters))
+                    } else {
+                        Some(DeclaredType::generic(base, parameters))
+                    }
                 }
                 "union" => {
                     let members = t
@@ -336,6 +341,7 @@ pub(crate) fn parse_method_infos_from_map(
                 // reloaded class cannot say whether a method answers its
                 // receiver; `false` keeps `discarded-update` conservative.
                 answers_receiver: false,
+                is_abstract: false,
                 // `__beamtalk_meta` carries neither parameter names nor the
                 // `@unchecked` set (ADR 0160): a reloaded class has no
                 // generated argument checks to key on them.
@@ -408,6 +414,12 @@ pub(crate) fn parse_class_info_from_meta_term(
         .and_then(term_to_bool)
         .unwrap_or(false);
 
+    // BT-6644: a real class metadata map (one carrying `meta_version`) with no
+    // `fields` key is an older `.beam` artifact: its field set is unknown, not
+    // empty. `ClassInfo::surface_incomplete` below keeps the undeclared-field
+    // check from reading `[]` as "no fields". A bare runtime-seeded entry (a
+    // protocol stub: no `meta_version`) is not that case and decodes as before.
+    let fields_known = map_get(m, "fields").is_some() || map_get(m, "meta_version").is_none();
     let state = map_get(m, "fields")
         .map(term_to_atom_list)
         .unwrap_or_default();
@@ -438,6 +450,15 @@ pub(crate) fn parse_class_info_from_meta_term(
             .unwrap_or_default()
             .into_iter()
             .collect();
+
+    // BT-6644: a real meta map (`meta_version`) from before this key existed
+    // may well have a `fieldAt:put:` sender, so a missing key reads as "may
+    // write", the safe direction for the undeclared-field check (and it only
+    // demotes BT-1948's construction-site finding to a hint). A bare
+    // runtime-seeded entry (no `meta_version`) decodes as `false`.
+    let has_dynamic_field_writer = map_get(m, "has_dynamic_field_writer")
+        .and_then(term_to_bool)
+        .unwrap_or_else(|| map_get(m, "meta_version").is_some());
 
     let methods = parse_method_infos_from_map(m, "method_info", class_name);
     let class_methods = parse_method_infos_from_map(m, "class_method_info", class_name);
@@ -480,7 +501,7 @@ pub(crate) fn parse_class_info_from_meta_term(
             .map(ecow::EcoString::from),
         // BEAM metadata comes from successfully-compiled modules, whose
         // surfaces are complete by construction.
-        surface_incomplete: false,
+        surface_incomplete: !fields_known,
         // Not carried in BEAM metadata: conservatively runs in the class process.
         in_caller_new1: false,
         is_module_less,
@@ -491,13 +512,9 @@ pub(crate) fn parse_class_info_from_meta_term(
         state_kinds,
         initialize_assigns,
         // BT-1948 (ADR 0124 §6): the `fieldAt:put:`/`perform:` dynamic-writer
-        // scan (`beamtalk_core::semantic_analysis::has_dynamic_field_writer`)
-        // is not part of `__beamtalk_meta`'s wire format — cross-package
-        // construction-site confidence is already the documented gap ADR
-        // 0100 WS3 (cross-package metadata) leaves open. `false` here only
-        // ever costs confidence (Warning where a Hint would be more honest), never correctness —
-        // see `ClassInfo::has_dynamic_field_writer`'s doc.
-        has_dynamic_field_writer: false,
+        // scan result, carried in `__beamtalk_meta` (BT-6644); a real meta map
+        // from before the key existed decodes as `true` ("may write").
+        has_dynamic_field_writer,
         methods,
         class_methods,
         type_params,

@@ -633,7 +633,8 @@ fn check_type_annotation_cross_package(
         | TypeAnnotation::Shape { .. }
         | TypeAnnotation::Singleton { .. }
         | TypeAnnotation::SelfType { .. }
-        | TypeAnnotation::SelfClass { .. } => for_each_type_child(ty, &mut |child| {
+        | TypeAnnotation::SelfClass { .. }
+        | TypeAnnotation::SelfApplied { .. } => for_each_type_child(ty, &mut |child| {
             check_type_annotation_cross_package(child, current_pkg, hierarchy, diagnostics);
         }),
     }
@@ -798,7 +799,8 @@ fn check_type_annotation_leaked(
         | TypeAnnotation::Shape { .. }
         | TypeAnnotation::Singleton { .. }
         | TypeAnnotation::SelfType { .. }
-        | TypeAnnotation::SelfClass { .. } => for_each_type_child(ty, &mut |child| {
+        | TypeAnnotation::SelfClass { .. }
+        | TypeAnnotation::SelfApplied { .. } => for_each_type_child(ty, &mut |child| {
             check_type_annotation_leaked(
                 child,
                 class_name,
@@ -1006,7 +1008,8 @@ fn check_type_annotation_alias_leak(
         | TypeAnnotation::Shape { .. }
         | TypeAnnotation::Singleton { .. }
         | TypeAnnotation::SelfType { .. }
-        | TypeAnnotation::SelfClass { .. } => for_each_type_child(ty, &mut |child| {
+        | TypeAnnotation::SelfClass { .. }
+        | TypeAnnotation::SelfApplied { .. } => for_each_type_child(ty, &mut |child| {
             check_type_annotation_alias_leak(
                 child,
                 alias_name,
@@ -2286,6 +2289,7 @@ mod tests {
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                is_abstract: false,
                 param_names: vec![],
                 unchecked_params: std::collections::BTreeSet::new(),
             }],
@@ -2331,6 +2335,7 @@ mod tests {
                 primitive: None,
                 constant_value: None,
                 answers_receiver: false,
+                is_abstract: false,
                 param_names: vec![],
                 unchecked_params: std::collections::BTreeSet::new(),
             }],

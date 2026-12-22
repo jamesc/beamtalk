@@ -44,6 +44,7 @@ See docs/internal/design-self-as-object.md Section 3.8 for error taxonomy.
     raise_type_error/3,
     raise_type_error/4,
     raise_type_error_message/3,
+    raise_subclass_responsibility/4,
     raise_arg_type/6,
     generate_message/3,
     format_reason/2,
@@ -292,9 +293,11 @@ extract_from_tuple(T, I, Size, Depth) ->
     end.
 
 %% BT-4159 / BT-4230: render a `signal:reason:` term Beamtalk-style.
-%% A small pure walker (never awaits futures or messages an actor, so it
-%% must not delegate to the general `print_string/1`): strings print quoted,
-%% symbols with `#`, lists as `#(..)`, wrapped Exceptions via `format/1`.
+%% A small walker that never awaits a future or messages an actor directly:
+%% strings print quoted, symbols with `#`, lists as `#(..)`, wrapped Exceptions
+%% via `format/1`. A value object whose class overrides `printString` (it may
+%% hide a field) prints through the override, bounded and never raising
+%% (`beamtalk_value_print`, BT-6787); any other map is walked like a list.
 %% Depth and total size are bounded so a large reason cannot flood a report.
 -define(REASON_MAX_DEPTH, 20).
 -define(REASON_MAX_BYTES, 2048).
@@ -304,7 +307,9 @@ extract_from_tuple(T, I, Size, Depth) ->
 -define(REASON_MAX_NODES, 500).
 -spec format_reason_term(term()) -> binary().
 format_reason_term(Reason) ->
-    {Doc, _Left} = reason_doc(Reason, ?REASON_MAX_DEPTH, ?REASON_MAX_NODES),
+    {Doc, _Left} = beamtalk_value_print:with_scope(fun() ->
+        reason_doc(Reason, ?REASON_MAX_DEPTH, ?REASON_MAX_NODES)
+    end),
     case unicode:characters_to_binary(Doc) of
         Bin when is_binary(Bin) ->
             truncate_reason(Bin);
@@ -357,18 +362,70 @@ reason_doc(Bin, _Depth, B) when is_binary(Bin) ->
     {Cut, Marker} = cut_binary(Bin),
     {[beamtalk_primitive:print_string(Cut), Marker], B - 1};
 reason_doc(List, Depth, B) when is_list(List) ->
-    case is_proper_list(List) of
-        true ->
-            {Elems, B1} = reason_elems(cap_elems(List), Depth - 1, B - 1),
-            {[<<"#(">>, lists:join(<<", ">>, Elems), <<")">>], B1};
-        false ->
-            {io_lib:format("~0tP", [List, Depth], [{chars_limit, ?REASON_MAX_BYTES}]), B - 1}
-    end;
+    %% Split before rendering so the work is bounded by the element cap, not by
+    %% the list's length.
+    {Heads, Rest} = beamtalk_list_shape:split(List, ?REASON_MAX_ELEMS),
+    {Elements, Tail} =
+        case Rest of
+            [_ | _] -> {Heads ++ ['$reason_elided'], []};
+            _ -> {Heads, Rest}
+        end,
+    {Elems, B1} = reason_elems(Elements, Depth - 1, B - 1),
+    {TailDocs, B2} = reason_tail(Tail, Depth - 1, B1),
+    {[<<"#(">>, lists:join(<<", ">>, Elems), TailDocs, <<")">>], B2};
 reason_doc(Tuple, Depth, B) when is_tuple(Tuple) ->
     {Elems, B1} = reason_elems(cap_elems(tuple_to_list(Tuple)), Depth - 1, B - 1),
     {[<<"{">>, lists:join(<<", ">>, Elems), <<"}">>], B1};
+reason_doc(Map, Depth, B) when is_map(Map) ->
+    reason_map(beamtalk_tagged_map:class_of(Map), Map, Depth, B);
 reason_doc(Other, Depth, B) ->
     {io_lib:format("~0tP", [Other, Depth], [{chars_limit, ?REASON_MAX_BYTES}]), B - 1}.
+
+-spec reason_map(atom(), map(), integer(), integer()) -> {iodata(), integer()}.
+reason_map(undefined, Map, Depth, B) ->
+    {Pairs, B1} = reason_pairs(cap_pairs(Map), <<" => ">>, Depth - 1, B - 1),
+    {[<<"#{">>, lists:join(<<", ">>, Pairs), <<"}">>], B1};
+reason_map('Array', Map, Depth, B) ->
+    {Elems, B1} = reason_elems(
+        cap_elems(beamtalk_tagged_map:array_to_list(Map)), Depth - 1, B - 1
+    ),
+    {[<<"#[">>, lists:join(<<", ">>, Elems), <<"]">>], B1};
+reason_map('Set', #{elements := Elements}, Depth, B) when is_list(Elements) ->
+    {Elems, B1} = reason_elems(cap_elems(Elements), Depth - 1, B - 1),
+    {[<<"Set(">>, lists:join(<<", ">>, Elems), <<")">>], B1};
+reason_map(Class, Map, Depth, B) ->
+    case beamtalk_value_print:override(Class) of
+        none ->
+            Fields = maps:with(beamtalk_tagged_map:user_field_keys(Map), Map),
+            {Pairs, B1} = reason_pairs(cap_pairs(Fields), <<": ">>, Depth - 1, B - 1),
+            {[atom_to_binary(Class, utf8), <<"(">>, lists:join(<<", ">>, Pairs), <<")">>], B1};
+        _ ->
+            {truncate_reason(beamtalk_value_print:render(Map, Class)), B - 1}
+    end.
+
+%% `key => value` for each pair of a plain map; `name: value` for each field.
+-spec reason_pairs([{term(), term()} | '$reason_elided'], binary(), integer(), integer()) ->
+    {[iodata()], integer()}.
+reason_pairs([], _Sep, _Depth, B) ->
+    {[], B};
+reason_pairs(_Pairs, _Sep, _Depth, B) when B =< 0 ->
+    {[<<"...">>], B};
+reason_pairs(['$reason_elided' | _], _Sep, _Depth, B) ->
+    {[<<"...">>], B};
+reason_pairs([{Key, Value} | Rest], Sep, Depth, B) ->
+    {KeyDoc, B1} =
+        case Sep of
+            <<": ">> when is_atom(Key) -> {atom_to_binary(Key, utf8), B};
+            _ -> reason_doc(Key, Depth, B)
+        end,
+    {ValueDoc, B2} = reason_doc(Value, Depth, B1),
+    {Docs, B3} = reason_pairs(Rest, Sep, Depth, B2),
+    {[[KeyDoc, Sep, ValueDoc] | Docs], B3}.
+
+%% At most ?REASON_MAX_ELEMS pairs, by key; a marker stands for the rest.
+-spec cap_pairs(map()) -> [{term(), term()} | '$reason_elided'].
+cap_pairs(Map) ->
+    cap_elems(lists:sort(maps:to_list(Map))).
 
 %% Cut a binary *before* rendering so the work is bounded by the output cap,
 %% not by the binary's size. A cut that lands mid-character drops the partial
@@ -402,10 +459,13 @@ cap_elems(List) ->
         false -> lists:sublist(List, ?REASON_MAX_ELEMS) ++ ['$reason_elided']
     end.
 
--spec is_proper_list(list()) -> boolean().
-is_proper_list([]) -> true;
-is_proper_list([_ | T]) -> is_proper_list(T);
-is_proper_list(_) -> false.
+%% The ` | tail` of an improper list; nothing for a proper (or cut) one.
+-spec reason_tail(term(), integer(), integer()) -> {iodata(), integer()}.
+reason_tail([], _Depth, B) ->
+    {[], B};
+reason_tail(Tail, Depth, B) ->
+    {Doc, B1} = reason_doc(Tail, Depth, B),
+    {[<<" | ">>, Doc], B1}.
 
 %% Format message with optional hint.
 -spec format_parts(term(), term()) -> binary().
@@ -456,6 +516,39 @@ For call sites that author the full message text rather than a hint.
 -spec raise_type_error_message(atom(), atom(), term()) -> no_return().
 raise_type_error_message(Class, Selector, Message) ->
     raise(with_message(new(type_error, Class, Selector), Message)).
+
+-doc """
+Raise the error for a send that reached an abstract method (BT-6635): one
+whose whole body is `self subclassResponsibility`. The compiler lowers that
+body to this call, so the error names the method, which
+`Object>>subclassResponsibility` alone cannot know.
+
+`DeclaringClass` is the class that declares the method, `ClassSide` whether it
+is a class-side method, and `Selector` the method's selector. The error is a
+`user_error` (as `Object>>subclassResponsibility` raises) of the receiver's
+class, with `selector` set and the message
+`` `withAll:` is abstract in Collection class: MyBag class must define it ``.
+""".
+-spec raise_subclass_responsibility(term(), atom(), boolean(), atom()) -> no_return().
+raise_subclass_responsibility(Receiver, DeclaringClass, ClassSide, Selector) ->
+    Class = beamtalk_primitive:class_of(Receiver),
+    Declared =
+        case ClassSide of
+            true -> io_lib:format("~ts class", [DeclaringClass]);
+            false -> atom_to_list(DeclaringClass)
+        end,
+    Error0 = new(user_error, Class, Selector),
+    Error1 = with_message_fmt(
+        Error0,
+        "`~ts` is abstract in ~ts: ~ts must define it",
+        [Selector, Declared, Class]
+    ),
+    raise(
+        with_hint(
+            Error1,
+            <<"Define the method in the receiver's class, or mark that class `abstract`">>
+        )
+    ).
 
 -doc """
 Raise the one `type_error` for a wrong-typed stdlib argument (ADR 0160

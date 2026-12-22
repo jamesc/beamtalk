@@ -817,6 +817,7 @@ beamtalk_dispatch:super(Selector, Args, Self, State, CurrentClass)
 - `CodeLoader`: Loads new BEAM bytecode
 - `StateMigrator`: Executes code_change/3 callbacks (implemented in `beamtalk_hot_reload`); delegates field migration to `ShapeMigrator` (ADR 0123 Phase 2, BT-3536)
 - `InstanceUpgrader`: Triggers sys:change_code/4 for instances
+- `MigrationStatus`: Notes in the actor whether its migration runs or failed, and explains it to a caller whose send timed out (implemented in `beamtalk_migration_status`)
 - `ShapeChainRunner`: Pure leaf — runs a class's declared `migrateFromVN:` chain over a field dictionary, given a migrations table, a version pair, and an invoker fun (implemented in `beamtalk_shape_chain`; no registry, no meta, no process — shared by hot reload and, later, persistence/distribution, ADR 0123 §3)
 - `ShapeMigrator`: Resolves a class's module and migration table from `__beamtalk_meta`, runs `ShapeChainRunner` via `beamtalk_object_class:local_call/3`, reconciles the result against the flattened declared fields, and builds/reads the versioned `{beamtalk_shape, Class, ShapeVersion, Fields}` envelope (`pack/1`/`unpack/1`) that persistence and distribution (BT-3527) consume (implemented in `beamtalk_shape_migration`)
 
@@ -848,7 +849,7 @@ code_change(_OldVsn, State, #{module := Module}) when is_map(State) ->
             %% stamp NewShapeVersion — see beamtalk_hot_reload:migrate_state/2
             {ok, reassemble(Module, NewFields, NewShapeVersion)};
         {error, BeamtalkError} ->
-            %% try_change_code/3 treats this as "leave the pid suspended,
+            %% beamtalk_hot_reload treats this as "leave the pid suspended,
             %% state intact" — never resumed onto new code with old state.
             {error, BeamtalkError}
     end.

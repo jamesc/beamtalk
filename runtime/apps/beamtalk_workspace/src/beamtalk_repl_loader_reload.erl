@@ -133,8 +133,8 @@ reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName, Bat
     %% edit too) runs wholly before or after this. (`remove_method/3` reaches
     %% here inside its own edit, where this runs inline.) A project load is one
     %% such edit per file, so the writer is free between files.
-    beamtalk_repl_loader_support:run_edit(
-        [],
+    beamtalk_repl_loader_support:run_edit_of(
+        reload_subject(ExpectedClassName, Path),
         fun() ->
             reload_compile_and_load_locked(
                 Source, Path, ModuleNameOverride, ExpectedClassName, BatchOpts
@@ -142,6 +142,10 @@ reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName, Bat
         end,
         fun(Refusal) -> {error, Refusal} end
     ).
+
+-spec reload_subject(atom() | undefined, string()) -> binary().
+reload_subject(undefined, Path) -> unicode:characters_to_binary(Path);
+reload_subject(ClassName, _Path) -> atom_to_binary(ClassName, utf8).
 
 -spec reload_compile_and_load_locked(
     string(), string(), binary() | undefined, atom() | undefined, map()
@@ -400,11 +404,11 @@ compute_package_module_name(Path) ->
         ->
             AbsPath = filename:absname(Path),
             {RootKind, RelPath} = module_root_and_relative_path(
-                AbsPath, binary_to_list(ProjectPath)
+                AbsPath, beamtalk_native_text:to_native(ProjectPath)
             ),
             case
                 beamtalk_compiler:module_name_for_path(
-                    unicode:characters_to_binary(RelPath), PackageName, RootKind
+                    beamtalk_native_text:from_native(RelPath), PackageName, RootKind
                 )
             of
                 {ok, ModuleName} -> {ok, ModuleName};

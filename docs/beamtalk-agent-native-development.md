@@ -682,7 +682,7 @@ Ronacher worries about reformatting causing constructs to move between lines, tr
 ```beamtalk
 // Not: "edit lines 47-52 of counter.bt"
 // Instead: "replace the increment method on Counter"
-Counter >> increment => self.count := self.count + 2
+Counter >> increment => self.value := self.value + 2
 ```
 
 **"Flow context / effects" → Actor-scoped effects.**

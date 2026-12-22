@@ -33,6 +33,7 @@ iteration, slicing, and conversion (ADR 0086 Phase 1).
 | `byte_at/2`           | 0-based byte access, returns Integer           |
 | `part/3`              | Zero-copy slice via binary:part/3              |
 | `concat/2`            | Concatenate two binaries                       |
+| `split/2`             | Split at every match of a byte separator       |
 | `to_bytes/1`          | Binary → list of byte integers                 |
 | `fromBytes/1`        | Byte list → binary                             |
 | `as_string/1`         | Validate UTF-8, return Result ok:/error:        |
@@ -41,6 +42,7 @@ iteration, slicing, and conversion (ADR 0086 Phase 1).
 | `deserializeWithUsed/1` | binary_to_term with byte count             |
 | `asBase64:/1`         | Standard base64 encode                         |
 | `asBase64Url:/1`      | URL-safe base64 encode                         |
+| `asBase64UrlUnpadded:/1` | URL-safe base64 encode, no `=` padding      |
 | `asHex:/1`            | Lowercase hex encode                           |
 """.
 
@@ -68,10 +70,13 @@ iteration, slicing, and conversion (ADR 0086 Phase 1).
 -export_type([binary_or_string/0]).
 
 %% Instance methods — encoding
--export([asBase64/1, asBase64Url/1, asHex/1]).
+-export([asBase64/1, asBase64Url/1, asBase64UrlUnpadded/1, asHex/1]).
 
 %% Instance methods — byte-level substring search (BT-4190)
 -export([includes_substring/2, index_of/2]).
+
+%% Instance methods — byte-level splitting (BT-6703)
+-export([split/2]).
 
 %% Instance methods — bit size, shared with Bitstring (ADR 0141, BT-4139)
 -export([bitSize/1]).
@@ -317,6 +322,21 @@ concat(A, B) ->
     <<BytesA/binary, BytesB/binary>>.
 
 -doc """
+Split at every match of `Separator`, on bytes (`Binary>>split:`).
+
+The pieces are bare Binaries. A match at either end, or two in a row, gives an
+empty piece. An empty separator gives the receiver as the only piece, as
+`String>>split:` does.
+""".
+-spec split(binary_or_string(), binary_or_string()) -> [binary()].
+split(Arg, Separator) ->
+    Bin = receiver_bytes(Arg, 'split:'),
+    case argument_bytes(Separator, 'split:') of
+        <<>> -> [Bin];
+        Sep -> binary:split(Bin, Sep, [global])
+    end.
+
+-doc """
 Bit count of a binary: 8 times its byte count (ADR 0141). A `String`
 counts its UTF-8 bytes.
 """.
@@ -396,6 +416,17 @@ Encode as a URL-safe (RFC 4648 §5) base64 string, with `=` padding
 asBase64Url(Arg) ->
     Bin = receiver_bytes(Arg, 'asBase64Url:'),
     beamtalk_primitive:string_from_binary(base64:encode(Bin, #{mode => urlsafe})).
+
+-doc """
+Encode as a URL-safe (RFC 4648 §5) base64 string with no `=` padding — the
+form JWT (RFC 7515 §2) uses. `fromBase64Url/1` accepts it back.
+""".
+-spec asBase64UrlUnpadded(binary_or_string()) -> beamtalk_string:t().
+asBase64UrlUnpadded(Arg) ->
+    Bin = receiver_bytes(Arg, 'asBase64UrlUnpadded:'),
+    beamtalk_primitive:string_from_binary(
+        base64:encode(Bin, #{mode => urlsafe, padding => false})
+    ).
 
 -doc "True if Needle occurs as a byte sequence in Bin. Empty needle is found.".
 -spec includes_substring(binary_or_string(), binary_or_string()) -> boolean().

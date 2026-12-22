@@ -171,6 +171,14 @@ pub fn local_threading_construct(expr: &Expression) -> Option<LocalThreadingCons
     else {
         return None;
     };
+    // BT-6640: a Block-intrinsic selector sent to a receiver that can never be
+    // a Block is an ordinary send (`ast::MessageSelector::is_ordinary_send`),
+    // no construct. The one place the family of a send is decided, so every
+    // consumer of this classification (the mutation analysis, the local
+    // threading validator, codegen's `threaded_locals_of`) agrees.
+    if selector.is_ordinary_send() {
+        return None;
+    }
     let sel = selector.name().to_string();
     let receiver_block = match receiver.as_ref() {
         Expression::Block(b) => Some(b),

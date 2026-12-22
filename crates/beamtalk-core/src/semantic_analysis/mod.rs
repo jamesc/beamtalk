@@ -44,6 +44,8 @@ pub mod module_validator;
 pub mod name_resolver;
 mod namespace_collision;
 pub mod number_coercion;
+pub(crate) mod ordinary_block_sends;
+pub use ordinary_block_sends::copy_marks_to as copy_ordinary_send_marks;
 pub mod package_context;
 pub(crate) mod pattern_bindings;
 pub mod primitive_validator;
@@ -130,6 +132,8 @@ pub use type_checker::{
     NarrowingEntry, TypeChecker, TypeMap, TypeProvenance, infer_method_return_types, infer_types,
     infer_types_and_returns,
 };
+
+pub use validators::check_testcase_assertion_comments;
 
 /// Warn when a user-defined class name shadows a stdlib built-in.
 ///
@@ -659,7 +663,7 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
     // qualifiers, Phase 7) read this.
     let written_module = module;
     let FlattenedModule {
-        module: prepared_module,
+        module: mut prepared_module,
         peeled_parens,
         hierarchy,
         hierarchy_diagnostics,
@@ -685,10 +689,6 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
     );
     let module: &Module = &prepared_module;
 
-    // Pre-codegen semantic facts, computed once here on the pre-writeback AST
-    // (a pure walk with no hierarchy/type dependency) instead of by codegen.
-    result.semantic_facts = facts::compute_semantic_facts(module);
-
     install_class_hierarchy(
         &mut result,
         hierarchy,
@@ -707,6 +707,7 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
         cross_file_classes,
         package.protocols(),
         current_package,
+        stdlib_mode,
     );
     register_protocols_and_check_traits(
         module,
@@ -724,7 +725,7 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
     );
 
     resolve_types_and_blocks(
-        module,
+        &mut prepared_module,
         &mut result,
         known_vars,
         native_type_registry,
@@ -732,6 +733,7 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
         current_package,
     );
 
+    let module: &Module = &prepared_module;
     run_validators(
         module,
         &mut result,
@@ -785,7 +787,7 @@ fn cross_file_class_view<'p>(
 
 /// Phases 1-3: name resolution, type checking, then block context analysis.
 fn resolve_types_and_blocks(
-    module: &Module,
+    module: &mut Module,
     result: &mut AnalysisResult,
     known_vars: &[&str],
     native_type_registry: Option<std::sync::Arc<type_checker::NativeTypeRegistry>>,
@@ -817,6 +819,18 @@ fn resolve_types_and_blocks(
         skip_module_expression_lint,
         current_package,
     );
+    // BT-6640: with types known, mark the sends of a Block-intrinsic selector
+    // whose receiver can never be a Block, *before* anything classifies them.
+    ordinary_block_sends::mark_ordinary_block_sends(
+        module,
+        &type_map,
+        &result.class_hierarchy,
+        &result.protocol_registry,
+    );
+    // Pre-codegen semantic facts, computed once here on the prepared AST
+    // instead of by codegen. After the marking above, which classification
+    // reads.
+    result.semantic_facts = facts::compute_semantic_facts(module);
     analyse_block_contexts(module, result, scope, type_map, &known_remote_spans);
 }
 
@@ -1029,6 +1043,7 @@ fn inject_cross_file_classes(
     cross_file_classes: Vec<&Arc<class_hierarchy::ClassInfo>>,
     pre_loaded_protocols: &[Arc<ProtocolInfo>],
     current_package: Option<&str>,
+    stdlib_mode: bool,
 ) {
     // Filter out pre-loaded class entries whose names match a protocol
     // definition in the current module. The compiler server's class cache
@@ -1079,9 +1094,21 @@ fn inject_cross_file_classes(
 
     // ADR 0050 Phase 4: inject REPL-session class metadata before TypeChecking
     if !pre_loaded_classes.is_empty() {
+        let incomplete = result
+            .class_hierarchy
+            .classes_with_cross_file_ancestor(module);
         result
             .class_hierarchy
             .add_shared_classes(pre_loaded_classes);
+        // BT-6769: a sealed class or method of an ancestor in another file is
+        // known only now.
+        let sealed = result.class_hierarchy.check_sealed_rules_across_files(
+            module,
+            &incomplete,
+            stdlib_mode,
+            &result.diagnostics,
+        );
+        result.diagnostics.extend(sealed);
         // Re-propagate class kind after cross-file classes are injected.
         // Both module-local classes (whose superclass is in another file) and
         // cross-file classes (whose is_value wasn't set at extraction time) may
@@ -1677,6 +1704,12 @@ fn run_class_aware_validators(
     validators::check_empty_method_bodies(module, &mut result.diagnostics);
     // ADR 0153: a class has no slots, so class-side `self.x` is an error.
     validators::check_class_side_self_field_access(module, &mut result.diagnostics);
+    // BT-6644: `self.x` where `x` is no declared field is a compile error.
+    validators::check_undeclared_self_fields(
+        module,
+        &result.class_hierarchy,
+        &mut result.diagnostics,
+    );
     // BT-4302: a class method that creates a resource tied to the caller.
     validators::check_class_method_ffi(module, &result.class_hierarchy, &mut result.diagnostics);
     // ADR 0131 §6 and Phase 0 (BT-3745): outer-local writes that no
@@ -1726,8 +1759,16 @@ fn run_class_aware_validators(
     validators::check_redundant_assignment(module, &mut result.diagnostics);
     // Warn on literal boolean conditions (always true / always false)
     validators::check_literal_boolean_condition(module, &mut result.diagnostics);
+    // BT-6751: a stored loop condition that reads a local the body assigns
+    validators::check_stored_loop_condition(module, &mut result.diagnostics);
     // Warn on redundant `super initialize` in Actor initialize methods (ADR 0078 Phase 2)
     validators::check_redundant_super_initialize(
+        module,
+        &result.class_hierarchy,
+        &mut result.diagnostics,
+    );
+    // BT-6635: a concrete class must define the abstract methods it inherits
+    validators::check_inherited_abstract_methods(
         module,
         &result.class_hierarchy,
         &mut result.diagnostics,
@@ -1761,6 +1802,8 @@ fn run_native_and_match_validators(
     result: &mut AnalysisResult,
     cx: &ValidatorContext<'_>,
 ) {
+    // BT-6659: a `when:` guard may hold only guard expressions
+    validators::check_match_guard_expressions(module, &mut result.diagnostics);
     // Native actor validation (ADR 0056)
     validators::check_native_state_fields(module, &result.class_hierarchy, &mut result.diagnostics);
     // BT-4577: a native actor's instance methods must be `self delegate`

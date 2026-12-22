@@ -423,8 +423,8 @@ facade's own generated `spawn/1` calls. The facade publishes that module as
 `backing_module` in `__beamtalk_meta/0`, read here through
 `beamtalk_class_registry:meta_backing_module/1`, so every start path that
 is handed the class's module (`safe_spawn_linked/2`, `safe_spawn_named/5`,
-and through them a supervisor's actor child, `beamtalk_supervisor:
-start_actor_child/2,3`) starts the backing module instead of calling
+and through them the facade's `spawn/1` and a supervisor's actor child,
+`beamtalk_supervisor:start_actor_child/2,3`) starts the backing module instead of calling
 `gen_server:start_link` on the facade (`undef` `init/1`).
 """.
 -spec native_backing_module(module()) -> module() | none.
@@ -440,8 +440,9 @@ BT-4577: start a `native:` actor's backing module, linked, as
 `safe_spawn_linked/2` (`Registration = none`) and `safe_spawn_named/5`
 (`{local | global, Name}`) do for a compiled actor.
 
-The start is `BackingModule:start_link(Config)`, the same call the facade's
-`spawn/1` makes, on the same map `Config` (anything else is a `#type_error`,
+This is also the start behind the facade's own `spawn/1` (BT-6743), which
+calls `safe_spawn_linked/2`. The start is
+`BackingModule:start_link(Config)` on the map `Config` (anything else is a `#type_error`,
 as the facade raises). There is no Beamtalk `initialize` to await and no
 init-ack target to add: the backing module's own `init/1` has run when
 `start_link` returns. Exits are trapped around the start so a backing
@@ -519,11 +520,11 @@ start_native_trapped(Backing, Config, Registration, Link) ->
     Result =
         try Backing:start_link(Config) of
             {ok, Pid} when is_pid(Pid) -> register_native_started(Registration, Pid);
-            {error, Reason} -> {error, Reason};
+            {error, Reason} -> {error, start_failure(Backing, Reason)};
             ignore -> {error, ignore};
-            Other -> {error, {bad_start_link_return, Other}}
+            Other -> {error, {bad_start_link_return, start_failure(Backing, Other)}}
         catch
-            _:CrashReason -> {error, CrashReason}
+            _:CrashReason -> {error, start_failure(Backing, CrashReason)}
         end,
     case Result of
         {ok, Started} ->
@@ -534,6 +535,11 @@ start_native_trapped(Backing, Config, Registration, Link) ->
     end,
     erlang:process_flag(trap_exit, OldTrap),
     Result.
+
+%% BT-6768: the reason is printed and logged, and can hold `Config`.
+-spec start_failure(module(), term()) -> term().
+start_failure(Backing, Reason) ->
+    beamtalk_actor_redaction:redact_start_failure(Backing, Reason).
 
 -doc """
 BT-4970: announce a started `native:` actor as `ActorSpawned`, and arrange for

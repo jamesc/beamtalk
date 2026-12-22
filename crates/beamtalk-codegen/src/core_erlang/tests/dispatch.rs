@@ -4298,7 +4298,7 @@ fn test_native_facade_spawn_does_not_register_instance() {
     assert_has(
         "native facade must start the backing module",
         &code,
-        &["'my_mod':'start_link'"],
+        &["'beamtalk_actor':'safe_spawn_linked'('wrapper', Config)"],
     );
     assert_lacks(
         "native facade spawn must not register the instance (ADR 0150).",
@@ -5294,4 +5294,96 @@ fn test_bt6195_own_and_default_field_names_arms() {
         &code,
         &["<'fieldNames'> when 'true' ->\n            []"],
     );
+}
+
+// ---------------------------------------------------------------------------
+// BT-6693: `super` in a ClassBuilder instance-method block.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn super_in_builder_instance_block_starts_above_the_built_class() {
+    let code = try_codegen(
+        "Object classBuilder name: #BT6693; superclass: Object; \
+         methods: #{ #a => [:inst | super a], #b: => [:inst :x | [super b: x] value] }; \
+         addMethod: #c body: [:inst | super class]; register",
+    )
+    .expect("should compile");
+    assert_has(
+        "super in a method block dispatches from the built class",
+        &code,
+        &[
+            "call 'beamtalk_primitive':'builder_super_send'('a', [], ",
+            "call 'beamtalk_primitive':'builder_super_send'('b:', [",
+            "'BT6693')",
+        ],
+    );
+    assert!(
+        !code.contains("super_reply"),
+        "no state-threading super send in a method block:\n{code}"
+    );
+}
+
+#[test]
+fn super_in_builder_instance_block_needs_a_literal_name() {
+    let src = "Object classBuilder name: aName; superclass: Object; \
+               methods: #{ #a => [:inst | super a] }; register";
+    match try_codegen(src) {
+        Err(CodeGenError::UnsupportedFeature { feature, .. }) => assert_has(
+            "the error names the missing literal name",
+            &feature,
+            &["literal `name:` symbol"],
+        ),
+        other => panic!("expected UnsupportedFeature, got: {other:?}"),
+    }
+}
+
+#[test]
+fn a_nested_builders_super_is_not_the_computed_name_builders() {
+    let src = "Object classBuilder name: aName; superclass: Object; methods: #{ #a => [:inst | \
+               Object classBuilder name: #Inner; superclass: Object; \
+               methods: #{ #b => [:j | super b] }; register] }; register";
+    try_codegen(src).expect("the inner `super` has a literal-named class to start above");
+}
+
+#[test]
+fn a_super_outside_a_nested_builders_method_blocks_is_the_computed_name_builders() {
+    let src = "Object classBuilder name: aName; superclass: Object; methods: #{ #a => [:inst | \
+               Object classBuilder name: #Inner; superclass: (super a); register] }; register";
+    match try_codegen(src) {
+        Err(CodeGenError::UnsupportedFeature { .. }) => {}
+        other => panic!("expected UnsupportedFeature, got: {other:?}"),
+    }
+}
+
+#[test]
+fn a_nested_builders_class_method_super_is_not_the_computed_name_builders() {
+    let src = "Object classBuilder name: aName; superclass: Object; methods: #{ #a => [:inst | \
+               Object classBuilder name: #Inner; superclass: Object; \
+               classMethods: #{ #b => [:s | super b] }; register] }; register";
+    try_codegen(src).expect("the inner `super` is the nested class method's");
+}
+
+#[test]
+fn a_nested_builders_added_class_method_super_is_not_the_computed_name_builders() {
+    let src = "Object classBuilder name: aName; superclass: Object; methods: #{ #a => [:inst | \
+               Object classBuilder name: #Inner; superclass: Object; \
+               addClassMethod: #b body: [:s | super b]; register] }; register";
+    try_codegen(src).expect("the inner `super` is the nested class method's");
+}
+
+#[test]
+fn a_super_in_a_nested_builders_computed_key_class_method_is_the_computed_name_builders() {
+    for setter in [
+        "classMethods: #{ aKey => [:s | super b] }",
+        "addClassMethod: #'at:put' body: [:s | super b]",
+    ] {
+        let src = format!(
+            "Object classBuilder name: aName; superclass: Object; methods: #{{ #a => [:inst | \
+             Object classBuilder name: #Inner; superclass: Object; {setter}; register] }}; register"
+        );
+        match try_codegen(&src) {
+            Err(CodeGenError::UnsupportedFeature { .. }) => {}
+            other => panic!("{setter}: expected UnsupportedFeature, got: {other:?}"),
+        }
+    }
 }

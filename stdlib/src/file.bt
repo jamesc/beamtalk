@@ -9,6 +9,9 @@ type FileMode = #read | #write | #append | #readWrite
 /// `file` module. All operations are class methods. Errors use structured
 /// `#beamtalk_error{}` records.
 ///
+/// A path names the file whose name is the UTF-8 bytes of the String, whatever
+/// the locale the node started under.
+///
 /// ## Examples
 /// ```beamtalk
 /// File exists: "test.txt"
@@ -239,6 +242,70 @@ sealed typed Object subclass: File native: beamtalk_file
   /// ```
   class isFile: path :: String -> Boolean => self delegate
 
+  // === Symbolic links ===
+
+  // `exists:`, `isFile:`, `isDirectory:` and the read and write methods follow
+  // symbolic links. The three below look at the link itself.
+
+  /// Test if a path is itself a symbolic link (class method).
+  ///
+  /// Only the last part of the path is examined: links in the parent
+  /// directories are followed, and so is a link written with a trailing `/`.
+  /// Answers `false` for a missing path, and where the platform or file system
+  /// has no symbolic links.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// File isSymlink: "no/such/path"   // => false
+  /// ```
+  class isSymlink: path :: String -> Boolean => self delegate
+
+  /// Return the target of a symbolic link (class method).
+  ///
+  /// The target is answered as stored in the link: it may be relative (to the
+  /// link's directory), and it need not exist.
+  ///
+  /// Returns `Result error: err` if the path is missing (`file_not_found`) or
+  /// is not a link (`io_error`, reason `#einval`), so always the latter for an
+  /// existing path where there are no symbolic links. A target that is not
+  /// valid UTF-8 is a `parse_error` whose `#target` detail holds its bytes.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (File readLink: "no/such/path") isError   // => true
+  /// ```
+  class readLink: path :: String -> Result(String, Error) => self delegate
+
+  /// Return what kind of entry is at a path, without following a symbolic
+  /// link (class method).
+  ///
+  /// Returns `Result ok:` with `#file`, `#directory`, `#symlink` or `#other`
+  /// (a device, socket or named pipe), or `Result error: err` if the path is
+  /// missing or cannot be examined. A link answers `#symlink` whether it
+  /// points at a file, a directory or nothing. Where there are no symbolic
+  /// links, `#symlink` is never answered.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (File entryType: ".") unwrap        // => #directory
+  /// (File entryType: "no/such/path") isError   // => true
+  /// ```
+  class entryType: path :: String -> Result(Symbol, Error) => self delegate
+
+  /// Return the type, size and executable bit of the entry at a path, without
+  /// following a symbolic link (class method).
+  ///
+  /// Returns `Result ok:` with a `FileInfo`, or `Result error: err` if the path
+  /// is missing or cannot be examined. A link answers for the link itself
+  /// (`#symlink`, not executable), not for its target.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (File info: ".") unwrap type            // => #directory
+  /// (File info: "no/such/path") isError     // => true
+  /// ```
+  class info: path :: String -> Result(FileInfo, Error) => self delegate
+
   // === Directory operations ===
 
   /// Create a directory (class method). Error if the parent does not exist.
@@ -265,6 +332,10 @@ sealed typed Object subclass: File native: beamtalk_file
   ///
   /// Returns `Result ok: list` on success, or `Result error: err` on failure.
   ///
+  /// A name that is not valid UTF-8 is never left out: the call answers a
+  /// `parse_error` whose `#invalidNames` detail holds those names as Binaries
+  /// and whose `#entries` detail holds the other names.
+  ///
   /// ## Examples
   /// ```beamtalk
   /// File listDirectory: "target"
@@ -274,6 +345,10 @@ sealed typed Object subclass: File native: beamtalk_file
   // === Deleting and renaming ===
 
   /// Delete a file or empty directory (class method).
+  ///
+  /// A symbolic link is removed itself, whether it points at a file, a
+  /// directory or nothing; its target is not touched. Do not write a link with
+  /// a trailing `/`: that names what it points at, and the answer is an error.
   ///
   /// Returns `Result ok: nil` on success, or `Result error: err` on failure.
   ///
@@ -285,6 +360,12 @@ sealed typed Object subclass: File native: beamtalk_file
 
   /// Recursively delete a directory tree (class method).
   ///
+  /// Symbolic links are removed, not followed: the path itself, or a link
+  /// inside the tree, goes, and what it points at stays. The exception is a
+  /// link written with a trailing `/`: it names the directory it points at, so
+  /// that directory's contents are deleted (and the answer is an error, with
+  /// the link and the emptied directory still there).
+  ///
   /// Returns `Result ok: nil` on success, or `Result error: err` on failure.
   ///
   /// ## Examples
@@ -294,6 +375,8 @@ sealed typed Object subclass: File native: beamtalk_file
   class deleteAll: path :: String -> Result(Nil, Error) => self delegate
 
   /// Rename or move a file or directory (class method).
+  ///
+  /// A symbolic link is moved itself; its target stays where it is.
   ///
   /// Returns `Result ok: nil` on success, or `Result error: err` on failure.
   ///
@@ -325,6 +408,9 @@ sealed typed Object subclass: File native: beamtalk_file
   class cwd -> String => self delegate
 
   /// Return the OS temporary directory path (class method).
+  ///
+  /// Raises `parse_error` when the path (from `TMPDIR`, `TMP` or `TEMP`) is not
+  /// valid UTF-8.
   ///
   /// ## Examples
   /// ```beamtalk

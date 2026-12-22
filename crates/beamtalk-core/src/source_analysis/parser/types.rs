@@ -648,6 +648,28 @@ impl Parser {
         ty
     }
 
+    /// Parses a parenthesised, comma-separated type-argument list starting
+    /// at the current `(`: `(T1, …, Tn)`. Answers the arguments and the span
+    /// of the closing `)` (or of the token where it was expected).
+    fn parse_generic_argument_list(&mut self) -> (Vec<TypeAnnotation>, Span) {
+        self.advance(); // consume `(`
+        let mut parameters = Vec::new();
+        if !matches!(self.current_kind(), TokenKind::RightParen) {
+            parameters.push(self.parse_type_annotation());
+            while is_comma(self.current_kind()) {
+                self.advance(); // consume `,`
+                parameters.push(self.parse_type_annotation());
+            }
+        }
+        let end_span = self.current_token().span();
+        if matches!(self.current_kind(), TokenKind::RightParen) {
+            self.advance(); // consume `)`
+        } else {
+            self.error("Expected ')' after generic type parameters");
+        }
+        (parameters, end_span)
+    }
+
     /// Parses a single type annotation (no unions).
     ///
     /// Handles:
@@ -716,6 +738,15 @@ impl Parser {
                         span: span.merge(end_span),
                     };
                 }
+                // `Self(T1, …, Tn)`: the receiver's class with new type
+                // arguments. Where it may appear is the type checker's call.
+                if matches!(self.current_kind(), TokenKind::LeftParen) {
+                    let (arguments, end_span) = self.parse_generic_argument_list();
+                    return TypeAnnotation::SelfApplied {
+                        arguments,
+                        span: span.merge(end_span),
+                    };
+                }
                 TypeAnnotation::SelfType { span }
             } else {
                 let ident = Identifier::new(name.clone(), span);
@@ -723,21 +754,7 @@ impl Parser {
 
                 // Check for generic type parameters: `Name(Type, Type)`
                 if matches!(self.current_kind(), TokenKind::LeftParen) {
-                    self.advance(); // consume `(`
-                    let mut parameters = Vec::new();
-                    if !matches!(self.current_kind(), TokenKind::RightParen) {
-                        parameters.push(self.parse_type_annotation());
-                        while is_comma(self.current_kind()) {
-                            self.advance(); // consume `,`
-                            parameters.push(self.parse_type_annotation());
-                        }
-                    }
-                    let end_span = self.current_token().span();
-                    if matches!(self.current_kind(), TokenKind::RightParen) {
-                        self.advance(); // consume `)`
-                    } else {
-                        self.error("Expected ')' after generic type parameters");
-                    }
+                    let (parameters, end_span) = self.parse_generic_argument_list();
                     TypeAnnotation::Generic {
                         base: ident,
                         parameters,

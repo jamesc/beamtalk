@@ -96,7 +96,7 @@ scan_bt_file(Path) ->
                     Ok;
                 {error, Reason, Message} ->
                     ?LOG_WARNING(
-                        "scan-source-dependencies: could not scan ~s (~p): ~s",
+                        "scan-source-dependencies: could not scan ~ts (~p): ~ts",
                         [Path, Reason, Message],
                         #{domain => [beamtalk, runtime]}
                     ),

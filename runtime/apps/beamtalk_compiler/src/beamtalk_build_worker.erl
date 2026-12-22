@@ -9,7 +9,7 @@
 Batch compiler worker for `beamtalk build' (ADR 0022, Phase 3).
 
 Compiles in memory (the former `compile.escript' backend was removed in BT-5198).
-Uses `core_scan:string/1' → `core_parse:parse/1' → `compile:forms/2'
+Uses `beamtalk_core_text:parse/1' → `compile:forms/2'
 to compile Core Erlang to BEAM bytecode without temporary files.
 Includes `debug_info' for hot code reload support.
 
@@ -228,7 +228,7 @@ worker_loop(Parent, OutDir, ExtraOpts) ->
     end.
 
 %% Compile a single .core file using in-memory compilation.
-%% Reads the file, compiles via core_scan/core_parse/compile:forms,
+%% Reads the file, compiles via beamtalk_core_text:parse/1 and compile:forms,
 %% and writes the resulting .beam file to OutDir.
 -ifdef(TEST).
 compile_core_file(CoreFile, OutDir) ->
@@ -244,7 +244,7 @@ compile_core_file(CoreFile, OutDir, ExtraOpts) ->
                         OutDir,
                         atom_to_list(ModuleName) ++ ".beam"
                     ),
-                    case file:write_file(BeamFile, BeamBinary) of
+                    case write_beam(BeamFile, BeamBinary) of
                         ok ->
                             {ok, ModuleName};
                         {error, WriteReason} ->
@@ -278,6 +278,21 @@ compile_core_file(CoreFile, OutDir, ExtraOpts) ->
             error
     end.
 
+%% Replace `BeamFile` in one step, so another process that loads from the same directory
+%% (a running `beamtalk test`) reads the old file or the new one, never part of one. On
+%% Windows OTP's rename moves the old file away first, so a reader can find none for a
+%% moment. The temporary name does not end in `.beam`, so nothing takes it for a module.
+-spec write_beam(file:filename(), binary()) -> ok | {error, term()}.
+write_beam(BeamFile, BeamBinary) ->
+    Tmp = BeamFile ++ ".tmp-" ++ os:getpid(),
+    Written =
+        case file:write_file(Tmp, BeamBinary) of
+            ok -> file:rename(Tmp, BeamFile);
+            {error, _} = Error -> Error
+        end,
+    _ = Written =:= ok orelse file:delete(Tmp),
+    Written.
+
 %% Compile Core Erlang to BEAM bytecode in memory.
 %%
 %% Accepts a binary — the legacy text wire (ADR 0022).
@@ -294,17 +309,9 @@ compile_core_erlang(CoreErlangBin) when is_binary(CoreErlangBin) ->
 -spec compile_core_erlang(binary(), [atom()]) ->
     {ok, atom(), binary()} | {error, term()}.
 compile_core_erlang(CoreErlangBin, ExtraOpts) when is_binary(CoreErlangBin) ->
-    CoreErlangStr = binary_to_list(CoreErlangBin),
-    case core_scan:string(CoreErlangStr) of
-        {ok, Tokens, _} ->
-            case core_parse:parse(Tokens) of
-                {ok, CoreModule} ->
-                    compile_core_forms(CoreModule, ExtraOpts);
-                {error, ParseError} ->
-                    {error, {core_parse_error, ParseError}}
-            end;
-        {error, ScanError, _Loc} ->
-            {error, {core_scan_error, ScanError}}
+    case beamtalk_core_text:parse(CoreErlangBin) of
+        {ok, CoreModule} -> compile_core_forms(CoreModule, ExtraOpts);
+        {error, _} = Error -> Error
     end.
 
 %% Internal: shared `compile:forms/2' arm used by both wire shapes.

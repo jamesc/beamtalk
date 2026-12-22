@@ -311,13 +311,13 @@
       {
         "selector": "secretState",
         "signature": "secretState",
-        "doc": "State slots whose values are redacted in the formatted state of\nstatus and crash reports.\n\nOverride with a literal list of slot names. The compiler reads the list\nat compile time, and the actor's `format_status/1` shows each named\nslot's value as `\"[redacted]\"` in the state that `sys:get_status` and a\ncrash report show. Only the state is covered: list any accessor that\ntakes or answers a secret slot (`token`, `token:`) in `secretSelectors`\ntoo, or its arguments and reply show in the sys log. A subclass's list\nadds to its superclass's. Defaults to `#()`.\n\n## Examples\n```beamtalk\nActor secretState                  // => #()\n// In a subclass:\n// class secretState -> List(Symbol) => #(#verifier)\n```",
+        "doc": "State slots whose values are redacted in the formatted state of\nstatus and crash reports.\n\nOverride with a literal list of slot names. The compiler reads the list\nat compile time, and the actor's `format_status/1` shows each named\nslot's value as `\"[redacted]\"` in the state that `sys:get_status` and a\ncrash report show; `inspect` and the REPL and workspace views of the\nactor do the same. A supervisor's reports redact the slot's value in the\nchild's start arguments. This keeps a secret out of logs and views. It is not\nan access control: code with Erlang access to the node can read the\nactor's memory. Only the state is covered: list any accessor that\ntakes or answers a secret slot (`token`, `token:`) in `secretSelectors`\ntoo, or its arguments and reply show in the sys log. A subclass's list\nadds to its superclass's. Defaults to `#()`.\n\n## Examples\n```beamtalk\nActor secretState                  // => #()\n// In a subclass:\n// class secretState -> List(Symbol) => #(#verifier)\n```",
         "class_side": true
       },
       {
         "selector": "secretSelectors",
         "signature": "secretSelectors",
-        "doc": "Messages whose arguments and replies are redacted in the formatted\nstatus, sys log and crash report.\n\nOverride with a literal list of selectors. The compiler reads the list\nat compile time. A send of a listed selector keeps its selector in\n`sys:get_status`'s logged events and in a crash report's last message,\nbut its arguments, and the reply to it, show as `\"[redacted]\"`. A\nsubclass's list adds to its superclass's. Defaults to `#()`.\n\n## Examples\n```beamtalk\nActor secretSelectors              // => #()\n// In a subclass:\n// class secretSelectors -> List(Symbol) => #(#create:boundTo:)\n```",
+        "doc": "Messages whose arguments and replies are redacted in the formatted\nstatus, sys log and crash report.\n\nOverride with a literal list of selectors. The compiler reads the list\nat compile time. A send of a listed selector keeps its selector in\n`sys:get_status`'s logged events and in a crash report's last message,\nbut its arguments, and the reply to it, show as `\"[redacted]\"`. A\nsubclass's list adds to its superclass's. Defaults to `#()`.\n\nA plain message (`aServer pid send: msg`) has no selector. List\n`#handleInfo:` to redact every plain message the server receives: only a\nmessage that is a bare symbol, the leading symbol of a tuple, or the class\nname of a Value still shows.\n\n## Examples\n```beamtalk\nActor secretSelectors              // => #()\n// In a subclass:\n// class secretSelectors -> List(Symbol) => #(#create:boundTo:, #handleInfo:)\n```",
         "class_side": true
       },
       {
@@ -686,8 +686,6 @@
       "do:",
       "asArray",
       "collect:",
-      "parallelCollect:",
-      "parallelCollect:maxConcurrency:",
       "select:",
       "inject:into:",
       "reversed",
@@ -750,16 +748,6 @@
         "selector": "collect:",
         "signature": "collect: block",
         "doc": "Map a block over the array, returning a new Array.\n\n## Examples\n```beamtalk\n#[1, 2, 3] collect: [:x | x * 2]   // => #[2, 4, 6]\n```"
-      },
-      {
-        "selector": "parallelCollect:",
-        "signature": "parallelCollect: block",
-        "doc": "Like `collect:`, but evaluates `block` for every element concurrently.\n\nOverrides `Collection>>parallelCollect:` so the result is typed\n`Array(R)`, the block's result type, exactly as `collect:` is.\n\n## Examples\n```beamtalk\n#[1, 2, 3] parallelCollect: [:x | x * 2]  // => #[2, 4, 6]\n```"
-      },
-      {
-        "selector": "parallelCollect:maxConcurrency:",
-        "signature": "parallelCollect: block maxConcurrency: maxConcurrency",
-        "doc": "Like `parallelCollect:`, but bounds concurrency to `maxConcurrency`.\n\nOverrides `Collection>>parallelCollect:maxConcurrency:` for the same\ntyping reason as `parallelCollect:`.\n\n## Examples\n```beamtalk\n#[1, 2, 3] parallelCollect: [:x | x * 2] maxConcurrency: 2  // => #[2, 4, 6]\n```"
       },
       {
         "selector": "select:",
@@ -1296,12 +1284,12 @@
       {
         "selector": "compile:source:",
         "signature": "compile: aSelector source: aSource",
-        "doc": "Compile a method from a source body String and install it in this class,\nattempting to record a **durable** ChangeLog entry (ADR 0082).\n\nThis is the primitive that backs the durable live-patch path. The `>>`\npatcher form and `compile:source:` are distinct front doors that converge\nat the runtime install chokepoint (`>>` is not parser sugar for this\nprimitive); both produce the same in-memory patch and ChangeLog entry there\n(`Counter >> increment => body` and `Counter compile: #increment source:\n\"increment => body\"` are equivalent in effect). The body is passed as a\n**String value**, not concatenated into a `>>` expression — tools (MCP\n`save_method`, the browser \"Save\" action, the REPL editor) call this\ndirectly with the body value so a quote char or multi-line body never has\nto be escaped back into source.\n\nThe patch recompiles this class from the source the workspace holds for\nit, so it needs a class with stored source. A stdlib class is refused\n(\"built-in methods are read-only in the workspace\"), and a class with no\nstored source (a dependency class, or a dynamic class made with\nClassBuilder) fails with \"Class source not available\"; in both cases\nnothing is installed. Otherwise the patch installs in memory immediately.\nIf the class is backed by an in-project `.bt` source file, the ChangeLog\nentry is intended `flushable` and a later `Workspace flush` can splice the\nbody back to disk; if its file is missing or outside the project the entry\nis intended `flushable: false` and flush skips it (the patch is still live\nin memory). ChangeLog append is best-effort and does not block or undo\nthe successful in-memory install — the install still succeeds even if\nlogging fails. Returns the receiver class.\n\nSide follows the receiver, like `removeSelector:`: sent to a class\n(`Counter compile: #sel source: \"...\"`) it installs an instance-side\nmethod; sent to its metaclass (`Counter class compile: #sel source:\n\"...\"`) it installs a class-side method, recorded in the ChangeLog tagged\nclass side. `tryCompile:source:` follows the same rule.\n\n## Examples\n```beamtalk\nCounter compile: #increment source: \"increment => self.value := self.value + 1\"\n// => Counter\n```"
+        "doc": "Compile a method from a source body String and install it in this class,\nattempting to record a **durable** ChangeLog entry (ADR 0082).\n\nThis is the primitive that backs the durable live-patch path. The `>>`\npatcher form and `compile:source:` are distinct front doors that converge\nat the runtime install chokepoint (`>>` is not parser sugar for this\nprimitive); both produce the same in-memory patch and ChangeLog entry there\n(`Counter >> increment => body` and `Counter compile: #increment source:\n\"increment => body\"` are equivalent in effect). The body is passed as a\n**String value**, not concatenated into a `>>` expression — tools (MCP\n`save_method`, the browser \"Save\" action, the REPL editor) call this\ndirectly with the body value so a quote char or multi-line body never has\nto be escaped back into source.\n\nThe patch recompiles this class from the source the workspace holds for\nit, so it needs a class with stored source. A stdlib class is refused\n(\"built-in methods are read-only in the workspace\"), and a class with no\nstored source (a dependency class, or a dynamic class made with\nClassBuilder) fails with \"Class source not available\"; in both cases\nnothing is installed. Otherwise the patch installs in memory immediately.\nIf the class is backed by an in-project `.bt` source file, the ChangeLog\nentry is intended `flushable` and a later `Workspace flush` can splice the\nbody back to disk; if its file is missing or outside the project the entry\nis intended `flushable: false` and flush skips it (the patch is still live\nin memory). ChangeLog append is best-effort and does not block or undo\nthe successful in-memory install — the install still succeeds even if\nlogging fails. Returns the receiver class.\n\nSide follows the receiver, like `removeSelector:`: sent to a class\n(`Counter compile: #sel source: \"...\"`) it installs an instance-side\nmethod; sent to its metaclass (`Counter class compile: #sel source:\n\"...\"`) it installs a class-side method, recorded in the ChangeLog tagged\nclass side. `tryCompile:source:` follows the same rule.\n\n## Examples\n```beamtalk\nCounter compile: #increment source: \"increment => self.count := self.count + 1\"\n// => Counter\n```"
       },
       {
         "selector": "tryCompile:source:",
         "signature": "tryCompile: aSelector source: aSource",
-        "doc": "Compile and install a method like `compile:source:`, but record an\n**ephemeral** ChangeLog intent (ADR 0082), via a best-effort ChangeLog\nappend that never blocks the in-memory install.\n\nIntended for exploration: spike a candidate fix, run it, and either discard\nit (ephemeral entries auto-prune on flush and on workspace restart) or\npromote it by calling `compile:source:` with the same body to upgrade the\nintent to durable. The audit trail still records every `tryCompile:source:`\ncall — visibility into what was tried is part of the ChangeLog's value.\nBacks the MCP `try_method` tool. Returns the receiver class. Sent to a\nmetaclass (`Counter class tryCompile: #sel source: \"...\"`) it installs a\nclass-side method, as `compile:source:` does.\n\n## Examples\n```beamtalk\nCounter tryCompile: #doubled source: \"doubled => self.value * 2\"\n// => Counter\n```"
+        "doc": "Compile and install a method like `compile:source:`, but record an\n**ephemeral** ChangeLog intent (ADR 0082), via a best-effort ChangeLog\nappend that never blocks the in-memory install.\n\nIntended for exploration: spike a candidate fix, run it, and either discard\nit (ephemeral entries auto-prune on flush and on workspace restart) or\npromote it by calling `compile:source:` with the same body to upgrade the\nintent to durable. The audit trail still records every `tryCompile:source:`\ncall — visibility into what was tried is part of the ChangeLog's value.\nBacks the MCP `try_method` tool. Returns the receiver class. Sent to a\nmetaclass (`Counter class tryCompile: #sel source: \"...\"`) it installs a\nclass-side method, as `compile:source:` does.\n\n## Examples\n```beamtalk\nCounter tryCompile: #doubled source: \"doubled => self.count * 2\"\n// => Counter\n```"
       },
       {
         "selector": "precheckCompile:source:",
@@ -1357,11 +1345,13 @@
       "concat:",
       "includesSubstring:",
       "indexOf:",
+      "split:",
       "toBytes",
       "asString",
       "asStringUnchecked",
       "asBase64",
       "asBase64Url",
+      "asBase64UrlUnpadded",
       "asHex",
       "serialize:",
       "deserialize:",
@@ -1426,6 +1416,11 @@
         "doc": "Return the 1-based byte index of the first occurrence of `needle`, or\n`nil` if it does not occur.\n\nCompares raw bytes, so it works on non-UTF-8 haystacks. The index is\n1-based, like `at:` and `String>>indexOf:`. An empty needle answers\n`nil` (as `String>>indexOf:` does). A `String` receiver dispatches to\n`String>>indexOf:` (a grapheme index) instead; the two agree for ASCII.\n\n## Examples\n```beamtalk\n((Binary fromBytes: #(255, 13, 10)) indexOf: (Binary fromBytes: #(13, 10))) // => 2\n((Binary fromBytes: #(255, 1)) indexOf: (Binary fromBytes: #(2)))           // => nil\n```"
       },
       {
+        "selector": "split:",
+        "signature": "split: separator",
+        "doc": "Split at every occurrence of `separator`, comparing raw bytes, so it\nworks on a receiver that is not valid UTF-8.\n\nA separator at the start or the end, or two in a row, gives an empty\nBinary. If the separator does not occur, or is empty, the answer holds\njust the receiver. A `String` separator is used as its UTF-8 bytes.\n\nA `String` receiver dispatches to `String>>split:` instead, which answers\nStrings and needs a separator that is valid UTF-8.\n\n## Examples\n```beamtalk\n((Binary fromBytes: #(255, 0, 254)) split: (Binary fromBytes: #(0))) size   // => 2\n((Binary fromBytes: #(0, 1, 0)) split: (Binary fromBytes: #(0))) size       // => 3\n```"
+      },
+      {
         "selector": "toBytes",
         "signature": "toBytes",
         "doc": "Convert this binary to a list of byte integers (0-255).\n\n## Examples\n```beamtalk\n(Binary fromBytes: #(104, 101)) toBytes   // => #(104, 101)\n```"
@@ -1449,6 +1444,11 @@
         "selector": "asBase64Url",
         "signature": "asBase64Url",
         "doc": "Encode as a URL-safe (RFC 4648 §5) base64 string, with `=` padding.\n\nUses `-`/`_` in place of `+`/`/` so the result is safe to embed\ndirectly in a URL path or query component without further escaping.\n\n## Examples\n```beamtalk\n(Binary fromBytes: #(251, 239)) asBase64      // => \"++8=\"\n(Binary fromBytes: #(251, 239)) asBase64Url   // => \"--8=\"\n```"
+      },
+      {
+        "selector": "asBase64UrlUnpadded",
+        "signature": "asBase64UrlUnpadded",
+        "doc": "Encode as a URL-safe (RFC 4648 §5) base64 string with no `=` padding.\n\nThis is the form JWT (RFC 7515 §2) and PKCE use. `fromBase64Url:`\ndecodes both this and the padded form from `asBase64Url`.\n\n## Examples\n```beamtalk\n(Binary fromBytes: #(251, 239)) asBase64Url           // => \"--8=\"\n(Binary fromBytes: #(251, 239)) asBase64UrlUnpadded   // => \"--8\"\n(Binary fromBytes: #(104, 101, 108, 108, 111)) asBase64UrlUnpadded   // => \"aGVsbG8\"\n```"
       },
       {
         "selector": "asHex",
@@ -2342,7 +2342,7 @@
   {
     "name": "Collection",
     "superclass": "Value",
-    "doc": "Collection — Abstract superclass for all collections.\n\nProvides the shared iteration and query protocol for List, Set,\nDictionary, Tuple, and String. Cannot be instantiated directly.\n\nSubclasses must implement `size` and `do:` at minimum.\nAll other iteration methods have default implementations built\nin pure Beamtalk on those two primitives.\n\n## Protocol\n```beamtalk\n#(1, 2, 3) isEmpty           // => false\n#(1, 2, 3) includes: 2       // => true\n#(1, 2, 3) collect: [:x | x * 2]  // => #(2, 4, 6)\n```",
+    "doc": "Collection — Abstract superclass for all collections.\n\nProvides the shared iteration and query protocol for List, Set,\nDictionary, Tuple, and String. Cannot be instantiated directly.\n\nSubclasses must implement `size`, `do:`, `printString` and `class withAll:`.\nAll other iteration methods have default implementations built\nin pure Beamtalk on those. `collect:`, `select:` and `reject:` answer the\nreceiver's own class via `self species withAll:`; a class that only needs\niteration, with derived results as a `List`, `uses: Enumerable`\ninstead.\n\n## Protocol\n```beamtalk\n#(1, 2, 3) isEmpty           // => false\n#(1, 2, 3) includes: 2       // => true\n#(1, 2, 3) collect: [:x | x * 2]  // => #(2, 4, 6)\n```",
     "methods": [
       "size",
       "do:",
@@ -2427,7 +2427,7 @@
       {
         "selector": "collect:",
         "signature": "collect: block",
-        "doc": "Collect results of evaluating `block` on each element.\n\nReturns a collection of the same type as the receiver (species pattern).\nBuilds the result in reverse using `addFirst:` then converts via `species withAll:`.\n\n## Examples\n```beamtalk\n#(1, 2, 3) collect: [:x | x * 2]  // => #(2, 4, 6)\n```"
+        "doc": "Collect results of evaluating `block` on each element.\n\nReturns a collection of the same type as the receiver (species pattern),\ntyped `Self(R)`: the receiver's class with the block's result type as\nits element type, so a `List(Integer)` mapped to strings is a\n`List(String)`. Builds the result in reverse using `addFirst:` then\nconverts via `species withAll:`.\n\n## Examples\n```beamtalk\n#(1, 2, 3) collect: [:x | x * 2]  // => #(2, 4, 6)\n```"
       },
       {
         "selector": "parallelCollect:",
@@ -2541,8 +2541,8 @@
       },
       {
         "selector": "withAll:",
-        "signature": "withAll: list",
-        "doc": "Factory method — create a collection of this type from a list.\n\nDefault implementation returns the list as-is, giving `List` results\nfor custom user-defined Collection subclasses. Sealed built-in types\n(List, Set, Array, Tuple, String) override this to produce their own type.\n\n## Examples\n```beamtalk\nList withAll: #(1, 2, 3)         // => #(1, 2, 3)\nArray withAll: #(1, 2, 3)        // => #[1, 2, 3]\n```\nunchecked(list): the declared `List(E)` is narrower than the contract: this default has always\nanswered an `Array`, `Interval` or `Set` as is (ADR 0160 decision 3), which a `List` guard\nwould reject. The body checks for a `Collection` by hand, in the one wording, so\n`Collection withAll: 42` raises.",
+        "signature": "withAll: _list",
+        "doc": "Factory method — build a collection of the receiver's class from a list.\n\nRequired: every concrete `Collection` subclass defines `class withAll:`,\nbecause `collect:`, `select:` and `reject:` answer the receiver's own\nclass through `self species withAll:`. The compiler warns about a\nconcrete subclass that does not define it. A class that only needs\niteration `uses: Enumerable` instead, whose derived methods answer a\n`List`.\n\n## Examples\n```beamtalk\nList withAll: #(1, 2, 3)         // => #(1, 2, 3)\nArray withAll: #(1, 2, 3)        // => #[1, 2, 3]\n```",
         "class_side": true
       }
     ],
@@ -2679,7 +2679,7 @@
   {
     "name": "DateTime",
     "superclass": "Value",
-    "doc": "DateTime — UTC or fixed-offset date and time via Erlang calendar/os modules.\n\nProvides class-side constructors for creating datetime values and\ninstance methods for access, arithmetic, comparison, pattern-based\nformatting/parsing, and fixed UTC-offset conversion.\n\n`year`..`second` are wall-clock fields; `offsetMinutes` is the UTC offset\nthey are expressed in (0 for UTC). Ordering (`<` is DateTime's own;\n`>`, `<=`, `>=`, `between:and:`, `min:`, `max:` come from `uses: Comparable`,\nADR 0127 §9), `asTimestamp`, and arithmetic all operate on the underlying instant, not\nthe raw wall-clock fields. Equality is different: `=:=`/`/=` cannot be\noverridden (they always compare the raw representation structurally, so\na `+02:00` DateTime and its UTC equivalent are NOT `=:=`) — use\n`sameInstant:` for instant-based equality.\n\n**Timezone scope:** only fixed UTC offsets are supported. OTP ships no\nIANA tzdata, so named timezones (e.g. `\"America/New_York\"`, with DST\nrules) are out of scope here — pass the offset explicitly (from a client\nor a tzdata lookup elsewhere) to `toOffset:`.\n\n## Examples\n```beamtalk\nnow := DateTime now                              // current UTC time\ndt := DateTime year: 2026 month: 2 day: 18\ndt year                                          // => 2026\ndt asString                                      // => \"2026-02-18T00:00:00Z\"\ndt addDays: 7                                    // => DateTime(2026-02-25T00:00:00Z)\noffset := DateTime fromString: \"2026-07-25T14:30:00+02:00\"\noffset offsetMinutes                             // => 120\noffset toUtc asString                            // => \"2026-07-25T12:30:00Z\"\noffset sameInstant: offset toUtc                 // => true\ndt format: \"yyyy/MM/dd\"                          // => \"2026/02/18\"\n```",
+    "doc": "DateTime — UTC or fixed-offset date and time via Erlang calendar/os modules.\n\nResolution is one millisecond: `millisecond` is the 0-999 sub-second\npart. A whole-second DateTime prints exactly as before; a non-zero\nmillisecond adds `.fff` (e.g. `2026-02-18T10:30:00.123Z`).\n\nProvides class-side constructors for creating datetime values and\ninstance methods for access, arithmetic, comparison, pattern-based\nformatting/parsing, and fixed UTC-offset conversion.\n\n`year`..`second` are wall-clock fields; `offsetMinutes` is the UTC offset\nthey are expressed in (0 for UTC). Ordering (`<` is DateTime's own;\n`>`, `<=`, `>=`, `between:and:`, `min:`, `max:` come from `uses: Comparable`,\nADR 0127 §9), `asTimestamp`, and arithmetic all operate on the underlying instant, not\nthe raw wall-clock fields. Equality is different: `=:=`/`/=` cannot be\noverridden (they always compare the raw representation structurally, so\na `+02:00` DateTime and its UTC equivalent are NOT `=:=`) — use\n`sameInstant:` for instant-based equality.\n\n**Timezone scope:** only fixed UTC offsets are supported. OTP ships no\nIANA tzdata, so named timezones (e.g. `\"America/New_York\"`, with DST\nrules) are out of scope here — pass the offset explicitly (from a client\nor a tzdata lookup elsewhere) to `toOffset:`.\n\n## Examples\n```beamtalk\nnow := DateTime now                              // current UTC time\ndt := DateTime year: 2026 month: 2 day: 18\ndt year                                          // => 2026\ndt asString                                      // => \"2026-02-18T00:00:00Z\"\ndt addDays: 7                                    // => DateTime(2026-02-25T00:00:00Z)\noffset := DateTime fromString: \"2026-07-25T14:30:00+02:00\"\noffset offsetMinutes                             // => 120\noffset toUtc asString                            // => \"2026-07-25T12:30:00Z\"\noffset sameInstant: offset toUtc                 // => true\ndt format: \"yyyy/MM/dd\"                          // => \"2026/02/18\"\n```",
     "methods": [
       "year",
       "month",
@@ -2688,16 +2688,20 @@
       "hour",
       "minute",
       "second",
+      "millisecond",
       "offsetMinutes",
       "asTimestamp",
+      "asTimestampMillis",
       "asString",
       "printString",
       "toUtc",
       "toOffset:",
       "format:",
       "addSeconds:",
+      "addMilliseconds:",
       "addDays:",
       "addDuration:",
+      "diffMilliseconds:",
       "diffSeconds:",
       "-",
       "<",
@@ -2709,6 +2713,8 @@
       "year:month:day:",
       "year:month:day:hour:minute:second:",
       "year:month:day:hour:minute:second:offsetMinutes:",
+      "year:month:day:hour:minute:second:millisecond:offsetMinutes:",
+      "fromTimestampMillis:",
       "fromTimestamp:",
       "fromString:",
       "parse:format:"
@@ -2750,6 +2756,11 @@
         "doc": "Second component (0-59)."
       },
       {
+        "selector": "millisecond",
+        "signature": "millisecond",
+        "doc": "Millisecond component (0-999); 0 for a whole-second DateTime.\n\n## Examples\n```beamtalk\n(DateTime fromString: \"2026-02-18T10:30:00.042Z\") millisecond   // => 42\n(DateTime year: 2026 month: 2 day: 18) millisecond              // => 0\n```"
+      },
+      {
         "selector": "offsetMinutes",
         "signature": "offsetMinutes",
         "doc": "UTC offset (minutes) that the wall-clock fields are expressed in (0 for UTC).\n\n## Examples\n```beamtalk\n(DateTime fromString: \"2026-07-25T14:30:00+02:00\") offsetMinutes  // => 120\n```"
@@ -2760,9 +2771,14 @@
         "doc": "Convert to Unix epoch timestamp (seconds) — the instant, honoring offsetMinutes."
       },
       {
+        "selector": "asTimestampMillis",
+        "signature": "asTimestampMillis",
+        "doc": "Convert to Unix epoch timestamp in milliseconds — the instant, honoring offsetMinutes.\n\n## Examples\n```beamtalk\n(DateTime fromTimestampMillis: 1500) asTimestampMillis   // => 1500\n```"
+      },
+      {
         "selector": "asString",
         "signature": "asString",
-        "doc": "Format as ISO 8601 string: `Z` suffix for UTC, `+hh:mm`/`-hh:mm` otherwise.\n\n## Examples\n```beamtalk\n(DateTime year: 2026 month: 2 day: 18) asString\n// => \"2026-02-18T00:00:00Z\"\n```"
+        "doc": "Format as ISO 8601 string: `Z` suffix for UTC, `+hh:mm`/`-hh:mm` otherwise.\nA non-zero millisecond part is printed as `.fff` after the seconds.\n\n## Examples\n```beamtalk\n(DateTime year: 2026 month: 2 day: 18) asString\n// => \"2026-02-18T00:00:00Z\"\n```"
       },
       {
         "selector": "printString",
@@ -2790,6 +2806,11 @@
         "doc": "Add seconds, return new DateTime.\n\n## Examples\n```beamtalk\n(DateTime year: 2026 month: 1 day: 1) addSeconds: 3600\n// => DateTime(2026-01-01T01:00:00Z)\n```"
       },
       {
+        "selector": "addMilliseconds:",
+        "signature": "addMilliseconds: ms",
+        "doc": "Add milliseconds, return new DateTime.\n\n## Examples\n```beamtalk\n(DateTime year: 2026 month: 1 day: 1) addMilliseconds: 1250\n// => DateTime(2026-01-01T00:00:01.250Z)\n```"
+      },
+      {
         "selector": "addDays:",
         "signature": "addDays: days",
         "doc": "Add days, return new DateTime.\n\n## Examples\n```beamtalk\n(DateTime year: 2026 month: 1 day: 1) addDays: 7\n// => DateTime(2026-01-08T00:00:00Z)\n```"
@@ -2797,12 +2818,17 @@
       {
         "selector": "addDuration:",
         "signature": "addDuration: d",
-        "doc": "Add a Duration, return a new DateTime.\n\nDateTime has second resolution; any sub-second milliseconds in the\nDuration are truncated toward zero.\n\n## Examples\n```beamtalk\n(DateTime year: 2026 month: 1 day: 1) addDuration: (Duration hours: 1)\n// => DateTime(2026-01-01T01:00:00Z)\n```"
+        "doc": "Add a Duration, return a new DateTime.\n\nThe Duration's milliseconds are added exactly.\n\n## Examples\n```beamtalk\n(DateTime year: 2026 month: 1 day: 1) addDuration: (Duration hours: 1)\n// => DateTime(2026-01-01T01:00:00Z)\n```"
+      },
+      {
+        "selector": "diffMilliseconds:",
+        "signature": "diffMilliseconds: other",
+        "doc": "Difference in milliseconds between this and another DateTime.\n\n## Examples\n```beamtalk\na := DateTime fromTimestampMillis: 2500\nb := DateTime fromTimestampMillis: 1000\na diffMilliseconds: b                          // => 1500\n```"
       },
       {
         "selector": "diffSeconds:",
         "signature": "diffSeconds: other",
-        "doc": "Difference in seconds between this and another DateTime.\n\n## Examples\n```beamtalk\na := DateTime year: 2026 month: 1 day: 2\nb := DateTime year: 2026 month: 1 day: 1\na diffSeconds: b                               // => 86400\n```"
+        "doc": "Difference in whole seconds between this and another DateTime\n(sub-second remainder truncated toward zero).\n\n## Examples\n```beamtalk\na := DateTime year: 2026 month: 1 day: 2\nb := DateTime year: 2026 month: 1 day: 1\na diffSeconds: b                               // => 86400\n```"
       },
       {
         "selector": "-",
@@ -2861,6 +2887,18 @@
         "class_side": true
       },
       {
+        "selector": "year:month:day:hour:minute:second:millisecond:offsetMinutes:",
+        "signature": "year: y month: m day: d hour: h minute: mi second: s millisecond: ms offsetMinutes: off",
+        "doc": "Construct from year, month, day, hour, minute, second, millisecond\n(0-999) and a fixed UTC offset in minutes.\n\n## Examples\n```beamtalk\nDateTime year: 2026 month: 2 day: 18 hour: 10 minute: 30 second: 0 millisecond: 123 offsetMinutes: 0\n// => DateTime(2026-02-18T10:30:00.123Z)\n```",
+        "class_side": true
+      },
+      {
+        "selector": "fromTimestampMillis:",
+        "signature": "fromTimestampMillis: ms",
+        "doc": "Construct from Unix epoch timestamp in milliseconds. Result is UTC.\n\n## Examples\n```beamtalk\nDateTime fromTimestampMillis: 1500\n// => DateTime(1970-01-01T00:00:01.500Z)\n```",
+        "class_side": true
+      },
+      {
         "selector": "fromTimestamp:",
         "signature": "fromTimestamp: ts",
         "doc": "Construct from Unix epoch timestamp (seconds). Result is UTC (offsetMinutes 0).\n\n## Examples\n```beamtalk\nDateTime fromTimestamp: 0\n// => DateTime(1970-01-01T00:00:00Z)\n```",
@@ -2869,7 +2907,7 @@
       {
         "selector": "fromString:",
         "signature": "fromString: str",
-        "doc": "Parse a strict ISO 8601 string, including an optional UTC offset\nsuffix (`Z`, or `+hh:mm`/`-hh:mm`). Raises `#type_error` if the string\ndoesn't match.\n\n## Examples\n```beamtalk\nDateTime fromString: \"2026-02-18T10:30:00Z\"\n// => DateTime(2026-02-18T10:30:00Z)\nDateTime fromString: \"2026-07-25T14:30:00+02:00\"\n// => DateTime(2026-07-25T14:30:00+02:00)\n```",
+        "doc": "Parse a strict ISO 8601 string, including an optional fractional\nsecond (truncated to milliseconds) and an optional UTC offset\nsuffix (`Z`, or `+hh:mm`/`-hh:mm`). Raises `#type_error` if the string\ndoesn't match.\n\n## Examples\n```beamtalk\nDateTime fromString: \"2026-02-18T10:30:00Z\"\n// => DateTime(2026-02-18T10:30:00Z)\nDateTime fromString: \"2026-07-25T14:30:00+02:00\"\n// => DateTime(2026-07-25T14:30:00+02:00)\n(DateTime fromString: \"2026-02-18T10:30:00.123456Z\") millisecond\n// => 123\n```",
         "class_side": true
       },
       {
@@ -2901,10 +2939,13 @@
       "includes:",
       "do:",
       "collect:",
+      "parallelCollect:",
+      "parallelCollect:maxConcurrency:",
       "select:",
       "doWithKey:",
       "keysAndValuesDo:",
-      "printString"
+      "printString",
+      "withAll:"
     ],
     "method_details": [
       {
@@ -2978,6 +3019,16 @@
         "doc": "Map `block` over each value, returning a new Dictionary with the\nsame keys and transformed values.\n\nOverrides `Collection>>collect:` — for a Dictionary, the result\npreserves keys rather than collecting values into a list.\n\n## Examples\n```beamtalk\n#{#a => 1, #b => 2} collect: [:v | v * 10]  // => #{#a => 10, #b => 20}\n```"
       },
       {
+        "selector": "parallelCollect:",
+        "signature": "parallelCollect: block",
+        "doc": "Like `collect:`, but evaluates `block` for every value concurrently.\n\nOverrides `Collection>>parallelCollect:` so the result keeps the keys,\nas `collect:` does.\n\n## Examples\n```beamtalk\n#{#a => 1, #b => 2} parallelCollect: [:v | v * 10]  // => #{#a => 10, #b => 20}\n```"
+      },
+      {
+        "selector": "parallelCollect:maxConcurrency:",
+        "signature": "parallelCollect: block maxConcurrency: maxConcurrency",
+        "doc": "Like `parallelCollect:`, but bounds concurrency to `maxConcurrency`.\n\n## Examples\n```beamtalk\n#{#a => 1, #b => 2} parallelCollect: [:v | v * 10] maxConcurrency: 1\n  // => #{#a => 10, #b => 20}\n```"
+      },
+      {
         "selector": "select:",
         "signature": "select: block",
         "doc": "Keep the entries whose value satisfies `block`, answering a Dictionary\nwith the keys preserved. `block` receives the value, as in `collect:`.\n\n## Examples\n```beamtalk\n#{#a => 1, #b => 2} select: [:v | v > 1]   // => #{#b => 2}\n#{#a => 1} select: [:v | v > 5]            // => #{}\n```"
@@ -2996,6 +3047,12 @@
         "selector": "printString",
         "signature": "printString",
         "doc": "Return a string representation using Beamtalk syntax.\n\n## Examples\n```beamtalk\n#{#a => 1} printString                     // => \"#\\{#a => 1}\"\n```"
+      },
+      {
+        "selector": "withAll:",
+        "signature": "withAll: source",
+        "doc": "Build a Dictionary from another `Dictionary` (answered as is) or from a\ncollection of two-element key-value pairs (`List` or `Tuple`).\n\nTakes key-value pairs rather than `Collection class>>withAll:`'s list of\nelements: a Dictionary iterates its values, and values alone cannot\nrebuild its keys. So every inherited method that builds through\n`self species withAll:` is overridden here to keep the keys (`collect:`,\n`select:`, both `parallelCollect:` forms; `reject:` runs through\n`select:`), and this method is the builder for callers that have pairs.\n\n## Examples\n```beamtalk\nDictionary withAll: #(#(#a, 1), #(#b, 2))   // => #{#a => 1, #b => 2}\nDictionary withAll: #{#a => 1}              // => #{#a => 1}\n```",
+        "class_side": true
       }
     ],
     "is_sealed": true,
@@ -3004,13 +3061,14 @@
   {
     "name": "Digest",
     "superclass": "Object",
-    "doc": "Digest — cryptographic hash functions and HMAC message authentication.\n\nA stateless namespace of class methods — there are no Digest instances.\nThin wrapper over OTP's `crypto:hash/2` and `crypto:mac/4`. Every selector\naccepts a String or Binary and returns a raw Binary digest; pipe the\nresult through `asHex` or `asBase64` (see `Binary`) for a printable form.\n\n## BEAM Mapping\n`sha256:`/`sha512:` use `crypto:hash/2`; `md5:` also uses `crypto:hash/2`;\n`hmacSha256:key:`/`hmacSha512:key:` use `crypto:mac/4`.\n\n## Examples\n```beamtalk\n(Digest sha256: \"abc\") asHex\n// => \"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"\n(Digest hmacSha256: \"message\" key: \"secret\") size\n// => 32\n```",
+    "doc": "Digest — cryptographic hash functions and HMAC message authentication.\n\nA stateless namespace of class methods — there are no Digest instances.\nThin wrapper over OTP's `crypto:hash/2` and `crypto:mac/4`. Every selector\naccepts a String or Binary and returns a raw Binary digest; pipe the\nresult through `asHex` or `asBase64` (see `Binary`) for a printable form.\n\n## BEAM Mapping\n`sha256:`/`sha512:` use `crypto:hash/2`; `md5:` also uses `crypto:hash/2`;\n`hmacSha256:key:`/`hmacSha512:key:` use `crypto:mac/4`;\n`constantTimeEqual:to:` uses `crypto:hash_equals/2`. Compare a computed\nHMAC with a received one using `constantTimeEqual:to:`, never `=`.\n\n## Examples\n```beamtalk\n(Digest sha256: \"abc\") asHex\n// => \"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"\n(Digest hmacSha256: \"message\" key: \"secret\") size\n// => 32\n```",
     "methods": [
       "sha256:",
       "sha512:",
       "md5:",
       "hmacSha256:key:",
-      "hmacSha512:key:"
+      "hmacSha512:key:",
+      "constantTimeEqual:to:"
     ],
     "method_details": [
       {
@@ -3041,6 +3099,12 @@
         "selector": "hmacSha512:key:",
         "signature": "hmacSha512: input key: key",
         "doc": "HMAC-SHA512 message authentication code of `input` using `key`.\n\n## Examples\n```beamtalk\n(Digest hmacSha512: \"message\" key: \"secret\") size   // => 64\n```",
+        "class_side": true
+      },
+      {
+        "selector": "constantTimeEqual:to:",
+        "signature": "constantTimeEqual: a to: b",
+        "doc": "Constant-time equality of two byte strings.\n\nUse this, not `=`, to check an HMAC or token: `=` can return as soon as\nit finds a differing byte, which leaks how much of a forged value was\ncorrect through timing. Inputs of different sizes are never equal (the\nlength is not secret). Wraps `crypto:hash_equals/2`.\n\n## Examples\n```beamtalk\nmac := Digest hmacSha256: \"message\" key: \"secret\"\nDigest constantTimeEqual: mac to: (Digest hmacSha256: \"message\" key: \"secret\")  // => true\nDigest constantTimeEqual: mac to: (Digest hmacSha256: \"other\" key: \"secret\")    // => false\nDigest constantTimeEqual: \"abc\" to: \"abcd\"                                        // => false\n```",
         "class_side": true
       }
     ],
@@ -3784,7 +3848,7 @@
   {
     "name": "File",
     "superclass": "Object",
-    "doc": "File — File system operations.\n\nProvides file I/O operations and lazy file streaming using Erlang's\n`file` module. All operations are class methods. Errors use structured\n`#beamtalk_error{}` records.\n\n## Examples\n```beamtalk\nFile exists: \"test.txt\"\nFile readAll: \"test.txt\"\nFile writeAll: \"output.txt\" contents: \"hello\"\nFile readBinary: \"image.png\"\nFile writeBinary: \"output.bin\" contents: data\nFile appendBinary: \"log.bin\" contents: data\n(File lines: \"data.csv\") do: [:line | Transcript show: line]\nFile open: \"data.csv\" do: [:handle | handle lines take: 10]\nFile open: \"events.log\" mode: #append do: [:h | h writeLine: \"e\". h sync]\n```\n\n@see System (for environment variables and OS information)\n@see Json (for reading/writing JSON files)",
+    "doc": "File — File system operations.\n\nProvides file I/O operations and lazy file streaming using Erlang's\n`file` module. All operations are class methods. Errors use structured\n`#beamtalk_error{}` records.\n\nA path names the file whose name is the UTF-8 bytes of the String, whatever\nthe locale the node started under.\n\n## Examples\n```beamtalk\nFile exists: \"test.txt\"\nFile readAll: \"test.txt\"\nFile writeAll: \"output.txt\" contents: \"hello\"\nFile readBinary: \"image.png\"\nFile writeBinary: \"output.bin\" contents: data\nFile appendBinary: \"log.bin\" contents: data\n(File lines: \"data.csv\") do: [:line | Transcript show: line]\nFile open: \"data.csv\" do: [:handle | handle lines take: 10]\nFile open: \"events.log\" mode: #append do: [:h | h writeLine: \"e\". h sync]\n```\n\n@see System (for environment variables and OS information)\n@see Json (for reading/writing JSON files)",
     "methods": [
       "exists:",
       "readAll:",
@@ -3799,6 +3863,10 @@
       "lastModified:",
       "isDirectory:",
       "isFile:",
+      "isSymlink:",
+      "readLink:",
+      "entryType:",
+      "info:",
       "mkdir:",
       "mkdirAll:",
       "listDirectory:",
@@ -3890,6 +3958,30 @@
         "class_side": true
       },
       {
+        "selector": "isSymlink:",
+        "signature": "isSymlink: path",
+        "doc": "Test if a path is itself a symbolic link (class method).\n\nOnly the last part of the path is examined: links in the parent\ndirectories are followed, and so is a link written with a trailing `/`.\nAnswers `false` for a missing path, and where the platform or file system\nhas no symbolic links.\n\n## Examples\n```beamtalk\nFile isSymlink: \"no/such/path\"   // => false\n```",
+        "class_side": true
+      },
+      {
+        "selector": "readLink:",
+        "signature": "readLink: path",
+        "doc": "Return the target of a symbolic link (class method).\n\nThe target is answered as stored in the link: it may be relative (to the\nlink's directory), and it need not exist.\n\nReturns `Result error: err` if the path is missing (`file_not_found`) or\nis not a link (`io_error`, reason `#einval`), so always the latter for an\nexisting path where there are no symbolic links. A target that is not\nvalid UTF-8 is a `parse_error` whose `#target` detail holds its bytes.\n\n## Examples\n```beamtalk\n(File readLink: \"no/such/path\") isError   // => true\n```",
+        "class_side": true
+      },
+      {
+        "selector": "entryType:",
+        "signature": "entryType: path",
+        "doc": "Return what kind of entry is at a path, without following a symbolic\nlink (class method).\n\nReturns `Result ok:` with `#file`, `#directory`, `#symlink` or `#other`\n(a device, socket or named pipe), or `Result error: err` if the path is\nmissing or cannot be examined. A link answers `#symlink` whether it\npoints at a file, a directory or nothing. Where there are no symbolic\nlinks, `#symlink` is never answered.\n\n## Examples\n```beamtalk\n(File entryType: \".\") unwrap        // => #directory\n(File entryType: \"no/such/path\") isError   // => true\n```",
+        "class_side": true
+      },
+      {
+        "selector": "info:",
+        "signature": "info: path",
+        "doc": "Return the type, size and executable bit of the entry at a path, without\nfollowing a symbolic link (class method).\n\nReturns `Result ok:` with a `FileInfo`, or `Result error: err` if the path\nis missing or cannot be examined. A link answers for the link itself\n(`#symlink`, not executable), not for its target.\n\n## Examples\n```beamtalk\n(File info: \".\") unwrap type            // => #directory\n(File info: \"no/such/path\") isError     // => true\n```",
+        "class_side": true
+      },
+      {
         "selector": "mkdir:",
         "signature": "mkdir: path",
         "doc": "Create a directory (class method). Error if the parent does not exist.\n\nReturns `Result ok: nil` on success, or `Result error: err` on failure.\n\n## Examples\n```beamtalk\nFile mkdir: \"target/mydir\"\n```",
@@ -3904,25 +3996,25 @@
       {
         "selector": "listDirectory:",
         "signature": "listDirectory: path",
-        "doc": "List entries in a directory as a List of Strings (class method).\n\nReturns `Result ok: list` on success, or `Result error: err` on failure.\n\n## Examples\n```beamtalk\nFile listDirectory: \"target\"\n```",
+        "doc": "List entries in a directory as a List of Strings (class method).\n\nReturns `Result ok: list` on success, or `Result error: err` on failure.\n\nA name that is not valid UTF-8 is never left out: the call answers a\n`parse_error` whose `#invalidNames` detail holds those names as Binaries\nand whose `#entries` detail holds the other names.\n\n## Examples\n```beamtalk\nFile listDirectory: \"target\"\n```",
         "class_side": true
       },
       {
         "selector": "delete:",
         "signature": "delete: path",
-        "doc": "Delete a file or empty directory (class method).\n\nReturns `Result ok: nil` on success, or `Result error: err` on failure.\n\n## Examples\n```beamtalk\nFile delete: \"target/old.txt\"\n```",
+        "doc": "Delete a file or empty directory (class method).\n\nA symbolic link is removed itself, whether it points at a file, a\ndirectory or nothing; its target is not touched. Do not write a link with\na trailing `/`: that names what it points at, and the answer is an error.\n\nReturns `Result ok: nil` on success, or `Result error: err` on failure.\n\n## Examples\n```beamtalk\nFile delete: \"target/old.txt\"\n```",
         "class_side": true
       },
       {
         "selector": "deleteAll:",
         "signature": "deleteAll: path",
-        "doc": "Recursively delete a directory tree (class method).\n\nReturns `Result ok: nil` on success, or `Result error: err` on failure.\n\n## Examples\n```beamtalk\nFile deleteAll: \"target/old-workspace\"\n```",
+        "doc": "Recursively delete a directory tree (class method).\n\nSymbolic links are removed, not followed: the path itself, or a link\ninside the tree, goes, and what it points at stays. The exception is a\nlink written with a trailing `/`: it names the directory it points at, so\nthat directory's contents are deleted (and the answer is an error, with\nthe link and the emptied directory still there).\n\nReturns `Result ok: nil` on success, or `Result error: err` on failure.\n\n## Examples\n```beamtalk\nFile deleteAll: \"target/old-workspace\"\n```",
         "class_side": true
       },
       {
         "selector": "rename:to:",
         "signature": "rename: from to: to",
-        "doc": "Rename or move a file or directory (class method).\n\nReturns `Result ok: nil` on success, or `Result error: err` on failure.\n\n## Examples\n```beamtalk\nFile rename: \"old.txt\" to: \"new.txt\"\n```",
+        "doc": "Rename or move a file or directory (class method).\n\nA symbolic link is moved itself; its target stays where it is.\n\nReturns `Result ok: nil` on success, or `Result error: err` on failure.\n\n## Examples\n```beamtalk\nFile rename: \"old.txt\" to: \"new.txt\"\n```",
         "class_side": true
       },
       {
@@ -3940,7 +4032,7 @@
       {
         "selector": "tempDirectory",
         "signature": "tempDirectory",
-        "doc": "Return the OS temporary directory path (class method).\n\n## Examples\n```beamtalk\nFile tempDirectory\n```",
+        "doc": "Return the OS temporary directory path (class method).\n\nRaises `parse_error` when the path (from `TMPDIR`, `TMP` or `TEMP`) is not\nvalid UTF-8.\n\n## Examples\n```beamtalk\nFile tempDirectory\n```",
         "class_side": true
       },
       {
@@ -3979,7 +4071,7 @@
       {
         "selector": "read:",
         "signature": "read: count",
-        "doc": "Read up to `count` bytes from the current position.\n\nFor a `count` above zero, a shorter binary means end-of-file was reached\nand an empty binary means the handle was already at end-of-file.\n`read: 0` is a no-op that always answers an empty binary without moving\nthe position — don't drive a read loop off `isEmpty` unless the chunk\nsize is known to be positive.\n\n## Examples\n\n```beamtalk\n(handle read: 4) unwrap   // => the next 4 bytes\n```"
+        "doc": "Read up to `count` bytes from the current position.\n\nFor a `count` above zero, a shorter binary means end-of-file was reached\nand an empty binary means the handle was already at end-of-file.\n`read: 0` is a no-op that always answers an empty binary without moving\nthe position — don't drive a read loop off `isEmpty` unless the chunk\nsize is known to be positive.\n\nThe bytes are a `Binary`, which never equals a `String`: convert them with\n`asString` before comparing with text.\n\n## Examples\n\n```beamtalk\n(handle read: 4) unwrap   // => the next 4 bytes\n```"
       },
       {
         "selector": "readAll",
@@ -4027,6 +4119,14 @@
         "doc": "Whether the handle is still open.\n\n## Examples\n\n```beamtalk\nhandle isOpen   // => true\n```"
       }
     ],
+    "is_sealed": true,
+    "is_abstract": false
+  },
+  {
+    "name": "FileInfo",
+    "superclass": "Value",
+    "doc": "FileInfo — the type, size and executable bit of one file system entry.\n\nAnswered by `File info:`, which does not follow symbolic links. It is a\nsnapshot: it does not change when the file does.\n\n## Examples\n```beamtalk\n(File info: \".\") unwrap type   // => #directory\n```",
+    "methods": [],
     "is_sealed": true,
     "is_abstract": false
   },
@@ -4776,7 +4876,8 @@
       "parallelCollect:maxConcurrency:",
       "select:",
       "reject:",
-      "printString"
+      "printString",
+      "withAll:"
     ],
     "method_details": [
       {
@@ -4838,6 +4939,12 @@
         "selector": "printString",
         "signature": "printString",
         "doc": "Return a developer-readable string representation.\n\n## Examples\n```beamtalk\n(1 to: 10) printString          // => \"(1 to: 10)\"\n(1 to: 10 by: 2) printString   // => \"(1 to: 10 by: 2)\"\n```"
+      },
+      {
+        "selector": "withAll:",
+        "signature": "withAll: _list",
+        "doc": "Refuses to build: an Interval is an arithmetic progression, so it cannot\nbe built from arbitrary elements. Every inherited method that would build\none through `self species withAll:` (`collect:`, `select:`, `reject:`,\nboth `parallelCollect:` forms) is overridden to answer a `List`. Use\n`List withAll:`, or `to:` / `to:by:` for a range, instead.\n\n## Examples\n```beamtalk\nInterval withAll: #(1, 2, 3)   // => ERROR: an Interval cannot be built from arbitrary elements\n```",
+        "class_side": true
       }
     ],
     "is_sealed": false,
@@ -4966,8 +5073,6 @@
       "do:",
       "asList",
       "collect:",
-      "parallelCollect:",
-      "parallelCollect:maxConcurrency:",
       "select:",
       "reject:",
       "inject:into:",
@@ -5082,16 +5187,6 @@
         "selector": "collect:",
         "signature": "collect: block",
         "doc": "Collect results of evaluating `block` on each element.\n\n## Examples\n```beamtalk\n#(1, 2, 3) collect: [:x | x * 2]   // => #(2, 4, 6)\n```"
-      },
-      {
-        "selector": "parallelCollect:",
-        "signature": "parallelCollect: block",
-        "doc": "Like `collect:`, but evaluates `block` for every element concurrently.\n\nOverrides `Collection>>parallelCollect:` so the result is typed\n`List(R)`, the block's result type, exactly as `collect:` is.\n\n## Examples\n```beamtalk\n#(1, 2, 3) parallelCollect: [:x | x * 2]  // => #(2, 4, 6)\n```"
-      },
-      {
-        "selector": "parallelCollect:maxConcurrency:",
-        "signature": "parallelCollect: block maxConcurrency: maxConcurrency",
-        "doc": "Like `parallelCollect:`, but bounds concurrency to `maxConcurrency`.\n\nOverrides `Collection>>parallelCollect:maxConcurrency:` for the same\ntyping reason as `parallelCollect:`.\n\n## Examples\n```beamtalk\n#(1, 2, 3) parallelCollect: [:x | x * 2] maxConcurrency: 2  // => #(2, 4, 6)\n```"
       },
       {
         "selector": "select:",
@@ -5765,7 +5860,7 @@
       {
         "selector": "run:",
         "signature": "run: cmd",
-        "doc": "Execute a shell command and return its trimmed stdout as a String.\n\nRuns the command through the shell with a default 30-second timeout.\nRaises a `#timeout` error if the command does not exit within the limit,\nor an `#output_too_large` error if stdout exceeds 10 MB.\n\n## Examples\n```beamtalk\nOS run: \"echo hello\"   // => \"hello\"\n```",
+        "doc": "Execute a shell command and return its trimmed stdout as a String.\n\nThe whole string is one shell command line (`/bin/sh -c` on Unix,\n`cmd.exe /c` on Windows), so `;`, `&&`, pipes and variables work there as\nthey do in that shell. The exit status is not reported: a failing command\nanswers what it wrote to stdout.\n\nRuns with a default 30-second timeout.\nRaises a `#timeout` error if the command does not exit within the limit,\nor an `#output_too_large` error if stdout exceeds 10 MB. On Unix both\nerrors also kill the command and the processes it started.\n\n## Examples\n```beamtalk\nOS run: \"echo hello\"   // => \"hello\"\n```",
         "class_side": true
       },
       {
@@ -6633,13 +6728,14 @@
       "exitCode",
       "close",
       "open:args:notify:",
-      "open:args:env:dir:notify:"
+      "open:args:env:dir:notify:",
+      "open:args:cleanEnv:dir:notify:"
     ],
     "method_details": [
       {
         "selector": "writeLine:",
         "signature": "writeLine: data",
-        "doc": "Write a line to the subprocess's stdin (appends newline).\n\nReturns `nil` once the line is in the child's stdin pipe. It does not\nwait for the child to read it, but it does wait while the pipe is full\n(the child is not reading), so a call to a stalled child can time out\nlike any actor call. Its line then stays queued and may still be\nwritten, so do not resend it on a timeout.\n\nThe `writeLine:` whose line does not reach the pipe raises a\n`runtime_error` saying the line was not written (the reason is in its\nhint), and so does every later `writeLine:`. That happens when the child\nexited or closed its input before taking the line (and then every line\nstill queued behind it raises too), or when more than 8 MiB from other\ncallers is already waiting for a child that is not reading.\n\nA `writeLine:` still waiting when the subprocess is closed, or exits\nwith the line unreported (its pipe full and held open by a process that\ndoes not read it), raises `port_closed`.\n\nNo caller is told `nil` for a line that is lost before reaching the\npipe. A line the child has not read yet when it exits is lost after\n`nil`, as with any pipe: `nil` means written, not read.\n\n## Examples\n```beamtalk\nproc writeLine: \"\\{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"method\\\":\\\"ping\\\"}\"\n```"
+        "doc": "Write a line to the subprocess's stdin (appends newline).\n\nReturns `nil` once the line is in the child's stdin pipe. It does not\nwait for the child to read it, but it does wait while the pipe is full\n(the child is not reading), so a call to a stalled child can time out\nlike any actor call. Its line then stays queued and may still be\nwritten, so do not resend it on a timeout.\n\nThe `writeLine:` whose line does not reach the pipe raises a\n`runtime_error` saying the line was not written (the reason is in its\nhint), and so does every later `writeLine:`. That happens when the child\nexited or closed its input before taking the line (and then every line\nstill queued behind it raises too), or when more than 8 MiB from other\ncallers is already waiting for a child that is not reading.\n\nA `writeLine:` still waiting when the subprocess is closed, or exits\nwith the line unreported (its pipe full and held open by a process that\ndoes not read it), raises `port_closed`.\n\nNo caller is told `nil` for a line that is lost before reaching the\npipe. A line the child has not read yet when it exits is lost after\n`nil`, as with any pipe: `nil` means written, not read.\n\n`data` is shown as `[redacted]` in `sys:get_status` and in crash reports of\nthis actor, so a secret can be written. It is not in the error of a caller\nwhose call fails either.\n\n## Examples\n```beamtalk\nproc writeLine: \"\\{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"method\\\":\\\"ping\\\"}\"\n```"
       },
       {
         "selector": "exitCode",
@@ -6661,6 +6757,12 @@
         "selector": "open:args:env:dir:notify:",
         "signature": "open: command args: args env: env dir: dir notify: notify",
         "doc": "Open a subprocess with environment and working directory, delivering lines to `notify`.\n\n## Examples\n```beamtalk\nproc := (ReactiveSubprocess\n  open: \"make\" args: #(\"test\")\n  env: #{#\"CI\" => #\"true\"} dir: \"/tmp\"\n  notify: delegate) unwrap\n```",
+        "class_side": true
+      },
+      {
+        "selector": "open:args:cleanEnv:dir:notify:",
+        "signature": "open: command args: args cleanEnv: env dir: dir notify: notify",
+        "doc": "As `open:args:env:dir:notify:`, but `env` is the child's whole\nenvironment: it inherits no variables. See `Subprocess` for the variables\na program usually still needs and how the command is found.\n\nReturns an error Result if the `beamtalk-exec` helper is too old to start\na clean environment; nothing is started then.",
         "class_side": true
       }
     ],
@@ -7369,7 +7471,7 @@
   {
     "name": "String",
     "superclass": "Binary",
-    "doc": "String — UTF-8 text operations.\n\nStrings in Beamtalk are UTF-8 encoded binaries (Erlang binaries).\nLength, indexing, slicing and enumeration are grapheme-aware;\n`startsWith:`, `endsWith:` and `includesSubstring:` compare bytes.\n\n## BEAM Mapping\nBeamtalk strings map directly to Erlang binaries.\n\n`uses: Comparable` (ADR 0127 §9) adds `between:and:`, `min:`, `max:` on\ntop of String's own primitive `<`/`>`/`<=`/`>=` (lexicographic, by\ngrapheme).\n\n## Examples\n```beamtalk\n\"hello\" class         // => String\n\"hello\" length        // => 5\n\"hello\" ++ \" world\"   // => \"hello world\"\n```",
+    "doc": "String — UTF-8 text operations.\n\nA String holds UTF-8 encoded text.\nLength, indexing, slicing and enumeration are grapheme-aware;\n`startsWith:`, `endsWith:` and `includesSubstring:` compare bytes.\n\n## BEAM Mapping\nA String is the tagged tuple `{beamtalk_string, Bin}`, where `Bin` is its\nUTF-8 bytes. A bare Erlang binary is a `Binary`, so a String never equals a\nBinary, even with the same bytes: convert the Binary first with `asString`\nor `asStringUnchecked`. An Erlang call unwraps a String argument to its\nbytes, so `Erlang erlang term_to_binary:` answers the same for both.\n\n`uses: Comparable` (ADR 0127 §9) adds `between:and:`, `min:`, `max:` on\ntop of String's own primitive `<`/`>`/`<=`/`>=` (lexicographic, by\ngrapheme).\n\n## Examples\n```beamtalk\n\"hello\" class         // => String\n\"hello\" length        // => 5\n\"hello\" ++ \" world\"   // => \"hello world\"\n```",
     "methods": [
       "<",
       ">",
@@ -7792,7 +7894,7 @@
   {
     "name": "Subprocess",
     "superclass": "Actor",
-    "doc": "Subprocess — Actor for interactive bidirectional communication with OS processes.\n\nBacked by `beamtalk_subprocess.erl` (hand-written gen_server). State — port,\nstdout/stderr queues, exitCode, portClosed flag — lives entirely in the Erlang\ngen_server; there are no Beamtalk-level state: declarations.\n\n## Basic usage\n\n```beamtalk\nagent := (Subprocess open: \"echo\" args: #(\"hello\")) unwrap\nline := agent readLine.   // => \"hello\"\nagent exitCode.           // => 0\nagent close.\n```\n\n## Environment and working directory\n\n```beamtalk\nagent := Subprocess open: \"make\" args: #(\"test\")\n  env: #{#\"CI\" => #\"true\"}\n  dir: \"/path/to/project\"\n```\n\n## Streaming stdout\n\n```beamtalk\nagent lines do: [:line | Transcript show: line]\n```\n\n@see ReactiveSubprocess (for push-mode async delivery)\n@see OS (for simple one-shot commands via run:)",
+    "doc": "Subprocess — Actor for interactive bidirectional communication with OS processes.\n\nBacked by `beamtalk_subprocess.erl` (hand-written gen_server). State — port,\nstdout/stderr queues, exitCode, portClosed flag — lives entirely in the Erlang\ngen_server; there are no Beamtalk-level state: declarations.\n\n## Basic usage\n\n```beamtalk\nagent := (Subprocess open: \"echo\" args: #(\"hello\")) unwrap\nline := agent readLine.   // => \"hello\"\nagent exitCode.           // => 0\nagent close.\n```\n\n## Environment and working directory\n\n```beamtalk\nagent := Subprocess open: \"make\" args: #(\"test\")\n  env: #{#\"CI\" => #\"true\"}\n  dir: \"/path/to/project\"\n```\n\n## A clean environment\n\n`env:` adds variables to the ones this node was started with, so the child\ncan read all of them, secrets included. `cleanEnv:` gives the child only the\nvariables you pass:\n\n```beamtalk\nagent := (Subprocess open: \"/usr/bin/env\" args: #()\n  cleanEnv: #{\"GREETING\" => \"hello\"} dir: \"/\") unwrap\nagent readLine.   // => \"GREETING=hello\"\nagent close.\n```\n\nNothing is added for you, so pass what the program needs. Usually that is\nsome of `PATH`, `HOME`, `TMPDIR` and `LANG`. On Windows many programs fail\nwithout `SystemRoot`, which is not passed through either:\n\n```beamtalk\nenv := #{\"PATH\" => (System getEnv: \"PATH\"), \"HOME\" => (System getEnv: \"HOME\")}.   // => _\n```\n\nWithout a `PATH`, a bare command name is looked up in the operating system's\ndefault (`/bin` and `/usr/bin` on Linux and macOS). Windows also searches its\nsystem directories and then this node's `PATH`. An absolute path always\nworks.\n\n## Streaming stdout\n\n```beamtalk\nagent lines do: [:line | Transcript show: line]\n```\n\n@see ReactiveSubprocess (for push-mode async delivery)\n@see OS (for simple one-shot commands via run:)",
     "methods": [
       "writeLine:",
       "readLine",
@@ -7805,13 +7907,14 @@
       "close",
       "open:args:",
       "open:args:dir:",
-      "open:args:env:dir:"
+      "open:args:env:dir:",
+      "open:args:cleanEnv:dir:"
     ],
     "method_details": [
       {
         "selector": "writeLine:",
         "signature": "writeLine: data",
-        "doc": "Write a line to the subprocess's stdin (appends newline).\n\nReturns `nil` once the line is in the child's stdin pipe. It does not\nwait for the child to read it, but it does wait while the pipe is full\n(the child is not reading), so a call to a stalled child can time out\nlike any actor call. Its line then stays queued and may still be\nwritten, so do not resend it on a timeout.\n\nThe `writeLine:` whose line does not reach the pipe raises a\n`runtime_error` saying the line was not written (the reason is in its\nhint), and so does every later `writeLine:`. That happens when the child\nexited or closed its input before taking the line (and then every line\nstill queued behind it raises too), or when more than 8 MiB from other\ncallers is already waiting for a child that is not reading.\n\nA `writeLine:` still waiting when the subprocess is closed, or exits\nwith the line unreported (its pipe full and held open by a process that\ndoes not read it), raises `port_closed`.\n\nNo caller is told `nil` for a line that is lost before reaching the\npipe. A line the child has not read yet when it exits is lost after\n`nil`, as with any pipe: `nil` means written, not read.\n\n## Examples\n```beamtalk\nagent writeLine: \"\\{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"method\\\":\\\"ping\\\"}\"\n```"
+        "doc": "Write a line to the subprocess's stdin (appends newline).\n\nReturns `nil` once the line is in the child's stdin pipe. It does not\nwait for the child to read it, but it does wait while the pipe is full\n(the child is not reading), so a call to a stalled child can time out\nlike any actor call. Its line then stays queued and may still be\nwritten, so do not resend it on a timeout.\n\nThe `writeLine:` whose line does not reach the pipe raises a\n`runtime_error` saying the line was not written (the reason is in its\nhint), and so does every later `writeLine:`. That happens when the child\nexited or closed its input before taking the line (and then every line\nstill queued behind it raises too), or when more than 8 MiB from other\ncallers is already waiting for a child that is not reading.\n\nA `writeLine:` still waiting when the subprocess is closed, or exits\nwith the line unreported (its pipe full and held open by a process that\ndoes not read it), raises `port_closed`.\n\nNo caller is told `nil` for a line that is lost before reaching the\npipe. A line the child has not read yet when it exits is lost after\n`nil`, as with any pipe: `nil` means written, not read.\n\n`data` is shown as `[redacted]` in `sys:get_status` and in crash reports of\nthis actor, so a secret can be written. It is not in the error of a caller\nwhose call fails either.\n\n## Examples\n```beamtalk\nagent writeLine: \"\\{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"method\\\":\\\"ping\\\"}\"\n```"
       },
       {
         "selector": "readLine",
@@ -7869,6 +7972,12 @@
         "selector": "open:args:env:dir:",
         "signature": "open: command args: args env: env dir: dir",
         "doc": "Convenience factory — open a subprocess with command, args, environment, and working\ndirectory.\n\n## Examples\n```beamtalk\nagent := (Subprocess open: \"make\" args: #(\"test\") env: #{#\"CI\" => #\"true\"} dir: \"/tmp\") unwrap\n```",
+        "class_side": true
+      },
+      {
+        "selector": "open:args:cleanEnv:dir:",
+        "signature": "open: command args: args cleanEnv: env dir: dir",
+        "doc": "As `open:args:env:dir:`, but `env` is the child's whole environment: it\ninherits no variables (see \"A clean environment\" above).\n\nReturns an error Result if the `beamtalk-exec` helper is too old to start\na clean environment; nothing is started then.\n\n## Examples\n```beamtalk\nagent := (Subprocess open: \"env\" args: #() cleanEnv: #{\"LANG\" => \"C\"} dir: \"/\") unwrap\nagent readLine.   // => \"LANG=C\"\nagent close.\n```",
         "class_side": true
       }
     ],

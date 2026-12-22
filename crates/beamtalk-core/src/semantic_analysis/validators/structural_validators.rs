@@ -689,6 +689,7 @@ mod tests {
         KeywordPart {
             keyword: keyword.into(),
             span: test_span(),
+            block_receiver: crate::ast::BlockReceiver::default(),
         }
     }
 

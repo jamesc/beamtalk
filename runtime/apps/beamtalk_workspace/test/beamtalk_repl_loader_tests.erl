@@ -8,6 +8,10 @@
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
+%% Called from a class compiled by
+%% `t_load_over_running_old_code_names_the_ended/0`.
+-export([await/1]).
+
 %%====================================================================
 %% Helpers
 %%====================================================================
@@ -1287,6 +1291,89 @@ t_two_protocol_reloads(Proj) ->
     [Version] = [V || V <- [<<"v1">>, <<"v2">>], binary:match(UserGreet, V) =/= nomatch],
     ?assertNotEqual(nomatch, binary:match(unicode:characters_to_binary(Tracked), Version)).
 
+%% BT-6765: an actor waits inside its own method, so it runs the code of the
+%% class it started with, and a second load needs that code's place. An actor that
+%% finishes while the load waits for it survives. One that does not is ended by the
+%% load, which succeeds and names it in the reply's warnings.
+t_load_over_running_old_code_names_the_ended() ->
+    Name = "OldCodeWaiter",
+    Source = fun(Answer) ->
+        iolist_to_binary([
+            "Actor subclass: ",
+            Name,
+            "\n\n  wait: test => (Erlang beamtalk_repl_loader_tests await: test) + 0\n"
+            "\n  answer => ",
+            Answer,
+            "\n"
+        ])
+    end,
+    Path = write_bt_under(live_project_dir(), "src", Name ++ ".bt", Source("1")),
+    Reload = fun(Answer) ->
+        ok = file:write_file(Path, Source(Answer)),
+        beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+            beamtalk_repl_loader_reload:reload_class_file(Path)
+        end)
+    end,
+    ?assertMatch({{ok, _}, []}, Reload("1")),
+    ClassPid = beamtalk_class_registry:whereis_class('OldCodeWaiter'),
+    Actor = beamtalk_object_class:class_send(ClassPid, spawn, []),
+    ActorPid = Actor#beamtalk_object.pid,
+    {ok, compiled, Binary, Classes, Module} =
+        beamtalk_repl_loader_reload:compile_reload_source_by_path(
+            binary_to_list(Source("1")), Path, 'OldCodeWaiter'
+        ),
+    Test = self(),
+    %% The actor waits in what is then the older version. The load is a bare one:
+    %% a reload would wait for the busy actor to upgrade it.
+    WaitInOldCode = fun() ->
+        {_, Mon} = spawn_monitor(fun() ->
+            exit({answered, beamtalk_message_dispatch:send(Actor, 'wait:', [Test], infinity)})
+        end),
+        receive
+            {waiting, ActorPid} -> ok
+        end,
+        {module, Module} = code:load_binary(Module, Path, Binary),
+        ?assert(erlang:check_process_code(ActorPid, Module)),
+        Mon
+    end,
+    Finishing = WaitInOldCode(),
+    %% Within the load's wait of half a second. Nothing tells a test that the load
+    %% has started to wait, so a timer lets the actor go.
+    _ = erlang:send_after(100, ActorPid, {release, 42}),
+    ?assertEqual(
+        {{module, Module}, []},
+        beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+            beamtalk_repl_loader_support:load_binary_scoped(Module, Path, Binary, Classes)
+        end)
+    ),
+    receive
+        {'DOWN', Finishing, process, _, Reason} -> ?assertEqual({answered, 42}, Reason)
+    end,
+    Stuck = WaitInOldCode(),
+    {{ok, _}, [Warning]} = Reload("3"),
+    ?assertNot(is_process_alive(ActorPid)),
+    ?assertEqual(
+        iolist_to_binary([
+            "Loading OldCodeWaiter ended 1 process(es) that still ran its code from before "
+            "the previous load: OldCodeWaiter ",
+            pid_to_list(ActorPid),
+            " in beamtalk_repl_loader_tests:await/1, called from OldCodeWaiter>>dispatch"
+        ]),
+        Warning
+    ),
+    receive
+        {'DOWN', Stuck, process, _, _} -> ok
+    end,
+    Replacement = beamtalk_object_class:class_send(ClassPid, spawn, []),
+    ?assertEqual(3, beamtalk_message_dispatch:send(Replacement, answer, [])),
+    beamtalk_test_proc:stop(Replacement#beamtalk_object.pid).
+
+await(Test) ->
+    Test ! {waiting, self()},
+    receive
+        {release, Answer} -> Answer
+    end.
+
 %% A load that keeps finding old code (another load of its module racing it,
 %% past every retry) fails with an error naming the class, the module and any
 %% process still running the old code, not a bare `not_purged`; the user sees
@@ -2086,6 +2173,8 @@ loader_integration_test_() ->
                 {timeout, 180, fun() -> t_rewrite_vs_save_method() end}},
             {"two protocol reloads leave users matching the protocol (BT-5724)",
                 {timeout, 180, fun() -> t_two_protocol_reloads(Proj) end}},
+            {"a load over old code in use names the processes it ended (BT-6765)",
+                {timeout, 30, fun() -> t_load_over_running_old_code_names_the_ended() end}},
             {"a load that keeps finding old code names the class (BT-5724)",
                 {timeout, 30, fun() -> t_not_purged_names_holders() end}},
             %% BT-5743: the paths BT-5724 left outside the single writer.
@@ -2309,10 +2398,10 @@ t_reload_method_definition_success(Proj) ->
     MethodInfo = #{
         class_name => <<"LoaderMethod">>,
         selector => <<"doubled">>,
-        method_source => <<"doubled => self.v * 2">>
+        method_source => <<"doubled => self v * 2">>
     },
     Result = beamtalk_repl_loader:reload_method_definition(
-        MethodInfo, [], "LoaderMethod >> doubled => self.v * 2", State1
+        MethodInfo, [], "LoaderMethod >> doubled => self v * 2", State1
     ),
     {ok, Display, EmptyBin, _Warnings, _NewState} = Result,
     ?assertEqual(<<"LoaderMethod>>doubled">>, Display),
@@ -2363,7 +2452,7 @@ t_kill_job_mid_install_recovers(Proj) ->
         ]
     ).
 
-%% Killed inside hot reload (parked on entry to `trigger_code_change/3`, with the
+%% Killed inside hot reload (parked on entry to `trigger_code_changes/1`, with the
 %% new code live and two actors running the class): recovery runs activation
 %% again and the actors end up running the new code with their state intact.
 t_kill_job_during_hot_reload(Proj) ->
@@ -2424,11 +2513,11 @@ t_kill_job_before_load_discards(Proj) ->
     MethodInfo = #{
         class_name => NameBin,
         selector => <<"doubled">>,
-        method_source => <<"doubled => self.v * 2">>
+        method_source => <<"doubled => self v * 2">>
     },
     kill_at(before_load, job, NameBin, NameAtom, fun() ->
         beamtalk_repl_loader:reload_method_definition(
-            MethodInfo, [], Name ++ " >> doubled => self.v * 2", State1
+            MethodInfo, [], Name ++ " >> doubled => self v * 2", State1
         )
     end),
     ClassPid = beamtalk_class_registry:whereis_class(NameAtom),
@@ -2438,7 +2527,7 @@ t_kill_job_before_load_discards(Proj) ->
     ?assertEqual([], beamtalk_workspace_install_journal:entries()),
     %% The class still takes the next edit.
     {ok, _, _, _, _} = beamtalk_repl_loader_methods:install_method(
-        NameBin, <<"tripled">>, <<"tripled => self.v * 3">>, durable, <<"test">>, human, [], State1
+        NameBin, <<"tripled">>, <<"tripled => self v * 3">>, durable, <<"test">>, human, [], State1
     ),
     ?assert(
         beamtalk_object_class:has_method_local(
@@ -2654,11 +2743,11 @@ kill_mid_install(Proj, Point, Victim) ->
     MethodInfo = #{
         class_name => NameBin,
         selector => <<"doubled">>,
-        method_source => <<"doubled => self.v * 2">>
+        method_source => <<"doubled => self v * 2">>
     },
     kill_at(Point, Victim, NameBin, NameAtom, fun() ->
         beamtalk_repl_loader:reload_method_definition(
-            MethodInfo, [], Name ++ " >> doubled => self.v * 2", State1
+            MethodInfo, [], Name ++ " >> doubled => self v * 2", State1
         )
     end),
     ClassPid = beamtalk_class_registry:whereis_class(NameAtom),
@@ -2672,7 +2761,7 @@ kill_mid_install(Proj, Point, Victim) ->
     %% The next save of another method merges into the stored source and keeps
     %% the method the killed caller installed.
     {ok, _, _, _, _} = beamtalk_repl_loader_methods:install_method(
-        NameBin, <<"tripled">>, <<"tripled => self.v * 3">>, durable, <<"test">>, human, [], State1
+        NameBin, <<"tripled">>, <<"tripled => self v * 3">>, durable, <<"test">>, human, [], State1
     ),
     ClassPid2 = beamtalk_class_registry:whereis_class(NameAtom),
     ?assert(beamtalk_object_class:has_method_local(ClassPid2, tripled)),
@@ -2744,13 +2833,10 @@ kill_at(Point, Victim, NameBin, NameAtom, Install) ->
                     Result
                 end);
             hot_reload ->
-                ok = meck:expect(GateModule, trigger_code_change, fun(Mod, Pids, Extra) ->
-                    %% Only a reload that has instances to migrate.
-                    case Pids of
-                        [] -> ok;
-                        _ -> Park()
-                    end,
-                    meck:passthrough([Mod, Pids, Extra])
+                %% Only a reload that has instances to migrate gets here.
+                ok = meck:expect(GateModule, trigger_code_changes, fun(Changes) ->
+                    Park(),
+                    meck:passthrough([Changes])
                 end);
             {before_mark, Marker} ->
                 ok = meck:expect(GateModule, mark, fun(Id, M) ->
@@ -2871,7 +2957,7 @@ interrupt_install(Proj, Point) ->
     MethodInfo = #{
         class_name => NameBin,
         selector => <<"doubled">>,
-        method_source => <<"doubled => self.v * 2">>
+        method_source => <<"doubled => self v * 2">>
     },
     Test = self(),
     Armed = atomics:new(1, []),
@@ -2913,7 +2999,7 @@ interrupt_install(Proj, Point) ->
         end,
         Worker = spawn(fun() ->
             _ = beamtalk_repl_loader:reload_method_definition(
-                MethodInfo, [], Name ++ " >> doubled => self.v * 2", State1
+                MethodInfo, [], Name ++ " >> doubled => self v * 2", State1
             ),
             receive
                 done -> ok
@@ -3056,10 +3142,10 @@ t_reload_method_definition_caller_author(Proj) ->
             #{
                 class_name => NameBin,
                 selector => Selector,
-                method_source => <<Selector/binary, " => self.v * 2">>
+                method_source => <<Selector/binary, " => self v * 2">>
             },
             [],
-            Name ++ " >> " ++ binary_to_list(Selector) ++ " => self.v * 2",
+            Name ++ " >> " ++ binary_to_list(Selector) ++ " => self v * 2",
             State
         )
     end,
@@ -3742,7 +3828,7 @@ t_reload_method_definition_existing(_Proj) ->
     Path = write_bt(
         Proj,
         "LoaderExisting.bt",
-        <<"Object subclass: LoaderExisting\n  value => 1\n  doubled => self.value * 2\n">>
+        <<"Object subclass: LoaderExisting\n  value => 1\n  doubled => self value * 2\n">>
     ),
     State0 = beamtalk_repl_state:new(),
     {ok, _, State1} = beamtalk_repl_loader:handle_load(
@@ -3751,10 +3837,10 @@ t_reload_method_definition_existing(_Proj) ->
     MethodInfo = #{
         class_name => <<"LoaderExisting">>,
         selector => <<"doubled">>,
-        method_source => <<"doubled => self.value * 3">>
+        method_source => <<"doubled => self value * 3">>
     },
     Result = beamtalk_repl_loader:reload_method_definition(
-        MethodInfo, [], "LoaderExisting >> doubled => self.value * 3", State1
+        MethodInfo, [], "LoaderExisting >> doubled => self value * 3", State1
     ),
     ?assertMatch({ok, <<"LoaderExisting>>doubled">>, <<>>, _, _}, Result).
 
@@ -3773,10 +3859,10 @@ t_reload_method_definition_autoflush(Proj) ->
         MethodInfo = #{
             class_name => <<"LoaderFlush">>,
             selector => <<"tripled">>,
-            method_source => <<"tripled => self.value * 3">>
+            method_source => <<"tripled => self value * 3">>
         },
         Result = beamtalk_repl_loader:reload_method_definition(
-            MethodInfo, [], "LoaderFlush >> tripled => self.value * 3", State1
+            MethodInfo, [], "LoaderFlush >> tripled => self value * 3", State1
         ),
         ?assertMatch({ok, <<"LoaderFlush>>tripled">>, <<>>, _, _}, Result)
     after

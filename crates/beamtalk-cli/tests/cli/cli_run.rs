@@ -1249,3 +1249,95 @@ fn run_file_lines_of_piped_stdin_arrive_before_end_of_input_bt_6643() {
     let status = child.wait().expect("wait for beamtalk run");
     assert!(status.success(), "beamtalk run exited with {status}");
 }
+
+/// A service whose root supervisor (`SmokeSup`) runs `$BOOT_MODE` while it starts.
+fn startup_failure_fixture_project() -> tempfile::TempDir {
+    let project = application_fixture_project();
+    write_run_fixture(
+        project.path(),
+        "SmokeSup",
+        r#"Supervisor subclass: SmokeSup
+
+  childSpecs =>
+    mode := (System getEnv: "BOOT_MODE") ifNil: ["start"]
+    mode =:= "exit" ifTrue: [
+      Logger error: "BOOT_SETTING is not set"
+      Program exit: 3
+    ]
+    mode =:= "exit0" ifTrue: [Program exit: 0]
+    mode =:= "crash" ifTrue: [self error: "BOOT_SETTING is broken"]
+    mode =:= "halt" ifTrue: [Erlang erlang halt: 3]
+    #()
+"#,
+    );
+    write_run_fixture(
+        project.path(),
+        "Quitter",
+        "Actor subclass: Quitter\n\n  quit => Program exit: 5\n",
+    );
+    write_run_fixture(
+        project.path(),
+        "Poke",
+        "Object subclass: Poke\n\n  class leave => Program exit: 4\n\n  class actor => Quitter spawn quit\n",
+    );
+    project
+}
+
+/// BT-6761: `beamtalk run .` says why the node ended during startup and takes
+/// over the status of a `Program exit:`; once the service runs, a
+/// `Program exit:` does not end it.
+#[test]
+#[ignore = "requires beamtalk binary and erlang runtime (boots a live workspace, slow)"]
+fn run_service_mode_reports_why_the_start_ended_bt_6761() {
+    let project = startup_failure_fixture_project();
+    let _guard = WorkspaceStopGuard {
+        project_dir: project.path().to_path_buf(),
+        name: None,
+    };
+    let run = |mode: &str| {
+        cli_common::beamtalk_run()
+            .current_dir(project.path())
+            .env("BOOT_MODE", mode)
+            .arg(".")
+            .assert()
+    };
+
+    run("exit")
+        .code(3)
+        .stderr(contains("exited with status 3 during startup"))
+        .stderr(contains("BOOT_SETTING is not set"))
+        .stderr(contains("startup.log"))
+        .stderr(contains("badmatch").not());
+    run("exit0")
+        .success()
+        .stderr(contains("exited with status 0 during startup"))
+        .stderr(contains("Started").not());
+    run("crash")
+        .code(1)
+        .stderr(contains("crashed during startup"))
+        .stderr(contains("BOOT_SETTING is broken"))
+        // An earlier start's messages are not repeated.
+        .stderr(contains("BOOT_SETTING is not set").not())
+        .stderr(contains("erl_eval").not())
+        .stderr(contains("supervisor").not());
+    run("halt")
+        .code(1)
+        .stderr(contains("ended during startup"))
+        .stderr(contains("startup.log"));
+
+    run("start")
+        .success()
+        .stderr(contains("Started"))
+        .stderr(contains("startup").not());
+    cli_common::beamtalk_run()
+        .current_dir(project.path())
+        .args(["Poke", "leave", "--connect"])
+        .assert()
+        .code(4);
+    cli_common::beamtalk_run()
+        .current_dir(project.path())
+        .args(["Poke", "actor", "--connect"])
+        .assert()
+        .failure();
+    run("start").success().stderr(contains("already running"));
+}

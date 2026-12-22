@@ -1361,7 +1361,7 @@ impl TypeChecker {
     /// — so the caller must not re-infer any argument on top of this.
     ///
     /// `pub(super)` so `type_checker::tests` can unit-test the
-    /// class-side/instance-side DNU-override branch directly — a `Union`
+    /// class-side/instance-side lookup branch directly — a `Union`
     /// receiver combined with `is_class_side_send: true` isn't reachable
     /// through today's other type-checker features (a class-side send's
     /// receiver is always a `ClassReference` or `self`, both of which are
@@ -1416,19 +1416,11 @@ impl TypeChecker {
             if !hierarchy.has_class(resolve_name) {
                 continue;
             }
-            // Branch the DNU-override check on class-side vs
-            // instance-side, mirroring the `find_class_method`/`find_method`
-            // branch immediately below — a class-side-only or
-            // instance-side-only override must only skip the matching send
-            // kind, not both.
-            let has_dnu_override = if is_class_side_send {
-                hierarchy.has_class_dnu_override(resolve_name)
-            } else {
-                hierarchy.has_instance_dnu_override(resolve_name)
-            };
-            if has_dnu_override {
-                continue;
-            }
+            // A `doesNotUnderstand:args:` override, own or inherited, does not
+            // matter here: it answers only what no method does, so a method
+            // found below is the one that runs. `infer_union_message_send`
+            // is more cautious about the return type: it answers `Dynamic`
+            // for such a member.
             let method_lookup = if is_class_side_send {
                 hierarchy.find_class_method(resolve_name, selector_name)
             } else {
@@ -1667,7 +1659,10 @@ impl TypeChecker {
         // A block body starts a fresh send frame (see `defer_block_widening`).
         let deferring = std::mem::take(&mut self.defer_block_widening);
         let epoch_before = self.self_send_epoch;
+        let builder_method = self.builder_method_blocks.contains(&block_span);
+        self.builder_method_depth += usize::from(builder_method);
         let body_ty = self.infer_stmts(&block.body, hierarchy, &mut block_env, in_abstract_method);
+        self.builder_method_depth -= usize::from(builder_method);
         self.forget_diverging_block_self_sends(epoch_before, block, &body_ty);
         self.defer_block_widening = deferring;
         self.widen_outer_locals_written_by_block(block, &block_env, env, deferring);
@@ -1778,6 +1773,7 @@ impl TypeChecker {
             ann,
             TypeAnnotation::SelfType { .. }
                 | TypeAnnotation::SelfClass { .. }
+                | TypeAnnotation::SelfApplied { .. }
                 | TypeAnnotation::ClassOf { .. }
         ) {
             return;

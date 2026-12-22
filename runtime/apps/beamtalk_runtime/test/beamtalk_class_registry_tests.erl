@@ -24,6 +24,18 @@ registry_name_test() ->
         beamtalk_class_registry:registry_name('Counter')
     ).
 
+%% `registered_class_name/1` reads back what `registry_name/1` builds.
+registered_class_name_test() ->
+    Name = beamtalk_test_unique:atom("BT6781Registered"),
+    Registered = beamtalk_class_registry:registry_name(Name),
+    ?assertEqual(unknown, beamtalk_class_registry:registered_class_name(self())),
+    true = erlang:register(Registered, self()),
+    try
+        ?assertEqual(Name, beamtalk_class_registry:registered_class_name(self()))
+    after
+        erlang:unregister(Registered)
+    end.
+
 registry_name_object_test() ->
     ?assertEqual(
         beamtalk_class_Object,

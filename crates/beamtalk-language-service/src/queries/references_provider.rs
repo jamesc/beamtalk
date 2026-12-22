@@ -409,7 +409,10 @@ fn collect_type_annotation_refs(
                 results.push(Location::new(file_path.clone(), identifier.span));
             }
         }
-        TypeAnnotation::Union { types, .. } => {
+        TypeAnnotation::Union { types, .. }
+        | TypeAnnotation::SelfApplied {
+            arguments: types, ..
+        } => {
             for ty in types {
                 collect_type_annotation_refs(ty, name, file_path, results);
             }

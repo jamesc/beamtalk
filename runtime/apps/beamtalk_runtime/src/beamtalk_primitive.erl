@@ -32,6 +32,7 @@ See also: docs/internal/design-self-as-object.md Section 3.3
     class_name_to_module/1,
     class_name_from_tag/1,
     runtime_instance_method/2,
+    builder_super_send/4,
     print_string/1,
     print_collection/2,
     symbol_literal/1,
@@ -558,7 +559,10 @@ print_string(nil) ->
 print_string(X) when is_atom(X) ->
     symbol_literal(erlang:atom_to_binary(X, utf8));
 print_string(X) when is_list(X) ->
-    iolist_to_binary([<<"#(">>, lists:join(<<", ">>, [print_string(E) || E <- X]), <<")">>]);
+    %% An improper list prints its tail, `#(1 | 2)` (BT-6740).
+    beamtalk_value_print:with_scope(fun() ->
+        iolist_to_binary(beamtalk_list_shape:render(X, fun print_string/1))
+    end);
 print_string({?BT_METACLASS_OBJECT_TAG, Name, _Pid}) ->
     %% ADR 0036: Metaclass objects display as "ClassName class" (e.g. "Integer class").
     iolist_to_binary([atom_to_binary(Name, utf8), <<" class">>]);
@@ -569,7 +573,8 @@ print_string(#beamtalk_object{} = Obj) ->
     %% ADR 0094: live actor instances render kind-headed and positional,
     %% e.g. `Actor(Counter, 0.123.0)`. Derived directly from the tuple.
     process_label(Obj);
-print_string(X) when is_map(X) -> print_string_map(X);
+print_string(X) when is_map(X) ->
+    beamtalk_value_print:with_scope(fun() -> print_string_map(X) end);
 print_string(#beamtalk_error{} = Error) ->
     iolist_to_binary(beamtalk_error:format(Error));
 print_string({beamtalk_supervisor, _, _, _} = Sup) ->
@@ -591,8 +596,10 @@ print_string(X) when is_function(X) ->
     %% from block_label/1's `Block/N` convention.
     block_label(X);
 print_string(X) when is_tuple(X) ->
-    Elements = tuple_to_list(X),
-    iolist_to_binary([<<"{">>, lists:join(<<", ">>, [print_string(E) || E <- Elements]), <<"}">>]);
+    beamtalk_value_print:with_scope(fun() ->
+        Parts = [print_string(E) || E <- tuple_to_list(X)],
+        iolist_to_binary([<<"{">>, lists:join(<<", ">>, Parts), <<"}">>])
+    end);
 print_string(X) when is_pid(X) -> beamtalk_opaque_ops:pid_to_string(X);
 print_string(X) when is_port(X) -> beamtalk_opaque_ops:port_to_string(X);
 print_string(X) when is_reference(X) -> beamtalk_opaque_ops:ref_to_string(X);
@@ -632,11 +639,16 @@ print_string_map(X) ->
             ),
             SortedPairs = lists:sort(Pairs),
             iolist_to_binary([<<"#{">>, lists:join(<<", ">>, SortedPairs), <<"}">>]);
-        _Class ->
-            %% Dispatch printString to the value class so user-defined
-            %% printString methods are honoured (e.g. Package>>printString,
-            %% or an Error subclass's override, BT-6571).
-            beamtalk_text:to_binary(send_map(X, 'printString', []))
+        Class ->
+            case beamtalk_value_print:override(Class) of
+                none ->
+                    beamtalk_text:to_binary(send_map(X, 'printString', []));
+                _ ->
+                    %% An override (e.g. Package>>printString, or an Error
+                    %% subclass's, BT-6571) is honoured, bounded, and never
+                    %% raises into the text around it (BT-6787).
+                    beamtalk_value_print:render(X, Class)
+            end
     end.
 
 -doc """
@@ -654,7 +666,9 @@ display_string(#beamtalk_object{} = X) ->
     display_string_1(X);
 display_string(X) when is_list(X); is_tuple(X); is_map(X) ->
     %% BT-5894: one shared render budget for every actor nested in X.
-    beamtalk_actor_print:with_budget(fun() -> display_string_1(X) end);
+    beamtalk_actor_print:with_budget(fun() ->
+        beamtalk_value_print:with_scope(fun() -> display_string_1(X) end)
+    end);
 display_string(X) ->
     display_string_1(X).
 
@@ -682,7 +696,8 @@ display_string_1(nil) ->
     <<"nil">>;
 display_string_1(X) when is_atom(X) -> erlang:atom_to_binary(X, utf8);
 display_string_1(X) when is_list(X) ->
-    iolist_to_binary([<<"#(">>, lists:join(<<", ">>, [display_string(E) || E <- X]), <<")">>]);
+    %% An improper list prints its tail, `#(1 | 2)` (BT-6740).
+    iolist_to_binary(beamtalk_list_shape:render(X, fun display_element/1));
 display_string_1({?BT_METACLASS_OBJECT_TAG, Name, _Pid}) ->
     iolist_to_binary([atom_to_binary(Name, utf8), <<" class">>]);
 display_string_1({?BT_CLASS_OBJECT_TAG, Name, _Pid}) ->
@@ -705,7 +720,7 @@ display_string_1(X) when is_tuple(X) ->
     %% with display_string/1 (no quotes on nested strings, matching the rest
     %% of this function's contract).
     Elements = tuple_to_list(X),
-    iolist_to_binary([<<"{">>, lists:join(<<", ">>, [display_string(E) || E <- Elements]), <<"}">>]);
+    iolist_to_binary([<<"{">>, lists:join(<<", ">>, [display_element(E) || E <- Elements]), <<"}">>]);
 display_string_1(X) when is_pid(X) ->
     %% This clause was missing entirely (unlike print_string/1's),
     %% so a raw pid fell into the ~p catch-all below and rendered as the bare
@@ -715,6 +730,21 @@ display_string_1(X) when is_port(X) -> beamtalk_opaque_ops:port_to_string(X);
 display_string_1(X) when is_reference(X) -> beamtalk_opaque_ops:ref_to_string(X);
 display_string_1(X) ->
     beamtalk_error:chars_to_binary(io_lib:format("~tp", [X])).
+
+%% An element of a displayed list or tuple: a value object's `displayString` is
+%% bounded and cannot raise into the text around it (BT-6787).
+-spec display_element(term()) -> binary().
+display_element(E) ->
+    case beamtalk_tagged_map:class_of(E) of
+        undefined ->
+            display_string(E);
+        Class when Class =:= 'Array'; Class =:= 'Set' ->
+            %% Printed here, with each element bounded by itself. A bound on the
+            %% whole container would cut a large one short.
+            print_string(E);
+        _ ->
+            beamtalk_value_print:render_display(E)
+    end.
 
 -doc """
 Render the kind-headed, positional label for a live process (ADR 0094).
@@ -842,17 +872,13 @@ send({?BT_METACLASS_OBJECT_TAG, _Name, Pid} = Self, Selector, Args) ->
     %% ADR 0036: Route metaclass objects through the Metaclass dispatch chain.
     %% Must be matched before the generic tuple clauses below.
     beamtalk_class_dispatch:metaclass_send(Pid, Selector, Args, Self);
-send(#beamtalk_object{pid = Pid}, Selector, Args) ->
-    gen_server:call(Pid, {Selector, Args});
+send(#beamtalk_object{} = Actor, Selector, Args) ->
+    %% BT-6770: an actor send is the dispatcher's, so its reply is unwrapped and
+    %% a failed call is a structured error without the arguments. A bare
+    %% `gen_server:call` here exited with the whole request in its reason.
+    beamtalk_message_dispatch:send(Actor, Selector, Args);
 send(X, Selector, Args) when is_tuple(X) ->
-    %% Handle tuples that might be beamtalk_objects not matching the record pattern
-    case tuple_size(X) >= 2 andalso element(1, X) =:= beamtalk_object of
-        true ->
-            Pid = element(4, X),
-            gen_server:call(Pid, {Selector, Args});
-        false ->
-            dispatch_via_module(X, Selector, Args)
-    end;
+    dispatch_via_module(X, Selector, Args);
 send(#{?BT_CLASS_TAG_KEY := Class} = X, Selector, Args) when
     is_atom(Class), Selector =/= ?IMMUTABLE_SLOT_SELECTOR, not is_map_key(Class, ?PROXY_ROUTES)
 ->
@@ -1125,7 +1151,7 @@ True for selectors where `String` and `Binary` behave identically.
 Derived from `binary.bt`'s own instance methods that `string.bt` does *not*
 redefine — per ADR 0086's method override table, these are the byte-level
 primitives String inherits unchanged (`byteAt:`, `part:size:`, `concat:`,
-`toBytes`, `asStringUnchecked`, `asBase64`, `asBase64Url`,
+`toBytes`, `asStringUnchecked`, `asBase64`, `asBase64Url`, `asBase64UrlUnpadded`,
 `asHex`, `bitSize`).
 Every other Binary-defined selector (`size`, `at:`, `do:`,
 `printString`, `asString`) is overridden by `String` with grapheme-aware
@@ -1163,6 +1189,7 @@ is_string_binary_shared_selector(toBytes) -> true;
 is_string_binary_shared_selector(asStringUnchecked) -> true;
 is_string_binary_shared_selector(asBase64) -> true;
 is_string_binary_shared_selector(asBase64Url) -> true;
+is_string_binary_shared_selector(asBase64UrlUnpadded) -> true;
 is_string_binary_shared_selector(asHex) -> true;
 is_string_binary_shared_selector(bitSize) -> true;
 is_string_binary_shared_selector(_) -> false.
@@ -1465,21 +1492,88 @@ value_type_send(Self, Class, Module, Selector, Args) ->
                         {ok, Fun} ->
                             erlang:apply(Fun, [Self | Args]);
                         none ->
-                            case beamtalk_object_ops:try_dispatch(Selector, Args, Self) of
-                                {ok, Result} ->
-                                    Result;
-                                false ->
-                                    beamtalk_error:raise(
-                                        beamtalk_error:new(
-                                            does_not_understand,
-                                            Class,
-                                            Selector,
-                                            <<"Value type does not understand this message">>
-                                        )
-                                    )
-                            end
+                            module_less_inherited_send(Self, Class, Class, Selector, Args)
                     end
             end
+    end.
+
+-doc """
+A `super` send from a `ClassBuilder` instance-method block (BT-6693): the send
+is resolved as a plain one is (`module_less_inherited_send/5`), but starting at
+the superclass of `Class`, the built class.
+""".
+-spec builder_super_send(atom(), list(), map(), atom()) -> term().
+builder_super_send(Selector, Args, Self, Class) ->
+    case beamtalk_class_metadata:lookup_superclass(Class) of
+        {ok, Super} when Super =/= none, Super =/= nil ->
+            module_less_inherited_send(Self, Class, Super, Selector, Args);
+        {ok, _NoSuperclass} ->
+            %% As `beamtalk_dispatch:super_walk/5`. `ClassBuilder` rejects a
+            %% nil superclass, so no built class reaches this today.
+            beamtalk_error:raise(beamtalk_error:new(does_not_understand, Class, Selector));
+        not_found ->
+            %% A removed class: as a compiled `super` send answers.
+            beamtalk_error:raise(beamtalk_error:new(class_not_found, Class, Selector))
+    end.
+
+-doc """
+A send to a module-less (builder-built) instance of `Class` that no fun of its
+own answers (BT-6663), resolved from `Start` as a compiled subclass would.
+
+A method a class writes over `Object`'s (`printString`, `hash`, ...) wins;
+otherwise the Object protocol answers, and only then the rest of the chain.
+`displayString` defaults to `printString`, so an overridden `printString` is what
+it answers too. The chain walk (`beamtalk_dispatch:lookup/5`) runs the
+superclass module's current code, so hot reload of the superclass is picked up.
+""".
+-spec module_less_inherited_send(map(), atom(), atom(), atom(), list()) -> term().
+module_less_inherited_send(Self, Class, Start, Selector, Args) ->
+    case beamtalk_dispatch:overrides_object(Start, Selector) of
+        true ->
+            module_less_chain_send(Self, Class, Start, Selector, Args);
+        false when Selector =:= 'displayString', Args =:= [] ->
+            %% `self printString`: the receiver's class, which a `super` send
+            %% may hold a subclass of `Class`.
+            case beamtalk_dispatch:overrides_object(class_of(Self), 'printString') of
+                true -> send_map(Self, 'printString', []);
+                false -> module_less_object_send(Self, Class, Start, Selector, Args)
+            end;
+        false ->
+            module_less_object_send(Self, Class, Start, Selector, Args)
+    end.
+
+-spec module_less_object_send(map(), atom(), atom(), atom(), list()) -> term().
+module_less_object_send(Self, Class, Start, Selector, Args) ->
+    case beamtalk_object_ops:try_dispatch(Selector, Args, Self) of
+        {ok, Result} -> Result;
+        false -> module_less_chain_send(Self, Class, Start, Selector, Args)
+    end.
+
+%% A chain miss is the `does_not_understand` for the receiver's class. A plain
+%% send (`Start` is `Class`) goes to a `doesNotUnderstand:args:` override first
+%% (`lookup/5`); a `super` send never does (BT-6727), so it walks with `super/5`.
+-spec module_less_chain_send(map(), atom(), atom(), atom(), list()) -> term().
+module_less_chain_send(Self, Class, Start, Selector, Args) ->
+    Outcome =
+        case Start of
+            Class -> beamtalk_dispatch:lookup(Selector, Args, Self, Self, Class);
+            _ -> beamtalk_dispatch:super(Selector, Args, Self, Self, Class)
+        end,
+    case Outcome of
+        {reply, Result, _State} ->
+            Result;
+        {error, #beamtalk_error{}} ->
+            %% A walk miss (no definer, or an unregistered class).
+            beamtalk_error:raise(
+                beamtalk_error:new(
+                    does_not_understand,
+                    Class,
+                    Selector,
+                    <<"Value type does not understand this message">>
+                )
+            );
+        {error, Error} ->
+            beamtalk_exception_handler:reraise(Error)
     end.
 
 -doc """
@@ -1622,6 +1716,8 @@ value_type_responds_to(Class, Module, Selector) ->
                 %% Module-less classes report their fun-backed instance
                 %% methods (and inherited ones) as understood.
                 runtime_instance_method(Class, Selector) =/= none orelse
+                %% ... and those a compiled superclass defines (BT-6663).
+                beamtalk_dispatch:responds_to(Selector, Class) orelse
                 beamtalk_object_ops:has_method(Selector)
     end.
 

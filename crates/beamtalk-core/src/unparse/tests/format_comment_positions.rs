@@ -108,6 +108,9 @@ fn gap_slot_fixture(slot: GapSlot) -> &'static str {
         GapSlot::AfterKeyword => "x foo: // c\n  1\n",
         GapSlot::BeforeMatch => "x // c\n  match: [1 -> 2]\n",
         GapSlot::AfterMatchOpen => "x match: [ // c\n  _ -> 3]\n",
+        GapSlot::BeforeMatchGuard => "x match: [n // c\n  when: [n > 0] -> 2]\n",
+        GapSlot::BeforeMatchArrow => "x match: [n when: [n > 0] // c\n  -> 2]\n",
+        GapSlot::AfterMatchArrow => "x match: [1 ->\n  // c\n  2]\n",
         GapSlot::AfterMatchArm => "x match: [1 -> 2; // c\n  _ -> 3]\n",
         GapSlot::AfterBlockOpen => "b := [:a | // c\n  a]\n",
     }
@@ -148,8 +151,48 @@ gap_slots! {
     gap_after_keyword: AfterKeyword;
     gap_before_match: BeforeMatch;
     gap_after_match_open: AfterMatchOpen;
+    gap_before_match_guard: BeforeMatchGuard;
+    gap_before_match_arrow: BeforeMatchArrow;
+    gap_after_match_arrow: AfterMatchArrow;
     gap_after_match_arm: AfterMatchArm;
     gap_after_block_open: AfterBlockOpen;
+}
+
+// --- Kept: inside and between match arms (BT-6739) ---
+
+/// Each comment keeps its place in the arm, the output is a fixed point, and a
+/// method body around it parses to the same program.
+#[test]
+fn comments_in_a_match_arm_stay_where_they_were_written() {
+    let arm =
+        |arm: &str| format!("Object subclass: A\n\n  f: x =>\n    x match: [\n{arm}\n    ]\n");
+    for written in [
+        // Between `->` and the body, on either line, also before a nested match.
+        "      1 ->\n        // c\n        2;\n      _ -> 3  // trailing",
+        "      1 ->  // c\n        2;\n      _ -> 3",
+        "      1 ->\n        // c\n        x match: [_ -> 1];\n      _ -> 3",
+        "      n when: [n > 0] ->\n        // c\n        n + 1;\n      _ -> 3",
+        "      1 ->\n        // c\n        ^2;\n      _ -> 3",
+        // Before the guard and before the arrow.
+        "      n\n        // c\n        when: [n > 0] -> 2;\n      _ -> 3",
+        "      n when: [n > 0]\n        // c\n        -> 2;\n      _ -> 3",
+        // Between two arms.
+        "      1 -> 2;\n      // c\n      _ -> 3",
+        // First thing after the last arm's `->`, also after a blank line.
+        "      1 -> 1;\n      _ ->\n        // c\n        2",
+        "      1 -> 1;\n      _ ->\n\n        // c\n        2",
+    ] {
+        let source = arm(written);
+        assert_eq!(format_source(&source).as_deref(), Ok(source.as_str()));
+    }
+}
+
+// --- Refused: inside a match guard ---
+
+positions! {
+    before_a_match_guards_bracket: Refused(2), "x match: [n when:\n  // c\n  [n > 0] -> 2; _ -> 3]\n";
+    after_a_match_guards_bracket: Refused(1), "x match: [n when: [ // c\n  n > 0] -> 2; _ -> 3]\n";
+    before_a_match_guards_closing_bracket: Refused(1), "x match: [n when: [n > 0 // c\n  ] -> 2; _ -> 3]\n";
 }
 
 // --- Kept: collection literals and unary chains ---
