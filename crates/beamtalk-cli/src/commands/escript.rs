@@ -7,19 +7,27 @@
 //!
 //! `beamtalk build --escript --entry "ClassName selector" -o <name>` produces a
 //! self-contained executable escript: a shebang header + an embedded zip archive
-//! containing the project's `bt@*.beam`, the `beamtalk_runtime` /
-//! `beamtalk_stdlib` / `beamtalk_workspace` (+ deps) application beams, and a
+//! containing the project's own application, every dependency's (path, git,
+//! registry and native, transitive ones included), the `beamtalk_runtime` /
+//! `beamtalk_stdlib` / `beamtalk_workspace` (+ deps) applications, and a
 //! generated `main/1` bootstrap module.
+//!
+//! The application list is the one a release stages
+//! ([`compute_app_closure`]), plus the locked native packages `beamtalk run`
+//! starts. A native library in a package's `priv/` fails the build, and any
+//! other file there is a warning: neither can be used from inside an archive.
 //!
 //! The bootstrap reuses ADR 0061's run-mode lifecycle: it starts the workspace
 //! (`mode => run`, `node_owning => true` — a capability, BT-3634), registers the
-//! project classes (topo-ordered), seeds the `program_name` app env
+//! classes of the dependencies and the project (topo-ordered), seeds the `program_name` app env
 //! (ADR 0099 §§2-3), dispatches the
 //! entry method, and maps the outcome to a POSIX exit status via the shared run
 //! harness.
 
 use beamtalk_cli::env::Env;
-use std::path::Path;
+use std::collections::HashSet;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -30,8 +38,17 @@ use beamtalk_cli::repl_startup;
 
 use beamtalk_cli::erlc::ErlcInvocation;
 
+use beamtalk_codegen::core_erlang::escape_atom_chars;
 use beamtalk_core::build_layout::BuildLayout;
-use beamtalk_package::manifest;
+use beamtalk_package::manifest::{self, ParsedManifest, ReleaseConfig};
+
+use crate::beam_compiler::escape_erlang_string;
+
+use super::beam_environment::BeamEnvironment;
+use super::release::assembly::{PrivBudget, ebin_files, priv_dirs, resolve_priv_dir};
+use super::release::closure::{
+    AppClosure, StagedApp, compute_app_closure, is_runtime_app, stage_native_apps,
+};
 
 /// Build a single-file escript for the project at `project_root`.
 ///
@@ -51,9 +68,20 @@ pub fn build_escript(
     // validate-then-build ordering `run.rs`'s `run()` uses around
     // `validate_class_and_selector`/`prepare_eval_environment` — fail fast on
     // a bad `--entry`/`-o` instead of paying for a full compile first.
-    let pkg = manifest::find_manifest(project_root)?;
+    let Some(parsed) = manifest::find_manifest_full(project_root)? else {
+        miette::bail!(
+            "No 'beamtalk.toml' found in '{project_root}'.\n\
+             `beamtalk build --escript` requires a package manifest — run \
+             `beamtalk new <name>` to create one."
+        );
+    };
+    let package_name = parsed.package.name.as_str();
     let (class_name, selector, is_keyword, output_name) =
-        resolve_entry_and_output(entry, output, pkg.as_ref().map(|p| p.name.as_str()))?;
+        resolve_entry_and_output(entry, output, package_name)?;
+
+    // The archive is assembled from `_build/`; keep a concurrent build from
+    // rewriting it meanwhile, as `beamtalk release` does. `build` re-enters it.
+    let _project_lock = super::dir_lock::lock_project_build(env, project_root)?;
 
     // Compile the project (produces the project `bt@*.beam`).
     // Status output goes to stderr, matching `beamtalk run`.
@@ -64,37 +92,28 @@ pub fn build_escript(
     // valid Erlang atom; the bootstrap's `main/1` is its entry point.
     let boot_module = sanitize_module_name(&output_name);
 
-    // Locate the runtime/stdlib beams.
-    let repl_startup::DiscoveredRuntime { paths, .. } = repl_startup::discover_beam_paths()?;
-    let lib_dir = paths
-        .runtime_ebin
-        .parent()
-        .and_then(Path::parent)
-        .ok_or_else(|| miette!("Could not locate the runtime library directory"))?
-        .to_path_buf();
-
     let build_layout = BuildLayout::new(project_root);
     let project_ebin = build_layout.ebin_dir();
+    let otp_apps = BeamEnvironment::from_layout(&build_layout, project_root)?.otp_apps;
+    let closure = escript_closure(&build_layout, &parsed, &otp_apps)?;
+    check_priv_dirs(&closure.staged_apps, options)?;
 
-    // Phase 4 bundles the runtime/stdlib (+ their deps), but not the *project's*
-    // own hex/native dependencies (`[native.dependencies]`, under `_build/deps`).
-    // A program that calls into one would package fine then fail at runtime with
-    // `{undef, …}`, so warn loudly rather than ship a silently-broken artifact.
-    if let Ok(beam_env) =
-        super::beam_environment::BeamEnvironment::from_layout(&build_layout, project_root)
-        && !beam_env.otp_apps.is_empty()
+    let entries = archive_entries(&closure.staged_apps)?;
+    let bootstrap = Bootstrap {
+        class_modules: class_modules(&entries)?,
+        dependency_apps: closure
+            .staged_apps
+            .iter()
+            .filter(|app| !is_runtime_app(&app.name) && app.name != package_name)
+            .map(|app| app.name.clone())
+            .collect(),
+        native_apps: otp_apps,
+        root_package: package_name.to_string(),
+    };
+    if !entries
+        .iter()
+        .any(|e| e.source.starts_with(&project_ebin) && e.class_module().is_some())
     {
-        eprintln!(
-            "warning: this project declares hex/native dependencies ({}) which are \
-                 NOT yet bundled into the escript. If the program calls into them it will \
-                 fail at runtime with `{{undef, …}}`. (escript hex-dep bundling is a follow-up.)",
-            beam_env.otp_apps.join(", ")
-        );
-    }
-
-    // Collect the project's compiled class modules (`bt@*.beam`).
-    let project_modules = collect_project_modules(&project_ebin)?;
-    if project_modules.is_empty() {
         miette::bail!(
             "No compiled project classes found in '{project_ebin}'. Did the build produce any?"
         );
@@ -109,14 +128,8 @@ pub fn build_escript(
         .into_diagnostic()
         .wrap_err("Failed to create escript temp directory")?;
 
-    let boot_src = generate_boot_module(
-        &boot_module,
-        &class_name,
-        &selector,
-        is_keyword,
-        &project_modules,
-        pkg.as_ref().map(|p| p.name.as_str()),
-    );
+    let boot_src =
+        generate_boot_module(&boot_module, &class_name, &selector, is_keyword, &bootstrap);
     let boot_erl = tmp_dir.join(format!("{boot_module}.erl"));
     std::fs::write(boot_erl.as_std_path(), boot_src)
         .into_diagnostic()
@@ -130,15 +143,7 @@ pub fn build_escript(
     // Assemble the escript archive (the file-collection + escript:create logic
     // lives in Erlang, where escript:create does).
     let output_path = Utf8PathBuf::from(&output_name);
-    assemble_escript(
-        &output_path,
-        &boot_beam,
-        &boot_module,
-        &project_ebin,
-        &lib_dir,
-        &paths.stdlib_ebin,
-        &tmp_dir,
-    )?;
+    assemble_escript(&output_path, &boot_beam, &boot_module, &entries, &tmp_dir)?;
 
     set_executable(output_path.as_std_path())?;
 
@@ -159,7 +164,7 @@ pub fn build_escript(
 fn resolve_entry_and_output(
     entry: Option<&str>,
     output: Option<&str>,
-    pkg_name: Option<&str>,
+    pkg_name: &str,
 ) -> Result<(String, String, bool, String)> {
     let entry = entry.ok_or_else(|| {
         miette!(
@@ -170,16 +175,7 @@ fn resolve_entry_and_output(
     let (class_name, selector, is_keyword) = parse_entry(entry)?;
 
     // Output name: explicit, else the package name (lowercased).
-    let output_name = match output {
-        Some(o) => o.to_string(),
-        None => pkg_name.map(str::to_lowercase).ok_or_else(|| {
-            miette!(
-                "No `-o <name>` given and no package manifest to derive one from.\n\
-                     Pass an explicit output name: beamtalk build --escript --entry \
-                     \"{class_name} {selector}\" -o <name>"
-            )
-        })?,
-    };
+    let output_name = output.map_or_else(|| pkg_name.to_lowercase(), str::to_string);
 
     Ok((class_name, selector, is_keyword, output_name))
 }
@@ -227,35 +223,219 @@ fn sanitize_module_name(name: &str) -> String {
     format!("{out}_escript")
 }
 
-/// Collect the project's `bt@*.beam` module names from the project ebin.
-fn collect_project_modules(project_ebin: &Utf8Path) -> Result<Vec<String>> {
-    let mut modules = Vec::new();
-    let read = std::fs::read_dir(project_ebin.as_std_path())
-        .into_diagnostic()
-        .wrap_err_with(|| format!("Failed to read project ebin '{project_ebin}'"))?;
-    for entry in read {
-        let entry = entry.into_diagnostic()?;
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if let Some(module) = name.strip_suffix(".beam")
-            && module.starts_with("bt@")
-        {
-            // Real compiler output is always a valid atom, but a stray/
-            // malformed `.beam` would otherwise be embedded verbatim into the
-            // generated boot module and surface as a cryptic `erlc` error.
-            // Bail with a readable diagnostic instead.
-            if !crate::beam_compiler::is_valid_module_name(module) {
-                miette::bail!(
-                    "Project ebin '{project_ebin}' contains a `.beam` file with an \
-                         invalid module name '{module}'. Expected an Erlang atom \
-                         (letters, digits, `_`, `@`). Clean the build directory and rebuild."
-                );
-            }
-            modules.push(module.to_string());
+/// The applications the escript holds: the closure `beamtalk release` stages,
+/// without the compiler, plus every native package `beamtalk run` starts
+/// (`otp_apps`). The project must be built.
+///
+/// `[release]` settings do not apply: they describe the release artifact.
+fn escript_closure(
+    layout: &BuildLayout,
+    parsed: &ParsedManifest,
+    otp_apps: &[String],
+) -> Result<AppClosure> {
+    let mut closure = compute_app_closure(
+        layout,
+        &parsed.package,
+        &parsed.dependencies,
+        &ReleaseConfig::default(),
+    )?;
+    stage_native_apps(layout, &mut closure, otp_apps)?;
+    Ok(closure)
+}
+
+/// Report the files in the applications' `priv/` directories, none of which
+/// can be used from inside the archive.
+///
+/// A native library is an error: loading one from an archive always fails. Any
+/// other file is a warning, because only the author knows whether the program
+/// opens it (`certifi`, for one, compiles its `priv/cacerts.pem` into a
+/// module). The files are listed, so the author can judge.
+fn check_priv_dirs(apps: &[StagedApp], options: &beamtalk_core::CompilerOptions) -> Result<()> {
+    let mut libraries = String::new();
+    let mut others = String::new();
+    let mut budget = PrivBudget::new();
+    for app in apps {
+        let mut files = Vec::new();
+        let mut seen = HashSet::new();
+        for (dir, kind) in priv_dirs(app) {
+            let (_, package) = resolve_priv_dir(&dir, kind)?;
+            collect_files(&dir, &package, &mut budget, &mut files, &mut seen)?;
         }
+        files.sort();
+        let (native, rest): (Vec<_>, Vec<_>) =
+            files.into_iter().partition(|f| is_native_library(f));
+        list_files(&mut libraries, &app.name, &native);
+        list_files(&mut others, &app.name, &rest);
+    }
+    if !libraries.is_empty() {
+        miette::bail!(
+            "An escript cannot hold a native library, because Erlang cannot load one from inside \
+             the archive. These packages have one in priv/:\n\
+             {libraries}\n\
+             Build a release instead (`beamtalk release`), or leave the package out."
+        );
+    }
+    if others.is_empty() {
+        return Ok(());
+    }
+    let message = format!(
+        "these packages have files in priv/, which are not in the escript. The program cannot \
+         read or run them: `code:priv_dir/1` answers a path inside the archive.\n{others}"
+    );
+    if options.warnings_as_errors {
+        miette::bail!("{message}\nThe build treats warnings as errors.");
+    }
+    if !options.suppress_warnings {
+        eprint!("warning: {message}");
+    }
+    Ok(())
+}
+
+/// Whether `file` is a shared library by its name (`x.so`, `x.so.1`, `x.dll`,
+/// `x.dylib`).
+fn is_native_library(file: &Utf8Path) -> bool {
+    let name = file.file_name().unwrap_or_default().to_ascii_lowercase();
+    let versioned = name.rsplit_once(".so.").is_some_and(|(_, version)| {
+        version
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+    });
+    versioned
+        || matches!(
+            Utf8Path::new(&name).extension(),
+            Some("so" | "dll" | "dylib")
+        )
+}
+
+/// Append `app` and the first of its `files` to `out` (nothing if none).
+fn list_files(out: &mut String, app: &str, files: &[Utf8PathBuf]) {
+    const LISTED: usize = 10;
+    if files.is_empty() {
+        return;
+    }
+    let _ = writeln!(out, "  {app}:");
+    for file in files.iter().take(LISTED) {
+        let _ = writeln!(out, "    {file}");
+    }
+    if files.len() > LISTED {
+        let _ = writeln!(out, "    … and {} more", files.len() - LISTED);
+    }
+}
+
+/// Add every file under `dir` to `files`, following links to directories of
+/// the same `package` (a canonical path), as a release does when it copies
+/// `priv/`. A link to a directory outside the package is an error, as there: it
+/// can lead to any part of the disk, and may hide a native library. `seen`
+/// holds the canonical directories already walked, so a link back to one ends
+/// there. `budget` limits the walk, as the project's own `priv/` may be a link
+/// to anywhere.
+fn collect_files(
+    dir: &Utf8Path,
+    package: &Path,
+    budget: &mut PrivBudget,
+    files: &mut Vec<Utf8PathBuf>,
+    seen: &mut HashSet<PathBuf>,
+) -> Result<()> {
+    let context = || format!("Failed to read '{dir}'");
+    let canonical = std::fs::canonicalize(dir)
+        .into_diagnostic()
+        .wrap_err_with(context)?;
+    if !canonical.starts_with(package) {
+        miette::bail!(
+            "'{dir}' is a symlink to '{}', outside its package '{}'. \
+             Copy the files into priv/ instead.",
+            canonical.display(),
+            package.display()
+        );
+    }
+    if !seen.insert(canonical) {
+        return Ok(());
+    }
+    let entries = dir
+        .read_dir_utf8()
+        .into_diagnostic()
+        .wrap_err_with(context)?;
+    for entry in entries {
+        let path = entry.into_diagnostic()?.into_path();
+        budget.take(path.as_std_path(), 0)?;
+        // `is_dir` follows links; a dangling one is listed as a file.
+        if path.is_dir() {
+            collect_files(&path, package, budget, files, seen)?;
+        } else {
+            files.push(path);
+        }
+    }
+    Ok(())
+}
+
+/// One file of the archive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ArchiveEntry {
+    /// `<app>/ebin/<file>`: the layout `escript` puts on the code path.
+    archive_path: String,
+    /// The file on disk.
+    source: Utf8PathBuf,
+}
+
+impl ArchiveEntry {
+    /// The module name if this is a compiled class of the project or of a
+    /// dependency. The standard library registers its own classes.
+    fn class_module(&self) -> Option<&str> {
+        let (app, _) = self.archive_path.split_once('/')?;
+        let module = self.source.file_name()?.strip_suffix(".beam")?;
+        (module.starts_with("bt@") && !is_runtime_app(app)).then_some(module)
+    }
+}
+
+/// The archive's files: each application's `ebin/`, as a release stages it.
+fn archive_entries(apps: &[StagedApp]) -> Result<Vec<ArchiveEntry>> {
+    let mut entries = Vec::new();
+    for app in apps {
+        for (source, file_name) in ebin_files(app)? {
+            entries.push(ArchiveEntry {
+                archive_path: format!("{}/ebin/{file_name}", app.name),
+                source,
+            });
+        }
+    }
+    Ok(entries)
+}
+
+/// The class modules the bootstrap registers, sorted.
+fn class_modules(entries: &[ArchiveEntry]) -> Result<Vec<String>> {
+    let mut modules = Vec::new();
+    for entry in entries {
+        let Some(module) = entry.class_module() else {
+            continue;
+        };
+        // Real compiler output is always a valid atom, but a stray/malformed
+        // `.beam` would otherwise be embedded verbatim into the generated boot
+        // module and surface as a cryptic `erlc` error. Bail with a readable
+        // diagnostic instead.
+        if !crate::beam_compiler::is_valid_module_name(module) {
+            miette::bail!(
+                "'{}' has an invalid module name '{module}'. Expected an Erlang atom \
+                 (letters, digits, `_`, `@`). Clean the build directory and rebuild.",
+                entry.source
+            );
+        }
+        modules.push(module.to_string());
     }
     modules.sort();
     Ok(modules)
+}
+
+/// What the generated `main/1` sets up before it dispatches the entry method.
+#[derive(Debug, Default)]
+struct Bootstrap {
+    /// The class modules of the project and its dependencies.
+    class_modules: Vec<String>,
+    /// Applications to load, so `Package` sees them, as `beamtalk run` does.
+    dependency_apps: Vec<String>,
+    /// Native applications to start, as `beamtalk run` does.
+    native_apps: Vec<String>,
+    /// The project's package name.
+    root_package: String,
 }
 
 /// Generate the escript bootstrap module source.
@@ -264,20 +444,17 @@ fn generate_boot_module(
     class_name: &str,
     selector: &str,
     is_keyword: bool,
-    project_modules: &[String],
-    root_package: Option<&str>,
+    bootstrap: &Bootstrap,
 ) -> String {
     // BT-3651: record the root package (from the Rust-parsed manifest) so
     // `Program package` answers the same as under every other launcher.
-    let root_package_line = match repl_startup::root_package_fragment(root_package).trim_end() {
-        "" => String::new(),
-        frag => format!("    {frag}\n"),
-    };
-    let module_list = project_modules
-        .iter()
-        .map(|m| format!("'{m}'"))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let root_package = repl_startup::root_package_fragment(Some(&bootstrap.root_package));
+    let root_package_line = fragment_line(&root_package);
+    let native_apps_line = fragment_line(&repl_startup::hex_deps_start_fragment(
+        &bootstrap.native_apps,
+    ));
+    let module_list = atom_list(&bootstrap.class_modules);
+    let dependency_apps = atom_list(&bootstrap.dependency_apps);
 
     // A keyword entry receives argv as one List(String); a unary entry takes none.
     let (arg_binding, dispatch_args) = if is_keyword {
@@ -295,6 +472,15 @@ fn generate_boot_module(
          -export([main/1]).\n\
          \n\
          main(Args) ->\n\
+         {native_apps_line}\
+         \x20   lists:foreach(\n\
+         \x20       fun(App) ->\n\
+         \x20           case application:load(App) of\n\
+         \x20               ok -> ok;\n\
+         \x20               {{error, {{already_loaded, App}}}} -> ok\n\
+         \x20           end\n\
+         \x20       end,\n\
+         \x20       [{dependency_apps}]),\n\
          \x20   {{ok, _}} = application:ensure_all_started(beamtalk_workspace),\n\
          {root_package_line}\
          \x20   application:set_env(beamtalk_runtime, program_name,\n\
@@ -309,7 +495,7 @@ fn generate_boot_module(
          \x20       [] -> ok;\n\
          \x20       _ ->\n\
          \x20           io:format(standard_error,\n\
-         \x20               \"warning: ~b project class(es) failed to activate: ~p~n\",\n\
+         \x20               \"warning: ~b class(es) failed to activate: ~p~n\",\n\
          \x20               [length(ActivationErrors), ActivationErrors])\n\
          \x20   end,\n\
          {arg_binding}\
@@ -323,16 +509,45 @@ fn generate_boot_module(
     )
 }
 
+/// One startup fragment as a line of the generated `main/1` (nothing if empty).
+fn fragment_line(fragment: &str) -> String {
+    match fragment.trim_end() {
+        "" => String::new(),
+        fragment => format!("    {fragment}\n"),
+    }
+}
+
+/// The inside of an Erlang list of quoted atoms.
+fn atom_list(names: &[String]) -> String {
+    names
+        .iter()
+        .map(|name| format!("'{}'", escape_atom_chars(name)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// Assemble the escript via an embedded Erlang `escript` builder script.
 fn assemble_escript(
     output: &Utf8Path,
     boot_beam: &Utf8Path,
     boot_module: &str,
-    project_ebin: &Utf8Path,
-    lib_dir: &Path,
-    stdlib_ebin: &Path,
+    entries: &[ArchiveEntry],
     tmp_dir: &Utf8Path,
 ) -> Result<()> {
+    let list = tmp_dir.join("archive_files.terms");
+    let mut terms = String::from("%% coding: utf-8\n");
+    for entry in entries {
+        let _ = writeln!(
+            terms,
+            "{{\"{}\", \"{}\"}}.",
+            escape_erlang_string(&entry.archive_path),
+            escape_erlang_string(entry.source.as_str())
+        );
+    }
+    std::fs::write(list.as_std_path(), terms)
+        .into_diagnostic()
+        .wrap_err("Failed to write the escript file list")?;
+
     let builder = tmp_dir.join("bt_escript_builder.escript");
     std::fs::write(builder.as_std_path(), ESCRIPT_BUILDER)
         .into_diagnostic()
@@ -347,9 +562,7 @@ fn assemble_escript(
         .arg(output_abs.to_string_lossy().as_ref())
         .arg(boot_beam.as_str())
         .arg(boot_module)
-        .arg(project_ebin.as_str())
-        .arg(lib_dir.to_string_lossy().as_ref())
-        .arg(stdlib_ebin.to_string_lossy().as_ref())
+        .arg(list.as_str())
         .status()
         .into_diagnostic()
         .wrap_err("Failed to run the escript builder (is Erlang/OTP installed?)")?;
@@ -386,50 +599,67 @@ fn set_executable(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The embedded Erlang escript builder. Collects the boot module, the project
-/// class beams, every bundled application's beams, and the stdlib class beams,
-/// de-duplicates by archive path, and emits a shebang escript with the archive.
-const ESCRIPT_BUILDER: &str = r#"%% Generated escript builder — collects beams and emits the archive.
-main([OutFile, BootBeam, BootMod, ProjEbin, LibDir, StdlibEbin]) ->
-    {ok, BootBin} = file:read_file(BootBeam),
-    ProjEntries = [{"btproject/ebin/" ++ filename:basename(F), readf(F)}
-                   || F <- filelib:wildcard(filename:join(ProjEbin, "bt@*.beam"))],
-    AppEntries = lists:flatten(
-        [collect_app(D) || D <- filelib:wildcard(filename:join(LibDir, "*")),
-                           filelib:is_dir(D)]),
-    %% Overlay the stdlib class beams + classes-env .app (Dev keeps them in
-    %% apps/ebin, separate from the rebar-built erlang modules in _build).
-    StdlibEntries = [{"beamtalk_stdlib/ebin/" ++ filename:basename(F), readf(F)}
-                     || F <- filelib:wildcard(filename:join(StdlibEbin, "*")),
-                        filelib:is_regular(F)],
-    Boot = [{BootMod ++ ".beam", BootBin}],
-    %% De-dup by archive path (later entries win): the stdlib overlay and any
-    %% repeated .app must appear once in the zip.
-    Files = maps:to_list(maps:from_list(Boot ++ ProjEntries ++ AppEntries ++ StdlibEntries)),
+/// The embedded Erlang escript builder. Reads the listed files, checks that
+/// every application they need is in the archive or part of Erlang/OTP, and
+/// emits a shebang escript with the archive.
+const ESCRIPT_BUILDER: &str = r#"%% Generated escript builder — packs the listed files into the archive.
+main([OutFile, BootBeam, BootMod, ListFile]) ->
+    {ok, Entries} = file:consult(ListFile),
+    check_applications([Source || {_, Source} <- Entries, filename:extension(Source) =:= ".app"]),
+    Files = [{BootMod ++ ".beam", readf(BootBeam)}
+             | [{Path, readf(Source)} || {Path, Source} <- Entries]],
     EmuArgs = "-kernel standard_io_encoding unicode -escript main " ++ BootMod,
     case escript:create(OutFile, [shebang, {emu_args, EmuArgs}, {archive, Files, []}]) of
         ok -> halt(0);
-        {error, Reason} ->
-            io:format(standard_error, "escript:create failed: ~p~n", [Reason]),
-            halt(1)
+        {error, Reason} -> fail("escript:create failed: ~tp", [Reason])
     end;
 main(_) ->
-    io:format(standard_error, "usage: builder OutFile BootBeam BootMod ProjEbin LibDir StdlibEbin~n", []),
+    io:format(standard_error, "usage: builder OutFile BootBeam BootMod ListFile~n", []),
     halt(2).
 
-collect_app(Dir) ->
-    App = filename:basename(Dir),
-    [{App ++ "/ebin/" ++ filename:basename(F), readf(F)}
-     || F <- filelib:wildcard(filename:join([Dir, "ebin", "*"])),
-        filelib:is_regular(F)].
+%% An application that is neither bundled nor part of Erlang/OTP would only
+%% show as a failed start when the escript runs.
+check_applications(AppFiles) ->
+    Specs = [spec(F) || F <- AppFiles],
+    Bundled = [App || {App, _} <- Specs],
+    Missing = [{App, Dep} || {App, Keys} <- Specs,
+                             Dep <- proplists:get_value(applications, Keys, []) ++
+                                    proplists:get_value(included_applications, Keys, []),
+                             not lists:member(Dep, proplists:get_value(optional_applications, Keys, [])),
+                             not lists:member(Dep, Bundled),
+                             not is_otp_app(Dep)],
+    case Missing of
+        [] -> ok;
+        _ ->
+            fail("cannot bundle every dependency:~n~ts",
+                 [[io_lib:format("  application '~ts' needs '~ts', which was not built and is "
+                                 "not part of this Erlang/OTP~n", [App, Dep])
+                   || {App, Dep} <- Missing]])
+    end.
+
+%% Looked up in Erlang/OTP's own lib directory, not on the code path: ERL_LIBS
+%% can hold applications that are not on the machine the escript runs on, and
+%% copies that hide Erlang/OTP's own.
+is_otp_app(App) ->
+    Name = atom_to_list(App),
+    Pattern = filename:join([Name ++ "{,-*}", "ebin", Name ++ ".app"]),
+    filelib:wildcard(Pattern, code:lib_dir()) =/= [].
+
+spec(File) ->
+    case file:consult(File) of
+        {ok, [{application, App, Keys}]} -> {App, Keys};
+        Other -> fail("cannot read ~ts: ~tp", [File, Other])
+    end.
 
 readf(F) ->
     case file:read_file(F) of
         {ok, Bin} -> Bin;
-        {error, Reason} ->
-            io:format(standard_error, "error: cannot read ~s: ~p~n", [F, Reason]),
-            halt(1)
+        {error, Reason} -> fail("cannot read ~ts: ~tp", [F, Reason])
     end.
+
+fail(Format, Args) ->
+    io:format(standard_error, "error: " ++ Format ++ "~n", Args),
+    halt(1).
 "#;
 
 #[cfg(test)]
@@ -441,7 +671,7 @@ mod tests {
 
     #[test]
     fn test_resolve_entry_and_output_missing_entry_bails() {
-        let err = resolve_entry_and_output(None, Some("greeter"), Some("pkg")).unwrap_err();
+        let err = resolve_entry_and_output(None, Some("greeter"), "pkg").unwrap_err();
         assert!(
             err.to_string()
                 .contains("`--escript` requires `--entry \"ClassName selector\"`"),
@@ -452,15 +682,14 @@ mod tests {
     #[test]
     fn test_resolve_entry_and_output_invalid_entry_propagates_parse_entry_error() {
         // `parse_entry`'s own error (missing selector) must surface unchanged.
-        let err = resolve_entry_and_output(Some("Greeter"), Some("greeter"), None).unwrap_err();
+        let err = resolve_entry_and_output(Some("Greeter"), Some("greeter"), "pkg").unwrap_err();
         assert!(err.to_string().contains("is missing a selector"), "{err}");
     }
 
     #[test]
     fn test_resolve_entry_and_output_explicit_output_wins_over_package_name() {
         let (class, sel, kw, output) =
-            resolve_entry_and_output(Some("Greeter main:"), Some("myapp"), Some("pkgname"))
-                .unwrap();
+            resolve_entry_and_output(Some("Greeter main:"), Some("myapp"), "pkgname").unwrap();
         assert_eq!(class, "Greeter");
         assert_eq!(sel, "main:");
         assert!(kw);
@@ -470,20 +699,8 @@ mod tests {
     #[test]
     fn test_resolve_entry_and_output_derives_from_lowercased_package_name() {
         let (_, _, _, output) =
-            resolve_entry_and_output(Some("Main run"), None, Some("MyPackage")).unwrap();
+            resolve_entry_and_output(Some("Main run"), None, "MyPackage").unwrap();
         assert_eq!(output, "mypackage");
-    }
-
-    #[test]
-    fn test_resolve_entry_and_output_no_output_no_package_bails() {
-        let err = resolve_entry_and_output(Some("Main run"), None, None).unwrap_err();
-        assert!(
-            err.to_string()
-                .contains("No `-o <name>` given and no package manifest"),
-            "got: {err}"
-        );
-        // The bail message should still reference the parsed entry.
-        assert!(err.to_string().contains("Main run"), "got: {err}");
     }
 
     #[test]
@@ -534,8 +751,12 @@ mod tests {
             "Greeter",
             "main:",
             true,
-            &["bt@app@greeter".to_string()],
-            Some("app"),
+            &Bootstrap {
+                class_modules: vec!["bt@app@greeter".into(), "bt@dep@thing".into()],
+                dependency_apps: vec!["dep".into(), "gun".into()],
+                native_apps: vec!["gun".into()],
+                root_package: "app".into(),
+            },
         );
         assert!(
             src.contains("beamtalk_package:set_root_package(<<\"app\">>),"),
@@ -544,7 +765,14 @@ mod tests {
         assert!(src.contains("-module(greeter_escript)."));
         assert!(src.contains("node_owning => true"));
         assert!(!src.contains("set_env(beamtalk_runtime, node_owning"));
-        assert!(src.contains("activate_modules(['bt@app@greeter'], #{})"));
+        assert!(src.contains("activate_modules(['bt@app@greeter', 'bt@dep@thing'], #{})"));
+        // As `beamtalk run`: native applications are started, and every
+        // dependency is loaded before its classes are registered.
+        assert!(
+            src.contains("{ok, _} = application:ensure_all_started(gun),"),
+            "{src}"
+        );
+        assert!(src.contains("['dep', 'gun']),"), "{src}");
         assert!(src.contains("BinArgs = [unicode:characters_to_binary(A) || A <- Args]"));
         assert!(src.contains("dispatch(ClassPid, 'main:', [BinArgs])"));
     }
@@ -556,8 +784,10 @@ mod tests {
             "Main",
             "run",
             false,
-            &["bt@app@main".into()],
-            None,
+            &Bootstrap {
+                class_modules: vec!["bt@app@main".into()],
+                ..Bootstrap::default()
+            },
         );
         assert!(src.contains("dispatch(ClassPid, 'run', [])"));
         assert!(!src.contains("BinArgs"));
@@ -572,8 +802,10 @@ mod tests {
             "Main",
             "run",
             false,
-            &["bt@app@main".into()],
-            None,
+            &Bootstrap {
+                class_modules: vec!["bt@app@main".into()],
+                ..Bootstrap::default()
+            },
         );
         assert!(
             src.contains("mode => run, start_compiler => false"),
@@ -582,38 +814,84 @@ mod tests {
         assert!(!src.contains("repl =>"), "{src}");
     }
 
-    // -- collect_project_modules --------------------------------------------
+    // -- archive contents ---------------------------------------------------
 
-    #[test]
-    fn test_collect_project_modules_empty_dir_returns_empty_vec() {
-        let dir = ScratchDir::new("empty");
-        let modules = collect_project_modules(&dir.path).expect("collect");
-        assert!(modules.is_empty());
-    }
-
-    #[test]
-    fn test_collect_project_modules_filters_and_sorts_bt_beams() {
-        let dir = ScratchDir::new("filter-sort");
-        for name in [
-            "bt@app@zebra.beam",
-            "bt@app@ant.beam",
-            "not_project.beam",
-            "readme.txt",
-        ] {
-            std::fs::write(dir.path.join(name).as_std_path(), b"").expect("write beam stub");
+    /// A staged app whose `ebin/` under `root` holds empty `files`.
+    fn app_with(root: &Utf8Path, name: &str, files: &[&str]) -> StagedApp {
+        let ebin = root.join(name).join("ebin");
+        std::fs::create_dir_all(&ebin).expect("mkdir ebin");
+        for file in files {
+            std::fs::write(ebin.join(file), b"").expect("write stub");
         }
-        let modules = collect_project_modules(&dir.path).expect("collect");
-        assert_eq!(modules, vec!["bt@app@ant", "bt@app@zebra"]);
+        StagedApp {
+            name: name.to_string(),
+            vsn: "0.1.0".to_string(),
+            source_ebins: vec![ebin],
+            declared_deps: Vec::new(),
+            source_priv: None,
+            native_beams: Vec::new(),
+        }
     }
 
     #[test]
-    fn test_collect_project_modules_rejects_invalid_module_name() {
-        let dir = ScratchDir::new("invalid-name");
+    fn test_class_modules_takes_every_package_and_not_the_stdlib() {
+        let dir = ScratchDir::new("class-modules");
+        let apps = [
+            app_with(&dir.path, "beamtalk_stdlib", &["bt@stdlib@list.beam"]),
+            app_with(&dir.path, "dep", &["bt@dep@thing.beam", "dep.app"]),
+            app_with(
+                &dir.path,
+                "app",
+                &[
+                    "bt@app@zebra.beam",
+                    "bt@app@ant.beam",
+                    "bt@app@ant.core",
+                    "app.app",
+                ],
+            ),
+        ];
+        let entries = archive_entries(&apps).expect("entries");
+        assert_eq!(
+            class_modules(&entries).expect("modules"),
+            ["bt@app@ant", "bt@app@zebra", "bt@dep@thing"]
+        );
+        let mut paths: Vec<_> = entries.iter().map(|e| e.archive_path.as_str()).collect();
+        paths.sort_unstable();
+        assert_eq!(
+            paths,
+            [
+                "app/ebin/app.app",
+                "app/ebin/bt@app@ant.beam",
+                "app/ebin/bt@app@zebra.beam",
+                "beamtalk_stdlib/ebin/bt@stdlib@list.beam",
+                "dep/ebin/bt@dep@thing.beam",
+                "dep/ebin/dep.app",
+            ]
+        );
+    }
+
+    /// An installed toolchain names one directory as both source ebins of
+    /// `beamtalk_stdlib`.
+    #[test]
+    fn test_archive_entries_lists_each_file_once() {
+        let dir = ScratchDir::new("same-ebin-twice");
+        let mut app = app_with(
+            &dir.path,
+            "beamtalk_stdlib",
+            &["bt@stdlib@list.beam", "beamtalk_stdlib.app"],
+        );
+        app.source_ebins.push(app.source_ebins[0].clone());
+        assert_eq!(archive_entries(&[app]).expect("entries").len(), 2);
+    }
+
+    #[test]
+    fn test_class_modules_rejects_invalid_module_name() {
         // A `bt@` file whose stripped name is not a valid Erlang atom (space,
         // deliberately malformed as if a build produced a stray artifact).
-        std::fs::write(dir.path.join("bt@bad name.beam").as_std_path(), b"")
-            .expect("write beam stub");
-        let err = collect_project_modules(&dir.path).unwrap_err();
+        let dir = ScratchDir::new("invalid-name");
+        let entries =
+            archive_entries(&[app_with(&dir.path, "app", &["bt@bad name.beam"])]).expect("entries");
+        let err = class_modules(&entries).unwrap_err();
         assert!(
             err.to_string().contains("invalid module name"),
             "got: {err}"
@@ -621,14 +899,142 @@ mod tests {
     }
 
     #[test]
-    fn test_collect_project_modules_missing_dir_errors() {
-        let dir = ScratchDir::new("missing-parent");
-        let missing = dir.path.join("does-not-exist");
-        let err = collect_project_modules(&missing).unwrap_err();
+    fn test_archive_entries_missing_ebin_errors() {
+        let dir = ScratchDir::new("missing-ebin");
+        let mut app = app_with(&dir.path, "app", &[]);
+        app.source_ebins = vec![dir.path.join("does-not-exist")];
+        let err = archive_entries(&[app]).unwrap_err();
         assert!(
-            err.to_string().contains("Failed to read project ebin"),
+            err.to_string().contains("Failed to read source ebin"),
             "got: {err}"
         );
+    }
+
+    /// Check the `priv/` of one app holding `files`: the error, if any.
+    fn priv_error(files: &[&str], options: &beamtalk_core::CompilerOptions) -> Option<String> {
+        let dir = ScratchDir::new("priv");
+        let app = app_with(&dir.path, "pkg", &[]);
+        std::fs::create_dir_all(dir.path.join("pkg/priv/sub")).expect("mkdir priv");
+        for file in files {
+            std::fs::write(dir.path.join("pkg/priv").join(file), b"").expect("write priv file");
+        }
+        check_priv_dirs(&[app], options)
+            .err()
+            .map(|e| e.to_string())
+    }
+
+    #[test]
+    fn test_priv_native_library_is_an_error_naming_package_and_files() {
+        let options = beamtalk_core::CompilerOptions::default();
+        for library in [
+            "nif.so",
+            "sub/libz.so.1",
+            "libz.so.1.2.13",
+            "nif.dll",
+            "nif.dylib",
+        ] {
+            let err = priv_error(&["data.txt", library], &options).expect("an error");
+            assert!(err.contains("  pkg:\n"), "got: {err}");
+            assert!(err.contains(library), "got: {err}");
+            assert!(!err.contains("data.txt"), "got: {err}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_priv_native_library_behind_a_directory_link_is_an_error() {
+        use std::os::unix::fs::symlink;
+
+        let dir = ScratchDir::new("priv-link");
+        let app = app_with(&dir.path, "pkg", &[]);
+        let (out, private) = (dir.path.join("pkg/out"), dir.path.join("pkg/priv"));
+        std::fs::create_dir_all(&out).expect("mkdir out");
+        std::fs::create_dir_all(&private).expect("mkdir priv");
+        std::fs::write(out.join("nif.so"), b"").expect("write nif.so");
+        symlink("../out", private.join("lib")).expect("link lib");
+        // A cycle ends the walk instead of repeating it.
+        symlink("../priv", out.join("back")).expect("link back");
+
+        let options = beamtalk_core::CompilerOptions::default();
+        let err = check_priv_dirs(&[app], &options).unwrap_err().to_string();
+        assert!(err.contains("priv/lib/nif.so"), "got: {err}");
+    }
+
+    /// A directory link that leaves the package is an error whatever it leads
+    /// to, and nothing behind it is read: one inside `priv/`, and a
+    /// dependency's `priv` itself.
+    #[cfg(unix)]
+    #[test]
+    fn test_priv_directory_link_out_of_the_package_is_an_error() {
+        use std::os::unix::fs::symlink;
+
+        let dir = ScratchDir::new("priv-outside");
+        std::fs::create_dir_all(dir.path.join("outside")).expect("mkdir outside");
+        std::fs::write(dir.path.join("outside/nif.so"), b"").expect("write nif.so");
+        let inner = app_with(&dir.path, "inner", &[]);
+        std::fs::create_dir_all(dir.path.join("inner/priv")).expect("mkdir priv");
+        symlink("../../outside", dir.path.join("inner/priv/data")).expect("link data");
+        let whole = app_with(&dir.path, "whole", &[]);
+        symlink("../outside", dir.path.join("whole/priv")).expect("link priv");
+
+        let options = beamtalk_core::CompilerOptions::default();
+        for (app, link) in [(inner, "inner/priv/data'"), (whole, "whole/priv'")] {
+            let err = check_priv_dirs(&[app], &options).unwrap_err().to_string();
+            assert!(err.contains(link), "got: {err}");
+            assert!(err.contains("is a symlink to"), "got: {err}");
+            assert!(!err.contains("nif.so"), "got: {err}");
+        }
+    }
+
+    #[test]
+    fn test_collect_files_stops_at_the_entry_limit() {
+        let dir = ScratchDir::new("priv-limit");
+        let private = dir.path.join("priv");
+        std::fs::create_dir_all(&private).expect("mkdir priv");
+        for file in ["a", "b", "c"] {
+            std::fs::write(private.join(file), b"").expect("write priv file");
+        }
+        let package = std::fs::canonicalize(&dir.path).expect("canonical package");
+        let walk = |entries| {
+            let mut files = Vec::new();
+            let mut budget = PrivBudget::with_limits(entries, 0);
+            collect_files(
+                &private,
+                &package,
+                &mut budget,
+                &mut files,
+                &mut HashSet::new(),
+            )
+            .map(|()| files.len())
+        };
+        assert_eq!(walk(3).expect("within the limit"), 3);
+        let err = walk(2).unwrap_err().to_string();
+        assert!(err.contains("reading priv/ stopped at"), "got: {err}");
+    }
+
+    #[test]
+    fn test_priv_other_files_fail_only_with_warnings_as_errors() {
+        let options = beamtalk_core::CompilerOptions::default();
+        let strict = beamtalk_core::CompilerOptions {
+            warnings_as_errors: true,
+            ..options.clone()
+        };
+        let files = ["cacerts.pem", "sub/nif.c", "page.so.html"];
+        assert_eq!(priv_error(&files, &options), None);
+        let err = priv_error(&files, &strict).expect("an error");
+        for file in files {
+            assert!(err.contains(file), "got: {err}");
+        }
+        assert_eq!(priv_error(&[], &strict), None, "an empty priv/");
+    }
+
+    #[test]
+    fn test_list_files_stops_after_ten() {
+        let files: Vec<Utf8PathBuf> = (0..12).map(|n| format!("{n:02}.pem").into()).collect();
+        let mut out = String::new();
+        list_files(&mut out, "pkg", &files);
+        assert!(out.contains("09.pem\n    … and 2 more\n"), "{out}");
+        assert!(!out.contains("10.pem"), "{out}");
     }
 
     // -- set_executable ------------------------------------------------------

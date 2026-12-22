@@ -873,6 +873,15 @@ shared helpers:
   same name), `with_class/2`, `snapshot_instances/1` + `stop_instances_since/1`
   (stop actors a suite spawned through the evaluator), `beamtalk_test_proc`.
 
+#### The constructor sweep (ADR 0167 §4)
+
+`beamtalk_constructor_sweep` (in `beamtalk_test_support`) runs every class-side constructor that the compiler lets run in the caller, each in a fresh process, and fails when one leaves that process with a link, a port, a monitor or an ETS table. The failure names the class and selector. It reads the constructors from what the classes published, so a new one is swept without a change. `beamtalk_constructor_sweep_tests` sweeps the stdlib (`just test-runtime`), and `just test-examples` sweeps each example package after its tests.
+
+- **`{left, ...}`**: the constructor creates something tied to its process. If it is an entry of the allow-list (`RESOURCE_FREE_FFI` in `class_process_ffi_validators.rs`) that is wrong, remove the entry.
+- **`no_arguments`**: the constructor takes an argument the sweep does not know. Add a representative one to `arguments/2`; it is never skipped.
+
+User code is covered by the development check that codegen adds to these constructors in a build without `--optimize` (`beamtalk_constructor_check`; tests: `beamtalk_constructor_check_tests`).
+
 ### 5a. Model tests (ADR 0162, BT-6423)
 
 A model test generates a list of commands from a state machine, runs it against the real

@@ -170,6 +170,7 @@ mod class_module_index_and_categorization;
 mod compile_method;
 mod compile_roundtrip_proptest;
 mod completion_and_native_types;
+mod constructor_check;
 mod deep_input_stack_safety;
 mod diagnostic_subject_wire;
 mod diagnostics_class_hierarchy;

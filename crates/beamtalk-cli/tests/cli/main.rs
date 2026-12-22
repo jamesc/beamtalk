@@ -30,6 +30,7 @@ mod cli_contract;
 mod cli_deps_outdated;
 mod cli_doc;
 mod cli_doctor;
+mod cli_escript;
 mod cli_flags;
 mod cli_fmt;
 mod cli_json_output;
