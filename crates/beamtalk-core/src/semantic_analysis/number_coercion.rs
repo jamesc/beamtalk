@@ -1,7 +1,8 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! ADR 0116: the one operator → reflected-selector table.
+//! ADR 0116: the one operator → reflected-selector table, and the one rule
+//! for the result type of a message between two numbers ([`NumberResult`]).
 //!
 //! **DDD Context:** Semantic Analysis
 //!
@@ -80,6 +81,39 @@ pub fn reflected_operator(op: &str) -> Option<ReflectedOperator> {
         .map(|(_, reflected)| *reflected)
 }
 
+/// How the result of a message between two numbers follows from the operands.
+///
+/// A declared return type cannot depend on the argument, so `Integer>>+` says
+/// `Integer` and `Number>>max:` says `Number` for every argument. This is the
+/// rule the type checker applies on top of those declarations (BT-6847).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NumberResult {
+    /// The result is computed from both operands (`+ - * /`): the declared
+    /// type, widened by the argument's. A `Float` operand makes it a `Float`,
+    /// and it is an `Integer` only when both are.
+    Widened,
+    /// The result *is* one of the operands (`min:`, `max:`): either's type.
+    OneOfOperands,
+}
+
+/// The messages `Number` builds on an ordering operator that answer one of
+/// their operands, next to the operator that decides which.
+const SELECTIONS: [(&str, &str); 2] = [("min:", "<"), ("max:", ">")];
+
+impl NumberResult {
+    /// The rule for `selector`, or `None` when its declared type stands.
+    #[must_use]
+    pub fn of(selector: &str) -> Option<Self> {
+        if OperatorFamily::of(selector) == Some(OperatorFamily::Arithmetic) {
+            Some(Self::Widened)
+        } else if SELECTIONS.iter().any(|(name, _)| *name == selector) {
+            Some(Self::OneOfOperands)
+        } else {
+            None
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,6 +145,28 @@ mod tests {
         for op in ["%", "**", "=:=", "==", "~=", ",", "at:", ""] {
             assert_eq!(reflected_operator(op), None, "operator {op:?}");
             assert_eq!(OperatorFamily::of(op), None, "operator {op:?}");
+        }
+    }
+
+    #[test]
+    fn number_result_covers_arithmetic_and_selections_only() {
+        for op in ["+", "-", "*", "/"] {
+            assert_eq!(NumberResult::of(op), Some(NumberResult::Widened), "{op}");
+        }
+        for (selector, decided_by) in SELECTIONS {
+            assert_eq!(
+                NumberResult::of(selector),
+                Some(NumberResult::OneOfOperands),
+                "{selector}"
+            );
+            assert_eq!(
+                OperatorFamily::of(decided_by),
+                Some(OperatorFamily::Ordering),
+                "{selector}"
+            );
+        }
+        for selector in ["<", "%", "**", "raisedTo:", "=:=", "abs", ""] {
+            assert_eq!(NumberResult::of(selector), None, "{selector}");
         }
     }
 }

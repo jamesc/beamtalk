@@ -2294,6 +2294,23 @@ Object subclass: Helper
         );
     }
 
+    // ADR 0168 § 5: `PendingCallUnanswered` takes the same path. Its cases are
+    // covered by `beamtalk-core`'s `pending_call_validators` unit tests.
+    #[test]
+    fn unanswered_pending_call_reaches_diagnostic_provider() {
+        let source = "Actor subclass: Asker\n  ask: a :: Actor =>\n    PendingCall send: #run to: a\n    nil";
+        let tokens = lex_with_eof(source);
+        let (module, parse_diags) = parse(tokens);
+        let diagnostics = compute_diagnostics(&module, parse_diags);
+
+        let finding = diagnostics
+            .iter()
+            .find(|d| d.category == Some(DiagnosticCategory::PendingCallUnanswered))
+            .unwrap_or_else(|| panic!("expected a finding, got: {diagnostics:?}"));
+        assert_eq!(finding.severity, Severity::Warning);
+        assert!(finding.message.contains("`Asker` is not a Server"));
+    }
+
     #[test]
     fn handle_info_with_catch_all_does_not_reach_diagnostic_provider() {
         let source = "Server subclass: Watcher\n  handleInfo: msg =>\n    msg match: [\n      {#tick, n} -> n;\n      _ -> nil\n    ]";

@@ -1,0 +1,28 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Version 3 of pending_reload_waiter.bt: a migration to a new shape.
+
+typed Server subclass: PendingReloadWaiter
+  shapeVersion: 2
+  state: call :: PendingCall | Nil = nil
+  state: got :: Dynamic = nil
+  state: migrated :: Boolean = false
+
+  class migrateFromV1: old :: Dictionary -> Dictionary =>
+    old at: #migrated put: true
+
+  start: worker :: Actor -> Nil =>
+    self.call := PendingCall send: #park to: worker
+    nil
+
+  got -> Dynamic => self.got
+
+  version -> Integer => 3
+
+  handleInfo: msg :: Object -> Nil =>
+    self.call isNil ifFalse: [
+      (self.call answerIn: msg)
+        ifNotNil: [:answer | self.got := {#v3, self.migrated, answer unwrap}]
+    ]
+    nil

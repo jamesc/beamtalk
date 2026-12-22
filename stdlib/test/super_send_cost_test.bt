@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // BT-6570: a `super` send in a Value class still answers and raises what it
-// did. The wall-clock check that it costs a small multiple of a self-send
-// (BT-6596) is in runtime/perf/super_send_bench, run by `just test-perf-smoke`.
-// Before the fix every
+// did. The check that it costs a small multiple of a self-send (BT-6596) is in
+// runtime/perf/super_send_bench, run by `just test-perf-smoke`. Before the fix every
 // `super` send resolved its class through the registry, the restart limit's
 // application env and two cache reads (~21x a self-send); its owner is now
 // memoised per (sending class, selector). The live invalidation cases (reload,

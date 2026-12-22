@@ -1336,6 +1336,7 @@ const KNOWN_TAGGED_BUILTINS: &[&str] = &[
     "ObjectStateChanged",
     "Package",
     "Parallel",
+    "PendingCall",
     "PersistentTerm",
     "ProcessDictionary",
     "ProcessNavigation",
@@ -2023,4 +2024,34 @@ fn builtin_union_chain_emits_the_dynamic_send_once() {
         "dynamic send should be bound once. Got:\n{code}"
     );
     super::assert_compiles_through_erlc("test", &code);
+}
+
+/// BT-6847: a send to the result of number arithmetic is guarded for the class
+/// the result really has. `i + f` was typed `Integer`, so its guard never
+/// matched and every such send took the dynamic fallback.
+#[test]
+fn number_result_receiver_is_guarded_for_its_real_class() {
+    let send_to = |receiver: &str| {
+        codegen(&format!(
+            "Object subclass: Caller\n  useIt: i :: Integer f: f :: Float =>\n    ({receiver}) frobnicate\n"
+        ))
+    };
+    let integer = "call 'bt@stdlib@integer':'dispatch'('frobnicate'";
+    let float = "call 'bt@stdlib@float':'dispatch'('frobnicate'";
+    for (receiver, has, lacks) in [
+        ("i + f", vec![float], vec![integer]),
+        ("f * i", vec![float], vec![integer]),
+        ("i + i", vec![integer], vec![float]),
+        ("i max: i", vec![integer], vec![float]),
+        ("i max: f", vec![integer, float], vec![]),
+    ] {
+        let code = send_to(receiver);
+        assert_has(receiver, &code, &has);
+        assert_lacks(receiver, &code, &lacks);
+        assert_has(
+            "the dynamic fallback stays",
+            &code,
+            &["beamtalk_message_dispatch':'send'("],
+        );
+    }
 }

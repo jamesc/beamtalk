@@ -5868,12 +5868,12 @@
       {
         "selector": "min:",
         "signature": "min: other",
-        "doc": "Return the smaller of the receiver and `other`.\n\n## Examples\n```beamtalk\n3 min: 7        // => 3\n10 min: 2       // => 2\n1.5 min: 3.0    // => 1.5\n```\nReturn type is `Number` because `other` may be any numeric type;\nif `other` is the smaller value, the result carries its runtime type."
+        "doc": "Return the smaller of the receiver and `other`.\n\n## Examples\n```beamtalk\n3 min: 7        // => 3\n10 min: 2       // => 2\n1.5 min: 3.0    // => 1.5\n```\nThe result is one of the two operands, and the type checker types it so:\n`Integer` for two Integers, `Integer | Float` for a mixed send, and\n`Number` when either operand is only known to be a `Number`."
       },
       {
         "selector": "max:",
         "signature": "max: other",
-        "doc": "Return the larger of the receiver and `other`.\n\n## Examples\n```beamtalk\n3 max: 7        // => 7\n10 max: 2       // => 10\n1.5 max: 3.0    // => 3.0\n```\nReturn type is `Number` because `other` may be any numeric type;\nif `other` is the larger value, the result carries its runtime type."
+        "doc": "Return the larger of the receiver and `other`.\n\n## Examples\n```beamtalk\n3 max: 7        // => 7\n10 max: 2       // => 10\n1.5 max: 3.0    // => 3.0\n```\nThe result is one of the two operands, and the type checker types it so:\n`Integer` for two Integers, `Integer | Float` for a mixed send, and\n`Number` when either operand is only known to be a `Number`."
       },
       {
         "selector": "reciprocal",
@@ -6243,6 +6243,55 @@
         "selector": "any:",
         "signature": "any: blocks",
         "doc": "Run each zero-argument block in `blocks` in its own process; return the\nfirst successful `Result`. Every still-running block is killed as soon\nas a winner is found. If every block fails, returns `Result error:`\nwrapping a `List` of the individual failure reasons, in input order.\n\nRaises `#type_error` if `blocks` is empty.\n\n**No overall timeout**: unlike `all:timeout:`, there is no `any:timeout:`\ntoday. If every block hangs (blocked I/O, an infinite loop, a deadlock),\nthis call blocks its caller forever — there is no escape. Give every\nblock its own internal deadline (e.g. via `Timer`) if it calls into\nanything that might not return.\n\n## Examples\n```beamtalk\n(Parallel any: #([1], [2])) isOk           // => true\n(Parallel any: #([1 / 0], [2 / 0])) isError // => true\n```",
+        "class_side": true
+      }
+    ],
+    "is_sealed": true,
+    "is_abstract": false
+  },
+  {
+    "name": "PendingCall",
+    "superclass": "Object",
+    "doc": "PendingCall — a send whose answer arrives as a message (ADR 0168).\n\nAn ordinary send keeps the sending actor inside its method until the answer\ncomes. For an answer that takes minutes, that stops the actor from serving\nanybody else, and it is killed if its class is reloaded twice meanwhile. A\n`PendingCall` sends the same request and returns at once. The answer comes to\n`handleInfo:`, so the sender must be a `Server`; a plain `Actor` ignores it.\n\n```beamtalk\ntyped Server subclass: Reviewer\n  state: agent :: Agent\n  state: call :: PendingCall | Nil = nil\n  state: outcome :: String = \"none\"\n\n  review: prompt :: String -> Nil =>\n    call := PendingCall send: #run: to: self.agent withArguments: #(prompt)\n    Timer send: {#tooSlow, call} to: self after: (Duration seconds: 600)\n    self.call := call\n    nil\n\n  handleInfo: msg :: Object -> Nil =>\n    call := self.call\n    call isNil ifTrue: [^nil]\n    (call answerIn: msg) match: [\n      Result ok: value -> self finish: \"done: {value}\";\n      Result error: e -> self finish: \"failed: {e message}\";\n      _ -> msg =:= {#tooSlow, call} ifTrue: [\n        call cancel\n        self finish: \"gave up: {call timeoutError hint}\"\n      ]\n    ]\n    nil\n\n  finish: outcome :: String -> Nil =>\n    self.call := nil\n    self.outcome := outcome\n    nil\n```\n\n- **No timeout of its own.** The call waits until it is answered or cancelled, or\n  the receiver dies. Use a `Timer`, as above. A receiver that a failed migration\n  has suspended never answers; the `hint` of `timeoutError` then says why.\n- **Failures arrive as answers**, also when the receiver was already dead.\n  `send:to:` raises only for a mistake in the call itself.\n- **Pass data, not blocks.** A block is code of the sender's class. After two\n  reloads of that class it can no longer be called.\n- **Only the process that made a call can use it.** `answerIn:` and `cancel`\n  raise `invalid_pending_call` in another process. At the REPL every entry runs in\n  a process of its own.\n- A supervisor that restarts the sender gives it a fresh state without the call.\n  The old answer is dropped, but the receiver may still do the work.\n- The answer is hidden in the crash log of every actor. The call holds no\n  arguments, so nothing of the sender shows them.\n\n`PendingCall send:` takes a selector. `Timer send:to:after:` takes any message.\n\n`PendingCall` is a `sealed typed Object subclass`: a runtime-made handle, like\n`ReplyTo`.",
+    "methods": [
+      "answerIn:",
+      "cancel",
+      "timeoutError",
+      "printString",
+      "send:to:",
+      "send:to:withArguments:"
+    ],
+    "method_details": [
+      {
+        "selector": "answerIn:",
+        "signature": "answerIn: msg",
+        "doc": "The answer in the message `msg`, or `nil` if `msg` is about something else.\n\n`Result ok:` holds the value. `Result error:` holds the exception an ordinary\nsend would have raised: the receiver's own error, `does_not_understand`,\n`actor_dead`, `no_such_process` or `node_down`.\n\n## Examples\n```beamtalk\n(PendingCall send: #increment to: Counter spawn) answerIn: #tick    // => nil\n```"
+      },
+      {
+        "selector": "cancel",
+        "signature": "cancel",
+        "doc": "Stop waiting for the answer. `true` if the call was still waiting, `false` if\nits answer had already arrived or it was cancelled before.\n\nAfter this no message of the call reaches `handleInfo:`. The receiver is not\ntold and may still do the work.\n\n## Examples\n```beamtalk\n[:call | call cancel. call cancel] value: (PendingCall send: #increment to: Counter spawn)    // => false\n```"
+      },
+      {
+        "selector": "timeoutError",
+        "signature": "timeoutError",
+        "doc": "The `timeout` error an ordinary send to this receiver would raise now, for the\nmessage of a call that took too long. If a failed migration has suspended the\nreceiver, its `hint` says so.\n\nAsks the receiver's node for 200 ms at most. Does not cancel the call.\n\n## Examples\n```beamtalk\ncall := PendingCall send: #increment to: Counter spawn\ncall timeoutError kind    // => #timeout\n```"
+      },
+      {
+        "selector": "printString",
+        "signature": "printString",
+        "doc": "Names the selector, never the arguments.\n\n## Examples\n```beamtalk\n(PendingCall send: #increment to: Counter spawn) printString    // => \"PendingCall(#increment)\"\n```"
+      },
+      {
+        "selector": "send:to:",
+        "signature": "send: sel to: actor",
+        "doc": "Send the unary message `sel` to `actor` and return at once.\n\nSame as `send:to:withArguments:` with an empty list.\n\n## Examples\n```beamtalk\nc := Counter spawn\ncall := PendingCall send: #increment to: c\ncall class      // => PendingCall\nc count         // => 1\n```",
+        "class_side": true
+      },
+      {
+        "selector": "send:to:withArguments:",
+        "signature": "send: sel to: actor withArguments: args",
+        "doc": "Send `sel` with the arguments `args` to `actor` and return at once.\n\n`actor` is any actor: a compiled or `native:` one, one with a name, or one on\nanother node.\n\nRaises only for a mistake in the call itself: `actor` is not an actor\n(`type_error`) or is the sender (`invalid_pending_call`, use `self foo!`); an\nargument can't go to another node (`not_serialisable`); `sel` is answered in\nthe caller, such as `stop`, `pid` or `monitor` (`unsupported_operation`).\n\n## Examples\n```beamtalk\n// inside a Server method\nself.call := PendingCall send: #run: to: self.agent withArguments: #(prompt)\n```",
         "class_side": true
       }
     ],

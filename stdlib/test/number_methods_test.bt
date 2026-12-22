@@ -189,3 +189,21 @@ TestCase subclass: NumberMethodsTest
     self deny: 5 isFloat
     self assert: 5.0 isFloat
     self deny: 5.0 isInteger
+
+  // BT-6847: a mixed send answers a Float, and what is sent to the result
+  // reaches Float's method, through a typed operand or an untyped one.
+  testMixedArithmeticResultAnswersAsFloat =>
+    half := 0.5
+    self assert: (3 + half) class equals: Float
+    self assert: (3 - half) asString equals: "2.5"
+    self assert: (3 * half) rounded equals: 2
+    self assert: "{3 + half}" equals: "3.5"
+    self assert: (self sum: 3 with: half) equals: "3.5 3.5"
+    self assert: (self sum: 3 with: 4) equals: "7 7"
+    self assert: (self largest: 3 or: 3.5) equals: "3.5"
+    self assert: (self largest: 4 or: 3.5) equals: "4"
+
+  sum: i :: Integer with: x :: Number -> String =>
+    "{i + x} " ++ (i + x) printString
+
+  largest: i :: Integer or: f :: Float -> String => (i max: f) printString
