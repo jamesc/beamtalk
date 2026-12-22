@@ -136,6 +136,10 @@ jobs:
       # beamtalk-exec (or the manifests it builds from) changed:
       # check-exec-windows cross-checks it for Windows (BT-5057).
       exec: ${{ steps.filter.outputs.exec }}
+      # Code whose behaviour depends on the operating system, or its tests:
+      # test-macos-os runs (BT-6871). On a push to main too it follows the diff,
+      # unlike the other gates, so that a macOS runner is taken only when needed.
+      os_dependent: ${{ steps.filter.outputs.os_dependent }}
       # The VS Code extension, or something its tests read from outside
       # editors/vscode (BT-5033): test-vscode runs.
       vscode: ${{ steps.filter.outputs.vscode }}
@@ -180,6 +184,8 @@ jobs:
           # The queue entry's base: main's head. The test commit contains every
           # entry ahead of this one, so base..HEAD is the combined change.
           QUEUE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          # main's head before the push: before..HEAD is what the push changed.
+          PUSH_BASE_SHA: ${{ github.event.before }}
         run: |
           case "$EVENT_NAME" in
             pull_request) ;;
@@ -205,11 +211,20 @@ jobs:
                   if printf '%s\n' "$queue_changed" | scripts/ci/corpus-gate.sh; then corpus=true; else corpus=false; fi
                 fi
               fi
+              # BT-6871: macOS runners are few, so a push to main takes one only
+              # if it changed OS-dependent code. Fail closed, as above.
+              os_dependent=true
+              if [ "$EVENT_NAME" = push ]; then
+                if git fetch --depth=1 origin "$PUSH_BASE_SHA" &&
+                   pushed="$(git diff --name-only --no-renames "$PUSH_BASE_SHA" HEAD)"; then
+                  os_dependent="$(printf '%s\n' "$pushed" | python3 scripts/ci/bt-ci ci-table match os_dependent)" || os_dependent=true
+                fi
+              fi
               {
                 echo "code=true"
                 echo "corpus=$corpus"
-                # Every other path gate is true; the three that differ by event are set here.
-                python3 scripts/ci/bt-ci ci-table gates --all --set desktop=false --set "otp_window=$otp_window" --set "erlang_order=$erlang_order"
+                # Every other path gate is true; the four that differ by event are set here.
+                python3 scripts/ci/bt-ci ci-table gates --all --set desktop=false --set "otp_window=$otp_window" --set "erlang_order=$erlang_order" --set "os_dependent=$os_dependent"
               } >> "$GITHUB_OUTPUT"
               exit 0
               ;;
@@ -850,6 +865,33 @@ jobs:
       - name: Compare snapshot-only with full, and with the relocated worktree
         run: just core-diff-compare-ci
 
+  # ─── The OS-dependent tests on macOS (BT-6871) ─────────────────────────
+  # Everything else here runs on Linux only, so a macOS-only failure in file,
+  # subprocess, console or path behaviour first showed in the nightly
+  # (BT-6852). This runs that part, and only when `[gate.os_dependent]` of
+  # scripts/ci/ci-table.toml matches. It is a job here, not a call of
+  # platform-checks.yml, because `ci-ok` can only wait for jobs of this
+  # workflow and that file's checks are opt-in. It builds for itself (the
+  # `build` job's artifacts are Linux ones) on the image nightly.yml's `macos`
+  # job uses, and saves its caches from main like every other job.
+  test-macos-os:
+    needs: changes
+    if: needs.changes.outputs.os_dependent == 'true'
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Beamtalk toolchain
+        uses: ./.github/actions/setup-beamtalk
+        with:
+          erlang-cache: 'true'
+
+      - name: OS-dependent tests (EUnit, BUnit, beamtalk-exec)
+        run: just test-os-dependent
+
   # ─── OTP support-window matrix (ADR 0125 §3.1, BT-3572) ────────────────
   # otp-support.toml is the single declared source of the OTP support
   # window; this job is the only place ci.yml turns it into GitHub Actions
@@ -1145,7 +1187,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: ${{ always() }}
-    needs: [changes, docs-checks, lint, build, test-rust, test-vscode, test-desktop, check-release-build, check-exec-windows, core-diff-snapshot-only, core-diff-full, core-diff-relocated, core-diff-modes, test-corpus, otp-matrix, test-beam, test-runtime, test-runtime-order, test-dialyzer, test-integration-a, test-integration-b]
+    needs: [changes, docs-checks, lint, build, test-rust, test-vscode, test-desktop, test-macos-os, check-release-build, check-exec-windows, core-diff-snapshot-only, core-diff-full, core-diff-relocated, core-diff-modes, test-corpus, otp-matrix, test-beam, test-runtime, test-runtime-order, test-dialyzer, test-integration-a, test-integration-b]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -2136,6 +2136,19 @@ in `test-rust` and `test-runtime` on every PR, TypeScript in `test-vscode`.
 Coverage is not on the PR path at all: see § Code Coverage (`coverage.yml`,
 nightly).
 
+### The OS-dependent tests on macOS (BT-6871)
+
+`ci.yml`'s `test-macos-os` job runs `just test-os-dependent` on `macos-15`: all the
+stdlib EUnit modules, the path-sensitive and exec-port EUnit modules, the BUnit suite
+and `beamtalk-exec`'s tests. It runs on a pull request, and on a push to `main`, that
+changes a path of `[gate.os_dependent]` in `scripts/ci/ci-table.toml` (files,
+subprocesses, console, paths, the exec helper, and their tests). A failure makes
+`ci-ok` fail; a skip does not. When you add code whose behaviour depends on the
+operating system under a name the patterns do not match, add the pattern.
+
+It does not run on Windows. There, the same tests run nightly, and on a PR with
+`ci:all-platforms` only the Rust tests and the path-sensitive EUnit modules run.
+
 ### macOS and Windows checks, defined once (BT-6051)
 
 `platform-checks.yml` (a reusable workflow) holds the macOS and Windows build, platform
