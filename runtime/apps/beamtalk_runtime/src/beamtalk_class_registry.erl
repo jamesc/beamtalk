@@ -72,6 +72,7 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     class_name_for_pid/1,
     forget_class_pids/2,
     forget_dead_incarnations/1,
+    forget_renames_to/1,
     dead_pids_named/1,
     move_class_pids/3,
     mark_renaming/2,
