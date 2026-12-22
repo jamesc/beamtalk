@@ -45,7 +45,18 @@ So an allow-list is the one to use. Both lists are specific to this agent: they 
 | And `strictMcpConfig: true` | All three |
 | And `settingSources: []` | None |
 
-One run each. So for this agent `settingSources: []` is the setting to use, since it also keeps out the project's MCP servers (section 4). Plug-ins were not tried.
+One run each. The same was tried with the person's own configuration, in an empty `HOME` with hooks in `.claude/settings.json` and an MCP server in `.claude.json`:
+
+| Started with | The person's hooks | The person's MCP server |
+|---|---|---|
+| The allow-list only | Ran | Started |
+| And `strictMcpConfig: true` | Ran | Not started |
+| And `settingSources: []` | Did not run | Not started |
+| And both | Did not run | Not started |
+
+One run each. So for this agent `settingSources: []` is the setting that matters, and `strictMcpConfig: true` beside it costs nothing. Plug-ins were not tried. The setting may also keep the project's `CLAUDE.md` from loading; a run meant to show that was inconclusive.
+
+**What it can still read.** In both of 2 runs with the allow-list it read a file outside the project and asked nothing. Its `Read` tool refused `/proc/<pid>/environ`; `Grep` was not tried on it.
 
 This does not contain the agent, as Decision 3 says: `File writeAll:contents:` through `evaluate` wrote a file in the project.
 

@@ -91,7 +91,7 @@ browser ──HTTPS──▶ front (LiveView) ──distribution──▶ worksp
 
 - **Why not separate "edit code" and "run code"?** An edited method runs when the next message arrives, and `load-source` does both. A setting that allows one and not the other would promise a difference that does not exist. The *question* still says which it is: "change `Account withdraw:`?" or "run `alice withdraw: 50`?"
 - **`execute` stays valid** in a grant and means `change` and `save`, so existing clients and ADR 0091's Owner role are unchanged. The facade in `BtAttach.Facade` adopts the new classes; `facade_parity_test.exs` already fails if it differs from the table.
-- **Autoflush writes only the edits of connections that hold `save`.** Today it is one setting for the workspace and flushes *every* pending entry whenever any edit lands, so a person's edit would write the agent's unsaved ones. An entry made without `save` waits for an explicit save, and so does any later entry on the same class or on a subclass of it. That covers an edit of the same method, a method that uses a field the waiting entry added, and a new subclass of a class that is not on disk yet. It holds back some edits that could have been written, which is better than a file that does not compile. The Changes view says what an entry waits for. If the waiting entry can never be written (`flushable: false`), an explicit save leaves out the entries that wait for it and says why. This holds back a hosted agent, whose token never has `save`. An agent in another program connects with everything unless its owner sets the new option of `beamtalk-mcp`, so with autoflush on its edits are written as they are today.
+- **Autoflush stops while an entry made without `save` is waiting.** Today it is one setting for the workspace and flushes *every* pending entry whenever any edit lands, so a person's edit would write the agent's unsaved ones. Instead, autoflush writes nothing from the first such entry on, until an explicit save or until the waiting entries are undone. The Changes view says that it has stopped and why. Writing only the edits that do not depend on a waiting one was considered and dropped: a rename rewrites files of unrelated classes, and any class may use a field, selector or class that is not on disk yet, so working out the dependencies would be guesswork with broken files as the price. An explicit save writes the entries in the order they were made. Today a flush refuses a rename and an ordinary edit of the same file in one batch (`mixed_rename_and_ordinary_edit`), so Phase 2a has to lift that. An entry that can never be written (`flushable: false`) is reported by the save and does not keep autoflush stopped after it. This holds back a hosted agent, whose token never has `save`. An agent in another program connects with everything unless its owner sets the new option of `beamtalk-mcp`, so with autoflush on its edits are written as they are today.
 - **MCP tools that read or edit through `eval` move to structured operations** (`list_changes`, `dirty_methods`, `try_method`, the package and documentation tools, and others). Until they do, a read would raise a question and an edit would be recorded as a person's.
 
 **The front fixes the agent's grant, not the agent.** *(provisional)* The front registers a token with the workspace over distribution, bound to a grant, a person and the current turn. `beamtalk-mcp` presents the token in place of the cookie. The workspace takes author, person and turn from the token, never from parameters. Between turns the token allows `read` only. The workspace forgets tokens when it restarts, and the front registers them again.
@@ -103,7 +103,7 @@ An approval for one operation is tied to that operation and its target, is used 
 **This is consent, not a wall.** ADR 0091 refused a role between Owner and Observer because it would be "a name that *sounds* like containment without providing any". The same is true here, and the classes exist to ask useful questions, not to contain anyone:
 
 - an agent allowed to `change` can evaluate code that writes files directly, or `Workspace changes clear`, which erases the record of its own edits;
-- an agent with its own shell runs under the same OS account and can read the workspace's cookie file.
+- the agent runs under the same OS account. Its reading tools alone can open files outside the project without a question (the trial saw this), so the workspace's cookie file is in reach, and with a shell so is everything else the account can read, including the front's environment.
 
 The screen says this in plain words and never presents "Only you save to disk" as a guarantee.
 
@@ -118,7 +118,7 @@ For a connection that uses a token, the hint says that the person has been asked
 
 ### 4. Every edit belongs to someone and to a turn, and stays off disk until saved
 
-**Edits stay in the running system until the person saves, whoever made them.** This revises ADR 0082 Amendment 1, which made the LiveView cockpit "git-first": a person's edit goes straight to the file, the list of changes shrinks to an indicator, and only agents work with unsaved edits. The amendment split the two by surface. In this design they share one, and one list in which some rows are already on disk and others are not would be hard to trust. The code never made git-first the default: autoflush is one workspace setting, off unless someone turns it on, and the cockpit has a Changes list with a save control. So this brings the record in line with the code more than it changes behaviour. `Workspace autoflush: true` remains; it then writes the person's edits and leaves a hosted agent's unsaved. MCP from other programs is unchanged.
+**Edits stay in the running system until the person saves, whoever made them.** This revises ADR 0082 Amendment 1, which made the LiveView cockpit "git-first": a person's edit goes straight to the file, the list of changes shrinks to an indicator, and only agents work with unsaved edits. The amendment split the two by surface. In this design they share one, and one list in which some rows are already on disk and others are not would be hard to trust. The code never made git-first the default: autoflush is one workspace setting, off unless someone turns it on, and the cockpit has a Changes list with a save control. So this brings the record in line with the code more than it changes behaviour. `Workspace autoflush: true` remains; it then writes the person's edits as they are made, except while a hosted agent's edits are waiting. MCP from other programs is unchanged.
 
 Three operations are not ChangeLog edits and write at once: `save-native-source`, `save-section` and `git-revert-file`. They are all `save`, so a hosted agent cannot use them, which also means it cannot change native Erlang. For the person, they appear under Git and not in Changes, and undoing a set does not touch them.
 
@@ -136,7 +136,7 @@ What is added is undoing a **set of entries** in one step: a Beamtalk message fi
 | The agent edited a method several times | Restores the body from before the first of them |
 | Someone edited the method after the agent | Leaves that method alone and says so |
 | The set created, removed or renamed something | Reverses that too, unless someone has edited inside it since; then leaves it and says so |
-| The set redefined an existing class, such as adding a field | Restores the earlier definition, once BT-6905 has settled what happens to later edits and to the values in live objects. Until then it refuses the whole set and names the class |
+| The set redefined an existing class, such as adding a field | Restores the earlier definition. BT-6905 settles what happens to later edits and to the values in live objects |
 | The edits were saved, all or some | Refuses the whole set, names the saved ones and points to Git; the unsaved ones can still be undone one by one |
 | The turn is still running | Refuses until it is stopped |
 | The workspace restarted | Unsaved edits are already gone; nothing to undo |
@@ -288,7 +288,7 @@ Simpler, and as honest about containment. Rejected because withholding saving is
 
 ### Negative
 - **The permission questions can be mistaken for a sandbox.** They are not one.
-- **Code and live values go to the agent's model provider.** Only fields a class declares secret are redacted.
+- **Code and live values go to the agent's model provider**, and so does any file the agent reads, inside the project or not. Only fields a class declares secret are redacted. On a shared server, the front should run under an account that holds nothing else of value.
 - **A running system contains text other people wrote.** An agent that reads it can be misled by it (prompt injection), and may hold `change` when it is.
 - **The front is already the most sensitive program** (`docs/security/threat-model.md`), and now it starts third-party programs. The threat model must be updated before Phase 3 ships.
 - We depend on a young protocol with a second version in preview, and on agents we do not control.
@@ -296,7 +296,7 @@ Simpler, and as honest about containment. Rejected because withholding saving is
 - The front's packages grow: `beamtalk-exec` and `beamtalk-mcp` are not in its Docker image today, and neither is any agent.
 - Two screens exist until the switch. If the list in Decision 8 is not kept to, both stay.
 - Fewer things are visible at once than today.
-- People who turned autoflush on will find that a hosted agent's edits still wait for a save, and so do their own edits on top of them.
+- People who turned autoflush on will find that a hosted agent's edits wait for a save, and that their own wait too until those are saved or undone.
 
 ### Neutral
 - ADR 0091's roles stay.
@@ -309,7 +309,7 @@ Simpler, and as honest about containment. Rejected because withholding saving is
 |---|---|---|---|---|
 | **0. Trial** | One agent, one conversation, `beamtalk-mcp`, the bank example. Answers the five questions. On a branch, never merged; findings go in the evidence file. | LiveView | None kept | M |
 | **1. Code view** | `/next` with Code, Objects and Changes, no agent. Decision 7. Undo in Changes waits for BT-6898, and is not offered for a redefined class until BT-6905. | LiveView, colour fixture | LiveView suite, grammar tests | L |
-| **2a. Access and edits** | Split `execute`; an access option in `beamtalk-mcp`, and its whole connection marked as an agent's; MCP tools off `eval`; refuse out-of-date edits; no autoflush of entries made without `save`. | Op table, workspace, MCP, facade, protocol and parity docs | EUnit, facade parity, MCP, REPL protocol | L |
+| **2a. Access and edits** | Split `execute`; an access option in `beamtalk-mcp`, and its whole connection marked as an agent's; MCP tools off `eval`; refuse out-of-date edits; autoflush stops while entries made without `save` wait; one save can write a rename and other edits of the same file. | Op table, workspace, MCP, facade, protocol and parity docs | EUnit, facade parity, MCP, REPL protocol | L |
 | **2b. Undo a set** | Undo a set of ChangeLog entries by the rules in Decision 4. BT-6898 and BT-6905 are fixed first. | Workspace, stdlib, facade | EUnit, BUnit, MCP | M |
 | **2c. Turns** | Token, asking, turn and person on ChangeLog entries, undo a turn. | Workspace, MCP, facade | EUnit, BUnit, MCP | L |
 | **3a. Hosting** | The agent process, approval questions, conversation store, threat model. | LiveView, desktop, `beamtalk-exec`, packaging | LiveView suite with a fake agent | L |
@@ -321,7 +321,7 @@ Phases 1, 2a and 2b do not depend on the trial. **Phase 2c does**, because the t
 
 ## Migration Path
 
-- **People using the IDE:** nothing changes until the switch. `/next` is opt-in. Nothing changes for a workspace that never turned autoflush on, which is the default. Where it is on, a person's edits still go to disk, as do those of an agent in another program. A hosted agent's wait.
+- **People using the IDE:** nothing changes until the switch. `/next` is opt-in. Nothing changes for a workspace that never turned autoflush on, which is the default. Where it is on, a person's edits still go to disk, as do those of an agent in another program. A hosted agent's wait, and everything made after them waits too.
 - **Protocol clients:** a grant of `execute` keeps its meaning. A client that reads access classes from the operation table must accept `change` and `save`; the protocol documentation and its generated table change in the same commit.
 - **ChangeLogs on disk:** entries without a turn or person stay valid and show as "unknown".
 
