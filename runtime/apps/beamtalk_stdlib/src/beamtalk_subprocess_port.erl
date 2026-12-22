@@ -18,6 +18,7 @@ other while keeping both DRY.
 * `split_lines/1` — split binary on newlines, return {Lines, Remainder}
 * `flush_and_collect/2` — prepend pending fragment, split on newlines
 * `bt_array_to_list/4` — coerce Beamtalk Array to Erlang list
+* `validate_config/3` — validate a `spawnWith:` config (both classes)
 * `normalize_args/4`, `normalize_env/4` — validate text args/env and unwrap to bytes
   (the raising form both classes use; `Hint` is the error hint, or `undefined`)
 * `enter_call/1` — the `handle_call` prelude (clear the author, restore the context)
@@ -34,17 +35,29 @@ other while keeping both DRY.
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
-%% How long a clean-environment spawn waits for the exec binary to accept it.
--define(SPAWN_ACCEPT_TIMEOUT_MS, 5000).
+%% How long a start waits for the exec binary's answer.
+-define(START_TIMEOUT_MS, 5000).
+
+-type start() :: #{executable := binary(), dir => binary(), _ => _}.
+
+-type config() :: #{
+    executable := binary(),
+    args := [binary()],
+    env => #{binary() => binary()},
+    clean_env => #{binary() => binary()},
+    dir => binary()
+}.
+-export_type([config/0]).
 
 -export([
     flush_and_collect/2,
     bt_array_to_list/4,
+    validate_config/3,
     normalize_args/4,
     normalize_env/4,
-    confirm_spawn/4,
-    confirm_spawn/5,
-    confirm_spawn_unless_down/5,
+    confirm_start/4,
+    confirm_start/5,
+    confirm_start_unless_down/5,
     enter_call/1,
     unknown_call_meta/1,
     handle_write_line/4,
@@ -154,77 +167,163 @@ normalize_env(Class, Env, Selector, Hint) when is_map(Env) ->
     ]).
 
 %%% ============================================================================
+%%% Config validation
+%%% ============================================================================
+
+-doc """
+Validate and normalize a `spawnWith:` config map, for both subprocess classes.
+
+Coerces Beamtalk Arrays to Erlang lists, strips $beamtalk_class from env,
+unwraps text to bytes and answers only `executable`, `args`, `env` or
+`clean_env`, and `dir`. `CleanKey` is the key the class reads the clean
+environment from. A missing or ill-typed key, or both `env` and `CleanKey`,
+raises a `type_error` whose hint names it.
+""".
+-spec validate_config(atom(), cleanEnv | clean_env, term()) -> config() | no_return().
+validate_config(Class, CleanKey, Config) when is_map(Config) ->
+    Executable =
+        case maps:get(executable, Config, undefined) of
+            undefined -> config_error(Class, <<"Missing required config key: executable">>);
+            Exe -> config_text(Class, Exe, executable, <<"must be a String">>)
+        end,
+    RawArgs = bt_array_to_list(
+        Class,
+        maps:get(args, Config, []),
+        'spawnWith:',
+        config_hint(args, <<"must be a List or Array">>)
+    ),
+    Args = normalize_args(
+        Class, RawArgs, 'spawnWith:', config_hint(args, <<"must be a List of Strings">>)
+    ),
+    Base = #{executable => Executable, args => Args},
+    WithEnv =
+        case Config of
+            #{env := _, CleanKey := _} ->
+                Name = atom_to_binary(CleanKey, utf8),
+                config_error(Class, <<"Give config key env or ", Name/binary, ", not both">>);
+            #{CleanKey := CleanEnv} ->
+                Base#{clean_env => config_env(Class, CleanEnv, CleanKey)};
+            #{env := Env} ->
+                Base#{env => config_env(Class, Env, env)};
+            _ ->
+                Base
+        end,
+    case maps:get(dir, Config, undefined) of
+        undefined -> WithEnv;
+        Dir -> WithEnv#{dir => config_text(Class, Dir, dir, <<"must be a String">>)}
+    end;
+validate_config(Class, _CleanKey, _Other) ->
+    config_error(Class, config_hint(config, <<"must be a Dictionary">>)).
+
+config_env(Class, Env, Key) when is_map(Env) ->
+    normalize_env(
+        Class,
+        maps:without([?BT_CLASS_TAG_KEY], Env),
+        'spawnWith:',
+        config_hint(Key, <<"must be a Dictionary of Strings">>)
+    );
+config_env(Class, _Other, Key) ->
+    config_error(Class, config_hint(Key, <<"must be a Dictionary">>)).
+
+%% BT-4173: paths arrive tagged from Beamtalk — unwrap to bytes.
+config_text(Class, Value, Key, Expectation) ->
+    beamtalk_text:unwrap_or_raise(Value, Class, 'spawnWith:', config_hint(Key, Expectation)).
+
+-spec config_hint(atom(), binary()) -> binary().
+config_hint(Key, Expectation) ->
+    <<"Config key ", (atom_to_binary(Key, utf8))/binary, " ", Expectation/binary>>.
+
+-spec config_error(atom(), binary()) -> no_return().
+config_error(Class, Hint) ->
+    beamtalk_error:raise_type_error(Class, 'spawnWith:', Hint).
+
+%%% ============================================================================
 %%% Shared gen_server steps
 %%% ============================================================================
 
 -doc """
-After `beamtalk_exec_port:spawn_child/5`, make sure the exec binary understood
-a clean-environment spawn (BT-6730). A plain spawn needs no answer.
+After `beamtalk_exec_port:start_child/5`, wait for the binary to say whether
+the program started (BT-6882, BT-6730).
 
-A `spawn_clean` is acknowledged with `spawn_accepted` before anything else; a
-binary too old to know the command refuses it instead, and starts nothing.
-Either way no other event is consumed. Call it from the process that owns
-`Port`.
+`Start` holds the `executable` and, when one was given, the `dir`, which the
+error names; it holds no argument and no environment. A program that did not
+start is a `runtime_error` whose details are `program` and `reason`
+(`not_found`, `not_executable`, `bad_directory` or `failed`). So are a binary
+that exits without answering (BT-6883), one too old to know `start`, and one
+that does not answer in time. No event of the child is consumed. Call it from
+the process that owns `Port`. The error's selector is `spawnWith:`; a
+constructor with another name renames it.
 """.
--spec confirm_spawn(atom(), port(), non_neg_integer(), map()) ->
+-spec confirm_start(atom(), port(), non_neg_integer(), start()) ->
     ok | {error, #beamtalk_error{}}.
-confirm_spawn(Class, Port, ChildId, Options) ->
-    confirm_spawn(Class, Port, ChildId, Options, ?SPAWN_ACCEPT_TIMEOUT_MS).
+confirm_start(Class, Port, ChildId, Start) ->
+    confirm_start(Class, Port, ChildId, Start, ?START_TIMEOUT_MS).
 
--doc "`confirm_spawn/4` with the time to wait for the answer.".
--spec confirm_spawn(atom(), port(), non_neg_integer(), map(), timeout()) ->
+-doc "`confirm_start/4` with the time to wait for the answer.".
+-spec confirm_start(atom(), port(), non_neg_integer(), start(), timeout()) ->
     ok | {error, #beamtalk_error{}}.
-confirm_spawn(Class, Port, ChildId, Options, Timeout) ->
+confirm_start(Class, Port, ChildId, Start, Timeout) ->
     %% `none` matches no `'DOWN'`, so this never answers `opener_down`.
-    case await_spawn(Class, Port, ChildId, Options, none, Timeout) of
+    case await_start(Class, Port, ChildId, Start, none, Timeout) of
         {error, #beamtalk_error{}} = Refused -> Refused;
         ok -> ok
     end.
 
 -doc """
-`confirm_spawn/4` that gives up with `{error, opener_down}` when the monitor
-`MRef`, on whoever waits for this spawn, fires first (BT-6788). `MRef = none`
-watches nobody. A plain spawn waits for nothing, so its `'DOWN'` is left in the
-mailbox for the owner.
+`confirm_start/4` that gives up with `{error, opener_down}` when the monitor
+`MRef`, on whoever waits for this start, fires first (BT-6788). `MRef = none`
+watches nobody.
 """.
--spec confirm_spawn_unless_down(
-    atom(), port(), non_neg_integer(), map(), reference() | none
+-spec confirm_start_unless_down(
+    atom(), port(), non_neg_integer(), start(), reference() | none
 ) ->
     ok | {error, #beamtalk_error{} | opener_down}.
-confirm_spawn_unless_down(Class, Port, ChildId, Options, MRef) ->
-    await_spawn(Class, Port, ChildId, Options, MRef, ?SPAWN_ACCEPT_TIMEOUT_MS).
+confirm_start_unless_down(Class, Port, ChildId, Start, MRef) ->
+    await_start(Class, Port, ChildId, Start, MRef, ?START_TIMEOUT_MS).
 
-await_spawn(Class, Port, ChildId, #{clean_env := _}, MRef, Timeout) ->
+await_start(Class, Port, ChildId, Start, MRef, Timeout) ->
     receive
         {'DOWN', MRef, process, _, _} ->
             {error, opener_down};
         {Port, {data, Packet}} ->
             case erlang:binary_to_term(Packet, [safe]) of
-                {spawn_accepted, ChildId} ->
+                {started, ChildId} ->
                     ok;
-                {error, ChildId, spawn_clean, _Reason} ->
-                    spawn_refused(
-                        Class,
-                        <<"beamtalk-exec is out of date: it cannot start a clean environment">>
+                {start_failed, ChildId, Why, Reason} ->
+                    start_failed(Class, Start, Why, Reason);
+                {error, ChildId, start, _Reason} ->
+                    start_refused(
+                        Class, <<"beamtalk-exec is out of date: it cannot start a program">>
                     );
                 _Other ->
-                    spawn_refused(Class, <<"beamtalk-exec gave an unexpected answer">>)
+                    start_refused(Class, <<"beamtalk-exec gave an unexpected answer">>)
             end;
         {Port, {exit_status, _Status}} ->
-            spawn_refused(Class, <<"beamtalk-exec exited before starting the process">>)
+            start_refused(Class, <<"beamtalk-exec exited before starting the process">>)
     after Timeout ->
-        spawn_refused(Class, <<"beamtalk-exec did not answer">>)
-    end;
-await_spawn(_Class, _Port, _ChildId, _Options, _MRef, _Timeout) ->
-    ok.
+        start_refused(Class, <<"beamtalk-exec did not answer">>)
+    end.
 
-spawn_refused(Class, Message) ->
-    Selector =
-        case Class of
-            'Subprocess' -> 'open:args:cleanEnv:dir:';
-            'ReactiveSubprocess' -> 'open:args:cleanEnv:dir:notify:'
+start_failed(Class, #{executable := Program} = Start, Why, Reason) ->
+    What =
+        case Why of
+            not_found ->
+                <<"program not found">>;
+            not_executable ->
+                <<"not executable">>;
+            bad_directory ->
+                Dir = maps:get(dir, Start, <<>>),
+                <<"cannot use the directory '", Dir/binary, "': ", Reason/binary>>;
+            failed ->
+                Reason
         end,
-    Err0 = beamtalk_error:new(runtime_error, Class, Selector),
+    {error, Err} = start_refused(
+        Class, <<"cannot start '", Program/binary, "': ", What/binary>>
+    ),
+    {error, beamtalk_error:with_details(Err, #{program => Program, reason => Why})}.
+
+start_refused(Class, Message) ->
+    Err0 = beamtalk_error:new(runtime_error, Class, 'spawnWith:'),
     {error, beamtalk_error:with_message(Err0, Message)}.
 
 -doc """
