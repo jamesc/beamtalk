@@ -151,21 +151,20 @@ lookup(unknownMethod, [], Self, State, 'Counter')
 """.
 -spec lookup(selector(), args(), bt_self(), state(), class_name()) -> dispatch_result().
 lookup(Selector, Args, Self, State, CurrentClass) ->
-    case lookup_in_class_chain(Selector, Args, Self, State, CurrentClass) of
-        {error, #beamtalk_error{kind = does_not_understand}} = Miss ->
-            case
-                (not is_actor_instance(Self)) andalso
-                    dnu_override(CurrentClass) =/= none
-            of
-                true ->
-                    lookup_in_class_chain(
-                        ?DNU_SELECTOR, [Selector, Args], Self, State, CurrentClass
+    case resolve_owner(CurrentClass, Selector) of
+        {no_method, _} = Miss ->
+            %% Only "nothing defines it" goes to the override: an unregistered
+            %% class or a hierarchy cycle keeps its own error.
+            case (not is_actor_instance(Self)) andalso dnu_override(CurrentClass) of
+                Override when is_tuple(Override) ->
+                    act_on_outcome(
+                        Override, ?DNU_SELECTOR, [Selector, Args], Self, State, CurrentClass
                     );
-                false ->
-                    Miss
+                _ ->
+                    act_on_outcome(Miss, Selector, Args, Self, State, CurrentClass)
             end;
-        Result ->
-            Result
+        Outcome ->
+            act_on_outcome(Outcome, Selector, Args, Self, State, CurrentClass)
     end.
 
 -doc """
@@ -193,8 +192,8 @@ value_not_understood(Selector, Args, Self) ->
             Module:dispatch(?DNU_SELECTOR, [Selector, Args], Self);
         none ->
             beamtalk_error:raise(beamtalk_error:does_not_understand(Class, Selector));
-        {runtime_fun, _Owner, _ClassPid} ->
-            case lookup_in_class_chain(?DNU_SELECTOR, [Selector, Args], Self, #{}, Class) of
+        {runtime_fun, _, _} = Override ->
+            case act_on_outcome(Override, ?DNU_SELECTOR, [Selector, Args], Self, #{}, Class) of
                 {reply, Result, _State} -> Result;
                 {error, Error} -> beamtalk_exception_handler:reraise(Error)
             end
@@ -646,7 +645,15 @@ structured error.
 -spec lookup_in_class_chain(selector(), args(), bt_self(), state(), class_name()) ->
     dispatch_result().
 lookup_in_class_chain(Selector, Args, Self, State, ClassName) ->
-    case resolve_owner(ClassName, Selector) of
+    act_on_outcome(
+        resolve_owner(ClassName, Selector), Selector, Args, Self, State, ClassName
+    ).
+
+%% Act on what `resolve_owner(ClassName, Selector)` answered.
+-spec act_on_outcome(owner_outcome(), selector(), args(), bt_self(), state(), class_name()) ->
+    dispatch_result().
+act_on_outcome(Outcome, Selector, Args, Self, State, ClassName) ->
+    case Outcome of
         {owner, Owner, Module} ->
             invoke_resolved(Owner, Module, Selector, Args, Self, State);
         {runtime_fun, Owner, ClassPid} ->
