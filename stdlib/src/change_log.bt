@@ -142,12 +142,16 @@ sealed typed Value subclass: ChangeLog
   /// target; what is undone is the most recent active change to that target:
   ///   - a changed or removed method: its prior body is re-installed, as a
   ///     durable patch with a ChangeEntry of its own
-  ///   - an added method: the method is removed; the class's source file must
-  ///     be on disk to tell that the method was added
+  ///   - an added method: the method is removed and its pending entries are
+  ///     retired, so a later `Workspace flush` does not write it; the class's
+  ///     source file must be on disk to tell that the method was added
   ///   - a `#'new-class'` creation: the class is removed (ADR 0113)
   ///   - a `#'remove-class'` removal: the class is re-installed (ADR 0113)
   ///   - a `#'rename-class'` or `#'rename-method'`: every rewritten site is
   ///     restored (ADR 0114)
+  ///
+  /// Undo goes back to what is on disk, not to the previous edit: undoing a
+  /// `tryCompile:source:` made over an unflushed `compile:source:` undoes both.
   ///
   /// A `#'class-def'` entry (a whole class redefined) cannot be undone, and
   /// while it is active neither can an earlier change to the class itself, such
