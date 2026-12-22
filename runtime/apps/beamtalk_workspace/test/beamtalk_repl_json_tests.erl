@@ -177,6 +177,16 @@ term_to_json_list_elements_print_as_top_level_test() ->
         [<<"<<FF 00>>">>], beamtalk_repl_json:term_to_json([<<255, 0>>])
     ).
 
+%% BT-6740: an improper list has no JSON array form, so it travels as text.
+term_to_json_improper_list_test() ->
+    ?assertEqual(undefined, beamtalk_repl_json:value_type([1 | 2])),
+    ?assertEqual(<<"#(1 | 2)">>, beamtalk_repl_json:term_to_json([1 | 2])),
+    ?assertEqual([<<"#(1 | 2)">>], beamtalk_repl_json:term_to_json([[1 | 2]])),
+    ?assertEqual(
+        <<"{#{#k => #(1 | 2)}}">>,
+        beamtalk_repl_json:term_to_json({#{k => [1 | 2]}})
+    ).
+
 term_to_json_list_symbol_elements_keep_marker_test() ->
     %% BT-6224: a Symbol element prints `#foo`, a class-name-like String stays
     %% quoted, so the two no longer collide.
