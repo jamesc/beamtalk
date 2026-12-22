@@ -339,9 +339,10 @@ Every actor has a compiled `format_status/1` that applies the declarations:
 | `inspect` (the Inspector), and the REPL, MCP and workspace views of an actor's state | each `secretState` slot's value becomes `"[redacted]"`; for a `native:` actor, each slot its backing module exports (see below) |
 | the separate `proc_lib` crash report a crashing actor also writes | secret sends still queued in its mailbox (`messages`), and in its process dictionary (`dictionary`) secret-selector entries in the pending `continueWith:` queue and secret slots in any actor state still held there, redacted as above by a logger filter the runtime installs |
 | a supervisor's reports about a child (start, crash, restart, failed start), the report of a supervisor that itself crashes, and the Inspector's view of a supervisor | in the child's start arguments (`withArgs:`, `startChild:`), the value given for each `secretState` slot becomes `"[redacted]"`, by the same filter (BT-6768). This includes `startChild:` requests still queued when a dynamic supervisor crashes |
+| the same logged events, last message and mailbox, for the answer of a `PendingCall` | nothing needs declaring: the answer becomes `"[redacted]"` in every actor, because the message does not say which selector it answers ([ADR 0168](ADR/0168-pending-calls.md)) |
 | the caller of a send that fails (dead actor, timeout, unreachable node) | nothing needs declaring: the `actor_dead`, `timeout` or `node_down` error names the selector and holds no arguments, for any selector, and the dispatch telemetry events and traces of that send leave the request out. If the actor crashed, its own crash reason is still in those events and traces, with any value that reason carries (see below). Erlang code that uses `gen_server:call` on the actor's pid itself gets OTP's exit reason, which holds the whole request |
 
-- Both methods default to `#()` on `Actor`, which leaves status output exactly as before. A subclass's lists **add to** its superclass's.
+- Both methods default to `#()` on `Actor`, which leaves status output as it is, except for the answers of pending calls. A subclass's lists **add to** its superclass's.
 - The body must be a **literal list of symbols**: the compiler reads it at compile time and bakes it into the actor module, so no user code runs while OTP formats a status or crash report. Anything else is a compile error. A `secretState` name that is not a state slot, or a `secretSelectors` name the class does not understand, is a compile warning. Calling `SessionStore secretState` still answers the class's own list.
 - **Plain messages (BT-6762).** A message sent with `aServer pid send: msg`, a timer or a monitor has no selector to list. List `#handleInfo:` in `secretSelectors` to redact all of them for that server: `{#loaded, definition}` shows as `{#loaded, "[redacted]"}`, a Value shows its class name in the same form, a message that is a bare symbol (`#tick`) is unchanged, and anything else (a String, a List, a tuple that does not start with a symbol) shows only `"[redacted]"`. It applies to every plain message, so one nobody thought to list is covered too.
 - **This protects logs and views; it is not an access control.** Anyone with Erlang access to the node (a remote shell, `observer`, or FFI calls such as `Erlang sys get_state:`) can read an actor's memory. `sys:get_state`, `sys:log(Pid, get)`, `sys:log(Pid, print)`, `sys:log_to_file`, `sys:trace`, and the raw process dictionary and debug terms that `sys:get_status` returns beside the formatted status all show raw values, and with `sys:log` on that debug term holds the whole raw log. Don't print or log those results for an actor with secrets.
@@ -4464,7 +4465,7 @@ c increment             // => 2
 c getValue              // => 2
 ```
 
-The method's return value is the reply. A sync method can instead **defer** its reply with `self deferReply` (OTP `{noreply, State}` + `gen_server:reply/2`) and answer the caller later; see [Deferred Replies](#deferred-replies-deferreply).
+The method's return value is the reply. A sync method can instead **defer** its reply with `self deferReply` (OTP `{noreply, State}` + `gen_server:reply/2`) and answer the caller later; see [Deferred Replies](#deferred-replies-deferreply). A `Server` that must not wait for an answer sends a [Pending Call](#pending-calls-pendingcall).
 
 ### REPL and Compiled Code
 
@@ -4955,12 +4956,55 @@ Server subclass: Connection
 - **Only on `self`, in a call:** `actor deferReply` from another process (sync, async, `!` or `perform:`) raises `invalid_defer`, as does `self deferReply` from a cast, `handleInfo:`, a continuation, or any code with no sync call in flight. A helper that a sync method calls may defer the outer caller.
 - **Cost:** one process-dictionary put/erase per sync call; nothing otherwise.
 
+### Pending Calls (`PendingCall`)
+
+An ordinary send keeps the sender inside its method until the answer comes. When that takes minutes, the sender serves nobody else meanwhile, and it is killed if its class is reloaded twice. `PendingCall` ([ADR 0168](ADR/0168-pending-calls.md)) sends the same request and returns at once; the answer arrives in `handleInfo:`. It is the caller's side of what `deferReply` is for the receiver, and OTP's `gen_server:send_request/2`.
+
+```beamtalk
+typed Server subclass: Asker
+  state: call :: PendingCall | Nil = nil
+  state: outcome :: String = "none"
+
+  ask: worker :: Actor -> Nil =>
+    call := PendingCall send: #add:to: to: worker withArguments: #(3, 4)
+    Timer send: {#tooSlow, call} to: self after: (Duration seconds: 600)
+    self.call := call
+    nil
+
+  handleInfo: msg :: Object -> Nil =>
+    call := self.call
+    call isNil ifTrue: [^nil]
+    (call answerIn: msg) match: [
+      Result ok: value -> self finish: "done: {value}";
+      Result error: e -> self finish: "failed: {e message}";
+      _ -> msg =:= {#tooSlow, call} ifTrue: [
+        call cancel
+        self finish: "gave up: {call timeoutError hint}"
+      ]
+    ]
+    nil
+
+  finish: outcome :: String -> Nil =>
+    self.call := nil
+    self.outcome := outcome
+    nil
+```
+
+- **`send:to:` and `send:to:withArguments:`** take the selector, the actor and a `List`. The receiver is any actor: compiled or `native:`, named, on another node, or behind `withTimeout:`. They raise only for a mistake in the call itself: something that is not an actor (`type_error`), the sender itself (`invalid_pending_call`), an argument that can't go to another node (`not_serialisable`), or a selector that is answered in the caller, such as `stop` or `pid` (`unsupported_operation`).
+- **`answerIn: msg`** answers `nil` when `msg` is about something else, so one `handleInfo:` can hold many calls. Otherwise it answers `Result ok:` with the value, or `Result error:` with the exception the ordinary send would have raised, also when the receiver was already dead.
+- **No timeout of its own.** Use a `Timer`, as above. `cancel` guarantees that no answer reaches `handleInfo:` afterwards; the receiver is not told and may still do the work. `timeoutError` is the error an ordinary send would raise now, and its `hint` says so if a failed migration has suspended the receiver.
+- **Reloads:** the call goes on across any number of reloads and a state migration of the sender's class, and the newest code gets the answer. Pass data, not blocks: a block is code of the sender's class.
+- **Only the process that made a call can use it.** `answerIn:` and `cancel` raise `invalid_pending_call` in another process, and a call can't be sent to another node.
+- **Only a `Server` gets the answer.** The lint `pending-call-unanswered` warns about a `PendingCall send:` in a class that is no `Server`, or that has no `handleInfo:`.
+- **Hidden in crash logs:** the answer of a pending call is redacted in every actor's status and crash reports, with nothing to declare.
+
 ### BEAM Mapping
 
 | Beamtalk | BEAM |
 |----------|------|
 | `Server subclass:` | gen_server with `handle_info/2` dispatch |
 | `self deferReply` / `replyTo reply:` | `{noreply, State}` / `gen_server:reply(From, _)` |
+| `PendingCall send:to:` / `answerIn:` / `cancel` | `gen_server:send_request/2` / `check_response/2` / `receive_response(_, 0)` |
 | `handleInfo: msg` | `handle_info(Msg, State)` callback |
 | `self continueWith: #sel` | `{noreply, State, {continue, _}}` + `handle_continue/2` |
 | `Actor subclass:` | gen_server with `handle_info/2` ignore stub |

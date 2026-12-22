@@ -77,6 +77,7 @@
 - **`Queue printString` shows the elements in queue order,** `Queue(1, 2, 3)`, like List, Set and Bag, instead of the Erlang representation (BT-6401).
 - **`Exception message` is always a `String`.** No path produces a nil message, so the declared type stays `-> String`; `JsonMapping` no longer nil-checks it behind a `Dynamic` cast (BT-6401).
 - `Uuid`, `DateTime` and `Duration` take `>`, `<=` and `>=` from `Comparable` instead of their own copies. For a wrong-typed argument all three still raise `type_error`, but the message now names `<` ("Argument 1 of '<' on Duration expects Duration, got Integer") (BT-6404). `Comparable`'s derived `>` and `<=` now send `self < other` first, for every `uses: Comparable` class, at the cost of two `<` sends instead of one. A class with the ADR 0116 reflected hooks whose `<` takes only its own kind now raises from its own `<` for `aMoney > 5` and `aMoney <= 5`, where it answered through `lessThanFromNumber:`.
+- **`PendingCall`: a send whose answer arrives in `handleInfo:` (ADR 0168, BT-6742).** `PendingCall send: #run: to: agent withArguments: #(prompt)` returns at once, so a `Server` keeps serving while a slow answer is on its way, and is not killed when its class is reloaded meanwhile. `answerIn:` turns the message into a `Result`, `cancel` drops the answer, and `timeoutError` gives the error of a call that took too long. The compiler warns about a call whose answer nobody can receive (`pending-call-unanswered`), and the answers are hidden in every actor's crash log.
 
 ### Tooling
 

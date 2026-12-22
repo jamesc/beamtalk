@@ -1,0 +1,144 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// PendingCall — a send whose answer arrives as a message (ADR 0168).
+///
+/// An ordinary send keeps the sending actor inside its method until the answer
+/// comes. For an answer that takes minutes, that stops the actor from serving
+/// anybody else, and it is killed if its class is reloaded twice meanwhile. A
+/// `PendingCall` sends the same request and returns at once. The answer comes to
+/// `handleInfo:`, so the sender must be a `Server`; a plain `Actor` ignores it.
+///
+/// ```beamtalk
+/// typed Server subclass: Reviewer
+///   state: agent :: Agent
+///   state: call :: PendingCall | Nil = nil
+///   state: outcome :: String = "none"
+///
+///   review: prompt :: String -> Nil =>
+///     call := PendingCall send: #run: to: self.agent withArguments: #(prompt)
+///     Timer send: {#tooSlow, call} to: self after: (Duration seconds: 600)
+///     self.call := call
+///     nil
+///
+///   handleInfo: msg :: Object -> Nil =>
+///     call := self.call
+///     call isNil ifTrue: [^nil]
+///     (call answerIn: msg) match: [
+///       Result ok: value -> self finish: "done: {value}";
+///       Result error: e -> self finish: "failed: {e message}";
+///       _ -> msg =:= {#tooSlow, call} ifTrue: [
+///         call cancel
+///         self finish: "gave up: {call timeoutError hint}"
+///       ]
+///     ]
+///     nil
+///
+///   finish: outcome :: String -> Nil =>
+///     self.call := nil
+///     self.outcome := outcome
+///     nil
+/// ```
+///
+/// - **No timeout of its own.** The call waits until it is answered or cancelled, or
+///   the receiver dies. Use a `Timer`, as above. A receiver that a failed migration
+///   has suspended never answers; the `hint` of `timeoutError` then says why.
+/// - **Failures arrive as answers**, also when the receiver was already dead.
+///   `send:to:` raises only for a mistake in the call itself.
+/// - **Pass data, not blocks.** A block is code of the sender's class. After two
+///   reloads of that class it can no longer be called.
+/// - **Only the process that made a call can use it.** `answerIn:` and `cancel`
+///   raise `invalid_pending_call` in another process. At the REPL every entry runs in
+///   a process of its own.
+/// - A supervisor that restarts the sender gives it a fresh state without the call.
+///   The old answer is dropped, but the receiver may still do the work.
+/// - The answer is hidden in the crash log of every actor. The call holds no
+///   arguments, so nothing of the sender shows them.
+///
+/// `PendingCall send:` takes a selector. `Timer send:to:after:` takes any message.
+///
+/// `PendingCall` is a `sealed typed Object subclass`: a runtime-made handle, like
+/// `ReplyTo`.
+sealed typed Object subclass: PendingCall native: beamtalk_pending_call
+  handleScope: #process
+
+  // ===== Class Methods =====
+
+  /// Send the unary message `sel` to `actor` and return at once.
+  ///
+  /// Same as `send:to:withArguments:` with an empty list.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// c := Counter spawn
+  /// call := PendingCall send: #increment to: c
+  /// call class      // => PendingCall
+  /// c count         // => 1
+  /// ```
+  class send: sel :: Symbol to: actor :: Actor -> PendingCall => self delegate
+
+  /// Send `sel` with the arguments `args` to `actor` and return at once.
+  ///
+  /// `actor` is any actor: a compiled or `native:` one, one with a name, or one on
+  /// another node.
+  ///
+  /// Raises only for a mistake in the call itself: `actor` is not an actor
+  /// (`type_error`) or is the sender (`invalid_pending_call`, use `self foo!`); an
+  /// argument can't go to another node (`not_serialisable`); `sel` is answered in
+  /// the caller, such as `stop`, `pid` or `monitor` (`unsupported_operation`).
+  ///
+  /// ## Examples
+  /// <!-- btskip: illustrative: shows code from inside a method body -->
+  /// ```beamtalk
+  /// // inside a Server method
+  /// self.call := PendingCall send: #run: to: self.agent withArguments: #(prompt)
+  /// ```
+  class send: sel :: Symbol to: actor :: Actor withArguments: args :: List -> PendingCall =>
+    self delegate
+
+  // ===== Instance Methods =====
+
+  /// The answer in the message `msg`, or `nil` if `msg` is about something else.
+  ///
+  /// `Result ok:` holds the value. `Result error:` holds the exception an ordinary
+  /// send would have raised: the receiver's own error, `does_not_understand`,
+  /// `actor_dead`, `no_such_process` or `node_down`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (PendingCall send: #increment to: Counter spawn) answerIn: #tick    // => nil
+  /// ```
+  answerIn: msg :: Object -> Result(Dynamic, Exception) | Nil => self delegate
+
+  /// Stop waiting for the answer. `true` if the call was still waiting, `false` if
+  /// its answer had already arrived or it was cancelled before.
+  ///
+  /// After this no message of the call reaches `handleInfo:`. The receiver is not
+  /// told and may still do the work.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// [:call | call cancel. call cancel] value: (PendingCall send: #increment to: Counter spawn)    // => false
+  /// ```
+  cancel -> Boolean => self delegate
+
+  /// The `timeout` error an ordinary send to this receiver would raise now, for the
+  /// message of a call that took too long. If a failed migration has suspended the
+  /// receiver, its `hint` says so.
+  ///
+  /// Asks the receiver's node for 200 ms at most. Does not cancel the call.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// call := PendingCall send: #increment to: Counter spawn
+  /// call timeoutError kind    // => #timeout
+  /// ```
+  timeoutError -> Exception => self delegate
+
+  /// Names the selector, never the arguments.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (PendingCall send: #increment to: Counter spawn) printString    // => "PendingCall(#increment)"
+  /// ```
+  printString -> String => self delegate

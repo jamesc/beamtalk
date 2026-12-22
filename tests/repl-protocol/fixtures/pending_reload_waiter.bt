@@ -1,0 +1,22 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Fixture for pending_call_reload.btscript (ADR 0168 § 4): a Server that waits for a
+// pending call while its class is reloaded, version 1.
+
+typed Server subclass: PendingReloadWaiter
+  state: call :: PendingCall | Nil = nil
+  state: got :: Dynamic = nil
+
+  start: worker :: Actor -> Nil =>
+    self.call := PendingCall send: #park to: worker
+    nil
+
+  got -> Dynamic => self.got
+
+  version -> Integer => 1
+
+  handleInfo: msg :: Object -> Nil =>
+    self.call isNil
+      ifFalse: [(self.call answerIn: msg) ifNotNil: [:answer | self.got := {#v1, answer unwrap}]]
+    nil
