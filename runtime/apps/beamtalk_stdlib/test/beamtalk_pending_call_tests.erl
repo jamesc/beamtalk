@@ -202,7 +202,7 @@ death_notices() ->
 
 unregistered_names() ->
     Name = beamtalk_test_unique:atom("pending_call_nobody"),
-    %% Titles are fixed: they name the kind of reference, and `eunit-node-groups` compares
+    %% Titles are fixed: they name the kind of reference, and the nightly `eunit-one-node` compares
     %% the titles of two runs, which the unique name and the node name would change.
     [
         {Title, fun() ->

@@ -46,7 +46,7 @@ const SPECS_MODULE_PREFIX: &str = "beamtalk-specs-module:";
 /// to an [`InferredType`].
 ///
 /// The Erlang side already maps Erlang abstract types to Beamtalk type name
-/// strings (e.g., `integer()` → `"Integer"`, `binary()` → `"String"`). This
+/// strings (e.g., `integer()` → `"Integer"`, `atom()` → `"Symbol"`). This
 /// function parses that string into a [`DeclaredType`] (the same span-free
 /// grammar every other stored type-name string in the checker parses
 /// through) and resolves it via [`type_resolver::resolve_declared_type`] with

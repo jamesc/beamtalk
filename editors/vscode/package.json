@@ -23,6 +23,11 @@
     "workspaceContains:beamtalk.toml"
   ],
   "contributes": {
+    "configurationDefaults": {
+      "[beamtalk]": {
+        "editor.semanticHighlighting.enabled": true
+      }
+    },
     "viewsContainers": {
       "activitybar": [
         {

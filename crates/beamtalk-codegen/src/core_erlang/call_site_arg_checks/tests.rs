@@ -61,7 +61,7 @@ const EMITTERS: &[(&str, &str)] = &[
     ),
     (
         "x % y",
-        "'raise_arg_type'('Integer', '%', 1, 'other', 'Number', ",
+        "'raise_arg_type'('Integer', '%', 1, 'other', 'Integer', ",
     ),
     (
         "x ++ y",

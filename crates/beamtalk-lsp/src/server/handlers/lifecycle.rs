@@ -10,7 +10,7 @@ use super::super::config::{
     PreloadConfig, configured_delegate_to_runtime, configured_stdlib_source_dir,
     configured_stdlib_source_dirs, preload_covers, workspace_roots,
 };
-use super::super::convert::uri_to_path;
+use super::super::convert::{semantic_tokens_legend, uri_to_path};
 use super::super::core::PreloadGuard;
 use super::super::guard::{guard_notification, panic_message};
 use crate::server::lock::{LockRecover, RwLockRecover};
@@ -27,9 +27,9 @@ use tower_lsp::lsp_types::{
     DidOpenTextDocumentParams, DidSaveTextDocumentParams, ExecuteCommandOptions,
     FoldingRangeProviderCapability, HoverProviderCapability, ImplementationProviderCapability,
     InitializeParams, InitializeResult, InitializedParams, OneOf, RenameOptions,
-    ServerCapabilities, ServerInfo, SignatureHelpOptions, TextDocumentSyncCapability,
-    TextDocumentSyncKind, TextDocumentSyncOptions, TextDocumentSyncSaveOptions,
-    WorkDoneProgressOptions,
+    SemanticTokensFullOptions, SemanticTokensOptions, ServerCapabilities, ServerInfo,
+    SignatureHelpOptions, TextDocumentSyncCapability, TextDocumentSyncKind,
+    TextDocumentSyncOptions, TextDocumentSyncSaveOptions, WorkDoneProgressOptions,
 };
 use tracing::debug;
 
@@ -96,6 +96,18 @@ pub(in crate::server) fn interface_changed_since_baseline(
     recheck
 }
 
+/// Whether the client re-requests semantic tokens when told to
+/// (`workspace.semanticTokens.refreshSupport`).
+fn supports_semantic_tokens_refresh(params: &InitializeParams) -> bool {
+    params
+        .capabilities
+        .workspace
+        .as_ref()
+        .and_then(|workspace| workspace.semantic_tokens.as_ref())
+        .and_then(|tokens| tokens.refresh_support)
+        .unwrap_or(false)
+}
+
 impl Backend {
     /// Reports server capabilities to the client during handshake.
     #[allow(
@@ -107,6 +119,10 @@ impl Backend {
         params: InitializeParams,
     ) -> Result<InitializeResult> {
         *self.rename_caps.lock_recover() = super::rename::RenameClientCaps::from_params(&params);
+        self.publisher.semantic_tokens_refresh.store(
+            supports_semantic_tokens_refresh(&params),
+            std::sync::atomic::Ordering::SeqCst,
+        );
         let roots = workspace_roots(&params);
         let configured_stdlib = configured_stdlib_source_dir(&params);
         let stdlib_dirs = configured_stdlib_source_dirs(configured_stdlib.as_deref(), &roots);
@@ -165,6 +181,17 @@ impl Backend {
                 // `// === Name ===` section divider, AST-only (see
                 // `Backend::folding_range`'s doc comment).
                 folding_range_provider: Some(FoldingRangeProviderCapability::Simple(true)),
+                // `textDocument/semanticTokens/full` only; the provider's
+                // module doc says what `range` and `full/delta` would take.
+                semantic_tokens_provider: Some(
+                    SemanticTokensOptions {
+                        work_done_progress_options: WorkDoneProgressOptions::default(),
+                        legend: semantic_tokens_legend(),
+                        range: None,
+                        full: Some(SemanticTokensFullOptions::Bool(true)),
+                    }
+                    .into(),
+                ),
                 // `textDocument/prepareTypeHierarchy` +
                 // `typeHierarchy/{supertypes,subtypes}` — the class under
                 // the cursor → `Behaviour superclassChain` / `allSubclasses`.

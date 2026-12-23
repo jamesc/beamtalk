@@ -115,7 +115,7 @@ pub(crate) fn compile_changed(
         return Ok(0);
     }
 
-    let staging = record_dir.join(".native-staging");
+    let staging = record_dir.join(STAGING_DIR);
     remove_staging(&staging)?;
     fs::create_dir_all(&staging)
         .into_diagnostic()
@@ -131,6 +131,17 @@ pub(crate) fn compile_changed(
     published?;
     save_native_beam_records(record_dir, records);
     Ok(stale.len())
+}
+
+/// Where `erlc` writes, beside the native `ebin/` its modules are then moved to.
+const STAGING_DIR: &str = ".native-staging";
+
+/// Remove the staging directory a killed native build left in `record_dir`.
+/// The caller holds the project build lock, so no other build is using it.
+pub(crate) fn remove_leftover_staging(record_dir: &Utf8Path) {
+    if let Err(e) = remove_staging(&record_dir.join(STAGING_DIR)) {
+        tracing::debug!(error = %e, "native staging directory kept");
+    }
 }
 
 fn remove_staging(staging: &Utf8Path) -> Result<()> {

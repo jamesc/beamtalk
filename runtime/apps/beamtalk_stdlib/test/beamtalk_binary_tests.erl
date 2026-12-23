@@ -369,6 +369,56 @@ as_string_invalid_utf8_test() ->
         {beamtalk_string, <<"Invalid UTF-8 at byte offset 0">>}, Error#beamtalk_error.message
     ).
 
+%% Every 1..4-byte string over the bytes where UTF-8's ranges change: the
+%% answer is always valid UTF-8, and valid input comes back unchanged.
+as_string_lossy_is_always_valid_utf8_test() ->
+    Alphabet = [
+        16#00,
+        16#41,
+        16#7F,
+        16#80,
+        16#8F,
+        16#90,
+        16#9F,
+        16#A0,
+        16#BF,
+        16#C0,
+        16#C2,
+        16#DF,
+        16#E0,
+        16#E1,
+        16#ED,
+        16#EF,
+        16#F0,
+        16#F1,
+        16#F4,
+        16#F5,
+        16#FF
+    ],
+    Strings1 = [<<B>> || B <- Alphabet],
+    Strings2 = [<<S/binary, B>> || S <- Strings1, B <- Alphabet],
+    Strings3 = [<<S/binary, B>> || S <- Strings2, B <- Alphabet],
+    Strings4 = [<<S/binary, B>> || S <- Strings3, B <- Alphabet],
+    lists:foreach(
+        fun(Bytes) ->
+            {beamtalk_string, Out} = beamtalk_binary:asStringLossy(Bytes),
+            {ok, _} = beamtalk_binary:check_utf8(Out),
+            case beamtalk_binary:check_utf8(Bytes) of
+                {ok, _} -> ?assertEqual(Bytes, Out);
+                {error, _} -> ?assertNotEqual(Bytes, Out)
+            end
+        end,
+        Strings1 ++ Strings2 ++ Strings3 ++ Strings4
+    ).
+
+as_string_lossy_rejects_non_binary_test() ->
+    ?assertBtError(
+        type_error,
+        'Binary',
+        'asStringLossy',
+        beamtalk_binary:asStringLossy(42)
+    ).
+
 as_string_partial_utf8_test() ->
     %% Start of a 2-byte UTF-8 sequence without continuation
     #{'errReason' := #{error := Error}} = beamtalk_binary:as_string(<<192>>),
