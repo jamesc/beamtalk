@@ -37,9 +37,8 @@ first_stop_request_wins_test_() ->
 
 %% flush_loggers/0 is exported and can be called directly in EUnit. The default
 %% OTP logger configuration includes at least the 'default' handler (logger_std_h),
-%% so the first arm fires and calls logger_std_h:filesync/1. The second arm
-%% fires when a handler with a different module is present (e.g. the test-only
-%% beamtalk_noop_log_handler below).
+%% whose module exports filesync/1. A handler whose module does not (the test-only
+%% beamtalk_noop_log_handler below) is skipped.
 flush_loggers_returns_ok_test_() ->
     %% flush_loggers/0 calls logger_std_h:filesync/1 on every logger_std_h
     %% handler in turn. Each is a gen_server:call with OTP's own 5000 ms

@@ -2690,7 +2690,10 @@ fn e2e_sync_reports_replaced_edits_of_a_dependency() {
                 ),
                 (
                     "src/edited_last.bt",
-                    format!("Object subclass: EditedLast\n{last}"),
+                    format!(
+                        "Value subclass: EditedLast\n  uses: EditedGreets\n\n  \
+                         name -> String => \"lib\"\n{last}"
+                    ),
                 ),
             ],
         );
@@ -2714,15 +2717,22 @@ fn e2e_sync_reports_replaced_edits_of_a_dependency() {
         [
             "(((Erlang beamtalk_protocol_registry) protocol_info: #EditedGreets) at: #module) printString",
             "EditedUser new greeting",
+            "EditedLast new greeting",
             "(Workspace changes) size",
         ]
         .map(|send| client.eval(send).expect(send))
     };
-    client
-        .eval("EditedGreets >> greeting => \"live\"")
+    // The workspace cannot compile the dependency's own user again: the edit says so.
+    let response = client
+        .send_op(&RequestBuilder::eval(
+            "EditedGreets >> greeting => \"live\"",
+        ))
         .expect("edit the protocol");
+    let warnings = format!("{:?}", response.warnings);
+    assert!(warnings.contains("EditedLast"), "{warnings}");
+    assert!(!warnings.contains("EditedUser"), "{warnings}");
     let edited = state(&mut client);
-    assert_eq!(edited[1..], ["\"live\"", "1"]);
+    assert_eq!(edited[1..], ["\"live\"", "\"one\"", "1"]);
 
     write_lib("two", "  broken => ((\n");
     sync(&mut client, &app).expect_err("sync a broken dependency");
@@ -2746,7 +2756,7 @@ fn e2e_sync_reports_replaced_edits_of_a_dependency() {
     assert!(text.contains("\"live\""), "{text}");
     let replaced = state(&mut client);
     assert_ne!(replaced[0], edited[0]);
-    assert_eq!(replaced[1..], ["\"two\"", "0"]);
+    assert_eq!(replaced[1..], ["\"two\"", "\"two\"", "0"]);
 }
 
 /// BT-6888: a sync loads a changed rebar3 package that is in use. A process keeps its
