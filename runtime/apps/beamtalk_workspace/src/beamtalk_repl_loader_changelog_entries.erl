@@ -691,23 +691,31 @@ add_flushability(Base, ClassNameBin, SelectorBin, Side) ->
 %% `.beam' on disk (`code:which/1' returns a path) — from a dynamically-created
 %% / live-only class whose module exists only in memory (`code:which/1' returns
 %% a non-path atom such as `non_existing', `cover_compiled', or `preloaded').
+%% A protocol is never read from the path of the module it runs in, which all protocols
+%% share: only one of the standard library is "stdlib" (BT-6993).
 %% Matches the ChangeLog schema's documented "stdlib" / "dynamic" reasons so flush
 %% summaries can tell the two apart.
 -spec no_source_reason(binary()) -> binary().
 no_source_reason(ClassNameBin) ->
     case class_module(ClassNameBin) of
-        {ok, Module} ->
-            case code:which(Module) of
-                %% A non-EMPTY path means a real `.beam' on disk → a stdlib /
-                %% precompiled class. `code:which/1' returns `[]' (an empty list,
-                %% so `is_list/1' is still true) for a module loaded from binary
-                %% with no file — that is a live-only / dynamic class, NOT stdlib.
-                Path when is_list(Path), Path =/= [] -> <<"stdlib">>;
-                _NonPathOrEmpty -> <<"dynamic">>
+        {ok, RunsIn} ->
+            Name = binary_to_existing_atom(ClassNameBin, utf8),
+            Module = beamtalk_protocol_registry:defining_module(Name, RunsIn),
+            case beamtalk_class_registry:is_builtin_module(Module) of
+                true -> <<"stdlib">>;
+                false when Module =/= RunsIn -> <<"dynamic">>;
+                false -> reason_of_path(code:which(Module))
             end;
         error ->
             <<"dynamic">>
     end.
+
+%% A non-EMPTY path means a real `.beam' on disk → a precompiled class. `code:which/1'
+%% returns `[]' (an empty list, so `is_list/1' is still true) for a module loaded from
+%% binary with no file — that is a live-only / dynamic class, NOT stdlib.
+-spec reason_of_path(file:filename() | atom()) -> binary().
+reason_of_path([_ | _]) -> <<"stdlib">>;
+reason_of_path(_) -> <<"dynamic">>.
 
 %% Resolve a class name binary to its loaded BEAM module name, if the class is
 %% registered. Returns `error' when the class is unknown / not loaded.

@@ -1281,8 +1281,8 @@ do_compile_method(ClassNameBin, SelectorBin, Source, Intent, Author, AuthorKind,
     end.
 
 %% `{ok, Module}' when `ClassNameBin' names a loaded built-in (stdlib) class,
-%% `none' otherwise. Stdlib classes load from `bt@stdlib@' modules
-%% (`beamtalk_class_registry:is_stdlib_module/1'); an unknown / not-yet-loaded
+%% `none' otherwise (`beamtalk_class_registry:is_builtin_module/1', asked for the
+%% module that defines a protocol, BT-6993); an unknown / not-yet-loaded
 %% class is `none' so the normal compile path surfaces its own error.
 -spec stdlib_class_module(binary()) -> {ok, module()} | none.
 stdlib_class_module(ClassNameBin) ->
@@ -1293,8 +1293,10 @@ stdlib_class_module(ClassNameBin) ->
                     undefined ->
                         none;
                     Pid ->
-                        Module = beamtalk_runtime_api:module_name(Pid),
-                        case beamtalk_class_registry:is_stdlib_module(Module) of
+                        Module = beamtalk_protocol_registry:defining_module(
+                            ClassName, beamtalk_runtime_api:module_name(Pid)
+                        ),
+                        case beamtalk_class_registry:is_builtin_module(Module) of
                             true -> {ok, Module};
                             false -> none
                         end

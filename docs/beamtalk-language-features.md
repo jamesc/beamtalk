@@ -7918,6 +7918,10 @@ Counter renameSelector: #increment to: #incrementBy
 Counter class renameSelector: #ofSize: to: #withCapacity:
 ```
 
+Classes and protocols of the standard library can't be removed, renamed or moved.
+`renameTo:` and `moveClass:to:` take only a class: for a protocol of your own, change its
+source file and load it again.
+
 A collision with an existing name is refused, loudly, the same way
 `removeFromSystem` refuses a name it can't act on:
 

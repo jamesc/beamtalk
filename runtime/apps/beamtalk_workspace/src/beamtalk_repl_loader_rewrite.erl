@@ -780,10 +780,10 @@ move_class(ClassName, NewPathBin) when is_atom(ClassName), is_binary(NewPathBin)
 %% flushable project class -> proceed, carrying its current `source_file`
 %% forward as `old_path`.
 -spec move_class_ensure_movable(atom(), map()) -> {ok, binary()} | {error, #beamtalk_error{}}.
-move_class_ensure_movable(_ClassName, #{flushable := true, source_file := SourceFile}) ->
-    {ok, SourceFile};
+move_class_ensure_movable(ClassName, #{flushable := true, source_file := SourceFile}) ->
+    not_a_protocol(ClassName, {ok, SourceFile});
 move_class_ensure_movable(ClassName, #{not_flushable_reason := <<"dynamic">>}) ->
-    {error, move_class_no_source_file_error(ClassName)};
+    not_a_protocol(ClassName, {error, move_class_no_source_file_error(ClassName)});
 move_class_ensure_movable(ClassName, #{not_flushable_reason := <<"stdlib">>}) ->
     {error, move_class_stdlib_refusal_error(ClassName)};
 move_class_ensure_movable(ClassName, #{not_flushable_reason := <<"dependency:", _/binary>> = Reason}) ->
@@ -795,6 +795,13 @@ move_class_ensure_movable(ClassName, _Classification) ->
     %% but fails the same way as the dynamic case rather than crashing on an
     %% unmatched map, per "never panic on user input".
     {error, move_class_no_source_file_error(ClassName)}.
+
+-spec not_a_protocol(atom(), Answer) -> Answer | {error, #beamtalk_error{}}.
+not_a_protocol(ClassName, Answer) ->
+    case beamtalk_refactor_support:protocol_refusal(ClassName, 'moveClass:to:') of
+        none -> Answer;
+        {error, _} = Refusal -> Refusal
+    end.
 
 %% The path to move the file to, as the project writes it.
 -spec move_class_target(atom(), binary(), binary()) ->

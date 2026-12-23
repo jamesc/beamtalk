@@ -1508,7 +1508,8 @@ does not unload the BEAM module, so a class built from a module (not a module-le
 """.
 -spec remove_class(atom(), atom(), {live, pid()} | down, beamtalk_refactor_support:author()) ->
     non_neg_integer() | undefined.
-remove_class(ClassName, Module, Target, Author) ->
+remove_class(ClassName, RunsIn, Target, Author) ->
+    Module = beamtalk_protocol_registry:defining_module(ClassName, RunsIn),
     ok = require_removable(ClassName, Module),
     %% Snapshot the class's current full source and its on-disk flushability
     %% classification BEFORE any teardown step below runs:
@@ -1645,11 +1646,12 @@ announce_removal(down, ClassName, Module) ->
 
 -doc """
 The safety checks of a removal, for a live class and for a down one alike: refuse a
-stdlib class and a class with direct subclasses, raising a structured error.
+class or protocol of the standard library and a class with direct subclasses, raising a
+structured error. `Module` is the one that defines the class.
 """.
 -spec require_removable(atom(), atom()) -> ok.
 require_removable(ClassName, Module) ->
-    case is_stdlib_module_name(Module) of
+    case beamtalk_class_registry:is_builtin_module(Module) of
         true ->
             Error0 = beamtalk_error:new(runtime_error, ClassName),
             Error1 = beamtalk_error:with_message(
@@ -1733,40 +1735,14 @@ Delegates compilation to the registered workspace callback
 `beamtalk_workspace_callback_impl`), so beamtalk_runtime keeps no compile-time
 dep on beamtalk_workspace.
 """.
-%% ADR 0127 §11 / BT-3593: a protocol's class object is dispatched by the
-%% single shared `beamtalk_protocol_object` module for EVERY protocol
-%% (`beamtalk_protocol_registry:create_protocol_class/2`) — reflecting on
-%% that shared dispatch module's own (internal runtime) source would never
-%% find the protocol's `.bt` file, so `Greeter reload` always raised
-%% `no_source_file` before this, for every protocol regardless of whether it
-%% genuinely had a workspace source file. Resolve a protocol's OWN defining
-%% module instead — already recorded on its registry entry at registration
-%% time for exactly this purpose (see
-%% `beamtalk-codegen`'s `generate_protocol_registrations`'s `module` field
-%% doc, "so the runtime — and the System Browser — can resolve a protocol
-%% class object's origin/source"). Falls back to the ordinary
-%% `module_name_safe/1` path for a non-protocol class, or a protocol
-%% registered before that field existed.
--spec protocol_or_class_module(atom(), pid()) -> atom() | undefined.
-protocol_or_class_module(ClassName, ClassPid) ->
-    case beamtalk_protocol_registry:is_protocol(ClassName) of
-        true ->
-            case beamtalk_protocol_registry:protocol_info(ClassName) of
-                #{module := ModuleName} when is_atom(ModuleName) ->
-                    ModuleName;
-                _ ->
-                    beamtalk_object_class:module_name_safe(ClassPid)
-            end;
-        false ->
-            beamtalk_object_class:module_name_safe(ClassPid)
-    end.
-
 -spec classReload(beamtalk_class_object:t()) -> beamtalk_class_object:t().
 classReload(Self) ->
     {ClassName, ClassPid} = beamtalk_refactor_support:current_class(Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, reload),
     ok = beamtalk_refactor_support:require_class_capability(reload, ClassName, <<"reload">>),
-    ModuleName = protocol_or_class_module(ClassName, ClassPid),
+    ModuleName = beamtalk_protocol_registry:defining_module(
+        ClassName, beamtalk_object_class:module_name_safe(ClassPid)
+    ),
     SourceFile = beamtalk_reflection:source_file_from_module(ModuleName),
     case SourceFile of
         nil ->
