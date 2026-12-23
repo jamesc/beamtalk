@@ -7,8 +7,8 @@
 use super::*;
 use futures_util::StreamExt;
 use tower_lsp::lsp_types::{
-    SemanticTokensFullOptions, SemanticTokensLegend, SemanticTokensResult,
-    SemanticTokensServerCapabilities, TextDocumentIdentifier,
+    PartialResultParams, SemanticTokensFullOptions, SemanticTokensLegend, SemanticTokensResult,
+    SemanticTokensServerCapabilities, TextDocumentIdentifier, WorkDoneProgressParams,
 };
 
 async fn announced_legend(backend: &Backend) -> SemanticTokensLegend {
@@ -30,8 +30,8 @@ async fn request(backend: &Backend, uri: Url) -> Option<Vec<tower_lsp::lsp_types
     let answer = backend
         .semantic_tokens_full(SemanticTokensParams {
             text_document: TextDocumentIdentifier { uri },
-            work_done_progress_params: Default::default(),
-            partial_result_params: Default::default(),
+            work_done_progress_params: WorkDoneProgressParams::default(),
+            partial_result_params: PartialResultParams::default(),
         })
         .await
         .expect("semantic tokens ok")?;

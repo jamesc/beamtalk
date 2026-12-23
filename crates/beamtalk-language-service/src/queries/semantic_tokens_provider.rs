@@ -334,7 +334,7 @@ impl Collector<'_> {
                 });
             }
             WalkNode::Pattern(Pattern::Constructor { class, .. } | Pattern::Type { class, .. }) => {
-                self.type_reference(class)
+                self.type_reference(class);
             }
             WalkNode::Pattern(_) => {}
         });
