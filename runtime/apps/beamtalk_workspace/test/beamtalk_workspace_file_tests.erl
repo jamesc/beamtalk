@@ -659,6 +659,8 @@ with_dir(Fun) ->
 %% A `beamtalk_workspace_changelog` server for a fresh workspace under a
 %% throwaway `HOME`, as `beamtalk_workspace_flush_tests` sets one up.
 with_changelog(Fun) ->
+    %% A flush asks the compiler whether the new text parses.
+    ok = beamtalk_test_boot:compiler(),
     WorkspaceId = list_to_binary("test-ws-file-" ++ beamtalk_test_unique:id()),
     beamtalk_test_fs:with_tmp_home(fun(Home) ->
         {ok, Pid} = beamtalk_workspace_changelog:start_link(#{workspace_id => WorkspaceId}),

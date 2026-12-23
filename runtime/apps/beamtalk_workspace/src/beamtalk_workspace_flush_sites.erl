@@ -329,8 +329,8 @@ apply_splices(Body, Entries) ->
     end.
 
 %% Where an entry goes. New methods share one offset, the end of the class body, and
-%% the later ones are inserted first, so the file has them in the order they were
-%% made. An extension can start at that offset too; it is replaced before anything
+%% the later ones are inserted first, so the file has them in the order of
+%% their latest edits. An extension can start at that offset too; it is replaced before anything
 %% is inserted in front of it, hence `insert < replace`.
 -type placed() :: {non_neg_integer(), insert | replace, Seq :: non_neg_integer(), term()}.
 

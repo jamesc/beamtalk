@@ -345,6 +345,10 @@ the diff. The ChangeEntries for that file remain pending.
 New-class conflict: `targetPath` already exists on disk. Surfaced as
 `reason: "target_exists"` in `conflicts` with the same recoverable semantics.
 
+Parse conflict: the edits would give a file that compiled a syntax error.
+Surfaced as `reason: "result_does_not_parse"`, with the file and the parser's
+message (BT-6940).
+
 A whole-flush Phase A failure (any single file's preparation produced a
 conflict) aborts *all* file writes: no tmp file is renamed, no entry is
 marked flushed. A Phase B failure leaves a mixed state — files renamed before

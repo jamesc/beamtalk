@@ -185,8 +185,10 @@ pub fn resolve_method_insertion(
     (insertion, diagnostics)
 }
 
+/// A `///` line documents the definition after it, so it is not part of the body.
 fn is_indented_comment(line: &str) -> bool {
-    line.starts_with([' ', '\t']) && line.trim_start().starts_with("//")
+    let text = line.trim_start();
+    line.starts_with([' ', '\t']) && text.starts_with("//") && !text.starts_with("///")
 }
 
 /// For every `state:`/`field:` declaration of `class` in `source`, its field
@@ -431,6 +433,7 @@ mod tests {
             "Value subclass: A\n\n  one => 1\n|\nA class >> two => 2\n",
             "Value subclass: A\n\n  class one => 1\n|A >> two => 2\n",
             "Value subclass: A\n\n  one => 1 // One\n  // Still in the body\n|\n// Not\n",
+            "Value subclass: A\n\n  one => 1\n|  /// About two.\nA >> two => 2\n",
             "Value subclass: A\n\n  one =>\n    x := 1\n    x + 1\n|\ntype S = #plus\n",
             "type S = #plus\n\nValue subclass: A\n\n  one => \"\n  // text\n\"\n|",
         ] {
