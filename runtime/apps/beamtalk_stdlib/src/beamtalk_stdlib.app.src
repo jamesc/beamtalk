@@ -53,6 +53,7 @@
             #{name => 'FileInfo', module => 'bt@stdlib@file_info', parent => 'Value', package => 'stdlib', kind => value, type_params => []},
             #{name => 'Float', module => 'bt@stdlib@float', parent => 'Number', package => 'stdlib', kind => object, type_params => []},
             #{name => 'FlushCompleted', module => 'bt@stdlib@flush_completed', parent => 'Announcement', package => 'stdlib', kind => object, type_params => []},
+            #{name => 'FlushResult', module => 'bt@stdlib@flush_result', parent => 'Value', package => 'stdlib', kind => value, type_params => []},
             #{name => 'Inspector', module => 'bt@stdlib@inspector', parent => 'Object', package => 'stdlib', kind => object, type_params => []},
             #{name => 'InspectorField', module => 'bt@stdlib@inspector_field', parent => 'Value', package => 'stdlib', kind => value, type_params => []},
             #{name => 'InstantiationError', module => 'bt@stdlib@instantiation_error', parent => 'Error', package => 'stdlib', kind => object, type_params => []},

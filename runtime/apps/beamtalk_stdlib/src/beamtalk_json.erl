@@ -253,6 +253,8 @@ prepare_for_encode(Map, Seen) when is_map(Map) ->
             encode_map_fields(Map, Seen);
         'Dictionary' ->
             encode_map_fields(Map, Seen);
+        'Set' ->
+            prepare_for_encode(beamtalk_set:as_list(Map), Seen);
         _Class ->
             case try_as_json_hook(Map, Seen) of
                 {ok, Prepared} -> Prepared;
@@ -284,7 +286,7 @@ prepare_for_encode(Other, Seen) ->
                 'Json',
                 undefined,
                 <<
-                    "Only Dictionary, List, String, Integer, Float, Boolean, and nil "
+                    "Only Dictionary, List, Set, String, Integer, Float, Boolean, and nil "
                     "convert to JSON natively; implement asJson to give this class "
                     "a JSON representation"
                 >>,

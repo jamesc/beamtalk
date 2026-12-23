@@ -580,6 +580,10 @@ pack(Instance, _Policy, Depth) when Depth >= ?MAX_PACK_DEPTH ->
         )};
 pack(Instance, Policy, Depth) ->
     case beamtalk_tagged_map:class_of(Instance) of
+        'Set' ->
+            %% Its storage is not a field. The envelope is the one that nodes
+            %% before 0.10.0 send and read (`unpack/3` has the other half).
+            {ok, {beamtalk_shape, 'Set', 1, #{elements => beamtalk_set:as_list(Instance)}}};
         undefined ->
             {error,
                 beamtalk_error:with_hint(
@@ -841,6 +845,10 @@ unpack(_Envelope, _Policy, Depth) when Depth >= ?MAX_PACK_DEPTH ->
             beamtalk_error:new(not_serialisable, 'Object'),
             <<"nested Value unpacking exceeded the recursion depth limit">>
         )};
+unpack({beamtalk_shape, 'Set', _ShapeVersion, #{elements := Elements}}, _Policy, _Depth) when
+    is_list(Elements)
+->
+    {ok, beamtalk_set:from_list(Elements)};
 unpack({beamtalk_shape, Class, ShapeVersion, Fields}, Policy, Depth) when
     is_atom(Class), is_integer(ShapeVersion), ShapeVersion > 0, is_map(Fields)
 ->
