@@ -180,3 +180,14 @@ TestCase subclass: JsonTest
   testClassIdentity =>
     // BT-802 (ADR 0036): class on class returns a real metaclass object
     self assert: (Json class) isMeta equals: true
+
+  testArrayIsAnArray =>
+    self
+      assert: (Json generate: #[3, 1, 2])
+      equals: "[3,1,2]"
+    self
+      assert: (Json generate: Array new)
+      equals: "[]"
+    self
+      assert: (Json generate: #{"a" => #[1, #[2], (Set withAll: #(3)), #(#[4])]})
+      equals: "\{""a"":[1,[2],[3],[[4]]]}"

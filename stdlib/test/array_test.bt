@@ -209,3 +209,18 @@ TestCase subclass: ArrayTest
   testArrayDoesNotGrow =>
     self deny: (#[1, 2] respondsTo: #add:)
     self deny: (#[1, 2] respondsTo: #addFirst:)
+
+  // ===== `Array new` (BT-7021): it had no storage, so most messages crashed =====
+  testNewIsTheEmptyArray =>
+    empty := Array new
+    self assert: empty equals: #[]
+    self assert: empty hash equals: #[] hash
+    self assert: empty printString equals: "#[]"
+    self assert: empty size equals: 0
+    self assert: empty isEmpty
+    self assert: empty asList equals: #()
+    self assert: (empty collect: [:x | x]) equals: #[]
+    self assert: (empty inject: 0 into: [:sum :x | sum + x]) equals: 0
+    self deny: (empty includes: 1)
+    self should: [empty first] raise: #empty_collection
+    self should: [empty at: 1] raise: #empty_collection

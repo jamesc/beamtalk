@@ -3056,6 +3056,7 @@ fn explicit_constructors_of_stdlib_and_examples_audit() {
             // BT-4479: passes `self`, so a subclass's instances carry its name.
             ("Announcer new", false),
             ("Arbitrary new", false),
+            ("Array new", true),
             ("Array new:", true),
             ("AtomicCounter new:", true),
             ("DateTime new:", false),

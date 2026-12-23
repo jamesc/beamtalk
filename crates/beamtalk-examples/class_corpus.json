@@ -702,6 +702,7 @@
       "sort",
       "sort:",
       "printString",
+      "new",
       "withAll:",
       "new:"
     ],
@@ -800,6 +801,12 @@
         "selector": "printString",
         "signature": "printString",
         "doc": "Return a developer-readable string representation.\n\n## Examples\n```beamtalk\n#[1, 2, 3] printString       // => \"#[1, 2, 3]\"\n```"
+      },
+      {
+        "selector": "new",
+        "signature": "new",
+        "doc": "Create an empty Array.\n\n## Examples\n```beamtalk\nArray new                        // => #[]\n```",
+        "class_side": true
       },
       {
         "selector": "withAll:",
@@ -5080,7 +5087,7 @@
       {
         "selector": "generate:",
         "signature": "generate: value",
-        "doc": "Generate a JSON string from a Beamtalk value (class method).\n\nDictionaries become JSON objects, Lists and Sets become arrays (a Set in no particular order),\nStrings become JSON strings, Integer/Float become numbers, true/false become JSON booleans,\nnil becomes null. Custom objects that implement `asJson` are converted via that hook (see the\nclass comment for the convention).\n\n## Examples\n```beamtalk\nJson generate: #(1, 2, 3)          // => \"[1,2,3]\"\nJson generate: nil                 // => \"null\"\nJson generate: 42                  // => \"42\"\n```",
+        "doc": "Generate a JSON string from a Beamtalk value (class method).\n\nDictionaries become JSON objects, Lists, Arrays and Sets become arrays (a Set in no particular order),\nStrings become JSON strings, Integer/Float become numbers, true/false become JSON booleans,\nnil becomes null. Custom objects that implement `asJson` are converted via that hook (see the\nclass comment for the convention).\n\n## Examples\n```beamtalk\nJson generate: #(1, 2, 3)          // => \"[1,2,3]\"\nJson generate: nil                 // => \"null\"\nJson generate: 42                  // => \"42\"\n```",
         "class_side": true
       },
       {
