@@ -845,7 +845,8 @@ Reloaded 3 of 3 files; dependencies reloaded: json, http
 
 rebar3 packages (`[native.dependencies]`) are updated too, with less help, since they are plain Erlang applications:
 
-- Their changed modules are loaded together, after all other dependency code. A package that is new is started; one that is already running is not restarted.
+- Their changed modules are loaded together, after all other dependency code. A package that is new is started first; one that is already running is not restarted. If a later step fails, the new package is stopped again.
+- A new package that needs the new version of a package in use, to start, does not start. The sync is refused, and both need a restart.
 - There is no `migrateFromV…:` and no appup for them. The processes of a package go on with the state they have, so a version that changes its shape can make them fail. Restart the workspace for such a version.
 - A process that still runs the code from before the *last* change is not ended. The sync waits for it for a moment, then is refused and names the package, the module and the process. Sync again when it has finished.
 - A module that runs code when it is loaded (`-on_load`, as modules with native C code do) cannot be replaced this way. The sync is refused, and the new version needs a restart.

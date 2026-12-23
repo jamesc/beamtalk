@@ -272,8 +272,14 @@ load_changed(ProjectPath, #{dependencies := Dependencies, packages := Names}, Lo
             Changed = changed_packages(BuildDir),
             maybe
                 {ok, Prepared} ?= prepare_packages(Changed, LoadWait),
-                ok ?= start_added_packages(Names),
-                load_changed_code(BuildDir, Dependencies, {Changed, Prepared}, LoadWait)
+                {ok, Started} ?= start_added_packages(Names),
+                case load_changed_code(BuildDir, Dependencies, {Changed, Prepared}, LoadWait) of
+                    {ok, _} = Loaded ->
+                        Loaded;
+                    {error, _} = Failed ->
+                        ok = stop_packages(Started),
+                        Failed
+                end
             else
                 {error, _} = Error ->
                     ok = load_previous_natives(BuildDir),
@@ -406,6 +412,10 @@ retire(Edits) ->
     ].
 
 -spec replaced_warning(binary(), [beamtalk_workspace_changelog:entry()]) -> binary().
+replaced_warning(Class, []) ->
+    %% A definition that was flushed, or came from a file.
+    <<"A new version of a dependency replaced the ", Class/binary,
+        " that was loaded in this workspace">>;
 replaced_warning(Class, Entries) ->
     Files = [
         beamtalk_native_text:from_native(File)
@@ -617,8 +627,8 @@ restore(#code{module = Module, md5 = New} = Code, Previous, LoadWait) ->
                     [Module]
             end;
         {_, undefined} ->
-            _ = remove_all([Code]),
-            [];
+            {Removed, _Warnings} = remove_all([Code]),
+            [Module || Removed =:= []];
         _ ->
             [Module]
     end.
@@ -633,14 +643,7 @@ load_error(#code{module = Module, dependency = Name}, Reason, Lost) ->
                 {<<"Nothing was loaded and the previous code goes on">>,
                     <<"Fix the dependency and sync again">>};
             _ ->
-                {
-                    iolist_to_binary([
-                        "The previous code of ",
-                        lists:join(", ", [atom_to_binary(M) || M <- lists:usort(Lost)]),
-                        " could not be restored"
-                    ]),
-                    <<"Restart the workspace">>
-                }
+                {not_restored(Lost), <<"Restart the workspace">>}
         end,
     beamtalk_repl_errors:make(
         dependency_load_failed,
@@ -657,6 +660,14 @@ load_error(#code{module = Module, dependency = Name}, Reason, Lost) ->
         ]),
         Hint
     ).
+
+-spec not_restored([module(), ...]) -> binary().
+not_restored(Lost) ->
+    iolist_to_binary([
+        "The previous code of ",
+        lists:join(", ", [atom_to_binary(M) || M <- lists:usort(Lost)]),
+        " could not be restored"
+    ]).
 
 %%% ============================================================================
 %%% Modules that are gone
@@ -791,8 +802,9 @@ prepare_packages(Packages, LoadWait) ->
 
 %% Start the applications of packages that were added since the workspace started,
 %% which started those it had then. They are not used yet, so this comes before the
-%% code that will. One that was stopped stays stopped: it is still loaded.
--spec start_added_packages([binary()]) -> ok | {error, #beamtalk_error{}}.
+%% code that will. One that was stopped stays stopped: it is still loaded. Answers the
+%% applications it started, the last one first.
+-spec start_added_packages([binary()]) -> {ok, [atom()]} | {error, #beamtalk_error{}}.
 start_added_packages(Names) ->
     % elp:fixme W0023 intentional atom creation
     Added = [App || App <- [binary_to_atom(N) || N <- Names], is_added(App)],
@@ -802,15 +814,26 @@ start_added_packages(Names) ->
 is_added(App) ->
     application:get_key(App, vsn) =:= undefined.
 
--spec start_packages([atom()], [atom()]) -> ok | {error, #beamtalk_error{}}.
-start_packages([], _Started) ->
-    ok;
+%% After a sync that failed, so that the next one starts them again.
+-spec stop_packages([atom()]) -> ok.
+stop_packages(Started) ->
+    lists:foreach(
+        fun(App) ->
+            _ = application:stop(App),
+            _ = application:unload(App)
+        end,
+        Started
+    ).
+
+-spec start_packages([atom()], [atom()]) -> {ok, [atom()]} | {error, #beamtalk_error{}}.
+start_packages([], Started) ->
+    {ok, Started};
 start_packages([App | Rest], Started) ->
     case application:ensure_all_started(App) of
         {ok, New} ->
             start_packages(Rest, lists:reverse(New) ++ Started);
         {error, Reason} ->
-            _ = [{application:stop(A), application:unload(A)} || A <- Started],
+            ok = stop_packages(Started),
             _ = application:unload(App),
             {error,
                 load_failed(
@@ -821,7 +844,10 @@ start_packages([App | Rest], Started) ->
                         ?NOTHING_LOADED,
                         beamtalk_error:format_text("~tp", [Reason])
                     ],
-                    <<"Fix its configuration, or restart the workspace">>
+                    <<
+                        "Fix its configuration, or restart the workspace: "
+                        "it may need the new version of a package that is in use"
+                    >>
                 )}
     end.
 
@@ -851,9 +877,9 @@ load_packages(Packages, Prepared, Installed, LoadWait) ->
                 )
             end);
         {error, Reasons} ->
-            _ = restore_all(lists:reverse(Installed), LoadWait),
-            {error,
-                package_error(Packages, [{M, reason_text(R)} || {M, R} <- Reasons], ?RESTART_HINT)}
+            Lost = restore_all(lists:reverse(Installed), LoadWait),
+            Refused = [{M, reason_text(R)} || {M, R} <- Reasons],
+            {error, package_error(Packages, Refused, Lost, ?RESTART_HINT)}
     end.
 
 -spec reason_text(term()) -> binary().
@@ -879,15 +905,25 @@ package_name(Ebin) ->
 
 -spec package_error([#code{}], [{module(), iodata()}], binary()) -> #beamtalk_error{}.
 package_error(Packages, Refused, Hint) ->
+    package_error(Packages, Refused, [], Hint).
+
+%% `Lost` are the modules of other dependency code that could not be restored.
+-spec package_error([#code{}], [{module(), iodata()}], [module()], binary()) ->
+    #beamtalk_error{}.
+package_error(Packages, Refused, Lost, Hint) ->
     Names = #{M => Name || #code{module = M, dependency = Name} <- Packages},
     load_failed(
         [
             "A changed native package could not be loaded",
-            ?NOTHING_LOADED,
+            case Lost of
+                [] -> ?NOTHING_LOADED;
+                _ -> ": "
+            end,
             lists:join("; ", [
                 [maps:get(M, Names), " (module ", atom_to_binary(M), "): ", Reason]
              || {M, Reason} <- Refused
-            ])
+            ]),
+            [[". ", not_restored(Lost)] || Lost =/= []]
         ],
         Hint
     ).
