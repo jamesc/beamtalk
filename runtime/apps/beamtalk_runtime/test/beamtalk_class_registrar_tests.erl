@@ -733,10 +733,10 @@ construct_across_rename(Selector, Args, At) ->
         dropped ->
             ok = meck:new(beamtalk_class_dispatch, [passthrough]),
             ok = meck:expect(beamtalk_class_dispatch, run_class_method, fun(
-                S, A, {_, Name, _} = Self
+                S, A, Name
             ) ->
                 Rename(Name),
-                meck:passthrough([S, A, Self])
+                meck:passthrough([S, A, Name])
             end);
         found ->
             %% Asked when the lookup has found the constructor in the row.
@@ -748,7 +748,7 @@ construct_across_rename(Selector, Args, At) ->
     end,
     ?assertEqual(
         {made, Args},
-        beamtalk_message_dispatch:send(beamtalk_class_object:new(Old, Class), Selector, Args)
+        beamtalk_message_dispatch:send(beamtalk_class_object:new(Old), Selector, Args)
     ),
     ?assertEqual({ok, New}, beamtalk_class_registry:class_name_for_pid(Class)),
     stop([New]),

@@ -32,7 +32,7 @@ Value subclass: CollectionProbe
 
   // BT-3031: `CollectionDriver class class` is a true metaclass receiver
   // (beamtalk_behaviour_intrinsics:classClass/1 tags it 'Metaclass'), so this
-  // routes through metaclass_send/4 instead of class_send/3. The `^` belongs to
+  // routes through metaclass_object_send/3 instead of class_object_send/4. The `^` belongs to
   // this method's frame and must cross back along that path too.
   class firstViaMetaclassOver: aList :: List -> Integer =>
     k := CollectionDriver class class

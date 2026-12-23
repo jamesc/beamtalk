@@ -38,13 +38,10 @@ recorded child MFAs call keep their module and name there.
 
 -doc """
 Build a ClassSelf tuple for use in direct class method calls during supervisor init.
-The pid field is set to the class gen_server pid (may be blocked, but ClassSelf is
-used only as a value object — pure class methods do not send messages to self).
 """.
 -spec make_init_class_self(atom(), module()) -> beamtalk_class_object:class_object().
 make_init_class_self(ClassName, _Module) ->
-    ClassPid = beamtalk_class_registry:ensure_class(ClassName),
-    beamtalk_class_object:new(ClassName, ClassPid).
+    beamtalk_class_object:new(ClassName).
 
 -doc """
 Call a class method directly by invoking the module function, bypassing the

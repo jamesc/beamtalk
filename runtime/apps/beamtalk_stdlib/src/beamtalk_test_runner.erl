@@ -867,11 +867,11 @@ structured_to_test_result(#{
 
 -doc """
 Extract class name from a class reference: a class object
-`{'$beamtalk_class', ClassName, Pid}` names its class in element 2.
+`{'$beamtalk_class', ClassName}` names its class in element 2.
 """.
 -spec extract_class_name(beamtalk_class_object:class_object()) -> atom().
-extract_class_name({?BT_CLASS_OBJECT_TAG, ClassName, _Pid}) when is_atom(ClassName) ->
-    ClassName;
+extract_class_name(ClassRef) when ?IS_CLASS_OBJECT(ClassRef) ->
+    beamtalk_class_object:name(ClassRef);
 extract_class_name(ClassRef) ->
     raise_invalid_class_ref(ClassRef).
 

@@ -399,9 +399,9 @@ revert_added_method_keeps_other_pending_entries(#{tmp := Tmp, unique := U}) ->
 revert_patch_of_a_renamed_selector_keeps_the_rename_entry(#{tmp := Tmp, unique := U}) ->
     with_edit_servers(fun() ->
         ClassName = list_to_binary("RevRetRename" ++ U),
-        {ok, Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n", "  greet => 2\n"]),
+        {ok, _Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n", "  greet => 2\n"]),
         _ = beamtalk_selector_refactor:classRenameSelector(
-            instance_self(ClassName, Pid), greet, renamedGreet
+            instance_self(ClassName), greet, renamedGreet
         ),
         patch_method(ClassName, <<"renamedGreet">>, <<"^ 3">>, instance),
         KindsBefore = [
@@ -714,8 +714,7 @@ edit(ClassName, Selector, Source) ->
     ok.
 
 remove(ClassName, Selector) ->
-    Pid = beamtalk_runtime_api:whereis_class(binary_to_atom(ClassName, utf8)),
-    _ = beamtalk_class_refactor:classRemoveSelector(instance_self(ClassName, Pid), Selector),
+    _ = beamtalk_class_refactor:classRemoveSelector(instance_self(ClassName), Selector),
     ok.
 
 %%====================================================================
@@ -793,7 +792,7 @@ remove_selector_instance_side_removes_local_method(#{tmp := Tmp, unique := U}) -
     {ok, Pid} = define_project_class(
         Tmp, ClassName, ["  base => 1\n", "  greet => 2\n"]
     ),
-    Self = instance_self(ClassName, Pid),
+    Self = instance_self(ClassName),
     BeforeRemove = beamtalk_runtime_api:local_instance_methods(Pid),
     Result = beamtalk_class_refactor:classRemoveSelector(Self, greet),
     AfterRemove = beamtalk_runtime_api:local_instance_methods(Pid),
@@ -827,8 +826,8 @@ remove_selector_class_side_removes_local_method(#{tmp := Tmp, unique := U}) ->
 %% 0112 § Error behaviour on absent selector).
 remove_selector_absent_raises_selector_not_found(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("Bt3186Absent" ++ U),
-    {ok, Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
-    Self = instance_self(ClassName, Pid),
+    {ok, _Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
+    Self = instance_self(ClassName),
     [
         ?_test(
             ?assertBtError(
@@ -841,8 +840,8 @@ remove_selector_absent_raises_selector_not_found(#{tmp := Tmp, unique := U}) ->
 %% raising when the selector is absent.
 remove_selector_if_absent_returns_block_value_on_absence(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("Bt3186IfAbsMiss" ++ U),
-    {ok, Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
-    Self = instance_self(ClassName, Pid),
+    {ok, _Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
+    Self = instance_self(ClassName),
     Result = beamtalk_class_refactor:classRemoveSelectorIfAbsent(
         Self, bogus, fun() -> not_found_marker end
     ),
@@ -853,7 +852,7 @@ remove_selector_if_absent_returns_block_value_on_absence(#{tmp := Tmp, unique :=
 remove_selector_if_absent_returns_receiver_on_success(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("Bt3186IfAbsHit" ++ U),
     {ok, Pid} = define_project_class(Tmp, ClassName, ["  gone => 1\n"]),
-    Self = instance_self(ClassName, Pid),
+    Self = instance_self(ClassName),
     Result = beamtalk_class_refactor:classRemoveSelectorIfAbsent(
         Self, gone, fun() -> error(block_must_not_run) end
     ),
@@ -896,10 +895,10 @@ remove_selector_allow_stdlib_removes_from_a_stdlib_class(#{tmp := Tmp, unique :=
 %% sourceFile pointing at the class's own .bt file.
 remove_selector_instance_side_logs_remove_method_changelog_entry(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("Bt3187LogInst" ++ U),
-    {ok, Pid} = define_project_class(
+    {ok, _Pid} = define_project_class(
         Tmp, ClassName, ["  base => 1\n", "  greet => 2\n"]
     ),
-    Self = instance_self(ClassName, Pid),
+    Self = instance_self(ClassName),
     _ = beamtalk_class_refactor:classRemoveSelector(Self, greet),
     Entry = only_remove_method_entry(ClassName, <<"greet">>),
     [
@@ -982,7 +981,7 @@ class_process_renaming_its_own_class_fails_at_once(#{tmp := Tmp, unique := U}) -
         ClassName = list_to_binary("Bt5942RenSelf" ++ U),
         {ok, Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
         NewName = list_to_atom("Bt5942Renamed" ++ U),
-        Self = instance_self(ClassName, Pid),
+        Self = instance_self(ClassName),
         Result = in_class_process(Pid, fun() ->
             beamtalk_class_refactor:classRenameTo(Self, NewName)
         end),
@@ -996,7 +995,7 @@ class_process_renaming_its_own_selector_fails_at_once(#{tmp := Tmp, unique := U}
     with_edit_servers(fun() ->
         ClassName = list_to_binary("Bt5942RenSel" ++ U),
         {ok, Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
-        Self = instance_self(ClassName, Pid),
+        Self = instance_self(ClassName),
         Result = in_class_process(Pid, fun() ->
             beamtalk_selector_refactor:classRenameSelector(Self, base, renamedBase)
         end),
@@ -1198,7 +1197,7 @@ revert_remove_method_entry_restores_removed_instance_method(#{tmp := Tmp, unique
     {ok, Pid} = define_project_class(
         Tmp, ClassName, ["  base => 1\n", "  greet => 2\n"]
     ),
-    Self = instance_self(ClassName, Pid),
+    Self = instance_self(ClassName),
     _ = beamtalk_class_refactor:classRemoveSelector(Self, greet),
     AfterRemove = beamtalk_runtime_api:local_instance_methods(Pid),
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(ClassName, <<"greet">>),
@@ -1769,10 +1768,10 @@ revert_remove_class_entry_detects_file_deleted_externally(#{tmp := Tmp, unique :
 %% semantics only" contract.
 revert_remove_method_entry_after_flush_is_unsupported(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("Bt3208FlushedMethod" ++ U),
-    {ok, Pid} = define_project_class(
+    {ok, _Pid} = define_project_class(
         Tmp, ClassName, ["  base => 1\n", "  greet => 2\n"]
     ),
-    Self = instance_self(ClassName, Pid),
+    Self = instance_self(ClassName),
     _ = beamtalk_class_refactor:classRemoveSelector(Self, greet),
     {ok, _Summary} = beamtalk_workspace_flush:flush(),
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(ClassName, <<"greet">>),
@@ -1857,11 +1856,9 @@ define_dynamic_class(NamePrefix) ->
 %% define_project_class/3 / define_stdlib_class/3 — the receiver shape
 %% `classRemoveSelector/2` expects for `Counter removeSelector: #foo`. Mirrors
 %% `beamtalk_class_registry:atom_to_class_object/1`'s construction.
-instance_self(ClassNameBin, Pid) ->
+instance_self(ClassNameBin) ->
     ClassAtom = binary_to_atom(ClassNameBin, utf8),
-    Tag = beamtalk_class_registry:class_object_tag(ClassAtom),
-    Module = beamtalk_object_class:module_name_safe(Pid),
-    beamtalk_class_object:new(ClassAtom, Pid).
+    beamtalk_class_object:new(ClassAtom).
 
 %% The metaclass-tagged #beamtalk_object{} for a class built by
 %% define_project_class/3 / define_stdlib_class/3 — the receiver shape
@@ -1869,7 +1866,7 @@ instance_self(ClassNameBin, Pid) ->
 %% Mirrors `beamtalk_behaviour_intrinsics:classClass/1`'s construction.
 metaclass_self(Pid) ->
     beamtalk_class_object:new_meta(
-        element(2, beamtalk_class_registry:class_name_for_pid(Pid)), Pid
+        element(2, beamtalk_class_registry:class_name_for_pid(Pid))
     ).
 
 %% The absolute `.bt` path `define_project_class/3` wrote

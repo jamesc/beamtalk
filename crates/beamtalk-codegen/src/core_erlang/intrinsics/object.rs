@@ -1793,7 +1793,8 @@ fn is_string_expression(expr: &Expression) -> bool {
 
 /// `'true'` when the receiver is a `#beamtalk_object{}` actor reference
 /// (`{'beamtalk_object', _, _, _}`) or a class / metaclass object
-/// (`{'$beamtalk_class' | '$beamtalk_metaclass', _, _}`, ADR 0158 D2): the
+/// (`{'$beamtalk_class' | '$beamtalk_metaclass', Name}`, ADR 0158 D2, or the
+/// older shape with a pid behind the name, ADR 0167 §2): the
 /// shapes `fieldAt:` / `fieldAt:put:` hand to the runtime send, whose
 /// `classify_receiver` tells an actor from a class object (a class object
 /// answers `does_not_understand`, not `immutable_value`).
@@ -1819,6 +1820,10 @@ fn object_reference_test_doc(receiver_var: &str) -> Document<'static> {
         ") of <'true'> when 'true' -> case call 'erlang':'tuple_size'(",
         var(),
         ") of <",
+        leaf::int_lit(2),
+        "> when 'true' -> ",
+        tag_is(&[sentinel_tags::CLASS_OBJECT, sentinel_tags::METACLASS_OBJECT]),
+        " <",
         leaf::int_lit(3),
         "> when 'true' -> ",
         tag_is(&[sentinel_tags::CLASS_OBJECT, sentinel_tags::METACLASS_OBJECT]),

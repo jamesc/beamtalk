@@ -570,7 +570,7 @@ class_identity(_RemotePid) ->
 Return all loaded user classes (those with a source file recorded).
 
 Excludes stdlib and ClassBuilder-created classes (they have no source file).
-Returns a list of class objects (`beamtalk_class_object:new/2`) for
+Returns a list of class objects (`beamtalk_class_object:new/1`) for
 all user-defined classes that are still alive. Dead processes are silently
 filtered out. Returns [] if the metadata table does not exist.
 """.
@@ -588,7 +588,7 @@ user_classes() ->
                         nil ->
                             false;
                         _SourceFile ->
-                            {true, beamtalk_class_object:new(ClassName, Pid)}
+                            {true, beamtalk_class_object:new(ClassName)}
                     end
             end
         end,
@@ -596,7 +596,7 @@ user_classes() ->
     ).
 
 -doc """
-Build a canonical class object record from a class gen_server pid.
+The class object of the class that runs at `Pid`.
 
 Mirrors the construction in user_classes/0. Used by the programmatic ClassBuilder `register` intrinsic
 so its return value matches the shape produced by codegen class references and
@@ -605,7 +605,7 @@ is true and it is `==` to the registry reference).
 """.
 -spec class_object_from_pid(pid()) -> beamtalk_class_object:class_object().
 class_object_from_pid(Pid) when is_pid(Pid) ->
-    beamtalk_class_object:new(beamtalk_object_class_read:class_name_safe(Pid), Pid).
+    beamtalk_class_object:new(beamtalk_object_class_read:class_name_safe(Pid)).
 
 -doc """
 Resolve a class name atom to a class object, or
@@ -629,8 +629,8 @@ resolve_class_object(ClassName) when is_atom(ClassName) ->
     case ensure_class(ClassName) of
         undefined ->
             undefined;
-        ClassPid ->
-            beamtalk_class_object:new(ClassName, ClassPid)
+        _ClassPid ->
+            beamtalk_class_object:new(ClassName)
     end.
 
 -doc """

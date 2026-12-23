@@ -1194,7 +1194,7 @@ child_handle(_Kind, nil, _ChildPid) ->
     null;
 child_handle(Kind, BClass, ChildPid) ->
     ClassName = class_name_of(BClass),
-    Module = element(3, BClass),
+    Module = beamtalk_class_object:module(BClass),
     case is_supervisor_kind(Kind) of
         true -> {beamtalk_supervisor, ClassName, Module, ChildPid};
         false -> {beamtalk_object, ClassName, Module, ChildPid}
@@ -1214,13 +1214,12 @@ child_label(BClass, RegName) ->
             atom_to_binary(ClassName, utf8)
     end.
 
-%% The class-name atom of a Beamtalk class object `{'$beamtalk_class', 'C',
-%% ClassPid}`, or `nil` for a foreign child.
+%% The class-name atom of a Beamtalk class object, or `nil` for a foreign child.
 -spec class_name_of(beamtalk_class_object:class_object() | nil) -> atom() | nil.
 class_name_of(nil) ->
     nil;
-class_name_of({?BT_CLASS_OBJECT_TAG, Name, _Pid}) ->
-    Name.
+class_name_of(Class) when ?IS_CLASS_OBJECT(Class) ->
+    beamtalk_class_object:name(Class).
 
 %% Best-effort behaviour-class atom for a restarting child id (a class atom when
 %% the id names a Beamtalk class), or `nil`.
@@ -1458,7 +1457,7 @@ class_object(nil) ->
 class_object(ClassName) when is_atom(ClassName) ->
     case beamtalk_class_registry:ensure_class(ClassName) of
         undefined -> nil;
-        Pid when is_pid(Pid) -> beamtalk_class_registry:class_object_from_pid(Pid)
+        Pid when is_pid(Pid) -> beamtalk_class_object:new(ClassName)
     end;
 class_object(_) ->
     nil.

@@ -60,16 +60,15 @@ process-bound selectors.
 """.
 -spec constructors(atom()) -> [atom()].
 constructors(Class) ->
-    Pid = class_pid(Class),
     Direct = [
         Selector
      || {Selector, Args} <- [{new, []}, {'new:', [#{}]}],
-        beamtalk_class_dispatch:lookup_direct_constructor(Pid, Selector, Args) =/= error
+        beamtalk_class_dispatch:lookup_direct_constructor(Class, Selector, Args) =/= error
     ],
     Methods = [
         Selector
      || Selector <- ['new:', startLink, 'startLink:'],
-        beamtalk_class_dispatch:in_caller_owner(Pid, Selector) =/= decline
+        beamtalk_class_dispatch:in_caller_owner(Class, Selector) =/= decline
     ],
     lists:usort(Direct ++ Methods).
 
@@ -87,7 +86,7 @@ arguments(Class, 'new:') when
 ->
     {ok, [[1, 2]]};
 arguments(Class, 'new:') ->
-    case beamtalk_class_dispatch:lookup_direct_constructor(class_pid(Class), 'new:', [#{}]) of
+    case beamtalk_class_dispatch:lookup_direct_constructor(Class, 'new:', [#{}]) of
         {ok, _Module} -> {ok, [#{}]};
         error -> unknown
     end;

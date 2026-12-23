@@ -904,7 +904,7 @@ raise_subclass_responsibility_instance_side_test() ->
 
 %% A class-side one names the declaring metaclass and the receiving class object.
 raise_subclass_responsibility_class_side_test() ->
-    MyBag = {?BT_CLASS_OBJECT_TAG, 'MyBag', self()},
+    MyBag = {?BT_CLASS_OBJECT_TAG, 'MyBag'},
     Error = raised_subclass_responsibility(MyBag, 'Collection', true, 'withAll:'),
     ?assertEqual('MyBag class', Error#beamtalk_error.class),
     ?assertEqual('withAll:', Error#beamtalk_error.selector),
