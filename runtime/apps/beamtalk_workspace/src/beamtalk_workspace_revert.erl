@@ -24,6 +24,7 @@ external-drift check and the structured revert errors.
 -export([
     remove_reverted_class/1,
     reinstall_reverted_class/3,
+    reinstall_reverted_class/4,
     revert_rename_entry/2,
     retire_reverted_entries/3,
     undo_source/1,
@@ -686,6 +687,16 @@ original entry stays pending, exactly as if revert had never been called.
 """.
 -spec reinstall_reverted_class(binary(), binary(), beamtalk_workspace_changelog:entry()) -> term().
 reinstall_reverted_class(ClassNameBin, PrevBody, Entry) ->
+    reinstall_reverted_class(ClassNameBin, PrevBody, PrevBody, Entry).
+
+-doc """
+`reinstall_reverted_class/3` with a source of the caller's, `Body`. `OnDisk` is what
+the file says when nobody has edited it since.
+""".
+-spec reinstall_reverted_class(
+    binary(), binary(), binary(), beamtalk_workspace_changelog:entry()
+) -> term().
+reinstall_reverted_class(ClassNameBin, Body, OnDisk, Entry) ->
     case beamtalk_workspace_changelog:entry_source_file(Entry) of
         undefined ->
             beamtalk_error:raise(
@@ -701,9 +712,9 @@ reinstall_reverted_class(ClassNameBin, PrevBody, Entry) ->
                 )
             );
         SourceFile ->
-            case check_no_external_drift(SourceFile, PrevBody, ClassNameBin) of
+            case check_no_external_drift(SourceFile, OnDisk, ClassNameBin) of
                 ok ->
-                    reinstall_reverted_class_body(ClassNameBin, PrevBody, SourceFile, Entry);
+                    reinstall_reverted_class_body(ClassNameBin, Body, SourceFile, Entry);
                 {error, Err} ->
                     beamtalk_error:raise(Err)
             end
