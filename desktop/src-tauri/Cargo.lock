@@ -335,6 +335,7 @@ version = "0.10.0"
 dependencies = [
  "beamtalk-env",
  "libc",
+ "serde_json",
  "tracing",
  "windows-sys 0.101.0",
 ]

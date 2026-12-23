@@ -42,7 +42,7 @@ edit_ops_test_() ->
         {"save-method reports a ChangeLog append failure as a warning",
             fun save_method_reports_changelog_warning/0},
         {"a single-method save and `>>` report the TestCase `// =>` warning (BT-6757)",
-            {timeout, 60, fun single_method_edits_report_assertion_comment/0}},
+            fun single_method_edits_report_assertion_comment/0},
         {"save-class stamps the ChangeLog entry with the given author",
             fun save_class_records_author/0},
         {"save-class rejects a bad author_kind and leaves the caller unstamped",
