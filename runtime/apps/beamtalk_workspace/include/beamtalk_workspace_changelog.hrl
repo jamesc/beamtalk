@@ -80,6 +80,10 @@
     %% the deleted text, so there is no new body to store).
     source_ref :: binary() | undefined,
     prev_source_ref :: binary() | undefined,
+    %% `'class-def'`-only — the class's whole live source before it was
+    %% redefined, which `revert:` goes back to. `prev_source_ref` cannot say it:
+    %% it holds the part of the file that a flush replaces.
+    undo_source_ref :: binary() | undefined,
     source_file :: binary() | undefined,
     span :: span() | undefined,
     %% ADR 0114: `'rename-class'`-only — the pre-rename class name.

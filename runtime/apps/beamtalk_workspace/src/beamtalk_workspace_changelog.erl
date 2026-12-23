@@ -51,6 +51,7 @@ Each `changes.jsonl` line is a JSON object with these fields (ADR 0082,
 | `side`                 | `"instance"`\|`"class"`\|null                               | ADR 0112: explicit only for `"remove-method"`/`"rename-method"` (ADR 0114); legacy `"instance"`/`"class"`-kind entries derive it from `kind` (`entry_side/1`); always null for `"remove-class"`/`"rename-class"` (no method-level target) |
 | `source_ref`           | string \| null                                              | null for `"remove-method"`/`"remove-class"`/`"rename-class"`/`"rename-method"` (nothing replaces the deleted text; a multi-site entry's per-site bodies live under `sites` instead) |
 | `prev_source_ref`      | string \| null                                              | null for `new-class`; the removed class's full prior source for `"remove-class"`; null for `"rename-class"`/`"rename-method"` (superseded by `sites`) |
+| `undo_source_ref`      | string, or absent                                           | `"class-def"`-only: the class's whole live source before it was redefined, for `revert:` |
 | `sourceFile`           | string \| null                                              | null for stdlib/dynamic; also null for `"rename-class"`/`"rename-method"` (ambiguous for a multi-file entry — see `sites`) |
 | `span`                 | `{start,end}` \| null                                       | null for `new-class` and `"remove-class"` (no byte range within a whole-file removal); the excised span for `"remove-method"` (a future flush-excise step); null for `"rename-class"`/`"rename-method"` (see `sites`) |
 | `old_class`            | string \| null                                              | ADR 0114: `"rename-class"`-only — the pre-rename class name |
@@ -142,6 +143,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     entry_not_flushable_reason/1,
     read_source_body/1,
     read_prev_source_body/1,
+    read_undo_source_body/1,
     %% ADR 0114: reads a `site()`'s own ref directly, for
     %% `beamtalk_workspace_flush`'s multi-site rename-class splice — see this
     %% function's own doc for why it cannot reuse `read_source_body/1`/
@@ -211,6 +213,8 @@ release nodes do not start a workspace, so this code is a no-op there.
     side => side(),
     source => binary() | undefined,
     prev_source => binary() | undefined,
+    %% A ref from `store_site_body/1`, not a body.
+    undo_source_ref => binary() | undefined,
     source_file => binary() | undefined,
     span => span() | undefined,
     not_flushable_reason => binary() | undefined,
@@ -326,12 +330,12 @@ flush` reports them as skipped, so work that stays in memory is never silent.
 """.
 -spec unflushable_pending() -> [entry()].
 unflushable_pending() ->
-    Active = active_entries(),
-    Survivors = survivor_seqs(Active),
+    %% A trial edit made since does not stand in for the durable one before it.
+    Durable = [E || E <- active_entries(), E#entry.intent =:= durable],
+    Survivors = survivor_seqs(Durable),
     [
         E
-     || E <- Active,
-        E#entry.intent =:= durable,
+     || E <- Durable,
         not E#entry.flushable,
         maps:get(shadow_key(E), Survivors) =:= E#entry.seq
     ].
@@ -346,11 +350,13 @@ flushed before the edits are.
 """.
 -spec current_source(binary()) -> {ok, binary()} | {error, term()}.
 current_source(File) ->
-    case file:read_file(beamtalk_native_text:to_native(File)) of
+    Path = beamtalk_native_text:to_native(File),
+    case file:read_file(Path) of
         {error, enoent} ->
             case pending_new_class_source(File) of
                 {ok, _} = Ok -> Ok;
-                error -> {error, enoent}
+                %% A flush may have written the class between the two reads.
+                error -> file:read_file(Path)
             end;
         Result ->
             Result
@@ -598,6 +604,7 @@ whichever has the higher `seq` — would be selected.
     | {remove, entry()}
     | {reinstall_class, binary(), entry()}
     | {revert_rename, entry()}
+    | restore_class
     | {error, no_entry | no_prev_source}.
 find_revert_target(Class, Selector) ->
     find_revert_target(Class, Selector, undefined).
@@ -616,17 +623,14 @@ side-agnostic behavior (used by callers, such as `revert_method/2`'s
     | {remove, entry()}
     | {reinstall_class, binary(), entry()}
     | {revert_rename, entry()}
+    | restore_class
     | {error, no_entry | no_prev_source}.
 find_revert_target(Class, Selector, Side) when is_binary(Class) ->
     SelectorBin = revert_selector_binary(Selector),
-    %% A `new-class` entry records `selector = undefined`; callers reach it with
-    %% the `new-class` placeholder selector, which we map back to `undefined` so
-    %% the candidate filter matches the stored value.
-    MatchSelector = match_selector(SelectorBin),
-    Candidates = lists:filter(
+    Matching = lists:filter(
         fun(E) ->
             E#entry.class =:= Class andalso
-                E#entry.selector =:= MatchSelector andalso
+                names_target(SelectorBin, E) andalso
                 (Side =:= undefined orelse entry_side(E) =:= Side) andalso
                 (not E#entry.prior_epoch) andalso
                 (not E#entry.orphan) andalso
@@ -634,12 +638,15 @@ find_revert_target(Class, Selector, Side) when is_binary(Class) ->
         end,
         entries()
     ),
+    Candidates = without_later_definitions(SelectorBin, Matching),
     case lists:reverse(lists:keysort(#entry.seq, Candidates)) of
         [] ->
             {error, no_entry};
         [#entry{kind = 'new-class'} = Entry | _] ->
             %% Reverting a new-class creation removes the class.
             {remove, Entry};
+        [#entry{kind = 'class-def'} | _] ->
+            restore_class;
         [#entry{kind = 'remove-class'} = Entry | _] ->
             %% Reverting a class removal recompiles and reinstalls the whole
             %% class from its recorded prior source (ADR 0113). If
@@ -679,12 +686,23 @@ find_revert_target(Class, Selector, Side) when is_binary(Class) ->
             end
     end.
 
-%% Map a revert selector binary to the value stored on the matching entry: the
-%% `new-class` placeholder resolves to `undefined` (a new-class entry stores no
-%% selector); any other selector matches verbatim.
--spec match_selector(binary()) -> binary() | undefined.
-match_selector(<<"new-class">>) -> undefined;
-match_selector(SelectorBin) -> SelectorBin.
+%% Whether a revert selector names `Entry`. An entry of a whole class stores no
+%% selector: `class-def` names a redefinition, and `new-class` any such entry.
+-spec names_target(binary(), entry()) -> boolean().
+names_target(<<"class-def">>, #entry{kind = Kind}) -> Kind =:= 'class-def';
+names_target(<<"new-class">>, #entry{selector = Selector}) -> Selector =:= undefined;
+names_target(SelectorBin, #entry{selector = Selector}) -> Selector =:= SelectorBin.
+
+%% Undoing the creation of a class removes the class, however often it was
+%% redefined since, so those redefinitions do not hide the creation.
+-spec without_later_definitions(binary(), [entry()]) -> [entry()].
+without_later_definitions(<<"new-class">>, Entries) ->
+    case lists:keymember('new-class', #entry.kind, Entries) of
+        true -> [E || E <- Entries, E#entry.kind =/= 'class-def'];
+        false -> Entries
+    end;
+without_later_definitions(_SelectorBin, Entries) ->
+    Entries.
 
 %% Reconstruct a method's pre-patch state from its on-disk source file when no
 %% `prev_source' was recorded. Distinguishes a *modify* (the selector exists on
@@ -1164,6 +1182,14 @@ read_source_file(Ref) ->
     end.
 
 -doc """
+Read the whole class source a `'class-def'` entry's redefinition replaced.
+`{error, _}` for every other kind, and for an entry of an older build.
+""".
+-spec read_undo_source_body(entry()) -> {ok, binary()} | {error, term()}.
+read_undo_source_body(#entry{undo_source_ref = Ref}) ->
+    read_site_body(Ref).
+
+-doc """
 Read one rewrite site's own recorded body (its `source_ref` or
 `prev_source_ref`) from `<workspace>/changes/sources/<ref>.bt` (ADR 0114).
 
@@ -1348,6 +1374,7 @@ do_append(RawInput, State) ->
         side = maps:get(side, Input, undefined),
         source_ref = SourceRef,
         prev_source_ref = PrevSourceRef,
+        undo_source_ref = maps:get(undo_source_ref, Input, undefined),
         source_file = maps:get(source_file, Input, undefined),
         span = maps:get(span, Input, undefined),
         old_class = maps:get(old_class, Input, undefined),

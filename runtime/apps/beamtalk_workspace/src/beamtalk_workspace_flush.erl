@@ -369,6 +369,9 @@ set. A pending `'remove-class'` entry left out of the applied set because
 durable edit that cannot be written at all: `reason => <<"not flushable (Why)">>`,
 where `Why` is the entry's `not_flushable_reason` (`stdlib`, `dynamic`, …). Only
 the newest edit of each method or class is listed, and only those the filter picks.
+An edit of a new class whose creation the filter leaves out is listed as
+`<<"new class not flushed">>` when the filter picks other work as well; alone it is
+a `new_class_not_flushed` conflict.
 """.
 
 -include_lib("kernel/include/logger.hrl").
@@ -699,8 +702,27 @@ do_flush(Filter, ConfirmDestructive) ->
         [] ->
             {ok, base_summary(0, [], 0, 0, Unwritable, [])};
         _ ->
-            run_flush(Pending, Unwritable, ConfirmDestructive)
+            {Held, Ready} = lists:partition(edits_of_unflushed_class(Pending), Pending),
+            case Ready of
+                %% Nothing else to write: the conflict says what to flush first.
+                [] ->
+                    run_flush(Held, Unwritable, ConfirmDestructive);
+                _ ->
+                    Skipped = [skipped_entry(E, <<"new class not flushed">>) || E <- Held],
+                    run_flush(Ready, Skipped ++ Unwritable, ConfirmDestructive)
+            end
     end.
+
+%% Whether an entry edits a new class that has no file yet and whose creation the
+%% filter left out of `Pending`. Such an edit must not hold up the other files.
+-spec edits_of_unflushed_class([term()]) -> fun((term()) -> boolean()).
+edits_of_unflushed_class(Pending) ->
+    LeftOut = [
+        beamtalk_workspace_changelog:entry_source_file(E)
+     || E <- beamtalk_workspace_changelog:flushable_pending() -- Pending,
+        is_new_class_entry(E)
+    ],
+    fun(E) -> lists:member(beamtalk_workspace_changelog:entry_source_file(E), LeftOut) end.
 
 -spec filter_entries([term()], filter()) -> [term()].
 -doc """
@@ -1619,14 +1641,11 @@ announce_flush_completed(Files, FileKinds) ->
     }).
 
 %% The `#{file => Path, kind => Kind}` wire entry for one committed
-%% `#prepared{}` record. A `'new-class'`/`'remove-class'` file
-%% group is always single-entry (`prepare_file/2`'s mixing guards forbid
-%% combining either with sibling patches); a splice group may hold several
-%% entries but they are always `instance`/`class`/`'remove-method'` — never
-%% mixed with `'new-class'`/`'remove-class'` — so any entry in the group
-%% yields the same LSP-relevant bucket ("an ordinary patch"). Taking the
-%% first entry's `entry_kind/1` is therefore always representative, not just
-%% a convenient default.
+%% `#prepared{}` record, by its first entry. That entry speaks for the group:
+%% entries are in seq order, so a `'new-class'` comes before the edits made to
+%% the class since, and the LSP must see that kind to create the file. A
+%% `'remove-class'` is alone in its group (`prepare_file/2`), and a group with
+%% neither holds only ordinary patches.
 %%
 %% ADR 0114 LSP follow-up: `op = move`'s `old_file` is also
 %% forwarded as `oldFile` — the ONLY signal on the wire that distinguishes

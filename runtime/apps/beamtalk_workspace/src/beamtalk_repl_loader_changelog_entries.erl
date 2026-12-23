@@ -332,7 +332,8 @@ emit_class_def_entry(ClassNameBin, NewSource, PrevSource, {Author, AuthorKind}) 
                 author => Author,
                 author_kind => AuthorKind
             },
-            Base = maybe_put_prev_source(Base0, PrevSourceBin),
+            Base1 = maybe_put_prev_source(Base0, PrevSourceBin),
+            Base = Base1#{undo_source_ref => store_body(PrevSourceBin)},
             add_class_def_flushability(Base, ClassNameBin)
         end
     ).
@@ -740,12 +741,13 @@ site_append_input(#{
     #{
         source_file => SourceFile,
         span => Span,
-        source_ref => store_rewrite_site_ref(Source),
-        prev_source_ref => store_rewrite_site_ref(PrevSource)
+        source_ref => store_body(Source),
+        prev_source_ref => store_body(PrevSource)
     }.
 
--spec store_rewrite_site_ref(binary()) -> binary() | undefined.
-store_rewrite_site_ref(Body) ->
+%% Store a body an entry refers to besides its `source` and `prev_source`.
+-spec store_body(binary()) -> binary() | undefined.
+store_body(Body) ->
     case beamtalk_workspace_changelog:store_site_body(Body) of
         {ok, Ref} ->
             Ref;
@@ -753,7 +755,7 @@ store_rewrite_site_ref(Body) ->
             undefined;
         {error, Reason} ->
             ?LOG_WARNING(
-                "Failed to persist rewrite-site body to ChangeLog sources/ (site recorded without a body ref)",
+                "Failed to persist a body to ChangeLog sources/ (recorded without a body ref)",
                 #{reason => Reason, domain => [beamtalk, runtime]}
             ),
             undefined
