@@ -6763,6 +6763,9 @@ below — `"not flushable (…)"` for an edit that has no file to go to (see
 [Flushability](#flushability--what-flush-writes)), or `"new class not flushed"`
 for an edit of a new class that a filter picked without the class itself.
 
+An edit sent while a flush is running waits until the flush is done. The next flush
+writes it.
+
 Edits made to a class from `newClass:at:` before its first flush are written with
 it: the file gets the class as you last left it.
 

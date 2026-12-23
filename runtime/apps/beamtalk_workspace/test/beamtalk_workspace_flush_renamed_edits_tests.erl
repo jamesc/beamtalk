@@ -52,6 +52,7 @@ renamed_edits_test_() ->
             fun unwritten_edit_stays_live/1,
             fun save_during_the_flush_stays_live/1,
             fun edit_during_a_flush/1,
+            fun removal_during_a_flush/1,
             fun outside_edit_after_an_edit_during_a_flush/1,
             fun flush_inside_an_edit/1,
             fun flush_that_stops_before_it_writes/1,
@@ -932,7 +933,7 @@ edit_during_a_flush(Ctx) ->
             load(binary_to_list(Path), read(Path)),
             ?assertEqual(Live, methods(Now, Side))
         end}
-     || Flush <- [save, new_method, class_rename],
+     || Flush <- [save, new_method, new_class, class_rename],
         Side <- [instance, class],
         Edit <- [
             {save, aa},
@@ -948,9 +949,18 @@ edit_during_a_flush(Ctx) ->
         not (Flush =/= new_method andalso lists:member(Edit, [{remove, bbb}, {rename, bbb, ddd}]))
     ].
 
-%% Something for a flush to write: a changed method, a new method, or a renamed class.
+%% Something for a flush to write: a changed method, a new method, a new class, or a
+%% renamed class.
 prepare_flush(class_rename, Ctx, Side) ->
     with_class_rename(Ctx, rename_first, Side, {save, ccc});
+prepare_flush(new_class, #{project := Project, unique := U}, Side) ->
+    Class = "Fresh" ++ U ++ atom_to_list(Side),
+    Path = filename:join(Project, Class ++ ".bt"),
+    _ = beamtalk_workspace_interface_primitives:newClass(
+        start_text(Class, Side), list_to_binary(Path)
+    ),
+    step(Class, Side, {save, aa}, 5),
+    {Class, Path};
 prepare_flush(Flush, Ctx, Side) ->
     {Class, _} = Started = start(Ctx, Side),
     step(Class, Side, {save, aa}, 5),
@@ -966,6 +976,28 @@ edit_in_the_gap(definition, _Ctx, Class, _Side) ->
     define(Class, "  field: gap = 1\n");
 edit_in_the_gap(Step, _Ctx, Class, Side) ->
     step(Class, Side, Step, 7).
+
+%% A class removed while the flush writes its first file or an edit of it: the next flush
+%% deletes that file.
+removal_during_a_flush(Ctx) ->
+    [
+        {atom_to_list(Flush), fun() ->
+            ok = beamtalk_workspace_changelog:clear(),
+            {Class, Path} = prepare_flush(
+                Flush, Ctx#{unique := beamtalk_test_unique:id()}, instance
+            ),
+            {{ok, #{conflicts := []}}, {edited, _}} = with_writer(fun() ->
+                during_flush(fun() -> eval([Class, " removeFromSystem"]) end)
+            end),
+            ?assert(filelib:is_file(Path)),
+            ?assertMatch([_], beamtalk_workspace_changelog:active_entries()),
+            #{removedClasses := 1, conflicts := [], skipped := []} =
+                accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+            ?assertNot(filelib:is_file(Path)),
+            ?assertEqual([], beamtalk_workspace_changelog:active_entries())
+        end}
+     || Flush <- [save, new_class]
+    ].
 
 %% The file, changed from outside after the flush, is still a conflict for that edit.
 outside_edit_after_an_edit_during_a_flush(Ctx) ->
