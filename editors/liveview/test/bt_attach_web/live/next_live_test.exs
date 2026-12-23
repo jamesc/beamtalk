@@ -616,6 +616,7 @@ defmodule BtAttachWeb.NextLiveTest do
       view |> element(".tab", "Changes") |> render_click()
       assert has_element?(view, ".block", "Typed, not accepted")
       view |> element(".block a", "Counter » increment") |> render_click()
+      view |> element("#open-method button", "Go on editing") |> render_click()
       assert has_element?(view, "textarea[name=source]", "increment => 42")
     end
 
