@@ -49,9 +49,9 @@ The cross-reference index cost Conduit more because its `senders` and `reference
 
 | | `bag` | `duplicate_bag` |
 |---|--:|--:|
-| Runtime start (15 boots) | 368 / 453 ms | 308 / 427 ms |
-| Activate Conduit and its dependencies (15 boots) | 654 / 784 ms | 451 / 600 ms |
-| Index every class of the stdlib and Conduit (5 runs) | 90 / 121 ms | 19 / 25 ms |
+| Runtime start (15 boots) | 268 / 369 ms | 273 / 330 ms |
+| Activate Conduit and its dependencies (15 boots) | 490 / 593 ms | 371 / 471 ms |
+| Index every class of the stdlib and Conduit (5 runs) | 91 / 99 ms | 22 / 24 ms |
 
 The profile above was taken before this change.
 
