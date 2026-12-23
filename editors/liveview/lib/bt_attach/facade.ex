@@ -695,7 +695,15 @@ defmodule BtAttach.Facade do
   # value from `params` (BT-5728).
   defp invoke(:save, %{class: class, selector: selector, source: source} = params, ctx) do
     side = Map.get(params, :side, "instance")
-    client().save_method(class, selector, source, side, audit_author(ctx))
+
+    client().save_method(
+      class,
+      selector,
+      source,
+      side,
+      audit_author(ctx),
+      Map.get(params, :base_version)
+    )
   end
 
   # ADR 0082 Phase 5 (BT-2293): create a new class from source at a path
