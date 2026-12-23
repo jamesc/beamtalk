@@ -69,6 +69,135 @@ fn run_script_mode_logs_warnings_and_errors_to_stderr_bt_6934() {
     assert_eq!(String::from_utf8_lossy(&at_info.stdout).trim_end(), "done");
 }
 
+/// BT-6954: a debug target shows its events in a program's log, once and not
+/// on stdout, whatever the level is; a secret in one is redacted. `logLevel`
+/// answers the level in force, so that a program can restore it.
+#[test]
+fn run_script_mode_shows_the_events_of_debug_targets_bt_6954() {
+    let project = log_main_project();
+    std::fs::write(
+        project.path().join("src/Traced.bt"),
+        "// Copyright 2026 James Casey\n\
+         // SPDX-License-Identifier: Apache-2.0\n\
+         \n\
+         Actor subclass: Traced\n\
+         \n\
+         \x20\x20step: text :: String -> Nil =>\n\
+         \x20\x20\x20\x20Logger debug: text\n\
+         \x20\x20\x20\x20nil\n",
+    )
+    .expect("write src/Traced.bt");
+    std::fs::write(
+        project.path().join("src/Key.bt"),
+        "// Copyright 2026 James Casey\n\
+         // SPDX-License-Identifier: Apache-2.0\n\
+         \n\
+         Value subclass: Key\n\
+         \n\
+         \x20\x20field: pin :: String = \"hunter2\"\n\
+         \n\
+         \x20\x20class secretFields -> List(Symbol) => #(#pin)\n",
+    )
+    .expect("write src/Key.bt");
+    std::fs::write(
+        project.path().join("src/DebugMain.bt"),
+        "// Copyright 2026 James Casey\n\
+         // SPDX-License-Identifier: Apache-2.0\n\
+         \n\
+         Object subclass: DebugMain\n\
+         \n\
+         \x20\x20class go -> Nil =>\n\
+         \x20\x20\x20\x20Console printLine: Logger logLevel\n\
+         \x20\x20\x20\x20one := Traced spawn\n\
+         \x20\x20\x20\x20two := Traced spawn\n\
+         \x20\x20\x20\x20one step: \"no target\"\n\
+         \x20\x20\x20\x20Logger enableDebug: one\n\
+         \x20\x20\x20\x20one step: \"actor one\"\n\
+         \x20\x20\x20\x20two step: \"actor two\"\n\
+         \x20\x20\x20\x20Logger enableDebug: Traced\n\
+         \x20\x20\x20\x20two step: \"class\"\n\
+         \x20\x20\x20\x20Logger debug: \"another class\"\n\
+         \x20\x20\x20\x20Logger disableAllDebug\n\
+         \x20\x20\x20\x20one step: \"disabled\"\n\
+         \x20\x20\x20\x20Logger enableDebug: #user\n\
+         \x20\x20\x20\x20Logger warning: \"user\"\n\
+         \x20\x20\x20\x20Logger logFormat: #json\n\
+         \x20\x20\x20\x20Logger debug: \"secret\" metadata: #{#key => Key new}\n\
+         \x20\x20\x20\x20Console printLine: Logger logLevel\n",
+    )
+    .expect("write src/DebugMain.bt");
+
+    let output = cli_common::beamtalk_run_std()
+        .current_dir(project.path())
+        .args(["DebugMain", "go"])
+        .output()
+        .expect("run");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let (text, json): (Vec<&str>, Vec<&str>) = stderr
+        .lines()
+        .filter(|line| line.starts_with("20") || line.starts_with('{'))
+        .partition(|line| line.starts_with("20"));
+    let events: Vec<&str> = text
+        .iter()
+        .filter_map(|line| line.split_once(' '))
+        .map(|(_, event)| event)
+        .collect();
+    assert_eq!(
+        events,
+        ["[debug] actor one", "[debug] class", "[warning] user"],
+        "stderr:\n{stderr}"
+    );
+    assert_eq!(json.len(), 1, "stderr:\n{stderr}");
+    assert!(json[0].contains("[redacted]"), "stderr:\n{stderr}");
+    assert!(!stderr.contains("hunter2"), "stderr:\n{stderr}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .collect::<Vec<_>>(),
+        ["warning", "warning"]
+    );
+}
+
+/// BT-6954: in a workspace a debug target's events go to its log file, at the
+/// workspace's default level.
+#[test]
+fn a_workspace_logs_the_events_of_a_debug_target_bt_6954() {
+    let project = log_main_project();
+    let _guard = WorkspaceStopGuard {
+        project_dir: project.path().to_path_buf(),
+        name: None,
+    };
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .arg("repl")
+        .write_stdin("LogMain goTraced\nLogger logLevel\nexit\n")
+        .timeout(std::time::Duration::from_mins(2))
+        .assert()
+        .success()
+        .stdout(contains("#info"))
+        .stdout(contains("a trace").not());
+
+    let shown = cli_common::beamtalk()
+        .current_dir(project.path())
+        .args(["workspace", "logs", "--path"])
+        .output()
+        .expect("beamtalk workspace logs --path");
+    // The log file is written with a delay; a node that has stopped wrote it all.
+    let path = String::from_utf8_lossy(&shown.stdout);
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .args(["workspace", "stop"])
+        .assert()
+        .success();
+    let log = std::fs::read_to_string(path.trim()).expect("the workspace's log");
+    let debug: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("\"level\":\"debug\""))
+        .collect();
+    assert_eq!(debug.len(), 1, "{debug:#?}");
+    assert!(debug[0].contains("a trace"), "{debug:#?}");
+}
+
 /// BT-6934: a crash report on stderr is redacted like one in the log file.
 #[test]
 fn run_script_mode_redacts_secrets_in_a_crash_report_bt_6934() {

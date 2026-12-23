@@ -7554,7 +7554,7 @@ workspace:
 | `Logger logLevel` / `Logger logLevel: level` | `LogLevel \| #all \| #none` / `Nil` | Read / set the OTP primary log level |
 | `Logger logFormat` / `Logger logFormat: format` | `LogFormat` / `Nil` | Read / set the log output format |
 | `Logger debugTargets` | `List(Symbol)` | Debug targets available to enable |
-| `Logger enableDebug: target` / `Logger disableDebug: target` | `Nil` | Turn debug logging on or off for a target |
+| `Logger enableDebug: target` / `Logger disableDebug: target` | `Nil` | Turn debug logging on or off for a target; see [Debug targets](beamtalk-tooling.md) |
 | `Logger activeDebugTargets` | `List(Symbol)` | Targets with debug logging currently on |
 | `Logger disableAllDebug` | `Nil` | Turn all debug logging off |
 

@@ -38,6 +38,10 @@ fn test_shows_warnings_on_stderr_bt_6934() {
          \x20\x20testWarns =>\n\
          \x20\x20\x20\x20Logger warning: \"a test warning\"\n\
          \x20\x20\x20\x20Logger info: \"a test info\"\n\
+         \x20\x20\x20\x20Logger enableDebug: WarnTest\n\
+         \x20\x20\x20\x20Logger debug: \"a trace\"\n\
+         \x20\x20\x20\x20Logger disableDebug: WarnTest\n\
+         \x20\x20\x20\x20Logger debug: \"after\"\n\
          \x20\x20\x20\x20Console errorLine: \"a test error line\"\n\
          \x20\x20\x20\x20self assert: 1 equals: 1\n",
     )
@@ -57,6 +61,10 @@ fn test_shows_warnings_on_stderr_bt_6934() {
             stderr.contains("[warning] a test warning"),
             "stderr:\n{stderr}"
         );
+        // BT-6954
+        assert!(stderr.contains("[debug] a trace"), "stderr:\n{stderr}");
+        assert_eq!(stderr.matches("[debug]").count(), 1, "stderr:\n{stderr}");
+        assert!(!stdout.contains("a trace"), "stdout:\n{stdout}");
         assert!(stderr.contains("a test error line"), "stderr:\n{stderr}");
         assert!(!stderr.contains("a test info"), "stderr:\n{stderr}");
         assert!(!stdout.contains("a test warning"), "stdout:\n{stdout}");

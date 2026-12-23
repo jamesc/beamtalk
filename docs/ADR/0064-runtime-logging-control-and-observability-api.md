@@ -267,6 +267,13 @@ In JSON format:
 
 ### 4. Subsystem Name Registry and Filtering Mechanism
 
+> **Update (2026-12-23, BT-6954):** the filters below never showed anything. A logger filter runs after the level check, so it can drop an event but not admit one that the primary level or the handler's level has stopped: `enableDebug:` with a class, an actor or `#user` wrote no debug event at the default level. The targets are the same; the mechanism is now:
+>
+> 1. **Where an event is made.** `Logger debug:` compiles to a call of `beamtalk_logging_config:log/3`, which knows the class and runs in the logging process. Below the primary level it looks the class, the process and `#user` up in the table of active targets, and logs only on a match. Runtime subsystems, `#runtime` included, use OTP's module level. The primary level is never lowered, so the node does not build the debug events of the code that is not a target. A module level per user class would not do instead: the `Logger` sends of all classes go through that one module, and an actor or `#user` is not a module.
+> 2. **At the log.** The handler that is the node's log (the workspace's file or a program's stderr) has a level too. While a target is active that level is `debug`, and one filter keeps the configured level for every event that is not a target's. There is no extra handler: `#user` and `#runtime` used to add one on stdout.
+>
+> The table row of a subsystem or class outlives the process that enabled it; `activeDebugTargets` shows it. An actor's row goes with the actor. The class target is its name, so a reload keeps it.
+
 Debug targets use a **dual filtering mechanism**: per-module level overrides for runtime subsystems, and metadata-based filters for user classes.
 
 #### Runtime Subsystems (per-module level)

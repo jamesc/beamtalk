@@ -351,6 +351,14 @@ pub fn add_log_main_class(root: &Path) {
          \x20\x20\x20\x20Logger logLevel: #info\n\
          \x20\x20\x20\x20self go\n\
          \n\
+         \x20\x20class goTraced -> Nil =>\n\
+         \x20\x20\x20\x20Logger debug: \"before\"\n\
+         \x20\x20\x20\x20Logger enableDebug: LogMain\n\
+         \x20\x20\x20\x20Logger debug: \"a trace\"\n\
+         \x20\x20\x20\x20Logger disableDebug: LogMain\n\
+         \x20\x20\x20\x20Logger debug: \"after\"\n\
+         \x20\x20\x20\x20Console printLine: \"done\"\n\
+         \n\
          \x20\x20class goAfterALine -> Nil =>\n\
          \x20\x20\x20\x20Console readLine\n\
          \x20\x20\x20\x201 to: 20 do: [:_i | self go]\n\
@@ -398,6 +406,19 @@ pub fn assert_log_main_output(output: &std::process::Output) {
         ["[warning] a wärning", "[error] an error"],
         "{shown}"
     );
+}
+
+/// Assert what one `LogMain goTraced` shows (BT-6954): on stderr the one debug
+/// event sent while `LogMain` was a debug target, and only `done` on stdout.
+#[allow(dead_code)]
+pub fn assert_log_main_traced(output: &std::process::Output) {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let shown = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(output.status.success(), "{shown}");
+    assert_eq!(stdout.trim_end(), "done", "{shown}");
+    assert!(stderr.contains("[debug] a trace"), "{shown}");
+    assert_eq!(stderr.matches("[debug]").count(), 1, "{shown}");
 }
 
 /// Add an actor and a test that sends it three messages, for `beamtalk test
