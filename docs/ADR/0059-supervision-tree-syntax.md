@@ -25,6 +25,8 @@ counter increment
 // If counter crashes, the process is gone — no automatic restart.
 ```
 
+> **Correction (2026-12-23, BT-6952).** `beamtalk_subprocess_sup` is removed: nothing started a child under it, and `beamtalk_actor.erl`'s `start_link_supervised/3` is gone too (BT-6873). A `Subprocess` actor is linked or unlinked like any other actor and is under no supervisor. Its OS process ends with the actor's port, which closes when the actor or the node stops. The list below shows the tree at the time of this decision.
+
 The runtime has two hand-written OTP supervisors:
 - `beamtalk_runtime_sup` — one_for_one, supervises bootstrap/stdlib/instances + `beamtalk_subprocess_sup`
 - `beamtalk_subprocess_sup` — simple_one_for_one/temporary, started by `beamtalk_actor.erl`'s `start_link_supervised/3`
@@ -280,7 +282,7 @@ The `children` method is not defined on `DynamicSupervisor`. The codegen detects
 
 **Codegen:** `DynamicSupervisor` ancestry generates `simple_one_for_one`. `startChild:` calls `supervisor:start_child/2`; `terminateChild:` calls `supervisor:terminate_child/2` with the child pid. **`supervisor:delete_child/2` must NOT be called** — for `simple_one_for_one`, OTP removes the template automatically and calling `delete_child` crashes the supervisor.
 
-Note: `simple_one_for_one` is deprecated since OTP 24 in favour of `one_for_one` with `significant: false`. Beamtalk uses it for v0.x consistency with `beamtalk_subprocess_sup`, which also uses `simple_one_for_one`. Migration to the OTP 24+ pattern is tracked as future work.
+Note: `simple_one_for_one` is deprecated since OTP 24 in favour of `one_for_one` with `significant: false`. Beamtalk uses it for v0.x consistency with the runtime's `beamtalk_reactive_subprocess_sup`, which also uses `simple_one_for_one`. Migration to the OTP 24+ pattern is tracked as future work.
 
 ```erlang
 %% Generated: bt@workerpool.erl (simplified)

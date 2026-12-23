@@ -224,6 +224,9 @@ superclass_after_rename(Name, Deadline0) when is_atom(Name), Name =/= nil ->
                         )}
             end
     end;
+superclass_after_rename(ClassObj, Deadline) when ?IS_CLASS_OBJECT(ClassObj) ->
+    %% A class object is its name: from here on the superclass is named, as an atom names it.
+    superclass_after_rename(beamtalk_class_object:current_name(ClassObj), Deadline);
 superclass_after_rename(Ref, _Deadline) ->
     {ok, Ref}.
 
@@ -383,9 +386,7 @@ validate(_ClassName, nil, _) ->
     {error,
         beamtalk_error:with_hint(Error1, <<"superclassRef must be set before calling register">>)};
 validate(_ClassName, SuperclassRef, _) when
-    not is_atom(SuperclassRef),
-    not is_pid(SuperclassRef),
-    not ?IS_CLASS_OBJECT(SuperclassRef)
+    not is_atom(SuperclassRef), not is_pid(SuperclassRef)
 ->
     Error1 = beamtalk_error:new(type_error, 'ClassBuilder', 'superclass:'),
     {error,
@@ -409,7 +410,7 @@ Looks up the superclass class process and checks `is_sealed`. Only called
 when StdlibMode = false (user-invoked classBuilder). Stdlib on_load hooks
 pass StdlibMode = true and skip this check entirely.
 """.
--spec validate_superclass_not_sealed(atom() | pid() | beamtalk_class_object:t()) ->
+-spec validate_superclass_not_sealed(atom() | pid()) ->
     ok | {error, #beamtalk_error{}}.
 validate_superclass_not_sealed(Name) when is_atom(Name) ->
     case beamtalk_class_registry:recover_class(Name) of
@@ -425,10 +426,6 @@ validate_superclass_not_sealed(Name) when is_atom(Name) ->
             ok
     end;
 validate_superclass_not_sealed(Pid) when is_pid(Pid) ->
-    check_superclass_not_sealed(Pid);
-validate_superclass_not_sealed({?BT_CLASS_OBJECT_TAG, _Name, Pid}) ->
-    check_superclass_not_sealed(Pid);
-validate_superclass_not_sealed({?BT_METACLASS_OBJECT_TAG, _Name, Pid}) ->
     check_superclass_not_sealed(Pid).
 
 -spec check_superclass_not_sealed(pid()) -> ok | {error, #beamtalk_error{}}.
@@ -455,18 +452,13 @@ Resolve a superclass reference to a class name atom.
 Accepts:
   - atom: returned as-is
   - pid: class gen_server pid → resolved via class_name/1
-  - class object: its class name
+
+A class object was replaced by its name before (`superclass_after_rename/2`).
 """.
--spec resolve_superclass_name(atom() | pid() | beamtalk_class_object:t()) -> atom().
+-spec resolve_superclass_name(atom() | pid()) -> atom().
 resolve_superclass_name(Name) when is_atom(Name) ->
     Name;
 resolve_superclass_name(Pid) when is_pid(Pid) ->
-    beamtalk_object_class_read:class_name_safe(Pid);
-resolve_superclass_name({?BT_CLASS_OBJECT_TAG, Name, Pid}) when is_pid(Pid) ->
-    _ = Name,
-    beamtalk_object_class_read:class_name_safe(Pid);
-resolve_superclass_name({?BT_METACLASS_OBJECT_TAG, Name, Pid}) when is_pid(Pid) ->
-    _ = Name,
     beamtalk_object_class_read:class_name_safe(Pid).
 
 -doc """

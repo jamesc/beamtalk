@@ -574,8 +574,8 @@ fn test_standalone_class_reference_uses_dynamic_module_name() {
     assert_has(&code, "call 'maps':'find'('Point', ");
     assert_has(&code, "call 'erlang':'whereis'('beamtalk_class_Point')");
     assert_lacks(&code, "resolve_class_reference");
-    // ADR 0158 D2: the class object is `{'$beamtalk_class', 'Point', Pid}`.
-    assert_has(&code, "{'$beamtalk_class', 'Point', ");
+    // ADR 0167 §2: the class object is `{'$beamtalk_class', 'Point'}`.
+    assert_has(&code, "{'$beamtalk_class', 'Point'}");
 }
 
 // ---- extracted from crates/beamtalk-core/src/codegen/core_erlang/tests/dispatch.rs:1284-1330 ----
@@ -683,7 +683,7 @@ fn test_qualified_class_reference_standalone() {
     assert_has(&code, "call 'erlang':'whereis'('beamtalk_class_Parser')");
 
     // BT-4074: the class object carries the canonical name, not a qualified one
-    assert_has(&code, "{'$beamtalk_class', 'Parser', ");
+    assert_has(&code, "{'$beamtalk_class', 'Parser'}");
     assert_lacks(&code, "json@Parser");
 }
 

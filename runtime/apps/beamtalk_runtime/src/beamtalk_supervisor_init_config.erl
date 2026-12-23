@@ -195,14 +195,12 @@ child_class_entry_with_kind({ChildClass, ChildModule} = Entry) ->
 child_class_entry(ClassName, ChildClass) ->
     case beamtalk_class_object:is_class(ChildClass) of
         true ->
-            %% BT-5274: a child class from another node is this node's class.
-            %% `config_result/1` keeps this function's `exit(#beamtalk_error{})`
-            %% contract when the class is not registered here.
-            LocalClass = config_result(beamtalk_wire:localise_class_object(ChildClass)),
-            {
-                beamtalk_class_object:name(LocalClass),
-                beamtalk_class_object:module(LocalClass)
-            };
+            Name = beamtalk_class_object:current_name(ChildClass),
+            case beamtalk_class_metadata:lookup_module(Name) of
+                {ok, Module} -> {Name, Module};
+                %% An exit, as every other refusal of a configuration value here.
+                not_found -> exit(beamtalk_refactor_support:class_not_found_error(Name))
+            end;
         false ->
             exit(
                 beamtalk_error:bad_value(

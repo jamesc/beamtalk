@@ -647,7 +647,7 @@ with_actor_class(Class, Module, Fun) ->
     end.
 
 class_object(Name) ->
-    beamtalk_class_object:new(Name, beamtalk_class_registry:whereis_class(Name)).
+    beamtalk_class_object:new(Name).
 
 class_send(Name, Selector, Args) ->
     beamtalk_class_dispatch:class_send(

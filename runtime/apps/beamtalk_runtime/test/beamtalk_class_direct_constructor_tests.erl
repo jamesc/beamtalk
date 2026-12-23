@@ -111,7 +111,8 @@ direct_constructor_test_() ->
                 %% The owner path has the legacy fallbacks for this
                 %% shape; the direct path must decline before the export check.
                 ?assertEqual(
-                    error, beamtalk_class_dispatch:lookup_direct_constructor(Pid, 'new:', [1])
+                    error,
+                    beamtalk_class_dispatch:lookup_direct_constructor('BT4099NonMap', 'new:', [1])
                 )
             after
                 beamtalk_test_proc:stop(Pid)
@@ -124,7 +125,8 @@ direct_constructor_test_() ->
             ),
             try
                 ?assertEqual(
-                    error, beamtalk_class_dispatch:lookup_direct_constructor(Pid, 'new:', [#{}])
+                    error,
+                    beamtalk_class_dispatch:lookup_direct_constructor('BT4099NoNew1', 'new:', [#{}])
                 )
             after
                 beamtalk_test_proc:stop(Pid)
@@ -137,7 +139,8 @@ direct_constructor_test_() ->
             ),
             try
                 ?assertEqual(
-                    error, beamtalk_class_dispatch:lookup_direct_constructor(Pid, new, [])
+                    error,
+                    beamtalk_class_dispatch:lookup_direct_constructor('BT4099NoNew0', new, [])
                 )
             after
                 beamtalk_test_proc:stop(Pid)
@@ -504,7 +507,9 @@ new1_chain_test_() ->
                 ?assert(beamtalk_class_metadata:chain_has_user_new1('BT4409FunChild')),
                 ?assertEqual(
                     error,
-                    beamtalk_class_dispatch:lookup_direct_constructor(Child, 'new:', [#{a => 1}])
+                    beamtalk_class_dispatch:lookup_direct_constructor('BT4409FunChild', 'new:', [
+                        #{a => 1}
+                    ])
                 )
             after
                 [beamtalk_test_proc:stop(P) || P <- [Child, Parent]]
@@ -625,10 +630,10 @@ new0_chain_test_() ->
                 ?assertNot(beamtalk_class_metadata:inherits_user_class_new('BT4479Parent')),
                 %% Direct path declines...
                 ?assertEqual(
-                    error, beamtalk_class_dispatch:lookup_direct_constructor(Child, new, [])
+                    error, beamtalk_class_dispatch:lookup_direct_constructor('BT4479Child', new, [])
                 ),
                 ?assertEqual(
-                    error, beamtalk_class_dispatch:lookup_direct_constructor(Grand, new, [])
+                    error, beamtalk_class_dispatch:lookup_direct_constructor('BT4479Grand', new, [])
                 ),
                 %% ...and the dynamic send runs the ancestor's `new`, in the owner.
                 ?assertMatch(
@@ -644,7 +649,8 @@ new0_chain_test_() ->
                 }),
                 ?assertNot(beamtalk_class_metadata:inherits_user_class_new('BT4479Child')),
                 ?assertMatch(
-                    {ok, _}, beamtalk_class_dispatch:lookup_direct_constructor(Child, new, [])
+                    {ok, _},
+                    beamtalk_class_dispatch:lookup_direct_constructor('BT4479Child', new, [])
                 ),
                 ?assertEqual(self(), beamtalk_class_dispatch:class_send(Child, new, [])),
                 %% A warmed static call key on the child (BT-4316) is erased when
@@ -658,7 +664,7 @@ new0_chain_test_() ->
                 }),
                 ?assert(beamtalk_class_metadata:inherits_user_class_new('BT4479Child')),
                 ?assertEqual(
-                    error, beamtalk_class_dispatch:lookup_direct_constructor(Child, new, [])
+                    error, beamtalk_class_dispatch:lookup_direct_constructor('BT4479Child', new, [])
                 ),
                 ?assertEqual(false, ctor_key_value('BT4479Child')),
                 ?assertEqual(false, ctor_target('BT4479Child'))
@@ -697,7 +703,8 @@ new0_chain_test_() ->
             try
                 ?assertNot(beamtalk_class_metadata:inherits_user_class_new('BT4479OwnChild')),
                 ?assertMatch(
-                    {ok, _}, beamtalk_class_dispatch:lookup_direct_constructor(Child, new, [])
+                    {ok, _},
+                    beamtalk_class_dispatch:lookup_direct_constructor('BT4479OwnChild', new, [])
                 )
             after
                 [beamtalk_test_proc:stop(P) || P <- [Child, Parent]]
@@ -763,9 +770,8 @@ static_new_key_test_() ->
         {"a static new key is installed while the dynamic path builds in the caller", fun() ->
             Name = 'BT4409StaticNew',
             Pid = beamtalk_test_class:start(Name, class_info(#{direct_constructors => [new]})),
-            Tag = beamtalk_class_registry:class_object_tag(Name),
             try
-                Ref = {?BT_CLASS_OBJECT_TAG, Name, Pid},
+                Ref = {?BT_CLASS_OBJECT_TAG, Name},
                 ?assertEqual(Ref, ctor_target(Name)),
                 ?assertEqual(Ref, ctor_key_value(Name))
             after
@@ -888,7 +894,9 @@ indirect_value_subclass_test_() ->
                     ?assert(beamtalk_class_metadata:chain_has_user_new1('BT4132Leaf')),
                     ?assertEqual(
                         error,
-                        beamtalk_class_dispatch:lookup_direct_constructor(Leaf, 'new:', [#{a => 1}])
+                        beamtalk_class_dispatch:lookup_direct_constructor('BT4132Leaf', 'new:', [
+                            #{a => 1}
+                        ])
                     ),
                     ?assertEqual(
                         {ancestor_new1, owner('BT4132Leaf'), #{a => 1}},
@@ -918,21 +926,19 @@ indirect_value_subclass_test_() ->
                 ),
                 ?assertNot(beamtalk_class_metadata:chain_has_user_new1('Bag')),
                 {module, BagMod} = code:ensure_loaded('bt@stdlib@bag'),
-                Bag = beamtalk_class_registry:whereis_class('Bag'),
                 ?assertEqual(
                     {ok, BagMod},
-                    beamtalk_class_dispatch:lookup_direct_constructor(Bag, 'new:', [#{}])
+                    beamtalk_class_dispatch:lookup_direct_constructor('Bag', 'new:', [#{}])
                 ),
                 ?assertEqual(
-                    {ok, BagMod}, beamtalk_class_dispatch:lookup_direct_constructor(Bag, new, [])
+                    {ok, BagMod}, beamtalk_class_dispatch:lookup_direct_constructor('Bag', new, [])
                 ),
                 %% Set defines a user `class new:` (stdlib/src/set.bt): its
                 %% own fact is true and its baked set keeps `new` only.
                 ?assert(beamtalk_class_metadata:lookup_defines_user_class_new1('Set')),
                 ?assertEqual([new], beamtalk_class_metadata:lookup_direct_constructors('Set')),
-                Set = beamtalk_class_registry:whereis_class('Set'),
                 ?assertEqual(
-                    error, beamtalk_class_dispatch:lookup_direct_constructor(Set, 'new:', [#{}])
+                    error, beamtalk_class_dispatch:lookup_direct_constructor('Set', 'new:', [#{}])
                 ),
                 %% Abstract Collection bakes nothing.
                 ?assertEqual([], beamtalk_class_metadata:lookup_direct_constructors('Collection'))
@@ -996,8 +1002,9 @@ explicit_class_new1_test_() ->
                     {ok, Bound} =
                         beamtalk_class_metadata:lookup_process_bound_selectors('AtomicCounter'),
                     ?assertNot(lists:member('new:', Bound)),
-                    Pid = beamtalk_class_registry:whereis_class('AtomicCounter'),
-                    ?assertNotEqual(decline, beamtalk_class_dispatch:in_caller_owner(Pid, 'new:'))
+                    ?assertNotEqual(
+                        decline, beamtalk_class_dispatch:in_caller_owner('AtomicCounter', 'new:')
+                    )
                 end},
                 %% The in-caller path raises what the forwarded method raises,
                 %% exactly as `beamtalk_class_constructor` does.
@@ -1034,7 +1041,7 @@ assert_new1_in_caller(Class, Module, Check) ->
     Pid = beamtalk_class_registry:whereis_class(Class),
     ?assertMatch(
         {owner, Class, _, Module, Class, Module, 'class_new:'},
-        beamtalk_class_dispatch:in_caller_owner(Pid, 'new:')
+        beamtalk_class_dispatch:in_caller_owner(Class, 'new:')
     ),
     ok = sys:statistics(Pid, true),
     try
@@ -1053,7 +1060,7 @@ assert_new_in_caller(Class, Module, Check) ->
     {module, Module} = code:ensure_loaded(Module),
     ?assertEqual([new], beamtalk_class_metadata:lookup_direct_constructors(Class)),
     Pid = beamtalk_class_registry:whereis_class(Class),
-    ?assertEqual({ok, Module}, beamtalk_class_dispatch:lookup_direct_constructor(Pid, new, [])),
+    ?assertEqual({ok, Module}, beamtalk_class_dispatch:lookup_direct_constructor(Class, new, [])),
     ok = sys:statistics(Pid, true),
     try
         Before = messages_in(Pid),

@@ -188,7 +188,7 @@ delegate_matches_native_call_test_() ->
                     %% BT-6267: the argument error names the receiver's class
                     %% (`class_of(Self)`), so the receiver is the class object, as
                     %% every real caller passes, not a `nil` placeholder.
-                    class -> [{?BT_CLASS_OBJECT_TAG, Class, self()} | Args]
+                    class -> [{?BT_CLASS_OBJECT_TAG, Class} | Args]
                 end,
             ?assertEqual(
                 outcome(fun() ->

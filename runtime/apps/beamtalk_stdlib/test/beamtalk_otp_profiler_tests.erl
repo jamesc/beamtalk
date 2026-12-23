@@ -55,13 +55,13 @@ tprof_profiles_beamtalk_dispatch_test() ->
         ['class', [], 5],
         #{type => call_time, report => return}
     ),
-    ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Integer', _}, Class).
+    ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Integer'}, Class).
 
 eprof_profiles_beamtalk_dispatch_test() ->
     ensure_beamtalk_loaded(),
     ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
     ?assertMatch(
-        {ok, {?BT_CLASS_OBJECT_TAG, 'Integer', _}},
+        {ok, {?BT_CLASS_OBJECT_TAG, 'Integer'}},
         eprof:profile(
             [self()],
             fun() -> 'bt@stdlib@integer':dispatch('class', [], 5) end
