@@ -270,12 +270,12 @@ delivery_restart() ->
     Setup = fun() ->
         Event = event(),
         {ok, SubRef} = beamtalk_announcements:subscribe(Event, self(), forward(), false),
-        {Event, SubRef}
+        {Event, SubRef, delivery_pid(SubRef)}
     end,
-    Kill = fun({Event, SubRef}) ->
+    Kill = fun({Event, SubRef, Delivery}) ->
         %% White-box: the bus must not see the 'DOWN' before the freed slot is taken.
         ok = sys:suspend(Bus),
-        ok = beamtalk_test_process_limit:free([delivery_pid(SubRef)]),
+        ok = beamtalk_test_process_limit:free([Delivery]),
         Taken = beamtalk_test_process_limit:take_all(),
         ok = sys:resume(Bus),
         ok = beamtalk_test_wait:sync(Bus),
@@ -283,7 +283,7 @@ delivery_restart() ->
         ok = beamtalk_test_wait:sync(Bus),
         Taken
     end,
-    {{Event, SubRef}, Taken} = at_limit(0, Setup, Kill),
+    {{Event, SubRef, _}, Taken} = at_limit(0, Setup, Kill),
     ok = beamtalk_test_process_limit:free(Taken),
     ?awaitMessage({event, {SubRef, first}}),
     ?assertEqual(Bus, whereis(beamtalk_announcements)),

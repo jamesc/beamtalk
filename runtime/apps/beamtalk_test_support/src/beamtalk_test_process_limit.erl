@@ -37,7 +37,8 @@ start_peer(Apps) ->
 -doc """
 `{Arg, Fun(Arg)}` for `Arg = Setup()`, with room for only `Free` more processes on this
 node while `Fun` runs. Another process of the node can end and make room meanwhile: such
-a run proves nothing, so it is done again, with a new `Setup()`.
+a run proves nothing, so it is done again, with a new `Setup()`. `Fun` itself may end the
+processes that `Arg` names.
 """.
 -spec at_limit(non_neg_integer(), fun(() -> Arg), fun((Arg) -> Result)) -> {Arg, Result}.
 at_limit(Free, Setup, Fun) ->
@@ -49,18 +50,33 @@ at_limit(Free, Setup, Fun, Attempts) ->
     Arg = Setup(),
     {Freed, Held} = lists:split(Free, take_all()),
     ok = free(Freed),
+    %% All that hold a slot now, those that are exiting included. If `Free` slots are free
+    %% and none of these ends, `Fun` has no more room than that.
+    Present = processes(),
+    Others = (Present -- Held) -- pids_in(Arg),
+    Limit = erlang:system_info(process_limit),
     try {Fun(Arg), take_all()} of
-        {Result, Room} when length(Room) =< Free ->
+        {Result, Room} ->
+            Full =
+                length(Present) =:= Limit - Free andalso
+                    length(Room) =< Free andalso
+                    lists:all(fun is_process_alive/1, Others),
             ok = free(Room ++ Held),
-            {Arg, Result};
-        {_, Room} ->
-            ok = free(Room ++ Held),
-            at_limit(Free, Setup, Fun, Attempts - 1)
+            case Full of
+                true -> {Arg, Result};
+                false -> at_limit(Free, Setup, Fun, Attempts - 1)
+            end
     catch
         Class:Reason:Stack ->
             ok = free(Held),
             erlang:raise(Class, Reason, Stack)
     end.
+
+-spec pids_in(term()) -> [pid()].
+pids_in(Pid) when is_pid(Pid) -> [Pid];
+pids_in([Head | Tail]) -> pids_in(Head) ++ pids_in(Tail);
+pids_in(Tuple) when is_tuple(Tuple) -> pids_in(tuple_to_list(Tuple));
+pids_in(_) -> [].
 
 -doc "Take every free process slot of this node. Answers the processes that hold them.".
 -spec take_all() -> [pid()].
