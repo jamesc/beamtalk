@@ -338,7 +338,7 @@ Two errors are about a changed dependency. Nothing was loaded then, and the prev
 | `error_kind` | Meaning |
 |--------------|---------|
 | `dependency_build_failed` | It could not be resolved, fetched or compiled. The message has the output of `beamtalk deps build`. |
-| `dependency_load_failed` | A module of it could not be loaded, or it is a rebar3 package that is in use. The message names the dependency and the module. |
+| `dependency_load_failed` | A module of it could not be loaded, or a process still runs a rebar3 package's code from two versions ago, or a new rebar3 package did not start. The message names the dependency, and the module if it is about one. |
 
 ### Session Operations
 

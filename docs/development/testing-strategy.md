@@ -1789,6 +1789,19 @@ run-only form, since the plain recipe would build what the job downloaded):
 --doc` needs the full target directory. `just test-doctests` runs them for every package (so the
 integration packages too). The CI `build` job runs it; `test-rust-shard 1` still runs it for a local run.
 
+**One commit throughout.** The client, the workspace node and the test binaries each carry the
+commit they were built from, and the node refuses a client of another one (BT-6937). So:
+
+- `build-rust` (and so `just build`, `build-stdlib` and every `test-*` that depends on them) ends by
+  running `build-bins`, which refreshes `target/plain/debug`; `coverage-build` runs it too.
+- The plain `test-rust*` and `test-cli-slow` recipes run `build-erlang` first, because some of their
+  tests start a workspace node.
+- `pack-rust-tests` writes the version into the archive. A run-only recipe whose archived tests talk
+  to a node (`run-test-rust`, `-rust-shard`, `-cli-slow`, `-repl-protocol`, `-parity`,
+  `-integration`, `-mcp`) stops before running anything when the runtime build is from another
+  commit, and names the commands: `just build` and `just pack-rust-tests`. `just build` does not
+  repack the archive.
+
 **`just ci`** runs `build` and `pack-build` once, then each group's run-only recipes. The Rust group's
 recipes extract the archive into their own private directory under `target/` (never over the checkout,
 as above); BUnit and the rest take the plain `beamtalk` from `target/plain/debug`.

@@ -1508,6 +1508,24 @@ sha = "ghi789"
         assert_eq!(lockfile, read_back);
     }
 
+    /// The compiler port reads only the names: which packages a workspace starts.
+    #[test]
+    fn native_package_names_are_those_the_dependency_scan_reads() {
+        let temp = TempDir::new().unwrap();
+        let project_root = camino::Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+        let mut lockfile = sample_lockfile();
+        lockfile.insert_native(NativePackageLock::hex("ranch", "2.1.0", "aaa"));
+        lockfile.insert_native(NativePackageLock::hex("cowboy", "2.12.0", "bbb"));
+        lockfile.write(&project_root).unwrap();
+
+        let names = Lockfile::collect_hex_dep_names(&project_root).unwrap();
+        assert_eq!(names, ["cowboy", "ranch"]);
+        assert_eq!(
+            beamtalk_project::dependency_inputs::scan(&project_root).native_packages,
+            names
+        );
+    }
+
     #[test]
     fn test_is_empty_with_only_native_packages() {
         let mut lockfile = Lockfile::new();

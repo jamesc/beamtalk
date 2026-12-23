@@ -18,7 +18,8 @@ use crate::respond::error_response;
 /// - `project_root` (binary): the package root (the directory of `beamtalk.toml`)
 ///
 /// Response: `#{status => ok, current => true | false, dependencies => [#{name =>
-/// Name, native_modules => [Module]}]}`, each dependency after those it depends on.
+/// Name, native_modules => [Module]}], packages => [Package]}`, each dependency after
+/// those it depends on; `packages` are the rebar3 packages of the lockfile.
 pub(crate) fn handle_dependency_state(request: &Map) -> Term {
     let Some(root) = map_get(request, "project_root").and_then(term_to_string) else {
         return error_response(&["Missing or invalid 'project_root' field".to_string()]);
@@ -48,6 +49,16 @@ pub(crate) fn handle_dependency_state(request: &Map) -> Term {
             atom(if current { "true" } else { "false" }),
         ),
         (atom("dependencies"), Term::from(List::from(dependencies))),
+        (
+            atom("packages"),
+            Term::from(List::from(
+                inputs
+                    .native_packages
+                    .iter()
+                    .map(|name| binary(name))
+                    .collect::<Vec<_>>(),
+            )),
+        ),
     ]))
 }
 
