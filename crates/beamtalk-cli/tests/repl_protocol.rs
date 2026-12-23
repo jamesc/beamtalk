@@ -3972,3 +3972,235 @@ fn e2e_session_join() {
     assert!(err.contains("Invalid session id"), "{err}");
     assert!(err.contains("workspace status"), "{err}");
 }
+
+/// BT-6924: saving a method on a class that `uses:` a protocol of another file knows
+/// that protocol however the save arrives, as `beamtalk build` does: one of the
+/// project, of a dependency and of the stdlib. The node loads the built project from
+/// its beams, so nothing compiled the protocols' files in this session.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+fn e2e_method_save_knows_the_protocols_of_other_files() {
+    let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+    let app = tmp_dir.path().join("app");
+    write_package(
+        &tmp_dir.path().join("lib"),
+        "e2e_proto_lib",
+        "",
+        &[(
+            "src/lib_greets.bt",
+            "Protocol define: LibGreets\n  who -> String\n\n  \
+             libGreeting -> String => \"lib →\"\n"
+                .to_string(),
+        )],
+    );
+    let user = |class: &str, protocol: &str, own: &str| {
+        format!(
+            "Value subclass: {class}\n  uses: {protocol}\n  field: n :: Integer = 1\n\n  {own}\n"
+        )
+    };
+    write_package(
+        &app,
+        "e2e_proto_app",
+        "e2e_proto_lib = { path = \"../lib\" }\n",
+        &[
+            (
+                "src/app_greets.bt",
+                "Protocol define: AppGreets\n  who -> String\n\n  \
+                 appGreeting -> String => \"app\"\n"
+                    .to_string(),
+            ),
+            (
+                "src/uses_app.bt",
+                user("UsesApp", "AppGreets", "who -> String => \"a\""),
+            ),
+            (
+                "src/uses_lib.bt",
+                user("UsesLib", "LibGreets", "who -> String => \"l\""),
+            ),
+            (
+                "src/uses_qualified.bt",
+                user(
+                    "UsesQualified",
+                    "e2e_proto_lib@LibGreets",
+                    "who -> String => \"q\"",
+                ),
+            ),
+            (
+                "src/uses_stdlib.bt",
+                user(
+                    "UsesStdlib",
+                    "Comparable",
+                    "< other :: UsesStdlib -> Boolean => self.n < other n",
+                ),
+            ),
+        ],
+    );
+    build_project(&app);
+
+    let manager = ProcessManager::start_library_project(&app, "e2e_proto_app", &[]);
+    let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
+    for (class, provided, answer) in [
+        ("UsesApp", "appGreeting", "\"app\""),
+        ("UsesLib", "libGreeting", "\"lib →\""),
+        ("UsesQualified", "libGreeting", "\"lib →\""),
+        ("UsesStdlib", ">= UsesStdlib new", "true"),
+    ] {
+        let check = |client: &mut ReplClient, saved: &str, added: &str| {
+            for (send, expected) in [("added", added), (provided, answer)] {
+                assert_eq!(
+                    client.eval(&format!("{class} new {send}")).as_deref(),
+                    Ok(expected),
+                    "{class} {send} after {saved}"
+                );
+            }
+        };
+        client
+            .eval(&format!("{class} >> added => 1"))
+            .unwrap_or_else(|error| panic!("{class} >>: {error}"));
+        check(&mut client, ">>", "1");
+        client
+            .eval(&format!("{class} compile: #added source: \"added => 2\""))
+            .unwrap_or_else(|error| panic!("{class} compile:source: {error}"));
+        check(&mut client, "compile:source:", "2");
+        client
+            .send_op(&RequestBuilder::save_method(class, "added", "added => 3"))
+            .unwrap_or_else(|error| panic!("{class} save-method: {error}"));
+        check(&mut client, "save-method", "3");
+    }
+
+    // An unsaved edit of a dependency's protocol outlives a sync: a save after it
+    // compiles with the edit.
+    client
+        .eval("LibGreets >> libGreeting -> String => \"edited\"")
+        .expect("edit a protocol of the dependency");
+    let sync = client
+        .send_op(&RequestBuilder::load_project(&app.to_string_lossy(), false))
+        .expect("sync");
+    assert!(!sync.is_error(), "{sync:?}");
+    client
+        .eval("UsesLib >> added => 4")
+        .expect("save after the sync");
+    for class in ["UsesLib", "UsesQualified"] {
+        assert_eq!(
+            client.eval(&format!("{class} new libGreeting")).as_deref(),
+            Ok("\"edited\""),
+            "{class}"
+        );
+    }
+
+    // A class typed at the prompt knows them too, and one that does not exist is
+    // still an error.
+    client
+        .eval("Value subclass: Typed\n  uses: LibGreets\n\n  who -> String => \"t\"")
+        .expect("inline class");
+    assert_eq!(
+        client.eval("Typed new libGreeting").as_deref(),
+        Ok("\"edited\"")
+    );
+    let error = client
+        .eval("Value subclass: Lost\n  uses: NoSuchProtocol\n\n  who -> String => \"t\"")
+        .expect_err("a protocol that does not exist");
+    assert!(
+        error.contains("unknown protocol") && error.contains("NoSuchProtocol"),
+        "{error}"
+    );
+}
+
+/// BT-6924: a method save keeps the class's other text, whatever its characters, and
+/// however the class came in: loaded from its beam at startup, from a file or typed at
+/// the prompt. A method saved again from the source the workspace shows, as an editor
+/// does, then reaches the file as it was.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+fn e2e_method_save_keeps_the_other_text_of_the_class() {
+    let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+    let app = tmp_dir.path().join("app");
+    let class = |name: &str| {
+        format!(
+            "/// Ünit — class\nValue subclass: {name}\n  /// ünit\n  who -> String => \"é→\"\n\n  gone => 1\n"
+        )
+    };
+    write_package(
+        &app,
+        "e2e_text_app",
+        "",
+        &[
+            ("src/text_built.bt", class("TextBuilt")),
+            (
+                "src/text_greets.bt",
+                "Protocol define: TextGreets\n  /// ünit\n  hello -> String => \"é→\"\n\n  \
+                 other -> Integer => 1\n"
+                    .to_string(),
+            ),
+            (
+                "src/text_user.bt",
+                "Value subclass: TextUser\n  uses: TextGreets\n".to_string(),
+            ),
+        ],
+    );
+    build_project(&app);
+    let manager = ProcessManager::start_library_project(&app, "e2e_text_app", &[]);
+    let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
+    let eval = |client: &mut ReplClient, send: &str| {
+        client
+            .eval(send)
+            .unwrap_or_else(|error| panic!("{send}: {error}"))
+    };
+
+    let loaded = app.join("src/text_loaded.bt");
+    fs::write(&loaded, class("TextLoaded")).expect("write class");
+    eval(
+        &mut client,
+        &format!(
+            "Workspace load: \"{}\"",
+            loaded.to_string_lossy().replace('\\', "/")
+        ),
+    );
+    eval(&mut client, &class("TextTyped"));
+
+    for name in ["TextBuilt", "TextLoaded", "TextTyped"] {
+        let texts = |client: &mut ReplClient| {
+            [
+                format!("{name} new who"),
+                format!("{name} doc"),
+                format!("({name} >> #who) doc"),
+                format!("({name} >> #who) source"),
+            ]
+            .map(|send| eval(client, &send))
+        };
+        let before = texts(&mut client);
+        for (text, expected) in before.iter().zip(["é→", "Ünit — class", "ünit", "é→"]) {
+            assert!(text.contains(expected), "{name}: {text}");
+        }
+
+        eval(&mut client, &format!("{name} >> added => 1"));
+        assert_eq!(texts(&mut client), before, "{name} after `>>`");
+        client
+            .send_op(&RequestBuilder::save_method(name, "added", "added => 2"))
+            .unwrap_or_else(|error| panic!("{name} save-method: {error}"));
+        assert_eq!(eval(&mut client, &format!("{name} new added")), "2");
+        assert_eq!(texts(&mut client), before, "{name} after save-method");
+        eval(
+            &mut client,
+            &format!("{name} compile: #who source: ({name} >> #who) source"),
+        );
+        eval(&mut client, &format!("{name} removeSelector: #gone"));
+        assert_eq!(texts(&mut client), before, "{name} after its source again");
+    }
+
+    // The same for a protocol that was loaded from its beam.
+    eval(&mut client, "TextGreets >> other -> Integer => 2");
+    assert_eq!(eval(&mut client, "TextUser new other"), "2");
+    assert_eq!(eval(&mut client, "TextUser new hello"), "\"é→\"");
+
+    eval(&mut client, "Workspace flush");
+    for file in ["text_built.bt", "text_loaded.bt", "text_greets.bt"] {
+        let text = fs::read_to_string(app.join("src").join(file)).expect("read source");
+        assert!(
+            text.contains("\"é→\"") && text.contains("/// ünit"),
+            "{file}: {text}"
+        );
+    }
+}
