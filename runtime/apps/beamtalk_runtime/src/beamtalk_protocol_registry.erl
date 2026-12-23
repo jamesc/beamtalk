@@ -150,6 +150,7 @@ concurrently (e.g. during test teardown).
     conforming_class_objects/1,
     protocol_info/1,
     is_protocol/1,
+    defining_module/2,
     all_protocol_names/0,
     invalidate_conforms_cache/0,
     register_uses/2,
@@ -708,6 +709,18 @@ protocol_info(ProtocolName) ->
             undefined;
         _ ->
             ets:lookup_element(?PROTOCOL_TABLE, ProtocolName, 2, undefined)
+    end.
+
+-doc """
+The module that defines the class or protocol `Name`, whose class object runs in
+`Module`. They differ for a protocol: all protocols share `beamtalk_protocol_object`,
+which tells nothing about where one comes from (BT-3593, BT-6975, BT-6993).
+""".
+-spec defining_module(atom(), module() | undefined) -> module() | undefined.
+defining_module(Name, Module) ->
+    case protocol_info(Name) of
+        #{module := Defining} when is_atom(Defining) -> Defining;
+        _ -> Module
     end.
 
 -doc "Check if a name is a registered protocol.".
