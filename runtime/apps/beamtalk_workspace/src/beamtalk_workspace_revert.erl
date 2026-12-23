@@ -490,8 +490,8 @@ replacement_to_undo_from([First | _] = Replacements) ->
         [_ | _] = Taken -> lists:last(Taken)
     end.
 
-%% A replaced class has no file. When it has one, that was loaded since, and going back
-%% to `Source` would leave the running class behind its file. A class that has `Source`
+%% A replaced class has no file. When it has one, that was loaded since, or a flush of
+%% its rename gave it one, and going back to `Source` would not be going back to that file. A class that has `Source`
 %% and `File` already is not behind: an undo that could not retire its entries left it so.
 -spec check_not_loaded_since(binary(), binary(), binary() | undefined) ->
     ok | {error, #beamtalk_error{}}.
@@ -512,9 +512,9 @@ loaded_since_error(ClassNameBin, File) ->
         iolist_to_binary([
             <<"revert: cannot undo the new definition of ">>,
             ClassNameBin,
-            <<": the class was loaded from ">>,
+            <<": since then its file was loaded, or its rename was saved, and it belongs to ">>,
             File,
-            <<" since, so it is as its file says">>
+            <<". Load that file to go back to what it says">>
         ])
     ).
 
@@ -557,8 +557,7 @@ touched_by_going_back(First, File) ->
         E
      || E <- beamtalk_workspace_changelog:entries(),
         beamtalk_workspace_changelog:changed_code_since(E, Seq),
-        beamtalk_workspace_changelog:entry_class(E) =:= ClassNameBin orelse
-            rewrote(E, ClassNameBin, Files)
+        names(E, ClassNameBin) orelse rewrote(E, ClassNameBin, Files)
     ].
 
 %% Whether a rename rewrote the class, which it names, or one of `Files`: the class
@@ -593,11 +592,17 @@ is_edit_of_same_class(Entry) ->
 %% rewrote its source is none of these: the source to go back to has it.
 -spec is_other_class(beamtalk_workspace_changelog:entry(), binary()) -> boolean().
 is_other_class(Entry, ClassNameBin) ->
-    beamtalk_workspace_changelog:entry_class(Entry) =:= ClassNameBin andalso
+    names(Entry, ClassNameBin) andalso
         lists:member(
             beamtalk_workspace_changelog:entry_kind(Entry),
             ['new-class', 'remove-class', 'rename-class']
         ).
+
+%% Whether `Entry` is about the class of that name, or took the name away from one.
+-spec names(beamtalk_workspace_changelog:entry(), binary()) -> boolean().
+names(Entry, ClassNameBin) ->
+    beamtalk_workspace_changelog:entry_class(Entry) =:= ClassNameBin orelse
+        beamtalk_workspace_changelog:entry_old_class(Entry) =:= ClassNameBin.
 
 %% The method `Entry` edited, when loading `Earlier` over `Live` would lose it.
 -spec lost_edit(beamtalk_workspace_changelog:entry(), binary(), binary()) -> [binary()].
