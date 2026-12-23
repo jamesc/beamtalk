@@ -242,7 +242,7 @@ print.
 | `beamtalk run Class sel` | `--raw-mfa` | an uncaught error is followed by its visible frames (display form, `(N frames hidden; --raw-mfa shows all)` when some are left out); `--raw-mfa` lists the whole stack in the raw format (`--connect` renders the reply's `frames` client-side) |
 | REPL | `:raw-mfa [on\|off]` (bare toggles) | this session only: an error is followed by every frame; without it, an error reply that carries frames ends with `(N frames hidden; :raw-mfa shows all)` |
 
-`run` lists the frames of the exception itself, taken where it was raised, not the stack of the catch that reported it. An error keeps its innermost stack across every later catch, reraise and process hop (an actor's `sync_call` reply, a class-process relay under ADR 0142), so an entry that runs in a class process still shows its class-method frames.
+`run` lists the frames of the exception itself, taken where it was raised, not the stack of the catch that reported it. An error keeps its innermost stack across every later catch, reraise and process hop (an actor's `sync_call` reply, a constructor owner's reply under ADR 0167), so a constructor that runs in its class's owner still shows its class-method frames.
 
 The trade-off: an error that comes back from another process (an actor reply, a class-process relay) carries the callee's stack, and the frames of the caller that was waiting are not appended. `e stackTrace` after `[anActor boom] on: Error do: [...]` therefore lists the actor's frames, not the line that sent the message. `beamtalk test` still ends a failure with the test method's own line, since the runner adds it itself. Joining the two stacks (a "via" segment) is not done.
 
@@ -775,8 +775,9 @@ Notes:
   methods additionally appear as `methodName/1` entries on the same module.
 - A class method runs in the caller's process (ADR 0153, ADR 0142), so
   `eprof:profile([self()], Fun)` captures its body. Only a process-bound
-  selector (`new`, `startLink`, ...) runs in the class's
-  `gen_server`; to profile one of those, add the class process to the
+  selector (`new`, `startLink`, ...) can run in the class's
+  constructor owner (`beamtalk_constructor_owner`); to profile one of
+  those, add the owner to the
   rootset (or use `tprof`'s MFA form on the method's module directly, as
   above).
 - `observer:start()` works for live memory/process inspection from the same

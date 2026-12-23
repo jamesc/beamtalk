@@ -32,17 +32,14 @@ Selectors are atoms spelled as in Beamtalk: `size`, `'at:'`,
 
 ## Where a class-side send runs
 
-A class-side send runs **in the caller** (the native code's own process, with
-no class-process hop and no timeout) when ADR 0142's rules hold: nothing
-shadows the class method (no runtime-installed method), and the selector is
-not process-bound (`new`, `spawn`, ...). The answer can change at run time
-(installing a runtime class method), so a caller that must not time out passes a `send/4`
-timeout either way.
+A class-side send runs **in the caller**: the native code's own process, with
+no hop to another process and no timeout (ADR 0153).
 
-Otherwise the class method runs **in the class's process**, and the caller
-waits for it. With `send/3` the wait is bounded by the default class-method
-call timeout (60 s). Pass a longer bound with `send/4`; running out of it
-raises a structured `timeout` error. An actor instance likewise answers in
+A constructor (`new`, `new:`, `startLink`, `startLink:`) that is not proven to
+run in the caller runs in the class's constructor owner (ADR 0167 §4), and the
+caller waits for it. With `send/3` that wait is bounded by the default
+class-method call timeout (60 s). Pass another bound with `send/4`; running out
+of it raises a structured `timeout` error. An actor instance likewise answers in
 its own process, and `send/4`'s timeout bounds that wait too.
 
 ## Values crossing the boundary
@@ -102,8 +99,8 @@ send(Receiver, Selector, Args) when is_atom(Selector), is_list(Args) ->
 `send/3` with a bound on the wait for another process.
 
 `Timeout` (milliseconds or `infinity`) bounds the wait for an actor's answer,
-and for a class method that runs in its class's process. A class method that
-runs in the caller and a send to a value have nothing to
+and for a constructor that runs in its class's constructor owner. Any other
+class method runs in the caller, as does a send to a value: there is nothing to
 wait for, so `Timeout` does not limit them. Running out of `Timeout` raises a
 structured `timeout` error. Delegates to `beamtalk_message_dispatch:send/4`.
 """.

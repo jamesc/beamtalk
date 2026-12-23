@@ -347,7 +347,7 @@ send4_class_object_test_() ->
 send4_class_object_delegates() ->
     %% send/4 on a class object delegates to beamtalk_object_class:class_send/4
     %% (`name` answers from the Class chain in the caller, so the timeout,
-    %% which bounds only a class-process wait, never applies; BT-4556).
+    %% which bounds only what a send waits for, never applies; BT-4556).
     ?assert(is_pid(beamtalk_class_registry:whereis_class('Object'))),
     ClassObj = beamtalk_class_object:new('Object'),
     Result = beamtalk_message_dispatch:send(ClassObj, name, [], 5000),

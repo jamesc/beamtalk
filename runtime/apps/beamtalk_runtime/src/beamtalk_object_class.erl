@@ -10,9 +10,9 @@
 Per-class gen_server for Beamtalk class objects.
 
 Each class in Beamtalk is a first-class object backed by a gen_server
-process. Follows Smalltalk philosophy where classes are messageable objects.
+process, which runs no user code: class methods run in the caller
+(`beamtalk_class_dispatch`) or in the class's constructor owner (ADR 0167).
 
-Class method dispatch is handled by beamtalk_class_dispatch.
 Instance creation (new/spawn) by beamtalk_class_instantiation.
 Method lookup walks the class chain directly via has_method/2 + superclass/1.
 
@@ -31,7 +31,6 @@ and are enumerated through the owner of their metadata row
     start/2,
     restart/2,
     start_process/2,
-    code_replaced/1,
     start_link/1,
     start_link/2,
     new/1,
@@ -67,7 +66,6 @@ and are enumerated through the owner of their metadata row
 %% gen_server callbacks
 -export([
     init/1,
-    is_waiting_for_code/1,
     handle_call/3,
     handle_cast/2,
     handle_info/2,
@@ -80,17 +78,8 @@ and are enumerated through the owner of their metadata row
 
 -type class_name() :: atom().
 -type selector() :: atom().
-%% Process dictionary key of the class process: see `is_waiting_for_code/1`.
--define(WAITING_FOR_CODE_KEY, '$beamtalk_class_waiting_for_code').
-
 %% The class's facts are in its row (ADR 0158); its name is in the registry's pid index. The
 %% process keeps neither (ADR 0167 §1).
--record(class_state, {
-    %% BT-6804: the module whose code was seen loaded since the class was last defined
-    %% (`when_module_loaded/3`). Until then a request that runs module code checks.
-    loaded_module = none :: {loaded, module()} | none
-}).
-
 %%====================================================================
 %% API
 %%====================================================================
@@ -130,14 +119,6 @@ start_process(nolink, ClassName) ->
 -spec process_name(class_name()) -> {local, atom()}.
 process_name(ClassName) ->
     {local, beamtalk_class_registry:registry_name(ClassName)}.
-
--doc """
-Tell the class at `ClassPid` that it is being redefined: its module may be loading again
-(`when_module_loaded/3`). A cast, because the registrar never waits for a class process.
-""".
--spec code_replaced(pid()) -> ok.
-code_replaced(ClassPid) ->
-    gen_server:cast(ClassPid, code_replaced).
 
 -doc "Start a class linked to the caller (tests).".
 -spec start_link(class_name(), map()) -> {ok, pid()} | {error, term()}.
@@ -349,8 +330,7 @@ class_send(ClassPid, Selector, Args) ->
     beamtalk_class_dispatch:class_send(ClassPid, Selector, Args).
 
 -doc """
-`class_send/3` with an explicit bound on the wait for the class process
-(BT-4556). Delegates to `beamtalk_class_dispatch:class_send/4`, whose doc says
+`class_send/3` with an explicit bound on the send's waits (BT-4556). Delegates to `beamtalk_class_dispatch:class_send/4`, whose doc says
 which sends the bound applies to.
 """.
 -spec class_send(pid() | atom(), atom(), list(), timeout()) -> term().
@@ -642,106 +622,16 @@ init([]) ->
     %% they outlive the process that defines the class.
     ok = beamtalk_class_metadata:new(),
     ok = beamtalk_class_registry:ensure_pid_table(),
-    {ok, #class_state{}}.
+    {ok, []}.
 
-handle_call(
-    {class_method_call, _Selector, _Args, _SessionCtx} = Request,
-    From,
-    #class_state{loaded_module = none} = State
-) ->
-    when_module_loaded(Request, From, State);
 handle_call(class_name, _From, State) ->
-    {reply, own_name(), State};
-%% Class method dispatch.
-%% ADR 0032 Phase 1: Passes local class_methods; dispatch walks superclass chain.
-%%
-%% The 4-tuple message carries the caller's session context explicitly
-%% (`{Selector, Args, {SessionPid, SessionId}}`); we seed from the tuple.
-handle_call({class_method_call, Selector, Args, SessionCtx}, From, #class_state{} = State) ->
-    %% No guard on SessionCtx: `with_caller/3` accepts any term, so a malformed/empty
-    %% context degrades to "no context" rather than crashing the class gen_server with a
-    %% function_clause.
-    beamtalk_class_session:with_caller(caller_pid(From), SessionCtx, fun() ->
-        dispatch_class_method(Selector, Args, From, State)
-    end).
+    {reply, own_name(), State}.
 
-%% Run a request that runs `module`'s code once that code is loaded (BT-6804). A module's
-%% `-on_load` registers or updates the class with calls to this process, and the code server
-%% holds back every other caller of the module until the `-on_load` has returned. Running the
-%% request here before that would make each wait for the other until a call times out. So a
-%% helper process waits for the load and hands the request back (`handle_info/2`), which
-%% then answers the original caller; this process stays free for the load meanwhile.
-%%
-%% The check runs until one request ran after it, and again after a redefinition
-%% (`code_replaced/1`). A class can name
-%% a module that does not exist (`moduleName:` of a ClassBuilder), and without the
-%% `loaded_module` mark each of its requests would search the code path in a helper. A module whose
-%% code is deleted under a live class and loads again is therefore not covered when the class
-%% answered such a request before; removing a class stops its process, so only a
-%% `code:delete/1` by hand does that.
--spec when_module_loaded(term(), gen_server:from(), #class_state{}) ->
-    {reply, term(), #class_state{}} | {noreply, #class_state{}}.
-when_module_loaded(Request, From, State) ->
-    {ClassName, Module, _IsAbstract} = beamtalk_object_class_read:own_class_facts(),
-    case beamtalk_class_metadata:is_code_loaded(ClassName, Module) of
-        true ->
-            handle_call(Request, From, State#class_state{loaded_module = {loaded, Module}});
-        false ->
-            Class = self(),
-            Load = fun() ->
-                %% A load that fails is answered by the request itself, as it always was.
-                _ = code:ensure_loaded(Module),
-                Class ! {module_load_done, Module, Request, From}
-            end,
-            %% Not linked or supervised on purpose: it ends when the code server ends the load.
-            try spawn(Load) of
-                _Helper ->
-                    _ = put(?WAITING_FOR_CODE_KEY, true),
-                    {noreply, State}
-            catch
-                %% The node is at its process limit (BT-6884). Only this request needs the
-                %% helper, so only its sender gets the error (a `resource_error`); the
-                %% class process goes on, and the next request tries again.
-                error:system_limit -> {reply, {error, system_limit}, State}
-            end
-    end.
-
--doc """
-Whether the class at `ClassPid` has put requests off until its module is loaded. Asks
-without a call, so also while the class process is busy (BT-6804). The code server cannot
-tell a load that is running from a module that does not exist.
-""".
--spec is_waiting_for_code(pid()) -> boolean().
-is_waiting_for_code(ClassPid) ->
-    erlang:process_info(ClassPid, {dictionary, ?WAITING_FOR_CODE_KEY}) =:=
-        {{dictionary, ?WAITING_FOR_CODE_KEY}, true}.
-
-%% The class is being redefined (`code_replaced/1`): see `when_module_loaded/3`.
-handle_cast(code_replaced, State) ->
-    {noreply, State#class_state{loaded_module = none}};
-%% Nothing else casts to a class process (`beamtalk_message_dispatch:cast/3` answers `ok`
-%% for a class receiver without sending), so every other cast is ignored.
+%% Nothing casts to a class process (`beamtalk_message_dispatch:cast/3` answers `ok` for a
+%% class receiver without sending).
 handle_cast(_Msg, State) ->
     {noreply, State}.
 
-%% BT-6804: a request `when_module_loaded/3` put off.
-handle_info({module_load_done, Module, Request, From}, State0) ->
-    _ = erase(?WAITING_FOR_CODE_KEY),
-    %% The class may have another module since: check that one as well.
-    State =
-        case beamtalk_object_class_read:own_class_facts() of
-            {_ClassName, Module, _IsAbstract} ->
-                State0#class_state{loaded_module = {loaded, Module}};
-            _ ->
-                State0
-        end,
-    case handle_call(Request, From, State) of
-        {reply, Reply, NewState} ->
-            gen_server:reply(From, Reply),
-            {noreply, NewState};
-        {noreply, _} = NoReply ->
-            NoReply
-    end;
 handle_info(_Info, State) ->
     {noreply, State}.
 
@@ -771,52 +661,6 @@ code_change(OldVsn, State, Extra) ->
 %%====================================================================
 
 -doc """
-Run a class-method call against this class gen_server's
-state. The caller's session context and pid are mirrored around it
-(`beamtalk_class_session:with_caller/3`).
-""".
--spec dispatch_class_method(atom(), list(), {pid(), term()} | term(), #class_state{}) ->
-    {reply, term(), #class_state{}} | {noreply, #class_state{}}.
-%% ADR 0153 decision 7 (BT-5155): `Cls hasField:`, `Cls clearField:`,
-%% `Cls fieldAt:` and `Cls fieldAt:put:` used to be answered here from the
-%% class variables, ahead of the lookup (ADR 0124, BT-4148). A class has no
-%% fields now, so they take the ordinary lookup: a class method of that name
-%% answers, and otherwise the `Class` protocol fallthrough refuses them
-%% (`beamtalk_class_dispatch:try_class_chain_fallthrough/3`), so the send
-%% raises does_not_understand like any selector the class does not understand.
-dispatch_class_method(Selector, Args, From, State) ->
-    {ClassName, Module, _IsAbstract} = beamtalk_object_class_read:own_class_facts(),
-    ClassMethods = selector_map(class_selectors, ClassName),
-    case
-        beamtalk_class_dispatch:handle_class_method_call(
-            Selector, Args, ClassName, Module, ClassMethods
-        )
-    of
-        {reply, Result} ->
-            {reply, Result, State};
-        test_spawn ->
-            FlatMethods = selector_map(instance_selectors, ClassName),
-            Start = fun() ->
-                beamtalk_test_case:spawn_test_execution(
-                    Selector, Args, ClassName, Module, FlatMethods, From
-                )
-            end,
-            case beamtalk_late_spawn:attempt(Start) of
-                {ok, _Runner} -> {noreply, State};
-                system_limit -> {reply, {error, system_limit}, State}
-            end;
-        {error, not_found} ->
-            case beamtalk_object_class_read:own_class_name() of
-                ClassName ->
-                    {reply, {error, not_found}, State};
-                _NewName ->
-                    %% Renamed since the name was read, so the lookup may have found the old
-                    %% name's row gone. No method has run: look it up under the new name.
-                    dispatch_class_method(Selector, Args, From, State)
-            end
-    end.
-
--doc """
 Is `Selector` an instance-field reflection selector (`hasField:`,
 `clearField:`, `fieldAt:`, `fieldAt:put:`)? A class has no fields (ADR 0153
 decision 7), so a class object does not understand these unless it defines a
@@ -831,10 +675,6 @@ is_field_reflection_selector('fieldAt:') -> true;
 is_field_reflection_selector('fieldAt:put:') -> true;
 is_field_reflection_selector(_Selector) -> false.
 
--spec caller_pid({pid(), term()} | term()) -> pid() | undefined.
-caller_pid({CallerPid, _Tag}) when is_pid(CallerPid) -> CallerPid;
-caller_pid(_) -> undefined.
-
 %% The name of the class this process runs: the registry's pid index has it, and so does the
 %% registered name, when the index was lost with its owner. A rename moves both.
 -spec own_name() -> class_name() | undefined.
@@ -848,9 +688,3 @@ own_name() ->
         ClassName ->
             ClassName
     end.
-
-%% The class's own selectors on one side, from its row. Only the keys are read.
--spec selector_map(instance_selectors | class_selectors, class_name() | undefined) ->
-    #{selector() => true}.
-selector_map(Kind, ClassName) ->
-    maps:from_keys(beamtalk_object_class_read:named_selectors(Kind, ClassName), true).
