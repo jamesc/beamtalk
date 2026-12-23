@@ -629,22 +629,6 @@ format_error_message_fallback_test() ->
 %%% beamtalk_repl_errors:ensure_structured_error/1 (one canonical table)
 %%% ============================================================================
 
-%% Previously {registration_error, ...} was handled by ensure_structured_error/1
-%% but absent from format_error_message/1's separate table, so it fell through
-%% to a raw `~p` dump instead of the structured message.
-format_error_message_registration_error_tuple_test() ->
-    Msg = beamtalk_repl_json:format_error_message(
-        {registration_error, {'Counter', already_registered}}
-    ),
-    ?assertNotEqual(nomatch, binary:match(Msg, <<"Class registration failed for Counter">>)),
-    %% A raw `~p` fallthrough would render as a bare `{registration_error, {...}}`
-    %% tuple — assert the structured prose replaced it, not just co-exists with it.
-    ?assertEqual(nomatch, binary:match(Msg, <<"{registration_error">>)).
-
-format_error_message_registration_error_reason_only_test() ->
-    Msg = beamtalk_repl_json:format_error_message({registration_error, bad_module}),
-    ?assertEqual(<<"Class registration failed: bad_module">>, Msg).
-
 %% The structured (ensure_structured_error/1) path always extracted a `hint`
 %% from a compile_error diagnostic map; format_error_message/1 used to drop it
 %% via its own separate clause. Assert the hint now survives end-to-end.

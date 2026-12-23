@@ -23,6 +23,49 @@ fn test_passes_for_passing_suite() {
         .stdout(contains("0 failed"));
 }
 
+/// BT-6934: what a test, or the code it runs, logs or writes to stderr reaches
+/// the person running it; stdout stays the results, also as JSON.
+#[test]
+fn test_shows_warnings_on_stderr_bt_6934() {
+    let project = cli_common::fixture_project();
+    std::fs::write(
+        project.path().join("test/WarnTest.bt"),
+        "// Copyright 2026 James Casey\n\
+         // SPDX-License-Identifier: Apache-2.0\n\
+         \n\
+         TestCase subclass: WarnTest\n\
+         \n\
+         \x20\x20testWarns =>\n\
+         \x20\x20\x20\x20Logger warning: \"a test warning\"\n\
+         \x20\x20\x20\x20Logger info: \"a test info\"\n\
+         \x20\x20\x20\x20Console errorLine: \"a test error line\"\n\
+         \x20\x20\x20\x20self assert: 1 equals: 1\n",
+    )
+    .unwrap();
+
+    for format in ["text", "json"] {
+        let output = cli_common::beamtalk_std()
+            .current_dir(project.path())
+            .args(["test", "--format", format])
+            .output()
+            .expect("run the tests");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "stderr:\n{stderr}");
+        assert_eq!(stderr.matches("[warning]").count(), 1, "stderr:\n{stderr}");
+        assert!(
+            stderr.contains("[warning] a test warning"),
+            "stderr:\n{stderr}"
+        );
+        assert!(stderr.contains("a test error line"), "stderr:\n{stderr}");
+        assert!(!stderr.contains("a test info"), "stderr:\n{stderr}");
+        assert!(!stdout.contains("a test warning"), "stdout:\n{stdout}");
+        if format == "json" {
+            serde_json::from_str::<serde_json::Value>(&stdout).expect("one JSON document");
+        }
+    }
+}
+
 #[test]
 fn test_fails_for_failing_suite() {
     let project = cli_common::fixture_project();
