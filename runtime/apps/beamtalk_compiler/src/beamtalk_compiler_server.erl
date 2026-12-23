@@ -58,10 +58,13 @@ to avoid temp files on disk.
     find_announce_sites_in_source/1,
     resolve_method_span/4,
     resolve_class_span/2,
+    resolve_method_insertion/2,
+    parse_errors/1,
     categorize_methods/2,
     class_state_field_defaults/2,
     reindent_method_source/2,
     reindent_method_source/3,
+    reshape_method_source/3,
     complete_method_source/2,
     find_selector_send_spans/3,
     find_class_reference_spans/2,
@@ -115,6 +118,9 @@ to avoid temp files on disk.
     {dependency_state, 2},
     {reindent_method_source, 3},
     {reindent_method_source, 4},
+    {reshape_method_source, 4},
+    {resolve_method_insertion, 3},
+    {parse_errors, 2},
     {complete_method_source, 3}
 ]).
 
@@ -849,6 +855,46 @@ laid out to that file's project's `[format] line-length'.
 reindent_method_source(Source, BaseIndent, SourceFile) ->
     safe_call(
         {port_call, reindent_method_source, [Source, BaseIndent, SourceFile]},
+        ?CALL_TIMEOUT_MS,
+        ?SPAN_DOWN,
+        ?SPAN_TIMEOUT
+    ).
+
+-doc """
+Lay out the method in `Source' as a drop-in for `Replaced', the text it replaces in
+`SourceFile' (BT-6940). See `beamtalk_compiler_port:reshape_method_source/4'.
+""".
+-spec reshape_method_source(binary(), binary(), binary() | undefined) ->
+    {ok, binary()} | {error, atom(), binary()}.
+reshape_method_source(Source, Replaced, SourceFile) ->
+    safe_call(
+        {port_call, reshape_method_source, [Source, Replaced, SourceFile]},
+        ?CALL_TIMEOUT_MS,
+        ?SPAN_DOWN,
+        ?SPAN_TIMEOUT
+    ).
+
+-doc """
+The byte offset in `Source' at which a new method of the class or protocol
+`ClassName' goes (BT-6940). See `beamtalk_compiler_port:resolve_method_insertion/3'.
+""".
+-spec resolve_method_insertion(binary(), atom() | binary()) ->
+    {ok, non_neg_integer()} | {error, atom(), binary()}.
+resolve_method_insertion(Source, ClassName) ->
+    safe_call(
+        {port_call, resolve_method_insertion, [Source, ClassName]},
+        ?CALL_TIMEOUT_MS,
+        ?SPAN_DOWN,
+        ?SPAN_TIMEOUT
+    ).
+
+-doc """
+The syntax errors in `Source' (BT-6940). See `beamtalk_compiler_port:parse_errors/2'.
+""".
+-spec parse_errors(binary()) -> {ok, [binary()]} | {error, atom(), binary()}.
+parse_errors(Source) ->
+    safe_call(
+        {port_call, parse_errors, [Source]},
         ?CALL_TIMEOUT_MS,
         ?SPAN_DOWN,
         ?SPAN_TIMEOUT
