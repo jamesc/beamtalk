@@ -60,6 +60,11 @@ renamed_edits_test_() ->
             fun undo_of_a_header_after_a_class_rename/1,
             fun new_class_text_after_a_class_rename/1,
             fun new_header_of_a_subclass/1,
+            fun class_rename_in_declarations/1,
+            fun undo_of_a_class_rename_in_declarations/1,
+            fun definition_after_a_class_rename/1,
+            fun class_rename_with_uses_outside_classes/1,
+            fun method_rename_in_declarations/1,
             fun edits_after_a_move/1,
             fun class_rename_after_one_file_failed/1,
             fun removal_after_a_class_rename/1,
@@ -1138,6 +1143,164 @@ new_header_of_a_subclass(#{project := Project, unique := U}) ->
         ?assertEqual(5, eval([Sub, " new y"])),
         ?assertEqual(1, eval([Sub, " new answer"]))
     end}.
+
+%% A class is also used in declarations: as the superclass, in the type of a field and in
+%% its default value (BT-6990). In another class, a subclass and the renamed class itself.
+class_rename_in_declarations(Ctx) ->
+    {"uses in declarations", fun() ->
+        #{maker := Maker, new := New} = Names = load_makers(Ctx),
+        eval([Maker, " renameTo: #", New]),
+        makers_answer(Names, New),
+        #{flushed := 0} = accounted(fun beamtalk_workspace_flush:flush/0),
+        #{flushed := 1, conflicts := [], skipped := []} =
+            accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+        ?assertEqual(maker_texts(Names, New), read_makers(Names, New)),
+        [load(Path, Text) || {Path, Text} <- maker_texts(Names, New)],
+        makers_answer(Names, New)
+    end}.
+
+undo_of_a_class_rename_in_declarations(Ctx) ->
+    {"undo, uses in declarations", fun() ->
+        #{maker := Maker, new := New} = Names = load_makers(Ctx),
+        eval([Maker, " renameTo: #", New]),
+        undo(New, 'rename-class', undefined),
+        makers_answer(Names, Maker),
+        ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+        ?assertEqual(maker_texts(Names, Maker), read_makers(Names, Maker))
+    end}.
+
+%% A definition typed after the rename replaces what the rename rewrote, so it is written
+%% with the rename or after it.
+definition_after_a_class_rename(Ctx) ->
+    {"definition after uses in declarations", fun() ->
+        #{maker := Maker, new := New, user := User} = Names = load_makers(Ctx),
+        eval([Maker, " renameTo: #", New]),
+        eval(["Value subclass: ", User, "\n  field: made :: Object = ", New, " one + 1"]),
+        ?assertEqual(2, eval([User, " new made"])),
+        #{flushed := 0} = accounted(fun beamtalk_workspace_flush:flush/0),
+        #{flushed := 2, conflicts := []} =
+            accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+        ?assertEqual(2, eval([User, " new made"])),
+        [_, {UserPath, _}, Sub] = read_makers(Names, New),
+        ?assertEqual(
+            {ok,
+                iolist_to_binary([
+                    "Value subclass: ",
+                    User,
+                    "\n  field: made :: Object = ",
+                    New,
+                    " one + 1\n\n  text => \"",
+                    Maker,
+                    "\"\n"
+                ])},
+            file:read_file(UserPath)
+        ),
+        ?assertEqual(lists:last(maker_texts(Names, New)), Sub)
+    end}.
+
+%% The rewrite changes classes only, so the rename says what it cannot change.
+class_rename_with_uses_outside_classes(#{project := Project} = Ctx) ->
+    [
+        {Text, fun() ->
+            {Class, Path} = start(Ctx, instance),
+            Other = "Outside" ++ beamtalk_test_unique:id(),
+            OtherPath = filename:join(Project, Other ++ ".bt"),
+            Source = iolist_to_binary(
+                string:replace(string:replace(Text, "OTHER", Other), "CLASS", Class, all)
+            ),
+            case Kind of
+                protocol -> load(OtherPath, Source);
+                alias -> ok = file:write_file(OtherPath, Source);
+                same_file -> load(Path, <<Source/binary, (start_text(Class, instance))/binary>>)
+            end,
+            {error, {eval_error, error, #{error := Error}}, _, _, _} = beamtalk_repl_eval:do_eval(
+                Class ++ " renameTo: #New" ++ Class, beamtalk_repl_state:new()
+            ),
+            #beamtalk_error{message = {beamtalk_string, Message}} = Error,
+            Named = list_to_binary([Word, " ", Other]),
+            ?assertMatch({_, _}, binary:match(Message, Named)),
+            ?assertEqual([{aa, 1}, {sum, 2}], methods(Class, instance)),
+            ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+            _ = file:delete(OtherPath)
+        end}
+     || {Kind, Word, Text} <- [
+            {protocol, "protocol", "Protocol define: OTHER\n  fresh -> Object => CLASS new\n"},
+            {protocol, "protocol", "Protocol define: OTHER\n  make -> CLASS\n"},
+            {alias, "type", "type OTHER = CLASS | Nil\n"},
+            {same_file, "type", "type OTHER = CLASS | Nil\n\n"}
+        ]
+    ].
+
+%% Whose method a send in a default value reaches cannot be told, as for a send to any
+%% receiver but `self` and `super`, so such fields are reported and left alone.
+method_rename_in_declarations(Ctx) ->
+    {"method rename, sends in declarations", fun() ->
+        #{maker := Maker} = Names = load_makers(Ctx),
+        eval([Maker, " class renameSelector: #one to: #two"]),
+        [Entry] = beamtalk_workspace_changelog:active_entries(),
+        ?assertEqual(
+            [
+                {user, <<"field: made :: Object = ", (list_to_binary(Maker))/binary, " one">>},
+                {sub, <<"field: more = ", (list_to_binary(Maker))/binary, " one">>}
+            ],
+            [
+                {maker_role(Names, File), beamtalk_workspace_span:slice(read(File), Span)}
+             || #{source_file := File, span := Span} <- lists:sort(
+                    fun(A, B) -> maps:get(source_file, A) >= maps:get(source_file, B) end,
+                    beamtalk_workspace_changelog:entry_candidate_sites(Entry)
+                )
+            ]
+        ),
+        ?assertEqual(tl(maker_texts(Names, Maker)), tl(read_makers(Names, Maker))),
+        undo(Maker, two, class),
+        makers_answer(Names, Maker)
+    end}.
+
+load_makers(#{project := Project, unique := U}) ->
+    Unique = U ++ "x" ++ beamtalk_test_unique:id(),
+    Names = #{
+        project => Project,
+        maker => "Maker" ++ Unique,
+        new => "New" ++ Unique,
+        user => "User" ++ Unique,
+        sub => "Sub" ++ Unique
+    },
+    [load(Path, Text) || {Path, Text} <- maker_texts(Names, maps:get(maker, Names))],
+    makers_answer(Names, maps:get(maker, Names)),
+    Names.
+
+%% The files with the class called `Maker`, whose own file has its name.
+maker_texts(#{project := Project, maker := Old, user := User, sub := Sub}, Maker) ->
+    [
+        {filename:join(Project, Class ++ ".bt"), iolist_to_binary(Text)}
+     || {Class, Text} <- [
+            {Maker, [
+                ["Value subclass: ", Maker, "\n  field: next :: ", Maker, " | Nil = nil\n\n"],
+                "  class one => 1\n"
+            ]},
+            {User, [
+                ["Value subclass: ", User, "\n  // ", Old, "\n"],
+                ["  field: made :: Object = ", Maker, " one\n"],
+                ["  field: all :: List(", Maker, ") = #()\n\n  text => \"", Old, "\"\n"]
+            ]},
+            {Sub, [Maker, " subclass: ", Sub, "\n  field: more = ", Maker, " one\n"]}
+        ]
+    ].
+
+read_makers(Names, Maker) ->
+    [{Path, read(Path)} || {Path, _} <- maker_texts(Names, Maker)].
+
+read(Path) ->
+    {ok, Text} = file:read_file(Path),
+    Text.
+
+maker_role(#{user := User, sub := Sub}, File) ->
+    maps:get(filename:basename(binary_to_list(File), ".bt"), #{User => user, Sub => sub}).
+
+makers_answer(#{user := User, sub := Sub}, Maker) ->
+    ?assertEqual(1, eval([User, " new made"])),
+    ?assertEqual(1, eval([Sub, " new more"])),
+    ?assertEqual(nil, eval([Maker, " new next"])).
 
 %% `moveClass:to:` moves the file as a class rename does.
 edits_after_a_move(#{project := Project}) ->
