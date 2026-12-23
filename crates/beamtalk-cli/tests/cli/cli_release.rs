@@ -1541,7 +1541,38 @@ fn release_launcher_foreground_ping_eval_rpc_stop_lifecycle_test() {
         // Dropping stdin sends EOF; a watchdog fails the test instead of
         // hanging CI if the console never exits.
         let mut stdin = rc.stdin.take().unwrap();
-        stdin.write_all(b"node().\n").expect("feed remote_console");
+        stdin
+            .write_all(
+                b"node().\n\
+                  beamtalk_release_launcher:rpc_entry(<<\"LogMain\">>, <<\"crash\">>, []).\n",
+            )
+            .expect("feed remote_console");
+        // BT-6958: the crash of an actor started here is shown here. Stdin
+        // stays open until then: the console ends at EOF.
+        let stdout = rc.stdout.take().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            for line in std::io::BufReader::new(stdout)
+                .lines()
+                .map_while(Result::ok)
+            {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut text = String::new();
+        while !(text.contains("vault broke") && text.contains("crasher:")) {
+            match rx.recv_timeout(std::time::Duration::from_secs(30)) {
+                Ok(line) => text = text + &line + "\n",
+                Err(e) => {
+                    let _ = rc.kill();
+                    let _ = rc.wait();
+                    panic!("remote_console did not show the crash ({e}):\n{text}");
+                }
+            }
+        }
         drop(stdin);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while rc.try_wait().expect("poll remote_console").is_none() {
@@ -1553,7 +1584,14 @@ fn release_launcher_foreground_ping_eval_rpc_stop_lifecycle_test() {
             std::thread::sleep(std::time::Duration::from_millis(100)); // sleep: poll for exit under the watchdog
         }
         let out = rc.wait_with_output().expect("remote_console output");
-        let text = String::from_utf8_lossy(&out.stdout);
+        for line in rx {
+            text = text + &line + "\n";
+        }
+        assert!(text.contains("[redacted]"), "nothing redacted:\n{text}");
+        assert!(
+            !text.contains("hunter2"),
+            "a secret on the console:\n{text}"
+        );
         assert!(
             text.contains(&format!("{node}@localhost")),
             "remote_console must reach the running node with the real cookie: \
