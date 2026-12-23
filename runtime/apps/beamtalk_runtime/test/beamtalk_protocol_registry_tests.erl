@@ -515,7 +515,7 @@ conforms_to_invalidated_by_update_class_test() ->
         module => bt3222_hot_reload_mod,
         instance_methods => #{}
     },
-    {ok, Pid} = beamtalk_object_class:start('BT3222HotReloadClass', ClassInfo),
+    Class = beamtalk_test_class:start('BT3222HotReloadClass', ClassInfo),
     ?assertNot(
         beamtalk_protocol_registry:conforms_to('BT3222HotReloadClass', 'BT3222HotReloadProto')
     ),
@@ -524,7 +524,7 @@ conforms_to_invalidated_by_update_class_test() ->
     ?assert(
         beamtalk_protocol_registry:conforms_to('BT3222HotReloadClass', 'BT3222HotReloadProto')
     ),
-    beamtalk_test_class_teardown:stop_class_process(Pid).
+    beamtalk_test_class_teardown:stop_class_process(Class).
 
 -doc "Installing an instance-side fun must invalidate a stale cached `false`.".
 conforms_to_invalidated_by_put_method_test() ->
@@ -539,17 +539,17 @@ conforms_to_invalidated_by_put_method_test() ->
         module => bt3222_put_method_mod,
         instance_methods => #{}
     },
-    {ok, Pid} = beamtalk_object_class:start('BT3222PutMethodClass', ClassInfo),
+    Class = beamtalk_test_class:start('BT3222PutMethodClass', ClassInfo),
     ?assertNot(
         beamtalk_protocol_registry:conforms_to('BT3222PutMethodClass', 'BT3222PutMethodProto')
     ),
     ok = beamtalk_test_class_row:install_instance_fun(
-        Pid, ping, fun() -> pong end, <<"ping => pong">>
+        Class, ping, fun() -> pong end, <<"ping => pong">>
     ),
     ?assert(
         beamtalk_protocol_registry:conforms_to('BT3222PutMethodClass', 'BT3222PutMethodProto')
     ),
-    beamtalk_test_class_teardown:stop_class_process(Pid).
+    beamtalk_test_class_teardown:stop_class_process(Class).
 
 -doc "Installing a class-side fun must invalidate a stale cached `false`.".
 conforms_to_invalidated_by_put_class_method_test() ->
@@ -565,21 +565,21 @@ conforms_to_invalidated_by_put_class_method_test() ->
         module => bt3222_put_class_method_mod,
         instance_methods => #{}
     },
-    {ok, Pid} = beamtalk_object_class:start('BT3222PutClassMethodClass', ClassInfo),
+    ClassName = beamtalk_test_class:start('BT3222PutClassMethodClass', ClassInfo),
     ?assertNot(
         beamtalk_protocol_registry:conforms_to(
             'BT3222PutClassMethodClass', 'BT3222PutClassMethodProto'
         )
     ),
     ok = beamtalk_test_class_row:install_class_fun(
-        Pid, make, fun(_ClassSelf) -> ok end, <<"make => ok">>
+        ClassName, make, fun(_ClassSelf) -> ok end, <<"make => ok">>
     ),
     ?assert(
         beamtalk_protocol_registry:conforms_to(
             'BT3222PutClassMethodClass', 'BT3222PutClassMethodProto'
         )
     ),
-    beamtalk_test_class_teardown:stop_class_process(Pid).
+    beamtalk_test_class_teardown:stop_class_process(ClassName).
 
 -doc """
 Class removal (`beamtalk_class_lifecycle:class_removed/2`, the single
@@ -727,9 +727,9 @@ conforms_to_true_when_provided_methods_also_satisfied_test() ->
             pong => #{block => fun() -> ping end, arity => 0}
         }
     },
-    {ok, Pid} = beamtalk_object_class:start('BT3592BothClass', ClassInfo),
+    Class = beamtalk_test_class:start('BT3592BothClass', ClassInfo),
     ?assert(beamtalk_protocol_registry:conforms_to('BT3592BothClass', 'BT3592Trait2')),
-    beamtalk_test_class_teardown:stop_class_process(Pid).
+    beamtalk_test_class_teardown:stop_class_process(Class).
 
 %%% ============================================================================
 %%% Users index (ADR 0127 §12): register_uses/2, unregister_uses/1,
@@ -839,7 +839,7 @@ class_start_registers_uses_from_class_info_test() ->
         instance_methods => #{},
         uses => ['BT3592UsesFixtureProto']
     },
-    {ok, Pid} = beamtalk_object_class:start('BT3592ClassInfoUses', ClassInfo),
+    ClassName = beamtalk_test_class:start('BT3592ClassInfoUses', ClassInfo),
     ?assertEqual(
         ['BT3592UsesFixtureProto'],
         beamtalk_protocol_registry:used_protocols('BT3592ClassInfoUses')
@@ -848,7 +848,7 @@ class_start_registers_uses_from_class_info_test() ->
         ['BT3592ClassInfoUses'],
         beamtalk_protocol_registry:users_of('BT3592UsesFixtureProto')
     ),
-    beamtalk_test_class_teardown:stop_class_process(Pid),
+    beamtalk_test_class_teardown:stop_class_process(ClassName),
     %% Class removal must also purge the users index — exercises
     %% beamtalk_class_lifecycle:purge_uses_index/1's wiring end to end.
     ok = beamtalk_class_lifecycle:class_removed(
@@ -871,7 +871,7 @@ class_objects_resolve_registered_classes_test() ->
         instance_methods => #{bt3627Ping => #{block => fun() -> pong end, arity => 0}},
         uses => ['BT3627Proto']
     },
-    {ok, Pid} = beamtalk_object_class:start('BT3627UserClass', ClassInfo),
+    Class = beamtalk_test_class:start('BT3627UserClass', ClassInfo),
     [Obj] = beamtalk_protocol_registry:user_class_objects('BT3627Proto'),
     ?assertMatch({?BT_CLASS_OBJECT_TAG, 'BT3627UserClass'}, Obj),
     %% A users-index entry for a class that is not registered is dropped.
@@ -896,7 +896,7 @@ class_objects_resolve_registered_classes_test() ->
         length(beamtalk_protocol_registry:conforming_classes('BT3627Conform')),
         length(Objs)
     ),
-    beamtalk_test_class_teardown:stop_class_process(Pid),
+    beamtalk_test_class_teardown:stop_class_process(Class),
     ok = beamtalk_class_lifecycle:class_removed('BT3627UserClass', bt3627_user_class_mod),
     ?assertEqual([], beamtalk_protocol_registry:user_class_objects('BT3627Proto')).
 
