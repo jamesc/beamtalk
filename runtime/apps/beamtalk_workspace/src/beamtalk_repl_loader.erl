@@ -565,10 +565,8 @@ emit_class_def_entries(Classes, Expression, PrevSources, Author) ->
             false;
         {NameBin, Prev} ->
             beamtalk_refactor_support:note_changelog_result(
-                ?ENTRIES:emit_class_def_entry(
-                    ?ENTRIES:replaced_class_entry(
-                        NameBin, unicode:characters_to_binary(Expression), Prev, Author
-                    )
+                ?ENTRIES:emit_replaced_class_entry(
+                    NameBin, unicode:characters_to_binary(Expression), Prev, Author
                 )
             ),
             true
@@ -578,7 +576,7 @@ emit_class_def_entries(Classes, Expression, PrevSources, Author) ->
 %% source, file and module, or `none` (see `emit_class_def_entries/4`'s doc for which installs
 %% log nothing). Shared by the entry writer and the journal step.
 -spec class_def_log_target([map()], prev_sources()) ->
-    none | {binary(), {string(), binary() | nil, binary() | undefined}}.
+    none | {binary(), beamtalk_repl_loader_changelog_entries:prev_class()}.
 class_def_log_target([#{name := Name}], PrevSources) ->
     NameBin = beamtalk_repl_loader_support:normalize_class_source_key(Name),
     case PrevSources of
