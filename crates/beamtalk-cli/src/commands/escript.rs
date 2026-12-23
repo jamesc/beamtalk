@@ -608,7 +608,8 @@ fn set_executable(path: &Path) -> Result<()> {
     // (e.g. `-o dist/greeter` -> `C:\...\dist\dist/greeter`).
     let file_name = path.file_name().unwrap_or(path.as_os_str());
     let launcher = format!(
-        "@echo off\r\nescript \"%~dp0{}\" %*\r\n",
+        "@echo off\r\nsetlocal\r\n{}\r\nescript \"%~dp0{}\" %*\r\n",
+        beamtalk_process::erl::PROBE_STDIN_CMD.replace('\n', "\r\n"),
         Path::new(file_name).display()
     );
     std::fs::write(&cmd_path, launcher)
