@@ -375,7 +375,7 @@ send_reflected(Right, Selector, Args, OrigOp, Wording) ->
         }:Stack ->
             Hint = unicode:characters_to_binary(
                 io_lib:format(
-                    "'~ts' cannot ~s a number ~s ~ts — the right operand must be a number, "
+                    "'~ts' cannot ~ts a number ~ts ~ts — the right operand must be a number, "
                     "or a value whose class implements '~ts'",
                     [OrigOp, hint_verb(Wording), hint_preposition(Wording), RightClass, Selector]
                 )

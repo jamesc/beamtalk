@@ -7,7 +7,7 @@
 
 use super::call_site_arg_checks::ProvenArm;
 use super::exception_forms::{CatchVars, try_catch_doc};
-use super::field_types::ComparisonKinds;
+use super::field_types::{ComparisonKinds, NUMERIC_TYPES};
 use super::patterns::guard_boolean_test;
 use super::routing;
 use super::{CodeGenError, CoreErlangGenerator, Result};
@@ -125,13 +125,29 @@ pub(in crate::core_erlang) use beamtalk_core::state_threading_selectors::{
 
 /// Whether the binary selector `op` is lowered structurally by the compiler
 /// ([`structural_binary`]) whatever its receiver is, rather than dispatched as
-/// a message. Every other binary selector (arithmetic, comparison,
-/// user-defined) dispatches, and so does `++`: its List and String lowerings
-/// are fast arms, and any other receiver is sent the message (BT-6919).
+/// a message: only equality is. Every other binary selector (arithmetic,
+/// comparison, user-defined) dispatches, and so do `++`, `%`, `**` and `>>`:
+/// their lowerings are fast arms for the built-in receivers, and any other
+/// receiver is sent the message (BT-6919, BT-6946).
 /// BT-3985: the one predicate behind `binary_self_send_dispatches` (a binary
 /// selector sent to `self`).
 pub(in crate::core_erlang) fn is_structurally_lowered_binary(op: &str) -> bool {
-    structural_binary(op).is_some_and(|lowering| lowering != StructuralBinary::Concat)
+    structural_binary(op).is_some_and(StructuralBinary::ignores_receiver)
+}
+
+/// An operator only the number classes define
+/// ([`CoreErlangGenerator::generate_number_only_op`]).
+#[derive(Clone, Copy)]
+struct NumberOnlyOp {
+    selector: &'static str,
+    /// The `erlang` type test that proves the receiver one of `classes`.
+    test: &'static str,
+    /// The classes that define the operator, in the order the arms test them.
+    classes: &'static [&'static str],
+    /// The declared types that prove the receiver one of `classes`.
+    static_types: &'static [&'static str],
+    /// The stem of the temporaries that hold hoisted operands and the result.
+    label: &'static str,
 }
 
 /// Whether `op` is an ordering comparison (`< > <= >=`): a dispatchable
@@ -400,6 +416,7 @@ impl CoreErlangGenerator {
         let structural = structural_binary(op);
         match structural {
             // `**` calls `beamtalk_primitive:power/2` (no direct Erlang operator)
+            // for a number, and is a message to any other receiver
             Some(StructuralBinary::Power) => {
                 return self.generate_power_op(left, &arguments[0]);
             }
@@ -407,17 +424,19 @@ impl CoreErlangGenerator {
             Some(StructuralBinary::Concat) => {
                 return self.generate_concat_op(left, &arguments[0]);
             }
-            // `>>` is lowered by `generate_message_send` before it gets here.
-            Some(StructuralBinary::MethodLookup) => {
-                return Err(CodeGenError::Internal(
-                    "`>>` is lowered by generate_message_send, not generate_binary_op".to_string(),
-                ));
+            Some(StructuralBinary::Remainder) => {
+                return self.generate_remainder_op(left, &arguments[0]);
             }
-            Some(StructuralBinary::Bif(_)) | None => {}
+            // `>>` on a class name is lowered by `lower_message_send` before it
+            // gets here; any other receiver is sent the message.
+            Some(StructuralBinary::MethodLookup) => {
+                return self.generate_binary_send(op, left, &arguments[0]);
+            }
+            Some(StructuralBinary::Equality(_)) | None => {}
         }
 
         let erlang_op = match (structural, op) {
-            (Some(StructuralBinary::Bif(bif)), _) => bif,
+            (Some(StructuralBinary::Equality(bif)), _) => bif,
             (_, "+") => "+",
             (_, "-") => "-",
             (_, "*") => "*",
@@ -426,13 +445,8 @@ impl CoreErlangGenerator {
             (_, ">") => ">",
             (_, "<=") => "=<",
             (_, ">=") => ">=",
-            _ => {
-                let right = &arguments[0];
-                return Err(CodeGenError::UnsupportedFeature {
-                    feature: format!("binary operator: {op}"),
-                    span: Some(Span::new(left.span().start(), right.span().end())),
-                });
-            }
+            // An operator no built-in lowering covers is a user-defined message.
+            _ => return self.generate_binary_send(op, left, &arguments[0]),
         };
 
         // Arithmetic (`+ - * /`) and comparison (`< > <= >=`)
@@ -544,19 +558,7 @@ impl CoreErlangGenerator {
                     ")",
                 ])
             };
-            if op == "%" {
-                // ADR 0160 §2a: `%` is `rem`, an `Integer` primitive; its
-                // right operand is checked in the arm that proves the left
-                // operand an `Integer`. Equality shares this arm and is
-                // unchecked (Rule B).
-                let arms = vec![ProvenArm {
-                    class: "Integer",
-                    static_proof: false,
-                }];
-                self.with_operand_arm_checks(op, arms, left_code, right_code, bif)
-            } else {
-                bif(self, left_code, right_code)
-            }
+            bif(self, left_code, right_code)
         };
 
         Ok(self.close_prelude(&preamble, call_doc, "BinOp"))
@@ -659,22 +661,28 @@ impl CoreErlangGenerator {
     /// non-numeric `extra` dispatches to `plusFromNumber:` (closing the
     /// BT-3266 gap).
     pub(in crate::core_erlang) fn receiver_is_statically_numeric(&self, expr: &Expression) -> bool {
+        self.receiver_is_statically_one_of(expr, NUMERIC_TYPES)
+    }
+
+    /// [`Self::receiver_is_statically_numeric`] for an operator that only
+    /// `types`, some of [`NUMERIC_TYPES`], define: `%` is `Integer`'s alone,
+    /// so a float receiver is not proven (BT-6946).
+    fn receiver_is_statically_one_of(&self, expr: &Expression, types: &[&str]) -> bool {
         use beamtalk_core::ast::Literal;
         match expr {
-            Expression::Literal(
-                Literal::Integer(_) | Literal::BigInteger(_) | Literal::Float(_),
-                _,
-            ) => true,
-            _ if expr.is_self() => matches!(
-                self.self_instance_class().as_deref(),
-                Some("Integer" | "Float")
-            ),
-            Expression::Identifier(id) => self.param_is_numeric(&id.name),
-            // `self.<field>` stays bare only when the field is known numeric
+            Expression::Literal(Literal::Integer(_) | Literal::BigInteger(_), _) => {
+                types.contains(&"Integer")
+            }
+            Expression::Literal(Literal::Float(_), _) => types.contains(&"Float"),
+            _ if expr.is_self() => self.self_instance_class().is_some_and(|c| {
+                matches!(c.as_str(), "Integer" | "Float") && types.contains(&c.as_str())
+            }),
+            Expression::Identifier(id) => self.param_is_one_of(&id.name, types),
+            // `self.<field>` stays bare only when the field is declared so
             // (see doc above); every other field is guarded.
             Expression::FieldAccess {
                 receiver, field, ..
-            } => receiver.is_self() && self.field_is_numeric(&field.name),
+            } => receiver.is_self() && self.field_is_one_of(&field.name, types),
             _ => false,
         }
     }
@@ -1265,29 +1273,107 @@ impl CoreErlangGenerator {
         left: &Expression,
         right: &Expression,
     ) -> Result<Document<'static>> {
+        self.generate_number_only_op(
+            NumberOnlyOp {
+                selector: "**",
+                test: "is_number",
+                classes: &["Integer", "Float"],
+                static_types: NUMERIC_TYPES,
+                label: "PowOp",
+            },
+            left,
+            right,
+            // BT-4836: annotate the call node that can raise.
+            |this, l, r| {
+                this.annotate_current_send_call(form::call("beamtalk_primitive", "power", [l, r]))
+            },
+        )
+    }
+
+    /// Generates `%`: `erlang:rem/2` for an `Integer`.
+    fn generate_remainder_op(
+        &mut self,
+        left: &Expression,
+        right: &Expression,
+    ) -> Result<Document<'static>> {
+        self.generate_number_only_op(
+            NumberOnlyOp {
+                selector: "%",
+                test: "is_integer",
+                classes: &["Integer"],
+                static_types: &["Integer"],
+                label: "RemOp",
+            },
+            left,
+            right,
+            // BT-4836: annotate the BIF node (see `guarded_op_doc`).
+            |this, l, r| this.annotate_current_send_call(form::call("erlang", "rem", [l, r])),
+        )
+    }
+
+    /// An operator only the number classes define (`%`, `**`): `build` in the
+    /// arm that proves the receiver one of `op.classes`, and the message send
+    /// for any other receiver (BT-6946). A receiver statically of
+    /// `op.static_types` ([`Self::receiver_is_statically_one_of`], the rule `+`
+    /// uses) takes `build` without the test.
+    ///
+    /// ADR 0160 §2a: the right operand is checked in the arm that proves which
+    /// class the receiver is.
+    fn generate_number_only_op(
+        &mut self,
+        op: NumberOnlyOp,
+        left: &Expression,
+        right: &Expression,
+        build: impl Fn(&mut Self, Document<'static>, Document<'static>) -> Document<'static>,
+    ) -> Result<Document<'static>> {
+        let is_static = self.receiver_is_statically_one_of(left, op.static_types);
         // Capture both operands preserving evaluation order.
-        let exprs: [&Expression; 2] = [left, right];
-        let (preamble, mut docs) = self.thread_subexprs(&exprs, "PowOp")?;
+        let (preamble, mut docs) = self.thread_subexprs(&[left, right], op.label)?;
         let right_code = docs.pop().expect("right operand");
         let left_code = docs.pop().expect("left operand");
-        // ADR 0160 §2a: `**` is an `Integer` or `Float` primitive; the right
-        // operand is checked in the arm that proves which.
-        let arms = vec![
-            ProvenArm {
-                class: "Integer",
-                static_proof: false,
-            },
-            ProvenArm {
-                class: "Float",
-                static_proof: false,
-            },
-        ];
-        let call_doc =
-            self.with_operand_arm_checks("**", arms, left_code, right_code, |this, l, r| {
-                // BT-4836: annotate the call node that can raise.
-                this.annotate_current_send_call(form::call("beamtalk_primitive", "power", [l, r]))
-            });
-        Ok(self.close_prelude(&preamble, call_doc, "PowRes"))
+        let last = op.classes.len() - 1;
+        // Behind the receiver test, whatever no earlier arm proves is the last class.
+        let arms = op
+            .classes
+            .iter()
+            .enumerate()
+            .map(|(i, class)| ProvenArm {
+                class,
+                static_proof: !is_static && i == last,
+            })
+            .collect();
+        let call_doc = if is_static {
+            self.with_operand_arm_checks(op.selector, arms, left_code, right_code, build)
+        } else {
+            let left_var = self.fresh_temp_var("NumLeft");
+            let right_var = self.fresh_temp_var("NumRight");
+            let (l, r) = (var(left_var.clone()), var(right_var.clone()));
+            let number_arm =
+                self.with_operand_arm_checks(op.selector, arms, l.clone(), r.clone(), build);
+            let send_arm = self.runtime_send_call(l.clone(), op.selector, vec![r]);
+            docvec![
+                form::let_prefix(var(left_var), left_code),
+                form::let_prefix(var(right_var), right_code),
+                Self::type_test_case(form::call("erlang", op.test, [l]), number_arm, send_arm),
+            ]
+        };
+        Ok(self.close_prelude(&preamble, call_doc, op.label))
+    }
+
+    /// The message send of the binary selector `op`, for an operator with no
+    /// built-in lowering (`->`) and for a `>>` whose
+    /// receiver is not a class name (BT-6946).
+    fn generate_binary_send(
+        &mut self,
+        op: &str,
+        left: &Expression,
+        right: &Expression,
+    ) -> Result<Document<'static>> {
+        let mut seq = self.sequence_call(&[left, right], "BinSend")?;
+        let receiver = seq.next();
+        let args = seq.rest();
+        let send = self.dynamic_send_doc(left, receiver, op, args);
+        Ok(seq.close(self, send, "BinSendRes"))
     }
 
     /// The operands of the left-nested `++` chain ending in `left ++ right`

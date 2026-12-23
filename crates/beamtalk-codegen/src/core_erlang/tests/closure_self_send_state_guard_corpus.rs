@@ -29,6 +29,13 @@ const KINDS: &[(&str, &str)] = &[
     ("binary", "self + x"),
     // BT-6919: so is `++`, whose List and String lowerings never apply to it.
     ("concat", "self ++ x"),
+    // BT-6946: and the other selectors lowered for built-in receivers only.
+    ("rem", "self % x"),
+    ("power", "self ** x"),
+    ("lookup", "self >> x"),
+    ("arrow", "(self -> x)"),
+    ("repeat", "self repeat"),
+    ("inject", "self inject: x into: [:a :b | a]"),
 ];
 
 /// Hosts that make the block a real closure: (label, template with `{B}`).
@@ -62,6 +69,12 @@ fn actor(header: &str, body: &str) -> String {
   peek: x with: y => self.total + x + y
   + x => self.total + x
   ++ x => self.total + x
+  % x => self.total + x
+  ** x => self.total + x
+  >> x => self.total + x
+  -> x => self.total + x
+  repeat => self.total
+  inject: x into: b => self.total + x
   run => {body}
 "
     )

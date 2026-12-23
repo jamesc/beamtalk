@@ -369,7 +369,7 @@ do_sync_project_clean(
     lists:foreach(
         fun(P) ->
             ?LOG_INFO(
-                "sync-project: native .erl file deleted: ~s",
+                "sync-project: native .erl file deleted: ~ts",
                 [P],
                 #{domain => [beamtalk, runtime]}
             ),

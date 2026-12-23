@@ -926,7 +926,7 @@ pub(crate) fn run_all_eunit_tests(
            [] -> init:stop(0); \
            _ -> \
              lists:foreach(fun(M) -> \
-               io:format(\"FAILED_MODULE:~s~n\", [M]) \
+               io:format(\"FAILED_MODULE:~ts~n\", [M]) \
              end, Failed), \
              init:stop(1) \
          end."

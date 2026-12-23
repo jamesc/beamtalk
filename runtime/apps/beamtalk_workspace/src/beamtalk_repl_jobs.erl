@@ -35,10 +35,11 @@ Start `Work` as a job for request `Id` of session `SessionPid`, owned by the
 calling process. Answers `{ok, Pid, MonRef}`: the owner receives
 `{request_job_done, Ref, Result}` when `Work` returns, or `{'DOWN', MonRef,
 ...}` if the job dies first. `{error, duplicate}` when a job with that `id` is
-live.
+live; `{error, system_limit}` when the node has no room for the job's processes
+(BT-6917): `Work` did not run.
 """.
 -spec start(pid(), term(), fun(() -> term())) ->
-    {ok, pid(), reference()} | {error, duplicate}.
+    {ok, pid(), reference()} | {error, duplicate | system_limit}.
 start(SessionPid, Id, Work) ->
     start(SessionPid, Id, [], Work).
 
@@ -50,7 +51,7 @@ job, it is not a request id of its own, and an interrupt of an alias kills
 every job holding it, as `cancel-tests` kills every process of a run.
 """.
 -spec start(pid(), term(), [term()], fun(() -> term())) ->
-    {ok, pid(), reference()} | {error, duplicate}.
+    {ok, pid(), reference()} | {error, duplicate | system_limit}.
 start(SessionPid, Id, Aliases, Work) ->
     start(SessionPid, Id, Aliases, Work, #{}).
 
@@ -70,7 +71,7 @@ survives_owner(_Op) -> false.
 the job carries on if its owner dies (see `survives_owner/1`).
 """.
 -spec start(pid(), term(), [term()], fun(() -> term()), #{detached => boolean()}) ->
-    {ok, pid(), reference()} | {error, duplicate}.
+    {ok, pid(), reference()} | {error, duplicate | system_limit}.
 start(SessionPid, Id, Aliases, Work, Opts) when
     is_function(Work, 0), is_list(Aliases), is_map(Opts)
 ->
@@ -78,29 +79,49 @@ start(SessionPid, Id, Aliases, Work, Opts) when
         [_ | _] ->
             {error, duplicate};
         [] ->
-            Owner = self(),
-            Ref = make_ref(),
-            {Pid, MonRef} = spawn_monitor(fun() ->
-                receive
-                    {Ref, go} -> ok
-                end,
-                Owner ! {request_job_done, self(), Work()}
-            end),
-            %% Registered before it runs, so an interrupt that follows the
-            %% request on another connection always finds it.
-            lists:foreach(
-                fun
-                    (undefined) -> ok;
-                    (Key) -> ok = beamtalk_local_pg:join(group(SessionPid, Key), Pid)
-                end,
-                [Id | Aliases]
-            ),
-            case maps:get(detached, Opts, false) of
-                true -> ok;
-                false -> watch_owner(Owner, Pid)
-            end,
+            case beamtalk_late_spawn:attempt(fun() -> start_waiting(Work) end) of
+                {ok, Job} -> release(SessionPid, [Id | Aliases], Job, Opts);
+                system_limit -> {error, system_limit}
+            end
+    end.
+
+%% The job's process, which runs `Work` when it gets `{Ref, go}`.
+start_waiting(Work) ->
+    Owner = self(),
+    Ref = make_ref(),
+    {Pid, MonRef} = spawn_monitor(fun() ->
+        receive
+            {Ref, go} -> ok
+        end,
+        Owner ! {request_job_done, self(), Work()}
+    end),
+    {Pid, MonRef, Ref}.
+
+%% Register the job under `Keys` and let it run. Registered before it runs, so an
+%% interrupt that follows the request on another connection always finds it. A job
+%% whose owner cannot be watched (no room for the watcher) never runs.
+release(SessionPid, Keys, {Pid, MonRef, Ref}, Opts) ->
+    lists:foreach(
+        fun
+            (undefined) -> ok;
+            (Key) -> ok = beamtalk_local_pg:join(group(SessionPid, Key), Pid)
+        end,
+        Keys
+    ),
+    Owner = self(),
+    Watched =
+        case maps:get(detached, Opts, false) of
+            true -> {ok, detached};
+            false -> beamtalk_late_spawn:attempt(fun() -> watch_owner(Owner, Pid) end)
+        end,
+    case Watched of
+        {ok, _} ->
             Pid ! {Ref, go},
-            {ok, Pid, MonRef}
+            {ok, Pid, MonRef};
+        system_limit ->
+            erlang:demonitor(MonRef, [flush]),
+            exit(Pid, kill),
+            {error, system_limit}
     end.
 
 -doc """
@@ -165,8 +186,7 @@ watch_owner(Owner, Job) ->
             {'DOWN', OwnerRef, process, _, _} -> exit(Job, kill);
             {'DOWN', JobRef, process, _, _} -> ok
         end
-    end),
-    ok.
+    end).
 
 registered(_SessionPid, undefined) ->
     [];

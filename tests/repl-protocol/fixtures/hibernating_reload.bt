@@ -1,0 +1,14 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6858: version 1, hibernates as soon as it is idle.
+// See tests/repl-protocol/cases/hibernate_after_reload.btscript.
+
+Actor subclass: HibernatingReload
+  state: count = 0
+
+  class hibernateAfter -> Timeout => 0
+
+  increment => self.count := self.count + 1
+
+  version => 1

@@ -344,7 +344,7 @@ unregister_protocol_removes_matching_module_test() ->
     ?assertNot(beamtalk_protocol_registry:is_protocol('BT3105Proto')),
     ?assertEqual(undefined, beamtalk_protocol_registry:protocol_info('BT3105Proto')).
 
-%% BT-6964: a file that has another protocol now. Not when the name is another module's.
+%% BT-6949: a file that has another protocol now. Not when the name is another module's.
 unregister_one_protocol_of_a_module_test() ->
     setup(),
     ok = beamtalk_protocol_registry:register_protocol(#{

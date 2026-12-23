@@ -176,25 +176,25 @@ impl FieldTypeFact {
         }
     }
 
-    /// Whether a `self.<field>` read with this fact may skip the runtime
-    /// arithmetic guard.
-    pub(in crate::core_erlang) fn is_numeric(&self) -> bool {
+    /// Whether a `self.<field>` read with this fact may skip the runtime guard
+    /// of an operator defined by `types` ([`NUMERIC_TYPES`] for arithmetic).
+    pub(in crate::core_erlang) fn is_one_of(&self, types: &[&str]) -> bool {
         match self {
-            Self::Declared(ty) => declared_type_is_bare(ty),
+            Self::Declared(ty) => declared_type_is_bare(ty, types),
             Self::Untyped => false,
         }
     }
 }
 
-/// A declared type is bare for arithmetic when it is a numeric simple type,
+/// A declared type is bare for an operator when it is one of its `types`,
 /// or a union with at least one non-`Nil` member whose non-`Nil` members all
 /// are (the BIF raises `badarith` on `nil`).
-fn declared_type_is_bare(ty: &DeclaredType) -> bool {
+fn declared_type_is_bare(ty: &DeclaredType, types: &[&str]) -> bool {
     match ty {
-        DeclaredType::Simple(name) => NUMERIC_TYPES.contains(&name.as_str()),
+        DeclaredType::Simple(name) => types.contains(&name.as_str()),
         DeclaredType::Union(members) => {
             let mut non_nil = members.iter().filter(|m| !is_nil_type(m)).peekable();
-            non_nil.peek().is_some() && non_nil.all(declared_type_is_bare)
+            non_nil.peek().is_some() && non_nil.all(|m| declared_type_is_bare(m, types))
         }
         _ => false,
     }
@@ -300,7 +300,7 @@ mod tests {
     }
 
     fn numeric(facts: &HashMap<String, FieldTypeFact>, f: &str) -> bool {
-        facts[f].is_numeric()
+        facts[f].is_one_of(NUMERIC_TYPES)
     }
 
     fn comparable(facts: &HashMap<String, FieldTypeFact>, f: &str) -> bool {
@@ -387,6 +387,6 @@ mod tests {
     #[test]
     fn nil_only_union_is_not_bare() {
         let ty = DeclaredType::union(vec![DeclaredType::simple("Nil")]);
-        assert!(!FieldTypeFact::Declared(ty).is_numeric());
+        assert!(!FieldTypeFact::Declared(ty).is_one_of(NUMERIC_TYPES));
     }
 }

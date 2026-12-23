@@ -445,7 +445,7 @@ fn run_bunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<BunitResult> {
          {class_list_cmd}\
          Result = {run_expr}, \
          JSON = beamtalk_test_runner:result_to_json(Result), \
-         io:format(\"~s~n\", [JSON]), \
+         io:format(\"~ts~n\", [JSON]), \
          {profile_text_cmd}\
          {cover_epilogue}\
          init:stop(case beamtalk_test_runner:hasPassed(Result) of true -> 0; _ -> 1 end).",
@@ -666,7 +666,7 @@ fn run_native_eunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<NativeEu
          Mods = [{module_list}], \
          HasFailed = lists:foldl(fun(M, Acc) -> \
              Res = eunit:test(M, [verbose]), \
-             io:format(\"NATIVE_EUNIT_DONE:~s~n\", [M]), \
+             io:format(\"NATIVE_EUNIT_DONE:~ts~n\", [M]), \
              case Res of ok -> Acc; _ -> true end \
          end, false, Mods), \
          init:stop(case HasFailed of true -> 1; false -> 0 end).",

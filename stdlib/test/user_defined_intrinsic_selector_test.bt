@@ -1,0 +1,207 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6946: a selector the compiler lowers in place for the built-in classes
+// (`%`, `**`, `>>`, `repeat`, `inject:into:`) is a message to any other
+// receiver, and so is a binary operator no built-in class defines (`->`).
+// That no other inlined selector ignores its receiver is checked by
+// `every_stdlib_selector_is_sent_to_an_unproven_receiver` (beamtalk-codegen).
+
+TestCase subclass: UserDefinedIntrinsicSelectorTest
+
+  // --- the sends under test: every receiver below is untyped ---
+  rem: a with: b => a % b
+
+  power: a with: b => a ** b
+
+  shift: a with: b => a >> b
+
+  arrow: a with: b => a -> b
+
+  repeat: a => a repeat
+
+  fold: a from: b => a inject: b into: [:x :y | #(x, y)]
+
+  fold: a from: b with: block => a inject: b into: block
+
+  listOf: a => a inject: #() into: [:all :each | all add: each]
+
+  sumOf: a => a inject: 0 into: [:sum :each | sum + each]
+
+  // --- a class with its own methods ---
+  testUntypedReceiverRunsItsOwnMethod =>
+    r := Bt6946Ops new
+    self assert: (self rem: r with: 2) equals: #(#rem, 2)
+    self assert: (self power: r with: 2) equals: #(#power, 2)
+    self assert: (self shift: r with: #x) equals: #(#shift, #x)
+    self assert: (self arrow: r with: 2) equals: #(#arrow, 2)
+    self assert: (self repeat: r) equals: #repeated
+    self assert: (self fold: r from: 0) equals: #(#own, 0)
+    self assert: (self fold: r from: 0 with: [:x :y | #(y, x)]) equals: #(0, #own)
+
+  testObjectTypedReceiverRunsItsOwnMethod =>
+    r :: Object := Bt6946Ops new
+    @expect dnu
+    self assert: r % 2 equals: #(#rem, 2)
+    @expect dnu
+    self assert: r repeat equals: #repeated
+    @expect dnu
+    self assert: (r inject: 0 into: [:a :b | #(a, b)]) equals: #(#own, 0)
+
+  testTypedReceiverRunsItsOwnMethod =>
+    r := Bt6946Ops new
+    self assert: r % 2 equals: #(#rem, 2)
+    self assert: r ** 2 equals: #(#power, 2)
+    self assert: r >> #x equals: #(#shift, #x)
+    self assert: (r -> 2) equals: #(#arrow, 2)
+    self assert: r repeat equals: #repeated
+    self assert: (r inject: 0 into: [:a :b | #(a, b)]) equals: #(#own, 0)
+
+  testSelfSendInAValue =>
+    self
+      assert: (Bt6946Ops new viaSelf: 2)
+      equals: #(#(#rem, 2), #(#power, 2), #(#shift, 2), #(#arrow, 2), #repeated, #(#own, 2))
+
+  testClassSide =>
+    self assert: (self rem: Bt6946Ops with: 2) equals: #(#classRem, 2)
+    self assert: (self repeat: Bt6946Ops) equals: #classRepeat
+    self assert: (self fold: Bt6946Ops from: 0) equals: #(#classInject, 0)
+    self assert: Bt6946Ops % 2 equals: #(#classRem, 2)
+    self assert: Bt6946Ops repeat equals: #classRepeat
+    self assert: (Bt6946Ops viaSelf: 2) equals: #(#(#classRem, 2), #classRepeat, #(#classInject, 2))
+    self assert: (Bt6946Ops viaOwnName: 2) equals: #(#(#classRem, 2), #classRepeat)
+
+  // --- an actor ---
+  testActorRunsItsOwnMethod =>
+    a := Bt6946OpsActor spawn
+    self assert: (self rem: a with: 2) equals: 1
+    self assert: (self power: a with: 2) equals: 2
+    self assert: (self shift: a with: 2) equals: 3
+    self assert: (self arrow: a with: 2) equals: 4
+    self assert: (self repeat: a) equals: 5
+    self assert: (self fold: a from: 2) equals: 6
+    self assert: a calls equals: self allCalls
+
+  allCalls =>
+    #(#(#rem, 2), #(#power, 2), #(#shift, 2), #(#arrow, 2), #repeated, #(#own, 2))
+
+  testActorSelfSend =>
+    self assert: (Bt6946OpsActor spawn viaSelf: 2) equals: self allCalls
+    self assert: (Bt6946OpsActor spawn viaSelfValues: 2) equals: #(1, 2, 3, 4, 5, 6)
+    a := Bt6946OpsActor spawn
+    self assert: (a viaBlock: #(1, 2)) equals: #(#(#rem, 1), #repeated, #(#rem, 2), #repeated)
+    self assert: (a viaStoredBlock: #(3)) equals: #(6)
+
+  testActorSelfSendInLoops =>
+    self
+      assert: Bt6946OpsActor spawn viaLoops
+      equals: #(
+        #(#rem, 1),
+        1,
+        #repeated,
+        #(#rem, 2),
+        2,
+        #repeated,
+        #(#power, 1),
+        #(#power, 2),
+        #repeated,
+        #(#shift, 2)
+      )
+
+  testSendFromAnActorKeepsItsState =>
+    self
+      assert: (Bt6946OpsActor spawn around: Bt6946Ops new with: 1)
+      equals: #(#before, #(#rem, 1), #repeated)
+
+  testOperatorInACleanupWritesTheSendersState =>
+    r := Bt6946Callback new
+    a1 := Bt6946OpsActor spawn
+    self assert: (a1 leaveInlineThroughArrow: r) equals: #left
+    self assert: a1 calls equals: #(#body, #cleaned)
+    a2 := Bt6946OpsActor spawn
+    self assert: (a2 leaveBlockThroughArrow: r) equals: #left
+    self assert: a2 calls equals: #(#body, #cleaned)
+    a3 := Bt6946OpsActor spawn
+    self assert: (a3 leaveClosureThroughArrow: r) equals: #left
+    self assert: a3 calls equals: #(#body, #cleaned)
+    a4 := Bt6946OpsActor spawn
+    self assert: (a4 leaveInlineThroughLookup: r) equals: #left
+    self assert: a4 calls equals: #(#body, #cleaned)
+    a5 := Bt6946OpsActor spawn
+    self assert: (a5 leaveBlockThroughLookup: r) equals: #left
+    self assert: a5 calls equals: #(#body, #cleaned)
+    a6 := Bt6946OpsActor spawn
+    self assert: (a6 leaveClosureThroughLookup: r) equals: #left
+    self assert: a6 calls equals: #(#body, #cleaned)
+
+  testOperatorInALoopWritesTheSendersState =>
+    r := Bt6946Callback new
+    self assert: (Bt6946OpsActor spawn loopThroughArrow: r) equals: #(#turn, #turn, 2)
+
+  // --- a class without the method ---
+  testReceiverWithoutTheMethod =>
+    #(nil, #sym, "s", Bt6640Router new, #(1)) do: [:each |
+      self should: [self rem: each with: 2] raise: #does_not_understand
+      self should: [self power: each with: 2] raise: #does_not_understand
+      self should: [self shift: each with: #x] raise: #does_not_understand
+      self should: [self arrow: each with: 2] raise: #does_not_understand
+      self should: [self repeat: each] raise: #does_not_understand
+    ]
+    self should: [self rem: 2.5 with: 2] raise: #does_not_understand
+    self should: [self sumOf: nil] raise: #does_not_understand
+    self should: [self sumOf: 3] raise: #does_not_understand
+
+  // --- the built-in receivers ---
+  testBuiltInReceivers =>
+    self
+      assert: (self rem: 7 with: 4)
+      equals: 3
+    self
+      assert: (self rem: -7 with: 4)
+      equals: -3
+    self
+      assert: (self power: 2 with: 10)
+      equals: 1024
+    self
+      assert: (self power: 2.5 with: 2)
+      equals: 6.25
+    self
+      assert: (self power: 2 with: -1)
+      equals: 0.5
+    self
+      assert: (self shift: Counter with: #increment) selector
+      equals: #increment
+    self
+      assert: (self shift: Counter with: #noSuchMethod)
+      equals: nil
+    self
+      assert: (self shift: Counter class with: #noSuchMethod)
+      equals: nil
+    self
+      assert: ([self repeat: [Error signal: "stop"]] on: Error do: [:e | e message])
+      equals: "stop"
+
+  testBuiltInFolds =>
+    self assert: (self sumOf: #(1, 2, 3)) equals: 6
+    self assert: (self sumOf: #()) equals: 0
+    self assert: (self sumOf: (1 to: 4)) equals: 10
+    self assert: (self sumOf: #(1, 2) asArray) equals: 3
+    self assert: (self sumOf: #(1, 2) asSet) equals: 3
+    self assert: (self sumOf: #{#a => 1, #b => 2}) equals: 3
+    self assert: (self fold: "ab" from: 0) equals: #(#(0, "a"), "b")
+    self assert: (self fold: (1 to: 2) from: 0 with: [:x :y | #(x, y)]) equals: #(#(0, 1), 2)
+
+  // A Dictionary's order is its own, so compare with what `do:` passes.
+  testFoldKeepsTheOrderOfDo =>
+    #(#{#b => 1, #a => 2, #c => 3}, "héy", 1 to: 3, #(3, 1) asSet, #(2, 1) asArray) do: [:each |
+      passed := Bt6946OpsActor spawn
+      each do: [:x | passed log: x]
+      self assert: (self listOf: each) equals: passed calls
+    ]
+
+  testBuiltInOperandsAreStillChecked =>
+    self should: [self rem: 7 with: "a"] raise: #type_error
+    self should: [self power: 7 with: nil] raise: #type_error
+    self should: [self power: 7.5 with: nil] raise: #type_error
+    self should: [self fold: #(1) from: 0 with: 3] raise: #type_error
+    self should: [self fold: (1 to: 2) from: 0 with: 3] raise: #type_error

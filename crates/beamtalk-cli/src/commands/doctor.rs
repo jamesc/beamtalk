@@ -334,7 +334,7 @@ fn get_otp_version(env: &Env) -> Option<String> {
         .args([
             "-noshell",
             "-eval",
-            "io:format(\"~s\", [erlang:system_info(otp_release)]), halt().",
+            "io:format(\"~ts\", [erlang:system_info(otp_release)]), halt().",
         ])
         .output()
         .ok()?;
