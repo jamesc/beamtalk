@@ -152,30 +152,87 @@ defmodule BtAttachWeb.NextLiveTest do
     end
 
     test "a project whose files are not loaded is said so, and can be loaded", %{conn: conn} do
-      row = %{"name" => "Future", "source_origin" => "project", "package" => "bank"}
-      Stub.set_browse_classes([Map.put(row, "source_file", nil)])
+      Stub.set_project(%{name: "bank"})
+      # A class without a file, such as one typed in, is not one of the project's files.
+      Stub.set_browse_classes([
+        %{"name" => "Object", "source_origin" => "stdlib", "source_file" => "object.bt"},
+        %{"name" => "Typed", "source_origin" => "project", "source_file" => nil}
+      ])
+
       view = open(conn, "/next")
-      assert has_element?(view, ".empty", "The files of bank are not loaded yet")
+      assert has_element?(view, ".project", "bank")
+      assert has_element?(view, ".empty", "No file of bank is loaded yet")
 
       # The stub evaluates nothing, so the loaded classes come from here.
-      loaded =
-        for n <- ["Account", "Zebra"], do: Map.merge(row, %{"name" => n, "source_file" => n})
+      Stub.set_browse_classes(
+        for n <- ["Account", "Zebra"],
+            do: %{"name" => n, "source_origin" => "project", "source_file" => n}
+      )
 
-      Stub.set_browse_classes([Map.put(row, "source_file", nil) | loaded])
       view |> element(".empty button", "Load the project") |> render_click()
       render_async(view)
       assert has_element?(view, ".run", "Workspace sync")
       assert has_element?(view, "h1", "Account")
     end
 
-    test "an Observer is told that nothing is loaded, without a button", %{observer: conn} do
+    test "a project that has no files is not offered to be loaded again", %{conn: conn} do
+      Stub.set_project(%{name: "bank"})
+      Stub.set_browse_classes([%{"name" => "Typed", "source_origin" => "project"}])
+      Stub.put_eval_result({:ok, %{errors: [], unchangedCount: 0}, "", []})
+      view = open(conn, "/next")
+      view |> element(".empty button", "Load the project") |> render_click()
+      render_async(view)
+      refute has_element?(view, ".empty")
+      assert has_element?(view, "h1", "Typed")
+
+      # The session ends with the workspace, and a new one has loaded nothing.
+      lose_session(view)
+      Stub.set_browse_classes([%{"name" => "Object", "source_origin" => "stdlib"}])
+      view |> element(".banner button") |> render_click()
+      assert has_element?(view, ".empty button", "Load the project")
+    end
+
+    for {what, reply} <- [
+          {"that fails", {:error, "no project here", "", []}},
+          {"with errors", {:ok, %{errors: [%{path: "a.bt"}], unchangedCount: 0}, "", []}}
+        ] do
+      @reply reply
+      test "a load #{what} can be tried again", %{conn: conn} do
+        Stub.set_project(%{name: "bank"})
+        Stub.set_browse_classes([%{"name" => "Object", "source_origin" => "stdlib"}])
+        Stub.put_eval_result(@reply)
+        view = open(conn, "/next")
+        view |> element(".empty button", "Load the project") |> render_click()
+        render_async(view)
+        assert has_element?(view, ".empty button:not([disabled])", "Load the project")
+      end
+    end
+
+    test "a project with a running class from a file opens on it", %{conn: conn} do
+      Stub.set_project(%{name: "bank"})
+
       Stub.set_browse_classes([
-        %{"name" => "Future", "source_origin" => "project", "package" => "bank"}
+        %{"name" => "Counter", "source_origin" => "project", "source_file" => "counter.bt"}
       ])
 
       view = open(conn, "/next")
-      assert has_element?(view, ".empty", "not loaded yet")
+      assert has_element?(view, "h1", "Counter")
+      refute has_element?(view, ".empty")
+    end
+
+    test "an Observer is told that nothing is loaded, without a button", %{observer: conn} do
+      Stub.set_project(%{name: "bank"})
+      Stub.set_browse_classes([%{"name" => "Object", "source_origin" => "stdlib"}])
+      view = open(conn, "/next")
+      assert has_element?(view, ".empty", "is loaded yet")
       refute has_element?(view, ".empty button")
+    end
+
+    test "a workspace without a project opens on the first class there is", %{conn: conn} do
+      Stub.set_project(nil)
+      view = open(conn, "/next")
+      assert has_element?(view, ".project", "Beamtalk")
+      assert has_element?(view, "h1", "Counter")
     end
 
     test "a workspace that is not there is said so, and Connect again gets in", %{conn: conn} do

@@ -364,7 +364,7 @@ class_of_object(Meta) when ?IS_METACLASS_OBJECT(Meta) ->
     %% ADR 0036 self-grounding: class of a metaclass object is itself (idempotent).
     %% This ensures `Metaclass class class == Metaclass class` holds via structural
     %% equality.
-    beamtalk_class_object:normalise(Meta);
+    Meta;
 class_of_object(Class) when ?IS_CLASS_OBJECT(Class) ->
     %% ADR 0036: class of a class object → real metaclass object (same name).
     beamtalk_class_object:to_meta(Class);

@@ -120,7 +120,7 @@ spec_to_otp(BtSpec, Mode) ->
     StartBtArray = maps:get(start, BtSpec),
     StartElems = beamtalk_tagged_map:array_to_list(StartBtArray),
     {ChildClass, ChildModule} =
-        beamtalk_refactor_support:current_name_and_module(lists:nth(1, StartElems)),
+        beamtalk_refactor_support:argument_class(lists:nth(1, StartElems)),
     OtpStart =
         case beamtalk_supervisor:is_supervisor(ChildClass) of
             true ->

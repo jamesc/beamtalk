@@ -698,8 +698,8 @@ reference discovery, no registry re-registration — so `moveClass:to:` has no
 sites beyond the single file being moved (ADR 0114 § "`Workspace
 moveClass:to:`"). The mechanism is still the shared one: resolve
 the class's own declaration span (`beamtalk_compiler:resolve_class_span/2`,
-the same "header + state, never a method" resolver `add_class_def_flushability/2`
-above already uses) and rewrite it to ITSELF — a byte-identical splice — via
+the same "header + state, never a method" resolver a changed class definition
+uses) and rewrite it to ITSELF — a byte-identical splice — via
 `rewrite_sites/2`, purely so a `'rename-class'` ChangeLog entry with
 `old_class == class`, `old_path` = the class's current `source_file`, and
 `new_path = NewPathBin` gets recorded. `Workspace flush` already

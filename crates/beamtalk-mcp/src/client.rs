@@ -144,6 +144,9 @@ pub struct ReplClient {
     /// Workspace ID for re-reading the port file on reconnect.
     /// `None` when connected via explicit `--port` (no workspace discovery).
     workspace_id: Option<String>,
+    /// The access classes this server holds (`--access`); `None` is every one.
+    /// Asked for again on each reconnect.
+    access: Option<Vec<String>>,
     /// Abort handle for the background keepalive task. Uses `std::sync::Mutex`
     /// (not tokio) so it can be aborted in the synchronous `Drop` impl.
     keepalive_abort: std::sync::Mutex<tokio::task::AbortHandle>,
@@ -200,6 +203,7 @@ impl ReplClient {
         cookie: &str,
         resume: Option<&str>,
         workspace_id: Option<String>,
+        access: Option<Vec<String>>,
     ) -> Result<Self, String> {
         let url = format!("ws://127.0.0.1:{port}/ws");
         let mut ws = ws_client::connect_with_timeout(&url, CONNECT_TIMEOUT)
@@ -215,8 +219,15 @@ impl ReplClient {
             })?;
 
         let nonce = expected_nonce(workspace_id.as_deref(), port)?;
-        let (session_id, request_jobs) =
-            perform_auth_handshake(&mut ws, cookie, resume, nonce.as_deref(), true).await?;
+        let (session_id, request_jobs) = perform_auth_handshake(
+            &mut ws,
+            cookie,
+            resume,
+            nonce.as_deref(),
+            true,
+            access.as_deref(),
+        )
+        .await?;
         verify_server_versions(&mut ws).await?;
 
         let conn = Connection::start(ws, request_jobs, discard_pushes());
@@ -231,17 +242,19 @@ impl ReplClient {
             cookie: std::sync::Mutex::new(cookie.to_string()),
             session: tokio::sync::Mutex::new(session_id),
             workspace_id,
+            access,
             keepalive_abort: std::sync::Mutex::new(keepalive_abort),
         })
     }
 
-    /// Backwards-compatible connect that does not resume a previous session.
+    /// Connect with a new session and every access class.
+    #[cfg(test)]
     pub async fn connect(
         port: u16,
         cookie: &str,
         workspace_id: Option<String>,
     ) -> Result<Self, String> {
-        Self::connect_with_resume(port, cookie, None, workspace_id).await
+        Self::connect_with_resume(port, cookie, None, workspace_id, None).await
     }
 
     /// Gracefully close the WebSocket connection.
@@ -361,6 +374,7 @@ impl ReplClient {
             requested_session.as_deref(),
             nonce.as_deref(),
             true,
+            self.access.as_deref(),
         )
         .await?;
         // A restarted node may run a different toolchain — re-verify (BT-4327).
@@ -820,7 +834,15 @@ impl ReplClient {
             .await
             .map_err(|e| format!("Failed to open interrupt connection to {url}: {e:?}"))?;
         let nonce = expected_nonce(self.workspace_id.as_deref(), port)?;
-        perform_auth_handshake(&mut ws, &cookie, None, nonce.as_deref(), false).await?;
+        perform_auth_handshake(
+            &mut ws,
+            &cookie,
+            None,
+            nonce.as_deref(),
+            false,
+            self.access.as_deref(),
+        )
+        .await?;
         verify_server_versions(&mut ws).await?;
 
         let result = async {
@@ -907,6 +929,11 @@ impl ReplClient {
             request
         };
         self.send_with_timeout(&request, test_io_timeout()).await
+    }
+
+    /// Send a `changes` operation: the workspace's `ChangeLog` entries.
+    pub async fn changes(&self) -> Result<ReplResponse, String> {
+        self.send(&RequestBuilder::changes()).await
     }
 
     /// Send a describe operation for capability discovery.
@@ -1134,6 +1161,7 @@ async fn perform_auth_handshake<S>(
     resume: Option<&str>,
     nonce: Option<&str>,
     request_jobs: bool,
+    access: Option<&[String]>,
 ) -> Result<(Option<String>, bool), String>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
@@ -1164,6 +1192,9 @@ where
     // it, and the connection then serves one request at a time.
     if request_jobs {
         handshake = handshake.with_request_jobs();
+    }
+    if let Some(classes) = access {
+        handshake = handshake.with_access(classes);
     }
     if let Some(nonce) = nonce {
         handshake = handshake.with_identity_check(nonce, &fresh_challenge());

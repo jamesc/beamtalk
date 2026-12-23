@@ -1040,10 +1040,10 @@ auth_invalid_access_grant_rejected_test_() ->
      || Access <- [[], [<<"root">>], <<"read">>, [<<"read">>, 1], null]
     ].
 
-%% A read-only connection is refused every execute and admin op, those the
+%% A read-only connection is refused every change, save and admin op, those the
 %% handler serves itself (eval, stdin, run-entry) and those it routes, with a
 %% structured error; the connection stays open.
-read_only_connection_refuses_execute_and_admin_ops_test_() ->
+read_only_connection_refuses_every_other_op_test_() ->
     State = (authed_state())#ws_state{grant = [read]},
     [
         ?_test(begin
@@ -1066,6 +1066,50 @@ read_only_connection_refuses_execute_and_admin_ops_test_() ->
         ]
     ].
 
+%% A connection that may only read can still end its own session and stop its own
+%% running request, and nobody else's.
+read_only_connection_may_leave_and_stop_its_own_request_test_() ->
+    Job = make_msg(<<"browse-classes">>),
+    JobId = beamtalk_repl_protocol:get_id(Job),
+    State = (authed_state())#ws_state{
+        grant = [read],
+        session_pid = beamtalk_test_proc:dead_pid(),
+        jobs = #{beamtalk_test_proc:dead_pid() => {make_ref(), Job}}
+    },
+    Refused = fun(Op, Params) ->
+        {Frames, _} = beamtalk_ws_handler:websocket_handle({text, op_json(Op, Params)}, State),
+        Text = iolist_to_binary(json:encode(first_text(Frames))),
+        binary:match(Text, <<"access, which this connection does not hold">>) =/= nomatch
+    end,
+    [
+        ?_assertNot(Refused(<<"close">>, #{})),
+        ?_assertNot(Refused(<<"interrupt">>, #{<<"target">> => JobId})),
+        ?_assert(Refused(<<"close">>, #{<<"session">> => <<"sess-2">>})),
+        ?_assert(Refused(<<"interrupt">>, #{})),
+        ?_assert(Refused(<<"interrupt">>, #{<<"target">> => <<"another">>})),
+        ?_assert(
+            Refused(<<"interrupt">>, #{<<"session">> => <<"sess-2">>, <<"target">> => JobId})
+        )
+    ].
+
+%% A connection with `change` and not `save` may edit the running system and is
+%% refused what writes files, the index or history (ADR 0169 Decision 3).
+change_without_save_refuses_ops_that_write_to_disk_test_() ->
+    Grant = [read, change],
+    [
+        ?_test(
+            ?assertMatch(
+                {error, #beamtalk_error{kind = permission_denied}},
+                beamtalk_repl_ops:check_access(Op, Grant)
+            )
+        )
+     || Op <- [<<"flush">>, <<"save-native-source">>, <<"git-commit">>, <<"kill">>]
+    ] ++
+        [
+            ?_assertEqual(ok, beamtalk_repl_ops:check_access(Op, Grant))
+         || Op <- [<<"eval">>, <<"save-method">>, <<"revert-method">>, <<"browse-classes">>]
+        ].
+
 %% A decoded frame's `op` can be any JSON value: a non-String op is an unknown
 %% op with a structured reply, never a crash of the connection process.
 non_string_op_is_unknown_not_a_crash_test_() ->
@@ -1084,14 +1128,19 @@ non_string_op_is_unknown_not_a_crash_test_() ->
 %% The default grant (no `access` in the auth message) is every class, so an
 %% authenticated connection keeps full access.
 default_grant_is_full_access_test() ->
-    ?assertEqual([read, execute, admin], (authed_state())#ws_state.grant),
+    ?assertEqual([read, change, save, admin], (authed_state())#ws_state.grant),
     ?assertEqual(
-        {ok, [admin, execute, read]},
+        {ok, [admin, change, read]},
         beamtalk_repl_ops:parse_grant(
-            [<<"read">>, <<"execute">>, <<"admin">>]
+            [<<"read">>, <<"change">>, <<"admin">>]
         )
     ),
-    ?assertEqual({ok, [read, execute, admin]}, beamtalk_repl_ops:parse_grant(undefined)).
+    %% One class until ADR 0169: an older client's grant means what it did.
+    ?assertEqual(
+        {ok, [admin, change, read, save]},
+        beamtalk_repl_ops:parse_grant([<<"read">>, <<"execute">>, <<"admin">>])
+    ),
+    ?assertEqual({ok, [read, change, save, admin]}, beamtalk_repl_ops:parse_grant(undefined)).
 
 %%% ===========================================================================
 %%% websocket_handle/2 — non-text frames + post-auth dispatch
@@ -2558,6 +2607,34 @@ interrupting_a_job_answers_interrupted_with_the_mailbox_in_arrival_order_test() 
     [Bin] = [B || {text, B} <- Frames],
     ?assertEqual(<<"interrupted">>, maps:get(<<"error_kind">>, json:decode(Bin), undefined)),
     ?assertEqual(#{}, State2#ws_state.jobs).
+
+%% Two jobs of one session can go by the same id, one of them by its `run` id.
+interrupting_an_own_request_leaves_another_connections_job_of_that_name_test() ->
+    Session = self(),
+    Wait = fun() ->
+        receive
+            never -> ok
+        end
+    end,
+    Request = op_json(<<"describe">>, #{<<"id">> => <<"same">>}),
+    {ok, Msg} = beamtalk_repl_protocol:decode(Request),
+    {ok, Own, OwnRef} = beamtalk_repl_jobs:start(Session, <<"same">>, Wait),
+    {ok, Other, OtherRef} = beamtalk_repl_jobs:start(Session, <<"other">>, [<<"same">>], Wait),
+    State = (jobs_state())#ws_state{
+        grant = [read], session_pid = Session, jobs = #{Own => {OwnRef, Msg}}
+    },
+    {[{text, Reply}], _} = beamtalk_ws_handler:websocket_handle(
+        {text, op_json(<<"interrupt">>, #{<<"target">> => <<"same">>})}, State
+    ),
+    ?assertEqual([<<"done">>], maps:get(<<"status">>, json:decode(iolist_to_binary(Reply)))),
+    receive
+        {'DOWN', OwnRef, process, Own, killed} -> ok
+    end,
+    ?assert(is_process_alive(Other)),
+    ok = beamtalk_repl_jobs:interrupt_job(Other),
+    receive
+        {'DOWN', OtherRef, process, Other, killed} -> ok
+    end.
 
 %% A verdict that reaches the owner after the job's reply and `'DOWN'`: the job
 %% finished by itself while `interrupt/2` was looking it up (BT-6414). The reply

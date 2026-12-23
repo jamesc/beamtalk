@@ -162,6 +162,7 @@ Only affect test, coverage, bless and benchmark runs. None changes shipped behav
 | `ADR0131_MEASURE_BLESS` | Rewrites the ADR 0131 statement-measure table. |
 | `ADR0131_MEASURE_ONLY` | Restricts the statement-measure run to named entries. |
 | `ADR0131_MEASURE_VERBOSE` | Verbose output for the statement-measure run. |
+| `COLOUR_FIXTURE_BLESS` | Rewrites the fixture of how code is coloured, from the lexer. |
 | `ROUTING_TABLE_BLESS` | Rewrites the routing-table fixture. |
 | `PIN_DUMP` | Dumps the class-publish pin data in the EUnit pin test. |
 | `BT4020_PROGRAMS` | Generated-program corpus: programs; default 1024. |

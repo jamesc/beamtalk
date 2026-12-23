@@ -38,8 +38,8 @@ pub fn next_msg_id() -> String {
 
 /// Ops whose op-table `access` class is `read`: safe to send twice, so a client
 /// may reconnect and resend one after a transport error (BT-5907). Every other
-/// op (`execute`, `admin`, or one not listed here) may already have run when the
-/// connection dropped and must be sent at most once. Pinned to the `access`
+/// op (`change`, `save`, `admin`, or one not listed here) may already have run when
+/// the connection dropped and must be sent at most once. Pinned to the `access`
 /// column of the shared op-table fixture by
 /// `read_only_ops_match_the_op_table_access_class`.
 pub const READ_ONLY_OPS: [&str; 41] = [

@@ -21,7 +21,7 @@ Tracking: BT-4006 (epic), BT-4009 (Phase 2), BT-4010, BT-4020.
 > **Status (ADR 0156, BT-5950).** The `Hybrid` loop mode (fields as loop
 > parameters), the test-build NLR commit check (`BEAMTALK_CHECK_NLR_COMMIT`,
 > `note_unwound/1`) and the `lower_hybrid_field_rebind` lowering are deleted too;
-> the passages below that describe them are history. `module_abi` is 5: a module
+> the passages below that describe them are history. `module_abi` has been 5 or more since (6 with BT-6713): a module
 > of the threaded convention is refused at load, so cell-mode and threaded
 > classes never share a hierarchy.
 
@@ -57,7 +57,7 @@ the design and its measurements.
   `VersionPrefix::Bindings`, renamed from `State` in ADR 0156 Phase 4; it
   renders as `State`/`StateAcc` in Core Erlang). The REPL's per-input
   bindings map uses the same family. Value types thread `Self` (`SelfVt`).
-- **`module_abi` 5.** A module compiled for the threaded convention (ABI 4)
+- **`module_abi` 5 and later.** A module compiled for the threaded convention (ABI 4)
   is refused at load with `abi_mismatch`, so a cell-mode class and a threaded
   class never share a hierarchy. `threads_actor_state` now means "the class's
   methods are cell-mode methods".

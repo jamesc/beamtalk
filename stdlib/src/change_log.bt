@@ -146,16 +146,18 @@ sealed typed Value subclass: ChangeLog
   ///     retired, so a later `Workspace flush` does not write it; the class
   ///     must have a source file, or be a new class that is waiting for its
   ///     first flush, to tell that the method was added
-  ///   - a `#'class-def'` redefinition: the class gets the source back that it
-  ///     had before it was first redefined, with its methods
   ///   - a `#'new-class'` creation: the class is removed (ADR 0113)
   ///   - a `#'remove-class'` removal: the class is re-installed (ADR 0113)
   ///   - a `#'rename-class'` or `#'rename-method'`: every rewritten site is
   ///     restored (ADR 0114)
+  ///   - a `#'class-def'` change of the header and fields of a class that has a
+  ///     file: the old ones are put back, and the methods stay
+  ///   - a `#'class-def'` text that replaced a whole class: the class gets back
+  ///     the source and the file it had before, with its methods
   ///
   /// Undo goes back to what was last saved, not to the previous edit: undoing a
   /// `tryCompile:source:` made over an unflushed `compile:source:` undoes both,
-  /// and undoing one redefinition of a class undoes them all.
+  /// and undoing a text that replaced a whole class undoes the later ones too.
   ///
   /// Only re-installing a method's prior body emits a new ChangeEntry. The
   /// original entry stays in `allEntries`, so the audit history is intact.
@@ -163,7 +165,7 @@ sealed typed Value subclass: ChangeLog
   /// Raises a structured error when the target has no active entry (a flushed
   /// change is undone with git), when the prior source cannot be recovered or no
   /// longer compiles, when a removed or renamed class's source has changed since,
-  /// when methods edited after a class was redefined would be lost (it names
+  /// when methods edited after a class was replaced would be lost (it names
   /// them; undo those first), and in a release.
   ///
   /// Returns the class object, or `nil` when undoing a `#'new-class'` creation.

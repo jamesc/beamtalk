@@ -14,7 +14,7 @@ Extracted from beamtalk_repl_server.
 -include_lib("kernel/include/logger.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
--export([handle/4, handle_term/4, join_error/2, join_error_text/1]).
+-export([handle/4, handle_term/4, leave_session/1, join_error/2, join_error_text/1]).
 
 %% The `close` refusal for an unknown id, for the wire payload fixture.
 -ifdef(TEST).
@@ -214,6 +214,17 @@ leave_or_stop(SessionPid) when is_pid(SessionPid) ->
 leave_or_stop(Other) ->
     _ = stop_session(Other),
     ok.
+
+-doc """
+Disconnect the caller from its own session, which ends only when no other client
+ever used it (`beamtalk_repl_shell:leave_or_end/2`). This is `close` for a connection without `change` access.
+""".
+-spec leave_session(pid()) -> beamtalk_repl_ops:op_result().
+leave_session(SessionPid) ->
+    case beamtalk_repl_shell:leave_or_end(SessionPid, self()) of
+        {error, unavailable} -> {error, session_unavailable_on_close()};
+        _LeftEndedGoneOrNotConnected -> {status, ok}
+    end.
 
 -spec session_unavailable_on_close() -> #beamtalk_error{}.
 session_unavailable_on_close() ->
