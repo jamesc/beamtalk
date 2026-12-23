@@ -292,7 +292,7 @@ version_decreased_is_a_warning_test() ->
 %% Row 5: any instance left suspended by a failed migration -> Error.
 instances_suspended_is_an_error_test() ->
     Pid1 = self(),
-    Outcome = #{migrated => 2, suspended => [{Pid1, some_reason}], busy => []},
+    Outcome = #{migrated => 2, suspended => [{Pid1, some_reason}], busy => [], not_upgraded => []},
     [Finding] = beamtalk_shape_diff:instance_findings(<<"Cart">>, 2, Outcome),
     ?assertEqual(<<"Cart">>, maps:get(class, Finding)),
     ?assertEqual(instances_suspended, maps:get(kind, Finding)),
@@ -304,12 +304,12 @@ instances_suspended_is_an_error_test() ->
 
 %% Row 5, negative: no suspended instances -> no finding.
 no_suspended_instances_produces_no_finding_test() ->
-    Outcome = #{migrated => 3, suspended => [], busy => []},
+    Outcome = #{migrated => 3, suspended => [], busy => [], not_upgraded => []},
     ?assertEqual([], beamtalk_shape_diff:instance_findings(<<"Cart">>, 1, Outcome)).
 
 %% BT-6766: instances still busy at the deadline -> Warning with both counts.
 instances_busy_is_a_warning_test() ->
-    Outcome = #{migrated => 3, suspended => [], busy => [{self(), timeout}]},
+    Outcome = #{migrated => 3, suspended => [], busy => [{self(), timeout}], not_upgraded => []},
     [Finding] = beamtalk_shape_diff:instance_findings(<<"Cart">>, 2, Outcome),
     ?assertMatch(
         #{
@@ -328,9 +328,40 @@ instances_busy_is_a_warning_test() ->
         maps:get(message, Finding)
     ).
 
+%% BT-6961: the reload had no processes to upgrade the instances with -> Error.
+instances_not_upgraded_is_an_error_test() ->
+    Outcome = #{migrated => 0, suspended => [], busy => [], not_upgraded => [{self(), full}]},
+    [Finding] = beamtalk_shape_diff:instance_findings(<<"Cart">>, 2, Outcome),
+    ?assertMatch(
+        #{
+            class := <<"Cart">>,
+            kind := instances_not_upgraded,
+            severity := error,
+            migrated := 0,
+            suspended := undefined,
+            to_version := 2
+        },
+        Finding
+    ),
+    ?assertEqual([self()], maps:get(pids, Finding)),
+    ?assertMatch(
+        <<"1 instance(s) of Cart not upgraded: the node is at its process limit", _/binary>>,
+        maps:get(message, Finding)
+    ).
+
+%% The class name is UTF-8.
+instances_not_upgraded_shows_a_non_ascii_class_name_test() ->
+    Outcome = #{migrated => 0, suspended => [], busy => [], not_upgraded => [{self(), full}]},
+    [#{message := Message}] = beamtalk_shape_diff:instance_findings(<<"Größe"/utf8>>, 2, Outcome),
+    ?assertMatch(<<"1 instance(s) of Größe not upgraded"/utf8, _/binary>>, Message),
+    ?assertNotEqual(nomatch, binary:match(Message, <<"`Größe reload`"/utf8>>)).
+
 suspended_and_busy_instances_are_two_findings_test() ->
     Outcome = #{
-        migrated => 0, suspended => [{self(), some_reason}], busy => [{self(), timeout}]
+        migrated => 0,
+        suspended => [{self(), some_reason}],
+        busy => [{self(), timeout}],
+        not_upgraded => []
     },
     ?assertEqual(
         [instances_suspended, instances_busy],

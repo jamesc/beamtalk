@@ -44,6 +44,7 @@ the whole sync is refused instead, before anything is loaded.
 
 -export([
     ensure_table/0,
+    load_order/1,
     record_activated/2,
     build_if_changed/1,
     load_changed/3,
@@ -144,16 +145,45 @@ build_if_changed(ProjectPath, Attempts) ->
         {error, Reason, Detail} ->
             %% As for `min-beamtalk`: a port that cannot answer is reported by the
             %% compiles that follow. What `_build/` holds is still compared.
-            ?LOG_WARNING(
-                "Dependencies not checked for changes: ~p ~ts", [Reason, Detail], #{
-                    domain => [beamtalk, runtime]
-                }
-            ),
+            ok = log_no_state("not checked for changes", Reason, Detail),
             {ok, #{
                 current => true,
                 dependencies => built_dependencies(ProjectPath),
                 packages => []
             }}
+    end.
+
+-spec log_no_state(string(), atom(), binary()) -> ok.
+log_no_state(What, Reason, Detail) ->
+    ?LOG_WARNING("Dependencies ~ts: ~p ~ts", [What, Reason, Detail], #{
+        domain => [beamtalk, runtime]
+    }).
+
+-doc """
+The directories under `_build/deps` of the built dependencies of the project at
+`ProjectPath`, each after those it depends on: the order in which they are loaded at
+the workspace's start as in a sync (BT-6925). By name on a node without a compiler.
+""".
+-spec load_order(file:filename()) -> [file:filename()].
+load_order(ProjectPath) ->
+    case built_dependencies(ProjectPath) of
+        [_, _ | _] = Built ->
+            Dependencies =
+                case
+                    beamtalk_compiler:dependency_state(
+                        beamtalk_native_text:from_native(ProjectPath)
+                    )
+                of
+                    {ok, #{dependencies := InOrder}} ->
+                        InOrder;
+                    {error, Reason, Detail} ->
+                        ok = log_no_state("loaded in no known order", Reason, Detail),
+                        Built
+                end,
+            [beamtalk_native_text:to_native(Name) || #{name := Name} <- Dependencies];
+        %% One has no order; its name is found again in the directory.
+        _ ->
+            []
     end.
 
 %% The dependencies by the directories under `_build/deps`, in no known order.

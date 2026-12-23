@@ -493,8 +493,11 @@ remote_shape_manifest(Name) ->
             {error, remote_manifest_node_down_error(Name)};
         {error, timeout} ->
             {error, remote_manifest_timeout_error(Name)};
-        {error, {other, Reason}} ->
-            {error, remote_manifest_error(Name, Reason)}
+        {error, {other, Reason} = Failure} ->
+            case beamtalk_call_failure:no_room(Failure) of
+                true -> {error, remote_manifest_no_room_error(Name)};
+                false -> {error, remote_manifest_error(Name, Reason)}
+            end
     end.
 
 -doc """
@@ -626,6 +629,14 @@ remote_manifest_timeout_error(Name) ->
         <<"Remote shapeManifest fetch did not complete within the timeout">>
     ),
     beamtalk_error:with_details(Error0, #{node => Name}).
+
+-spec remote_manifest_no_room_error(node()) -> #beamtalk_error{}.
+remote_manifest_no_room_error(Name) ->
+    Error = beamtalk_error:with_message(
+        beamtalk_late_spawn:no_room_error('Node', shapeManifest),
+        <<"the peer node is at its process limit">>
+    ),
+    beamtalk_error:with_details(Error, #{node => Name, reason => system_limit}).
 
 -doc "`remote_shape_manifest/1`'s catch-all for any other `erpc`/remote-side failure.".
 -spec remote_manifest_error(node(), term()) -> #beamtalk_error{}.
