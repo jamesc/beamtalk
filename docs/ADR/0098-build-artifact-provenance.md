@@ -3,6 +3,8 @@
 ## Status
 Implemented — all 4 phases: project stamp, dependency provenance, self-describing modules, workspace attach gate (BT-2674–BT-2677). Accepted 2026-06-23.
 
+**Note (2026-12-22, BT-6888):** amended in §4: a workspace sync now builds the dependencies whose pin or sources changed (`beamtalk deps build`) before the attach gate checks their stamps. The gate itself is unchanged: a dependency that still carries another toolchain's stamp fails the attach.
+
 ## Context
 
 ### Problem

@@ -239,6 +239,14 @@ beamtalk deps update json     # Update a single dependency
 
 Advances git dependencies to the latest commit matching their spec (the latest tag, the head of the branch, etc.). For a registry dependency, `deps update` refreshes the registry index and re-resolves the dependency's *already-pinned* version to a fresh commit SHA — picking up a moved tag or a corrected index entry. It does not change which version is pinned; to take a newer release, edit the version string directly in `beamtalk.toml` (`yaml = "0.3.0"`) and run `beamtalk deps update yaml` (or any build) to re-resolve it. Either way, the lockfile is updated. `deps update` re-resolves the dependency's whole subtree, not just the dependency: if the version you moved to depends on a newer transitive release, `deps update <name>` locks that release too, and removes the lock entry of a transitive package the new version no longer needs. A transitive package that another direct dependency also needs stays pinned on `deps update <name>` (a bare `deps update` re-resolves it). Nothing is written to `beamtalk.lock` if any part of the resolve fails, for example a single-version conflict. For native dependencies (`[native.dependencies]`), `deps update` clears their locks so the next build re-resolves them; `deps update <name>` does that for one native package, direct or transitive.
 
+### Building Dependencies
+
+```bash
+beamtalk deps build           # Resolve and compile the dependencies, not the project
+```
+
+Does the dependency part of `beamtalk build`: resolves, fetches and compiles whatever changed, so an error in the project's own code does not stop it. A running workspace calls it when a sync finds a changed dependency (see [REPL Integration](#repl-integration)).
+
 ### Checking for Newer Releases
 
 ```bash
@@ -817,6 +825,26 @@ $ beamtalk repl
 - Dependency classes are immediately available by name
 - Qualified names (`json@Parser`) work in expressions, `:help`, and chain completion
 - If two packages in the graph define the same class name the package does not compile (see [Collision Detection](#collision-detection)); the REPL reports the collision and starts without the package's classes
+
+### Changing a Dependency While the Workspace Runs
+
+`:sync`, `Workspace sync` and MCP `load_project` also bring the dependencies up to date. A dependency has changed when `beamtalk.toml` or `beamtalk.lock` did (a new pin, one added or removed), or when a file of a path dependency did. The sync then runs `beamtalk deps build` and loads the new code before anything of the project: first the `native/` modules, then the classes, each dependency after the ones it depends on.
+
+```text
+> :sync
+Reloaded 3 of 3 files; dependencies reloaded: json, http
+```
+
+- Actors keep their state, as when a class of the project is reloaded: `migrateFromV…:` runs, and processes get time to leave the old code.
+- Classes and `native/` modules that a dependency no longer has are removed. A class that cannot be (it is supervised, say) stays, with a warning.
+- The project's own files are compiled again, since they can contain code of the dependency (the methods of a protocol they use). Edits of a class or protocol that you have not flushed stay.
+- It is all or nothing. If a dependency cannot be fetched, built or loaded, nothing is loaded, of the project neither; the old code goes on and the error names the dependency. Every sync reports it until it is fixed.
+- A project that did not change is synced without a build and without the network.
+- The workspace does not have every variable of your terminal, for example `SSH_AUTH_SOCK`. If a fetch needs one, run `beamtalk deps build` in the terminal, then sync.
+
+One thing still needs a restart: a new version of a rebar3 package (`[native.dependencies]`) that the workspace is already using. The sync refuses it, names the package, and loads nothing.
+
+A release has no `:sync`; it takes new code, dependencies included, by [upgrade and restart](ADR/0125-otp-releases-and-upgrade-compatibility.md).
 
 ## Complete Example
 

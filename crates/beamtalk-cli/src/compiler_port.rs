@@ -14,6 +14,10 @@ use std::path::{Path, PathBuf};
 /// Environment variable naming the compiler port binary.
 pub const COMPILER_PORT_BIN_ENV: &str = "BEAMTALK_COMPILER_PORT_BIN";
 
+/// Environment variable naming the `beamtalk` command, which a workspace node runs
+/// to build a changed dependency (`beamtalk deps build`).
+pub const CLI_BIN_ENV: &str = "BEAMTALK_CLI_BIN";
+
 /// File name of the compiler port binary on this platform.
 #[must_use]
 pub fn compiler_port_file_name() -> String {
@@ -38,6 +42,23 @@ pub fn compiler_port_binary(env: &Env) -> Option<PathBuf> {
         env.var_os(COMPILER_PORT_BIN_ENV).map(PathBuf::from),
         std::env::current_exe().ok().as_deref(),
     )
+}
+
+/// The binaries a node runs, each with the variable that names it to the node:
+/// the compiler port and the `beamtalk` command, one toolchain's.
+#[must_use]
+pub fn node_binaries(env: &Env) -> Vec<(&'static str, PathBuf)> {
+    let cli = env.var_os(CLI_BIN_ENV).map(PathBuf::from).or_else(|| {
+        let exe = std::env::current_exe().ok()?;
+        beamtalk_env::binary_in(exe.parent()?, "beamtalk")
+    });
+    [
+        (COMPILER_PORT_BIN_ENV, compiler_port_binary(env)),
+        (CLI_BIN_ENV, cli),
+    ]
+    .into_iter()
+    .filter_map(|(name, binary)| Some((name, binary?)))
+    .collect()
 }
 
 fn resolve(override_path: Option<PathBuf>, current_exe: Option<&Path>) -> Option<PathBuf> {

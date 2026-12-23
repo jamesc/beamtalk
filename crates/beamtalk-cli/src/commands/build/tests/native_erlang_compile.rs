@@ -12,7 +12,7 @@ fn test_compile_native_erlang_with_deps_no_native_dir() {
     let temp = TempDir::new().unwrap();
     let project_root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
 
-    let result = compile_native_erlang_with_deps(&project_root, &[]).unwrap();
+    let result = compile_native_erlang_with_deps(&project_root, &[], NativeSources::All).unwrap();
     assert!(
         result.is_none(),
         "Should return None when no native/ directory exists"
@@ -25,7 +25,7 @@ fn test_compile_native_erlang_with_deps_empty_native_dir() {
     let project_root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
     fs::create_dir(project_root.join("native")).unwrap();
 
-    let result = compile_native_erlang_with_deps(&project_root, &[]).unwrap();
+    let result = compile_native_erlang_with_deps(&project_root, &[], NativeSources::All).unwrap();
     assert!(
         result.is_none(),
         "Should return None when native/ has no .erl files"
@@ -43,7 +43,7 @@ fn test_compile_native_erlang_with_deps_ignores_non_erl_files() {
     fs::write(native_dir.join("readme.md"), "# Native stuff").unwrap();
     fs::write(native_dir.join("notes.txt"), "notes").unwrap();
 
-    let result = compile_native_erlang_with_deps(&project_root, &[]).unwrap();
+    let result = compile_native_erlang_with_deps(&project_root, &[], NativeSources::All).unwrap();
     assert!(
         result.is_none(),
         "Should return None when no .erl files found"
@@ -64,7 +64,7 @@ fn test_compile_native_erlang_with_deps_simple_module() {
     )
     .unwrap();
 
-    let result = compile_native_erlang_with_deps(&project_root, &[]).unwrap();
+    let result = compile_native_erlang_with_deps(&project_root, &[], NativeSources::All).unwrap();
     assert!(result.is_some(), "Should compile native .erl files");
 
     let ebin_dir = result.unwrap();
@@ -95,7 +95,7 @@ fn test_compile_native_erlang_with_deps_with_include() {
         )
         .unwrap();
 
-    let result = compile_native_erlang_with_deps(&project_root, &[]).unwrap();
+    let result = compile_native_erlang_with_deps(&project_root, &[], NativeSources::All).unwrap();
     assert!(result.is_some(), "Should compile with includes");
     let ebin_dir = result.unwrap();
     assert!(ebin_dir.join("with_include.beam").exists());
@@ -116,7 +116,7 @@ fn test_compile_native_erlang_with_deps_compile_error() {
     )
     .unwrap();
 
-    let result = compile_native_erlang_with_deps(&project_root, &[]);
+    let result = compile_native_erlang_with_deps(&project_root, &[], NativeSources::All);
     assert!(result.is_err(), "Should fail with syntax error");
     let err_msg = format!("{}", result.unwrap_err());
     assert!(
