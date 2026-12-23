@@ -58,6 +58,7 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     find_selector_send_spans/3,
     find_class_reference_spans/2,
     find_declaration_uses/4,
+    find_uses_outside_classes/2,
     find_definition_selector_spans/5,
     build_class_module_index_in_source/3,
     module_name_for_path/3,
@@ -528,6 +529,15 @@ outside its methods (BT-6990). See `beamtalk_compiler_port:find_declaration_uses
     | {error, atom(), binary()}.
 find_declaration_uses(Source, ClassName, Name, Kind) ->
     beamtalk_compiler_server:find_declaration_uses(Source, ClassName, Name, Kind).
+
+-doc """
+The protocols and type aliases in `Source' that refer to the class `Name' (BT-6990).
+See `beamtalk_compiler_port:find_uses_outside_classes/3'.
+""".
+-spec find_uses_outside_classes(binary(), binary()) ->
+    {ok, [binary()]} | {error, atom(), binary()}.
+find_uses_outside_classes(Source, Name) ->
+    beamtalk_compiler_server:find_uses_outside_classes(Source, Name).
 
 -doc """
 Resolve `ClassName''s `(OldSelector, Side)' method DEFINITION's own bare

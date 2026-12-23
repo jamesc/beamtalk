@@ -19,7 +19,9 @@ use beamtalk_core::source_analysis::{
 use camino::Utf8PathBuf;
 
 use super::references_provider::{
-    collect_class_declaration_refs, collect_class_refs, whole_word_offset, whole_word_offsets,
+    collect_alias_definition_refs, collect_class_declaration_refs, collect_class_refs,
+    collect_method_signature_refs, collect_protocol_definition_refs, whole_word_offset,
+    whole_word_offsets,
 };
 
 /// The uses found in one class's declaration.
@@ -86,6 +88,44 @@ pub fn find_declaration_references(
         start: class_declaration_start(source, definition),
         spans,
     })
+}
+
+/// The protocols and type aliases in `source` that refer to the class `referenced`, for a
+/// message: `protocol Makeable`, `type MaybeMaker`. A live rename cannot rewrite these.
+///
+/// # Errors
+///
+/// The parser's first message, for a source that does not parse and mentions the name.
+pub fn find_uses_outside_classes(source: &str, referenced: &str) -> Result<Vec<String>, String> {
+    let (module, diagnostics) = parse(lex_with_eof(source));
+    if let Some(error) = diagnostics.iter().find(|d| d.severity == Severity::Error)
+        && whole_word_offsets(source, referenced).next().is_some()
+    {
+        return Err(error.message.to_string());
+    }
+    let path = Utf8PathBuf::from("<source>");
+    let mut uses = Vec::new();
+    for protocol in &module.protocols {
+        let mut found = Vec::new();
+        collect_protocol_definition_refs(protocol, referenced, &path, &mut found);
+        for method in &protocol.provided_methods {
+            collect_method_signature_refs(method, referenced, &path, &mut found);
+            for statement in &method.body {
+                collect_class_refs(&statement.expression, referenced, &path, &mut found);
+            }
+        }
+        if !found.is_empty() {
+            uses.push(format!("protocol {}", protocol.name.name));
+        }
+    }
+    for alias in &module.type_aliases {
+        let mut found = Vec::new();
+        collect_alias_definition_refs(alias, referenced, &path, &mut found);
+        if !found.is_empty() {
+            uses.push(format!("type {}", alias.name.name));
+        }
+    }
+    Ok(uses)
 }
 
 /// The field declarations of `class` whose default value sends `selector`. Each span
@@ -176,6 +216,46 @@ Collection(Maker) subclass: Shelf
         );
         let none = find_declaration_sends(SHELF, "Shelf", "three").unwrap();
         assert!(none.spans.is_empty());
+    }
+
+    #[test]
+    fn protocols_and_aliases_that_use_a_class() {
+        let source = "\
+type MaybeMaker = Maker | Nil
+
+type Other = MakerShop | Nil
+
+Protocol define: Signature
+  make -> Maker
+
+Protocol define: Provided
+  /// Maker
+  fresh -> Object => Maker one
+
+Protocol define: Typed
+  same: m :: Maker -> Object => m
+
+Protocol define: Unrelated
+  name -> Object => #Maker
+
+Value subclass: User
+  field: m :: Maker = Maker one
+";
+        assert_eq!(
+            find_uses_outside_classes(source, "Maker").unwrap(),
+            [
+                "protocol Signature",
+                "protocol Provided",
+                "protocol Typed",
+                "type MaybeMaker"
+            ]
+        );
+        assert!(
+            find_uses_outside_classes(source, "User")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(find_uses_outside_classes("type A = Maker | (", "Maker").is_err());
     }
 
     #[test]

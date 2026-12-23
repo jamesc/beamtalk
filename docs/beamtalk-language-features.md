@@ -7960,6 +7960,11 @@ channel is unconditionally empty for live patches), the same category of
 accepted risk `removeSelector:`'s dangling senders already carry, just
 concretely named.
 
+A protocol or a `type` alias that uses the class refuses the rename, and the error names
+it: a live rename changes classes only. Rename the class in the files then, for example
+with the editor's Rename Symbol, and run `Workspace sync`. An alias typed at the prompt
+is not checked.
+
 The reference positions come from the compiler's syntax tree, not from a text
 match, so the class's name inside a string literal, a `//` or `///` comment, or
 a `#Counter` symbol is left as written. A symbol is data, and it may name

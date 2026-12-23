@@ -63,6 +63,7 @@ renamed_edits_test_() ->
             fun class_rename_in_declarations/1,
             fun undo_of_a_class_rename_in_declarations/1,
             fun definition_after_a_class_rename/1,
+            fun class_rename_with_uses_outside_classes/1,
             fun method_rename_in_declarations/1,
             fun edits_after_a_move/1,
             fun class_rename_after_one_file_failed/1,
@@ -1196,6 +1197,39 @@ definition_after_a_class_rename(Ctx) ->
         ),
         ?assertEqual(lists:last(maker_texts(Names, New)), Sub)
     end}.
+
+%% The rewrite changes classes only, so the rename says what it cannot change.
+class_rename_with_uses_outside_classes(#{project := Project} = Ctx) ->
+    [
+        {Text, fun() ->
+            {Class, Path} = start(Ctx, instance),
+            Other = "Outside" ++ beamtalk_test_unique:id(),
+            OtherPath = filename:join(Project, Other ++ ".bt"),
+            Source = iolist_to_binary(
+                string:replace(string:replace(Text, "OTHER", Other), "CLASS", Class, all)
+            ),
+            case Kind of
+                protocol -> load(OtherPath, Source);
+                alias -> ok = file:write_file(OtherPath, Source);
+                same_file -> load(Path, <<Source/binary, (start_text(Class, instance))/binary>>)
+            end,
+            {error, {eval_error, error, #{error := Error}}, _, _, _} = beamtalk_repl_eval:do_eval(
+                Class ++ " renameTo: #New" ++ Class, beamtalk_repl_state:new()
+            ),
+            #beamtalk_error{message = {beamtalk_string, Message}} = Error,
+            Named = list_to_binary([Word, " ", Other]),
+            ?assertMatch({_, _}, binary:match(Message, Named)),
+            ?assertEqual([{aa, 1}, {sum, 2}], methods(Class, instance)),
+            ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+            _ = file:delete(OtherPath)
+        end}
+     || {Kind, Word, Text} <- [
+            {protocol, "protocol", "Protocol define: OTHER\n  fresh -> Object => CLASS new\n"},
+            {protocol, "protocol", "Protocol define: OTHER\n  make -> CLASS\n"},
+            {alias, "type", "type OTHER = CLASS | Nil\n"},
+            {same_file, "type", "type OTHER = CLASS | Nil\n\n"}
+        ]
+    ].
 
 %% Whose method a send in a default value reaches cannot be told, as for a send to any
 %% receiver but `self` and `super`, so such fields are reported and left alone.

@@ -271,7 +271,7 @@ pub(crate) fn collect_class_declaration_refs(
 
 /// Emit protocol-definition references (definition name,
 /// method signature type annotations).
-fn collect_protocol_definition_refs(
+pub(crate) fn collect_protocol_definition_refs(
     protocol: &ProtocolDefinition,
     name: &str,
     file_path: &Utf8PathBuf,
@@ -296,7 +296,7 @@ fn collect_protocol_definition_refs(
 /// `name` inside the RHS annotation) — the alias-namespace counterpart to
 /// [`collect_class_definition_refs`] / [`collect_protocol_definition_refs`]
 /// (ADR 0108 Phase 8).
-fn collect_alias_definition_refs(
+pub(crate) fn collect_alias_definition_refs(
     alias: &TypeAliasDefinition,
     name: &str,
     file_path: &Utf8PathBuf,
@@ -367,7 +367,7 @@ fn collect_state_type_annotation_refs(
 
 /// Emit references to `name` inside a class method's signature (parameter type
 /// annotations and return type).
-fn collect_method_signature_refs(
+pub(crate) fn collect_method_signature_refs(
     method: &MethodDefinition,
     name: &str,
     file_path: &Utf8PathBuf,

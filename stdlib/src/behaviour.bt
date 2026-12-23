@@ -707,6 +707,8 @@ abstract Object subclass: Behaviour
   /// xref index only covers in-project source, so site discovery for either
   /// could never be complete. A dynamic (`ClassBuilder`) class is allowed:
   /// it has no external file-based referents beyond what's already indexed.
+  /// A class that a protocol or a `type` alias uses is refused too, and the
+  /// error names the place: this rewrites classes only.
   ///
   /// ## Examples
   /// <!-- btskip: illustrative: a loaded fixture class is a dependency and cannot be renamed -->

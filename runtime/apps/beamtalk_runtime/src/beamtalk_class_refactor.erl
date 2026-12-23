@@ -805,6 +805,7 @@ reason_text(Reason) ->
 -spec discover_rename_sites(atom(), binary(), binary(), map()) ->
     {map() | undefined, [map()]}.
 discover_rename_sites(OldName, OldNameBin, NewNameBin, Classification) ->
+    ok = refuse_uses_outside_classes(OldNameBin),
     DefinitionSite = definition_rewrite_site(OldNameBin, NewNameBin, Classification),
     ReferenceSites =
         reference_rewrite_sites(OldName, NewNameBin) ++
@@ -835,6 +836,77 @@ definition_rewrite_site(OldNameBin, NewNameBin, #{source_file := SourceFile}) ->
 definition_rewrite_site(_OldNameBin, _NewNameBin, _Classification) ->
     %% Dynamic class: no backing source (ChangeLog schema's sites[0] = null).
     undefined.
+
+%% A protocol or a type alias that uses the class refuses the rename (BT-6990): the
+%% rewrite changes classes only, and these would keep a name that is gone. A method that a
+%% protocol provides would then fail in every class that uses the protocol.
+-spec refuse_uses_outside_classes(binary()) -> ok.
+refuse_uses_outside_classes(OldNameBin) ->
+    Used = [
+        Use
+     || {Where, Source} <- sources_outside_classes(OldNameBin),
+        binary:match(Source, OldNameBin) =/= nomatch,
+        Use <- uses_outside_classes_or_refuse(OldNameBin, Where, Source)
+    ],
+    case lists:usort(Used) of
+        [] -> ok;
+        Uses -> beamtalk_error:raise(used_outside_classes_error(OldNameBin, Uses))
+    end.
+
+%% Everything that can declare a protocol or a type alias: the sources of the loaded
+%% classes, and what the workspace knows of the project's other files.
+-spec sources_outside_classes(binary()) -> [{binary(), binary()}].
+sources_outside_classes(OldNameBin) ->
+    OfClasses = [
+        {<<"the file of ", Owner/binary>>, Source}
+     || {Class, _Pid} <- beamtalk_class_registry:loaded_class_entries(),
+        Owner <- [atom_to_binary(Class)],
+        Source <- [current_class_source(Owner)],
+        Source =/= undefined
+    ],
+    try erlang:apply(beamtalk_repl_loader_support, project_declarations, []) of
+        {ok, OfProject} ->
+            lists:ukeysort(2, OfClasses ++ OfProject);
+        {error, Reason, Message} ->
+            raise_references_unresolved(
+                OldNameBin, <<"the type aliases of the project">>, Reason, Message
+            )
+    catch
+        error:undef -> OfClasses
+    end.
+
+-spec uses_outside_classes_or_refuse(binary(), binary(), binary()) -> [binary()].
+uses_outside_classes_or_refuse(OldNameBin, Where, Source) ->
+    try erlang:apply(beamtalk_compiler, find_uses_outside_classes, [Source, OldNameBin]) of
+        {ok, Uses} ->
+            Uses;
+        {error, Reason, Message} ->
+            raise_references_unresolved(OldNameBin, Where, Reason, Message)
+    catch
+        error:undef ->
+            raise_references_unresolved(
+                OldNameBin, Where, workspace_unavailable, <<"the compiler is not available">>
+            )
+    end.
+
+-spec used_outside_classes_error(binary(), [binary()]) -> #beamtalk_error{}.
+used_outside_classes_error(OldNameBin, Uses) ->
+    beamtalk_error:with_hint(
+        beamtalk_error:with_message(
+            beamtalk_error:new(runtime_error, binary_to_atom(OldNameBin, utf8), 'renameTo:'),
+            iolist_to_binary([
+                <<"Cannot rename: ">>,
+                OldNameBin,
+                <<" is used by ">>,
+                lists:join(<<", ">>, Uses),
+                <<". A live rename changes classes only. Nothing was changed.">>
+            ])
+        ),
+        <<
+            "Rename the class in the files, for example with the editor's Rename Symbol, "
+            "then run `Workspace sync`."
+        >>
+    ).
 
 %% The uses of `OldName` in the declarations of all classes, outside their methods, which
 %% `referencesTo:` does not cover (BT-6990): the superclass and its type arguments, and

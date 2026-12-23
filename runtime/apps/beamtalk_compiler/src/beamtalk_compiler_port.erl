@@ -45,6 +45,7 @@ verification that BEAM can invoke the Rust compiler via a port.
     find_selector_send_spans/4,
     find_class_reference_spans/3,
     find_declaration_uses/5,
+    find_uses_outside_classes/3,
     find_definition_selector_spans/6,
     build_class_module_index_in_source/4,
     module_name_for_path/4,
@@ -1004,6 +1005,32 @@ handle_declaration_uses_response(#{status := error, reason := _} = Resp) ->
     reason_error(Resp);
 handle_declaration_uses_response(Other) ->
     unexpected_port_response("Unexpected declaration-uses response", Other).
+
+-doc """
+The protocols and type aliases in `Source' that refer to the class `Name' (BT-6990), as
+`<<"protocol P">>' and `<<"type T">>'. `declaration_parse_error' for a source that does not
+parse and mentions the class.
+""".
+-spec find_uses_outside_classes(port(), binary(), binary()) ->
+    {ok, [binary()]} | {error, atom(), binary()}.
+find_uses_outside_classes(Port, Source, Name) ->
+    port_roundtrip(
+        Port,
+        #{command => find_uses_outside_classes, source => Source, name => Name},
+        uses_outside_classes,
+        ?PORT_TIMEOUT_MS,
+        fun handle_uses_outside_classes_response/1,
+        port
+    ).
+
+-spec handle_uses_outside_classes_response(map()) ->
+    {ok, [binary()]} | {error, atom(), binary()}.
+handle_uses_outside_classes_response(#{status := ok, uses := Uses}) when is_list(Uses) ->
+    {ok, Uses};
+handle_uses_outside_classes_response(#{status := error, reason := _} = Resp) ->
+    reason_error(Resp);
+handle_uses_outside_classes_response(Other) ->
+    unexpected_port_response("Unexpected uses-outside-classes response", Other).
 
 -doc """
 Resolve `ClassName''s `(OldSelector, Side)' method DEFINITION's own bare

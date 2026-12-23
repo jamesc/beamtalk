@@ -630,6 +630,13 @@ assert_command_recognized(<<"find_selector_send_spans">>) ->
         {ok, [[_ | _] | _]},
         beamtalk_compiler:find_selector_send_spans(<<"self basicNew">>, basicNew, newBasic)
     );
+assert_command_recognized(<<"find_uses_outside_classes">>) ->
+    ?assertEqual(
+        {ok, [<<"type MaybeMaker">>]},
+        beamtalk_compiler:find_uses_outside_classes(
+            <<"type MaybeMaker = Maker | Nil\n">>, <<"Maker">>
+        )
+    );
 assert_command_recognized(<<"find_declaration_uses">>) ->
     Source = <<"Value subclass: Bt6990\n  field: m :: Maker = Maker one\n">>,
     ?assertEqual(
