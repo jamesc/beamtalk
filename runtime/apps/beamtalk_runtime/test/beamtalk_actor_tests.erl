@@ -2100,6 +2100,26 @@ with_session_author_test() ->
         erase(beamtalk_session_meta)
     end.
 
+%% ADR 0169: code evaluated on an MCP connection edits as an agent, any other
+%% session as a person.
+mcp_session_edits_as_an_agent_test_() ->
+    [
+        ?_test(begin
+            put(beamtalk_session_meta, Meta),
+            try
+                ?assertEqual(Expected, beamtalk_refactor_support:current_author_context())
+            after
+                erase(beamtalk_session_meta)
+            end
+        end)
+     || {Meta, Expected} <- [
+            {#{kind => <<"mcp">>}, {<<"mcp">>, agent}},
+            {#{kind => <<"mcp">>, author => <<"bob">>}, {<<"bob">>, agent}},
+            {#{kind => <<"repl">>}, {<<"repl">>, human}},
+            {#{kind => <<"liveview">>, author => <<"alice">>}, {<<"alice">>, human}}
+        ]
+    ].
+
 %%% ============================================================================
 %%% restore_propagated_ctx tests
 %%% ============================================================================

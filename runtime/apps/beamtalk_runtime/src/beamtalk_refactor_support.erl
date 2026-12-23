@@ -480,13 +480,24 @@ take_changelog_warnings() ->
 %% the `continueWith:' steps it queues, until the next callback a new message
 %% (or a shutdown) starts clears it, so an edit an actor makes because of the
 %% session's message records the session's user.
+%%
+%% ADR 0169: every edit made on an MCP connection is an agent's, the ones it
+%% makes by evaluating code included, not only its editing tools' (which stamp
+%% `author_kind' on the op). An edit an *actor* makes because of an MCP
+%% session's message is still recorded as `repl'/`human': only the author's
+%% name travels with a message.
 -spec current_author_context() -> author().
 current_author_context() ->
     case erlang:get('$beamtalk_author_kind') of
         agent ->
             {stamped_author(<<"agent">>), agent};
         _ ->
-            {stamped_author(session_author(<<"repl">>)), human}
+            case erlang:get(beamtalk_session_meta) of
+                #{kind := <<"mcp">>} ->
+                    {stamped_author(session_author(<<"mcp">>)), agent};
+                _ ->
+                    {stamped_author(session_author(<<"repl">>)), human}
+            end
     end.
 
 -spec stamped_author(binary()) -> binary().

@@ -28,8 +28,8 @@ defmodule BtAttachWeb.Live.TestRunner do
       reimplementation).
     * **Running tests** (BT-2597) — `"run_tests"` (every loaded class) and
       `"run_test_class"` (one class, `class` rides the click) both run the
-      `run_tests` `:execute` op off-socket via a `:test_op` `start_async`
-      task; `"load_tests"` loads the project's `test/` files (`:execute`)
+      `run_tests` `:change` op off-socket via a `:test_op` `start_async`
+      task; `"load_tests"` loads the project's `test/` files (`:change`)
       then re-discovers the catalogue so newly-loaded classes appear
       immediately. `"open_test_method"` opens a (failing) test method in the
       method editor, reusing `BtAttachWeb.Live.MethodEditor.open_method_tab/4`
@@ -105,7 +105,7 @@ defmodule BtAttachWeb.Live.TestRunner do
   # attached session (never a shelled-out `beamtalk test`), and shows per-case
   # pass/fail with failure detail — with an affordance to open a failing method
   # in the method editor. Discovery is a `:read` op (the Observer may browse the
-  # catalogue); running tests is `:execute` (Owner-only, it evaluates code), so
+  # catalogue); running tests is `:change` (Owner-only, it evaluates code), so
   # the run controls are owner-gated in the template, mirroring the eval form.
 
   # Re-discover the test catalogue (the "refresh" affordance). The discovery is a
@@ -133,7 +133,7 @@ defmodule BtAttachWeb.Live.TestRunner do
   end
 
   # Load the project's test/ files into the live image, then re-discover the
-  # catalogue (`load_tests`, `:execute` — Owner-only). A freshly-opened project
+  # catalogue (`load_tests`, `:change` — Owner-only). A freshly-opened project
   # holds only src/ classes, so without this the catalogue is empty (BT-2557).
   def handle_event("load_tests", _params, socket) do
     {:noreply, load_tests(socket)}
@@ -413,7 +413,7 @@ defmodule BtAttachWeb.Live.TestRunner do
     end
   end
 
-  # Run all tests (`class` = nil) or a single class (`run_tests`, `:execute`).
+  # Run all tests (`class` = nil) or a single class (`run_tests`, `:change`).
   #
   # BT-2597: the run compiles + evaluates user code on the workspace node, which
   # can take seconds for a large suite — so it runs off-socket in a `:test_op`
@@ -430,7 +430,7 @@ defmodule BtAttachWeb.Live.TestRunner do
     end)
   end
 
-  # Load the project's test/ files (`load_tests`, `:execute`), then re-discover
+  # Load the project's test/ files (`load_tests`, `:change`), then re-discover
   # the catalogue so the newly-loaded TestCase subclasses appear immediately.
   #
   # BT-2597: like `run_tests/2`, the load compiles user code, so it runs in the

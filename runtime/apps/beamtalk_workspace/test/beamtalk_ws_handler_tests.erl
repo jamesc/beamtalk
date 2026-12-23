@@ -1040,10 +1040,10 @@ auth_invalid_access_grant_rejected_test_() ->
      || Access <- [[], [<<"root">>], <<"read">>, [<<"read">>, 1], null]
     ].
 
-%% A read-only connection is refused every execute and admin op, those the
+%% A read-only connection is refused every change, save and admin op, those the
 %% handler serves itself (eval, stdin, run-entry) and those it routes, with a
 %% structured error; the connection stays open.
-read_only_connection_refuses_execute_and_admin_ops_test_() ->
+read_only_connection_refuses_every_other_op_test_() ->
     State = (authed_state())#ws_state{grant = [read]},
     [
         ?_test(begin
@@ -1066,6 +1066,24 @@ read_only_connection_refuses_execute_and_admin_ops_test_() ->
         ]
     ].
 
+%% A connection with `change` and not `save` may edit the running system and is
+%% refused what writes files, the index or history (ADR 0169 Decision 3).
+change_without_save_refuses_ops_that_write_to_disk_test_() ->
+    Grant = [read, change],
+    [
+        ?_test(
+            ?assertMatch(
+                {error, #beamtalk_error{kind = permission_denied}},
+                beamtalk_repl_ops:check_access(Op, Grant)
+            )
+        )
+     || Op <- [<<"flush">>, <<"save-native-source">>, <<"git-commit">>, <<"kill">>]
+    ] ++
+        [
+            ?_assertEqual(ok, beamtalk_repl_ops:check_access(Op, Grant))
+         || Op <- [<<"eval">>, <<"save-method">>, <<"revert-method">>, <<"browse-classes">>]
+        ].
+
 %% A decoded frame's `op` can be any JSON value: a non-String op is an unknown
 %% op with a structured reply, never a crash of the connection process.
 non_string_op_is_unknown_not_a_crash_test_() ->
@@ -1084,14 +1102,19 @@ non_string_op_is_unknown_not_a_crash_test_() ->
 %% The default grant (no `access` in the auth message) is every class, so an
 %% authenticated connection keeps full access.
 default_grant_is_full_access_test() ->
-    ?assertEqual([read, execute, admin], (authed_state())#ws_state.grant),
+    ?assertEqual([read, change, save, admin], (authed_state())#ws_state.grant),
     ?assertEqual(
-        {ok, [admin, execute, read]},
+        {ok, [admin, change, read]},
         beamtalk_repl_ops:parse_grant(
-            [<<"read">>, <<"execute">>, <<"admin">>]
+            [<<"read">>, <<"change">>, <<"admin">>]
         )
     ),
-    ?assertEqual({ok, [read, execute, admin]}, beamtalk_repl_ops:parse_grant(undefined)).
+    %% One class until ADR 0169: an older client's grant means what it did.
+    ?assertEqual(
+        {ok, [admin, change, read, save]},
+        beamtalk_repl_ops:parse_grant([<<"read">>, <<"execute">>, <<"admin">>])
+    ),
+    ?assertEqual({ok, [read, change, save, admin]}, beamtalk_repl_ops:parse_grant(undefined)).
 
 %%% ===========================================================================
 %%% websocket_handle/2 — non-text frames + post-auth dispatch

@@ -92,6 +92,51 @@ struct Args {
     /// root. By default they are confined to the project root (BT-5070).
     #[arg(long)]
     allow_outside_project: bool,
+
+    /// What this server may do in the workspace, as a comma-separated list:
+    /// `read`, `change` (run and edit code in memory), `save` (write files and
+    /// Git), `admin` (stop actors or the workspace). `read` is always included.
+    /// Without the option, everything. This says what the agent is meant to do;
+    /// it does not contain it, as code it runs can write files itself.
+    #[arg(long, value_name = "CLASSES", value_delimiter = ',', value_enum)]
+    access: Vec<AccessClass>,
+}
+
+/// An access class of the REPL protocol (ADR 0169 Decision 3).
+#[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+enum AccessClass {
+    Read,
+    Change,
+    Save,
+    Admin,
+}
+
+impl AccessClass {
+    fn wire_name(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Change => "change",
+            Self::Save => "save",
+            Self::Admin => "admin",
+        }
+    }
+}
+
+/// The classes to ask the workspace for, or `None` (every class) when
+/// `--access` was not given. `read` is added: without it the server cannot even
+/// check the workspace's version.
+fn requested_access(classes: &[AccessClass]) -> Option<Vec<String>> {
+    if classes.is_empty() {
+        return None;
+    }
+    let mut names = vec![AccessClass::Read.wire_name().to_string()];
+    for class in classes {
+        let name = class.wire_name();
+        if !names.iter().any(|n| n == name) {
+            names.push(name.to_string());
+        }
+    }
+    Some(names)
 }
 
 /// Entry point: parse CLI args, connect to the REPL, and start the MCP server.
@@ -129,6 +174,9 @@ fn remote_passthrough_args(args: &Args) -> Vec<String> {
     }
     if args.allow_outside_project {
         out.push("--allow-outside-project".to_string());
+    }
+    if let Some(names) = requested_access(&args.access) {
+        out.extend(["--access".to_string(), names.join(",")]);
     }
     out
 }
@@ -197,18 +245,24 @@ async fn run(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     let workspace_id_for_signal = workspace_id.clone();
 
     // Connect to REPL
-    let repl_client = client::ReplClient::connect(port, &cookie, workspace_id)
-        .await
-        .map_err(|e| {
-            eprintln!("Error: {e}");
-            eprintln!();
-            eprintln!("Make sure a beamtalk REPL is running:");
-            eprintln!("  beamtalk repl");
-            eprintln!();
-            eprintln!("Or specify a port directly:");
-            eprintln!("  beamtalk-mcp --port 9876");
-            e
-        })?;
+    let repl_client = client::ReplClient::connect_with_resume(
+        port,
+        &cookie,
+        None,
+        workspace_id,
+        requested_access(&args.access),
+    )
+    .await
+    .map_err(|e| {
+        eprintln!("Error: {e}");
+        eprintln!();
+        eprintln!("Make sure a beamtalk REPL is running:");
+        eprintln!("  beamtalk repl");
+        eprintln!();
+        eprintln!("Or specify a port directly:");
+        eprintln!("  beamtalk-mcp --port 9876");
+        e
+    })?;
 
     tracing::info!("Connected to REPL, starting MCP server on stdio");
 
@@ -902,6 +956,7 @@ mod tests {
             workspace_id: None,
             start: false,
             allow_outside_project: false,
+            access: Vec::new(),
         };
         let result = resolve_port_and_cookie(&args).await;
         match std::env::var("BEAMTALK_COOKIE") {
@@ -935,6 +990,8 @@ mod tests {
             "--allow-outside-project",
             "--workspace-id",
             "w1",
+            "--access",
+            "change",
         ]);
         assert_eq!(
             remote_passthrough_args(&args),
@@ -943,9 +1000,29 @@ mod tests {
                 "--workspace-id",
                 "w1",
                 "--start",
-                "--allow-outside-project"
+                "--allow-outside-project",
+                "--access",
+                "read,change"
             ]
         );
+    }
+
+    #[test]
+    fn access_is_everything_unless_named_and_always_includes_read() {
+        let access = |args: &[&str]| {
+            requested_access(
+                &Args::try_parse_from([&["beamtalk-mcp"], args].concat())
+                    .unwrap()
+                    .access,
+            )
+        };
+        assert_eq!(access(&[]), None);
+        assert_eq!(access(&["--access", "read"]).unwrap(), ["read"]);
+        assert_eq!(
+            access(&["--access", "change,save,read"]).unwrap(),
+            ["read", "change", "save"]
+        );
+        assert!(Args::try_parse_from(["beamtalk-mcp", "--access", "root"]).is_err());
     }
 
     #[test]

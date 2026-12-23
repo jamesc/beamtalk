@@ -50,7 +50,7 @@ entries_are_well_formed_test() ->
             ?assertEqual([], [X || X <- P, lists:member(X, O)]),
             ?assert(lists:member(C, [always, compiler, workspace])),
             %% BT-5206: every op says who may call it, so none is added without.
-            ?assert(lists:member(A, [read, execute, admin])),
+            ?assert(lists:member(A, [read, change, save, admin])),
             ?assertEqual({ok, A}, beamtalk_repl_op_table:access(Op))
         end,
         beamtalk_repl_op_table:ops()

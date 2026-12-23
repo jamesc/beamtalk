@@ -730,7 +730,7 @@ handle_auth_message(Decoded, State) ->
                                     <<"message">> =>
                                         <<
                                             "access must be a non-empty list of "
-                                            "\"read\", \"execute\" and \"admin\""
+                                            "\"read\", \"change\", \"save\" and \"admin\""
                                         >>
                                 })
                             ),

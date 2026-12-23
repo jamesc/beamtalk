@@ -193,7 +193,7 @@ defmodule BtAttachWeb.Live.Dock do
 
   # ── Git panel events (ADR 0082 Amendment 1, BT-2586) ─────────────────────────
   # Read events (refresh, diff) are available to every role; the mutating
-  # events (stage/unstage/commit/revert) are gated by the Facade `:execute`
+  # events (stage/unstage/commit/revert) are gated by the Facade `:save`
   # capability *and* hidden in the template for the Observer role.
 
   # ── Processes pane events (BT-5825) ──────────────────────────────────────────

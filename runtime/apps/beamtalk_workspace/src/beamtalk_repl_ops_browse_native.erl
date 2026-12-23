@@ -127,7 +127,7 @@ browse_native_module_source(Module, Selector) ->
         <<"source_origin">> => SourceOrigin,
         %% Project-owned native modules are editable (edit → compile →
         %% reload → write-back, gated to the Owner via the `save-native-source`
-        %% op's `:execute` capability). Deps/stdlib natives stay strictly
+        %% op's `save` access class). Deps/stdlib natives stay strictly
         %% read-only. Require readable on-disk content too: a `.beam`-only
         %% (release-stripped) module has nothing to edit even though its path is
         %% known, so it must not advertise `editable`. The save op re-derives this

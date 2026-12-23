@@ -50,11 +50,13 @@ both. It is pure data: it never calls a handler module.
 -type capability_class() :: always | compiler | workspace.
 
 %% Who may call the op (ADR 0091 Decisions 3 and 4): `read` runs no user code,
-%% so an Observer may call it; `execute` compiles, loads or runs code or changes
-%% the image, the ChangeLog, the working tree or history, so it is Owner-only;
-%% `admin` stops actors or the workspace. Not `capability_class()`, which says
+%% so an Observer may call it; `change` compiles, loads or runs code or changes
+%% the image or the ChangeLog, and `save` writes files, the index or history, so
+%% both are Owner-only (ADR 0169 Decision 3); `admin` stops actors or the
+%% workspace. A grant may still say `execute`, which is `change` and `save`
+%% (`beamtalk_repl_ops:parse_grant/1`). Not `capability_class()`, which says
 %% what a node can do; this says what a caller may do.
--type access_class() :: read | execute | admin.
+-type access_class() :: read | change | save | admin.
 
 -type entry() :: #{
     op := binary(),
@@ -73,12 +75,12 @@ both. It is pure data: it never calls a handler module.
 ops() ->
     [
         %% --- Evaluation ---
-        e(<<"eval">>, beamtalk_repl_ops_eval, [<<"code">>], [<<"trace">>], compiler, execute),
-        e(<<"stdin">>, ?WS, [<<"value">>], [], always, execute),
+        e(<<"eval">>, beamtalk_repl_ops_eval, [<<"code">>], [<<"trace">>], compiler, change),
+        e(<<"stdin">>, ?WS, [<<"value">>], [], always, change),
         %% Connected-mode `beamtalk run` (ADR 0099 §3): dispatches a class entry
         %% method with argv. Compile-free, so available in every mode.
-        e(<<"run-entry">>, ?WS, [<<"class">>, <<"selector">>], [<<"args">>], always, execute),
-        e(<<"interrupt">>, beamtalk_repl_ops_actors, [], [<<"target">>], always, execute),
+        e(<<"run-entry">>, ?WS, [<<"class">>, <<"selector">>], [<<"args">>], always, change),
+        e(<<"interrupt">>, beamtalk_repl_ops_actors, [], [<<"target">>], always, change),
         %% --- Editor support ---
         e(<<"complete">>, beamtalk_repl_ops_dev, [<<"code">>], [<<"cursor">>], always, read),
         %% Live-image hover docs; optional `before`/`suffix` resolve keyword
@@ -142,7 +144,7 @@ ops() ->
                 <<"propertyReplay">>
             ],
             always,
-            execute,
+            change,
             <<"`run`: an id that `cancel-tests` can stop the run by. `profile`: true adds a `profile` report (the slowest methods of the run) to the results (BT-6061). `propertySeed`, `propertyCases` and `propertyReplay` are `beamtalk test`'s `--property-seed`, `--property-cases` and `--property-replay` (ADR 0163): the base seed, a count that overrides every property's own, and a replay token. `propertyReplay` runs the one test its token names and takes no `class` or `file`.">>
         ),
         e(
@@ -157,7 +159,7 @@ ops() ->
                 <<"propertyReplay">>
             ],
             always,
-            execute,
+            change,
             <<"`run`: an id that `cancel-tests` can stop the run by. `profile`: true adds a `profile` report (the slowest methods of the run) to the results (BT-6061). `propertySeed`, `propertyCases` and `propertyReplay`: as for `test`.">>
         ),
         e(<<"list-tests">>, beamtalk_repl_ops_dev, [], [], always, read),
@@ -167,30 +169,30 @@ ops() ->
             [],
             [<<"run">>],
             compiler,
-            execute,
+            change,
             <<"`run`: an id that `cancel-tests` can stop the load by.">>
         ),
-        %% Whoever may start a run may stop it, so `execute` like `test`.
+        %% Whoever may start a run may stop it, so `change` like `test`.
         e(
             <<"cancel-tests">>,
             beamtalk_repl_ops_dev,
             [<<"run">>],
             [],
             always,
-            execute,
+            change,
             <<"Stop the `test`, `test-all` or `load-tests` request started with this `run` id.">>
         ),
         %% --- Loading and workspace mutation ---
-        e(<<"load-source">>, beamtalk_repl_ops_load, [<<"source">>], [], compiler, execute),
+        e(<<"load-source">>, beamtalk_repl_ops_load, [<<"source">>], [], compiler, change),
         e(
             <<"load-project">>,
             beamtalk_repl_ops_load,
             [],
             [<<"path">>, <<"include_tests">>, <<"force">>, <<"package_name">>],
             compiler,
-            execute
+            change
         ),
-        e(<<"unload">>, beamtalk_repl_ops_load, [<<"module">>], [], workspace, execute),
+        e(<<"unload">>, beamtalk_repl_ops_load, [<<"module">>], [], workspace, change),
         %% Edit, compile, reload and write back a project-owned native module.
         e(
             <<"save-native-source">>,
@@ -198,7 +200,7 @@ ops() ->
             [<<"module">>, <<"source">>],
             [],
             workspace,
-            execute
+            save
         ),
         %% Add or rename a `// === Name ===` section divider in a class's source file.
         e(
@@ -207,7 +209,7 @@ ops() ->
             [<<"class">>, <<"new_name">>],
             [<<"old_name">>, <<"before_selector">>, <<"before_side">>],
             workspace,
-            execute
+            save
         ),
         %% Code editing (BT-5203): structured-param writes shared by LiveView,
         %% MCP and wire clients; no Beamtalk source is assembled from the params.
@@ -219,7 +221,7 @@ ops() ->
             [<<"class">>, <<"selector">>, <<"source">>],
             [<<"side">>, <<"author">>, <<"author_kind">>],
             compiler,
-            execute,
+            change,
             <<"Durably install a method; `source` is the body right of `=>`.">>
         ),
         e(
@@ -228,7 +230,7 @@ ops() ->
             [<<"source">>, <<"path">>],
             [<<"author">>, <<"author_kind">>],
             compiler,
-            execute,
+            change,
             <<"Queue a new class at `path`; `author_kind` is `human` | `agent` (ChangeLog audit).">>
         ),
         e(
@@ -237,9 +239,9 @@ ops() ->
             [<<"class">>, <<"selector">>],
             [<<"side">>],
             workspace,
-            execute
+            change
         ),
-        e(<<"reload-file">>, beamtalk_repl_ops_edit, [<<"path">>], [], compiler, execute),
+        e(<<"reload-file">>, beamtalk_repl_ops_edit, [<<"path">>], [], compiler, change),
         %% Structural refactors (BT-5728): the class and selector names travel as
         %% params and are looked up, never spliced into an `eval` expression. Each
         %% calls the primitive behind `removeSelector:`, `removeFromSystem`,
@@ -251,7 +253,7 @@ ops() ->
             [<<"class">>, <<"selector">>],
             [<<"side">>, <<"author">>, <<"author_kind">>],
             compiler,
-            execute,
+            change,
             <<"`removeSelector:` on the class, or its metaclass with `side: class`.">>
         ),
         e(
@@ -260,7 +262,7 @@ ops() ->
             [<<"class">>],
             [<<"author">>, <<"author_kind">>],
             workspace,
-            execute,
+            change,
             <<"`removeFromSystem`; the file is deleted by a confirmed `flush`.">>
         ),
         e(
@@ -269,7 +271,7 @@ ops() ->
             [<<"class">>, <<"new_name">>],
             [<<"author">>, <<"author_kind">>],
             workspace,
-            execute,
+            change,
             <<"`renameTo:`; files move on a confirmed `flush`.">>
         ),
         e(
@@ -278,7 +280,7 @@ ops() ->
             [<<"class">>, <<"selector">>, <<"new_selector">>],
             [<<"side">>, <<"author">>, <<"author_kind">>],
             workspace,
-            execute,
+            change,
             <<"`renameSelector:to:` on the class, or its metaclass with `side: class`.">>
         ),
         %% Workspace state (BT-5204): the Changes pane, flush and the workspace
@@ -290,7 +292,7 @@ ops() ->
             [],
             [<<"class">>, <<"file">>, <<"kind">>, <<"selector">>, <<"confirm_destructive">>],
             workspace,
-            execute,
+            save,
             <<
                 "Write pending ChangeLog entries to disk. At most one of `class`, `file`, "
                 "`kind` scopes it (each a non-empty String; `kind` is `new-class`, "
@@ -317,21 +319,21 @@ ops() ->
         e(<<"git-status">>, beamtalk_repl_ops_git, [], [], always, read),
         e(<<"git-diff">>, beamtalk_repl_ops_git, [<<"path">>], [], always, read),
         e(<<"git-log">>, beamtalk_repl_ops_git, [], [<<"count">>], always, read),
-        e(<<"git-stage">>, beamtalk_repl_ops_git, [<<"path">>], [], workspace, execute),
-        e(<<"git-unstage">>, beamtalk_repl_ops_git, [<<"path">>], [], workspace, execute),
+        e(<<"git-stage">>, beamtalk_repl_ops_git, [<<"path">>], [], workspace, save),
+        e(<<"git-unstage">>, beamtalk_repl_ops_git, [<<"path">>], [], workspace, save),
         e(
             <<"git-commit">>,
             beamtalk_repl_ops_git,
             [<<"message">>],
             [],
             workspace,
-            execute,
+            save,
             <<"Commit the staged index through system `git`, so hooks and signing apply.">>
         ),
-        e(<<"git-revert-file">>, beamtalk_repl_ops_git, [<<"path">>], [], workspace, execute),
+        e(<<"git-revert-file">>, beamtalk_repl_ops_git, [<<"path">>], [], workspace, save),
         %% --- Sessions ---
         e(<<"sessions">>, beamtalk_repl_ops_session, [], [], always, read),
-        e(<<"close">>, beamtalk_repl_ops_session, [], [], always, execute),
+        e(<<"close">>, beamtalk_repl_ops_session, [], [], always, change),
         e(<<"health">>, beamtalk_repl_ops_session, [], [], always, read),
         %% `cookie` is optional to the table, so `dispatch/4` does not refuse its
         %% absence as `missing_parameter`: the handler checks it, and a missing
@@ -395,7 +397,7 @@ ops() ->
             [],
             [],
             always,
-            execute,
+            change,
             <<"`ProcessNavigation system tree asDictionariesUpTo:` as `{nodes, truncated}`, at most 500 rows: every process on the node.">>
         ),
         e(
@@ -432,19 +434,19 @@ ops() ->
         ),
         e(<<"nav-symbols">>, beamtalk_repl_ops_nav_symbols, [], [<<"scope">>], always, read),
         %% --- Tracing and performance (ADR 0069) ---
-        e(<<"enable-tracing">>, beamtalk_repl_ops_perf, [], [], always, execute),
-        e(<<"disable-tracing">>, beamtalk_repl_ops_perf, [], [], always, execute),
-        e(<<"enable-stats">>, beamtalk_repl_ops_perf, [], [], always, execute),
+        e(<<"enable-tracing">>, beamtalk_repl_ops_perf, [], [], always, change),
+        e(<<"disable-tracing">>, beamtalk_repl_ops_perf, [], [], always, change),
+        e(<<"enable-stats">>, beamtalk_repl_ops_perf, [], [], always, change),
         e(
             <<"profile">>,
             beamtalk_repl_ops_perf,
             [<<"code">>],
             [<<"top">>],
             always,
-            execute,
+            change,
             <<"Evaluates `code` as `Tracing profile: [code] top: N` and answers `{value, wall_ms, methods}`, the report `Tracing profile:` builds (BT-6061).">>
         ),
-        e(<<"disable-stats">>, beamtalk_repl_ops_perf, [], [], always, execute),
+        e(<<"disable-stats">>, beamtalk_repl_ops_perf, [], [], always, change),
         e(
             <<"get-traces">>,
             beamtalk_repl_ops_perf,
@@ -475,7 +477,7 @@ ops() ->
                 <<"limit">>
             ],
             always,
-            execute,
+            save,
             <<"Exports trace events to a JSON file with optional filters.">>
         ),
         %% --- System Browser (ADR 0095) ---
@@ -600,7 +602,7 @@ capability(Op) ->
     end.
 
 -doc """
-The access class of a REPL op: `read`, `execute` or `admin`. Every entry has one
+The access class of a REPL op: `read`, `change`, `save` or `admin`. Every entry has one
 (`e/6,7` takes it), so an op cannot be added without deciding who may call it.
 LiveView's `BtAttach.Facade` is checked against this (its per-op RBAC class must
 equal the class of the wire op it dispatches), and an op the table does not name

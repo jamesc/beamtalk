@@ -1033,7 +1033,7 @@ defmodule BtAttach.Workspace do
 
   `class` is `nil` to run every loaded `TestCase` subclass (`test-all`), or a
   binary class name to run a single class (`test`). Tests compile + **evaluate**
-  user code (mutating the image), so the facade gates this op as `:execute`
+  user code (mutating the image), so the facade gates this op as `:change`
   (Owner-only) — the same gate the eval form uses. Runs through the attached
   session/facade, never a shelled-out `beamtalk test`.
 
@@ -1078,7 +1078,7 @@ defmodule BtAttach.Workspace do
   image holds only `src/` classes and the runner catalogue is empty. This op
   delegates to the shared `sync_project/2` with `include_tests=true`, compiling
   and loading the `test/` `.bt` files (mutating the image), so the facade gates
-  it `:execute` (Owner-only) — the same gate `run_tests` uses.
+  it `:change` (Owner-only) — the same gate `run_tests` uses.
 
   Returns `{:ok, %{"classes" => [binary], "errors" => [map], "summary" =>
   binary}}` (plus `"warnings" => [binary]` when the load has any, BT-5839) on
