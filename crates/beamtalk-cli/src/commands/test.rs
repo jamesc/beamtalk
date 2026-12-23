@@ -1048,15 +1048,18 @@ fn discover_packages_with_manifests(
 /// `beamtalk lint`'s stdlib fallback (`extract_stdlib_type_specs`, BT-3606).
 /// `None` for a bare directory of `.bt` files with no `beamtalk.toml` and no
 /// `stdlib/` ancestry.
-fn stdlib_target_native_registry(
+pub(super) fn stdlib_target_native_registry(
     test_files: &[Utf8PathBuf],
 ) -> Option<std::sync::Arc<NativeTypeRegistry>> {
-    test_files
+    if !test_files
         .iter()
         .any(|f| beamtalk_project::package::is_under_stdlib_dir(f.as_std_path()))
-        .then(beamtalk_package::native_type_specs::extract_stdlib_type_specs)
-        .flatten()
-        .map(std::sync::Arc::new)
+    {
+        return None;
+    }
+    let specs = beamtalk_package::native_type_specs::extract_stdlib_type_specs();
+    super::build::warn_missing_types(&specs.failures);
+    specs.registry.map(std::sync::Arc::new)
 }
 
 /// Recompute the analysis inputs that read compiled native/hex-dep output

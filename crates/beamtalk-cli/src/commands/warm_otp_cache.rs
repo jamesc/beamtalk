@@ -65,19 +65,18 @@ pub fn run() -> Result<()> {
     let local_cache_dir = Utf8PathBuf::from_path_buf(local_cache_tempdir.path().to_path_buf())
         .map_err(|path| miette::miette!("Non-UTF-8 temp directory path: {}", path.display()))?;
 
-    match extract_type_specs(&local_cache_dir, &[]) {
-        Some(registry) => {
-            outln!(
-                "OTP type-spec cache warm: {} modules, {} functions",
-                registry.module_count(),
-                registry.function_count()
-            );
-        }
-        None => {
-            outln!(
-                "OTP type-spec cache not warmed (Beamtalk runtime not built yet, or no OTP .beam files found)"
-            );
-        }
+    let specs = extract_type_specs(&local_cache_dir, &[]);
+    if let Some(registry) = specs.registry {
+        outln!(
+            "OTP type-spec cache warm: {} modules, {} functions",
+            registry.module_count(),
+            registry.function_count()
+        );
+    } else {
+        outln!(
+            "OTP type-spec cache not warmed: {}",
+            specs.failures.join("; ")
+        );
     }
 
     Ok(())

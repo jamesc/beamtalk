@@ -365,6 +365,9 @@ pub(in crate::server) struct LoadedTypeCache {
     roots: HashSet<PathBuf>,
     registry: beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry,
     known_erlang_modules: beamtalk_core::ffi_type_specs::KnownErlangModules,
+    /// What the user was told about missing types, so that a retry that fails
+    /// in the same way is silent.
+    announced: HashSet<String>,
 }
 
 #[tower_lsp::async_trait]

@@ -507,17 +507,15 @@ impl Backend {
     /// a file in the Nth package root under a parent folder therefore
     /// extracts that root alone (and may spawn at most one build-worker
     /// node), not all N — as long as extraction succeeds. Callers may still
-    /// pass every known root. A root is marked loaded only once
-    /// `extract_type_specs` returned specs for it: a root whose extraction
-    /// returned `None` (e.g. opened before the runtime was built) or whose
+    /// pass every known root. A root is marked loaded only once all its types
+    /// were read: one with a failure (e.g. opened before the runtime was
+    /// built, which the user is told) or whose
     /// extraction task failed is retried on the next call, as the
     /// pre-incremental full re-extraction used to do. So while extraction
     /// keeps failing for a machine-wide reason (no OTP type data, a build
     /// worker that won't start), each new-root load re-attempts every root
     /// that has not yet succeeded, which can spawn one node per such root.
     pub(in crate::server) async fn load_type_cache(&self, roots: &[PathBuf]) {
-        use beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry;
-
         let pending: Vec<PathBuf> = {
             let cache = self.type_cache.lock_recover();
             let mut seen = HashSet::new();
@@ -541,43 +539,13 @@ impl Backend {
         let outcome_override: Option<bool> = None;
 
         let pending_owned = pending.clone();
-        let Ok((registry, known_erlang_modules, test_helpers, extracted)) =
-            tokio::task::spawn_blocking(move || {
-                let mut registry = NativeTypeRegistry::new();
-                let mut known_erlang_modules =
-                    beamtalk_core::ffi_type_specs::KnownErlangModules::default();
-                // BT-5251: per-root `native/test/` helpers, for test files only
-                // (loaded once per session, like the set above: helpers added
-                // later need an LSP restart).
-                let mut test_helpers = Vec::new();
-                // Roots whose specs were extracted; only these are marked loaded.
-                let mut extracted = Vec::new();
-                for root_path in &pending_owned {
-                    let Ok(root) = Utf8PathBuf::from_path_buf(root_path.clone()) else {
-                        // A non-UTF-8 root can never be extracted; don't retry it.
-                        extracted.push(root_path.clone());
-                        continue;
-                    };
-                    let root_registry = root_type_registry(&root, outcome_override);
-                    if let Some(root_registry) = root_registry {
-                        registry.merge(root_registry);
-                        extracted.push(root_path.clone());
-                    }
-                    // BT-4022: project-known Erlang modules for the
-                    // `unresolved_ffi` check — same per-root walk, unioned
-                    // across roots (a whole-session simplification, like
-                    // `set_native_types` below — modules added by a later
-                    // `beamtalk build` need an LSP restart).
-                    known_erlang_modules.extend(
-                        &beamtalk_core::ffi_type_specs::collect_known_erlang_modules(&root),
-                    );
-                    test_helpers.push((
-                        root.clone(),
-                        beamtalk_core::ffi_type_specs::collect_project_test_helper_modules(&root),
-                    ));
-                }
-                (registry, known_erlang_modules, test_helpers, extracted)
-            })
+        let Ok(RootTypes {
+            registry,
+            known_erlang_modules,
+            test_helpers,
+            extracted,
+            failures,
+        }) = tokio::task::spawn_blocking(move || RootTypes::of(&pending_owned, outcome_override))
             .await
         else {
             tracing::warn!(
@@ -586,6 +554,7 @@ impl Backend {
             );
             return;
         };
+        self.announce_missing_types(failures).await;
 
         {
             let mut svc = self.service.write_recover();
@@ -1489,8 +1458,8 @@ impl Backend {
     pub(in crate::server) async fn load_stdlib_file_registry(&self, path: &Utf8PathBuf) {
         let in_package = beamtalk_project::package::find_package_root(path.as_std_path()).is_some();
         let file = path.clone();
-        let registry = if in_package {
-            None
+        let resolved = if in_package {
+            beamtalk_package::ffi_type_registry::ResolvedTypeRegistry::default()
         } else {
             tokio::task::spawn_blocking(move || {
                 beamtalk_package::ffi_type_registry::lint_type_registry(
@@ -1498,13 +1467,36 @@ impl Backend {
                     std::slice::from_ref(&file),
                     &[],
                 )
-                .registry
             })
             .await
-            .unwrap_or(None)
+            .unwrap_or_default()
         };
+        self.announce_missing_types(resolved.failures).await;
         let mut svc = self.service.write_recover();
-        svc.set_file_native_types(path, registry);
+        svc.set_file_native_types(path, resolved.registry);
+    }
+
+    /// Tells the user which types are missing: the diagnostics shown without
+    /// them can be wrong. The same text is shown once per session.
+    async fn announce_missing_types(&self, mut failures: Vec<String>) {
+        failures.sort();
+        failures.dedup();
+        let Some(message) = beamtalk_core::ffi_type_specs::missing_types_message(&failures) else {
+            return;
+        };
+        if self
+            .type_cache
+            .lock_recover()
+            .announced
+            .insert(message.clone())
+        {
+            self.client
+                .show_message(
+                    tower_lsp::lsp_types::MessageType::WARNING,
+                    format!("Beamtalk: {message}"),
+                )
+                .await;
+        }
     }
 
     /// Publishes diagnostics for an open document (see
@@ -1514,34 +1506,100 @@ impl Backend {
     }
 }
 
+/// What a type-cache load reads for the package roots it walks.
+struct RootTypes {
+    registry: beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry,
+    known_erlang_modules: beamtalk_core::ffi_type_specs::KnownErlangModules,
+    /// Each root's `native/test/` helper modules.
+    test_helpers: Vec<(Utf8PathBuf, HashSet<String>)>,
+    /// The roots that need no retry.
+    extracted: Vec<PathBuf>,
+    /// The types that are missing, over all roots.
+    failures: Vec<String>,
+}
+
+impl RootTypes {
+    fn of(roots: &[PathBuf], outcome_override: Option<bool>) -> Self {
+        use beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry;
+
+        let mut registry = NativeTypeRegistry::new();
+        let mut known_erlang_modules = beamtalk_core::ffi_type_specs::KnownErlangModules::default();
+        // BT-5251: per-root `native/test/` helpers, for test files only
+        // (loaded once per session, like the set above: helpers added
+        // later need an LSP restart).
+        let mut test_helpers = Vec::new();
+        // Roots whose specs were extracted; only these are marked loaded.
+        let mut extracted = Vec::new();
+        let mut failures = Vec::new();
+        for root_path in roots {
+            let Ok(root) = Utf8PathBuf::from_path_buf(root_path.clone()) else {
+                // A non-UTF-8 root can never be extracted; don't retry it.
+                extracted.push(root_path.clone());
+                continue;
+            };
+            let resolved = root_type_registry(&root, outcome_override);
+            if resolved.failures.is_empty() {
+                extracted.push(root_path.clone());
+            }
+            if let Some(root_registry) = resolved.registry {
+                registry.merge(root_registry);
+            }
+            failures.extend(resolved.failures);
+            // BT-4022: project-known Erlang modules for the
+            // `unresolved_ffi` check — same per-root walk, unioned
+            // across roots (a whole-session simplification, like
+            // `set_native_types` below — modules added by a later
+            // `beamtalk build` need an LSP restart).
+            known_erlang_modules
+                .extend(&beamtalk_core::ffi_type_specs::collect_known_erlang_modules(&root));
+            test_helpers.push((
+                root.clone(),
+                beamtalk_core::ffi_type_specs::collect_project_test_helper_modules(&root),
+            ));
+        }
+        RootTypes {
+            registry,
+            known_erlang_modules,
+            test_helpers,
+            extracted,
+            failures,
+        }
+    }
+}
+
 /// The FFI type registry for the package at `root`: the one `beamtalk lint`
 /// and MCP build (BT-4777) — auto-extracted specs, then the distribution,
 /// dependency and project stub tiers on top
 /// ([`beamtalk_package::ffi_type_registry::resolve_package_type_registry`]).
-/// `None` when the specs could not be extracted, even if stubs exist, so the
-/// root is retried on the next load. `outcome_override` is the test hook
-/// standing in for extraction.
+/// The root is loaded again on the next load while it has `failures`.
+/// `outcome_override` is the test hook standing in for extraction.
 fn root_type_registry(
     root: &Utf8PathBuf,
     outcome_override: Option<bool>,
-) -> Option<beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry> {
+) -> beamtalk_package::ffi_type_registry::ResolvedTypeRegistry {
+    use beamtalk_core::ffi_type_specs::ExtractedTypeSpecs;
     use beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry;
 
-    let auto_extract = match outcome_override {
-        Some(true) => Some(NativeTypeRegistry::new()),
-        Some(false) => None,
+    let extracted = match outcome_override {
+        Some(true) => ExtractedTypeSpecs {
+            registry: Some(NativeTypeRegistry::new()),
+            failures: Vec::new(),
+        },
+        Some(false) => ExtractedTypeSpecs {
+            registry: None,
+            failures: vec!["Erlang/OTP: test".to_string()],
+        },
         None => beamtalk_package::native_type_specs::extract_project_type_specs(
             &beamtalk_core::build_layout::BuildLayout::new(root),
         ),
-    }?;
+    };
     let dependency_stubs =
         beamtalk_package::dependency_classes::dependency_layout(root).stub_dirs();
     beamtalk_package::ffi_type_registry::resolve_package_type_registry(
         root,
-        Some(auto_extract),
+        extracted,
         &dependency_stubs,
     )
-    .registry
 }
 
 /// Clears `preload_in_progress` when dropped, so a panic (caught by

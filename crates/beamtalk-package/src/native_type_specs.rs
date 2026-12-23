@@ -26,6 +26,7 @@ pub use beamtalk_core::ffi_type_specs::{
 };
 
 use beamtalk_core::build_layout::BuildLayout;
+use beamtalk_core::ffi_type_specs::ExtractedTypeSpecs;
 use beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry;
 use camino::Utf8PathBuf;
 
@@ -40,7 +41,7 @@ use camino::Utf8PathBuf;
 ///
 /// Non-fatal: if spec extraction fails (e.g., runtime not compiled), returns
 /// `None` rather than erroring — callers fall back to untyped FFI checking.
-pub fn extract_project_type_specs(layout: &BuildLayout) -> Option<NativeTypeRegistry> {
+pub fn extract_project_type_specs(layout: &BuildLayout) -> ExtractedTypeSpecs {
     extract_specs_with(layout, false)
 }
 
@@ -49,11 +50,11 @@ pub fn extract_project_type_specs(layout: &BuildLayout) -> Option<NativeTypeRegi
 /// registry `beamtalk test` types a package's `.bt` tests against, so a test's
 /// FFI call into its own helper module is typed like one into `native/`.
 #[must_use]
-pub fn extract_project_test_type_specs(layout: &BuildLayout) -> Option<NativeTypeRegistry> {
+pub fn extract_project_test_type_specs(layout: &BuildLayout) -> ExtractedTypeSpecs {
     extract_specs_with(layout, true)
 }
 
-fn extract_specs_with(layout: &BuildLayout, test_helpers: bool) -> Option<NativeTypeRegistry> {
+fn extract_specs_with(layout: &BuildLayout, test_helpers: bool) -> ExtractedTypeSpecs {
     let mut ebin_dirs =
         beamtalk_core::ffi_type_specs::collect_project_dependency_ebin_dirs(layout.project_root());
     if test_helpers
@@ -69,25 +70,27 @@ fn extract_specs_with(layout: &BuildLayout, test_helpers: bool) -> Option<Native
 /// (the same source package builds use, BT-6409) plus the runtime's.
 ///
 /// Discovers `.beam` files from the runtime and stdlib Erlang ebin directories
-/// and extracts their `-spec` attributes. Returns `None` if no specs could be
-/// extracted (e.g., runtime not yet compiled).
+/// and extracts their `-spec` attributes. What could not be read (e.g. the
+/// runtime is not compiled) is in the result's `failures`.
 ///
 /// The registry `beamtalk build-stdlib` types the stdlib against, and the
 /// fallback `beamtalk lint` and MCP `lint` use for a `stdlib/src` target,
 /// which has no `beamtalk.toml` (BT-4643).
 #[must_use]
-pub fn extract_stdlib_type_specs() -> Option<NativeTypeRegistry> {
+pub fn extract_stdlib_type_specs() -> ExtractedTypeSpecs {
     use beamtalk_core::ffi_type_specs as repl_startup;
 
     // Use the same runtime discovery as the build worker so paths stay in sync
     // with the runtime layout (dev vs installed).
-    let (runtime_dir, layout): (std::path::PathBuf, _) =
-        if let Ok(result) = repl_startup::find_runtime_dir_with_layout() {
-            result
-        } else {
-            tracing::debug!("Runtime not found — skipping FFI type spec extraction");
-            return None;
-        };
+    let (runtime_dir, layout) = match repl_startup::find_runtime_dir_with_layout() {
+        Ok(found) => found,
+        Err(e) => {
+            return ExtractedTypeSpecs {
+                registry: None,
+                failures: vec![format!("the Beamtalk runtime: {e}")],
+            };
+        }
+    };
     let paths = repl_startup::beam_paths_for_layout(&runtime_dir, layout);
 
     // Collect ebin directories that contain Erlang FFI modules with -spec attributes.
@@ -115,34 +118,35 @@ pub fn extract_stdlib_type_specs() -> Option<NativeTypeRegistry> {
     let cache_dir: Utf8PathBuf = Utf8PathBuf::from_path_buf(runtime_dir.clone())
         .unwrap_or_else(|p| Utf8PathBuf::from(p.to_string_lossy().as_ref()));
     let cache_dir = BuildLayout::new(cache_dir).type_cache_dir();
-    let otp_base = repl_startup::extract_type_specs(&cache_dir, &[]);
+    let ExtractedTypeSpecs {
+        registry: otp_base,
+        mut failures,
+    } = repl_startup::extract_type_specs(&cache_dir, &[]);
 
     let beam_files = discover_dependency_beam_files(&ebin_dirs);
-    if beam_files.is_empty() && otp_base.is_none() {
-        tracing::debug!("No runtime or OTP .beam files found for stdlib FFI type specs");
-        return None;
+    if beam_files.is_empty() {
+        failures.push(format!(
+            "the Beamtalk runtime: no .beam files under {}",
+            runtime_dir.display()
+        ));
     }
-
-    match extract_beam_specs(&beam_files, &cache_dir) {
-        Ok(mut runtime_registry) => {
-            // Runtime `beamtalk_*` specs are first-party: they may prove
-            // direct FFI calls (BT-4507).
-            runtime_registry.trust_all_modules();
-            // OTP first, as in `extract_type_specs`: earlier wins on collision.
-            let mut registry = otp_base.unwrap_or_default();
-            registry.merge(runtime_registry);
-            if registry.module_count() > 0 {
-                tracing::info!(
-                    modules = registry.module_count(),
-                    functions = registry.function_count(),
-                    "Extracted FFI type specs for stdlib build"
-                );
-            }
-            Some(registry)
-        }
-        Err(e) => {
-            tracing::debug!("Failed to extract type specs for stdlib build: {e}");
-            None
-        }
+    let mut runtime_registry = extract_beam_specs(&beam_files, &cache_dir).unwrap_or_else(|e| {
+        failures.push(format!("the Beamtalk runtime: {e}"));
+        NativeTypeRegistry::new()
+    });
+    // Runtime `beamtalk_*` specs are first-party: they may prove direct FFI
+    // calls (BT-4507).
+    runtime_registry.trust_all_modules();
+    // OTP first, as in `extract_type_specs`: earlier wins on collision.
+    let mut registry = otp_base.unwrap_or_default();
+    registry.merge(runtime_registry);
+    tracing::info!(
+        modules = registry.module_count(),
+        functions = registry.function_count(),
+        "Extracted FFI type specs for stdlib build"
+    );
+    ExtractedTypeSpecs {
+        registry: (registry.module_count() > 0).then_some(registry),
+        failures,
     }
 }
