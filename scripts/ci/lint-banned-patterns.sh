@@ -54,6 +54,9 @@ PATTERNS=(
   "str-type-param|rust|crates/beamtalk-core/src/semantic_analysis/type_checker/validation crates/beamtalk-core/src/semantic_analysis/type_checker/inference crates/beamtalk-core/src/semantic_analysis/type_checker/shape_assignability.rs crates/beamtalk-core/src/semantic_analysis/trait_expansion.rs crates/beamtalk-core/src/semantic_analysis/protocol_registry.rs|([(,]%OR%[[:space:]]{4})[[:space:]]*(type_name%OR%type_text%OR%type_str%OR%declared_type%OR%declared_ty%OR%value_type%OR%value_ty%OR%expected_type%OR%actual_type%OR%expected_ty%OR%actual_ty%OR%param_type%OR%arg_type)[[:space:]]*:[[:space:]]*&[[:space:]]*(str%OR%EcoString)\b|take the structured type (InferredType, or DeclaredType before the boundary) and read its variant: a type judged from its text re-parses what the parser already read (ADR 0161). A parameter that is a class name for a method lookup is named *_class and comes from InferredType::selector_class()"
   "text-test-on-type-name|rust|crates/beamtalk-core/src/semantic_analysis/type_checker/validation crates/beamtalk-core/src/semantic_analysis/type_checker/inference crates/beamtalk-core/src/semantic_analysis/type_checker/shape_assignability.rs crates/beamtalk-core/src/semantic_analysis/trait_expansion.rs crates/beamtalk-core/src/semantic_analysis/protocol_registry.rs|\.(contains\('[%OR%]'\)%OR%starts_with\('#'\)%OR%starts_with\(\"#\"\))|match the type: a union is InferredType::Union / DeclaredType::Union, a symbol singleton is InferredType::Singleton / DeclaredType::Singleton, not a '|' or '#' in a name (ADR 0161)"
   "raw-term-text|erl-src-join|runtime/apps|chars_to_binary\\([[:space:]]*io_lib:format\\([[:space:]]*\"[^\"]*~[0-9]*t?[pPwW]|beamtalk_error:format_text/2 or term_text/1 (BT-6812): a quoted term may hold a value with a secret field, which these redact"
+  "latin1-format|erl-src|runtime/apps|~[-0-9.*]*s|~ts: ~s raises badarg on a list or atom with a character above U+00FF and garbles a UTF-8 binary. For plain ASCII data ~ts prints the same, so there is no reason to keep ~s"
+  "latin1-format-rust|rust|crates|(io%OR%io_lib):(format%OR%fwrite)\(.*~[-0-9.*]*s|~ts in the Erlang text the CLI runs or generates: ~s raises badarg on a list or atom with a character above U+00FF and garbles a UTF-8 binary"
+  "bytes-of-chars|erl-src-join|runtime/apps|(iolist%OR%list)_to_binary\([[:space:]]*io_lib:format\([[:space:]]*\"[^\"]*~[-0-9.*]*t|beamtalk_error:chars_to_binary/1 or format_text/2: ~ts and ~tp give code points, and iolist_to_binary raises badarg on one above U+00FF and writes one below it as a Latin-1 byte"
   "try-stop|erl|runtime/apps|try[[:space:]]+gen_server:stop|beamtalk_test_proc:stop/1 or beamtalk_test_class:stop/1"
 )
 
@@ -141,6 +144,12 @@ self_test() {
   # raw-term-text (erl-src-join): the one-line and the split call are flagged, a `~ts` text is not.
   out="$(printf '%s\0' scripts/ci/fixtures/banned-patterns/raw-term-text.erl | match_lines erl-src-join 'chars_to_binary\([[:space:]]*io_lib:format\([[:space:]]*"[^"]*~[0-9]*t?[pPwW]')"
   [[ "$(grep -c . <<<"$out")" -eq 2 ]] || { echo "❌ raw-term-text must flag exactly the 2 calls that write a term:"; echo "$out"; fail=1; }
+  # latin1-format (erl-src): each spelling of `~s` with a width is flagged; `~ts` and a comment are not.
+  out="$(printf '%s\0' scripts/ci/fixtures/banned-patterns/latin1-format.erl | match_lines erl-src '~[-0-9.*]*s')"
+  [[ "$(grep -c . <<<"$out")" -eq 3 ]] || { echo "❌ latin1-format must flag exactly the 3 calls with a ~s:"; echo "$out"; fail=1; }
+  # bytes-of-chars (erl-src-join): the one-line and the split call are flagged, an ASCII-only format is not.
+  out="$(printf '%s\0' scripts/ci/fixtures/banned-patterns/bytes-of-chars.erl | match_lines erl-src-join '(iolist|list)_to_binary\([[:space:]]*io_lib:format\([[:space:]]*"[^"]*~[-0-9.*]*t')"
+  [[ "$(grep -c . <<<"$out")" -eq 2 ]] || { echo "❌ bytes-of-chars must flag exactly the 2 calls that format code points:"; echo "$out"; fail=1; }
   # Test-region and comment filtering for Rust scopes.
   out="$(printf '%s\0' scripts/ci/fixtures/banned-patterns/send-literal-in-test-mod.rs scripts/ci/fixtures/banned-patterns/send-literal-in-test-mod-attrs.rs | match_lines rust "'beamtalk_message_dispatch':'send'\\(")"
   [[ -z "$out" ]] || { echo "❌ test-module / comment lines were not skipped:"; echo "$out"; fail=1; }
