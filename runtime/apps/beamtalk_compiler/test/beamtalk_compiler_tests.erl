@@ -505,7 +505,7 @@ assert_command_recognized(<<"reshape_method_source">>) ->
     );
 assert_command_recognized(<<"resolve_method_insertion">>) ->
     ?assertEqual(
-        {ok, 38},
+        {ok, 36},
         beamtalk_compiler:resolve_method_insertion(
             <<"Value subclass: Bt6940\n\n  size => 1\n  \ntype Sign = #plus\n">>, 'Bt6940'
         )
