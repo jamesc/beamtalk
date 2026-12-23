@@ -157,8 +157,8 @@ sealed typed Value subclass: ChangeLog
   /// while it is active neither can an earlier change to the class itself, such
   /// as its creation.
   ///
-  /// Only the first emits a new ChangeEntry. The original entry stays in
-  /// `allEntries`, so the audit history is intact.
+  /// Only re-installing a method's prior body emits a new ChangeEntry. The
+  /// original entry stays in `allEntries`, so the audit history is intact.
   ///
   /// Raises a structured error for a `#'class-def'` entry, when the target has
   /// no active entry (a flushed change is undone with git), when the prior source
