@@ -111,7 +111,7 @@ manifest: the class's `beamtalk_release_shapes:class_shape_entry/1`, or
 -spec project_class_shape_entry(atom()) -> beamtalk_release_shapes:shape_entry() | undefined.
 project_class_shape_entry(ClassName) ->
     case
-        beamtalk_class_registry:whereis_class(ClassName) =/= undefined andalso
+        beamtalk_class_registry:class_exists(ClassName) andalso
             beamtalk_class_metadata:lookup_module(ClassName)
     of
         {ok, Module} ->

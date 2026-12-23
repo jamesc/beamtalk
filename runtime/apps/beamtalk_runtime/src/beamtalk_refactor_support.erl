@@ -12,7 +12,7 @@ Leaf module: depends on nothing in `beamtalk_behaviour_intrinsics`,
 `beamtalk_class_refactor` or `beamtalk_selector_refactor`, all of which call
 into it. It holds only what two or more of those modules need:
 
-* reentrancy guards: `refuse_in_own_class_process/2`,
+* reentrancy guards: `refuse_in_own_constructor/2`,
   `require_class_responsive/3` (BT-4262, BT-4290);
 * capability guards: `require_class_capability/3`,
   `require_method_capability/3`;
@@ -54,15 +54,12 @@ verbatim.
 
 -export([
     site_classes/2,
-    refuse_in_own_class_process/2,
     refuse_in_own_constructor/2,
     raise_class_not_found/1,
     class_not_found_error/1,
     current_name_and_module/1,
     argument_class/1,
-    argument_class_pid/1,
     current_class/1,
-    current_class_pid/1,
     require_class_responsive/3,
     require_class_capability/3,
     require_method_capability/3,
@@ -96,21 +93,8 @@ verbatim.
     invalid_new_name_error/4
 ]).
 
-%% BT-4262: a primitive that changes the receiving class has to message it
-%% (or stop it) to do so, which cannot happen from inside that class's own
-%% process. Refuse up front, with the structured `dispatch_error` every other
-%% send back to the running class raises, before any side effect: otherwise
-%% `removeFromSystem` would stop the class's actors and only then fail on
-%% `gen_server:stop/1`. A class method runs in its caller (ADR 0142), so only
-%% code that the class process itself runs gets here.
--spec refuse_in_own_class_process(pid(), atom()) -> ok.
-refuse_in_own_class_process(ClassPid, Selector) when ClassPid =:= self() ->
-    beamtalk_class_dispatch:handle_class_self_call(Selector);
-refuse_in_own_class_process(_ClassPid, _Selector) ->
-    ok.
-
-%% The same for a constructor that runs in its class's constructor owner (ADR 0167 §4), for an
-%% operation that stops the owner and would wait for itself.
+%% A constructor that runs in its class's constructor owner (ADR 0167 §4) cannot make an edit
+%% that stops the owner: it would wait for itself. Refused up front, before any side effect.
 -spec refuse_in_own_constructor(atom(), atom()) -> ok.
 refuse_in_own_constructor(ClassName, Selector) ->
     case beamtalk_constructor_owner:is_owner_of(ClassName) of
@@ -135,7 +119,7 @@ raise_class_not_found(ClassName) ->
 -spec class_not_found_error(atom()) -> #beamtalk_error{}.
 class_not_found_error(ClassName) ->
     beamtalk_error:with_message(
-        beamtalk_class_dispatch_recovery:no_class_error(ClassName, undefined),
+        beamtalk_class_dispatch:no_class_error(ClassName, undefined),
         iolist_to_binary([<<"Class not found: '">>, atom_to_binary(ClassName, utf8), <<"'">>])
     ).
 
@@ -150,16 +134,6 @@ argument_class(ClassObject) ->
         not_found -> raise_class_not_found(ClassName)
     end.
 
-%% The pid of the class a class object given as an argument names, by the rule of
-%% `argument_class/1`.
--spec argument_class_pid(beamtalk_class_object:t()) -> pid().
-argument_class_pid(ClassObject) ->
-    ClassName = beamtalk_class_object:name(ClassObject),
-    case beamtalk_class_registry:ensure_class(ClassName) of
-        undefined -> raise_class_not_found(ClassName);
-        ClassPid -> ClassPid
-    end.
-
 %% The name and the module of the class that the receiver of a send under way stands for now,
 %% from its row: what an FFI shim behind a class-side message works on. The send found the class
 %% by its name, so a rename since is followed. `class_not_found` when none holds the name.
@@ -171,31 +145,21 @@ current_name_and_module(Self) ->
         not_found -> raise_class_not_found(ClassName)
     end.
 
-%% The pid of the class a class object stands for now (BT-6443, BT-6479): its name resolved
-%% through a rename (`beamtalk_class_object:current_name/1`), then `ensure_class/1`.
-%% `class_not_found` when none holds it: an edit to a class that is not there fails
-%% loudly. The held pid of the object is never used.
--spec current_class_pid(beamtalk_class_object:t()) -> pid().
-current_class_pid(Self) ->
-    {_ClassName, ClassPid} = current_class(Self),
-    ClassPid.
-
-%% The name and the pid of the class a class object stands for now (BT-6486): resolved
-%% once, so an edit that needs both acts on one class. Resolving the name and then the pid in
-%% two steps can name one class and act on another when a rename lands between them. An edit
-%% takes the pair from here and never asks for either again. `class_not_found` when none holds
-%% the name.
--spec current_class(beamtalk_class_object:t()) -> {atom(), pid()}.
+%% The name of the class a class object stands for now (BT-6443, BT-6479): its name resolved
+%% through a rename (`beamtalk_class_object:current_name/1`). An edit takes the name from here
+%% once and never resolves it again. `class_not_found` when no class holds it: an edit to a
+%% class that is not there fails loudly.
+-spec current_class(beamtalk_class_object:t()) -> atom().
 current_class(Self) ->
     ClassName = beamtalk_class_object:current_name(Self),
-    case beamtalk_class_registry:ensure_class(ClassName) of
-        undefined -> raise_class_not_found(ClassName);
-        ClassPid -> {ClassName, ClassPid}
+    case beamtalk_class_registry:class_exists(ClassName) of
+        true -> ClassName;
+        false -> raise_class_not_found(ClassName)
     end.
 
 %% BT-4290: `removeFromSystem` and `renameTo:` end in `gen_server:stop/1`,
 %% whose timeout is `infinity`. When the class process is itself blocked
-%% waiting on the caller, which `refuse_in_own_class_process/2` cannot see
+%% waiting on the caller
 %% (a block from one of its class methods, run by another class or actor
 %% while the class waits on it, sends to it), the stop never returns. A
 %% process blocked in `gen_server:call/3` sits in `gen:do_call/4` and
