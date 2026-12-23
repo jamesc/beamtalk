@@ -1033,15 +1033,12 @@ doAllRegisteredOn(_Self, NodeArg) ->
 
 -spec class_self_to_name_and_module(term()) ->
     {ok, atom(), module()} | {error, #beamtalk_error{}}.
-class_self_to_name_and_module({?BT_CLASS_OBJECT_TAG, _Name, ClassPid}) when
-    is_pid(ClassPid)
-->
-    try
-        ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
-        Module = beamtalk_object_class:module_name_safe(ClassPid),
-        {ok, ClassName, Module}
-    catch
-        exit:_ ->
+class_self_to_name_and_module(ClassSelf) when ?IS_CLASS_OBJECT(ClassSelf) ->
+    ClassName = beamtalk_class_object:current_name(ClassSelf),
+    case beamtalk_class_metadata:lookup_module(ClassName) of
+        {ok, Module} ->
+            {ok, ClassName, Module};
+        not_found ->
             {error,
                 beamtalk_error:with_hint(
                     beamtalk_error:new(type_error, 'Actor'),

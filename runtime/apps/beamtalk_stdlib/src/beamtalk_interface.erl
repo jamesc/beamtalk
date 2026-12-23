@@ -63,8 +63,8 @@ Called via `(Erlang beamtalk_interface) allClasses`.
 -spec allClasses() -> [beamtalk_class_object:class_object()].
 allClasses() ->
     [
-        beamtalk_class_object:new(Name, Pid)
-     || {Name, _Mod, Pid} <- beamtalk_class_registry:live_class_entries()
+        beamtalk_class_object:new(Name)
+     || {Name, _Mod, _Pid} <- beamtalk_class_registry:live_class_entries()
     ].
 
 -doc """
@@ -293,7 +293,7 @@ explanation.
 class_object_for_pid(ClassName, Pid) ->
     try beamtalk_object_class:module_name_safe(Pid) of
         _ModuleName ->
-            beamtalk_class_object:new(ClassName, Pid)
+            beamtalk_class_object:new(ClassName)
     catch
         exit:{noproc, _} -> nil;
         exit:{timeout, _} -> nil;
@@ -313,7 +313,7 @@ name is not a metaclass name or names no live class.
 otherwise return nil for it. The name is decoded by
 `beamtalk_class_registry:class_side_key_parse/1`, the one reader of the display
 convention, the base class is resolved, and its metaclass object is returned
-(`beamtalk_class_object:new_meta/2`, structurally identical to
+(`beamtalk_class_object:new_meta/1`, structurally identical to
 `beamtalk_behaviour_intrinsics:classClass/1`, ADR 0036, so `==` against
 `Foo class` holds).
 
@@ -326,7 +326,7 @@ resolve_metaclass_tag(Tag) ->
         {BaseClass, true} ->
             case beamtalk_class_registry:ensure_class(BaseClass) of
                 undefined -> nil;
-                Pid when is_pid(Pid) -> beamtalk_class_object:new_meta(BaseClass, Pid)
+                Pid when is_pid(Pid) -> beamtalk_class_object:new_meta(BaseClass)
             end;
         _ ->
             nil
@@ -336,7 +336,8 @@ resolve_metaclass_tag(Tag) ->
 -spec handle_help(term()) -> binary() | {error, #beamtalk_error{}}.
 %% BT-6184: `Beamtalk help: Counter class` receives the metaclass object, and
 %% answers the class-side protocol (`:help Counter class`).
-handle_help({?BT_METACLASS_OBJECT_TAG, ClassName, _Pid}) when is_atom(ClassName) ->
+handle_help(Meta) when ?IS_METACLASS_OBJECT(Meta) ->
+    ClassName = beamtalk_class_object:current_name(Meta),
     case beamtalk_class_registry:ensure_class(ClassName) of
         undefined ->
             {error, make_class_not_found_error(ClassName)};
@@ -383,9 +384,8 @@ If none match, returns method_not_found.
 -spec handle_help_selector(term(), atom()) -> binary() | {error, #beamtalk_error{}}.
 %% BT-6184: `Beamtalk help: Counter class selector: #sel` — class side only, so
 %% an instance method of the same name is never reported for `Counter class`.
-handle_help_selector({?BT_METACLASS_OBJECT_TAG, ClassName, _Pid}, SelectorArg) when
-    is_atom(ClassName)
-->
+handle_help_selector(Meta, SelectorArg) when ?IS_METACLASS_OBJECT(Meta) ->
+    ClassName = beamtalk_class_object:current_name(Meta),
     case beamtalk_class_registry:ensure_class(ClassName) of
         undefined ->
             {error, make_class_not_found_error(ClassName)};
@@ -506,22 +506,9 @@ handle_metaclass_help_selector(SelectorAtom) ->
 
 -doc "Resolve a class argument to an atom class name.".
 -spec resolve_class_name(term()) -> {ok, atom()} | {error, #beamtalk_error{}}.
-resolve_class_name({?BT_CLASS_OBJECT_TAG, _Name, ClassPid}) when is_pid(ClassPid) ->
-    %% BT-3832: deliberately the blocking `class_name/1`, not `class_name_safe/1`
-    %% -- the `noproc`/`timeout` exits it raises are how this reports a dead or
-    %% unresponsive class below, and `class_name_safe/1`'s retained reverse
-    %% index would resolve a stale name for a killed class instead.
-    try
-        Name = beamtalk_object_class:class_name(ClassPid),
-        {ok, Name}
-    catch
-        exit:{noproc, _} ->
-            Error0 = beamtalk_error:new(class_not_found, 'Beamtalk'),
-            {error, beamtalk_error:with_message(Error0, <<"Class process no longer alive">>)};
-        exit:{timeout, _} ->
-            Error0 = beamtalk_error:new(class_not_found, 'Beamtalk'),
-            {error, beamtalk_error:with_message(Error0, <<"Class process not responding">>)}
-    end;
+resolve_class_name(Class) when ?IS_CLASS_OBJECT(Class) ->
+    %% The callers resolve the name and report a class that is not there.
+    {ok, beamtalk_class_object:current_name(Class)};
 resolve_class_name(Name) when is_atom(Name) ->
     {ok, Name};
 resolve_class_name({beamtalk_string, Name}) when is_binary(Name) ->

@@ -681,7 +681,8 @@ child_handles_beamtalk_actor_child_has_live_handle_test() ->
         %% The pid is the textual form, and a live drillable handle is minted.
         ?assert(is_binary(maps:get(<<"pid">>, Row))),
         Handle = maps:get(<<"handle">>, Row),
-        ?assertMatch({beamtalk_object, ClassName, _Mod, _Pid}, Handle),
+        {ok, Module} = beamtalk_class_metadata:lookup_module(ClassName),
+        ?assertMatch({beamtalk_object, ClassName, Module, _Pid}, Handle),
         {beamtalk_object, _, _, HandlePid} = Handle,
         ?assert(is_pid(HandlePid))
     after

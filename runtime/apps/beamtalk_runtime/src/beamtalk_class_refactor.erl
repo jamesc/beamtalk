@@ -360,7 +360,7 @@ removal_target(Self) ->
 class_target(Self) ->
     Side =
         case Self of
-            {?BT_METACLASS_OBJECT_TAG, _, _} -> class;
+            _ when ?IS_METACLASS_OBJECT(Self) -> class;
             _ -> instance
         end,
     {ClassName, ClassPid} = beamtalk_refactor_support:current_class(Self),

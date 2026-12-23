@@ -3362,15 +3362,12 @@ fn test_builtin_class_literal_bakes_pinned_module() {
         .generate_class_reference("String")
         .to_pretty_string();
     let shape = regex::Regex::new(
-        r"(?s)case call 'erlang':'whereis'\('beamtalk_class_String'\) of\s*<'undefined'> when 'true' -> .*'class_not_found', 'String'.*<([\w@]+)> when 'true' -> \{'\$beamtalk_class', 'String', ([\w@]+)\}\s*end",
+        r"(?s)case call 'erlang':'whereis'\('beamtalk_class_String'\) of\s*<'undefined'> when 'true' -> .*'class_not_found', 'String'.*<[\w@]+> when 'true' -> \{'\$beamtalk_class', 'String'\}\s*end",
     )
     .unwrap();
-    let caps = shape
-        .captures(&output)
-        .unwrap_or_else(|| panic!("unexpected String literal shape. Got:\n{output}"));
-    assert_eq!(
-        &caps[1], &caps[2],
-        "the class object carries the looked-up pid"
+    assert!(
+        shape.is_match(&output),
+        "unexpected String literal shape. Got:\n{output}"
     );
     assert_lacks(
         "a pinned built-in must not look its module up.",
