@@ -20,6 +20,7 @@ use std::collections::HashMap;
 
 use ecow::EcoString;
 
+use crate::ast::Module;
 use crate::semantic_analysis::stdlib_protocols;
 use crate::semantic_analysis::trait_expansion::qualified_protocol_key;
 use crate::source_analysis::Diagnostic;
@@ -124,6 +125,67 @@ pub fn provision_report_target<'a>(
         ),
         None => (format!("<protocol {}>", origin.protocol), ""),
     })
+}
+
+/// For a surface that can only place a finding in `module`'s own text (an
+/// editor buffer: the LSP and the `diagnostics` request): a finding in a
+/// provision whose protocol `module` does not declare is moved to the `uses:`
+/// clause that brought it in, and its message names the protocol and the
+/// position in the protocol's file.
+pub fn anchor_provision_diagnostics(
+    diagnostics: &mut Vec<Diagnostic>,
+    module: &Module,
+    protocol_sources: &ProtocolSourceMap,
+) {
+    *diagnostics = dedupe_provision_diagnostics(std::mem::take(diagnostics));
+    for diagnostic in diagnostics {
+        let Some(origin) = diagnostic.provision.as_ref() else {
+            continue;
+        };
+        if module
+            .protocols
+            .iter()
+            .any(|p| p.name.name == origin.protocol)
+        {
+            continue;
+        }
+        let Some(anchor) = module
+            .classes
+            .iter()
+            .filter(|class| origin.users.contains(&class.name.name))
+            .find_map(|class| {
+                class
+                    .uses
+                    .iter()
+                    .find(|used| used.protocol.name == origin.protocol)
+                    .map(|used| used.protocol.span)
+            })
+        else {
+            continue;
+        };
+        let Some((path, text)) = provision_report_target(diagnostic, protocol_sources) else {
+            continue;
+        };
+        let position = text
+            .get(..diagnostic.span.start() as usize)
+            .filter(|_| !text.is_empty())
+            .map(|before| {
+                let line = before.matches('\n').count() + 1;
+                let column = before.chars().rev().take_while(|&c| c != '\n').count() + 1;
+                format!(":{line}:{column}")
+            })
+            .unwrap_or_default();
+        diagnostic.message = format!(
+            "{} (in protocol {}, {path}{position})",
+            diagnostic.message, origin.protocol
+        )
+        .into();
+        diagnostic.span = anchor;
+        // Their spans are offsets into the protocol's file too.
+        for note in &mut diagnostic.notes {
+            note.span = None;
+        }
+    }
 }
 
 #[cfg(test)]

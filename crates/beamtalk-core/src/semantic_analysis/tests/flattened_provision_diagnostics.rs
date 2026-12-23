@@ -491,3 +491,24 @@ fn unknown_qualifier_in_a_provision_is_reported_in_the_protocols_own_file() {
     let errors = unknown_package_errors(&diagnostics);
     assert_eq!(errors.len(), 1, "{errors:?}");
 }
+
+#[test]
+fn an_undefined_name_in_a_provision_is_tagged_and_reported_once() {
+    let defs = protocol_defs("Protocol define: Broken\n  shout => nowhere\n");
+    let mut all = Vec::new();
+    for user in ["Alpha", "Beta"] {
+        all.extend(analyse_user(
+            &format!("Object subclass: {user}\n  uses: Broken\n"),
+            &defs,
+        ));
+    }
+    let merged = merge_provision_diagnostics(all);
+    let found: Vec<_> = merged
+        .iter()
+        .filter(|d| d.message.contains("nowhere"))
+        .collect();
+    assert_eq!(found.len(), 1, "{merged:?}");
+    let origin = found[0].provision.as_ref().expect("tagged");
+    assert_eq!(origin.protocol.as_str(), "Broken");
+    assert_eq!(origin.users.len(), 2);
+}

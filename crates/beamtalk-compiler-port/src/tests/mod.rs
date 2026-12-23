@@ -112,6 +112,29 @@ pub(crate) fn response_diagnostics(term: &Term) -> Option<&List> {
     None
 }
 
+/// Extract every diagnostic's `message` string from a `handle_diagnostics`
+/// response.
+pub(crate) fn diagnostic_messages(response: &Term) -> Vec<String> {
+    let Term::Map(m) = response else {
+        panic!("Expected map response: {response:?}");
+    };
+    let Some(Term::List(diagnostics)) = map_get(m, "diagnostics") else {
+        panic!("Expected diagnostics list: {response:?}");
+    };
+    diagnostics
+        .elements
+        .iter()
+        .map(|diag| {
+            let Term::Map(dm) = diag else {
+                panic!("Expected diagnostic map, got {diag:?}");
+            };
+            map_get(dm, "message")
+                .and_then(term_to_string)
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
 /// Extract a string-valued (binary) field from a response Term.
 pub(crate) fn response_field_str(term: &Term, key: &str) -> Option<String> {
     if let Term::Map(map) = term {

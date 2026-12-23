@@ -369,11 +369,7 @@ impl TypeChecker {
             return;
         }
         let selector = method.selector.name();
-        let Some(protocol) = hierarchy
-            .get_class(class_name)
-            .and_then(|c| c.methods.iter().find(|m| m.selector == selector))
-            .and_then(|m| m.origin.clone())
-        else {
+        let Some(protocol) = hierarchy.provision_of(class_name, &selector) else {
             return;
         };
         for diagnostic in &mut self.diagnostics[diagnostics_before..] {

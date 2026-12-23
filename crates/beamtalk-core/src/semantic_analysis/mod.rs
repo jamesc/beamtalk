@@ -816,6 +816,7 @@ fn resolve_types_and_blocks(
     // Phase 1: Name Resolution
     let mut name_resolver = NameResolver::new();
     name_resolver.define_known_vars(known_vars, module.span);
+    name_resolver.attribute_provisions(&result.class_hierarchy, module);
     name_resolver.resolve_module(module);
     result.diagnostics.extend(name_resolver.take_diagnostics());
 

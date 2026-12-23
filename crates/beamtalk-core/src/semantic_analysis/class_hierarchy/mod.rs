@@ -561,6 +561,16 @@ impl ClassHierarchy {
             && self.runs_class_method_in_caller(class_name, selector)
     }
 
+    /// The protocol that `class`'s instance method `selector` was flattened in
+    /// from (ADR 0127), when it is a provision rather than a method the class
+    /// declares.
+    #[must_use]
+    pub fn provision_of(&self, class: &str, selector: &str) -> Option<EcoString> {
+        let class = self.get_class(class)?;
+        let method = class.methods.iter().find(|m| m.selector == selector)?;
+        method.origin.clone()
+    }
+
     /// Look up a class by name.
     #[must_use]
     pub fn get_class(&self, name: &str) -> Option<&ClassInfo> {
