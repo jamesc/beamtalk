@@ -220,7 +220,17 @@ A Phase A failure (a target span no longer resolves) aborts the whole batch befo
 >
 > Unchanged: an edit made *before* the rename, or one the rename does not touch, still gives `mixed_rename_method_and_pending_edit` when both are flushed at once; flush the edit first.
 >
-> Not covered: edits made after a pending *class* rename (BT-6963).
+> **Amendment (BT-6963, 2026-12-23): edits made after a pending class rename.** These used to have no place in a file, and the reload after the flush replaced them in the running class. The rules above now hold for class renames and for `moveClass:to:` too:
+>
+> - An edit made in the file that the rename moves, and an edit elsewhere of a method or class header that the rename rewrote, is recorded against the text as the rename leaves it. Its `sourceFile` stays the path the file has now; the flush writes it under the new path.
+> - **A reload after a flush never replaces a live edit that is not written: the class is compiled again from the source it runs, never from the file.** After any flush, a method's text in the file and its live text agree, or a pending entry names the difference. This holds for every kind of entry and every rename.
+> - Work made after the rename, in the file it moves, cannot stay behind. When a filter leaves it out, the flush writes nothing and reports `rename_without_later_edits`; `Workspace flushIncludingDestructive` writes both.
+> - Work from before a class rename still has to be flushed first (`mixed_rename_and_ordinary_edit`, or `mixed_rename_method_and_pending_edit` for a method rename), now also when a filter left it out. The conflict names the entries and says how to flush them. Nothing is written, and nothing pending or live is lost.
+> - An edit that no flush can write (its place was not found) stays live and pending, and the flush of the rename lists it under `skipped`.
+> - Removing a class whose rename is still pending is a conflict; undo the removal, flush the rename, and remove the class again. Undoing a removal compares the file with its pending work applied, so it also works for a class with unflushed edits.
+> - A class rename is not undone while a later edit of the class, or a method rename in its file, depends on it.
+>
+> The rules ask only whether an entry is a rename and which file, class and method it concerns. A new kind of entry that replaces a class's text is one more edit of that file (`beamtalk_workspace_renamed_text:apply_entries/3`).
 
 ### Undo
 

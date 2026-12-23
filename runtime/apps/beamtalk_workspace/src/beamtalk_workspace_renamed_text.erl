@@ -6,13 +6,15 @@
 %%% **DDD Context:** Workspace Context
 
 -moduledoc """
-The text of a file with pending method renames (ADR 0114), and the edits made
-before and after them, applied (BT-6910).
+The text of a file with pending renames of methods and classes (ADR 0114), and the
+edits made before and after them, applied (BT-6910, BT-6963).
 
 An ordinary edit is recorded against the file on disk. That is wrong for an edit
 made while a rename is pending and that touches what the rename changed: a patch of
 the renamed method, of a method whose sends were rewritten, or a new method under
-the old name. The file then has to be read as the rename will leave it.
+the old name; and, after a class rename, any edit in the file of that class, which
+the rename also moves. The file then has to be read as the rename will leave it.
+An entry keeps the path the file has now; a flush writes it where the rename goes.
 
 `apply_entries/3` gives that text. The recording of an edit (`text_after/3`) and the
 flush (`beamtalk_workspace_flush_rename`) both use it, so what an edit was recorded
@@ -26,7 +28,15 @@ a conflict as everywhere else in a flush.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
--export([apply_entries/3, last_rename/4, renames_before/2, renames_in/2, text_after/3]).
+-export([
+    apply_entries/3,
+    last_rename/4,
+    moves/2,
+    pending_text/1,
+    renames_before/2,
+    renames_in/2,
+    text_after/3
+]).
 -export_type([outcome/0]).
 
 -define(LOG, beamtalk_workspace_changelog).
@@ -41,15 +51,17 @@ a conflict as everywhere else in a flush.
 %%% ----------------------------------------------------------------------------
 
 -doc """
-The pending rename that an edit of `Class >> Selector`, made now, comes after: the newest
-one that changed the method, which has to be written first. `undefined` when no pending
-rename in `File` did; the edit then applies to the file as it is.
+The pending rename that an edit of `Class >> Selector`, or of the header of `Class` when
+`Selector` is `undefined`, made now, comes after: the newest one that changed the method
+or header, or moves `File`, which has to be written first. `undefined` when no pending
+rename did; the edit then applies to the file as it is.
 
 Whether a rename changed the method is read from the rename's sites, not by
 comparing texts: after `a` -> `b` -> `a` the text is the same as before, but an edit
 of `a` or `b` written first would get in the way of both renames.
 """.
--spec last_rename(binary(), binary(), binary(), side()) -> non_neg_integer() | undefined.
+-spec last_rename(binary(), binary(), binary() | undefined, side() | undefined) ->
+    non_neg_integer() | undefined.
 last_rename(File, Class, Selector, Side) ->
     case renames_up_to_change(File, Class, Selector, Side, ?LOG:durable_pending()) of
         [] -> undefined;
@@ -74,8 +86,9 @@ text_after(File, Disk, Seq) ->
 
 -doc """
 The renames among `Entries` that have to be written before `Edit`, oldest first: those
-it was made after, up to the newest that changed its method and is not written in its
-file yet. Without any, the edit applies to the file like one made after no rename.
+it was made after, up to the newest that changed its method (or moves its file) and is
+not written in its file yet. Without any, the edit applies to the file like one made
+after no rename.
 
 This is the rule of `last_rename/4` for an edit made earlier. Everything that asks whether
 a rename is still in front of an edit has to use it: the edit's target
@@ -96,26 +109,72 @@ renames_before(Edit, Entries) ->
             []
     end.
 
-%% The renames in `File` up to the newest one that changed the method, oldest first.
--spec renames_up_to_change(binary(), binary(), binary(), side(), [entry()]) -> [entry()].
+%% The renames in `File` up to the newest one that moves it or changed the method (or the
+%% class header), oldest first.
+-spec renames_up_to_change(
+    binary(), binary(), binary() | undefined, side() | undefined, [entry()]
+) -> [entry()].
 renames_up_to_change(File, Class, Selector, Side, Entries) ->
     lists:reverse(
         lists:dropwhile(
-            fun(R) -> not changes_method(R, Class, Selector, Side) end,
+            fun(R) -> not (moves(File, R) orelse changes(R, Class, Selector, Side)) end,
             lists:reverse(renames_in(File, Entries))
         )
     ).
 
-%% Whether `Rename` took the method away, made it, or rewrote a send in it.
--spec changes_method(entry(), binary(), binary(), side()) -> boolean().
-changes_method(Rename, Class, Selector, Side) ->
-    Old = ?LOG:entry_old_selector(Rename),
-    New = ?LOG:entry_selector(Rename),
-    Changed =
-        [{?LOG:entry_class(Rename), Old, ?LOG:entry_side(Rename)}] ++
-            [{C, S, Sd} || #{method := #{class := C, selector := S, side := Sd}} <- sites(Rename)],
-    lists:member({Class, Selector, Side}, Changed) orelse
-        (Selector =:= New andalso lists:member({Class, Old, Side}, Changed)).
+-doc """
+The text of `File` with every pending rename and edit that a flush can write applied:
+what a flush of everything but class removals would leave.
+""".
+-spec pending_text(binary()) -> outcome() | {error, term()}.
+pending_text(File) ->
+    Pending = newest(?LOG:flushable_pending()),
+    Edits = [E || E <- Pending, is_edit(E), ?LOG:entry_source_file(E) =:= File],
+    maybe
+        {ok, Disk} ?= ?LOG:current_source(File),
+        apply_entries(File, Disk, renames_in(File, Pending) ++ Edits)
+    end.
+
+%% Whether `Rename` took the method away, made it, or rewrote something in it (or in
+%% the class header).
+-spec changes(entry(), binary(), binary() | undefined, side() | undefined) -> boolean().
+changes(Rename, Class, Selector, Side) ->
+    Rewritten = [
+        {C, S, Sd}
+     || #{method := #{class := C, selector := S, side := Sd}} <- sites(Rename)
+    ],
+    case kind(Rename) of
+        class ->
+            lists:member({Class, Selector, Side}, Rewritten);
+        method ->
+            Old = ?LOG:entry_old_selector(Rename),
+            Changed = [{?LOG:entry_class(Rename), Old, ?LOG:entry_side(Rename)} | Rewritten],
+            lists:member({Class, Selector, Side}, Changed) orelse
+                (Selector =/= undefined andalso Selector =:= ?LOG:entry_selector(Rename) andalso
+                    lists:member({Class, Old, Side}, Changed))
+    end.
+
+-spec kind(entry()) -> none | class | method.
+kind(Entry) ->
+    beamtalk_workspace_kinds:rename(?LOG:entry_kind(Entry)).
+
+-doc """
+Whether `Entry` renames the class whose file is `File`, and a flush still has to move
+that file.
+""".
+-spec moves(binary(), entry()) -> boolean().
+moves(File, Entry) ->
+    kind(Entry) =:= class andalso
+        ?LOG:entry_old_path(Entry) =:= File andalso
+        (sites_in(File, Entry) =/= [] orelse
+            [S || #{source_file := F} = S <- all_sites(Entry), F =:= File] =:= []).
+
+-spec all_sites(entry()) -> [beamtalk_workspace_changelog:site() | undefined].
+all_sites(Rename) ->
+    case ?LOG:entry_sites(Rename) of
+        undefined -> [];
+        Sites -> Sites
+    end.
 
 %% The newest entry of each target: the one a flush writes.
 -spec newest([entry()]) -> [entry()].
@@ -126,14 +185,14 @@ newest(Entries) ->
 by_seq(Entries) ->
     lists:sort(fun(A, B) -> ?LOG:entry_seq(A) =< ?LOG:entry_seq(B) end, Entries).
 
--doc "The method renames among `Entries` that rewrite something in `File`, oldest first.".
+-doc "The renames among `Entries` that rewrite something in `File` or move it, oldest first.".
 -spec renames_in(binary(), [entry()]) -> [entry()].
 renames_in(File, Entries) ->
     by_seq([
         E
      || E <- Entries,
-        beamtalk_workspace_kinds:rename(?LOG:entry_kind(E)) =:= method,
-        sites_in(File, E) =/= []
+        kind(E) =/= none,
+        sites_in(File, E) =/= [] orelse moves(File, E)
     ]).
 
 -spec sites_in(binary(), entry()) -> [beamtalk_workspace_changelog:site()].
@@ -156,7 +215,7 @@ is_edit(Entry) ->
 
 -doc """
 `Text`, the contents of `File`, with `Entries` applied in the order they were made:
-method renames (only their sites in `File`) and edits (`is_edit/1`).
+renames (only their sites in `File`) and edits (`is_edit/1`).
 """.
 -spec apply_entries(binary(), binary(), [entry()]) -> outcome().
 apply_entries(File, Text, Entries) ->
@@ -171,9 +230,9 @@ apply_entries(File, Text, Entries) ->
 
 -spec apply_entry(binary(), binary(), entry()) -> outcome().
 apply_entry(File, Text, Entry) ->
-    case ?LOG:entry_kind(Entry) of
-        'rename-method' -> apply_rename(File, Text, Entry);
-        Kind -> apply_edit(File, Text, Entry, Kind)
+    case kind(Entry) of
+        none -> apply_edit(File, Text, Entry, ?LOG:entry_kind(Entry));
+        _ -> apply_rename(File, Text, Entry)
     end.
 
 -spec apply_edit(binary(), binary(), entry(), atom()) -> outcome().
@@ -239,44 +298,44 @@ new_text(File, Entry, _Kind) ->
         {error, Reason} -> {error, ?SUPPORT:source_body_error(File, Reason)}
     end.
 
-%% A rename's sites, grouped by the method that holds them. A site without a method
-%% has only its offset in the file; those go first, while the offsets hold.
+%% A rename's sites, grouped by the method or class header that holds them. The last
+%% group in the file goes first, so the others stay where they were found. A site that
+%% does not say what holds it has only its offset; those go before all others, while
+%% the offsets hold.
 -spec apply_rename(binary(), binary(), entry()) -> outcome().
 apply_rename(File, Text, Rename) ->
-    {InMethods, ByOffset} = lists:partition(
+    {Held, ByOffset} = lists:partition(
         fun(Site) -> is_map_key(method, Site) end, sites_in(File, Rename)
     ),
-    Groups = maps:groups_from_list(fun(#{method := M}) -> M end, InMethods),
-    maps:fold(
-        fun
-            (Method, Sites, {ok, Acc}) -> apply_method_sites(File, Acc, Rename, Method, Sites);
-            (_Method, _Sites, Failed) -> Failed
-        end,
-        beamtalk_workspace_flush_sites:apply_site_units(Text, [{S, Rename} || S <- ByOffset]),
-        Groups
-    ).
+    Groups = maps:to_list(maps:groups_from_list(fun(#{method := M}) -> M end, Held)),
+    maybe
+        {ok, Acc} ?=
+            beamtalk_workspace_flush_sites:apply_site_units(Text, [{S, Rename} || S <- ByOffset]),
+        {ok, Placed} ?= place_groups(File, Acc, Rename, Groups),
+        lists:foldl(
+            fun
+                ({_Now, Units}, {ok, T}) -> apply_group(T, Units);
+                (_Group, Failed) -> Failed
+            end,
+            {ok, Acc},
+            lists:reverse(lists:keysort(1, Placed))
+        )
+    end.
 
--spec apply_method_sites(
-    binary(),
-    binary(),
-    entry(),
-    beamtalk_workspace_changelog:site_method(),
-    [beamtalk_workspace_changelog:site()]
-) -> outcome().
-apply_method_sites(File, Text, Rename, #{start := Start} = Method, Sites) ->
-    case method_start(Text, Rename, Method) of
+-type units() :: [{beamtalk_workspace_changelog:site(), entry()}].
+
+-spec place_groups(binary(), binary(), entry(), [
+    {beamtalk_workspace_changelog:site_method(), [beamtalk_workspace_changelog:site()]}
+]) ->
+    {ok, [{non_neg_integer(), units()}]} | {conflict, map()} | {error, #beamtalk_error{}}.
+place_groups(_File, _Text, _Rename, []) ->
+    {ok, []};
+place_groups(File, Text, Rename, [{#{start := Start} = Method, Sites} | Rest]) ->
+    case site_start(Text, Rename, Method) of
         {ok, Now} ->
-            Units = [{move_site(S, Now - Start), Rename} || S <- Sites],
-            case beamtalk_workspace_flush_sites:apply_site_units(Text, Units) of
-                {conflict, _} = Conflict ->
-                    %% Several sites in one method, all rewritten by a flush that
-                    %% failed later: each has moved by those before it.
-                    case beamtalk_workspace_flush_sites:all_units_already_applied(Text, Units) of
-                        true -> {ok, Text};
-                        false -> Conflict
-                    end;
-                Applied ->
-                    Applied
+            maybe
+                {ok, Placed} ?= place_groups(File, Text, Rename, Rest),
+                {ok, [{Now, [{move_site(S, Now - Start), Rename} || S <- Sites]} | Placed]}
             end;
         both_defined ->
             {conflict, both_defined(File, Rename)};
@@ -286,6 +345,44 @@ apply_method_sites(File, Text, Rename, #{start := Start} = Method, Sites) ->
             {conflict, external_edit(File, Rename)};
         {error, Reason, Message} ->
             {error, ?SUPPORT:compiler_error(File, Reason, Message)}
+    end.
+
+-spec apply_group(binary(), units()) -> outcome().
+apply_group(Text, Units) ->
+    case beamtalk_workspace_flush_sites:apply_site_units(Text, Units) of
+        {conflict, _} = Conflict ->
+            %% Several sites in one method, all written by a flush that could not
+            %% record it: each has moved by those before it.
+            case beamtalk_workspace_flush_sites:all_units_already_applied(Text, Units) of
+                true -> {ok, Text};
+                false -> Conflict
+            end;
+        Applied ->
+            Applied
+    end.
+
+%% Where the method or class header starts in `Text`.
+-spec site_start(binary(), entry(), beamtalk_workspace_changelog:site_method()) ->
+    {ok, non_neg_integer()} | both_defined | {error, atom(), binary()}.
+site_start(Text, Rename, Method) ->
+    case kind(Rename) of
+        class -> renamed_class_start(Text, Rename, Method);
+        method -> method_start(Text, Rename, Method)
+    end.
+
+%% The class can have its new name already, when a flush wrote the file and could not
+%% record it.
+-spec renamed_class_start(binary(), entry(), beamtalk_workspace_changelog:site_method()) ->
+    {ok, non_neg_integer()} | {error, atom(), binary()}.
+renamed_class_start(Text, Rename, #{class := Class, selector := Selector, side := Side}) ->
+    case start_of(Text, Class, Selector, Side) of
+        {error, class_not_found, _} = NotFound ->
+            case ?LOG:entry_old_class(Rename) of
+                Class -> start_of(Text, ?LOG:entry_class(Rename), Selector, Side);
+                _ -> NotFound
+            end;
+        Found ->
+            Found
     end.
 
 %% Where the method starts in `Text`. A renamed method (the definition, or an override
@@ -309,8 +406,13 @@ method_start(Text, Rename, #{class := Class, selector := Selector, side := Side}
             Found
     end.
 
--spec start_of(binary(), binary(), binary(), side()) ->
+-spec start_of(binary(), binary(), binary() | undefined, side() | undefined) ->
     {ok, non_neg_integer()} | {error, atom(), binary()}.
+start_of(Text, Class, undefined, _Side) ->
+    case beamtalk_compiler:resolve_class_span(Text, Class) of
+        {ok, #{start := Start}, _} -> {ok, Start};
+        {error, _, _} = Err -> Err
+    end;
 start_of(Text, Class, Selector, Side) ->
     case beamtalk_compiler:resolve_method_span(Text, Class, Selector, Side) of
         {ok, #{start := Start}, _} -> {ok, Start};
