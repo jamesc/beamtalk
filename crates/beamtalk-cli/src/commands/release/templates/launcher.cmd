@@ -759,7 +759,6 @@ if /I "%VERB%"=="rpc" goto :rpc_entry
 call :lib_pa_args
 call :minimal_boot_args
 __PROBE_STDIN__
-__PROBE_STDIN__
 "%ERL%" -noshell %BOOT_ARGS% %PA_ARGS% ^
     -config "%CONFIG_DIR%\sys" -beamtalk_workspace console false ^
     -eval "beamtalk_release_launcher:eval_main()." ^
@@ -801,6 +800,7 @@ if /I "%DIST_MODE%"=="tls" (
     set "DIST_ARGS=-hidden -sname "%SNAME%" -kernel inet_dist_use_interface "{127,0,0,1}""
 )
 call :client_epmd_args
+__PROBE_STDIN__
 "%ERL%" -noshell %DIST_ARGS%!EPMD_ARGS! %BOOT_ARGS% %PA_ARGS% ^
     -eval "__RESTORE_HOME_EVAL__." ^
     -eval "beamtalk_release_launcher:rpc_client_main()." ^
