@@ -57,6 +57,7 @@ use crate::beam_compiler::escape_erlang_string;
 use crate::commands::fixture::FixtureCompiler;
 use crate::commands::util;
 use beamtalk_cli::env::Env;
+use beamtalk_process::{errln, outln};
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
 use std::collections::BTreeMap;
@@ -537,7 +538,7 @@ pub fn run_tests(
         }
     }
     if md_files.is_empty() {
-        println!("No doc pages found in '{}'", paths.join("', '"));
+        outln!("No doc pages found in '{}'", paths.join("', '"));
         return Ok(());
     }
 
@@ -569,7 +570,7 @@ pub fn run_tests(
         .filter(|p| p.plan.groups.iter().any(|g| !g.is_empty()))
         .collect();
     if !runnable.is_empty() && !opts.quiet {
-        println!(
+        outln!(
             "Running the documentation examples of {} page(s) on workspace nodes...",
             runnable.len()
         );
@@ -600,7 +601,7 @@ pub fn run_tests(
     if !opts.quiet {
         for page in &pages {
             for (line, reason) in &page.plan.not_run {
-                println!("  not run: {}:{line}: {reason}", page.md);
+                outln!("  not run: {}:{line}: {reason}", page.md);
             }
         }
     }
@@ -609,18 +610,18 @@ pub fn run_tests(
         problems.extend(check_skip_budget(&pages, &budget, paths, full_budget));
     }
 
-    println!(
+    outln!(
         "Doc blocks: {total_run} run ({passed_units} checked expressions passed{bunit_summary}), \
          {total_not_run} not run (marked `btskip`) in {} page(s)",
         pages.len()
     );
-    println!("not-run blocks: {total_not_run}");
+    outln!("not-run blocks: {total_not_run}");
 
     if problems.is_empty() {
         return Ok(());
     }
     for problem in &problems {
-        eprintln!("FAIL {problem}");
+        errln!("FAIL {problem}");
     }
     miette::bail!(
         "{} documentation problem(s) ({failed_units} failing expression(s))",

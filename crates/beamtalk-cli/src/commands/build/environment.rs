@@ -5,6 +5,7 @@
 //! directory) and dependency resolution/validation.
 
 use beamtalk_cli::env::Env;
+use beamtalk_process::errln;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, Result};
 use tracing::{debug, error, info};
@@ -195,7 +196,7 @@ pub(crate) fn lock_check_build(env: &Env, path: &str) -> Result<CheckBuildLock> 
             run_native_step: true,
         }),
         Err(e) => {
-            eprintln!(
+            errln!(
                 "warning: could not take the project build lock ({e:#}); skipping native \
                  Erlang sources for check, so FFI types from native/ modules may be \
                  inferred as Dynamic"

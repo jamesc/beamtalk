@@ -3,6 +3,8 @@
 
 //! CLI command implementations.
 
+use beamtalk_process::{errln, outln};
+
 /// Output format shared by commands that support `--format text|json`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OutputFormat {
@@ -31,8 +33,8 @@ impl std::str::FromStr for OutputFormat {
 /// `--format json` so stdout carries only the JSON document.
 pub(crate) fn human_line(format: OutputFormat, line: &str) {
     match format {
-        OutputFormat::Text => println!("{line}"),
-        OutputFormat::Json => eprintln!("{line}"),
+        OutputFormat::Text => outln!("{line}"),
+        OutputFormat::Json => errln!("{line}"),
     }
 }
 

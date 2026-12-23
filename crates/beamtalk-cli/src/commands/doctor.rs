@@ -11,6 +11,7 @@
 //! With `--dev`, additionally checks developer toolchain: `rebar3`, `just`, `rustc`.
 
 use beamtalk_cli::env::Env;
+use beamtalk_process::outln;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Duration;
@@ -51,13 +52,13 @@ pub fn run(env: &Env, dev: bool) -> Result<()> {
 
     for result in checks {
         match result {
-            CheckResult::Pass(msg) => println!("\u{2705} {msg}"),
+            CheckResult::Pass(msg) => outln!("\u{2705} {msg}"),
             CheckResult::Fail(msg) => {
-                println!("\u{274c} {msg}");
+                outln!("\u{274c} {msg}");
                 has_failure = true;
             }
             CheckResult::Warn(msg) => {
-                println!("\u{26a0}\u{fe0f}  {msg}");
+                outln!("\u{26a0}\u{fe0f}  {msg}");
                 has_warning = true;
             }
         }
@@ -66,30 +67,30 @@ pub fn run(env: &Env, dev: bool) -> Result<()> {
     // Not an environment problem: the install instructions below don't fix it.
     let too_old = match check_min_beamtalk(env) {
         Some(message) if is_allowed(env) => {
-            println!("\u{26a0}\u{fe0f}  {message}");
+            outln!("\u{26a0}\u{fe0f}  {message}");
             has_warning = true;
             false
         }
         Some(message) => {
-            println!("\u{274c} {message}");
+            outln!("\u{274c} {message}");
             true
         }
         None => false,
     };
 
     // --- Summary ---
-    println!();
+    outln!();
     if has_failure || too_old {
-        println!("Some checks failed. See above for details.");
+        outln!("Some checks failed. See above for details.");
         if has_failure {
             print_install_instructions();
         }
         miette::bail!("doctor found problems that must be fixed");
     } else if has_warning {
-        println!("All required checks passed (with warnings).");
+        outln!("All required checks passed (with warnings).");
         Ok(())
     } else {
-        println!("All checks passed!");
+        outln!("All checks passed!");
         Ok(())
     }
 }
@@ -463,7 +464,7 @@ fn install_instructions(
 
 fn print_install_instructions() {
     for line in install_instructions(HintOs::current(), beamtalk_cli::otp_support::window()) {
-        println!("{line}");
+        outln!("{line}");
     }
 }
 

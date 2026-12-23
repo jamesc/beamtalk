@@ -1,14 +1,14 @@
 # ADR 0169: An Agent-Centred LiveView IDE That Hosts the User's Own Agent
 
 ## Status
-Proposed (2026-12-22)
+Accepted (2026-12-23)
 
-Epic: BT-6876. Meant to be accepted in two steps, because part of it rests on things nobody has tried yet:
+Epic: BT-6876. The owner accepted it on 2026-12-23, except the parts marked *provisional*, which rest on things nobody has tried on an ordinary machine yet and need a second acceptance after the trial:
 
 - **Firm:** Decisions 1, 3, 4, 5, 7 and 8, except the parts marked *provisional*.
 - **Provisional until the trial (Phase 0) reports:** Decision 2, the marked parts of Decisions 3, 4 and 5, and Decision 6, which applies only if Decision 2 stands. The trial's findings go in an evidence file beside this ADR, as ADR 0165 did.
 
-Builds on [ADR 0082](0082-method-level-edit-save-and-changelog.md) (live edits and the ChangeLog), [ADR 0091](0091-remote-workspace-access-phoenix-authenticated-front.md) (the Phoenix front), [ADR 0097](0097-desktop-attach-client-node-per-workspace.md) (one front node per workspace), [ADR 0125](0125-otp-releases-and-upgrade-compatibility.md) (releases) and [ADR 0157](0157-one-owner-for-live-image-edits-and-request-jobs.md) (one owner for live edits). It **revises ADR 0082 Amendment 1** for the new screen (Decision 4), which needs the owner's explicit agreement.
+Builds on [ADR 0082](0082-method-level-edit-save-and-changelog.md) (live edits and the ChangeLog), [ADR 0091](0091-remote-workspace-access-phoenix-authenticated-front.md) (the Phoenix front), [ADR 0097](0097-desktop-attach-client-node-per-workspace.md) (one front node per workspace), [ADR 0125](0125-otp-releases-and-upgrade-compatibility.md) (releases) and [ADR 0157](0157-one-owner-for-live-image-edits-and-request-jobs.md) (one owner for live edits). It **revises ADR 0082 Amendment 1** for the new screen (Decision 4), which the owner's acceptance includes.
 
 ## Context
 

@@ -4,6 +4,8 @@
 //! Source-file discovery, module-name computation, and per-file Core Erlang /
 //! BEAM compilation (Pass 2).
 
+use beamtalk_process::errln;
+
 #[cfg(test)]
 use crate::beam_compiler::CompileContext;
 use crate::beam_compiler::{BeamCompiler, BeamProfile};
@@ -192,13 +194,13 @@ pub(crate) fn compile_to_beam(
 ) -> Result<()> {
     // Report incremental build status.
     if core_files.is_empty() {
-        eprintln!("All {total_files} files unchanged — nothing to compile");
+        errln!("All {total_files} files unchanged — nothing to compile");
         info!("All files up-to-date — nothing to compile");
     } else if unchanged_count > 0 {
-        eprintln!("Compiling {changed_count} of {total_files} files ({unchanged_count} unchanged)");
+        errln!("Compiling {changed_count} of {total_files} files ({unchanged_count} unchanged)");
         info!(count = core_files.len(), "Compiling changed files to BEAM");
     } else {
-        eprintln!("Compiling {total_files} files");
+        errln!("Compiling {total_files} files");
         info!(count = core_files.len(), "Compiling changed files to BEAM");
     }
 

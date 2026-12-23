@@ -24,6 +24,7 @@
 //! manifest-less single-file builds, where `Pass1Cache` never applies.
 
 use beamtalk_core::semantic_analysis::class_hierarchy::{ClassHierarchy, ClassInfo};
+use beamtalk_process::errln;
 use camino::{Utf8Path, Utf8PathBuf};
 use ecow::EcoString;
 use miette::{Context, IntoDiagnostic, Result};
@@ -649,7 +650,7 @@ pub(crate) fn discard_changed_native_outputs(
             }
             if !rebuildable(&app.dir, &path) {
                 warn!(file = %path, "Native build output changed and has no source to rebuild it from");
-                eprintln!(
+                errln!(
                     "warning: '{path}' changed since it was built and cannot be rebuilt; \
                      delete '{}' to fetch it again",
                     app.dir
@@ -657,7 +658,7 @@ pub(crate) fn discard_changed_native_outputs(
                 continue;
             }
             warn!(file = %path, "Native build output changed since it was built; rebuilding it");
-            eprintln!("Rebuilding '{path}': it changed since it was built");
+            errln!("Rebuilding '{path}': it changed since it was built");
             fs::remove_file(&path)
                 .into_diagnostic()
                 .wrap_err_with(|| {
