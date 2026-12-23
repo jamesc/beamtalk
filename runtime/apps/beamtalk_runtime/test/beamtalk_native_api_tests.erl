@@ -9,9 +9,8 @@
 BT-4556: `beamtalk_native_api`, the supported entry point for package native
 Erlang code to send messages to Beamtalk objects. Sends to a compiled
 class-side method and to instance methods, String and Result round trips,
-where a class-side send runs (in the caller, or in the class process for a
-process-bound selector), and `send/4`'s timeout on the
-class-process path.
+where a class-side send runs (in the caller), and that `send/4`'s timeout
+does not limit it there.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -40,9 +39,8 @@ setup() ->
 with_class(Name, Fun) ->
     with_class(Name, false, Fun).
 
-%% `ProcessBound`: list every class method as process-bound, the one input
-%% that keeps a class method in the class process (ADR 0153 §5; an ADR 0084
-%% runtime-fun shadow no longer does, BT-5161).
+%% `ProcessBound`: list every class method as process-bound. Only a constructor may leave the
+%% caller (ADR 0167 §4), so the list decides nothing for these.
 with_class(Name, ProcessBound, Fun) ->
     Meta =
         case ProcessBound of
@@ -147,19 +145,11 @@ native_api_test_() ->
                 ?assertEqual(Class, ?API:send(Class, testClassSelf, []))
             end)
         end},
-        {"a process-bound class method runs in the class process", fun() ->
-            with_class('Bt4556Bound', true, fun(Class, Pid) ->
-                ?assertEqual(Pid, ?API:send(Class, testSelf, [])),
-                ?assertEqual({with_arg, 7}, ?API:send(Class, 'testWith:', [7]))
-            end)
-        end},
-        {"send/4 bounds the wait for the class process", fun() ->
-            with_class('Bt4556Slow', true, fun(Class, Pid) ->
-                ?assertEqual(Pid, ?API:send(Class, 'testSleep:', [10], 5000)),
-                ?assertEqual(
-                    timeout,
-                    error_kind(fun() -> ?API:send(Class, 'testSleep:', [500], 50) end)
-                )
+        {"a class method listed as process-bound runs in the caller too", fun() ->
+            with_class('Bt4556Bound', true, fun(Class, _Pid) ->
+                ?assertEqual(self(), ?API:send(Class, testSelf, [])),
+                ?assertEqual({with_arg, 7}, ?API:send(Class, 'testWith:', [7])),
+                ?assertEqual(self(), ?API:send(Class, 'testSleep:', [100], 10))
             end)
         end},
         {"send/4 does not bound a class method that runs in the caller", fun() ->

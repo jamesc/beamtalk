@@ -10,7 +10,8 @@ Class sends with a dedicated route that starts in the caller (ADR 0167 §3): `sp
 `spawnWith:`, `spawnAs:` and `spawnWith:as:` on an actor class (`spawn_actor/4`), the run
 selectors a class inherits from `TestCase` (`run_tests/5`), and the constructors that no
 direct call answers (`construct/5`, ADR 0167 §4), which the class's constructor owner runs
-when they need a process that outlives the caller. Split out of `beamtalk_class_dispatch`,
+when they need a process that outlives the caller. A class method whose class is not there or
+not loaded yet runs here too (`run_method/4`). Split out of `beamtalk_class_dispatch`,
 which decides that a send takes one of these routes.
 
 None asks the class process anything: the class's module and abstract flag come from
@@ -34,7 +35,7 @@ used to guarantee is kept here:
 
 -include("beamtalk.hrl").
 
--export([spawn_actor/4, run_tests/5, construct/5, started_live_class/3]).
+-export([spawn_actor/4, run_tests/5, construct/5, run_method/4, started_live_class/3]).
 
 %% The reply tag `[alias | Alias]` is OTP's own improper list.
 -dialyzer({no_improper_lists, run_loaded_tests/3}).
@@ -257,6 +258,25 @@ construct(ClassPid, Kind, Selector, Args, Timeout) ->
             construct_resolved(Kind, Send, ?CONSTRUCT_ATTEMPTS)
     end.
 
+-doc """
+Run the class method `Selector`, which is no constructor, of the class at `ClassPid` in this
+process and answer its reply, `{ok, Result}` or `{error, _}` (`{error, not_found}` when the
+class has no such method).
+
+For a send that the owner memo does not settle (`beamtalk_class_dispatch:class_send/4`): the
+class may still be loading, be in a removal or be renamed meanwhile, which is waited for or
+followed as for a constructor. `Timeout` bounds the wait for the load; running out of it
+raises that the class is loading. The method itself has no bound, like any that runs in the
+caller.
+""".
+-spec run_method(
+    pid(), beamtalk_class_dispatch:selector(), list(), beamtalk_class_dispatch:call_timeout()
+) -> {ok, term()} | {error, term()}.
+run_method(ClassPid, Selector, Args, Timeout) ->
+    Wait = construct_timeout(class_method, Selector, Timeout),
+    Send = new_send(ClassPid, Selector, Args, Timeout, Wait),
+    construct_resolved(class_method, Send, ?CONSTRUCT_ATTEMPTS).
+
 %% `new` and `new:` have the bound of an instantiation. A constructor sent as a class method
 %% (`startLink`, `startLink:`) has that of a class method, which is longer: a supervisor or a
 %% connection may start slowly.
@@ -403,7 +423,7 @@ raise_owner_not_started(ClassName, Selector, Reason) ->
 Run the tests of `ClassName` that `Selector` (a run selector `TestCase` defines) names and
 answer the class method reply.
 
-The tests run in a process of their own, as they did when the class process started it, so
+The tests run in a process of their own, so
 nothing they leave in a mailbox or process dictionary reaches the caller. The wait is bounded: 5
 minutes by default (`beamtalk_class_dispatch:class_method_call_timeout/1`), or `Timeout`.
 Running out of it raises `timeout`; the tests go on, and their late answer is dropped.

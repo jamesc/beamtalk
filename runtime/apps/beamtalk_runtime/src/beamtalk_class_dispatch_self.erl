@@ -65,9 +65,8 @@ sends `super` of the unknown selector cannot be re-entered.
 class_self_dispatch_chain(ClassName, Selector, Args, Found, ClassSelf, Forward) ->
     case Found of
         {ok, DefiningClass, DefiningModule} ->
-            %% Route through the same internal helper the gen_server path uses
-            %% (`invoke_class_method/6`), so both paths share error classification
-            %% and the TestCase `test_spawn` guard. Unwrap to the raw result and
+            %% The body runs through `apply_class_method_body/8`, as an external
+            %% send's does, so both share error classification. Unwrap to the raw result and
             %% raise structured errors on dispatch/body failures so callers see
             %% proper `#beamtalk_error{}` instead of a bare `undef`.
             unwrap_self_dispatch_outcome(
@@ -114,8 +113,7 @@ runs in the class's own process or in the caller (ADR 0142). The
 `beamtalk_object_class:*_safe/1` readers, so running in the class's own
 process does not self-call its gen_server. `doc` reads the class doc's
 published copy, and a Beamtalk-bodied protocol method that sends to its
-receiver (`printString`) re-enters here through
-`class_send_from_own_process/2` (BT-4262). A protocol method that still
+receiver (`printString`) re-enters here (BT-4262). A protocol method that still
 messages the receiving class (the `doc:` and `setDocForMethod:to:` setters)
 cannot answer from inside that process: it raises the structured
 `dispatch_error` of `handle_class_self_call/2`, naming the outermost protocol
