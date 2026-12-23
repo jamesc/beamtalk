@@ -16,15 +16,12 @@ TABLE = {
     },
     "gate": {
         "rust": {"scope": "ci", "patterns": ["crates/*", "Justfile"]},
-        "order_harness": {"scope": "internal", "patterns": ["h/*"]},
-        "order_runtime": {"scope": "internal", "patterns": ["r/*"]},
-        "order_stdlib": {"scope": "internal", "patterns": ["s/*"]},
         "mine": {"scope": "local", "patterns": ["m/*"]},
     },
 }
 
 JOBS = {
-    "changes": {"outputs": {"code": "", "rust": "", "shards": "", "erlang_order": ""}},
+    "changes": {"outputs": {"code": "", "rust": "", "shards": ""}},
     "a": {
         "needs": "changes",
         "if": "needs.changes.outputs.code == 'true'",
@@ -50,22 +47,12 @@ class Reader(unittest.TestCase):
         self.assertFalse(c.gate_matches(TABLE, "rust", ["docs/Justfile", "other"]))
         self.assertFalse(c.gate_matches(TABLE, "rust", []))
 
-    def test_gate_values_leave_out_internal_and_local_gates(self):
-        self.assertEqual(c.gate_values(TABLE, ["crates/a"], {}), {"rust": "true", "erlang_order": "none"})
+    def test_gate_values_leave_out_local_gates(self):
+        self.assertEqual(c.gate_values(TABLE, ["crates/a"], {}), {"rust": "true"})
 
     def test_all_and_overrides(self):
-        self.assertEqual(c.gate_values(TABLE, None, {"rust": "false", "erlang_order": "none"}),
-                         {"rust": "false", "erlang_order": "none"})
-        self.assertEqual(c.gate_values(TABLE, None, {})["erlang_order"], "both")
-
-    def test_erlang_order(self):
-        order = lambda *paths: c.erlang_order(TABLE, list(paths))  # noqa: E731
-        self.assertEqual(order("h/x"), "both")  # the harness runs both parts
-        self.assertEqual(order("h/x", "r/x"), "both")
-        self.assertEqual(order("r/x", "s/x"), "both")
-        self.assertEqual(order("r/x"), "runtime")
-        self.assertEqual(order("s/x"), "stdlib")
-        self.assertEqual(order("elsewhere"), "none")
+        self.assertEqual(c.gate_values(TABLE, None, {"rust": "false"}), {"rust": "false"})
+        self.assertEqual(c.gate_values(TABLE, None, {}), {"rust": "true"})
 
 
 class Check(unittest.TestCase):
@@ -157,15 +144,14 @@ class RealTable(unittest.TestCase):
 
     def test_every_sharded_job_of_ci_yml_reads_its_matrix_from_the_table(self):
         table = c.load()
-        self.assertEqual(sorted(c.shard_matrix(table)), ["test-corpus", "test-runtime-order", "test-rust"])
+        self.assertEqual(sorted(c.shard_matrix(table)), ["test-corpus", "test-rust"])
 
 
-# Each case: the changed paths, and the gates `bt-ci ci-table gates` must set to anything but `false`
-# (`erlang_order`: anything but `none`). Every other gate must be `false` / `none`. The values were
+# Each case: the changed paths, and the gates `bt-ci ci-table gates` must set to `true`.
+# Every other gate must be `false`. The values were
 # the old shell step's output for the same lists (BT-6086); they are explicit here (BT-6342).
 GATE_CASES = {
         "actions": ([".github/actions/corpus-tier/action.yml"], {"desktop": "true", "exec": "true", "fixture_readers": "true", "learn": "true", "rust": "true", "vscode": "true"}),
-        "both-order": (["runtime/apps/beamtalk_runtime/src/x.erl", "runtime/apps/beamtalk_stdlib/src/y.erl"], {"erlang_order": "both", "learn": "true", "runtime": "true"}),
         "broker": (["crates/beamtalk-desktop-broker/a.rs"], {"desktop": "true", "learn": "true", "rust": "true"}),
         "cargo": (["Cargo.lock"], {"desktop": "true", "exec": "true", "fixture_readers": "true", "learn": "true", "rust": "true"}),
         "ci-yml": ([".github/workflows/ci.yml"], {"desktop": "true", "exec": "true", "fixture_readers": "true", "learn": "true", "rust": "true", "vscode": "true"}),
@@ -175,30 +161,30 @@ GATE_CASES = {
         "docs": (["docs/foo.md"], {}),
         "empty": ([], {}),
         "exec": (["crates/beamtalk-exec/src/lib.rs"], {"exec": "true", "learn": "true", "rust": "true", "os_dependent": "true"}),
-        "harness": (["scripts/ci/eunit-isolation.escript"], {"erlang_order": "both", "rust": "true"}),
-        "hrl": (["runtime/apps/beamtalk_runtime/include/beamtalk.hrl"], {"erlang_order": "runtime", "learn": "true", "runtime": "true", "vscode": "true"}),
-        "justfile": (["Justfile"], {"core_diff_modes": "true", "desktop": "true", "erlang_order": "both", "fixture_readers": "true", "learn": "true", "rust": "true", "vscode": "true"}),
+        "harness": (["scripts/ci/eunit-isolation.escript"], {"rust": "true"}),
+        "hrl": (["runtime/apps/beamtalk_runtime/include/beamtalk.hrl"], {"learn": "true", "runtime": "true", "vscode": "true"}),
+        "justfile": (["Justfile"], {"core_diff_modes": "true", "desktop": "true", "fixture_readers": "true", "learn": "true", "rust": "true", "vscode": "true"}),
         "learn": (["docs/learning/ch1.md"], {"learn": "true"}),
         "mixed": (["README.md", "crates/beamtalk-lsp/x.rs", "examples/a.bt"], {"learn": "true", "rust": "true"}),
         "os-bunit": (["stdlib/test/file_links_test.bt"], {"learn": "true", "os_dependent": "true"}),
         "os-job": (["scripts/ci/os_tests.py"], {"os_dependent": "true", "rust": "true"}),
-        "os-path": (["runtime/apps/beamtalk_workspace/src/beamtalk_repl_paths.erl"], {"erlang_order": "runtime", "learn": "true", "os_dependent": "true", "runtime": "true"}),
+        "os-path": (["runtime/apps/beamtalk_workspace/src/beamtalk_repl_paths.erl"], {"learn": "true", "os_dependent": "true", "runtime": "true"}),
         "os-rust": (["crates/beamtalk-workspace/src/pid_liveness.rs"], {"desktop": "true", "learn": "true", "os_dependent": "true", "rust": "true"}),
-        "os-stdlib": (["runtime/apps/beamtalk_stdlib/src/beamtalk_file.erl"], {"erlang_order": "stdlib", "learn": "true", "os_dependent": "true", "runtime": "true"}),
-        "rebar": (["runtime/rebar.config.script"], {"erlang_order": "both", "learn": "true", "otp_window": "true", "runtime": "true"}),
+        "os-stdlib": (["runtime/apps/beamtalk_stdlib/src/beamtalk_file.erl"], {"learn": "true", "os_dependent": "true", "runtime": "true"}),
+        "rebar": (["runtime/rebar.config.script"], {"learn": "true", "otp_window": "true", "runtime": "true"}),
         "repl": (["crates/beamtalk-repl/src/a.rs"], {"fixture_readers": "true", "learn": "true", "rust": "true"}),
-        "runtime-fixture": (["runtime/apps/beamtalk_runtime/test/fixtures/a.json"], {"erlang_order": "runtime", "fixture_readers": "true", "learn": "true", "runtime": "true", "vscode": "true"}),
-        "runtime-src": (["runtime/apps/beamtalk_runtime/src/x.erl"], {"erlang_order": "runtime", "learn": "true", "runtime": "true"}),
+        "runtime-fixture": (["runtime/apps/beamtalk_runtime/test/fixtures/a.json"], {"fixture_readers": "true", "learn": "true", "runtime": "true", "vscode": "true"}),
+        "runtime-src": (["runtime/apps/beamtalk_runtime/src/x.erl"], {"learn": "true", "runtime": "true"}),
         "scripts-ci": (["scripts/ci/foo.py"], {"rust": "true"}),
         "section": (["crates/beamtalk-core/tests/fixtures/section_divider_grammar_cases.json"], {"fixture_readers": "true", "learn": "true", "rust": "true", "vscode": "true"}),
-        "stdlib-only": (["runtime/apps/beamtalk_stdlib/src/y.erl"], {"erlang_order": "stdlib", "learn": "true", "runtime": "true"}),
+        "stdlib-only": (["runtime/apps/beamtalk_stdlib/src/y.erl"], {"learn": "true", "runtime": "true"}),
         "tool-versions": ([".tool-versions"], {"otp_window": "true", "os_dependent": "true"}),
         "toolchain": (["rust-toolchain.toml"], {"exec": "true", "rust": "true"}),
         "vscode": (["editors/vscode/src/a.ts"], {"vscode": "true"}),
         "window": (["otp-support.toml"], {"otp_window": "true"}),
-        "workspace-only": (["runtime/apps/beamtalk_workspace/src/z.erl"], {"erlang_order": "runtime", "learn": "true", "runtime": "true"}),
+        "workspace-only": (["runtime/apps/beamtalk_workspace/src/z.erl"], {"learn": "true", "runtime": "true"}),
 }
-ALL_GATES = ["core_diff_modes", "desktop", "erlang_order", "exec", "fixture_readers", "learn", "os_dependent", "otp_window",
+ALL_GATES = ["core_diff_modes", "desktop", "exec", "fixture_readers", "learn", "os_dependent", "otp_window",
              "runtime", "rust", "vscode"]
 
 
@@ -213,7 +199,7 @@ class RealGates(unittest.TestCase):
 
     def test_each_list_of_paths_sets_exactly_the_expected_gates(self):
         for name, (paths, expected) in sorted(GATE_CASES.items()):
-            wanted = {g: expected.get(g, "none" if g == "erlang_order" else "false") for g in ALL_GATES}
+            wanted = {g: expected.get(g, "false") for g in ALL_GATES}
             with self.subTest(name):
                 self.assertEqual(gates_for(paths), wanted)
 
@@ -221,11 +207,10 @@ class RealGates(unittest.TestCase):
         # A gate that is never true (or never false) in the corpus is not pinned.
         for gate in ALL_GATES:
             seen = {gates_for(paths)[gate] for paths, _ in GATE_CASES.values()}
-            wanted = {"both", "runtime", "stdlib", "none"} if gate == "erlang_order" else {"true", "false"}
-            self.assertEqual(seen, wanted, gate)
+            self.assertEqual(seen, {"true", "false"}, gate)
 
     def test_no_paths_sets_the_same_gates_and_all_of_them_off(self):
-        self.assertEqual(gates_for([]), {g: ("none" if g == "erlang_order" else "false") for g in ALL_GATES})
+        self.assertEqual(gates_for([]), {g: "false" for g in ALL_GATES})
 
 
 if __name__ == "__main__":

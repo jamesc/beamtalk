@@ -244,6 +244,9 @@ stored source and the compiler server's copy all go; no ChangeLog entry is writt
 the two in the setup and teardown of a suite that loads a class per test: each class left
 behind is part of every later compile request, in that suite and in all after it
 (BT-6158).
+
+Both see live classes only. A suite that kills a class process, and does not wait for the
+class to come back, has to remove that class itself.
 """.
 -spec remove_since([atom()]) -> ok.
 remove_since(Before) ->
@@ -253,7 +256,7 @@ remove_with_subclasses(Name) ->
     lists:foreach(
         fun remove_with_subclasses/1, beamtalk_class_registry:direct_subclasses(Name)
     ),
-    %% `undefined`: gone already, as a subclass of one removed before it.
+    %% `undefined`: removed already, as a subclass of one before it, or down.
     case beamtalk_class_registry:whereis_class(Name) of
         undefined ->
             ok;
