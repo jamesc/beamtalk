@@ -545,7 +545,12 @@ compile_standard_expression_ok() ->
     {ok, Binary, ExprInfo, Warnings} = Result,
     %% The compiler's assigned-variable answers arrive decoded to atoms.
     ?assertEqual(
-        #{assigned_var => v, step_assignments => [v], step_classes => [<<"Integer">>]}, ExprInfo
+        #{
+            assigned_var => {var, v},
+            step_assignments => [{var, v}],
+            step_classes => [<<"Integer">>]
+        },
+        ExprInfo
     ),
     ?assert(is_binary(Binary)),
     ?assertEqual([<<"w">>], Warnings).
