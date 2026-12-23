@@ -8,8 +8,10 @@
 use eetf::Term;
 
 use crate::diagnostics::Warning;
+use beamtalk_core::semantic_analysis::ProtocolSourceMap;
+
 use crate::respond::{
-    class_definition_ok_response, error_response, format_codegen_error,
+    class_definition_ok_response, diagnostic_error_response, error_response, format_codegen_error,
     protocol_definition_ok_response, type_alias_definition_ok_response, with_verifier_warnings,
 };
 
@@ -296,6 +298,7 @@ pub(crate) fn handle_inline_protocol_definition(
 /// a file-compile concern, not a single REPL turn's.
 pub(crate) fn handle_inline_type_alias_definition(
     module: &beamtalk_core::ast::Module,
+    source: &str,
     warnings: &[Warning],
     registry: &beamtalk_core::semantic_analysis::AliasRegistry,
 ) -> Term {
@@ -315,6 +318,14 @@ pub(crate) fn handle_inline_type_alias_definition(
     }
 
     let alias = &module.type_aliases[0];
+    // `register_module` compares only the aliases of one file; a live
+    // declaration is compared with every alias the session loaded.
+    if let Some(collision) = registry
+        .get(&alias.name.name)
+        .and_then(|info| registry.loaded_erlang_type_collision(info, alias.name.span))
+    {
+        return diagnostic_error_response(&[&collision], source, &ProtocolSourceMap::new());
+    }
     let expansion = beamtalk_core::unparse::unparse_type_annotation_display(&alias.annotation);
     let params: Vec<&str> = alias.params.iter().map(|p| p.name.name.as_str()).collect();
     type_alias_definition_ok_response(

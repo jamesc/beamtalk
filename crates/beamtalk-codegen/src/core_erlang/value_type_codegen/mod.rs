@@ -19,8 +19,6 @@
 //! - [`dispatch`]: `dispatch/3`, `dispatch/4`, reflection arms and `has_method`
 //! - [`slot_reads`]: field reads, and the fallback for a field an instance lacks
 
-use std::cell::RefCell;
-use std::collections::HashSet;
 use std::fmt::Write as FmtWrite;
 
 use super::module_shell::core_module;
@@ -349,7 +347,7 @@ impl CoreErlangGenerator {
             has_explicit_new,
             has_explicit_new_with,
         );
-        let attributes = self.build_value_type_module_attributes(module, class);
+        let attributes = self.build_value_type_module_attributes(module, class)?;
         let mut docs: Vec<Document<'static>> = vec![Document::Str("\n")];
 
         // Generate new/0 - creates instance with default field values
@@ -545,7 +543,7 @@ impl CoreErlangGenerator {
         &mut self,
         module: &Module,
         class: &ClassDefinition,
-    ) -> Document<'static> {
+    ) -> Result<Document<'static>> {
         // Generate spec attributes from type annotations
         // use the generator's cross-module-aware alias
         // registry (this module's own `type_aliases` merged with any
@@ -558,7 +556,7 @@ impl CoreErlangGenerator {
         // actually reference, so `generate_alias_type_attrs` only emits
         // `-type` declarations for those (plus transitive deps) instead of
         // every pre-loaded alias in the compilation unit.
-        let referenced_aliases: RefCell<HashSet<_>> = RefCell::new(HashSet::new());
+        let referenced_aliases = spec_codegen::AliasUses::default();
         let spec_attrs = spec_codegen::generate_class_specs(
             class,
             true,
@@ -590,7 +588,7 @@ impl CoreErlangGenerator {
         // for a module with no `type_aliases`, so this is a no-op change for
         // the common case.
         let alias_type_attrs =
-            spec_codegen::generate_alias_type_attrs(&self.alias_registry, &referenced_aliases);
+            spec_codegen::generate_alias_type_attrs(&self.alias_registry, &referenced_aliases)?;
         let alias_type_suffix: Document<'static> =
             spec_codegen::format_alias_type_attributes(&alias_type_attrs)
                 .map_or(Document::Nil, |s| docvec![",\n     ", s]);
@@ -601,7 +599,7 @@ impl CoreErlangGenerator {
         let source_path_attr = self.source_path_attr();
         let file_attr = self.file_attr();
 
-        docvec![
+        Ok(docvec![
             "'on_load' = [{'register_class', 0}]",
             beamtalk_class_attr,
             file_attr,
@@ -610,7 +608,7 @@ impl CoreErlangGenerator {
             type_alias_suffix,
             export_type_suffix,
             spec_suffix,
-        ]
+        ])
     }
 
     /// The module of the parent whose `new/0` supplies `class`'s inherited

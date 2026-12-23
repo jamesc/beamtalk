@@ -11,9 +11,6 @@
 //! `has_method/1`, `__beamtalk_meta/0`, `register_class/0`, and dispatch
 //! functions for `self delegate` methods.
 
-use std::cell::RefCell;
-use std::collections::HashSet;
-
 use super::super::errors::{BeamtalkErrorChain, ErrorBinding};
 use super::super::selector_mangler::{dispatch_fn_name, safe_atom_name};
 use super::super::spec_codegen;
@@ -62,7 +59,7 @@ impl CoreErlangGenerator {
         // reference, so `generate_alias_type_attrs` only emits `-type`
         // declarations for those (plus transitive deps) instead of every
         // pre-loaded alias in the compilation unit.
-        let referenced_aliases: RefCell<HashSet<_>> = RefCell::new(HashSet::new());
+        let referenced_aliases = spec_codegen::AliasUses::default();
         let spec_attrs = module
             .classes
             .first()
@@ -83,7 +80,7 @@ impl CoreErlangGenerator {
         // for a module with no `type_aliases`, so this is a no-op change for
         // the common case.
         let alias_type_attrs =
-            spec_codegen::generate_alias_type_attrs(&self.alias_registry, &referenced_aliases);
+            spec_codegen::generate_alias_type_attrs(&self.alias_registry, &referenced_aliases)?;
         let alias_type_suffix: Document<'static> =
             spec_codegen::format_alias_type_attributes(&alias_type_attrs)
                 .map_or(Document::Nil, |s| docvec![",\n     ", s]);
