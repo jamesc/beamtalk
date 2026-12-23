@@ -1555,6 +1555,39 @@ name_walks_follow_a_rename_of_an_ancestor_test_() ->
         ]
     ].
 
+%% BT-6714: a method that a ClassBuilder class holds as a fun is found by name. The class is
+%% renamed after the look-up of the fun has found it and before it reads the row; the method is
+%% still found, for the class itself and for one that inherits it.
+runtime_fun_follows_a_rename_after_the_look_up_test_() ->
+    [
+        {Title,
+            down_case([beamtalk_class_registry], fun() ->
+                Fun = fun(_Self) -> called end,
+                {ok, _} = beamtalk_class_registrar:register('BT0162RegE', #{
+                    superclass => none, instance_methods => #{gamma => #{arity => 0, block => Fun}}
+                }),
+                {ok, _} = beamtalk_class_registrar:register('BT0162RegC', #{
+                    superclass => 'BT0162RegE', instance_methods => #{}
+                }),
+                ?assertEqual(
+                    Expected,
+                    rename_after(beamtalk_class_registry, whereis_class, fun() -> Read(Fun) end)
+                )
+            end)}
+     || {Title, Read, Expected} <- [
+            {"the look-up",
+                fun(Fun) ->
+                    {ok, Fun} =:= beamtalk_primitive:runtime_instance_method('BT0162RegE', gamma)
+                end,
+                true},
+            {"a send",
+                fun(_) ->
+                    beamtalk_primitive:send(#{'$beamtalk_class' => 'BT0162RegE'}, gamma, [])
+                end,
+                called}
+        ]
+    ].
+
 %% BT-6714: an ancestor that a removal took after the walk found it ends the walk there, as one
 %% that is not registered does. The row of `E` is hidden once `ensure_class/1` has answered for
 %% it (a removal itself is refused while `E` has the subclass `C`).

@@ -1760,7 +1760,8 @@ Dispatch only needs the method's block, so this reads the published method
 records through `beamtalk_method_resolver:instance_method_info/2` (cached; no
 `CompiledMethod` construction, no `beamtalk_xref` lookup -- BT-4071). Only a
 class whose reflection is not yet published falls back to the authoritative
-`beamtalk_object_class:method/2`.
+`beamtalk_method_resolver:resolve_named/2`. A class that was renamed since the caller found it
+is followed to its new name.
 """.
 -spec runtime_instance_method_external(atom(), atom()) -> {ok, fun()} | none.
 runtime_instance_method_external(Class, Selector) ->
@@ -1772,7 +1773,16 @@ runtime_instance_method_external(Class, Selector) ->
         not_found ->
             none;
         unpublished ->
-            method_fun_from_resolved(beamtalk_object_class:method(Class, Selector))
+            case beamtalk_method_resolver:resolve_named(Class, Selector) of
+                {ok, Method} ->
+                    method_fun_from_resolved(Method);
+                class_not_found ->
+                    %% The caller found the class, and its row went since.
+                    case beamtalk_class_registry:current_name(Class) of
+                        {ok, Now} -> runtime_instance_method(Now, Selector);
+                        not_found -> none
+                    end
+            end
     end.
 
 -doc "Extract a block fun from a resolved method map, or `none`.".
