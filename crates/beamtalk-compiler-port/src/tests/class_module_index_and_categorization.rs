@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! `build_class_module_index_in_source`, `categorize_methods` divider grouping, and `class_state_field_defaults` presence reporting.
+//! `build_class_module_index_in_source`, and `categorize_methods` divider grouping.
 
 use super::*;
 
@@ -279,69 +279,6 @@ fn categorize_methods_missing_source_field_is_error() {
         (atom("class_name"), binary("Counter")),
     ]);
     let response = handle_categorize_methods(&request);
-    let Term::Map(ref m) = response else {
-        panic!("Expected map response, got: {response:?}");
-    };
-    assert_eq!(map_get(m, "status"), Some(&atom("error")), "{response:?}");
-}
-
-// --- class_state_field_defaults tests (ADR 0082 extension) ---
-
-#[test]
-fn class_state_field_defaults_reports_presence_per_field() {
-    let request = Map::from([
-        (atom("command"), atom("class_state_field_defaults")),
-        (
-            atom("source"),
-            binary("Actor subclass: Counter\n  state: count = 0\n  state: label :: String\n"),
-        ),
-        (atom("class_name"), binary("Counter")),
-    ]);
-    let response = handle_class_state_field_defaults(&request);
-    let Term::Map(ref m) = response else {
-        panic!("Expected map response, got: {response:?}");
-    };
-    assert_eq!(map_get(m, "status"), Some(&atom("ok")), "{response:?}");
-    let Some(Term::Map(field_defaults)) = map_get(m, "field_defaults") else {
-        panic!("field_defaults should be a map: {response:?}");
-    };
-    // Field names are wire binaries (never atoms — user-controlled class
-    // field names must never risk atom-table exhaustion), so look them up
-    // directly rather than via `map_get` (atom-keyed lookups only).
-    assert_eq!(
-        field_defaults.map.get(&binary("count")),
-        Some(&atom("true")),
-        "{field_defaults:?}"
-    );
-    assert_eq!(
-        field_defaults.map.get(&binary("label")),
-        Some(&atom("false")),
-        "{field_defaults:?}"
-    );
-}
-
-#[test]
-fn class_state_field_defaults_class_not_found_is_structured_error() {
-    let request = Map::from([
-        (atom("command"), atom("class_state_field_defaults")),
-        (atom("source"), binary(SPAN_FIXTURE)),
-        (atom("class_name"), binary("NoSuchClass")),
-    ]);
-    let response = handle_class_state_field_defaults(&request);
-    let Term::Map(ref m) = response else {
-        panic!("Expected map response, got: {response:?}");
-    };
-    assert_eq!(map_get(m, "status"), Some(&atom("error")), "{response:?}");
-    assert_eq!(map_get(m, "reason"), Some(&atom("class_not_found")));
-}
-
-#[test]
-fn class_state_field_defaults_missing_class_name_field_is_error() {
-    let request = Map::from([
-        (atom("command"), atom("class_state_field_defaults")),
-        (atom("source"), binary(SPAN_FIXTURE)),
-    ]);
-    let response = handle_class_state_field_defaults(&request);
     let Term::Map(ref m) = response else {
         panic!("Expected map response, got: {response:?}");
     };

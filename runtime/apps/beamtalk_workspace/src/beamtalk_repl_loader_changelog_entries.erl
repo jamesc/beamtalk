@@ -19,14 +19,17 @@ ChangeLog write must never undo it.
 
 Flushability (does the entry name an in-project `.bt` file and a resolvable
 on-disk span that a later `Workspace flush` can splice into?) is decided by
-`resolve_flushability/4,5`. It owns the shared steps: classify the class's
+`resolve_flushability/4`. It owns the shared steps: classify the class's
 source file, read it from disk, and downgrade to memory-only when the read
 fails. Each entry kind passes its own span resolver as a fun.
 """.
 
 -export([
     %% Entry emitters (best effort; return `ok` or `{warning, Text}`, never raise).
-    emit_class_def_entry/4,
+    class_def_entry/4,
+    class_def_warnings/1,
+    replaced_class_entry/4,
+    emit_class_def_entry/1,
     emit_rewrite_change_entry/2,
     emit_new_class_entry/3,
     emit_new_class_entry/4,
@@ -52,7 +55,6 @@ fails. Each entry kind passes its own span resolver as a fun.
 %% Exported for tests only (BT-4903): no production caller.
 -ifdef(TEST).
 -export([
-    add_class_def_flushability/2,
     span_error_entry/3
 ]).
 -endif.
@@ -65,7 +67,7 @@ fails. Each entry kind passes its own span resolver as a fun.
 -type emit_result() :: ok | {warning, binary()}.
 -export_type([emit_result/0]).
 
-%% An entry kind's span resolver for `resolve_flushability/4,5`: given the
+%% An entry kind's span resolver for `resolve_flushability/4`: given the
 %% in-project `SourceFile` and its current on-disk contents, return the
 %% finished entry (flushable with a span, or downgraded with a reason).
 -type span_resolver() :: fun((SourceFile :: binary(), DiskSource :: binary()) -> map()).
@@ -157,40 +159,16 @@ Owns the steps every span-carrying entry kind shares:
      (`not_flushable_reason => <<"disk_read_failed">>`); a successful read
      calls `ResolveFun(SourceFile, DiskSource)`, which resolves the entry
      kind's own span and returns the finished entry.
-
-Equivalent to `resolve_flushability/5` with no pre-read check.
 """.
 -spec resolve_flushability(map(), binary(), string(), span_resolver()) -> map().
 resolve_flushability(Base, ClassNameBin, ReadFailedMsg, ResolveFun) ->
-    resolve_flushability(
-        Base, ClassNameBin, ReadFailedMsg, fun(_SourceFile) -> continue end, ResolveFun
-    ).
-
--doc """
-`resolve_flushability/4` with a `PreReadFun` that runs after the file is
-classified as in-project but before it is read.
-
-`PreReadFun(SourceFile)` returns `continue` to go on to the read, or the
-finished entry map to stop there. The `'class-def'` chain uses it to refuse
-a `source` that is not header+state-only before touching the disk, which
-keeps its original check order (that refusal wins over a read failure).
-""".
--spec resolve_flushability(
-    map(), binary(), string(), fun((binary()) -> continue | map()), span_resolver()
-) -> map().
-resolve_flushability(Base, ClassNameBin, ReadFailedMsg, PreReadFun, ResolveFun) ->
     case class_source_file(ClassNameBin) of
         nil ->
             Base#{flushable => false, not_flushable_reason => no_source_reason(ClassNameBin)};
         SourceFile when is_binary(SourceFile) ->
             case classify_source_file(SourceFile) of
                 {flushable, _AbsPath} ->
-                    case PreReadFun(SourceFile) of
-                        continue ->
-                            read_and_resolve(Base, SourceFile, ReadFailedMsg, ResolveFun);
-                        Entry when is_map(Entry) ->
-                            Entry
-                    end;
+                    read_and_resolve(Base, SourceFile, ReadFailedMsg, ResolveFun);
                 {not_flushable, Reason} ->
                     Base#{flushable => false, not_flushable_reason => Reason}
             end
@@ -310,337 +288,174 @@ change_entry(MethodInfo) ->
     },
     add_flushability(Base, ClassNameBin, SelectorBin, Side).
 
-%% Emit the durable `'class-def'` ChangeEntry for one redefined class. Best
-%% effort: a ChangeLog write must never fail or undo the in-memory install
-%% (the class is already live), mirroring emit_change_entry/1's contract.
-%% The author is the caller's, resolved where the edit entered (ADR 0157): this
-%% runs in an install job, which carries none of the caller's process state.
--spec emit_class_def_entry(binary(), string(), string(), beamtalk_refactor_support:author()) ->
-    emit_result().
-emit_class_def_entry(ClassNameBin, NewSource, PrevSource, {Author, AuthorKind}) ->
+-doc """
+Append a `'class-def'` entry built by `class_def_entry/4` or
+`replaced_class_entry/4`. Best effort: a ChangeLog write must never fail or undo
+the in-memory install (the class is already live), as in `emit_change_entry/1`.
+""".
+-spec emit_class_def_entry(map()) -> emit_result().
+emit_class_def_entry(#{class := ClassNameBin} = Entry) ->
     append_entry(
         "Failed to emit ChangeLog entry for class redefinition (class still installed)",
         #{class_name => ClassNameBin},
-        fun() ->
-            NewSourceBin = unicode:characters_to_binary(NewSource),
-            PrevSourceBin = unicode:characters_to_binary(PrevSource),
-            Base0 = #{
-                class => ClassNameBin,
-                kind => 'class-def',
-                source => NewSourceBin,
-                intent => durable,
-                author => Author,
-                author_kind => AuthorKind
-            },
-            Base = maybe_put_prev_source(Base0, PrevSourceBin),
-            add_class_def_flushability(Base, ClassNameBin)
-        end
+        fun() -> Entry end
     ).
 
 -doc """
-Classify a `'class-def'` entry's flushability.
+The `'class-def'` entry for a class that a whole new text replaced
+(`beamtalk_repl_loader:load_class_module/3`). The class has no file any more, so
+the entry is never flushable: the text would not say what to do with the methods
+the file has.
 
-Reuses `class_source_file/1` / `classify_source_file/1` / `no_source_reason/1`
-(the same classification `add_flushability/4` uses for a method patch) to
-decide whether the class is genuinely an in-project file at all — stdlib,
-dependency, and file-less (dynamic) classes stay `flushable: false` exactly
-like a method patch on that kind of class.
-
-A later change made the cockpit `:def` tab's resubmitted skeleton
-(`beamtalk_repl_ops_browse:class_definition_text/7`) round-trip-safe: it now
-carries the `sealed`/`abstract`/`typed` modifier keywords, the
-`field:`/`state:` keyword choice, and `::` type annotations, closing the gap
-an earlier version of this function's doc described — and the gap that made
-an even earlier version of this function (which resolved a real on-disk span
-and marked the entry flushable whenever the span resolved, regardless of what
-the skeleton actually contained) unsafe: it would have silently downgraded
-e.g. `sealed typed Value subclass: Foo` + `field: x :: Integer` to
-`Value subclass: Foo` + `state: x` on every ordinary flush, caught in
-adversarial review before this shipped.
-
-With the skeleton itself fixed, this function now resolves the real on-disk
-span (`beamtalk_compiler:resolve_class_span/2` — the same resolver
-`beamtalk_workspace_changelog_views:disk_class_body/2` already used read-only for
-the CHANGES-dock diff) and marks the entry flushable when it resolves — the
-same span-resolve-or-downgrade shape `add_flushability/4` uses for a method
-patch, just resolved at whole-class (header + state) granularity rather than
-one method. Unlike a method body, the `:def` tab's skeleton is already built
-at the on-disk column-0-header / 2-space-state-line shape, so this never needs
-`reindent_method_source` — the only reshape is matching the resolved span's
-trailing-newline state (the skeleton itself never carries one).
-
-This chokepoint is NOT exclusive to the cockpit `:def` tab, though: any
-successful redefinition of an already-loaded class (e.g. a raw REPL eval of a
-FULL class body with methods) reaches `load_class_module/3` → here too, with
-whatever text the caller compiled as `Base`'s `source`. Before trusting the
-disk span at all, `class_def_pre_read_check/3` first confirms `source`
-ITSELF is header+state-only (`class_def_source_is_skeleton_shaped/2`, reusing
-`resolve_class_span/2` against the candidate text rather than the disk file) —
-otherwise splicing a `source` that also carries methods into the disk span
-(which, by construction, stops before the file's first method) would jam the
-new methods into the header/state region while leaving the file's real
-methods stale and duplicated right after it. Same bug class an earlier
-adversarial review caught for the disk side; this closes the mirror-image gap
-on the resubmitted-text side.
-
-A second, independent adversarial-review finding closes a further gap: a
-compiled (non-`ClassBuilder`) class's field DEFAULT-VALUE TEXT is not
-recoverable from live reflection at all (only whether a field has one —
-`__beamtalk_meta/0`'s `field_has_default`), so `class_definition_
-text/7`'s skeleton always renders `default => null` for every field of any
-real, file-backed class — even one whose on-disk declaration has one.
-`resolve_class_def_span_entry/4` therefore ALSO compares each field's
-default-presence between the disk source and the candidate replacement
-(`class_def_preserves_field_defaults/3`, via
-`beamtalk_compiler:class_state_field_defaults/2`) and refuses to flush when a
-field that had a default on disk would lose it — otherwise a byte-accurate,
-method-safe, modifier-complete splice could still silently delete a default.
-
-A third finding (Claude BeamTalk Review, this same PR) closes a related span
-gap: `resolve_class_span/2` clamps its span to end before the class's first
-method, so a `state:`/`field:` declared AT OR AFTER a method (legal Beamtalk)
-is excluded from the span/`PrevSource` entirely — but the live-reflected
-skeleton includes it regardless of position, so splicing the skeleton into
-the clamped span duplicates that field's declaration rather than losing it
-(the field survives, untouched, past the spliced region too).
-`class_def_span_contains_all_state_fields/3` refuses to flush whenever the
-disk class has any field outside the span that would be spliced.
+The author is the caller's, resolved where the edit entered (ADR 0157): an install
+job carries none of the caller's process state.
 """.
--spec add_class_def_flushability(map(), binary()) -> map().
-add_class_def_flushability(Base, ClassNameBin) ->
+-spec replaced_class_entry(binary(), binary(), binary(), beamtalk_refactor_support:author()) ->
+    map().
+replaced_class_entry(ClassNameBin, NewSource, PrevSource, Author) ->
+    Base = class_def_base(ClassNameBin, NewSource, PrevSource, Author),
+    Base#{flushable => false, not_flushable_reason => no_source_reason(ClassNameBin)}.
+
+-spec class_def_base(binary(), binary(), binary(), beamtalk_refactor_support:author()) -> map().
+class_def_base(ClassNameBin, NewSource, PrevSource, {Author, AuthorKind}) ->
+    #{
+        class => ClassNameBin,
+        kind => 'class-def',
+        source => NewSource,
+        prev_source => PrevSource,
+        intent => durable,
+        author => Author,
+        author_kind => AuthorKind
+    }.
+
+-doc """
+The `'class-def'` entry for a class whose header and fields are about to be
+replaced and whose methods stay (`beamtalk_repl_loader_redefine`, BT-6973).
+`Change` is what the replacement did to `LiveSource`, the stored text of the
+class's file.
+
+A flush writes the new definition over the old one in the file, and nothing else.
+It must not drop a part of the file's definition that the new text never knew
+about, so the entry is flushable only when the file still has a definition this
+image has had: the one being replaced, or the one an earlier pending entry replaces
+(`class_def_changed_on_disk`, followed by the parts the new text would drop). A
+part left out of a text that replaces a known definition was left out on purpose.
+
+A field declared below a method is outside the text a flush replaces and would be
+declared twice (`class_def_state_after_method`).
+""".
+-spec class_def_entry(
+    binary(),
+    binary(),
+    beamtalk_compiler_port:class_replacement(),
+    beamtalk_refactor_support:author()
+) -> map().
+class_def_entry(ClassNameBin, LiveSource, #{previous := Previous, current := Current}, Author) ->
+    %% `source_file` also without a flushable span: undo asks for it.
+    Base = (class_def_base(ClassNameBin, Current, Previous, Author))#{
+        source_file => class_source_file(ClassNameBin)
+    },
     resolve_flushability(
         Base,
         ClassNameBin,
         "ChangeLog: could not read sourceFile for class-def entry; recording memory-only",
-        fun(SourceFile) -> class_def_pre_read_check(Base, ClassNameBin, SourceFile) end,
-        fun(SourceFile, DiskSource) ->
-            resolve_class_def_span_entry(Base, ClassNameBin, SourceFile, DiskSource)
+        fun(_SourceFile, DiskSource) ->
+            resolve_class_def_entry(Base, ClassNameBin, LiveSource, DiskSource)
         end
     ).
 
-%% Confirm `Base`'s own `source` is header+state-only
-%% (`class_def_source_is_skeleton_shaped/2`) BEFORE the disk file is read
-%% and its span trusted. `add_class_def_flushability/2` is reached from
-%% `load_class_module/3`, which is NOT exclusive to the cockpit `:def` tab's
-%% own skeleton — any successful redefinition of an already-loaded class
-%% routes through it, e.g. a raw REPL eval of a FULL class body (header +
-%% state + methods). Splicing such a `source` into the disk span — which, by
-%% `resolve_class_span/2`'s own "never reaches a method" guarantee, stops
-%% before the *first* method — would jam the new text's methods into the
-%% header/state region while leaving the file's actual (now stale/duplicated)
-%% methods untouched right after it: exactly the same class of bug this guard
-%% exists to catch, just triggered from the resubmitted text's shape instead
-%% of the disk span's. Runs as `resolve_flushability/5`'s pre-read check, so
-%% this refusal wins over a disk-read failure, as it always has.
--spec class_def_pre_read_check(map(), binary(), binary()) -> continue | map().
-class_def_pre_read_check(#{source := Canonical} = Base, ClassNameBin, SourceFile) ->
-    case class_def_source_is_skeleton_shaped(Canonical, ClassNameBin) of
-        false ->
+-spec resolve_class_def_entry(map(), binary(), binary(), binary()) -> map().
+resolve_class_def_entry(#{source := Current} = Base, ClassNameBin, LiveSource, DiskSource) ->
+    case beamtalk_compiler:replace_class_definition(DiskSource, ClassNameBin, Current) of
+        {ok, #{state_below_a_method := true}} ->
             Base#{
                 flushable => false,
-                not_flushable_reason => <<"class_def_source_not_skeleton_shaped">>,
-                source_file => SourceFile
+                not_flushable_reason => <<"class_def_state_after_method">>
             };
-        true ->
-            continue
-    end.
-
-%% True iff `Source` (the resubmitted `'class-def'` text) is ITSELF entirely
-%% header + state — i.e. `resolve_class_span/2` applied to `Source` (not the
-%% on-disk file) resolves a span reaching all the way to the end of `Source`
-%% AND starting at its very beginning, modulo whitespace on either side.
-%% Reuses the exact same resolver the disk side uses, just pointed at the
-%% candidate replacement text instead:
-%%
-%%  * trailing bytes past the resolved span — if `Source` carries a method,
-%%    `resolve_class_span` clamps its span to end BEFORE that method (its own
-%%    "never reaches a method" guarantee — see `class_span.rs`'s module doc),
-%%    so any non-blank bytes left over past the resolved span are exactly the
-%%    method text this guard exists to catch.
-%%  * leading bytes before the resolved span — `resolve_class_span`'s span
-%%    deliberately starts at the class's OWN declaration line, never backing
-%%    up across a `///` doc comment or `//` license header (see that module's
-%%    "Span boundaries" doc). A candidate `Source` with such a leading
-%%    comment (e.g. a raw REPL eval that includes a NEW doc comment, unlike
-%%    the `:def` tab's own skeleton, which never carries one) would still
-%%    pass a trailing-only check, and splicing the whole `Source` — comment
-%%    included — into the disk span (which starts only at the header,
-%%    excluding the disk's own doc comment) would duplicate/misplace it.
--spec class_def_source_is_skeleton_shaped(binary(), binary()) -> boolean().
-class_def_source_is_skeleton_shaped(Source, ClassNameBin) ->
-    case beamtalk_compiler:resolve_class_span(Source, ClassNameBin) of
-        {ok, #{start := Start, 'end' := End}, _Body} when
-            Start =< End, End =< byte_size(Source)
-        ->
-            %% `string:trim/1` (not a hand-rolled whitespace scan): blank
-            %% bytes on both sides of the resolved span means `Source` is
-            %% entirely header+state; anything else (a method, a leading
-            %% comment) is not blank.
-            string:trim(binary:part(Source, 0, Start)) =:= <<>> andalso
-                string:trim(binary:part(Source, End, byte_size(Source) - End)) =:= <<>>;
-        _ ->
-            %% Resolution failure (`class_not_found`/`ambiguous`) on text that
-            %% was just successfully compiled under this exact class name
-            %% should not happen — but fails closed (not skeleton-shaped)
-            %% rather than risking an unsafe splice on a resolver surprise.
-            false
-    end.
-
--spec resolve_class_def_span_entry(map(), binary(), binary(), binary()) -> map().
-resolve_class_def_span_entry(#{source := Canonical} = Base, ClassNameBin, SourceFile, DiskSource) ->
-    case beamtalk_compiler:resolve_class_span(DiskSource, ClassNameBin) of
-        {ok, Span, PrevSource} ->
-            case class_def_span_contains_all_state_fields(DiskSource, PrevSource, ClassNameBin) of
+        {ok, #{
+            span := Span,
+            prev_source := DiskDefinition,
+            replacement := Replacement,
+            missing := Missing
+        }} ->
+            case is_known_definition(DiskDefinition, ClassNameBin, LiveSource, Current) of
+                true ->
+                    Base#{
+                        source => Replacement,
+                        prev_source => DiskDefinition,
+                        flushable => true,
+                        span => Span
+                    };
                 false ->
                     Base#{
                         flushable => false,
-                        not_flushable_reason => <<"class_def_state_after_method">>,
-                        source_file => SourceFile
-                    };
-                true ->
-                    case class_def_preserves_field_defaults(DiskSource, Canonical, ClassNameBin) of
-                        true ->
-                            store_class_def_disk_shaped_entry(Base, SourceFile, Span, PrevSource);
-                        false ->
-                            Base#{
-                                flushable => false,
-                                not_flushable_reason => <<"class_def_would_drop_field_default">>,
-                                source_file => SourceFile
-                            }
-                    end
+                        not_flushable_reason => iolist_to_binary([
+                            <<"class_def_changed_on_disk">>,
+                            [[<<":">>, lists:join(<<", ">>, Missing)] || Missing =/= []]
+                        ])
+                    }
             end;
         {error, Reason, _Message} ->
-            %% `class_not_found` (renamed/moved out from under the live class)
-            %% or `ambiguous` (duplicate declarations) — either downgrades to
-            %% memory-only, same as a method patch's span-resolution failure.
-            span_error_entry(Base, SourceFile, Reason)
+            %% The file no longer has the class, or has it twice.
+            span_error_entry(Base, <<>>, Reason)
     end.
 
-%% True iff EVERY `state:`/`field:` declaration `ClassNameBin` has anywhere in
-%% `DiskSource` (the whole file) is also visible within `SpanText` (the
-%% `resolve_class_span/2`-clamped region that a flush would actually splice
-%% into) — i.e. the disk class has no field declared at or after its first
-%% method.
-%%
-%% Why this exists: `resolve_class_span/2` deliberately clamps its span to
-%% end BEFORE the class's first method (its own "never reaches a method" guarantee — see
-%% `class_span.rs`'s module doc) — legal Beamtalk allows a `state:`/`field:`
-%% declaration positioned at/after a method, and such a field is EXCLUDED
-%% from the clamped span/`PrevSource`. But the `:def` tab's skeleton is built
-%% from LIVE reflection (`instance_variables`), which is position-agnostic —
-%% it always includes every current field regardless of where it was
-%% declared on disk. `class_def_preserves_field_defaults/3` alone does not
-%% catch this: a field with no default (so nothing to "lose") still gets
-%% written into the skeleton, and splicing that skeleton into the clamped
-%% span duplicates the field's declaration — once newly inserted at the
-%% span's location, once still present, untouched, after the method. Repro:
-%% `Actor subclass: Foo\n  method1 => 1\n\n  state: b\n` (b has no default)
-%% resolves a span of just `Actor subclass: Foo\n`; the regenerated skeleton
-%% `Actor subclass: Foo\n  state: b\n` spliced into that span leaves `state:
-%% b` duplicated in the file (once before `method1`, once after).
-%%
-%% Reuses `beamtalk_compiler:class_state_field_defaults/2` for its field-NAME
-%% enumeration (the boolean default-presence values themselves are unused
-%% here) against BOTH `DiskSource` (every field on disk, any position) and
-%% `SpanText` (only the fields within the region that would actually be
-%% spliced) — any field present in the former but not the latter is exactly
-%% the "declared after the first method" case this guards against.
--spec class_def_span_contains_all_state_fields(binary(), binary(), binary()) -> boolean().
-class_def_span_contains_all_state_fields(DiskSource, SpanText, ClassNameBin) ->
-    case
-        {
-            beamtalk_compiler:class_state_field_defaults(DiskSource, ClassNameBin),
-            beamtalk_compiler:class_state_field_defaults(SpanText, ClassNameBin)
-        }
-    of
-        {{ok, AllFields}, {ok, SpanFields}} ->
-            sets:is_subset(
-                sets:from_list(maps:keys(AllFields), [{version, 2}]),
-                sets:from_list(maps:keys(SpanFields), [{version, 2}])
-            );
-        _ ->
-            %% Either side failed to resolve — fail closed, same posture as
-            %% `class_def_preserves_field_defaults/3`.
-            false
-    end.
+%% Whether the image has had the definition that the file has now.
+-spec is_known_definition(binary(), binary(), binary(), binary()) -> boolean().
+is_known_definition(DiskDefinition, ClassNameBin, LiveSource, Current) ->
+    Live =
+        case beamtalk_compiler:replace_class_definition(LiveSource, ClassNameBin, Current) of
+            {ok, #{prev_source := Definition}} -> [Definition];
+            {error, _, _} -> []
+        end,
+    Pending = [
+        Definition
+     || E <- beamtalk_workspace_changelog:active_entries(),
+        beamtalk_workspace_changelog:entry_class(E) =:= ClassNameBin,
+        beamtalk_workspace_changelog:entry_kind(E) =:= 'class-def',
+        beamtalk_workspace_changelog:entry_flushable(E),
+        {ok, Definition} <- [beamtalk_workspace_changelog:read_prev_source_body(E)]
+    ],
+    lists:any(
+        fun(Known) -> string:trim(Known, trailing) =:= string:trim(DiskDefinition, trailing) end,
+        Live ++ Pending
+    ).
 
-%% True iff redefining `ClassNameBin` in `OldSource` (the on-disk file) with
-%% `NewSource` (the candidate replacement — already confirmed skeleton-shaped
-%% by `class_def_source_is_skeleton_shaped/2`) would NOT silently drop any
-%% field's default value.
-%%
-%% Why this exists: `class_definition_
-%% text/7`'s `default` field is read from LIVE class reflection
-%% (`beamtalk_repl_ops_browse:state_slots/2`'s `field_defaults`), and that
-%% reflection is populated ONLY for a `beamtalk_class_builder`-created class
-%% (file-less, so it never reaches this function at all — `class_source_
-%% file/1` already gates on a real `sourceFile`). A COMPILED `.bt` class's
-%% `__beamtalk_meta/0` carries `field_has_default` (a boolean per field)
-%% but never the default-value TEXT, so `field_defaults` reflection
-%% is always empty and the skeleton always renders `default => null` — even
-%% for a field the on-disk source declares with one. Splicing that skeleton
-%% into a byte-accurate disk span (the span/method-safety guarantee
-%% `resolve_class_span/2` gives) would still silently DELETE the default —
-%% exactly the class of data-loss bug this whole feature exists to prevent,
-%% just triggered by an unreflectable value instead of an unrendered
-%% modifier keyword.
-%%
-%% Reuses `beamtalk_compiler:class_state_field_defaults/2` (the parser's own
-%% `StateDeclaration.default_value`, not a text heuristic) against BOTH
-%% texts: a field present in both with a default in `OldSource` must also
-%% have one in `NewSource`. A field ABSENT from `NewSource` (an intentional
-%% removal — the user deleted that field via the editor) is not a violation;
-%% only "still declared, default silently gone" is.
--spec class_def_preserves_field_defaults(binary(), binary(), binary()) -> boolean().
-class_def_preserves_field_defaults(OldSource, NewSource, ClassNameBin) ->
-    case
-        {
-            beamtalk_compiler:class_state_field_defaults(OldSource, ClassNameBin),
-            beamtalk_compiler:class_state_field_defaults(NewSource, ClassNameBin)
-        }
-    of
-        {{ok, OldDefaults}, {ok, NewDefaults}} ->
-            maps:fold(
-                fun(Field, HadDefault, Acc) ->
-                    Acc andalso
-                        (not HadDefault orelse
-                            case maps:find(Field, NewDefaults) of
-                                {ok, StillHasDefault} -> StillHasDefault;
-                                error -> true
-                            end)
-                end,
-                true,
-                OldDefaults
-            );
-        _ ->
-            %% Either side failed to resolve (transport error, or the class
-            %% somehow doesn't parse under its own name — pathological given
-            %% `resolve_class_span/2` on `OldSource` just succeeded and
-            %% `NewSource` was already confirmed skeleton-shaped): fail
-            %% closed rather than risk an unsafe splice on a resolver
-            %% surprise.
-            false
-    end.
-
-%% Store the flushable shape of a `'class-def'` entry once its span has
-%% resolved. Unlike `store_disk_shaped_entry/4` (a method patch), the
-%% skeleton's `source` needs no `reindent_method_source` reshape — a class
-%% header and its `state:`/`field:` lines are already built at the on-disk
-%% column-0 / 2-space convention (`class_definition_text/7`) — only the
-%% trailing-newline shape can mismatch (the skeleton never carries one; the
-%% resolved span usually does), matched the same way a method patch's body is.
--spec store_class_def_disk_shaped_entry(
-    map(), binary(), #{start := non_neg_integer(), 'end' := non_neg_integer()}, binary()
-) -> map().
-store_class_def_disk_shaped_entry(#{source := Canonical} = Base, SourceFile, Span, PrevSource) ->
-    DiskShaped = match_trailing_newline(Canonical, PrevSource),
-    Base#{
-        source => DiskShaped,
-        flushable => true,
-        source_file => SourceFile,
-        span => Span,
-        prev_source => PrevSource
-    }.
+-doc """
+What to tell the user about an entry of `class_def_entry/4` that a flush will not
+write; nothing for one that it will.
+""".
+-spec class_def_warnings(map()) -> [binary()].
+class_def_warnings(#{flushable := true}) ->
+    [];
+class_def_warnings(#{class := ClassNameBin, not_flushable_reason := Reason}) ->
+    Why =
+        case Reason of
+            <<"class_def_state_after_method">> ->
+                <<
+                    "the file declares a field below a method. Move the declaration "
+                    "above the methods in the file and load it again"
+                >>;
+            <<"class_def_changed_on_disk", Rest/binary>> ->
+                [
+                    <<"the file has another definition than the class had">>,
+                    case Rest of
+                        <<":", Missing/binary>> -> [<<" (the file also has: ">>, Missing, <<")">>];
+                        <<>> -> []
+                    end,
+                    <<". Load the file again and repeat the change">>
+                ];
+            _ ->
+                [<<"it is not flushable (">>, Reason, <<")">>]
+        end,
+    [
+        iolist_to_binary([
+            <<"The new definition of ">>,
+            ClassNameBin,
+            <<" is live, but a flush does not write it: ">>,
+            Why
+        ])
+    ].
 
 -doc """
 Emit a `'rename-class'`/`'rename-method'` ChangeLog entry for a just-completed

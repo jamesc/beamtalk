@@ -190,11 +190,6 @@ load_class_module_locked(ClassInfo, Expression, State, Author) ->
         )
     of
         {ok, _Warnings} ->
-            %% Log a pending 'class-def' ChangeLog entry for each
-            %% class in this eval that redefined an already-loaded class (the
-            %% cockpit `:def` tab's "Compile" action against an *existing*
-            %% class). Best-effort: a ChangeLog write must never fail or undo
-            %% the in-memory install, which already succeeded above.
             case class_def_log_target(Classes, PrevSources) of
                 none -> ok;
                 _ -> beamtalk_repl_loader_methods:maybe_autoflush(durable)
@@ -489,16 +484,12 @@ snapshot_class_def_prev_sources(Classes) ->
     ]).
 
 -doc """
-Log a pending `'class-def'` ChangeLog entry for each class in `Classes` that
-*redefined* an already-loaded class (ADR 0082 extension).
+Log a `'class-def'` ChangeLog entry for each class in `Classes` that *replaced* an
+already-loaded class (ADR 0082 extension).
 
-Called from `load_class_module/3` after a successful inline class-body
-install — the cockpit `:def` tab's "Compile" action against an *existing*
-class routes through here
-(`beamtalk_repl_eval:handle_class_definition/6` → `load_class_module/3`), and
-previously installed the new class body with no ChangeLog entry at all: the
-CHANGES dock stayed at "No pending changes" and `Workspace flush` silently
-discarded the edit.
+Called from `load_class_module/3` after a successful inline install. A definition
+without methods for a class that has a file does not come here: it keeps the methods
+and the file (`beamtalk_repl_loader_redefine`).
 
 Only classes with a PRIOR tracked source (`PrevSources`, snapshotted by
 `snapshot_class_def_prev_sources/1` before this install overwrote it) are
@@ -513,14 +504,12 @@ always was, not a regression introduced here.
 
 Also skips logging entirely when `Classes` has more than one entry. The `:def`
 tab always edits exactly one class; a multi-class inline eval (typed directly
-at the REPL, not through the tab) would otherwise log one entry per class,
+at the REPL) would otherwise log one entry per class,
 each carrying the *same* whole `Expression` text as its `source` — there is
 no per-class slice of a raw multi-class eval to attribute correctly, and
 logging the same shared text under N different classes would be misleading
 audit history, not a fix. This is the same "out of scope" carve-out as the
-brand-new-class case above, not a data-loss concern (see
-`add_class_def_flushability/2`'s doc — no `'class-def'` entry is ever
-flushed to disk yet regardless).
+brand-new-class case above.
 
 Returns `true` iff at least one entry was appended, so the caller knows
 whether an autoflush pass is worth triggering.
@@ -534,7 +523,14 @@ emit_class_def_entries(Classes, Expression, PrevSources, Author) ->
             false;
         {NameBin, PrevSource} ->
             beamtalk_refactor_support:note_changelog_result(
-                ?ENTRIES:emit_class_def_entry(NameBin, Expression, PrevSource, Author)
+                ?ENTRIES:emit_class_def_entry(
+                    ?ENTRIES:replaced_class_entry(
+                        NameBin,
+                        unicode:characters_to_binary(Expression),
+                        unicode:characters_to_binary(PrevSource),
+                        Author
+                    )
+                )
             ),
             true
     end.

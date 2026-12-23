@@ -28,6 +28,7 @@ Uses the beamtalk_compiler OTP application (ADR 0022) exclusively.
     compile_expression_trace/4,
     compile_file/4,
     compile_file/5,
+    compile_class_file/3,
     compile_for_codegen/3,
     compile_file_for_codegen/2,
     compile_method_reload/3,
@@ -213,6 +214,18 @@ redundant class registry scans during batch loads.
     | {error, term()}.
 compile_file(Source, Path, StdlibMode, ModuleNameOverride, PrebuiltIndexes) ->
     compile_file_via_port(Source, Path, StdlibMode, ModuleNameOverride, PrebuiltIndexes).
+
+-doc """
+`compile_file/4` for a source that defines classes, with the compiler's warnings.
+""".
+-spec compile_class_file(string(), string(), binary() | undefined) ->
+    {ok, binary(), [#{name := string(), superclass := string()}], atom(), [
+        beamtalk_repl_protocol:warning()
+    ]}
+    | {ok, protocol_definition, map(), [beamtalk_repl_protocol:warning()]}
+    | {error, term()}.
+compile_class_file(Source, Path, ModuleNameOverride) ->
+    compile_file_with_warnings(Source, Path, false, ModuleNameOverride, use_runtime_indexes).
 
 -doc """
 Compile a Beamtalk expression and return Core Erlang source (for show-codegen).
@@ -779,6 +792,14 @@ compile_file_via_port(Source, Path, StdlibMode, ModuleNameOverride) ->
 %% Compile file via beamtalk_compiler with pre-built class indexes.
 %% Pass `use_runtime_indexes` to derive indexes from the runtime registry.
 compile_file_via_port(Source, Path, StdlibMode, ModuleNameOverride, PrebuiltIndexes) ->
+    case
+        compile_file_with_warnings(Source, Path, StdlibMode, ModuleNameOverride, PrebuiltIndexes)
+    of
+        {ok, Binary, ClassNames, ModuleName, _Warnings} -> {ok, Binary, ClassNames, ModuleName};
+        Other -> Other
+    end.
+
+compile_file_with_warnings(Source, Path, StdlibMode, ModuleNameOverride, PrebuiltIndexes) ->
     SourceBin = beamtalk_repl_loader_support:encode_source(Source),
     Options0 = #{stdlib_mode => StdlibMode},
     Options1 = apply_module_name_override(Options0, ModuleNameOverride),
@@ -801,7 +822,12 @@ compile_file_via_port(Source, Path, StdlibMode, ModuleNameOverride, PrebuiltInde
                     % elp:fixme W0023 intentional atom creation
                     ModuleName = binary_to_atom(ModNameBin, utf8),
                     ReferencedAliases = maps:get(referenced_aliases, CR, []),
-                    compile_file_core(CoreErlang, ModuleName, Classes, ReferencedAliases);
+                    case compile_file_core(CoreErlang, ModuleName, Classes, ReferencedAliases) of
+                        {ok, Binary, ClassNames, ModuleName} ->
+                            {ok, Binary, ClassNames, ModuleName, maps:get(warnings, CR, [])};
+                        {error, _} = Error ->
+                            Error
+                    end;
                 %% Protocol definitions from the compile path — compile
                 %% Core Erlang to BEAM and return a protocol_definition result.
                 %% `compile_protocol_definition_result/2`

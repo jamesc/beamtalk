@@ -41,11 +41,14 @@ plain map shaped the same way) carrying at least `className` (Symbol) and
   - a `'remove-class'` removal — recompiles and reinstalls the whole class
     from `prev_source_ref`, reusing the `newClass:at:` install path (ADR 0113);
   - a `'rename-class'`/`'rename-method'` — restores every rewritten site
-    (ADR 0114).
+    (ADR 0114);
+  - a `'class-def'` of a class that has a file — puts the old header and fields
+    back, keeps the methods, and retires the class's pending `'class-def'`
+    entries (BT-6973).
 
-A `'class-def'` entry (a whole class redefined) is not supported and raises
-`unsupported_revert_kind`. As the newest class-level entry it also hides an
-earlier `'new-class'` one.
+The `'class-def'` entry of a class without a file (a new text replaced the whole
+class) is not supported and raises `unsupported_revert_kind`. As the newest
+class-level entry it also hides an earlier `'new-class'` one.
 
 Returns the class object, or `nil` when a `'new-class'` entry is reverted.
 
@@ -299,6 +302,8 @@ do_revert(ClassNameBin, SelectorAtom, TargetSide) ->
             %% recompiling and reinstalling the whole class from its recorded
             %% prior source — a class-level target, not a single-method patch.
             reinstall_reverted_class(ClassNameBin, PrevBody, Entry);
+        {redefine_class, PrevDefinition, Entry} ->
+            revert_class_def(ClassNameBin, PrevDefinition, Entry);
         {revert_rename, Entry} ->
             %% A `'rename-class'`/`'rename-method'` revert (ADR 0114): a
             %% multi-site target, not a single prior body — undo
@@ -554,6 +559,49 @@ check_no_external_drift(SourceFile, PrevBody, ClassNameBin) ->
                         SourceFile
                     ])
                 )}
+    end.
+
+-doc """
+Undo the change of a class's header and fields (BT-6973). A flushable entry records
+the definition the file has, as a method patch does, so this undoes every pending
+`'class-def'` entry of the class and retires them all: nothing is left to flush, and
+an earlier `'new-class'` entry can be undone next. An entry that a flush does not
+write records the definition it replaced, so only that one is undone.
+""".
+-spec revert_class_def(binary(), binary(), beamtalk_workspace_changelog:entry()) -> term().
+revert_class_def(ClassNameBin, PrevDefinition, Entry) ->
+    Reverted =
+        case beamtalk_workspace_changelog:read_source_body(Entry) of
+            {ok, Definition} ->
+                beamtalk_repl_loader_redefine:revert(ClassNameBin, Definition, PrevDefinition);
+            {error, _} ->
+                {error, <<"the recorded definition could not be read">>}
+        end,
+    Undone =
+        case beamtalk_workspace_changelog:entry_flushable(Entry) of
+            true ->
+                [
+                    E
+                 || E <- beamtalk_workspace_changelog:active_entries(),
+                    beamtalk_workspace_changelog:entry_class(E) =:= ClassNameBin,
+                    beamtalk_workspace_changelog:entry_kind(E) =:= 'class-def'
+                ];
+            false ->
+                [Entry]
+        end,
+    case Reverted of
+        {ok, _} ->
+            retire_reverted_entries(
+                ClassNameBin,
+                fun beamtalk_workspace_changelog:mark_flushed/1,
+                [beamtalk_workspace_changelog:entry_seq(E) || E <- Undone],
+                <<
+                    " has its old definition back, but the ChangeLog entry could not be "
+                    "retired (ChangeLog unreachable); it may still show as pending"
+                >>
+            );
+        {error, Reason} ->
+            beamtalk_error:raise(ensure_revert_error(Reason, ClassNameBin, undefined))
     end.
 
 -spec retire_reverted_remove_class_entry(binary(), beamtalk_workspace_changelog:entry()) ->

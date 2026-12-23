@@ -30,10 +30,12 @@ verification that BEAM can invoke the Rust compiler via a port.
     find_announce_sites_in_source/2,
     resolve_method_span/5,
     resolve_class_span/3,
+    class_definition_source/3,
     resolve_method_insertion/3,
     parse_errors/2,
     categorize_methods/3,
-    class_state_field_defaults/3,
+    class_of_definition_only/2,
+    replace_class_definition/4,
     reindent_method_source/3,
     reindent_method_source/4,
     reshape_method_source/4,
@@ -52,6 +54,8 @@ verification that BEAM can invoke the Rust compiler via a port.
     port_roundtrip/6,
     add_compile_options/2
 ]).
+
+-export_type([class_replacement/0]).
 
 -ifdef(TEST).
 -export([
@@ -656,6 +660,44 @@ resolve_class_span(_Port, _Source, _ClassName) ->
     {error, bad_argument, <<"resolve_class_span: source/class must be binary or atom">>}.
 
 -doc """
+The definition of `ClassName' as `Source' writes it (BT-6973): the header with its
+clauses and the `state:'/`field:' declarations, with their comments, and no method.
+Also each field with the text of its default value, or `none', in source order.
+Errors as for `resolve_class_span/3'.
+""".
+-spec class_definition_source(port(), binary(), atom() | binary()) ->
+    {ok, binary(), [{binary(), binary() | none}]} | {error, atom(), binary()}.
+class_definition_source(Port, Source, ClassName) when
+    is_binary(Source), (is_atom(ClassName) orelse is_binary(ClassName))
+->
+    Request = #{
+        command => class_definition_source,
+        source => Source,
+        class_name => to_binary(ClassName)
+    },
+    port_roundtrip(
+        Port,
+        Request,
+        class_definition,
+        ?PORT_TIMEOUT_MS,
+        fun handle_class_definition_source_response/1,
+        port
+    );
+class_definition_source(_Port, _Source, _ClassName) ->
+    {error, bad_argument, <<"class_definition_source: source/class must be binary or atom">>}.
+
+-spec handle_class_definition_source_response(term()) ->
+    {ok, binary(), [{binary(), binary() | none}]} | {error, atom(), binary()}.
+handle_class_definition_source_response(#{
+    status := ok, definition := Definition, fields := Fields
+}) when is_binary(Definition), is_list(Fields) ->
+    {ok, Definition, Fields};
+handle_class_definition_source_response(#{status := error, reason := _} = Resp) ->
+    reason_error(Resp);
+handle_class_definition_source_response(Other) ->
+    unexpected_port_response("Unexpected class-definition response", Other).
+
+-doc """
 The byte offset in `Source' at which a new method of the class or protocol
 `ClassName' goes (BT-6940): the end of its body, before whatever follows it.
 Errors as for `resolve_class_span/3'.
@@ -1040,57 +1082,105 @@ normalize_categorized_method(Other) ->
     error({malformed_categorize_methods_response, Other}).
 
 -doc """
-Field-level default-value presence for a class's `state:'/`field:' declarations
-(ADR 0082 extension).
-
-Backs `beamtalk_repl_loader:class_def_source_is_skeleton_shaped/2''s sibling
-safety check before marking a `'class-def'' ChangeEntry flushable: whether the
-resubmitted skeleton text would silently drop a field's default value compared
-against the on-disk source — see
-`beamtalk_core::source_analysis::class_state_field_defaults''s module doc for
-the full "why" (live class reflection cannot recover a compiled class's
-default-value TEXT, only whether one exists).
-
-Returns `{ok, #{FieldNameBin => boolean()}}' — one entry per declared field —
-on success. Resolution failures (class not found, ambiguous) come back as
-`{error, Reason, Message}', collapsed to the single reason `class_not_found'
-(this caller has no splice-safety span to report, unlike `resolve_class_span',
-so the finer not-found/ambiguous distinction isn't needed). Transport failures
-(port down, timeout) return `{error, port_error, Message}'.
+The class whose header and fields are all that `Source' holds, or `none'
+(BT-6973): no method, no other definition or expression, no syntax error.
 """.
--spec class_state_field_defaults(port(), binary(), atom() | binary()) ->
-    {ok, #{binary() => boolean()}} | {error, atom(), binary()}.
-class_state_field_defaults(Port, Source, ClassName) when
-    is_binary(Source), (is_atom(ClassName) orelse is_binary(ClassName))
+-spec class_of_definition_only(port(), binary()) ->
+    {ok, binary() | none} | {error, atom(), binary()}.
+class_of_definition_only(Port, Source) when is_binary(Source) ->
+    port_roundtrip(
+        Port,
+        #{command => class_of_definition_only, source => Source},
+        class_of_definition,
+        ?PORT_TIMEOUT_MS,
+        fun handle_class_of_definition_response/1,
+        port
+    );
+class_of_definition_only(_Port, _Source) ->
+    {error, bad_argument, <<"class_of_definition_only: source must be binary">>}.
+
+-spec handle_class_of_definition_response(term()) ->
+    {ok, binary() | none} | {error, atom(), binary()}.
+handle_class_of_definition_response(#{status := ok, class_name := Name}) when
+    is_binary(Name); Name =:= none
+->
+    {ok, Name};
+handle_class_of_definition_response(#{status := error, reason := _} = Resp) ->
+    reason_error(Resp);
+handle_class_of_definition_response(Other) ->
+    unexpected_port_response("Unexpected class-of-definition response", Other).
+
+%% What replacing a class's definition in a source gives.
+-type class_replacement() :: #{
+    %% The whole source with the new definition and the class's own methods.
+    merged := binary(),
+    %% Where the old definition stood, its text, and what stands there now.
+    span := #{start := non_neg_integer(), 'end' := non_neg_integer()},
+    prev_source := binary(),
+    replacement := binary(),
+    %% The whole old and new definition, each with the class's `///' comment.
+    previous := binary(),
+    current := binary(),
+    %% The source also declares a field below a method, which `span' leaves out.
+    state_below_a_method := boolean(),
+    %% How many methods the class keeps, both sides.
+    methods := non_neg_integer(),
+    %% The parts of the old definition the new one leaves out, for a reader.
+    missing := [binary()]
+}.
+
+-doc """
+Replace the header and fields of `ClassName' in `Source' with `Definition', a text
+`class_of_definition_only/2' accepts for that class; its methods stay (BT-6973).
+Errors as for `resolve_class_span/3'.
+""".
+-spec replace_class_definition(port(), binary(), atom() | binary(), binary()) ->
+    {ok, class_replacement()} | {error, atom(), binary()}.
+replace_class_definition(Port, Source, ClassName, Definition) when
+    is_binary(Source),
+    (is_atom(ClassName) orelse is_binary(ClassName)),
+    is_binary(Definition)
 ->
     Request = #{
-        command => class_state_field_defaults,
+        command => replace_class_definition,
         source => Source,
-        class_name => to_binary(ClassName)
+        class_name => to_binary(ClassName),
+        definition => Definition
     },
     port_roundtrip(
         Port,
         Request,
-        class_state_field_defaults,
+        class_replacement,
         ?PORT_TIMEOUT_MS,
-        fun handle_class_state_field_defaults_response/1,
+        fun handle_replace_class_definition_response/1,
         port
     );
-class_state_field_defaults(_Port, _Source, _ClassName) ->
+replace_class_definition(_Port, _Source, _ClassName, _Definition) ->
     {error, bad_argument, <<
-        "class_state_field_defaults: source/class must be binary or atom"
+        "replace_class_definition: sources must be binary, class binary or atom"
     >>}.
 
--spec handle_class_state_field_defaults_response(term()) ->
-    {ok, #{binary() => boolean()}} | {error, atom(), binary()}.
-handle_class_state_field_defaults_response(#{status := ok, field_defaults := FieldDefaults}) when
-    is_map(FieldDefaults)
-->
-    {ok, FieldDefaults};
-handle_class_state_field_defaults_response(#{status := error, reason := _} = Resp) ->
+-spec handle_replace_class_definition_response(term()) ->
+    {ok, class_replacement()} | {error, atom(), binary()}.
+handle_replace_class_definition_response(
+    #{
+        status := ok,
+        merged := _,
+        span := _,
+        prev_source := _,
+        replacement := _,
+        previous := _,
+        current := _,
+        state_below_a_method := _,
+        methods := _,
+        missing := _
+    } = Resp
+) ->
+    {ok, maps:remove(status, Resp)};
+handle_replace_class_definition_response(#{status := error, reason := _} = Resp) ->
     reason_error(Resp);
-handle_class_state_field_defaults_response(Other) ->
-    unexpected_port_response("Unexpected class-state-field-defaults response", Other).
+handle_replace_class_definition_response(Other) ->
+    unexpected_port_response("Unexpected class-replacement response", Other).
 
 -doc """
 Parse `Source' with the real grammar and report what the load-project
@@ -1382,6 +1472,7 @@ reply_atoms() ->
         classes,
         core_erlang,
         current,
+        definition,
         dependencies,
         diagnostics,
         divider_span,
@@ -1393,7 +1484,7 @@ reply_atoms() ->
         errors,
         expansion,
         'false',
-        field_defaults,
+        fields,
         hint,
         instance,
         internal,
@@ -1406,12 +1497,14 @@ reply_atoms() ->
         line,
         lines,
         match_scrutinee,
+        merged,
         merged_class_source,
         message,
         method_definition,
         method_parse_error,
         method_source,
         methods,
+        missing,
         module_name,
         name,
         native_modules,
@@ -1428,6 +1521,7 @@ reply_atoms() ->
         params,
         pre_loaded_alias_collision,
         prev_source,
+        previous,
         protocol_definition,
         protocols,
         reason,
@@ -1435,6 +1529,7 @@ reply_atoms() ->
         recv,
         referenced_aliases,
         refused,
+        replacement,
         reserved_test_directory,
         return_type,
         selector,
@@ -1449,6 +1544,7 @@ reply_atoms() ->
         span,
         spans,
         start,
+        state_below_a_method,
         state_key,
         status,
         step_assignments,

@@ -190,11 +190,9 @@ do_eval_expression(Mode, Expression, State, Subscriber) ->
     Bindings0 = maps:merge(WorkspaceUserBindings, SessionBindings),
     Bindings = Bindings0#{?WORKSPACE_BINDINGS_KEY => WorkspaceOnlyBindings},
 
-    %% ADR 0108 Phase 8: forward this session's earlier-turn
-    %% alias declarations so `::` annotations in Expression resolve them.
-    KnownTypeAliasSources = beamtalk_repl_state:known_type_alias_sources(State),
-
-    case compile_expression(Mode, Expression, ModuleName, Bindings, KnownTypeAliasSources) of
+    case compile_definition_or_expression(Mode, Expression, ModuleName, Bindings, State) of
+        {redefine, ClassName} ->
+            as_mode(Mode, Expression, redefine_class(ClassName, Expression, NewState));
         %% Inline class definition
         {ok, class_definition, ClassInfo, Warnings} ->
             as_mode(
@@ -237,6 +235,19 @@ do_eval_expression(Mode, Expression, State, Subscriber) ->
             end;
         {error, Reason} ->
             wrap_compile_err(Reason, NewState)
+    end.
+
+%% The header and fields of a class that has a file are not compiled here: they
+%% make a class only together with the methods it keeps (BT-6973).
+compile_definition_or_expression(Mode, Expression, ModuleName, Bindings, State) ->
+    case beamtalk_repl_loader_redefine:target(Expression) of
+        {ok, ClassName} ->
+            {redefine, ClassName};
+        none ->
+            %% ADR 0108 Phase 8: forward this session's earlier-turn
+            %% alias declarations so `::` annotations in Expression resolve them.
+            KnownTypeAliasSources = beamtalk_repl_state:known_type_alias_sources(State),
+            compile_expression(Mode, Expression, ModuleName, Bindings, KnownTypeAliasSources)
     end.
 
 compile_expression(plain, Expression, ModuleName, Bindings, KnownTypeAliasSources) ->
@@ -1345,6 +1356,26 @@ handle_class_definition(
         {error, Reason, NewState2} ->
             Err = beamtalk_repl_errors:ensure_structured_error(Reason),
             {error, Err, <<>>, Warnings, NewState2}
+    end.
+
+-doc """
+Handle the header and fields of a class that has a file: its methods stay. The
+answer says so, and names what the new definition leaves out.
+""".
+-spec redefine_class(binary(), string(), beamtalk_repl_state:state()) -> eval_result().
+redefine_class(ClassName, Expression, State) ->
+    case beamtalk_repl_loader_redefine:redefine(ClassName, list_to_binary(Expression)) of
+        {ok, #{methods := Methods, missing := Missing, warnings := Warnings}} ->
+            Kept =
+                case Methods of
+                    1 -> <<"1 method kept">>;
+                    _ -> [integer_to_binary(Methods), <<" methods kept">>]
+                end,
+            LeftOut = [[<<"; left out: ">>, lists:join(<<", ">>, Missing)] || Missing =/= []],
+            Answer = iolist_to_binary([ClassName, <<" redefined, ">>, Kept, LeftOut]),
+            {ok, Answer, <<>>, Warnings, State};
+        {error, Reason} ->
+            {error, beamtalk_repl_errors:ensure_structured_error(Reason), <<>>, [], State}
     end.
 
 -doc "Handle standalone method definition: recompile and reload target class.".
