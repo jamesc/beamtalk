@@ -123,6 +123,7 @@ revert_e2e_test_() ->
             fun undoing_a_redefinition_keeps_edits_made_before_it/1,
             fun undoing_a_redefinition_is_refused_while_a_later_edit_would_be_lost/1,
             fun undoing_a_redefinition_is_refused_for_an_edit_saved_since/1,
+            fun undoing_a_typed_redefinition_gives_the_class_its_file_back/1,
             fun undoing_a_redefinition_of_a_class_removed_since_is_refused/1,
             fun undoing_a_redefinition_without_its_earlier_source_is_refused/1,
             fun undoing_the_creation_of_a_redefined_class_removes_it/1,
@@ -584,7 +585,7 @@ flush_writes_a_new_class_with_its_new_definition(#{tmp := Tmp, unique := U}) ->
     {Name, Path} = new_class(Tmp, "FreshDef" ++ U, <<"  f => 1\n">>),
     Definition = <<"Object subclass: ", Name/binary, "\n  field: a = 1\n">>,
     ok = beamtalk_repl_loader_changelog_entries:emit_class_def_entry(
-        Name, binary_to_list(Definition), "", {<<"sess">>, human}
+        Name, binary_to_list(Definition), {"", nil}, {<<"sess">>, human}
     ),
     ok = edit(Name, <<"f">>, <<"f => 2">>),
     {ok, Summary} = beamtalk_workspace_flush:flush(),
@@ -806,6 +807,24 @@ undoing_a_redefinition_is_refused_while_a_later_edit_would_be_lost(#{tmp := Tmp,
         ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
     ].
 
+undoing_a_typed_redefinition_gives_the_class_its_file_back(#{tmp := Tmp, unique := U}) ->
+    {Name, Path, _Source} = saved_class(Tmp, "RedefTyped" ++ U),
+    File = beamtalk_repl_loader_changelog_entries:class_source_file(Name),
+    ok = redefine(Name, "", <<"  state: a = 1\n">>),
+    Loose = beamtalk_repl_loader_changelog_entries:class_source_file(Name),
+    _ = revert_row(Name, 'class-def'),
+    Restored = beamtalk_repl_loader_changelog_entries:class_source_file(Name),
+    ok = edit(Name, <<"f">>, <<"f => 2">>),
+    {ok, Summary} = beamtalk_workspace_flush:flush(),
+    [
+        ?_assertEqual(nil, Loose),
+        ?_assertEqual(File, Restored),
+        ?_assertMatch(#{flushed := 1, skipped := []}, Summary),
+        ?_assertEqual(
+            {ok, <<"Actor subclass: ", Name/binary, "\n  f => 2\n">>}, file:read_file(Path)
+        )
+    ].
+
 %% The file has the edit, so undoing would leave the class behind its file.
 undoing_a_redefinition_is_refused_for_an_edit_saved_since(#{tmp := Tmp, unique := U}) ->
     {Name, Path, _Source} = saved_class(Tmp, "RedefSaved" ++ U),
@@ -885,7 +904,8 @@ saved_class(Tmp, NameStr) ->
     {ok, Source} = file:read_file(Path),
     {Name, Path, Source}.
 
-%% Load a new definition of a class, as evaluating it does.
+%% Load a new definition of a class, as evaluating it does. The REPL has no path
+%% for what is typed there: `Path` is "" then.
 redefine(Name, Path, Body) ->
     [Superclass | _] = binary:split(tracked_source(Name), <<" ">>),
     Source = binary_to_list(<<Superclass/binary, " subclass: ", Name/binary, "\n", Body/binary>>),

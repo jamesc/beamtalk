@@ -52,6 +52,7 @@ Each `changes.jsonl` line is a JSON object with these fields (ADR 0082,
 | `source_ref`           | string \| null                                              | null for `"remove-method"`/`"remove-class"`/`"rename-class"`/`"rename-method"` (nothing replaces the deleted text; a multi-site entry's per-site bodies live under `sites` instead) |
 | `prev_source_ref`      | string \| null                                              | null for `new-class`; the removed class's full prior source for `"remove-class"`; null for `"rename-class"`/`"rename-method"` (superseded by `sites`) |
 | `undo_source_ref`      | string, or absent                                           | `"class-def"`-only: the class's whole live source before it was redefined, for `revert:` |
+| `undo_source_file`     | string, or absent                                           | `"class-def"`-only: the class's file before it was redefined, for `revert:` |
 | `sourceFile`           | string \| null                                              | null for stdlib/dynamic; also null for `"rename-class"`/`"rename-method"` (ambiguous for a multi-file entry — see `sites`) |
 | `span`                 | `{start,end}` \| null                                       | null for `new-class` and `"remove-class"` (no byte range within a whole-file removal); the excised span for `"remove-method"` (a future flush-excise step); null for `"rename-class"`/`"rename-method"` (see `sites`) |
 | `old_class`            | string \| null                                              | ADR 0114: `"rename-class"`-only — the pre-rename class name |
@@ -143,7 +144,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     entry_not_flushable_reason/1,
     read_source_body/1,
     read_prev_source_body/1,
-    read_undo_source_body/1,
+    read_undo_source/1,
     %% ADR 0114: reads a `site()`'s own ref directly, for
     %% `beamtalk_workspace_flush`'s multi-site rename-class splice — see this
     %% function's own doc for why it cannot reuse `read_source_body/1`/
@@ -215,6 +216,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     prev_source => binary() | undefined,
     %% A ref from `store_site_body/1`, not a body.
     undo_source_ref => binary() | undefined,
+    undo_source_file => binary() | undefined,
     source_file => binary() | undefined,
     span => span() | undefined,
     not_flushable_reason => binary() | undefined,
@@ -1182,12 +1184,16 @@ read_source_file(Ref) ->
     end.
 
 -doc """
-Read the whole class source a `'class-def'` entry's redefinition replaced.
-`{error, _}` for every other kind, and for an entry of an older build.
+Read the whole class source a `'class-def'` entry's redefinition replaced, and
+the file the class had (`undefined` for a class without one). `{error, _}` for
+every other kind, and for an entry of an older build.
 """.
--spec read_undo_source_body(entry()) -> {ok, binary()} | {error, term()}.
-read_undo_source_body(#entry{undo_source_ref = Ref}) ->
-    read_site_body(Ref).
+-spec read_undo_source(entry()) -> {ok, binary(), binary() | undefined} | {error, term()}.
+read_undo_source(#entry{undo_source_ref = Ref, undo_source_file = File}) ->
+    case read_site_body(Ref) of
+        {ok, Body} -> {ok, Body, File};
+        {error, _} = Error -> Error
+    end.
 
 -doc """
 Read one rewrite site's own recorded body (its `source_ref` or
@@ -1375,6 +1381,7 @@ do_append(RawInput, State) ->
         source_ref = SourceRef,
         prev_source_ref = PrevSourceRef,
         undo_source_ref = maps:get(undo_source_ref, Input, undefined),
+        undo_source_file = maps:get(undo_source_file, Input, undefined),
         source_file = maps:get(source_file, Input, undefined),
         span = maps:get(span, Input, undefined),
         old_class = maps:get(old_class, Input, undefined),

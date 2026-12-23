@@ -578,10 +578,11 @@ remove_method(ClassNameBin, Selector, Side) ->
 -doc """
 Give a class an earlier source back, without a ChangeLog entry (undoing a
 `'class-def'` one). `Choose` gets the class's live source and answers the source
-to load; nothing else can edit the class in between.
+to load and the file it belongs to; nothing else can edit the class in between.
 """.
 -spec restore_class_source(
-    binary(), fun((binary()) -> {ok, binary()} | {error, #beamtalk_error{}})
+    binary(),
+    fun((binary()) -> {ok, binary(), binary() | undefined} | {error, #beamtalk_error{}})
 ) -> {ok, binary()} | {error, term()}.
 restore_class_source(ClassNameBin, Choose) ->
     beamtalk_repl_loader_support:edit_module_classes(
@@ -592,13 +593,26 @@ restore_class_source(ClassNameBin, Choose) ->
                     {error, beamtalk_repl_errors:class_not_found(ClassNameBin, repl)};
                 Live ->
                     maybe
-                        {ok, Source} ?= Choose(unicode:characters_to_binary(Live)),
-                        reload_class_source(ClassNameBin, Source)
+                        {ok, Source, File} ?= Choose(unicode:characters_to_binary(Live)),
+                        {ok, Target} ?= module_target_of_file(ClassNameBin, File),
+                        reload_class_source(ClassNameBin, Source, Target)
                     end
             end
         end,
         fun(Busy) -> {error, Busy} end
     ).
+
+%% The module and path a class has in `File`, or those it has now.
+-spec module_target_of_file(binary(), binary() | undefined) ->
+    {ok, {binary() | undefined, string() | undefined}} | {error, term()}.
+module_target_of_file(ClassNameBin, undefined) ->
+    {ok, beamtalk_repl_loader_support:patch_module_target(ClassNameBin)};
+module_target_of_file(_ClassNameBin, File) ->
+    Path = beamtalk_native_text:to_native(File),
+    maybe
+        {ok, Module} ?= beamtalk_repl_loader_reload:compute_package_module_name(Path),
+        {ok, {Module, Path}}
+    end.
 
 -spec remove_class_method(binary(), binary(), instance | class) ->
     {ok, binary()} | {error, term()}.
@@ -693,9 +707,13 @@ capture_signature_removal(ClassNameBin, SelectorBin, Side) ->
 %% patches resolve against the new source.
 -spec reload_class_source(binary(), binary()) -> {ok, binary()} | {error, term()}.
 reload_class_source(ClassNameBin, NewSourceBin) ->
-    {ModuleNameOverride, SourcePath} = beamtalk_repl_loader_support:patch_module_target(
-        ClassNameBin
-    ),
+    reload_class_source(
+        ClassNameBin, NewSourceBin, beamtalk_repl_loader_support:patch_module_target(ClassNameBin)
+    ).
+
+-spec reload_class_source(binary(), binary(), {binary() | undefined, string() | undefined}) ->
+    {ok, binary()} | {error, term()}.
+reload_class_source(ClassNameBin, NewSourceBin, {ModuleNameOverride, SourcePath}) ->
     LoadPath = beamtalk_repl_loader_support:source_path_or_empty(SourcePath),
     NewSourceStr = unicode:characters_to_list(NewSourceBin),
     case
