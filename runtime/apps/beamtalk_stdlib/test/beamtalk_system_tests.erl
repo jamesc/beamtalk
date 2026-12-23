@@ -340,11 +340,10 @@ max_open_files_is_the_limit_of_the_process_test_() ->
     case os:type() of
         {unix, _} ->
             Erl = filename:join([code:root_dir(), "bin", "erl"]),
-            Dir = filename:dirname(code:which(beamtalk_system)),
-            Command =
-                "ulimit -n 200 && '" ++ Erl ++ "' -noshell -pa '" ++ Dir ++
-                    "' -eval 'io:format(\"~p\", [beamtalk_system:maxOpenFiles()]), halt().'",
-            ?_assertEqual("200", os:cmd(Command));
+            Paths = [[" -pa '", filename:absname(Path), "'"] || Path <- code:get_path()],
+            Eval = "io:format(\"~p\", [beamtalk_system:maxOpenFiles()]), halt().",
+            Command = ["ulimit -n 200 && '", Erl, "' -noshell", Paths, " -eval '", Eval, "'"],
+            ?_assertEqual("200", os:cmd(lists:flatten(Command)));
         _ ->
             ?_assertEqual(nil, beamtalk_system:maxOpenFiles())
     end.

@@ -68,6 +68,8 @@ rows() ->
         {'bt@stdlib@system', class_osFamily, beamtalk_system, osFamily, 'System', osFamily, class, [
                 []
             ]},
+        {'bt@stdlib@system', class_maxOpenFiles, beamtalk_system, maxOpenFiles, 'System',
+            maxOpenFiles, class, [[]]},
         {'bt@stdlib@system', class_hostname, beamtalk_system, hostname, 'System', hostname, class, [
                 []
             ]},
