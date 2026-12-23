@@ -47,7 +47,7 @@ TestCase subclass: SelectorAuditUnimplementedTest
 
   // --- composition primitives must be in place ---
 
-  // The implementation builds a defined-set Set, walks aClass methods, fetches
+  // The implementation builds a defined-selector table, walks aClass methods, fetches
   // each via `>>`, reads its source, and groups sends into a Dictionary. All of
   // those primitives have to be present.
   testCompositionPrimitivesPresent =>
@@ -57,27 +57,60 @@ TestCase subclass: SelectorAuditUnimplementedTest
     self assert: (Behaviour includesSelector: #includesSelector:)
     self assert: (CompiledMethod includesSelector: #source)
 
-  // Set is the defined-set accumulator: `add:` builds it, `includes:` filters
-  // sent selectors against it.
-  testSetPrimitivesPresent =>
-    self assert: (Set includesSelector: #add:)
-    self assert: (Set includesSelector: #includes:)
-
   // Dictionary is the grouping accumulator (selector -> [sites]):
   // `at:ifAbsent:` fetches the running site list, `at:put:` extends it, `keys`
-  // converts back to the result list.
+  // converts back to the result list. It is the defined-selector table too:
+  // `includesKey:` filters sent selectors against it.
   testDictionaryPrimitivesPresent =>
+    self assert: (Dictionary includesSelector: #includesKey:)
     self assert: (Dictionary includesSelector: #at:ifAbsent:)
     self assert: (Dictionary includesSelector: #at:put:)
     self assert: (Dictionary includesSelector: #keys)
 
   // --- the index-backed helpers (BT-2303) must be defined ---
 
-  // The defined set is built from indexed `definedSelectors` rows via this
-  // typed mapper; the DNU-handler scope set + indexed-send grouping back the
-  // index-read path.
-  testHelperDefinedSetFromIndexIsDefined =>
-    self assert: (SelectorAudit class includesSelector: #definedSetFromIndex:into:)
+  // The membership table both audits ask: every item is a key, and the ones the
+  // table already had stay.
+  testLookupOfAddsEveryItemAsAKey =>
+    table := SelectorAudit lookupOf: #(#b, #c) into: #{#a => true}
+    self assert: table equals: #{#a => true, #b => true, #c => true}
+
+  // BT-7001: the cost of a send must not grow with the number of defined
+  // selectors, or the audit costs sends times selectors. Counted in
+  // reductions, the VM's measure of work done by this process, not in time.
+  testCostOfASendDoesNotGrowWithTheDefinedSelectors =>
+    names := (1 to: 2000) asList collect: [:n | "auditCost{n + 1000}" asAtom]
+    sent := names last
+    rows := (1 to: 500) asList collect: [:n |
+      #{
+        #sent => sent,
+        #owner => #Object,
+        #class_side => false,
+        #method => #foo,
+        #line => n,
+        #recv => #other
+      }
+    ]
+    few := self reductionsToGroup: rows among: #(sent)
+    many := self reductionsToGroup: rows among: names
+    self assert: many < (few * 2)
+
+  /// The reductions one grouping of `rows` takes when `defined` are the defined
+  /// selectors. Every row is dropped, so only the lookups are counted.
+  reductionsToGroup: rows among: defined =>
+    table := SelectorAudit lookupOf: defined into: Dictionary new
+    before := self reductions
+    grouped := SelectorAudit
+      groupIndexedSends: rows
+      excluding: table
+      dnuScopes: Dictionary new
+      into: Dictionary new
+    cost := self reductions - before
+    self assert: grouped isEmpty
+    cost
+
+  reductions =>
+    ((Erlang erlang) process_info: (Erlang erlang) self with: #reductions) at: 2
 
   testHelperDnuHandlerScopesIsDefined =>
     self assert: (SelectorAudit class includesSelector: #dnuHandlerScopesFrom:into:)
