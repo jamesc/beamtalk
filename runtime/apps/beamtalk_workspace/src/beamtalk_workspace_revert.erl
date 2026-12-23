@@ -813,9 +813,12 @@ revert_class_def(ClassNameBin, SelectorAtom, TargetSide) ->
         )
     end,
     case beamtalk_repl_loader_redefine:revert(ClassNameBin, Target, Retire) of
-        {ok, _Seqs, ok} -> class_object_for(ClassNameBin);
-        {ok, _Seqs, {error, Error}} -> beamtalk_error:raise(Error);
-        {error, Reason} -> beamtalk_error:raise(ensure_revert_error(Reason, ClassNameBin, undefined))
+        {ok, _Seqs, ok} ->
+            class_object_for(ClassNameBin);
+        {ok, _Seqs, {error, Error}} ->
+            beamtalk_error:raise(Error);
+        {error, Reason} ->
+            beamtalk_error:raise(ensure_revert_error(Reason, ClassNameBin, undefined))
     end.
 
 %% What to undo, looked up again inside the edit.
