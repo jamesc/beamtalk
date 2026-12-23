@@ -410,7 +410,12 @@ change_test_() ->
             ok = beamtalk_test_wait:dead(Owner),
             ?assertEqual(undefined, ets:info(Table)),
             ?assertEqual(not_found, beamtalk_constructor_owner:lookup(Class))
-        end}
+        end},
+        {"an owner that is told to stop takes its tables with it, also when it is not the last",
+            fun one_of_two_owners/1},
+        {"the removal of a crashed class does not wait for the ETS heir", fun busy_heir/1},
+        {"a constructor that ran and threw not_found is not run again after a rename",
+            fun threw_not_found/1}
     ]).
 
 compiled_class_test_() ->
@@ -489,6 +494,55 @@ renamed_onto_owner(Class) ->
     ?assertNot(is_process_alive(OldOwner)),
     ?assertNot(is_process_alive(NewOwner)),
     ?assertEqual(undefined, ets:info(Table)).
+
+busy_heir(Class) ->
+    {Owner, Table} = new(Class, fun() -> {self(), ets:new(bt6711, [public])} end),
+    Heir = whereis(beamtalk_ets_heir),
+    ok = beamtalk_test_proc:kill_and_wait(Owner),
+    ok = beamtalk_test_wait:until(fun() -> ets:info(Table, owner) =:= Heir end),
+    ok = beamtalk_class_monitor:unwatch(Class),
+    ok = beamtalk_test_proc:kill_and_wait(beamtalk_class_registry:whereis_class(Class)),
+    ok = sys:suspend(Heir),
+    try
+        ?assertEqual(
+            {value, ok}, answer(run(fun() -> beamtalk_class_registrar:remove_dead(Class) end))
+        )
+    after
+        ok = sys:resume(Heir)
+    end,
+    ok = beamtalk_test_wait:sync(beamtalk_ets_heir),
+    ?assertEqual(undefined, ets:info(Table)).
+
+threw_not_found(Class) ->
+    New = beamtalk_test_unique:atom("Bt6711Threw"),
+    Runs = counters:new(1, []),
+    ?assertError(
+        _,
+        new(Class, fun() ->
+            ok = counters:add(Runs, 1, 1),
+            _ = beamtalk_class_registrar:rename(Class, New),
+            throw(not_found)
+        end)
+    ),
+    ?assert(is_pid(beamtalk_class_registry:whereis_class(New))),
+    ?assertEqual(1, counters:get(Runs, 1)),
+    ok = remove(New).
+
+%% Found by the model test. The last owner deletes what is left of the class, but cannot delete
+%% a table whose owner has not quite ended: that table would go to the heir, and stay.
+one_of_two_owners(Class) ->
+    New = beamtalk_test_unique:atom("Bt6711Two"),
+    {First, Table} = new(Class, fun() -> {self(), ets:new(bt6711, [public])} end),
+    ok = define(New, methods()),
+    Second = new(New, fun self/0),
+    _ = beamtalk_class_refactor:install_class_rename(Class, New, #{}),
+    ok = sys:suspend(Second),
+    %% A ClassBuilder class has no module to be restarted from, so it is gone.
+    ok = beamtalk_test_proc:kill_and_wait(beamtalk_class_registry:whereis_class(New)),
+    ok = beamtalk_test_wait:dead(First),
+    ?assertEqual(undefined, ets:info(Table)),
+    ok = sys:resume(Second),
+    ok = beamtalk_test_wait:dead(Second).
 
 %% The row names the new module before the load of that module ends.
 moved_while_loading(Class, Owner) ->
@@ -625,6 +679,53 @@ killed_test_() ->
             beamtalk_test_proc:kill_and_wait(Owner),
             ok = remove(Class),
             ?assertEqual(undefined, ets:info(Table))
+        end},
+        %% BT-6711: found by the class-registry model. Nobody knew of the table, for good.
+        {"killed as soon as its table has the heir, the table still goes with the class", fun(
+            Class
+        ) ->
+            Test = self(),
+            ok = meck:new(beamtalk_ets_heir, [passthrough]),
+            ok = meck:expect(beamtalk_ets_heir, maybe_set_heir, fun(Table) ->
+                ok = meck:passthrough([Table]),
+                Test ! {has_heir, Table},
+                exit(self(), kill),
+                hold()
+            end),
+            ?assertBtError(
+                class_unavailable, Class, 'new:', new(Class, fun() -> ets:new(bt6711, [public]) end)
+            ),
+            ok = meck:unload(beamtalk_ets_heir),
+            Table =
+                receive
+                    {has_heir, Made} -> Made
+                after 0 -> erlang:error(no_table)
+                end,
+            ?assertEqual(whereis(beamtalk_ets_heir), ets:info(Table, owner)),
+            ok = remove(Class),
+            ?assertEqual(undefined, ets:info(Table))
+        end},
+        %% BT-6711: found by the class-registry model. The removal raised `{killed, _}`.
+        {"one that is killed while a removal waits for it does not stop the removal", fun(Class) ->
+            Test = self(),
+            Sender = run(fun() ->
+                new(Class, fun() ->
+                    Test ! {running, self()},
+                    ets:new(bt6711, [public, named_table]),
+                    hold()
+                end)
+            end),
+            Owner = running(),
+            Remover = run(fun() -> remove(Class) end),
+            ok = beamtalk_test_wait:until(fun() ->
+                beamtalk_class_removal:in_progress(Class) andalso
+                    process_info(Owner, message_queue_len) =:= {message_queue_len, 1}
+            end),
+            ok = beamtalk_test_proc:kill_and_wait(Owner),
+            ?assertEqual({value, ok}, answer(Remover)),
+            ?assertMatch({raised, _}, answer(Sender)),
+            ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Class)),
+            ?assertEqual(undefined, ets:info(bt6711))
         end},
         {"the constructor it ran raises, and is not run again", fun(Class) ->
             Ran = counters:new(1, []),

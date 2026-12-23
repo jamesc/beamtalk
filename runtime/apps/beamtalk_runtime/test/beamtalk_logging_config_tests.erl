@@ -1220,6 +1220,44 @@ log_to_stderr_keeps_a_chosen_configuration_test() ->
         ok
     end).
 
+%% The process behind the handler dies when stderr cannot be written. An event
+%% that meets it dead must not raise in the process that logs, nor go through
+%% OTP's report of a failed handler, which raises there if stderr is closed.
+log_to_stderr_survives_the_death_of_its_handler_test() ->
+    with_stock_default_handler(fun() ->
+        ok = beamtalk_logging_config:log_to_stderr(),
+        {ok, #{module := Module, config := #{olp := {_, Pid, _}}} = Config} =
+            logger_config:get(logger, default),
+        %% Other settings still go through to OTP's handler.
+        ok = logger:update_handler_config(default, level, error),
+        ?assertMatch({ok, #{module := Module, level := error}}, logger:get_handler_config(default)),
+        beamtalk_test_proc:kill_and_wait(Pid),
+        Event = #{level => error, msg => {string, "x"}, meta => #{time => 0}},
+        ?assertEqual(ok, Module:log(Event, Config)),
+        ?assertMatch({error, _}, logger:get_handler_config(default)),
+        ?assertEqual(ok, Module:log(Event, Config))
+    end).
+
+%% The handler writes in a process of its own, and `erlang:halt/1` does not wait
+%% for that: a program's last events are only written if the flush does.
+flush_loggers_waits_for_the_stderr_handler_test() ->
+    with_stock_default_handler(fun() ->
+        ok = beamtalk_logging_config:log_to_stderr(),
+        Handler = whereis(logger_std_h_default),
+        true = erlang:suspend_process(Handler),
+        logger:warning("written before the node halts"),
+        {Flusher, Ref} = spawn_monitor(fun beamtalk_script_harness:flush_loggers/0),
+        %% The event, and behind it the flush.
+        beamtalk_test_wait:until(fun() ->
+            erlang:process_info(Handler, message_queue_len) =:= {message_queue_len, 2}
+        end),
+        ?assert(is_process_alive(Flusher)),
+        true = erlang:resume_process(Handler),
+        receive
+            {'DOWN', Ref, process, Flusher, Reason} -> ?assertEqual(normal, Reason)
+        end
+    end).
+
 %% The launchers call it before the runtime starts, but either order works.
 log_to_stderr_leaves_transcript_events_to_their_handler_test_() ->
     Transcript = #{domain => beamtalk_logging_config:transcript_domain()},
