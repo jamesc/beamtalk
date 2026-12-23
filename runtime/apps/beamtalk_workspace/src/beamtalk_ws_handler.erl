@@ -1012,12 +1012,18 @@ check_access(Op, Msg, State) ->
         false -> beamtalk_repl_ops:check_access(Op, State#ws_state.grant)
     end.
 
-%% A `close` of this connection's own session, and an `interrupt` that names a
-%% request this connection has running, touch nobody else. A client that may only
-%% read still has to be able to leave, or its session lingers until the idle bound.
-concerns_own_connection(<<"close">>, Msg, _State) ->
-    beamtalk_repl_protocol:get_session(Msg) =:= undefined;
-concerns_own_connection(<<"interrupt">>, Msg, #ws_state{jobs = Jobs}) ->
+%% A `close` of the session this connection started or joined, and an `interrupt`
+%% that names a request this connection has running, touch nobody else. A client that
+%% may only read still has to be able to leave, or its session lingers until the idle
+%% bound. A resumed session can be another client's as well, and `close` stops it.
+concerns_own_connection(<<"close">>, Msg, #ws_state{resumed = Resumed}) ->
+    not Resumed andalso beamtalk_repl_protocol:get_session(Msg) =:= undefined;
+concerns_own_connection(<<"interrupt">>, Msg, State) ->
+    interrupts_own_job(Msg, State);
+concerns_own_connection(_Op, _Msg, _State) ->
+    false.
+
+interrupts_own_job(Msg, #ws_state{jobs = Jobs}) ->
     Target = maps:get(<<"target">>, beamtalk_repl_protocol:get_params(Msg), undefined),
     beamtalk_repl_protocol:get_session(Msg) =:= undefined andalso
         Target =/= undefined andalso
@@ -1026,9 +1032,7 @@ concerns_own_connection(<<"interrupt">>, Msg, #ws_state{jobs = Jobs}) ->
                 Job =/= undefined andalso beamtalk_repl_protocol:get_id(Job) =:= Target
             end,
             maps:values(Jobs)
-        );
-concerns_own_connection(_Op, _Msg, _State) ->
-    false.
+        ).
 
 dispatch_protocol_op(<<"eval">>, Msg, SessionPid, State) ->
     %% Streaming eval through the op layer (BT-5728):
@@ -1057,6 +1061,19 @@ dispatch_protocol_op(<<"close">>, Msg, SessionPid, State) ->
     case beamtalk_repl_protocol:get_session(Msg) of
         undefined -> close_own_session(Msg, SessionPid, State);
         _Other -> default_protocol_op(Msg, SessionPid, State)
+    end;
+dispatch_protocol_op(<<"interrupt">>, Msg, SessionPid, State) ->
+    case interrupts_own_job(Msg, State) of
+        true ->
+            %% Only that request: when it has just ended by itself, the general path
+            %% would go on to the session's evaluation, which can be another client's.
+            with_capability(<<"interrupt">>, Msg, State, fun() ->
+                #{<<"target">> := Target} = beamtalk_repl_protocol:get_params(Msg),
+                _ = beamtalk_repl_jobs:interrupt(SessionPid, Target),
+                {[{text, beamtalk_repl_ops:encode({status, ok}, Msg)}], State}
+            end);
+        false ->
+            default_protocol_op(Msg, SessionPid, State)
     end;
 dispatch_protocol_op(_Op, Msg, SessionPid, State) ->
     default_protocol_op(Msg, SessionPid, State).
@@ -1338,6 +1355,7 @@ start_or_resume_session(ResumeId, Meta, State) when is_binary(ResumeId) ->
                         session_id = ResumeId,
                         session_pid = Pid,
                         session_mon = MonRef,
+                        resumed = true,
                         actor_feed = ActorFeed
                     }};
                 false ->

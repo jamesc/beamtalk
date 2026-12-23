@@ -1076,13 +1076,16 @@ read_only_connection_may_leave_and_stop_its_own_request_test_() ->
         session_pid = beamtalk_test_proc:dead_pid(),
         jobs = #{self() => {make_ref(), Job}}
     },
-    Refused = fun(Op, Params) ->
-        {Frames, _} = beamtalk_ws_handler:websocket_handle({text, op_json(Op, Params)}, State),
+    RefusedIn = fun(In, Op, Params) ->
+        {Frames, _} = beamtalk_ws_handler:websocket_handle({text, op_json(Op, Params)}, In),
         Text = iolist_to_binary(json:encode(first_text(Frames))),
         binary:match(Text, <<"access, which this connection does not hold">>) =/= nomatch
     end,
+    Refused = fun(Op, Params) -> RefusedIn(State, Op, Params) end,
     [
         ?_assertNot(Refused(<<"close">>, #{})),
+        %% A resumed session can still be the one another client works in.
+        ?_assert(RefusedIn(State#ws_state{resumed = true}, <<"close">>, #{})),
         ?_assertNot(Refused(<<"interrupt">>, #{<<"target">> => JobId})),
         ?_assert(Refused(<<"close">>, #{<<"session">> => <<"sess-2">>})),
         ?_assert(Refused(<<"interrupt">>, #{})),
@@ -2181,6 +2184,7 @@ resume_alive_session() ->
     {Frames, State} = beamtalk_ws_handler:websocket_handle({text, Json}, unauth_state()),
     ?assert(State#ws_state.authenticated),
     ?assertEqual(<<"resume-me">>, State#ws_state.session_id),
+    ?assert(State#ws_state.resumed),
     ?assertEqual(Pid, State#ws_state.session_pid),
     ?assert(has_frame_with(Frames, <<"op">>, <<"session-started">>)).
 
