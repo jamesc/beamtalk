@@ -37,8 +37,8 @@ All methods are class-side — `Console` has no instances.
 
 ## Unread input (BT-6631)
 
-`linesDo:` reads stdin in chunks of a megabyte, so it holds input past the line
-its block is running with. That input stays in the calling process (its process
+`linesDo:` reads a stdin that is a regular file in chunks of a megabyte, so it
+holds input past the line its block is running with. That input stays in the calling process (its process
 dictionary), where `readLine`, `readLine:`, `readAll` and `linesDo:` take it
 before they ask the device. So a block may read the next line itself, and a
 block that ends the loop early (`^`, an exception) loses nothing. Another
@@ -119,6 +119,8 @@ refuses that (`enotsup`) and re-encodes the bytes as UTF-8, so in the REPL a
 byte above 0x7F is not written unchanged; it is a `beamtalk run` / script feature.
 """.
 
+-include_lib("kernel/include/file.hrl").
+
 -export([print/1, printLine/1, error/1, errorLine/1, writeBytes/1]).
 -export([flush/0, readLine/0, readLine/1, readAll/0, linesDo/1]).
 -export([isTerminal/0, isErrorTerminal/0, isInputTerminal/0, columns/0]).
@@ -128,6 +130,7 @@ byte above 0x7F is not written unchanged; it is a `beamtalk run` / script featur
 -ifdef(TEST).
 %% Expose pure internal helpers for EUnit testing.
 -export([closed_device/1, to_binary/1, stderr_write_failure/2, shows_output/3, is_null_stdin/1]).
+-export([lines_do/2, read_chunk/0]).
 -endif.
 
 %% Process dictionary key: stdin read by this process and not yet answered.
@@ -235,29 +238,28 @@ readAll() ->
 -doc """
 Run `Block` with each line left on stdin, its line ending stripped. Returns nil.
 
-The lines are those a `readLine` loop answers, several times faster: stdin is
-read in chunks of a megabyte, with the device in binary mode for each read and
-never while `Block` runs. A chunk is complete when the megabyte is full or the
-input ends, so lines on a slow live pipe wait for that; a terminal is read line
-by line. See "Unread input" in the module doc for what a block that stops early
-leaves behind. Same error contract as `readLine`.
+The lines are those a `readLine` loop answers, each as soon as it arrives. A
+stdin that is a regular file is read several times faster than by that loop, in
+chunks of a megabyte (`line_source/0`), with the device in binary mode for each
+read and never while `Block` runs. See "Unread input" in the module doc for what
+a block that stops early leaves behind. Same error contract as `readLine`.
 """.
 -spec linesDo(fun((beamtalk_string:t()) -> term())) -> 'nil'.
 linesDo(Block) when is_function(Block, 1) ->
-    lines_do(Block);
+    lines_do(line_source(), Block);
 linesDo(_Other) ->
     beamtalk_error:raise_type_error(
         'Console', 'linesDo:', <<"Expected a Block with 1 argument">>
     ).
 
--spec lines_do(fun((beamtalk_string:t()) -> term())) -> 'nil'.
-lines_do(Block) ->
-    case next_line(fun read_chunk/0, 'linesDo:') of
+-spec lines_do(beamtalk_line_splitter:source(), fun((beamtalk_string:t()) -> term())) -> 'nil'.
+lines_do(Source, Block) ->
+    case next_line(Source, 'linesDo:') of
         nil ->
             nil;
         Line ->
             _ = Block(Line),
-            lines_do(Block)
+            lines_do(Source, Block)
     end.
 
 %%% ============================================================================
@@ -457,8 +459,36 @@ read_device_line() ->
     read_device(fun() -> io:get_line(standard_io, "") end).
 
 -doc """
-Read a chunk of stdin for `linesDo:`: a line from a terminal, where a person
-waits for the answer to each, else a large chunk.
+How `linesDo:` reads this stdin: a large chunk at a time when it is a regular
+file, else a line at a time.
+
+A chunk is answered when it is full or the input ends. On a pipe that stays open
+(`tail -f log | program`) or a terminal that would keep back lines that have
+arrived, and OTP's io server has no request for "what is there now": it hands
+even a `get_until` function one line at a time.
+""".
+-spec line_source() -> beamtalk_line_splitter:source().
+line_source() ->
+    %% A capturing device reports no `stdin`; another node's is not our file.
+    case
+        device_option(standard_io, stdin, undefined) =:= false andalso
+            node(group_leader()) =:= node() andalso is_regular_file("/dev/stdin")
+    of
+        true -> fun read_chunk/0;
+        false -> fun read_device_line/0
+    end.
+
+%% `/dev/stdin` names what fd 0 is open on. Windows has no such name, so there
+%% stdin is read line by line.
+-spec is_regular_file(file:filename()) -> boolean().
+is_regular_file(Path) ->
+    case file:read_file_info(Path) of
+        {ok, #file_info{type = regular}} -> true;
+        _ -> false
+    end.
+
+-doc """
+Read a large chunk of stdin.
 
 One request per megabyte instead of one per line is what makes it fast
 (BT-6630). `standard_io` is in list mode in a Beamtalk process, where a chunk
@@ -466,10 +496,7 @@ would come back as a million-element character list, hence binary mode.
 """.
 -spec read_chunk() -> {ok, binary()} | eof | {error, term()}.
 read_chunk() ->
-    case isInputTerminal() of
-        true -> read_device_line();
-        false -> with_device_option(standard_io, binary, true, false, fun read_device_chunk/0)
-    end.
+    with_device_option(standard_io, binary, true, false, fun read_device_chunk/0).
 
 -spec read_device_chunk() -> {ok, binary()} | eof | {error, term()}.
 read_device_chunk() ->

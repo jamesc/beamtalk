@@ -327,6 +327,11 @@ lines_do() ->
     ?assertEqual(nil, beamtalk_console:linesDo(fun(Line) -> Self ! {line, Line} end)),
     drain_lines().
 
+%% `linesDo:` as it reads a stdin that is a regular file. The mock device has no
+%% file, so the choice itself is covered end to end by the CLI tests.
+chunks_do(Block) ->
+    beamtalk_console:lines_do(fun beamtalk_console:read_chunk/0, Block).
+
 drain_lines() ->
     receive
         {line, Line} -> [Line | drain_lines()]
@@ -336,7 +341,7 @@ drain_lines() ->
 %% Leave `linesDo:` from inside its block, as `^` does, at the line `Last`.
 stop_at(Last) ->
     ?assertThrow(
-        stop, beamtalk_console:linesDo(fun(Line) -> Line =:= str(Last) andalso throw(stop) end)
+        stop, chunks_do(fun(Line) -> Line =:= str(Last) andalso throw(stop) end)
     ).
 
 lines_do_splits_lines_across_chunks_test() ->
@@ -375,7 +380,7 @@ lines_do_reads_a_chunk_in_binary_mode_and_restores_before_the_block_test() ->
 %% Run `linesDo:` and check what `Look()` answers during each block.
 block_sees(Look, Expected) ->
     Self = self(),
-    nil = beamtalk_console:linesDo(fun(_) -> Self ! {line, Look()} end),
+    nil = chunks_do(fun(_) -> Self ! {line, Look()} end),
     ?assertEqual(Expected, drain_lines()),
     ok.
 
@@ -425,7 +430,7 @@ read_all_after_lines_do_stopped_early_answers_the_rest_test() ->
 lines_do_block_may_read_the_next_line_itself_test() ->
     with_mock_gl_seq([<<"key\nvalue\nkey\nvalue\n">>], fun() ->
         Self = self(),
-        nil = beamtalk_console:linesDo(fun(Key) ->
+        nil = chunks_do(fun(Key) ->
             Self ! {line, {Key, beamtalk_console:readLine()}}
         end),
         Pair = {str(<<"key">>), str(<<"value">>)},
