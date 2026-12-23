@@ -597,7 +597,7 @@ raise_subclass_responsibility(Receiver, DeclaringClass, ClassSide, Selector) ->
     %% that declares the method.
     Hint =
         case atom_to_list(Class) =:= lists:flatten(Declared) of
-            true -> <<"Define the method in the receiver's class">>;
+            true -> <<"Send the message to a subclass that defines the method">>;
             false -> <<"Define the method in the receiver's class, or mark that class `abstract`">>
         end,
     raise(with_hint(Error1, Hint)).
