@@ -117,7 +117,7 @@ TestCase subclass: StringConcatTest
     self assert: four equals: "abcf"
 
   // =========================================================================
-  // Errors (the same class and message as before)
+  // Errors
   // =========================================================================
   testNonStringArgumentRaisesTypeError =>
     self should: [self cat: "a" with: 3] raise: #type_error
@@ -140,17 +140,18 @@ TestCase subclass: StringConcatTest
       assert: (self errorOf: [self litCat: bin])
       equals: "TypeError Argument 1 of '++' on String expects String, got Binary"
 
-  testNonStringReceiverRaisesTypeError =>
+  testReceiverWithoutConcatRaisesDoesNotUnderstand =>
+    // BT-6919: `++` is a message to a receiver that is neither a List nor a String.
     bin := Binary fromIolist: #("b")
     self
       assert: (self errorOf: [self cat: 3 with: "a"])
-      equals: "TypeError Type error in 'string_to_binary' on String"
+      equals: "RuntimeError Integer does not understand '++'"
     self
       assert: (self errorOf: [self cat: nil with: "a"])
-      equals: "TypeError Type error in 'string_to_binary' on String"
+      equals: "RuntimeError UndefinedObject does not understand '++'"
     self
       assert: (self errorOf: [self cat: bin with: "a"])
-      equals: "TypeError Type error in 'string_to_binary' on String"
+      equals: "RuntimeError Binary does not understand '++'"
 
   testListReceiverWithStringArgumentRaisesTypeError =>
     self
@@ -169,7 +170,7 @@ TestCase subclass: StringConcatTest
       equals: "TypeError Argument 1 of '++' on String expects String, got Integer"
     self
       assert: (self errorOf: [self cat: 3 with: "a" with: "b"])
-      equals: "TypeError Type error in 'string_to_binary' on String"
+      equals: "RuntimeError Integer does not understand '++'"
     self
       assert: (self errorOf: [self litCat: 3 with: "b"])
       equals: "TypeError Argument 1 of '++' on String expects String, got Integer"

@@ -184,10 +184,11 @@ fanout_users(
     %% source for this same name until stage 2 installs the new
     %% one) so a fan-out user using more than one protocol still
     %% resolves every OTHER one it needs, not just the one being
-    %% reloaded — see `with_ambient_protocol_sources/1`'s doc.
+    %% reloaded — see `beamtalk_repl_compiler:with_image_context/1`.
+    #{protocol_sources := TrackedSources, protocol_source_paths := TrackedPaths} =
+        beamtalk_repl_compiler:with_image_context(#{}),
     ProtocolSources = maps:merge(
-        beamtalk_repl_loader_support:ambient_protocol_sources(),
-        build_protocol_sources_map(ProtocolAtoms, Source)
+        TrackedSources, build_protocol_sources_map(ProtocolAtoms, Source)
     ),
     %% BT-4828: this reload's protocol(s) live at `Path`; every other
     %% tracked protocol keeps the path it was loaded from.
@@ -196,12 +197,10 @@ fanout_users(
     ProtocolSourcePaths =
         case Path of
             "" ->
-                maps:without(ProtocolNames, beamtalk_workspace_meta:all_protocol_source_paths());
+                maps:without(ProtocolNames, TrackedPaths);
             _ ->
-                maps:merge(
-                    beamtalk_workspace_meta:all_protocol_source_paths(),
-                    maps:from_list([{Name, Path} || Name <- ProtocolNames])
-                )
+                PathBin = beamtalk_repl_loader_support:source_path_binary(Path),
+                maps:merge(TrackedPaths, maps:from_keys(ProtocolNames, PathBin))
         end,
     FanoutOpts = BatchOpts#{protocol_source_paths => ProtocolSourcePaths},
     warn_skipped_fanout_users(ProtocolAtoms, SkippedNameBins),
@@ -266,7 +265,7 @@ partition_by_stored_source(UserAtoms) ->
 %% never matched, not a correctness risk.
 -spec build_protocol_sources_map([atom()], string()) -> #{binary() => binary()}.
 build_protocol_sources_map(ProtocolAtoms, Source) ->
-    SourceBin = unicode:characters_to_binary(Source),
+    SourceBin = beamtalk_repl_loader_support:encode_source(Source),
     maps:from_list([
         {atom_to_binary(ProtocolAtom, utf8), SourceBin}
      || ProtocolAtom <- ProtocolAtoms
@@ -509,18 +508,15 @@ rollback_one_install({ClassAtom, Path, _ClassNames}, OldProtocolSources, Context
             %% diagnostic, leaving it stuck on its new (post-reload) code
             %% while its siblings correctly roll back — exactly the
             %% half-applied state the two-stage design exists to prevent.
-            PrebuiltIndexes = maps:merge(
-                beamtalk_repl_compiler:build_class_indexes(),
-                #{
-                    protocol_sources => maps:merge(
-                        beamtalk_repl_loader_support:ambient_protocol_sources(),
-                        filter_defined(OldProtocolSources)
-                    ),
-                    %% As the forward compile passes them, so a cross-file
-                    %% protocol's methods keep its own file (BT-4828).
-                    protocol_source_paths => beamtalk_workspace_meta:all_protocol_source_paths()
-                }
-            ),
+            #{protocol_sources := TrackedSources} =
+                Indexes = beamtalk_repl_compiler:with_image_context(
+                    beamtalk_repl_compiler:build_class_indexes()
+                ),
+            PrebuiltIndexes = Indexes#{
+                protocol_sources := maps:merge(
+                    TrackedSources, filter_defined(OldProtocolSources)
+                )
+            },
             case
                 beamtalk_repl_loader_reload:compile_reload_source_by_path(
                     UserSource, Path, ClassAtom, PrebuiltIndexes
@@ -546,7 +542,7 @@ rollback_one_install({ClassAtom, Path, _ClassNames}, OldProtocolSources, Context
 -spec filter_defined(#{binary() => string() | undefined}) -> #{binary() => binary()}.
 filter_defined(Sources) ->
     maps:from_list([
-        {NameBin, unicode:characters_to_binary(Source)}
+        {NameBin, beamtalk_repl_loader_support:encode_source(Source)}
      || {NameBin, Source} <- maps:to_list(Sources), Source =/= undefined
     ]).
 
@@ -929,9 +925,7 @@ patched_protocol_source(Source, ProtocolBin, SelectorBin, MethodSource) ->
     binary()
 ) -> ok | {error, term()}.
 apply_protocol_edit(ProtocolBin, Path, NewSource, Captures, SelectorBin) ->
-    PrebuiltIndexes = beamtalk_repl_loader_support:with_ambient_protocol_sources(
-        beamtalk_repl_compiler:build_class_indexes()
-    ),
+    PrebuiltIndexes = beamtalk_repl_compiler:build_class_indexes(),
     Result =
         case
             beamtalk_repl_loader_reload:compile_reload_source_by_path(
