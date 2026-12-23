@@ -635,8 +635,7 @@ provision_source(Name, false, Selector) ->
     NameBin = atom_to_binary(Name, utf8),
     maybe
         true ?= beamtalk_runtime_api:is_protocol(Name),
-        Source = beamtalk_workspace_meta:get_protocol_source(NameBin),
-        true ?= Source =/= undefined,
+        #{source := Source} ?= beamtalk_repl_loader_support:live_protocol_source(NameBin),
         {ok, _Span, Text} ?=
             beamtalk_compiler:resolve_method_span(
                 unicode:characters_to_binary(Source),
