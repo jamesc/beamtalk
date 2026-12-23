@@ -208,7 +208,21 @@ flush_refuses_a_missing_class() ->
     ?assertMatch(
         {error, #beamtalk_error{kind = class_not_found}},
         request(<<"flush">>, #{<<"class">> => <<"Bt6713NoSuchClass">>})
-    ).
+    ),
+    %% After a rename the error says what the class is called now.
+    ok = beamtalk_test_class_row:insert('Bt6713New', lists, undefined, undefined, undefined),
+    ok = beamtalk_class_registry:record_rename('Bt6713Old', 'Bt6713New'),
+    try
+        ?assertMatch(
+            {error, #beamtalk_error{
+                kind = class_not_found, details = #{renamed_to := 'Bt6713New'}
+            }},
+            request(<<"flush">>, #{<<"class">> => <<"Bt6713Old">>})
+        )
+    after
+        ok = beamtalk_class_registry:forget_renames_from('Bt6713Old'),
+        ok = beamtalk_test_class_row:delete('Bt6713New')
+    end.
 
 flush_rejects_non_boolean_confirm(#{proj_dir := ProjDir}) ->
     {File, _Seq} = seed_remove_class(ProjDir, <<"Gone">>),

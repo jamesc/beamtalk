@@ -157,7 +157,7 @@ run_flush(none, true) ->
 run_flush({class, Class}, Confirm) ->
     case beamtalk_workspace_changelog_views:class_or_entries_exist(Class) of
         true -> beamtalk_workspace_flush:flush(Class, Confirm);
-        false -> {error, beamtalk_repl_errors:class_not_found(Class, repl)}
+        false -> {error, no_class_to_flush(Class)}
     end;
 run_flush({method, Class, Selector}, Confirm) ->
     beamtalk_workspace_flush:flush_method(Class, Selector, Confirm);
@@ -165,6 +165,20 @@ run_flush({file, File}, Confirm) ->
     beamtalk_workspace_flush:flush(#{file => File}, Confirm);
 run_flush({kind, Kind}, Confirm) ->
     beamtalk_workspace_flush:flush(Kind, Confirm).
+
+%% After a rename the error names the new name, under which the rename itself is recorded.
+-spec no_class_to_flush(binary()) -> #beamtalk_error{}.
+no_class_to_flush(Class) ->
+    Unknown = beamtalk_repl_errors:class_not_found(Class, repl),
+    case beamtalk_repl_errors:safe_to_existing_atom(Class) of
+        {ok, Name} ->
+            case beamtalk_refactor_support:class_not_found_error(Name) of
+                #beamtalk_error{details = #{renamed_to := _}} = Renamed -> Renamed;
+                _ -> Unknown
+            end;
+        {error, badarg} ->
+            Unknown
+    end.
 
 -spec scope(map()) ->
     {ok, none | {class | file | kind, term()} | {method, binary() | any, binary()}}
