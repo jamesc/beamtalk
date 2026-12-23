@@ -183,8 +183,10 @@ pub(crate) fn compile_file(
 }
 
 /// Compile Core Erlang files to BEAM bytecode, reporting incremental build
-/// status to the user.
+/// status to the user. `what` names the files in that report ("files",
+/// "fixtures").
 pub(crate) fn compile_to_beam(
+    what: &str,
     build_dir: &Utf8Path,
     core_files: &[Utf8PathBuf],
     optimize_beam: bool,
@@ -194,13 +196,13 @@ pub(crate) fn compile_to_beam(
 ) -> Result<()> {
     // Report incremental build status.
     if core_files.is_empty() {
-        errln!("All {total_files} files unchanged — nothing to compile");
+        errln!("All {total_files} {what} unchanged — nothing to compile");
         info!("All files up-to-date — nothing to compile");
     } else if unchanged_count > 0 {
-        errln!("Compiling {changed_count} of {total_files} files ({unchanged_count} unchanged)");
+        errln!("Compiling {changed_count} of {total_files} {what} ({unchanged_count} unchanged)");
         info!(count = core_files.len(), "Compiling changed files to BEAM");
     } else {
-        errln!("Compiling {total_files} files");
+        errln!("Compiling {total_files} {what}");
         info!(count = core_files.len(), "Compiling changed files to BEAM");
     }
 
