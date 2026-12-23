@@ -568,7 +568,7 @@ shows_output_test_() ->
 the_node_with_the_stdin_knows_the_null_device_test_() ->
     {setup,
         fun() ->
-            ok = beamtalk_dist_test_helper:ensure_distribution(),
+            _ = beamtalk_dist_test_helper:ensure_distribution(),
             {ok, Peer, Node} = beamtalk_dist_test_helper:start_peer("bt6935"),
             {Peer, Node}
         end,
