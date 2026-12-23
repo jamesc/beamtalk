@@ -265,8 +265,8 @@ text_type_by_position_test_() ->
         {"#{a := binary(), b := string()}", <<"#{#a => String | Binary, #b => String | List}">>,
             <<"#{#a => Binary, #b => List}">>},
         %% A type that names the tag is a String on both sides.
-        {"beamtalk_string:t() | binary()", <<"String | Binary">>, <<"String | Binary">>},
-        {"[beamtalk_string:t()]", <<"List(String)">>, <<"List(String)">>}
+        {"{beamtalk_string, binary()} | binary()", <<"String | Binary">>, <<"String | Binary">>},
+        {"[{beamtalk_string, binary()}]", <<"List(String)">>, <<"List(String)">>}
     ],
     [
         {Erlang, fun() ->
