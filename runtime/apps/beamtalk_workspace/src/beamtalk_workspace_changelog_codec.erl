@@ -60,13 +60,15 @@ entry_to_json(#entry{} = E) ->
         <<"flushed">> => E#entry.flushed,
         <<"cancelled">> => E#entry.cancelled
     },
-    iolist_to_binary(json:encode(maybe_put_undo_source_ref(Map, E#entry.undo_source_ref))).
-
-%% Only a `'class-def'` line has this field: one more `null` on every line would
-%% be paid for by every edit.
--spec maybe_put_undo_source_ref(map(), binary() | undefined) -> map().
-maybe_put_undo_source_ref(Map, undefined) -> Map;
-maybe_put_undo_source_ref(Map, Ref) -> Map#{<<"undo_source_ref">> => Ref}.
+    %% Only a `'class-def'` line has these: two more `null`s on every line would
+    %% be paid for by every edit.
+    Undo = #{
+        <<"undo_source_ref">> => E#entry.undo_source_ref,
+        <<"undo_source_file">> => E#entry.undo_source_file
+    },
+    iolist_to_binary(
+        json:encode(maps:merge(Map, maps:filter(fun(_, V) -> V =/= undefined end, Undo)))
+    ).
 
 -doc "Decode a `changes.jsonl` line into a ChangeEntry record. Exported for tests.".
 -spec entry_from_json(binary()) -> #entry{}.
@@ -87,6 +89,7 @@ entry_from_json(Line) ->
         source_ref = from_null(maps:get(<<"source_ref">>, Map, null)),
         prev_source_ref = from_null(maps:get(<<"prev_source_ref">>, Map, null)),
         undo_source_ref = from_null(maps:get(<<"undo_source_ref">>, Map, null)),
+        undo_source_file = from_null(maps:get(<<"undo_source_file">>, Map, null)),
         source_file = from_null(maps:get(<<"sourceFile">>, Map, null)),
         span = span_from_json(maps:get(<<"span">>, Map, null)),
         %% ADR 0114: absent in every metadata line written before

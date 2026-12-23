@@ -45,7 +45,15 @@ What is left, from a call trace (`erlang:trace/3` with return times; one run; tr
 
 The runtime start column's code-loading rows cover all 186 modules loaded, 137 of them class and protocol modules. Loading code costs more than registering classes. It runs one module at a time, because `code:atomic_load/1` refuses a module that has an `on_load`.
 
-The cross-reference index costs Conduit more because its `senders` and `references` tables are `bag`s keyed by selector and class name. An insert compares the row with every row under the same key, and `Integer` alone has 1,403. Replaying the rows of the stdlib and Conduit into fresh tables (best of 5) takes 67 ms with `bag`, and 15 ms with `duplicate_bag` when each class's rows are made unique first.
+The cross-reference index cost Conduit more because its `senders` and `references` tables were `bag`s keyed by selector and class name. An insert compared the row with every row under the same key, and `Integer` alone has 1,403. They are now `duplicate_bag`s, and the writer drops a class's repeated rows (BT-6922). Best / median, with the two builds alternating on the same machine:
+
+| | `bag` | `duplicate_bag` |
+|---|--:|--:|
+| Runtime start (15 boots) | 268 / 369 ms | 273 / 330 ms |
+| Activate Conduit and its dependencies (15 boots) | 490 / 593 ms | 371 / 471 ms |
+| Index every class of the stdlib and Conduit (5 runs) | 91 / 99 ms | 22 / 24 ms |
+
+The profile above was taken before this change.
 
 ### What a batch could save
 

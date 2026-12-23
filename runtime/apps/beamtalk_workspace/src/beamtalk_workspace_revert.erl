@@ -411,15 +411,15 @@ revert_class_definition(ClassNameBin) ->
     Restored = beamtalk_repl_loader_methods:restore_class_source(ClassNameBin, fun(Live) ->
         First = first_redefinition(ClassNameBin),
         Since = entries_since(First),
-        case beamtalk_workspace_changelog:read_undo_source_body(First) of
-            {ok, Earlier} ->
+        case beamtalk_workspace_changelog:read_undo_source(First) of
+            {ok, Earlier, File} ->
                 case
                     {
                         lists:all(fun is_edit_of_same_class/1, Since),
                         lost_by_going_back(ClassNameBin, Since, Live, Earlier)
                     }
                 of
-                    {true, []} -> {ok, Earlier};
+                    {true, []} -> {ok, Earlier, File};
                     {true, Lost} -> {error, later_edits_error(ClassNameBin, Lost)};
                     {false, _} -> {error, no_longer_same_class_error(ClassNameBin)}
                 end;

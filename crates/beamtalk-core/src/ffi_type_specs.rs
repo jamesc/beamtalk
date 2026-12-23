@@ -1344,8 +1344,8 @@ fn probe_otp_installation() -> Result<OtpDiscovery> {
     // no second `erl` start.
     let probe = format!(
         "io:format(\"otp-version:~s-~s~n\", [erlang:system_info(otp_release), erlang:system_info(version)]), \
-         lists:foreach(fun(App) -> case code:lib_dir(App) of {{error,_}} -> ok; Dir -> io:format(\"~s~n\", [filename:join(Dir, \"ebin\")]) end end, [{apps_atom_list}]), \
-         lists:foreach(fun(Dir) -> io:format(\"known-ebin:~s~n\", [Dir]) end, filelib:wildcard(filename:join(code:lib_dir(), \"*/ebin\"))), \
+         lists:foreach(fun(App) -> case code:lib_dir(App) of {{error,_}} -> ok; Dir -> io:format(\"~ts~n\", [filename:join(Dir, \"ebin\")]) end end, [{apps_atom_list}]), \
+         lists:foreach(fun(Dir) -> io:format(\"known-ebin:~ts~n\", [Dir]) end, filelib:wildcard(filename:join(code:lib_dir(), \"*/ebin\"))), \
          lists:foreach(fun(M) -> io:format(\"known-mod:~s~n\", [M]) end, erlang:pre_loaded()), halt()."
     );
 
@@ -2571,7 +2571,7 @@ mod tests {
     fn probe_root_dir() -> Option<std::path::PathBuf> {
         let mut cmd = beamtalk_process::erl::ErlCommand::eval_probe(
             &beamtalk_process::erl::Env::from_process(),
-            "io:format(\"root:~s~n\", [code:root_dir()]), halt().",
+            "io:format(\"root:~ts~n\", [code:root_dir()]), halt().",
         );
         let out = beamtalk_process::spawn_gate::output(&mut cmd).ok()?;
         let stdout = String::from_utf8_lossy(&out.stdout);

@@ -315,9 +315,12 @@ change_entry(MethodInfo) ->
 %% (the class is already live), mirroring emit_change_entry/1's contract.
 %% The author is the caller's, resolved where the edit entered (ADR 0157): this
 %% runs in an install job, which carries none of the caller's process state.
--spec emit_class_def_entry(binary(), string(), string(), beamtalk_refactor_support:author()) ->
+%% `PrevFile` is the file the class had before.
+-spec emit_class_def_entry(
+    binary(), string(), {string(), binary() | nil}, beamtalk_refactor_support:author()
+) ->
     emit_result().
-emit_class_def_entry(ClassNameBin, NewSource, PrevSource, {Author, AuthorKind}) ->
+emit_class_def_entry(ClassNameBin, NewSource, {PrevSource, PrevFile}, {Author, AuthorKind}) ->
     append_entry(
         "Failed to emit ChangeLog entry for class redefinition (class still installed)",
         #{class_name => ClassNameBin},
@@ -333,7 +336,14 @@ emit_class_def_entry(ClassNameBin, NewSource, PrevSource, {Author, AuthorKind}) 
                 author_kind => AuthorKind
             },
             Base1 = maybe_put_prev_source(Base0, PrevSourceBin),
-            Base = Base1#{undo_source_ref => store_body(PrevSourceBin)},
+            Base = Base1#{
+                undo_source_ref => store_body(PrevSourceBin),
+                undo_source_file =>
+                    case PrevFile of
+                        nil -> undefined;
+                        _ -> PrevFile
+                    end
+            },
             add_class_def_flushability(Base, ClassNameBin)
         end
     ).
