@@ -1691,7 +1691,7 @@ processPayment => self notImplemented
 
 | Method | Purpose | Error message |
 |--------|---------|---------------|
-| `subclassResponsibility` | Abstract method; subclass must override | `"This method is abstract and must be overridden by a subclass"` |
+| `subclassResponsibility` | Abstract method; subclass must override | ``"`area` is abstract in Shape: Blob must define it"`` when it is the method's whole body; otherwise `"This method is abstract and must be overridden by a subclass"` |
 | `notImplemented` | Work-in-progress stub | `"Method not yet implemented"` |
 
 Both methods raise a runtime error with a clear message. The distinction is intent: `subclassResponsibility` signals an interface contract, while `notImplemented` marks incomplete work.
