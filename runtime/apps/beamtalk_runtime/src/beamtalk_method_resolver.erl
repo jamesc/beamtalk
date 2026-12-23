@@ -190,9 +190,8 @@ resolve_with_hierarchy(ClassName, Selector) ->
             Method
     end.
 
-%% A name is looked up with `ensure_available/1`, which raises for a class that is down and
-%% waits for one that is being removed, and then read from its row. A class removed in between
-%% has no row: it is not found, as one that never was.
+%% A class removed between the look-up of its name and the read of its row is not found, as one
+%% that never was.
 -spec resolve_by_name(fun((atom(), selector()) -> compiled_method() | 'nil'), atom(), selector()) ->
     compiled_method() | 'nil'.
 resolve_by_name(Read, ClassName, Selector) ->

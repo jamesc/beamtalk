@@ -1333,7 +1333,7 @@ route of its own (`beamtalk_class_dispatch_caller:run_tests/5`).
     {ok, term()} | {error, term()} | no_method.
 run_class_method(Selector, Args, ClassName) ->
     case find_class_side_body(Selector, length(Args), ClassName, not_found) of
-        {ok, {{method, DefiningClass, DefiningModule}, Body}} ->
+        {{method, DefiningClass, DefiningModule}, Body} ->
             outcome_reply(
                 apply_class_method_body(
                     Body,
@@ -1346,10 +1346,8 @@ run_class_method(Selector, Args, ClassName) ->
                     class_method_fun_name(Selector)
                 )
             );
-        {ok, not_found} ->
-            no_method;
-        {down, LimitError} ->
-            {error, LimitError}
+        not_found ->
+            no_method
     end.
 
 %% The method `run_class_method/3` runs, with its body. The two are read one after the other,
@@ -1357,22 +1355,17 @@ run_class_method(Selector, Args, ClassName) ->
 %% body is gone then, and the method is looked up again. `Missing` is the method of the last
 %% lookup, which had no body: found again, it is a broken class, and running it says so.
 -spec find_class_side_body(selector(), arity(), class_name(), class_side_found()) ->
-    {ok, not_found | {class_side_found(), {runtime_fun, fun()} | compiled}}
-    | {down, #beamtalk_error{}}.
+    not_found | {class_side_found(), {runtime_fun, fun()} | compiled}.
 find_class_side_body(Selector, Arity, ClassName, Missing) ->
-    case
-        beamtalk_class_restart_limit:catch_down(fun() ->
-            find_class_side_method_from_class(Selector, ClassName)
-        end)
-    of
-        {ok, {method, DefiningClass, DefiningModule} = Found} ->
+    case find_class_side_method_from_class(Selector, ClassName) of
+        {method, DefiningClass, DefiningModule} = Found ->
             Body = class_method_body(DefiningClass, Selector),
             case Found =:= Missing orelse has_body(Body, DefiningModule, Selector, Arity) of
-                true -> {ok, {Found, Body}};
+                true -> {Found, Body};
                 false -> find_class_side_body(Selector, Arity, ClassName, Found)
             end;
-        NotFoundOrDown ->
-            NotFoundOrDown
+        not_found ->
+            not_found
     end.
 
 -spec has_body({runtime_fun, fun()} | compiled, module(), selector(), arity()) -> boolean().

@@ -43,9 +43,9 @@ The executor adds the queue:
   drops the entry, logs it, and answers the submitter itself.
 
 **Re-entrant edits (ADR 0157, "Re-entrant edits").** An edit submitted from a
-process that is in an edit already (an install job, or the wrapper finishing a
-dead job's install) runs inline: a nested edit cannot wait for the queue its
-own job holds. A class process (a process-bound selector body, BT-5942) cannot
+process that is in an edit already (an install job, the wrapper finishing a
+dead job's install, or a constructor owner that runs a constructor for one of
+them) runs inline: a nested edit cannot wait for the queue its own job holds. A class process (a process-bound selector body, BT-5942) cannot
 wait for a job that calls back into it, so it takes the executor's slot for the
 edit and runs the body itself, in its own process; the slot is released when the
 body returns, raises, or the process dies. It waits at most

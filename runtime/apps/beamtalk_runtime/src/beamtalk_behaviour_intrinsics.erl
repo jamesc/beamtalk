@@ -2154,12 +2154,7 @@ by_name_or_gone(ClassName, ByName) ->
     end.
 
 %% The selectors of the class named `ClassName`, read by name, or `gone` (`present_or_gone/3`).
-%% The name is made available first (`ensure_available_for_row/1`), which recovers a crashed
-%% class (so a reflection read may restart one). The answer is the row's, whether or not that
-%% reached the class (it answers `undefined` inside the class's own process and during an
-%% in-flight rename, with a row in place; BT-6468). A class at the restart limit is down: the
-%% read raises the restart-limit error (BT-6490). A kill, which restarts the class, is not a
-%% removal and answers as before.
+%% The answer is the row's.
 -spec named_selectors_or_gone(instance_selectors | class_selectors, atom()) ->
     {ok, [atom()]} | gone.
 named_selectors_or_gone(Kind, ClassName) ->
@@ -2295,21 +2290,10 @@ meta_for_module(Module) ->
 %% A flattened per-field map of the class named `ClassName` and its ancestors, for the
 %% `classAllField*ByName/1` readers (`collect_meta_map/2`, walked by `walk_hierarchy/3`).
 %% These answer for printing (`beamtalk_object_printer`), reflective field reads
-%% (`beamtalk_reflection`) and shape migration, which degrade for a class they cannot read
-%% rather than fail: a class that is down (restart limit spent, BT-6490) answers `#{}`
-%% here, where the walk raises the restart-limit error. A class nobody holds
-%% answers `#{}` as well. A killed class on the chain
-%% is restarted by the walk, as every walk does.
+%% (`beamtalk_reflection`) and shape migration. A class that is not there answers `#{}`.
 -spec flattened_meta_map(atom(), atom(), fun((atom()) -> map())) -> map().
 flattened_meta_map(ClassName, Key, Fallback) ->
-    case
-        beamtalk_class_restart_limit:catch_down(fun() ->
-            walk_hierarchy(ClassName, collect_meta_map(Key, Fallback), #{})
-        end)
-    of
-        {ok, Map} -> Map;
-        {down, _Error} -> #{}
-    end.
+    walk_hierarchy(ClassName, collect_meta_map(Key, Fallback), #{}).
 
 %% One level of a flattened per-field map walk (`field_types`, `field_has_default`,
 %% `field_kinds`): the level's own map from its `__beamtalk_meta/0` (`Fallback(ClassName)` for
@@ -2426,9 +2410,7 @@ rename_hops(named) -> 0;
 rename_hops(ancestor) -> ?HELD_READ_ATTEMPTS.
 
 %% One step of `walk_hierarchy/3`. The class can lose its row (a removal, a rename) between the
-%% look-up and a read of it: the step then looks it up again, a bounded number of times. A class
-%% that is down (restart limit spent) is not gone: `ensure_available/1` raises the
-%% restart-limit error (BT-6490), for every caller.
+%% look-up and a read of it: the step then looks it up again, a bounded number of times.
 %%
 %% BT-6533: each level is resolved by name (`walk_class/1`). While a rename of the class is
 %% in flight, the class still holds the old name (its row is in place) but no longer has it

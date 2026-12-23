@@ -141,10 +141,27 @@ Whether the calling process already runs inside an edit of the single writer
 (`beamtalk_workspace_edit_executor`): an install job, or a process that holds the
 executor's slot itself (`mark_edit/0`). An edit it submits runs inline, since
 queuing it would wait for the edit the process is part of.
+
+A constructor owner that runs a constructor for such a process is part of the edit as well: the
+edit waits for the constructor (BT-6714).
 """.
 -spec in_edit() -> boolean().
 in_edit() ->
-    in_job() orelse erlang:get(?EDIT_KEY) =:= true.
+    in_job() orelse erlang:get(?EDIT_KEY) =:= true orelse
+        runs_for_edit(beamtalk_class_session:dispatch_caller_pid()).
+
+%% Whether the process `Caller`, which waits for a constructor, is in an edit, or is itself an
+%% owner that runs one for a process in an edit. It waits, so what it holds does not change.
+-spec runs_for_edit(pid() | undefined) -> boolean().
+runs_for_edit(Caller) when is_pid(Caller), node(Caller) =:= node() ->
+    holds(Caller, ?IN_JOB_KEY) orelse holds(Caller, ?EDIT_KEY) orelse
+        runs_for_edit(beamtalk_class_session:dispatch_caller_pid(Caller));
+runs_for_edit(_) ->
+    false.
+
+-spec holds(pid(), atom()) -> boolean().
+holds(Pid, Key) ->
+    erlang:process_info(Pid, {dictionary, Key}) =:= {{dictionary, Key}, true}.
 
 -doc "Mark the calling process as running an edit's body (see `in_edit/0`).".
 -spec mark_edit() -> ok.
