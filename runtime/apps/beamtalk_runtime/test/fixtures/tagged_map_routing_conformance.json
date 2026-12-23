@@ -3,7 +3,7 @@
   "_fields": {
     "class": "the class name a static type or a type pattern names",
     "aliases": "other class names that denote the same class (type patterns only)",
-    "representation": "raw_term: a plain Erlang term routed by beamtalk_primitive:module_for_value; untagged_map: a map with no class tag (Dictionary by convention); record: a class object {'$beamtalk_class', Name, Pid} or metaclass object {'$beamtalk_metaclass', Name, Pid} (ADR 0158 D2); proxy_routed: a tagged map routed to a fixed native module (beamtalk_primitive:proxy_routes/0); supervisor_tuple: a {beamtalk_supervisor, Class, Module, Pid} handle, shared by the class and all its subclasses",
+    "representation": "raw_term: a plain Erlang term routed by beamtalk_primitive:module_for_value; untagged_map: a map with no class tag (Dictionary by convention); record: a class object {'$beamtalk_class', Name} or metaclass object {'$beamtalk_metaclass', Name} (ADR 0158 D2, ADR 0167 section 2); proxy_routed: a tagged map routed to a fixed native module (beamtalk_primitive:proxy_routes/0); supervisor_tuple: a {beamtalk_supervisor, Class, Module, Pid} handle, shared by the class and all its subclasses",
     "sample": "an Erlang expression for a representative instance, or null when the representation is shared with another row or needs a live process",
     "guard": "the representation test that proves a value is an instance (the type-pattern test, and the guard a typed send's direct call to target_module stands behind when the row has no dynamic_only reason and no special selectors; BT-4294 widens unreserved_tuple to reject a reserved head at every size and BT-4510 splits a binary_or_string_tag row's test in two: a bare binary goes to target_module, the String tag to the string_tag row's own route), or null when no representation test exists. kinds: bif (a guard BIF named by 'bif'), string_tag ({beamtalk_string, Bytes}), binary_or_string_tag (a binary or the String tag), unaligned_bitstring (is_bitstring and not is_binary), unreserved_tuple (a tuple whose first element is not a reserved tag of that size, see reserved_tuple_tags), symbol (an atom other than true/false/nil), exact_atom (the one atom named by 'atom'), untagged_map (a map with no '$beamtalk_class' and no '__class_mod__' key)",
     "target_module": "the module whose dispatch/3 the dynamic path calls for an instance, for every selector outside 'special_selectors', or null when there is no single such module",
@@ -44,8 +44,6 @@
     {"tag": "beamtalk_object", "size": 4, "sample": null, "denotes": "an actor instance (#beamtalk_object{})"},
     {"tag": "$beamtalk_class", "size": 2, "sample": null, "denotes": "a class object {'$beamtalk_class', Name} (ADR 0158 D2, ADR 0167 section 2); the atom is sentinel_tags::CLASS_OBJECT / ?BT_CLASS_TAG_KEY"},
     {"tag": "$beamtalk_metaclass", "size": 2, "sample": null, "denotes": "a metaclass object {'$beamtalk_metaclass', Name} (ADR 0158 D2, ADR 0167 section 2); the atom is sentinel_tags::METACLASS_OBJECT"},
-    {"tag": "$beamtalk_class", "size": 3, "sample": null, "denotes": "the older class object {'$beamtalk_class', Name, Pid}, from a module compiled by an earlier release or a peer node running one"},
-    {"tag": "$beamtalk_metaclass", "size": 3, "sample": null, "denotes": "the older metaclass object {'$beamtalk_metaclass', Name, Pid}"},
     {"tag": "beamtalk_supervisor", "size": 4, "sample": null, "denotes": "a supervisor handle"}
   ],
   "rewritten_selectors": ["perform:withArguments:timeout:"],

@@ -168,6 +168,30 @@ registration_test_() ->
                 ?assertMatch({error, on_load_failure}, load(Mod, Bin)),
                 ?assertEqual(undefined, beamtalk_class_registry:whereis_class('BT3713AbiOldZero'))
             end},
+            {"a module of the previous release is refused, and the error says to recompile it",
+                fun() ->
+                    Mod = 'bt@bt6713_abi_previous',
+                    Previous = beamtalk_module_abi:abi() - 1,
+                    Bin = old_binary(
+                        Mod,
+                        'BT6713AbiPrevious',
+                        ", module_abi => " ++ integer_to_list(Previous)
+                    ),
+                    ?assertMatch({error, on_load_failure}, load(Mod, Bin)),
+                    [{'BT6713AbiPrevious', Error}] =
+                        beamtalk_class_registry:drain_pending_load_errors_by_names([
+                            'BT6713AbiPrevious'
+                        ]),
+                    ?assertMatch(
+                        #beamtalk_error{kind = abi_mismatch, details = #{found := Previous}}, Error
+                    ),
+                    {beamtalk_string, Message} = Error#beamtalk_error.message,
+                    ?assertNotEqual(
+                        nomatch, binary:match(Message, <<"compiled by an older beamtalk compiler">>)
+                    ),
+                    {beamtalk_string, Hint} = Error#beamtalk_error.hint,
+                    ?assertNotEqual(nomatch, binary:match(Hint, <<"Recompile the package">>))
+                end},
             {"a module built before ADR 0153 (class_var_abi 3, no module_abi) is refused with a clear message, not undef",
                 fun() ->
                     %% The exact shape the previous compiler emitted: its meta
@@ -175,7 +199,7 @@ registration_test_() ->
                     %% `module_abi`, and its `on:do:` calls the since-deleted
                     %% class-variable snapshot. The gate must refuse it before any
                     %% of that code can run.
-                    ?assertEqual(5, beamtalk_module_abi:abi()),
+                    ?assertEqual(6, beamtalk_module_abi:abi()),
                     Mod = 'bt@bt5163_pre_adr0153',
                     Bin = old_binary(Mod, 'BT5163PreAdr0153', ", class_var_abi => 3"),
                     ?assertMatch({error, on_load_failure}, load(Mod, Bin)),
@@ -189,7 +213,7 @@ registration_test_() ->
                     ?assertMatch(
                         #beamtalk_error{
                             kind = abi_mismatch,
-                            details = #{expected := 5, found := missing}
+                            details = #{expected := 6, found := missing}
                         },
                         Error
                     ),
@@ -273,13 +297,13 @@ mixed_mode_test_() ->
             {"an old superclass is refused and never joins its new subclass's chain", fun() ->
                 Super = 'bt@bt5950_old_super',
                 Sub = 'bt@bt5950_new_sub',
-                OldBin = subclass_binary(Super, 'BT5950OldSuper', 'Object', ", module_abi => 4"),
+                OldBin = subclass_binary(Super, 'BT5950OldSuper', 'Object', ", module_abi => 5"),
                 ?assertMatch({error, on_load_failure}, load(Super, OldBin)),
                 ?assertEqual(undefined, beamtalk_class_registry:whereis_class('BT5950OldSuper')),
                 ?assertMatch(
                     [
                         {'BT5950OldSuper', #beamtalk_error{
-                            kind = abi_mismatch, details = #{expected := 5, found := 4}
+                            kind = abi_mismatch, details = #{expected := 6, found := 5}
                         }}
                     ],
                     beamtalk_class_registry:drain_pending_load_errors_by_names([
@@ -303,14 +327,14 @@ mixed_mode_test_() ->
                 ?assertMatch({module, Super}, load(Super, NewBin)),
                 ?assert(is_pid(beamtalk_class_registry:whereis_class('BT5950NewSuper'))),
                 OldBin = subclass_binary(
-                    Sub, 'BT5950OldSub', 'BT5950NewSuper', ", module_abi => 4"
+                    Sub, 'BT5950OldSub', 'BT5950NewSuper', ", module_abi => 5"
                 ),
                 ?assertMatch({error, on_load_failure}, load(Sub, OldBin)),
                 ?assertEqual(undefined, beamtalk_class_registry:whereis_class('BT5950OldSub')),
                 ?assertMatch(
                     [
                         {'BT5950OldSub', #beamtalk_error{
-                            kind = abi_mismatch, details = #{expected := 5, found := 4}
+                            kind = abi_mismatch, details = #{expected := 6, found := 5}
                         }}
                     ],
                     beamtalk_class_registry:drain_pending_load_errors_by_names([

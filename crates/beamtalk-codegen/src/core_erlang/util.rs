@@ -54,9 +54,9 @@ pub(super) fn versioned_var(prefix: &str, version: usize) -> String {
 /// Builds the opaque key atom string `"{class_name} class"`.
 ///
 /// Since ADR 0158 D2 this is **only** a key: the static-call keys
-/// (`static_calls_key`, `{class_ref, 'Foo class'}`, `{Module, Fn, 'Foo class'}`)
+/// (`static_calls_key`, `{Module, Fn, 'Foo class'}`)
 /// and the `xref` `recv_type` metadata. It is never a receiver test: a class
-/// object is `{'$beamtalk_class', 'Foo', Pid}` and its `element(2)` is the
+/// object is `{'$beamtalk_class', 'Foo'}` and its `element(2)` is the
 /// plain class name. Pinned to the runtime's
 /// `beamtalk_class_registry:class_object_tag/1` by the shared fixture
 /// `class_registered_name_conformance.json`.
@@ -525,6 +525,8 @@ mod tests {
     /// `beamtalk_class_registry_tests:class_registered_name_matches_shared_fixture_test/0`.
     #[test]
     fn class_registered_name_matches_shared_fixture() {
+        use crate::core_erlang::CoreErlangGenerator as Gen;
+        use beamtalk_cerl_doc::leaf;
         let path = crate::core_erlang::tests::repo_root().join(
             "runtime/apps/beamtalk_runtime/test/fixtures/class_registered_name_conformance.json",
         );
@@ -543,6 +545,26 @@ mod tests {
                 super::metaclass_tag(class),
                 case["tag"].as_str().expect("case.tag")
             );
+            // The class and metaclass objects a literal compiles to: exactly
+            // the fixture's elements, tag then name (ADR 0167 §2).
+            for (doc, field) in [
+                (Gen::class_object_tuple_doc(class), "class_object"),
+                (Gen::metaclass_object_tuple_doc(class), "metaclass_object"),
+            ] {
+                let elements: Vec<String> = case[field]
+                    .as_array()
+                    .unwrap_or_else(|| panic!("case.{field}"))
+                    .iter()
+                    .map(|e| {
+                        leaf::atom(e.as_str().expect("an atom").to_string()).to_pretty_string()
+                    })
+                    .collect();
+                assert_eq!(
+                    doc.to_pretty_string(),
+                    format!("{{{}}}", elements.join(", ")),
+                    "{field} of {class}"
+                );
+            }
         }
     }
 

@@ -337,7 +337,7 @@ resolve_metaclass_tag(Tag) ->
 %% BT-6184: `Beamtalk help: Counter class` receives the metaclass object, and
 %% answers the class-side protocol (`:help Counter class`).
 handle_help(Meta) when ?IS_METACLASS_OBJECT(Meta) ->
-    ClassName = beamtalk_class_object:current_name(Meta),
+    ClassName = beamtalk_class_object:name(Meta),
     case beamtalk_class_registry:ensure_class(ClassName) of
         undefined ->
             {error, make_class_not_found_error(ClassName)};
@@ -385,7 +385,7 @@ If none match, returns method_not_found.
 %% BT-6184: `Beamtalk help: Counter class selector: #sel` — class side only, so
 %% an instance method of the same name is never reported for `Counter class`.
 handle_help_selector(Meta, SelectorArg) when ?IS_METACLASS_OBJECT(Meta) ->
-    ClassName = beamtalk_class_object:current_name(Meta),
+    ClassName = beamtalk_class_object:name(Meta),
     case beamtalk_class_registry:ensure_class(ClassName) of
         undefined ->
             {error, make_class_not_found_error(ClassName)};
@@ -508,7 +508,7 @@ handle_metaclass_help_selector(SelectorAtom) ->
 -spec resolve_class_name(term()) -> {ok, atom()} | {error, #beamtalk_error{}}.
 resolve_class_name(Class) when ?IS_CLASS_OBJECT(Class) ->
     %% The callers resolve the name and report a class that is not there.
-    {ok, beamtalk_class_object:current_name(Class)};
+    {ok, beamtalk_class_object:name(Class)};
 resolve_class_name(Name) when is_atom(Name) ->
     {ok, Name};
 resolve_class_name({beamtalk_string, Name}) when is_binary(Name) ->

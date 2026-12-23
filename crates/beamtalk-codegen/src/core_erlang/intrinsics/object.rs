@@ -123,6 +123,13 @@ impl CoreErlangGenerator {
             {
                 return self.generate_typed_class_of(receiver, &target).map(Some);
             }
+            // `Foo class`: the metaclass object is as constant as the class
+            // literal. At the REPL's top level the name is looked up first.
+            if let Expression::ClassReference { name, .. } = receiver
+                && self.context != super::super::CodeGenContext::Repl
+            {
+                return Ok(Some(Self::metaclass_object_tuple_doc(name.name.as_str())));
+            }
             // Hoist open-scope receiver (e.g. class method self-send).
             let mut seq = self.sequence_call(&[receiver], "Obj")?;
             let recv_doc = seq.next();
@@ -313,9 +320,10 @@ impl CoreErlangGenerator {
     /// ```
     ///
     /// The fast path builds no class reference, sends nothing and makes no
-    /// runtime call besides the one `persistent_term` read and a `whereis`
-    /// that keeps today's `class_not_found` for a dead class process (the
-    /// literal used to be evaluated first; no new behaviour difference). The node-wide
+    /// runtime call besides the one `persistent_term` read and a `whereis`:
+    /// a class with no process takes the send, which raises `class_not_found`
+    /// when the class is gone (`beamtalk_behaviour_intrinsics:notInherited/1`).
+    /// The node-wide
     /// override flag is read on every execution (never cached: a later
     /// override must take effect, ADR 0142 §2).
     ///
@@ -392,9 +400,9 @@ impl CoreErlangGenerator {
             " end"
         ];
 
-        // The plain send, behind the class literal's own evaluation: used when
-        // an override exists, and when the class process is dead, where the
-        // literal raises `class_not_found` exactly as it always did.
+        // The plain send: used when an override exists, and when the class has
+        // no process, where the send raises `class_not_found` for a class that
+        // is gone.
         let send = self.kind_of_plain_send_doc(&recv_var, class_doc);
         let call_doc = docvec![
             "let ",
@@ -444,13 +452,13 @@ impl CoreErlangGenerator {
     /// `call 'erlang':'is_pid'(whereis('beamtalk_class_<Name>'))`: whether the
     /// class literal's process is registered and alive. The one liveness probe
     /// of both `isKindOf:` fast paths (BT-4764 built-in, BT-4757 name-only,
-    /// BT-4768): a dead class takes the plain send, which evaluates the
-    /// literal and raises `class_not_found` exactly as it always did.
+    /// BT-4768): a class with no process takes the plain send, which raises
+    /// `class_not_found` when the class is gone.
     fn class_process_alive_doc(pid: Document<'static>) -> Document<'static> {
         docvec!["call 'erlang':'is_pid'(", pid, ")"]
     }
 
-    /// The plain `isKindOf:` send behind the class literal's own evaluation
+    /// The plain `isKindOf:` send to the class literal
     /// (`let K = <class> in send(R, 'isKindOf:', [K])`), shared by both
     /// fast-path lowerings for their dead-class / override exit.
     fn kind_of_plain_send_doc(
@@ -506,12 +514,9 @@ impl CoreErlangGenerator {
     /// end
     /// ```
     ///
-    /// The class reference is built only on the send exit, where the literal
-    /// is evaluated and raises `class_not_found` for an unregistered class
-    /// exactly as before; the fast path builds no reference, sends nothing and
-    /// makes the one runtime call. The guard is the one the built-in lowering
-    /// uses, so a dead class process raises as it did before the name-only
-    /// path existed.
+    /// The fast path sends nothing and makes the one runtime call. The guard is
+    /// the one the built-in lowering uses, so a class with no process takes the
+    /// send, which raises `class_not_found` when the class is gone.
     fn emit_named_kind_of(
         &mut self,
         receiver: &Expression,
@@ -1793,8 +1798,7 @@ fn is_string_expression(expr: &Expression) -> bool {
 
 /// `'true'` when the receiver is a `#beamtalk_object{}` actor reference
 /// (`{'beamtalk_object', _, _, _}`) or a class / metaclass object
-/// (`{'$beamtalk_class' | '$beamtalk_metaclass', Name}`, ADR 0158 D2, or the
-/// older shape with a pid behind the name, ADR 0167 §2): the
+/// (`{'$beamtalk_class' | '$beamtalk_metaclass', Name}`, ADR 0167 §2): the
 /// shapes `fieldAt:` / `fieldAt:put:` hand to the runtime send, whose
 /// `classify_receiver` tells an actor from a class object (a class object
 /// answers `does_not_understand`, not `immutable_value`).
@@ -1821,10 +1825,6 @@ fn object_reference_test_doc(receiver_var: &str) -> Document<'static> {
         var(),
         ") of <",
         leaf::int_lit(2),
-        "> when 'true' -> ",
-        tag_is(&[sentinel_tags::CLASS_OBJECT, sentinel_tags::METACLASS_OBJECT]),
-        " <",
-        leaf::int_lit(3),
         "> when 'true' -> ",
         tag_is(&[sentinel_tags::CLASS_OBJECT, sentinel_tags::METACLASS_OBJECT]),
         " <",

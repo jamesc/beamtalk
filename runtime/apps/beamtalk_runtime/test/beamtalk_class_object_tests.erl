@@ -8,8 +8,8 @@
 -moduledoc """
 Tests for the tagged class and metaclass object tuples (ADR 0158 D2, ADR 0167 §2):
 building, recognising and taking them apart, what a held one means after a reload, a
-crash, a rename and a removal, and the wire terms. The older `{Tag, Name, Pid}` shape is
-accepted everywhere and never built; the pre-BT-5939 shapes are not supported.
+crash, a rename and a removal, and the wire terms. The older shapes (`{Tag, Name, Pid}`, and
+the ones from before BT-5939) are not class objects.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -67,30 +67,29 @@ accessors_and_conversions_test() ->
     ?assertEqual(<<"BT5939Shape">>, beamtalk_class_object:label(Class)),
     ?assertEqual(<<"BT5939Shape class">>, beamtalk_class_object:label(Meta)).
 
-%% Both shapes, through every reader: the pid of the older one changes nothing.
-both_shapes_read_the_same_test_() ->
+%% The older shape, with the class process as a third element, is not a class object: no reader
+%% takes it, and a send treats it as the plain tuple it is.
+the_older_shape_is_not_a_class_object_test_() ->
     [
         {
-            lists:flatten(io_lib:format("~p: ~p", [Reader, Tag])),
-            ?_assertEqual(
-                beamtalk_class_object:Reader({Tag, ?NAME}),
-                beamtalk_class_object:Reader({Tag, ?NAME, self()})
-            )
+            atom_to_list(Tag),
+            fun() ->
+                Older = {Tag, ?NAME, self()},
+                ?assertNot(beamtalk_class_object:is_class_or_meta(Older)),
+                ?assertError(function_clause, beamtalk_class_object:name(Older)),
+                ?assertNotMatch(
+                    {class, _}, beamtalk_message_dispatch:classify_receiver(Older)
+                ),
+                ?assertNotEqual(metaclass, beamtalk_message_dispatch:classify_receiver(Older))
+            end
         }
-     || Tag <- [?BT_CLASS_OBJECT_TAG, ?BT_METACLASS_OBJECT_TAG],
-        Reader <- [
-            is_class,
-            is_metaclass,
-            is_class_or_meta,
-            normalise,
-            name,
-            current_name,
-            live_name,
-            module,
-            label,
-            to_meta,
-            to_class
-        ]
+     || Tag <- [?BT_CLASS_OBJECT_TAG, ?BT_METACLASS_OBJECT_TAG]
+    ].
+
+normalise_drops_the_pid_of_the_older_shape_test() ->
+    [
+        ?assertEqual({Tag, ?NAME}, beamtalk_class_object:normalise({Tag, ?NAME, self()}))
+     || Tag <- [?BT_CLASS_OBJECT_TAG, ?BT_METACLASS_OBJECT_TAG]
     ].
 
 normalise_leaves_other_terms_alone_test() ->
@@ -100,17 +99,15 @@ normalise_leaves_other_terms_alone_test() ->
         [Actor, {a, b, c}, {?BT_CLASS_OBJECT_TAG, ?NAME}, ?NAME, [], #{}, self()]
     ).
 
-classify_receiver_accepts_both_shapes_test_() ->
-    [
-        ?_assertEqual(Expected, beamtalk_message_dispatch:classify_receiver(Receiver))
-     || {Expected, Receiver} <- [
-            {{class, ?NAME}, {?BT_CLASS_OBJECT_TAG, ?NAME}},
-            {{class, ?NAME}, {?BT_CLASS_OBJECT_TAG, ?NAME, self()}},
-            {{class, ?NAME}, {?BT_CLASS_OBJECT_TAG, ?NAME, undefined}},
-            {metaclass, {?BT_METACLASS_OBJECT_TAG, ?NAME}},
-            {metaclass, {?BT_METACLASS_OBJECT_TAG, ?NAME, self()}}
-        ]
-    ].
+classify_receiver_tells_a_class_from_a_metaclass_test() ->
+    ?assertEqual(
+        {class, ?NAME},
+        beamtalk_message_dispatch:classify_receiver(beamtalk_class_object:new(?NAME))
+    ),
+    ?assertEqual(
+        metaclass,
+        beamtalk_message_dispatch:classify_receiver(beamtalk_class_object:new_meta(?NAME))
+    ).
 
 %%====================================================================
 %% A held class object (ADR 0167 §2, BT-6712)
@@ -130,8 +127,12 @@ held_test_() ->
             {"it follows no chain of renames", fun held_across_two_renames/2},
             {"after a rename it stands for the next class of its name", fun old_name_reused/2},
             {"after a removal every send raises class_not_found", fun held_across_removal/2},
-            {"a send to a crashed class waits for the removal that is running",
-                fun crashed_during_removal/2},
+            {"a send to a crashed class waits for the removal, then raises class_not_found",
+                fun crashed_and_removed/2},
+            {"a send to a crashed class waits for the removal, and reaches a class it left there",
+                fun crashed_and_removal_given_up/2},
+            {"a class given as an argument raises class_not_found after a rename",
+                fun gone_as_an_argument/2},
             {"after a rename and a removal it raises class_not_found",
                 fun held_across_rename_and_removal/2},
             {"it stands for a class defined under its name later", fun held_until_defined/2}
@@ -154,7 +155,7 @@ held_across_crash(Old, _New) ->
         beamtalk_test_proc:kill_and_wait(Pid),
         [
             ?assertEqual(restartable, beamtalk_message_dispatch:send(Held, who, []))
-         || Held <- [{?BT_CLASS_OBJECT_TAG, Old}, {?BT_CLASS_OBJECT_TAG, Old, Pid}]
+         || Held <- [beamtalk_class_object:new(Old), beamtalk_class_object:new_meta(Old)]
         ],
         ?assertNotEqual(Pid, beamtalk_class_registry:whereis_class(Old)),
         ?assertEqual(
@@ -221,9 +222,29 @@ held_across_removal(Old, _New) ->
     assert_not_found(Old).
 
 %% Found by the registry model. A send that meets a crashed class restarts it, and a removal
-%% refuses the restart. The class is not gone until the removal returns (BT-6499): a removal
-%% that is given up leaves it there. So the send answers after the removal, by either route.
-crashed_during_removal(Old, _New) ->
+%% refuses the restart. The class is not gone until the removal returns (BT-6499), so the send
+%% answers after it, by either route: `class_not_found` when the removal took the class ...
+crashed_and_removed(Old, _New) ->
+    sent_during_removal(
+        Old,
+        fun(Mod) ->
+            ok = beamtalk_object_class_teardown:remove_dead_class_registration(Old, Mod, silent),
+            ok = beamtalk_class_removal:row_dropped(Old)
+        end,
+        fun(Answer) -> ?assertBtError(class_not_found, Old, who, Answer()) end
+    ).
+
+%% ... and the class's own answer when the removal was given up and left it there (BT-6713).
+crashed_and_removal_given_up(Old, _New) ->
+    sent_during_removal(
+        Old,
+        fun(_Mod) -> ok end,
+        fun(Answer) -> ?assertEqual(restartable, Answer()) end
+    ).
+
+%% `Finish` is what the removal does before it returns, `Check` gets each send's answer as a fun
+%% that answers or raises what the send did.
+sent_during_removal(Old, Finish, Check) ->
     Mod = beamtalk_test_unique:atom("bt6712_removed"),
     ok = beamtalk_test_module:load(Mod, restartable_source(Mod)),
     {ok, Pid} = beamtalk_class_registrar:register(Old, #{
@@ -231,19 +252,19 @@ crashed_during_removal(Old, _New) ->
     }),
     ok = beamtalk_class_monitor:unwatch(Old),
     ok = beamtalk_class_removal:mark(Old),
+    Parent = self(),
+    Held = beamtalk_class_object:new(Old),
     try
         beamtalk_test_proc:kill_and_wait(Pid),
         Senders = [
-            spawn_monitor(fun() ->
-                ?assertBtError(class_not_found, Old, who, Send())
-            end)
+            spawn_link(fun() -> Parent ! {self(), answer_of(Send)} end)
          || Send <- [
-                fun() ->
-                    beamtalk_message_dispatch:send(beamtalk_class_object:new(Old), who, [])
-                end,
+                fun() -> beamtalk_message_dispatch:send(Held, who, []) end,
                 fun() ->
                     beamtalk_class_dispatch_recovery:handle_class_crash_recovery(
-                        Pid, who, fun(NewPid) -> {answered_by, NewPid} end
+                        Pid, who, fun(_NewPid) ->
+                            beamtalk_message_dispatch:send(Held, who, [])
+                        end
                     )
                 end
             ]
@@ -253,23 +274,65 @@ crashed_during_removal(Old, _New) ->
                 process_info(Sender, status) =:= {status, waiting} orelse
                     not is_process_alive(Sender)
             end)
-         || {Sender, _} <- Senders
+         || Sender <- Senders
         ],
-        ?assertEqual([true, true], [is_process_alive(Sender) || {Sender, _} <- Senders]),
+        ?assertEqual([true, true], [is_process_alive(Sender) || Sender <- Senders]),
+        Finish(Mod),
         ok = beamtalk_class_removal:unmark(Old),
         [
             receive
-                {'DOWN', Ref, process, Sender, Reason} -> ?assertEqual(normal, Reason)
+                {Sender, Answer} -> Check(Answer)
             after 4000 -> error(no_answer)
             end
-         || {Sender, Ref} <- Senders
+         || Sender <- Senders
         ]
     after
         ok = beamtalk_class_removal:unmark(Old),
-        {ok, _} = beamtalk_class_registry:restart_class(Old),
+        _ = beamtalk_class_registry:restart_class(Old),
         ok = remove(Old),
         ok = beamtalk_test_module:unload(Mod)
     end.
+
+answer_of(Send) ->
+    try Send() of
+        Answer -> fun() -> Answer end
+    catch
+        error:Reason -> fun() -> error(Reason) end
+    end.
+
+%% A class object handed to a method that works on the class it names (BT-6713).
+gone_as_an_argument(Old, New) ->
+    ok = define(Old, 1),
+    Held = beamtalk_class_object:new(Old),
+    Uses = [
+        fun() -> beamtalk_behaviour_intrinsics:notInherited(Held) end,
+        fun() ->
+            beamtalk_behaviour_intrinsics:notInherited(beamtalk_class_object:new_meta(Old))
+        end,
+        fun() -> beamtalk_message_dispatch:send(1, 'isKindOf:', [Held]) end,
+        fun() -> beamtalk_behaviour_intrinsics:objectIsKindOf(1, Held) end,
+        %% The charlist retry hands a class object to Erlang as its process.
+        fun() -> beamtalk_erlang_proxy:direct_call(erlang, list_to_atom, [Held], stock) end,
+        fun() -> beamtalk_refactor_support:argument_class_pid(Held) end
+    ],
+    ok = rename(Old, New),
+    [
+        ?assertError(
+            #{
+                error := #beamtalk_error{
+                    kind = class_not_found, class = Old, details = #{renamed_to := New}
+                }
+            },
+            Use()
+        )
+     || Use <- Uses
+    ],
+    ?assertExit(
+        #beamtalk_error{kind = class_not_found, class = Old},
+        beamtalk_supervisor_init_config:child_class_entry(sup, Held)
+    ),
+    ok = define(Old, 2),
+    ?assertEqual(false, beamtalk_message_dispatch:send(1, 'isKindOf:', [Held])).
 
 held_across_rename_and_removal(Old, New) ->
     ok = define(Old, 1),
@@ -283,7 +346,7 @@ held_until_defined(Old, _New) ->
     ok = define(Old, 3),
     assert_answers(3, Old, Old).
 
-%% Both sides of the object held as `HeldName`, in both shapes: a class method, a constructor
+%% Both sides of the object held as `HeldName`: a class method, a constructor
 %% and the class a method sees as `self`, which is the class now named `Name`.
 assert_answers(Generation, HeldName, Name) ->
     [
@@ -317,13 +380,7 @@ assert_not_found(HeldName) ->
     ).
 
 held(Name) ->
-    Gone = beamtalk_test_proc:dead_pid(),
-    [
-        {?BT_CLASS_OBJECT_TAG, Name},
-        {?BT_CLASS_OBJECT_TAG, Name, Gone},
-        {?BT_METACLASS_OBJECT_TAG, Name},
-        {?BT_METACLASS_OBJECT_TAG, Name, Gone}
-    ].
+    [beamtalk_class_object:new(Name), beamtalk_class_object:new_meta(Name)].
 
 with_names(Test) ->
     Old = beamtalk_test_unique:atom("BT6712Old"),
@@ -363,7 +420,7 @@ restartable_source(Mod) ->
         ").\n"
         "-export(['__beamtalk_meta'/0, class_who/1]).\n"
         "'__beamtalk_meta'() ->\n"
-        "    #{module_abi => 5,\n"
+        "    #{module_abi => " ++ integer_to_list(beamtalk_module_abi:abi()) ++ ",\n"
         "      class_method_info => #{who => #{arity => 0, return_type => none}}}.\n"
         "class_who(_ClassSelf) -> restartable.\n".
 
@@ -376,9 +433,7 @@ wire_encodes_class_and_metaclass_by_name_test() ->
         fun({Ref, Obj}) -> ?assertEqual({ok, {Ref, ?NAME}}, beamtalk_wire:encode(Obj)) end,
         [
             {?BT_CLASS_REF_TAG, {?BT_CLASS_OBJECT_TAG, ?NAME}},
-            {?BT_CLASS_REF_TAG, {?BT_CLASS_OBJECT_TAG, ?NAME, self()}},
-            {?BT_METACLASS_REF_TAG, {?BT_METACLASS_OBJECT_TAG, ?NAME}},
-            {?BT_METACLASS_REF_TAG, {?BT_METACLASS_OBJECT_TAG, ?NAME, self()}}
+            {?BT_METACLASS_REF_TAG, {?BT_METACLASS_OBJECT_TAG, ?NAME}}
         ]
     ).
 

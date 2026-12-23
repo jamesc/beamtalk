@@ -66,7 +66,7 @@ module_source() ->
         ").\n"
         "-export(['__beamtalk_meta'/0, class_testSuccess/1]).\n"
         "'__beamtalk_meta'() ->\n"
-        "    #{module_abi => 5,\n"
+        "    #{module_abi => " ++ integer_to_list(beamtalk_module_abi:abi()) ++ ",\n"
         "      class_method_info => #{testSuccess => #{arity => 0, return_type => none}}}.\n"
         "class_testSuccess(_ClassSelf) -> recovered.\n".
 

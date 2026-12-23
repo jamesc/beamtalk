@@ -656,7 +656,7 @@ compiles_to("3c") -> "guarded direct call, as 3a: open class (ADR 0142, BT-4301)
 compiles_to("3d") ->
     "send(C, 'double:', [21]) -> class_send: runs in the caller (ADR 0142, BT-4300)";
 compiles_to("3e") ->
-    "whereis_class + class_send: inherited method resolved by the owner memo, runs in the caller (BT-4300)";
+    "class_send of the class name: inherited method resolved by the owner memo, runs in the caller (BT-4300)";
 compiles_to("3k") ->
     "folded constant: one persistent_term:get of the class's static call key, its {constant_value, 1, Mod, Fun, Tag} key matched in the map, then the literal 1 in place (BT-4363)";
 compiles_to("3l") ->
@@ -711,8 +711,8 @@ compiles_to("11p") -> "is_record(A, beamtalk_string, 2) -> is_record(B, beamtalk
 compiles_to("11o") -> "send(A, '<', [B]) -> Symbol>>< body: is_atom(B) and not nil/true/false ? erlang:'<' : erlang:error({beamtalk_ordering_type_error, ...}) (BT-5213)";
 compiles_to("11l") -> "as 7a; in the actor (cell mode, ADR 0156) the loop is a plain letrec whose condition and body are plain expressions in the loop function (`let _CondVal = <cond> in case _CondVal of ...`, `let _ = <body> in apply Loop ()`, BT-6136; no per-iteration fun), lowered in place, so each self.count access uses the inline cell form (erlang:get/put on '$bt_actor_state', maps:get/put on the cell's map) with no take() capture and no beamtalk_actor_state get/put per iteration (BT-6094); the condition 0 < self.count keeps the BT-4279 fast path is_number(Count) -> erlang:'<', else send_number_comparison/4";
 compiles_to("12a") -> "typed receiver (BT-4127): is_map + tag guard, erlang:whereis + class-object tuple with the pinned module; untyped: beamtalk_primitive:class_of_object derived-cache hit";
-compiles_to("12b") -> "class ref built per call (whereis_class + module_name_safe) + send(P, 'isKindOf:') -> direct objectIsKindOf/2 call (no FFI proxy, BT-4410): one memoised {is_kind_of, C, B} lookup (BT-4221)";
-compiles_to("12c") -> "as 12b, but the String literal bakes its module (whereis only, no module_name_safe, BT-4411) and String:dispatch/3 takes the memoised inherited_target verdict {value, Object, ...} straight to Object:dispatch/3 (BT-4260; no per-level extensions walk)";
+compiles_to("12b") -> "literal class ref (BT-6713) + send(P, 'isKindOf:') -> direct objectIsKindOf/2 call (no FFI proxy, BT-4410): one memoised {is_kind_of, C, B} lookup (BT-4221)";
+compiles_to("12c") -> "as 12b; String:dispatch/3 takes the memoised inherited_target verdict {value, Object, ...} straight to Object:dispatch/3 (BT-4260; no per-level extensions walk)";
 compiles_to("15a") -> "DynamicSupervisor:startChild -> beamtalk_supervisor:startChild (pool class + maxChildren read from the supervisor dictionary, supervisor:start_child, SupervisionChildAdded/ActorSpawned announcements skipped when no system-bus subscription can match (no matching subscriber)) + terminateChild";
 compiles_to("16a") -> "VbRunner spawnMonitoredAsync -> beamtalk_actor_ffi:doSpawnMonitoredAsync (spawn_opt monitor, enter_loop, initialize, handle_continue #run, stopWith:); the caller waits for the DOWN (BT-4845)";
 compiles_to("16b") -> "as 16a through spawnMonitoredAsyncWith:";
@@ -731,7 +731,7 @@ compiles_to("13c") ->
 compiles_to("13d") ->
     "direct vs_ffi:ffi_ok() in a try (BT-4770): the package's own native/ spec proves the bare ok, wrapped to Result inline; errors go to ffi_call_raised/8";
 compiles_to("14a") -> "is_tuple-guarded direct Tuple:dispatch/3 (BT-4294); 'at:' reads an in-range element inline (BT-4400)";
-compiles_to("14b") -> "class reference per use: whereis of the compile-time registered name + module_name_safe (BT-4295)";
+compiles_to("14b") -> "literal {'$beamtalk_class', Name} (ADR 0167 section 2, BT-6713)";
 compiles_to(_) -> "".
 
 %%====================================================================

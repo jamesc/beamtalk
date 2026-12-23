@@ -785,7 +785,7 @@ Object superclassChain         // => #(Object)
 Counter class superclassChain  // => #(Counter class, Actor class, Object class)
 ```
 
-`liveName` answers a class's registered name, or `nil` once the class has been removed (BT-6291). Unlike `name`, it never sends a message to the class process, so it cannot exit `noproc` on a removed class. A metaclass answers its class's name, without ` class`.
+`liveName` answers a class's registered name, or `nil` once the class has been removed or renamed (BT-6291). Unlike `name`, it never sends a message to the class process, so it cannot exit `noproc` on a removed class. A metaclass answers its class's name, without ` class`.
 
 ```beamtalk
 Integer liveName        // => #Integer
@@ -4868,7 +4868,7 @@ The `new`/`new:` direct-construction verdicts of `Value` classes are still baked
 |---|---|
 | `abi_mismatch` | The loader refuses a compiled class module built for a different runtime ABI (every module compiled before ADR 0153 included): recompile. See below. |
 
-**Class-module ABI.** Every compiled class module records the runtime ABI it was built for as `module_abi` (currently `5`) in `__beamtalk_meta/0`. The loader (class registration, hot reload, and the release upgrade preflight) refuses a module whose `module_abi` is missing or differs from the running runtime's, with a structured `abi_mismatch` error that names the module and says to recompile. Every module compiled before ADR 0153 declares no `module_abi` (it declared `class_var_abi` instead) and is refused this way, not with an `undef` from a deleted runtime module. This gate is the backstop behind the build stamp: a normal build is invalidated when `BEAMTALK_VERSION` changes, so a stale BEAM rarely reaches it. Hot upgrades across a release that changed the ABI are not supported: restart the node and recompile every package.
+**Class-module ABI.** Every compiled class module records the runtime ABI it was built for as `module_abi` (currently `6`) in `__beamtalk_meta/0`. The loader (class registration, hot reload, and the release upgrade preflight) refuses a module whose `module_abi` is missing or differs from the running runtime's, with a structured `abi_mismatch` error that names the module and says to recompile. Every module compiled before ADR 0153 declares no `module_abi` (it declared `class_var_abi` instead) and is refused this way, not with an `undef` from a deleted runtime module. This gate is the backstop behind the build stamp: a normal build is invalidated when `BEAMTALK_VERSION` changes, so a stale BEAM rarely reaches it. Hot upgrades across a release that changed the ABI are not supported: recompile every package and restart the node. The loader checks a module when it is loaded, not the ones that already run.
 
 ### Actor-to-Actor Coordination
 
@@ -6883,6 +6883,14 @@ for reads (`name`, `methods`), edits and `new` alike, and `liveName` answers `ni
 the class that `renameTo:` answers. A message already on its way when the rename happens is still
 answered. When a new class `Foo` is defined later, the kept object stands for that class and is
 `==` to it. The kept object is never `==` to `Bar`.
+
+**A class's name in code is that same object** (BT-6713), a constant: using it looks nothing up. So
+`Foo` where no class `Foo` exists is not an error by itself: `x := Foo`, `Foo == Foo`, `Foo hash`
+and `Foo class` answer. What needs the class raises `class_not_found`: every message sent to it,
+and a message that takes it as an argument and works on it, such as `x isKindOf: Foo`,
+`Bar inheritsFrom: Foo`, `Beamtalk help: Foo`, `supervisor which: Foo` and `[…] on: Foo do: […]`
+(checked before the block runs). A name typed at the REPL prompt is looked up first, so `Foo`
+alone still raises `class_not_found` there.
 
 A subclass that is defined while its superclass is being renamed becomes a subclass of the renamed class.
 

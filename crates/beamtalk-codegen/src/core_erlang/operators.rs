@@ -1429,8 +1429,8 @@ impl CoreErlangGenerator {
     /// BT-6580: whether evaluating `expr` as a `++` operand runs no code and
     /// cannot raise, so a flattened chain may evaluate it ahead of the earlier
     /// steps: a literal, a pseudo-variable, a bound local, or `self` where it
-    /// is the method's receiver. Not a class reference (`class_not_found`
-    /// when unregistered), a free name (a REPL session lookup that can raise
+    /// is the method's receiver. Not a class reference (at the REPL
+    /// prompt a lookup that can raise `class_not_found`), a free name (a REPL session lookup that can raise
     /// `undefined_variable`), nor anything that sends, assigns or builds a
     /// block.
     fn is_inert_concat_operand(&self, expr: &Expression) -> bool {
