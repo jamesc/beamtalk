@@ -13,6 +13,8 @@ TestCase subclass: UserConcatOperatorTest
 
   join: a with: b with: c with: d => a ++ b ++ c ++ d
 
+  joinPath: p :: Bt6919Path with: b => p ++ b
+
   // The third operand is a send, so this chain is not lowered as one.
   join: a with: b printing: c => a ++ b ++ c printString
 
@@ -22,9 +24,10 @@ TestCase subclass: UserConcatOperatorTest
     self assert: p parts equals: #(1)
 
   testTypedReceiverRunsItsOwnMethod =>
-    p :: Bt6919Path := Bt6919Path new
+    p := Bt6919Path new
     self assert: (p ++ 1) parts equals: #(1)
     self assert: (p ++ 1 ++ "b") parts equals: #(1, "b")
+    self assert: (self joinPath: p with: 1) parts equals: #(1)
 
   testChainSendsEachStep =>
     p := self join: Bt6919Path new with: 1 with: "b"

@@ -1308,8 +1308,8 @@ aRoute ++ "Bergen" ++ "Voss"   // => Route(stops: #("Oslo", "Bergen", "Voss"))
 A receiver whose class has no `++` raises `does_not_understand`. That includes `nil`, a number, a `Symbol` and a raw `Binary`:
 
 ```beamtalk
-none := nil
-none ++ "x"   // => ERROR: UndefinedObject does not understand '++'
+nothing := nil
+nothing ++ "x"   // => ERROR: UndefinedObject does not understand '++'
 ```
 
 A `String` or `List` on the left takes only its own kind on the right: `"a" ++ aRoute` raises a `type_error`, and there is no reflected method for it.

@@ -7,12 +7,12 @@
 Value subclass: Bt6919Path
   field: parts :: List = #()
 
-  ++ other -> Bt6919Path => Bt6919Path parts: (self.parts add: other)
-
-  twice: other -> Bt6919Path => self ++ other ++ other
-
   class ++ other -> Bt6919Path => Bt6919Path parts: #(other)
 
   class viaSelf: other -> Bt6919Path => self ++ other
 
   class viaOwnName: other -> Bt6919Path => Bt6919Path ++ other
+
+  ++ other -> Bt6919Path => Bt6919Path parts: (self.parts add: other)
+
+  twice: other -> Bt6919Path => self ++ other ++ other
