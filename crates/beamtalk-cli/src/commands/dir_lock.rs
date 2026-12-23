@@ -158,7 +158,7 @@ impl ProjectBuildLock {
             // this process took the lock. `clean --all` has unlinked the file
             // it holds, and a new lock file may already have another holder.
             if let Some(file) = &self.file
-                && still_names_locked_file(&key, file)
+                && still_names_locked_file(&key, &file.0)
             {
                 crate::commands::dead_temps::sweep(&self.project_root);
             }

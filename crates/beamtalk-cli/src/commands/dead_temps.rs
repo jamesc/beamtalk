@@ -9,10 +9,9 @@
 //! its writer, so the next holder of the project build lock can tell a leftover
 //! from a file still being written.
 //!
-//! Only names that carry a pid are recognised. A killed native build can also
-//! leave its `.native-staging/` directory, which the next compile of a changed
-//! native module clears, and a workspace its `beamtalk_classes.hrl.tmp.<n>`,
-//! which it writes without the build lock.
+//! A native build's staging directory carries no pid and needs none: only the
+//! holder of the lock uses it. Not covered is a workspace's
+//! `beamtalk_classes.hrl.tmp.<n>`, which it writes without the build lock.
 //!
 //! **DDD Context:** Build System
 
@@ -22,6 +21,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use tracing::debug;
 
 use crate::beam_compiler::beam_temp_writer;
+use crate::commands::native_beams::remove_leftover_staging;
 use crate::commands::util::atomic_temp_writer;
 
 /// Remove the staging files of dead processes from the build output of the
@@ -45,10 +45,14 @@ pub(crate) fn sweep(project_root: &Utf8Path) {
         if is_real_dir(&layout.native_dir()) {
             sweep_dir(&layout.native_dir());
             sweep_dir(&layout.native_include_dir());
+            remove_leftover_staging(&layout.native_dir());
         }
         // The records of a native ebin's modules are kept beside it.
         if let Some(native_test) = layout.native_test_ebin_dir().parent() {
             sweep_dir(native_test);
+            if is_real_dir(native_test) {
+                remove_leftover_staging(native_test);
+            }
         }
     }
     let deps_dir = layout.deps_dir();
@@ -209,6 +213,26 @@ mod tests {
         drop(lock);
 
         assert_eq!(existing(&files), Vec::<&Utf8PathBuf>::new());
+    }
+
+    /// Also when the build compiled nothing: the edit it was killed over may
+    /// have been taken back.
+    #[test]
+    fn the_staging_of_a_killed_native_build_is_removed() {
+        let (_dir, root) = project();
+        let layout = BuildLayout::new(&root);
+        let native_test = layout.native_test_ebin_dir();
+        let staged = [layout.native_dir().as_path(), native_test.parent().unwrap()]
+            .map(|dir| dir.join(".native-staging/half.beam"));
+        for file in &staged {
+            write(file);
+        }
+
+        drop(lock_project_build(&Env::from_process(), &root).unwrap());
+
+        for file in &staged {
+            assert!(!file.parent().unwrap().exists(), "{file}");
+        }
     }
 
     #[test]
