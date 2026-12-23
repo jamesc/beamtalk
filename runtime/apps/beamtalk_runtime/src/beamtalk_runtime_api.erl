@@ -222,14 +222,6 @@ Remove a class from the system by name, with full cleanup.
 Returns the BEAM module atom of the removed class on success (so the caller
 can update its own tracking state), or {error, Reason} if the removal fails
 (class not found, stdlib class, has subclasses, etc.).
-
-Caveat: this is reachable from inside an ADR 0109 foreign-process block
-(directly, or via the unrestricted `Erlang <module>` FFI gateway), so the
-module lookup above uses `beamtalk_object_class:module_name_safe/1` rather
-than an unsafe `gen_server:call`-based precheck. That means it cannot detect
-a class process killed via an untrappable `kill` signal before `terminate/2`
-ran (it will resolve `ModuleName` for the dead pid rather than signalling
-death) — see `module_name_safe/1`'s doc for the full explanation.
 """.
 -spec remove_class_from_system(atom()) -> {ok, module()} | {error, #beamtalk_error{}}.
 remove_class_from_system(ClassName) ->
@@ -251,7 +243,7 @@ remove_class(ClassName, Remove) ->
         ModuleName =
             case beamtalk_class_registry:whereis_class(ClassName) of
                 undefined -> undefined;
-                ClassPid -> beamtalk_object_class:module_name_safe(ClassPid)
+                _Registered -> beamtalk_object_class_read:named_module(ClassName)
             end,
         nil = Remove(ClassName),
         {ok, ModuleName}
@@ -263,38 +255,34 @@ remove_class(ClassName, Remove) ->
 %%% Class Object Delegators
 %%% ====================================================================
 
--spec class_name(pid()) -> atom().
-class_name(Pid) ->
-    beamtalk_object_class_read:class_name_safe(Pid).
+%% These take a class name, or (until BT-6714 removes the class process) its pid. A name with
+%% no class raises `class_not_found`.
+-type class_ref() :: beamtalk_object_class_read:class_ref().
 
--doc """
-Get the BEAM module name for a class object's pid.
+-spec class_name(class_ref()) -> atom().
+class_name(Class) ->
+    beamtalk_object_class_read:class_name_safe(Class).
 
-Delegates to `beamtalk_object_class:module_name_safe/1` and
-inherits its caveat verbatim: it may not raise `noproc`/`timeout` for a
-class process killed via an untrappable `kill` signal before `terminate/2`
-ran, because the ETS rows it reads survive that kind of death. See
-`module_name_safe/1`'s doc for the full explanation.
-""".
--spec module_name(pid()) -> module().
-module_name(Pid) ->
-    beamtalk_object_class:module_name_safe(Pid).
+-doc "The BEAM module of a class (`beamtalk_object_class:module_name_safe/1`).".
+-spec module_name(class_ref()) -> module().
+module_name(Class) ->
+    beamtalk_object_class:module_name_safe(Class).
 
--spec class_methods(pid()) -> [atom()].
-class_methods(Pid) ->
-    beamtalk_object_class_read:instance_methods_safe(Pid).
+-spec class_methods(class_ref()) -> [atom()].
+class_methods(Class) ->
+    beamtalk_object_class_read:instance_methods_safe(Class).
 
--spec local_class_methods(pid()) -> [atom()].
-local_class_methods(Pid) ->
-    beamtalk_object_class_read:local_class_method_selectors_safe(Pid).
+-spec local_class_methods(class_ref()) -> [atom()].
+local_class_methods(Class) ->
+    beamtalk_object_class_read:local_class_method_selectors_safe(Class).
 
--spec local_instance_methods(pid()) -> [atom()].
-local_instance_methods(Pid) ->
-    beamtalk_object_class_read:instance_methods_safe(Pid).
+-spec local_instance_methods(class_ref()) -> [atom()].
+local_instance_methods(Class) ->
+    beamtalk_object_class_read:instance_methods_safe(Class).
 
--spec instance_variables(pid()) -> [atom()].
-instance_variables(Pid) ->
-    beamtalk_object_class_read:instance_variables_safe(Pid).
+-spec instance_variables(class_ref()) -> [atom()].
+instance_variables(Class) ->
+    beamtalk_object_class_read:instance_variables_safe(Class).
 
 -ifdef(TEST).
 -doc """
@@ -310,52 +298,52 @@ all_field_names(ClassName) ->
     beamtalk_behaviour_intrinsics:classAllFieldNamesByName(ClassName).
 -endif.
 
--spec superclass(pid()) -> atom() | none.
-superclass(Pid) ->
-    beamtalk_object_class_read:superclass_safe(Pid).
+-spec superclass(class_ref()) -> atom() | none.
+superclass(Class) ->
+    beamtalk_object_class_read:superclass_safe(Class).
 
 %%% ====================================================================
 %%% Class Introspection Delegators
 %%% ====================================================================
 
--spec is_sealed(pid()) -> boolean().
-is_sealed(ClassPid) ->
-    beamtalk_object_class:is_sealed(ClassPid).
+-spec is_sealed(class_ref()) -> boolean().
+is_sealed(Class) ->
+    beamtalk_object_class:is_sealed(Class).
 
--spec is_typed(pid()) -> boolean().
-is_typed(ClassPid) ->
-    beamtalk_object_class:is_typed(ClassPid).
+-spec is_typed(class_ref()) -> boolean().
+is_typed(Class) ->
+    beamtalk_object_class:is_typed(Class).
 
--spec is_abstract(pid()) -> boolean().
-is_abstract(ClassPid) ->
-    beamtalk_object_class:is_abstract(ClassPid).
+-spec is_abstract(class_ref()) -> boolean().
+is_abstract(Class) ->
+    beamtalk_object_class:is_abstract(Class).
 
 -doc "ADR 0071 Phase 5: Check if a class has internal visibility.".
--spec is_internal(pid()) -> boolean().
-is_internal(ClassPid) ->
-    beamtalk_object_class:is_internal(ClassPid).
+-spec is_internal(class_ref()) -> boolean().
+is_internal(Class) ->
+    beamtalk_object_class:is_internal(Class).
 
 -doc """
 The class's doc, read from its published class row (ADR 0158): never waits on
 the class process. `none`/`nil` when unset.
 """.
--spec class_doc(pid()) -> term().
-class_doc(ClassPid) ->
-    beamtalk_object_class_read:class_doc_safe(ClassPid).
+-spec class_doc(class_ref()) -> term().
+class_doc(Class) ->
+    beamtalk_object_class_read:class_doc_safe(Class).
 
 -doc "The class's own field defaults (`field => default expression`), read from its published row.".
--spec field_defaults(pid()) -> map().
-field_defaults(ClassPid) ->
-    beamtalk_object_class_read:field_defaults_safe(ClassPid).
+-spec field_defaults(class_ref()) -> map().
+field_defaults(Class) ->
+    beamtalk_object_class_read:field_defaults_safe(Class).
 
 -doc """
 The `CompiledMethod` map for `Selector` on the instance side (`instance`) or the
 class side with its superclass walk (`class`), read from the published per-method
 records; `nil` when there is none.
 """.
--spec compiled_method(pid(), instance | class, atom()) -> map() | 'nil'.
-compiled_method(ClassPid, Side, Selector) ->
-    beamtalk_object_class_read:compiled_method_safe(ClassPid, Side, Selector).
+-spec compiled_method(class_ref(), instance | class, atom()) -> map() | 'nil'.
+compiled_method(Class, Side, Selector) ->
+    beamtalk_object_class_read:compiled_method_safe(Class, Side, Selector).
 
 -doc "Check if a class name is a registered protocol (ADR 0068).".
 -spec is_protocol(atom()) -> boolean().

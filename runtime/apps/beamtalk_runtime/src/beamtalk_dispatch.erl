@@ -197,7 +197,7 @@ value_not_understood(Selector, Args, Self) ->
             Module:dispatch(?DNU_SELECTOR, [Selector, Args], Self);
         none ->
             beamtalk_error:raise(beamtalk_error:does_not_understand(Class, Selector));
-        {runtime_fun, _, _} = Override ->
+        {runtime_fun, _} = Override ->
             case act_on_outcome(Override, ?DNU_SELECTOR, [Selector, Args], Self, #{}, Class) of
                 {reply, Result, _State} -> Result;
                 {error, Error} -> beamtalk_exception_handler:reraise(Error)
@@ -207,12 +207,12 @@ value_not_understood(Selector, Args, Self) ->
 %% The definer of `ClassName`'s `doesNotUnderstand:args:`, or `none` when that
 %% is `ProtoObject`'s raising default (or the class is not registered).
 -spec dnu_override(class_name()) ->
-    {owner, class_name(), module()} | {runtime_fun, class_name(), pid()} | none.
+    {owner, class_name(), module()} | {runtime_fun, class_name()} | none.
 dnu_override(ClassName) ->
     case resolve_owner(ClassName, ?DNU_SELECTOR) of
         {owner, 'ProtoObject', _Module} -> none;
         {owner, _, _} = Owner -> Owner;
-        {runtime_fun, _, _} = Fun -> Fun;
+        {runtime_fun, _} = Fun -> Fun;
         _ -> none
     end.
 
@@ -328,9 +328,9 @@ fetch_super_verdict(CurrentClass, Selector) ->
     {cache, {value | owner, class_name(), module()}} | {nocache, walk}.
 compute_super_target(CurrentClass, Selector) ->
     case visible_class(CurrentClass) of
-        undefined ->
+        false ->
             {nocache, walk};
-        _ClassPid ->
+        true ->
             case beamtalk_class_metadata:lookup_superclass(CurrentClass) of
                 {ok, Super} when is_atom(Super), Super =/= none, Super =/= nil ->
                     case resolve_owner(Super, Selector) of
@@ -369,14 +369,8 @@ super_walk(Selector, Args, Self, State, CurrentClass) ->
         undefined ->
             %% Class not found - return error
             {error, beamtalk_error:new(class_not_found, CurrentClass, Selector)};
-        ClassPid ->
-            %% Get the superclass. `superclass_safe/1' (not the raw
-            %% `superclass/1') so a hierarchy walk reached from a class's own
-            %% process (or a process it is synchronously blocked on) resolves
-            %% via metadata instead of a `gen_server:call' that would
-            %% deadlock and surface only as an opaque `{calling_self, ...}'
-            %% exit — see `beamtalk_object_class_read:superclass_safe/1's doc.
-            case beamtalk_object_class_read:superclass_safe(ClassPid) of
+        _Registered ->
+            case beamtalk_object_class_read:superclass_safe(CurrentClass) of
                 none ->
                     %% No superclass - method not found
                     Error = beamtalk_error:new(
@@ -678,7 +672,7 @@ memo, as the send itself (`resolve_owner/2`), so a hot reload shows at once.
 method_owner(ClassName, Selector) ->
     case resolve_owner(ClassName, Selector) of
         {owner, Owner, Module} -> {ok, Owner, Module};
-        {runtime_fun, Owner, _ClassPid} -> {ok, Owner, undefined};
+        {runtime_fun, Owner} -> {ok, Owner, undefined};
         _ -> none
     end.
 
@@ -707,8 +701,8 @@ act_on_outcome(Outcome, Selector, Args, Self, State, ClassName) ->
     case Outcome of
         {owner, Owner, Module} ->
             invoke_resolved(Owner, Module, Selector, Args, Self, State);
-        {runtime_fun, Owner, ClassPid} ->
-            case invoke_runtime_fun(Owner, ClassPid, Selector, Args, Self, State) of
+        {runtime_fun, Owner} ->
+            case invoke_runtime_fun(Owner, Selector, Args, Self, State) of
                 {continue, none} ->
                     {error, no_method_error(Self, State, unknown, Selector)};
                 {continue, SuperclassName} ->
@@ -761,7 +755,7 @@ starting at `ClassName`:
 
 - `{owner, Class, Module}`: `Class` defines it and `Module` dispatches it. The
   only outcome that is memoised.
-- `{runtime_fun, Class, ClassPid}`: a module-less builder class holds it as a
+- `{runtime_fun, Class}`: a module-less builder class holds it as a
   runtime fun (there is no module to cache).
 - `{no_method, Root}`: nothing defines it; `Root` is the chain's last class
   (`unknown` when the chain ran out past a class that holds the selector but
@@ -772,7 +766,7 @@ starting at `ClassName`:
 """.
 -type owner_outcome() ::
     {owner, class_name(), module()}
-    | {runtime_fun, class_name(), pid()}
+    | {runtime_fun, class_name()}
     | {no_method, class_name() | unknown}
     | {unregistered, class_name()}
     | cycle
@@ -815,16 +809,27 @@ compute_owner(ClassName, Selector) ->
 -doc """
 The per-node step of the one walk: run the shared probe (`probe_class/2`) and
 the dispatchable-module test (`dispatchable_module/1`), and report the owner
-or why there is none.
+or why there is none. A class that is renamed while its step runs is followed to its new
+name, and one that is removed is unregistered.
 """.
 -spec compute_step(class_name(), selector()) ->
     beamtalk_hierarchy:step_result(owner_outcome()).
 compute_step(ClassName, Selector) ->
+    Step = fun(Name) -> probe_step(Name, Selector) end,
+    case beamtalk_object_class_read:read_or_moved(ClassName, Step) of
+        {ok, Result} -> Result;
+        {moved, Now} -> {next, Now};
+        gone -> {found, {unregistered, ClassName}}
+    end.
+
+-spec probe_step(class_name(), selector()) ->
+    beamtalk_hierarchy:step_result(owner_outcome()).
+probe_step(ClassName, Selector) ->
     case probe_class(ClassName, Selector) of
         unregistered ->
             {found, {unregistered, ClassName}};
-        {defines, ClassPid} ->
-            case dispatchable_module(ClassPid) of
+        defines ->
+            case dispatchable_module(ClassName) of
                 {ok, Module} ->
                     {found, {owner, ClassName, Module}};
                 continue ->
@@ -838,9 +843,9 @@ compute_step(ClassName, Selector) ->
                         )
                     of
                         {ok, _} ->
-                            {found, {runtime_fun, ClassName, ClassPid}};
+                            {found, {runtime_fun, ClassName}};
                         none ->
-                            case beamtalk_object_class_read:superclass_safe(ClassPid) of
+                            case beamtalk_object_class_read:superclass_safe(ClassName) of
                                 none -> {found, {no_method, unknown}};
                                 SuperclassName -> {next, SuperclassName}
                             end
@@ -861,33 +866,26 @@ compiled methods and the reflection arms of its dispatch function), and if not, 
 when the class does not define the selector, as before.
 """.
 -spec probe_class(class_name(), selector()) ->
-    unregistered | {defines, pid()} | {inherits, class_name() | none}.
+    unregistered | defines | {inherits, class_name() | none}.
 probe_class(ClassName, Selector) ->
     case visible_class(ClassName) of
-        undefined ->
+        false ->
             unregistered;
-        ClassPid ->
-            case beamtalk_object_class:has_method_local(ClassPid, Selector) of
+        true ->
+            case beamtalk_object_class:has_method_local(ClassName, Selector) of
                 true ->
-                    {defines, ClassPid};
+                    defines;
                 false ->
-                    {inherits, beamtalk_object_class_read:superclass_safe(ClassPid)}
+                    {inherits, beamtalk_object_class_read:superclass_safe(ClassName)}
             end
     end.
 
 %% A class without a row yet is unregistered to the walk, though its name is: it is no class
 %% yet for any reader by name.
--spec visible_class(class_name()) -> pid() | undefined.
+-spec visible_class(class_name()) -> boolean().
 visible_class(ClassName) ->
-    case beamtalk_class_registry:whereis_class(ClassName) of
-        undefined ->
-            undefined;
-        ClassPid ->
-            case beamtalk_class_metadata:is_published(ClassName) of
-                true -> ClassPid;
-                false -> undefined
-            end
-    end.
+    beamtalk_class_registry:whereis_class(ClassName) =/= undefined andalso
+        beamtalk_class_metadata:is_published(ClassName).
 
 -doc """
 The runtime fun for `Selector` on a module-less class, only when it has the
@@ -910,9 +908,9 @@ hold the method as a runtime fun (module-less builder classes, ADR 0038 /
 (`beamtalk_primitive:runtime_instance_method/2`) and invoke it with the
 value-type convention `fun(Self, Arg1..ArgN)`. Otherwise advance the walk.
 """.
--spec invoke_runtime_fun(class_name(), pid(), selector(), args(), bt_self(), state()) ->
+-spec invoke_runtime_fun(class_name(), selector(), args(), bt_self(), state()) ->
     dispatch_result() | {continue, class_name() | none}.
-invoke_runtime_fun(MethodOwner, ClassPid, Selector, Args, Self, State) ->
+invoke_runtime_fun(MethodOwner, Selector, Args, Self, State) ->
     case runtime_value_fun(MethodOwner, Selector, length(Args)) of
         {ok, Fun} ->
             try
@@ -934,7 +932,16 @@ invoke_runtime_fun(MethodOwner, ClassPid, Selector, Args, Self, State) ->
                     )
             end;
         _ ->
-            {continue, beamtalk_object_class_read:superclass_safe(ClassPid)}
+            case
+                beamtalk_object_class_read:read_or_moved(
+                    MethodOwner, fun beamtalk_object_class_read:superclass_safe/1
+                )
+            of
+                {ok, Superclass} -> {continue, Superclass};
+                {moved, Now} -> {continue, Now};
+                %% The walk from here answers that the class is gone.
+                gone -> {continue, MethodOwner}
+            end
     end.
 
 -doc """
@@ -943,10 +950,10 @@ accepted, or `continue` when the walk must advance past it (module-less or
 dispatch-less classes). Shared by the invoking walk and the resolving
 compute so both agree on which classes are dispatchable.
 """.
--spec dispatchable_module(pid()) -> {ok, module()} | continue.
-dispatchable_module(ClassPid) ->
+-spec dispatchable_module(class_name()) -> {ok, module()} | continue.
+dispatchable_module(ClassName) ->
     %% Get the module name for this class
-    case beamtalk_object_class:module_name_safe(ClassPid) of
+    case beamtalk_object_class:module_name_safe(ClassName) of
         undefined ->
             %% Dynamic class or no module — continue to superclass
             continue;
@@ -954,10 +961,7 @@ dispatchable_module(ClassPid) ->
             %% Ensure the module is loaded before checking exports.
             %% BEAM lazy-loads modules, and function_exported/3 only checks
             %% loaded modules.
-            _ = beamtalk_primitive:ensure_class_module_loaded(
-                fun() -> beamtalk_object_class_read:class_name_or_undefined(ClassPid) end,
-                ModuleName
-            ),
+            _ = beamtalk_primitive:ensure_class_module_loaded(ClassName, ModuleName),
             %% Verify the module exports dispatch/4 before calling it.
             %% This avoids catching error:undef broadly, which could mask
             %% bugs inside the dispatch function itself.
