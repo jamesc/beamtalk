@@ -743,7 +743,7 @@ The check runs nightly only (owner decision 2026-12-23), through the composite a
   and `ci-triage.yml` files the issue. Before you merge a change to test setup or teardown, run
   `just test-isolation reverse` (`--part` narrows it).
 
-When a PR run fails, the log ends with `===== reproduce locally =====`: the command
+When a run fails, the log ends with `===== reproduce locally =====`: the command
 that reruns the same order (`just test-isolation reverse --part P`, or `random
 --seed S`) and, for each failed module, `just test-isolation alone --only M` and
 `just test-isolation culprit M`, which names the module that leaves state behind.
@@ -1602,7 +1602,7 @@ the recipes `just ci` does not run (`[ci_only]`, each with a reason: for example
 `test-desktop` needs the Tauri system packages, `otp-matrix` only prints a matrix,
 `run-test-fixture-readers` is a subset of `test-corpus`, and `run-test-rust-shard`,
 `unpack-build`, `run-dialyzer-specs`, `run-check-rust-linux-partition`,
-`core-diff-compare-ci` and `test-isolation` only make sense as CI's split of work `just ci`
+`core-diff-compare-ci` only make sense as CI's split of work `just ci`
 does whole). `just check-ci-recipes` (part of
 `lint`) fails when `ci.yml` calls a recipe that is neither reachable from `ci` nor
 on that list, when a row of `ci-table.toml` no longer matches `ci.yml`, or when `ci-changed` leaves a
@@ -1652,8 +1652,9 @@ jobs whose result depends on the OTP version; every other suite runs on the OTP 
 `full-env.yml`, `ci-platforms.yml` and the two LiveView workflows finish the run that is going and keep only
 the newest waiting one, as `edge.yml` does. A running run is never cancelled. When merges land faster than a
 run takes, the ones in between get no run of their own: theirs ends as `cancelled` without starting a job. So
-a run tests a range of commits, and a red `main` means "since the last tested commit"; `ci-triage.yml` names
-that range. To test one commit of it, dispatch the workflow on a branch or tag at that commit
+a run tests a range of commits, and a red `main` means "since the last green commit"; `ci-triage.yml` names
+that range. A re-run of an old push run is keyed on its commit, so it doesn't replace the newest waiting merge.
+To test one commit of it, dispatch the workflow on a branch or tag at that commit
 (`gh workflow run ci.yml --ref <tag or branch>`; a dispatch does not take a bare SHA): it is keyed on its
 commit, so a push neither replaces it nor waits for it. A release does not need the push run: `window-gate`
 runs the OTP window itself when the commit has none, and warns, with that command, when no `ci.yml` run of
