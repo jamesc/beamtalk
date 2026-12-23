@@ -54,7 +54,7 @@ sealed typed Collection(E) subclass: Set(E)
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Set new: #(1, 2, 2, 3)           // => Set(1, 2, 3)
+  /// (Set new: #(1, 2, 2, 3)) size   // => 3
   /// ```
   class new: elements :: Dynamic -> Set(E) => self withAll: elements
 

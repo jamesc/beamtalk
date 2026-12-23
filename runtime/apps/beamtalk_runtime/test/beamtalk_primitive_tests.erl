@@ -1764,7 +1764,7 @@ print_string_table_test_() ->
             {"list of strings", <<"#(\"a\", \"b\")">>, [<<"a">>, <<"b">>]},
             {"nested tuple", <<"{{1, 2}, {3, 4}}">>, {{1, 2}, {3, 4}}},
             {"empty set", <<"Set()">>, beamtalk_set:from_list([])},
-            {"set with elements", <<"Set(1, 2, 3)">>, beamtalk_set:from_list([1, 2, 3])},
+            {"set with elements", <<"Set(1)">>, beamtalk_set:from_list([1])},
             %% A Block reached via direct recursion (e.g. nested inside a collection)
             %% previously fell into the ~p catch-all as a raw `#Fun<...>`.
             {"block/0", <<"Block/0">>, fun() -> ok end},

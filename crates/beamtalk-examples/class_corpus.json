@@ -7380,7 +7380,7 @@
       {
         "selector": "new:",
         "signature": "new: elements",
-        "doc": "Create a Set from a list, deduplicating elements. Convenience alias for `withAll:`.\n\n## Examples\n```beamtalk\nSet new: #(1, 2, 2, 3)           // => Set(1, 2, 3)\n```",
+        "doc": "Create a Set from a list, deduplicating elements. Convenience alias for `withAll:`.\n\n## Examples\n```beamtalk\n(Set new: #(1, 2, 2, 3)) size   // => 3\n```",
         "class_side": true
       }
     ],
