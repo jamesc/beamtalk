@@ -92,7 +92,7 @@ fn run_still_runs_the_program_bt_6953() {
             assert!(
                 marker.is_file(),
                 "{closed:?} closed: the program did not run"
-            )
+            );
         },
     );
 }
