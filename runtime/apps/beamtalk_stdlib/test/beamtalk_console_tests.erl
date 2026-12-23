@@ -524,6 +524,29 @@ closed_device_ebadf_returns_true_test() ->
 closed_device_epipe_returns_true_test() ->
     ?assertEqual(true, beamtalk_console:closed_device(epipe)).
 
+%% BT-7003: Windows names a refused write by its message text, in the system's language.
+stderr_write_failure_on_windows_is_a_closed_device_test_() ->
+    [
+        ?_assert(
+            beamtalk_console:closed_device(
+                beamtalk_console:stderr_write_failure({win32, nt}, Message)
+            )
+        )
+     || Message <- ['The pipe is being closed.\r\n', 'Die Pipe wird gerade geschlossen.\r\n']
+    ].
+
+stderr_write_failure_keeps_text_that_cannot_be_encoded_test_() ->
+    [
+        ?_assertEqual(put_chars, beamtalk_console:stderr_write_failure(OsType, put_chars))
+     || OsType <- [{win32, nt}, {unix, linux}]
+    ].
+
+stderr_write_failure_on_unix_keeps_the_posix_reason_test_() ->
+    [
+        ?_assertEqual(Reason, beamtalk_console:stderr_write_failure({unix, linux}, Reason))
+     || Reason <- [epipe, enospc]
+    ].
+
 closed_device_unknown_reason_returns_false_test() ->
     ?assertEqual(false, beamtalk_console:closed_device(badarg)).
 
