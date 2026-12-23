@@ -536,10 +536,10 @@ defmodule BtAttachWeb.Live.Next.Code do
   defp moved_on?(%{
          editing: %{key: {_, _, selector} = key},
          drafts: drafts,
-         method: %{source: source}
+         method: %{version: running}
        })
        when is_binary(selector),
-       do: match?(%{base: base} when base != source, Map.get(drafts, key))
+       do: match?(%{version: version} when version != running, Map.get(drafts, key))
 
   defp moved_on?(_assigns), do: false
 

@@ -566,9 +566,10 @@ save_from_version(BaseVersion, Class, Selector, Side, Save) ->
         [Class],
         fun() ->
             case beamtalk_repl_ops_browse:method_version(Class, Side, Selector) of
-                Current when
-                    BaseVersion =:= any; Current =:= unknown; Current =:= BaseVersion
-                ->
+                %% The check that was asked for cannot be made.
+                unknown when BaseVersion =/= any ->
+                    {error, beamtalk_repl_errors:class_not_found(Class, repl)};
+                Current when BaseVersion =:= any; Current =:= BaseVersion ->
                     case Save() of
                         {ok, ClassName} ->
                             {ok, ClassName,

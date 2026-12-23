@@ -36,6 +36,24 @@ defmodule BtAttachWeb.NextLiveTest do
     def revert(_class, _selector, _side), do: {:error, "Methods edited since would be lost: f"}
   end
 
+  # The class lost its own method, and inherits one with the same text.
+  defmodule Inherited do
+    use BtAttachWeb.StubClientOverrides
+
+    def browse_method_source(class, side, selector) do
+      {:value, method} =
+        Stub.browse_method_source(class, side, selector)
+
+      {:value, %{method | "version" => "none"}}
+    end
+
+    def save_method(_class, _selector, _source, _side, _author, _base_version) do
+      {:error,
+       {:beamtalk_error, :stale_edit, :Workspace, :undefined, "It has changed since",
+        "Nothing was saved.", %{}}}
+    end
+  end
+
   setup %{conn: conn} do
     Application.put_env(:bt_attach, :workspace_client, Stub)
 
@@ -418,6 +436,16 @@ defmodule BtAttachWeb.NextLiveTest do
 
       refute has_element?(view, "form.edit")
       assert has_element?(view, "#open-method .bt-code", "increment => 42")
+    end
+
+    test "a refused edit says so also when the text that runs is the same", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      Application.put_env(:bt_attach, :workspace_client, Inherited)
+
+      view |> form("#open-method form.edit") |> render_submit(%{source: "increment => 42"})
+      assert has_element?(view, "form.edit .running")
+      assert has_element?(view, "form.edit button[name=over]")
     end
 
     test "a new method does not replace one with the same name", %{conn: conn} do
