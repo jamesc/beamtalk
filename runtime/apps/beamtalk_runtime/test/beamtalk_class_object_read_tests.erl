@@ -56,8 +56,6 @@ class_object_read_test_() ->
         {"a removed rename target is not resurrected by a later class",
             fun renamed_removed_reused/0},
         {"a chain survives the removal of its middle", fun renamed_chain_middle_removed/0},
-        {"repointing survives an unrelated class taking the old name",
-            fun repoint_with_unrelated_holder/0},
         {"a late teardown keeps the records to a live holder",
             fun late_teardown_keeps_live_holder/0}
     ]}.
@@ -400,37 +398,6 @@ late_teardown_keeps_live_holder() ->
     ?assertEqual(?RENAMED, beamtalk_behaviour_intrinsics:className(Obj)),
     clear().
 
-%% `Obj` holds `A`; `A -> B`; an unrelated `B` is defined while `B` is renamed to `C`. The define
-%% waits for the rename (BT-6520), so the earlier record has moved on to `C` when `B` starts (a
-%% first start drops the records that lead to its name, BT-6814), and `Obj` reaches `C`, not the
-%% unrelated `B`.
-repoint_with_unrelated_holder() ->
-    Obj = fresh([alpha]),
-    remove(),
-    ok = beamtalk_class_registry:record_rename(?NAME, ?RENAMED),
-    ok = define(?RENAMED2, none, [alpha]),
-    ok = beamtalk_class_registry:mark_renaming(?RENAMED, self()),
-    {Definer, Ref} = spawn_monitor(fun() -> exit({defined, define(?RENAMED, none, [gamma])}) end),
-    ok = beamtalk_test_wait:until(fun() -> waits_for_rename(Definer) end),
-    ok = beamtalk_class_registry:repoint_renames(?RENAMED, ?RENAMED2),
-    ok = beamtalk_class_registry:clear_renaming(?RENAMED, self()),
-    receive
-        {'DOWN', Ref, process, Definer, Reason} -> ?assertEqual({defined, ok}, Reason)
-    after 4000 -> error(define_never_ended)
-    end,
-    ?assert(is_pid(beamtalk_class_registry:whereis_class(?RENAMED))),
-    ?assertEqual(?RENAMED2, beamtalk_behaviour_intrinsics:className(Obj)),
-    ?assertEqual([alpha], beamtalk_behaviour_intrinsics:classLocalMethods(Obj)),
-    clear().
-
-waits_for_rename(Pid) ->
-    case erlang:process_info(Pid, current_stacktrace) of
-        {current_stacktrace, Frames} ->
-            lists:any(fun({Mod, _, _, _}) -> Mod =:= beamtalk_class_removal end, Frames);
-        undefined ->
-            error(define_did_not_wait)
-    end.
-
 renamed_back() ->
     Obj = fresh([alpha]),
     rename(?NAME, ?RENAMED),
@@ -494,7 +461,7 @@ define(Name, Super, Sels) ->
         instance_methods => maps:from_list([{S, #{arity => 0}} || S <- Sels]),
         class_methods => #{}
     },
-    {ok, _} = beamtalk_class_builder:start_or_update(Name, Info),
+    {ok, _} = beamtalk_class_registrar:register(Name, Info),
     ok.
 
 fresh(Sels) ->

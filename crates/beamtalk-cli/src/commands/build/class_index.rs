@@ -207,17 +207,7 @@ pub(crate) fn build_class_index(
     // collected before the build fails.
     // BT-5890: stdlib protocol names are reserved too, so a dependency that
     // only declares protocols still needs the pass.
-    if (!dep_registry.is_empty() || dependencies_declare_protocols(&dep_ctx.resolved_deps))
-        && !options.stdlib_mode
-    {
-        let own_classes = clashing_project_classes(
-            &build_env.source_files,
-            &build_env.project_root,
-            &project_class_module_index,
-            &dep_registry,
-        );
-        reject_package_class_clashes(&own_classes, &dep_ctx.resolved_deps, &dep_registry)?;
-    }
+    reject_project_class_clashes(build_env, dep_ctx, &project_class_module_index, options)?;
 
     // Same-package cross-file protocol and type-alias
     // resolution, merged with dependency-exported protocols/aliases. Only
@@ -517,6 +507,32 @@ pub(crate) fn dependency_registry_for(
         })
         .collect();
     beamtalk_core::semantic_analysis::build_dependency_registry_with_graph(&dep_infos)
+}
+
+/// Fails when a class name clashes anywhere in the project's resolved graph
+/// (ADR 0070 Section 3, BT-5800). `project_class_module_index` holds the
+/// project's own classes.
+pub(crate) fn reject_project_class_clashes(
+    build_env: &BuildEnvironment,
+    dep_ctx: &DependencyContext,
+    project_class_module_index: &HashMap<String, String>,
+    options: &beamtalk_core::CompilerOptions,
+) -> Result<()> {
+    let dep_registry = dependency_registry_for(&dep_ctx.resolved_deps);
+    // BT-5890: stdlib protocol names are reserved too, so a dependency that
+    // only declares protocols still needs the pass.
+    if options.stdlib_mode
+        || (dep_registry.is_empty() && !dependencies_declare_protocols(&dep_ctx.resolved_deps))
+    {
+        return Ok(());
+    }
+    let own_classes = clashing_project_classes(
+        &build_env.source_files,
+        &build_env.project_root,
+        project_class_module_index,
+        &dep_registry,
+    );
+    reject_package_class_clashes(&own_classes, &dep_ctx.resolved_deps, &dep_registry)
 }
 
 /// BT-5800: the project's classes that share a name with a class the

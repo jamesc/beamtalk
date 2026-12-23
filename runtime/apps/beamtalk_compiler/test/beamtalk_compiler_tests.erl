@@ -610,6 +610,14 @@ assert_command_recognized(<<"check_min_beamtalk">>) ->
     ?assertEqual(
         supported, beamtalk_compiler:check_min_beamtalk(unicode:characters_to_binary(Root))
     );
+assert_command_recognized(<<"dependency_state">>) ->
+    %% No manifest in the directory: no dependencies, so none is out of date.
+    {ok, Cwd} = file:get_cwd(),
+    Root = filename:join(Cwd, "bt6888_no_project"),
+    ?assertEqual(
+        {ok, #{current => true, dependencies => []}},
+        beamtalk_compiler:dependency_state(unicode:characters_to_binary(Root))
+    );
 assert_command_recognized(Command) ->
     %% A corpus entry with no dispatch clause is a test-authoring gap, not a
     %% vocabulary mismatch — fail loudly rather than silently skipping it.

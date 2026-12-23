@@ -55,7 +55,7 @@ A second ETS table (`beamtalk_protocol_uses`) records each loaded class's own
 `uses:` list, in declaration order — the source of `Behaviour usedProtocols`
 — populated by `register_uses/2` when the class registers (mirroring how
 `register_xref/2` populates `beamtalk_xref` at class-load time; see
-`beamtalk_object_class:init/1`/`apply_class_info/2`). A third table
+`beamtalk_class_registrar`). A third table
 (`beamtalk_protocol_users`, a `bag`) is the reverse index — protocol name to
 using classes — kept in lock-step by the same call, and read by `users_of/1`
 (`Protocol usersOf:` / `SystemNavigation usersOf:`) and by ADR 0127 §11/BT-3593's
@@ -118,8 +118,8 @@ because real class/protocol names are near-universally reused, not
 uniquely generated per reload. Bumped on:
 
 - `register_protocol/1` / `unregister_protocol/1` (this module)
-- class registration and hot reload — `beamtalk_object_class:init/1` and its
-  `{update_class, _}` handler (a class's method set can change on either)
+- class registration and hot reload — `beamtalk_class_registrar` (a
+  class's method set can change on either)
 - live method changes — `compile:source:` and `removeSelector:` on a local
   method route through `update_class`, already covered above; the one
   remaining non-reload path, `beamtalk_object_class`'s
@@ -719,9 +719,8 @@ all_protocol_names() ->
 Register `ClassName`'s `uses:` list — the protocol names it composes, in
 declaration order — with the users index.
 
-Called at class-load time (`beamtalk_object_class:init/1`) and on hot reload
-(`apply_class_info/2`'s `update_class` path), the same call sites that
-forward `method_xref`/`state_var_xref` to `beamtalk_xref`. `ProtocolNames`
+Called by `beamtalk_class_registrar` when a class is defined and when it is redefined, where it
+forwards `method_xref`/`state_var_xref` to `beamtalk_xref`. `ProtocolNames`
 defaults to `[]` for a class compiled before codegen bakes `uses` into
 `__beamtalk_meta`/`ClassInfo` (ADR 0127 §10a is a later phase), so this is a
 safe no-op call for every class today — the mechanism is ready for codegen to
@@ -731,14 +730,12 @@ Idempotent: a re-registration (hot reload with a changed `uses:` set) first
 clears `ClassName`'s prior reverse-index rows, so `?USERS_TABLE` (a `bag`)
 never accumulates stale or duplicate entries across reloads.
 
-`badarg`-safe, like every other accessor in this module: a class can start
-(`beamtalk_object_class:init/1` calls this unconditionally) before
+`badarg`-safe, like every other accessor in this module: a class can be
+defined before
 `init/0` has created these tables — e.g. a test fixture that stands up a
 class registry without the protocol registry, or a supervision-tree restart
 ordering edge case — and this must degrade to a silent no-op rather than
-crash the class's own `init/1` (which `catch`-wrapped bootstrap call sites,
-such as `beamtalk_bootstrap`'s stub-class registration, would otherwise
-swallow entirely, silently losing the class).
+fail the definition of the class.
 """.
 -spec register_uses(atom(), [atom()]) -> ok.
 register_uses(ClassName, ProtocolNames) when is_atom(ClassName), is_list(ProtocolNames) ->
@@ -966,8 +963,8 @@ create_protocol_class(Name, Info) ->
         %% beamtalk_xref and navigation queries do not see its methods. Record
         %% both as `unindexed_runtime_fun` rows
         %% (the genuine sourceless category, mirroring beamtalk_bootstrap's stub
-        %% classes) so the class is indexed. `beamtalk_object_class:init/1`
-        %% forwards this list to beamtalk_xref before start/2 yields.
+        %% classes) so the class is indexed. The registrar
+        %% forwards this list to beamtalk_xref before the start answers.
         method_xref => [
             protocol_class_xref_entry(requiredMethods),
             protocol_class_xref_entry(conformingClasses)

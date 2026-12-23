@@ -39,9 +39,7 @@ was diagnosable via `:help` in the REPL but invisible via the programmatic
 `Beamtalk help:` call. Every helper here now logs on depth exhaustion,
 matching `beamtalk_hierarchy`'s own convention.
 
-These walks start from a class pid the caller already holds, and are not gated on a first
-start that has not returned (BT-6484, BT-6496, `beamtalk_class_metadata:visible_superclass/1`):
-they feed `help:` text only and never change what a send or an instantiation does.
+These walks start from a class pid the caller already holds. They feed `help:` text only and never change what a send or an instantiation does.
 """.
 
 -include("beamtalk.hrl").
