@@ -27,7 +27,9 @@ two would wait for each other.
 
 For the same reason the registrar never waits for a class process (it can be running a
 class method that is itself waiting here), for `beamtalk_class_monitor` (its eager restart
-is a request to the registrar) or for a workspace edit. It tells the first two with casts.
+is a request to the registrar) or for a workspace edit. It tells the first two with casts,
+and `beamtalk_ets_heir` too when a class that is gone has left a table there, which can take
+long to delete.
 It does wait for `beamtalk_class_sup`, whose class processes start without calling
 anybody, and for `beamtalk_xref`, which calls nobody.
 
@@ -53,10 +55,21 @@ is running.
 A process that is killed after its start leaves a row whose owner is dead, as any crash
 does, and the class monitor restarts it. A registrar that is killed in the middle of a
 request is restarted by `beamtalk_runtime_sup`. It keeps no state, so nothing is lost but
-that request, whose caller gets `{error, {registrar_down, Reason}}`: the change may have
-been made in part, and making it again completes it. The new registrar drops the process of a restart that has no
-row yet, so the class can be restarted. The next registration of a class
-whose process holds the name without a row adopts that process.
+that request, whose caller gets `{error, {registrar_down, Reason}}`. What the caller can find
+then:
+
+- a definition, a redefinition or an edit was made or not made: the row is one insert. What
+  follows the row (the index, the `uses:` list, the compiler's copy, the announcement) may be
+  missing, and making the request again completes it;
+- a rename took effect as a whole or not at all: the new registrar finishes the one it finds
+  begun (`finish_rename/1`). Made again after it took effect, it answers `not_running`, because
+  the old name has no class any more;
+- a removal is done again by its caller (`remove/2`). The removal of a crashed class's row
+  (`remove_dead/1`) is not: made again it can answer `gone`, and then nobody announces it.
+
+The new registrar also drops the class processes that have no row yet, so the class is as it
+was before the request, has the monitor watch every live class again, and stops the constructor
+owners of classes that are gone.
 
 ## persistent_term
 
@@ -308,25 +321,96 @@ init([]) ->
     ok = beamtalk_logging_config:set_domain(runtime),
     ok = beamtalk_class_metadata:new(),
     ok = beamtalk_class_registry:ensure_pid_table(),
-    ok = drop_unfinished_restarts(),
+    lists:foreach(fun finish_rename/1, beamtalk_class_registry:unfinished_renames()),
+    ok = drop_unfinished_starts(),
+    ok = finish_definitions(),
+    ok = beamtalk_constructor_owner:forget_gone_classes(),
     {ok, no_state}.
 
-%% A registrar killed while it restarted a class can leave a process that holds the class's
-%% name while the row still names the dead one. Without that process the class is a crashed
-%% one like any other, which the next lookup restarts.
--spec drop_unfinished_restarts() -> ok.
-drop_unfinished_restarts() ->
+%% A registrar killed while it renamed a class leaves the mark it set. The class's process
+%% tells how far it came: it holds the old name (nothing was changed), none (it gets the old
+%% name back) or the new one (the rename is made again, and ends). A rename that cannot be
+%% finished must not keep the registrar from starting.
+-spec finish_rename({class_name(), pid()}) -> ok.
+finish_rename({OldName, Registrar}) ->
+    try
+        case beamtalk_class_metadata:lookup_owner(OldName) of
+            {ok, Pid} -> finish_rename(OldName, renamed_to(OldName, Pid), Pid);
+            not_found -> settle_rename(OldName)
+        end
+    catch
+        Class:Reason:Stacktrace ->
+            ?LOG_ERROR("Unfinished class rename could not be completed", #{
+                class => OldName,
+                error_class => Class,
+                reason => Reason,
+                stacktrace => Stacktrace,
+                domain => [beamtalk, runtime]
+            })
+    end,
+    beamtalk_class_registry:clear_renaming(OldName, Registrar).
+
+-spec finish_rename(class_name(), class_name() | unknown, pid()) -> ok.
+finish_rename(OldName, OldName, _Pid) ->
+    ok;
+finish_rename(OldName, unknown, Pid) ->
+    try erlang:register(beamtalk_class_registry:registry_name(OldName), Pid) of
+        true -> ok
+    catch
+        %% It died, so the class is a crashed one.
+        error:badarg -> ok
+    end;
+finish_rename(OldName, NewName, Pid) ->
+    move_class(OldName, NewName, Pid).
+
+%% A process that died since holds no name. Its second row, if there is one, has the new name.
+-spec renamed_to(class_name(), pid()) -> class_name() | unknown.
+renamed_to(OldName, Pid) ->
+    case beamtalk_class_registry:registered_class_name(Pid) of
+        unknown ->
+            Crashed = beamtalk_class_metadata:crashed(),
+            case [Name || {Name, Owner} <- Crashed, Owner =:= Pid, Name =/= OldName] of
+                [NewName] -> NewName;
+                [] -> unknown
+            end;
+        Name ->
+            Name
+    end.
+
+%% A registrar killed right after it wrote a row has not ended an earlier class's rename away
+%% from the name, nor told the monitor. Both can be done again for every live class: to watch a
+%% process that is watched already changes nothing. A class that has crashed is left to the
+%% next lookup, which restarts it: after a stop and start of the runtime there is a row for every
+%% class of before, and none of them is to come back by itself.
+-spec finish_definitions() -> ok.
+finish_definitions() ->
     lists:foreach(
-        fun({Name, Owner}) ->
-            case beamtalk_class_registry:whereis_class(Name) of
-                Pid when is_pid(Pid), Pid =/= Owner ->
-                    ok = release_name(Name, Pid),
-                    true = exit(Pid, kill);
+        fun({Name, Pid}) ->
+            ok = beamtalk_class_registry:forget_renames_from(Name),
+            ok = beamtalk_class_monitor:watch(Name, Pid)
+        end,
+        beamtalk_class_registry:loaded_class_entries()
+    ).
+
+%% A registrar killed between the start of a class process and its row leaves a process that
+%% holds the class's name and does not own its row. Without that process the class is what it
+%% was: a crashed one, which the next lookup restarts, or none.
+-spec drop_unfinished_starts() -> ok.
+drop_unfinished_starts() ->
+    lists:foreach(
+        fun(Pid) ->
+            Name = beamtalk_class_registry:registered_class_name(Pid),
+            case Name =:= unknown orelse beamtalk_class_metadata:lookup_owner(Name) of
+                true ->
+                    ok;
+                {ok, Pid} ->
+                    ok;
                 _ ->
-                    ok
+                    ok = release_name(Name, Pid),
+                    true = exit(Pid, kill)
             end
         end,
-        beamtalk_class_metadata:crashed()
+        beamtalk_class_sup:class_processes()
     ).
 
 handle_call(Request, _From, State) ->
@@ -422,8 +506,8 @@ run({remove_dead, Name}) ->
 run(sync) ->
     ok.
 
-%% `unpublished`: the name is held by a process that has no row, which is what a registrar
-%% killed between the start and the row leaves.
+%% `unpublished`: the name is held by a process that has no row. A process that was started
+%% while a killed registrar's successor looked for them (`drop_unfinished_starts/0`) is left.
 -spec state_of(class_name()) -> {running | unpublished, pid()} | not_running.
 state_of(Name) ->
     case beamtalk_class_registry:whereis_class(Name) of
@@ -703,6 +787,8 @@ move_name(OldRegName, NewRegName, Pid) ->
         error:badarg -> false
     end.
 
+%% Every step can be made again: `finish_rename/1` starts from the first one. The old row
+%% goes last, because it is what the others read.
 -spec move_class(class_name(), class_name(), pid()) -> ok.
 move_class(OldName, NewName, Pid) ->
     {ok, View} = beamtalk_class_facts:current_view(OldName),
@@ -727,7 +813,6 @@ move_class(OldName, NewName, Pid) ->
         beamtalk_class_registry:dead_pids_named(OldName), OldName, NewName
     ),
     ok = beamtalk_protocol_registry:register_uses(NewName, Uses),
-    ok = beamtalk_protocol_registry:unregister_uses(OldName),
     %% BT-6544: before the old row goes, so a walk up from a subclass finds a row at
     %% either name.
     lists:foreach(
@@ -735,8 +820,17 @@ move_class(OldName, NewName, Pid) ->
         beamtalk_class_metadata:match_subclasses(OldName)
     ),
     _ = beamtalk_class_metadata:delete_if_owner(OldName, Pid),
-    beamtalk_protocol_registry:invalidate_conforms_cache(),
+    ok = settle_rename(OldName),
     beamtalk_class_monitor:renamed(OldName, NewName, Pid).
+
+%% What is left under the old name once its row is gone. ADR 0167 §4: what the class's
+%% constructors made follows it. Here and not in the caller of the rename: a class that is
+%% defined under the old name next would take the owner and its tables for its own.
+-spec settle_rename(class_name()) -> ok.
+settle_rename(OldName) ->
+    ok = beamtalk_protocol_registry:unregister_uses(OldName),
+    ok = beamtalk_constructor_owner:class_gone(OldName),
+    beamtalk_protocol_registry:invalidate_conforms_cache().
 
 %% The facts that come from a compiled module's meta, as the old row holds them, in the shape
 %% `beamtalk_class_publish:publish_class/5` reads.
@@ -769,7 +863,10 @@ remove_owned(GivenName, Pid) ->
     _ = beamtalk_class_metadata:delete_if_owner(Name, Pid),
     ok = beamtalk_class_registry:forget_class_pids(Pid, Name),
     %% BT-6250: a removed class is not a crash loop.
-    beamtalk_class_restart_limit:forget(Name).
+    ok = beamtalk_class_restart_limit:forget(Name),
+    %% Here and not in the caller, as for a rename (`settle_rename/1`): a class defined under
+    %% the name next would keep the owner and the tables of this one.
+    beamtalk_constructor_owner:class_gone(Name).
 
 -spec release_name(class_name(), pid()) -> ok.
 release_name(Name, Pid) ->
@@ -795,7 +892,8 @@ remove_dead_class(Name) ->
                 case beamtalk_class_metadata:lookup_owner(Name) of
                     {ok, Owner} ->
                         true = beamtalk_class_metadata:delete_if_owner(Name, Owner),
-                        ok;
+                        %% As in `remove_owned/2`.
+                        beamtalk_constructor_owner:class_gone(Name);
                     not_found ->
                         gone
                 end,
