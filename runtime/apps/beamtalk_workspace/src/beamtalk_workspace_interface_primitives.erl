@@ -81,7 +81,12 @@ into REPL session state. Workspace readiness is detected via
 %% Whole-image re-check (ADR 0105 Phase 3)
 -export([recheckImage/0]).
 %% ChangeLog Phase 4 operations and autoflush setting (ADR 0082 Phase 4)
--export([changeLogRevert/1, changeLogClear/0, changeLogFlushKinds/1, changeLogFlushKinds/2]).
+-export([
+    changeLogRevert/1,
+    changeLogRevertAll/1,
+    changeLogClear/0,
+    changeLogFlushKinds/1, changeLogFlushKinds/2
+]).
 %% Clean-returning revert for non-FFI callers (the LiveView Attach client, ADR
 %% 0082 Phase 5). `revert_method/3` (ADR 0112) is the
 %% side-aware surface the LiveView `Workspace changes` row now calls with its
@@ -394,6 +399,14 @@ from `ChangeLog>>revert:`; the machinery lives in `beamtalk_workspace_revert`.
 -spec changeLogRevert(term()) -> term().
 changeLogRevert(Entry) ->
     beamtalk_workspace_revert:changeLogRevert(Entry).
+
+-doc """
+Undo a list of ChangeEntry values in one step (ADR 0169). Called from
+`ChangeLog>>revertAll:`; see `beamtalk_workspace_revert_set`.
+""".
+-spec changeLogRevertAll(term()) -> beamtalk_workspace_revert_set:summary().
+changeLogRevertAll(Entries) ->
+    beamtalk_workspace_revert_set:changeLogRevertAll(Entries).
 
 -doc """
 Side-agnostic revert by `(class, selector)` for non-FFI callers (ADR 0082
@@ -1130,7 +1143,24 @@ Load a .bt file, compiling and registering the class.
 On success, returns the loaded class object(s) so the REPL displays what was loaded.
 """.
 -spec handle_load(term()) -> term() | {error, #beamtalk_error{}}.
-handle_load(Path) when is_list(Path) ->
+handle_load(Path) ->
+    case beamtalk_text:unwrap(Path) of
+        {ok, Bin} ->
+            load_path(beamtalk_native_text:to_native(Bin));
+        error ->
+            Err0 = beamtalk_error:new(type_error, 'Workspace'),
+            Err1 = beamtalk_error:with_selector(Err0, 'load:'),
+            {error,
+                beamtalk_error:with_message(
+                    Err1,
+                    iolist_to_binary([
+                        <<"load: expects a String path, got ">>, value_type_name(Path)
+                    ])
+                )}
+    end.
+
+-spec load_path(string()) -> term() | {error, #beamtalk_error{}}.
+load_path(Path) ->
     %% Demand-driven native .erl recompilation. Previously
     %% wired into the deprecated `load-file` op handler; mirror the same
     %% pre-step here so `Workspace load: "path"` keeps native FFI working
@@ -1169,21 +1199,6 @@ handle_load(Path) when is_list(Path) ->
                 errors => NativeErrors
             }),
             {error, Err3}
-    end;
-handle_load(Path) ->
-    case beamtalk_text:unwrap(Path) of
-        {ok, Bin} ->
-            handle_load(beamtalk_native_text:to_native(Bin));
-        error ->
-            Err0 = beamtalk_error:new(type_error, 'Workspace'),
-            Err1 = beamtalk_error:with_selector(Err0, 'load:'),
-            {error,
-                beamtalk_error:with_message(
-                    Err1,
-                    iolist_to_binary([
-                        <<"load: expects a String path, got ">>, value_type_name(Path)
-                    ])
-                )}
     end.
 
 %% Path post-step extracted so the native-compile error path

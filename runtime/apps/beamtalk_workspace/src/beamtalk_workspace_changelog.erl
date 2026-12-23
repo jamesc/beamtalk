@@ -122,6 +122,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     clear/0,
     find_revert_target/2,
     find_revert_target/3,
+    method_before/1,
     %% ADR 0114: per-site body persistence for the shared
     %% multi-site rewrite mechanism — see this function's doc.
     store_site_body/1
@@ -152,6 +153,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     entry_flushable/1,
     entry_flushed/1,
     entry_cancelled/1,
+    entry_is_prior_epoch/1,
     changed_code_since/2,
     entry_not_flushable_reason/1,
     read_source_body/1,
@@ -198,7 +200,6 @@ release nodes do not start a workspace, so this code is a no-op there.
     entry_intent/1,
     entry_author/1,
     entry_is_orphan/1,
-    entry_is_prior_epoch/1,
     entry_source_ref/1,
     entry_prev_source_ref/1,
     entry_candidate_sites/1,
@@ -603,7 +604,7 @@ must be restored. Returns:
   - `{revert_rename, Entry}` when the most recent active entry is a
     `'rename-class'`/`'rename-method'` (ADR 0114): a multi-site
     target, not a single prior body — the caller (`beamtalk_repl_loader:
-    revert_rename_sites/1`) rewrites every one of `Entry`'s own `sites` back
+    revert_rename_sites/2`) rewrites every one of `Entry`'s own `sites` back
     to its own recorded `prev_source_ref`, against that site's own recorded
     location, rather than a single `PrevBody` this function could return.
   - `{error, no_entry}` when no active entry targets `(Class, Selector)`
@@ -715,19 +716,25 @@ find_revert_target(Class, Selector, Side) when is_binary(Class) ->
         [#entry{kind = 'class-def'} | _] ->
             %% A whole new text replaced the class.
             restore_class;
-        [#entry{prev_source_ref = undefined} = Entry | _] ->
-            %% No recorded prior body. Either the method existed on disk before
-            %% the patch (a modify, whose unflushed disk body IS its pre-patch
-            %% body — resilience for entries predating source attribution), or it
-            %% is a brand-new method (an *add*, whose pre-patch state is "absent"
-            %% → revert = removal). recover_prev_from_disk/1 tells them
-            %% apart.
-            recover_prev_from_disk(Entry);
         [Entry | _] ->
-            case read_prev_source_body(Entry) of
-                {ok, Body} -> {ok, Body, Entry};
-                {error, _} -> recover_prev_from_disk(Entry)
-            end
+            method_before(Entry)
+    end.
+
+%% The state of a method before the edit `Entry` records.
+-spec method_before(entry()) ->
+    {ok, binary(), entry()} | {remove, entry()} | {error, no_prev_source}.
+method_before(#entry{prev_source_ref = undefined} = Entry) ->
+    %% No recorded prior body. Either the method existed on disk before
+    %% the patch (a modify, whose unflushed disk body IS its pre-patch
+    %% body — resilience for entries predating source attribution), or it
+    %% is a brand-new method (an *add*, whose pre-patch state is "absent"
+    %% → revert = removal). recover_prev_from_disk/1 tells them
+    %% apart.
+    recover_prev_from_disk(Entry);
+method_before(Entry) ->
+    case read_prev_source_body(Entry) of
+        {ok, Body} -> {ok, Body, Entry};
+        {error, _} -> recover_prev_from_disk(Entry)
     end.
 
 %% Whether a revert selector names `Entry`. An entry of a whole class stores no
@@ -1200,10 +1207,8 @@ entry_author_kind(#entry{author_kind = V}) -> V.
 entry_is_orphan(#entry{orphan = V}) -> V.
 -endif.
 
--ifdef(TEST).
 -spec entry_is_prior_epoch(entry()) -> boolean().
 entry_is_prior_epoch(#entry{prior_epoch = V}) -> V.
--endif.
 
 -doc "Whether an entry was undone or dropped, so that nothing of it is live or on disk.".
 -spec entry_cancelled(entry()) -> boolean().

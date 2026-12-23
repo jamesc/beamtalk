@@ -6807,6 +6807,7 @@ Workspace changes clear                           // drop the pending ChangeLog 
                                                   //    until workspace restart — use `revert:` to
                                                   //    actually re-install the prior method body)
 Workspace changes revert: anEntry                 // undo one change (e.g. re-install the prior body)
+Workspace changes revertAll: entries              // undo several in one step, e.g. every edit an agent made
 // or open the file, reconcile by hand, then:
 Workspace flush                                   // retry once disk matches expectations
 ```
@@ -7031,7 +7032,8 @@ methods. The answer is `Counter redefined, 3 methods kept`, and it names what th
 definition leaves out, such as `internal` or the default value of a field. Expressions
 may follow the definition in the same text; the answer then comes as a warning. A text
 with an expression before a definition is an error, and nothing of it runs. So is one
-with an expression after a protocol or a `Foo >> bar` method definition. The change
+without a class definition that has an expression after a protocol or a `Foo >> bar`
+method definition. The change
 is logged like a method patch: `flush` writes the header and fields into the file and
 nothing else, and `revert:` brings the old definition back. If the class does not
 compile with the new definition, nothing changes; methods that no longer fit the new
@@ -7929,6 +7931,10 @@ Counter renameSelector: #increment to: #incrementBy
 Counter class renameSelector: #ofSize: to: #withCapacity:
 ```
 
+Classes and protocols of the standard library can't be removed, renamed or moved.
+`renameTo:` and `moveClass:to:` take only a class: for a protocol of your own, change its
+source file and load it again.
+
 A collision with an existing name is refused, loudly, the same way
 `removeFromSystem` refuses a name it can't act on:
 
@@ -7963,13 +7969,18 @@ the refusal is `no_workspace`. Update that send first, then rename.
 
 **`renameTo:` rewrites every in-project reference it can find, immediately, in
 memory** — constructor/message sends, type annotations (including generic
-parameters like `List(Counter)`), superclass declarations, and same-file `>>`
-declarations (via the union of `referencesTo:` and the class's direct
-subclasses). A class live-patched via `>>` since its last full compile is a
+parameters like `List(Counter)`), superclass declarations, the types and default
+values of fields, and same-file `>>` declarations. `referencesTo:` finds those in
+methods, and the compiler those in class declarations. A class live-patched via `>>` since its last full compile is a
 real, accepted residual-risk gap here (`referencesTo:`'s reference-indexing
 channel is unconditionally empty for live patches), the same category of
 accepted risk `removeSelector:`'s dangling senders already carry, just
 concretely named.
+
+A protocol or a `type` alias that uses the class refuses the rename, and the error names
+it: a live rename changes classes only. Rename the class in the files then, for example
+with the editor's Rename Symbol, and run `Workspace sync`. An alias typed at the prompt
+is not checked.
 
 The reference positions come from the compiler's syntax tree, not from a text
 match, so the class's name inside a string literal, a `//` or `///` comment, or
@@ -7997,6 +8008,8 @@ splits the results into two tiers, reported on the resulting ChangeEntry:
   safe to auto-rewrite, not even ones on the class itself).
 - **Candidate (`candidate_sites`, reported for review, never auto-rewritten):**
   every send through an arbitrary-expression receiver, every FFI call site,
+  every field whose default value sends the selector (`self` and `super` have no
+  meaning there, so its receiver is always another object),
   every `self`/`super` send whose owner falls outside the renamed class's
   hierarchy, and — when the selector is overridden anywhere in the subclass
   tree — every `self`/`super` send for that selector regardless of owner.
@@ -8198,6 +8211,8 @@ value, so `nav := SystemNavigation` and `nav actorClasses` work too.
 Body-based queries (`sendersOf:`, `referencesTo:`, `ffiSitesFor:`,
 `methodsMatching:`, `announcementsSentBy:`, `announcementSitesSentBy:`, and the
 selector audits on `SelectorAudit`) scan instance-side and class-side method bodies.
+They don't list uses in a class declaration: its superclass, or the type or default
+value of a field (`field: made = Counter new`).
 `fieldReadersOf:in:` and `fieldWritersOf:in:` scan `aClass` + subclasses on
 instance/class sides. Each result's `#class` field is the class object for an
 instance-side hit and the metaclass object (`Counter class`) for a class-side
