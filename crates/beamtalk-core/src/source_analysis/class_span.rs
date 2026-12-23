@@ -77,7 +77,7 @@ use ecow::EcoString;
 
 use crate::ast::{ClassDefinition, SlotKind};
 use crate::source_analysis::method_span::{definition_span, extend_to_line_end, line_start};
-use crate::source_analysis::{Diagnostic, Severity, Span, lex_with_eof, parse};
+use crate::source_analysis::{Diagnostic, Severity, Span, Token, lex_with_eof, parse};
 
 /// Why a class span could not be resolved. Never panics on well-formed or
 /// malformed input.
@@ -301,6 +301,7 @@ pub fn replace_class_definition(
 ) -> Result<ClassDefinitionReplacement, ClassSpanResolveError> {
     let (module, _diagnostics) = parse(lex_with_eof(source));
     let old = find_class_def(&module, class)?;
+    let definition = &indent_definition_body(definition, class)?;
     let (new_module, _diagnostics) = parse(lex_with_eof(definition));
     let new = find_class_def(&new_module, class)?;
 
@@ -362,6 +363,41 @@ pub fn replace_class_definition(
         methods: old.methods.len() + old.class_methods.len() + standalone,
         missing,
     })
+}
+
+/// `definition` with its body indented when no line of it is: the REPL passes on
+/// typed lines without their leading blanks. Lines inside a string are left alone.
+fn indent_definition_body(definition: &str, class: &str) -> Result<String, ClassSpanResolveError> {
+    let (module, _diagnostics) = parse(lex_with_eof(definition));
+    let class_start = find_class_def(&module, class)?.span.start() as usize;
+    let Some(body_start) = definition[class_start..].find('\n') else {
+        return Ok(definition.to_string());
+    };
+    let body_start = class_start + body_start + 1;
+    let strings: Vec<Span> = lex_with_eof(definition)
+        .iter()
+        .map(Token::span)
+        .filter(|span| definition[span.start() as usize..span.end() as usize].contains('\n'))
+        .collect();
+    let mut starts = Vec::new();
+    let mut offset = body_start;
+    for line in definition[body_start..].split_inclusive('\n') {
+        let in_string = strings
+            .iter()
+            .any(|s| (s.start() as usize) < offset && offset < s.end() as usize);
+        if !in_string && !line.trim().is_empty() {
+            if line.starts_with([' ', '\t']) {
+                return Ok(definition.to_string());
+            }
+            starts.push(offset);
+        }
+        offset += line.len();
+    }
+    let mut indented = definition.to_string();
+    for start in starts.into_iter().rev() {
+        indented.insert_str(start, "  ");
+    }
+    Ok(indented)
 }
 
 /// One part of a class's definition that a new text of it can leave out.
@@ -784,6 +820,21 @@ mod tests {
             assert_eq!(found.merged, spliced);
         }
         found
+    }
+
+    #[test]
+    fn a_body_without_any_indentation_is_indented() {
+        let source = "Value subclass: A\n  field: x\n\n  x => self.x\n";
+        let found = replaced(
+            source,
+            "/// Doc.\nValue subclass: A\nshapeVersion: 2\n// why\nfield: x = \"a\nb\"\n\nfield: y",
+        );
+        assert_eq!(
+            found.merged,
+            "/// Doc.\nValue subclass: A\n  shapeVersion: 2\n  // why\n  field: x = \"a\nb\"\n\n  field: y\n\n  x => self.x\n"
+        );
+        let own_layout = "Value subclass: A\n    field: x\nfield: y";
+        assert_eq!(replaced(source, own_layout).current, own_layout);
     }
 
     #[test]
