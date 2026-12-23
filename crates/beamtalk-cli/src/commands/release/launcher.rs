@@ -101,7 +101,7 @@ fn render_template(
     // "__RELEASE_VSN__"`) would otherwise have its own already-substituted
     // occurrence corrupted by a later `.replace()` in the chain.
     let utf8_flags = beamtalk_process::erl::utf8_boot_flags();
-    let placeholders: [(&str, &str); 10] = [
+    let placeholders: [(&str, &str); 11] = [
         // A literal TAB for `launcher.cmd`'s `RELEASE_COOKIE` check (BT-5107).
         ("__TAB__", "\t"),
         // The cookie handoff names come from `cookie_env`, the one source
@@ -113,6 +113,8 @@ fn render_template(
         // UTF-8 arguments, names and output for the client verbs, which do
         // not load `vm.args` (BT-6926).
         ("__UTF8_FLAGS__", &utf8_flags),
+        // `launcher.cmd`'s `eval` and `rpc` run an entry that may read stdin (BT-7004).
+        ("__PROBE_STDIN__", beamtalk_process::erl::PROBE_STDIN_CMD),
         ("__RELEASE_NAME__", release_name),
         ("__RELEASE_VSN__", release_vsn),
         ("__ERTS_VERSION__", erts_version),
@@ -224,6 +226,24 @@ mod tests {
             sh.contains("RELEASE_VSN=\"1.4.0\""),
             "the actual version placeholder must still substitute correctly: {sh}"
         );
+    }
+
+    /// BT-7004: `eval` and `rpc` each ask about stdin right before their node
+    /// starts, on whatever system the release is built.
+    #[test]
+    fn the_cmd_probes_stdin_before_eval_and_before_rpc() {
+        let (root, _temp) = write_scripts(true);
+        let cmd = std::fs::read_to_string(root.join("bin/orders.cmd").as_std_path())
+            .unwrap()
+            .replace("\r\n", "\n");
+        assert!(!cmd.contains("__PROBE_STDIN__"), "{cmd}");
+        let probe = format!("{}\n\"%ERL%\"", beamtalk_process::erl::PROBE_STDIN_CMD);
+        let starts: Vec<&str> = cmd.split(&probe).skip(1).collect();
+        assert_eq!(starts.len(), 2, "{cmd}");
+        for (start, entry) in starts.iter().zip(["eval_main()", "rpc_client_main()"]) {
+            let node = start.split("-extra").next().unwrap();
+            assert!(node.contains(entry), "{node}");
+        }
     }
 
     #[test]
