@@ -51,7 +51,7 @@ fn build_command(project: &Path) -> assert_cmd::Command {
 /// The `bin` directory of the Erlang/OTP on `PATH`, which holds Erlang's own
 /// programs only (`PATH` may reach them through a directory that also holds
 /// `beamtalk`, or through a version manager's shims).
-fn erlang_bin() -> PathBuf {
+pub(crate) fn erlang_bin() -> PathBuf {
     let output = std::process::Command::new("erl")
         .args(["-noshell", "-eval"])
         .arg("io:put_chars(code:root_dir()), halt().")

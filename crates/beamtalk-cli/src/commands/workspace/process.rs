@@ -816,7 +816,7 @@ fn build_workspace_eval_cmd(
          {{ok, _}} = beamtalk_workspace_sup:start_link(\
          #{{mode => workspace, \
          workspace_id => <<\"{workspace_id}\">>, \
-         project_path => <<\"{project_path_str}\">>, \
+         project_path => <<\"{project_path_str}\"/utf8>>, \
          tcp_port => {port}, \
          bind_addr => {bind_addr_erl}, \
          auto_cleanup => {auto_cleanup}, \
