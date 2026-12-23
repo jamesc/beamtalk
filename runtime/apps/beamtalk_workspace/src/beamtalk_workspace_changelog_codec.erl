@@ -64,7 +64,8 @@ entry_to_json(#entry{} = E) ->
     %% be paid for by every edit.
     Undo = #{
         <<"undo_source_ref">> => E#entry.undo_source_ref,
-        <<"undo_source_file">> => E#entry.undo_source_file
+        <<"undo_source_file">> => E#entry.undo_source_file,
+        <<"undo_module">> => E#entry.undo_module
     },
     iolist_to_binary(
         json:encode(maps:merge(Map, maps:filter(fun(_, V) -> V =/= undefined end, Undo)))
@@ -90,6 +91,7 @@ entry_from_json(Line) ->
         prev_source_ref = from_null(maps:get(<<"prev_source_ref">>, Map, null)),
         undo_source_ref = from_null(maps:get(<<"undo_source_ref">>, Map, null)),
         undo_source_file = from_null(maps:get(<<"undo_source_file">>, Map, null)),
+        undo_module = from_null(maps:get(<<"undo_module">>, Map, null)),
         source_file = from_null(maps:get(<<"sourceFile">>, Map, null)),
         span = span_from_json(maps:get(<<"span">>, Map, null)),
         %% ADR 0114: absent in every metadata line written before
@@ -202,10 +204,13 @@ span_from_json(#{<<"start">> := Start, <<"end">> := End}) -> #{start => Start, '
 -spec site_to_json(site() | undefined) -> map() | null.
 site_to_json(undefined) ->
     null;
-site_to_json(#{
-    source_file := SourceFile, span := Span, source_ref := SourceRef, prev_source_ref := PrevRef
-}) ->
+site_to_json(
     #{
+        source_file := SourceFile, span := Span, source_ref := SourceRef, prev_source_ref := PrevRef
+    } = Site
+) ->
+    #{
+        <<"class">> => null_or(maps:get(class, Site, undefined)),
         <<"sourceFile">> => null_or(SourceFile),
         <<"span">> => span_to_json(Span),
         <<"source_ref">> => null_or(SourceRef),
@@ -217,6 +222,7 @@ site_from_json(null) ->
     undefined;
 site_from_json(Map) when is_map(Map) ->
     #{
+        class => from_null(maps:get(<<"class">>, Map, null)),
         source_file => from_null(maps:get(<<"sourceFile">>, Map, null)),
         span => span_from_json(maps:get(<<"span">>, Map, null)),
         source_ref => from_null(maps:get(<<"source_ref">>, Map, null)),

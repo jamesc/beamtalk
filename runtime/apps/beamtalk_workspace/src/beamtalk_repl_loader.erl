@@ -478,11 +478,13 @@ store_class_sources(Classes, ClassModName, Expression, State) ->
 %%% Class-redefinition ChangeLog entry (ADR 0082 extension)
 %%% ----------------------------------------------------------------------------
 
-%% By class, its source and file before an install.
--type prev_sources() :: #{binary() => {string() | undefined, binary() | nil}}.
+%% By class, its source, file and module before an install.
+-type prev_sources() :: #{
+    binary() => {string() | undefined, binary() | nil, binary() | undefined}
+}.
 
 %% Snapshot each class's currently-tracked source (workspace_meta's
-%% `class_sources`) and its file before an inline class-body install overwrites it via
+%% `class_sources`), its file and its module before an inline class-body install overwrites it via
 %% `store_class_sources/4`. `undefined` for a class with no prior tracked
 %% source — see `emit_class_def_entries/4`'s doc for why that case is
 %% excluded from logging.
@@ -490,7 +492,12 @@ store_class_sources(Classes, ClassModName, Expression, State) ->
 snapshot_class_def_prev_sources(Classes) ->
     maps:from_list([
         {NameBin, {
-            beamtalk_workspace_meta:get_class_source(NameBin), ?ENTRIES:class_source_file(NameBin)
+            beamtalk_workspace_meta:get_class_source(NameBin),
+            ?ENTRIES:class_source_file(NameBin),
+            case ?ENTRIES:class_module(NameBin) of
+                {ok, Module} -> atom_to_binary(Module, utf8);
+                error -> undefined
+            end
         }}
      || #{name := Name} <- Classes,
         NameBin <- [beamtalk_repl_loader_support:normalize_class_source_key(Name)]
@@ -548,15 +555,17 @@ emit_class_def_entries(Classes, Expression, PrevSources, Author) ->
     end.
 
 %% The one class an inline install logs a `'class-def'` entry for and its prior
-%% source and file, or `none` (see `emit_class_def_entries/4`'s doc for which installs
+%% source, file and module, or `none` (see `emit_class_def_entries/4`'s doc for which installs
 %% log nothing). Shared by the entry writer and the journal step.
 -spec class_def_log_target([map()], prev_sources()) ->
-    none | {binary(), {string(), binary() | nil}}.
+    none | {binary(), {string(), binary() | nil, binary() | undefined}}.
 class_def_log_target([#{name := Name}], PrevSources) ->
     NameBin = beamtalk_repl_loader_support:normalize_class_source_key(Name),
     case PrevSources of
-        #{NameBin := {PrevSource, _File} = Prev} when PrevSource =/= undefined -> {NameBin, Prev};
-        #{} -> none
+        #{NameBin := {PrevSource, _File, _Module} = Prev} when PrevSource =/= undefined ->
+            {NameBin, Prev};
+        #{} ->
+            none
     end;
 class_def_log_target(_MultipleOrNoClasses, _PrevSources) ->
     none.

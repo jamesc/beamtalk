@@ -27,11 +27,15 @@ is left as it was. A set with a saved entry is refused before anything is undone
 
 -define(LOG, beamtalk_workspace_changelog).
 -define(REVERT, beamtalk_workspace_revert).
+%% The class stays in the module and file it has.
+-define(SAME_HOME, {undefined, undefined}).
 
 -type entry() :: beamtalk_workspace_changelog:entry().
 -type left() :: #{className := atom(), selector := atom(), reason := binary()}.
 %% How many entries were undone, and what was left alone.
 -type summary() :: #{reverted := non_neg_integer(), left := [left()]}.
+%% The module and the file of a class.
+-type home() :: {binary() | undefined, binary() | undefined}.
 %% The entries undone, and those left alone with the reason.
 -type outcome() :: {[entry()], [{entry(), binary()}]}.
 
@@ -149,7 +153,7 @@ undo_rename(Rename) ->
 undo_class(ClassNameBin, Unit) ->
     case lists:dropwhile(fun is_method_edit/1, Unit) of
         [] ->
-            undo_methods(ClassNameBin, Unit, ?REVERT:live_source(ClassNameBin), undefined, []);
+            undo_methods(ClassNameBin, Unit, ?REVERT:live_source(ClassNameBin), ?SAME_HOME, []);
         [Whole | _] = Covered ->
             case later_than(Whole, ClassNameBin, Unit) of
                 [] ->
@@ -165,7 +169,7 @@ undo_class(ClassNameBin, Unit) ->
 -spec undo_whole(atom(), binary(), [entry()], [entry()]) -> outcome().
 undo_whole('class-def', ClassNameBin, Before, [Redefinition | _] = Covered) ->
     case ?REVERT:undo_source(Redefinition) of
-        {ok, Source, File} -> undo_methods(ClassNameBin, Before, Source, File, Covered);
+        {ok, Source, Home} -> undo_methods(ClassNameBin, Before, Source, Home, Covered);
         {error, Error} -> leave(Before ++ Covered, message(Error))
     end;
 undo_whole('new-class', ClassNameBin, [], [New | _] = Covered) ->
@@ -193,9 +197,10 @@ undo_whole(_Kind, _ClassNameBin, Before, Covered) ->
     leave(Before ++ Covered, <<"the class was removed and created again; undo those one by one">>).
 
 %% Take the method edits `Edits` back in `Source`, load the result as the class's
-%% source and retire them with `Covered`, which `Source` undoes already.
--spec undo_methods(binary(), [entry()], binary(), binary() | undefined, [entry()]) -> outcome().
-undo_methods(ClassNameBin, Edits, Source, File, Covered) ->
+%% source, in the module and file `Home`, and retire them with `Covered`, which
+%% `Source` undoes already.
+-spec undo_methods(binary(), [entry()], binary(), home(), [entry()]) -> outcome().
+undo_methods(ClassNameBin, Edits, Source, Home, Covered) ->
     PerMethod = maps:groups_from_list(
         fun(E) -> {?LOG:entry_selector(E), ?LOG:entry_side(E)} end, Edits
     ),
@@ -215,7 +220,7 @@ undo_methods(ClassNameBin, Edits, Source, File, Covered) ->
             {[], Left};
         [_ | _] ->
             Restored = beamtalk_repl_loader_methods:restore_class_source(ClassNameBin, fun() ->
-                {ok, Target, File, ok}
+                {ok, Target, Home, ok}
             end),
             case Restored of
                 {ok, ok} ->
@@ -370,14 +375,13 @@ edits_of(ClassNameBin) ->
      || E <- ?LOG:entries(),
         not ?LOG:entry_is_prior_epoch(E),
         not ?LOG:entry_cancelled(E),
-        ?LOG:entry_class(E) =:= ClassNameBin orelse ?REVERT:rewrote(E, Files)
+        ?LOG:entry_class(E) =:= ClassNameBin orelse ?REVERT:rewrote(E, ClassNameBin, Files)
     ].
 
 -spec retire(binary(), [entry()]) -> ok.
 retire(ClassNameBin, Entries) ->
     _ = ?REVERT:retire_reverted_entries(
         ClassNameBin,
-        fun ?LOG:retire_entries/1,
         [?LOG:entry_seq(E) || E <- Entries],
         <<
             " has its earlier source back, but the ChangeLog entries could not be "
