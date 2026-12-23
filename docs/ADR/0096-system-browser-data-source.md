@@ -232,6 +232,9 @@ Fetches one method's source, image-accurate. This is the spike's `S[...]` lookup
   The methods are compared, not their text, so layout makes no difference, and a
   method provided by a `uses:` protocol is compared with the protocol's file
   (2026-12-23, BT-6972).
+- **`links`** (added by ADR 0169 Decision 7): the class names and sent selectors
+  in `source`, as `#{from, to, kind, name}` byte ranges from the compiler. `[]`
+  when there is no source or no compiler that answers in time.
 - **Sourceless methods** (`source_status = unindexed_runtime_fun`): `source` is
   `null` and `source_status` says why; the browser shows "no source (runtime
   method)" rather than an empty pane.

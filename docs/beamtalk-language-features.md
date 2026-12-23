@@ -1739,7 +1739,7 @@ Common uses:
 
     A class whose constructors all run in the caller never gets an owner.
 
-  `sealed` and `class sealed` play no part. The rule is decided once, in the compiler (`ClassHierarchy::runs_class_method_in_caller`), and re-checked at run time against the class's published process-bound list (memoised per class and selector), so it holds however the method is reached: a literal send, a class in a variable, `perform:`, `Beamtalk classNamed:`, a class passed as an argument, or an Erlang caller of `class_send`. A class that needs a serialising home, or state, delegates to an Actor. For a pure wrapper the difference is invisible; it matters for FFI that depends on which process runs it, and for resources the method creates, which now belong to the caller and die with it. One lint warns at a direct `(Erlang mod) fn …` call in a class method that runs in the caller:
+  `sealed` and `class sealed` play no part. The rule is decided once, in the compiler (`ClassHierarchy::runs_class_method_in_caller`), and re-checked at run time against the class's published process-bound list (memoised per class and selector), so it holds however the method is reached: a literal send, a class in a variable, a send to the metaclass (`Counter class make`), `perform:`, `Beamtalk classNamed:`, a class passed as an argument, or an Erlang caller of `class_send`. A class that needs a serialising home, or state, delegates to an Actor. For a pure wrapper the difference is invisible; it matters for FFI that depends on which process runs it, and for resources the method creates, which now belong to the caller and die with it. One lint warns at a direct `(Erlang mod) fn …` call in a class method that runs in the caller:
   - **`class-method-process-resource`** — the method runs in the caller, and the call creates a resource tied to the calling process (`ets:new`, `erlang:open_port`, `spawn_link`, `link`, `monitor`, `register`, `erlang:send_after`/`start_timer`, `timer:send_after`/`send_interval`/`apply_interval`/`apply_repeatedly`) or acts on the calling process itself (`self()`, the process dictionary, `process_flag`, `unlink`, `demonitor`). The resource is the caller's, and dies with it. The fix is to move ownership to an Actor (create the resource in its `initialize`). Suppress with `@expect class_method_process_resource`, or package-wide with `class-method-process-resource = "off"`.
 
   v1 limits: one curated table of `erlang`/`ets`/`timer` functions (the `Ets` constructors are not flagged: a table the caller owns is what they are for), direct calls only (a helper that does the FFI is not followed), process-bound selectors (`new`, `startLink`, …) are not inspected, and `ClassBuilder classMethods:` blocks are not inspected.
@@ -3545,7 +3545,10 @@ Editing a loaded protocol file's provisions and reloading it
 (`ProtocolName reload`) atomically recompiles and
 hot-swaps every loaded, source-backed user together — all-or-nothing: if any
 user's recompile fails against the edited protocol, nothing installs and the
-error names the failing user (ADR 0127 §11).
+error names the failing user (ADR 0127 §11). `:sync` brings the workspace to what
+is on disk instead: it loads the changed protocol, then every class that uses it.
+A class that no longer compiles keeps its old methods, is reported as an error and
+is tried again at the next sync.
 
 At the REPL, `Describable >> summary => …` adds or replaces a provision in the
 protocol's own source, and `Describable removeSelector: #summary` removes one.

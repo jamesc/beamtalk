@@ -209,8 +209,11 @@ undo_class(ClassNameBin, Unit) ->
 %% entries made ahead of it.
 -spec undo_whole(atom(), binary(), [entry()], [entry()]) -> outcome().
 undo_whole('class-def', ClassNameBin, Before, [Redefinition | _] = Covered) ->
-    case ?REVERT:undo_source(Redefinition) of
-        {ok, Source, Home} -> undo_parts(ClassNameBin, Before, Source, Home, Covered);
+    maybe
+        ok ?= ?REVERT:check_not_loaded_since(ClassNameBin),
+        {ok, Source, Home} ?= ?REVERT:undo_source(Redefinition),
+        undo_parts(ClassNameBin, Before, Source, Home, Covered)
+    else
         {error, Error} -> leave(Before ++ Covered, message(Error))
     end;
 undo_whole('new-class', ClassNameBin, [], [New | _] = Covered) ->
@@ -248,7 +251,7 @@ undo_parts(ClassNameBin, Edits, Source, Home, Covered) ->
                             {ok, Target, Home, ok}
                         end);
                     {ok, Removal} ->
-                        reinstall(ClassNameBin, Target, Removal)
+                        reinstall(ClassNameBin, Target, removed_file(Removal, Home), Removal)
                 end
             end,
             Methods = lists:usort([
@@ -302,18 +305,26 @@ removal(Covered) ->
 %% Bring a removed class back with `Source`. Unsaved edits from before the removal
 %% are not in its file, so they are no sign that someone else changed it. Taking an
 %% edit back moves blank lines, so where the code is the same the file's text counts.
--spec reinstall(binary(), binary(), entry()) -> {ok, ok}.
-reinstall(ClassNameBin, Source, Removal) ->
-    Saved = as_in_file(Removal, saved_source(ClassNameBin, Removal)),
-    Text = as_in_file(Removal, Source),
-    _ = ?REVERT:reinstall_reverted_class(ClassNameBin, Text, Saved, Removal),
+-spec reinstall(binary(), binary(), binary() | undefined, entry()) -> {ok, ok}.
+reinstall(ClassNameBin, Source, File, Removal) ->
+    Saved = as_in_file(File, saved_source(ClassNameBin, Removal)),
+    Text = as_in_file(File, Source),
+    _ = ?REVERT:reinstall_reverted_class(ClassNameBin, Text, Saved, File, Removal),
     {ok, ok}.
 
-%% The text of the removed class's file when it differs from `Source` in blank lines
-%% only, else `Source`.
--spec as_in_file(entry(), binary()) -> binary().
-as_in_file(Removal, Source) ->
-    case read_file(?LOG:entry_source_file(Removal)) of
+%% The file of a removed class. One that the set had replaced before had none by then,
+%% and gets back the file of its `Home` from before that.
+-spec removed_file(entry(), home()) -> binary() | undefined.
+removed_file(Removal, {_Module, HomeFile}) ->
+    case ?LOG:entry_source_file(Removal) of
+        undefined -> HomeFile;
+        File -> File
+    end.
+
+%% The text of `File` when it differs from `Source` in blank lines only, else `Source`.
+-spec as_in_file(binary() | undefined, binary()) -> binary().
+as_in_file(File, Source) ->
+    case read_file(File) of
         {ok, Text} ->
             case code_lines(Text) =:= code_lines(Source) of
                 true -> Text;

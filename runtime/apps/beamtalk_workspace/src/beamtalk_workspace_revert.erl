@@ -24,10 +24,11 @@ external-drift check and the structured revert errors.
 -export([
     remove_reverted_class/1,
     reinstall_reverted_class/3,
-    reinstall_reverted_class/4,
+    reinstall_reverted_class/5,
     revert_rename_entry/2,
     retire_reverted_entries/3,
     undo_source/1,
+    check_not_loaded_since/1,
     live_source/1,
     method_text/4,
     rewrote/3,
@@ -469,12 +470,11 @@ restore_replaced_class(ClassNameBin) ->
 earlier_definition(ClassNameBin) ->
     maybe
         {ok, First} ?= first_replacement(ClassNameBin),
+        ok ?= check_not_loaded_since(ClassNameBin),
         {ok, Earlier, {_Module, File} = Home} ?= undo_source(First),
         Live = live_source(ClassNameBin),
         Touched = touched_by_going_back(First, File),
         [] ?= [E || E <- Touched, not is_edit_of_same_class(E)],
-        {definition_saved, []} ?=
-            {definition_saved, [E || E <- Touched, is_definition(E), not is_pending(E)]},
         {Undone, Edited} = lists:partition(
             fun beamtalk_workspace_changelog:entry_cancelled/1, Touched
         ),
@@ -488,7 +488,6 @@ earlier_definition(ClassNameBin) ->
         {edited, Methods} -> {error, later_edits_error(ClassNameBin, Methods)};
         {undone, Methods} -> {error, undone_since_error(ClassNameBin, Methods)};
         [_ | _] -> {error, no_longer_same_class_error(ClassNameBin)};
-        {definition_saved, _} -> {error, definition_saved_error(ClassNameBin)};
         {error, _} = Error -> Error
     end.
 
@@ -498,6 +497,26 @@ undo_source(Entry) ->
     case beamtalk_workspace_changelog:read_undo_source(Entry) of
         {ok, _, _} = Found -> Found;
         {error, _} -> {error, no_prior_body_error()}
+    end.
+
+%% A replaced class has no file. When it has one, that was loaded since, and going back
+%% would leave the running class behind its file.
+-spec check_not_loaded_since(binary()) -> ok | {error, #beamtalk_error{}}.
+check_not_loaded_since(ClassNameBin) ->
+    case beamtalk_repl_loader_changelog_entries:class_source_file(ClassNameBin) of
+        nil ->
+            ok;
+        File ->
+            {error,
+                revert_state_error(
+                    iolist_to_binary([
+                        <<"revert: cannot undo the new definition of ">>,
+                        ClassNameBin,
+                        <<": the class was loaded from ">>,
+                        File,
+                        <<" since, so it is as its file says">>
+                    ])
+                )}
     end.
 
 %% The first pending replacement of a class: a change of its header and fields has a
@@ -617,16 +636,6 @@ no_longer_same_class_error(ClassNameBin) ->
         ])
     ).
 
--spec definition_saved_error(binary()) -> #beamtalk_error{}.
-definition_saved_error(ClassNameBin) ->
-    revert_state_error(
-        iolist_to_binary([
-            <<"revert: cannot undo the new definition of ">>,
-            ClassNameBin,
-            <<": a later one is saved already. Undo that with Git">>
-        ])
-    ).
-
 -spec later_edits_error(binary(), [binary()]) -> #beamtalk_error{}.
 later_edits_error(ClassNameBin, Edits) ->
     revert_state_error(
@@ -692,17 +701,18 @@ original entry stays pending, exactly as if revert had never been called.
 """.
 -spec reinstall_reverted_class(binary(), binary(), beamtalk_workspace_changelog:entry()) -> term().
 reinstall_reverted_class(ClassNameBin, PrevBody, Entry) ->
-    reinstall_reverted_class(ClassNameBin, PrevBody, PrevBody, Entry).
+    File = beamtalk_workspace_changelog:entry_source_file(Entry),
+    reinstall_reverted_class(ClassNameBin, PrevBody, PrevBody, File, Entry).
 
 -doc """
-`reinstall_reverted_class/3` with a source of the caller's, `Body`. `OnDisk` is what
-the file says when nobody has edited it since.
+`reinstall_reverted_class/3` with a source and a file of the caller's, `Body` and
+`File`. `OnDisk` is what the file says when nobody has edited it since.
 """.
 -spec reinstall_reverted_class(
-    binary(), binary(), binary(), beamtalk_workspace_changelog:entry()
+    binary(), binary(), binary(), binary() | undefined, beamtalk_workspace_changelog:entry()
 ) -> term().
-reinstall_reverted_class(ClassNameBin, Body, OnDisk, Entry) ->
-    case beamtalk_workspace_changelog:entry_source_file(Entry) of
+reinstall_reverted_class(ClassNameBin, Body, OnDisk, File, Entry) ->
+    case File of
         undefined ->
             beamtalk_error:raise(
                 revert_state_error(
@@ -855,9 +865,12 @@ revert_class_def(ClassNameBin, SelectorAtom, TargetSide) ->
         )
     end,
     case beamtalk_repl_loader_redefine:revert(ClassNameBin, Target, Retire) of
-        {ok, _Seqs, ok} -> class_object_for(ClassNameBin);
-        {ok, _Seqs, {error, Error}} -> beamtalk_error:raise(Error);
-        {error, Reason} -> beamtalk_error:raise(ensure_revert_error(Reason, ClassNameBin, undefined))
+        {ok, _Seqs, ok} ->
+            class_object_for(ClassNameBin);
+        {ok, _Seqs, {error, Error}} ->
+            beamtalk_error:raise(Error);
+        {error, Reason} ->
+            beamtalk_error:raise(ensure_revert_error(Reason, ClassNameBin, undefined))
     end.
 
 %% What to undo, looked up again inside the edit.

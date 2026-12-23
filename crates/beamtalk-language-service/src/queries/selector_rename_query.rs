@@ -28,7 +28,7 @@ pub use beamtalk_core::method_source_walker::{
 
 use beamtalk_core::ast::{Expression, ExpressionStatement, Literal, MessageSelector};
 use beamtalk_core::ast_walker::{SendSite, walk_sends};
-use beamtalk_core::method_source_walker::first_token_span_after;
+use beamtalk_core::method_source_walker::selector_token_span_after;
 use beamtalk_core::source_analysis::Span;
 
 /// How a send's receiver is written, as far as a static rename can tell
@@ -123,7 +123,7 @@ pub fn find_selector_send_sites_in<'a>(
                     } else {
                         send.receiver.span().end()
                     };
-                    let Some(span) = first_token_span_after(source, anchor) else {
+                    let Some(span) = selector_token_span_after(source, anchor) else {
                         return;
                     };
                     vec![SelectorSendSpan {
@@ -223,5 +223,16 @@ mod tests {
         let sites = find_selector_send_sites(body, source, "go", "walk");
         assert_eq!(sites.len(), 1);
         assert_eq!(sites[0].receiver, SendReceiver::SelfReceiver);
+    }
+
+    /// A piped send's selector is the name after `|>`, not `|>` itself.
+    #[test]
+    fn a_piped_send_is_found_at_its_selector() {
+        let source = "Object subclass: Foo\n  run => self |> go\n";
+        let module = parse_source(source);
+        let body = &module.classes[0].methods[0].body;
+        let sites = find_selector_send_sites(body, source, "go", "walk");
+        let span = sites[0].spans[0].span;
+        assert_eq!(&source[span.start() as usize..span.end() as usize], "go");
     }
 }

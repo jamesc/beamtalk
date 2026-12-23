@@ -645,26 +645,19 @@ init([]) ->
     {ok, #class_state{}}.
 
 handle_call(
-    {Kind, _Selector, _Args, _SessionCtx} = Request,
+    {class_method_call, _Selector, _Args, _SessionCtx} = Request,
     From,
     #class_state{loaded_module = none} = State
-) when
-    Kind =:= class_method_call; Kind =:= metaclass_method_call
-->
+) ->
     when_module_loaded(Request, From, State);
 handle_call(class_name, _From, State) ->
     {reply, own_name(), State};
 %% Class method dispatch.
-%% ADR 0036 Phase 2: Also handles metaclass_method_call with identical logic.
 %% ADR 0032 Phase 1: Passes local class_methods; dispatch walks superclass chain.
 %%
 %% The 4-tuple message carries the caller's session context explicitly
 %% (`{Selector, Args, {SessionPid, SessionId}}`); we seed from the tuple.
-handle_call(
-    {MethodCallType, Selector, Args, SessionCtx},
-    From,
-    #class_state{} = State
-) when MethodCallType =:= class_method_call; MethodCallType =:= metaclass_method_call ->
+handle_call({class_method_call, Selector, Args, SessionCtx}, From, #class_state{} = State) ->
     %% No guard on SessionCtx: `with_caller/3` accepts any term, so a malformed/empty
     %% context degrades to "no context" rather than crashing the class gen_server with a
     %% function_clause.
@@ -778,7 +771,7 @@ code_change(OldVsn, State, Extra) ->
 %%====================================================================
 
 -doc """
-Run a class-method (or metaclass-method) call against this class gen_server's
+Run a class-method call against this class gen_server's
 state. The caller's session context and pid are mirrored around it
 (`beamtalk_class_session:with_caller/3`).
 """.

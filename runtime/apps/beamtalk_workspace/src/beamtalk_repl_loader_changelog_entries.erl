@@ -28,7 +28,7 @@ fails. Each entry kind passes its own span resolver as a fun.
     %% Entry emitters (best effort; return `ok` or `{warning, Text}`, never raise).
     class_def_entry/4,
     class_def_warnings/1,
-    replaced_class_entry/4,
+    emit_replaced_class_entry/4,
     emit_class_def_entry/1,
     emit_rewrite_change_entry/2,
     emit_new_class_entry/3,
@@ -65,7 +65,9 @@ fails. Each entry kind passes its own span resolver as a fun.
 %% Outcome of recording one ChangeLog entry: `ok`, or a user-visible warning
 %% when the live change was not recorded.
 -type emit_result() :: ok | {warning, binary()}.
--export_type([emit_result/0]).
+%% The source, file and module of a class before an install replaced it.
+-type prev_class() :: {string(), binary() | nil, binary() | undefined}.
+-export_type([emit_result/0, prev_class/0]).
 
 %% An entry kind's span resolver for `resolve_flushability/4`: given the
 %% in-project `SourceFile` and its current on-disk contents, return the
@@ -289,21 +291,25 @@ change_entry(MethodInfo) ->
     add_flushability(Base, ClassNameBin, SelectorBin, Side).
 
 -doc """
-Append a `'class-def'` entry built by `class_def_entry/4` or
-`replaced_class_entry/4`. Best effort: a ChangeLog write must never fail or undo
-the in-memory install (the class is already live), as in `emit_change_entry/1`.
+Append a `'class-def'` entry built by `class_def_entry/4`. Best effort: a ChangeLog
+write must never fail or undo the in-memory install (the class is already live), as
+in `emit_change_entry/1`.
 """.
 -spec emit_class_def_entry(map()) -> emit_result().
 emit_class_def_entry(#{class := ClassNameBin} = Entry) ->
+    emit_class_def(ClassNameBin, fun() -> Entry end).
+
+-spec emit_class_def(binary(), fun(() -> map())) -> emit_result().
+emit_class_def(ClassNameBin, Entry) ->
     append_entry(
         "Failed to emit ChangeLog entry for class redefinition (class still installed)",
         #{class_name => ClassNameBin},
-        fun() -> Entry end
+        Entry
     ).
 
 -doc """
-The `'class-def'` entry for a class that a whole new text replaced
-(`beamtalk_repl_loader:load_class_module/3`). The class has no file any more, so
+Append, as `emit_class_def_entry/1` does, the `'class-def'` entry for a class that a
+whole new text replaced (`beamtalk_repl_loader:load_class_module/3`). The class has no file any more, so
 the entry is never flushable: the text would not say what to do with the methods
 the file has.
 
@@ -313,11 +319,17 @@ the file has.
 The author is the caller's, resolved where the edit entered (ADR 0157): an install
 job carries none of the caller's process state.
 """.
+-spec emit_replaced_class_entry(
+    binary(), binary(), prev_class(), beamtalk_refactor_support:author()
+) -> emit_result().
+emit_replaced_class_entry(ClassNameBin, NewSource, Prev, Author) ->
+    emit_class_def(ClassNameBin, fun() ->
+        replaced_class_entry(ClassNameBin, NewSource, Prev, Author)
+    end).
+
+%% Stores the earlier source, so it needs the ChangeLog.
 -spec replaced_class_entry(
-    binary(),
-    binary(),
-    {string(), binary() | nil, binary() | undefined},
-    beamtalk_refactor_support:author()
+    binary(), binary(), prev_class(), beamtalk_refactor_support:author()
 ) -> map().
 replaced_class_entry(ClassNameBin, NewSource, {PrevSource, PrevFile, PrevModule}, Author) ->
     PrevSourceBin = unicode:characters_to_binary(PrevSource),
