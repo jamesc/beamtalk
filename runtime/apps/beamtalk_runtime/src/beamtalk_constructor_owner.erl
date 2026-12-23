@@ -401,7 +401,8 @@ drop_rows(Pid) ->
 -spec retire(class_name()) -> ok.
 retire(ClassName) ->
     case owners(ClassName) of
-        [] -> forget(ClassName);
+        %% The registrar comes here, and waits for nobody.
+        [] -> forget(ClassName, fun beamtalk_ets_heir:drop_later/1);
         Pids -> lists:foreach(fun(Pid) -> gen_server:cast(Pid, class_removed) end, Pids)
     end.
 
@@ -409,6 +410,11 @@ retire(ClassName) ->
 %% class can be defined again meanwhile: a new owner keeps its rows, and those of its tables.
 -spec forget(class_name()) -> ok.
 forget(ClassName) ->
+    forget(ClassName, fun beamtalk_ets_heir:drop/1).
+
+%% `HeirDrop` deletes a table that the heir has.
+-spec forget(class_name(), fun((ets:tid()) -> term())) -> ok.
+forget(ClassName, HeirDrop) ->
     try
         Tids = ets:match(?TABLE, {{table, '$1'}, ClassName}),
         lists:foreach(
@@ -417,7 +423,7 @@ forget(ClassName) ->
                     true ->
                         ok;
                     false ->
-                        ok = drop_table(Tid),
+                        ok = drop_table(Tid, HeirDrop),
                         ets:delete(?TABLE, {table, Tid})
                 end
             end,
@@ -436,7 +442,7 @@ drop_own_tables(ClassName) ->
         fun([Tid]) ->
             case ets:info(Tid, owner) =:= self() of
                 true ->
-                    ok = drop_table(Tid),
+                    true = ets:delete(Tid),
                     true = ets:delete(?TABLE, {table, Tid});
                 false ->
                     ok
@@ -450,8 +456,8 @@ is_other_owner(Pid) ->
     Pid =/= self() andalso ets:member(?TABLE, {owner, Pid}).
 
 %% A table a constructor gave to another process is that process's.
--spec drop_table(ets:tid()) -> ok.
-drop_table(Tid) ->
+-spec drop_table(ets:tid(), fun((ets:tid()) -> term())) -> ok.
+drop_table(Tid, HeirDrop) ->
     Self = self(),
     case ets:info(Tid, owner) of
         Self ->
@@ -460,7 +466,7 @@ drop_table(Tid) ->
         undefined ->
             ok;
         _ ->
-            _ = beamtalk_ets_heir:drop(Tid),
+            _ = HeirDrop(Tid),
             ok
     end.
 

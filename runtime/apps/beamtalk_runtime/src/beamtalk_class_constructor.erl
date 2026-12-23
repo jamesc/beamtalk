@@ -86,7 +86,7 @@ and the send resolves it again.
     {ok, term()} | {error, term()} | moved.
 run(class_method, Selector, Args, ClassSelf) ->
     case beamtalk_class_dispatch:run_class_method(Selector, Args, ClassSelf) of
-        {error, not_found} = NotFound -> unless_moved(ClassSelf, fun() -> NotFound end);
+        no_method -> unless_moved(ClassSelf, fun() -> {error, not_found} end);
         Reply -> Reply
     end;
 run(instantiate, Selector, Args, {?BT_CLASS_OBJECT_TAG, ClassName, _Pid} = ClassSelf) ->
@@ -126,7 +126,7 @@ instantiate(Selector, Args, {?BT_CLASS_OBJECT_TAG, ClassName, _Pid} = ClassSelf)
     case has_class_side(Selector, ClassName, Module) of
         true ->
             case beamtalk_class_dispatch:run_class_method(Selector, Args, ClassSelf) of
-                {error, not_found} ->
+                no_method ->
                     unless_moved(ClassSelf, fun() ->
                         case Selector of
                             %% The fact was stale: the generated constructor.

@@ -27,7 +27,9 @@ two would wait for each other.
 
 For the same reason the registrar never waits for a class process (it can be running a
 class method that is itself waiting here), for `beamtalk_class_monitor` (its eager restart
-is a request to the registrar) or for a workspace edit. It tells the first two with casts.
+is a request to the registrar) or for a workspace edit. It tells the first two with casts,
+and `beamtalk_ets_heir` too when a class that is gone has left a table there, which can take
+long to delete.
 It does wait for `beamtalk_class_sup`, whose class processes start without calling
 anybody, and for `beamtalk_xref`, which calls nobody.
 

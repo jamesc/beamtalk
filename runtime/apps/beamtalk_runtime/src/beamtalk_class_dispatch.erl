@@ -1861,12 +1861,12 @@ find_inherited_or_limit(Selector, ClassName) ->
 
 -doc """
 Run the class method `Selector` of `ClassSelf`, its own or inherited, in the calling process
-and answer the reply of the class process: `{ok, Result}`, `{error, _}`, or
-`{error, not_found}` when the class side has none. Nothing is raised. For a constructor
+and answer the reply of the class process, `{ok, Result}` or `{error, _}`, or `no_method`
+when the class side has none, so nothing ran. Nothing is raised. For a constructor
 (`beamtalk_class_constructor`): never for a `TestCase` run selector.
 """.
 -spec run_class_method(selector(), list(), beamtalk_class_object:class_object()) ->
-    {ok, term()} | {error, term()}.
+    {ok, term()} | {error, term()} | no_method.
 run_class_method(Selector, Args, {?BT_CLASS_OBJECT_TAG, ClassName, _Pid} = ClassSelf) ->
     case find_class_side_body(Selector, length(Args), ClassName, not_found) of
         {ok, {{method, DefiningClass, DefiningModule}, Body}} ->
@@ -1883,7 +1883,7 @@ run_class_method(Selector, Args, {?BT_CLASS_OBJECT_TAG, ClassName, _Pid} = Class
                 )
             );
         {ok, not_found} ->
-            {error, not_found};
+            no_method;
         {down, LimitError} ->
             {error, LimitError}
     end.
