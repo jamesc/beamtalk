@@ -32,8 +32,8 @@ Before 0.10.0 `Elements` was always a list, with `1` and `1.0` in the order in
 which they were added. Such a term can still come from `term_to_binary/1` data,
 from an older node, or from a process that lived through a hot upgrade.
 
-- `upgrade/1` brings a whole term up to date, from the inside out. Call it on
-  what comes out of `binary_to_term/1`.
+- `upgrade/1` brings a whole term up to date, from the inside out. The wire codec
+  and `Binary deserialize:` call it on what they decoded.
 - Every operation here also answers correctly for a Set that did not go through
   it, and a new Set made from one is in the current form if it is large. What cannot
   work without `upgrade/1` is `=:=` (and `hash`, and use as a `Dictionary` key or
@@ -495,11 +495,14 @@ upgrade(Term) ->
 
 -doc """
 `Term` with every Set in it in the form that a node before 0.10.0 can read, at any
-depth: the elements as a list. `upgrade/1` turns it back.
+depth: the elements as a sorted list. `upgrade/1` turns it back.
+
+Sorts again, because a Set in the other form compares differently as an element of
+another one: by its size as a tuple, element by element as a list.
 """.
 -spec portable(term()) -> term().
 portable(Term) ->
-    convert(Term, fun is_list/1, fun set/1).
+    convert(Term, fun is_list/1, fun(Elements) -> set(in_order(lists:sort(Elements))) end).
 
 -spec is_current(elements()) -> boolean().
 is_current(List) when is_list(List) ->

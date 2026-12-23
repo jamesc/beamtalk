@@ -99,10 +99,9 @@ A `Set` is sent in the form that a node before 0.10.0 reads too
 """.
 -spec encode(term()) -> {ok, term()} | {error, #beamtalk_error{}}.
 encode(Term) ->
-    case encode_at(Term, [], 0) of
-        {ok, Encoded} -> {ok, beamtalk_set:portable(Encoded)};
-        {error, _} = Err -> Err
-    end.
+    %% First, while the elements still are what the receiver decodes them to: an
+    %% envelope sorts differently from the `Value` in it.
+    encode_at(beamtalk_set:portable(Term), [], 0).
 
 -doc """
 The inverse walk: resolves each `{'\$beamtalk_shape_ref'...}`-free envelope

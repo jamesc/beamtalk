@@ -165,6 +165,24 @@ portable_is_the_old_form_test() ->
     ?assertEqual([1, #{?BT_CLASS_TAG_KEY => 'Set', elements => lists:seq(1, 40)}], Elements),
     ?assertEqual(Term, beamtalk_set:upgrade(beamtalk_set:portable(Term))).
 
+%% An older node stops its search at the first greater element, so the elements of
+%% the outer Set must be in order after the inner ones were converted.
+portable_sorts_again_test_() ->
+    [
+        ?_test(begin
+            #{elements := Elements} = beamtalk_set:portable(set(Inner)),
+            ?assertEqual(lists:sort(Elements), Elements),
+            ?assertEqual([], Elements -- [beamtalk_set:portable(E) || E <- Inner])
+        end)
+     || Inner <- [
+            %% A tuple compares by size first, a list by its first element.
+            [set(lists:seq(1, 33)), set(lists:seq(0, 39))],
+            %% A tuple comes before every list.
+            [set(lists:seq(1, 40)), set([0])],
+            [{set(lists:seq(1, 33))}, {set(lists:seq(0, 39))}]
+        ]
+    ].
+
 %%% ============================================================================
 %%% Another node (the wire codec)
 %%% ============================================================================
@@ -173,6 +191,12 @@ wire_sends_the_form_an_older_node_reads_test() ->
     Large = lists:seq(1, 40),
     {ok, [#{elements := Sent}]} = beamtalk_wire:encode([set(Large)]),
     ?assertEqual(Large, Sent).
+
+wire_sends_nested_sets_in_order_test() ->
+    Inner = [set(lists:seq(1, 33)), set(lists:seq(0, 39))],
+    {ok, #{elements := Sent} = Wire} = beamtalk_wire:encode(set(Inner)),
+    ?assertEqual([old_form(lists:seq(0, 39)), old_form(lists:seq(1, 33))], Sent),
+    ?assertEqual({ok, set(Inner)}, beamtalk_wire:decode(Wire)).
 
 wire_receives_the_old_form_test() ->
     Large = lists:seq(1, 40),

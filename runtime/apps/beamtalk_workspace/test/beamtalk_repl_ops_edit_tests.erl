@@ -66,6 +66,8 @@ edit_ops_test_() ->
             fun save_class_clean_has_no_warnings/0},
         {"collect_changelog_warnings returns the queue and cleans up after a raise",
             fun collect_changelog_warnings_returns_queued_and_cleans_up/0},
+        {"revert-entries undoes a set and says what it left alone", fun revert_entries_op/0},
+        {"revert-entries refuses anything but a list of numbers", fun revert_entries_bad_seqs/0},
         {"revert-method rejects an unrecognised side", fun revert_bad_side/0},
         {"reload-file refuses absolute, escaping and non-.bt paths", fun reload_file_bad_paths/0},
         {"reload-file of a missing file is a structured error", fun reload_file_missing/0},
@@ -655,6 +657,56 @@ revert_undoes_save() ->
             <<"side">> => <<"instance">>
         })
     ).
+
+revert_entries_op() ->
+    Name = <<"EditOpsUndoSet">>,
+    define_class(Name),
+    Save = fun(Selector, Body, Kind) ->
+        {value, _} = request(<<"save-method">>, #{
+            <<"class">> => Name,
+            <<"selector">> => Selector,
+            <<"source">> => Body,
+            <<"author">> => <<"someone">>,
+            <<"author_kind">> => Kind
+        })
+    end,
+    %% `v` goes back to an unsaved edit: what a class defined from a string had
+    %% before its first one is not recorded.
+    Save(<<"v">>, <<"5">>, <<"human">>),
+    Before = version(Name, <<"instance">>, <<"v">>),
+    Save(<<"v">>, <<"6">>, <<"agent">>),
+    Save(<<"editOpsSetKept">>, <<"1">>, <<"agent">>),
+    Save(<<"editOpsSetKept">>, <<"2">>, <<"human">>),
+    {value, #{<<"entries">> := Entries}} = request(<<"changes">>, #{}),
+    Seqs = [
+        Seq
+     || #{<<"seq">> := Seq, <<"className">> := C, <<"authorKind">> := <<"agent">>} <- Entries,
+        C =:= Name
+    ],
+    ?assertEqual(
+        {value, #{
+            <<"reverted">> => 1,
+            <<"left">> => [
+                #{
+                    <<"class">> => Name,
+                    <<"selector">> => <<"editOpsSetKept">>,
+                    <<"reason">> => <<"it was edited after that">>
+                }
+            ]
+        }},
+        request(<<"revert-entries">>, #{<<"seqs">> => Seqs})
+    ),
+    ?assertEqual(Before, version(Name, <<"instance">>, <<"v">>)),
+    ?assertNotEqual(<<"none">>, version(Name, <<"instance">>, <<"editOpsSetKept">>)).
+
+revert_entries_bad_seqs() ->
+    [
+        ?assertMatch(
+            {error, #beamtalk_error{kind = invalid_argument}},
+            request(<<"revert-entries">>, #{<<"seqs">> => Bad})
+        )
+     || Bad <- [[], <<"1">>, [<<"1">>], null]
+    ].
 
 revert_nothing_to_revert() ->
     ?assertMatch(

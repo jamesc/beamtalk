@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! BT-6982: a package with no other class still knows its names, so an unknown
-//! one is reported; a file analysed without its project stays silent.
+//! one is reported; a file analysed without its project, or with a part of it
+//! missing (BT-7014), stays silent.
 
 use super::*;
 use crate::semantic_analysis::PackageContext;
@@ -63,7 +64,37 @@ fn a_file_without_its_project_reports_nothing() {
     }
 }
 
-/// The compiler port does not claim the whole project, but the workspace's
+/// BT-7014: `Gone` may be in the part that is missing, whatever else is in view.
+#[test]
+fn a_project_with_a_missing_part_reports_nothing() {
+    for (use_kind, src) in USES {
+        for others in [&[][..], &["Object subclass: B\n"]] {
+            let found = about_gone(src, others, KnowledgeScope::Incomplete);
+            assert!(found.is_empty(), "{use_kind}, {others:?}: {found:?}");
+        }
+    }
+}
+
+/// BT-7014: a project that loads file by file knows a name before its class.
+#[test]
+fn a_declared_name_without_its_class_is_not_unknown() {
+    let names = std::iter::once("Gone".into()).collect();
+    let package = PackageContext::new().with_declared_names(std::sync::Arc::new(names));
+    for (use_kind, src) in USES {
+        let context = AnalysisContext {
+            knowledge_scope: KnowledgeScope::ProjectComplete,
+            ..AnalysisContext::default()
+        };
+        let analysed = analyse_full(&parsed(src), context.with_package(&package));
+        let found = &analysed.result.diagnostics;
+        assert!(
+            !found.iter().any(|d| d.message.contains("`Gone`")),
+            "{use_kind}: {found:?}"
+        );
+    }
+}
+
+/// At the prompt the compiler port does not claim the whole project, but the workspace's
 /// live classes reach past the module.
 #[test]
 fn other_classes_in_view_report_an_unknown_one() {
