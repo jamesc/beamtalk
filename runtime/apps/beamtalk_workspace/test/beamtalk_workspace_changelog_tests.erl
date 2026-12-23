@@ -1791,6 +1791,7 @@ durable_input(Class, Selector) ->
 %% no site-discovery/rewrite mechanism exists yet.
 site_map(SourceFile, Span) ->
     #{
+        class => <<"Counter">>,
         source_file => SourceFile,
         span => Span,
         source_ref => undefined,

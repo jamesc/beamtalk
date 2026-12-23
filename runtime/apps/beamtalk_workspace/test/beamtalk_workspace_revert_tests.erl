@@ -130,6 +130,8 @@ revert_e2e_test_() ->
             fun undoing_the_redefinition_of_a_new_class_leaves_it_new/1,
             fun undoing_a_redefinition_keeps_the_entry_of_an_edit_queued_behind_it/1,
             fun undoing_a_redefinition_is_refused_after_a_rename_that_rewrote_the_class/1,
+            fun undoing_a_typed_redefinition_is_refused_after_a_rename_that_rewrote_the_class/1,
+            fun undoing_a_redefinition_is_refused_when_a_later_one_is_saved/1,
             fun undoing_a_rename_does_not_undo_a_later_redefinition/1,
             %% BT-5942: an edit issued from inside a class process.
             fun class_process_removing_its_own_class_fails_at_once/1,
@@ -588,7 +590,7 @@ flush_writes_a_new_class_with_its_new_definition(#{tmp := Tmp, unique := U}) ->
     {Name, Path} = new_class(Tmp, "FreshDef" ++ U, <<"  f => 1\n">>),
     Definition = <<"Object subclass: ", Name/binary, "\n  field: a = 1\n">>,
     ok = beamtalk_repl_loader_changelog_entries:emit_class_def_entry(
-        Name, binary_to_list(Definition), {"", nil}, {<<"sess">>, human}
+        Name, binary_to_list(Definition), {"", nil, undefined}, {<<"sess">>, human}
     ),
     ok = edit(Name, <<"f">>, <<"f => 2">>),
     {ok, Summary} = beamtalk_workspace_flush:flush(),
@@ -813,15 +815,18 @@ undoing_a_redefinition_is_refused_while_a_later_edit_would_be_lost(#{tmp := Tmp,
 undoing_a_typed_redefinition_gives_the_class_its_file_back(#{tmp := Tmp, unique := U}) ->
     {Name, Path, _Source} = saved_class(Tmp, "RedefTyped" ++ U),
     File = beamtalk_repl_loader_changelog_entries:class_source_file(Name),
+    Module = beamtalk_repl_loader_changelog_entries:class_module(Name),
     ok = redefine(Name, "", <<"  state: a = 1\n">>),
     Loose = beamtalk_repl_loader_changelog_entries:class_source_file(Name),
     _ = revert_row(Name, 'class-def'),
     Restored = beamtalk_repl_loader_changelog_entries:class_source_file(Name),
+    RestoredModule = beamtalk_repl_loader_changelog_entries:class_module(Name),
     ok = edit(Name, <<"f">>, <<"f => 2">>),
     {ok, Summary} = beamtalk_workspace_flush:flush(),
     [
         ?_assertEqual(nil, Loose),
         ?_assertEqual(File, Restored),
+        ?_assertEqual(Module, RestoredModule),
         ?_assertMatch(#{flushed := 1, skipped := []}, Summary),
         ?_assertEqual(
             {ok, <<"Actor subclass: ", Name/binary, "\n  f => 2\n">>}, file:read_file(Path)
@@ -938,31 +943,65 @@ undoing_a_redefinition_keeps_the_entry_of_an_edit_queued_behind_it(#{tmp := Tmp,
 
 %% The rename's entry is under the other class's name; this class is only one of
 %% the places it rewrote.
-undoing_a_redefinition_is_refused_after_a_rename_that_rewrote_the_class(#{
-    tmp := Tmp, unique := U
-}) ->
+undoing_a_redefinition_is_refused_after_a_rename_that_rewrote_the_class(Ctx) ->
+    redefine_and_rename_a_method_it_sends(Ctx, "Filed", fun(Path) -> Path end).
+
+%% A definition typed at the REPL has no file, so the rename records none either.
+undoing_a_typed_redefinition_is_refused_after_a_rename_that_rewrote_the_class(Ctx) ->
+    redefine_and_rename_a_method_it_sends(Ctx, "Typed", fun(_Path) -> "" end).
+
+redefine_and_rename_a_method_it_sends(#{tmp := Tmp, unique := U}, Tag, PathOf) ->
     with_edit_servers(fun() ->
         {ok, BasePid} = define_project_class(
-            Tmp, Base = list_to_binary("RedefBase" ++ U), <<"  old => 1\n">>
+            Tmp, Base = list_to_binary("RedefBase" ++ Tag ++ U), <<"  old => 1\n">>
         ),
-        Name = list_to_binary("RedefSub" ++ U),
+        Name = list_to_binary("RedefSub" ++ Tag ++ U),
         Path = filename:join(Tmp, binary_to_list(Name) ++ ".bt"),
         Source = <<Base/binary, " subclass: ", Name/binary, "\n  go => self old\n">>,
         ok = file:write_file(Path, Source),
         {ok, _} = beamtalk_repl_loader_reload:reload_class_file(Path),
         ok = beamtalk_workspace_meta:set_class_source(Name, binary_to_list(Source)),
-        ok = redefine(Name, Path, <<"  go => self old + 1\n">>),
+        ok = redefine(Name, PathOf(Path), <<"  go => self old + 1\n">>),
         _ = beamtalk_selector_refactor:classRenameSelector(
             instance_self(Base, BasePid), old, newer
         ),
         Renamed = tracked_source(Name),
-        Refused = beamtalk_workspace_interface_primitives:revert_method(Name, <<"class-def">>),
+        Undo = fun(Class, Selector) ->
+            beamtalk_workspace_interface_primitives:revert_method(Class, Selector)
+        end,
+        Refused = Undo(Name, <<"class-def">>),
+        AfterRefusal = tracked_source(Name),
+        %% Undoing the rename first, as the error says, clears the way.
+        UndoneRename = Undo(Base, <<"newer">>),
+        Undone = Undo(Name, <<"class-def">>),
         [
             ?_assertNotEqual(nomatch, binary:match(Renamed, <<"self newer + 1">>)),
             ?_assertMatch({error, #beamtalk_error{}}, Refused),
-            ?_assertEqual(Renamed, tracked_source(Name))
+            ?_assertEqual(Renamed, AfterRefusal),
+            ?_assertMatch({ok, _}, UndoneRename),
+            ?_assertMatch({ok, _}, Undone),
+            ?_assertEqual(Source, tracked_source(Name)),
+            ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
         ]
     end).
+
+%% A flush of what one kind of author did can save the second definition alone.
+undoing_a_redefinition_is_refused_when_a_later_one_is_saved(#{tmp := Tmp, unique := U}) ->
+    {Name, Path, _Source} = saved_class(Tmp, "RedefSavedLater" ++ U),
+    ok = redefine(Name, Path, <<"  f => 2\n">>),
+    ok = redefine(Name, Path, <<"  f => 3\n">>),
+    [_, Last] = lists:sort([
+        beamtalk_workspace_changelog:entry_seq(E)
+     || E <- beamtalk_workspace_changelog:active_entries()
+    ]),
+    ok = beamtalk_workspace_changelog:mark_flushed([Last]),
+    [
+        ?_assertMatch(
+            {error, #beamtalk_error{}},
+            beamtalk_workspace_interface_primitives:revert_method(Name, <<"class-def">>)
+        ),
+        ?_assertNotEqual(nomatch, binary:match(tracked_source(Name), <<"f => 3">>))
+    ].
 
 %% A rename row names its target `new-class`, which is not the redefinition.
 undoing_a_rename_does_not_undo_a_later_redefinition(#{tmp := Tmp, unique := U}) ->

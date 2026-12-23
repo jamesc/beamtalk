@@ -408,51 +408,66 @@ refused as well, and so is one that a rename elsewhere rewrote.
 """.
 -spec revert_class_definition(binary()) -> term().
 revert_class_definition(ClassNameBin) ->
-    %% The entries to retire are the ones checked inside the edit: an edit queued
-    %% behind this one is live when it ends, so its entry must stay pending.
-    case
-        beamtalk_repl_loader_methods:restore_class_source(ClassNameBin, fun() ->
-            earlier_definition(ClassNameBin)
-        end)
-    of
-        {ok, Seqs} ->
-            retire_reverted_entries(
-                ClassNameBin,
-                fun beamtalk_workspace_changelog:retire_entries/1,
-                Seqs,
-                <<
-                    " has its earlier definition back, but the ChangeLog entries could "
-                    "not be retired (ChangeLog unreachable), so a flush would write the "
-                    "undone definition; revert the entry again to retry"
-                >>
-            );
+    %% The entries are chosen and retired inside the edit: one queued behind it is
+    %% live when it ends, so its entry must stay pending.
+    Undone = beamtalk_repl_loader_support:edit_module_classes(
+        [ClassNameBin],
+        fun() ->
+            maybe
+                {ok, Seqs} ?=
+                    beamtalk_repl_loader_methods:restore_class_source(ClassNameBin, fun() ->
+                        earlier_definition(ClassNameBin)
+                    end),
+                {ok,
+                    retire_entries(
+                        ClassNameBin,
+                        Seqs,
+                        <<
+                            " has its earlier definition back, but the ChangeLog entries could "
+                            "not be retired (ChangeLog unreachable), so a flush would write the "
+                            "undone definition; revert the entry again to retry"
+                        >>
+                    )}
+            end
+        end,
+        fun(Busy) -> {error, Busy} end
+    ),
+    case Undone of
+        {ok, ok} ->
+            class_object_for(ClassNameBin);
+        {ok, {error, Error}} ->
+            beamtalk_error:raise(Error);
         {error, Reason} ->
             beamtalk_error:raise(ensure_revert_error(Reason, ClassNameBin, undefined))
     end.
 
-%% The source to go back to with its file, and the pending entries that undoes.
+%% The source to go back to with its module and file, and the pending entries that undoes.
 -spec earlier_definition(binary()) ->
-    {ok, binary(), binary() | undefined, [non_neg_integer()]} | {error, #beamtalk_error{}}.
+    {ok, binary(), {binary() | undefined, binary() | undefined}, [non_neg_integer()]}
+    | {error, #beamtalk_error{}}.
 earlier_definition(ClassNameBin) ->
     maybe
         {ok, First} ?= first_redefinition(ClassNameBin),
-        {ok, Earlier, File} ?= undo_source(First),
+        {ok, Earlier, {_Module, File} = Home} ?= undo_source(First),
         Live = live_source(ClassNameBin),
         Touched = touched_by_going_back(First, File),
         [] ?= [E || E <- Touched, not is_edit_of_same_class(E)],
+        {definition_saved, []} ?=
+            {definition_saved, [E || E <- Touched, is_definition(E), not is_pending(E)]},
         [] ?= lists:usort(lists:append([lost_edit(E, Live, Earlier) || E <- Touched])),
-        {ok, Earlier, File, [
+        {ok, Earlier, Home, [
             beamtalk_workspace_changelog:entry_seq(E)
          || E <- [First | Touched], is_pending(E)
         ]}
     else
         [Label | _] = Lost when is_binary(Label) -> {error, later_edits_error(ClassNameBin, Lost)};
         [_ | _] -> {error, no_longer_same_class_error(ClassNameBin)};
+        {definition_saved, _} -> {error, definition_saved_error(ClassNameBin)};
         {error, _} = Error -> Error
     end.
 
 -spec undo_source(beamtalk_workspace_changelog:entry()) ->
-    {ok, binary(), binary() | undefined} | {error, #beamtalk_error{}}.
+    {ok, binary(), {binary() | undefined, binary() | undefined}} | {error, #beamtalk_error{}}.
 undo_source(Entry) ->
     case beamtalk_workspace_changelog:read_undo_source(Entry) of
         {ok, _, _} = Found -> Found;
@@ -481,7 +496,7 @@ first_redefinition(ClassNameBin) ->
     end.
 
 %% The entries that loading the source from before `First` goes behind: those made
-%% since that changed the class or, for a rename, its file. That includes edits a
+%% since that changed the class, a rename of something it uses included. That includes edits a
 %% flush of one method has written since: they are no less lost from the running
 %% class.
 -spec touched_by_going_back(beamtalk_workspace_changelog:entry(), binary() | undefined) ->
@@ -498,19 +513,26 @@ touched_by_going_back(First, File) ->
      || E <- beamtalk_workspace_changelog:entries(),
         beamtalk_workspace_changelog:entry_seq(E) > Seq,
         not beamtalk_workspace_changelog:entry_cancelled(E),
-        beamtalk_workspace_changelog:entry_class(E) =:= ClassNameBin orelse rewrote(E, Files)
+        beamtalk_workspace_changelog:entry_class(E) =:= ClassNameBin orelse
+            rewrote(E, ClassNameBin, Files)
     ].
 
-%% Whether a rename changed one of `Files`.
--spec rewrote(beamtalk_workspace_changelog:entry(), [binary()]) -> boolean().
-rewrote(Entry, Files) ->
+%% Whether a rename rewrote the class, which it names, or one of `Files`: the class
+%% may have had another name then.
+-spec rewrote(beamtalk_workspace_changelog:entry(), binary(), [binary()]) -> boolean().
+rewrote(Entry, ClassNameBin, Files) ->
     case beamtalk_workspace_changelog:entry_sites(Entry) of
         undefined -> false;
-        Sites -> lists:any(fun(Site) -> is_site_of(Site, Files) end, Sites)
+        Sites -> lists:any(fun(Site) -> is_site_of(Site, ClassNameBin, Files) end, Sites)
     end.
 
-is_site_of(#{source_file := File}, Files) -> lists:member(File, Files);
-is_site_of(_NoFile, _Files) -> false.
+is_site_of(#{class := ClassNameBin}, ClassNameBin, _Files) -> true;
+is_site_of(#{source_file := File}, _ClassNameBin, Files) -> lists:member(File, Files);
+is_site_of(_NoFile, _ClassNameBin, _Files) -> false.
+
+-spec is_definition(beamtalk_workspace_changelog:entry()) -> boolean().
+is_definition(Entry) ->
+    beamtalk_workspace_changelog:entry_kind(Entry) =:= 'class-def'.
 
 -spec is_pending(beamtalk_workspace_changelog:entry()) -> boolean().
 is_pending(Entry) ->
@@ -570,6 +592,16 @@ no_longer_same_class_error(ClassNameBin) ->
         ])
     ).
 
+-spec definition_saved_error(binary()) -> #beamtalk_error{}.
+definition_saved_error(ClassNameBin) ->
+    revert_state_error(
+        iolist_to_binary([
+            <<"revert: cannot undo the new definition of ">>,
+            ClassNameBin,
+            <<": a later one is saved already. Undo that with Git">>
+        ])
+    ).
+
 -spec later_edits_error(binary(), [binary()]) -> #beamtalk_error{}.
 later_edits_error(ClassNameBin, Edits) ->
     revert_state_error(
@@ -578,7 +610,7 @@ later_edits_error(ClassNameBin, Edits) ->
             ClassNameBin,
             <<"; edits made since would be lost: ">>,
             lists:join(<<", ">>, Edits),
-            <<". Undo those first">>
+            <<". Undo those first, or define the class again with what you want to keep">>
         ])
     ).
 
@@ -760,7 +792,6 @@ check_no_external_drift(SourceFile, PrevBody, ClassNameBin) ->
 retire_reverted_remove_class_entry(ClassNameBin, Entry) ->
     retire_reverted_entries(
         ClassNameBin,
-        fun beamtalk_workspace_changelog:mark_flushed/1,
         [beamtalk_workspace_changelog:entry_seq(Entry)],
         <<
             " was reinstalled, but its old removal entry could not be "
@@ -769,30 +800,31 @@ retire_reverted_remove_class_entry(ClassNameBin, Entry) ->
         >>
     ).
 
-%% Retire the ChangeLog entries `Seqs` of a revert that is already live, with
-%% `Retire`, and answer the class object. A ChangeLog write failure here must
-%% never surface as a raw crash (or, worse, leave the entries silently pending
-%% although their effect has been undone). Mirrors
-%% `beamtalk_workspace_flush:complete_flush/5`'s handling of `mark_flushed/1`:
-%% catch a `gen_server` exit (unreachable/timeout) as well as an explicit
-%% `{error, _}`, and raise a structured error either way. `Failure` completes
-%% the message `revert: <class>...`.
--spec retire_reverted_entries(
-    binary(),
-    fun(([non_neg_integer()]) -> ok | {error, term()}),
-    [non_neg_integer()],
-    binary()
-) -> term().
-retire_reverted_entries(ClassNameBin, Retire, Seqs, Failure) ->
+%% Retire the ChangeLog entries `Seqs` of a revert that is already live and answer
+%% the class object. `Failure` completes the message `revert: <class>...`.
+-spec retire_reverted_entries(binary(), [non_neg_integer()], binary()) -> term().
+retire_reverted_entries(ClassNameBin, Seqs, Failure) ->
+    case retire_entries(ClassNameBin, Seqs, Failure) of
+        ok -> class_object_for(ClassNameBin);
+        {error, Error} -> beamtalk_error:raise(Error)
+    end.
+
+%% A ChangeLog write failure here must never surface as a raw crash (or, worse,
+%% leave the entries silently pending although their effect has been undone).
+%% Mirrors `beamtalk_workspace_flush:complete_flush/5`'s handling of
+%% `mark_flushed/1`: catch a `gen_server` exit (unreachable/timeout) as well as an
+%% explicit `{error, _}`, and answer a structured error either way.
+-spec retire_entries(binary(), [non_neg_integer()], binary()) -> ok | {error, #beamtalk_error{}}.
+retire_entries(ClassNameBin, Seqs, Failure) ->
     Result =
         try
-            Retire(Seqs)
+            beamtalk_workspace_changelog:retire_entries(Seqs)
         catch
             exit:ExitReason -> {error, {changelog_unreachable, ExitReason}}
         end,
     case Result of
         ok ->
-            class_object_for(ClassNameBin);
+            ok;
         {error, Reason} ->
             ?LOG_ERROR(
                 "revert: change undone but its ChangeLog entries could not be retired",
@@ -803,9 +835,7 @@ retire_reverted_entries(ClassNameBin, Retire, Seqs, Failure) ->
                     domain => [beamtalk, runtime]
                 }
             ),
-            beamtalk_error:raise(
-                revert_state_error(iolist_to_binary([<<"revert: ">>, ClassNameBin, Failure]))
-            )
+            {error, revert_state_error(iolist_to_binary([<<"revert: ">>, ClassNameBin, Failure]))}
     end.
 
 -doc """
@@ -832,7 +862,6 @@ revert_rename_entry(ClassNameBin, Entry) ->
 retire_reverted_rename_entry(RevertedClassBin, Entry) ->
     retire_reverted_entries(
         RevertedClassBin,
-        fun beamtalk_workspace_changelog:mark_flushed/1,
         [beamtalk_workspace_changelog:entry_seq(Entry)],
         <<
             " was reverted, but its old rename entry could not be "
@@ -869,7 +898,6 @@ remove_reverted_method(ClassNameBin, SelectorAtom, Side, Entry) ->
 retire_undone_add(ClassNameBin, SelectorAtom, Seqs) ->
     retire_reverted_entries(
         ClassNameBin,
-        fun beamtalk_workspace_changelog:retire_entries/1,
         Seqs,
         iolist_to_binary([
             revert_target_suffix(SelectorAtom),
