@@ -887,10 +887,10 @@ mod tests {
     }
 
     /// Like [`diagnostics_table_ctx`], but with a non-empty
-    /// `pre_loaded_classes` — `check_unresolved_classes` only runs when
-    /// cross-file metadata is present (`semantic_analysis::mod.rs`'s
-    /// `has_cross_file_classes` gate), matching a real multi-file package
-    /// build. A single standalone file otherwise can't tell an unresolved
+    /// `pre_loaded_classes` — with the default `KnowledgeScope::ModuleOnly`,
+    /// `check_unresolved_classes` only runs when other classes are in view
+    /// (`report_unknown_names` in `analyse_full`), as in a real multi-file
+    /// package build. A single standalone file otherwise can't tell an unresolved
     /// class name apart from one defined in a sibling file it hasn't seen.
     fn diagnostics_table_ctx_with_cross_file_classes(
         table: beamtalk_package::manifest::DiagnosticsTable,
