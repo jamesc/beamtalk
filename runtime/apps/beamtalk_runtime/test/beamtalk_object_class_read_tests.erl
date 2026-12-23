@@ -266,15 +266,15 @@ module_less_class_answers_undefined_test_() ->
     with_registry(fun() ->
         {"module_safe/1", fun() ->
             beamtalk_class_registry:ensure_pg_started(),
-            {ok, Pid} = beamtalk_object_class:start_link('BT6240ModuleLess', #{
+            Class = beamtalk_test_class:start('BT6240ModuleLess', #{
                 superclass => 'Object',
                 module => undefined,
                 instance_methods => #{}
             }),
             try
-                ?assertEqual(undefined, beamtalk_object_class_read:module_safe(Pid))
+                ?assertEqual(undefined, beamtalk_object_class_read:module_safe(Class))
             after
-                gen_server:stop(Pid)
+                beamtalk_test_class:stop_graceful(Class)
             end
         end}
     end).
@@ -287,7 +287,7 @@ published_misses_test_() ->
     with_registry(fun() ->
         {"published_compiled_method/3 answers nil for unknown selectors", fun() ->
             beamtalk_class_registry:ensure_pg_started(),
-            {ok, Pid} = beamtalk_object_class:start_link('BT5369Orphan', #{
+            ClassName = beamtalk_test_class:start('BT5369Orphan', #{
                 superclass => 'BT5369MissingSuper',
                 module => bt5369_no_module,
                 instance_methods => #{bt5369Foo => #{block => fun() -> ok end, arity => 0}}
@@ -308,14 +308,15 @@ published_misses_test_() ->
                     )
                 ),
                 ?assertEqual(
-                    nil, beamtalk_object_class_read:compiled_method_safe(Pid, instance, bt5369Nope)
+                    nil,
+                    beamtalk_object_class_read:compiled_method_safe(ClassName, instance, bt5369Nope)
                 ),
                 ?assertMatch(
                     #{'__selector__' := bt5369Foo, '__defining_class__' := 'BT5369Orphan'},
-                    beamtalk_object_class_read:compiled_method_safe(Pid, instance, bt5369Foo)
+                    beamtalk_object_class_read:compiled_method_safe(ClassName, instance, bt5369Foo)
                 )
             after
-                gen_server:stop(Pid, normal, 5000)
+                beamtalk_test_class:stop_graceful(ClassName)
             end
         end}
     end).
@@ -508,10 +509,10 @@ backing_module_answers_undefined_without_a_class_test_() ->
         [
             ?_assertEqual(undefined, beamtalk_class_registry:backing_module('ReadNoSuchClass')),
             fun() ->
-                Pid = beamtalk_test_class:start('ReadBackedClass', #{
+                Class = beamtalk_test_class:start('ReadBackedClass', #{
                     superclass => none, module => read_backed_module
                 }),
-                beamtalk_test_class:with_class(Pid, fun() ->
+                beamtalk_test_class:with_class(Class, fun() ->
                     ?assertEqual(
                         read_backed_module,
                         beamtalk_class_registry:backing_module('ReadBackedClass')

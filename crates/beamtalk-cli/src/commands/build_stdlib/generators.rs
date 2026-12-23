@@ -185,15 +185,10 @@ const GENERATED_SENTINEL_TAGS_HRL_PATH: &str =
 /// tests can point `dest` at a temp file instead of risking a write into the
 /// real checked-in generated files (see AGENTS.md's "Generated files" rule).
 pub(super) fn write_generated_file_if_changed(dest: &Utf8Path, content: &str) -> Result<()> {
-    let needs_write = match fs::read_to_string(dest) {
-        Ok(existing) => existing != content,
-        Err(_) => true,
-    };
-
-    if needs_write {
-        fs::write(dest, content)
-            .into_diagnostic()
-            .wrap_err_with(|| format!("Failed to write '{dest}'"))?;
+    let wrote = beamtalk_core::build_layout::write_if_changed(dest.as_std_path(), content)
+        .into_diagnostic()
+        .wrap_err_with(|| format!("Failed to write '{dest}'"))?;
+    if wrote {
         debug!("Generated {}", dest);
     } else {
         debug!("Generated file unchanged, skipping write: {}", dest);

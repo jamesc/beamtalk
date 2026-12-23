@@ -1244,3 +1244,34 @@ fn test_tuple_arm_guard_is_limited_to_reserved_tags_of_its_size() {
         &["'beamtalk_object'", "'beamtalk_supervisor'"],
     );
 }
+
+/// A literal element of an array pattern is a test; the other element kinds
+/// that have no lowering are refused by name, at the element.
+#[test]
+fn test_match_array_pattern_literal_and_unsupported_elements() {
+    let src = |element: &str| {
+        format!("Object subclass: Foo\n  test: x =>\n    x match: [#[{element}, _] -> 1; _ -> 2]\n")
+    };
+    for literal in ["1", "-2.5", "\"a\"", "#a", "$a", "nil", "true", "#[1, #b]"] {
+        assert_compiles_through_erlc("foo", &codegen_named(&src(literal), "foo"));
+    }
+    for (element, kind) in [
+        ("{1, y}", "A tuple"),
+        ("#(1, y)", "A list"),
+        ("#{#a => y}", "A map"),
+        ("<<y:8>>", "A binary"),
+        ("Result ok: y", "A constructor"),
+    ] {
+        let source = src(element);
+        let error = codegen_error(&source).unwrap_or_else(|| panic!("{element}: no error"));
+        let crate::core_erlang::CodeGenError::UnsupportedFeature { feature, span } = &error else {
+            panic!("{element}: {error:?}");
+        };
+        assert!(
+            feature.starts_with(&format!("{kind} pattern inside an array pattern")),
+            "{element}: {feature}"
+        );
+        let start = span.expect("the error has a span").start() as usize;
+        assert!(source[start..].starts_with(element), "{element}: {start}");
+    }
+}

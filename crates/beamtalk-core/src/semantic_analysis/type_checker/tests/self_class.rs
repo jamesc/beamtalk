@@ -1148,7 +1148,7 @@ fn inherited_class_side_self_return_resolves_to_concrete_subclass() {
 typed Object subclass: AbstractMaker(E)
   class make: items :: List(E) -> Self => @primitive \"make:\"
 
-typed AbstractMaker subclass: ConcreteMaker(E)
+typed AbstractMaker(E) subclass: ConcreteMaker(E)
 ";
     let (_module, hierarchy) = parse_and_build(source);
     let send = kw1_send(class_ref("ConcreteMaker"), "make:", var("items"));

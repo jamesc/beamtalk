@@ -134,6 +134,40 @@ fn known_type_aliases_resolves_alias_from_earlier_turn() {
     );
 }
 
+/// BT-6671: an alias whose Erlang type is that of an alias declared in an
+/// earlier turn is rejected; redeclaring that alias itself is not.
+#[test]
+fn a_declaration_colliding_with_a_loaded_alias_is_an_error() {
+    let declare = |source: &str| {
+        handle_compile_expression(&Map::from([
+            (atom("command"), atom("compile_expression")),
+            (atom("source"), binary(source)),
+            (atom("module"), binary("bt@test_module")),
+            (
+                atom("known_type_aliases"),
+                Term::from(List::from(vec![binary("type MyType = Integer")])),
+            ),
+        ]))
+    };
+    let rejected = declare("type My_type = String");
+    assert_eq!(
+        response_status(&rejected).as_deref(),
+        Some("error"),
+        "resp: {rejected:?}"
+    );
+    let text = format!(
+        "{:?}",
+        response_diagnostics(&rejected).expect("diagnostics")
+    );
+    assert!(text.contains("hint"), "{text}");
+    let accepted = declare("type MyType = String");
+    assert_eq!(
+        response_status(&accepted).as_deref(),
+        Some("ok"),
+        "resp: {accepted:?}"
+    );
+}
+
 /// The `known_type_aliases` round trip (declare → `unparse_type_annotation_display`
 /// → resend as `type Name = <expansion>` → reparse) is not limited to simple
 /// singleton unions — ADR 0108 Semantics explicitly allows any `TypeAnnotation`

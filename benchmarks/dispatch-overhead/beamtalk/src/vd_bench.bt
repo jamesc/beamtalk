@@ -18,6 +18,8 @@ sealed Object subclass: VdBench
 
   class openPoint -> VdOpenPoint => VdOpenPoint x: 1 y: 2
 
+  class superPoint -> VdSuperPoint => VdSuperPoint x: 1 y: 2
+
   class counter -> VdCounter => VdCounter spawn
 
   class tuple -> Tuple => Tuple withAll: #(1, 2, 3)
@@ -102,6 +104,17 @@ sealed Object subclass: VdBench
   class selfActor: n :: Integer c: c :: VdCounter -> Integer =>
     last := 0
     n timesRepeat: [last := c viaSelf]
+    last
+
+  // === Super sends (BT-6850): a send whose method does one `super` send ===
+  class superInstance: n :: Integer p: p :: VdSuperPoint -> Integer =>
+    last := 0
+    n timesRepeat: [last := p helper]
+    last
+
+  class superClassSide: n :: Integer -> Integer =>
+    last := 0
+    n timesRepeat: [last := VdSuperMath double: 21]
     last
 
   // === Class-side sends ===

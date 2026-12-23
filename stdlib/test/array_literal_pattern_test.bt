@@ -1,0 +1,102 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6724: a literal is an element of an array pattern in a `match:` arm, and
+// matches the values it matches as a pattern of its own.
+
+TestCase subclass: ArrayLiteralPatternTest
+
+  testStringElement =>
+    f := [:v |
+      v match: [
+        #["a", _] -> 1;
+        _ -> 2
+      ]
+    ]
+    self assert: (f value: #["a", 1]) equals: 1
+    self assert: (f value: #["b", 1]) equals: 2
+    self assert: (f value: #[#a, 1]) equals: 2
+    self assert: (f value: #["a"]) equals: 2
+
+  testNumberElements =>
+    f := [:v |
+      v match: [
+        #[1, x] -> x;
+        #[-2, x] -> x + 10;
+        #[1.5, x] -> x + 20;
+        #[123456789012345678901234567890, x] -> x + 30;
+        _ -> 0
+      ]
+    ]
+    self assert: (f value: #[1, 5]) equals: 5
+    self assert: (f value: #[-2, 5]) equals: 15
+    self assert: (f value: #[1.5, 5]) equals: 25
+    self assert: (f value: #[123456789012345678901234567890, 5]) equals: 35
+    self assert: (f value: #[1.0, 5]) equals: 0
+    self assert: (f value: #["1", 5]) equals: 0
+
+  testSymbolCharacterAndNilElements =>
+    f := [:v |
+      v match: [
+        #[#ok, $a] -> "ok a";
+        #[#ok, nil] -> "ok nil";
+        #[nil, _] -> "nil";
+        _ -> "other"
+      ]
+    ]
+    self assert: (f value: #[#ok, $a]) equals: "ok a"
+    self assert: (f value: #[#ok, nil]) equals: "ok nil"
+    self assert: (f value: #[nil, 1]) equals: "nil"
+    self assert: (f value: #[#ok, $b]) equals: "other"
+    self assert: (f value: #[#error, $a]) equals: "other"
+
+  testBooleanElements =>
+    f := [:v |
+      v match: [
+        #[_ :: True, #false] -> "true false";
+        #[#true, _] -> "true";
+        _ -> "other"
+      ]
+    ]
+    self assert: (f value: #[true, false]) equals: "true false"
+    self assert: (f value: #[true, true]) equals: "true"
+    self assert: (f value: #[false, true]) equals: "other"
+
+  testNestedArrays =>
+    f := [:v |
+      v match: [
+        #[#["add", x], #[#by, 2]] -> x + 2;
+        #[#["add", x], #[#by, y]] -> x * y;
+        _ -> 0
+      ]
+    ]
+    self assert: (f value: #[#["add", 5], #[#by, 2]]) equals: 7
+    self assert: (f value: #[#["add", 5], #[#by, 3]]) equals: 15
+    self assert: (f value: #[#["sub", 5], #[#by, 3]]) equals: 0
+    self assert: (f value: #[#["add", 5], 2]) equals: 0
+
+  testLiteralAfterABindingAndBeforeAGuard =>
+    f := [:v |
+      v match: [
+        #[x, "s", x] when: [x > 1] -> x;
+        #[x, "s", _] -> 0 - x;
+        _ -> 0
+      ]
+    ]
+    self assert: (f value: #[3, "s", 3]) equals: 3
+    self assert: (f value: #[1, "s", 1]) equals: -1
+    self assert: (f value: #[3, "s", 4]) equals: -3
+    self assert: (f value: #[3, "t", 3]) equals: 0
+
+  testArmThatWritesALocal =>
+    seen := 0
+    #["a", 2] match: [
+      #["a", n] -> seen := seen + n;
+      _ -> seen := 100
+    ]
+    self assert: seen equals: 2
+    #["b", 2] match: [
+      #["a", n] -> seen := seen + n;
+      _ -> seen := 100
+    ]
+    self assert: seen equals: 100

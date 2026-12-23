@@ -9,7 +9,7 @@
 ADR 0142 Phase 1b (BT-4300), ADR 0153 Phase 3a (BT-5158): a dynamic class
 send (`beamtalk_class_dispatch:class_send/3`) to a class that nothing shadows
 runs the class method in the caller, resolved through the
-`{ClassPid, Selector}` owner memo. Class variables, in the class
+`[ClassName | Selector]` owner memo. Class variables, in the class
 or its chain, are no input. Each decline (a process-bound selector, a
 class-side extension) keeps the class
 process. An error has the same value on both paths.
@@ -53,11 +53,11 @@ class_info(Superclass, Methods) ->
 
 tag(Name) -> beamtalk_class_registry:class_object_tag(Name).
 
-send(Pid, Selector, Args) -> beamtalk_class_dispatch:class_send(Pid, Selector, Args).
+send(Receiver, Selector, Args) -> beamtalk_class_dispatch:class_send(Receiver, Selector, Args).
 
 %% The outcome of a send, comparable across paths.
-outcome(Pid, Selector) ->
-    try send(Pid, Selector, []) of
+outcome(Receiver, Selector) ->
+    try send(Receiver, Selector, []) of
         V -> {returned, V}
     catch
         Class:Reason -> {Class, strip_stacktrace(Reason)}
@@ -67,56 +67,56 @@ strip_stacktrace(#{} = Wrapped) -> maps:remove(raw_stacktrace, Wrapped);
 strip_stacktrace(Other) -> Other.
 
 with_class(Name, Superclass, Fun) ->
-    Pid = beamtalk_test_class:start(Name, class_info(Superclass, ?METHODS)),
+    Name = beamtalk_test_class:start(Name, class_info(Superclass, ?METHODS)),
     try
-        Fun(Pid)
+        Fun(Name)
     after
-        beamtalk_test_proc:stop(Pid)
+        beamtalk_test_class:stop_graceful(Name)
     end.
 
 in_caller_test_() ->
     {setup, fun setup/0, fun(_) -> ok end, [
         {"a stateless class's method runs in the caller", fun() ->
-            with_class('Bt4300Stateless', none, fun(Pid) ->
-                ?assertEqual(self(), send(Pid, testSelf, [])),
-                ?assertEqual({with_arg, 7}, send(Pid, 'testWith:', [7])),
+            with_class('Bt4300Stateless', none, fun(Receiver) ->
+                ?assertEqual(self(), send(Receiver, testSelf, [])),
+                ?assertEqual({with_arg, 7}, send(Receiver, 'testWith:', [7])),
                 %% Memoised under the class's name, with the defining
                 %% class's tag: the key of its derived flag (BT-5267).
                 ?assertMatch(
                     {owner, 'Bt4300Stateless', _, ?HELPER, 'Bt4300Stateless', ?HELPER,
                         class_testSelf, 'Bt4300Stateless class'},
-                    memo_entry(Pid, testSelf)
+                    memo_entry(Receiver, testSelf)
                 )
             end)
         end},
         {"the method receives the real class reference as ClassSelf", fun() ->
-            with_class('Bt4300ClassSelf', none, fun(Pid) ->
+            with_class('Bt4300ClassSelf', none, fun(Receiver) ->
                 ?assertEqual(
                     {?BT_CLASS_OBJECT_TAG, 'Bt4300ClassSelf'},
-                    send(Pid, testClassSelf, [])
+                    send(Receiver, testClassSelf, [])
                 )
             end)
         end},
         {"class-variable defaults no longer keep the class process (ADR 0153)", fun() ->
-            with_class('Bt5158Stateful', none, fun(Pid) ->
-                ?assertEqual(self(), send(Pid, testSelf, [])),
-                ?assertMatch({owner, 'Bt5158Stateful', _, _, _, _, _}, memo(Pid, testSelf))
+            with_class('Bt5158Stateful', none, fun(Receiver) ->
+                ?assertEqual(self(), send(Receiver, testSelf, [])),
+                ?assertMatch({owner, 'Bt5158Stateful', _, _, _, _, _}, memo(Receiver, testSelf))
             end)
         end},
         {"a subclass of a class with class-variable defaults runs in the caller", fun() ->
-            with_class('Bt5158Parent', none, fun(_ParentPid) ->
+            with_class('Bt5158Parent', none, fun(_Parent) ->
                 Child = beamtalk_test_class:start(
                     'Bt5158Child', class_info('Bt5158Parent', #{})
                 ),
                 try
                     ?assertEqual(self(), send(Child, testSelf, []))
                 after
-                    beamtalk_test_proc:stop(Child)
+                    beamtalk_test_class:stop_graceful(Child)
                 end
             end)
         end},
         {"an inherited method of a stateless chain runs in the caller", fun() ->
-            with_class('Bt4300Root', none, fun(_RootPid) ->
+            with_class('Bt4300Root', none, fun(_Root) ->
                 Leaf = beamtalk_test_class:start('Bt4300Leaf', class_info('Bt4300Root', #{})),
                 try
                     ?assertEqual(self(), send(Leaf, testSelf, [])),
@@ -126,32 +126,32 @@ in_caller_test_() ->
                         send(Leaf, testClassSelf, [])
                     )
                 after
-                    beamtalk_test_proc:stop(Leaf)
+                    beamtalk_test_class:stop_graceful(Leaf)
                 end
             end)
         end},
         {"a listed selector has no owner in the memo", fun() ->
-            with_class('Bt4300Bound', none, fun(Pid) ->
+            with_class('Bt4300Bound', none, fun(Receiver) ->
                 Fun = fun() -> self() end,
                 %% The helper does not export 'class_run:'.
-                ?assertMatch({error, _}, outcome_with(Pid, 'run:', [Fun])),
+                ?assertMatch({error, _}, outcome_with(Receiver, 'run:', [Fun])),
                 ?assertEqual(
                     decline,
-                    memo_entry(Pid, 'run:')
+                    memo_entry(Receiver, 'run:')
                 )
             end)
         end},
         {"an instance-field reflection selector a class does not define is DNU", fun() ->
-            with_class('Bt4300Reflect', none, fun(Pid) ->
+            with_class('Bt4300Reflect', none, fun(Receiver) ->
                 %% ADR 0153 decision 7 (BT-5155): a class has no fields; no
                 %% class method answers it, so the owner memo's verdict is the
                 %% `Class` chain (BT-6237: not `decline`, which is for a listed
                 %% selector) and the `Class` protocol
                 %% fallthrough refuses it.
-                ?assertBtError(does_not_understand, send(Pid, 'hasField:', [count])),
+                ?assertBtError(does_not_understand, send(Receiver, 'hasField:', [count])),
                 ?assertEqual(
                     {class_chain, 'Bt4300Reflect'},
-                    memo_entry(Pid, 'hasField:')
+                    memo_entry(Receiver, 'hasField:')
                 )
             end)
         end},
@@ -168,19 +168,19 @@ in_caller_test_() ->
     ]}.
 
 errors_match() ->
-    with_class('Bt4300Errors', none, fun(Pid) ->
+    with_class('Bt4300Errors', none, fun(Receiver) ->
         Selectors = [
             testRaise, testSignal, testDnu, testInternalUndef, testScriptExit, testNlrThrow
         ],
-        InCaller = [outcome(Pid, S) || S <- Selectors],
+        InCaller = [outcome(Receiver, S) || S <- Selectors],
         %% Listed as process-bound the selectors have no owner in the memo, so the same
         %% sends take the other route to the method, in the caller too (BT-6714).
         ok = beamtalk_test_class_row:put_facts('Bt4300Errors', #{
             process_bound_selectors => [testSelf | Selectors]
         }),
-        ?assertEqual(self(), send(Pid, testSelf, [])),
-        ?assertEqual(decline, memo(Pid, testSelf)),
-        ?assertEqual(InCaller, [outcome(Pid, S) || S <- Selectors])
+        ?assertEqual(self(), send(Receiver, testSelf, [])),
+        ?assertEqual(decline, memo(Receiver, testSelf)),
+        ?assertEqual(InCaller, [outcome(Receiver, S) || S <- Selectors])
     end).
 
 %% ADR 0153 §5 (BT-5161): a class method that is an ADR 0084 runtime fun runs
@@ -199,24 +199,24 @@ runtime_fun_test_() ->
                     'spawnAs:' => fun(_Self, _X) -> self() end,
                     'startLink:' => fun(_Self, _X) -> self() end
                 },
-                fun(Pid) ->
-                    ?assertEqual(self(), send(Pid, whereAmI, [])),
-                    ?assertEqual(self(), send(Pid, 'run:', [x])),
+                fun(Receiver) ->
+                    ?assertEqual(self(), send(Receiver, whereAmI, [])),
+                    ?assertEqual(self(), send(Receiver, 'run:', [x])),
                     %% Only `Actor`'s own `spawnAs:` has a route of its own.
-                    ?assertEqual(self(), send(Pid, 'spawnAs:', [x])),
+                    ?assertEqual(self(), send(Receiver, 'spawnAs:', [x])),
                     ?assertMatch(
                         {owner, 'Bt5161Builder', _, 'Bt5161Builder', 'Bt5161Builder', _, _},
-                        memo(Pid, whereAmI)
+                        memo(Receiver, whereAmI)
                     ),
                     %% `self` is the class's real reference.
                     ?assertMatch(
                         {{?BT_CLASS_OBJECT_TAG, 'Bt5161Builder'}, 3},
-                        send(Pid, 'echo:', [3])
+                        send(Receiver, 'echo:', [3])
                     ),
                     %% A constructor's fun runs in the class's constructor owner.
-                    Owner = send(Pid, 'startLink:', [x]),
+                    Owner = send(Receiver, 'startLink:', [x]),
                     ?assertEqual({ok, Owner}, beamtalk_constructor_owner:lookup('Bt5161Builder')),
-                    ?assertEqual(decline, memo(Pid, 'startLink:'))
+                    ?assertEqual(decline, memo(Receiver, 'startLink:'))
                 end
             )
         end},
@@ -227,18 +227,17 @@ runtime_fun_test_() ->
             Class = 'CheckedConstructor',
             Module = 'bt@checked_constructor',
             ok = beamtalk_test_class:ensure_fixture_loaded(Class, Module),
-            Pid = beamtalk_class_registry:whereis_class(Class),
-            ?assertEqual([1], send(Pid, 'new:', [[1]])),
-            ?assertMatch({owner, Class, _, Module, Class, Module, _}, memo(Pid, 'new:')),
+            ?assertEqual([1], send(Class, 'new:', [[1]])),
+            ?assertMatch({owner, Class, _, Module, Class, Module, _}, memo(Class, 'new:')),
             try
-                {ok, Pid} = beamtalk_class_builder:register(#{
+                {ok, _} = beamtalk_class_builder:register(#{
                     className => Class,
                     superclassRef => 'Object',
                     fieldSpecs => #{},
                     methodSpecs => #{},
                     classMethods => #{'new:' => fun(_Self, _Items) -> self() end}
                 }),
-                Owner = send(Pid, 'new:', [[]]),
+                Owner = send(Class, 'new:', [[]]),
                 ?assertNotEqual(self(), Owner),
                 ?assertEqual({ok, Owner}, beamtalk_constructor_owner:lookup(Class))
             after
@@ -266,16 +265,16 @@ runtime_fun_test_() ->
                 %% in-caller `self new` must not need it (the defaults come
                 %% from the metadata row, not a call that a busy class would
                 %% time out into an instance without them).
-                {Me, _} = send(Pid, make, []),
+                {Me, _} = send('Bt5161SelfNew', make, []),
                 ok = sys:suspend(Pid),
                 try
-                    {Me, Instance} = send(Pid, make, []),
+                    {Me, Instance} = send('Bt5161SelfNew', make, []),
                     ?assertEqual(7, maps:get(a, Instance))
                 after
                     sys:resume(Pid)
                 end
             after
-                beamtalk_test_class:stop(Pid)
+                beamtalk_test_class:stop('Bt5161SelfNew')
             end
         end},
         {"self new inherits a busy ClassBuilder ancestor's field defaults", fun() ->
@@ -300,7 +299,8 @@ runtime_fun_test_() ->
                     #{make => Make},
                     fun(Child) ->
                         ok = sys:suspend(Parent),
-                        ok = sys:suspend(Child),
+                        ChildPid = beamtalk_class_registry:whereis_class(Child),
+                        ok = sys:suspend(ChildPid),
                         try
                             Instance = send(Child, make, []),
                             ?assertEqual(
@@ -312,7 +312,7 @@ runtime_fun_test_() ->
                                 }
                             )
                         after
-                            sys:resume(Child),
+                            sys:resume(ChildPid),
                             sys:resume(Parent)
                         end
                     end
@@ -322,10 +322,10 @@ runtime_fun_test_() ->
             end
         end},
         {"is_module_less/1 names ClassBuilder classes only", fun() ->
-            with_builder_class('Bt5161ModuleLess', 'Object', #{}, fun(_Pid) ->
+            with_builder_class('Bt5161ModuleLess', 'Object', #{}, fun(_Receiver) ->
                 ?assert(beamtalk_class_metadata:is_module_less('Bt5161ModuleLess'))
             end),
-            with_class('Bt5161Compiled', none, fun(_Pid) ->
+            with_class('Bt5161Compiled', none, fun(_Receiver) ->
                 ?assertNot(beamtalk_class_metadata:is_module_less('Bt5161Compiled'))
             end),
             ?assertNot(beamtalk_class_metadata:is_module_less('Bt5161NoSuchClass'))
@@ -335,7 +335,7 @@ runtime_fun_test_() ->
                 'Bt5161BuilderRoot',
                 'Object',
                 #{whereAmI => fun(_Self) -> self() end},
-                fun(_RootPid) ->
+                fun(_Root) ->
                     with_builder_class(
                         'Bt5161BuilderLeaf',
                         'Bt5161BuilderRoot',
@@ -371,7 +371,7 @@ runtime_fun_test_() ->
                     end
                 )
             after
-                beamtalk_test_proc:stop(Root)
+                beamtalk_test_class:stop_graceful(Root)
             end
         end},
         {"re-registering a ClassBuilder class never hides a fun it keeps", fun() ->
@@ -379,13 +379,13 @@ runtime_fun_test_() ->
             %% so a caller looping on a selector defined before and after
             %% never sees it missing (a `does_not_understand`).
             Methods = #{whereAmI => fun(_Self) -> self() end},
-            with_builder_class('Bt5161Reregister', 'Object', Methods, fun(Pid) ->
+            with_builder_class('Bt5161Reregister', 'Object', Methods, fun(Receiver) ->
                 Self = self(),
-                Looper = spawn_link(fun() -> loop_in_caller(Pid, Self, 0) end),
+                Looper = spawn_link(fun() -> loop_in_caller(Receiver, Self, 0) end),
                 ?awaitMessage({looping, Looper}),
                 lists:foreach(
                     fun(_) ->
-                        {ok, Pid} = beamtalk_class_builder:register(#{
+                        {ok, _} = beamtalk_class_builder:register(#{
                             className => 'Bt5161Reregister',
                             superclassRef => 'Object',
                             fieldSpecs => #{},
@@ -400,7 +400,7 @@ runtime_fun_test_() ->
             end)
         end},
         {"a fun shadowing a compiled method runs in the caller; no static key binds it", fun() ->
-            with_class('Bt5161Shadow', none, fun(Pid) ->
+            with_class('Bt5161Shadow', none, fun(Receiver) ->
                 Tag = tag('Bt5161Shadow'),
                 Key = {?HELPER, class_testSelf, Tag},
                 Target = fun() ->
@@ -415,12 +415,12 @@ runtime_fun_test_() ->
                     beamtalk_class_shadow_flags:static_call_key_value(Key)
                 ),
                 ok = beamtalk_test_class_row:install_class_fun(
-                    Pid, testSelf, fun(_Self) -> {from_fun, self()} end
+                    Receiver, testSelf, fun(_Self) -> {from_fun, self()} end
                 ),
                 %% The fun answers, in the caller.
-                ?assertEqual({from_fun, self()}, send(Pid, testSelf, [])),
+                ?assertEqual({from_fun, self()}, send(Receiver, testSelf, [])),
                 ?assertMatch(
-                    {owner, 'Bt5161Shadow', _, _, 'Bt5161Shadow', _, _}, memo(Pid, testSelf)
+                    {owner, 'Bt5161Shadow', _, _, 'Bt5161Shadow', _, _}, memo(Receiver, testSelf)
                 ),
                 %% The install erased the key, and none may bind the
                 %% compiled function while the fun shadows it.
@@ -429,18 +429,18 @@ runtime_fun_test_() ->
                 ?assertEqual(false, beamtalk_class_shadow_flags:static_call_key_value(Key)),
                 ?assertNot(beamtalk_class_shadow_flags:direct_call_ok(Tag, 'Bt5161Shadow')),
                 %% Removing the fun brings the compiled method back.
-                removed = beamtalk_object_class:remove_class_method(Pid, testSelf),
-                ?assertEqual(self(), send(Pid, testSelf, [])),
+                removed = beamtalk_object_class:remove_class_method(Receiver, testSelf),
+                ?assertEqual(self(), send(Receiver, testSelf, [])),
                 ?assertMatch({?BT_CLASS_OBJECT_TAG, _}, Target())
             end)
         end},
         {"a fun installed while a caller loops is seen once installed, in the caller", fun() ->
-            with_class('Bt5161Loop', none, fun(Pid) ->
+            with_class('Bt5161Loop', none, fun(Receiver) ->
                 Self = self(),
-                Looper = spawn_link(fun() -> loop_until_fun(Pid, Self, 0) end),
+                Looper = spawn_link(fun() -> loop_until_fun(Receiver, Self, 0) end),
                 ?awaitMessage({looping, Looper}),
                 ok = beamtalk_test_class_row:install_class_fun(
-                    Pid, testSelf, fun(_Self) -> {from_fun, self()} end
+                    Receiver, testSelf, fun(_Self) -> {from_fun, self()} end
                 ),
                 %% Every send after the first that saw the fun sees it too,
                 %% and runs in the looping process.
@@ -451,36 +451,36 @@ runtime_fun_test_() ->
 
 %% Send `testSelf` until the fun answers, then 99 more, each of which must be
 %% the fun run in this process. Reports how many fun answers it saw.
-loop_until_fun(Pid, Parent, 0) ->
+loop_until_fun(Receiver, Parent, 0) ->
     Me = self(),
-    case send(Pid, testSelf, []) of
+    case send(Receiver, testSelf, []) of
         Me ->
             Parent ! {looping, Me},
-            spin_until_fun(Pid, Parent);
+            spin_until_fun(Receiver, Parent);
         Other ->
             exit({unexpected, Other})
     end.
 
-spin_until_fun(Pid, Parent) ->
+spin_until_fun(Receiver, Parent) ->
     Me = self(),
-    case send(Pid, testSelf, []) of
-        Me -> spin_until_fun(Pid, Parent);
-        {from_fun, Runner} -> after_fun(Pid, Parent, Runner, 1);
+    case send(Receiver, testSelf, []) of
+        Me -> spin_until_fun(Receiver, Parent);
+        {from_fun, Runner} -> after_fun(Receiver, Parent, Runner, 1);
         Other -> exit({unexpected, Other})
     end.
 
-after_fun(_Pid, Parent, Runner, 100) ->
+after_fun(_Receiver, Parent, Runner, 100) ->
     Parent ! {saw_fun, Runner, self(), 100};
-after_fun(Pid, Parent, Runner, N) ->
-    case send(Pid, testSelf, []) of
-        {from_fun, Runner} -> after_fun(Pid, Parent, Runner, N + 1);
+after_fun(Receiver, Parent, Runner, N) ->
+    case send(Receiver, testSelf, []) of
+        {from_fun, Runner} -> after_fun(Receiver, Parent, Runner, N + 1);
         Other -> exit({unexpected, Other})
     end.
 
 %% Send `whereAmI` until told to stop; every answer must be this process.
-loop_in_caller(Pid, Parent, N) ->
+loop_in_caller(Receiver, Parent, N) ->
     Me = self(),
-    case send(Pid, whereAmI, []) of
+    case send(Receiver, whereAmI, []) of
         Me -> ok;
         Other -> exit({unexpected, Other})
     end,
@@ -490,18 +490,18 @@ loop_in_caller(Pid, Parent, N) ->
     end,
     receive
         stop -> Parent ! {stopped, Me}
-    after 0 -> loop_in_caller(Pid, Parent, N + 1)
+    after 0 -> loop_in_caller(Receiver, Parent, N + 1)
     end.
 
 %% Register a module-less class through `ClassBuilder`'s backing
 %% (`beamtalk_class_builder:register/1`) with `ClassMethods` as its runtime
-%% class-method funs, run `Fun(Pid)`, and remove it.
+%% class-method funs, run `Fun(Name)`, and remove it.
 with_builder_class(Name, Superclass, ClassMethods, Fun) ->
     with_builder_class_fields(Name, Superclass, #{}, ClassMethods, Fun).
 
 %% `with_builder_class/4` with `Fields` as the class's field defaults.
 with_builder_class_fields(Name, Superclass, Fields, ClassMethods, Fun) ->
-    {ok, Pid} = beamtalk_class_builder:register(#{
+    {ok, _} = beamtalk_class_builder:register(#{
         className => Name,
         superclassRef => Superclass,
         fieldSpecs => Fields,
@@ -509,9 +509,9 @@ with_builder_class_fields(Name, Superclass, Fields, ClassMethods, Fun) ->
         classMethods => ClassMethods
     }),
     try
-        Fun(Pid)
+        Fun(Name)
     after
-        beamtalk_test_class:stop(Pid)
+        beamtalk_test_class:stop(Name)
     end.
 
 %% Waits until `Base`'s metadata row is gone (a stand-in install's wait).
@@ -520,8 +520,8 @@ wait_until_row_gone(Base) ->
         beamtalk_class_metadata:lookup_superclass(Base) =:= not_found
     end).
 
-outcome_with(Pid, Selector, Args) ->
-    try send(Pid, Selector, Args) of
+outcome_with(Receiver, Selector, Args) ->
+    try send(Receiver, Selector, Args) of
         V -> {returned, V}
     catch
         Class:Reason -> {Class, Reason}
@@ -533,17 +533,17 @@ outcome_with(Pid, Selector, Args) ->
 static_guard_test_() ->
     {setup, fun setup/0, fun(_) -> ok end, [
         {"the guard holds whatever an ancestor's class-variable defaults", fun() ->
-            with_class('Bt4301Root', none, fun(_RootPid) ->
+            with_class('Bt4301Root', none, fun(_Root) ->
                 Leaf = beamtalk_test_class:start('Bt4301Leaf', class_info('Bt4301Root', #{})),
                 try
                     ?assert(
                         beamtalk_class_shadow_flags:direct_call_ok(tag('Bt4301Leaf'), 'Bt4301Leaf')
                     )
                 after
-                    beamtalk_test_proc:stop(Leaf)
+                    beamtalk_test_class:stop_graceful(Leaf)
                 end
             end),
-            with_class('Bt4301StatefulRoot', none, fun(_RootPid) ->
+            with_class('Bt4301StatefulRoot', none, fun(_Root) ->
                 Leaf = beamtalk_test_class:start(
                     'Bt4301StatefulLeaf', class_info('Bt4301StatefulRoot', #{})
                 ),
@@ -554,13 +554,13 @@ static_guard_test_() ->
                         )
                     )
                 after
-                    beamtalk_test_proc:stop(Leaf)
+                    beamtalk_test_class:stop_graceful(Leaf)
                 end
             end)
         end},
         {"re-parenting erases the descendant's derived flag (BT-4134)", fun() ->
-            with_class('Bt4301ReparentPlain', none, fun(_PlainPid) ->
-                with_class('Bt4301ReparentStateful', none, fun(_StatefulPid) ->
+            with_class('Bt4301ReparentPlain', none, fun(_Plain) ->
+                with_class('Bt4301ReparentStateful', none, fun(_Stateful) ->
                     Leaf = beamtalk_test_class:start(
                         'Bt4301ReparentLeaf', class_info('Bt4301ReparentPlain', #{})
                     ),
@@ -583,7 +583,7 @@ static_guard_test_() ->
                         ),
                         ?assertEqual(self(), send(Leaf, testSelf, []))
                     after
-                        beamtalk_test_proc:stop(Leaf)
+                        beamtalk_test_class:stop_graceful(Leaf)
                     end
                 end)
             end)
@@ -617,15 +617,14 @@ static_guard_test_() ->
                 class_methods => ?METHODS,
                 meta => #{direct_class_methods => #{testSelf => class_testSelf}}
             },
-            {ok, Pid} = beamtalk_object_class:start_link('Bt4301Legacy', ClassInfo),
-            unlink(Pid),
+            Receiver = beamtalk_test_class:start('Bt4301Legacy', ClassInfo),
             try
-                ?assertEqual(self(), send(Pid, testSelf, [])),
+                ?assertEqual(self(), send(Receiver, testSelf, [])),
                 ?assertEqual(
-                    {?BT_CLASS_OBJECT_TAG, 'Bt4301Legacy'}, send(Pid, testClassSelf, [])
+                    {?BT_CLASS_OBJECT_TAG, 'Bt4301Legacy'}, send(Receiver, testClassSelf, [])
                 )
             after
-                beamtalk_test_proc:stop(Pid)
+                beamtalk_test_class:stop_graceful(Receiver)
             end
         end}
     ]}.
@@ -734,22 +733,22 @@ invalidation_test_() ->
 owner_memo_invalidation_test_() ->
     {setup, fun setup/0, fun(_) -> ok end, [
         {"a redefinition that removes the selector retires the owner", fun() ->
-            with_class('Bt4771Redefine', none, fun(Pid) ->
-                ?assertEqual(self(), send(Pid, testSelf, [])),
-                ?assertMatch({owner, _, _, _, _, _, _}, memo(Pid, testSelf)),
+            with_class('Bt4771Redefine', none, fun(Receiver) ->
+                ?assertEqual(self(), send(Receiver, testSelf, [])),
+                ?assertMatch({owner, _, _, _, _, _, _}, memo(Receiver, testSelf)),
                 {ok, _} = beamtalk_object_class:update_class('Bt4771Redefine', #{
                     module => ?HELPER, class_methods => #{}, meta => ?META
                 }),
                 %% The selector is gone: the memo must not run it in the
                 %% caller as if it were still defined.
-                ?assertNotMatch({owner, _, _, _, _, _, _}, memo(Pid, testSelf)),
-                ?assertMatch({error, _}, outcome(Pid, testSelf)),
-                ?assertNotMatch({owner, _, _, _, _, _, _}, memo(Pid, testSelf)),
+                ?assertNotMatch({owner, _, _, _, _, _, _}, memo(Receiver, testSelf)),
+                ?assertMatch({error, _}, outcome(Receiver, testSelf)),
+                ?assertNotMatch({owner, _, _, _, _, _, _}, memo(Receiver, testSelf)),
                 {ok, _} = beamtalk_object_class:update_class('Bt4771Redefine', #{
                     module => ?HELPER, class_methods => ?METHODS, meta => ?META
                 }),
-                ?assertEqual(self(), send(Pid, testSelf, [])),
-                ?assertMatch({owner, _, _, _, _, _, _}, memo(Pid, testSelf))
+                ?assertEqual(self(), send(Receiver, testSelf, [])),
+                ?assertMatch({owner, _, _, _, _, _, _}, memo(Receiver, testSelf))
             end)
         end}
     ]}.
@@ -762,10 +761,16 @@ owner_memo_invalidation_test_() ->
 class_in_variable_test_() ->
     {setup, fun setup/0, fun(_) -> ok end, [
         {"a send reads only the generation and the defining class's derived flag", fun() ->
-            with_class('Bt5267ReadsRoot', none, fun(RootPid) ->
+            with_class('Bt5267ReadsRoot', none, fun(Root) ->
                 Leaf = beamtalk_test_class:start(
                     'Bt5267ReadsLeaf', class_info('Bt5267ReadsRoot', #{})
                 ),
+                %% By pid: a send by name looks the class up as well, until BT-6714 removes
+                %% the class process.
+                [RootPid, LeafPid] = [
+                    beamtalk_class_registry:whereis_class(C)
+                 || C <- [Root, Leaf]
+                ],
                 try
                     %% BT-6629: the memo generation, one key (the retired counter was
                     %% a second read, then `atomics:get/2`).
@@ -778,12 +783,12 @@ class_in_variable_test_() ->
                     %% Inherited method: the definer's flag, not the receiver's.
                     ?assertEqual(
                         [Generation, tag('Bt5267ReadsRoot')],
-                        persistent_term_reads(fun() -> send(Leaf, testSelf, []) end)
+                        persistent_term_reads(fun() -> send(LeafPid, testSelf, []) end)
                     ),
                     %% A shadowed definer: the derived flag misses, readiness and
                     %% the raw flag are read once each, then the fun store.
                     ok = beamtalk_test_class_row:install_class_fun(
-                        RootPid, testSelf, fun(_Self) -> from_fun end
+                        Root, testSelf, fun(_Self) -> from_fun end
                     ),
                     ?assertEqual(
                         [
@@ -792,15 +797,15 @@ class_in_variable_test_() ->
                             beamtalk_class_shadow_ready,
                             {beamtalk_class_shadow, runtime_fun, 'Bt5267ReadsRoot'}
                         ],
-                        persistent_term_reads(fun() -> from_fun = send(Leaf, testSelf, []) end)
+                        persistent_term_reads(fun() -> from_fun = send(LeafPid, testSelf, []) end)
                     )
                 after
-                    beamtalk_test_proc:stop(Leaf)
+                    beamtalk_test_class:stop_graceful(Leaf)
                 end
             end)
         end},
         {"an ancestor's runtime fun shadows an inherited method between two sends", fun() ->
-            with_class('Bt5267ShadowRoot', none, fun(RootPid) ->
+            with_class('Bt5267ShadowRoot', none, fun(Root) ->
                 Leaf = beamtalk_test_class:start(
                     'Bt5267ShadowLeaf', class_info('Bt5267ShadowRoot', #{})
                 ),
@@ -812,35 +817,35 @@ class_in_variable_test_() ->
                         )
                     ),
                     ok = beamtalk_test_class_row:install_class_fun(
-                        RootPid, testSelf, fun(_Self) -> {from_fun, self()} end
+                        Root, testSelf, fun(_Self) -> {from_fun, self()} end
                     ),
                     ?assertEqual({from_fun, self()}, send(Leaf, testSelf, [])),
-                    ?assertEqual({from_fun, self()}, send(RootPid, testSelf, []))
+                    ?assertEqual({from_fun, self()}, send(Root, testSelf, []))
                 after
-                    beamtalk_test_proc:stop(Leaf)
+                    beamtalk_test_class:stop_graceful(Leaf)
                 end
             end)
         end},
         {"removeSelector: of a class-side fun takes effect between two sends", fun() ->
-            with_class('Bt5267RemoveRoot', none, fun(RootPid) ->
+            with_class('Bt5267RemoveRoot', none, fun(Root) ->
                 Leaf = beamtalk_test_class:start(
                     'Bt5267RemoveLeaf', class_info('Bt5267RemoveRoot', #{})
                 ),
                 try
                     ok = beamtalk_test_class_row:install_class_fun(
-                        RootPid, testSelf, fun(_Self) -> {from_fun, self()} end
+                        Root, testSelf, fun(_Self) -> {from_fun, self()} end
                     ),
                     ?assertEqual({from_fun, self()}, send(Leaf, testSelf, [])),
                     %% `BtRoot class removeSelector: #testSelf`.
                     Metaclass = beamtalk_class_object:new_meta(
-                        beamtalk_object_class_read:class_name_safe(RootPid)
+                        beamtalk_object_class_read:class_name_safe(Root)
                     ),
                     _ = beamtalk_class_refactor:classRemoveSelector(Metaclass, testSelf),
                     %% The compiled method is back, on the derived-flag route.
                     ?assertEqual(self(), send(Leaf, testSelf, [])),
-                    ?assertEqual(self(), send(RootPid, testSelf, []))
+                    ?assertEqual(self(), send(Root, testSelf, []))
                 after
-                    beamtalk_test_proc:stop(Leaf)
+                    beamtalk_test_class:stop_graceful(Leaf)
                 end
             end)
         end},
@@ -848,7 +853,7 @@ class_in_variable_test_() ->
             Module = bt5267_reload_mod,
             ok = load_versioned_module(Module, v1),
             try
-                RootPid = beamtalk_test_class:start('Bt5267ReloadRoot', #{
+                Root = beamtalk_test_class:start('Bt5267ReloadRoot', #{
                     superclass => none,
                     module => Module,
                     class_methods => #{testSelf => #{arity => 0}},
@@ -860,7 +865,7 @@ class_in_variable_test_() ->
                     ),
                     try
                         ?assertEqual(v1, send(Leaf, testSelf, [])),
-                        ?assertEqual(v1, send(RootPid, testSelf, [])),
+                        ?assertEqual(v1, send(Root, testSelf, [])),
                         %% A recompile: new code, then the `-on_load` registration.
                         ok = load_versioned_module(Module, v2),
                         {ok, _} = beamtalk_object_class:update_class('Bt5267ReloadRoot', #{
@@ -869,12 +874,12 @@ class_in_variable_test_() ->
                             meta => ?META
                         }),
                         ?assertEqual(v2, send(Leaf, testSelf, [])),
-                        ?assertEqual(v2, send(RootPid, testSelf, []))
+                        ?assertEqual(v2, send(Root, testSelf, []))
                     after
-                        beamtalk_test_proc:stop(Leaf)
+                        beamtalk_test_class:stop_graceful(Leaf)
                     end
                 after
-                    beamtalk_test_proc:stop(RootPid)
+                    beamtalk_test_class:stop_graceful(Root)
                 end
             after
                 _ = code:purge(Module),
@@ -935,13 +940,12 @@ load_versioned_module(Module, Version) ->
 
 %% The memo entry for a selector, without computing one: the owner (its
 %% defining class's tag dropped), `decline` or `miss`.
-memo(Pid, Selector) ->
-    case memo_entry(Pid, Selector) of
+memo(Class, Selector) ->
+    case memo_entry(Class, Selector) of
         {owner, C, T, M, DC, DM, F, _DefiningTag} -> {owner, C, T, M, DC, DM, F};
         Other -> Other
     end.
 
-%% The memo is keyed by the name of the class, here the one at `Pid`.
-memo_entry(Pid, Selector) ->
-    {ok, ClassName} = beamtalk_class_registry:class_name_for_pid(Pid),
-    beamtalk_class_derived_cache:fetch([ClassName | Selector], fun() -> {nocache, miss} end).
+%% The memo is keyed by the name of the class, here `Receiver`.
+memo_entry(Class, Selector) ->
+    beamtalk_class_derived_cache:fetch([Class | Selector], fun() -> {nocache, miss} end).

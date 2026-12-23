@@ -329,3 +329,7 @@
             (tuple_size(R) =:= 3 andalso element(1, R) =:= registered andalso
                 is_atom(element(2, R)) andalso is_atom(element(3, R)))))
 ).
+
+%% Guard: the instances of `Class` are tagged maps, but their entries are how the
+%% runtime keeps the elements, not fields. Reflection shows and changes none of them.
+-define(HAS_PRIVATE_FORM(Class), (Class =:= 'Set' orelse Class =:= 'Array')).
