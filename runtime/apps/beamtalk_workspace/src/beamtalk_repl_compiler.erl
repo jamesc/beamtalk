@@ -1001,14 +1001,25 @@ ErrorStyle controls error wrapping:
 """.
 -spec wrap_compiler_errors(fun(() -> term()), direct | wrapped) -> term().
 wrap_compiler_errors(Fun, ErrorStyle) ->
+    wrap_compiler_errors(Fun, ErrorStyle, fun beamtalk_workspace_compiler:restart/0).
+
+%% Without a compiler, `Restart' is asked for one and `Fun' runs once more.
+wrap_compiler_errors(Fun, ErrorStyle, Restart) ->
     try
         Fun()
     catch
         exit:{noproc, _} ->
-            wrap_error(
-                <<"Compiler not available. Ensure beamtalk_compiler application is started.">>,
-                ErrorStyle
-            );
+            case Restart() of
+                ok ->
+                    wrap_compiler_errors(Fun, ErrorStyle, fun() -> none end);
+                {error, Error} ->
+                    wrap_error(beamtalk_error:format_safe(Error), ErrorStyle);
+                none ->
+                    wrap_error(
+                        <<"Compiler not available. Ensure beamtalk_compiler application is started.">>,
+                        ErrorStyle
+                    )
+            end;
         exit:{timeout, _} ->
             wrap_error(<<"Compilation timed out.">>, ErrorStyle);
         exit:{Reason, _} ->

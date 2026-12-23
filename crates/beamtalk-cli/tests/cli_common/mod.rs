@@ -658,6 +658,17 @@ pub fn mise_dirs_of_real_home() -> Vec<(&'static str, std::ffi::OsString)> {
     .collect()
 }
 
+#[allow(dead_code)] // some test binaries don't call every helper
+pub fn write_run_fixture(project: &std::path::Path, name: &str, source: &str) {
+    std::fs::write(
+        project.join(format!("src/{name}.bt")),
+        format!(
+            "// Copyright 2026 James Casey\n// SPDX-License-Identifier: Apache-2.0\n\n{source}"
+        ),
+    )
+    .unwrap();
+}
+
 /// Stops the fixture project's workspace (or the named one) on drop, so a
 /// failed assertion in the test body doesn't leak a detached BEAM node
 /// between test runs.
@@ -713,4 +724,18 @@ impl Drop for PrivateEpmd {
         }
         eprintln!("warning: the test's epmd on port {} did not stop", self.0);
     }
+}
+
+/// The `bin` directory of the Erlang/OTP on `PATH`, which holds Erlang's own
+/// programs only (`PATH` may reach them through a directory that also holds
+/// `beamtalk`, or through a version manager's shims).
+#[allow(dead_code)] // some test binaries don't call every helper
+pub fn erlang_bin() -> PathBuf {
+    let output = std::process::Command::new("erl")
+        .args(["-noshell", "-eval"])
+        .arg("io:put_chars(code:root_dir()), halt().")
+        .output()
+        .expect("run erl");
+    assert!(output.status.success(), "erl failed: {output:?}");
+    Path::new(String::from_utf8_lossy(&output.stdout).trim()).join("bin")
 }

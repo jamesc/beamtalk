@@ -16,7 +16,7 @@ use crate::cli_common::{self, manifest, write_files};
 
 use predicates::prelude::PredicateBooleanExt as _;
 use predicates::str::contains;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Output;
 
 /// `dir` as a git repository with one commit; returns its `file://` URL.
@@ -34,19 +34,6 @@ fn build_command(project: &Path) -> assert_cmd::Command {
     cmd
 }
 
-/// The `bin` directory of the Erlang/OTP on `PATH`, which holds Erlang's own
-/// programs only (`PATH` may reach them through a directory that also holds
-/// `beamtalk`, or through a version manager's shims).
-pub(crate) fn erlang_bin() -> PathBuf {
-    let output = std::process::Command::new("erl")
-        .args(["-noshell", "-eval"])
-        .arg("io:put_chars(code:root_dir()), halt().")
-        .output()
-        .expect("run erl");
-    assert!(output.status.success(), "erl failed: {output:?}");
-    Path::new(String::from_utf8_lossy(&output.stdout).trim()).join("bin")
-}
-
 /// Copy `project`'s escript to an empty directory and run it there with only
 /// Erlang and the system's own programs on `PATH`, and no variable that leads
 /// to a Beamtalk install.
@@ -59,7 +46,10 @@ pub(crate) fn run_escript(project: &Path, args: &[&str]) -> Output {
         .args(args)
         .current_dir(away.path())
         .env_clear()
-        .env("PATH", format!("{}:/usr/bin:/bin", erlang_bin().display()))
+        .env(
+            "PATH",
+            format!("{}:/usr/bin:/bin", cli_common::erlang_bin().display()),
+        )
         .env("HOME", away.path())
         .output()
         .expect("run the escript")
