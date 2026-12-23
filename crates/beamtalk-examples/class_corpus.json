@@ -9567,12 +9567,12 @@
       {
         "selector": "cancel",
         "signature": "cancel",
-        "doc": "Cancel this timer. Returns true if the timer was active, false if already done.\nFor a one-shot timer, true means it had not fired yet; a repeating timer\nstops. A message timer's message sent just before `cancel` may still be\nin the target's mailbox, so tag messages with a `Reference new`\n(`{#tick, ref}`) when a stale one matters.\n\n## Examples\n```beamtalk\nt := Timer after: 10000 do: [Transcript showCr: \"never\"]\nt cancel    // => true\nt cancel    // => false\n```"
+        "doc": "Cancel this timer. Answers true if this stopped a firing that had not\nstarted, false if there was nothing left to stop. A repeating timer\ncancelled while its block runs answers true: the block finishes and does\nnot run again. A one-shot whose block has started answers false.\n\nA message timer's message sent just before `cancel` may still be in the\ntarget's mailbox, so tag messages with a `Reference new` (`{#tick, ref}`)\nwhen a stale one matters.\n\n## Examples\n```beamtalk\nt := Timer after: 10000 do: [Transcript showCr: \"never\"]\nt cancel    // => true\nt cancel    // => false\n```"
       },
       {
         "selector": "isActive",
         "signature": "isActive",
-        "doc": "True if this timer is still scheduled to fire.\n\n## Examples\n```beamtalk\nt := Timer after: 10000 do: [Transcript showCr: \"never\"]\nt isActive    // => true\nt cancel      // => true\nt isActive    // => false\n```"
+        "doc": "True if this timer is still scheduled to fire, or is running its block.\nFalse once cancelled, also while a last tick is still running.\n\n## Examples\n```beamtalk\nt := Timer after: 10000 do: [Transcript showCr: \"never\"]\nt isActive    // => true\nt cancel      // => true\nt isActive    // => false\n```"
       },
       {
         "selector": "printString",

@@ -257,6 +257,107 @@ every_timer_dies_when_caller_dies_test() ->
     wait_for_exit(maps:get(pid, T), 1000).
 
 %%% ============================================================================
+%%% cancel/1 while the block runs (BT-7029)
+%%% ============================================================================
+
+%% A block that reports the process it runs in, then waits to be released.
+gated_block(Test) ->
+    fun() ->
+        Test ! {running, self()},
+        receive
+            release -> Test ! finished
+        end
+    end.
+
+cancel_during_a_tick_stops_further_ticks_test() ->
+    T = beamtalk_timer:every(1, gated_block(self())),
+    ?awaitMessage({running, Runner}, 1000),
+    ?assert(beamtalk_timer:cancel(T)),
+    ?assertNot(beamtalk_timer:'isActive'(T)),
+    ?assertNot(beamtalk_timer:cancel(T)),
+    Runner ! release,
+    ?awaitMessage(finished, 1000),
+    wait_for_exit(maps:get(pid, T), 1000),
+    wait_for_exit(Runner, 1000).
+
+cancel_during_a_one_shot_block_returns_false_test() ->
+    T = beamtalk_timer:'after'(1, gated_block(self())),
+    ?awaitMessage({running, Runner}, 1000),
+    ?assertNot(beamtalk_timer:cancel(T)),
+    ?assert(beamtalk_timer:'isActive'(T)),
+    Runner ! release,
+    ?awaitMessage(finished, 1000),
+    wait_for_exit(maps:get(pid, T), 1000).
+
+cancel_of_a_held_up_timer_answers_what_happens_test() ->
+    T = beamtalk_timer:'after'(60000, fun() -> ok end),
+    Pid = maps:get(pid, T),
+    true = erlang:suspend_process(Pid),
+    Test = self(),
+    _ = spawn_link(fun() -> Test ! {answer, beamtalk_timer:cancel(T)} end),
+    beamtalk_test_wait:until(fun() ->
+        process_info(Pid, message_queue_len) =:= {message_queue_len, 1}
+    end),
+    true = erlang:resume_process(Pid),
+    ?awaitMessage({answer, true}, 1000),
+    wait_for_exit(Pid, 1000).
+
+cancel_between_ticks_ends_the_block_process_test() ->
+    Test = self(),
+    T = beamtalk_timer:every(100, fun() -> Test ! {tick_in, self()} end),
+    ?awaitMessage({tick_in, Runner}, 1000),
+    %% It monitors the timer once it waits for the next tick.
+    beamtalk_test_wait:until(fun() ->
+        process_info(Runner, monitors) =:= {monitors, [{process, maps:get(pid, T)}]}
+    end),
+    ?assert(beamtalk_timer:cancel(T)),
+    wait_for_exit(Runner, 1000).
+
+a_fired_one_shot_leaves_no_process_test() ->
+    Test = self(),
+    T = beamtalk_timer:'after'(1, fun() -> Test ! {ran_in, self()} end),
+    ?awaitMessage({ran_in, Runner}, 1000),
+    wait_for_exit(maps:get(pid, T), 1000),
+    wait_for_exit(Runner, 1000).
+
+a_block_can_cancel_its_own_timer_test() ->
+    Test = self(),
+    Block = fun() ->
+        receive
+            {timer, T} -> Test ! {cancelled, beamtalk_timer:cancel(T)}
+        end
+    end,
+    T = beamtalk_timer:every(1, Block),
+    beamtalk_test_wait:until(fun() ->
+        process_info(maps:get(pid, T), links) =/= {links, [self()]}
+    end),
+    {links, Links} = process_info(maps:get(pid, T), links),
+    [Runner] = Links -- [self()],
+    Runner ! {timer, T},
+    ?awaitMessage({cancelled, true}, 1000),
+    wait_for_exit(maps:get(pid, T), 1000).
+
+every_tick_runs_in_the_same_process_test() ->
+    Test = self(),
+    T = beamtalk_timer:every(1, fun() -> Test ! {tick_in, self()} end),
+    ?awaitMessage({tick_in, First}, 1000),
+    ?awaitMessage({tick_in, Second}, 1000),
+    ?assertEqual(First, Second),
+    beamtalk_timer:cancel(T).
+
+a_running_block_dies_with_the_caller_test() ->
+    Test = self(),
+    Wrapper = spawn(fun() ->
+        _ = beamtalk_timer:'after'(1, gated_block(Test)),
+        receive
+            stop -> exit(shutdown)
+        end
+    end),
+    ?awaitMessage({running, Runner}, 1000),
+    Wrapper ! stop,
+    wait_for_exit(Runner, 1000).
+
+%%% ============================================================================
 %%% send:to:after: / send:to:every: — message timers (BT-4048)
 %%% ============================================================================
 

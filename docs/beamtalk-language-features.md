@@ -5012,12 +5012,16 @@ Actor subclass: Ticker
   getValue => self.count
 ```
 
-A timer block runs in the timer's process, away from the actor (ADR 0137): a
+A timer block runs in a process of the timer's own, away from the actor (ADR 0137): a
 field read there sees the value from when the block was made, a field write
 raises `actor_state_unreachable`, and a self-send is an ordinary message to
 the actor. Prefer the `!` cast: a synchronous `self tick` from the timer
-works, but it blocks the timer until the actor answers, and it deadlocks if
-the actor is ever waiting on that timer.
+works, but it delays the timer's next tick until the actor answers.
+
+`cancel` never waits for a block: it answers `true` if it stopped a firing that
+had not started, `false` if there was nothing left to stop. A repeating timer
+cancelled while its block runs answers `true`, and the block finishes but does
+not run again.
 
 No `state:` for the timer reference, no `terminate:` cleanup needed — the link handles it.
 
