@@ -21,10 +21,13 @@ def replace_function(text, name, arity, new):
 
 
 def thin_value(text, module, cls):
-    text = replace_function(
+    # Only a checked `new/1` has the unchecked twin (BT-6058), which stays. The others
+    # raise or answer their argument, and keep their bodies.
+    if "'__new_unchecked'/1" not in text.split("\n", 1)[0]:
+        return text
+    return replace_function(
         text, "new", 1,
         f"fun (Args) -> call 'ctor_proto':'new_with'('{cls}', 'new:', apply 'new'/0 (), Args)")
-    return replace_function(text, "__new_unchecked", 1, None)
 
 
 def thin_actor(text, module, cls):

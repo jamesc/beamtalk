@@ -7,7 +7,7 @@
 -export([
     basicNew/1, basicNew/2,
     new_with/4,
-    spawn_instance/2, spawn_instance/3,
+    spawn_instance/2, spawn_instance/3, spawn_instance/4,
     no_new/2
 ]).
 
@@ -41,6 +41,14 @@ spawn_instance(Class, Module, Args) when is_map(Args) ->
         {ok, Pid} -> {beamtalk_object, Class, Module, Pid};
         {error, Reason} -> erlang:error({instantiation_error, Class, Reason})
     end.
+
+spawn_instance(Class, Module, Args, monitored) when is_map(Args) ->
+    monitored(Class, Module, beamtalk_actor:safe_spawn_monitored(Module, Args));
+spawn_instance(Class, Module, Args, monitored_async) when is_map(Args) ->
+    monitored(Class, Module, beamtalk_actor:safe_spawn_monitored_async(Module, Args)).
+
+monitored(Class, Module, {ok, {Pid, Ref}}) -> {{beamtalk_object, Class, Module, Pid}, Ref};
+monitored(Class, _Module, {error, Reason}) -> erlang:error({instantiation_error, Class, Reason}).
 
 no_new(Class, Selector) -> erlang:error({instantiation_error, Class, Selector}).
 

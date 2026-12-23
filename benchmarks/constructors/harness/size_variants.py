@@ -21,7 +21,7 @@ for path in sorted(today.glob("*.core")):
     if actor:
         small, removed = thin_actor(text, module, module), [(n, a) for n, _ in SPAWN for a in (0, 1)] + [("new", 0), ("new", 1)]
     else:
-        small, removed = thin_value(text, module, module), [("new", 1)]
+        small, removed = thin_value(text, module, module), [("new", 1), ("__new_unchecked", 1)]
     (thin / path.name).write_text(small)
     for name, arity in removed:
         small = replace_function(small, name, arity, None)

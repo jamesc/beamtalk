@@ -56,7 +56,7 @@ Value subclass: InstNew
 
 - **Hot code loading always works, in a release too.** This is the owner's rule, not something to trade.
 - **A send to a known class must not get slower.**
-- **`Value` seals `new` and `new:`**, and a plain `Object` class cannot be instantiated (ADR 0129 §6). A class that defines its own `new` makes its instance another way, as `Announcer` does. The compiler refuses both an override in a subclass and an extension (`Cannot override sealed method`). So no user class needs both its own `new` and an allocator. This decides the design below. The few standard-library classes below `Value` that define their own `new:` (`List`, `Set`, `Tuple`, `Array`) make native values and are not affected.
+- **`Value` seals `new` and `new:`**, and a plain `Object` class cannot be instantiated (ADR 0129 §6). A class that defines its own `new` makes its instance another way, as `Announcer` does. The compiler refuses both an override in a subclass and an extension (`Cannot override sealed method`). So no user class needs both its own `new` and an allocator. This decides the design below. The seal holds for user code; the standard library may break it, and these classes below `Value` do: `List`, `Set`, `Tuple`, `Array`, `Queue` and `Random` make native values, and `Arbitrary`, `DateTime`, `Duration`, `Regex`, `Uuid` and `Random new:` raise with a hint. None of them calls `super new`, so none needs the allocator.
 - The state to design for is the one after BT-6714: a class has no process. `spawn` runs in the caller, and only a constructor that is not proven safe runs in the class's constructor owner (ADR 0167 §4).
 
 ## Decision
@@ -120,7 +120,8 @@ spawn() -> beamtalk_actor_start:spawn_instance('Counter', 'bt@app@counter', #{},
 
 - `Counter spawn` with a literal class compiles as today, to a call of that function.
 - An abstract actor's functions call one raising function instead, so the normal path pays for no check. The dynamic route checks for abstract as today.
-- A `native:` actor uses the same entry, which knows about backing modules. Its monitored forms raise from there. It never links to the caller, as decided for all started actors (BT-6706, ADR 0167 §3).
+- A `native:` actor uses the same entry, which knows about backing modules. Its monitored forms raise from there. 
+- **Linking** follows the one rule that ordinary actors have today, for `native:` actors too: a started actor is not linked to its caller, except in a supervised child's factory (`withClassMethod:`), where the caller is the supervisor and the link is what makes the restart work. The monitored forms never link.
 - `new/0,1` of an actor become one call to a runtime function that raises.
 
 ### 4. Erlang callers
@@ -140,7 +141,7 @@ Actor = beamtalk_native_api:send(Counter, spawn, []).
 | `new/1` | one call to the shared check-and-merge, over the module's `new/0`. Generated for the same classes as today |
 | `spawn*` | one call to `spawn_instance` |
 
-Primitives and opaque `native:` classes keep their raising bodies.
+Every `new/1` that is not a checked merge today keeps its body: primitives, opaque `native:` classes and `Tuple`-like collections raise, and `Dictionary`'s answers its argument. `'__new_unchecked'/1`, the twin without the check, also stays; `self new:` uses it (BT-6058).
 
 ### 5. Modules from before the change
 
@@ -209,14 +210,14 @@ For comparison, today's spawn with the class in a variable takes 262.
 
 | | Today | Thin (proposed) | No `new/1` or `spawn*` at all |
 |---|--:|--:|--:|
-| All `.beam` files, bytes | 3 766 128 | −0.8% | −1.2% |
-| BEAM code in them, bytes | 411 236 | −3.3% | −5.3% |
+| All `.beam` files, bytes | 3 766 128 | −0.4% | −1.2% |
+| BEAM code in them, bytes | 411 236 | −2.6% | −5.3% |
 | The 12 modules, `.beam`, bytes | 363 576 | −4.1% | −5.7% |
 | The 12 modules, BEAM code, bytes | 59 992 | −16% | −21% |
 
-A small actor (one field, one method) goes from 12 092 to 10 724 bytes. Core Erlang to BEAM on one core took 5.7 to 7.6 s and got 3% to 8% faster over three runs of slightly different variants. That is too noisy for a figure; it did not get slower. The time that the Beamtalk compiler itself saves was not measured. **Size and compile time are not reasons for this decision.**
+A small actor (one field, one method) goes from 12 092 to 10 724 bytes. Core Erlang to BEAM on one core took 5.7 to 7.6 s and got 3% to 8% faster over four runs of slightly different variants. That is too noisy for a figure; it did not get slower. The time that the Beamtalk compiler itself saves was not measured. **Size and compile time are not reasons for this decision.**
 
-**Compatibility.** `compat.sh` loads classes and callers from before and after the change into one running node and makes 13 or 14 sends and Erlang calls per mix. The runtime is today's with the two new functions beside it. All 80 checks are right:
+**Compatibility.** `compat.sh` loads classes and callers from before and after the change into one running node and makes 17 or 18 sends and Erlang calls per mix. The runtime is today's with the two new functions beside it. All 104 checks are right:
 
 - everything from before;
 - classes after, callers from before;
@@ -276,7 +277,7 @@ The runtime builds instances from the field table, as for a `ClassBuilder` class
 
 ### E: no `new/1` or `spawn` function in modules at all
 
-`'$handle_undefined_function'/2` would answer a direct Erlang call with the send. It saves about another half percent of the library. It lost because such a call took about 340 ns instead of 22 in a prototype (commit e628a882), Dialyzer and Xref would report it, and actor call sites compiled before would get slower.
+`'$handle_undefined_function'/2` would answer a direct Erlang call with the send. It saves less than another percent of the library. It lost because such a call took about 340 ns instead of 22 in a prototype (commit e628a882), Dialyzer and Xref would report it, and actor call sites compiled before would get slower.
 
 ### Spawn: pass only the class
 
@@ -342,6 +343,7 @@ Sizes are S, M, L as used for issues. Every step passes the full test suites by 
 
 Conditions for steps 2 and 4:
 - every bug above has a test on every route: literal, variable, `self`, `super`, `perform:`, from Erlang;
+- a supervised child whose factory answers `SomeNativeActor spawn` is restarted after a crash, with the class written literally and in a variable;
 - the mixes of §5 are tested with modules built by the previous release, among them an abstract parent, a parent in the standard library, a keyword constructor, a `native:` actor, and a class with its own `class new`;
 - `benchmarks/constructors`, with rows for `self new`, `self new:` and keyword constructors added, shows no row slower than before, and the reductions of known-class sends are no higher, apart from the one for `spawn`.
 
@@ -349,7 +351,7 @@ Conditions for steps 2 and 4:
 
 No source has to change. Erlang code can stay as it is; `beamtalk_native_api:send/3` is still the better call, because it sees inherited constructors.
 
-A `native:` actor started with a literal class is no longer linked to the caller, as BT-6706 decided for every started actor.
+One behaviour changes. A `native:` actor started with a literal class, outside a supervised child's factory, is linked to the caller today and will not be: it no longer dies with the process that started it. The owner decided for BT-6706 that a started actor is not linked to its caller. ADR 0167 §3 did that for a class held in a variable, and the language reference already says it for both. If that is fixed on its own first, nothing changes here.
 
 ## Open Questions for the Owner
 

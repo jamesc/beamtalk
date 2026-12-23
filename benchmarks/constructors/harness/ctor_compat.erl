@@ -53,8 +53,15 @@ scenario(Name, Modules) ->
     check("Erlang point:new(#{..})", fun() -> ?POINT:new(#{x => 1, y => 2}) end, fun(?P(1, 2)) -> true end),
     check("Erlang counter:spawn()", fun() -> stop(?COUNTER:spawn()) end, fun(ok) -> true end),
     check("Erlang counter:spawn(#{..})", fun() -> stop(?COUNTER:spawn(#{count => 1})) end, fun(ok) -> true end),
+    [
+        check("Erlang counter:" ++ atom_to_list(F) ++ "/" ++ integer_to_list(length(A)), fun() -> stop(apply(?COUNTER, F, A)) end, fun(ok) -> true end)
+     || F <- [spawn_monitored, spawn_monitored_async], A <- [[], [#{count => 1}]]
+    ],
     io:format("~n").
 
+stop({Object, Ref}) when is_reference(Ref) ->
+    erlang:demonitor(Ref, [flush]),
+    stop(Object);
 stop({beamtalk_object, 'CbCounter', ?COUNTER, Pid}) -> gen_server:stop(Pid).
 
 load(Module, Dir) ->
