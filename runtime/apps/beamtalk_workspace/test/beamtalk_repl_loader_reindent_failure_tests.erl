@@ -101,6 +101,10 @@ setup_with_fault() ->
     meck:expect(beamtalk_compiler, reindent_method_source, fun(_Source, _BaseIndent, _SourceFile) ->
         {error, injected_reindent_fault, <<"injected by BT-3335 fault-injection test">>}
     end),
+    %% BT-6940: a patch of a method that is on disk is reshaped instead.
+    meck:expect(beamtalk_compiler, reshape_method_source, fun(_Source, _Replaced, _SourceFile) ->
+        {error, injected_reindent_fault, <<"injected by BT-6940 fault-injection test">>}
+    end),
     Fixture.
 
 teardown_with_fault(Fixture) ->

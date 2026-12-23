@@ -1443,6 +1443,56 @@ fn test_concat_chain_with_a_send_as_second_operand_is_one_construction() {
 }
 
 #[test]
+fn test_concat_of_an_unknown_receiver_sends_the_message_in_its_last_arm() {
+    // BT-6919: a first operand that is neither a List nor a String may have a
+    // `++` of its own. Its answer decides the next step, so that arm is one
+    // send per step.
+    let mut generator = CoreErlangGenerator::new("test");
+    let inner = concat_send(concat_ident("a", 0), concat_ident("b", 5), Span::new(0, 6));
+    let output = generator
+        .generate_binary_op(
+            "++",
+            &inner,
+            &[Expression::Literal(
+                Literal::String("c".into()),
+                Span::new(10, 13),
+            )],
+        )
+        .unwrap()
+        .to_pretty_string();
+    assert_eq!(construction_segment_counts(&output), vec![3], "{output}");
+    assert_eq!(output.matches("'++', [").count(), 2, "{output}");
+    assert_has(
+        "tests for a List, then for a String",
+        &output,
+        &["call 'erlang':'is_list'", "'beamtalk_string', 2)"],
+    );
+}
+
+#[test]
+fn test_concat_starting_with_a_proven_kind_has_one_arm() {
+    // BT-6919: no run-time test and no message send where the syntax proves
+    // the first operand, also through an inner `++` left nested.
+    for src in [
+        "\"a\" ++ x printString ++ x size printString ++ \"!\"",
+        "\"a{x}\" ++ y",
+        "(\"a\" ++ x) ++ y printString",
+        "#(1) ++ x asList ++ y asList",
+    ] {
+        let code = codegen(&format!(
+            "Object subclass: Sub\n  shout: x with: y => {src}\n"
+        ));
+        let shout = &code[code.find("'shout:with:'/3 = fun").expect("compiled")..];
+        let shout = &shout[..shout.find("\n\n").unwrap_or(shout.len())];
+        assert_lacks(
+            src,
+            shout,
+            &["'beamtalk_message_dispatch':'send'(_ConcatArg"],
+        );
+    }
+}
+
+#[test]
 fn test_generate_strict_equality_operator() {
     let mut generator = CoreErlangGenerator::new("test");
     let left = Expression::Literal(Literal::Integer(42), Span::new(0, 2));

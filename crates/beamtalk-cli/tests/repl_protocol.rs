@@ -2398,6 +2398,40 @@ fn sync(client: &mut ReplClient, project_dir: &std::path::Path) -> Result<String
     Ok(response.summary.expect("summary"))
 }
 
+fn git(repo: &std::path::Path, args: &[&str]) {
+    let status = Command::new("git")
+        .args([
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(repo)
+        .status()
+        .expect("run git");
+    assert!(status.success(), "git {args:?}");
+}
+
+fn create_repository(repo: &std::path::Path) {
+    fs::create_dir_all(repo).expect("create repository");
+    git(repo, &["init", "-q"]);
+}
+
+/// Commit all files of `repo` and tag them `v{version}`.
+fn tag_release(repo: &std::path::Path, version: u32) {
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-q", "-m", "release"]);
+    git(repo, &["tag", "-m", "release", &format!("v{version}")]);
+}
+
+fn file_url(path: &std::path::Path) -> String {
+    let path = path.to_string_lossy().replace('\\', "/");
+    format!("file:///{}", path.trim_start_matches('/'))
+}
+
 /// An actor of a dependency, which answers `version`.
 fn counter_actor(class: &str, version: u32) -> String {
     format!(
@@ -2575,23 +2609,7 @@ fn e2e_sync_fetches_changed_git_dependency() {
     let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
     let app = tmp_dir.path().join("app");
     let repo = tmp_dir.path().join("lib");
-    fs::create_dir_all(&repo).expect("create repository");
-    let git = |args: &[&str]| {
-        let status = Command::new("git")
-            .args([
-                "-c",
-                "user.name=Test",
-                "-c",
-                "user.email=test@example.com",
-                "-c",
-                "commit.gpgsign=false",
-            ])
-            .args(args)
-            .current_dir(&repo)
-            .status()
-            .expect("run git");
-        assert!(status.success(), "git {args:?}");
-    };
+    create_repository(&repo);
     let release = |version: u32| {
         write_package(
             &repo,
@@ -2599,13 +2617,10 @@ fn e2e_sync_fetches_changed_git_dependency() {
             "",
             &[("src/git_counter.bt", counter_actor("GitCounter", version))],
         );
-        git(&["add", "."]);
-        git(&["commit", "-q", "-m", "release"]);
-        git(&["tag", "-m", "release", &format!("v{version}")]);
+        tag_release(&repo, version);
     };
     let pin = |version: u32| {
-        let path = repo.to_string_lossy().replace('\\', "/");
-        let url = format!("file:///{}", path.trim_start_matches('/'));
+        let url = file_url(&repo);
         write_package(
             &app,
             "e2e_git_app",
@@ -2616,7 +2631,6 @@ fn e2e_sync_fetches_changed_git_dependency() {
             )],
         );
     };
-    git(&["init", "-q"]);
     release(1);
     release(2);
     pin(1);
@@ -2651,6 +2665,195 @@ fn e2e_sync_fetches_changed_git_dependency() {
     sync(&mut client, &app).expect("sync the pin when it can be fetched");
     assert_eq!(client.eval("c version").unwrap(), "3");
     assert_eq!(client.eval("c increment").unwrap(), "4");
+}
+
+/// BT-6888: a live edit of a dependency's protocol survives a sync that fails. A new
+/// version replaces it: a warning says where its text is, and it is no change any more.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+fn e2e_sync_reports_replaced_edits_of_a_dependency() {
+    let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+    let app = tmp_dir.path().join("app");
+    let write_lib = |word: &str, last: &str| {
+        write_package(
+            &tmp_dir.path().join("lib"),
+            "e2e_edited",
+            "",
+            &[
+                (
+                    "src/edited_greets.bt",
+                    format!(
+                        "Protocol define: EditedGreets\n  name -> String\n\n  \
+                         greeting -> String => \"{word}\"\n"
+                    ),
+                ),
+                (
+                    "src/edited_last.bt",
+                    format!(
+                        "Value subclass: EditedLast\n  uses: EditedGreets\n\n  \
+                         name -> String => \"lib\"\n{last}"
+                    ),
+                ),
+            ],
+        );
+    };
+    write_lib("one", "");
+    write_package(
+        &app,
+        "e2e_edited_app",
+        "e2e_edited = { path = \"../lib\" }\n",
+        &[(
+            "src/edited_user.bt",
+            "Value subclass: EditedUser\n  uses: EditedGreets\n\n  name -> String => \"app\"\n"
+                .to_string(),
+        )],
+    );
+    build_project(&app);
+
+    let manager = ProcessManager::start_library_project(&app, "e2e_edited_app", &[]);
+    let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
+    let state = |client: &mut ReplClient| {
+        [
+            "(((Erlang beamtalk_protocol_registry) protocol_info: #EditedGreets) at: #module) printString",
+            "EditedUser new greeting",
+            "EditedLast new greeting",
+            "(Workspace changes) size",
+        ]
+        .map(|send| client.eval(send).expect(send))
+    };
+    // The workspace cannot compile the dependency's own user again: the edit says so.
+    let response = client
+        .send_op(&RequestBuilder::eval(
+            "EditedGreets >> greeting => \"live\"",
+        ))
+        .expect("edit the protocol");
+    let warnings = format!("{:?}", response.warnings);
+    assert!(warnings.contains("EditedLast"), "{warnings}");
+    assert!(!warnings.contains("EditedUser"), "{warnings}");
+    let edited = state(&mut client);
+    assert_eq!(edited[1..], ["\"live\"", "\"one\"", "1"]);
+
+    write_lib("two", "  broken => ((\n");
+    sync(&mut client, &app).expect_err("sync a broken dependency");
+    assert_eq!(state(&mut client), edited);
+
+    write_lib("two", "");
+    let response = client
+        .send_op(&RequestBuilder::load_project(&app.to_string_lossy(), false))
+        .expect("sync the new version");
+    let warnings = format!("{:?}", response.warnings);
+    assert!(
+        warnings.contains("your edits of EditedGreets"),
+        "{warnings}"
+    );
+    let file = warnings
+        .split("Their text is in ")
+        .nth(1)
+        .and_then(|rest| rest.split_inclusive(".bt").next())
+        .expect("a file with the text");
+    let text = fs::read_to_string(file).expect("read the text");
+    assert!(text.contains("\"live\""), "{text}");
+    let replaced = state(&mut client);
+    assert_ne!(replaced[0], edited[0]);
+    assert_eq!(replaced[1..], ["\"two\"", "\"two\"", "0"]);
+}
+
+/// BT-6888: a sync loads a changed rebar3 package that is in use. A process keeps its
+/// code of before, and while it runs code from two versions ago the sync is refused.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+fn e2e_sync_loads_changed_native_package() {
+    let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+    let app = tmp_dir.path().join("app");
+    let repo = |package: &str| tmp_dir.path().join(package);
+    let release = |package: &str, version: u32| {
+        let repo = repo(package);
+        fs::write(
+            repo.join(format!("src/{package}.app.src")),
+            format!(
+                "{{application, {package}, [{{vsn, \"{version}.0.0\"}}, \
+                 {{applications, [kernel, stdlib]}}]}}.\n"
+            ),
+        )
+        .expect("write .app.src");
+        fs::write(
+            repo.join(format!("src/{package}.erl")),
+            format!(
+                "-module({package}).\n-export([version/0, start/0, serving/0, stop/0]).\n\
+                 version() -> {version}.\n\
+                 start() -> register({package}, spawn(fun serve/0)).\n\
+                 serve() ->\n    receive\n        {{version, From}} ->\n            \
+                 From ! {{serving, version()}},\n            serve();\n        \
+                 {{stop, From}} -> From ! stopped\n    end.\n\
+                 serving() -> {package} ! {{version, self()}}, receive {{serving, V}} -> V end.\n\
+                 stop() -> {package} ! {{stop, self()}}, receive stopped -> true end.\n"
+            ),
+        )
+        .expect("write .erl");
+        tag_release(&repo, version);
+    };
+    let pin = |packages: &[(&str, u32)]| {
+        let mut manifest =
+            "[package]\nname = \"e2e_pkg_app\"\nversion = \"0.1.0\"\n\n[native.dependencies]\n"
+                .to_string();
+        for (package, version) in packages {
+            let url = file_url(&repo(package));
+            writeln!(
+                manifest,
+                "{package} = {{ git = \"{url}\", tag = \"v{version}\" }}"
+            )
+            .expect("write to a string");
+        }
+        fs::write(app.join("beamtalk.toml"), manifest).expect("write manifest");
+    };
+    for package in ["e2e_pkg", "e2e_pkg_added"] {
+        create_repository(&repo(package));
+        fs::create_dir_all(repo(package).join("src")).expect("create src");
+        fs::write(repo(package).join("rebar.config"), "{deps, []}.\n").expect("write rebar.config");
+        release(package, 1);
+    }
+    release("e2e_pkg", 2);
+    release("e2e_pkg", 3);
+    write_package(
+        &app,
+        "e2e_pkg_app",
+        "",
+        &[(
+            "src/pkg_app.bt",
+            "Object subclass: PkgApp\n  class version -> Integer => (Erlang e2e_pkg) version\n"
+                .to_string(),
+        )],
+    );
+    pin(&[("e2e_pkg", 1)]);
+    build_project(&app);
+
+    let manager = ProcessManager::start_library_project(&app, "e2e_pkg_app", &[]);
+    let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
+    let versions = |client: &mut ReplClient| {
+        ["PkgApp version", "(Erlang e2e_pkg) serving"].map(|send| client.eval(send).expect(send))
+    };
+    client.eval("(Erlang e2e_pkg) start").expect("start");
+    assert_eq!(versions(&mut client), ["1", "1"]);
+
+    pin(&[("e2e_pkg", 2)]);
+    let summary = sync(&mut client, &app).expect("sync the new version");
+    assert!(
+        summary.ends_with("; dependencies reloaded: e2e_pkg"),
+        "{summary}"
+    );
+    assert_eq!(versions(&mut client), ["2", "1"]);
+
+    pin(&[("e2e_pkg", 3), ("e2e_pkg_added", 1)]);
+    let error = sync(&mut client, &app).expect_err("a process runs version 1");
+    assert!(error.contains("e2e_pkg (module e2e_pkg)"), "{error}");
+    assert_eq!(versions(&mut client), ["2", "1"]);
+
+    client.eval("(Erlang e2e_pkg) stop").expect("stop");
+    sync(&mut client, &app).expect("sync when nothing runs version 1");
+    assert_eq!(client.eval("PkgApp version").unwrap(), "3");
+    assert_eq!(client.eval("(Erlang e2e_pkg_added) version").unwrap(), "1");
 }
 
 /// BT-6524: a source file that declares only `type` aliases (no class or
@@ -3971,4 +4174,236 @@ fn e2e_session_join() {
         .to_string();
     assert!(err.contains("Invalid session id"), "{err}");
     assert!(err.contains("workspace status"), "{err}");
+}
+
+/// BT-6924: saving a method on a class that `uses:` a protocol of another file knows
+/// that protocol however the save arrives, as `beamtalk build` does: one of the
+/// project, of a dependency and of the stdlib. The node loads the built project from
+/// its beams, so nothing compiled the protocols' files in this session.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+fn e2e_method_save_knows_the_protocols_of_other_files() {
+    let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+    let app = tmp_dir.path().join("app");
+    write_package(
+        &tmp_dir.path().join("lib"),
+        "e2e_proto_lib",
+        "",
+        &[(
+            "src/lib_greets.bt",
+            "Protocol define: LibGreets\n  who -> String\n\n  \
+             libGreeting -> String => \"lib →\"\n"
+                .to_string(),
+        )],
+    );
+    let user = |class: &str, protocol: &str, own: &str| {
+        format!(
+            "Value subclass: {class}\n  uses: {protocol}\n  field: n :: Integer = 1\n\n  {own}\n"
+        )
+    };
+    write_package(
+        &app,
+        "e2e_proto_app",
+        "e2e_proto_lib = { path = \"../lib\" }\n",
+        &[
+            (
+                "src/app_greets.bt",
+                "Protocol define: AppGreets\n  who -> String\n\n  \
+                 appGreeting -> String => \"app\"\n"
+                    .to_string(),
+            ),
+            (
+                "src/uses_app.bt",
+                user("UsesApp", "AppGreets", "who -> String => \"a\""),
+            ),
+            (
+                "src/uses_lib.bt",
+                user("UsesLib", "LibGreets", "who -> String => \"l\""),
+            ),
+            (
+                "src/uses_qualified.bt",
+                user(
+                    "UsesQualified",
+                    "e2e_proto_lib@LibGreets",
+                    "who -> String => \"q\"",
+                ),
+            ),
+            (
+                "src/uses_stdlib.bt",
+                user(
+                    "UsesStdlib",
+                    "Comparable",
+                    "< other :: UsesStdlib -> Boolean => self.n < other n",
+                ),
+            ),
+        ],
+    );
+    build_project(&app);
+
+    let manager = ProcessManager::start_library_project(&app, "e2e_proto_app", &[]);
+    let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
+    for (class, provided, answer) in [
+        ("UsesApp", "appGreeting", "\"app\""),
+        ("UsesLib", "libGreeting", "\"lib →\""),
+        ("UsesQualified", "libGreeting", "\"lib →\""),
+        ("UsesStdlib", ">= UsesStdlib new", "true"),
+    ] {
+        let check = |client: &mut ReplClient, saved: &str, added: &str| {
+            for (send, expected) in [("added", added), (provided, answer)] {
+                assert_eq!(
+                    client.eval(&format!("{class} new {send}")).as_deref(),
+                    Ok(expected),
+                    "{class} {send} after {saved}"
+                );
+            }
+        };
+        client
+            .eval(&format!("{class} >> added => 1"))
+            .unwrap_or_else(|error| panic!("{class} >>: {error}"));
+        check(&mut client, ">>", "1");
+        client
+            .eval(&format!("{class} compile: #added source: \"added => 2\""))
+            .unwrap_or_else(|error| panic!("{class} compile:source: {error}"));
+        check(&mut client, "compile:source:", "2");
+        client
+            .send_op(&RequestBuilder::save_method(class, "added", "added => 3"))
+            .unwrap_or_else(|error| panic!("{class} save-method: {error}"));
+        check(&mut client, "save-method", "3");
+    }
+
+    // An unsaved edit of a dependency's protocol outlives a sync: a save after it
+    // compiles with the edit.
+    client
+        .eval("LibGreets >> libGreeting -> String => \"edited\"")
+        .expect("edit a protocol of the dependency");
+    let sync = client
+        .send_op(&RequestBuilder::load_project(&app.to_string_lossy(), false))
+        .expect("sync");
+    assert!(!sync.is_error(), "{sync:?}");
+    client
+        .eval("UsesLib >> added => 4")
+        .expect("save after the sync");
+    for class in ["UsesLib", "UsesQualified"] {
+        assert_eq!(
+            client.eval(&format!("{class} new libGreeting")).as_deref(),
+            Ok("\"edited\""),
+            "{class}"
+        );
+    }
+
+    // A class typed at the prompt knows them too, and one that does not exist is
+    // still an error.
+    client
+        .eval("Value subclass: Typed\n  uses: LibGreets\n\n  who -> String => \"t\"")
+        .expect("inline class");
+    assert_eq!(
+        client.eval("Typed new libGreeting").as_deref(),
+        Ok("\"edited\"")
+    );
+    let error = client
+        .eval("Value subclass: Lost\n  uses: NoSuchProtocol\n\n  who -> String => \"t\"")
+        .expect_err("a protocol that does not exist");
+    assert!(
+        error.contains("unknown protocol") && error.contains("NoSuchProtocol"),
+        "{error}"
+    );
+}
+
+/// BT-6924: a method save keeps the class's other text, whatever its characters, and
+/// however the class came in: loaded from its beam at startup, from a file or typed at
+/// the prompt. A method saved again from the source the workspace shows, as an editor
+/// does, then reaches the file as it was.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+fn e2e_method_save_keeps_the_other_text_of_the_class() {
+    let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+    let app = tmp_dir.path().join("app");
+    let class = |name: &str| {
+        format!(
+            "/// Ünit — class\nValue subclass: {name}\n  /// ünit\n  who -> String => \"é→\"\n\n  gone => 1\n"
+        )
+    };
+    write_package(
+        &app,
+        "e2e_text_app",
+        "",
+        &[
+            ("src/text_built.bt", class("TextBuilt")),
+            (
+                "src/text_greets.bt",
+                "Protocol define: TextGreets\n  /// ünit\n  hello -> String => \"é→\"\n\n  \
+                 other -> Integer => 1\n"
+                    .to_string(),
+            ),
+            (
+                "src/text_user.bt",
+                "Value subclass: TextUser\n  uses: TextGreets\n".to_string(),
+            ),
+        ],
+    );
+    build_project(&app);
+    let manager = ProcessManager::start_library_project(&app, "e2e_text_app", &[]);
+    let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
+    let eval = |client: &mut ReplClient, send: &str| {
+        client
+            .eval(send)
+            .unwrap_or_else(|error| panic!("{send}: {error}"))
+    };
+
+    let loaded = app.join("src/text_loaded.bt");
+    fs::write(&loaded, class("TextLoaded")).expect("write class");
+    eval(
+        &mut client,
+        &format!(
+            "Workspace load: \"{}\"",
+            loaded.to_string_lossy().replace('\\', "/")
+        ),
+    );
+    eval(&mut client, &class("TextTyped"));
+
+    for name in ["TextBuilt", "TextLoaded", "TextTyped"] {
+        let texts = |client: &mut ReplClient| {
+            [
+                format!("{name} new who"),
+                format!("{name} doc"),
+                format!("({name} >> #who) doc"),
+                format!("({name} >> #who) source"),
+            ]
+            .map(|send| eval(client, &send))
+        };
+        let before = texts(&mut client);
+        for (text, expected) in before.iter().zip(["é→", "Ünit — class", "ünit", "é→"]) {
+            assert!(text.contains(expected), "{name}: {text}");
+        }
+
+        eval(&mut client, &format!("{name} >> added => 1"));
+        assert_eq!(texts(&mut client), before, "{name} after `>>`");
+        client
+            .send_op(&RequestBuilder::save_method(name, "added", "added => 2"))
+            .unwrap_or_else(|error| panic!("{name} save-method: {error}"));
+        assert_eq!(eval(&mut client, &format!("{name} new added")), "2");
+        assert_eq!(texts(&mut client), before, "{name} after save-method");
+        eval(
+            &mut client,
+            &format!("{name} compile: #who source: ({name} >> #who) source"),
+        );
+        eval(&mut client, &format!("{name} removeSelector: #gone"));
+        assert_eq!(texts(&mut client), before, "{name} after its source again");
+    }
+
+    // The same for a protocol that was loaded from its beam.
+    eval(&mut client, "TextGreets >> other -> Integer => 2");
+    assert_eq!(eval(&mut client, "TextUser new other"), "2");
+    assert_eq!(eval(&mut client, "TextUser new hello"), "\"é→\"");
+
+    eval(&mut client, "Workspace flush");
+    for file in ["text_built.bt", "text_loaded.bt", "text_greets.bt"] {
+        let text = fs::read_to_string(app.join("src").join(file)).expect("read source");
+        assert!(
+            text.contains("\"é→\"") && text.contains("/// ünit"),
+            "{file}: {text}"
+        );
+    }
 }

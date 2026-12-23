@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 /// Write `files` (path, content) under `dir`.
-fn write_files(dir: &Path, files: &[(&str, &str)]) {
+pub(crate) fn write_files(dir: &Path, files: &[(&str, &str)]) {
     for (path, content) in files {
         let path = dir.join(path);
         std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
@@ -29,7 +29,7 @@ fn write_files(dir: &Path, files: &[(&str, &str)]) {
 }
 
 /// A `beamtalk.toml` for package `name`, followed by `rest`.
-fn manifest(name: &str, rest: &str) -> String {
+pub(crate) fn manifest(name: &str, rest: &str) -> String {
     format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n{rest}")
 }
 
@@ -87,6 +87,19 @@ pub(crate) fn assert_prints(output: &Output, expected: &str) {
         "status {:?}\nstdout:\n{stdout}\nstderr:\n{stderr}",
         output.status
     );
+}
+
+/// BT-6934: an escript's log is stderr, as under `beamtalk run`.
+#[test]
+fn escript_logs_warnings_and_errors_to_stderr_bt_6934() {
+    let project = cli_common::fixture_project();
+    cli_common::add_log_main_class(project.path());
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .args(["build", "--escript", "--entry", "LogMain go", "-o", "out"])
+        .assert()
+        .success();
+    cli_common::assert_log_main_output(&run_escript(project.path(), &[]));
 }
 
 /// A path dependency, the one it depends on in turn, and the `native/*.erl`

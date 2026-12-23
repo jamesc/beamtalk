@@ -62,7 +62,9 @@ mod method_category_corpus_tests;
 #[cfg(test)]
 mod method_span_corpus_tests;
 
-pub use class_span::{ClassSpanResolveError, class_state_field_defaults, resolve_class_span};
+pub use class_span::{
+    ClassSpanResolveError, class_state_field_defaults, resolve_class_span, resolve_method_insertion,
+};
 pub(crate) use lexer::BYTE_ORDER_MARK;
 pub use lexer::{Lexer, entry_line, leaves_string_open, lex, lex_with_eof};
 pub use method_category::{
