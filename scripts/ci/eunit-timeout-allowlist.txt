@@ -49,6 +49,7 @@ eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_xref_tests.erl	8 raise
 eunit-timeout	runtime/apps/beamtalk_stdlib/test/beamtalk_array_tests.erl	1 raise: baseline; setup starts runtime servers and waits on them
 eunit-timeout	runtime/apps/beamtalk_stdlib/test/beamtalk_reactive_subprocess_tests.erl	1 raise: baseline; spawns an OS process or port
 eunit-timeout	runtime/apps/beamtalk_stdlib/test/beamtalk_string_tests.erl	1 raise: baseline; setup starts runtime servers and waits on them
+eunit-timeout	runtime/apps/beamtalk_stdlib/test/beamtalk_subprocess_node_stop_tests.erl	1 raise: boots a peer BEAM node, stops it and waits for its OS processes to end
 eunit-timeout	runtime/apps/beamtalk_stdlib/test/beamtalk_subprocess_tests.erl	1 raise: baseline; spawns an OS process or port
 eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_eval_limits_tests.erl	1 raise: baseline; setup starts runtime servers and waits on them
 eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_git_tests.erl	2 raises: baseline; spawns an OS process or port
