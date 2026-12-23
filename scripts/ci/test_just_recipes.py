@@ -578,7 +578,7 @@ class JustfileBuildSources(unittest.TestCase):
 class ArchiveMatchesRuntime(unittest.TestCase):
     """BT-6937: an archive packed at another commit than the runtime is named, not run."""
 
-    def check(self, packed, built):
+    def check(self, packed, built, recipe="run-test-mcp"):
         with tempfile.TemporaryDirectory() as tmp:
             root, into = Path(tmp, "root"), Path(tmp, "extracted")
             ebin = root / "runtime/_build/default/lib/beamtalk_workspace/ebin"
@@ -589,7 +589,7 @@ class ArchiveMatchesRuntime(unittest.TestCase):
             if packed is not None:
                 (into / "debug" / Path(j.ARCHIVE_VERSION_MARK).name).write_text(packed)
             with mock.patch.object(j, "ROOT", root), mock.patch.object(j, "out") as out:
-                ok = j.archive_matches_runtime("run-test-mcp", ["--target-dir-remap", str(into)])
+                ok = j.archive_matches_runtime(recipe, ["--target-dir-remap", str(into)])
             return ok, "\n".join(c.args[0] for c in out.call_args_list)
 
     def test_the_same_commit_passes(self):
@@ -601,6 +601,10 @@ class ArchiveMatchesRuntime(unittest.TestCase):
         for part in ("1.0.0-dev+aaa", "1.0.0-dev+bbb", "just build", "just pack-rust-tests"):
             self.assertIn(part, text)
 
+    def test_the_shard_hint_keeps_its_argument(self):
+        _, text = self.check("a", "b", recipe="run-test-rust-shard")
+        self.assertIn("`just test-rust-shard N`", text)
+
     def test_an_archive_that_does_not_say_is_refused(self):
         ok, text = self.check(None, "1.0.0-dev+bbb")
         self.assertFalse(ok)
@@ -610,6 +614,28 @@ class ArchiveMatchesRuntime(unittest.TestCase):
         config = tomllib.loads((j.ROOT / ".config/nextest.toml").read_text(encoding="utf-8"))
         paths = [f"target/{i['path']}" for i in config["profile"]["default"]["archive"]["include"]]
         self.assertIn(j.ARCHIVE_VERSION_MARK, paths)
+
+
+class CargoTargetDir(unittest.TestCase):
+    """`build-rust` copies the plain binaries from wherever cargo put them (BT-6937)."""
+
+    def test_build_bins_copies_from_cargo_target_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, elsewhere = Path(tmp, "root"), Path(tmp, "elsewhere")
+            for base, text in ((root / "target", "old"), (elsewhere, "new")):
+                (base / "debug").mkdir(parents=True)
+                for b in j.BUNDLE_BINS:
+                    (base / "debug" / f"{b}{j.EXE}").write_text(text)
+            with mock.patch.object(j, "ROOT", root), mock.patch.object(j, "run", return_value=0), \
+                    mock.patch.dict(os.environ, {"CARGO_TARGET_DIR": str(elsewhere)}):
+                self.assertEqual(j.cmd_build_bins(None), 0)
+                self.assertEqual(j.beamtalk_exe().read_text(), "new")
+
+    def test_the_target_dir_defaults_to_the_checkout_and_resolves_relative_to_it(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(j.cargo_target_dir(), j.ROOT / "target")
+        with mock.patch.dict(os.environ, {"CARGO_TARGET_DIR": "out"}):
+            self.assertEqual(j.cargo_target_dir(), j.ROOT / "out")
 
 
 class RunOnly(unittest.TestCase):

@@ -401,10 +401,16 @@ def plain_dir():
     return ROOT / "target" / "plain" / "debug"
 
 
-def install_plain_bins():
+def cargo_target_dir():
+    """Where cargo builds: `CARGO_TARGET_DIR` (relative to the checkout), else `target`."""
+    return ROOT / (os.environ.get("CARGO_TARGET_DIR") or "target")
+
+
+def install_plain_bins(debug):
+    """Copy the plain binaries from the debug directory DEBUG to `plain_dir()`."""
     plain_dir().mkdir(parents=True, exist_ok=True)
     for b in BUNDLE_BINS:
-        shutil.copy2(ROOT / "target" / "debug" / f"{b}{EXE}", plain_dir() / f"{b}{EXE}")
+        shutil.copy2(debug / f"{b}{EXE}", plain_dir() / f"{b}{EXE}")
 
 
 def beamtalk_exe():
@@ -419,7 +425,7 @@ def cmd_build_bins(_args):
     """`build-bins`: the shipped binaries, plain (no dev-dependency test features), and their copy."""
     rc = run(["cargo", "build", "--bins", "--quiet"])
     if rc == 0:
-        install_plain_bins()
+        install_plain_bins(cargo_target_dir() / "debug")
     return rc
 
 
@@ -473,7 +479,8 @@ def cmd_pack_rust_tests(args):
     if rc != 0:
         out(version)
         return rc
-    mark = ROOT / ARCHIVE_VERSION_MARK
+    # nextest reads it relative to cargo's target directory.
+    mark = cargo_target_dir() / Path(ARCHIVE_VERSION_MARK).relative_to("target")
     mark.parent.mkdir(parents=True, exist_ok=True)
     mark.write_text(version.strip(), encoding="utf-8")
     return run(["cargo", "nextest", "archive", "--lib", "--bins", "--tests", "--examples",
@@ -534,7 +541,7 @@ def cmd_unpack_build(args):
     shutil.rmtree(ROOT / "runtime/_build", ignore_errors=True)
     tar_unpack(d / BEAM_TAR)
     tar_unpack(d / BINS_TAR)
-    install_plain_bins()
+    install_plain_bins(ROOT / "target" / "debug")  # where the tar puts them
     out(f"✅ Unpacked bins and beam from {d}")
     return 0
 
@@ -599,8 +606,9 @@ def archive_matches_runtime(recipe, archive_args):
         return True
     out(f"❌ {recipe}: the nextest archive (beamtalk {packed or 'unrecorded'}) and the runtime "
         f"build (beamtalk {built or 'unrecorded'}) are not from the same commit.")
+    plain = recipe.removeprefix("run-") + (" N" if recipe == "run-test-rust-shard" else "")
     out("   Run `just build` and `just pack-rust-tests`, then this recipe again "
-        f"(`just {recipe.removeprefix('run-')}` does both).")
+        f"(`just {plain}` does both).")
     return False
 
 
