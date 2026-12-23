@@ -212,6 +212,23 @@ move_class_same_link(#{proj_dir := ProjDir, gadget_path := GadgetPath}) ->
             ]
     end.
 
+%% A move that changes only the case of the file name. On a disk that ignores case (the
+%% default on macOS and Windows, where this module runs too) both names are one file, and
+%% the flush must not delete it after writing it.
+move_class_case_only_test_() ->
+    {setup, fun setup_with_changelog/0, fun teardown_with_changelog/1, fun move_class_case_only/1}.
+
+move_class_case_only(#{proj_dir := ProjDir}) ->
+    Target = filename:join(ProjDir, "BT3272_GADGET.bt"),
+    ok = beamtalk_repl_loader_rewrite:move_class('Bt3272Gadget', list_to_binary(Target)),
+    {ok, Summary} = beamtalk_workspace_flush:flush_including_destructive(),
+    [
+        ?_assertMatch(#{flushed := 1, conflicts := []}, Summary),
+        ?_assertEqual({ok, gadget_source()}, file:read_file(Target)),
+        %% One file, under either name.
+        ?_assertMatch([_], filelib:wildcard("*", ProjDir))
+    ].
+
 %%====================================================================
 %% Refusal: a dynamic (ClassBuilder) class has no backing file to move at
 %% all — `no_source_file`, deliberately stricter than `classRenameTo/2`'s
