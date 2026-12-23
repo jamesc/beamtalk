@@ -118,7 +118,7 @@ pub struct CompilerOptions {
 
     /// When true, the BEAM compile of a package build keeps all of `erlc`'s
     /// optimisation passes (BT-5993). Default false is the dev profile, which
-    /// skips the SSA optimiser (`no_ssa_opt`): about half of the BEAM compile
+    /// skips most of the SSA optimiser: about half of the BEAM compile
     /// time, with identical behaviour and slower generated code. Set by the
     /// commands that produce a deliverable (`beamtalk release`, `beamtalk
     /// escript`). It is part of the build provenance stamp, so switching

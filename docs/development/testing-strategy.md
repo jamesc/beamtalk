@@ -2714,7 +2714,9 @@ evaluates to the same result as the original (BT-3117).
 reuses `test_stdlib`'s exact parse → compile-to-Core-Erlang → `EUnit`
 execution pipeline for both the original and the transformed variant, so
 both run through the real compiler rather than a second hand-rolled
-evaluator.
+evaluator. `test-stdlib` compiles the originals with every BEAM pass; the
+variants are compiled in the dev profile of a default build, so a difference
+between the two profiles shows here too (BT-7052).
 
 **Transforms** (each a probe into closure conversion, variable scoping, and
 state threading):

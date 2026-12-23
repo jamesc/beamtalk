@@ -12,8 +12,8 @@ changes nothing in the compiler or the runtime.
 
 ## Running it
 
-Benchmarks need the **optimised BEAM profile** (BT-6099). The default dev build passes
-`no_ssa_opt` (BT-5993), which made row 11f 3x slower (191 ns against 60 ns) and cannot be compared
+Benchmarks need the **optimised BEAM profile** (BT-6099). The default dev build skips
+most SSA passes (BT-5993), which made row 11f 3x slower (191 ns against 60 ns) and cannot be compared
 with `results/`. `run.sh` and `benchee.sh` build with `--optimize` and print
 `# beamtalk BEAM profile: optimized` in the run header; they need a compiler that has the flag.
 

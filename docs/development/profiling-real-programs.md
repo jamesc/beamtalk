@@ -531,9 +531,20 @@ the first three print the profile in their header. Results from before BT-5993 l
 without `--optimize`, are not comparable. `toolchain.py` deliberately keeps the dev profile: it
 measures build time.
 
+**Corrected in BT-7052: `no_ssa_opt` is not safe.** It keeps phi nodes that nothing reads, and OTP
+28 and 29 then give such a phi the register of a live one in the same block: valid Core Erlang
+computes a wrong result (optional map keys and `#(a | r) := l` whose variable is unused). The dev
+profile now switches the passes off one by one and keeps `ssa_opt_live` with the two passes that
+convert the code for it (`profile_opts/1` in `beamtalk_build_worker.erl`). Cost, 192 modules,
+4 schedulers, OTP 28.5, `compile:forms` wall ms, median of 3: `no_ssa_opt` 7623, dev profile now
+8426, every pass 14063. `build --force`, alternating, median of 9 (min–max): bank 737 (717–795) to
+760 ms (724–810), gof-patterns 864 (830–924) to 883 ms (843–956). A 20-million-iteration loop runs
+in 243 ms with either, 151 ms with every pass.
+
 **Decision: the default (dev) build passes `no_ssa_opt`; `beamtalk release` and
-`beamtalk build --escript` do not.** Behaviour is the same (the SSA optimiser only rewrites code;
-the stdlib, BUnit, test-corpus, exdura and symphony suites pass), the generated code is slower, and
+`beamtalk build --escript` do not.** Behaviour was taken to be the same (the stdlib, BUnit,
+test-corpus, exdura and symphony suites passed; see the correction above, `beamtalk test` compiles
+test files with every pass), the generated code is slower, and
 the stamp records the profile so the two never share beams. Measured with the CLI, same machine,
 each binary run back to back after a warm-up build, median of 5 (min–max):
 

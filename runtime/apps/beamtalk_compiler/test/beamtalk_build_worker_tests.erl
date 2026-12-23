@@ -248,38 +248,143 @@ compile_modules_mixed(TmpDir) ->
     ?assertEqual(error, Result).
 
 %%% ---------------------------------------------------------------
-%%% compile_modules/3 — extra compile options (BT-5993 dev profile)
+%%% Build profiles (BT-5993, BT-7052)
 %%% ---------------------------------------------------------------
 
-compile_modules_extra_opts_test_() ->
+compile_modules_profile_test_() ->
     {setup, fun setup_temp_dir/0, fun cleanup_temp_dir/1, fun(TmpDir) ->
         [
-            {"no_ssa_opt compiles a loadable module that behaves the same", fun() ->
-                OutDir = filename:join(TmpDir, "extra_ok_out"),
-                CoreFile = filename:join(TmpDir, "bt_bw_extra_ok.core"),
-                ok = file:write_file(CoreFile, core_erlang_module(bt_bw_extra_ok)),
+            {"the dev profile compiles a loadable module", fun() ->
+                OutDir = filename:join(TmpDir, "profile_ok_out"),
+                CoreFile = filename:join(TmpDir, "bt_bw_profile_ok.core"),
+                ok = file:write_file(CoreFile, core_erlang_module(bt_bw_profile_ok)),
                 ?assertEqual(
-                    {ok, [bt_bw_extra_ok]},
-                    beamtalk_build_worker:compile_modules(OutDir, [CoreFile], [no_ssa_opt])
+                    {ok, [bt_bw_profile_ok]},
+                    beamtalk_build_worker:compile_modules(OutDir, [CoreFile], dev)
                 ),
-                {ok, Bin} = file:read_file(filename:join(OutDir, "bt_bw_extra_ok.beam")),
-                {module, bt_bw_extra_ok} = code:load_binary(bt_bw_extra_ok, "", Bin),
-                Result = bt_bw_extra_ok:hello(),
-                beamtalk_test_module:unload(bt_bw_extra_ok),
-                ?assertEqual(ok, Result)
+                {ok, Bin} = file:read_file(filename:join(OutDir, "bt_bw_profile_ok.beam")),
+                ?assertEqual(ok, call_loaded(bt_bw_profile_ok, Bin, hello, []))
             end},
-            {"an option outside the allowed set is rejected before anything compiles", fun() ->
-                OutDir = filename:join(TmpDir, "extra_bad_out"),
-                CoreFile = filename:join(TmpDir, "bt_bw_extra_bad.core"),
-                ok = file:write_file(CoreFile, core_erlang_module(bt_bw_extra_bad)),
+            {"an unknown profile is rejected before anything compiles", fun() ->
+                OutDir = filename:join(TmpDir, "profile_bad_out"),
+                CoreFile = filename:join(TmpDir, "bt_bw_profile_bad.core"),
+                ok = file:write_file(CoreFile, core_erlang_module(bt_bw_profile_bad)),
                 ?assertEqual(
                     error,
-                    beamtalk_build_worker:compile_modules(OutDir, [CoreFile], [{outdir, "/x"}])
+                    beamtalk_build_worker:compile_modules(OutDir, [CoreFile], [no_ssa_opt])
                 ),
-                ?assertNot(filelib:is_regular(filename:join(OutDir, "bt_bw_extra_bad.beam")))
+                ?assertNot(filelib:is_regular(filename:join(OutDir, "bt_bw_profile_bad.beam")))
             end}
         ]
     end}.
+
+%% A `case' that gives two values, the second of which nothing reads. `f' is the
+%% smallest function that `no_ssa_opt' miscompiles; `g' is the shape of a method
+%% with `#(a | r) := l. a' (whether it goes wrong depends on the variable names).
+unused_case_value_test_() ->
+    Core =
+        <<
+            "module 'bt_bw_unused_value' ['f'/1, 'g'/2] attributes []\n"
+            "'f'/1 = fun (M) ->\n"
+            "  let <Ok, N> = case M of\n"
+            "    <{'ok', F}> when 'true' -> <'yes', F>\n"
+            "    <_X> when 'true' -> <'none', 'nil'>\n"
+            "  end in {Ok}\n"
+            "'g'/2 = fun (Self, L) ->\n"
+            "  let <A, R> = case L of\n"
+            "    <[A|R]> when 'true' -> <A, R>\n"
+            "    <_X> when 'true' ->\n"
+            "      let E = call 'beamtalk_error':'new'('pattern_mismatch', 'Object')\n"
+            "      in let D = call 'beamtalk_error':'with_details'(E, ~{'value' => L}~)\n"
+            "      in call 'beamtalk_error':'raise'(D)\n"
+            "  end in A\n"
+            "end\n"
+        >>,
+    [
+        {atom_to_list(Profile), fun() ->
+            {ok, Mod, Bin} = beamtalk_build_worker:compile_core_erlang(Core, Profile),
+            ?assertEqual({yes}, call_loaded(Mod, Bin, f, [{ok, 1}])),
+            ?assertEqual({none}, call_loaded(Mod, Bin, f, [error])),
+            ?assertEqual(1, call_loaded(Mod, Bin, g, [self, [1, 2, 3]]))
+        end}
+     || Profile <- [optimized, dev]
+    ].
+
+%% Beamtalk programs with a wrong result in the dev profile before BT-7052, and
+%% others that bind several values at once. Both profiles must give the result
+%% written here, so a difference between the two shows.
+profiles_agree_test_() ->
+    {setup, fun beamtalk_test_boot:compiler/0, [
+        {lists:flatten(io_lib:format("~ts, x = ~tp, ~p", [Source, X, Profile])), fun() ->
+            Module = <<"bt_bw_profiles_agree">>,
+            {ok, Core, _Warnings, _} =
+                beamtalk_compiler:compile_expression(Source, Module, [<<"x">>]),
+            {ok, Mod, Bin} = beamtalk_build_worker:compile_core_erlang(Core, Profile),
+            {Result, _Bindings} = call_loaded(Mod, Bin, eval, [#{x => X}]),
+            ?assertEqual(Expected, Result)
+        end}
+     || {Source, Cases} <- profile_programs(),
+        {X, Expected} <- Cases,
+        Profile <- [optimized, dev]
+    ]}.
+
+profile_programs() ->
+    N = fun(V) -> #{n => V} end,
+    [
+        %% The program of the issue: guards that fall through.
+        {
+            <<
+                "x match: [#{?#n => n :: Integer} when: [n =:= nil] -> #absent; "
+                "#{?#n => n :: Integer} when: [n > 5] -> #big; "
+                "#{?#n => n :: Integer} -> #small; _ -> #other]"
+            >>,
+            [{N(2), small}, {N(9), big}, {#{}, absent}, {N(a), other}, {3, other}]
+        },
+        %% Optional keys whose variable the arm does not read.
+        {
+            <<"x match: [#{?#n => n :: Integer} -> #int; _ -> #other]">>,
+            [{N(2), int}, {#{}, int}, {N(a), other}]
+        },
+        {
+            <<"x match: [#{?#n => n :: Integer = 7} -> #int; _ -> #other]">>,
+            [{N(2), int}, {#{}, int}, {N(a), other}]
+        },
+        {
+            <<"x match: [#{?#n => n :: Integer, ?#m => m :: Integer} -> n; _ -> #other]">>,
+            [{N(2), 2}, {#{n => 2, m => 3}, 2}, {#{m => a}, other}]
+        },
+        {
+            <<"x match: [#{#k => k, ?#n => n :: Integer} -> k; _ -> #other]">>,
+            [{#{k => 1, n => 2}, 1}, {#{k => 1}, 1}, {#{k => 1, n => a}, other}]
+        },
+        %% List destructuring with a rest that reads one of the two variables.
+        {<<"[:l | #(a | r) := l. a] value: x">>, [{[1, 2, 3], 1}]},
+        {<<"[:l | #(a | r) := l. r] value: x">>, [{[1, 2, 3], [2, 3]}]},
+        %% A `match:` in an arm, and an arm that falls through after binding.
+        {
+            <<
+                "x match: [#(a, b) when: [a > 1] -> (b match: [#(c, d) -> c; q -> #inner]); "
+                "#(a, b) -> a; _ -> #none]"
+            >>,
+            [{[3, [7, 8]], 7}, {[3, 4], inner}, {[1, 2], 1}, {[], none}]
+        },
+        %% Locals written in the branches of a conditional, one of them read.
+        {
+            <<
+                "[:y | a := 1. b := 2. y > 3 ifTrue: [a := y. b := y + 1] "
+                "ifFalse: [a := 5. b := 6]. a] value: x"
+            >>,
+            [{9, 9}, {1, 5}]
+        }
+    ].
+
+call_loaded(Mod, Bin, Function, Args) ->
+    {module, Mod} = code:load_binary(Mod, "", Bin),
+    try
+        apply(Mod, Function, Args)
+    after
+        beamtalk_test_module:unload(Mod)
+    end.
 
 %%% ---------------------------------------------------------------
 %%% handle_read_specs/1 — {read_specs, BeamFiles} command

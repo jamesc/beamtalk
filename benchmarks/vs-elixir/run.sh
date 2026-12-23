@@ -40,7 +40,7 @@ sysroot="$("$BEAMTALK" --print-sysroot)"
 # --force: the build stamp does not cover the compiler, so switching
 # BEAMTALK must not reuse another compiler's output.
 # --optimize: benchmarks measure release-speed code. The default dev profile
-# compiles BEAM with no_ssa_opt (BT-5993), which is ~3x slower on some rows
+# compiles BEAM without most SSA passes (BT-5993), which is ~3x slower on some rows
 # (BT-6099) and cannot be compared with results/. The profile is printed below.
 bt_profile="optimized (beamtalk build --optimize)"
 (cd "$here/beamtalk" && "$BEAMTALK" build --force --optimize >&2)

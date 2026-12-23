@@ -58,7 +58,7 @@ pub struct WarningFlags {
 
 /// Opt in to full BEAM optimisation (BT-6099).
 ///
-/// The default package build compiles BEAM with `no_ssa_opt` (BT-5993) to keep
+/// The default package build skips most of `erlc`'s SSA optimiser (BT-5993) to keep
 /// the edit-compile loop fast. `--optimize` sets
 /// `CompilerOptions::optimize_beam`, giving release-speed code; use it for
 /// benchmarks, profiling and timing. Flattened into `build`, `run` and `test`

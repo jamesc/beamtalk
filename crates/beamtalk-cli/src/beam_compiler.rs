@@ -79,8 +79,9 @@ fn write_core_erlang_bytes(bytes: impl AsRef<[u8]>, output_path: &Utf8Path) -> R
 /// How much of `erlc`'s optimiser a package build runs (BT-5993).
 ///
 /// The BEAM compile is most of a package build, and `beam_ssa_opt` is about
-/// half of it. [`Dev`](Self::Dev) skips the SSA optimiser (`no_ssa_opt`) and
-/// leaves behaviour unchanged; [`Optimized`](Self::Optimized) is what
+/// half of it. [`Dev`](Self::Dev) runs only the part of the SSA optimiser that
+/// correct code needs (`profile_opts/1` in `beamtalk_build_worker.erl`,
+/// BT-7052), so behaviour is unchanged; [`Optimized`](Self::Optimized) is what
 /// `beamtalk release` and `beamtalk escript` ship. `Optimized` is the default
 /// of [`BeamCompiler::new`], so a caller that does not choose gets full
 /// optimisation.
@@ -89,17 +90,17 @@ pub enum BeamProfile {
     /// Every `erlc` optimisation pass.
     #[default]
     Optimized,
-    /// Skip the SSA optimiser: much faster to compile, slower code.
+    /// Skip most of the SSA optimiser: much faster to compile, slower code.
     Dev,
 }
 
 impl BeamProfile {
-    /// The extra `compile:forms/2` options this profile adds, as the Erlang
-    /// term list the build worker accepts (`[]` when there are none).
-    const fn extra_options(self) -> Option<&'static str> {
+    /// The profile's name in a build worker request, or `None` for the
+    /// worker's default. The worker owns the `compile` options it stands for.
+    const fn worker_name(self) -> Option<&'static str> {
         match self {
             Self::Optimized => None,
-            Self::Dev => Some("no_ssa_opt"),
+            Self::Dev => Some("dev"),
         }
     }
 }
@@ -433,8 +434,8 @@ fn format_compilation_input(
 
     // `{OutDir, Files}` for full optimisation, `{OutDir, Files, [Opts]}` otherwise.
     let extra = profile
-        .extra_options()
-        .map_or_else(String::new, |opts| format!(",[{opts}]"));
+        .worker_name()
+        .map_or_else(String::new, |name| format!(",{name}"));
     Ok(format!(
         "{{\"{}\",[{}]{extra}}}.\n",
         escape_erlang_string(&abs_output_dir_str),
@@ -661,14 +662,14 @@ mod tests {
     }
 
     #[test]
-    fn compilation_input_names_the_profile_options() {
+    fn compilation_input_names_the_profile() {
         let temp = TempDir::new().unwrap();
         let dir = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
         let files = [dir.join("a.core")];
         let full = format_compilation_input(&dir, &files, BeamProfile::Optimized).unwrap();
         assert!(full.ends_with("a.core\"]}.\n"), "{full}");
         let dev = format_compilation_input(&dir, &files, BeamProfile::Dev).unwrap();
-        assert!(dev.ends_with("a.core\"],[no_ssa_opt]}.\n"), "{dev}");
+        assert!(dev.ends_with("a.core\"],dev}.\n"), "{dev}");
     }
 
     #[test]

@@ -18,9 +18,9 @@ Also supports spec reading for ADR 0075 (Erlang FFI Type Definitions).
 Protocol:
   INPUT:  Erlang term on stdin, one of:
     {OutputDir, [CoreFile1, CoreFile2, ...]}  — compile Core Erlang
-    {OutputDir, [CoreFile1, ...], [no_ssa_opt]} — same, with extra `compile'
-        options from the closed set in `allowed_extra_opts/0' (BT-5993: the
-        dev profile skips the SSA optimiser, about half of the BEAM compile)
+    {OutputDir, [CoreFile1, ...], dev} — same, in the dev profile: without most
+        of the SSA optimiser, about half of the BEAM compile (BT-5993, see
+        `profile_opts/1')
     {read_specs, [BeamFile1, BeamFile2, ...]} — read specs from .beam files
   OUTPUT (compile):
     "beamtalk-compile-module:<module_name>" for each compiled module
@@ -51,6 +51,9 @@ Protocol:
     temp_file/2
 ]).
 -endif.
+
+%% How much of the SSA optimiser a compile runs, see `profile_opts/1'.
+-type profile() :: optimized | dev.
 
 -spec main() -> no_return().
 main() ->
@@ -118,9 +121,9 @@ handle_request(Line) ->
                         error -> "beamtalk-specs-result-error\n"
                     end;
                 {ok, {OutDir, CoreFiles}} ->
-                    handle_compile(OutDir, CoreFiles, []);
-                {ok, {OutDir, CoreFiles, ExtraOpts}} ->
-                    handle_compile(OutDir, CoreFiles, ExtraOpts);
+                    handle_compile(OutDir, CoreFiles, optimized);
+                {ok, {OutDir, CoreFiles, Profile}} ->
+                    handle_compile(OutDir, CoreFiles, Profile);
                 {error, _} ->
                     invalid_input()
             end;
@@ -132,10 +135,10 @@ invalid_input() ->
     io:put_chars(standard_error, "Error: Invalid input format\n"),
     "beamtalk-compile-result-error\n".
 
-%% Handle {OutDir, CoreFiles[, ExtraOpts]}: compile, report one line per module
+%% Handle {OutDir, CoreFiles[, Profile]}: compile, report one line per module
 %% and return the result line.
-handle_compile(OutDir, CoreFiles, ExtraOpts) ->
-    case compile_modules(OutDir, CoreFiles, ExtraOpts) of
+handle_compile(OutDir, CoreFiles, Profile) ->
+    case compile_modules(OutDir, CoreFiles, Profile) of
         {ok, ModuleNames} ->
             lists:foreach(
                 fun(ModuleName) ->
@@ -148,10 +151,64 @@ handle_compile(OutDir, CoreFiles, ExtraOpts) ->
             "beamtalk-compile-result-error\n"
     end.
 
-%% The `compile' options a caller may add to the fixed set (BT-5993). A closed
-%% list, so a malformed request cannot smuggle in `outdir', `report' or a parse
-%% transform; anything else is rejected before any module compiles.
-allowed_extra_opts() -> [no_ssa_opt].
+%% The `compile' options each build profile adds to the fixed set (BT-5993).
+%%
+%% `dev' leaves out the passes of `beam_ssa_opt' one by one and keeps three:
+%% `ssa_opt_live', which removes dead code, and the two that convert the code to the
+%% form it works on and back (`ssa_opt_linearize', `ssa_opt_blockify').
+%%
+%% Never use `no_ssa_opt', which skips all of them (BT-7052). The passes before
+%% `beam_ssa_opt' leave phi nodes that nothing reads, for example for the unused `N'
+%% in `let <Ok, N> = case ... in Ok'. The register allocator
+%% (`beam_ssa_pre_codegen') takes such a phi to be live for zero instructions, so it
+%% can give a live phi of the same block the same register, and the copy for the dead
+%% one then overwrites the live value: valid Core Erlang computes a wrong result. OTP
+%% 28 and 29 both do this.
+%%
+%% A pass that this list does not name runs, so a pass that a later OTP adds or
+%% renames costs build time, not correctness. A name that this OTP does not know has
+%% no effect.
+-spec profile_opts(profile()) -> [atom()].
+profile_opts(optimized) ->
+    [];
+profile_opts(dev) ->
+    [
+        no_ssa_opt_alias,
+        no_ssa_opt_bc_size,
+        no_ssa_opt_bs_create_bin,
+        no_ssa_opt_bs_ensure,
+        no_ssa_opt_bsm,
+        no_ssa_opt_bsm_shortcut,
+        no_ssa_opt_coalesce_phis,
+        no_ssa_opt_cse,
+        no_ssa_opt_dead,
+        no_ssa_opt_deoptimize_update_tuple,
+        no_ssa_opt_destructive_update,
+        no_ssa_opt_element,
+        no_ssa_opt_float,
+        no_ssa_opt_get_tuple_element,
+        no_ssa_opt_is_between,
+        no_ssa_opt_merge_blocks,
+        no_ssa_opt_merge_updates,
+        no_ssa_opt_ne,
+        no_ssa_opt_no_reuse,
+        no_ssa_opt_ranges,
+        no_ssa_opt_record,
+        no_ssa_opt_redundant_br,
+        no_ssa_opt_sink,
+        no_ssa_opt_split_blocks,
+        no_ssa_opt_sw,
+        no_ssa_opt_tail_literals,
+        no_ssa_opt_tail_phis,
+        no_ssa_opt_trim_unreachable,
+        no_ssa_opt_try,
+        no_ssa_opt_tuple_size,
+        no_ssa_opt_type_continue,
+        no_ssa_opt_type_finish,
+        no_ssa_opt_type_start,
+        no_ssa_opt_unfold_literals,
+        no_ssa_opt_update_tuple
+    ].
 
 %% Handle {read_specs, BeamFiles} command via beamtalk_spec_reader.
 %%
@@ -201,25 +258,25 @@ handle_read_specs(BeamFiles) ->
 
 -ifdef(TEST).
 compile_modules(OutDir, CoreFiles) ->
-    compile_modules(OutDir, CoreFiles, []).
+    compile_modules(OutDir, CoreFiles, optimized).
 -endif.
 
-compile_modules(OutDir, CoreFiles, ExtraOpts) ->
-    case lists:all(fun(O) -> lists:member(O, allowed_extra_opts()) end, ExtraOpts) of
+compile_modules(OutDir, CoreFiles, Profile) ->
+    case lists:member(Profile, [optimized, dev]) of
         true ->
-            compile_modules_checked(OutDir, CoreFiles, ExtraOpts);
+            compile_modules_checked(OutDir, CoreFiles, Profile);
         false ->
             io:put_chars(
                 standard_error,
-                io_lib:format("Error: unsupported compile options ~p~n", [ExtraOpts])
+                io_lib:format("Error: unknown build profile ~p~n", [Profile])
             ),
             error
     end.
 
-compile_modules_checked(OutDir, CoreFiles, ExtraOpts) ->
+compile_modules_checked(OutDir, CoreFiles, Profile) ->
     case filelib:ensure_dir(filename:join(OutDir, "dummy")) of
         ok ->
-            Workers = start_compiler_workers(OutDir, ExtraOpts),
+            Workers = start_compiler_workers(OutDir, Profile),
             ok = producer_loop(CoreFiles, Workers),
             collect_results(length(CoreFiles), {true, []});
         {error, Reason} ->
@@ -256,26 +313,26 @@ producer_loop([CoreFile | CoreFiles], Workers) ->
             producer_loop(CoreFiles, Workers)
     end.
 
-start_compiler_workers(OutDir, ExtraOpts) ->
+start_compiler_workers(OutDir, Profile) ->
     Parent = self(),
     NumSchedulers = erlang:system_info(schedulers),
     SpawnWorker = fun(_) ->
-        erlang:spawn_link(fun() -> worker_loop(Parent, OutDir, ExtraOpts) end)
+        erlang:spawn_link(fun() -> worker_loop(Parent, OutDir, Profile) end)
     end,
     Workers = [SpawnWorker(I) || I <- lists:seq(1, NumSchedulers)],
     length(Workers).
 
-worker_loop(Parent, OutDir, ExtraOpts) ->
+worker_loop(Parent, OutDir, Profile) ->
     erlang:send(Parent, {work_please, self()}),
     receive
         {module, CoreFile} ->
-            case compile_core_file(CoreFile, OutDir, ExtraOpts) of
+            case compile_core_file(CoreFile, OutDir, Profile) of
                 {ok, ModuleName} ->
                     erlang:send(Parent, {compiled, ModuleName}),
-                    worker_loop(Parent, OutDir, ExtraOpts);
+                    worker_loop(Parent, OutDir, Profile);
                 error ->
                     erlang:send(Parent, failed),
-                    worker_loop(Parent, OutDir, ExtraOpts)
+                    worker_loop(Parent, OutDir, Profile)
             end
     end.
 
@@ -284,13 +341,13 @@ worker_loop(Parent, OutDir, ExtraOpts) ->
 %% and writes the resulting .beam file to OutDir.
 -ifdef(TEST).
 compile_core_file(CoreFile, OutDir) ->
-    compile_core_file(CoreFile, OutDir, []).
+    compile_core_file(CoreFile, OutDir, optimized).
 -endif.
 
-compile_core_file(CoreFile, OutDir, ExtraOpts) ->
+compile_core_file(CoreFile, OutDir, Profile) ->
     case file:read_file(CoreFile) of
         {ok, CoreErlangBin} ->
-            case compile_core_erlang(CoreErlangBin, ExtraOpts) of
+            case compile_core_erlang(CoreErlangBin, Profile) of
                 {ok, ModuleName, BeamBinary} ->
                     BeamFile = filename:join(
                         OutDir,
@@ -361,14 +418,14 @@ temp_file(BeamFile, OsPid) ->
 -spec compile_core_erlang(binary()) ->
     {ok, atom(), binary()} | {error, term()}.
 compile_core_erlang(CoreErlangBin) when is_binary(CoreErlangBin) ->
-    compile_core_erlang(CoreErlangBin, []).
+    compile_core_erlang(CoreErlangBin, optimized).
 -endif.
 
--spec compile_core_erlang(binary(), [atom()]) ->
+-spec compile_core_erlang(binary(), profile()) ->
     {ok, atom(), binary()} | {error, term()}.
-compile_core_erlang(CoreErlangBin, ExtraOpts) when is_binary(CoreErlangBin) ->
+compile_core_erlang(CoreErlangBin, Profile) when is_binary(CoreErlangBin) ->
     case beamtalk_core_text:parse(CoreErlangBin) of
-        {ok, CoreModule} -> compile_core_forms(CoreModule, ExtraOpts);
+        {ok, CoreModule} -> compile_core_forms(CoreModule, Profile);
         {error, _} = Error -> Error
     end.
 
@@ -393,7 +450,7 @@ compile_core_erlang(CoreErlangBin, ExtraOpts) when is_binary(CoreErlangBin) ->
 %% parser. `compile_core_erlang/1''s `{ok, atom(), binary()} | {error, term()}'
 %% return contract is unchanged — warnings are a side effect (printed), not
 %% a return value, matching every existing caller/test's 3-tuple match.
-compile_core_forms(CoreModule, ExtraOpts) ->
+compile_core_forms(CoreModule, Profile) ->
     case
         compile:forms(
             CoreModule,
@@ -404,7 +461,7 @@ compile_core_forms(CoreModule, ExtraOpts) ->
                 return_warnings,
                 debug_info,
                 clint
-                | ExtraOpts
+                | profile_opts(Profile)
             ]
         )
     of

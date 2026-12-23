@@ -1891,7 +1891,7 @@ mod bt3419_stateful_condition_tests {
     /// a class method. The direct-params loop hands its three locals back in
     /// one fresh map expression; before, the exit arm built the map with
     /// `maps:new()` and a `maps:put` per local, each a remote call in the
-    /// default (`no_ssa_opt`) package build. The `and:` is a `case`, and no
+    /// default (dev profile) package build. The `and:` is a `case`, and no
     /// closure is built for it outside its non-Boolean fallback arm.
     #[test]
     fn bt6581_class_method_while_exit_is_one_map_expression() {
