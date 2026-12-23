@@ -241,8 +241,15 @@ fn build_beam_test_command(
         cmd.arg(arg);
     }
 
-    cmd.arg("-eval").arg(eval_cmd);
-    cmd.into_command()
+    // A test that reads stdin gets end of input, and on Windows the results
+    // printed after that are not lost (BT-7004).
+    cmd.arg("-eval").arg(format!(
+        "{}{eval_cmd}",
+        beamtalk_process::erl::END_NULL_STDIN_FRAGMENT
+    ));
+    let mut cmd = cmd.into_command();
+    beamtalk_process::erl::null_stdin(&mut cmd);
+    cmd
 }
 
 /// Parse `BUnit` runner JSON output into a `BunitResult`.
