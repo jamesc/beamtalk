@@ -1326,8 +1326,11 @@ stdlib_method_read_only_error(ClassNameBin, SelectorBin) ->
 ) ->
     eval_result().
 handle_class_definition(
-    ClassInfo, Warnings, Expression, MergedBindings, State, Subscriber
+    ClassInfo, CompileWarnings, Expression, MergedBindings, State, Subscriber
 ) ->
+    %% Read before the load: afterwards the class has no file.
+    FileWarnings = lost_file_warnings(ClassInfo),
+    Warnings = CompileWarnings ++ FileWarnings,
     case beamtalk_repl_loader:load_class_module(ClassInfo, Expression, State) of
         {ok, ClassName, no_trailing, NewState2} ->
             {ok, ClassName, <<>>, Warnings, NewState2};
@@ -1356,7 +1359,33 @@ handle_class_definition(
             end;
         {error, Reason, NewState2} ->
             Err = beamtalk_repl_errors:ensure_structured_error(Reason),
-            {error, Err, <<>>, Warnings, NewState2}
+            {error, Err, <<>>, CompileWarnings, NewState2}
+    end.
+
+%% A text that defines a whole class replaces the class of a file, methods and link to
+%% the file included. Nothing else says so before a flush skips it.
+-spec lost_file_warnings(map()) -> [binary()].
+lost_file_warnings(#{classes := Classes}) ->
+    lists:append([
+        lost_file_warning(beamtalk_repl_loader_support:normalize_class_source_key(Name))
+     || #{name := Name} <- Classes
+    ]).
+
+-spec lost_file_warning(binary()) -> [binary()].
+lost_file_warning(ClassName) ->
+    case beamtalk_repl_loader_changelog_entries:class_source_file(ClassName) of
+        nil ->
+            [];
+        File ->
+            [
+                <<
+                    "This text replaced the whole class ",
+                    ClassName/binary,
+                    ", so a flush does not write it to ",
+                    File/binary,
+                    ". Load the file to get the class of the file back"
+                >>
+            ]
     end.
 
 -doc """

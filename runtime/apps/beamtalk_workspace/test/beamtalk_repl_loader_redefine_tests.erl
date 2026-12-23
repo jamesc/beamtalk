@@ -37,7 +37,8 @@ redefine_test_() ->
             with_case("undo of one that is not flushable", fun undo_not_flushable/1),
             with_case("no difference shown for a doc comment", fun changes_view/1),
             with_case("trace mode answers one step", fun trace_mode/1),
-            with_case("a class without a file is replaced", fun without_a_file/1)
+            with_case("a class without a file is replaced", fun without_a_file/1),
+            with_case("a text with methods warns that the file is lost", fun whole_class/1)
         ]}}.
 
 %% One EUnit case per scenario.
@@ -336,6 +337,15 @@ without_a_file(#{name := N}) ->
 %%====================================================================
 
 %% Write `Source` as the class's file and load it as `:load` does.
+whole_class(#{name := N} = Ctx) ->
+    Path = load(Ctx, ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+    Whole = ["Value subclass: ", N, "\n  field: x = 1\n\n  x => self.x\n"],
+    {_, [Warning]} = eval(Whole),
+    ?assertMatch({_, _}, binary:match(Warning, bin(["replaced the whole class ", N]))),
+    ?assertMatch({_, _}, binary:match(Warning, list_to_binary(Path))),
+    %% The class has no file now, so there is nothing to lose the second time.
+    ?assertMatch({_, []}, eval(Whole)).
+
 load(#{tmp := Tmp, name := Name}, Source) ->
     Path = filename:join(Tmp, binary_to_list(Name) ++ ".bt"),
     ok = file:write_file(Path, bin(Source)),

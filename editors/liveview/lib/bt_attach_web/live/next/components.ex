@@ -1,0 +1,115 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule BtAttachWeb.Live.Next.Components do
+  @moduledoc """
+  The parts `/next` is built from: Beamtalk code, a diff, a list of links.
+
+  Code is real text in the page, one element per line, with real links in it
+  (ADR 0169 Decision 7). The `NextPage` hook paints the colours over that text
+  and copies it without the elements' own line breaks; without JavaScript it is
+  still readable and its links still work.
+  """
+
+  use BtAttachWeb, :html
+
+  alias BtAttachWeb.Live.Next.Paths
+
+  attr :lines, :list, required: true, doc: "`SourceLines.split/2` lines"
+  attr :label, :string, default: nil
+
+  def code(assigns) do
+    ~H"""
+    <div class="bt-code" role={@label && "group"} aria-label={@label}>
+      <div :for={line <- @lines} class="ln" style={"--i:#{line.indent}"} phx-no-format><%= for segment <- line.segments do %><.segment segment={segment} /><% end %></div>
+    </div>
+    """
+  end
+
+  attr :segment, :any, required: true
+
+  defp segment(%{segment: {text, kind, name}} = assigns) do
+    to = if kind == "class", do: Paths.class(name), else: Paths.uses(name)
+    assigns = assign(assigns, text: text, to: to)
+    ~H|<.link patch={@to} class="ref">{@text}</.link>|
+  end
+
+  defp segment(assigns), do: ~H|{@segment}|
+
+  attr :lines, :list, required: true, doc: "`Changes.diff_lines/1` lines"
+  attr :label, :string, required: true
+
+  def diff(assigns) do
+    ~H"""
+    <div class="bt-code diff" role="group" aria-label={@label}>
+      <%= for line <- @lines do %>
+        <div :if={line.kind == :hunk} class="gap">Further down</div><div
+          :if={line.kind != :hunk}
+          class={["ln", line.kind]}
+          data-side={line.kind}
+          style={"--i:#{line.indent}"}
+          phx-no-format
+        ><span class="mk" data-mark={line.marker}><span class="sr">{mark_word(line.kind)}</span></span>{line.text}</div>
+      <% end %>
+    </div>
+    """
+  end
+
+  defp mark_word(:add), do: "Added: "
+  defp mark_word(:remove), do: "Removed: "
+  defp mark_word(_kind), do: ""
+
+  attr :label, :string, required: true
+  attr :name, :string, required: true
+  attr :value, :string, required: true
+  attr :event, :string, required: true
+  attr :id, :string, required: true
+
+  @doc "A filter box that asks the server on every pause in typing."
+  def filter(assigns) do
+    ~H"""
+    <form id={@id} class="filter" phx-change={@event} phx-submit={@event}>
+      <label class="sr" for={@id <> "-in"}>{@label}</label>
+      <input
+        id={@id <> "-in"}
+        class="field"
+        type="search"
+        name={@name}
+        value={@value}
+        placeholder={@label}
+        autocomplete="off"
+        spellcheck="false"
+        phx-debounce="120"
+      />
+    </form>
+    """
+  end
+
+  attr :sites, :list, required: true
+
+  @doc "Methods as links, `Class » selector`."
+  def site_links(assigns) do
+    ~H"""
+    <.link
+      :for={site <- @sites}
+      patch={Paths.method(site.class, site.side, site.selector)}
+      class="link mono"
+    >{site_label(site)}</.link>
+    """
+  end
+
+  def site_label(%{class: class, side: "class", selector: selector}),
+    do: "#{class} class » #{selector}"
+
+  def site_label(%{class: class, selector: selector}), do: "#{class} » #{selector}"
+
+  slot :inner_block, required: true
+  attr :role, :string, default: "alert"
+
+  @doc "Something went wrong, in the words the workspace used."
+  def trouble(assigns) do
+    ~H"""
+    <p class="trouble" role={@role}>{render_slot(@inner_block)}</p>
+    """
+  end
+end

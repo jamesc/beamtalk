@@ -365,7 +365,9 @@ pub fn add_log_main_class(root: &Path) {
          \x20\x20\x20\x20Program exit: 3\n\
          \n\
          \x20\x20class crash -> Nil =>\n\
-         \x20\x20\x20\x20Vault spawn boom!\n\
+         \x20\x20\x20\x20v := Vault spawn\n\
+         \x20\x20\x20\x20v boom!\n\
+         \x20\x20\x20\x20v unlock: \"hunter2 in a message\"!\n\
          \x20\x20\x20\x20Console readLine\n\
          \x20\x20\x20\x20nil\n",
     )
@@ -380,6 +382,10 @@ pub fn add_log_main_class(root: &Path) {
          \x20\x20state: pin = \"hunter2\"\n\
          \n\
          \x20\x20class secretState -> List(Symbol) => #(#pin)\n\
+         \n\
+         \x20\x20class secretSelectors -> List(Symbol) => #(#unlock:)\n\
+         \n\
+         \x20\x20unlock: key :: String => key\n\
          \n\
          \x20\x20boom => self error: \"vault broke\"\n",
     )

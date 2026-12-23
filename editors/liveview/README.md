@@ -23,6 +23,11 @@ This is the productionised successor to the BT-2394 spike
   Its template is `workspace_live.html.heex`; the session lifecycle is in
   `session_lifecycle.ex`, and the Tweaks and System Browser function components
   are in `shell_components.ex` and `browser_components.ex`.
+- `lib/bt_attach_web/live/next_live.ex` — the new screen at `/next` (ADR 0169),
+  built beside the one above, which stays at `/` until `/next` can replace it.
+  Its parts are under `lib/bt_attach_web/live/next/` and its stylesheet is
+  `assets/css/next.css`; it shares the connection and session code
+  (`workspace_session.ex`), the sign-in and the facade.
 - `test/bt_attach_web/workspace_live_test.exs` — `:workspace`-tagged end-to-end
   tests against a real workspace (eval round-trip, session persistence, live
   Transcript push).
@@ -129,7 +134,8 @@ without a running workspace. To run them, start a workspace and export the node
 `app.js`**, so the cockpit's client-side JS hooks — `CmEditor` (BT-2538/BT-2539),
 `KeyboardShortcuts` (BT-2485) and `TweaksPanel` (BT-2487) —
 are invisible to it. The browser e2e suite
-(`test/bt_attach_web/workspace_browser_test.exs`) closes that gap:
+(`test/bt_attach_web/workspace_browser_test.exs`, and `next_browser_test.exs`
+for `/next`) closes that gap:
 [PhoenixTest](https://hexdocs.pm/phoenix_test) driving a **real Chromium** via
 [Playwright](https://hexdocs.pm/phoenix_test_playwright) against the connected
 IDE.
