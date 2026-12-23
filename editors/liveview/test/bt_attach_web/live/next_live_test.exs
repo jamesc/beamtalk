@@ -154,11 +154,34 @@ defmodule BtAttachWeb.NextLiveTest do
     test "a project that has no files is not offered to be loaded again", %{conn: conn} do
       Stub.set_project(%{name: "bank"})
       Stub.set_browse_classes([%{"name" => "Typed", "source_origin" => "project"}])
+      Stub.put_eval_result({:ok, %{errors: [], unchangedCount: 0}, "", []})
       view = open(conn, "/next")
       view |> element(".empty button", "Load the project") |> render_click()
       render_async(view)
       refute has_element?(view, ".empty")
       assert has_element?(view, "h1", "Typed")
+
+      # The session ends with the workspace, and a new one has loaded nothing.
+      lose_session(view)
+      Stub.set_browse_classes([%{"name" => "Object", "source_origin" => "stdlib"}])
+      view |> element(".banner button") |> render_click()
+      assert has_element?(view, ".empty button", "Load the project")
+    end
+
+    for {what, reply} <- [
+          {"that fails", {:error, "no project here", "", []}},
+          {"with errors", {:ok, %{errors: [%{path: "a.bt"}], unchangedCount: 0}, "", []}}
+        ] do
+      @reply reply
+      test "a load #{what} can be tried again", %{conn: conn} do
+        Stub.set_project(%{name: "bank"})
+        Stub.set_browse_classes([%{"name" => "Object", "source_origin" => "stdlib"}])
+        Stub.put_eval_result(@reply)
+        view = open(conn, "/next")
+        view |> element(".empty button", "Load the project") |> render_click()
+        render_async(view)
+        assert has_element?(view, ".empty button:not([disabled])", "Load the project")
+      end
     end
 
     test "a project with a running class from a file opens on it", %{conn: conn} do

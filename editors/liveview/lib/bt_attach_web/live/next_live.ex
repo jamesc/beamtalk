@@ -107,7 +107,7 @@ defmodule BtAttachWeb.NextLive do
       WorkspaceSession.attach_client(pid)
 
       socket
-      |> assign(attached: true, attach_error: nil, lost: false)
+      |> assign(attached: true, attach_error: nil, lost: false, synced: false)
       |> assign(session_id: session_id, session_pid: pid, watched: nil)
       |> WorkspaceSession.monitor(pid)
       # A run that the lost session started must not report to this one.
@@ -326,8 +326,8 @@ defmodule BtAttachWeb.NextLive do
     do:
       {:noreply,
        socket
-       |> run(:print, "Workspace sync")
-       |> then(&assign(&1, :loading, &1.assigns.running == :print))}
+       |> run(:load, "Workspace sync")
+       |> then(&assign(&1, :loading, &1.assigns.running == :load))}
 
   def handle_event("print", %{"code" => code}, socket) when is_binary(code),
     do: {:noreply, run(socket, :print, code)}
@@ -398,6 +398,10 @@ defmodule BtAttachWeb.NextLive do
       |> assign(:running, kind)
       |> start_async(:run, fn ->
         case Facade.dispatch(:eval, %{session_pid: pid, code: code}, ctx) do
+          # Every file of the project is loaded, which only a sync can say.
+          {:ok, %{errors: [], unchangedCount: _} = term, output, warnings} when kind == :load ->
+            {:synced, {code, {:ok, Workspace.render_term(term)}, output, warnings}}
+
           {:ok, term, output, warnings} ->
             {code, {:ok, Workspace.render_term(term)}, output, warnings}
 
@@ -414,6 +418,9 @@ defmodule BtAttachWeb.NextLive do
   defp run(socket, _kind, _code), do: socket
 
   @impl true
+  def handle_async(:run, {:ok, {:synced, outcome}}, socket),
+    do: handle_async(:run, {:ok, outcome}, assign(socket, :synced, true))
+
   def handle_async(:run, {:ok, {code, result, output, warnings}}, socket) do
     outcome = %{
       code: code,
@@ -458,7 +465,7 @@ defmodule BtAttachWeb.NextLive do
     do: TestRunner.handle_async(name, result, socket)
 
   defp loaded(socket),
-    do: socket |> assign(loading: false, synced: true) |> Code.load_rows() |> read()
+    do: socket |> assign(:loading, false) |> Code.load_rows() |> read()
 
   # ── Live updates ────────────────────────────────────────────────────────────
 
@@ -706,7 +713,7 @@ defmodule BtAttachWeb.NextLive do
   defp test_summary(results),
     do: "#{results["failed"]} of #{Changes.count(results["total"], "test")} failed."
 
-  # Once synced, a project that still has no class from a file simply has none.
+  # Once all its files are loaded, a project without a class from a file has none.
   defp unloaded?(loading, synced, project, rows),
     do: loading or (not synced and Code.unloaded_project?(project, rows))
 
