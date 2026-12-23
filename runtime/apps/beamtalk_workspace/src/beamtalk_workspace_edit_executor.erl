@@ -36,9 +36,9 @@ The executor adds the queue:
   admits an edit. A class process's edit (below) is not a job and is not
   waited for; its slot is released when it dies.
 * **A killed wrapper is noticed (BT-6965).** Its job may still run, and can answer
-  nobody. The queue waits for the job to end, then tells the submitter that the
-  edit stopped. The job's journal has no reader then: a job that also dies, after
-  its load, is not rolled forward.
+  nobody. The queue waits for the job to end. Then a process that takes the
+  wrapper's place completes what the job left in the journal, if it died too, and
+  tells the submitter.
 
 **Re-entrant edits (ADR 0157, "Re-entrant edits").** An edit submitted from a
 process that is in an edit already (an install job, or the wrapper finishing a
@@ -107,10 +107,10 @@ process-dictionary queue, as with `beamtalk_workspace_install_job`. The ADR's
     %% if the wrapper is killed. For a slot: the class process, without an entry.
     running = undefined :: undefined | {pid(), reference(), #entry{} | undefined},
     %% Monitors of jobs left by a previous executor or a killed wrapper; nothing
-    %% starts until gone.
-    draining = [] :: [reference()],
-    %% The edit whose wrapper was killed, and why; answered once `draining` is empty.
-    lost = undefined :: undefined | {#entry{}, term()}
+    %% starts until gone. `room`: waiting for `recover_lost`, to try again.
+    draining = [] :: [reference() | room],
+    %% The edit whose wrapper was killed, and why; finished once `draining` is empty.
+    lost = undefined :: undefined | {#entry{}, term(), beamtalk_late_spawn:turn()}
 }).
 
 %%% Public API
@@ -360,7 +360,7 @@ handle_info(
 ) when Reason =/= normal ->
     {noreply,
         start_next(State#state{
-            running = undefined, draining = orphan_monitors(), lost = {Entry, Reason}
+            running = undefined, draining = orphan_monitors(), lost = {Entry, Reason, first}
         })};
 handle_info({'DOWN', Mon, process, _Pid, _}, #state{running = {_, Mon, _}} = State) ->
     %% The wrapper is gone: the edit, recovery included, is over.
@@ -372,6 +372,8 @@ handle_info({'DOWN', Mon, process, _Pid, _}, #state{draining = Draining} = State
         false ->
             {noreply, drop_queued(fun(#entry{mon = M}) -> M =:= Mon end, State)}
     end;
+handle_info(recover_lost, State) ->
+    {noreply, start_next(State#state{draining = []})};
 handle_info({deadline, Ref}, State) ->
     {noreply, expire(Ref, State)};
 handle_info(_Info, State) ->
@@ -391,12 +393,14 @@ start_next(#state{running = Running} = State) when Running =/= undefined ->
     State;
 start_next(#state{draining = [_ | _]} = State) ->
     State;
-start_next(
-    #state{lost = {#entry{job = #{ref := Ref}, submitter = Submitter} = Entry, Reason}} = State
-) ->
-    untrack(Entry),
-    Submitter ! {Ref, {died, {wrapper, Reason}, []}, []},
-    start_next(State#state{lost = undefined});
+start_next(#state{lost = {#entry{job = Job} = Entry, Reason, Turn}} = State) ->
+    Start = fun() -> beamtalk_workspace_install_job:start_recovery(Job, Reason) end,
+    case beamtalk_late_spawn:attempt_or_later(Turn, Start, recover_lost) of
+        {ok, {Pid, Mon}} ->
+            State#state{running = {Pid, Mon, Entry}, lost = undefined};
+        later ->
+            State#state{draining = [room], lost = {Entry, Reason, again}}
+    end;
 start_next(#state{queue = Queue} = State) ->
     case queue:out(Queue) of
         {empty, _} ->

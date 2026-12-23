@@ -83,10 +83,11 @@ caller. A job started while the supervisor is restarting runs unsupervised.
     track_caller/1,
     untrack_caller/1,
     start_wrapper/1,
+    start_recovery/2,
     no_room/0,
     await/3
 ]).
--export([start_link/1, wrapper_main/1, job_main/1]).
+-export([start_link/1, wrapper_main/1, recovery_main/2, job_main/1]).
 
 -export_type([job/0]).
 
@@ -268,6 +269,18 @@ forward(Ref, {result, Result, Warnings}, _Outcomes) ->
     {Ref, Result, Warnings};
 forward(Ref, {died, Reason}, Outcomes) ->
     {Ref, {died, Reason, Outcomes}, []}.
+
+-doc false.
+%% The wrapper's last part, for an edit whose wrapper was killed (`start_recovery/2`).
+-spec recovery_main(job(), term()) -> ok.
+recovery_main(#{caller := Caller, ref := Ref} = Job, Reason) ->
+    Outcomes = lists:append([
+        recover_job(JobPid, Job)
+     || JobPid <- beamtalk_workspace_install_journal:abandoned()
+    ]),
+    untrack_caller(Caller),
+    Caller ! forward(Ref, {died, {wrapper, Reason}}, Outcomes),
+    ok.
 
 %% Run the journal's rule for what `JobPid` left, as the caller of the job did:
 %% same group leader, so its output goes where the caller's would. The author of
@@ -459,6 +472,16 @@ start_wrapper(Job) ->
     proc_lib:spawn_opt(?MODULE, wrapper_main, [Job], [monitor]).
 
 -doc """
+Finish `Job` once its wrapper was killed (`Reason`) and no install job is left: an
+unlinked process, monitored as in `start_wrapper/1`, that recovers what dead jobs left in
+the journal and answers the job's caller. The edit still holds the executor's slot, so
+what it finds is its own. It can be started again if it is killed too.
+""".
+-spec start_recovery(job(), term()) -> {pid(), reference()}.
+start_recovery(Job, Reason) ->
+    proc_lib:spawn_opt(?MODULE, recovery_main, [Job, Reason], [monitor]).
+
+-doc """
 The answer to an edit that never ran because the node is at its process limit
 (BT-6917): it needs its wrapper, its job and the job's watchdog.
 """.
@@ -602,9 +625,9 @@ job_died_error(Job, {wrapper, _}) ->
     error_with(
         iolist_to_binary([
             edit_of(Job),
-            <<" lost the process that reports its result, so it is not known whether it succeeded">>
+            <<" lost the process that reports its result">>
         ]),
-        ?CHECK_SOURCE_HINT
+        <<"It is not known whether the edit succeeded. ", ?CHECK_SOURCE_HINT/binary>>
     );
 job_died_error(Job, Reason) ->
     error_with(

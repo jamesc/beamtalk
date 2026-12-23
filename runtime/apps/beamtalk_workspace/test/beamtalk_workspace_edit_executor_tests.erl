@@ -28,6 +28,7 @@ executor_test_() ->
         fun a_raise_comes_back_unchanged/1,
         fun a_killed_job_is_reported_and_the_queue_goes_on/1,
         fun a_killed_wrapper_is_reported_when_its_job_has_ended/1,
+        fun a_killed_wrappers_edit_is_finished_once_there_is_room/1,
         fun a_dead_submitters_unstarted_edit_is_dropped/1,
         fun a_dead_submitters_started_edit_finishes/1,
         fun no_wait_is_refused_while_busy_and_runs_when_idle/1,
@@ -157,22 +158,42 @@ a_killed_wrapper_is_reported_when_its_job_has_ended(_) ->
         JobPid = await_started(doomed),
         Next = submit_async(Test, marker(Test, next)),
         ok = wait_queued(1),
-        {monitored_by, Watchers} = process_info(JobPid, monitored_by),
-        [Wrapper] = [
-            P
-         || P <- Watchers,
-            {beamtalk_workspace_install_job, wrapper_main, _} <- [
-                proc_lib:translate_initial_call(P)
-            ]
-        ],
-        _ = beamtalk_test_proc:kill_and_wait(Wrapper),
+        _ = beamtalk_test_proc:kill_and_wait(beamtalk_test_repl:install_wrapper(JobPid)),
         %% The next edit is held back while the job runs.
         ?assertEqual([Next], beamtalk_workspace_edit_executor:queued()),
         JobPid ! release,
         {raised, #beamtalk_error{kind = load_error} = Error} = await_result(Doomed),
-        ?assertNotEqual(nomatch, string:find(message_text(Error), "not known whether")),
+        ?assertNotEqual(nomatch, string:find(hint_text(Error), "not known whether")),
         ?assertEqual({ok, next}, await_result(Next)),
         ?assertEqual([{finished, doomed}, {started, next}], collect_events())
+    end.
+
+%% On a full node the process that takes the wrapper's place cannot be started at once.
+a_killed_wrappers_edit_is_finished_once_there_is_room(_) ->
+    fun() ->
+        Test = self(),
+        Refusals = counters:new(1, []),
+        ok = meck:new(beamtalk_workspace_install_job, [passthrough, no_link]),
+        try
+            ok = meck:expect(beamtalk_workspace_install_job, start_recovery, fun(Job, Reason) ->
+                ok = counters:add(Refusals, 1, 1),
+                case counters:get(Refusals, 1) of
+                    N when N =< 2 -> erlang:error(system_limit);
+                    _ -> meck:passthrough([Job, Reason])
+                end
+            end),
+            Doomed = submit_async(Test, blocker(Test, doomed)),
+            JobPid = await_started(doomed),
+            Next = submit_async(Test, marker(Test, next)),
+            ok = wait_queued(1),
+            _ = beamtalk_test_proc:kill_and_wait(beamtalk_test_repl:install_wrapper(JobPid)),
+            JobPid ! release,
+            ?assertMatch({raised, #beamtalk_error{kind = load_error}}, await_result(Doomed)),
+            ?assertEqual({ok, next}, await_result(Next)),
+            ?assertEqual(3, counters:get(Refusals, 1))
+        after
+            meck:unload(beamtalk_workspace_install_job)
+        end
     end.
 
 a_dead_submitters_unstarted_edit_is_dropped(_) ->
@@ -620,3 +641,6 @@ refute_started(Tag) ->
         {started, Tag, _} -> error({ran, Tag})
     after 200 -> ok
     end.
+
+hint_text(#beamtalk_error{hint = {beamtalk_string, Text}}) -> Text;
+hint_text(#beamtalk_error{hint = Text}) -> Text.

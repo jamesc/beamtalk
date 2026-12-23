@@ -26,7 +26,8 @@ This module is the one place that knows the journal format and the rule:
   `beamtalk_workspace_install_job_sup` with the workspace supervisor as heir,
   so it outlives a restart of the job supervisor; the wrapper that monitors a
   job (`beamtalk_workspace_install_job`) outlives the job and calls
-  `recover/1` when the job is gone.
+  `recover/1` when the job is gone. If the wrapper is gone too, the edit executor has
+  the entries of `abandoned/0` recovered (BT-6965).
 * `recover/1` applies the rule from what is live, not from what was
   intended (see `rule/1`).
 
@@ -48,6 +49,7 @@ step that carries its own post-load work (`sources`, `track`, `log`).
     mark/2,
     close/1,
     recover/1,
+    abandoned/0,
     entries/0,
     has_entries/1,
     note/3,
@@ -183,6 +185,12 @@ entries() ->
 has_entries(Owner) ->
     ets:whereis(?TABLE) =/= undefined andalso
         ets:match_object(?TABLE, {'_', Owner, '_', '_'}, 1) =/= '$end_of_table'.
+
+-doc "The jobs that are gone but left an entry behind.".
+-spec abandoned() -> [pid()].
+abandoned() ->
+    Owners = lists:usort([Owner || {_Id, Owner, _Marker, _Step} <- entries()]),
+    [Owner || Owner <- Owners, not is_process_alive(Owner)].
 
 -doc "Add `Key` to a journaled step (a value only known once the load has started).".
 -spec note(id(), atom(), term()) -> ok.
