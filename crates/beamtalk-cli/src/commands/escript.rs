@@ -45,7 +45,8 @@ use beamtalk_package::manifest::{self, ParsedManifest, ReleaseConfig};
 use crate::beam_compiler::escape_erlang_string;
 
 use super::beam_environment::BeamEnvironment;
-use super::release::assembly::{PrivBudget, ebin_files, priv_dirs, resolve_priv_dir};
+use super::priv_dir::{PrivBudget, resolve_priv_dir};
+use super::release::assembly::{ebin_files, priv_dirs};
 use super::release::closure::{
     AppClosure, StagedApp, compute_app_closure, is_runtime_app, stage_native_apps,
 };

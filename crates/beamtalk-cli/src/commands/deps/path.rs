@@ -246,9 +246,8 @@ pub(crate) fn compile_dependency_in_graph(
             remove_stale_dir(&dest)?;
         }
         if src.is_dir() && src != dest {
-            beamtalk_workspace::copy_tree(src.as_std_path(), dest.as_std_path())
-                .into_diagnostic()
-                .wrap_err_with(|| format!("Failed to copy '{src}' to '{dest}'"))?;
+            crate::commands::priv_dir::copy_package_priv_dir(dep_root, &dest)
+                .wrap_err_with(|| format!("Failed to copy priv/ of dependency '{dep_name}'"))?;
         }
     }
 

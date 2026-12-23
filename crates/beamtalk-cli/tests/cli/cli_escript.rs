@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 /// Write `files` (path, content) under `dir`.
-fn write_files(dir: &Path, files: &[(&str, &str)]) {
+pub(crate) fn write_files(dir: &Path, files: &[(&str, &str)]) {
     for (path, content) in files {
         let path = dir.join(path);
         std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
@@ -29,7 +29,7 @@ fn write_files(dir: &Path, files: &[(&str, &str)]) {
 }
 
 /// A `beamtalk.toml` for package `name`, followed by `rest`.
-fn manifest(name: &str, rest: &str) -> String {
+pub(crate) fn manifest(name: &str, rest: &str) -> String {
     format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n{rest}")
 }
 

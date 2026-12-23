@@ -48,7 +48,7 @@ beamtalk generate native MyActor # Generate skeleton gen_server from a native: A
 
 For full details on `beamtalk.toml`, dependencies, lockfiles, qualified names, and collision detection, see the [Package Management](beamtalk-packages.md) guide.
 
-**`beamtalk build --escript`** packs the project, all of its dependencies (path, git, registry and native, transitive ones included) and the Beamtalk runtime into one executable file. The machine that runs it needs Erlang/OTP, not Beamtalk. Files in a package's `priv/` cannot be used from inside it: a native library (`.so`, `.dll`, `.dylib`) fails the build, and any other file is a warning that names the package and the file. A link in `priv/` to a directory outside its package fails the build too (except in a path dependency, whose `priv/` the build copies with links followed). Use `beamtalk release` for a program that needs them.
+**`beamtalk build --escript`** packs the project, all of its dependencies (path, git, registry and native, transitive ones included) and the Beamtalk runtime into one executable file. The machine that runs it needs Erlang/OTP, not Beamtalk. Files in a package's `priv/` cannot be used from inside it: a native library (`.so`, `.dll`, `.dylib`) fails the build, and any other file is a warning that names the package and the file. A link in `priv/` to a directory outside its package fails the build too. Use `beamtalk release` for a program that needs them.
 
 ### Project Types
 
@@ -430,7 +430,7 @@ The release name must not contain `@` (it forms part of the `-sname` flag).
 | Directory | Contents |
 |-----------|----------|
 | `lib/<app>-<vsn>/ebin/` | Compiled `.beam` files for each app in the closure |
-| `lib/<app>-<vsn>/priv/` | An app's `priv/` directory, when it has one, copied from beside its source `ebin/` (dependency `priv/` is staged to `_build/deps/<name>/priv` at build time), so `code:priv_dir/1` resolves |
+| `lib/<app>-<vsn>/priv/` | An app's `priv/` directory, when it has one, copied from beside its source `ebin/` (dependency `priv/` is staged to `_build/deps/<name>/priv` at build time, by the same rule for links), so `code:priv_dir/1` resolves |
 | `erts-<vsn>/` | Bundled Erlang runtime (when `include-erts = true`) |
 | `releases/<vsn>/` | `.rel`, `start.boot`, `sys.config`, `vm.args` |
 | `releases/<vsn>/beamtalk-provenance.json` | OTP/beamtalk versions, `required_otp` range |
