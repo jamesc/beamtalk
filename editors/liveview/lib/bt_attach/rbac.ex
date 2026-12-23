@@ -6,10 +6,10 @@ defmodule BtAttach.Rbac do
   Two-level role-based access control for the authenticated front
   (ADR 0091 Decision 4).
 
-  v1 ships exactly the one boundary that contains anything — **execute vs.
-  read**:
+  v1 ships exactly the one boundary that contains anything — **read vs.
+  everything else**:
 
-    * **Owner** — execute + read + admin (full RCE; the ADR 0058 authenticated
+    * **Owner** — read + change + save + admin (full RCE; the ADR 0058 authenticated
       user). Multiple Owners may share a workspace.
     * **Observer** — read only; **no** code execution. The role the facade
       (BT-2420) makes meaningful.
@@ -37,7 +37,7 @@ defmodule BtAttach.Rbac do
 
   # Capability grants per role. Owner gets everything; Observer is read-only.
   @grants %{
-    owner: [:execute, :read, :admin],
+    owner: [:read, :change, :save, :admin],
     observer: [:read]
   }
 

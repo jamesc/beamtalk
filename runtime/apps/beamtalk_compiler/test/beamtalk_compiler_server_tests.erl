@@ -728,8 +728,8 @@ noproc_degradation_test_() ->
         {"find_definition_selector_spans/5 when down → {error, noproc, _}",
             fun find_definition_selector_spans_when_down/0},
         {"categorize_methods/2 when down → {error, noproc, _}", fun categorize_methods_when_down/0},
-        {"class_state_field_defaults/2 when down → {error, noproc, _}",
-            fun class_state_field_defaults_when_down/0},
+        {"replace_class_definition/3 when down → {error, noproc, _}",
+            fun replace_class_definition_when_down/0},
         {"reindent_method_source/2 when down → {error, noproc, _}",
             fun reindent_method_source_when_down/0},
         {"reindent_method_source/3 when down → {error, noproc, _}",
@@ -779,10 +779,12 @@ categorize_methods_when_down() ->
     application:start(beamtalk_compiler),
     ?assertMatch({error, noproc, _}, Result).
 
-class_state_field_defaults_when_down() ->
+replace_class_definition_when_down() ->
     application:stop(beamtalk_compiler),
-    Result = beamtalk_compiler_server:class_state_field_defaults(
-        <<"Object subclass: Tmp\n  state: x = 0\n  foo => self.x\n">>, <<"Tmp">>
+    Result = beamtalk_compiler_server:replace_class_definition(
+        <<"Object subclass: Tmp\n  state: x = 0\n  foo => self.x\n">>,
+        <<"Tmp">>,
+        <<"Object subclass: Tmp">>
     ),
     application:start(beamtalk_compiler),
     ?assertMatch({error, noproc, _}, Result).

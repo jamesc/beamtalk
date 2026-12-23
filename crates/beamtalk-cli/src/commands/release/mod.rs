@@ -19,6 +19,8 @@
 //! `erl -boot … -boot_var RELEASE_DIR <dir>` boots the unpacked directory
 //! directly; `bin/<name>`/`bin/<name>.cmd` are BT-3573.
 
+use beamtalk_process::{errln, out, outln};
+
 pub mod assembly;
 pub mod closure;
 mod epmd_lock;
@@ -95,7 +97,7 @@ pub fn build_release(
     // Compile the project first — the release stages its **generated** .app
     // (ADR 0125 §1.3), and the app closure needs it and every dependency's
     // .app to already exist under `_build/`.
-    eprintln!("Building...");
+    errln!("Building...");
     super::build::build(env, project_root.as_str(), options, force)?;
 
     let layout = BuildLayout::new(project_root);
@@ -161,7 +163,7 @@ pub fn build_release(
         env,
         output_lock_path(&release_dir).as_std_path(),
         "release output",
-        || eprintln!("waiting for another beamtalk release to finish writing '{release_dir}'…"),
+        || errln!("waiting for another beamtalk release to finish writing '{release_dir}'…"),
     )?;
     // A run killed by a signal (or power loss) leaves the previous output
     // parked; put it back before anything else looks at the paths (BT-5134).
@@ -242,11 +244,11 @@ fn assemble_release(
 
     let include_erts = release_cfg.include_erts && !no_include_erts;
 
-    eprintln!("Computing app closure...");
+    errln!("Computing app closure...");
     let app_closure =
         closure::compute_app_closure(&layout, &parsed.package, &parsed.dependencies, release_cfg)?;
 
-    eprintln!(
+    errln!(
         "Staging {} application(s)...",
         app_closure.staged_apps.len()
     );
@@ -266,10 +268,10 @@ fn assemble_release(
         }
     }
 
-    eprintln!("Discovering ERTS...");
+    errln!("Discovering ERTS...");
     let (erts_root, erts_version) = assembly::discover_erts_info(env)?;
     if include_erts {
-        eprintln!("Copying ERTS {erts_version}...");
+        errln!("Copying ERTS {erts_version}...");
         assembly::copy_erts(&release_dir, &erts_root, &erts_version)?;
     }
 
@@ -291,11 +293,11 @@ fn assemble_release(
     assembly::generate_vm_args(project_root, &release_config_dir, &release_cfg.vm_args)?;
 
     if release_cfg.include_compiler {
-        eprintln!("Staging compiler port binary...");
+        errln!("Staging compiler port binary...");
         assembly::stage_compiler_port_binary(env, &release_dir)?;
     }
 
-    eprintln!("Writing .rel / start.boot / RELEASES...");
+    errln!("Writing .rel / start.boot / RELEASES...");
     assembly::write_rel_and_boot_script(
         env,
         &release_dir,
@@ -307,11 +309,11 @@ fn assemble_release(
     )?;
 
     if release_cfg.strip_beams {
-        eprintln!("Stripping debug_info...");
+        errln!("Stripping debug_info...");
         assembly::strip_release_beams(env, &release_dir)?;
     }
 
-    eprintln!("Writing launcher scripts...");
+    errln!("Writing launcher scripts...");
     launcher::write_launcher_scripts(
         &release_dir,
         &release_name,
@@ -320,7 +322,7 @@ fn assemble_release(
         include_erts,
     )?;
 
-    eprintln!("Writing provenance/shape manifests...");
+    errln!("Writing provenance/shape manifests...");
     let otp_release = build_stamp::current_otp_version().ok_or_else(|| {
         miette::miette!(
             "Could not determine the building OTP version (erl probe failed) — \
@@ -346,7 +348,7 @@ fn assemble_release(
         &release_vsn,
     )?;
 
-    eprintln!("Building tarball...");
+    errln!("Building tarball...");
     // systools writes `<release_name>.tar.gz` into its `outdir`: give it a
     // private scratch directory beside the final location (same filesystem,
     // so the final move is atomic) rather than the shared output directory,
@@ -407,7 +409,7 @@ fn assemble_release(
         )?;
     }
 
-    println!(
+    outln!(
         "{}",
         release_summary(&ReleaseSummary {
             name: &release_name,
@@ -467,7 +469,7 @@ fn check_upgrade_from(
         release_name,
         release_vsn,
     )?;
-    print!("\n{}", report.text);
+    out!("\n{}", report.text);
     if report.has_error {
         miette::bail!(
             "Upgrade check found blocking shape errors — see the report above.\n\n\
@@ -1322,7 +1324,7 @@ fn restore_parked_release(
                 && let Ok(meta) = path.symlink_metadata()
                 && is_ours(path, &meta)
             {
-                eprintln!("Removing the partial output of an interrupted run: '{path}'");
+                errln!("Removing the partial output of an interrupted run: '{path}'");
                 remove_output_path(path)
                     .into_diagnostic()
                     .wrap_err_with(|| format!("Failed to remove the partial output '{path}'"))?;
@@ -1340,7 +1342,7 @@ fn restore_parked_release(
                 .into_diagnostic()
                 .wrap_err_with(|| format!("Failed to remove the partial output '{path}'"))?;
         }
-        eprintln!("Restoring the previous release left by an interrupted run: '{path}'");
+        errln!("Restoring the previous release left by an interrupted run: '{path}'");
         std::fs::rename(parked.as_std_path(), path.as_std_path())
             .into_diagnostic()
             .wrap_err_with(|| format!("Failed to restore '{parked}' to '{path}'"))?;
@@ -1356,7 +1358,7 @@ fn finish_interrupted_commit(release_dir: &Utf8Path, tarball: &Utf8Path) -> Resu
         if parked.symlink_metadata().is_err() {
             continue;
         }
-        eprintln!("Removing the previous release left by an interrupted run: '{parked}'");
+        errln!("Removing the previous release left by an interrupted run: '{parked}'");
         remove_output_path(&parked)
             .into_diagnostic()
             .wrap_err_with(|| {
@@ -1503,7 +1505,7 @@ impl ReleaseSwap {
         {
             if let Err(e) = remove(&parked) {
                 all_removed = false;
-                eprintln!(
+                errln!(
                     "warning: could not remove the previous release at '{parked}': {e} — the \
                      next `beamtalk release` will remove it"
                 );
@@ -1511,7 +1513,7 @@ impl ReleaseSwap {
         }
         let journal = journal_path(&self.release_dir);
         if all_removed && let Err(e) = remove(&journal) {
-            eprintln!("warning: could not remove '{journal}': {e}");
+            errln!("warning: could not remove '{journal}': {e}");
         }
         Ok(())
     }
@@ -1531,7 +1533,7 @@ impl ReleaseSwap {
             let Some(parked) = parked else { continue };
             if let Err(e) = std::fs::rename(parked.as_std_path(), original.as_std_path()) {
                 restored = false;
-                eprintln!(
+                errln!(
                     "error: could not restore the previous release; it is at '{parked}' and \
                      the next `beamtalk release` will restore it: {e}"
                 );

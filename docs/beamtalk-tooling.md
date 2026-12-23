@@ -130,6 +130,8 @@ A target stays on until `Logger disableDebug:` or `Logger disableAllDebug`, even
 
 **`beamtalk run` exit codes (Unix):** 0 on clean exit, SIGINT (Ctrl+C) or SIGTERM (the node shuts down cleanly). 1 when the program raises an uncaught error or the class or selector does not exist. `128 + signal` when the BEAM process is killed by a signal it does not handle (e.g. 137 for SIGKILL, 139 for SIGSEGV). Windows always exits 1 on abnormal termination.
 
+**A closed stdout or stderr** (`beamtalk run … 2>&1 | head -1`) does not change how a `beamtalk` command exits: the text nobody can read is dropped, and the command finishes with the status it would have had with a reader, so `run` still runs the program and `test` still reports its verdict in the exit code. A command that writes until it is interrupted (`beamtalk transcript`, `beamtalk workspace logs --follow`) exits 0 when its reader goes away. A program's own `Console` writes to a closed stream are dropped too. Any other failure to write stdout (a full disk) is reported on stderr, and a command that would have succeeded exits 1.
+
 ## Build System
 
 `beamtalk build` compiles a project (or a single `.bt` file) to BEAM bytecode. The build pipeline is incremental — unchanged files are skipped, and the compiler caches class metadata across builds.
@@ -369,7 +371,7 @@ Module:'__beamtalk_meta'() ->
         },
         process_bound_class_selectors => [new, 'new:', startLink, 'startLink:', spawn %% ...],
         threads_actor_state   => true,
-        module_abi            => 5,
+        module_abi            => 6,
         beamtalk_version      => <<"0.9.0-dev+b057876">>,
         otp_release           => <<"28-16.4">>
         %% plus defines_user_class_new0 and defines_user_class_new1 (both false here)
@@ -471,7 +473,7 @@ The generated `bin/<name>` script (and `bin/<name>.cmd` on Windows) supports the
 | `foreground` (default) | Start the release in the foreground |
 | `stop` | Stop a running release |
 | `ping` | Check if the release is running. Answers `pong` (exit 0) only once the release has finished booting, so its own classes are registered and an `rpc` straight after is safe; while it is still starting it exits 1 with "is starting" |
-| `remote_console` | Attach a remote Erlang shell |
+| `remote_console` | Attach a remote Erlang shell. A crash of an actor started from it shows there too, with the declared secrets redacted |
 | `eval "Class selector [args]"` | Dispatch one entry in a throwaway VM (no distribution) |
 | `rpc "Class selector [args]"` | Dispatch one entry into the running node over Erlang distribution |
 | `version` | Print the release version |
@@ -1334,7 +1336,7 @@ The server binary is `beamtalk-mcp` (generated projects get an `.mcp.json` that 
 
 **Which workspace it attaches to (BT-5080).** `beamtalk-mcp` attaches only to the running workspace of the current project; it never silently attaches to another project's. With no flag and no running workspace for this project, startup fails; if other projects' workspaces are running, the error names them and says to pick one with `--workspace-id <id>`, give a port with `--port`, or start this project's with `--start`. An explicit `--workspace-id` that is not running is an error and never falls back to a different workspace. Tool output shows which workspace a call touched: `describe` starts with a `Workspace: <id>` line, and `flush`, `remove_class` and `rename_class` end with one (`Workspace: (explicit --port)` when the server was given `--port`).
 
-Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `test` (file) and `export_traces` are confined to the project root (symlinks and `..` are resolved); pass `--allow-outside-project` to `beamtalk-mcp` to lift that. Every tool carries MCP `readOnlyHint`, and every non-read-only tool a `destructiveHint`.
+Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `test` (file) and `export_traces` are confined to the project root (symlinks and `..` are resolved); pass `--allow-outside-project` to `beamtalk-mcp` to lift that. `--access read,change` limits what the server may do in the workspace to the [access classes](repl-protocol.md#access-classes-bt-5727) named (`read`, `change`, `save`, `admin`; `read` is always included): with `read,change` an agent can run and edit code in memory, and `flush` is refused. It states what the agent is meant to do and does not contain it, as evaluated code can write files itself. Every edit made on an MCP connection, by a tool or by evaluating code, is recorded in the ChangeLog as an agent's, and so is one made by a block that code forks or by an actor while it handles the session's message. Every tool carries MCP `readOnlyHint`, and every non-read-only tool a `destructiveHint`.
 
 | MCP Tool | Description |
 |----------|-------------|
@@ -1367,8 +1369,8 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `rename_class` | Rename a class in the running system (ADR 0114): wraps `renameTo:`, auto-rewriting in-project cross-file references |
 | `rename_method` | Rename a method on a class (ADR 0114): wraps `renameSelector:to:` (instance-side only), auto-rewriting only structurally-safe self/super sends |
 | `flush` | Write pending durable changes to disk (ADR 0082): wraps `Workspace flush` (optional `class` / `file` / `kind` argument selects a subset). Pass `confirm_destructive: true` to include Tier 2 entries (`remove-class`/`rename-class`/`rename-method` — file deletion or multi-file rewrite) |
-| `list_changes` | Wraps `Workspace changes` — serialised view of the pending ChangeLog |
-| `dirty_methods` | Wraps `Workspace changes dirtyMethods` — per-class set of dirty selectors |
+| `list_changes` | The pending changes of `Workspace changes`, as a JSON array: class, selector, kind, who made it and its diff. Runs no code, so `read` access is enough |
+| `dirty_methods` | The per-class dirty selectors of `Workspace changes dirtyMethods`, as a JSON object. Runs no code, so `read` access is enough |
 | `enable_tracing` | Enable detailed trace event capture for actor dispatch (also switches on the opt-in `[beamtalk, actor, dispatch, *]` telemetry events, BT-4113) |
 | `disable_tracing` | Disable trace event capture (aggregate stats keep recording until `disable_stats`) |
 | `profile` | Profile one expression: run `code` once and return `{value, wall_ms, methods: [{class, selector, calls, total_us, mean_us, errors}]}`, the top `top` (default 10) methods by total time. Turns the stats on for the run only. The first thing to use to find what is slow, instead of `enable_tracing` + `evaluate` + `actor_stats` (BT-6061) |

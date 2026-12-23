@@ -62,6 +62,8 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     raise_if_down/1,
     raise_if_down/2,
     recover_class/1,
+    after_removal/2,
+    await_removal/1,
     in_class_process/0,
     ensure_available_for_row/1,
     ensure_class_for_row/1,
@@ -197,23 +199,7 @@ ensure_available(ClassName) ->
 
 -spec ensure_available(class_name(), wait_mode()) -> pid() | undefined.
 ensure_available(ClassName, Mode) ->
-    Ask = fun() -> recover_class(ClassName, Mode) end,
-    available_answer(ClassName, Ask(), wait, Ask).
-
-%% BT-6499: a class whose removal is in flight is not gone until the removal returns: its
-%% row is still read as the class. A caller that answered `undefined` at the mark would be
-%% followed by a read that still finds the class. So the first answer of the restart that
-%% the mark refused waits for the removal (`beamtalk_class_removal:await/1`, woken by the
-%% removal, bounded by `class_removal_wait_ms`) and asks again (`Ask`), once; a removal
-%% still running at the deadline answers `undefined`. The removal's own process never
-%% waits for itself, and nor does a class process (it never restarts a class).
--spec available_answer(
-    class_name(), {ok, pid()} | {error, term()}, wait | no_wait, fun(
-        () -> {ok, pid()} | {error, term()}
-    )
-) -> pid() | undefined.
-available_answer(ClassName, Recovered, Wait, Ask) ->
-    case Recovered of
+    case after_removal(ClassName, fun() -> recover_class(ClassName, Mode) end) of
         {ok, Pid} ->
             Pid;
         {error, {restart_limit, _, _, _} = Limit} ->
@@ -221,13 +207,47 @@ available_answer(ClassName, Recovered, Wait, Ask) ->
         {error, in_class_process} ->
             ok = raise_if_down(ClassName),
             undefined;
-        {error, {class_being_removed, _}} when Wait =:= wait ->
-            case beamtalk_class_removal:await(ClassName) of
-                ok -> available_answer(ClassName, Ask(), no_wait, Ask);
-                {error, timeout} -> undefined
-            end;
         {error, _} ->
             undefined
+    end.
+
+-doc """
+`Ask()`, an attempt to find or restart the class `ClassName`, asked once more when a removal
+of the class refused it (BT-6499, BT-6713).
+
+A class whose removal is in flight is not gone until the removal returns: its row is still
+read as the class, and a removal that is given up leaves it there. A caller that took the
+class for gone at the mark would be followed by a read that still finds it. So the first
+`{class_being_removed, _}` waits for the removal (`await_removal/1`), then `Ask` runs again
+and its answer is final: the class, or why it is gone. A removal that is still running at the
+deadline answers `{class_being_removed, _}`.
+""".
+-spec after_removal(class_name(), fun(() -> {ok, pid()} | {error, term()})) ->
+    {ok, pid()} | {error, term()}.
+after_removal(ClassName, Ask) ->
+    case Ask() of
+        {error, {class_being_removed, _}} = Refused ->
+            case await_removal(ClassName) of
+                ok -> Ask();
+                {error, timeout} -> Refused
+            end;
+        Answer ->
+            Answer
+    end.
+
+-doc """
+Wait until no removal of `ClassName` is running: `ok`, or `{error, timeout}` when one still is
+after `class_removal_wait_ms` (`beamtalk_class_removal:await/1`, woken by the removal).
+
+A class process does not wait: the removal may be stopping it, and the wait would last to the
+deadline. Nor does the class's constructor owner, which a removal stops too, nor the removal's
+own process.
+""".
+-spec await_removal(class_name()) -> ok | {error, timeout}.
+await_removal(ClassName) ->
+    case in_class_process() orelse beamtalk_constructor_owner:is_owner_of(ClassName) of
+        true -> ok;
+        false -> beamtalk_class_removal:await(ClassName)
     end.
 
 -doc """

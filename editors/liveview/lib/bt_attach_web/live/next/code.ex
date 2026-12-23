@@ -1,0 +1,601 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule BtAttachWeb.Live.Next.Code do
+  @moduledoc """
+  The Code view of `/next` (ADR 0169 Decision 1): the class list, a class page
+  with its methods under the headings its source has, one method open in place
+  with its senders and implementors, the page for one selector, and accepting an
+  edit.
+
+  Every function takes the LiveView socket and returns it. All reads and the
+  save go through `BtAttach.Facade`; what is on the page is decided by the URL
+  (`BtAttachWeb.NextLive.handle_params/3`), so back, forward and a pasted link
+  work.
+  """
+
+  import Phoenix.Component, only: [assign: 2, assign: 3, update: 3]
+
+  alias BtAttach.DocFormat
+  alias BtAttach.Facade
+  alias BtAttachWeb.ClassTree
+  alias BtAttachWeb.Live.FacadeError
+  alias BtAttachWeb.Live.MethodEditor.Signature
+  alias BtAttachWeb.Live.Next.Paths
+  alias BtAttachWeb.Live.Next.SourceLines
+  alias BtAttachWeb.Live.RequestContext
+
+  # How many senders or implementors an open method lists before "All N".
+  @refs_shown 6
+  @recent_shown 5
+
+  @no_heading "Not under a heading"
+
+  def init_assigns do
+    %{
+      rows: [],
+      rows_error: nil,
+      # The workspace's project, `%{name}`; nil when it has none.
+      project: nil,
+      class_filter: "",
+      class_order: "tree",
+      open_groups: MapSet.new(["project"]),
+      recent: [],
+      page: nil,
+      method: nil,
+      method_filter: "",
+      inherited: false,
+      uses: nil,
+      uses_filter: "",
+      # Unaccepted edits by `{class, side, selector}` (selector nil = a new
+      # method), so leaving a page does not lose one.
+      drafts: %{},
+      editing: nil,
+      edit_error: nil,
+      edit_note: nil
+    }
+  end
+
+  # ── The class list ──────────────────────────────────────────────────────────
+
+  def load_rows(socket) do
+    ctx = RequestContext.build(socket)
+    socket = assign(socket, :project, Facade.dispatch(:project, %{}, ctx))
+
+    case Facade.dispatch(:browse_classes, %{}, ctx) do
+      {:value, rows} when is_list(rows) ->
+        assign(socket, rows: rows, rows_error: nil)
+
+      other ->
+        assign(socket, rows_error: error_text(other))
+    end
+  end
+
+  @doc """
+  The class list as groups of `%{key, title, open, rows}`; each row is
+  `%{name, depth, context}`. With a filter there is one group, of every class
+  whose name matches; without one, the project's classes come first and the
+  other groups can be folded.
+  """
+  def groups(rows, filter, order, open_groups) do
+    case String.trim(filter) do
+      "" ->
+        by_origin = Enum.group_by(rows, &origin/1)
+        only_stdlib? = not Map.has_key?(by_origin, "project")
+
+        for {key, title} <- [
+              {"project", "This project"},
+              {"dependency", "Dependencies"},
+              {"stdlib", "Standard library"}
+            ],
+            members = Map.get(by_origin, key, []),
+            members != [] do
+          open = MapSet.member?(open_groups, key) or (only_stdlib? and key == "stdlib")
+
+          %{
+            key: key,
+            title: title,
+            open: open,
+            rows: if(open, do: ordered(members, order), else: [])
+          }
+        end
+
+      query ->
+        q = String.downcase(query)
+
+        found =
+          rows
+          |> Enum.filter(&String.contains?(String.downcase(name(&1)), q))
+          |> Enum.sort_by(&{not String.starts_with?(String.downcase(name(&1)), q), name(&1)})
+          |> Enum.map(&%{name: name(&1), depth: 0})
+
+        [%{key: "found", title: "Matches", open: true, rows: found}]
+    end
+  end
+
+  defp ordered(rows, "az"),
+    do: rows |> Enum.sort_by(&name/1) |> Enum.map(&%{name: name(&1), depth: 0})
+
+  defp ordered(rows, _tree),
+    do: for({row, depth} <- ClassTree.hierarchy_rows(rows), do: %{name: name(row), depth: depth})
+
+  defp name(row), do: to_string(Map.get(row, "name"))
+
+  defp origin(%{"source_origin" => origin}) when origin in ["project", "dependency"], do: origin
+  defp origin(_row), do: "stdlib"
+
+  @doc """
+  The workspace has a project, and no class from a file of it is running: a workspace
+  started by name loads the files only when it is synced.
+  """
+  def unloaded_project?(project, rows) do
+    project != nil and
+      not Enum.any?(
+        rows,
+        &(origin(&1) == "project" and is_binary(Map.get(&1, "source_file")))
+      )
+  end
+
+  @doc """
+  Where the Code view opens: the project's first class, one that has a file if there is
+  one, or else the first class there is.
+  """
+  def first_class(rows) do
+    project = Enum.filter(rows, &(origin(&1) == "project" and Map.get(&1, "is_test") != true))
+    filed = Enum.filter(project, &is_binary(Map.get(&1, "source_file")))
+
+    case Enum.sort_by(Enum.find([filed, project], rows, &(&1 != [])), &name/1) do
+      [row | _] -> name(row)
+      [] -> nil
+    end
+  end
+
+  def toggle_group(socket, key) do
+    update(socket, :open_groups, fn open ->
+      if MapSet.member?(open, key), do: MapSet.delete(open, key), else: MapSet.put(open, key)
+    end)
+  end
+
+  # ── A class page ────────────────────────────────────────────────────────────
+
+  @doc "Show `class`, with the method `{side, selector}` open when given."
+  def show_class(socket, class, method \\ nil) do
+    ctx = RequestContext.build(socket)
+    same? = match?(%{name: ^class}, socket.assigns.page)
+
+    case Facade.dispatch(:browse_class_definition, %{class: class}, ctx) do
+      {:value, definition} when is_map(definition) ->
+        socket
+        |> assign(:page, page(socket.assigns.rows, class, definition, sections(class, ctx)))
+        |> then(&if(same?, do: &1, else: assign(&1, method_filter: "")))
+        |> update(:recent, &Enum.take([class | List.delete(&1, class)], @recent_shown))
+        |> assign(uses: nil)
+        |> load_inherited()
+        |> show_method(class, method)
+
+      other ->
+        assign(socket,
+          page: %{name: class, error: error_text(other)},
+          method: nil,
+          uses: nil
+        )
+    end
+  end
+
+  defp page(rows, class, definition, sections) do
+    row = Enum.find(rows, %{}, &(name(&1) == class))
+
+    %{
+      name: class,
+      error: nil,
+      line: ancestors(rows, class),
+      subclasses:
+        rows
+        |> Enum.filter(&(Map.get(&1, "superclass") == class))
+        |> Enum.map(&name/1)
+        |> Enum.sort(),
+      doc: definition |> text("comment") |> DocFormat.to_html(),
+      definition: SourceLines.split(text(definition, "definition") || ""),
+      origin: origin(row),
+      package: text(row, "package"),
+      sections: sections,
+      inherited: []
+    }
+  end
+
+  # The superclasses of `class`, outermost first. A cycle in a live image cannot
+  # loop: a name already seen ends the walk.
+  defp ancestors(rows, class) do
+    parents = Map.new(rows, &{name(&1), text(&1, "superclass")})
+    climb(Map.get(parents, class), parents, [])
+  end
+
+  defp climb(nil, _parents, acc), do: acc
+
+  defp climb(class, parents, acc) do
+    if class in acc, do: acc, else: climb(Map.get(parents, class), parents, [class | acc])
+  end
+
+  # The class's methods under the headings its source has; without any, under
+  # the protocols the workspace derives. The headings come from the file and the
+  # protocols from the running class, so a method that runs but is not on disk
+  # yet is listed after the headings, and one that no longer runs is left out.
+  defp sections(class, ctx) do
+    running = protocol_sections(class, "instance", ctx) ++ protocol_sections(class, "class", ctx)
+    methods = Enum.flat_map(running, & &1.methods)
+
+    case headings(class, ctx) do
+      [] ->
+        running
+
+      headings ->
+        under = for h <- headings, m <- h.methods, into: MapSet.new(), do: m
+
+        for(h <- headings, do: %{h | methods: Enum.filter(h.methods, &(&1 in methods))})
+        |> Enum.concat([
+          %{title: @no_heading, from: nil, methods: Enum.reject(methods, &(&1 in under))}
+        ])
+        |> Enum.reject(&(&1.methods == []))
+    end
+  end
+
+  defp headings(class, ctx) do
+    case Facade.dispatch(:browse_categories, %{class: class}, ctx) do
+      {:value, %{"has_dividers" => true, "categories" => categories}} when is_list(categories) ->
+        for %{"methods" => methods} = category <- categories do
+          %{
+            title: text(category, "name") || "Before the first heading",
+            from: nil,
+            methods: Enum.map(methods, &%{selector: &1["selector"], side: &1["side"]})
+          }
+        end
+
+      _ ->
+        []
+    end
+  end
+
+  defp protocol_sections(class, side, ctx) do
+    case Facade.dispatch(:browse_protocols, %{class: class, side: side}, ctx) do
+      {:value, %{"protocols" => protocols}} when is_list(protocols) ->
+        for %{"selectors" => rows} = protocol <- protocols, rows != [] do
+          %{
+            title: protocol_title(text(protocol, "name"), side),
+            from: nil,
+            methods: Enum.map(rows, &%{selector: &1["selector"], side: side})
+          }
+        end
+
+      _ ->
+        []
+    end
+  end
+
+  defp protocol_title(name, side) when name in [nil, "all", "as yet unclassified"],
+    do: if(side == "class", do: "Class side", else: "Methods")
+
+  defp protocol_title(name, "class"), do: "Class side: " <> name
+  defp protocol_title(name, _side), do: String.capitalize(name)
+
+  def toggle_inherited(socket, on?), do: socket |> assign(:inherited, on?) |> load_inherited()
+
+  defp load_inherited(%{assigns: %{inherited: true, page: %{line: line} = page}} = socket) do
+    ctx = RequestContext.build(socket)
+
+    inherited =
+      for class <- Enum.reverse(line),
+          methods = class |> sections(ctx) |> Enum.flat_map(& &1.methods),
+          methods != [] do
+        %{title: "From " <> class, from: class, methods: Enum.sort_by(methods, & &1.selector)}
+      end
+
+    assign(socket, :page, %{page | inherited: inherited})
+  end
+
+  defp load_inherited(%{assigns: %{page: %{inherited: _} = page}} = socket),
+    do: assign(socket, :page, %{page | inherited: []})
+
+  defp load_inherited(socket), do: socket
+
+  @doc "The page's sections (its own, then inherited ones) whose methods match `filter`."
+  def visible_sections(%{sections: own, inherited: inherited}, filter) do
+    q = filter |> String.trim() |> String.downcase()
+
+    for section <- own ++ inherited,
+        methods =
+          Enum.filter(section.methods, &String.contains?(String.downcase(&1.selector), q)),
+        methods != [],
+        do: %{section | methods: methods}
+  end
+
+  def visible_sections(_page, _filter), do: []
+
+  # ── One method ──────────────────────────────────────────────────────────────
+
+  defp show_method(socket, _class, nil), do: assign(socket, method: nil)
+
+  defp show_method(socket, class, {side, selector}) do
+    ctx = RequestContext.build(socket)
+    params = %{class: class, side: side, selector: selector}
+
+    method =
+      case Facade.dispatch(:browse_method_source, params, ctx) do
+        {:value, info} when is_map(info) -> method(class, side, selector, info)
+        other -> Map.put(method(class, side, selector, %{}), :error, error_text(other))
+      end
+
+    assign(
+      socket,
+      :method,
+      Map.merge(method, %{
+        senders: refs(senders(selector, ctx)),
+        implementors: refs(implementors(selector, ctx))
+      })
+    )
+  end
+
+  defp method(class, side, selector, info) do
+    source = text(info, "source")
+
+    %{
+      class: class,
+      side: side,
+      selector: selector,
+      source: source,
+      lines: (source || "") |> SourceLines.split(info["links"] || []) |> SourceLines.drop_doc(),
+      signature: text(info, "signature"),
+      doc: info |> text("doc") |> DocFormat.to_html(),
+      native: Map.get(info, "native_delegate") == true,
+      derived: Map.get(info, "source_status") == "synthetic",
+      error: nil
+    }
+  end
+
+  @doc "Whether `method` is in the page's own sections (a stale link is not)."
+  def listed?(%{sections: sections}, %{side: side, selector: selector}),
+    do:
+      Enum.any?(sections, fn s ->
+        Enum.any?(s.methods, &(&1.side == side and &1.selector == selector))
+      end)
+
+  def listed?(_page, _method), do: false
+
+  # ── Senders and implementors ────────────────────────────────────────────────
+
+  defp refs(sites), do: %{count: length(sites), shown: Enum.take(sites, @refs_shown)}
+
+  defp senders(selector, ctx),
+    do: sites(Facade.dispatch(:senders, %{selector: selector}, ctx))
+
+  defp implementors(selector, ctx),
+    do: sites(Facade.dispatch(:implementors, %{selector: selector}, ctx))
+
+  defp sites(reply) do
+    case reply do
+      {:value, %{"sites" => sites}} when is_list(sites) ->
+        sites
+        |> Enum.flat_map(fn
+          %{"class" => class, "method" => method} = site
+          when is_binary(class) and is_binary(method) ->
+            side = if site["class_side"] == true, do: "class", else: "instance"
+            [%{class: class, side: side, selector: method}]
+
+          _ ->
+            []
+        end)
+        |> Enum.uniq()
+        |> Enum.sort_by(&{&1.class, &1.side, &1.selector})
+
+      _ ->
+        []
+    end
+  end
+
+  @doc "Show everything that has or sends `selector`."
+  def show_uses(socket, selector) do
+    ctx = RequestContext.build(socket)
+
+    same? = match?(%{selector: ^selector}, socket.assigns.uses)
+
+    assign(socket,
+      page: nil,
+      method: nil,
+      uses_filter: if(same?, do: socket.assigns.uses_filter, else: ""),
+      uses: %{
+        selector: selector,
+        implementors: implementors(selector, ctx),
+        senders: senders(selector, ctx)
+      }
+    )
+  end
+
+  @doc "The senders on a selector page, grouped by class, whose class matches `filter`."
+  def grouped_senders(%{senders: senders}, filter) do
+    q = filter |> String.trim() |> String.downcase()
+
+    senders
+    |> Enum.filter(&String.contains?(String.downcase(&1.class), q))
+    |> Enum.chunk_by(& &1.class)
+    |> Enum.map(fn [%{class: class} | _] = sites -> {class, sites} end)
+  end
+
+  # ── Editing ─────────────────────────────────────────────────────────────────
+
+  @new_method "newMethod =>\n  self"
+
+  @doc "Open the editor on the method shown, or on a new one."
+  def edit(%{assigns: %{method: %{source: source} = m}} = socket, "method") do
+    key = {m.class, m.side, m.selector}
+
+    cond do
+      # Gone from the running system: only what was typed for it can be edited.
+      not listed?(socket.assigns.page, m) and draft?(socket.assigns.drafts, m) ->
+        open_editor(socket, key, socket.assigns.drafts[key].base)
+
+      is_binary(source) ->
+        open_editor(socket, key, source)
+
+      true ->
+        socket
+    end
+  end
+
+  def edit(%{assigns: %{page: %{name: class, sections: _}}} = socket, "new-" <> side)
+      when side in ["instance", "class"],
+      do: open_editor(socket, {class, side, nil}, @new_method)
+
+  def edit(socket, _what), do: socket
+
+  defp open_editor(socket, key, source) do
+    # A draft in which nothing was typed is only the code as it was then.
+    draft =
+      case Map.get(socket.assigns.drafts, key) do
+        %{base: base, text: text} = typed when base != text -> typed
+        _ -> %{base: source, text: source}
+      end
+
+    socket
+    |> assign(edit_error: nil, edit_note: nil)
+    |> assign(:editing, %{key: key, text: draft.text, rev: System.unique_integer([:positive])})
+    |> update(:drafts, &Map.put(&1, key, draft))
+  end
+
+  @doc """
+  Keep what is typed: as a draft, so that it survives leaving the page, and in the
+  open edit, so that an editor which left the page (another view, a filter) and
+  comes back starts from it.
+  """
+  def keep_draft(%{assigns: %{editing: %{key: key} = editing}} = socket, text)
+      when is_binary(text) do
+    socket
+    |> assign(:editing, %{editing | text: text})
+    |> update(:drafts, &Map.update!(&1, key, fn draft -> %{draft | text: text} end))
+  end
+
+  def keep_draft(socket, _text), do: socket
+
+  def cancel_edit(%{assigns: %{editing: %{key: key}}} = socket) do
+    socket |> assign(editing: nil, edit_error: nil) |> update(:drafts, &Map.delete(&1, key))
+  end
+
+  def cancel_edit(socket), do: socket
+
+  @doc "Close the editor when the page moved away from what it edits; the draft is kept."
+  def leave_editor(%{assigns: %{editing: nil}} = socket), do: socket
+
+  def leave_editor(%{assigns: %{editing: %{key: key}, page: page, method: method}} = socket) do
+    here? =
+      case key do
+        {class, _side, nil} ->
+          match?(%{name: ^class}, page)
+
+        {class, side, selector} ->
+          match?(%{class: ^class, side: ^side, selector: ^selector}, method)
+      end
+
+    if here?, do: socket, else: assign(socket, editing: nil, edit_error: nil)
+  end
+
+  @doc """
+  Every edit that was typed and not accepted, as `%{key, class, label, to, text}`.
+  The text is here because the class or the method it was typed for may be gone,
+  and then no editor can show it.
+  """
+  def open_drafts(drafts) do
+    for {{class, side, selector}, %{base: base, text: text}} <- Enum.sort(drafts), base != text do
+      name = selector || "a new method"
+      label = if side == "class", do: "#{class} class » #{name}", else: "#{class} » #{name}"
+      to = if selector, do: Paths.method(class, side, selector), else: Paths.class(class)
+      key = draft_key({class, side, selector})
+      %{key: key, class: class, label: label, to: to, text: text}
+    end
+  end
+
+  @doc "Throw away the text typed under `key`, one of `open_drafts/1`'s."
+  def discard_draft(%{assigns: %{drafts: drafts, editing: editing}} = socket, key) do
+    kept = Map.reject(drafts, fn {edit, _draft} -> draft_key(edit) == key end)
+
+    if editing != nil and not Map.has_key?(kept, editing.key),
+      do: cancel_edit(socket),
+      else: assign(socket, :drafts, kept)
+  end
+
+  defp draft_key({class, side, selector}), do: Enum.join([class, side, selector], " ")
+
+  @doc "True when there is unaccepted text for the method shown."
+  def draft?(drafts, %{class: class, side: side, selector: selector}) do
+    case Map.get(drafts, {class, side, selector}) do
+      %{base: base, text: text} -> base != text
+      nil -> false
+    end
+  end
+
+  @doc "True when the method on the page is no longer the one the open edit started from."
+  def moved_on?(%{
+        editing: %{key: {_, _, selector} = key},
+        drafts: drafts,
+        method: %{source: source}
+      })
+      when is_binary(selector),
+      do: match?(%{base: base} when base != source, Map.get(drafts, key))
+
+  def moved_on?(_assigns), do: false
+
+  @doc """
+  Accept the open edit: `{:saved, class, side, selector, socket}` when the image
+  runs it, else `{:refused, socket}` with the reason on the page and the text kept.
+  """
+  def accept(%{assigns: %{editing: %{key: {class, side, selector} = key}}} = socket, source)
+      when is_binary(source) do
+    socket = keep_draft(socket, source)
+    target = selector || Signature.selector(source)
+
+    if target == "" do
+      {:refused,
+       assign(socket, :edit_error, "Start with the method's name, then =>, then its body.")}
+    else
+      params = %{class: class, side: side, selector: target, source: source}
+
+      case Facade.dispatch(:save, params, RequestContext.build(socket)) do
+        {:ok, _class} ->
+          {:saved, class, side, target, accepted(socket, key)}
+
+        {:ok, _class, warnings} ->
+          note = %{key: {class, side, target}, text: Enum.join(warnings, " ")}
+          {:saved, class, side, target, socket |> accepted(key) |> assign(:edit_note, note)}
+
+        other ->
+          {:refused, assign(socket, :edit_error, error_text(other))}
+      end
+    end
+  end
+
+  def accept(socket, _source), do: {:refused, socket}
+
+  defp accepted(socket, key) do
+    socket
+    |> update(:drafts, &Map.delete(&1, key))
+    |> assign(editing: nil, edit_error: nil, edit_note: nil)
+  end
+
+  @doc "What the compiler said when `method` was accepted, if that was the last thing done."
+  def note(%{key: {class, side, selector}, text: text}, method)
+      when method.class == class and method.side == side and method.selector == selector,
+      do: text
+
+  def note(_note, _method), do: nil
+
+  # ── Shared ──────────────────────────────────────────────────────────────────
+
+  @doc "A facade reply that is not the expected value, as a message to show."
+  def error_text({:error, reason}), do: FacadeError.render(reason)
+  def error_text(other), do: FacadeError.render({:unexpected_reply, other})
+
+  # A wire value as text; the workspace sends `null` for "none".
+  defp text(map, key) do
+    case Map.get(map, key) do
+      value when is_binary(value) and value != "" -> value
+      _ -> nil
+    end
+  end
+end

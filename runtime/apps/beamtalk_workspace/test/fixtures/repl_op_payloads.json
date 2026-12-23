@@ -849,7 +849,13 @@
               "oldSelector": null
             }
           ],
-          "truncated": false
+          "truncated": false,
+          "pending_truncated": false,
+          "dirty": {
+            "Counter": [
+              "increment"
+            ]
+          }
         }
       }
     },
@@ -872,6 +878,9 @@
           "workspace_id": "ws-ab12",
           "settings": {
             "autoflush": false
+          },
+          "project": {
+            "name": "bank"
           }
         }
       }

@@ -61,7 +61,7 @@ defmodule BtAttachWeb.Live.Dock.Processes do
 
   @doc """
   The scope to load: `requested` when it is known and `role` may read it, else
-  `current` (or `"default"`). Only an Owner (`:execute`) may read `"system"`;
+  `current` (or `"default"`). Only an Owner (`:change`) may read `"system"`;
   the facade refuses it for anyone else too, but this keeps an Observer from
   being left on a scope every refresh would refuse.
   """
@@ -70,7 +70,7 @@ defmodule BtAttachWeb.Live.Dock.Processes do
 
     cond do
       requested not in @scopes -> current
-      requested == "system" and :execute not in Rbac.grants(role) -> current
+      requested == "system" and :change not in Rbac.grants(role) -> current
       true -> requested
     end
   end

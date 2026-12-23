@@ -11,7 +11,7 @@ defmodule BtAttach.Facade do
   `{module, function, args}` triple from the browser into `:rpc.call/4` — a
   request for an op outside the catalog is rejected (`{:error, :forbidden_op}`)
   with **no** dist call. This is the substrate per-op RBAC hangs off (BT-2421:
-  `capability/1` classifies every op as `:execute | :read | :admin`) and the
+  `capability/1` classifies every op as `:read | :change | :save | :admin`) and the
   natural audit point.
 
   **Honest framing (ADR 0091 Decision 3):** the facade is Phoenix-side
@@ -28,46 +28,49 @@ defmodule BtAttach.Facade do
   require Logger
 
   @typedoc "Capability class of an op (RBAC dimension, BT-2421)."
-  @type capability :: :execute | :read | :admin
+  @type capability :: :read | :change | :save | :admin
 
   # The authorized op vocabulary and its capability class (ADR 0091 Decision 3/4).
-  # `eval`/`save`/`flush`/`reload` inject or run code (execute);
+  # `eval`/`save`/`reload` inject or run code (change); `flush`, the mutating git
+  # ops and the direct source writes change files, the index or history (save);
   # the read ops trigger no user code; `kill` is admin. Every op here has an
   # `invoke/3` clause: there is no reserved vocabulary (BT-5206 removed
   # `rotate_cookie`, which belongs in the release tooling, not the editor).
   # Each class is checked against the runtime's op table (`@wire_ops` below).
   @ops %{
-    eval: :execute,
+    eval: :change,
     # BT-5081: stop the eval running in the caller's own session (the dock's
     # Stop control). Same capability as `eval` — whoever may start code may
     # stop it, and an Observer has nothing running to stop.
-    interrupt: :execute,
-    save: :execute,
+    interrupt: :change,
+    save: :change,
     # ADR 0082 Phase 5 (BT-2293): the System Browser save/flush affordances.
     # `new_class` creates a brand-new class from source at a target path
     # (`Workspace newClass:at:`); `revert` undoes one pending in-memory method
     # patch (`Workspace changes revert:`). Both install/run code (compile +
-    # ChangeLog mutation), so they are `:execute` — Owner-only, like `save`.
-    new_class: :execute,
-    revert: :execute,
+    # ChangeLog mutation), so they are `:change` — Owner-only, like `save`.
+    new_class: :change,
+    revert: :change,
     # BT-5728: the editor's Remove Method / Remove Class / Rename actions, each
     # the structural-refactor wire op of the same name. They change the image
-    # and append a ChangeLog entry, so they are `:execute` — Owner-only, like
+    # and append a ChangeLog entry, so they are `:change` — Owner-only, like
     # `save`.
-    remove_method: :execute,
-    remove_class: :execute,
-    rename_class: :execute,
-    rename_method: :execute,
-    flush: :execute,
+    remove_method: :change,
+    remove_class: :change,
+    rename_class: :change,
+    rename_method: :change,
+    flush: :save,
     # BT-2590: read the workspace `autoflush` setting (ADR 0082 Phase 4) so the
     # cockpit can skip a redundant post-save git refresh when autoflush is off
     # (an in-memory-only save leaves the working tree untouched). Pure settings
     # read — runs no user code — so it is `:read`, safe for the Observer role.
     autoflush: :read,
+    # The project's name, for `/next`.
+    project: :read,
     # BT-2598: reload a `.bt` file from disk into the live image after a
     # content-mutating git op (revert) so image == disk (BT-2585). It re-installs
-    # code via hot redefinition, so it is `:execute` — Owner-only, like `save`.
-    reload: :execute,
+    # code via hot redefinition, so it is `:change` — Owner-only, like `save`.
+    reload: :change,
     inspect: :read,
     bindings: :read,
     actors: :read,
@@ -75,12 +78,12 @@ defmodule BtAttach.Facade do
     # default-scope supervision-tree snapshot (runtime plumbing filtered), a
     # read of process structure that runs no user code, scoped like `actors`.
     # `processes_system` is the whole-node view (runtime internals, other
-    # sessions' supervisors, foreign processes), so it is `:execute`:
+    # sessions' supervisors, foreign processes), so it is `:change`:
     # Owner-only, as the workspace's own access class for it is. `nodes` lists
     # the connected cluster nodes with their shape-skew counts (ADR 0126), a
     # `:read`.
     processes: :read,
-    processes_system: :execute,
+    processes_system: :change,
     nodes: :read,
     complete: :read,
     # BT-2555: live-image hover docs for the cockpit editors. Like `complete`,
@@ -135,18 +138,18 @@ defmodule BtAttach.Facade do
     # BT-3238: add/rename a `// === Name ===` section-divider comment,
     # writing the comment text directly into the class's on-disk `.bt` file.
     # It mutates the working tree (like `save_native_source`), so it is
-    # `:execute` — Owner-only. The workspace re-derives project ownership
+    # `:save` — Owner-only. The workspace re-derives project ownership
     # server-side and rejects any deps/stdlib/outside-project target, so the
     # gate is defence in depth, not the sole guard.
-    save_section: :execute,
+    save_section: :save,
     # BT-2670: edit → compile → reload → write-back for a project-owned native
     # (`.erl`) module. It compiles the edited buffer, hot-loads the module, and
     # writes the source to disk — mutating both the live image and the working
-    # tree, exactly the power `save`/`new_class` carry — so it is `:execute`,
+    # tree — so it is `:save`,
     # Owner-only. The workspace re-derives project ownership server-side and
     # rejects any deps/stdlib/outside-project target, so the gate is defence in
     # depth, not the sole guard.
-    save_native_source: :execute,
+    save_native_source: :save,
     # BT-2495 (Cockpit Phase 3): the navigation aids — Senders/Implementors
     # popovers (`senders`/`implementors`) and the top-bar omni search (`symbols`).
     # Each is a thin `:read` facade over the navigation channel the LSP/MCP
@@ -204,17 +207,17 @@ defmodule BtAttach.Facade do
     # TestCase subclasses + their selectors — pure reflection over the class
     # registry, runs no test code — so it is `:read` (the Observer may list).
     # `run_tests` compiles + EVALUATES the tests (mutating the image, just like
-    # `eval`), so it is `:execute` — Owner-only, the same gate the eval form uses.
+    # `eval`), so it is `:change` — Owner-only, the same gate the eval form uses.
     list_tests: :read,
-    run_tests: :execute,
+    run_tests: :change,
     # BT-5728: the pane's Stop. Whoever may start a run may stop it, so
-    # `:execute` like `run_tests`.
-    cancel_tests: :execute,
+    # `:change` like `run_tests`.
+    cancel_tests: :change,
     # BT-2557: load the project's test/ files into the live image (compiles +
-    # loads user test code, mutating the image), so it is `:execute` — Owner-only,
+    # loads user test code, mutating the image), so it is `:change` — Owner-only,
     # the same gate `run_tests`/`eval` use. Populates the test-runner catalogue
     # and the System Browser "Tests" group from an empty (src-only) image.
-    load_tests: :execute,
+    load_tests: :change,
     # ADR 0082 Amendment 1 (BT-2586): the cockpit git panel — the post-flush,
     # human-facing VCS surface (disk↔HEAD), distinct from the ChangeLog dirty
     # indicator (memory↔disk). Read ops (`git_status`/`git_diff`/`git_log`) are
@@ -222,14 +225,14 @@ defmodule BtAttach.Facade do
     # they are `:read`, safe for the Observer role. The mutating ops
     # (`git_stage`/`git_unstage`/`git_commit`/`git_revert_file`) shell out to
     # system `git` to alter the index/working tree/history, so they are
-    # `:execute` — Owner-only, the same gate `save`/`flush`/`revert` use.
+    # `:save` — Owner-only, the same gate `flush` uses.
     git_status: :read,
     git_diff: :read,
     git_log: :read,
-    git_stage: :execute,
-    git_unstage: :execute,
-    git_commit: :execute,
-    git_revert_file: :execute,
+    git_stage: :save,
+    git_unstage: :save,
+    git_commit: :save,
+    git_revert_file: :save,
     kill: :admin
   }
 
@@ -264,6 +267,7 @@ defmodule BtAttach.Facade do
     rename_method: ["rename-method"],
     flush: ["flush"],
     autoflush: ["info"],
+    project: ["info"],
     reload: ["reload-file"],
     inspect: ["inspect", "process-info", "children"],
     bindings: :local,
@@ -690,6 +694,9 @@ defmodule BtAttach.Facade do
   # caller can branch on it without unwrapping.
   defp invoke(:autoflush, _params, _ctx), do: client().autoflush()
 
+  # `nil` when there is no project or the workspace does not say, never an error.
+  defp invoke(:project, _params, _ctx), do: client().project()
+
   # `side` is the editor tab's side (BT-5421); a payload without one is the
   # instance side. The ChangeLog author is the signed-in user in `ctx`, never a
   # value from `params` (BT-5728).
@@ -790,7 +797,7 @@ defmodule BtAttach.Facade do
   # BT-2598: reload a `.bt` file from disk into the live image after a
   # content-mutating git op (revert), so image == disk (BT-2585). `path` is the
   # project-relative path git restored; a bad shape is `:invalid_params` with no
-  # dist call, matching the browse ops. `:execute` — Owner-only, like `save`.
+  # dist call, matching the browse ops. `:change` — Owner-only, like `save`.
   defp invoke(:reload, %{path: path}, _ctx) do
     if is_binary(path), do: client().reload_file(path), else: {:error, :invalid_params}
   end
@@ -825,7 +832,7 @@ defmodule BtAttach.Facade do
       else: {:error, :invalid_params}
   end
 
-  # Mutating git ops (Owner-gated via :execute). `path`/`message` are required
+  # Mutating git ops (Owner-gated via :save). `path`/`message` are required
   # binaries; a bad shape is `:invalid_params` with no dist call, matching the
   # browse ops.
   defp invoke(:git_stage, %{path: path}, _ctx) do

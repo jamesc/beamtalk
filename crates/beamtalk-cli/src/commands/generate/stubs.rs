@@ -24,6 +24,7 @@
 
 use beamtalk_cli::env::Env;
 use beamtalk_core::semantic_analysis::type_checker::FunctionSignature;
+use beamtalk_process::errln;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
 use std::fmt::Write as _;
@@ -48,14 +49,14 @@ pub fn run(env: &Env, modules: &[String], native_dir: Option<&str>, output: &str
     for module in modules {
         match locate_beam_file(env, module)? {
             BeamLocation::Found(path) => {
-                eprintln!("Reading {module}.beam ...");
+                errln!("Reading {module}.beam ...");
                 beam_files.push((module.clone(), path));
             }
             BeamLocation::NotFound => {
-                eprintln!("info: {module}.beam not found on code path — skipping");
+                errln!("info: {module}.beam not found on code path — skipping");
             }
             BeamLocation::Preloaded => {
-                eprintln!(
+                errln!(
                     "info: {module} is a preloaded module — no .beam file on disk. \
                      Write stubs/{module}.bt manually."
                 );
@@ -84,13 +85,13 @@ pub fn run(env: &Env, modules: &[String], native_dir: Option<&str>, output: &str
             {
                 let module_name = utf8_path.file_stem().unwrap_or("unknown").to_string();
                 if !beamtalk_core::source_analysis::is_valid_erlang_module_name(&module_name) {
-                    eprintln!(
+                    errln!(
                         "warning: Skipping '{module_name}.beam' — \
                              not a valid Erlang module name"
                     );
                     continue;
                 }
-                eprintln!("Reading {module_name}.beam ...");
+                errln!("Reading {module_name}.beam ...");
                 beam_files.push((module_name, utf8_path));
             }
         }
@@ -127,14 +128,14 @@ pub fn run(env: &Env, modules: &[String], native_dir: Option<&str>, output: &str
                     .into_diagnostic()
                     .wrap_err_with(|| format!("Failed to write '{stub_path}'"))?;
 
-                eprintln!("  {module_name}.beam ... {} specs found", functions.len());
+                errln!("  {module_name}.beam ... {} specs found", functions.len());
                 generated_count += 1;
             }
             Some(_) => {
-                eprintln!("  {module_name}.beam ... 0 specs found — skipping");
+                errln!("  {module_name}.beam ... 0 specs found — skipping");
             }
             None => {
-                eprintln!(
+                errln!(
                     "info: {module_name}.beam has no debug_info — \
                      auto-extracted types unavailable. \
                      Add a stub file in stubs/ for type coverage."
@@ -144,11 +145,11 @@ pub fn run(env: &Env, modules: &[String], native_dir: Option<&str>, output: &str
     }
 
     if generated_count > 0 {
-        eprintln!();
-        eprintln!("Generated {generated_count} stub file(s) in {output}/");
+        errln!();
+        errln!("Generated {generated_count} stub file(s) in {output}/");
     } else {
-        eprintln!();
-        eprintln!("No stubs generated — no specs found in the requested modules.");
+        errln!();
+        errln!("No stubs generated — no specs found in the requested modules.");
     }
 
     Ok(())
@@ -210,7 +211,7 @@ fn locate_beam_file(env: &Env, module_name: &str) -> Result<BeamLocation> {
     if let Ok(path) = Utf8PathBuf::try_from(std::path::PathBuf::from(&stdout)) {
         Ok(BeamLocation::Found(path))
     } else {
-        eprintln!("warning: Non-UTF8 path for {module_name}: {stdout}");
+        errln!("warning: Non-UTF8 path for {module_name}: {stdout}");
         Ok(BeamLocation::NotFound)
     }
 }

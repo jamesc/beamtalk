@@ -93,6 +93,7 @@ revert_e2e_test_() ->
         {foreach, fun case_setup/0, fun case_teardown/1, [
             fun revert_added_instance_method_removes_it/1,
             fun revert_modified_instance_method_restores_prior_body/1,
+            fun revert_on_an_mcp_session_is_recorded_as_an_agents/1,
             fun revert_added_class_side_method_removes_it/1,
             %% Undoing an add retires its ChangeLog entries, so a later flush
             %% does not write the undone method to disk.
@@ -330,6 +331,25 @@ revert_modified_instance_method_restores_prior_body(#{tmp := Tmp, unique := U}) 
 %%====================================================================
 %% Class-side add reverts as a removal
 %%====================================================================
+
+%% ADR 0169: an agent's undo is an agent's edit.
+%% White-box: plants the `beamtalk_session_meta` process-dictionary entry an eval on an MCP connection runs with.
+revert_on_an_mcp_session_is_recorded_as_an_agents(#{tmp := Tmp, unique := U}) ->
+    ClassName = list_to_binary("RevByAgent" ++ U),
+    {ok, _} = define_project_class(Tmp, ClassName, ["  f => 1\n"]),
+    ok = edit(ClassName, <<"f">>, <<"f => 2">>),
+    put(beamtalk_session_meta, #{kind => <<"mcp">>}),
+    try
+        {ok, _} = beamtalk_workspace_interface_primitives:revert_method(ClassName, <<"f">>)
+    after
+        erase(beamtalk_session_meta)
+    end,
+    Kinds = [
+        beamtalk_workspace_changelog:entry_author_kind(E)
+     || E <- beamtalk_workspace_changelog:entries(),
+        beamtalk_workspace_changelog:entry_class(E) =:= ClassName
+    ],
+    [?_assertEqual([human, agent], Kinds)].
 
 revert_added_class_side_method_removes_it(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("RevAddCls" ++ U),
@@ -620,10 +640,8 @@ flush_writes_a_new_class_with_its_edits(#{tmp := Tmp, unique := U}) ->
 
 flush_writes_a_new_class_with_its_new_definition(#{tmp := Tmp, unique := U}) ->
     {Name, Path} = new_class(Tmp, "FreshDef" ++ U, <<"  f => 1\n">>),
-    Definition = <<"Object subclass: ", Name/binary, "\n  field: a = 1\n">>,
-    ok = beamtalk_repl_loader_changelog_entries:emit_class_def_entry(
-        Name, binary_to_list(Definition), {"", nil, undefined}, {<<"sess">>, human}
-    ),
+    Definition = <<"Value subclass: ", Name/binary, "\n  field: a = 1\n">>,
+    {ok, _} = beamtalk_repl_loader_redefine:redefine(Name, Definition),
     ok = edit(Name, <<"f">>, <<"f => 2">>),
     {ok, Summary} = beamtalk_workspace_flush:flush(),
     [
@@ -786,7 +804,7 @@ undoing_a_redefinition_brings_the_class_back(#{tmp := Tmp, unique := U}) ->
     {ok, Summary} = beamtalk_workspace_flush:flush(),
     [
         ?_assertNot(lists:member(f, LiveBetween)),
-        ?_assertMatch({'$beamtalk_class', _, _}, Undone),
+        ?_assertMatch({'$beamtalk_class', _}, Undone),
         ?_assert(lists:member(f, live_methods(Name))),
         ?_assertEqual(Source, tracked_source(Name)),
         ?_assertMatch(#{flushed := 0, conflicts := [], skipped := []}, Summary),
@@ -984,10 +1002,10 @@ undoing_a_typed_redefinition_is_refused_after_a_rename_that_rewrote_the_class(Ct
 
 redefine_and_rename_a_method_it_sends(#{tmp := Tmp, unique := U}, Tag, PathOf) ->
     with_edit_servers(fun() ->
-        {Base, BasePid, Name, Path, Source} = class_that_sends_old(Tmp, Tag ++ U),
+        {Base, Name, Path, Source} = class_that_sends_old(Tmp, Tag ++ U),
         ok = redefine(Name, PathOf(Path), <<"  go => self old + 1\n">>),
         _ = beamtalk_selector_refactor:classRenameSelector(
-            instance_self(Base, BasePid), old, newer
+            instance_self(Base), old, newer
         ),
         Renamed = tracked_source(Name),
         Undo = fun(Class, Selector) ->
@@ -1012,14 +1030,14 @@ redefine_and_rename_a_method_it_sends(#{tmp := Tmp, unique := U}, Tag, PathOf) -
 %% A class with a method `old`, and a subclass whose method `go` sends it.
 class_that_sends_old(Tmp, Tag) ->
     Base = list_to_binary("RedefBase" ++ Tag),
-    {ok, BasePid} = define_project_class(Tmp, Base, <<"  old => 1\n">>),
+    {ok, _} = define_project_class(Tmp, Base, <<"  old => 1\n">>),
     Name = list_to_binary("RedefSub" ++ Tag),
     Path = filename:join(Tmp, binary_to_list(Name) ++ ".bt"),
     Source = <<Base/binary, " subclass: ", Name/binary, "\n  go => self old\n">>,
     ok = file:write_file(Path, Source),
     {ok, _} = beamtalk_repl_loader_reload:reload_class_file(Path),
     ok = beamtalk_workspace_meta:set_class_source(Name, binary_to_list(Source)),
-    {Base, BasePid, Name, Path, Source}.
+    {Base, Name, Path, Source}.
 
 %% A flush of what one kind of author did can save the second definition alone.
 undoing_a_redefinition_is_refused_when_a_later_one_is_saved(#{tmp := Tmp, unique := U}) ->
@@ -1079,9 +1097,9 @@ undoing_a_redefinition_after_a_method_was_undone_before_it(#{tmp := Tmp, unique 
 
 undoing_a_redefinition_does_not_bring_back_an_undone_rename(#{tmp := Tmp, unique := U}) ->
     with_edit_servers(fun() ->
-        {Base, BasePid, Name, Path, _Source} = class_that_sends_old(Tmp, "Undone" ++ U),
+        {Base, Name, Path, _Source} = class_that_sends_old(Tmp, "Undone" ++ U),
         _ = beamtalk_selector_refactor:classRenameSelector(
-            instance_self(Base, BasePid), old, newer
+            instance_self(Base), old, newer
         ),
         %% The send stays where the rename put it, so undoing the rename still works.
         ok = redefine(Name, Path, <<"  go => self newer\n  more => 1\n">>),
@@ -1099,10 +1117,10 @@ undoing_a_redefinition_does_not_bring_back_an_undone_rename(#{tmp := Tmp, unique
 undoing_a_rename_does_not_undo_a_later_redefinition(#{tmp := Tmp, unique := U}) ->
     with_edit_servers(fun() ->
         OldName = list_to_binary("RedefOldName" ++ U),
-        {ok, Pid} = define_project_class(Tmp, OldName, <<"  f => 1\n">>),
+        {ok, _} = define_project_class(Tmp, OldName, <<"  f => 1\n">>),
         New = list_to_binary("RedefNewName" ++ U),
         _ = beamtalk_class_refactor:classRenameTo(
-            instance_self(OldName, Pid), binary_to_atom(New, utf8)
+            instance_self(OldName), binary_to_atom(New, utf8)
         ),
         ok = redefine(New, "", <<"  state: a = 1\n">>),
         Redefined = tracked_source(New),
@@ -1376,9 +1394,8 @@ undoing_a_set_undoes_a_rename_and_the_edits_around_it(#{tmp := Tmp, unique := U}
         New = list_to_binary("SetNewName" ++ U),
         ok = agent_edit(Old, <<"g">>, <<"g => 2">>),
         ok = as_agent(fun() ->
-            Pid = beamtalk_runtime_api:whereis_class(binary_to_atom(Old, utf8)),
             _ = beamtalk_class_refactor:classRenameTo(
-                instance_self(Old, Pid), binary_to_atom(New, utf8)
+                instance_self(Old), binary_to_atom(New, utf8)
             ),
             ok
         end),
@@ -1453,13 +1470,13 @@ class_with_renamed_greet(Tmp, NameStr) ->
 
 class_with_renamed_greet(Tmp, NameStr, BeforeRename) ->
     Name = list_to_binary(NameStr),
-    {ok, Pid} = define_project_class(Tmp, Name, <<"\n  greet => 1\n\n  other => 2\n">>),
+    {ok, _} = define_project_class(Tmp, Name, <<"\n  greet => 1\n\n  other => 2\n">>),
     Path = binary_to_list(project_class_path(Tmp, Name)),
     {ok, Source} = file:read_file(Path),
     ok = BeforeRename(),
     ok = as_agent(fun() ->
         _ = beamtalk_selector_refactor:classRenameSelector(
-            instance_self(Name, Pid), greet, welcome
+            instance_self(Name), greet, welcome
         ),
         ok
     end),

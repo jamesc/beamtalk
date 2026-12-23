@@ -24,6 +24,7 @@
 //! modified.
 
 use beamtalk_cli::env::Env;
+use beamtalk_process::{errln, out};
 use std::collections::{HashMap, HashSet};
 
 use crate::commands::build::collect_formattable_files_from_dir;
@@ -94,7 +95,7 @@ fn collect_fmt_files(paths: &[String]) -> Result<CollectedFiles> {
                         }
                     }
                     Err(e) => {
-                        eprintln!("warning: failed to scan native directory: {e}");
+                        errln!("warning: failed to scan native directory: {e}");
                     }
                 }
             }
@@ -184,7 +185,7 @@ fn run_fmt_with(
             let (_, diags) = parse(tokens);
             let has_errors = diags.iter().any(|d| d.severity == Severity::Error);
             if has_errors {
-                eprintln!("warning: skipping '{file}' (has parse errors)");
+                errln!("warning: skipping '{file}' (has parse errors)");
                 skipped_files.push(file.clone());
             }
             continue;
@@ -199,12 +200,12 @@ fn run_fmt_with(
         let formatted = match with_line_length(line_length, || format(&original)) {
             Ok(formatted) => formatted,
             Err(FormatError::ParseErrors) => {
-                eprintln!("warning: skipping '{file}' (has parse errors)");
+                errln!("warning: skipping '{file}' (has parse errors)");
                 skipped_files.push(file.clone());
                 continue;
             }
             Err(e) => {
-                eprintln!("error: not formatting '{file}': {e}");
+                errln!("error: not formatting '{file}': {e}");
                 refused_files.push(file.clone());
                 continue;
             }
@@ -242,7 +243,7 @@ fn run_fmt_with(
                 erlfmt_error_files.extend(result.error_files);
             }
             Err(e) => {
-                eprintln!("warning: erlfmt failed: {e}");
+                errln!("warning: erlfmt failed: {e}");
             }
         }
     }
@@ -293,7 +294,7 @@ fn run_fmt_with(
 /// path. Output goes to stdout so it can be captured and piped.
 fn print_unified_diff(path: &str, original: &str, formatted: &str) {
     let diff = TextDiff::from_lines(original, formatted);
-    print!(
+    out!(
         "{}",
         diff.unified_diff()
             .header(&format!("a/{path}"), &format!("b/{path}"))

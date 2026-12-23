@@ -401,7 +401,9 @@ examples() ->
                         <<"oldSelector">> => null
                     }
                 ],
-                <<"truncated">> => false
+                <<"truncated">> => false,
+                <<"pending_truncated">> => false,
+                <<"dirty">> => #{<<"Counter">> => [<<"increment">>]}
             }}},
         {<<"info">>, <<"info">>,
             {value, #{
@@ -413,7 +415,8 @@ examples() ->
                 },
                 <<"node">> => <<"beamtalk_workspace_ab12@localhost">>,
                 <<"workspace_id">> => <<"ws-ab12">>,
-                <<"settings">> => #{<<"autoflush">> => false}
+                <<"settings">> => #{<<"autoflush">> => false},
+                <<"project">> => #{<<"name">> => <<"bank">>}
             }}},
         %% BT-5205: git ops, `{value, Map}` wire-shaped (`beamtalk_repl_ops_git`).
         %% `git-unstage` and `git-revert-file` answer the same `{path}` as `git-stage`.

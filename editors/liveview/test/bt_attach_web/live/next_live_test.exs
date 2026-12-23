@@ -1,0 +1,966 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule BtAttachWeb.NextLiveTest do
+  @moduledoc """
+  The screen at `/next` (ADR 0169 Phase 1), through the full LiveView stack
+  against the stubbed workspace: Code, Objects, Changes and "Go to anything".
+  """
+  use BtAttachWeb.ConnCase, async: false
+
+  import Phoenix.LiveViewTest
+
+  alias BtAttachWeb.StubWorkspaceClient, as: Stub
+
+  defmodule Unreachable do
+    use BtAttachWeb.StubClientOverrides
+
+    def connect, do: {:error, {:connect_failed, :ws@host, false}}
+  end
+
+  defmodule NoTranscript do
+    use BtAttachWeb.StubClientOverrides
+
+    def subscribe_transcript(_pid), do: {:badrpc, :nodedown}
+  end
+
+  defmodule NoBindings do
+    use BtAttachWeb.StubClientOverrides
+
+    def subscribe_bindings(_pid), do: {:badrpc, :nodedown}
+  end
+
+  setup %{conn: conn} do
+    Application.put_env(:bt_attach, :workspace_client, Stub)
+
+    Application.put_env(:bt_attach, :oidc, %{
+      issuer: "https://idp",
+      client_id: "id",
+      redirect_uri: "https://ide/callback",
+      groups_claim: "groups",
+      client_secret: "x",
+      roles: %{"owner" => ["owners"], "observer" => ["observers"]}
+    })
+
+    Application.put_env(:bt_attach, :session_ttl_secs, 3600)
+
+    on_exit(fn ->
+      Application.delete_env(:bt_attach, :workspace_client)
+      Application.delete_env(:bt_attach, :oidc)
+      Application.delete_env(:bt_attach, :session_ttl_secs)
+      Stub.stop_state(2_000)
+    end)
+
+    {:ok, _} = Stub.start_state()
+    {:ok, conn: as(conn, "owners"), observer: as(conn, "observers")}
+  end
+
+  defp as(conn, group) do
+    Plug.Test.init_test_session(conn, %{
+      "bt_user" => %{"sub" => "alice", "groups" => [group]},
+      "bt_logged_in_at" => System.system_time(:second),
+      "live_socket_id" => "bt_session:#{System.unique_integer([:positive])}"
+    })
+  end
+
+  defp open(conn, path) do
+    {:ok, view, _html} = live(conn, path)
+    view
+  end
+
+  # End the session, and wait until the page has heard of it: a killed process is
+  # reported to whoever watches it some time after `Process.exit/2` returns.
+  defp lose_session(view) do
+    Process.exit(:sys.get_state(view.pid).socket.assigns.session_pid, :kill)
+    wait_for_loss(view, 100)
+  end
+
+  defp wait_for_loss(view, tries) do
+    cond do
+      has_element?(view, ".banner") -> :ok
+      tries == 0 -> flunk("the page never said the session went away")
+      true -> Process.sleep(10) && wait_for_loss(view, tries - 1)
+    end
+  end
+
+  # What the code blocks on the page say, without markup.
+  defp code(view, selector \\ ".open .bt-code .ln") do
+    view
+    |> render()
+    |> LazyHTML.from_document()
+    |> LazyHTML.query(selector)
+    |> Enum.map(&LazyHTML.text/1)
+  end
+
+  defp actor(class, n \\ 1) do
+    pid = spawn(fn -> Process.sleep(:infinity) end)
+    on_exit(fn -> Process.exit(pid, :kill) end)
+
+    {{:beamtalk_object, String.to_atom(class), :"bt@#{class}", pid},
+     %{
+       pid: pid,
+       pid_text: "<0.#{900 + n}.0>",
+       class: String.to_atom(class),
+       module: :"bt@#{class}",
+       system: false
+     }}
+  end
+
+  # A test run that does not end by itself.
+  defmodule EndlessTests do
+    use BtAttachWeb.StubClientOverrides
+
+    def run_tests(_class, _run), do: Process.sleep(:infinity)
+  end
+
+  @increment "/next/code/Counter/instance/increment"
+
+  describe "getting in" do
+    test "a visitor who is not signed in is sent to sign in", %{conn: conn} do
+      signed_out = Plug.Test.init_test_session(conn, %{"bt_user" => nil})
+      assert {:error, {:redirect, _}} = live(signed_out, "/next")
+    end
+
+    test "the page has its own stylesheet and not the old screen's", %{conn: conn} do
+      html = conn |> get("/next") |> html_response(200)
+      assert html =~ "/assets/next.css"
+      refute html =~ "/assets/app.css"
+    end
+
+    test "a project whose files are not loaded is said so, and can be loaded", %{conn: conn} do
+      Stub.set_project(%{name: "bank"})
+      # A class without a file, such as one typed in, is not one of the project's files.
+      Stub.set_browse_classes([
+        %{"name" => "Object", "source_origin" => "stdlib", "source_file" => "object.bt"},
+        %{"name" => "Typed", "source_origin" => "project", "source_file" => nil}
+      ])
+
+      view = open(conn, "/next")
+      assert has_element?(view, ".project", "bank")
+      assert has_element?(view, ".empty", "No file of bank is loaded yet")
+
+      # The stub evaluates nothing, so the loaded classes come from here.
+      Stub.set_browse_classes(
+        for n <- ["Account", "Zebra"],
+            do: %{"name" => n, "source_origin" => "project", "source_file" => n}
+      )
+
+      view |> element(".empty button", "Load the project") |> render_click()
+      render_async(view)
+      assert has_element?(view, ".run", "Workspace sync")
+      assert has_element?(view, "h1", "Account")
+    end
+
+    test "a project that has no files is not offered to be loaded again", %{conn: conn} do
+      Stub.set_project(%{name: "bank"})
+      Stub.set_browse_classes([%{"name" => "Typed", "source_origin" => "project"}])
+      Stub.put_eval_result({:ok, %{errors: [], unchangedCount: 0}, "", []})
+      view = open(conn, "/next")
+      view |> element(".empty button", "Load the project") |> render_click()
+      render_async(view)
+      refute has_element?(view, ".empty")
+      assert has_element?(view, "h1", "Typed")
+
+      # The session ends with the workspace, and a new one has loaded nothing.
+      lose_session(view)
+      Stub.set_browse_classes([%{"name" => "Object", "source_origin" => "stdlib"}])
+      view |> element(".banner button") |> render_click()
+      assert has_element?(view, ".empty button", "Load the project")
+    end
+
+    for {what, reply} <- [
+          {"that fails", {:error, "no project here", "", []}},
+          {"with errors", {:ok, %{errors: [%{path: "a.bt"}], unchangedCount: 0}, "", []}}
+        ] do
+      @reply reply
+      test "a load #{what} can be tried again", %{conn: conn} do
+        Stub.set_project(%{name: "bank"})
+        Stub.set_browse_classes([%{"name" => "Object", "source_origin" => "stdlib"}])
+        Stub.put_eval_result(@reply)
+        view = open(conn, "/next")
+        view |> element(".empty button", "Load the project") |> render_click()
+        render_async(view)
+        assert has_element?(view, ".empty button:not([disabled])", "Load the project")
+      end
+    end
+
+    test "a project with a running class from a file opens on it", %{conn: conn} do
+      Stub.set_project(%{name: "bank"})
+
+      Stub.set_browse_classes([
+        %{"name" => "Counter", "source_origin" => "project", "source_file" => "counter.bt"}
+      ])
+
+      view = open(conn, "/next")
+      assert has_element?(view, "h1", "Counter")
+      refute has_element?(view, ".empty")
+    end
+
+    test "an Observer is told that nothing is loaded, without a button", %{observer: conn} do
+      Stub.set_project(%{name: "bank"})
+      Stub.set_browse_classes([%{"name" => "Object", "source_origin" => "stdlib"}])
+      view = open(conn, "/next")
+      assert has_element?(view, ".empty", "is loaded yet")
+      refute has_element?(view, ".empty button")
+    end
+
+    test "a workspace without a project opens on the first class there is", %{conn: conn} do
+      Stub.set_project(nil)
+      view = open(conn, "/next")
+      assert has_element?(view, ".project", "Beamtalk")
+      assert has_element?(view, "h1", "Counter")
+    end
+
+    test "a workspace that is not there is said so, and Connect again gets in", %{conn: conn} do
+      Application.put_env(:bt_attach, :workspace_client, Unreachable)
+      view = open(conn, "/next")
+      assert has_element?(view, ".banner", "Not connected")
+
+      Application.put_env(:bt_attach, :workspace_client, Stub)
+      view |> element(".banner button") |> render_click()
+      refute has_element?(view, ".banner")
+      assert has_element?(view, "h1", "Counter")
+    end
+
+    test "a refused subscription is said so", %{conn: conn} do
+      Application.put_env(:bt_attach, :workspace_client, NoTranscript)
+      assert has_element?(open(conn, "/next"), ".banner", "Not connected")
+    end
+
+    test "a subscription that half worked is dropped again", %{conn: conn} do
+      Application.put_env(:bt_attach, :workspace_client, NoBindings)
+      view = open(conn, "/next")
+      assert has_element?(view, ".banner", "Not connected")
+      assert {:unsubscribe_all, view.pid} in Stub.calls()
+    end
+
+    test "without a session another address does not show the last page", %{conn: conn} do
+      view = open(conn, "/next/code/Counter")
+      lose_session(view)
+      render_patch(view, "/next/code/Integer")
+      refute has_element?(view, "h1", "Counter")
+      assert has_element?(view, ".banner", "went away")
+    end
+
+    test "going back to /next opens what it opened on, not the class left", %{conn: conn} do
+      view = open(conn, "/next")
+      assert has_element?(view, "h1", "Counter")
+      render_patch(view, "/next/code/Ledger")
+      assert has_element?(view, "h1", "Ledger")
+      render_patch(view, "/next")
+      assert has_element?(view, "h1", "Counter")
+    end
+
+    test "when the session dies the page says so and stops offering to run code", %{conn: conn} do
+      view = open(conn, "/next")
+      assert has_element?(view, "#print-form")
+      lose_session(view)
+      assert has_element?(view, ".banner", "went away")
+      refute has_element?(view, "#print-form")
+    end
+
+    test "news of a dead session's objects does not take the page down", %{conn: conn} do
+      view = open(conn, "/next/objects")
+      lose_session(view)
+      assert has_element?(view, ".banner", "went away")
+
+      send(view.pid, :next_object)
+      send(view.pid, {:beamtalk_announcement, nil, :BindingChanged, nil, %{}})
+      assert has_element?(view, ".banner", "went away")
+    end
+  end
+
+  describe "Code" do
+    test "opens on the project's first class, with the library folded away", %{conn: conn} do
+      view = open(conn, "/next")
+      assert has_element?(view, "h1", "Counter")
+      assert has_element?(view, ".list .item", "Ledger")
+      refute has_element?(view, ".list .item", "Object")
+
+      view |> element(~s(.fold[phx-value-key="stdlib"])) |> render_click()
+      assert has_element?(view, ".list .item", "Object")
+    end
+
+    test "a class loaded earlier in the alphabet does not take the page", %{conn: conn} do
+      view = open(conn, "/next")
+      {:value, rows} = Stub.browse_classes()
+      counter = Enum.find(rows, &(&1["name"] == "Counter"))
+      Stub.set_browse_classes([%{counter | "name" => "Aardvark"} | rows])
+
+      send(view.pid, :next_code)
+      assert has_element?(view, ".list .item", "Aardvark")
+      assert has_element?(view, "h1", "Counter")
+    end
+
+    test "the class filter looks in every group", %{conn: conn} do
+      view = open(conn, "/next")
+      view |> form("#class-filter", q: "obj") |> render_change()
+      assert has_element?(view, ".list .item", "Object")
+      refute has_element?(view, ".list .item", "Counter")
+
+      view |> form("#class-filter", q: "zzz") |> render_change()
+      assert has_element?(view, ".list", "No class matches")
+    end
+
+    test "a class lists its methods under the headings of its source", %{conn: conn} do
+      Stub.seed_categories("Counter", %{
+        "has_dividers" => true,
+        "categories" => [
+          %{
+            "name" => "Counting",
+            "methods" => [
+              %{"selector" => "increment", "side" => "instance"},
+              # In the file, but no longer in the running class.
+              %{"selector" => "gone", "side" => "instance"}
+            ]
+          }
+        ]
+      })
+
+      view = open(conn, "/next/code/Counter")
+      assert has_element?(view, ".sec h2", "Counting")
+      assert has_element?(view, ".sec h2", "Not under a heading")
+      assert has_element?(view, ".sel", "increment")
+      refute has_element?(view, ".sel", "gone")
+    end
+
+    test "a method opens in place, at an address of its own, and closes again", %{conn: conn} do
+      view = open(conn, "/next/code/Counter")
+      view |> element(".sel", "increment") |> render_click()
+      assert_patch(view, @increment)
+      assert code(view) == ["increment => self.value := self.value + 1"]
+      assert has_element?(view, ".open .doc", "Increment the counter by one")
+
+      view |> element(".sel", "increment") |> render_click()
+      assert_patch(view, "/next/code/Counter")
+      refute has_element?(view, "#open-method")
+    end
+
+    test "it shows who else has the name and who sends it", %{conn: conn} do
+      Stub.set_implementors("increment", [
+        %{"class" => "Counter", "class_side" => false, "method" => "increment"},
+        %{"class" => "Ledger", "class_side" => true, "method" => "increment"}
+      ])
+
+      Stub.set_senders("increment", [
+        %{"class" => "Clock", "class_side" => false, "method" => "tick"}
+      ])
+
+      view = open(conn, @increment)
+      assert has_element?(view, ".refs", "Ledger class » increment")
+      refute has_element?(view, ".refs", "Counter » increment")
+      assert has_element?(view, ".refs a", "Clock » tick")
+
+      view |> element(".refs .all") |> render_click()
+      assert_patch(view, "/next/uses/increment")
+      assert has_element?(view, "p", "2 methods with this name, sent from 1 method")
+      assert has_element?(view, ~s(a[href="/next/code/Clock/instance/tick"]))
+      assert has_element?(view, ~s(a[href="/next/code/Ledger/class/increment"]))
+    end
+
+    test "a method the compiler wrote has no source and no Edit", %{conn: conn} do
+      view = open(conn, "/next/code/Counter/instance/withValue%3A")
+      assert has_element?(view, "#open-method", "The compiler wrote this one")
+      refute has_element?(view, "#open-method button", "Edit")
+    end
+
+    test "an address of a method that is gone says so", %{conn: conn} do
+      view = open(conn, "/next/code/Counter/instance/old%3A")
+      assert has_element?(view, ".trouble", "Counter has no method old:")
+    end
+
+    test "a class that cannot be read says why", %{conn: conn} do
+      Stub.fail_class_definition(true)
+      assert has_element?(open(conn, "/next/code/Counter"), ".trouble")
+    end
+
+    test "inherited methods are listed under the class they come from", %{conn: conn} do
+      Stub.set_browse_classes([
+        %{"name" => "Counter", "source_origin" => "project", "superclass" => "Ledger"},
+        %{"name" => "Ledger", "source_origin" => "project", "superclass" => nil}
+      ])
+
+      view = open(conn, "/next/code/Counter")
+      refute has_element?(view, ".sec h2", "From Ledger")
+      view |> element("button", "Inherited too") |> render_click()
+      assert has_element?(view, ".sec h2", "From Ledger")
+      assert has_element?(view, ~s(a.sel[href="/next/code/Ledger/instance/increment"]))
+
+      view |> form("#method-filter", q: "zzz") |> render_change()
+      assert has_element?(view, "p", "No method matches")
+    end
+  end
+
+  describe "editing" do
+    test "Accept makes the code live, lists the change and closes the editor", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      assert has_element?(view, "#open-method textarea[name=source]", "self.value + 1")
+
+      new = "increment => self.value := self.value + 2"
+      view |> form("#open-method form.edit") |> render_submit(%{source: new})
+
+      assert {:save, "Counter", "increment", "instance"} in Stub.calls()
+      assert code(view) == [new]
+      refute has_element?(view, "form.edit")
+      assert has_element?(view, ".tab .count", "1")
+    end
+
+    test "a refusal keeps the text and says why", %{conn: conn} do
+      Stub.put_save_result({:error, {:compile_error, "Expected ')'"}})
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      view |> form("#open-method form.edit") |> render_submit(%{source: "increment => ("})
+
+      assert has_element?(view, "form.edit .trouble", "the old code is still running")
+      assert has_element?(view, "form.edit")
+      refute has_element?(view, ".tab .count")
+    end
+
+    test "typed text survives leaving the page, and is listed under Changes", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      view |> form("#open-method form.edit") |> render_change(%{source: "increment => 42"})
+
+      view |> element(".tab", "Changes") |> render_click()
+      assert has_element?(view, ".block", "Typed, not accepted")
+      # Straight back: the editor is still open, with what was typed.
+      view |> element(".block a", "Counter » increment") |> render_click()
+      assert has_element?(view, "textarea[name=source]", "increment => 42")
+
+      # By way of another class: closed, and the text is kept.
+      view |> element(".list .item", "Ledger") |> render_click()
+      refute has_element?(view, "form.edit")
+      view |> element(~s(.list .item[style][href="/next/code/Counter"])) |> render_click()
+      view |> element(".sel", "increment") |> render_click()
+      view |> element("#open-method button", "Go on editing") |> render_click()
+      assert has_element?(view, "textarea[name=source]", "increment => 42")
+
+      view |> element("form.edit button", "Cancel") |> render_click()
+      assert has_element?(view, "#open-method button", "Edit")
+      refute has_element?(view, "#open-method", "did not accept")
+    end
+
+    test "code that changed under an open edit is said so", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      Stub.update_compiled_source("Counter", "increment", "increment => 7")
+      send(view.pid, :next_code)
+      assert has_element?(view, "form.edit", "changed while you were typing")
+      assert has_element?(view, "textarea[name=source]", "self.value + 1")
+    end
+
+    test "typed text survives a method filter that hides the editor", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      view |> form("#open-method form.edit") |> render_change(%{source: "increment => 42"})
+      view |> form("#method-filter", q: "zzz") |> render_change()
+      refute has_element?(view, "form.edit")
+      view |> form("#method-filter", q: "") |> render_change()
+      assert has_element?(view, "textarea[name=source]", "increment => 42")
+    end
+
+    test "an edit in which nothing was typed starts again from the running code", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      view |> element(".list .item", "Ledger") |> render_click()
+      Stub.update_compiled_source("Counter", "increment", "increment => 7")
+      send(view.pid, :next_code)
+
+      view |> element(~s(.list .item[style][href="/next/code/Counter"])) |> render_click()
+      view |> element(".sel", "increment") |> render_click()
+      view |> element("#open-method button", "Edit") |> render_click()
+      assert has_element?(view, "textarea[name=source]", "increment => 7")
+      refute has_element?(view, "form.edit", "changed while you were typing")
+    end
+
+    test "text typed for a method that is gone can still be reached", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      view |> form("#open-method form.edit") |> render_change(%{source: "increment => 42"})
+      Stub.remove_method("Counter", "increment")
+      send(view.pid, :next_code)
+      assert has_element?(view, ".trouble", "Counter has no method increment")
+      # The same editor, moved: a browser keeps what is in it (`phx-update="ignore"`).
+      assert has_element?(view, "form.edit")
+
+      view |> element(".list .item", "Ledger") |> render_click()
+      view |> element(".tab", "Changes") |> render_click()
+      view |> element(".block a", "Counter » increment") |> render_click()
+      view |> element("button", "Go on editing") |> render_click()
+      assert has_element?(view, "textarea[name=source]", "increment => 42")
+    end
+
+    test "a new method can be started on the page of a method that is gone", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      view |> form("#open-method form.edit") |> render_change(%{source: "increment => 42"})
+      Stub.remove_method("Counter", "increment")
+      send(view.pid, :next_code)
+
+      view |> element("button", "New method") |> render_click()
+      assert has_element?(view, ".new form.edit")
+
+      assert [_one] =
+               view
+               |> render()
+               |> LazyHTML.from_document()
+               |> LazyHTML.query("form.edit")
+               |> Enum.to_list()
+
+      assert has_element?(view, "button", "Go on editing")
+    end
+
+    test "typing back to the start keeps the editor of a method that is gone", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      view |> form("#open-method form.edit") |> render_change(%{source: "increment => 42"})
+      Stub.remove_method("Counter", "increment")
+      send(view.pid, :next_code)
+
+      view
+      |> form("form.edit")
+      |> render_change(%{source: "increment => self.value := self.value + 1"})
+
+      assert has_element?(view, "form.edit")
+    end
+
+    test "text typed for a class that is gone is shown, and can be discarded", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      view |> form("#open-method form.edit") |> render_change(%{source: "increment => 42"})
+      view |> element("button", "New method") |> render_click()
+      view |> form(".new form.edit") |> render_change(%{source: "twice => self"})
+      Stub.fail_class_definition(true)
+      send(view.pid, :next_code)
+
+      assert has_element?(view, ".trouble")
+      refute has_element?(view, "form.edit")
+      assert has_element?(view, ".draft", "increment => 42")
+      assert has_element?(view, ".draft", "twice => self")
+
+      view |> element(".tab", "Changes") |> render_click()
+      assert has_element?(view, ".draft", "increment => 42")
+
+      view
+      |> element(~s(.draft button[phx-value-key="Counter instance increment"]))
+      |> render_click()
+
+      refute has_element?(view, ".draft", "increment => 42")
+      assert has_element?(view, ".draft", "twice => self")
+    end
+
+    test "discarding the text of the open editor closes it", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      view |> form("#open-method form.edit") |> render_change(%{source: "increment => 42"})
+      view |> element(".tab", "Changes") |> render_click()
+      view |> element(".draft button", "Discard") |> render_click()
+      refute has_element?(view, ".draft")
+      view |> element(".tab", "Code") |> render_click()
+      refute has_element?(view, "form.edit")
+    end
+
+    test "the compiler's warnings stay with the method they are about", %{conn: conn} do
+      Stub.put_save_warnings(["Unused variable x."])
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      view |> form("#open-method form.edit") |> render_submit(%{source: "increment => 1"})
+      assert has_element?(view, "#open-method .amber", "Unused variable x.")
+
+      view |> element(".sel", "value") |> render_click()
+      assert has_element?(view, "#open-method")
+      refute has_element?(view, "#open-method .amber")
+    end
+
+    test "a new method is saved under the name its text gives", %{conn: conn} do
+      view = open(conn, "/next/code/Counter")
+      view |> element("button", "New class method") |> render_click()
+      view |> form("form.edit") |> render_submit(%{source: "startAt: n => self new"})
+      assert {:save, "Counter", "startAt:", "class"} in Stub.calls()
+      assert_patch(view, "/next/code/Counter/class/startAt%3A")
+    end
+
+    test "a new method without a name is not sent", %{conn: conn} do
+      view = open(conn, "/next/code/Counter")
+      view |> element("button", "New method") |> render_click()
+      view |> form("form.edit") |> render_submit(%{source: "  "})
+      assert has_element?(view, "form.edit .trouble", "Start with the method's name")
+      refute Enum.any?(Stub.calls(), &match?({:save, _, _, _}, &1))
+    end
+
+    test "⌘-click goes to a class, or to everything with that name", %{conn: conn} do
+      view = open(conn, "/next/code/Counter")
+      render_hook(view, "goto_definition", %{"token" => "Ledger"})
+      assert_patch(view, "/next/code/Ledger")
+    end
+  end
+
+  describe "Objects" do
+    test "names and running actors are listed, a named actor once", %{conn: conn} do
+      {term, row} = actor("Counter")
+      {_, other} = actor("Clock", 2)
+      Stub.put_bindings([{"c", term}, {"_error", 1}])
+      Stub.put_actors([row, other])
+
+      view = open(conn, "/next/objects")
+      assert has_element?(view, ".list .item", "c")
+      assert has_element?(view, ".list .item", "0.902.0")
+      refute has_element?(view, ".list .item", "0.901.0")
+      refute has_element?(view, ".list", "_error")
+    end
+
+    test "an object's slots open one by one, each at its own address", %{conn: conn} do
+      {term, row} = actor("Counter")
+      Stub.put_bindings([{"c", term}])
+      Stub.put_actors([row])
+      Stub.seed_inspect_value("Counter", %{"value" => 3, "log" => [10, [20]]})
+
+      view = open(conn, "/next/objects/c")
+      assert has_element?(view, "h1", "c")
+      assert has_element?(view, ".slot", "3")
+      view |> element(".slot a") |> render_click()
+      assert_patch(view, "/next/objects/c/log")
+      view |> element(".slot a") |> render_click()
+      assert_patch(view, "/next/objects/c/log/2")
+      assert has_element?(view, ".slot", "20")
+      assert has_element?(view, ".crumbs a", "log")
+
+      assert has_element?(open(conn, "/next/objects/nope"), "p", "not there any more")
+    end
+
+    test "a tagged tuple among the values is printed like any other", %{conn: conn} do
+      Stub.put_bindings([{"l", [1, {:text, "a"}, 2]}, {"t", {:text, %{a: 1}}}])
+      view = open(conn, "/next/objects/l")
+      slots = code(view, ".slot")
+      assert length(slots) == 3
+      assert Enum.at(slots, 1) =~ "text"
+      assert Enum.at(slots, 2) =~ "2"
+
+      assert render(open(conn, "/next/objects/t")) =~ "text"
+    end
+
+    test "a message goes to the object by its name, and the answer is shown", %{conn: conn} do
+      {term, row} = actor("Counter")
+      Stub.put_bindings([{"c", term}])
+      Stub.put_actors([row])
+
+      view = open(conn, "/next/objects/c")
+      view |> form("#send-form", message: "increment") |> render_submit()
+      render_async(view)
+      assert {:eval, "c increment"} in Stub.calls()
+      assert has_element?(view, ".send .outcome", "stub-result")
+    end
+
+    test "an actor without a name can be looked at, not written to", %{conn: conn} do
+      {_, row} = actor("Counter")
+      Stub.put_actors([row])
+      view = open(conn, "/next/objects/0.901.0")
+      assert has_element?(view, "h1", "0.901.0")
+      refute has_element?(view, "#send-form")
+    end
+
+    test "Print it shows the value, or the error", %{conn: conn} do
+      view = open(conn, "/next")
+      view |> form("#print-form", code: "3 + 4") |> render_submit()
+      render_async(view)
+      assert has_element?(view, ".run .outcome", "stub-result")
+
+      Stub.put_eval_result({:error, {:compile_error, "no such thing"}, "", []})
+      view |> form("#print-form", code: "oops") |> render_submit()
+      render_async(view)
+      assert has_element?(view, ".run .outcome .bad")
+    end
+
+    test "processes show their pid as a pid", %{conn: conn} do
+      wrapped = ~S({beamtalk_string,<<"#Pid<0.77.0>">>})
+
+      Stub.put_tree("default", [
+        %{
+          "pid" => wrapped,
+          "parentPid" => nil,
+          "registeredName" => nil,
+          "class" => nil,
+          "kind" => "otpProcess"
+        }
+      ])
+
+      html = conn |> open("/next/processes") |> element(".proc") |> render()
+      assert html =~ "&lt;0.77.0&gt;"
+      refute html =~ "beamtalk_string"
+    end
+
+    test "the transcript comes in as it is written", %{conn: conn} do
+      view = open(conn, "/next/transcript")
+      send(view.pid, {:transcript_output, "hello\n"})
+      assert has_element?(view, ".log", "hello")
+      view |> element("button", "Clear") |> render_click()
+      refute has_element?(view, ".log")
+    end
+  end
+
+  describe "Changes" do
+    # The entry of an edit is written after its class is loaded (BT-6951).
+    test "an entry written after the last refresh still shows up", %{conn: conn} do
+      view = open(conn, "/next/changes")
+      refute has_element?(view, ".tab .count")
+      Stub.seed_change_row(row([]))
+      send(view.pid, {:beamtalk_announcement, nil, :ChangeLogChanged, nil, %{}})
+      assert :sys.get_state(view.pid).socket.assigns.code_stale
+      send(view.pid, :next_code)
+      assert has_element?(view, ".tab .count", "1")
+    end
+
+    @diff """
+    --- a/src/counter.bt
+    +++ b/src/counter.bt
+    @@ -1,1 +1,1 @@
+    - increment => 1
+    + increment => 2
+    """
+
+    defp row(over) do
+      Map.merge(
+        %{
+          class: "Counter",
+          selector: "increment",
+          side: "instance",
+          kind: "method",
+          intent: "durable",
+          flushable: true,
+          flushed: false,
+          author_kind: "human",
+          diff: @diff
+        },
+        Map.new(over)
+      )
+    end
+
+    test "each change shows its author and what it did to the code", %{conn: conn} do
+      Stub.seed_change_row(row([]))
+      Stub.seed_change_row(row(selector: "reset", side: "class", author_kind: "agent"))
+      view = open(conn, "/next/changes")
+
+      assert has_element?(view, ".change", "Counter » increment")
+      assert has_element?(view, ".change", "Counter class » reset")
+      assert has_element?(view, ".change .name", "Agent")
+      assert has_element?(view, ".diff .remove", "increment => 1")
+      assert has_element?(view, ".diff .add", "increment => 2")
+      refute has_element?(view, ".diff", "src/counter.bt")
+    end
+
+    test "Save writes, and leaves out what deletes a file until that is confirmed",
+         %{conn: conn} do
+      Stub.seed_change_row(row([]))
+
+      Stub.seed_change_row(
+        row(class: "Old", selector: "(class)", kind: "remove-class", diff: nil)
+      )
+
+      Stub.put_flush_summary(%{"files" => ["src/counter.bt"], "conflicts" => []})
+      view = open(conn, "/next/changes")
+
+      view |> element("button", "Save to disk") |> render_click()
+      assert has_element?(view, ".good", "1 file written")
+      refute Stub.last_flush_opts()[:confirm_destructive]
+
+      delete = element(view, ".change button", "Delete its file")
+      assert render(delete) =~ "data-confirm"
+      render_click(delete)
+      assert Stub.last_flush_opts()[:confirm_destructive]
+      assert Stub.last_flush_opts()[:class] == "Old"
+    end
+
+    test "saving passes on what the workspace warns about", %{conn: conn} do
+      Stub.seed_change_row(row([]))
+      Stub.put_flush_summary(%{"files" => ["src/a.bt"], "warnings" => ["Ledger kept its own"]})
+      view = open(conn, "/next/changes")
+      view |> element("button", "Save to disk") |> render_click()
+      assert has_element?(view, ".good", "1 file written. Warning: Ledger kept its own")
+    end
+
+    test "confirming one change names every change it applies", %{conn: conn} do
+      Stub.seed_change_row(row(kind: "rename-method", selector: "bump"))
+      Stub.seed_change_row(row(kind: "rename-method", selector: "clear"))
+      Stub.seed_change_row(row(kind: "rename-method", selector: "clear", side: "class"))
+      Stub.seed_change_row(row(selector: "plain"))
+      Stub.seed_change_row(row(kind: "rename-class", selector: "(class)"))
+      view = open(conn, "/next/changes")
+
+      confirm = fn key ->
+        element(view, ~s(.change button[data-confirm][phx-value-key="#{key}"]))
+      end
+
+      bump = confirm.("Counter instance bump")
+      refute render(bump) =~ "clear"
+      render_click(bump)
+
+      assert %{class: "Counter", selector: "bump", confirm_destructive: true} =
+               Map.new(Stub.last_flush_opts())
+
+      # Both sides of the class are saved under one name.
+      assert render(confirm.("Counter instance clear")) =~ "Counter class » clear"
+
+      # A renamed class is saved with everything else that waits in it.
+      class = confirm.("Counter instance (class)")
+      assert render(class) =~ "Counter » bump"
+      assert render(class) =~ "Counter » plain"
+      assert render(class) =~ "Counter » clear"
+      render_click(class)
+      refute Stub.last_flush_opts()[:selector]
+    end
+
+    test "files are ticked into a commit, which needs a message", %{conn: conn} do
+      status = fn index ->
+        {:ok,
+         %{
+           branch: "main",
+           upstream: nil,
+           ahead: 0,
+           behind: 0,
+           truncated: false,
+           files: [%{path: "src/counter.bt", index: index, worktree: :modified}]
+         }}
+      end
+
+      Stub.set_git_status(status.(:unmodified))
+      view = open(conn, "/next/changes")
+      view |> form("#commit-form", message: "Count by two") |> render_submit()
+      assert has_element?(view, ".trouble", "Tick the files")
+
+      view |> element(".file input") |> render_click()
+      assert {:git_stage, "src/counter.bt"} in Stub.calls()
+
+      Stub.set_git_status(status.(:modified))
+      view |> element(".tab", "Changes") |> render_click()
+      assert has_element?(view, ".file", "Changed again since you ticked it")
+
+      view |> form("#commit-form", message: " ") |> render_submit()
+      assert has_element?(view, ".trouble", "Say what changed")
+      view |> form("#commit-form", message: "Count by two") |> render_submit()
+      assert {:git_commit, "Count by two"} in Stub.calls()
+      assert has_element?(view, ".good", "Committed 1 file")
+    end
+
+    test "outside a repository there is no commit, and it says why", %{conn: conn} do
+      Stub.set_git_status({:error, :not_a_repo})
+      view = open(conn, "/next/changes")
+      refute has_element?(view, "#commit-form")
+      assert has_element?(view, ".block", "No commit from here")
+    end
+
+    test "tests run, and a failure links to its method", %{conn: conn} do
+      view = open(conn, "/next/changes")
+      view |> element("button", "Run all tests") |> render_click()
+      render_async(view)
+      assert has_element?(view, ".bad", "1 of 2 tests failed")
+
+      assert has_element?(
+               view,
+               ~s(.failed a[href="/next/code/StubDemoTest/instance/testTwo"])
+             )
+
+      assert has_element?(view, ".failed", "boom")
+    end
+
+    test "a failure that belongs to no class is no link", %{conn: conn} do
+      failure = %{"name" => "setUpOnce", "class" => "", "status" => "fail", "error" => "boom"}
+      Stub.set_run_tests({:ok, %{"total" => 1, "failed" => 1, "tests" => [failure]}})
+      view = open(conn, "/next/changes")
+      view |> element("button", "Run all tests") |> render_click()
+      render_async(view)
+      assert has_element?(view, ".failed", "setUpOnce")
+      refute has_element?(view, ".failed a")
+    end
+
+    test "tests of a session that died are stopped by Connect again", %{conn: conn} do
+      Application.put_env(:bt_attach, :workspace_client, EndlessTests)
+      view = open(conn, "/next/changes")
+      view |> element("button", "Run all tests") |> render_click()
+      assert has_element?(view, "button", "Stop")
+
+      lose_session(view)
+      view |> element(".banner button") |> render_click()
+      refute has_element?(view, ".banner")
+      assert has_element?(view, "button:not([disabled])", "Run all tests")
+    end
+  end
+
+  describe "Go to anything" do
+    setup do
+      Stub.set_symbols([
+        %{
+          "name" => "Counter",
+          "methods" => [
+            %{"selector" => "increment", "class_side" => false},
+            %{"selector" => "do:", "class_side" => false}
+          ]
+        },
+        %{"name" => "Ledger", "methods" => [%{"selector" => "do:", "class_side" => false}]}
+      ])
+    end
+
+    test "a name many classes have is one result", %{conn: conn} do
+      view = open(conn, "/next")
+      view |> element("#find-open") |> render_click()
+      view |> form("#find-form", q: "do") |> render_change()
+      assert has_element?(view, ".hit", "In 2 classes")
+
+      view |> form("#find-form", q: "do") |> render_submit()
+      assert_patch(view, "/next/uses/do%3A")
+      refute has_element?(view, "#find")
+    end
+
+    test "a name one class has opens that method; a class opens itself", %{conn: conn} do
+      view = open(conn, "/next")
+      view |> element("#find-open") |> render_click()
+      view |> form("#find-form", q: "incr") |> render_change()
+      view |> element(".hit") |> render_click()
+      assert_patch(view, @increment)
+
+      view |> element("#find-open") |> render_click()
+      view |> form("#find-form", q: "nothing") |> render_submit()
+      assert has_element?(view, "#find", "No class or method matches")
+      view |> form("#find-form", q: "ledger") |> render_submit()
+      assert_patch(view, "/next/code/Ledger")
+    end
+  end
+
+  describe "an Observer" do
+    test "sees everything and is offered nothing it may not do", %{observer: conn} do
+      Stub.seed_change_row(row([]))
+      view = open(conn, @increment)
+      assert code(view) != []
+      assert has_element?(view, ".bar", "Look only")
+      refute has_element?(view, "#open-method button")
+      refute has_element?(view, "button", "New method")
+      refute has_element?(view, "#print-form")
+
+      view |> element(".tab", "Changes") |> render_click()
+      assert has_element?(view, ".change")
+      refute has_element?(view, "button", "Save to disk")
+      refute has_element?(view, "button", "Run all tests")
+    end
+
+    test "is refused when it asks anyway", %{observer: conn} do
+      view = open(conn, @increment)
+      render_hook(view, "edit", %{"what" => "method"})
+      refute has_element?(view, "form.edit")
+
+      render_hook(view, "print", %{"code" => "3 + 4"})
+      render_async(view)
+      view |> element(".tab", "Changes") |> render_click()
+      render_hook(view, "save", %{})
+      assert has_element?(view, ".trouble")
+
+      refute Enum.any?(Stub.calls(), &match?({:eval, _}, &1))
+      assert Stub.last_flush_opts() == nil
+    end
+  end
+
+  test "an event with parts missing changes nothing", %{conn: conn} do
+    view = open(conn, "/next")
+    for event <- ~w(print send accept find_search commit nonsense), do: render_hook(view, event)
+    assert has_element?(view, "h1", "Counter")
+  end
+end

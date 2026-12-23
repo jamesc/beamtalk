@@ -36,6 +36,7 @@
 //! `TokenKind::Error` variants when reporting lexing problems.
 
 pub mod class_span;
+mod colour;
 mod lexer;
 pub mod method_category;
 pub mod method_span;
@@ -63,8 +64,11 @@ mod method_category_corpus_tests;
 mod method_span_corpus_tests;
 
 pub use class_span::{
-    ClassSpanResolveError, class_state_field_defaults, resolve_class_span, resolve_method_insertion,
+    ClassDefinitionReplacement, ClassDefinitionSource, ClassSpanResolveError,
+    class_definition_source, class_of_definition_only, replace_class_definition,
+    resolve_class_span, resolve_method_insertion,
 };
+pub use colour::{ColourClass, ColourSpan, colour_spans};
 pub(crate) use lexer::BYTE_ORDER_MARK;
 pub use lexer::{Lexer, entry_line, leaves_string_open, lex, lex_with_eof};
 pub use method_category::{

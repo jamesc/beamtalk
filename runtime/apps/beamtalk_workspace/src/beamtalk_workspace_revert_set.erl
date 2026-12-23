@@ -38,6 +38,7 @@ for each class, and one that was saved by then is left alone.
 -define(REVERT, beamtalk_workspace_revert).
 %% The class stays in the module and file it has.
 -define(SAME_HOME, {undefined, undefined}).
+-define(UNKNOWN, <<"what it was before that is not known">>).
 
 -type entry() :: beamtalk_workspace_changelog:entry().
 -type left() :: #{className := atom(), selector := atom(), reason := binary()}.
@@ -187,13 +188,13 @@ undo_rename(Rename) ->
             leave([Rename], <<"the class was edited after it">>)
     end.
 
-%% The first creation, removal or redefinition of the class by the set decides: undoing
+%% The first creation, removal or replacement of the class by the set decides: undoing
 %% it undoes what the set did to the class afterwards.
 -spec undo_class(binary(), [entry()]) -> outcome().
 undo_class(ClassNameBin, Unit) ->
-    case lists:dropwhile(fun is_method_edit/1, Unit) of
+    case lists:dropwhile(fun is_part_edit/1, Unit) of
         [] ->
-            undo_methods(ClassNameBin, Unit, ?REVERT:live_source(ClassNameBin), ?SAME_HOME, []);
+            undo_parts(ClassNameBin, Unit, ?REVERT:live_source(ClassNameBin), ?SAME_HOME, []);
         [Whole | _] = Covered ->
             case later_than(Whole, ClassNameBin, Unit) of
                 [] ->
@@ -209,7 +210,7 @@ undo_class(ClassNameBin, Unit) ->
 -spec undo_whole(atom(), binary(), [entry()], [entry()]) -> outcome().
 undo_whole('class-def', ClassNameBin, Before, [Redefinition | _] = Covered) ->
     case ?REVERT:undo_source(Redefinition) of
-        {ok, Source, Home} -> undo_methods(ClassNameBin, Before, Source, Home, Covered);
+        {ok, Source, Home} -> undo_parts(ClassNameBin, Before, Source, Home, Covered);
         {error, Error} -> leave(Before ++ Covered, message(Error))
     end;
 undo_whole('new-class', ClassNameBin, [], [New | _] = Covered) ->
@@ -223,18 +224,18 @@ undo_whole('new-class', ClassNameBin, [], [New | _] = Covered) ->
 undo_whole('remove-class', ClassNameBin, Before, [Removal]) ->
     case ?LOG:find_revert_target(ClassNameBin, 'remove-class') of
         {reinstall_class, Source, Removal} ->
-            undo_methods(ClassNameBin, Before, Source, ?SAME_HOME, [Removal]);
+            undo_parts(ClassNameBin, Before, Source, ?SAME_HOME, [Removal]);
         _ ->
             leave(Before ++ [Removal], message(?REVERT:no_prior_body_error()))
     end;
 undo_whole(_Kind, _ClassNameBin, Before, Covered) ->
     leave(Before ++ Covered, <<"the class was removed and created again; undo those one by one">>).
 
-%% Take the method edits `Edits` back in `Source`, load the result as the class's
-%% source, in the module and file `Home`, and retire them with `Covered`, which
-%% `Source` undoes already.
--spec undo_methods(binary(), [entry()], binary(), home(), [entry()]) -> outcome().
-undo_methods(ClassNameBin, Edits, Source, Home, Covered) ->
+%% Take the edits `Edits` of the class's methods and definition back in `Source`, load
+%% the result as the class's source, in the module and file `Home`, and retire them with
+%% `Covered`, which `Source` undoes already.
+-spec undo_parts(binary(), [entry()], binary(), home(), [entry()]) -> outcome().
+undo_parts(ClassNameBin, Edits, Source, Home, Covered) ->
     {Target, UndoneEdits, Left} = take_back(ClassNameBin, Edits, Source, Covered),
     case UndoneEdits ++ Covered of
         [] ->
@@ -265,30 +266,30 @@ undo_methods(ClassNameBin, Edits, Source, Home, Covered) ->
             end
     end.
 
-%% `Source` without the method edits `Edits`, those taken back, and those that could
-%% not be, with the reason.
+%% `Source` without the edits `Edits` of single parts, those taken back, and those that
+%% could not be, with the reason. The class's definition is one part, without a selector.
 -spec take_back(binary(), [entry()], binary(), [entry()]) ->
     {binary(), [entry()], [{entry(), binary()}]}.
 take_back(ClassNameBin, Edits, Source, Covered) ->
-    PerMethod = maps:groups_from_list(
+    PerPart = maps:groups_from_list(
         fun(E) -> {?LOG:entry_selector(E), ?LOG:entry_side(E)} end, Edits
     ),
     maps:fold(
-        fun(_Method, Group, {Acc, AccUndone, AccLeft}) ->
+        fun(_Part, Group, {Acc, AccUndone, AccLeft}) ->
             Es = by_seq(Group),
-            case undo_method(ClassNameBin, Es, Acc, Covered) of
+            case undo_part(ClassNameBin, Es, Acc, Covered) of
                 {ok, Next} -> {Next, Es ++ AccUndone, AccLeft};
                 {left, Reason} -> {Acc, AccUndone, [{E, Reason} || E <- Es] ++ AccLeft}
             end
         end,
         {Source, [], []},
-        PerMethod
+        PerPart
     ).
 
 %% The entry that removed the class, if the set's last change of the whole class did.
 -spec removal([entry()]) -> {ok, entry()} | none.
 removal(Covered) ->
-    case lists:dropwhile(fun is_method_edit/1, lists:reverse(Covered)) of
+    case lists:dropwhile(fun is_part_edit/1, lists:reverse(Covered)) of
         [Last | _] ->
             case ?LOG:entry_kind(Last) of
                 'remove-class' -> {ok, Last};
@@ -338,7 +339,7 @@ saved_source(ClassNameBin, Removal) ->
         E
      || E <- pending(ClassNameBin), ?LOG:entry_seq(E) < ?LOG:entry_seq(Removal)
     ]),
-    {Edits, Later} = lists:splitwith(fun is_method_edit/1, Unsaved),
+    {Edits, Later} = lists:splitwith(fun is_part_edit/1, Unsaved),
     Source =
         case [?LOG:entry_kind(E) || E <- Later] of
             ['class-def' | _] -> source_before(hd(Later));
@@ -361,39 +362,93 @@ source_at_removal(ClassNameBin) ->
         _ -> beamtalk_error:raise(?REVERT:no_prior_body_error())
     end.
 
-%% `Source` with one method as it was before the set's first edit of it.
--spec undo_method(binary(), [entry()], binary(), [entry()]) -> {ok, binary()} | {left, binary()}.
-undo_method(ClassNameBin, [First | _] = Edits, Source, Covered) ->
+%% `Source` with one method, or the definition, as it was before the set's first edit of
+%% it.
+-spec undo_part(binary(), [entry()], binary(), [entry()]) -> {ok, binary()} | {left, binary()}.
+undo_part(ClassNameBin, [First | _] = Edits, Source, Covered) ->
     Selector = ?LOG:entry_selector(First),
     Side = ?LOG:entry_side(First),
     Later = [
         E
      || E <- later_than(First, ClassNameBin, Edits ++ Covered),
-        not is_method_edit(E) orelse is_edit_of(E, Selector, Side)
+        not is_part_edit(E) orelse is_edit_of(E, Selector, Side)
     ],
     Result =
-        case Later of
-            [_ | _] ->
-                {left, <<"it was edited after that">>};
-            [] ->
-                case before(ClassNameBin, First) of
-                    absent ->
-                        beamtalk_repl_loader_methods:without_method(
-                            ClassNameBin, Source, Selector, Side
-                        );
-                    {ok, Body} ->
-                        beamtalk_repl_loader_methods:with_method(
-                            ClassNameBin, Source, Selector, Side, Body
-                        );
-                    unknown ->
-                        {left, <<"what it was before that is not known">>}
-                end
+        case {Later, is_definition_edit(First)} of
+            {[_ | _], _} -> {left, <<"it was edited after that">>};
+            {[], true} -> undo_definition(ClassNameBin, Edits, Source);
+            {[], false} -> undo_method(ClassNameBin, First, Source)
         end,
     case Result of
         {error, Reason} ->
             {left, message(?REVERT:ensure_revert_error(Reason, ClassNameBin, undefined))};
         _ ->
             Result
+    end.
+
+-spec undo_method(binary(), entry(), binary()) ->
+    {ok, binary()} | {left, binary()} | {error, term()}.
+undo_method(ClassNameBin, First, Source) ->
+    Selector = ?LOG:entry_selector(First),
+    Side = ?LOG:entry_side(First),
+    case before(ClassNameBin, First) of
+        absent ->
+            beamtalk_repl_loader_methods:without_method(ClassNameBin, Source, Selector, Side);
+        {ok, Body} ->
+            beamtalk_repl_loader_methods:with_method(ClassNameBin, Source, Selector, Side, Body);
+        unknown ->
+            {left, ?UNKNOWN}
+    end.
+
+%% `Source` with the class's header, fields and comment as they were before `Edits`, all
+%% of the set's changes to them.
+-spec undo_definition(binary(), [entry()], binary()) ->
+    {ok, binary()} | {left, binary()} | {error, term()}.
+undo_definition(ClassNameBin, [First | _], Source) ->
+    maybe
+        {ok, Installed} ?= ?LOG:read_source_body(First),
+        {ok, Earlier} ?= definitions_of(earlier_definitions(ClassNameBin, First)),
+        {ok, Previous} ?=
+            case Earlier of
+                [] -> ?LOG:read_prev_source_body(First);
+                [_ | _] -> {ok, lists:last(Earlier)}
+            end,
+        beamtalk_repl_loader_redefine:put_back(Source, ClassNameBin, Installed, Previous)
+    else
+        _ -> {left, ?UNKNOWN}
+    end.
+
+%% The unsaved changes of the definition ahead of `First`, which going back keeps. An
+%% entry that a flush writes records what the file has; any other records what the class
+%% had just before, so nothing ahead of it matters. A rename in between makes the earlier
+%% text out of date, and then what is answered has no definition to read.
+-spec earlier_definitions(binary(), entry()) -> [entry()].
+earlier_definitions(ClassNameBin, First) ->
+    Ahead = by_seq([
+        E
+     || E <- pending(ClassNameBin), ?LOG:entry_seq(E) < ?LOG:entry_seq(First)
+    ]),
+    case ?LOG:entry_flushable(First) of
+        true -> lists:dropwhile(fun(E) -> not is_definition_edit(E) end, not_methods(Ahead));
+        false -> []
+    end.
+
+-spec not_methods([entry()]) -> [entry()].
+not_methods(Entries) -> [E || E <- Entries, not is_method_edit(E)].
+
+%% The definitions that `Entries` installed; an error when one of them is something else.
+-spec definitions_of([entry()]) -> {ok, [binary()]} | {error, term()}.
+definitions_of(Entries) ->
+    Texts = [
+        case is_definition_edit(E) of
+            true -> ?LOG:read_source_body(E);
+            false -> {error, not_a_definition}
+        end
+     || E <- Entries
+    ],
+    case [Error || {error, _} = Error <- Texts] of
+        [] -> {ok, [Text || {ok, Text} <- Texts]};
+        [Error | _] -> Error
     end.
 
 %% The method `First` edits, as it was just before.
@@ -437,7 +492,7 @@ recorded_method_at({ClassNameBin, Selector, Side}, Seq, Saved) ->
         E
      || E <- pending(ClassNameBin),
         ?LOG:entry_seq(E) < Seq,
-        not is_method_edit(E) orelse is_edit_of(E, Selector, Side)
+        not is_part_edit(E) orelse is_edit_of(E, Selector, Side)
     ],
     case lists:reverse(by_seq(Earlier)) of
         [] ->
@@ -580,6 +635,18 @@ is_rename(Entry) ->
 -spec is_method_edit(entry()) -> boolean().
 is_method_edit(Entry) ->
     lists:member(?LOG:entry_kind(Entry), [instance, class, 'remove-method']).
+
+%% A change of the header and fields that keeps the methods (BT-6973). A `'class-def'`
+%% without a file replaced the whole class.
+-spec is_definition_edit(entry()) -> boolean().
+is_definition_edit(Entry) ->
+    ?LOG:entry_kind(Entry) =:= 'class-def' andalso
+        is_binary(?LOG:entry_source_file(Entry)).
+
+%% An edit of one part of a class, which leaves the others as they are.
+-spec is_part_edit(entry()) -> boolean().
+is_part_edit(Entry) ->
+    is_method_edit(Entry) orelse is_definition_edit(Entry).
 
 -spec is_edit_of(entry(), binary(), instance | class) -> boolean().
 is_edit_of(Entry, Selector, Side) ->
