@@ -54,7 +54,9 @@ whether any were left out, and only the kept entries are built.
 `pending_truncated` says whether a pending one may be among those left out: when
 an entry that is not pending was kept, every pending one was (BT-5791). Entry keys are `seq`, `className`, `selector`, `kind`, `side`,
 `intent`, `flushable`, `authorKind`, `sourceFile`, `orphan`, `priorEpoch`,
-`flushed`, `active`, `shadowed`, `clean`, `diff`, `oldClass`, `oldSelector`.
+`flushed`, `active`, `shadowed`, `clean`, `diff`, `oldClass`, `oldSelector`, `files`.
+`files` lists every file the entry still has to change on disk: for a rename, also those
+of the other classes it rewrote.
 
 ## `info`
 

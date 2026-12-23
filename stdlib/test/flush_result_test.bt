@@ -1,0 +1,28 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// FlushResult can be read and printed from Beamtalk (BT-6914). `Workspace flush`
+/// itself needs a workspace, which `beamtalk test` has not:
+/// tests/repl-protocol/cases/workspace_flush_roundtrip.btscript covers it.
+TestCase subclass: FlushResultTest
+
+  testCleanFlush =>
+    result := FlushResult new: #{#flushed => 1, #files => #("src/counter.bt")}
+    self assert: result flushed equals: 1
+    self assert: result files equals: #("src/counter.bt")
+    self assert: result newClasses equals: 0
+    self assert: result removedClasses equals: 0
+    self assert: result skipped equals: #()
+    self assert: result conflicts equals: #()
+
+  testConflict =>
+    conflict := #{#file => "src/counter.bt", #reason => "external_edit", #seqs => #(3)}
+    result := FlushResult new: #{#conflicts => #(conflict)}
+    self assert: result flushed equals: 0
+    self assert: (result conflicts first at: #reason) equals: "external_edit"
+    self assert: (result conflicts first at: #file) equals: "src/counter.bt"
+
+  testPrintStringShowsTheFields =>
+    result := FlushResult new: #{#flushed => 1, #files => #("src/counter.bt")}
+    self assert: (result printString includesSubstring: "src/counter.bt")
+    self deny: (result printString includesSubstring: "redacted")

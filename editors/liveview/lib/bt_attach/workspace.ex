@@ -377,6 +377,39 @@ defmodule BtAttach.Workspace do
   def kill_actor(_term), do: {:error, :not_inspectable}
 
   @doc """
+  What stopping the actor behind `term` would do: the `name` it is registered under,
+  the `supervisor` it is a child of, and whether that `starts_again` (`nil` when the
+  supervisor did not say).
+  """
+  def supervision({:beamtalk_object, _class, _module, pid}) when is_pid(pid) do
+    case dispatch_simple("process-info", %{"pid" => pid, "supervision" => true}) do
+      {:value, %{"supervisor" => supervisor, "startsAgain" => again} = info} ->
+        name = info["registeredName"]
+
+        {:ok,
+         %{
+           name: if(is_binary(name), do: name),
+           supervisor: if(is_binary(supervisor), do: supervisor),
+           starts_again: if(is_boolean(again), do: again)
+         }}
+
+      {:value, %{"alive" => false}} ->
+        {:error, :not_inspectable}
+
+      {:error, reason} ->
+        {:error, reason}
+
+      {:badrpc, reason} ->
+        {:error, {:unreachable, reason}}
+
+      other ->
+        {:error, {:unexpected_reply, other}}
+    end
+  end
+
+  def supervision(_term), do: {:error, :not_inspectable}
+
+  @doc """
   List the running actors through the `actors` operation (BT-5199): one map per
   actor (`pid`, `class`, `module`, `spawned_at`, and `system` for a
   runtime-started one), plus `pid_text`, the pid as the workspace node prints
@@ -2376,7 +2409,7 @@ defmodule BtAttach.Workspace do
   # Keys are mapped by name from a fixed list, so remote text never makes an atom.
   @entry_keys Map.new(
                 ~w(seq className selector kind side intent flushable authorKind sourceFile
-                   orphan priorEpoch flushed active shadowed clean diff oldClass oldSelector),
+                   orphan priorEpoch flushed active shadowed clean diff oldClass oldSelector files),
                 &{&1, String.to_atom(&1)}
               )
 
@@ -2581,7 +2614,16 @@ defmodule BtAttach.Workspace do
     case dispatch_browse("git-diff", %{"path" => path}) do
       {:value, %{"worktree" => worktree, "staged" => staged} = diff}
       when is_binary(worktree) and is_binary(staged) ->
-        {:ok, %{worktree: worktree, staged: staged, truncated: Map.get(diff, "truncated", false)}}
+        # A string, or nothing when the working-tree side was cut.
+        version = if is_binary(diff["version"]), do: diff["version"]
+
+        {:ok,
+         %{
+           worktree: worktree,
+           staged: staged,
+           truncated: Map.get(diff, "truncated", false),
+           version: version
+         }}
 
       other ->
         git_result_error(other)
@@ -2637,6 +2679,15 @@ defmodule BtAttach.Workspace do
   """
   def git_revert_file(path) when is_binary(path),
     do: git_mutation_result(dispatch_browse("git-revert-file", %{"path" => path}))
+
+  @doc """
+  `git_revert_file/1`, but only what the diff with version `shown` showed. When the
+  file has changed since, nothing is discarded and the error is `stale_diff`.
+  """
+  def git_revert_file(path, shown) when is_binary(path) and is_binary(shown) do
+    params = %{"path" => path, "shown" => shown}
+    git_mutation_result(dispatch_browse("git-revert-file", params))
+  end
 
   # The mutating git ops all answer `{:value, _}`; callers get `{:ok, nil}`.
   defp git_mutation_result({:value, _}), do: {:ok, nil}
@@ -2735,10 +2786,14 @@ defmodule BtAttach.Workspace do
 
   def format_flush_summary(other), do: inspect(other)
 
+  # Conflicts of a file that was written all the same.
+  @written_conflicts ~w(old_file_kept flush_marker_failed)
+
   @doc """
   The conflicts of a `FlushResult` summary as an error message, or `nil` when it
-  has none (BT-5206). A flush that returns conflicts did not write those files, so
-  a caller shows this in place of its success message. Keys are read as
+  has none (BT-5206). A flush that returns conflicts did not write those files, or
+  did not finish with them (their `detail` then says what is left to do), so a
+  caller shows this in place of its success message. Keys are read as
   `format_flush_summary/1` reads them (atom or string).
   """
   @spec format_flush_conflicts(term()) :: String.t() | nil
@@ -2748,13 +2803,28 @@ defmodule BtAttach.Workspace do
         nil
 
       conflicts ->
-        listed =
-          Enum.map_join(conflicts, "; ", fn conflict ->
+        {written, unwritten} =
+          Enum.split_with(
+            conflicts,
+            &(conflict_field(&1, :reason, "unknown") in @written_conflicts)
+          )
+
+        not_written =
+          Enum.map_join(unwritten, "; ", fn conflict ->
             file = conflict_field(conflict, :file, "?")
             "#{file} (#{conflict_field(conflict, :reason, "unknown")})"
           end)
 
-        "Flush found #{length(conflicts)} conflict(s); not written: #{listed}"
+        unfinished =
+          Enum.map(written, fn conflict ->
+            file = conflict_field(conflict, :file, "?")
+            "#{file}: #{conflict_field(conflict, :detail, "written, but not finished")}"
+          end)
+
+        ["Flush found #{length(conflicts)} conflict(s)"]
+        |> maybe_append(unwritten != [], "not written: #{not_written}")
+        |> Kernel.++(unfinished)
+        |> Enum.join("; ")
     end
   end
 
@@ -2788,12 +2858,21 @@ defmodule BtAttach.Workspace do
       flushed: Map.get(entry, :flushed, false) == true,
       author_kind: to_string(Map.get(entry, :authorKind, "")),
       diff: present_diff(Map.get(entry, :diff)),
+      # Every file the change still has to be written to (`PendingFile`).
+      files: Map.get(entry, :files) || [],
+      # `Workspace moveClass:to:` is logged as a rename that keeps the name.
+      moved: moved?(entry),
       # ADR 0112 (BT-3187): "instance"/"class", or nil for a sideless
       # (new-class) entry. Threaded back into `revert/3` by the ChangeLog
       # viewer's per-row revert button so a same-selector instance-side/
       # class-side pair is not ambiguous.
       side: present_side(Map.get(entry, :side))
     }
+  end
+
+  defp moved?(entry) do
+    to_string(entry[:kind]) == "rename-class" and entry[:oldClass] != nil and
+      to_string(entry[:oldClass]) == to_string(entry[:className])
   end
 
   # ChangeLog selector is nil for a new-class entry; show a placeholder.
