@@ -5,6 +5,7 @@
 //!
 //! **DDD Context:** REPL — Presentation
 
+use beamtalk_process::{out, outln};
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
@@ -81,48 +82,46 @@ pub(crate) fn render_command_help() -> String {
 
 /// Print help message.
 pub(crate) fn print_help() {
-    println!("Beamtalk REPL Commands:");
-    println!();
-    print!("{}", render_command_help());
-    println!();
-    println!("Documentation lookups (`:help`):");
-    println!("  :help <Class>              Show instance-side class docs and methods");
-    println!("  :help <Class> <sel>        Show instance-side method documentation");
-    println!("  :help <Class> class        Show class-side docs (name, allMethods, reload, ...)");
-    println!("  :help <Class> class <sel>  Show class-side method documentation");
-    println!(
-        "  :help <Alias>              Show a type alias: its expansion, doc comment and origin"
-    );
-    println!("  :help Erlang <module>      Show Erlang module docs and function signatures");
-    println!("  :help Erlang <mod> <fn>    Show Erlang function docs and type signature");
-    println!();
-    println!("Expression examples:");
-    println!("  x := 42              # Variable assignment");
-    println!("  x + 10               # Arithmetic");
-    println!("  Counter spawn        # Spawn an actor");
-    println!("  counter increment    # Send a message (returns the result)");
-    println!("  counter getValue     # Query actor state");
-    println!();
-    println!("Type information:");
-    println!("  :help Result         # Shows class docs and method signatures");
-    println!("  :help Result unwrap  # Shows method documentation and return type");
-    println!("  Type annotations use :: (e.g., amount :: Integer -> Integer)");
-    println!("  Generic types use parentheses: Result(T, E), Array(E)");
-    println!();
-    println!("Multi-line input:");
-    println!("  Expressions with unclosed brackets, strings, trailing operators,");
-    println!("  keywords (e.g. at:), or := continue on the next line (..> prompt).");
-    println!("  While a string is open the prompt is ..\"> ; close it with \".");
-    println!("  Press Ctrl+C to cancel multi-line input.");
-    println!();
-    println!("Node introspection:");
-    println!("  Node current actors            # List all live actors");
-    println!("  Node current actorAt: '<pid>' # Look up actor by PID");
-    println!("  Node current actorsOf: Counter # All actors of a class");
-    println!();
-    println!("Actor message sends are synchronous and return the value directly;");
-    println!("there is no `await`. Only a future made through FFI");
-    println!("(`(Erlang beamtalk_future) new`) understands it.");
+    outln!("Beamtalk REPL Commands:");
+    outln!();
+    out!("{}", render_command_help());
+    outln!();
+    outln!("Documentation lookups (`:help`):");
+    outln!("  :help <Class>              Show instance-side class docs and methods");
+    outln!("  :help <Class> <sel>        Show instance-side method documentation");
+    outln!("  :help <Class> class        Show class-side docs (name, allMethods, reload, ...)");
+    outln!("  :help <Class> class <sel>  Show class-side method documentation");
+    outln!("  :help <Alias>              Show a type alias: its expansion, doc comment and origin");
+    outln!("  :help Erlang <module>      Show Erlang module docs and function signatures");
+    outln!("  :help Erlang <mod> <fn>    Show Erlang function docs and type signature");
+    outln!();
+    outln!("Expression examples:");
+    outln!("  x := 42              # Variable assignment");
+    outln!("  x + 10               # Arithmetic");
+    outln!("  Counter spawn        # Spawn an actor");
+    outln!("  counter increment    # Send a message (returns the result)");
+    outln!("  counter getValue     # Query actor state");
+    outln!();
+    outln!("Type information:");
+    outln!("  :help Result         # Shows class docs and method signatures");
+    outln!("  :help Result unwrap  # Shows method documentation and return type");
+    outln!("  Type annotations use :: (e.g., amount :: Integer -> Integer)");
+    outln!("  Generic types use parentheses: Result(T, E), Array(E)");
+    outln!();
+    outln!("Multi-line input:");
+    outln!("  Expressions with unclosed brackets, strings, trailing operators,");
+    outln!("  keywords (e.g. at:), or := continue on the next line (..> prompt).");
+    outln!("  While a string is open the prompt is ..\"> ; close it with \".");
+    outln!("  Press Ctrl+C to cancel multi-line input.");
+    outln!();
+    outln!("Node introspection:");
+    outln!("  Node current actors            # List all live actors");
+    outln!("  Node current actorAt: '<pid>' # Look up actor by PID");
+    outln!("  Node current actorsOf: Counter # All actors of a class");
+    outln!();
+    outln!("Actor message sends are synchronous and return the value directly;");
+    outln!("there is no `await`. Only a future made through FFI");
+    outln!("(`(Erlang beamtalk_future) new`) understands it.");
 }
 
 /// Display generated Core Erlang source.
@@ -179,13 +178,13 @@ pub(crate) fn display_codegen(core_erlang: &str) {
                 && !output_bytes.is_empty()
                 && let Ok(formatted) = String::from_utf8(output_bytes)
             {
-                println!("{}", color::paint(color::CYAN, &formatted));
+                outln!("{}", color::paint(color::CYAN, &formatted));
                 return;
             }
         }
     }
     // Fallback: print unmodified Core Erlang
-    println!("{}", color::paint(color::CYAN, core_erlang));
+    outln!("{}", color::paint(color::CYAN, core_erlang));
 }
 
 #[cfg(test)]

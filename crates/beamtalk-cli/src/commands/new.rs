@@ -5,6 +5,7 @@
 
 use beamtalk_core::semantic_analysis::ClassHierarchy;
 use beamtalk_core::unparse::format_source;
+use beamtalk_process::outln;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
 use std::fs;
@@ -61,14 +62,14 @@ pub fn new_project(name: &str, app: bool) -> Result<()> {
         ProjectKind::Library => "library",
         ProjectKind::Application => "application",
     };
-    println!("Created {kind_label} package '{name}'");
-    println!();
-    println!("Next steps:");
-    println!("  cd {name}");
-    println!("  just build");
-    println!("  just test");
+    outln!("Created {kind_label} package '{name}'");
+    outln!();
+    outln!("Next steps:");
+    outln!("  cd {name}");
+    outln!("  just build");
+    outln!("  just test");
     if kind == ProjectKind::Application {
-        println!("  just run");
+        outln!("  just run");
     }
 
     Ok(())

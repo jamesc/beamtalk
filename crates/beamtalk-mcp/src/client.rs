@@ -931,6 +931,11 @@ impl ReplClient {
         self.send_with_timeout(&request, test_io_timeout()).await
     }
 
+    /// Send a `changes` operation: the workspace's `ChangeLog` entries.
+    pub async fn changes(&self) -> Result<ReplResponse, String> {
+        self.send(&RequestBuilder::changes()).await
+    }
+
     /// Send a describe operation for capability discovery.
     pub async fn describe(&self) -> Result<ReplResponse, String> {
         self.send(&RequestBuilder::describe()).await

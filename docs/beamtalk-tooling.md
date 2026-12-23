@@ -130,6 +130,8 @@ A target stays on until `Logger disableDebug:` or `Logger disableAllDebug`, even
 
 **`beamtalk run` exit codes (Unix):** 0 on clean exit, SIGINT (Ctrl+C) or SIGTERM (the node shuts down cleanly). 1 when the program raises an uncaught error or the class or selector does not exist. `128 + signal` when the BEAM process is killed by a signal it does not handle (e.g. 137 for SIGKILL, 139 for SIGSEGV). Windows always exits 1 on abnormal termination.
 
+**A closed stdout or stderr** (`beamtalk run … 2>&1 | head -1`) does not change how a `beamtalk` command exits: the text nobody can read is dropped, and the command finishes with the status it would have had with a reader, so `run` still runs the program and `test` still reports its verdict in the exit code. A command that writes until it is interrupted (`beamtalk transcript`, `beamtalk workspace logs --follow`) exits 0 when its reader goes away. A program's own `Console` writes to a closed stream are dropped too. Any other failure to write stdout (a full disk) is reported on stderr, and a command that would have succeeded exits 1.
+
 ## Build System
 
 `beamtalk build` compiles a project (or a single `.bt` file) to BEAM bytecode. The build pipeline is incremental — unchanged files are skipped, and the compiler caches class metadata across builds.
@@ -1366,8 +1368,8 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `rename_class` | Rename a class in the running system (ADR 0114): wraps `renameTo:`, auto-rewriting in-project cross-file references |
 | `rename_method` | Rename a method on a class (ADR 0114): wraps `renameSelector:to:` (instance-side only), auto-rewriting only structurally-safe self/super sends |
 | `flush` | Write pending durable changes to disk (ADR 0082): wraps `Workspace flush` (optional `class` / `file` / `kind` argument selects a subset). Pass `confirm_destructive: true` to include Tier 2 entries (`remove-class`/`rename-class`/`rename-method` — file deletion or multi-file rewrite) |
-| `list_changes` | Wraps `Workspace changes` — serialised view of the pending ChangeLog |
-| `dirty_methods` | Wraps `Workspace changes dirtyMethods` — per-class set of dirty selectors |
+| `list_changes` | The pending changes of `Workspace changes`, as a JSON array: class, selector, kind, who made it and its diff. Runs no code, so `read` access is enough |
+| `dirty_methods` | The per-class dirty selectors of `Workspace changes dirtyMethods`, as a JSON object. Runs no code, so `read` access is enough |
 | `enable_tracing` | Enable detailed trace event capture for actor dispatch (also switches on the opt-in `[beamtalk, actor, dispatch, *]` telemetry events, BT-4113) |
 | `disable_tracing` | Disable trace event capture (aggregate stats keep recording until `disable_stats`) |
 | `profile` | Profile one expression: run `code` once and return `{value, wall_ms, methods: [{class, selector, calls, total_us, mean_us, errors}]}`, the top `top` (default 10) methods by total time. Turns the stats on for the run only. The first thing to use to find what is slow, instead of `enable_tracing` + `evaluate` + `actor_stats` (BT-6061) |
