@@ -6,7 +6,7 @@
 %%% **DDD Context:** Object System Context
 
 -moduledoc """
-What a node at its process limit still does (BT-6884).
+What a node at its process limit still does (BT-6884, BT-6917).
 
 The tests run on a peer with a low `+P`. Each takes every free process slot
 (`at_limit/3`), so `spawn` really raises `system_limit`, does one thing, and then frees
@@ -14,7 +14,8 @@ the slots to check that the node has recovered.
 
 The peer is a hidden node, so `beamtalk_node_monitor` opens no connection entry for it and
 spawns no reload checks for the classes these tests define: the full process table then
-holds only what a test puts there.
+holds only what a test puts there. The tests of the node monitor itself run on a second,
+visible peer (`connected/1`), with this node as the other end of its connection.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -30,6 +31,21 @@ holds only what a test puts there.
     named_spawn/0,
     native_observer/0,
     bounded_print/0,
+    memo_generation/0,
+    test_run/0,
+    subscription/0,
+    delivery_restart/0,
+    announce_and_wait/0,
+    async_send/0,
+    future_callback/0,
+    name_conflict/0,
+    owned_handles/0,
+    class_load/1,
+    connect_checks/1,
+    peer_reload/1,
+    monitor_restart/1,
+    off_sender/1,
+    remote_actor/0,
     init/1,
     start_worker/0
 ]).
@@ -38,29 +54,66 @@ process_limit_test_() ->
     {timeout, 60,
         {setup,
             fun() ->
-                {ok, Peer, Node} = beamtalk_dist_test_helper:start_peer(
-                    "bt6884_limit", #{extra_args => ["+P", "1024", "-hidden"]}
+                {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+                Args = beamtalk_test_process_limit:peer_args(),
+                {ok, Hidden, HiddenNode} = beamtalk_dist_test_helper:start_peer(
+                    "bt6884_limit", #{extra_args => ["-hidden" | Args]}
                 ),
-                {Peer, Node}
+                {ok, Visible, VisibleNode} = beamtalk_dist_test_helper:start_peer(
+                    "bt6917_limit", #{extra_args => Args}
+                ),
+                {[Hidden, Visible], HiddenNode, VisibleNode}
             end,
-            fun({Peer, _Node}) -> beamtalk_dist_test_helper:stop_peer(Peer) end, fun({_Peer, Node}) ->
+            fun({Peers, _, _}) ->
+                lists:foreach(fun beamtalk_dist_test_helper:stop_peer/1, Peers)
+            end,
+            fun({_Peers, HiddenNode, VisibleNode}) ->
                 [
                     {Title, fun() ->
-                        ?assertEqual(ok, rpc:call(Node, ?MODULE, Test, [], 4000))
+                        ?assertEqual(ok, rpc:call(HiddenNode, ?MODULE, Test, [], 4000))
                     end}
-                 || {Title, Test} <- [
-                        {"a cache hit answers, and keys are promoted again afterwards", promotion},
-                        {"a class process that needs a helper answers an error and lives on",
-                            class_process},
-                        {"a constructor whose owner cannot start says that it did not run",
-                            constructor_owner},
-                        {"child_start_failed names the limit in its details", child_start},
-                        {"a named spawn names the limit in its details", named_spawn},
-                        {"a native actor that has started stays started", native_observer},
-                        {"a bounded print answers error at once", bounded_print}
+                 || {Title, Test} <- alone()
+                ] ++
+                    [
+                        {Title, fun() ->
+                            ?assertEqual(
+                                ok, rpc:call(VisibleNode, ?MODULE, Test, [node()], 4500)
+                            )
+                        end}
+                     || {Title, Test} <- connected()
                     ]
-                ]
             end}}.
+
+%% On the hidden peer.
+alone() ->
+    [
+        {"a cache hit answers, and keys are promoted again afterwards", promotion},
+        {"a class process that needs a helper answers an error and lives on", class_process},
+        {"a constructor whose owner cannot start says that it did not run", constructor_owner},
+        {"child_start_failed names the limit in its details", child_start},
+        {"a named spawn names the limit in its details", named_spawn},
+        {"a native actor that has started stays started", native_observer},
+        {"a bounded print answers error at once", bounded_print},
+        {"a class write still moves the memo generation on", memo_generation},
+        {"a class process asked to run tests answers an error and lives on", test_run},
+        {"a subscription is refused and the bus lives on", subscription},
+        {"a subscription's process is started again when there is room", delivery_restart},
+        {"announceAndWait goes on without a handler that cannot start", announce_and_wait},
+        {"an async send that cannot be watched is not sent", async_send},
+        {"a settled future runs a late callback when there is room", future_callback},
+        {"the loser of a global name conflict is stopped", name_conflict},
+        {"a dead owner's file handles are closed when there is room", owned_handles}
+    ].
+
+%% On the visible peer. In this order: each starts from the skew the one before it left.
+connected() ->
+    [
+        {"a class load's reload check is made up for", class_load},
+        {"a new connection's checks are made up for", connect_checks},
+        {"the check of a peer's reload is made up for", peer_reload},
+        {"a monitor that restarts subscribes when there is room", monitor_restart},
+        {"a remote stop that cannot be waited for settles its future", off_sender}
+    ].
 
 promotion() ->
     Fetch = fun(Key) -> beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, value} end) end,
@@ -173,7 +226,298 @@ bounded_print() ->
     ?assertEqual({ok, text}, Print(text)),
     ok.
 
+memo_generation() ->
+    {Before, After} = at_limit(0, fun beamtalk_class_derived_cache:generation/0, fun(_) ->
+        ok = beamtalk_class_derived_cache:invalidate(),
+        beamtalk_class_derived_cache:generation()
+    end),
+    ?assert(is_integer(After)),
+    ?assertNotEqual(Before, After),
+    ok.
+
+test_run() ->
+    Class = beamtalk_class_registry:whereis_class('TestCase'),
+    ?assert(is_pid(Class)),
+    Run = fun(Pid) -> beamtalk_class_dispatch:class_method_call(Pid, runAll, [], 2000) end,
+    {Class, Outcome} = at_limit(0, fun() -> Class end, fun(Pid) -> outcome(Run, Pid) end),
+    ?assertBtErrorMatch(
+        #beamtalk_error{kind = resource_error, details = #{reason := system_limit}}, Outcome()
+    ),
+    ?assertEqual(Class, beamtalk_class_registry:whereis_class('TestCase')),
+    ok.
+
+subscription() ->
+    Bus = whereis(beamtalk_announcements),
+    Subscribe = fun(Event) ->
+        beamtalk_announcements:subscribe(Event, self(), forward(), false)
+    end,
+    {Event, Refused} = at_limit(0, fun() -> event() end, Subscribe),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = resource_error, details = #{reason := system_limit}}},
+        Refused
+    ),
+    ?assertEqual(Bus, whereis(beamtalk_announcements)),
+    ?assertEqual([], beamtalk_announcements:subscribers_of(Event)),
+    {ok, _} = Subscribe(Event),
+    ok = beamtalk_announcements:system_announce(Event, #{value => now_subscribed}),
+    ?awaitMessage({event, now_subscribed}),
+    ok.
+
+%% The delivery process of a live subscription dies: neither the subscription nor an
+%% event announced before its new process has started is lost.
+delivery_restart() ->
+    Bus = whereis(beamtalk_announcements),
+    Setup = fun() ->
+        Event = event(),
+        {ok, SubRef} = beamtalk_announcements:subscribe(Event, self(), forward(), false),
+        {Event, SubRef}
+    end,
+    Kill = fun({Event, SubRef}) ->
+        %% White-box: the bus must not see the 'DOWN' before the freed slot is taken.
+        ok = sys:suspend(Bus),
+        ok = beamtalk_test_process_limit:free([delivery_pid(SubRef)]),
+        Taken = beamtalk_test_process_limit:take_all(),
+        ok = sys:resume(Bus),
+        ok = beamtalk_test_wait:sync(Bus),
+        ok = beamtalk_announcements:system_announce(Event, #{value => {SubRef, first}}),
+        ok = beamtalk_test_wait:sync(Bus),
+        Taken
+    end,
+    {{Event, SubRef}, Taken} = at_limit(0, Setup, Kill),
+    ok = beamtalk_test_process_limit:free(Taken),
+    ?awaitMessage({event, {SubRef, first}}),
+    ?assertEqual(Bus, whereis(beamtalk_announcements)),
+    beamtalk_test_wait:until(fun() -> is_pid(delivery_pid(SubRef)) end),
+    ok = beamtalk_announcements:system_announce(Event, #{value => {SubRef, second}}),
+    ?awaitMessage({event, {SubRef, second}}),
+    receive
+        {event, {SubRef, _} = Again} -> error({delivered_twice, Again})
+    after 0 -> ok
+    end.
+
+delivery_pid(SubRef) ->
+    %% White-box: which process delivers has no public reader.
+    case ets:lookup(beamtalk_announcement_delivery, SubRef) of
+        [{SubRef, Pid}] -> Pid;
+        [] -> undefined
+    end.
+
+announce_and_wait() ->
+    Setup = fun() ->
+        Event = event(),
+        {ok, _} = beamtalk_announcements:subscribe(Event, self(), forward(), false),
+        Event
+    end,
+    Announce = fun(Event) ->
+        beamtalk_announcements:announceAndWait(Event, #{value => late}, 60000)
+    end,
+    {Event, _} = at_limit(0, Setup, Announce),
+    _ = beamtalk_announcements:announceAndWait(Event, #{value => in_time}),
+    receive
+        {event, Got} -> ?assertEqual(in_time, Got)
+    after 0 -> error(not_waited_for)
+    end.
+
+%% The future is told that nothing was sent, and that is true.
+async_send() ->
+    {ok, Actor} = test_counter:start(0),
+    Send = fun(Future) -> beamtalk_actor:async_send(Actor, increment, [], Future) end,
+    {Future, ok} = at_limit(0, fun beamtalk_future:new/0, Send),
+    ?assertThrow(
+        {future_rejected, #beamtalk_error{
+            kind = resource_error, selector = increment, details = #{reason := system_limit}
+        }},
+        beamtalk_future:await(Future)
+    ),
+    ?assertEqual(0, beamtalk_actor:sync_send(Actor, getValue, [])),
+    Next = beamtalk_future:new(),
+    ok = Send(Next),
+    _ = beamtalk_future:await(Next),
+    ?assertEqual(1, beamtalk_actor:sync_send(Actor, getValue, [])),
+    ok = gen_server:stop(Actor).
+
+future_callback() ->
+    Self = self(),
+    Setup = fun() ->
+        [Resolved, Rejected] = Futures = [beamtalk_future:new(), beamtalk_future:new()],
+        ok = beamtalk_future:resolve(Resolved, value),
+        ok = beamtalk_future:reject(Rejected, reason),
+        Futures
+    end,
+    Add = fun([Resolved, Rejected]) ->
+        _ = beamtalk_future:when_resolved(Resolved, fun(V) -> Self ! {resolved, Resolved, V} end),
+        _ = beamtalk_future:when_rejected(Rejected, fun(R) -> Self ! {rejected, Rejected, R} end),
+        %% The future has handled the callback once it answers this.
+        value = beamtalk_future:await(Resolved)
+    end,
+    {[Resolved, Rejected], value} = at_limit(0, Setup, Add),
+    ?awaitMessage({resolved, Resolved, value}),
+    ?awaitMessage({rejected, Rejected, reason}),
+    ok.
+
+name_conflict() ->
+    Setup = fun() ->
+        {ok, A} = test_counter:start(0),
+        {ok, B} = test_counter:start(0),
+        {A, B}
+    end,
+    {{A, B}, {Winner, Taken}} = at_limit(0, Setup, fun({A, B}) ->
+        Winner = beamtalk_actor_registry:resolve_global_conflict(name, A, B),
+        %% The stopped actor has left a slot.
+        {Winner, beamtalk_test_process_limit:take_all()}
+    end),
+    ok = beamtalk_test_process_limit:free(Taken),
+    [Loser] = [A, B] -- [Winner],
+    ?assert(is_process_alive(Winner)),
+    ?assertNot(is_process_alive(Loser)),
+    ok = gen_server:stop(Winner).
+
+owned_handles() ->
+    Registry = whereis(beamtalk_file_handle_registry),
+    ?assert(is_pid(Registry)),
+    Setup = fun() ->
+        {ok, Fd} = file:open(code:which(?MODULE), [read, raw]),
+        Handle = beamtalk_file_handle:new(Fd, read, <<"limit">>),
+        Owner = spawn(fun hold/0),
+        ok = beamtalk_file_handle_registry:register(Handle, Owner),
+        {Handle, Owner}
+    end,
+    Kill = fun({_Handle, Owner}) ->
+        %% White-box: the registry must not see the 'DOWN' before the freed slot is taken.
+        ok = sys:suspend(Registry),
+        ok = beamtalk_test_process_limit:free([Owner]),
+        Taken = beamtalk_test_process_limit:take_all(),
+        ok = sys:resume(Registry),
+        ok = beamtalk_test_wait:sync(Registry),
+        Taken
+    end,
+    {{Handle, _Owner}, Taken} = at_limit(0, Setup, Kill),
+    ok = beamtalk_test_process_limit:free(Taken),
+    beamtalk_test_wait:until(fun() -> not beamtalk_file_handle:isOpen(Handle) end),
+    ?assertEqual(Registry, whereis(beamtalk_file_handle_registry)),
+    ok.
+
+%%% On the visible peer. `Other` is the node that runs the tests. It keeps
+%%% `ShapeSkewPeerReloadCart` at version 1; this node moves between 1 and 2.
+
+-define(CART, 'ShapeSkewPeerReloadCart').
+
+%% The class load of the issue: the runtime's supervisor and the monitor live on, and both
+%% nodes come to know the skew that the load made.
+class_load(Other) ->
+    Setup = fun() ->
+        ok = erpc:call(Other, beamtalk_dist_shape_skew_tests, load_fixture_settled, [
+            shape_skew_peer_reload_cart, ?CART
+        ]),
+        ok = beamtalk_dist_shape_skew_tests:load_fixture_settled(
+            shape_skew_peer_reload_cart, ?CART
+        ),
+        ok = cart_version(2),
+        {whereis(beamtalk_runtime_sup), whereis(beamtalk_node_monitor)}
+    end,
+    Load = fun({_Sup, Monitor}) ->
+        beamtalk_announcements:system_announce('ClassLoaded', #{className => ?CART}),
+        %% White-box: the round's timer is in the monitor's state only. A round that finds no
+        %% room arms a new one.
+        beamtalk_test_wait:until(fun() -> reload_timer(Monitor) =/= undefined end),
+        Timer = reload_timer(Monitor),
+        beamtalk_test_wait:until(fun() -> reload_timer(Monitor) =/= Timer end),
+        ok = beamtalk_test_wait:sync(Monitor)
+    end,
+    {Pids, ok} = at_limit(0, Setup, Load),
+    ?assertEqual(Pids, {whereis(beamtalk_runtime_sup), whereis(beamtalk_node_monitor)}),
+    ok = await_skew(Other, 1),
+    beamtalk_test_wait:until(fun() ->
+        erpc:call(Other, beamtalk_node_monitor, skew_count, [node()]) =:= 1
+    end).
+
+reload_timer(Monitor) ->
+    %% White-box: see `class_load/1`.
+    element(5, sys:get_state(Monitor)).
+
+connect_checks(Other) ->
+    Setup = fun() -> whereis(beamtalk_node_monitor) end,
+    {Monitor, 0} = at_limit(0, Setup, fun(Monitor) ->
+        Monitor ! {nodeup, Other, []},
+        %% A new connection's entry holds no result yet.
+        beamtalk_node_monitor:skew_count(Other)
+    end),
+    ok = await_skew(Other, 1),
+    ?assertEqual(Monitor, whereis(beamtalk_node_monitor)),
+    ok.
+
+peer_reload(Other) ->
+    Entry = erpc:call(Other, beamtalk_release_shapes, class_shape_entry, [?CART]),
+    Setup = fun() ->
+        %% Not announced, so only the check of `Other`'s reload can find it.
+        ok = cart_version(1),
+        whereis(beamtalk_node_monitor)
+    end,
+    {Monitor, 1} = at_limit(0, Setup, fun(Monitor) ->
+        ok = gen_server:cast(Monitor, {peer_class_checked, Other, ?CART, Entry}),
+        beamtalk_node_monitor:skew_count(Other)
+    end),
+    ok = await_skew(Other, 0),
+    ?assertEqual(Monitor, whereis(beamtalk_node_monitor)),
+    ok.
+
+%% Room for the monitor itself only: no process for its subscriptions or its checks.
+monitor_restart(Other) ->
+    Setup = fun() ->
+        case whereis(beamtalk_node_monitor) of
+            undefined -> ok;
+            _ -> beamtalk_dist_shape_skew_tests:stop_monitor()
+        end
+    end,
+    {ok, ok} = at_limit(1, Setup, fun(ok) -> beamtalk_dist_shape_skew_tests:start_monitor() end),
+    ok = cart_version(2),
+    beamtalk_announcements:system_announce('ClassLoaded', #{className => ?CART}),
+    await_skew(Other, 1).
+
+off_sender(Other) ->
+    Actor = erpc:call(Other, ?MODULE, remote_actor, []),
+    Setup = fun beamtalk_future:new/0,
+    {Future, _} = at_limit(0, Setup, fun(Future) ->
+        beamtalk_actor:async_send(Actor, stop, [], Future)
+    end),
+    ?assertThrow(
+        {future_rejected, #beamtalk_error{
+            kind = resource_error, details = #{reason := system_limit}
+        }},
+        beamtalk_future:await(Future)
+    ),
+    true = exit(Actor, kill),
+    ok.
+
+remote_actor() ->
+    {ok, Actor} = test_counter:start(0),
+    Actor.
+
+%% Make `Version` the registered version of the cart on this node, without announcing it.
+cart_version(2) ->
+    beamtalk_dist_shape_skew_tests:ensure_shape_version_stub(
+        ?CART, shape_skew_peer_reload_cart, shape_skew_peer_reload_cart_v2_stub, 2
+    );
+cart_version(1) ->
+    {ok, _, Selectors} = beamtalk_class_metadata:lookup_methods(?CART),
+    {ok, Superclass} = beamtalk_class_metadata:lookup_superclass(?CART),
+    {ok, IsAbstract} = beamtalk_class_metadata:lookup_is_abstract(?CART),
+    _ = beamtalk_test_class_row:merge_identity(
+        ?CART, bt@shape_skew_peer_reload_cart, Selectors, Superclass, IsAbstract
+    ),
+    ok.
+
+await_skew(Other, N) ->
+    beamtalk_test_wait:until(fun() -> beamtalk_node_monitor:skew_count(Other) =:= N end).
+
 %%% Helpers
+
+event() ->
+    beamtalk_test_unique:atom("Bt6917Event").
+
+forward() ->
+    Self = self(),
+    fun(#{value := Value}) -> Self ! {event, Value} end.
 
 init(pool) ->
     {ok,
@@ -202,48 +546,8 @@ outcome(Fun, Arg) ->
             fun() -> error(Wrapped) end
     end.
 
-%% `{Arg, Fun(Arg)}` for `Arg = Setup()`, with room for only `Free` more processes on this
-%% node while `Fun` runs. Another process of the node can end and make room meanwhile: such
-%% a run proves nothing, so it is done again, with a new `Setup()`.
 at_limit(Free, Setup, Fun) ->
-    at_limit(Free, Setup, Fun, 50).
-
-at_limit(_Free, _Setup, _Fun, 0) ->
-    error(limit_never_held);
-at_limit(Free, Setup, Fun, Attempts) ->
-    Arg = Setup(),
-    {Freed, Held} = lists:split(Free, take_all([])),
-    ok = free(Freed),
-    try {Fun(Arg), take_all([])} of
-        {Result, Room} when length(Room) =< Free ->
-            ok = free(Room ++ Held),
-            {Arg, Result};
-        {_, Room} ->
-            ok = free(Room ++ Held),
-            at_limit(Free, Setup, Fun, Attempts - 1)
-    catch
-        Class:Reason:Stack ->
-            ok = free(Held),
-            erlang:raise(Class, Reason, Stack)
-    end.
-
-take_all(Held) ->
-    try spawn(fun hold/0) of
-        Pid -> take_all([Pid | Held])
-    catch
-        error:system_limit -> Held
-    end.
-
-free(Pids) ->
-    Monitors = [monitor(process, Pid) || Pid <- Pids],
-    [exit(Pid, kill) || Pid <- Pids],
-    [
-        receive
-            {'DOWN', Ref, process, _, _} -> ok
-        end
-     || Ref <- Monitors
-    ],
-    ok.
+    beamtalk_test_process_limit:at_limit(Free, Setup, Fun).
 
 hold() ->
     receive
