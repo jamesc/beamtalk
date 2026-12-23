@@ -557,7 +557,13 @@ hot_reload() ->
         ]
     end,
     {Pids, {Answer, OldStates}} = at_limit(2, Setup, fun(Pids) ->
-        {catch Reload(Pids), Migrated(Pids)}
+        Result =
+            try
+                Reload(Pids)
+            catch
+                Class:Reason -> {raised, Class, Reason}
+            end,
+        {Result, Migrated(Pids)}
     end),
     ?assertEqual([undefined, undefined, undefined, undefined], OldStates),
     {ok, 0, Failures} = Answer,
