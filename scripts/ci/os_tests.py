@@ -38,7 +38,7 @@ RUST_TESTS = (
     ("-p", "beamtalk-exec"),
     ("-p", "beamtalk-workspace", "--lib", "pid_liveness::"),
     ("-p", "beamtalk-cli", "--bin", "beamtalk", "--",
-     *(f"commands::workspace::{module}::" for module in ("cli", "node_state", "process", "shutdown"))),
+     *(f"commands::workspace::{module}::" for module in ("cli", "lifecycle", "node_state", "process", "shutdown"))),
 )
 
 BINS = ("beamtalk", "beamtalk-compiler-port", "beamtalk-exec")

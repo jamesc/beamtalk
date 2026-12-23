@@ -1286,7 +1286,7 @@ mod tests {
     /// BT-6202: a node killed with `kill -9` that its parent has not reaped is
     /// a zombie. `list --format json` and `status` must say `stale` with no
     /// pid and no port, never `unresponsive` with the dead pid.
-    #[cfg(unix)]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn killed_unreaped_workspace_node_is_stale_with_no_pid() {
         use super::super::lifecycle::{WorkspaceStatus, list_workspaces, workspace_status};

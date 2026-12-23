@@ -366,6 +366,7 @@ patterns = [
   "crates/beamtalk-exec/*",
   "crates/beamtalk-workspace/src/pid_liveness.rs",
   "crates/beamtalk-cli/src/commands/workspace/cli.rs",
+  "crates/beamtalk-cli/src/commands/workspace/lifecycle.rs",
   "crates/beamtalk-cli/src/commands/workspace/node_state.rs",
   "crates/beamtalk-cli/src/commands/workspace/process.rs",
   "crates/beamtalk-cli/src/commands/workspace/shutdown.rs",

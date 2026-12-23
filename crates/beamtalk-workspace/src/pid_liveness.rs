@@ -31,12 +31,10 @@ pub fn is_process_alive(pid: u32) -> bool {
         };
         // SAFETY: kill(2) with signal 0 is a standard existence check.
         let ret = unsafe { libc::kill(pid_i, 0) };
-        if ret == 0 {
-            return !is_zombie(pid);
-        }
-        // EPERM means the process exists but we lack permission to signal it —
-        // it is still alive.
-        std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+        // EPERM means the process exists but we lack permission to signal it.
+        let exists =
+            ret == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
+        exists && !is_zombie(pid)
     }
 
     #[cfg(windows)]

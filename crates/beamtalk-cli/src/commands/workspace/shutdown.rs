@@ -775,7 +775,7 @@ mod tests {
         force_kill_process(pid, None).expect("killing an already-exited pid should be Ok");
     }
 
-    #[cfg(unix)]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn force_kill_process_skips_a_pid_whose_start_time_changed() {
         // `cat` exits 0 when its stdin closes, so "was it killed?" is read from
@@ -799,7 +799,7 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn force_kill_process_kills_when_the_start_time_matches() {
         let mut child = std::process::Command::new("sleep")
