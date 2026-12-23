@@ -142,7 +142,7 @@ dispatch_test_() ->
                 fun test_hot_patch_invalidates_cached_owner/0},
             {"super-send warms the shared start-class entry",
                 fun test_super_send_warms_shared_entry/0},
-                {"purged owner module recomputes past the owner",
+            {"purged owner module recomputes past the owner",
                 fun test_purged_module_recomputes_past_owner/0},
             {"cached and walked resolution agree through skips",
                 fun test_cached_and_walked_agree_through_skips/0},
