@@ -404,7 +404,7 @@ impl Backend {
 
     /// Resolves and caches the OTP lib directory.
     ///
-    /// Runs `erl -noshell -eval 'io:format("~s", [code:lib_dir()]), halt().'`
+    /// Runs `erl -noshell -eval 'io:format("~ts", [code:lib_dir()]), halt().'`
     /// once and stores the result. Subsequent calls return the cached value.
     pub(in crate::server) async fn resolve_otp_lib_dir(&self) {
         // `kill_on_drop` makes the timeout actually stop `erl`: dropping the
@@ -417,7 +417,7 @@ impl Backend {
         cmd.args([
             "-noshell",
             "-eval",
-            "io:format(\"~s\", [code:lib_dir()]), halt().",
+            "io:format(\"~ts\", [code:lib_dir()]), halt().",
         ])
         .kill_on_drop(true)
         .stdin(std::process::Stdio::null())

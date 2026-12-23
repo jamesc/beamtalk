@@ -81,11 +81,12 @@ impl ErlCommand {
     /// and epmd pinned to loopback with no crash dump ([`pin_epmd_loopback`]).
     /// A node that never starts distribution ignores the pin, so every
     /// `erl` takes it rather than telling named spawns from unnamed ones.
-    /// Like every `erl` here it takes OS text as UTF-8 ([`UTF8_NAMES_ARG`]).
+    /// Like every `erl` here it takes OS text as UTF-8 ([`UTF8_NAMES_ARG`])
+    /// and writes UTF-8 ([`UTF8_STDIO_ARGS`]); print a path with `~ts`.
     #[must_use]
     pub fn probe(env: &Env) -> Self {
         let mut cmd = Command::new("erl");
-        cmd.arg(UTF8_NAMES_ARG);
+        pin_utf8_text(&mut cmd);
         pin_epmd_loopback(&mut cmd, env);
         Self { cmd }
     }
@@ -98,7 +99,6 @@ impl ErlCommand {
     pub fn program(env: &Env) -> Self {
         let mut erl = Self::probe(env);
         pin_exec_helper(&mut erl.cmd, env);
-        erl.cmd.args(UTF8_STDIO_ARGS);
         erl
     }
 
@@ -123,7 +123,7 @@ impl ErlCommand {
         pin_epmd_loopback(&mut cmd, env);
         pin_beamtalk_root_to(&mut cmd, beamtalk_root);
         pin_exec_helper(&mut cmd, env);
-        cmd.arg(UTF8_NAMES_ARG).args(UTF8_STDIO_ARGS);
+        pin_utf8_text(&mut cmd);
         Self { cmd }
     }
 
@@ -176,7 +176,7 @@ impl ErlCommand {
         pin_epmd_loopback(&mut cmd, env);
         // After `env_clear()`, which would wipe the pin (BT-6159).
         pin_exec_helper(&mut cmd, env);
-        cmd.arg(UTF8_NAMES_ARG).args(UTF8_STDIO_ARGS);
+        pin_utf8_text(&mut cmd);
         // Locale settings for proper string handling.
         for var in ["LANG", "LC_ALL"] {
             forward_var(&mut cmd, env, var);
@@ -260,6 +260,11 @@ pub const UTF8_STDIO_ARGS: [&str; 3] = ["-kernel", "standard_io_encoding", "unic
 /// character to a byte. On macOS and Windows it is Erlang's
 /// default, so there it changes nothing.
 pub const UTF8_NAMES_ARG: &str = "+fnu";
+
+/// Boot a node whose text is UTF-8: [`UTF8_NAMES_ARG`] and [`UTF8_STDIO_ARGS`].
+fn pin_utf8_text(cmd: &mut Command) {
+    cmd.arg(UTF8_NAMES_ARG).args(UTF8_STDIO_ARGS);
+}
 
 /// [`UTF8_NAMES_ARG`] and [`UTF8_STDIO_ARGS`] as command-line text, for the
 /// starts this builder does not make: a release's `vm.args` and launcher
@@ -493,7 +498,10 @@ mod tests {
     fn probe_is_a_bare_pinned_erl() {
         let cmd = ErlCommand::probe(&test_env()).into_command();
         assert_eq!(cmd.get_program(), "erl");
-        assert_eq!(args(&cmd), ["+fnu"]);
+        assert_eq!(
+            args(&cmd),
+            ["+fnu", "-kernel", "standard_io_encoding", "unicode"]
+        );
         assert_epmd_pinned(&cmd);
         assert_eq!(env_of(&cmd, "BEAMTALK_HOME"), None, "no root pin");
     }
@@ -522,6 +530,9 @@ mod tests {
             args(&cmd),
             [
                 "+fnu",
+                "-kernel",
+                "standard_io_encoding",
+                "unicode",
                 "-noshell",
                 "-noinput",
                 "-boot",
@@ -710,6 +721,9 @@ mod tests {
             args(&cmd),
             [
                 "+fnu",
+                "-kernel",
+                "standard_io_encoding",
+                "unicode",
                 "-noshell",
                 "-mode",
                 "minimal",

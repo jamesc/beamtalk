@@ -521,7 +521,7 @@ fn build_assembly_eval(
                  {{error, _}} -> \"\"; \
                  Dir -> Dir \
              end, \
-             io:format(\"HOSTAPP ~s ~s ~s~n\", [HostApp, HostVsn, LibDir]) \
+             io:format(\"HOSTAPP ~ts ~ts ~ts~n\", [HostApp, HostVsn, LibDir]) \
          end, HostAppVsns), \
          StagedAppVsns = [{staged_apps_term}], \
          AllAppVsns = HostAppVsns ++ StagedAppVsns, \
@@ -543,7 +543,7 @@ fn build_assembly_eval(
          case file:copy(BootSrc, BootDst) of \
              {{ok, _}} -> ok; \
              CopyErr -> \
-                 io:format(standard_error, \"failed to copy ~s to ~s: ~p~n\", \
+                 io:format(standard_error, \"failed to copy ~ts to ~ts: ~p~n\", \
                      [BootSrc, BootDst, CopyErr]), \
                  halt(1) \
          end, \
@@ -585,7 +585,7 @@ fn staged_root_path_check_eval(release_dir_abs: &Utf8Path) -> String {
              [] -> ok; \
              BadPaths -> \
                  io:format(standard_error, \
-                     \"staged apps resolved under $ROOT, not $RELEASE_DIR (~s): ~p~n\", \
+                     \"staged apps resolved under $ROOT, not $RELEASE_DIR (~ts): ~p~n\", \
                      [\"{release_dir_abs}\", BadPaths]), \
                  halt(1) \
          end,",
@@ -645,7 +645,7 @@ pub(crate) fn absolutize(path: &Utf8Path) -> Result<Utf8PathBuf> {
 pub fn discover_erts_info(env: &Env) -> Result<(Utf8PathBuf, String)> {
     let output = run_erl_eval(
         env,
-        "io:format(\"~s~n~s~n\", [code:root_dir(), erlang:system_info(version)]), halt(0).",
+        "io:format(\"~ts~n~s~n\", [code:root_dir(), erlang:system_info(version)]), halt(0).",
         "discover the ERTS root/version",
     )?;
 

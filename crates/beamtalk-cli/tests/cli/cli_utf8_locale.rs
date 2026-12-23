@@ -358,3 +358,28 @@ fn workspace_text_is_utf8_in_any_locale_bt_6926() {
         );
     }
 }
+
+/// The short-lived `erl` runs that print a path read it back as UTF-8. Here
+/// Erlang's own root has a non-ASCII name: `release` copies the ERTS from it,
+/// and `generate stubs` finds a module's `.beam` in it.
+#[test]
+fn erlang_root_with_a_non_ascii_name_in_any_locale_bt_6926() {
+    let project = probe_project();
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path().join("érlang-日本");
+    let bin = erlang_bin();
+    std::os::unix::fs::symlink(bin.parent().expect("root"), &root).expect("link the root");
+    for locale in LOCALES {
+        for args in [
+            &["release", "--force"][..],
+            &["generate", "stubs", "queue"][..],
+        ] {
+            let mut cmd = beamtalk(project.path(), args);
+            cmd.env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+                .env("ERL_ROOTDIR", &root)
+                .env("LC_ALL", locale);
+            let out = output(cmd, locale);
+            assert!(out.status.success(), "LC_ALL={locale} {args:?}: {out:?}");
+        }
+    }
+}
