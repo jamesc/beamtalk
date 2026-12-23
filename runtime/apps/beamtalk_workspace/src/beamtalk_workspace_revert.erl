@@ -20,6 +20,21 @@ external-drift check and the structured revert errors.
 -include_lib("kernel/include/logger.hrl").
 
 -export([changeLogRevert/1, revert_method/2, revert_method/3]).
+%% The parts `beamtalk_workspace_revert_set` puts together.
+-export([
+    remove_reverted_class/1,
+    reinstall_reverted_class/3,
+    revert_rename_entry/2,
+    retire_reverted_entries/4,
+    undo_source/1,
+    live_source/1,
+    method_text/4,
+    rewrote/2,
+    no_prior_body_error/0,
+    revert_state_error/1,
+    revert_type_error/1,
+    ensure_revert_error/3
+]).
 
 -doc """
 Revert a single ChangeEntry (ADR 0082 Phase 4; `remove-method`/
@@ -760,7 +775,7 @@ check_no_external_drift(SourceFile, PrevBody, ClassNameBin) ->
 retire_reverted_remove_class_entry(ClassNameBin, Entry) ->
     retire_reverted_entries(
         ClassNameBin,
-        fun beamtalk_workspace_changelog:mark_flushed/1,
+        fun beamtalk_workspace_changelog:retire_entries/1,
         [beamtalk_workspace_changelog:entry_seq(Entry)],
         <<
             " was reinstalled, but its old removal entry could not be "
@@ -832,7 +847,7 @@ revert_rename_entry(ClassNameBin, Entry) ->
 retire_reverted_rename_entry(RevertedClassBin, Entry) ->
     retire_reverted_entries(
         RevertedClassBin,
-        fun beamtalk_workspace_changelog:mark_flushed/1,
+        fun beamtalk_workspace_changelog:retire_entries/1,
         [beamtalk_workspace_changelog:entry_seq(Entry)],
         <<
             " was reverted, but its old rename entry could not be "

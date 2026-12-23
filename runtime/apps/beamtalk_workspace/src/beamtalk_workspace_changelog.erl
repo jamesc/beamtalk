@@ -114,6 +114,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     clear/0,
     find_revert_target/2,
     find_revert_target/3,
+    method_before/1,
     %% ADR 0114: per-site body persistence for the shared
     %% multi-site rewrite mechanism — see this function's doc.
     store_site_body/1
@@ -143,6 +144,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     entry_flushable/1,
     entry_flushed/1,
     entry_cancelled/1,
+    entry_is_prior_epoch/1,
     entry_not_flushable_reason/1,
     read_source_body/1,
     read_prev_source_body/1,
@@ -186,7 +188,6 @@ release nodes do not start a workspace, so this code is a no-op there.
     entry_intent/1,
     entry_author/1,
     entry_is_orphan/1,
-    entry_is_prior_epoch/1,
     entry_source_ref/1,
     entry_prev_source_ref/1,
     entry_candidate_sites/1,
@@ -669,19 +670,25 @@ find_revert_target(Class, Selector, Side) when is_binary(Class) ->
             %% function to resolve the way the modify/reinstall-class arms
             %% above do.
             {revert_rename, Entry};
-        [#entry{prev_source_ref = undefined} = Entry | _] ->
-            %% No recorded prior body. Either the method existed on disk before
-            %% the patch (a modify, whose unflushed disk body IS its pre-patch
-            %% body — resilience for entries predating source attribution), or it
-            %% is a brand-new method (an *add*, whose pre-patch state is "absent"
-            %% → revert = removal). recover_prev_from_disk/1 tells them
-            %% apart.
-            recover_prev_from_disk(Entry);
         [Entry | _] ->
-            case read_prev_source_body(Entry) of
-                {ok, Body} -> {ok, Body, Entry};
-                {error, _} -> recover_prev_from_disk(Entry)
-            end
+            method_before(Entry)
+    end.
+
+%% The state of a method before the edit `Entry` records.
+-spec method_before(entry()) ->
+    {ok, binary(), entry()} | {remove, entry()} | {error, no_prev_source}.
+method_before(#entry{prev_source_ref = undefined} = Entry) ->
+    %% No recorded prior body. Either the method existed on disk before
+    %% the patch (a modify, whose unflushed disk body IS its pre-patch
+    %% body — resilience for entries predating source attribution), or it
+    %% is a brand-new method (an *add*, whose pre-patch state is "absent"
+    %% → revert = removal). recover_prev_from_disk/1 tells them
+    %% apart.
+    recover_prev_from_disk(Entry);
+method_before(Entry) ->
+    case read_prev_source_body(Entry) of
+        {ok, Body} -> {ok, Body, Entry};
+        {error, _} -> recover_prev_from_disk(Entry)
     end.
 
 %% Whether a revert selector names `Entry`. An entry of a whole class stores no
@@ -1070,10 +1077,8 @@ entry_author_kind(#entry{author_kind = V}) -> V.
 entry_is_orphan(#entry{orphan = V}) -> V.
 -endif.
 
--ifdef(TEST).
 -spec entry_is_prior_epoch(entry()) -> boolean().
 entry_is_prior_epoch(#entry{prior_epoch = V}) -> V.
--endif.
 
 -doc "Whether an entry was undone or dropped, so that nothing of it is live or on disk.".
 -spec entry_cancelled(entry()) -> boolean().

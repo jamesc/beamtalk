@@ -6715,6 +6715,7 @@ Workspace changes clear                           // drop the pending ChangeLog 
                                                   //    until workspace restart — use `revert:` to
                                                   //    actually re-install the prior method body)
 Workspace changes revert: anEntry                 // undo one change (e.g. re-install the prior body)
+Workspace changes revertAll: entries              // undo several in one step, e.g. every edit an agent made
 // or open the file, reconcile by hand, then:
 Workspace flush                                   // retry once disk matches expectations
 ```
