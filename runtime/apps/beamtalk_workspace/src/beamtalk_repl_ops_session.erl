@@ -216,8 +216,8 @@ leave_or_stop(Other) ->
     ok.
 
 -doc """
-Disconnect the caller from its own session, which ends only when no other client is
-attached. This is `close` for a connection without `change` access.
+Disconnect the caller from its own session, which ends only when no other client
+ever used it (`beamtalk_repl_shell:leave_or_end/2`). This is `close` for a connection without `change` access.
 """.
 -spec leave_session(pid()) -> beamtalk_repl_ops:op_result().
 leave_session(SessionPid) ->

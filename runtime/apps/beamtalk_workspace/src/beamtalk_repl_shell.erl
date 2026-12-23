@@ -343,10 +343,11 @@ leave_call(SessionPid, Request) ->
     end.
 
 -doc """
-Like `leave/2`, but on a session nobody joined as well: `ClientPid` is only
-disconnected while another client is attached (a `resume` binds a second one), and
-the session ends when it was the only one. For a client that may not stop what
-others use.
+Like `leave/2`, but on a session nobody joined as well. That one ends only when no
+other client was ever attached: a `resume` binds a second one, which may be
+disconnected right now and come back. Otherwise `ClientPid` is just disconnected, as
+if its socket had closed, and the idle countdown decides. For a client that may not
+stop what others use.
 """.
 -spec leave_or_end(pid(), pid()) -> left | ended | not_connected | gone | {error, unavailable}.
 leave_or_end(SessionPid, ClientPid) when is_pid(SessionPid), is_pid(ClientPid) ->
@@ -953,6 +954,7 @@ lifecycle() ->
             #{
                 clients => #{},
                 ever_attached => false,
+                several_clients => false,
                 deadline => undefined,
                 timer => undefined,
                 joined => false
@@ -985,11 +987,12 @@ touch_unattached() ->
             ok
     end.
 
-%% Disconnect one client; the session ends with its last one.
+%% Disconnect one client. The session ends with the last one when it is joined, and
+%% otherwise with its only client ever.
 leave_client(ClientPid, FullState) ->
-    #{clients := Clients} = lifecycle(),
+    #{clients := Clients, joined := Joined, several_clients := Several} = lifecycle(),
     case [R || R := P <- Clients, P =:= ClientPid] of
-        [_Ref] when map_size(Clients) =:= 1 ->
+        [_Ref] when map_size(Clients) =:= 1, Joined orelse not Several ->
             {stop, normal, ended, FullState};
         [Ref] ->
             erlang:demonitor(Ref, [flush]),
@@ -1001,7 +1004,7 @@ leave_client(ClientPid, FullState) ->
 
 -spec attach_client(pid()) -> ok.
 attach_client(ClientPid) ->
-    #{clients := Clients} = lifecycle(),
+    #{clients := Clients, ever_attached := Ever} = lifecycle(),
     %% BT-5129: idempotent per client pid — a resume attaches from the
     %% registry probe and again from `bind_session`, which used to leave two
     %% monitors (and so two DOWNs) for one LiveView.
@@ -1014,6 +1017,7 @@ attach_client(ClientPid) ->
             put(?LIFECYCLE_KEY, (lifecycle())#{
                 clients => Clients#{Ref => ClientPid},
                 ever_attached => true,
+                several_clients => Ever,
                 deadline => undefined
             }),
             ok

@@ -42,7 +42,8 @@ join_test_() ->
         fun close_op_on_the_websocket_closes_the_socket_of_a_joined_session/1,
         fun close_op_on_the_websocket_closes_the_socket_of_a_plain_session/1,
         fun read_only_close_leaves_a_session_that_another_client_resumed/1,
-        fun read_only_close_ends_a_session_nobody_else_uses/1,
+        fun read_only_close_leaves_a_session_whose_other_client_is_disconnected/1,
+        fun read_only_close_ends_a_session_nobody_else_used/1,
         fun untargeted_interrupt_stops_a_synchronous_eval_on_a_joined_session/1,
         fun close_on_joined_session_only_disconnects_caller/1,
         fun close_on_unjoined_session_stops_it/1,
@@ -525,7 +526,27 @@ read_only_close_leaves_a_session_that_another_client_resumed(_) ->
             disconnect(Other)
         end}.
 
-read_only_close_ends_a_session_nobody_else_uses(_) ->
+read_only_close_leaves_a_session_whose_other_client_is_disconnected(_) ->
+    {"`close` without `change` access leaves the running evaluation of a client that is away",
+        fun() ->
+            S = new_session(<<"j-30">>),
+            Other = new_client(),
+            ok = beamtalk_repl_shell:attach(S, Other),
+            ok = beamtalk_repl_shell:attach(S, self()),
+            Eval = fake_worker(S),
+            disconnect(Other),
+            ok = beamtalk_test_wait:until(fun() ->
+                beamtalk_repl_shell:connections(S) =:= {ok, 1}
+            end),
+            Frames = ws_close_frames_in((ws_state_for(S, <<"j-30">>))#ws_state{grant = [read]}),
+            ?assertMatch([{text, _}, {close, 1000, _}], Frames),
+            ?assertEqual({ok, 0}, beamtalk_repl_shell:connections(S)),
+            ?assertEqual(busy, beamtalk_repl_shell:lifecycle_state(S, 1000)),
+            ?assert(is_process_alive(Eval)),
+            Eval ! stop
+        end}.
+
+read_only_close_ends_a_session_nobody_else_used(_) ->
     {"`close` without `change` access ends the session of its only client", fun() ->
         S = new_session(<<"j-29">>),
         Mon = erlang:monitor(process, S),
