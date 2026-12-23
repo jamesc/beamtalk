@@ -64,7 +64,9 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
 -doc "The dependencies of a project in build order, and whether `_build/` is current.".
 -type dependency_state() :: #{
     current := boolean(),
-    dependencies := [#{name := binary(), native_modules := [binary()]}]
+    dependencies := [#{name := binary(), native_modules := [binary()]}],
+    %% The rebar3 packages of the lockfile.
+    packages := [binary()]
 }.
 
 -doc """

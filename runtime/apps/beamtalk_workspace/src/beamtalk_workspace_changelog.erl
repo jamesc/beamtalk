@@ -141,6 +141,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     entry_flushable/1,
     entry_not_flushable_reason/1,
     read_source_body/1,
+    source_body_path/1,
     read_prev_source_body/1,
     %% ADR 0114: reads a `site()`'s own ref directly, for
     %% `beamtalk_workspace_flush`'s multi-site rename-class splice — see this
@@ -1155,12 +1156,23 @@ read_prev_source_body(#entry{prev_source_ref = Ref}) ->
 
 -spec read_source_file(binary()) -> {ok, binary()} | {error, term()}.
 read_source_file(Ref) ->
+    maybe
+        {ok, Path} ?= source_file_path(Ref),
+        file:read_file(Path)
+    end.
+
+-doc "The file `read_source_body/1` reads, for a message to the user.".
+-spec source_body_path(entry()) -> {ok, file:filename()} | {error, term()}.
+source_body_path(#entry{source_ref = undefined}) ->
+    {error, no_source};
+source_body_path(#entry{source_ref = Ref}) ->
+    source_file_path(Ref).
+
+-spec source_file_path(binary()) -> {ok, file:filename()} | {error, term()}.
+source_file_path(Ref) ->
     case gen_server:call(?MODULE, get_sources_dir) of
-        {ok, SourcesDir} ->
-            Path = filename:join(SourcesDir, binary_to_list(Ref)),
-            file:read_file(Path);
-        undefined ->
-            {error, no_workspace}
+        {ok, SourcesDir} -> {ok, filename:join(SourcesDir, binary_to_list(Ref))};
+        undefined -> {error, no_workspace}
     end.
 
 -doc """

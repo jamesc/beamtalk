@@ -1161,9 +1161,9 @@ dependency_state(_Port, _ProjectRoot) ->
 -spec handle_dependency_state_response(term()) ->
     {ok, beamtalk_compiler:dependency_state()} | {error, atom(), binary()}.
 handle_dependency_state_response(#{
-    status := ok, current := Current, dependencies := Dependencies
-}) when is_boolean(Current), is_list(Dependencies) ->
-    {ok, #{current => Current, dependencies => Dependencies}};
+    status := ok, current := Current, dependencies := Dependencies, packages := Packages
+}) when is_boolean(Current), is_list(Dependencies), is_list(Packages) ->
+    {ok, #{current => Current, dependencies => Dependencies, packages => Packages}};
 handle_dependency_state_response(#{status := error, reason := _} = Resp) ->
     reason_error(Resp);
 handle_dependency_state_response(Other) ->
@@ -1356,6 +1356,7 @@ reply_atoms() ->
         occurrences,
         ok,
         other,
+        packages,
         param_types,
         params,
         pre_loaded_alias_collision,
