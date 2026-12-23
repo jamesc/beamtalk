@@ -929,7 +929,9 @@ used (assigned, passed, returned, or the receiver of another send). A
 pipeline statement is flagged once, at its last stage. A cascade statement
 keeps `cascade-drops-update`, so no span is reported twice. Binary sends
 are flagged too, except pure ones such as `n + 1.` on plain operands, which
-keep the `effect_free` lint. `Dynamic` and union receivers, actors and
+keep the `effect_free` lint. An operator, `min:` or `max:` sent to a number stays silent when it
+may run a user class's method: the receiver is a `Number`, or nothing says that the argument is
+a built-in number (`n + u.`). `Dynamic` and union receivers, actors and
 non-value classes stay silent. A method whose body answers its own receiver
 on every path (BT-4739) is not an update either: a value cannot mutate itself
 (`TestCase` can assign its own slots, so a body with `self.x := …` always
@@ -5013,12 +5015,16 @@ Actor subclass: Ticker
   getValue => self.count
 ```
 
-A timer block runs in the timer's process, away from the actor (ADR 0137): a
+A timer block runs in a process of the timer's own, away from the actor (ADR 0137): a
 field read there sees the value from when the block was made, a field write
 raises `actor_state_unreachable`, and a self-send is an ordinary message to
 the actor. Prefer the `!` cast: a synchronous `self tick` from the timer
-works, but it blocks the timer until the actor answers, and it deadlocks if
-the actor is ever waiting on that timer.
+works, but it delays the timer's next tick until the actor answers.
+
+`cancel` never waits for a block: it answers `true` if it stopped a firing that
+had not started, `false` if there was nothing left to stop. A repeating timer
+cancelled while its block runs answers `true`, and the block finishes but does
+not run again.
 
 No `state:` for the timer reference, no `terminate:` cleanup needed — the link handles it.
 
@@ -6753,12 +6759,12 @@ audit trail is exhaustive on purpose.
 ```
 
 `Workspace changes` returns a [`ChangeLog`](#changelog) object (see below).
-`Workspace flush` returns a `FlushResult` summary with `#flushed`, `#files`,
-`#newClasses`, `#removedClasses`, `#skipped`, and `#conflicts`. A non-empty
-`#conflicts` list means the listed entries remain pending and require manual
+`Workspace flush` returns a `FlushResult`, a value that answers `flushed`, `files`,
+`newClasses`, `removedClasses`, `skipped` and `conflicts`. A non-empty
+`conflicts` list means the listed entries remain pending and require manual
 reconciliation; as a rule nothing else is written either. An edit whose file is gone
 is the exception: it is listed, and the other files are written, unless the flush also
-removes a class or renames something in that file. A non-empty `#skipped` list names durable work that is still only
+removes a class or renames something in that file. A non-empty `skipped` list names durable work that is still only
 in memory, each entry with its `#reason`: `"destructive"` for a pending
 destructive (Tier 2) entry — see
 [Destructive flush](#destructive-flush--flushincludingdestructive-and-confirmdestructive-adr-0113)
@@ -6796,7 +6802,7 @@ Workspace changes flushKinds: #(#agent, #'new-class')  // both filters AND toget
 // ... another editor (or `git pull`) modifies examples/getting-started/src/counter.bt on disk ...
 > Workspace flush
 => _   // FlushResult with #conflicts: [#{#file => "examples/getting-started/src/counter.bt",
-       //                                  #reason => #external_edit, ...}]
+       //                                  #reason => "external_edit", ...}]
        // The patch stays pending; memory is still ahead of disk.
 ```
 
@@ -7702,10 +7708,10 @@ and the root supervisor on `Program rootSupervisor`.
 | `test` | `TestResult` | Run all loaded test classes |
 | `test: AClass` | `TestResult` | Run a specific test class |
 | `changes` | `ChangeLog` | Pending in-memory changes (ADR 0082) — see [Saving live edits back to disk](#saving-live-edits-back-to-disk--compilesource-changelog-and-flush-adr-0082) |
-| `flush` | `Dictionary` | Write every durable + flushable ChangeEntry back to its source file (ADR 0082) |
-| `flush: filter` | `Dictionary` | Flush a subset (Class / Symbol kind / `#{#file => path}`) |
-| `flush: filter confirmDestructive: bool` | `Dictionary` | Flush a subset, confirming destructive entries (ADR 0113) |
-| `flushIncludingDestructive` | `Dictionary` | Flush including destructive entries (ADR 0113) |
+| `flush` | `FlushResult` | Write every durable + flushable ChangeEntry back to its source file (ADR 0082) |
+| `flush: filter` | `FlushResult` | Flush a subset (Class / Symbol kind / `#{#file => path}`) |
+| `flush: filter confirmDestructive: bool` | `FlushResult` | Flush a subset, confirming destructive entries (ADR 0113) |
+| `flushIncludingDestructive` | `FlushResult` | Flush including destructive entries (ADR 0113) |
 | `autoflush` | `Boolean` | Workspace setting (default `false`); persists across restarts |
 | `autoflush: enabled` | `Boolean` | Toggle write-through: every durable patch immediately flushes (best-effort) |
 | `startSupervisor: AClass` / `stopSupervisor: AClass` | `Supervisor` / `Nil` | Attach / stop a supervisor under the workspace supervisor |
@@ -7745,7 +7751,17 @@ Text is UTF-8. Every launcher (`beamtalk run`, `beamtalk test`, releases, the es
 
 On macOS and Windows Erlang uses Unicode for these by default, so there the locale never mattered.
 
-**Reading input.** `Console readLine` answers one line of stdin with its newline stripped, or `nil` at end of input. `Console readAll` answers everything left on stdin as one `String`, line endings kept, or `""` at end of input. Use `readAll` for a program that consumes piped input as a whole (a filter, a parser): it reads through the same io server in large chunks, several times faster than joining `readLine` results, and it can follow `readLine` calls, answering what they left. Under the REPL stdin is closed, so `readLine` answers `nil` and `readAll` answers `""`. So do they in a program started without an input (`< /dev/null`, `< NUL`, a scheduled task) by `beamtalk run`, as an escript, or by a release's `eval` or `rpc`, and always under `beamtalk test`. On Windows, start an escript by its `.cmd` file for that: with `escript name < NUL`, what the program prints after its first read is lost.
+**Reading input.** `Console readLine` answers one line of stdin with its newline stripped, or `nil` at end of input. `Console readAll` answers everything left on stdin as one `String`, line endings kept, or `""` at end of input. Use `readAll` for a program that consumes piped input as a whole (a filter, a parser): it reads through the same io server in large chunks, several times faster than joining `readLine` results, and it can follow `readLine` calls, answering what they left. Under the REPL stdin is closed, so `readLine` answers `nil` and `readAll` answers `""`. So do they in a release started with `foreground`, and in a program started without an input (`< /dev/null`, `< NUL`, a scheduled task) by `beamtalk run`, as an escript, or by a release's `eval` or `rpc`, and always under `beamtalk test`. On Windows, start an escript by its `.cmd` file for that: with `escript name < NUL`, what the program prints after its first read is lost.
+
+**Asking for a terminal.** `Console isTerminal`, `isErrorTerminal` and `isInputTerminal` answer whether stdout, stderr and stdin are a terminal rather than a pipe or a file; each can be redirected alone. `Console columns` answers the width of the terminal the program writes to, or `nil` without one. Use them to write colours or progress lines for a person only, and to ask a question only when someone can answer:
+
+```beamtalk
+esc := (Character value: 27) asString
+bold := [:text | Console isTerminal ifTrue: [esc ++ "[1m" ++ text ++ esc ++ "[0m"] ifFalse: [text]]
+Console printLine: (bold value: "done")
+```
+
+They answer for the program's own streams under `beamtalk run`, as an escript and in a release. A release started with `foreground` has an empty stdin, so `isInputTerminal` is `false` there. Code in a REPL or under `beamtalk run --connect` runs in the workspace's node, which cannot know the caller's terminal: the three answer `false` and `columns` answers `nil`.
 
 **Writing bytes.** `Console print:` and `printLine:` write *text*, so a `Binary` that is not valid UTF-8 cannot go through them. Use `Console writeBytes:` for an image, gzip data or a binary protocol: it writes the `Binary` to stdout unchanged, whatever its byte values, and returns `nil`. A `String` is a `Binary`, so `writeBytes:` writes its UTF-8 bytes; any other value raises `type_error`. There is no byte path for stderr.
 
@@ -8076,7 +8092,7 @@ left pending and reported in the summary's `#skipped` field
 ```beamtalk
 Counter removeFromSystem                          // memory step: unconditional, as above
 Workspace flush
-=> _   // FlushResult with #skipped: [#{#reason => #destructive, ...}]
+=> _   // FlushResult with skipped: #(#{#reason => "destructive", ...})
        // Counter.bt is untouched; the removal stays pending.
 ```
 
@@ -10844,6 +10860,7 @@ c increment                    // atomically add 1, return new value
 c incrementBy: 5               // atomically add N, return new value
 c decrement                    // atomically subtract 1, return new value
 c decrementBy: 3               // atomically subtract N, return new value
+c compareAndSet: 7 to: 8       // atomically set 8 if the value is 7, return whether it was
 c value                        // instantaneous read; may observe a stale value under concurrent updates or reset
 c reset                        // set to 0, return nil (not atomic with concurrent increments/decrements)
 c delete                       // delete the counter, return nil

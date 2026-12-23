@@ -240,6 +240,25 @@ process_info_of_a_live_pid_test() ->
         [Pid, Text]
     ).
 
+%% What stopping it would do is said only when it is asked for.
+process_info_says_what_starts_it_again_test() ->
+    Pid = beamtalk_test_proc:spawn_idle(),
+    {value, Plain} = request(<<"process-info">>, #{<<"pid">> => Pid}),
+    ?assertNot(is_map_key(<<"supervisor">>, Plain)),
+    ?assertMatch(
+        {value, #{
+            <<"alive">> := true,
+            <<"registeredName">> := null,
+            <<"supervisor">> := null,
+            <<"startsAgain">> := false
+        }},
+        request(<<"process-info">>, #{<<"pid">> => Pid, <<"supervision">> => true})
+    ),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = invalid_argument}},
+        request(<<"process-info">>, #{<<"pid">> => Pid, <<"supervision">> => <<"yes">>})
+    ).
+
 %% Not an actor: `pid-stats` refuses it, `process-info` reads it.
 process_info_needs_no_actor_test() ->
     Pid = beamtalk_test_proc:spawn_idle(),

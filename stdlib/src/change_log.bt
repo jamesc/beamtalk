@@ -254,7 +254,7 @@ sealed typed Value subclass: ChangeLog
   /// Workspace changes flushKinds: #(#'new-class')        // => _
   /// Workspace changes flushKinds: #(#agent, #instance)   // => _
   /// ```
-  flushKinds: kinds :: Object -> Dictionary =>
+  flushKinds: kinds :: Object -> FlushResult =>
     (Erlang beamtalk_workspace_interface_primitives) changeLogFlushKinds: kinds
 
   /// Flush the ChangeEntries whose kind or author_kind is in `kinds`,
@@ -270,7 +270,7 @@ sealed typed Value subclass: ChangeLog
   /// ```beamtalk
   /// Workspace changes flushKinds: #( #'remove-class' ) confirmDestructive: true  // => _
   /// ```
-  flushKinds: kinds :: Object confirmDestructive: confirmDestructive :: Boolean -> Dictionary =>
+  flushKinds: kinds :: Object confirmDestructive: confirmDestructive :: Boolean -> FlushResult =>
     (Erlang beamtalk_workspace_interface_primitives)
       changeLogFlushKinds: kinds
       confirmDestructive: confirmDestructive

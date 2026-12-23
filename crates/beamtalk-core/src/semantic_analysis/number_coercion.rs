@@ -100,6 +100,14 @@ pub enum NumberResult {
 /// their operands, next to the operator that decides which.
 const SELECTIONS: [(&str, &str); 2] = [("min:", "<"), ("max:", ">")];
 
+/// Whether a number may run an operator of its argument's class to answer
+/// `selector`: a reflected operator, or `min:`/`max:`, which are built on one.
+/// `%` and `**` never do.
+#[must_use]
+pub fn may_run_argument_operator(selector: &str) -> bool {
+    OperatorFamily::of(selector).is_some() || SELECTIONS.iter().any(|(name, _)| *name == selector)
+}
+
 impl NumberResult {
     /// The rule for `selector`, or `None` when its declared type stands.
     #[must_use]
@@ -145,6 +153,16 @@ mod tests {
         for op in ["%", "**", "=:=", "==", "~=", ",", "at:", ""] {
             assert_eq!(reflected_operator(op), None, "operator {op:?}");
             assert_eq!(OperatorFamily::of(op), None, "operator {op:?}");
+        }
+    }
+
+    #[test]
+    fn only_reflected_operators_and_selections_reach_the_argument() {
+        for selector in ["+", "-", "*", "/", "<", "<=", ">", ">=", "min:", "max:"] {
+            assert!(may_run_argument_operator(selector), "{selector}");
+        }
+        for selector in ["%", "**", "=:=", "raisedTo:", "abs"] {
+            assert!(!may_run_argument_operator(selector), "{selector}");
         }
     }
 

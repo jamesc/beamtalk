@@ -197,6 +197,8 @@ entry_to_value(#entry{} = E, Survivors) ->
         flushable => E#entry.flushable,
         authorKind => E#entry.author_kind,
         sourceFile => source_file_value(E#entry.source_file),
+        %% A rename has no file of its own but one for each class it rewrote.
+        files => beamtalk_workspace_flush_rename:entry_files(E),
         orphan => E#entry.orphan,
         priorEpoch => E#entry.prior_epoch,
         %% A retired (cancelled) entry never reached disk: not "flushed" (BT-5084).
