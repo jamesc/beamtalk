@@ -651,6 +651,8 @@ mod tests {
             "COMSPEC",
             "PATHEXT",
             "APPDATA",
+            // Windows only.
+            STDIN_REDIRECTED_ENV,
         ];
         for (name, _) in cmd.get_envs() {
             let name = name.to_string_lossy();
