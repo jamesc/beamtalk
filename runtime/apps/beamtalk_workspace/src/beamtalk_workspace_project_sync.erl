@@ -214,10 +214,12 @@ do_sync_project(AbsPath, IncludeTests, Force0, SessionPid, PackageName) ->
         LoadWait = beamtalk_repl_loader_support:new_load_wait(),
         try
             maybe
+                Before = protocol_texts(),
                 {ok, Loaded} ?=
                     beamtalk_workspace_dependency_sync:load_changed(
                         AbsPath, State, LoadWait
                     ),
+                ok = note_changed_protocols(Before, protocol_texts()),
                 do_sync_project_clean(
                     AbsPath,
                     IncludeTests,
@@ -361,7 +363,8 @@ do_sync_project_clean(
     %% A changed dependency can change what the compiler makes of a file that did
     %% not (the methods of a protocol it uses, a superclass's fields). So can a changed
     %% protocol.
-    {FileUses, OtherUses} = protocol_uses(Protocols, AllBtFiles, PackageName),
+    Pending = beamtalk_workspace_meta:stale_uses(),
+    {FileUses, OtherUses} = protocol_uses(Protocols, Pending, AllBtFiles, PackageName),
     Recompiled =
         case RecompileAll of
             false -> [P || P <- UnchangedBt, is_map_key(P, FileUses)];
@@ -439,14 +442,24 @@ do_sync_project_clean(
                 load_files_sequential(SortedChanged, LiveSources, SessionPid, LoadWait)
         end,
     %% In this process, so the warnings are queued for its caller, as a native module's.
-    Stale = stale_uses(FileUses, PrevBtMtimes),
-    BtErrors =
-        name_stale_uses(FileErrors, Stale) ++ reload_other_users(OtherUses, Protocols, LoadWait),
+    {OtherErrors, OtherStale} = reload_other_users(OtherUses, LoadWait),
+    BtErrors = name_stale_uses(FileErrors, FileUses) ++ OtherErrors,
     %% Only record mtimes for .bt files that compiled successfully (no error entry).
     BtErrorPaths = sets:from_list([
         beamtalk_native_text:to_native(maps:get(<<"path">>, E))
-     || E <- BtErrors
+     || E <- FileErrors
     ]),
+    FileStale = [
+        Use
+     || {File, Uses} <- maps:to_list(FileUses), sets:is_element(File, BtErrorPaths), Use <- Uses
+    ],
+    %% Those of another project's sync stay.
+    ok = beamtalk_workspace_meta:set_stale_uses(
+        lists:usort(
+            (Pending -- (lists:append(maps:values(FileUses)) ++ OtherUses)) ++
+                FileStale ++ OtherStale
+        )
+    ),
     SuccessfulBtMtimes = [
         {P, M}
      || {P, M} <- PreLoadMtimes,
@@ -465,7 +478,7 @@ do_sync_project_clean(
     ],
     %% A new file is tried again without this, and must not count as loaded: when a
     %% native one goes, the module of its name would be removed, which can be another's.
-    ok = load_again_next_time(Failed ++ ToLoadWithTests, ProjectMtimes, Stale),
+    ok = load_again_next_time(Failed ++ ToLoadWithTests, ProjectMtimes),
     RecompileAll andalso beamtalk_workspace_dependency_sync:project_compiled(AbsPath),
     Errors = lists:reverse(NativeErrors, BtErrors),
     %% BT-3662: `beamtalk build` is the only writer of the `.app` class list, so
@@ -628,16 +641,51 @@ tracked_protocols() ->
 
 -type stale_uses() :: #{string() => [beamtalk_workspace_meta:stale_use()]}.
 
-%% The loaded classes that use one of these protocols: by the project's file that they
+%% The text of each package's protocols.
+-spec protocol_texts() -> #{{binary() | undefined, binary()} => string()}.
+protocol_texts() ->
+    #{
+        {Package, Name} => Source
+     || #{package := Package, name := Name, source := Source} <-
+            beamtalk_workspace_meta:all_protocol_sources()
+    }.
+
+%% The dependencies are loaded: the users of their protocols that changed or are gone are
+%% to be compiled again, by a later sync if this one stops before that.
+-spec note_changed_protocols(Texts, Texts) -> ok when
+    Texts :: #{{binary() | undefined, binary()} => string()}.
+note_changed_protocols(Same, Same) ->
+    ok;
+note_changed_protocols(Before, After) ->
+    Changed = lists:usort([
+        Name
+     || {{_, Name} = Key, Text} <- maps:to_list(Before), maps:find(Key, After) =/= {ok, Text}
+    ]),
+    Uses = beamtalk_repl_loader_protocol:uses_of(Changed),
+    beamtalk_workspace_meta:set_stale_uses(
+        lists:usort(Uses ++ beamtalk_workspace_meta:stale_uses())
+    ).
+
+%% The loaded classes that use one of these protocols, or that could not be compiled for
+%% one before (`Pending`) and still are what they were: by the project's file that they
 %% are in, and the classes that are in none of them (defined at the prompt, in a test
 %% file that this sync leaves alone). A class of another package has a protocol of that
 %% name from its own package or its dependencies, not this one.
--spec protocol_uses([binary()], [string()], binary() | undefined) ->
-    {stale_uses(), [beamtalk_workspace_meta:stale_use()]}.
-protocol_uses(Protocols, Files, PackageName) ->
+-spec protocol_uses([binary()], [Use], [string()], binary() | undefined) ->
+    {stale_uses(), [Use]}
+when
+    Use :: beamtalk_workspace_meta:stale_use().
+protocol_uses(Protocols, Pending, Files, PackageName) ->
+    StillPending = [
+        Use
+     || Use <- beamtalk_repl_loader_protocol:uses_of(lists:usort([P || {_, P} <- Pending])),
+        lists:member(Use, Pending)
+    ],
     Located = [
         {class_file(Class), Use}
-     || {Class, _} = Use <- beamtalk_repl_loader_protocol:uses_of(Protocols)
+     || {Class, _} = Use <- lists:usort(
+            beamtalk_repl_loader_protocol:uses_of(Protocols) ++ StillPending
+        )
     ],
     {InFiles, Others} = lists:partition(fun({File, _}) -> lists:member(File, Files) end, Located),
     {
@@ -654,19 +702,13 @@ protocol_uses(Protocols, Files, PackageName) ->
         ]
     }.
 
-%% `Uses`, and those that an earlier sync could not compile.
--spec stale_uses(stale_uses(), beamtalk_workspace_meta:file_mtimes()) -> stale_uses().
-stale_uses(Uses, Recorded) ->
-    Earlier = #{Path => Stale || Path := {load_again, _, [_ | _] = Stale} <- Recorded},
-    maps:merge_with(fun(_Path, A, B) -> lists:usort(A ++ B) end, Uses, Earlier).
-
 %% Say in the first error of each file which old methods its classes go on with.
 -spec name_stale_uses([map()], stale_uses()) -> [map()].
 name_stale_uses(Errors, Stale) ->
     {Named, _} = lists:mapfoldl(
         fun(#{<<"path">> := PathBin} = Error, Rest) ->
             case maps:take(beamtalk_native_text:to_native(PathBin), Rest) of
-                {Uses, Rest1} -> {name_stale_use(Error, Uses), Rest1};
+                {Uses, Rest1} -> {name_stale_use(Error, Uses, "sync"), Rest1};
                 error -> {Error, Rest}
             end
         end,
@@ -675,8 +717,8 @@ name_stale_uses(Errors, Stale) ->
     ),
     Named.
 
--spec name_stale_use(map(), [beamtalk_workspace_meta:stale_use()]) -> map().
-name_stale_use(#{<<"message">> := Message} = Error, Uses) ->
+-spec name_stale_use(map(), [beamtalk_workspace_meta:stale_use()], string()) -> map().
+name_stale_use(#{<<"message">> := Message} = Error, Uses, WayOut) ->
     ByClass = maps:groups_from_list(
         fun({Class, _}) -> Class end, fun({_, Protocol}) -> Protocol end, Uses
     ),
@@ -686,7 +728,9 @@ name_stale_use(#{<<"message">> := Message} = Error, Uses) ->
             atom_to_binary(Class),
             " still has the methods of the old ",
             lists:join(" and ", lists:usort(Protocols)),
-            "; fix it and sync again"
+            "; fix it and ",
+            WayOut,
+            " again"
         ]
      || {Class, Protocols} <- lists:sort(maps:to_list(ByClass))
     ],
@@ -699,17 +743,19 @@ class_file(Class) ->
         File -> filename:absname(beamtalk_native_text:to_native(File))
     end.
 
--spec reload_other_users(
-    [beamtalk_workspace_meta:stale_use()], [binary()], beamtalk_repl_loader_support:load_wait()
-) -> [map()].
-reload_other_users([], _Protocols, _LoadWait) ->
-    [];
-reload_other_users(Uses, Protocols, LoadWait) ->
+%% The errors, and the uses of the classes that did not compile. This sync does not read
+%% these classes from a file, so a class that is fixed is to be loaded.
+-spec reload_other_users([Use], beamtalk_repl_loader_support:load_wait()) -> {[map()], [Use]} when
+    Use :: beamtalk_workspace_meta:stale_use().
+reload_other_users([], _LoadWait) ->
+    {[], []};
+reload_other_users(Uses, LoadWait) ->
     Classes = lists:usort([Class || {Class, _} <- Uses]),
+    Protocols = lists:usort([Protocol || {_, Protocol} <- Uses]),
     Failed = beamtalk_repl_loader_support:with_load_wait(LoadWait, fun() ->
         beamtalk_repl_loader_protocol:reload_users(Classes, Protocols)
     end),
-    lists:append([
+    Errors = [
         begin
             Name =
                 case Path of
@@ -717,10 +763,11 @@ reload_other_users(Uses, Protocols, LoadWait) ->
                     _ -> Path
                 end,
             [First | Rest] = structured_file_errors(Name, Reason),
-            [name_stale_use(First, [Use || {C, _} = Use <- Uses, C =:= Class]) | Rest]
+            [name_stale_use(First, [Use || {C, _} = Use <- Uses, C =:= Class], "load it") | Rest]
         end
      || {Class, Path, Reason} <- Failed
-    ]).
+    ],
+    {lists:append(Errors), [Use || {Class, _} = Use <- Uses, lists:keymember(Class, 1, Failed)]}.
 
 -spec topo_sort_loop(
     [bt_file_info()], sets:set(definition()), sets:set(definition()), [string()]
@@ -1070,7 +1117,7 @@ classify_files_by_change(CurrentFiles, PreviousMtimes) ->
     {Changed, Unchanged} = lists:partition(
         fun(Path) ->
             case maps:find(Path, PreviousMtimes) of
-                {ok, {load_again, _, _}} ->
+                {ok, {load_again, _}} ->
                     true;
                 {ok, Stamp} ->
                     not beamtalk_workspace_project_files:is_current(Path, Stamp);
@@ -1130,18 +1177,15 @@ snapshot_file_mtimes(Files) ->
 %% Have the next sync that covers these files compile them, though they have not
 %% changed. `Recorded` tells which version of each is loaded; a file that is not in it
 %% is new, and tried again anyway.
--spec load_again_next_time([string()], beamtalk_workspace_meta:file_mtimes(), stale_uses()) -> ok.
-load_again_next_time(Paths, Recorded, Stale) ->
+-spec load_again_next_time([string()], beamtalk_workspace_meta:file_mtimes()) -> ok.
+load_again_next_time(Paths, Recorded) ->
     lists:foreach(
         fun(Path) ->
-            Uses = maps:get(Path, Stale, []),
             case Recorded of
-                #{Path := {load_again, _, Uses}} ->
+                #{Path := {load_again, _}} ->
                     ok;
-                #{Path := {load_again, Stamp, _}} ->
-                    beamtalk_workspace_meta:set_file_mtime(Path, {load_again, Stamp, Uses});
                 #{Path := Stamp} ->
-                    beamtalk_workspace_meta:set_file_mtime(Path, {load_again, Stamp, Uses});
+                    beamtalk_workspace_meta:set_file_mtime(Path, {load_again, Stamp});
                 #{} ->
                     ok
             end
@@ -1156,7 +1200,7 @@ put_off(Paths, Recorded) ->
     [
         Path
      || Path <- Paths,
-        #{Path := {load_again, Stamp, _}} <- [Recorded],
+        #{Path := {load_again, Stamp}} <- [Recorded],
         beamtalk_workspace_project_files:is_current(Path, Stamp)
     ].
 

@@ -2737,6 +2737,10 @@ fn e2e_same_protocol_name_in_two_dependencies() {
     write_second("second 3");
     sync(&mut client, &app).expect("sync both changed dependencies");
     assert_eq!(state(&mut client), expected("v2", "first 3", "second 3"));
+    assert_eq!(
+        client.eval("PromptUser new greeting").unwrap(),
+        "\"first 3\""
+    );
 
     // One package has the protocol no more: its name finds nothing there, and the
     // other's goes on.
@@ -2752,9 +2756,21 @@ fn e2e_same_protocol_name_in_two_dependencies() {
         .expect("sync a use of the protocol that is gone");
     let errors = format!("{:?}", response.errors);
     assert!(errors.contains("e2e_first@E2eGreets"), "{errors}");
+    // The class from the prompt goes on with the old methods until it is defined again.
+    let stale = "PromptUser still has the methods of the old E2eGreets; fix it and load it again";
+    assert!(errors.contains(stale), "{errors}");
+    client
+        .eval("Value subclass: PromptUser\n  uses: e2e_second@E2eGreets\n\n  greeterName -> String => \"p\"")
+        .expect("define the class again");
     write_app("e2e_second@E2eGreets", 4);
     sync(&mut client, &app).expect("sync the mended project");
-    for class in ["AppFirst", "AppPlain", "AppSecond", "SecondUser"] {
+    for class in [
+        "AppFirst",
+        "AppPlain",
+        "AppSecond",
+        "SecondUser",
+        "PromptUser",
+    ] {
         let expression = format!("{class} new greeting");
         assert_eq!(client.eval(&expression).unwrap(), "\"second 3\"", "{class}");
     }
@@ -2929,11 +2945,15 @@ fn e2e_protocols_follow_their_files() {
     expect_greeting(&mut client, "live");
     expect_one_text_of_each(&mut client);
 
-    // It moves again, with another text.
+    // It moves again, with another text, which reaches a class that is in no file too.
+    client
+        .eval("Value subclass: AtPrompt\n  uses: E2eGreets\n")
+        .expect("define a class at the prompt");
     move_first("same", "moved", "moved");
     write_app("moved", "Value subclass: Greets\n");
     sync(&mut client, &app).expect("sync the moved dependency");
     expect_greeting(&mut client, "moved");
+    assert_eq!(client.eval("AtPrompt new greeting").unwrap(), "\"moved\"");
     expect_one_text_of_each(&mut client);
 
     // Its file has another protocol.
@@ -3041,6 +3061,14 @@ fn e2e_sync_reaches_the_users_of_a_changed_protocol() {
                 report.contains("AaFirst still has the methods of the old E2eGreets; fix it"),
                 "{report}"
             );
+            // A class that is in no file is not lost either, nor counted as a file.
+            assert!(
+                report.contains("AtPrompt still has the methods of the old E2eGreets; fix it"),
+                "{report}"
+            );
+            if with_session {
+                assert!(report.contains("2 failed"), "{report}");
+            }
         }
         // The users follow.
         write("src/aa_first.bt", &user("AaFirst", "E2eHello"));
@@ -3071,6 +3099,18 @@ fn e2e_sync_reaches_the_users_of_a_changed_protocol() {
             ))
             .expect("load the protocol's file");
         assert_eq!(greetings(&mut client), all("load"));
+
+        // By a relative path, and the protocol is gone from it.
+        write("src/greets.bt", &protocol("E2eOther", "other"));
+        let response = client
+            .send_op(&RequestBuilder::eval("Workspace load: \"src/greets.bt\""))
+            .expect("load the protocol's file by a relative path");
+        let warnings = format!("{:?}", response.warnings);
+        assert!(
+            warnings.contains("These classes used E2eHello and keep the old methods"),
+            "{warnings} {:?}",
+            response.error
+        );
     }
 }
 

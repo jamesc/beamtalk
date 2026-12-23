@@ -245,9 +245,11 @@ reload_users_of_gone(Path, Load) ->
 protocols_of_file(undefined) ->
     [];
 protocols_of_file(Path) ->
+    File = filename:absname(Path),
     lists:usort([
         Name
-     || #{name := Name, path := P} <- beamtalk_workspace_meta:all_protocol_sources(), P =:= Path
+     || #{name := Name, path := P} <- beamtalk_workspace_meta:all_protocol_sources(),
+        filename:absname(P) =:= File
     ]).
 
 %% One protocol edit by name (`P >> sel =>`, `P removeSelector:`): it reads the

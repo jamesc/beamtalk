@@ -46,6 +46,7 @@ and can be queried by other components (e.g., idle monitor).
 -export_type([protocol_source/0, protocol_file/0]).
 %% File mtime tracking for incremental load-project.
 -export([set_file_mtime/2, get_file_mtimes/0, remove_file_mtime/1]).
+-export([stale_uses/0, set_stale_uses/1]).
 -export([get_package_name/0]).
 -export([set_project_root_if_not_project/1]).
 %% ADR 0082 Phase 4: workspace-scoped boolean settings (autoflush).
@@ -93,7 +94,7 @@ and can be queried by other components (e.g., idle monitor).
 %% compile it again, though the file has not changed.
 -type file_mtime() ::
     beamtalk_workspace_project_files:file_stamp()
-    | {load_again, beamtalk_workspace_project_files:file_stamp(), [stale_use()]}.
+    | {load_again, beamtalk_workspace_project_files:file_stamp()}.
 %% A class that still has the methods of an older version of a protocol it uses.
 -type stale_use() :: {Class :: atom(), Protocol :: binary()}.
 -type file_mtimes() :: #{string() => file_mtime()}.
@@ -139,6 +140,8 @@ defines the protocol.
     %% Map from absolute file path (string) to mtime (erlang:universaltime()).
     %% Used by incremental load-project to detect changed files.
     file_mtimes :: file_mtimes(),
+    %% What a project sync has still to compile again.
+    stale_uses = [] :: [stale_use()],
     %% ADR 0082 Phase 4: workspace-scoped settings (e.g. `autoflush`).
     %% Keyed by atom; persisted to metadata.json. Treated as opaque so future
     %% settings slot in without a schema migration.
@@ -401,6 +404,27 @@ set_file_mtime(FilePath, Mtime) when is_list(FilePath) ->
     catch
         exit:{noproc, _} ->
             ok
+    end.
+
+-doc """
+The classes that go on with the methods of an older version of a protocol, because they
+did not compile with the new one. A project sync compiles them again, whatever they were
+loaded from.
+""".
+-spec stale_uses() -> [stale_use()].
+stale_uses() ->
+    try
+        gen_server:call(?MODULE, stale_uses)
+    catch
+        exit:{noproc, _} -> []
+    end.
+
+-spec set_stale_uses([stale_use()]) -> ok.
+set_stale_uses(Uses) ->
+    try
+        gen_server:call(?MODULE, {set_stale_uses, Uses})
+    catch
+        exit:{noproc, _} -> ok
     end.
 
 -doc """
@@ -926,6 +950,10 @@ handle_call({replace_protocol_sources, File, ProtocolSources}, _From, State) ->
     ),
     Dropped = [Stored || {Key, Stored} <- OfFile, not is_map_key(Key, New)],
     {reply, Dropped, State#state{protocol_sources = maps:merge(maps:from_list(Others), New)}};
+handle_call(stale_uses, _From, State) ->
+    {reply, State#state.stale_uses, State};
+handle_call({set_stale_uses, Uses}, _From, State) ->
+    {reply, ok, State#state{stale_uses = Uses}};
 handle_call(get_file_mtimes, _From, State) ->
     {reply, {ok, State#state.file_mtimes}, State};
 handle_call({get_setting, Key, Default}, _From, State) ->
