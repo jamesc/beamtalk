@@ -2204,8 +2204,7 @@ class_method_fun_name(Selector) ->
     end.
 
 -doc """
-The other name of the class method `Selector` in `Selectors` (a list, or the keys of
-a map), if it is there.
+The other name of the class method `Selector` in `Selectors`, if it is there.
 
 A selector whose function name does not fit in an atom has two names: the one in
 the source, and its hash (`kw_<16-hex>`). Both give one `class_method_fun_name/1`.
@@ -2216,11 +2215,9 @@ finds, and is found by, one compiled since.
 
 Any other selector has one name, and is answered by the length and prefix test alone.
 """.
--spec registered_twin(selector(), [selector()] | #{selector() => term()}) ->
-    {ok, selector()} | error.
+-spec registered_twin(selector(), [selector()]) -> {ok, selector()} | error.
 registered_twin(Selector, Selectors) ->
     case has_two_names(Selector) of
-        true when is_map(Selectors) -> find_twin(Selector, maps:keys(Selectors));
         true -> find_twin(Selector, Selectors);
         false -> error
     end.
