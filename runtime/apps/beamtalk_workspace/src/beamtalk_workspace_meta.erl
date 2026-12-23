@@ -46,6 +46,7 @@ and can be queried by other components (e.g., idle monitor).
 -export_type([protocol_source/0, protocol_file/0]).
 %% File mtime tracking for incremental load-project.
 -export([set_file_mtime/2, get_file_mtimes/0, remove_file_mtime/1]).
+-export([stale_uses/0, sync_started/1, changed_protocols/1, sync_finished/2]).
 -export([get_package_name/0]).
 -export([set_project_root_if_not_project/1]).
 %% ADR 0082 Phase 4: workspace-scoped boolean settings (autoflush).
@@ -91,7 +92,11 @@ and can be queried by other components (e.g., idle monitor).
 
 %% The mtime of the version of a file that is loaded. `load_again`: a project sync is to
 %% compile it again, though the file has not changed.
--type file_mtime() :: calendar:datetime() | {load_again, calendar:datetime()}.
+-type file_mtime() ::
+    beamtalk_workspace_project_files:file_stamp()
+    | {load_again, beamtalk_workspace_project_files:file_stamp()}.
+%% A class that still has the methods of an older version of a protocol it uses.
+-type stale_use() :: {Class :: atom(), Protocol :: binary()}.
 -type file_mtimes() :: #{string() => file_mtime()}.
 
 -doc """
@@ -135,6 +140,11 @@ defines the protocol.
     %% Map from absolute file path (string) to mtime (erlang:universaltime()).
     %% Used by incremental load-project to detect changed files.
     file_mtimes :: file_mtimes(),
+    %% What a project sync has still to compile again.
+    stale_uses = [] :: [stale_use()],
+    %% By project, while its sync has not finished: the protocols from before it, and the
+    %% names of those that changed in syncs before it that did not finish.
+    protocols_before = #{} :: #{string() => {#{term() => protocol_source()}, [binary()]}},
     %% ADR 0082 Phase 4: workspace-scoped settings (e.g. `autoflush`).
     %% Keyed by atom; persisted to metadata.json. Treated as opaque so future
     %% settings slot in without a schema migration.
@@ -166,7 +176,7 @@ defines the protocol.
     loaded_modules => [atom()]
 }.
 
--export_type([init_metadata/0, metadata/0, file_mtime/0, file_mtimes/0]).
+-export_type([init_metadata/0, metadata/0, file_mtime/0, file_mtimes/0, stale_use/0]).
 
 %%% Public API
 
@@ -398,6 +408,63 @@ set_file_mtime(FilePath, Mtime) when is_list(FilePath) ->
         exit:{noproc, _} ->
             ok
     end.
+
+-doc """
+The classes that go on with the methods of an older version of a protocol, because they
+did not compile with the new one. A project sync compiles them again, whatever they were
+loaded from.
+""".
+-spec stale_uses() -> [stale_use()].
+stale_uses() ->
+    sync_call(stale_uses, []).
+
+-doc """
+A sync of `Project` starts. The protocols are remembered as they are now until
+`sync_finished/2`. What changed in a sync that was stopped before that, or that failed,
+counts as changed in this one too, also when it is undone: it can have reached some of the
+classes that use it, and not others.
+""".
+-spec sync_started(string()) -> ok.
+sync_started(Project) ->
+    sync_call({sync_started, Project}, ok).
+
+-doc "The names of the protocols that came, went or changed since `sync_started/1`.".
+-spec changed_protocols(string()) -> [binary()].
+changed_protocols(Project) ->
+    sync_call({changed_protocols, Project}, []).
+
+-doc "The sync of `Project` is complete, and `Uses` are still to be compiled again.".
+-spec sync_finished(string(), [stale_use()]) -> ok.
+sync_finished(Project, Uses) ->
+    sync_call({sync_finished, Project, Uses}, ok).
+
+-spec sync_call(term(), Default) -> Default.
+sync_call(Request, Default) ->
+    try
+        gen_server:call(?MODULE, Request)
+    catch
+        exit:{noproc, _} -> Default
+    end.
+
+-spec changed_names({Sources, [binary()]}, Sources) -> [binary()] when
+    Sources :: #{term() => protocol_source()}.
+changed_names({Same, Earlier}, Same) ->
+    Earlier;
+changed_names({Before, Earlier}, Now) ->
+    Text = fun(Key, Sources) ->
+        case Sources of
+            #{Key := #{source := Source}} -> Source;
+            #{} -> undefined
+        end
+    end,
+    lists:usort(
+        Earlier ++
+            [
+                Name
+             || {Key, #{name := Name}} <- maps:to_list(Before) ++ maps:to_list(Now),
+                Text(Key, Before) =/= Text(Key, Now)
+            ]
+    ).
 
 -doc """
 Get all tracked file mtimes.
@@ -922,6 +989,18 @@ handle_call({replace_protocol_sources, File, ProtocolSources}, _From, State) ->
     ),
     Dropped = [Stored || {Key, Stored} <- OfFile, not is_map_key(Key, New)],
     {reply, Dropped, State#state{protocol_sources = maps:merge(maps:from_list(Others), New)}};
+handle_call(stale_uses, _From, State) ->
+    {reply, State#state.stale_uses, State};
+handle_call({sync_started, Project}, _From, State) ->
+    #state{protocols_before = Before, protocol_sources = Now} = State,
+    Unfinished = changed_names(maps:get(Project, Before, {Now, []}), Now),
+    {reply, ok, State#state{protocols_before = Before#{Project => {Now, Unfinished}}}};
+handle_call({changed_protocols, Project}, _From, State) ->
+    #state{protocols_before = Before, protocol_sources = Now} = State,
+    {reply, changed_names(maps:get(Project, Before, {Now, []}), Now), State};
+handle_call({sync_finished, Project, Uses}, _From, State) ->
+    Before = maps:remove(Project, State#state.protocols_before),
+    {reply, ok, State#state{protocols_before = Before, stale_uses = Uses}};
 handle_call(get_file_mtimes, _From, State) ->
     {reply, {ok, State#state.file_mtimes}, State};
 handle_call({get_setting, Key, Default}, _From, State) ->
