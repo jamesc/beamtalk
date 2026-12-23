@@ -10,6 +10,7 @@
 
 use beamtalk_cli::env::Env;
 use beamtalk_core::compilation::{DependencySource, GitReference};
+use beamtalk_process::outln;
 use camino::{Utf8Path, Utf8PathBuf};
 use clap::Subcommand;
 use miette::{Context, IntoDiagnostic, Result};
@@ -289,7 +290,7 @@ fn run_add(
         lock_entry,
     )?;
 
-    println!("Added dependency '{name}' ({source_display})");
+    outln!("Added dependency '{name}' ({source_display})");
     Ok(())
 }
 
@@ -628,12 +629,12 @@ fn run_list(project_root: &Utf8Path, format: crate::commands::OutputFormat) -> R
                 dep_to_json(name, &version, &spec.source, lockfile.get(name))
             })
             .collect();
-        println!("{}", serde_json::Value::Array(rows));
+        outln!("{}", serde_json::Value::Array(rows));
         return Ok(());
     }
 
     if manifest.dependencies.is_empty() {
-        println!("No dependencies declared in beamtalk.toml");
+        outln!("No dependencies declared in beamtalk.toml");
         return Ok(());
     }
 
@@ -673,7 +674,7 @@ fn run_list(project_root: &Utf8Path, format: crate::commands::OutputFormat) -> R
     }
 
     for (name, version, source) in &entries {
-        println!("  {name:<max_name$}  {version:<max_version$}  {source}");
+        outln!("  {name:<max_name$}  {version:<max_version$}  {source}");
     }
 
     Ok(())
@@ -866,7 +867,7 @@ pub(super) fn run_update(env: &Env, project_root: &Utf8Path, name: Option<&str>)
     } else {
         // Update all git and registry deps
         if git_deps.is_empty() && registry_deps.is_empty() && !has_native_locks {
-            println!("No git, registry, or native dependencies to update");
+            outln!("No git, registry, or native dependencies to update");
             return Ok(());
         }
         // Native locks are cleared in the same write, so the next build
@@ -880,7 +881,7 @@ pub(super) fn run_update(env: &Env, project_root: &Utf8Path, name: Option<&str>)
             has_native_locks,
         )?;
         if has_native_locks {
-            println!("Cleared native package locks — next build will re-resolve via rebar3");
+            outln!("Cleared native package locks — next build will re-resolve via rebar3");
         }
     }
 
@@ -929,19 +930,19 @@ fn relock(
         let short_sha = &entry.resolved_sha[..7.min(entry.resolved_sha.len())];
         match old_packages.and_then(|p| p.get(dep_name)) {
             Some(old) if old.resolved_sha == entry.resolved_sha && old == entry => {
-                println!("  {dep_name}: already up-to-date ({short_sha})");
+                outln!("  {dep_name}: already up-to-date ({short_sha})");
             }
             Some(old) => {
                 let old_short = &old.resolved_sha[..7.min(old.resolved_sha.len())];
-                println!("  {dep_name}: {old_short} -> {short_sha}");
+                outln!("  {dep_name}: {old_short} -> {short_sha}");
             }
-            None => println!("  {dep_name}: resolved to {short_sha}"),
+            None => outln!("  {dep_name}: resolved to {short_sha}"),
         }
     }
     if let Some(old) = old_packages {
         for dep_name in old.keys() {
             if !relocked.lockfile.packages.contains_key(dep_name) {
-                println!("  {dep_name}: removed (no longer required)");
+                outln!("  {dep_name}: removed (no longer required)");
             }
         }
     }
@@ -982,7 +983,7 @@ fn unlock_native_package(env: &Env, project_root: &Utf8Path, name: &str) -> Resu
             .wrap_err_with(|| format!("Failed to remove native checkout '{checkout}'"))?;
     }
     lockfile.write(project_root)?;
-    println!("Unlocked native package '{name}' — next build will re-resolve it via rebar3");
+    outln!("Unlocked native package '{name}' — next build will re-resolve it via rebar3");
     Ok(true)
 }
 

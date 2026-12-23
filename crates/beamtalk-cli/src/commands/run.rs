@@ -18,6 +18,7 @@
 
 use beamtalk_cli::env::BeamtalkPaths;
 use beamtalk_cli::env::Env;
+use beamtalk_process::{errln, out};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -266,7 +267,7 @@ fn prepare_eval_environment(
     raw_mfa: bool,
     optimize: super::OptimizeFlag,
 ) -> Result<Vec<OsString>> {
-    eprintln!("Building...");
+    errln!("Building...");
     // Script/eval mode stays on the fast dev profile unless `--optimize` (BT-6099).
     super::build::build(
         env,
@@ -372,7 +373,7 @@ fn run_script(
         optimize,
     )?;
 
-    eprintln!("\nRunning {class_name}>>{selector}...");
+    errln!("\nRunning {class_name}>>{selector}...");
 
     let mut cmd = beamtalk_process::erl::ErlCommand::program(env);
     cmd.arg("-noshell")
@@ -512,10 +513,10 @@ fn run_connected(
     let host = node_info.connect_host().to_string();
     let port = node_info.port;
 
-    eprintln!("Connecting to workspace {workspace_id} (port {port})...");
+    errln!("Connecting to workspace {workspace_id} (port {port})...");
     let mut client = connect_with_retries(&paths.workspaces_base_dir()?, &host, port, &cookie)?;
 
-    eprintln!("Running {class_name}>>{selector} (connected)...\n");
+    errln!("Running {class_name}>>{selector} (connected)...\n");
 
     // Ctrl-C interrupts the dispatched job (parity with the REPL eval path).
     let interrupted = super::util::sigint_flag();
@@ -525,7 +526,7 @@ fn run_connected(
     // Streaming already printed incremental `Console` output; a non-streamed
     // reply may still carry buffered output in `output`.
     if let Some(out) = &response.output {
-        print!("{out}");
+        out!("{out}");
         let _ = std::io::Write::flush(&mut std::io::stdout());
     }
 
@@ -544,14 +545,14 @@ fn run_connected(
         .is_some_and(|s| s.iter().any(|f| f == "error" || f == "test-error"));
     if is_error {
         if let Some(err) = response.error.as_ref().or(response.message.as_ref()) {
-            eprintln!("{err}");
+            errln!("{err}");
         }
         // The reply carries the complete stack, both forms per frame; render it
         // here, on the client that asked for it: the visible frames by default,
         // everything under `--raw-mfa` (as script mode prints).
         if let Some(frames) = &response.frames {
             for line in beamtalk_repl_protocol::render_run_error_frames(frames, raw_mfa) {
-                eprintln!("{line}");
+                errln!("{line}");
             }
         }
         std::process::exit(1);
@@ -686,9 +687,11 @@ fn run_package_as_otp_application(
     if let Some(port) =
         probe_running_workspace_app(env, paths, project_root.as_std_path(), &pkg.name)
     {
-        eprintln!(
+        errln!(
             "{} v{} is already running (REPL port {})\nConnect with: beamtalk repl",
-            pkg.name, pkg.version, port
+            pkg.name,
+            pkg.version,
+            port
         );
         return Ok(());
     }
@@ -697,7 +700,7 @@ fn run_package_as_otp_application(
     // `--optimize`). The profile is part of the build provenance stamp, so a
     // different default here made every `build` after a `run .` (and the
     // reverse) recompile the whole package and every dependency (BT-6201).
-    eprintln!("Building...");
+    errln!("Building...");
     super::build::build(
         env,
         project_root.as_str(),
@@ -758,24 +761,32 @@ fn run_package_as_otp_application(
         )?;
 
         if already_running {
-            eprintln!(
+            errln!(
                 "{} v{} is already running (REPL port {})\nConnect with: beamtalk repl",
-                pkg.name, pkg.version, node_info.port
+                pkg.name,
+                pkg.version,
+                node_info.port
             );
         } else {
             // BT-5389: the environment is the running node's, fixed when it
             // started; say so, since a fresh `run .` passes the caller's.
-            eprintln!(
+            errln!(
                 "\nStarted {} v{} in existing workspace\n  Supervisor : {}\n  REPL port  : {}   (connect with: beamtalk repl)\n  Logs       : beamtalk workspace logs {workspace_id}\n  Environment: the workspace's own; to pass this shell's, run `beamtalk workspace stop` first",
-                pkg.name, pkg.version, app_config.supervisor, node_info.port
+                pkg.name,
+                pkg.version,
+                app_config.supervisor,
+                node_info.port
             );
         }
         return Ok(());
     }
 
-    eprintln!(
+    errln!(
         "\nStarted {} v{}\n  Supervisor : {}\n  REPL port  : {}   (connect with: beamtalk repl)\n  Logs       : beamtalk workspace logs {workspace_id}",
-        pkg.name, pkg.version, app_config.supervisor, node_info.port
+        pkg.name,
+        pkg.version,
+        app_config.supervisor,
+        node_info.port
     );
 
     info!("OTP service started");
@@ -787,7 +798,7 @@ fn run_package_as_otp_application(
 /// (BT-6761). Any other error is passed back.
 fn report_startup_failure(app_name: &str, error: miette::Report) -> Result<()> {
     let ended = error.downcast::<workspace::StartupEnded>()?;
-    eprintln!("{}", ended.message(app_name));
+    errln!("{}", ended.message(app_name));
     match ended.ending {
         workspace::Ending::Exited(0) => Ok(()),
         workspace::Ending::Exited(status) => std::process::exit(i32::from(status)),

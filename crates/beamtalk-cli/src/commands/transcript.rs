@@ -10,7 +10,8 @@
 //! to poll the `TranscriptStream` actor's ring buffer.
 
 use beamtalk_cli::env::BeamtalkPaths;
-use std::io::{ErrorKind, Write};
+use beamtalk_process::errln;
+use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -115,7 +116,7 @@ pub fn run(paths: &BeamtalkPaths, name_or_id: Option<&str>, recent: Option<usize
 
         let Ok(buffer) = client.fetch_recent() else {
             // Connection lost
-            eprintln!("Connection to workspace lost.");
+            errln!("Connection to workspace lost.");
             break;
         };
 
@@ -134,14 +135,10 @@ pub fn run(paths: &BeamtalkPaths, name_or_id: Option<&str>, recent: Option<usize
 /// Returns false if stdout is broken (pipe closed), signaling the caller to exit.
 fn print_entry(entry: &str) -> bool {
     // Entries may contain newline characters; print as-is for faithful output
-    print!("{entry}");
-    // Flush to ensure output appears immediately; exit on broken pipe
-    if let Err(e) = std::io::stdout().flush()
-        && e.kind() == ErrorKind::BrokenPipe
-    {
-        return false;
-    }
-    true
+    // Written and flushed at once, so a closed pipe is seen here: the stream
+    // has no end of its own.
+    !beamtalk_process::console::try_out(format_args!("{entry}"))
+        .is_err_and(|e| e.kind() == ErrorKind::BrokenPipe)
 }
 
 /// Transcript-specific client wrapping the shared protocol transport.

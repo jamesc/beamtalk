@@ -12,6 +12,7 @@
 
 use beamtalk_cli::env::BeamtalkPaths;
 use beamtalk_cli::env::Env;
+use beamtalk_process::{errln, outln};
 use std::net::TcpStream;
 use std::time::Duration;
 
@@ -288,7 +289,7 @@ fn ensure_node_gone(workspace_id: &str, info: &NodeInfo, policy: ExitPolicy) -> 
     }
 
     if !wait_for_process_exit(info, policy.exit_wait) {
-        eprintln!(
+        errln!(
             "Workspace node (PID {}) closed its port but did not exit within {}s, force-killing...",
             info.pid,
             policy.exit_wait.as_secs()
@@ -340,7 +341,7 @@ fn stop_gracefully(
                          the BEAM process or retry."
                     ));
                 }
-                eprintln!("Graceful shutdown timed out, force-killing...");
+                errln!("Graceful shutdown timed out, force-killing...");
                 force_kill_and_wait(
                     info.pid,
                     info.start_time,
@@ -366,7 +367,7 @@ fn stop_gracefully(
                      the BEAM process or retry."
                 ));
             }
-            eprintln!("TCP shutdown failed ({e}), force-killing...");
+            errln!("TCP shutdown failed ({e}), force-killing...");
             force_kill_and_wait(
                 info.pid,
                 info.start_time,
@@ -449,7 +450,7 @@ fn stop_workspace_with(
                     FORCE_KILL_WAIT_TIMEOUT_SECS,
                 )?;
             } else {
-                eprintln!(
+                errln!(
                     "Stopping workspace '{workspace_id}' (port {})...",
                     info.port
                 );
@@ -469,7 +470,7 @@ fn stop_workspace_with(
             // Clean up node.info after process has exited
             cleanup_stale_node_info(paths, &workspace_id)?;
 
-            println!("Workspace '{workspace_id}' stopped");
+            outln!("Workspace '{workspace_id}' stopped");
             Ok(())
         }
         // Hung: the process is alive but its port does not answer, so the
@@ -490,7 +491,7 @@ fn stop_workspace_with(
             force_kill_process(info.pid, info.start_time)?;
             ensure_node_gone(&workspace_id, &info, policy)?;
             cleanup_stale_node_info(paths, &workspace_id)?;
-            println!("Workspace '{workspace_id}' stopped");
+            outln!("Workspace '{workspace_id}' stopped");
             Ok(())
         }
         _ => Err(miette!("Workspace '{}' is not running", workspace_id)),
