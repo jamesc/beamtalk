@@ -7413,6 +7413,11 @@ takes them in order, and the request cannot jump the queue. They run the **new**
 methods on the **old** state, so a method that reads a field added by the reload
 can fail for them. If that matters, reload while the actor has no backlog.
 
+If the node is at its process limit, a reload may not be able to start the processes
+that upgrade the instances. It then upgrades none of them, suspends none, and reports
+them in an `instances_not_upgraded` finding with `error` severity. They run the new
+methods with their old state until you reload the class again.
+
 The migration methods of these instances run at the same time, while the other
 instances are suspended. A `migrateFromVN:` method must therefore not send a
 message to another instance that is being upgraded and wait for its answer. Two

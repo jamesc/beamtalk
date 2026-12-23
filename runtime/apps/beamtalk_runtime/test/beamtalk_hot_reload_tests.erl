@@ -664,6 +664,10 @@ code_change(_OldVsn, State, {count_concurrent, Running, Max}) ->
     timer:sleep(5),
     atomics:sub(Running, 1, 1),
     {ok, State};
+code_change(_OldVsn, State, kill_worker) ->
+    {monitored_by, Workers} = process_info(self(), monitored_by),
+    lists:foreach(fun(Worker) -> exit(Worker, kill) end, Workers),
+    {ok, State};
 code_change(_OldVsn, State, {mark, Tag}) ->
     {ok, State#{migrated => Tag}};
 code_change(_OldVsn, _State, {slow_fail_notify, Ms, Parent}) ->
@@ -845,6 +849,57 @@ reloader_killed_with_an_actor_waiting_for_its_turn_test() ->
         ?assertEqual([new, new], [gen_server:call(Pid, migrated) || Pid <- Pids])
     after
         stop_actors(Pids)
+    end.
+
+%% Every worker is killed while one actor migrates and the other, suspended, waits for
+%% its turn. New workers take over: no actor stays suspended, and both are upgraded.
+killed_workers_are_replaced_test() ->
+    Pids = start_actors(2),
+    Test = self(),
+    {Reloader, Mon} = spawn_monitor(fun() ->
+        exit(
+            {answer,
+                beamtalk_hot_reload:trigger_code_change(
+                    ?MODULE, Pids, {gate, new, Test}, #{max_concurrent => 1}
+                )}
+        )
+    end),
+    try
+        First =
+            receive
+                {changing, Changing} -> Changing
+            end,
+        [Second] = Pids -- [First],
+        ?assertEqual(suspended, sys_state(Second)),
+        %% The first's worker waits for the change, the second's watches the reloader.
+        {monitored_by, [Changer]} = process_info(First, monitored_by),
+        {monitored_by, Watchers} = process_info(Reloader, monitored_by),
+        [Waiter] = Watchers -- [Test],
+        Workers = [Changer, Waiter],
+        lists:foreach(fun(Worker) -> exit(Worker, kill) end, Workers),
+        lists:foreach(fun beamtalk_test_wait:dead/1, Workers),
+        %% The first actor's change ends without a worker, and then is made again.
+        First ! release,
+        ?awaitMessage({changing, First}, 3000),
+        First ! release,
+        ?awaitMessage({changing, Second}, 3000),
+        Second ! release,
+        ?awaitMessage({'DOWN', Mon, process, _, {answer, {ok, 2, []}}}, 3000),
+        ?assertEqual([new, new], [gen_server:call(Pid, migrated) || Pid <- Pids])
+    after
+        stop_actors(Pids)
+    end.
+
+%% A worker that is killed every time does not keep the reload going round.
+worker_that_keeps_dying_is_reported_test() ->
+    [Pid] = start_actors(1),
+    try
+        ?assertEqual(
+            {ok, 0, [{Pid, {killed, worker_crashed}}]},
+            beamtalk_hot_reload:trigger_code_change(?MODULE, [Pid], kill_worker)
+        )
+    after
+        stop_actors([Pid])
     end.
 
 %% One reload covers several modules: one result per entry, in order.
