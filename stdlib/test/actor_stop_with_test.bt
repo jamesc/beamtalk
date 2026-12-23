@@ -7,6 +7,7 @@
 // Fixtures: stdlib/test/fixtures/stop_with_server.bt
 //           stdlib/test/fixtures/stop_with_transient_actor.bt
 //           stdlib/test/fixtures/stop_with_transient_sup.bt
+//           stdlib/test/fixtures/exit_watch.bt
 //           stdlib/test/fixtures/bt3965slow_stopper.bt (BT-4494)
 
 TestCase subclass: ActorStopWithTest
@@ -15,13 +16,13 @@ TestCase subclass: ActorStopWithTest
   testSelfStopFromHandleInfoWithTupleReason =>
     table := Ets new: #stopWithHandleInfo type: #set
     server := StopWithServer spawnWith: #{#tableName => #stopWithHandleInfo}
-    server onExit: [:reason | table at: #exitReason put: reason]
+    watch := ExitWatch on: server
     expected := {#shutdown, #peer_closed}
     server pid send: #close
-    50 timesRepeat: [(table at: #exitReason) isNil ifTrue: [Timer sleep: 10]]
+    exitReason := watch reason
     self deny: server isAlive
     self assert: (table at: #reason) equals: expected
-    self assert: (table at: #exitReason) equals: expected
+    self assert: exitReason equals: expected
     table delete
 
   testSelfStopTakesEffectAfterCurrentMessage =>
@@ -89,13 +90,12 @@ TestCase subclass: ActorStopWithTest
   testExternalStopWithTupleReason =>
     table := Ets new: #stopWithExternal type: #set
     server := StopWithServer spawnWith: #{#tableName => #stopWithExternal}
-    server onExit: [:reason | table at: #exitReason put: reason]
+    watch := ExitWatch on: server
     expected := {#shutdown, #local_closed}
     self assert: (server stopWith: expected) equals: #ok
     self deny: server isAlive
     self assert: (table at: #reason) equals: expected
-    50 timesRepeat: [(table at: #exitReason) isNil ifTrue: [Timer sleep: 10]]
-    self assert: (table at: #exitReason) equals: expected
+    self assert: watch reason equals: expected
     table delete
 
   testExternalStopWithNormalMatchesStop =>
