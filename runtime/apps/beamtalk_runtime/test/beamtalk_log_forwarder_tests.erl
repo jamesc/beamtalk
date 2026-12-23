@@ -40,7 +40,8 @@ console_test_() ->
                 logged_value(Node)
             end},
             {"after a kill nothing is sent", fun() -> killed(Node) end},
-            {"after a restart", fun() -> logged_value(Node) end}
+            {"after a restart", fun() -> logged_value(Node) end},
+            {"while it stops for overload", fun() -> overload(Node) end}
         ]
     end}.
 
@@ -183,6 +184,67 @@ killed(Node) ->
         {ok, _} = beamtalk_log_forwarder:restart()
     end.
 
+%% The process stops for overload, and others log until OTP has started the next
+%% one and after: that one has events to forward from its first moment on.
+overload(Node) ->
+    Value = secret_value(),
+    Config = logger:get_proxy_config(),
+    First = whereis(logger_proxy),
+    Ref = monitor(process, First),
+    {ok, #{level := Level}} = logger:get_handler_config(default),
+    ok = logger:set_handler_config(default, level, none),
+    ok = logger:update_proxy_config(#{
+        overload_kill_enable => true,
+        overload_kill_qlen => 200,
+        overload_kill_restart_after => 50
+    }),
+    try
+        on_console(Node, fun() ->
+            true = erlang:suspend_process(First),
+            [?LOG_ERROR("queued") || _ <- lists:seq(1, 300)],
+            true = erlang:resume_process(First),
+            receive
+                {'DOWN', Ref, process, _, Reason} ->
+                    ?assertMatch({shutdown, {overloaded, _, _}}, Reason)
+            end,
+            Loggers = [
+                spawn_monitor(fun() -> log_past_restart(Value, First) end)
+             || _ <- [1, 2, 3, 4]
+            ],
+            [
+                receive
+                    {'DOWN', L, process, _, normal} -> ok
+                end
+             || {_, L} <- Loggers
+            ],
+            ok = logger_proxy_idle(),
+            ok = erpc:call(Node, ?MODULE, logger_proxy_idle, []),
+            ?assertNotEqual(0, no_secret_forwarded(0))
+        end)
+    after
+        %% Only with the process there: OTP's `logger` crashes without it.
+        ok = logger:set_proxy_config(Config),
+        ok = logger:set_handler_config(default, level, Level)
+    end.
+
+log_past_restart(Value, First) ->
+    ?LOG_ERROR("a value ~tp", [Value]),
+    case whereis(logger_proxy) of
+        Pid when is_pid(Pid), Pid =/= First ->
+            [?LOG_ERROR("a value ~tp", [Value]) || _ <- lists:seq(1, 10)],
+            ok;
+        _ ->
+            log_past_restart(Value, First)
+    end.
+
+no_secret_forwarded(N) ->
+    receive
+        {forwarded, Event} ->
+            ?assertEqual(nomatch, string:find(io_lib:format("~tp", [Event]), ?SECRET)),
+            no_secret_forwarded(N + 1)
+    after 0 -> N
+    end.
+
 %% `logger_proxy` has handled every event sent to it before this call.
 logger_proxy_idle() ->
     %% White-box: any synchronous request to OTP's process will do.
@@ -202,31 +264,29 @@ install_test() ->
     ok = beamtalk_log_forwarder:install(),
     ?assertEqual(beamtalk_log_forwarder, proxy_module()).
 
-%% A process with another state in the place of OTP's, as a later OTP could have.
+%% Another process has the name, so that ours cannot start.
 not_installable_forwards_nothing_test() ->
     Capture = beamtalk_test_log:start_capture(debug),
+    ok = supervisor:terminate_child(logger_sup, logger_proxy),
+    true = register(logger_proxy, self()),
     try
-        ok = supervisor:terminate_child(logger_sup, logger_proxy),
-        Other =
-            {gen_server, start_link, [
-                {local, logger_proxy}, beamtalk_actor_redaction_tests, #{another => shape}, []
-            ]},
-        {ok, _} = supervisor:start_child(logger_sup, (logger_proxy:child_spec())#{start := Other}),
         ok = beamtalk_log_forwarder:install(),
-        ?assertEqual(undefined, whereis(logger_proxy)),
+        ?assertEqual({error, not_found}, supervisor:get_childspec(logger_sup, logger_proxy)),
         ?assertNotEqual(
             nomatch, string:find(io_lib:format("~tp", [beamtalk_test_log:drain()]), "not sent")
         )
     after
+        true = unregister(logger_proxy),
         beamtalk_test_log:stop_capture(Capture),
         {ok, _} = beamtalk_log_forwarder:restart()
     end.
 
-restart_after_overload_installs_again_test() ->
-    ok = beamtalk_log_forwarder:install(),
+%% OTP's own process, as before the runtime starts.
+install_replaces_the_process_of_otp_test() ->
     ok = supervisor:terminate_child(logger_sup, logger_proxy),
-    {ok, Restart} = beamtalk_log_forwarder:terminate(overloaded, no_state),
-    _ = Restart(),
+    {ok, _} = logger_proxy:restart(),
+    ?assertEqual(logger_proxy, proxy_module()),
+    ok = beamtalk_log_forwarder:install(),
     ?assertEqual(beamtalk_log_forwarder, proxy_module()).
 
 %% A hot upgrade loads the module twice at most before the old code goes.

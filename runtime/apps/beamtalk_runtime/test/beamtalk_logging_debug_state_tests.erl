@@ -306,28 +306,37 @@ reset_levels() ->
     ok = logger:set_primary_config(level, notice),
     ok = logger:update_handler_config(beamtalk_file_log, level, info).
 
-%% Whichever comes first, the log then has the new level and the target's events.
+%% Whichever comes first, the log then has the new level, and is open exactly
+%% while the target is active.
 level_change_races_a_target() ->
     beamtalk_logging_config:disableAllDebug(),
+    A = class_ref('A'),
     try
         lists:foreach(
             fun(Round) ->
                 Level = lists:nth(1 + Round rem 2, [error, warning]),
-                {Pid, Ref} = spawn_monitor(fun() ->
-                    nil = beamtalk_logging_config:logLevel(Level)
-                end),
-                nil = beamtalk_logging_config:enableDebug(class_ref('A')),
-                receive
-                    {'DOWN', Ref, process, Pid, Reason} -> ?assertEqual(normal, Reason)
-                end,
+                at_once(
+                    fun() -> beamtalk_logging_config:logLevel(Level) end,
+                    fun() -> beamtalk_logging_config:enableDebug(A) end
+                ),
                 ?assertMatch(#{level := debug}, log_config()),
-                nil = beamtalk_logging_config:disableDebug(class_ref('A')),
-                ?assertMatch(#{level := Level}, log_config())
+                at_once(
+                    fun() -> beamtalk_logging_config:logLevel(notice) end,
+                    fun() -> beamtalk_logging_config:disableDebug(A) end
+                ),
+                ?assertMatch(#{level := notice, filters := []}, log_config())
             end,
             lists:seq(1, 300)
         )
     after
         reset_levels()
+    end.
+
+at_once(A, B) ->
+    {Pid, Ref} = spawn_monitor(fun() -> nil = A() end),
+    nil = B(),
+    receive
+        {'DOWN', Ref, process, Pid, Reason} -> ?assertEqual(normal, Reason)
     end.
 
 log_config() ->

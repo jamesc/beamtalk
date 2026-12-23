@@ -15,28 +15,29 @@ with the actor's `secretState` and queued `secretSelectors` messages in the
 clear, and that node need not have the filters or the classes to redact it.
 
 Everything OTP forwards passes through one kernel process, `logger_proxy`, which
-calls a callback module for each event. `install/0` puts this module there. It
-redacts as the primary filter does
+calls a callback module for each event. `install/0` replaces that process with
+one that calls this module from the start. It redacts as the primary filter does
 (`beamtalk_actor_redaction:crash_report_filter/2`) and leaves the rest,
 overload protection included, to OTP. So it covers every process and every
 client, whatever that client runs.
 
 ## What this relies on
 
-OTP has no hook for this. `install/0` changes the `module` key of the process's
-state with `sys:replace_state/2`, and `handle_load/2` knows the two request
-shapes. This was checked on OTP 28; CI runs the tests on the newest OTP of
-`otp-support.toml` too. If OTP changes the process,
-`beamtalk_log_forwarder_tests:install_test/0` and `console_test_/0` fail.
+OTP has no hook for this. `start_link/0` starts the process as OTP's
+`logger_proxy:start_link/0` does, but for the callback module, in its place under
+`logger_sup`, and `handle_load/2` knows the two request shapes. This was checked
+on OTP 28; CI runs the tests on the newest OTP of `otp-support.toml` too. If OTP
+changes this, `beamtalk_log_forwarder_tests:install_test/0` and `console_test_/0`
+fail.
 
-- **It cannot be installed** (another state shape, no answer): `install/0` stops
-  the process and logs a warning. Then nothing is sent to another node, and this
-  node does not show what another node sends it. Its own log is not affected.
+- **It cannot be installed:** OTP's process is stopped by then, and `install/0`
+  logs a warning. Nothing is sent to another node, and this node does not show
+  what another node sends it. Its own log is not affected.
 - **A request of an unknown shape** is dropped, never sent as it is.
 - **The process ends.** OTP starts it once (`restart => temporary`), so after a
   crash nothing is forwarded. Only a stop for overload, if that is configured,
-  starts it again, through `restart/0`, which installs again. Its supervisor
-  does not restart without the whole node.
+  starts it again, through `restart/0`, with this module. Its supervisor does
+  not restart without the whole node.
 - **This module is reloaded.** OTP calls it by name for each event, so the next
   event runs the new code, and no process keeps the old one alive.
 
@@ -49,9 +50,9 @@ events are forwarded by OTP alone.
 
 -include_lib("kernel/include/logger.hrl").
 
--export([install/0, restart/0]).
+-export([install/0, restart/0, start_link/0]).
 %% The callbacks of `logger_olp`, OTP's overload-protected logger process.
--export([handle_load/2, handle_info/2, terminate/2, notify/2]).
+-export([init/1, handle_load/2, handle_info/2, terminate/2, notify/2]).
 
 -define(PROXY, logger_proxy).
 
@@ -61,34 +62,47 @@ possible. Called when the runtime starts; again is a no-op. Never undone, as act
 """.
 -spec install() -> ok.
 install() ->
-    Installed =
-        try
-            sys:replace_state(?PROXY, fun
-                (#{module := ?PROXY} = State) -> State#{module := ?MODULE};
-                (State) -> State
-            end)
-        catch
-            _:Reason -> {error, Reason}
-        end,
-    case Installed of
-        #{module := ?MODULE} ->
+    case installed() of
+        true ->
             ok;
-        _ ->
+        false ->
+            %% It handles what it has first. Stopping it also deletes its entry.
             _ = supervisor:terminate_child(logger_sup, ?PROXY),
-            ?LOG_WARNING(
-                "Log events of processes started from another node are not sent to that node: "
-                "OTP's logger_proxy could not be made to redact them",
-                #{domain => [beamtalk, runtime]}
-            ),
+            _ = restart(),
+            installed() orelse
+                ?LOG_WARNING(
+                    "Log events of processes started from another node are not sent to that node: "
+                    "OTP's logger_proxy could not be replaced by one that redacts them",
+                    #{domain => [beamtalk, runtime]}
+                ),
             ok
     end.
 
--doc "Start OTP's process again after it stopped for overload, and install.".
+-spec installed() -> boolean().
+installed() ->
+    case supervisor:get_childspec(logger_sup, ?PROXY) of
+        {ok, #{start := {?MODULE, _, _}}} -> true;
+        _ -> false
+    end.
+
+-doc "Start the process when there is none: at install, and after a stop for overload.".
 -spec restart() -> {ok, term()} | {error, term()}.
 restart() ->
-    Result = logger_proxy:restart(),
-    ok = install(),
-    Result.
+    Spec = (logger_proxy:child_spec())#{start := {?MODULE, start_link, []}, modules := [?MODULE]},
+    case supervisor:start_child(logger_sup, Spec) of
+        {ok, _Pid, Olp} -> {ok, Olp};
+        {ok, _Pid} -> {error, unknown_process};
+        {error, _} = Error -> Error
+    end.
+
+-doc false.
+-spec start_link() -> {ok, pid(), term()} | {error, term()}.
+start_link() ->
+    logger_olp:start_link(?PROXY, ?MODULE, [], logger:get_proxy_config()).
+
+-doc false.
+-spec init(term()) -> {ok, term()}.
+init(Args) -> logger_proxy:init(Args).
 
 -doc false.
 -spec handle_load(term(), term()) -> term().
