@@ -606,7 +606,7 @@ nodes_rows() ->
 %% view are not reads; the default tree and the node list are.
 access_classes_test() ->
     [
-        ?assertEqual({ok, execute}, beamtalk_repl_op_table:access(Op))
+        ?assertEqual({ok, change}, beamtalk_repl_op_table:access(Op))
      || Op <- [
             <<"remove-method">>,
             <<"remove-class">>,

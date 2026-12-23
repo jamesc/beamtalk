@@ -874,27 +874,29 @@ categorize_methods_on_closed_port_test() ->
     end).
 
 %%% ---------------------------------------------------------------
-%%% class_state_field_defaults/3 — live port, guard-fail, closed port
+%%% replace_class_definition/4 — live port, guard-fail, closed port
 %%% ---------------------------------------------------------------
 
-class_state_field_defaults_test() ->
+replace_class_definition_test() ->
     with_port(fun(Port) ->
-        {ok, Defaults} = beamtalk_compiler_port:class_state_field_defaults(
-            Port, state_fixture(), <<"Counter">>
+        {ok, #{merged := Merged}} = beamtalk_compiler_port:replace_class_definition(
+            Port, state_fixture(), <<"Counter">>, <<"Actor subclass: Counter">>
         ),
-        ?assert(is_map(Defaults))
+        ?assert(is_binary(Merged))
     end).
 
-class_state_field_defaults_invalid_args_test() ->
-    Result = beamtalk_compiler_port:class_state_field_defaults(fake_port, not_a_binary, <<"C">>),
+replace_class_definition_invalid_args_test() ->
+    Result = beamtalk_compiler_port:replace_class_definition(
+        fake_port, not_a_binary, <<"C">>, <<>>
+    ),
     ?assertMatch({error, bad_argument, _}, Result).
 
-class_state_field_defaults_on_closed_port_test() ->
+replace_class_definition_on_closed_port_test() ->
     with_closed_port(fun(Port) ->
         ?assertMatch(
             {error, port_error, _},
-            beamtalk_compiler_port:class_state_field_defaults(
-                Port, state_fixture(), <<"Counter">>
+            beamtalk_compiler_port:replace_class_definition(
+                Port, state_fixture(), <<"Counter">>, <<"Actor subclass: Counter">>
             )
         )
     end).
@@ -1115,12 +1117,12 @@ categorize_methods_port_exit_test() ->
         )
     end).
 
-class_state_field_defaults_port_exit_test() ->
+replace_class_definition_port_exit_test() ->
     with_exit_port(fun(Port) ->
         ?assertMatch(
             {error, port_error, <<"Compiler port exited unexpectedly">>},
-            beamtalk_compiler_port:class_state_field_defaults(
-                Port, state_fixture(), <<"Counter">>
+            beamtalk_compiler_port:replace_class_definition(
+                Port, state_fixture(), <<"Counter">>, <<"Actor subclass: Counter">>
             )
         )
     end).
@@ -1245,12 +1247,12 @@ categorize_methods_port_garbage_test() ->
         )
     end).
 
-class_state_field_defaults_port_garbage_test() ->
+replace_class_definition_port_garbage_test() ->
     with_garbage_port(fun(Port) ->
         ?assertMatch(
             {error, port_error, <<"Compiler port response is malformed">>},
-            beamtalk_compiler_port:class_state_field_defaults(
-                Port, state_fixture(), <<"Counter">>
+            beamtalk_compiler_port:replace_class_definition(
+                Port, state_fixture(), <<"Counter">>, <<"Actor subclass: Counter">>
             )
         )
     end).

@@ -167,12 +167,12 @@
           class="empty"
         >
           <h1>Code</h1>
-          <p :if={not unloaded?(@loading, @project)} class="mute">
+          <p :if={not unloaded?(@loading, @synced, @project, @rows)} class="mute">
             No classes are loaded.
           </p>
-          <div :if={unloaded?(@loading, @project)}>
+          <div :if={unloaded?(@loading, @synced, @project, @rows)}>
             <p class="mute">
-              The files of {if @project, do: @project.name, else: "the project"} are not loaded yet.
+              No file of {if @project, do: @project.name, else: "the project"} is loaded yet.
             </p>
             <button
               :if={@role == :owner}

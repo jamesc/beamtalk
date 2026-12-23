@@ -869,7 +869,13 @@
               "oldSelector": null
             }
           ],
-          "truncated": false
+          "truncated": false,
+          "pending_truncated": false,
+          "dirty": {
+            "Counter": [
+              "increment"
+            ]
+          }
         }
       }
     },
@@ -894,8 +900,7 @@
             "autoflush": false
           },
           "project": {
-            "name": "bank",
-            "loaded": true
+            "name": "bank"
           }
         }
       }

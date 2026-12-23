@@ -9,9 +9,8 @@
 Crash recovery and self-instantiation for class sends, split out of `beamtalk_class_dispatch` (BT-5047).
 
 What runs when a class send finds its class process dead (`noproc`) and
-restarts it to retry (`handle_class_crash_recovery/3`) and the metaclass self-instantiation paths
-(`handle_self_instantiation/3`, `handle_metaclass_self_call/2`). These are
-cold paths; `class_send_with_recovery/3` stays in `beamtalk_class_dispatch`.
+restarts it to retry (`handle_class_crash_recovery/3`) and self-instantiation
+(`handle_self_instantiation/3`). These are cold paths; `class_send_with_recovery/3` stays in `beamtalk_class_dispatch`.
 """.
 
 -include("beamtalk.hrl").
@@ -19,9 +18,8 @@ cold paths; `class_send_with_recovery/3` stays in `beamtalk_class_dispatch`.
 -export([
     handle_class_crash_recovery/3,
     send_by_name/3,
-    no_class_error/3,
+    no_class_error/2,
     raise_not_recovered/3,
-    handle_metaclass_self_call/2,
     handle_self_instantiation/3
 ]).
 
@@ -31,7 +29,8 @@ cold paths; `class_send_with_recovery/3` stays in `beamtalk_class_dispatch`.
 handle_class_crash_recovery(ClassPid, Selector, Action) ->
     case beamtalk_class_registry:class_name_for_pid(ClassPid) of
         {ok, ClassName} ->
-            case beamtalk_class_registry:restart_class(ClassName) of
+            Restart = fun() -> beamtalk_class_registry:restart_class(ClassName) end,
+            case beamtalk_class_registry:after_removal(ClassName, Restart) of
                 {ok, NewPid} ->
                     %% Retry with the restarted class process. Wrap in try/catch
                     %% so that if the restarted process crashes again immediately,
@@ -71,33 +70,31 @@ handle_class_crash_recovery(ClassPid, Selector, Action) ->
 Resolve the class named `Name`, which no process has, and answer `Send(ClassPid)` for it
 (ADR 0167 §2, the cold half of `beamtalk_class_dispatch:class_object_send/4`).
 
-A class that is down is restarted, and one that is being renamed or restarted is waited for
-(`beamtalk_class_registry:recover_class/1`). At the restart limit the send raises the limit's
+A class that is down is restarted, and one that is being renamed, restarted or removed is
+waited for (`beamtalk_class_registry:recover_class/1` and `after_removal/2`): a removal that is
+given up leaves the class there, and the send goes to it. At the restart limit the send raises the limit's
 error, and a class that exists but cannot be reached now raises `class_unavailable`. When no
 class has the name the send raises `class_not_found`. It does not follow a rename: after
 `Foo renameTo: #Bar` a send to `Foo` fails, and the error names `Bar`.
 """.
 -spec send_by_name(atom(), beamtalk_class_dispatch:selector(), fun((pid()) -> term())) -> term().
 send_by_name(Name, Selector, Send) ->
-    case beamtalk_class_registry:recover_class(Name) of
+    Recover = fun() -> beamtalk_class_registry:recover_class(Name) end,
+    case beamtalk_class_registry:after_removal(Name, Recover) of
         {ok, ClassPid} ->
             Send(ClassPid);
-        {error, Reason} when
-            Reason =:= not_registered; element(1, Reason) =:= no_module_for_class
-        ->
-            Hint = <<"No class has this name: it was removed, or it is not loaded on this node">>,
-            beamtalk_error:raise(no_class_error(Name, Selector, Hint));
         {error, Reason} ->
             raise_not_recovered(Name, Selector, Reason)
     end.
 
 -doc """
-The `class_not_found` of a send to `Name`, which no class has. When the class was renamed, the
-hint and the details (`renamed_to`) give its name now; otherwise the hint is `Hint`.
+The `class_not_found` of a send to `Name`, or of a message that takes the class `Name` as an
+argument (`Selector` is then `undefined`), when no class has the name. When the class was
+renamed, the hint and the details (`renamed_to`) give its name now.
 """.
--spec no_class_error(atom(), beamtalk_class_dispatch:selector(), binary() | undefined) ->
+-spec no_class_error(atom(), beamtalk_class_dispatch:selector() | undefined) ->
     #beamtalk_error{}.
-no_class_error(Name, Selector, Hint) ->
+no_class_error(Name, Selector) ->
     Error = beamtalk_error:new(class_not_found, Name, Selector),
     case beamtalk_class_registry:current_name(Name) of
         {ok, NewName} when NewName =/= Name ->
@@ -108,11 +105,14 @@ no_class_error(Name, Selector, Hint) ->
                 #{renamed_to => NewName}
             );
         _ ->
-            beamtalk_error:with_hint(Error, Hint)
+            beamtalk_error:with_hint(
+                Error,
+                <<"No class has this name: it was removed, or it is not loaded on this node">>
+            )
     end.
 
-%% The error of a send to a class that has a row and no process, by
-%% `beamtalk_class_registry:recover_class/1`'s reason.
+%% The error of a send to a class that has no process, by the reason that
+%% `beamtalk_class_registry:recover_class/1` or `restart_class/1` gives.
 -spec raise_not_recovered(atom(), beamtalk_class_dispatch:selector(), term()) -> no_return().
 raise_not_recovered(_ClassName, Selector, {restart_limit, _, _, _} = Limit) ->
     beamtalk_error:raise(beamtalk_class_restart_limit:limit_error(Limit, Selector));
@@ -126,10 +126,12 @@ raise_not_recovered(ClassName, Selector, Reason) when
 ->
     beamtalk_class_dispatch:raise_class_unavailable(ClassName, Selector, Reason);
 raise_not_recovered(ClassName, Selector, {class_being_removed, _}) ->
-    %% The class is gone once the removal returns, not at its mark (BT-6499): until then a
-    %% look-up still finds it.
-    ok = beamtalk_class_dispatch:await_removal(ClassName),
+    %% The removal was waited for (`beamtalk_class_registry:after_removal/2`) and still runs.
     beamtalk_class_dispatch:raise_class_gone(ClassName, Selector);
+raise_not_recovered(ClassName, Selector, Reason) when
+    Reason =:= not_registered; element(1, Reason) =:= no_module_for_class
+->
+    beamtalk_error:raise(no_class_error(ClassName, Selector));
 raise_not_recovered(ClassName, Selector, _Reason) ->
     beamtalk_error:raise(
         beamtalk_error:new(
@@ -204,8 +206,7 @@ name, module and abstractness are read from the class's row.
 `actor.bt` declares real `class sealed spawn`/`spawnWith:`
 bodies (`beamtalk_actor_ffi:doSpawn/1`, `doSpawnWith/2`), matching the treatment
 given to `new`/`new:`. This function — and the explicit `spawn`/`spawnWith:`
-clauses of `beamtalk_class_dispatch:class_send_plain/5`, and `handle_metaclass_self_call/2` below
-— deliberately keep routing through `class_self_spawn`/`class_self_new`
+clauses of `beamtalk_class_dispatch:class_send_plain/5` — deliberately keep routing through `class_self_spawn`/`class_self_new`
 directly rather than falling through to generic inherited class-method
 dispatch: doing so would mean a self-send here reaches the lifted body via
 `gen_server:call(self(), ...)`, which deadlocks — the exact regression this
@@ -231,75 +232,6 @@ handle_self_instantiation(Type, Selector, Args) ->
                 spawn ->
                     beamtalk_class_instantiation:class_self_spawn(CN, Mod, IsAbstract, Args)
             end
-    end.
-
--doc """
-Handle `self class <selector>` self-calls from within a class method.
-
-The class gen_server cannot `gen_server:call(self(), ...)` — the metaclass
-dispatch path would deadlock. Short-circuit the spawn/new family to the same
-helpers used by `self new` and `self spawnAs:`, and raise a
-clear, structured error for any other selector so callers see a useful
-diagnostic rather than an opaque `calling_self` timeout.
-""".
--spec handle_metaclass_self_call(beamtalk_class_dispatch:selector(), list()) -> term().
-handle_metaclass_self_call('new', []) ->
-    handle_self_instantiation(new, 'new', []);
-handle_metaclass_self_call('new:', [Map]) ->
-    handle_self_instantiation(new, 'new:', [Map]);
-handle_metaclass_self_call(spawn, []) ->
-    handle_self_instantiation(spawn, spawn, []);
-handle_metaclass_self_call('spawnWith:', [Map]) ->
-    handle_self_instantiation(spawn, 'spawnWith:', [Map]);
-handle_metaclass_self_call('spawnAs:', [Name]) ->
-    handle_metaclass_self_named_spawn('spawnAs:', #{}, Name);
-handle_metaclass_self_call('spawnWith:as:', [InitArgs, Name]) ->
-    handle_metaclass_self_named_spawn('spawnWith:as:', InitArgs, Name);
-handle_metaclass_self_call(Selector, _Args) ->
-    ClassName = self_class_name(),
-    Error0 = beamtalk_error:new(dispatch_error, ClassName, Selector),
-    Error1 = beamtalk_error:with_hint(
-        Error0,
-        beamtalk_error:chars_to_binary(
-            io_lib:format(
-                "'self class ~ts' inside a class method of '~ts' would deadlock "
-                "(gen_server:call to self). Only spawn/new selectors can be "
-                "short-circuited from the class process. Send this message "
-                "from outside the class, or use `self ~ts` directly if the "
-                "method is defined on the instance side.",
-                [Selector, ClassName, Selector]
-            )
-        )
-    ),
-    beamtalk_error:raise(Error1).
-
--doc """
-Perform a named spawn directly from within a class method.
-
-Mirrors `handle_self_instantiation/3` but routes to `class_self_spawn_as` /
-`class_self_spawn_with`, which return a Beamtalk `Result` rather than raising.
-""".
--spec handle_metaclass_self_named_spawn('spawnAs:' | 'spawnWith:as:', term(), term()) -> term().
-handle_metaclass_self_named_spawn(Selector, InitArgs, Name) ->
-    {ClassName, Module, IsAbstract0} = beamtalk_object_class_read:own_class_facts(),
-    case {ClassName, Module, IsAbstract0} of
-        {CN, Mod, IsAbstract} when
-            is_atom(CN),
-            is_atom(Mod),
-            is_boolean(IsAbstract),
-            CN =/= undefined,
-            Mod =/= undefined
-        ->
-            case Selector of
-                'spawnAs:' ->
-                    beamtalk_class_instantiation:class_self_spawn_as(CN, Mod, IsAbstract, Name);
-                'spawnWith:as:' ->
-                    beamtalk_class_instantiation:class_self_spawn_with(
-                        CN, Mod, IsAbstract, InitArgs, Name
-                    )
-            end;
-        _ ->
-            handle_self_instantiation_error(Selector)
     end.
 
 -doc """

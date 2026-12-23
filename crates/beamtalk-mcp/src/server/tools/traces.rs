@@ -56,7 +56,7 @@ impl BeamtalkMcp {
         tracing::debug!(tool = "supervision_tree", scope, "tool invoked");
         // The `process-tree` / `process-tree-system` operations (BT-5728), the
         // ones LiveView sends, so the structured node data is identical across
-        // surfaces. `system` is the privileged whole-node view (an `execute`
+        // surfaces. `system` is the privileged whole-node view (a `change`
         // op); `default` is the runtime-plumbing-filtered Read view (ADR 0091).
         let response = self
             .client

@@ -26,9 +26,9 @@ mod source_queries;
 
 pub(crate) use categorize::handle_categorize_methods;
 pub(crate) use class_span::{
-    handle_build_class_module_index_in_source, handle_class_state_field_defaults,
-    handle_parse_errors, handle_resolve_class_span, handle_resolve_method_insertion,
-    handle_scan_source_dependencies,
+    handle_build_class_module_index_in_source, handle_class_definition_source,
+    handle_class_of_definition_only, handle_parse_errors, handle_replace_class_definition,
+    handle_resolve_class_span, handle_resolve_method_insertion, handle_scan_source_dependencies,
 };
 pub(crate) use compile::handle_compile;
 pub(crate) use compile_method::{handle_compile_method, handle_complete_method_source};
@@ -38,8 +38,8 @@ pub(crate) use diagnostics_and_version::{handle_diagnostics, handle_version};
 pub(crate) use expression::{handle_compile_expression, handle_compile_expression_trace};
 pub(crate) use method_span::{
     handle_find_class_reference_spans, handle_find_definition_selector_spans,
-    handle_find_selector_send_spans, handle_reindent_method_source, handle_reshape_method_source,
-    handle_resolve_method_span,
+    handle_find_selector_send_spans, handle_is_method_of_source, handle_reindent_method_source,
+    handle_reshape_method_source, handle_resolve_method_span,
 };
 pub(crate) use min_beamtalk::handle_check_min_beamtalk;
 pub(crate) use module_name::handle_module_name_for_path;

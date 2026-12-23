@@ -36,7 +36,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               # git panel results, so a test can exercise the post-save refresh
               # gate and the async git load without a real workspace node.
               autoflush: false,
-              project: %{name: "demo", loaded: true},
+              project: nil,
               # BT-5204: the opts of the most recent `flush/1`, so a test can
               # assert the scope and confirmation the caller sent.
               last_flush_opts: nil,

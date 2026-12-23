@@ -1447,42 +1447,14 @@ defmodule BtAttach.WorkspaceRpcTest do
       assert {:ok, [%{selector: "(class)", side: nil}], false} = Workspace.change_history()
     end
 
-    test "change_history/0 reports a cut that kept only pending entries (BT-5791)" do
+    test "change_history/0 says when a pending entry may be missing (BT-5791)" do
       entry = %{"className" => "Counter", "selector" => "inc", "active" => true}
 
-      mock_rpc(
-        decode_ok(
-          {:beamtalk_repl_ops, :request},
-          {:value, %{"entries" => [entry], "truncated" => true}}
-        )
-      )
-
-      assert {:ok, [%{class: "Counter"}], true} = Workspace.change_history()
-    end
-
-    test "change_history/0 ignores a cut that kept a flushed entry: every pending one is there" do
-      pending = %{"className" => "Counter", "selector" => "inc", "active" => true}
-      flushed = %{"className" => "Counter", "selector" => "old", "active" => false}
-
-      mock_rpc(
-        decode_ok(
-          {:beamtalk_repl_ops, :request},
-          {:value, %{"entries" => [flushed, pending], "truncated" => true}}
-        )
-      )
-
-      assert {:ok, [%{selector: "inc"}], false} = Workspace.change_history()
-    end
-
-    test "change_history/0 ignores an empty cut reply" do
-      mock_rpc(
-        decode_ok(
-          {:beamtalk_repl_ops, :request},
-          {:value, %{"entries" => [], "truncated" => true}}
-        )
-      )
-
-      assert {:ok, [], false} = Workspace.change_history()
+      for cut <- [true, false] do
+        reply = %{"entries" => [entry], "truncated" => true, "pending_truncated" => cut}
+        mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:value, reply}))
+        assert {:ok, [%{class: "Counter"}], ^cut} = Workspace.change_history()
+      end
     end
 
     test "change_history/0 surfaces a badrpc as unreachable" do
@@ -1724,7 +1696,7 @@ defmodule BtAttach.WorkspaceRpcTest do
       "node" => "workspace@host",
       "workspace_id" => "ws-1",
       "settings" => %{"autoflush" => true},
-      "project" => %{"name" => "bank", "loaded" => false}
+      "project" => %{"name" => "bank"}
     }
 
     test "info/0 dispatches `info` and keeps the version report's atom keys" do
@@ -1749,13 +1721,13 @@ defmodule BtAttach.WorkspaceRpcTest do
                node: "workspace@host",
                workspace_id: "ws-1",
                settings: %{autoflush: true},
-               project: %{name: "bank", loaded: false}
+               project: %{name: "bank"}
              }
     end
 
     test "project/0 answers the project, or nil when there is none or it cannot be told" do
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:value, @info}))
-      assert Workspace.project() == %{name: "bank", loaded: false}
+      assert Workspace.project() == %{name: "bank"}
 
       for reply <- [
             {:value, %{@info | "project" => nil}},

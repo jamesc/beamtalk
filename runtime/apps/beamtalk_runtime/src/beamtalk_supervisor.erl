@@ -1376,8 +1376,9 @@ dynamicChildren(Self) ->
 Return the running child object for the given class, or nil.
 
 Called from `which: aClass` on Supervisor instances.
-ClassArg is a class object {'$beamtalk_class', 'ClassName', ClassPid}; its
-module comes from the class row (`beamtalk_class_object:module/1`).
+ClassArg is a class object `{'$beamtalk_class', 'ClassName'}`; its module comes from the class
+row (`beamtalk_refactor_support:argument_class/1`, which raises `class_not_found` when no class
+has the name).
 Matches by child module (position 4 in which_children tuples) rather than child id
 so that custom ids set via `withId:` in SupervisionSpec still resolve correctly.
 
@@ -1395,9 +1396,8 @@ dead.
 whichChild(Self, ClassArg) ->
     SupPid = element(4, Self),
     ClassName = element(2, Self),
-    ChildModule = beamtalk_class_object:module(ClassArg),
-    ChildClass = beamtalk_class_object:current_name(ClassArg),
     with_live_supervisor(Self, 'which:', fun() ->
+        {ChildClass, ChildModule} = beamtalk_refactor_support:argument_class(ClassArg),
         case
             beamtalk_supervisor_children:children_for_module(
                 supervisor:which_children(SupPid), ChildModule
@@ -1469,7 +1469,7 @@ terminateChild(Self, Arg) ->
         case beamtalk_class_object:is_class(Arg) of
             true ->
                 %% Supervisor case: resolve the child id by module (BT-3966).
-                ChildModule = beamtalk_class_object:module(Arg),
+                {_ChildClass, ChildModule} = beamtalk_refactor_support:argument_class(Arg),
                 case
                     beamtalk_supervisor_children:children_for_module(
                         supervisor:which_children(SupPid), ChildModule

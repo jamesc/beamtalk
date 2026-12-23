@@ -1,13 +1,12 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// BT-4295: a class literal looks its class up by the compile-time registered
-// name (one `erlang:whereis/1`, no per-use `binary_to_atom`), and an `on:do:`
-// filter that is a class literal is passed by name, building no class
-// object. Neither may change what the program observes: a class literal is
-// still the class object a dynamic reference answers, a literal filter
+// BT-6713: a class literal is the class object itself, a constant, and is
+// equal to the object a dynamic reference answers. Naming a class that is not
+// there is no error by itself; what needs the class raises `class_not_found`.
+// BT-4295: an `on:do:` filter that is a class literal is passed by name. It
 // catches exactly what the same class held in a variable catches, and a
-// missing class still raises `class_not_found`.
+// missing filter class raises when the `on:do:` is reached.
 //
 // Fixtures: stdlib/test/fixtures/my_custom_error.bt
 
@@ -49,6 +48,27 @@ TestCase subclass: Bt4295ClassReferenceTest
     @expect unresolved_class
     self should: [[1] on: BT4295NoSuchClass do: [:e | 0]] raise: #class_not_found
 
-  testMissingClassLiteralRaisesClassNotFound =>
+  testMetaclassLiteralIsTheMetaclassObject =>
+    self assert: Integer class equals: 3 class class
+    self assert: Integer class == Integer equals: false
+
+  testMissingClassLiteralIsAValue =>
     @expect unresolved_class
-    self should: [BT4295NoSuchClass] raise: #class_not_found
+    missing := BT4295NoSuchClass
+    @expect unresolved_class
+    self assert: missing equals: BT4295NoSuchClass
+    @expect unresolved_class
+    self assert: missing class equals: BT4295NoSuchClass class
+    self deny: missing == Integer
+
+  testAMissingClassRaisesWhereItIsNeeded =>
+    @expect unresolved_class
+    self should: [BT4295NoSuchClass name] raise: #class_not_found
+    @expect unresolved_class
+    self should: [BT4295NoSuchClass class name] raise: #class_not_found
+    @expect unresolved_class
+    self should: [3 isKindOf: BT4295NoSuchClass] raise: #class_not_found
+    @expect unresolved_class
+    self should: [Integer inheritsFrom: BT4295NoSuchClass] raise: #class_not_found
+    @expect unresolved_class
+    self should: [Integer includesBehaviour: BT4295NoSuchClass class] raise: #class_not_found

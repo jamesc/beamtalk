@@ -273,8 +273,7 @@ nlr_across_nodes(PeerNode) ->
             end,
         %% BT-3582: `dispatch_user_method/4` now carries an `?IS_NLR`
         %% relay clause ahead of its catch-all (mirroring
-        %% `beamtalk_class_dispatch.erl`'s `class_send_dispatch/3` /
-        %% `metaclass_send_dispatch/4`), and `sync_send/3,4` re-throws the
+        %% `beamtalk_class_dispatch.erl`'s `class_reply/1`), and `sync_send/3,4` re-throws the
         %% relayed `{error, Nlr}` reply on the caller side — so the NLR
         %% tuple now unwinds back to the defining method's own catch frame
         %% exactly as it would without the process hop, instead of

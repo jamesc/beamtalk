@@ -32,7 +32,7 @@ without) and three selectors. Collisions are where the bugs are.
 | `exhaust/1` | kills a backed class, waiting for each restart, until a kill is not restarted: the restart limit is spent and the class is **down** (BT-6442) |
 | `recover/1` | `beamtalk_class_registry:recover_class/1`: `ok`, `not_registered`, or `down` |
 | `lookup/1`, `responds/2`, `method_at/2` | readers that take the class **name** and resolve it themselves (`ensure_class/1`, `classCanUnderstandFromName/2`, `>>`): one command each |
-| `rename/2` | `beamtalk_object_class:rename/2`: the class at one name takes another; the old name then answers `undefined`, and a held class object follows the move (BT-6486) |
+| `rename/2` | `beamtalk_object_class:rename/2`: the class at one name takes another; the old name then answers `undefined`, a held class object fails as the old name does, and a read already under way follows the move (BT-6486, BT-6712) |
 | `resolve/1`, then `class_methods/1`, `class_local_methods/1`, `class_includes/2` | readers that take a class **object**, which stands for its name: resolve, then use, with a kill or removal allowed between the two (BT-6432) |
 | `send/3` | a message sent to the class by the normal dispatch path, `dynamic` (`beamtalk_message_dispatch:send/3`) or `static` (a compiled class-literal send: the static-call map, else `static_call_target/4`, else dynamic); BT-6441 |
 | `send_held/2`, `construct_held/1` | a message, and a constructor, sent to a class object from an earlier `resolve`, with a kill, removal, redefinition or rename allowed between the two: answered by the class that has the object's name now, also after a rename (ADR 0167 §2, BT-6712) |

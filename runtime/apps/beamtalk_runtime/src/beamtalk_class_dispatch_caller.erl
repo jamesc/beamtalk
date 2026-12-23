@@ -34,7 +34,7 @@ used to guarantee is kept here:
 
 -include("beamtalk.hrl").
 
--export([spawn_actor/4, run_tests/5, construct/5]).
+-export([spawn_actor/4, run_tests/5, construct/5, started_live_class/3]).
 
 %% The reply tag `[alias | Alias]` is OTP's own improper list.
 -dialyzer({no_improper_lists, run_loaded_tests/3}).
@@ -90,6 +90,10 @@ start_actor(#send{selector = Selector} = Send) ->
 %% The name of the class, once it is published.
 -spec started_class(#send{}) -> atom().
 started_class(#send{class_pid = ClassPid, selector = Selector, wait = Wait}) ->
+    started_class(ClassPid, Selector, Wait).
+
+-spec started_class(pid(), beamtalk_class_dispatch:selector(), timeout()) -> atom().
+started_class(ClassPid, Selector, Wait) ->
     case beamtalk_class_dispatch:started_class_name(ClassPid, Selector, Wait) of
         {ok, ClassName} ->
             ClassName;
@@ -114,8 +118,7 @@ settled_generation(ClassName, Selector) ->
         true ->
             %% Read again: this one counts the running removal.
             Running = beamtalk_class_removal:generation(ClassName),
-            ok = beamtalk_class_dispatch:await_removal(ClassName),
-            ok = require_class(ClassName, Running - 1, Selector),
+            ok = beamtalk_class_dispatch:require_not_removed(ClassName, Running - 1, Selector),
             Running
     end.
 
@@ -146,9 +149,8 @@ start_loaded_actor(ClassName, {Module, IsAbstract}, Generation, Send) ->
     end),
     case beamtalk_class_removal:changed_since(ClassName, Generation) of
         true ->
-            ok = beamtalk_class_dispatch:await_removal(ClassName),
             try
-                ok = require_class(ClassName, Generation, Selector),
+                ok = beamtalk_class_dispatch:require_not_removed(ClassName, Generation, Selector),
                 Result
             catch
                 Class:Reason:Stack ->
@@ -172,18 +174,6 @@ start_loaded_actor(ClassName, {Module, IsAbstract}, Generation, Send) ->
 module_gone({error, undef}, _Module) -> true;
 module_gone({error, {undef, [{Module, init, _, _} | _]}}, Module) -> true;
 module_gone(_Result, _Module) -> false.
-
-%% Raise `class_not_found` when a removal has taken `ClassName` since `Generation`, or is
-%% still taking it (this process cannot wait for it, or stopped waiting).
--spec require_class(atom(), integer(), beamtalk_class_dispatch:selector()) -> ok.
-require_class(ClassName, Generation, Selector) ->
-    case
-        beamtalk_class_removal:removed_since(ClassName, Generation) orelse
-            beamtalk_class_removal:in_progress(ClassName)
-    of
-        true -> beamtalk_class_dispatch:raise_class_gone(ClassName, Selector);
-        false -> ok
-    end.
 
 -spec stop_started({ok, #beamtalk_object{}} | {error, term()}) -> ok.
 stop_started({ok, #beamtalk_object{pid = Pid}}) ->
@@ -506,6 +496,18 @@ new_send(ClassPid, Selector, Args, Timeout, Wait) ->
 remaining(infinity) -> infinity;
 remaining(Deadline) -> max(0, Deadline - erlang:monotonic_time(millisecond)).
 
+-doc """
+The class at `ClassPid` with its name, for a send that asks the class's row before it runs
+anything (`beamtalk_class_dispatch:metaclass_object_send/3`). A class that is down is
+restarted, and one that is starting is waited for, up to `Wait`. Raises as a class send does
+when there is no such class.
+""".
+-spec started_live_class(pid(), beamtalk_class_dispatch:selector(), timeout()) ->
+    {pid(), atom()}.
+started_live_class(ClassPid0, Selector, Wait) ->
+    ClassPid = live_class(ClassPid0, Selector),
+    {ClassPid, started_class(ClassPid, Selector, Wait)}.
+
 %% The class's process, restarted when it is down. Only this check runs under the crash
 %% recovery, which makes its action twice: a start must be made once.
 -spec live_class(pid(), beamtalk_class_dispatch:selector()) -> pid().
@@ -566,7 +568,7 @@ class_facts(ClassName) ->
 
 -spec raise_gone(atom(), beamtalk_class_dispatch:selector()) -> no_return().
 raise_gone(ClassName, Selector) ->
-    ok = beamtalk_class_dispatch:await_removal(ClassName),
+    _ = beamtalk_class_registry:await_removal(ClassName),
     beamtalk_class_dispatch:raise_class_gone(ClassName, Selector).
 
 -spec raise_timeout(atom(), #send{}) -> no_return().

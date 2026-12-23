@@ -1391,12 +1391,7 @@ flush_kinds_by_class_entry_kind(#{proj_dir := ProjDir}) ->
 %% This test constructs a synthetic flushable entry directly (bypassing the
 %% loader) so the flush layer's own `'class-def'` handling has focused
 %% coverage independent of `beamtalk_repl_loader`'s classification logic.
-%% `beamtalk_repl_loader_changelog_entries:add_class_def_flushability/2` now also produces a
-%% real `flushable: true` `'class-def'` entry end-to-end (once the
-%% `:def` tab's resubmitted skeleton became round-trip-safe — see that
-%% function's doc) — exercised through the loader in
-%% `beamtalk_repl_loader_tests.erl`'s
-%% `t_load_class_module_redefinition_sealed_typed_round_trips/1`.
+%% The real entries are covered by `beamtalk_repl_loader_redefine_tests`.
 flush_kinds_by_class_def_entry_kind(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
     Original = <<"/// Doc.\nObject subclass: Counter\n  state: value = 0\n">>,

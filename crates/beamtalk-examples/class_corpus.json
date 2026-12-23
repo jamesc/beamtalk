@@ -1156,7 +1156,7 @@
       {
         "selector": "inheritsFrom:",
         "signature": "inheritsFrom: aClass",
-        "doc": "Test whether the receiver strictly inherits from aClass (self not included).\n\nPure Beamtalk — delegates to allSuperclasses.\n\n## Examples\n```beamtalk\nCounter inheritsFrom: Actor    // => true\nCounter inheritsFrom: Counter  // => false\n```"
+        "doc": "Test whether the receiver strictly inherits from aClass (self not included).\n\nRaises `class_not_found` when aClass names a class that was removed or\nrenamed.\n\n## Examples\n```beamtalk\nCounter inheritsFrom: Actor    // => true\nCounter inheritsFrom: Counter  // => false\n```"
       },
       {
         "selector": "includesBehaviour:",
@@ -1972,7 +1972,7 @@
       {
         "selector": "isClassDef",
         "signature": "isClassDef",
-        "doc": "Whether this entry redefined an *existing* class's whole definition\n(kind `#'class-def'`, no selector — the cockpit `:def` tab's \"Compile\"\naction against an already-loaded class, ADR 0082 extension, BT-3248)."
+        "doc": "Whether this entry changed the definition of an *existing* class (kind\n`#'class-def'`, no selector): its header and fields, or the whole class when\nit has no file or the new text also defined methods (ADR 0082)."
       },
       {
         "selector": "isRemoveMethod",
@@ -2061,7 +2061,7 @@
       {
         "selector": "revert:",
         "signature": "revert: anEntry",
-        "doc": "Undo the change `anEntry` records, in the running system (ADR 0082).\n\n`anEntry` is a ChangeEntry obtained from `do:` / `select:`. It names the\ntarget; what is undone is the most recent active change to that target:\n  - a changed or removed method: its prior body is re-installed, as a\n    durable patch with a ChangeEntry of its own\n  - an added method: the method is removed and its pending entries are\n    retired, so a later `Workspace flush` does not write it; the class\n    must have a source file, or be a new class that is waiting for its\n    first flush, to tell that the method was added\n  - a `#'class-def'` redefinition: the class gets the source back that it\n    had before it was first redefined, with its methods\n  - a `#'new-class'` creation: the class is removed (ADR 0113)\n  - a `#'remove-class'` removal: the class is re-installed (ADR 0113)\n  - a `#'rename-class'` or `#'rename-method'`: every rewritten site is\n    restored (ADR 0114)\n\nUndo goes back to what was last saved, not to the previous edit: undoing a\n`tryCompile:source:` made over an unflushed `compile:source:` undoes both,\nand undoing one redefinition of a class undoes them all.\n\nOnly re-installing a method's prior body emits a new ChangeEntry. The\noriginal entry stays in `allEntries`, so the audit history is intact.\n\nRaises a structured error when the target has no active entry (a flushed\nchange is undone with git), when the prior source cannot be recovered or no\nlonger compiles, when a removed or renamed class's source has changed since,\nwhen methods edited after a class was redefined would be lost (it names\nthem; undo those first), when a method undone after a class was redefined\nwould come back, and in a release.\n\nReturns the class object, or `nil` when undoing a `#'new-class'` creation.\n\n## Examples\n```beamtalk\nWorkspace changes do: [:e | e isAgent ifTrue: [Workspace changes revert: e]]\n```"
+        "doc": "Undo the change `anEntry` records, in the running system (ADR 0082).\n\n`anEntry` is a ChangeEntry obtained from `do:` / `select:`. It names the\ntarget; what is undone is the most recent active change to that target:\n  - a changed or removed method: its prior body is re-installed, as a\n    durable patch with a ChangeEntry of its own\n  - an added method: the method is removed and its pending entries are\n    retired, so a later `Workspace flush` does not write it; the class\n    must have a source file, or be a new class that is waiting for its\n    first flush, to tell that the method was added\n  - a `#'new-class'` creation: the class is removed (ADR 0113)\n  - a `#'remove-class'` removal: the class is re-installed (ADR 0113)\n  - a `#'rename-class'` or `#'rename-method'`: every rewritten site is\n    restored (ADR 0114)\n  - a `#'class-def'` change of the header and fields of a class that has a\n    file: the old ones are put back, and the methods stay\n  - a `#'class-def'` text that replaced a whole class: the class gets back\n    the source and the file it had before, with its methods\n\nUndo goes back to what was last saved, not to the previous edit: undoing a\n`tryCompile:source:` made over an unflushed `compile:source:` undoes both,\nand undoing a text that replaced a whole class undoes the later ones too.\n\nOnly re-installing a method's prior body emits a new ChangeEntry. The\noriginal entry stays in `allEntries`, so the audit history is intact.\n\nRaises a structured error when the target has no active entry (a flushed\nchange is undone with git), when the prior source cannot be recovered or no\nlonger compiles, when a removed or renamed class's source has changed since,\nwhen methods edited after a class was replaced would be lost (it names\nthem; undo those first), when a method undone after a class was replaced\nwould come back, and in a release.\n\nReturns the class object, or `nil` when undoing a `#'new-class'` creation.\n\n## Examples\n```beamtalk\nWorkspace changes do: [:e | e isAgent ifTrue: [Workspace changes revert: e]]\n```"
       },
       {
         "selector": "revertAll:",
@@ -3329,7 +3329,7 @@
       {
         "selector": "args",
         "signature": "args",
-        "doc": "The start args this pool was started with: `nil` for `supervise`.\n\nOTP restarts replay the same args. Readable from the configuration\nmethods (inside `init`) and from outside; raises with kind\n`#stale_handle` when the pool is no longer running, and `#node_down`\nwhen a remote pool's node cannot be reached."
+        "doc": "The start args this pool was started with: `nil` for `supervise`.\n\nOTP restarts replay the same args. Readable from the configuration\nmethods (inside `init`) and from outside; raises with kind\n`#stale_handle` when the pool is no longer running, and `#node_down`\nwhen a remote pool's node cannot be reached, or `#resource_error` when\nthat node is at its process limit."
       },
       {
         "selector": "initialize",
@@ -3369,7 +3369,7 @@
       {
         "selector": "isAlive",
         "signature": "isAlive",
-        "doc": "Is this supervisor running?\n\nA supervisor on another node is asked through its node (as an actor\nis), and raises `#node_down` when that node cannot answer. Sealed, like\n`stop` (BT-3984): the runtime answers both without a method lookup.\n\nWARNING: check-then-act is racy; the supervisor can stop right after."
+        "doc": "Is this supervisor running?\n\nA supervisor on another node is asked through its node (as an actor\nis), and raises `#node_down` when that node cannot answer, or\n`#resource_error` when it is at its process limit. Sealed, like `stop`\n(BT-3984): the runtime answers both without a method lookup.\n\nWARNING: check-then-act is racy; the supervisor can stop right after."
       },
       {
         "selector": "stop",
@@ -5499,7 +5499,7 @@
       {
         "selector": "logLevel:",
         "signature": "logLevel: level",
-        "doc": "Set the OTP primary log level. Accepts every value `logLevel` can return\n(including `#all`/`#none`), so `Logger logLevel: Logger logLevel` is a no-op.\n\n## Examples\n```beamtalk\nLogger logLevel: #debug\n```",
+        "doc": "Set the OTP primary log level and that of the node's log. Accepts every\nvalue `logLevel` can return (including `#all`/`#none`).\n\nA program's log on stderr starts at `#warning`, above the `#notice` that\n`logLevel` answers. After `Logger logLevel: Logger logLevel` it shows\nnotices too.\n\n## Examples\n```beamtalk\nLogger logLevel: #debug\n```",
         "class_side": true
       },
       {
@@ -8443,7 +8443,7 @@
       {
         "selector": "args",
         "signature": "args",
-        "doc": "The start args this supervisor was started with: `nil` for `supervise`.\n\nOTP restarts replay the same args, so a restarted supervisor recomputes\nthe same configuration. Readable from the configuration methods (inside\n`init`) and from outside; raises with kind `#stale_handle` when the\nsupervisor is no longer running, and `#node_down` when a remote\nsupervisor's node cannot be reached."
+        "doc": "The start args this supervisor was started with: `nil` for `supervise`.\n\nOTP restarts replay the same args, so a restarted supervisor recomputes\nthe same configuration. Readable from the configuration methods (inside\n`init`) and from outside; raises with kind `#stale_handle` when the\nsupervisor is no longer running, and `#node_down` when a remote\nsupervisor's node cannot be reached, or `#resource_error` when that node\nis at its process limit."
       },
       {
         "selector": "initialize",
@@ -8498,7 +8498,7 @@
       {
         "selector": "isAlive",
         "signature": "isAlive",
-        "doc": "Is this supervisor running?\n\nA supervisor on another node is asked through its node (as an actor\nis), and raises `#node_down` when that node cannot answer. Sealed, like\n`stop` (BT-3984): the runtime answers both without a method lookup.\n\nWARNING: check-then-act is racy; the supervisor can stop right after."
+        "doc": "Is this supervisor running?\n\nA supervisor on another node is asked through its node (as an actor\nis), and raises `#node_down` when that node cannot answer, or\n`#resource_error` when it is at its process limit. Sealed, like `stop`\n(BT-3984): the runtime answers both without a method lookup.\n\nWARNING: check-then-act is racy; the supervisor can stop right after."
       },
       {
         "selector": "stop",

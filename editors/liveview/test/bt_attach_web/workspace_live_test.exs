@@ -54,7 +54,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
       })
     end
 
-    test "the execute UI (eval form) is hidden for an Observer", %{conn: conn} do
+    test "the owner UI (eval form) is hidden for an Observer", %{conn: conn} do
       {:ok, _view, html} = live(observer_conn(conn), "/")
       assert html =~ "read-only (Observer)"
       refute html =~ ~s(phx-submit="eval")
@@ -91,7 +91,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     end
 
     test "the New Class affordance is hidden for an Observer (BT-2293)", %{conn: conn} do
-      # `new_class` is an :execute op, so the System Browser's "New Class"
+      # `new_class` is a :change op, so the System Browser's "New Class"
       # affordance is owner-gated in the template (same as the eval form) — an
       # Observer must see neither the ＋ toggle nor the modal it opens.
       {:ok, _view, html} = live(observer_conn(conn), "/")
@@ -114,7 +114,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
       listed = render_async(view, 30_000)
       refute listed =~ "Not authorized"
 
-      # Running (`run_tests`) is :execute — the Run controls are owner-gated away,
+      # Running (`run_tests`) is :change — the Run controls are owner-gated away,
       # and a crafted run event is refused by RBAC (BT-2421), not crashed. BT-2597:
       # the run dispatches off-socket (`start_async`), so the RBAC refusal lands
       # via `handle_async` — await it with `render_async/2` before asserting.

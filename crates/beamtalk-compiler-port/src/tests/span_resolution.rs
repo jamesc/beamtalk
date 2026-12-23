@@ -374,6 +374,109 @@ fn resolve_method_insertion_answers_an_offset() {
 }
 
 #[test]
+fn class_definition_source_answers_the_text_and_the_defaults() {
+    let request = |class: &str| {
+        Map::from([
+            (atom("command"), atom("class_definition_source")),
+            (
+                atom("source"),
+                binary("Value subclass: A\n  field: x = #()\n  field: y\n\n  one => 1\n"),
+            ),
+            (atom("class_name"), binary(class)),
+        ])
+    };
+    let Term::Map(ref m) = handle_class_definition_source(&request("A")) else {
+        panic!("Expected map response");
+    };
+    assert_eq!(
+        map_get(m, "definition").and_then(term_to_string).as_deref(),
+        Some("Value subclass: A\n  field: x = #()\n  field: y")
+    );
+    let field = |name: &str, default| Term::from(eetf::Tuple::from(vec![binary(name), default]));
+    assert_eq!(
+        map_get(m, "fields"),
+        Some(&Term::from(eetf::List::from(vec![
+            field("x", binary("#()")),
+            field("y", atom("none")),
+        ])))
+    );
+    let Term::Map(ref m) = handle_class_definition_source(&request("B")) else {
+        panic!("Expected map response");
+    };
+    assert_eq!(map_get(m, "reason"), Some(&atom("class_not_found")));
+}
+
+#[test]
+fn replace_class_definition_answers_the_merged_source() {
+    let request = |class: &str| {
+        Map::from([
+            (
+                atom("source"),
+                binary("internal Value subclass: A\n  field: x = 1\n\n  one => 1\n"),
+            ),
+            (atom("class_name"), binary(class)),
+            (atom("definition"), binary("Value subclass: A\n  field: x")),
+        ])
+    };
+    let Term::Map(ref m) = handle_replace_class_definition(&request("A")) else {
+        panic!("Expected map response");
+    };
+    let text = |key: &str| map_get(m, key).and_then(term_to_string);
+    assert_eq!(
+        text("merged").as_deref(),
+        Some("Value subclass: A\n  field: x\n\n  one => 1\n")
+    );
+    assert_eq!(
+        text("prev_source").as_deref(),
+        Some("internal Value subclass: A\n  field: x = 1\n")
+    );
+    assert_eq!(
+        text("replacement").as_deref(),
+        Some("Value subclass: A\n  field: x\n")
+    );
+    assert_eq!(map_get(m, "state_below_a_method"), Some(&atom("false")));
+    assert_eq!(
+        map_get(m, "missing").and_then(term_to_string_list),
+        Some(vec![
+            "internal".to_string(),
+            "default value of x".to_string()
+        ])
+    );
+    let Term::Map(ref m) = handle_replace_class_definition(&request("B")) else {
+        panic!("Expected map response");
+    };
+    assert_eq!(map_get(m, "reason"), Some(&atom("class_not_found")));
+}
+
+#[test]
+fn is_method_of_source_answers_a_boolean() {
+    let request = |selector: &str, text: &str| {
+        Map::from([
+            (atom("command"), atom("is_method_of_source")),
+            (
+                atom("source"),
+                binary("Value subclass: A\n  one =>\n    1\n"),
+            ),
+            (atom("class_name"), binary("A")),
+            (atom("selector"), binary(selector)),
+            (atom("method_source"), binary(text)),
+        ])
+    };
+    let Term::Map(ref m) = handle_is_method_of_source(&request("one", "one => 1")) else {
+        panic!("Expected map response");
+    };
+    assert_eq!(map_get(m, "same"), Some(&atom("true")));
+    let Term::Map(ref m) = handle_is_method_of_source(&request("one", "one => 2")) else {
+        panic!("Expected map response");
+    };
+    assert_eq!(map_get(m, "same"), Some(&atom("false")));
+    let Term::Map(ref m) = handle_is_method_of_source(&request("two", "two => 2")) else {
+        panic!("Expected map response");
+    };
+    assert_eq!(map_get(m, "reason"), Some(&atom("selector_not_found")));
+}
+
+#[test]
 fn parse_errors_finds_a_method_outside_its_class() {
     let errors = |source: &str| {
         let request = Map::from([

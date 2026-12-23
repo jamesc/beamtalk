@@ -15,6 +15,7 @@ use crate::core_erlang::{CodeGenError, CoreErlangGenerator, Result};
 use super::ClassSendArgs;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
+use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Expression, MessageSelector};
 
@@ -100,7 +101,7 @@ impl CoreErlangGenerator {
                     arguments.len(),
                 )
             } else {
-                self.generate_class_send_fallback(class_name, &raw, args_doc.clone())
+                self.class_send_call_doc(class_name, &raw, args_doc.clone())
             };
 
         let lookup_binding = docvec![
@@ -148,7 +149,7 @@ impl CoreErlangGenerator {
     /// one `ClassHierarchy::is_direct_call_eligible` rule), the send compiles
     /// to the guarded direct call of [`Self::guarded_class_direct_call_doc`].
     /// Everything else, an inherited class method included, takes the dynamic
-    /// path (registered-name `whereis` + `class_send`), which itself runs a stateless
+    /// path ([`Self::class_send_call_doc`]), which itself runs a stateless
     /// class method in the caller (BT-4300). A send that resolves to one of
     /// `Exception`'s caller-safe signal primitives, own or inherited
     /// (`Error signal: m`), raises in the caller behind its own key instead
@@ -157,8 +158,7 @@ impl CoreErlangGenerator {
     /// # Generated Code (dynamic path)
     ///
     /// ```erlang
-    /// let ClassPid = call 'erlang':'whereis'('beamtalk_class_Tracing') in
-    /// call 'beamtalk_object_class':'class_send'(ClassPid, 'setContext:', [Ctx])
+    /// call 'beamtalk_object_class':'class_send'('Tracing', 'setContext:', [Ctx])
     /// ```
     ///
     /// `arguments` may be already bound ([`ClassSendArgs::Bound`]): the
@@ -213,23 +213,10 @@ impl CoreErlangGenerator {
             return Ok(self.close_prelude(&args_preamble, call_doc, "DirectCall"));
         }
 
-        // Fallback: gen_server dispatch via class_send
-        // Hash long selector atoms (e.g. keyword constructors with many
-        // fields) to stay within Erlang's 255-char atom limit.
-        // Hoist the arguments' preludes ahead of the call.
-        let selector_atom = crate::core_erlang::selector_mangler::safe_atom_name(&raw_selector);
-        let class_pid_var = self.fresh_var("ClassPid");
+        // Fallback: the runtime's class_send. Hoist the arguments' preludes
+        // ahead of the call.
         let (args_preamble, args_doc) = self.thread_class_send_args(arguments)?;
-
-        let call_doc = docvec![
-            "let ",
-            leaf::var(class_pid_var.clone()),
-            " = ",
-            self.registered_class_pid_or_name_doc(class_name),
-            " in ",
-            self.class_send_call_doc(&class_pid_var, selector_atom, args_doc),
-        ];
-
+        let call_doc = self.class_send_call_doc(class_name, &raw_selector, args_doc);
         Ok(self.close_prelude(&args_preamble, call_doc, "ClassCall"))
     }
 
@@ -248,9 +235,7 @@ impl CoreErlangGenerator {
     ///           {'bt@point', 'class_origin', 'Point class'}, 'Point', 'origin', 1)
     ///   end
     /// in case StaticSelf of
-    ///   <'false'> when 'true' ->
-    ///     let ClassPid = call 'erlang':'whereis'('beamtalk_class_Point') in
-    ///     call 'beamtalk_object_class':'class_send'(ClassPid, 'origin', [])
+    ///   <'false'> when 'true' -> call 'beamtalk_object_class':'class_send'('Point', 'origin', [])
     ///   <_> when 'true' -> call 'bt@point':'class_origin'(StaticSelf)
     /// end
     /// ```
@@ -447,9 +432,7 @@ impl CoreErlangGenerator {
     ///           {'bt@point', 'new', 'Point class'}, 'Point', 'new', 0)
     ///   end
     /// in case StaticSelf of
-    ///   <'false'> when 'true' ->
-    ///     let ClassPid = call 'erlang':'whereis'('beamtalk_class_Point') in
-    ///     call 'beamtalk_object_class':'class_send'(ClassPid, 'new', [])
+    ///   <'false'> when 'true' -> call 'beamtalk_object_class':'class_send'('Point', 'new', [])
     ///   <_> when 'true' -> call 'bt@point':'new'()
     /// end
     /// ```
@@ -590,7 +573,7 @@ impl CoreErlangGenerator {
     ) -> Document<'static> {
         let static_ref_var = self.fresh_temp_var("StaticRef");
         let selector_atom = crate::core_erlang::selector_mangler::safe_atom_name(raw_selector);
-        let fallback = self.generate_class_send_fallback(class_name, raw_selector, args_doc);
+        let fallback = self.class_send_call_doc(class_name, raw_selector, args_doc);
         // BT-4442: the class's one static call key (`util::static_calls_key`).
         let class_key_doc = leaf::atom(crate::core_erlang::util::static_calls_key(class_name));
         docvec![
@@ -658,51 +641,37 @@ impl CoreErlangGenerator {
         Some((module, primitive))
     }
 
-    /// Generates the `gen_server` `class_send` fallback for binding-aware dispatch.
+    /// `call 'beamtalk_object_class':'class_send'('Foo', Selector, [Args])`: the
+    /// send to the class literal `class_name` that no direct call answers.
     ///
-    /// Used when a class method is not eligible for direct call optimization.
-    fn generate_class_send_fallback(
-        &mut self,
-        class_name: &str,
-        raw_selector: &str,
-        args_doc: Document<'static>,
-    ) -> Document<'static> {
-        let class_selector = crate::core_erlang::selector_mangler::safe_atom_name(raw_selector);
-        let class_pid_var = self.fresh_var("ClassPid");
-        docvec![
-            "let ",
-            leaf::var(class_pid_var.clone()),
-            " = ",
-            self.registered_class_pid_or_name_doc(class_name),
-            " in ",
-            self.class_send_call_doc(&class_pid_var, class_selector, args_doc),
-        ]
-    }
-
-    /// Builds the shared `call
-    /// 'beamtalk_object_class':'class_send'(ClassPid, Selector, [Args])`
-    /// fragment — the runtime `gen_server` dispatch every class-send fallback
-    /// eventually reaches, once a live `ClassPid` is in hand.
+    /// The receiver is the class's name, which is all its class object holds
+    /// (ADR 0167 §2): the runtime finds the class, restarts one that crashed,
+    /// and raises `class_not_found` when no class has the name, exactly as for
+    /// a class held in a variable (`beamtalk_class_dispatch:class_object_send/4`).
     ///
-    /// BT-4366: every caller nests this call inside a `let` (the `ClassPid`
-    /// binding) or `case` (the direct-call guard), where the send's
+    /// Selector atoms too long for Erlang (e.g. keyword constructors with many
+    /// fields) are hashed.
+    ///
+    /// BT-4366: every caller nests this call inside a `let` (an argument
+    /// prelude) or `case` (the direct-call guard), where the send's
     /// whole-document line annotation never reaches the call node — so the
     /// node carries the line itself.
     fn class_send_call_doc(
         &self,
-        class_pid_var: &str,
-        selector_atom: String,
+        class_name: &str,
+        raw_selector: &str,
         args_doc: Document<'static>,
     ) -> Document<'static> {
-        self.annotate_current_send_call(docvec![
-            "call 'beamtalk_object_class':'class_send'(",
-            leaf::var(class_pid_var.to_string()),
-            ", ",
-            leaf::atom(selector_atom),
-            ", [",
-            args_doc,
-            "])"
-        ])
+        let selector_atom = crate::core_erlang::selector_mangler::safe_atom_name(raw_selector);
+        self.annotate_current_send_call(form::call(
+            "beamtalk_object_class",
+            "class_send",
+            [
+                leaf::atom(class_name.to_string()),
+                leaf::atom(selector_atom),
+                docvec!["[", args_doc, "]"],
+            ],
+        ))
     }
 
     /// The `direct_call_eligible` entry a send to the class *reference*
