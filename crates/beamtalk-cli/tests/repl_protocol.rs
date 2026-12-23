@@ -2092,9 +2092,7 @@ Supervisor subclass: E2EOtpRootSup\n\
     assert!(ebin_dir.exists(), "ebin dir not created by build");
 
     // Build a custom eval command that starts the OTP app and then prints
-    // the running applications to stdout. We check stdout directly instead
-    // of evaluating through the REPL, because the REPL eval path requires
-    // the compiler port binary which isn't available in this isolated test.
+    // the running applications to stdout, which needs no REPL client.
     let prelude = repl_startup::startup_prelude(0, None, "info");
     let eval_cmd = format!(
         "{prelude}, \
@@ -2129,6 +2127,11 @@ Supervisor subclass: E2EOtpRootSup\n\
             .arg(E2E_COOKIE)
             .args(&pa_args)
             .current_dir(project_dir)
+            .env(
+                "BEAMTALK_COMPILER_PORT_BIN",
+                std::path::Path::new(env!("CARGO_BIN_EXE_beamtalk"))
+                    .with_file_name(beamtalk_cli::compiler_port::compiler_port_file_name()),
+            )
             .env("BEAMTALK_WORKSPACE", "e2e-otp-test")
             .env("BEAMTALK_NO_FILE_LOG", "1")
             .env("BEAMTALK_NO_FOREGROUND_PRUNE", "1")

@@ -668,7 +668,7 @@ mod tests {
     fn foreground_node_cookie_not_visible_in_ps() {
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
-        let env = &beamtalk_cli::env::Env::from_process();
+        let env = &crate::commands::test_support::node_env();
         let project = crate::commands::test_support::stable_project_dir();
         let config = crate::commands::workspace::WorkspaceConfig {
             port: 0,

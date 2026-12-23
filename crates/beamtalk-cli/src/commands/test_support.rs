@@ -60,6 +60,18 @@ pub(crate) fn run_git(dir: &Path, args: &[&str]) {
     );
 }
 
+/// The environment for a test that starts a workspace node. A workspace needs its
+/// compiler, which is one directory above the test binary; the CLI looks for it beside
+/// itself.
+pub(crate) fn node_env() -> beamtalk_cli::env::Env {
+    use beamtalk_cli::compiler_port::{COMPILER_PORT_BIN_ENV, compiler_port_in};
+
+    let test_exe = std::env::current_exe().unwrap();
+    let bin_dir = test_exe.parent().and_then(Path::parent).unwrap();
+    let compiler = compiler_port_in(bin_dir).expect("beamtalk-compiler-port is built");
+    beamtalk_cli::env::Env::from_process().with(COMPILER_PORT_BIN_ENV, compiler)
+}
+
 /// A real, absolute, stable directory to stand in for "the project directory"
 /// in tests (BT-5035). Tests must not use `std::env::current_dir()` for this:
 /// the process cwd is global, and a `#[serial(cwd)]` test that `chdir`s into a
