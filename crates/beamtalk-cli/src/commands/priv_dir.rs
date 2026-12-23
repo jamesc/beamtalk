@@ -123,7 +123,7 @@ pub fn stage_priv_dir(
     let (canonical, root) = resolve_priv_dir(priv_src, kind)?;
     copy_priv_dir(
         &canonical,
-        dest,
+        dest.as_std_path(),
         &root,
         budget,
         &mut vec![canonical.clone()],
@@ -132,7 +132,7 @@ pub fn stage_priv_dir(
 
 /// Copy a package's `priv/` into `dest` (BT-6932), by the rule of
 /// [`stage_priv_dir`] but with a known package root: `priv/` itself, too, may
-/// be a link to any directory of the package, and to nothing else.
+/// be a link to any directory in the package, and to nothing else.
 ///
 /// # Errors
 ///
@@ -149,9 +149,15 @@ pub fn copy_package_priv_dir(package_root: &Utf8Path, dest: &Utf8Path) -> Result
     if !canonical.starts_with(&root) {
         return Err(outside_package(priv_src.as_std_path(), &canonical, &root));
     }
+    if canonical == root {
+        miette::bail!("'{priv_src}' is a symlink to the whole package '{package_root}'.");
+    }
+    if !canonical.is_dir() {
+        miette::bail!("'{priv_src}' is not a directory.");
+    }
     copy_priv_dir(
         &canonical,
-        dest,
+        dest.as_std_path(),
         &root,
         &mut PrivBudget::new(),
         &mut vec![canonical.clone()],
@@ -177,7 +183,7 @@ fn outside_package(
 /// canonical directories being walked) into `dest`.
 fn copy_priv_dir(
     src: &std::path::Path,
-    dest: &Utf8Path,
+    dest: &std::path::Path,
     root: &std::path::Path,
     budget: &mut PrivBudget,
     stack: &mut Vec<std::path::PathBuf>,
@@ -185,17 +191,16 @@ fn copy_priv_dir(
     if stack.len() > 32 {
         miette::bail!("'{}' is nested too deeply", src.display());
     }
-    std::fs::create_dir_all(dest.as_std_path())
+    std::fs::create_dir_all(dest)
         .into_diagnostic()
-        .wrap_err_with(|| format!("Failed to create '{dest}'"))?;
+        .wrap_err_with(|| format!("Failed to create '{}'", dest.display()))?;
     for entry in std::fs::read_dir(src)
         .into_diagnostic()
         .wrap_err_with(|| format!("Failed to read '{}'", src.display()))?
     {
         let entry = entry.into_diagnostic()?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let src_path = src.join(&name);
-        let dest_path = dest.join(&name);
+        let src_path = src.join(entry.file_name());
+        let dest_path = dest.join(entry.file_name());
         let link_meta = std::fs::symlink_metadata(&src_path)
             .into_diagnostic()
             .wrap_err_with(|| format!("Failed to read '{}'", src_path.display()))?;
@@ -242,23 +247,28 @@ fn copy_priv_dir(
         if dest_path.exists() {
             // Compared by streaming, charged against the budget like a copy.
             budget.take(&src_path, meta.len())?;
-            let same = same_file_contents(&target, dest_path.as_std_path())
+            let same = same_file_contents(&target, &dest_path)
                 .into_diagnostic()
                 .wrap_err_with(|| format!("Failed to compare '{}'", src_path.display()))?;
             if !same {
                 miette::bail!(
                     "priv/ collision: '{}' would overwrite a different file already \
-                     staged at '{dest_path}' from another priv/ source",
-                    src_path.display()
+                     staged at '{}' from another priv/ source",
+                    src_path.display(),
+                    dest_path.display()
                 );
             }
             continue;
         }
         budget.take(&src_path, meta.len())?;
-        std::fs::copy(&target, dest_path.as_std_path())
+        std::fs::copy(&target, &dest_path)
             .into_diagnostic()
             .wrap_err_with(|| {
-                format!("Failed to copy '{}' to '{dest_path}'", src_path.display())
+                format!(
+                    "Failed to copy '{}' to '{}'",
+                    src_path.display(),
+                    dest_path.display()
+                )
             })?;
     }
     Ok(())
@@ -413,6 +423,20 @@ mod tests {
         .unwrap_err();
         assert!(err.to_string().contains("not a package's priv/"), "{err}");
         assert!(!root.join("out2/id_rsa").exists());
+    }
+
+    /// BT-6932: a file name that is not UTF-8 is copied like any other.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn copy_package_priv_dir_keeps_a_name_that_is_not_utf8() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let temp = TempDir::new().unwrap();
+        let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+        let name = std::ffi::OsStr::from_bytes(b"caf\xe9");
+        fs::create_dir_all(root.join("lib/priv")).unwrap();
+        fs::write(root.join("lib/priv").as_std_path().join(name), "x").unwrap();
+        copy_package_priv_dir(&root.join("lib"), &root.join("out")).unwrap();
+        assert!(root.join("out").as_std_path().join(name).is_file());
     }
 
     /// BT-5187: staging stops once the entry or byte budget is spent.

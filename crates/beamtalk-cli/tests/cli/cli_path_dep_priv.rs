@@ -12,6 +12,8 @@
 use crate::cli_common;
 use crate::cli_escript::{manifest, run_escript, write_files};
 
+use beamtalk_core::build_layout::BuildLayout;
+
 use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -79,12 +81,17 @@ fn beamtalk(project: &Path, args: &[&str]) -> Output {
 /// nothing from behind it. The second build has the compiled dependency already.
 #[test]
 fn a_link_out_of_a_path_dependencys_priv_is_an_error_bt_6932() {
-    let cases: [(&str, &str, &str); 5] = [
+    let cases = [
         ("absolute directory", "data", "ABSOLUTE"),
         ("relative directory", "data", "../../outside"),
         ("file", "data", "../../outside/secret.txt"),
         ("loop", "data", "."),
+        ("dangling", "data", "missing"),
         ("priv/ itself", "", "../outside"),
+        ("priv/ to the package", "", "."),
+        ("priv/ to a file", "", "assets/in.txt"),
+        ("priv/ to itself", "", "priv"),
+        ("priv/ dangling", "", "missing"),
     ];
     for (what, link, target) in cases {
         let root = tempfile::tempdir().expect("tempdir");
@@ -104,30 +111,69 @@ fn a_link_out_of_a_path_dependencys_priv_is_an_error_bt_6932() {
 
         for attempt in ["first", "second"] {
             let out = beamtalk(&app, &["build"]);
-            // The report wraps at any character.
-            let stderr: String = String::from_utf8_lossy(&out.stderr)
-                .chars()
-                .filter(|c| !c.is_whitespace() && *c != '│')
-                .collect();
             assert!(!out.status.success(), "{what}, {attempt} build: {out:?}");
-            let expected = if what == "loop" {
-                "symlinkloop"
-            } else {
-                "outside"
+            let expected = match what {
+                "loop" => "symlink loop",
+                "priv/ to the package" => "whole package",
+                "priv/ to a file" => "not a directory",
+                "dangling" | "priv/ to itself" | "priv/ dangling" => "broken symlink",
+                _ => "outside its package",
             };
             let link = path.strip_prefix(root.path()).expect("under root");
-            for part in ["dependency'lib'", expected, link.to_str().expect("UTF-8")] {
+            for part in ["dependency 'lib'", expected, link.to_str().expect("UTF-8")] {
                 assert!(
-                    stderr.contains(part),
+                    report(&out).contains(&unspaced(part)),
                     "{what}, {attempt}: no {part}: {out:?}"
                 );
             }
-            let copied = app
-                .join("_build/deps/lib/priv")
-                .join(link.file_name().expect("name"));
-            assert!(!copied.join("secret.txt").exists(), "{what}: copied");
+            let copy = app.join("_build/deps/lib/priv");
+            for leaked in ["secret.txt", "data", "data/secret.txt"] {
+                let content = std::fs::read_to_string(copy.join(leaked)).unwrap_or_default();
+                assert_ne!(content, "secret", "{what}: copied to {leaked}");
+            }
         }
     }
+}
+
+/// The report on stderr without spaces and frame, as it wraps anywhere.
+fn report(out: &Output) -> String {
+    unspaced(&String::from_utf8_lossy(&out.stderr))
+}
+
+fn unspaced(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_whitespace() && *c != '│')
+        .collect()
+}
+
+/// A dependency that built before, and is compiled again after a toolchain
+/// update (here: its stamp is gone), is not taken for complete when the copy
+/// of its `priv/` failed: the error stays until the link is gone.
+#[test]
+fn a_refused_link_fails_every_build_after_one_that_worked_bt_6932() {
+    let root = tempfile::tempdir().expect("tempdir");
+    write_project(root.path());
+    let app = root.path().join("app");
+    let out = beamtalk(&app, &["build"]);
+    assert!(out.status.success(), "{out:?}");
+
+    let link = root.path().join("lib/priv/data");
+    symlink("../../outside", &link).expect("link");
+    let layout = BuildLayout::new(app.to_str().expect("UTF-8"));
+    std::fs::remove_file(layout.dep_stamp_path("lib")).expect("remove the stamp");
+    for attempt in ["first", "second"] {
+        let out = beamtalk(&app, &["build"]);
+        assert!(!out.status.success(), "{attempt}: {out:?}");
+        assert!(
+            report(&out).contains(&unspaced("outside its package")),
+            "{attempt}: {out:?}"
+        );
+    }
+
+    std::fs::remove_file(&link).expect("remove the link");
+    let out = beamtalk(&app, &["build"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(app.join("_build/deps/lib/priv/real.txt").is_file());
 }
 
 /// Links that stay in the package, `priv/` itself among them, resolve in

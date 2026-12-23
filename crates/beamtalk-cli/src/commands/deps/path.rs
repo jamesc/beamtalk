@@ -224,6 +224,17 @@ pub(crate) fn compile_dependency_in_graph(
     otp_specs: &OtpTypeSpecs,
     position: &GraphPosition,
 ) -> Result<ResolvedDependency> {
+    // No stamp until everything below has worked: with one, a later build takes
+    // the dependency for complete and does not get to the error again.
+    let stamp_path = BuildLayout::new(project_root).dep_stamp_path(dep_name);
+    if let Err(e) = std::fs::remove_file(&stamp_path)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(e)
+            .into_diagnostic()
+            .wrap_err_with(|| format!("Failed to remove '{stamp_path}'"));
+    }
+
     let (ebin_path, class_module_index) = compile_dependency_with_context(
         project_root,
         dep_root,
@@ -245,11 +256,14 @@ pub(crate) fn compile_dependency_in_graph(
             // `priv/` must not keep shipping the stale copy (BT-5134).
             remove_stale_dir(&dest)?;
         }
-        if src.is_dir() && src != dest {
+        // A link is copied, or refused, wherever it points.
+        if src != dest && (src.is_dir() || src.is_symlink()) {
             crate::commands::priv_dir::copy_package_priv_dir(dep_root, &dest)
                 .wrap_err_with(|| format!("Failed to copy priv/ of dependency '{dep_name}'"))?;
         }
     }
+
+    stamp_dependency(project_root, dep_name, options);
 
     let (_, class_infos, protocol_infos, protocol_defs, alias_infos, protocol_sources) =
         build_dep_class_index(dep_root, dep_name, prior_deps).unwrap_or_default();
@@ -542,8 +556,6 @@ fn compile_dependency_with_context(
         &source_files,
     )?;
 
-    stamp_dependency(project_root, dep_name, options);
-
     info!(dep = %dep_name, "Dependency compiled successfully");
 
     Ok((ebin_path, own_class_module_index))
@@ -551,7 +563,7 @@ fn compile_dependency_with_context(
 
 /// ADR 0098 Phase 2: stamp the dependency with the producing toolchain and the
 /// build flags that reached its compile (BT-5133), LAST (after its ebin,
-/// `.app`, and corpus have all landed). On the next resolve a version, OTP or
+/// `.app`, corpus and `priv/` have all landed). On the next resolve a version, OTP or
 /// flag mismatch marks this dep stale so it is rebuilt rather than reused.
 fn stamp_dependency(
     project_root: &Utf8Path,
