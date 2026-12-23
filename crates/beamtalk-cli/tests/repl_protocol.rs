@@ -618,6 +618,11 @@ impl ProcessManager {
                     std::path::Path::new(env!("CARGO_BIN_EXE_beamtalk"))
                         .with_file_name(beamtalk_cli::compiler_port::compiler_port_file_name()),
                 )
+                // A sync builds changed dependencies with the binary under test.
+                .env(
+                    beamtalk_cli::compiler_port::CLI_BIN_ENV,
+                    env!("CARGO_BIN_EXE_beamtalk"),
+                )
                 .env("BEAMTALK_WORKSPACE", "e2e-library-project")
                 .env("BEAMTALK_NO_FILE_LOG", "1")
                 .env("BEAMTALK_NO_FOREGROUND_PRUNE", "1")
@@ -2354,6 +2359,298 @@ fn e2e_built_project_source_path_survives_reload_and_sync() {
     assert!(!sync.is_error(), "sync errored: {sync:?}");
     assert_eq!(client.eval("ReloadThing new answer").unwrap(), "3");
     source_file(&mut client);
+}
+
+/// A package `name` at `dir`: its manifest, with `dependencies` as the lines of that
+/// table, and `files`.
+fn write_package(dir: &std::path::Path, name: &str, dependencies: &str, files: &[(&str, String)]) {
+    let manifest = format!(
+        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[dependencies]\n{dependencies}"
+    );
+    for (file, text) in files
+        .iter()
+        .map(|(file, text)| (*file, text.as_str()))
+        .chain([("beamtalk.toml", manifest.as_str())])
+    {
+        let path = dir.join(file);
+        fs::create_dir_all(path.parent().expect("parent")).expect("create package directory");
+        fs::write(path, text).expect("write package file");
+    }
+}
+
+/// `beamtalk build` in `project_dir`.
+fn build_project(project_dir: &std::path::Path) {
+    let status = Command::new(env!("CARGO_BIN_EXE_beamtalk"))
+        .args(["build", "."])
+        .current_dir(project_dir)
+        .status()
+        .expect("Failed to run beamtalk build");
+    assert!(status.success(), "beamtalk build failed");
+}
+
+/// `load-project` for `project_dir`: the summary, or the error's message.
+fn sync(client: &mut ReplClient, project_dir: &std::path::Path) -> Result<String, String> {
+    let response = client.send_op(&RequestBuilder::load_project(
+        &project_dir.to_string_lossy(),
+        false,
+    ))?;
+    assert!(response.errors.is_empty(), "sync: {:?}", response.errors);
+    Ok(response.summary.expect("summary"))
+}
+
+/// An actor of a dependency, which answers `version`.
+fn counter_actor(class: &str, version: u32) -> String {
+    format!(
+        "Actor subclass: {class}\n  state: count :: Integer = 0\n\n  \
+         increment -> Integer =>\n    self.count := self.count + 1\n    self.count\n\n  \
+         version -> Integer => {version}\n"
+    )
+}
+
+/// BT-6888: a sync builds and loads a changed path dependency before the project,
+/// with the one it depends on: classes, protocols and `native/` modules. An actor of
+/// the dependency keeps its state over two changes, unsaved edits of a project class
+/// and protocol stay, and a class the dependency no longer has goes.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+fn e2e_sync_reloads_changed_dependency() {
+    let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+    let app = tmp_dir.path().join("app");
+    let greets = |word: &str| {
+        format!(
+            "Protocol define: BaseGreets\n  baseName -> String\n\n  \
+             baseGreeting -> String => \"{word}\"\n"
+        )
+    };
+    let native = |version: u32| {
+        format!("-module(e2e_base_native).\n-export([version/0]).\nversion() -> {version}.\n")
+    };
+    let gone = tmp_dir.path().join("base/src/base_gone.bt");
+    let write_base = |version: u32, word: &str| {
+        write_package(
+            &tmp_dir.path().join("base"),
+            "e2e_base",
+            "",
+            &[
+                ("src/base_greets.bt", greets(word)),
+                ("native/e2e_base_native.erl", native(version)),
+            ],
+        );
+    };
+    let write_lib = |counter: String| {
+        write_package(
+            &tmp_dir.path().join("lib"),
+            "e2e_lib",
+            "e2e_base = { path = \"../base\" }\n",
+            &[("src/lib_counter.bt", counter)],
+        );
+    };
+    write_base(1, "one");
+    fs::write(
+        &gone,
+        "Object subclass: BaseGone\n  class here -> Integer => 1\n",
+    )
+    .expect("write");
+    write_lib(counter_actor("LibCounter", 1));
+    write_package(
+        &app,
+        "e2e_app",
+        "e2e_lib = { path = \"../lib\" }\ne2e_base = { path = \"../base\" }\n",
+        &[
+            (
+                "src/app_main.bt",
+                "Value subclass: AppMain\n  uses: BaseGreets\n\n  baseName -> String => \"app\"\n\n  \
+                 nativeVersion -> Integer => (Erlang e2e_base_native) version\n"
+                    .to_string(),
+            ),
+            (
+                "src/app_edited.bt",
+                "Value subclass: AppEdited\n  answer -> String => \"1\"\n  word -> String => \"café\"\n"
+                    .to_string(),
+            ),
+            (
+                "src/app_greets.bt",
+                "Protocol define: AppGreets\n  appName -> String\n\n  \
+                 appGreeting -> String => \"disk\"\n"
+                    .to_string(),
+            ),
+            (
+                "src/app_greeter.bt",
+                "Value subclass: AppGreeter\n  uses: AppGreets\n\n  appName -> String => \"app\"\n"
+                    .to_string(),
+            ),
+        ],
+    );
+    let turned = app.join("src/app_turned.bt");
+    fs::write(
+        &turned,
+        "Protocol define: AppWasProtocol\n  name -> String\n",
+    )
+    .expect("write");
+    build_project(&app);
+
+    let manager = ProcessManager::start_library_project(&app, "e2e_app", &[]);
+    let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
+    let state = |client: &mut ReplClient| {
+        [
+            "c increment",
+            "c version",
+            "AppMain new nativeVersion",
+            "AppMain new baseGreeting",
+            "AppEdited new answer",
+            "AppEdited new word",
+            "AppGreeter new appGreeting",
+        ]
+        .map(|send| client.eval(send).expect(send))
+    };
+    client.eval("c := LibCounter spawn").expect("spawn");
+    let (arrow, word, live) = ("\"→\"", "\"café\"", "\"live →\"");
+    assert_eq!(
+        state(&mut client),
+        ["1", "1", "1", "\"one\"", "\"1\"", word, "\"disk\""]
+    );
+    assert_eq!(client.eval("BaseGone here").unwrap(), "1");
+    let summary = sync(&mut client, &app).expect("sync without a change");
+    assert_eq!(summary, "Reloaded 0 of 5 files (5 unchanged)");
+
+    client
+        .eval("AppEdited >> answer => \"→\"")
+        .expect("edit a project class in the workspace");
+    client
+        .eval("AppGreets >> appGreeting => \"live →\"")
+        .expect("edit a project protocol in the workspace");
+    write_base(2, "two");
+    fs::remove_file(&gone).expect("remove class");
+    write_lib(counter_actor("LibCounter", 2));
+    let summary = sync(&mut client, &app).expect("sync the first change");
+    assert_eq!(
+        summary,
+        "Reloaded 5 of 5 files; dependencies reloaded: e2e_base, e2e_lib"
+    );
+    assert_eq!(
+        state(&mut client),
+        ["2", "2", "2", "\"two\"", arrow, word, live]
+    );
+    client
+        .eval("BaseGone here")
+        .expect_err("the class is gone with its file");
+
+    // A class in the file that had a protocol: the next change of a dependency must
+    // not bring the protocol back.
+    fs::write(
+        &turned,
+        "Value subclass: AppTurned\n  number -> Integer => 2\n",
+    )
+    .expect("write");
+    sync(&mut client, &app).expect("sync the changed project file");
+    assert_eq!(client.eval("AppTurned new number").unwrap(), "2");
+
+    // The dependency does not compile: the error names it, and the change in the one
+    // it depends on is not loaded either.
+    write_base(3, "three");
+    write_lib("Actor subclass: LibCounter\n  version -> Integer => ((\n".to_string());
+    let error = sync(&mut client, &app).expect_err("sync a broken dependency");
+    assert!(error.contains("dependency 'e2e_lib'"), "{error}");
+    assert_eq!(
+        state(&mut client),
+        ["3", "2", "2", "\"two\"", arrow, word, live]
+    );
+
+    write_lib(counter_actor("LibCounter", 3));
+    sync(&mut client, &app).expect("sync the mended dependency");
+    assert_eq!(client.eval("AppTurned new number").unwrap(), "2");
+    assert_eq!(
+        state(&mut client),
+        ["4", "3", "3", "\"three\"", arrow, word, live]
+    );
+}
+
+/// BT-6888: a sync fetches a git dependency whose pin changed. When that fails, the
+/// old code goes on, and a project that did not change needs no network.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+fn e2e_sync_fetches_changed_git_dependency() {
+    let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+    let app = tmp_dir.path().join("app");
+    let repo = tmp_dir.path().join("lib");
+    fs::create_dir_all(&repo).expect("create repository");
+    let git = |args: &[&str]| {
+        let status = Command::new("git")
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .current_dir(&repo)
+            .status()
+            .expect("run git");
+        assert!(status.success(), "git {args:?}");
+    };
+    let release = |version: u32| {
+        write_package(
+            &repo,
+            "e2e_git_lib",
+            "",
+            &[("src/git_counter.bt", counter_actor("GitCounter", version))],
+        );
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "release"]);
+        git(&["tag", "-m", "release", &format!("v{version}")]);
+    };
+    let pin = |version: u32| {
+        let path = repo.to_string_lossy().replace('\\', "/");
+        let url = format!("file:///{}", path.trim_start_matches('/'));
+        write_package(
+            &app,
+            "e2e_git_app",
+            &format!("e2e_git_lib = {{ git = \"{url}\", tag = \"v{version}\" }}\n"),
+            &[(
+                "src/git_app.bt",
+                "Object subclass: GitApp\n  class answer -> Integer => 1\n".to_string(),
+            )],
+        );
+    };
+    git(&["init", "-q"]);
+    release(1);
+    release(2);
+    pin(1);
+    build_project(&app);
+
+    let manager = ProcessManager::start_library_project(&app, "e2e_git_app", &[]);
+    let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
+    client.eval("c := GitCounter spawn").expect("spawn");
+    assert_eq!(client.eval("c increment").unwrap(), "1");
+    assert_eq!(client.eval("c version").unwrap(), "1");
+
+    pin(2);
+    let summary = sync(&mut client, &app).expect("sync the new pin");
+    assert!(
+        summary.ends_with("; dependencies reloaded: e2e_git_lib"),
+        "{summary}"
+    );
+    assert_eq!(client.eval("c version").unwrap(), "2");
+    assert_eq!(client.eval("c increment").unwrap(), "2");
+
+    // The repository cannot be reached any more.
+    fs::rename(&repo, tmp_dir.path().join("moved")).expect("move the repository");
+    let summary = sync(&mut client, &app).expect("an unchanged project needs no repository");
+    assert!(!summary.contains("dependencies"), "{summary}");
+    pin(3);
+    let error = sync(&mut client, &app).expect_err("sync a pin that cannot be fetched");
+    assert!(error.contains("e2e_git_lib"), "{error}");
+    assert_eq!(client.eval("c version").unwrap(), "2");
+    assert_eq!(client.eval("c increment").unwrap(), "3");
+    fs::rename(tmp_dir.path().join("moved"), &repo).expect("bring the repository back");
+    release(3);
+    sync(&mut client, &app).expect("sync the pin when it can be fetched");
+    assert_eq!(client.eval("c version").unwrap(), "3");
+    assert_eq!(client.eval("c increment").unwrap(), "4");
 }
 
 /// BT-6524: a source file that declares only `type` aliases (no class or

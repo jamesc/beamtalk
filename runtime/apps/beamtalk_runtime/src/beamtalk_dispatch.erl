@@ -260,7 +260,7 @@ reaches, or `walk` when the send must take the full path (`super_walk/5`).
 Memoised in the derived cache under `{super_owner, CurrentClass, Selector}`. A
 hit is the owner `super_walk/5` would reach, without its per-send class lookup,
 superclass read and second cache fetch: the compute reads the same facts (the
-class is acknowledged and has a process, its superclass row, and
+class has a row and a process, its superclass row, and
 `resolve_owner/2` from that superclass), every one of which the cache's
 invalidation covers (a metadata write: method change, reload, redefinition,
 rename, removal; a dropped class pid: `flush_derived/0`). Only an owner is
@@ -856,7 +856,7 @@ compute_step(ClassName, Selector) ->
 The one per-class probe of the instance-side chain, read by the one walk
 (`compute_step/2`) so that a send, the inherited-target resolution and
 `displayString` cannot disagree about where a selector is defined: is `ClassName`
-registered (and acknowledged, BT-6484), does this exact class define `Selector` (`has_method_local/2`:
+registered (with a row), does this exact class define `Selector` (`has_method_local/2`:
 compiled methods and the reflection arms of its dispatch function), and if not, who is its superclass. `superclass_safe/1` is only read
 when the class does not define the selector, as before.
 """.
@@ -875,15 +875,15 @@ probe_class(ClassName, Selector) ->
             end
     end.
 
-%% BT-6484: a class whose first start has not returned is unregistered to the walk,
-%% though its name is: it is no class yet for any reader by name.
+%% A class without a row yet is unregistered to the walk, though its name is: it is no class
+%% yet for any reader by name.
 -spec visible_class(class_name()) -> pid() | undefined.
 visible_class(ClassName) ->
     case beamtalk_class_registry:whereis_class(ClassName) of
         undefined ->
             undefined;
         ClassPid ->
-            case beamtalk_class_metadata:is_acknowledged(ClassName) of
+            case beamtalk_class_metadata:is_published(ClassName) of
                 true -> ClassPid;
                 false -> undefined
             end

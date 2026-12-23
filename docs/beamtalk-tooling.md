@@ -21,6 +21,7 @@ beamtalk build --escript --entry "Main main:" -o mytool   # One file that runs w
 beamtalk deps add json --git https://github.com/jamesc/beamtalk-json --tag v1.0.0
 beamtalk deps list          # Show resolved dependencies
 beamtalk deps update        # Update lockfile
+beamtalk deps build         # Compile the dependencies only
 beamtalk deps outdated      # List registry dependencies with a newer release (--check, --format json)
 
 # Development
@@ -605,6 +606,8 @@ Classes: Counter, Demo
 > :s
 Reloaded 0 of 2 files (2 unchanged)
 ```
+
+A changed dependency is built and loaded first, and named in the summary; see [Changing a Dependency While the Workspace Runs](beamtalk-packages.md#changing-a-dependency-while-the-workspace-runs).
 
 **`:unload`** removes a user class from the workspace. Stdlib classes cannot be unloaded:
 

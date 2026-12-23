@@ -654,7 +654,9 @@ retire_reverted_rename_entry(RevertedClassBin, Entry) ->
     binary(), atom(), instance | class, beamtalk_workspace_changelog:entry()
 ) -> term().
 remove_reverted_method(ClassNameBin, SelectorAtom, Side, Entry) ->
-    Seqs = pending_target_seqs(Entry),
+    Seqs = beamtalk_workspace_changelog:pending_target_seqs(
+        beamtalk_workspace_changelog:shadow_key(Entry)
+    ),
     case beamtalk_repl_eval:remove_method(ClassNameBin, SelectorAtom, Side) of
         {ok, _ClassName} ->
             retire_undone_add(ClassNameBin, SelectorAtom, Seqs);
@@ -679,23 +681,6 @@ retire_undone_add(ClassNameBin, SelectorAtom, Seqs) ->
             >>
         ])
     ).
-
-%% The seqs of every active entry for the `(class, selector, side)` target of
-%% `Entry`, not only its own: a method that was added and then patched again has
-%% one entry per patch, and since none of them is on disk, undoing the newest
-%% removes the method. An older one left active would no longer be shadowed, and
-%% a flush would write it. A rename to this selector is left alone, as in
-%% `beamtalk_workspace_changelog:retire_new_class_or_append/2`: it also records
-%% rewrites at other sites.
--spec pending_target_seqs(beamtalk_workspace_changelog:entry()) -> [non_neg_integer()].
-pending_target_seqs(Entry) ->
-    Target = beamtalk_workspace_changelog:shadow_key(Entry),
-    [
-        beamtalk_workspace_changelog:entry_seq(E)
-     || E <- beamtalk_workspace_changelog:active_entries(),
-        beamtalk_workspace_changelog:shadow_key(E) =:= Target,
-        beamtalk_workspace_kinds:rename(beamtalk_workspace_changelog:entry_kind(E)) =:= none
-    ].
 
 %% Wrap a removal failure as a structured revert error. An already-structured
 %% `#beamtalk_error{}` (e.g. from `remove_class/1`) passes through; a raw reason

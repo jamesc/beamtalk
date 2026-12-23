@@ -40,6 +40,35 @@ impl Hashes {
 
 /// Bring `ebin_dir` up to date with `source_files`, and remove the beams of
 /// modules that have no source any more. Returns how many modules were compiled.
+/// See [`compile_changed`] and [`remove_orphans`], the two steps, for an `ebin`
+/// that holds the modules of more than one package.
+pub(crate) fn compile_native_beams(
+    ebin_dir: &Utf8Path,
+    source_files: &[Utf8PathBuf],
+    header_dirs: &[Utf8PathBuf],
+    invocation: ErlcInvocation,
+    context: &str,
+) -> Result<usize> {
+    let compiled = compile_changed(ebin_dir, source_files, header_dirs, invocation, context)?;
+    // After the compile, and only what no source produces (BT-5074).
+    remove_orphans(ebin_dir, source_files)?;
+    Ok(compiled)
+}
+
+/// Remove the beams in `ebin_dir` of modules that none of `source_files` defines.
+pub(crate) fn remove_orphans(ebin_dir: &Utf8Path, source_files: &[Utf8PathBuf]) -> Result<()> {
+    let keep: HashSet<String> = source_files
+        .iter()
+        .filter_map(|f| f.file_stem().map(str::to_owned))
+        .collect();
+    for module in beamtalk_cli::path_util::remove_beams_not_in(ebin_dir, &keep)? {
+        info!(module = %module, "Removed stale native beam (its source is gone)");
+    }
+    Ok(())
+}
+
+/// Compile those of `source_files` into `ebin_dir` that need it. Returns how many
+/// did.
 ///
 /// A module is compiled again when its source, a file it includes, the compiler
 /// options, the include paths, the headers they offer or the OTP version changed,
@@ -49,36 +78,16 @@ impl Hashes {
 ///
 /// `header_dirs` are the project's own include directories: a header added there
 /// can take precedence over the one a module included before.
-pub(crate) fn compile_native_beams(
+pub(crate) fn compile_changed(
     ebin_dir: &Utf8Path,
     source_files: &[Utf8PathBuf],
     header_dirs: &[Utf8PathBuf],
     invocation: ErlcInvocation,
     context: &str,
 ) -> Result<usize> {
-    let keep: HashSet<String> = source_files
-        .iter()
-        .filter_map(|f| f.file_stem().map(str::to_owned))
-        .collect();
-    let compiled = if source_files.is_empty() {
-        0
-    } else {
-        compile_changed(ebin_dir, source_files, header_dirs, invocation, context)?
-    };
-    // After the compile, and only what no source produces (BT-5074).
-    for module in beamtalk_cli::path_util::remove_beams_not_in(ebin_dir, &keep)? {
-        info!(module = %module, "Removed stale native beam (its source is gone)");
+    if source_files.is_empty() {
+        return Ok(0);
     }
-    Ok(compiled)
-}
-
-fn compile_changed(
-    ebin_dir: &Utf8Path,
-    source_files: &[Utf8PathBuf],
-    header_dirs: &[Utf8PathBuf],
-    invocation: ErlcInvocation,
-    context: &str,
-) -> Result<usize> {
     fs::create_dir_all(ebin_dir)
         .into_diagnostic()
         .wrap_err_with(|| format!("Failed to create native ebin directory '{ebin_dir}'"))?;

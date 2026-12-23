@@ -382,11 +382,8 @@ fn run_script(
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());
 
-    if let Some(compiler_port) = beamtalk_cli::compiler_port::compiler_port_binary(env) {
-        cmd.env(
-            beamtalk_cli::compiler_port::COMPILER_PORT_BIN_ENV,
-            compiler_port,
-        );
+    for (name, binary) in beamtalk_cli::compiler_port::node_binaries(env) {
+        cmd.env(name, binary);
     }
 
     let mut child = cmd
@@ -622,7 +619,7 @@ fn build_script_eval_cmd(
          application:set_env(beamtalk_runtime, program_name, <<\"beamtalk\">>), \
          {{ok, _}} = beamtalk_workspace_sup:start_link(\
          #{{workspace_id => <<\"{workspace_id}\">>, \
-         project_path => <<\"{project_path_escaped}\">>, \
+         project_path => <<\"{project_path_escaped}\"/utf8>>, \
          mode => run, \
          node_owning => true}}), \
          ClassPid = beamtalk_class_registry:whereis_class('{class_name}'), \
@@ -942,7 +939,7 @@ fn ensure_otp_app_in_workspace(
 
     let eval_cmd = format!(
         "rpc:call('{workspace_node}', code, add_path, [\"{ebin_escaped}\"]), \
-         rpc:call('{workspace_node}', beamtalk_workspace_bootstrap, activate_project_modules, [<<\"{project_path_escaped}\">>], 30000), \
+         rpc:call('{workspace_node}', beamtalk_workspace_bootstrap, activate_project_modules, [<<\"{project_path_escaped}\"/utf8>>], 30000), \
          Result = rpc:call('{workspace_node}', application, ensure_all_started, ['{app_name}'], 30000), \
          case Result of \
              {{ok, []}} -> io:format(\"already~n\"), halt(0); \

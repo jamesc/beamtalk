@@ -105,7 +105,7 @@ WebSocket `run-entry` op and these launcher verbs — never a second one.
 Expects `init:get_plain_arguments/0` to be the entry `"Class selector
 [args]"`, as words (launcher.sh word-splits it) or as the user's text
 (launcher.cmd, BT-5560), after `-extra`; `entry_words/1` makes both
-`[ClassStr, SelectorStr | Args]`. The release's workspace boots with
+`[Class, Selector | Args]`. The release's workspace boots with
 `node_owning = true` (a capability, BT-3634), so `Program exit: N` stops this
 throwaway VM gracefully with status `N` (`beamtalk_script_harness:stop_node/1`,
 the same contract the escript boot module uses). Starts the runtime closure
@@ -117,7 +117,7 @@ eval_main() ->
     _ = logger:update_handler_config(default, config, #{type => standard_error}),
     logger:set_process_metadata(#{domain => [beamtalk, runtime]}),
     case entry_words(init:get_plain_arguments()) of
-        [ClassStr, SelectorStr | RestArgs] ->
+        [ClassBin, SelectorBin | Argv] ->
             application:set_env(
                 beamtalk_runtime, program_name, <<"eval">>
             ),
@@ -140,7 +140,7 @@ eval_main() ->
                     %% up the classes that load newly registers.
                     load_apps_on_code_path(),
                     activate_all_loaded_app_modules(),
-                    do_eval_main(ClassStr, SelectorStr, RestArgs);
+                    do_eval_main(ClassBin, SelectorBin, Argv);
                 {error, Reason} ->
                     ?LOG_ERROR("could not start the runtime: ~p", [Reason], #{
                         domain => [beamtalk, runtime]
@@ -205,17 +205,22 @@ activate_all_loaded_app_modules() ->
 The `"Class selector [args…]"` entry as words: every plain argument split on
 whitespace, as `launcher.sh` splits its one entry argument. `launcher.sh`
 passes the words already split (a no-op here); `launcher.cmd` passes the
-user's argument text whole, so cmd.exe never parses it (BT-5560).
+user's argument text whole, so cmd.exe never parses it (BT-5560). Splits bytes,
+so an argument that is not valid UTF-8 passes through unchanged (BT-6926).
 """.
--spec entry_words([string()]) -> [string()].
+-spec entry_words([string() | {error | incomplete, string(), iodata()}]) -> [binary()].
 entry_words(Args) ->
-    lists:append([string:lexemes(A, [$\s, $\t, $\n, $\r, "\r\n"]) || A <- Args]).
+    lists:append([
+        binary:split(
+            beamtalk_native_text:argument(A),
+            [<<" ">>, <<"\t">>, <<"\n">>, <<"\r">>],
+            [global, trim_all]
+        )
+     || A <- Args
+    ]).
 
--spec do_eval_main(string(), string(), [string()]) -> no_return().
-do_eval_main(ClassStr, SelectorStr, RestArgs) ->
-    ClassBin = unicode:characters_to_binary(ClassStr),
-    SelectorBin = unicode:characters_to_binary(SelectorStr),
-    Argv = [unicode:characters_to_binary(A) || A <- RestArgs],
+-spec do_eval_main(binary(), binary(), [binary()]) -> no_return().
+do_eval_main(ClassBin, SelectorBin, Argv) ->
     case beamtalk_repl_eval:validate_run_entry(ClassBin, SelectorBin, Argv) of
         {ok, ValidArgv} ->
             case beamtalk_repl_eval:dispatch_sync(ClassBin, SelectorBin, ValidArgv, release) of
@@ -407,7 +412,7 @@ await_boot_complete(WaitMs) ->
 `bin/<name> rpc "Class selector [args…]"`'s thin-client entry point. Expects
 `init:get_plain_arguments/0` to be `[NodeStr | Entry]`, `Entry` being the
 entry as words (launcher.sh word-splits it) or as the user's text
-(launcher.cmd, BT-5560); `entry_words/1` makes both `[ClassStr, SelectorStr |
+(launcher.cmd, BT-5560); `entry_words/1` makes both `[Class, Selector |
 Args]`. Runs in a hidden, loopback-only node the launcher already started
 with `-sname`/`-hidden`/the release cookie; this function only resolves the
 target and calls `rpc_entry/3` on it.
@@ -415,11 +420,8 @@ target and calls `rpc_entry/3` on it.
 -spec rpc_client_main() -> no_return().
 rpc_client_main() ->
     case rpc_client_words(init:get_plain_arguments()) of
-        [NodeStr, ClassStr, SelectorStr | RestArgs] ->
+        [NodeStr, ClassBin, SelectorBin | Argv] ->
             Node = list_to_atom(NodeStr),
-            ClassBin = unicode:characters_to_binary(ClassStr),
-            SelectorBin = unicode:characters_to_binary(SelectorStr),
-            Argv = [unicode:characters_to_binary(A) || A <- RestArgs],
             case
                 rpc:call(
                     Node, ?MODULE, rpc_entry, [ClassBin, SelectorBin, Argv], ?RPC_CALL_TIMEOUT_MS
@@ -468,7 +470,8 @@ rpc_client_main() ->
     end.
 
 -doc "`rpc`'s plain arguments: the node name, then the entry's words (`entry_words/1`).".
--spec rpc_client_words([string()]) -> [string()].
+-spec rpc_client_words([string() | {error | incomplete, string(), iodata()}]) ->
+    [string() | binary()].
 rpc_client_words([NodeStr | Entry]) -> [NodeStr | entry_words(Entry)];
 rpc_client_words([]) -> [].
 

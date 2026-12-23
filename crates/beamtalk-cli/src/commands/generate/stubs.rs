@@ -178,7 +178,7 @@ fn locate_beam_file(env: &Env, module_name: &str) -> Result<BeamLocation> {
          non_existing -> io:format(\"non_existing\"), halt(1); \
          preloaded -> io:format(\"preloaded\"), halt(2); \
          cover_compiled -> io:format(\"cover_compiled\"), halt(1); \
-         Path -> io:format(\"~s\", [Path]), halt(0) \
+         Path -> io:format(\"~ts\", [Path]), halt(0) \
          end."
     );
 

@@ -186,7 +186,7 @@ fanout_users(
     %% resolves every OTHER one it needs, not just the one being
     %% reloaded — see `with_ambient_protocol_sources/1`'s doc.
     ProtocolSources = maps:merge(
-        beamtalk_workspace_meta:all_protocol_sources(),
+        beamtalk_repl_loader_support:ambient_protocol_sources(),
         build_protocol_sources_map(ProtocolAtoms, Source)
     ),
     %% BT-4828: this reload's protocol(s) live at `Path`; every other
@@ -513,7 +513,7 @@ rollback_one_install({ClassAtom, Path, _ClassNames}, OldProtocolSources, Context
                 beamtalk_repl_compiler:build_class_indexes(),
                 #{
                     protocol_sources => maps:merge(
-                        beamtalk_workspace_meta:all_protocol_sources(),
+                        beamtalk_repl_loader_support:ambient_protocol_sources(),
                         filter_defined(OldProtocolSources)
                     ),
                     %% As the forward compile passes them, so a cross-file

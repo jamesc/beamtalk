@@ -747,7 +747,8 @@ fn compile_sources_to_core(
         &units,
         &mut cached_asts,
         &mut sink,
-    )?;
+    )
+    .wrap_err_with(|| format!("Failed to compile dependency '{dep_name}'"))?;
     Ok((sink.core_files, sink.module_names))
 }
 

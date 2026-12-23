@@ -752,7 +752,7 @@ compile_file_via_port(Source, Path, StdlibMode, ModuleNameOverride) ->
 %% Compile file via beamtalk_compiler with pre-built class indexes.
 %% Pass `use_runtime_indexes` to derive indexes from the runtime registry.
 compile_file_via_port(Source, Path, StdlibMode, ModuleNameOverride, PrebuiltIndexes) ->
-    SourceBin = list_to_binary(Source),
+    SourceBin = beamtalk_repl_loader_support:encode_source(Source),
     Options0 = #{stdlib_mode => StdlibMode},
     Options1 = apply_module_name_override(Options0, ModuleNameOverride),
     Options2 = apply_source_path(Options1, Path),

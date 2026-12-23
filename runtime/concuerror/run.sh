@@ -43,7 +43,6 @@ rm -rf "$EBIN" "$EBIN_PG"
 "$HERE/build_jobs.sh" "$EBIN"
 "$HERE/build_heir.sh" "$EBIN"
 "$HERE/build_stop.sh" "$EBIN"
-"$HERE/build_class.sh" "$EBIN"
 "$HERE/build_pg.sh" "$EBIN_PG"
 
 # Each test must explore its whole schedule space with no error. `killed` is the job or run being
@@ -71,9 +70,6 @@ run cc_stops_tests cancel_vs_finishing_run
 run cc_stop_tests stops_in_time
 run cc_stop_tests ignores_until_deadline
 run cc_stop_tests dies_on_its_own
-run cc_class_tests define_vs_remove
-run cc_class_tests define_vs_kill_during_start
-run cc_class_tests define_vs_kill_of_loaded
 for t in join_twice_leave_once join_once_leave_once member_dies_during_join_leave reader_during_changes; do
     run cc_pg_tests "$t" "$EBIN_PG"
 done

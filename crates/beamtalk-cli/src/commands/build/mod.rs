@@ -25,6 +25,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 
 use beamtalk_package::ffi_type_registry::ResolvedTypeRegistry;
+use beamtalk_project::dependency_inputs;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::Result;
 use tracing::{debug, error, info, instrument};
@@ -38,6 +39,7 @@ use compile_loop::{
 mod changes;
 mod class_index;
 pub(crate) mod compile_loop;
+mod dependencies;
 mod environment;
 pub(crate) mod native;
 mod outputs;
@@ -58,12 +60,14 @@ pub(crate) use class_index::{
     flatten_package_class_infos, reject_dependency_class_clashes, reject_test_class_clashes,
     scan_source_file,
 };
+pub(crate) use dependencies::build_dependencies;
 pub(crate) use environment::{
     BuildEnvironment, DependencyContext, lock_check_build, package_identity, project_root_of,
     resolve_and_validate_dependencies, setup_build_environment, setup_check_environment,
 };
 pub(crate) use native::{
-    Rebar3Result, collect_rebar3_ebin_paths, compile_native_sources, compile_own_native_for_check,
+    NativeSources, Rebar3Result, collect_rebar3_ebin_paths, compile_native_sources,
+    compile_own_native_for_check,
 };
 pub(crate) use outputs::{
     PackageBuildOutputs, build_alias_metadata, build_class_metadata, generate_package_corpus,
@@ -154,8 +158,9 @@ pub fn build(
     let options = prepare_options(&build_env, path, options);
     let options = &options;
 
+    let dep_inputs = dependency_inputs::scan(&build_env.project_root);
     let dep_ctx = resolve_and_validate_dependencies(env, &build_env, options)?;
-    let passes = execute_build_passes(env, &build_env, options, &dep_ctx, force)?;
+    let passes = execute_build_passes(env, &build_env, options, &dep_ctx, &dep_inputs, force)?;
 
     // Print diagnostic summary at end of successful build.
     // Suppressed when --no-warnings is set (suppress_warnings), matching
@@ -397,6 +402,7 @@ fn execute_build_passes(
     build_env: &BuildEnvironment,
     options: &beamtalk_core::CompilerOptions,
     dep_ctx: &DependencyContext,
+    dep_inputs: &dependency_inputs::DependencyInputs,
     force: bool,
 ) -> Result<BuildPassesResult> {
     // ADR 0098 Phase 1: gate the build on provenance before Pass 1, so a
@@ -413,7 +419,15 @@ fn execute_build_passes(
     if force {
         crate::commands::build_cache::discard_native_beam_records(&build_env.layout.native_dir());
     }
-    let native_result = compile_native_sources(env, build_env, dep_ctx, &index.class_module_index)?;
+    let native_result = compile_native_sources(
+        env,
+        build_env,
+        dep_ctx,
+        &index.class_module_index,
+        NativeSources::All,
+    )?;
+    // The dependencies are complete, whatever becomes of the project's own files.
+    dependencies::record_built(build_env, dep_inputs)?;
 
     // BT-4022: resolve the Pass 2 inputs *after* native compilation, so a
     // fresh checkout - where rebar3 has only just produced the dep ebins this
