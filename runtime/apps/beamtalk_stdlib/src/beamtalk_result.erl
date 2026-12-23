@@ -82,11 +82,9 @@ NOTE: This function only handles the two-element tagged tuple form.
 - Multi-value tuples like `{ok, V1, V2}` must be normalized before calling.
 - Functions that crash on failure (raising exceptions) should use `tryDo:`.
 
-A class object from another node as the ok payload (BT-5274) is resolved by
-name to this node's class, as `beamtalk_wire:decode/1` resolves one. When the
-class is not registered on this node, this raises `class_not_found`, the same
-error the FFI boundary raises for a bare class result, so an FFI answer fails
-the same way whether or not it is `{ok, _}`-wrapped.
+A class object of the older `{Tag, Name, Pid}` shape as the ok payload (a peer on an earlier
+release sends one) becomes the name-only shape (`beamtalk_class_object:normalise/1`), as a
+bare FFI result does, so it is `==` to this node's class of that name.
 
 ## Examples (Erlang)
 ```erlang
@@ -99,23 +97,11 @@ beamtalk_result:from_tagged_tuple({error, enoent})
 ```
 """.
 -spec from_tagged_tuple({ok, term()} | {error, term()}) -> t().
-from_tagged_tuple({ok, {Tag, _Name, Pid} = Value}) when
-    (Tag =:= ?BT_CLASS_OBJECT_TAG orelse Tag =:= ?BT_METACLASS_OBJECT_TAG),
-    is_pid(Pid),
-    node(Pid) =/= node()
-->
-    %% ADR 0158 D2: a class or metaclass object is a tagged 3-tuple. Same
-    %% by-name resolution as for the legacy actor-shaped class record below.
-    ok_result(beamtalk_wire:ensure_local_class_object(Value));
-from_tagged_tuple({ok, #beamtalk_object{pid = Pid} = Value}) when
-    is_pid(Pid), node(Pid) =/= node()
-->
-    %% BT-5274: an `{ok, ClassObj}` from an FFI or `rpc`/`erpc` call skipped
-    %% the wire, so a class object in it can carry a peer's class pid. Both the
-    %% FFI proxy and codegen's inline Result build go through here.
-    %% An actor on another node is a legitimate remote ref and comes back
-    %% unchanged.
-    ok_result(beamtalk_wire:ensure_local_class_object(Value));
+from_tagged_tuple({ok, Value}) when ?IS_CLASS_OBJECT(Value); ?IS_METACLASS_OBJECT(Value) ->
+    %% Both the FFI proxy and codegen's inline Result build go through here, so a class object
+    %% of the older shape in the payload is normalised as a bare result is
+    %% (`beamtalk_erlang_proxy:coerce_ffi_result/3`).
+    ok_result(beamtalk_class_object:normalise(Value));
 from_tagged_tuple({ok, Value}) ->
     ok_result(Value);
 from_tagged_tuple({error, Reason}) ->

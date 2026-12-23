@@ -776,7 +776,7 @@ resolved(Value) ->
 - `InstanceTracker`: Enumerate live instances by scanning for the actor marker (`beamtalk_actor_scan`)
 
 **Key Patterns:**
-- **Single Store:** the ETS class row is the one store for class facts (ADR 0158); class objects are tagged tuples `{Tag, Name, Pid}`
+- **Single Store:** the ETS class row is the one store for class facts (ADR 0158); class objects are tagged tuples `{Tag, Name}`, resolved by name on every use (ADR 0167)
 - **Marker Scan for Instances:** Every actor's `init/1` writes a `'$beamtalk_actor'` process-dictionary marker; `allInstances` scans for it on demand (ADR 0150)
 - **No Per-Start Registration:** Nothing is written to a table or sent to a server when an actor starts, so there is nothing to clean up on termination
 

@@ -31,6 +31,7 @@ caller to forget to check.
     monitored_by/3,
     class/1,
     class/2,
+    caching/0,
     sync/1
 ]).
 
@@ -212,3 +213,15 @@ idle(Pid) ->
             end
         end
     ).
+
+-doc """
+Wait until the runtime caches answers again after a load. Loading a class module pauses the
+caches, and they resume just after the load has returned (`beamtalk_code_switch`).
+""".
+-spec caching() -> ok.
+caching() ->
+    %% The last resume lowers the count first, and puts the generation then.
+    until(fun() ->
+        not beamtalk_class_derived_cache:is_paused() andalso
+            beamtalk_class_derived_cache:generation() =/= undefined
+    end).

@@ -234,8 +234,8 @@ ordinary local call. Otherwise applies the same §9 host policy as
 `insecure_distribution` without an erpc attempt.
 
 Answers `Result error:` with `kind = node_down` if the node cannot be
-reached, or `kind = timeout` if it does not answer within the bounded
-`?BT_REMOTE_CALL_TIMEOUT`.
+reached, `kind = timeout` if it does not answer within the bounded
+`?BT_REMOTE_CALL_TIMEOUT`, or `kind = resource_error` if it is at its process limit.
 """.
 -spec shapeManifest(t()) -> beamtalk_result:t().
 shapeManifest(#{?BT_CLASS_TAG_KEY := 'Node', name := Name}) ->
@@ -259,7 +259,7 @@ Every live actor on this node (`Node current actors`) or on a peer via `erpc`
 `Result ok: List(Actor)`. Reads the process scan (`beamtalk_actor_scan`, ADR 0150).
 Distinct from `Actor allRegisteredOn:`, which lists only *name-registered*
 actors. Failures answer `Result error:` (`node_down`, `timeout`,
-`insecure_distribution`, `remote_code_mismatch`), never a raise.
+`resource_error`, `insecure_distribution`, `remote_code_mismatch`), never a raise.
 """.
 -spec actors(t()) -> beamtalk_result:t().
 actors(Self) ->
@@ -393,7 +393,7 @@ local_supervisors() ->
 Run `?MODULE:Fun(Args)` on `Self`'s node and answer a `Result`. The current node
 is a direct local call (as in `shapeManifest/1`); a peer is reached via
 `erpc:call/5` after the §9 host policy. `erpc` failures map to `node_down`,
-`timeout`, or — when the peer lacks the target function (mismatched runtime
+`timeout`, `resource_error` (the peer is at its process limit), or — when the peer lacks the target function (mismatched runtime
 versions) — `remote_code_mismatch` (ADR 0126 §7); nothing is raised.
 """.
 -spec introspect(t(), atom(), atom(), list()) -> beamtalk_result:t().
@@ -422,6 +422,8 @@ remote_introspect(Name, Selector, Fun, Args) ->
             {error, introspection_error(node_down, Selector, Name, <<>>)};
         {error, timeout} ->
             {error, introspection_error(timeout, Selector, Name, <<>>)};
+        {error, {no_room, _}} ->
+            {error, beamtalk_call_failure:no_room_error('Node', Selector, Name)};
         {error, {other, undef}} ->
             {error,
                 introspection_error(
@@ -493,6 +495,8 @@ remote_shape_manifest(Name) ->
             {error, remote_manifest_node_down_error(Name)};
         {error, timeout} ->
             {error, remote_manifest_timeout_error(Name)};
+        {error, {no_room, _}} ->
+            {error, beamtalk_call_failure:no_room_error('Node', shapeManifest, Name)};
         {error, {other, Reason}} ->
             {error, remote_manifest_error(Name, Reason)}
     end.

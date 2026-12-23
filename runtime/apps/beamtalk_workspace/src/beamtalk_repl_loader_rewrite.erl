@@ -867,9 +867,9 @@ move_class_rewrite(ClassName, ClassNameBin, OldPathBin, NewPathBin, Source, Auth
                 move_class_error(
                     class_span_unresolved,
                     ClassName,
-                    iolist_to_binary([
+                    beamtalk_error:chars_to_binary([
                         <<"moveClass:to: could not locate this class's own declaration: ">>,
-                        io_lib:format("~p ~s", [Reason, Message])
+                        io_lib:format("~p ~ts", [Reason, Message])
                     ])
                 )}
     end.

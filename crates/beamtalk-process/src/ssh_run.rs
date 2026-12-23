@@ -26,6 +26,7 @@
 //!
 //! The caller exits with the returned status.
 
+use crate::errln;
 use crate::exit_code::shell_exit_code;
 use crate::ssh::{self, RemoteProgram, SSH_COMMAND_VAR, SshAddress, SshError, SshMode};
 use crate::ssh_stdout_guard::{Fed, JUNK_TIMEOUT, LoginOutput, StdoutGuard};
@@ -105,7 +106,7 @@ pub fn run_remote(
     let (address, program, argv) = match prepared {
         Ok(prepared) => prepared,
         Err(message) => {
-            eprintln!("Error: {message}");
+            errln!("Error: {message}");
             return EXIT_USAGE;
         }
     };
@@ -119,14 +120,14 @@ pub fn run_remote(
     let (status, interrupted) = match waited {
         Ok(Waited::Exited(status, interrupted)) => (status, interrupted),
         Ok(Waited::LoginOutput(output)) => {
-            eprintln!("{}", output.message());
+            errln!("{}", output.message());
             return EXIT_LOGIN_OUTPUT;
         }
         Err(e) => {
             let program_name = argv[0].to_string_lossy();
             let (error, hint) = spawn_failure_message(&program_name, &e, env);
-            eprintln!("Error: {error}");
-            eprintln!("Hint: {hint}");
+            errln!("Error: {error}");
+            errln!("Hint: {hint}");
             return EXIT_SSH_NOT_STARTED;
         }
     };
@@ -134,7 +135,7 @@ pub fn run_remote(
     // terminal exits 255 on SIGINT), not a failure to explain.
     if !interrupted && let Some(hint) = ssh::exit_status_hint(status, &address, &program, run.mode)
     {
-        eprintln!("Hint: {hint}");
+        errln!("Hint: {hint}");
     }
     status
 }
@@ -223,7 +224,7 @@ fn spawn_and_wait_guarded(argv: &[OsString], junk_timeout: Duration) -> io::Resu
         match next {
             Ok(fed) => {
                 for warning in &fed.warnings {
-                    eprintln!("{warning}");
+                    errln!("{warning}");
                 }
                 if !fed.forward.is_empty()
                     && (stdout.write_all(&fed.forward).is_err() || stdout.flush().is_err())

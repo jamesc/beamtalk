@@ -199,7 +199,7 @@ test_lookup_inherited_method() ->
     Result = beamtalk_dispatch:lookup(class, [], Self, State, 'Counter'),
 
     %% Should succeed and return the Counter class object
-    ?assertMatch({reply, {?BT_CLASS_OBJECT_TAG, 'Counter', _}, _}, Result).
+    ?assertMatch({reply, {?BT_CLASS_OBJECT_TAG, 'Counter'}, _}, Result).
 
 %% Test that lookup/5 returns structured error for missing method
 test_lookup_missing_method() ->
@@ -310,7 +310,7 @@ test_super_finds_inherited() ->
     Result = beamtalk_dispatch:super(class, [], Self, State, 'Counter'),
 
     %% Object's dispatch/4 handles 'class' by reading $beamtalk_class from State
-    ?assertMatch({reply, {?BT_CLASS_OBJECT_TAG, 'Counter', _}, _}, Result).
+    ?assertMatch({reply, {?BT_CLASS_OBJECT_TAG, 'Counter'}, _}, Result).
 
 %%% ============================================================================
 %%% Helper Functions

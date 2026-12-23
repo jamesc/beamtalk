@@ -167,7 +167,21 @@
           class="empty"
         >
           <h1>Code</h1>
-          <p class="mute">No classes are loaded.</p>
+          <p :if={not (@loading or Code.unloaded_project?(@rows))} class="mute">
+            No classes are loaded.
+          </p>
+          <div :if={@loading or Code.unloaded_project?(@rows)}>
+            <p class="mute">The files of {project(@rows)} are not loaded yet.</p>
+            <button
+              :if={@role == :owner}
+              type="button"
+              class="btn go"
+              phx-click="load_project"
+              disabled={@running != nil}
+            >
+              {if @running, do: "Loading…", else: "Load the project"}
+            </button>
+          </div>
         </section>
 
         <section :if={@view == :code and match?(%{error: error} when is_binary(error), @page)}>
@@ -737,11 +751,13 @@
               class="failed"
             >
               <.link
+                :if={test["class"] not in [nil, ""]}
                 patch={Paths.method(test["class"], "instance", test["name"])}
                 class="link mono"
               >
                 {test["class"]} » {test["name"]}
               </.link>
+              <span :if={test["class"] in [nil, ""]} class="mono">{test["name"]}</span>
               <p class="mono small">{test["detail"]}</p>
             </div>
           </div>

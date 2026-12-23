@@ -14,3 +14,6 @@ Actor subclass: Bt6452Tally
   see: v => self.seen := self.seen ++ #(v)
 
   values => self.seen
+
+  // BT-6930: start a named actor from this actor's process, not the caller's.
+  spawnOnBehalf => (Bt6452Tally spawnAs: #bt6930_behalf) unwrap

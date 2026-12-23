@@ -223,6 +223,7 @@ subscription per class so each announced event reaches the subscriber.
 announcement_classes(actors) -> ['ActorSpawned', 'ActorStopped'];
 %% 'ChangeLogChanged' comes once a write to the ChangeLog can be read. 'ClassLoaded' comes before
 %% the entry of the same edit, so it is not the time to read the ChangeLog (BT-6951).
+%% It is for the tooling only, and so has no `Announcement` class.
 announcement_classes(classes) -> ['ClassLoaded', 'ClassRemoved', 'ChangeLogChanged'];
 announcement_classes(bindings) -> ['BindingChanged'];
 announcement_classes(flush) -> ['FlushCompleted'];

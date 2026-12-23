@@ -387,13 +387,9 @@ check_init_args(Class, Selector, BaseState, InitArgs, ExtraAllowed) when
             Error0 = beamtalk_error:new(unknown_field, Class, Selector),
             Error1 = beamtalk_error:with_message(
                 Error0,
-                iolist_to_binary(
-                    %% `~p` for the key: initialiser keys are user data and
-                    %% need not be atoms.
-                    io_lib:format("Unknown field `~p` for class `~s`", [
-                        beamtalk_value_redaction:redact(Bad), Class
-                    ])
-                )
+                %% `~tp` for the key: initialiser keys are user data and
+                %% need not be atoms.
+                beamtalk_error:format_text("Unknown field `~tp` for class `~ts`", [Bad, Class])
             ),
             Error2 = beamtalk_error:with_hint(
                 Error1,

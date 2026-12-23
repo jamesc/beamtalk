@@ -5,6 +5,7 @@
 //!
 //! **DDD Context:** CLI / Documentation
 
+use beamtalk_process::outln;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
 use std::fmt::Write as _;
@@ -89,7 +90,7 @@ pub(super) fn generate_prose_docs(
         rendered_count += 1;
     }
 
-    println!("Generated {rendered_count} prose documentation page(s)");
+    outln!("Generated {rendered_count} prose documentation page(s)");
     Ok(())
 }
 
@@ -581,7 +582,7 @@ pub(super) fn generate_adr_docs(
     // Render ADR index
     render_adr_index(&adrs, &adr_output, learning_available)?;
 
-    println!("Generated {} ADR page(s)", adrs.len());
+    outln!("Generated {} ADR page(s)", adrs.len());
 
     // Return link-rewriting pairs for prose doc rendering.
     // Prose pages live in /docs/, so the relative path to /adr/ is ../adr/.
@@ -886,7 +887,7 @@ pub(super) fn generate_learning_guide(
         site_links,
     )?;
 
-    println!("Generated {} learning guide chapter(s)", chapters.len());
+    outln!("Generated {} learning guide chapter(s)", chapters.len());
     Ok(true)
 }
 

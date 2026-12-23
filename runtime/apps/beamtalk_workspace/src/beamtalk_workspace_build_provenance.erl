@@ -60,7 +60,7 @@ project_provenance_stale(AbsPath) ->
                     false;
                 {stale, Reason} ->
                     ?LOG_INFO(
-                        "workspace provenance miss (~s) — recompiling project at ~ts",
+                        "workspace provenance miss (~ts) — recompiling project at ~ts",
                         [Reason, AbsPath],
                         #{domain => [beamtalk, runtime]}
                     ),
@@ -210,7 +210,7 @@ fail_stale_dep_attach(StaleDeps) ->
     lists:foreach(
         fun({Name, Reason}) ->
             ?LOG_ERROR(
-                "dependency '~s' provenance miss (~s) — run "
+                "dependency '~ts' provenance miss (~ts) — run "
                 "`beamtalk clean --deps` and rebuild",
                 [Name, Reason],
                 #{domain => [beamtalk, runtime]}
