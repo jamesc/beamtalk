@@ -515,7 +515,8 @@ impl ProjectFiles {
 /// What the files of a project and its dependencies declare.
 struct Declarations {
     aliases: Vec<ProjectAlias>,
-    /// The names of their classes and protocols.
+    /// The names of their classes, protocols and `type` aliases, those of the
+    /// tests' aliases too, which `aliases` leaves out.
     names: HashSet<EcoString>,
     /// Whether every file was read and parsed, so that `names` has them all.
     complete: bool,
@@ -530,7 +531,7 @@ impl Declarations {
         }
     }
 
-    /// Parse every file and add its class and protocol names. `alias_package`
+    /// Parse every file and add the names it declares. `alias_package`
     /// also adds its `type` aliases, stamped with that package by the build's own
     /// [`extract_package_alias_infos`](AliasRegistry::extract_package_alias_infos).
     /// Unreadable files are skipped, like the build's scan.
@@ -550,6 +551,8 @@ impl Declarations {
                 .extend(module.classes.iter().map(|class| class.name.name.clone()));
             self.names
                 .extend(module.protocols.iter().map(|p| p.name.name.clone()));
+            self.names
+                .extend(module.type_aliases.iter().map(|a| a.name.name.clone()));
             let Some(package) = alias_package else {
                 continue;
             };

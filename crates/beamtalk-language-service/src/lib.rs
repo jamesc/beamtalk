@@ -220,8 +220,8 @@ pub struct SimpleLanguageService {
     /// project file's classes, so the receiver-knowledge classifier may
     /// treat missing parents as genuinely unresolved rather than
     /// not-yet-seen. Set by the LSP server after `preload_workspace_source_files`
-    /// finishes within its file budget; stays `false` if the budget was
-    /// exhausted (coverage would be partial).
+    /// finishes; stays `false` if its file budget ran out or it could not read
+    /// something (coverage would be partial).
     project_complete: bool,
     /// Per-category diagnostic severity overrides from the workspace's
     /// `beamtalk.toml` `[diagnostics]` section (ADR 0100 Rule 3).
@@ -385,9 +385,9 @@ impl SimpleLanguageService {
     }
 
     /// How completely `file`'s project is indexed: `ProjectComplete` when the
-    /// preload covered everything and the file is in a package whose
-    /// dependencies are all on disk, `Incomplete` for a file in a package that
-    /// lacks either, `ModuleOnly` for a file in no known package. A dependency
+    /// preload covered everything, every indexed file parses and the file is in
+    /// a package whose dependencies are all on disk, `Incomplete` for a file in
+    /// a package that lacks one of these, `ModuleOnly` for a file in no known package. A dependency
     /// checkout that is not registered itself does not inherit the consumer's
     /// answer.
     fn knowledge_scope_of(
@@ -400,7 +400,10 @@ impl SimpleLanguageService {
                 if !project_index::is_dependency_checkout_file(file)
                     || project_index::is_dependency_checkout_file(root) =>
             {
-                if self.project_complete && *all_dependencies {
+                // The parser may have dropped a declaration from a file with
+                // parse errors.
+                let every_file_parses = self.files.values().all(|data| !data.has_parse_errors);
+                if self.project_complete && *all_dependencies && every_file_parses {
                     KnowledgeScope::ProjectComplete
                 } else {
                     KnowledgeScope::Incomplete
@@ -414,8 +417,8 @@ impl SimpleLanguageService {
     ///
     /// After this, diagnostics of a file in a package
     /// ([`Self::set_package_roots`]) run with `KnowledgeScope::ProjectComplete`.
-    /// Only call when the preload walked every project source file — a
-    /// budget-exhausted preload must NOT claim completeness, or the
+    /// Only call when the preload read every project source file — a
+    /// partial preload must NOT claim completeness, or the
     /// receiver-knowledge classifier would mistake unseen files for
     /// genuinely-unresolved classes.
     pub fn set_project_complete(&mut self, complete: bool) {

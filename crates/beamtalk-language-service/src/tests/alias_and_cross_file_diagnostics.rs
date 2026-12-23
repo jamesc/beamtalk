@@ -951,6 +951,20 @@ fn a_package_with_a_missing_part_reports_no_unknown_class() {
     }
 }
 
+/// The parser drops a class whose header it cannot read, so `Gone` may exist.
+#[test]
+fn a_package_file_with_parse_errors_leaves_other_files_without_unknown_classes() {
+    let roots = || vec![(Utf8PathBuf::from("proj"), true)];
+    for (source, expected) in [
+        ("Collection(E subclass: Gone\n", 0),
+        ("Object subclass: Bar\n  broken => (\n", 0),
+        ("Object subclass: Bar\n", 1),
+    ] {
+        let messages = unknown_class_messages_beside(roots(), &[("bar.bt", source)], true);
+        assert_eq!(messages.len(), expected, "{source}: {messages:?}");
+    }
+}
+
 #[test]
 fn a_file_with_no_project_to_know_reports_no_unknown_class() {
     // No manifest above the file, or a dependency that is not on disk.

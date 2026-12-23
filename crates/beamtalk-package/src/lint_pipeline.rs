@@ -285,6 +285,8 @@ pub fn parse_package_sources(
             .any(|d| d.severity == Severity::Error);
         parse_diagnostics.extend(fold_diagnostics);
         let mut file_class_infos = ClassHierarchy::extract_class_infos(&module);
+        // The parser may have dropped a declaration it could not read.
+        complete &= !has_parse_errors;
         if has_parse_errors {
             for info in &mut file_class_infos {
                 info.surface_incomplete = true;
@@ -902,6 +904,13 @@ mod tests {
             let found = unknown_in_package(other_files, true);
             assert!(found.is_empty(), "{other_files:?}: {found:?}");
         }
+    }
+
+    /// The parser drops a class whose header it cannot read.
+    #[test]
+    fn a_package_file_with_parse_errors_reports_no_unknown_class() {
+        let found = unknown_in_package(&[("b.bt", "Collection(E subclass: Gone\n")], false);
+        assert!(found.is_empty(), "{found:?}");
     }
 
     /// An unreadable package file leaves Pass 1 without some of the

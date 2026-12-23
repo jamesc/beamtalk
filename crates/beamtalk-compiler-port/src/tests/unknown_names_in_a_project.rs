@@ -31,9 +31,14 @@ fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
     dir
 }
 
-/// The warnings about `Gone` from compiling `src/a.bt`, as the first file of the
+/// The warnings about `Gone` from compiling `src/a.bt` ([`NAMES_GONE`]), as the first file of the
 /// load (no class in the workspace yet) and after an unrelated class.
 fn about_gone(root: &Path) -> [Vec<String>; 2] {
+    about_gone_in(root, "src/a.bt", NAMES_GONE)
+}
+
+/// [`about_gone`] for the file `path` with the text `source`.
+fn about_gone_in(root: &Path, path: &str, source: &str) -> [Vec<String>; 2] {
     let class = Map::from([
         (atom("class"), atom("Other")),
         (atom("superclass"), atom("Object")),
@@ -46,10 +51,10 @@ fn about_gone(root: &Path) -> [Vec<String>; 2] {
     .map(|loaded| {
         let response = handle_compile(&Map::from([
             (atom("command"), atom("compile")),
-            (atom("source"), binary(NAMES_GONE)),
+            (atom("source"), binary(source)),
             (
                 atom("source_path"),
-                binary(root.join("src/a.bt").to_string_lossy().as_ref()),
+                binary(root.join(path).to_string_lossy().as_ref()),
             ),
             (atom("class_hierarchy"), Term::from(loaded)),
         ]));
@@ -84,6 +89,23 @@ fn a_class_that_loads_later_is_not_unknown() {
     ] {
         for found in about_gone(project(files).path()) {
             assert!(found.is_empty(), "{files:?}: {found:?}");
+        }
+    }
+}
+
+/// A load with tests compiles `test/a_test.bt` before the file that declares
+/// the alias it uses.
+#[test]
+fn an_alias_of_a_test_file_that_loads_later_is_not_unknown() {
+    let source = "Value subclass: ATest\n  field: x :: Gone = 1\n";
+    let own = ("test/a_test.bt", source);
+    for (files, expected) in [
+        (&[own][..], 1),
+        (&[own, ("test/z.bt", "type Gone = Integer\n")], 0),
+        (&[own, ("src/z.bt", "type Gone = Integer\n")], 0),
+    ] {
+        for found in about_gone_in(project(files).path(), own.0, source) {
+            assert_eq!(found.len(), expected, "{files:?}: {found:?}");
         }
     }
 }
