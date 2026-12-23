@@ -159,9 +159,9 @@ sealed typed Object subclass: SelectorAudit
   /// it: a membership table for `includesKey:`.
   ///
   /// The audits ask one membership question per indexed send or method, over
-  /// everything that is loaded. A `Set` is a sorted list, so `includes:` walks
-  /// it and an audit would cost sends times selectors; a Dictionary key is
-  /// found by hash (BT-7001).
+  /// everything that is loaded, and the table is built one item at a time.
+  /// Adding to a large `Set` copies it; adding to a Dictionary does not
+  /// (BT-7001).
   class internal lookupOf: items :: List(E)
       into: result :: Dictionary(E, Boolean) -> Dictionary(E, Boolean) =>
     items inject: result into: [:acc :item | acc at: item put: true]

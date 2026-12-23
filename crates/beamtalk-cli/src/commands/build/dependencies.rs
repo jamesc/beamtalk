@@ -17,7 +17,7 @@ use miette::{Context, IntoDiagnostic, Result};
 
 use super::class_index::{build_class_module_index, reject_project_class_clashes};
 use super::environment::{
-    BuildEnvironment, resolve_and_validate_dependencies, setup_dependency_build_environment,
+    BuildEnvironment, resolve_and_validate_dependencies, setup_maybe_empty_build_environment,
 };
 use super::native::{NativeSources, compile_native_sources};
 use super::package_inputs::DependencyInputs as DependencyExports;
@@ -36,7 +36,7 @@ pub(crate) fn build_dependencies(
     options: &beamtalk_core::CompilerOptions,
 ) -> Result<()> {
     crate::commands::build_stamp::require_supported_otp()?;
-    let build_env = setup_dependency_build_environment(project_root.as_str())?;
+    let build_env = setup_maybe_empty_build_environment(project_root.as_str())?;
     let Some(package) = build_env.pkg_manifest() else {
         miette::bail!("No beamtalk.toml found in '{project_root}'");
     };

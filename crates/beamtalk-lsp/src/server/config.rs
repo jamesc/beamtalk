@@ -9,6 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use beamtalk_core::build_layout::BuildLayout;
+use beamtalk_core::file_walker::is_project_source;
 use beamtalk_package::dependency_classes::DependencyCheckout;
 use tower_lsp::lsp_types::InitializeParams;
 
@@ -376,11 +377,10 @@ fn walk_dependency_sources(
     for root in roots {
         for dep in root_dependencies(root) {
             let found = walk.files_in(dep.src.as_std_path());
-            // `stubs/` holds FFI stubs, not source (as in the CLI's
-            // dependency scan); it is only reachable when the
-            // dependency has no `src/`.
-            let stubs = dep.root.join("stubs").into_std_path_buf();
-            user_paths.extend(found.into_iter().filter(|path| !path.starts_with(&stubs)));
+            user_paths.extend(found.into_iter().filter(|path| {
+                camino::Utf8Path::from_path(path)
+                    .is_none_or(|path| is_project_source(&dep.root, path))
+            }));
         }
     }
 }

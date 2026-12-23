@@ -245,9 +245,10 @@ fn setup_build_environment_inner(
     environment_for(path, source_files, create_single_file_build_dir)
 }
 
-/// [`setup_build_environment`] for `beamtalk deps build`, which compiles none of
-/// the project's own files, so there may be none.
-pub(crate) fn setup_dependency_build_environment(path: &str) -> Result<BuildEnvironment> {
+/// [`setup_build_environment`] for a project that may have no source files:
+/// `beamtalk deps build` compiles none of them, and `beamtalk test` runs a
+/// package that has only tests.
+pub(crate) fn setup_maybe_empty_build_environment(path: &str) -> Result<BuildEnvironment> {
     let source_files =
         beamtalk_core::file_walker::collect_project_source_files(Utf8Path::new(path))?;
     environment_for(path, source_files, false)

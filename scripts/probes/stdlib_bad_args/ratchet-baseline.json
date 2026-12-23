@@ -54,7 +54,7 @@
   },
   "Bag class>>withAll: #0 on Bag ~ Set": {
    "class": "Bag",
-   "display": "Bag(1, 2)",
+   "display": "Bag(1)",
    "status": "ok"
   },
   "Bag>>do: #0 on Bag withAll: #(1, 2) ~ user object implementing value": {
@@ -854,7 +854,7 @@
   },
   "List class>>withAll: #0 on List ~ Set": {
    "class": "Set",
-   "display": "Set(1, 2)",
+   "display": "Set(1)",
    "status": "ok"
   },
   "List>>++ #0 on #(1, 2, 3) ~ Array": {
@@ -1104,7 +1104,7 @@
   },
   "Queue class>>withAll: #0 on Queue ~ Set": {
    "class": "Queue",
-   "display": "Queue(1, 2)",
+   "display": "Queue(1)",
    "status": "ok"
   },
   "Queue>>do: #0 on Queue new ~ user object implementing value": {

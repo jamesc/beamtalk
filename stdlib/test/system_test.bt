@@ -126,6 +126,11 @@ TestCase subclass: SystemTest
   testHaltUnaryInSharedWorkspaceRefuses =>
     self should: [System halt] raise: #unsupported
 
+  testMaxOpenFiles =>
+    System osFamily =:= "unix"
+      ifTrue: [self assert: System maxOpenFiles > 0]
+      ifFalse: [self assert: System maxOpenFiles equals: nil]
+
   testUptimeIsADurationThatGrows =>
     first := System uptime
     self assert: first class equals: Duration
