@@ -1292,18 +1292,17 @@ stdlib_class_module(ClassNameBin) ->
                 case beamtalk_runtime_api:whereis_class(ClassName) of
                     undefined ->
                         none;
-                    Pid ->
-                        Module = beamtalk_runtime_api:module_name(Pid),
+                    _Registered ->
+                        Module = beamtalk_runtime_api:module_name(ClassName),
                         case beamtalk_class_registry:is_stdlib_module(Module) of
                             true -> {ok, Module};
                             false -> none
                         end
                 end
             catch
-                %% The class process can die between whereis_class/1 and the
-                %% module_name/1 gen_server:call — treat a vanished class as "not
-                %% stdlib" and let the normal compile path surface its own error.
-                exit:_ -> none
+                %% The class can be removed between the look-up and the read: treat it as
+                %% "not stdlib" and let the normal compile path surface its own error.
+                error:#{error := #beamtalk_error{kind = class_not_found}} -> none
             end;
         {error, _} ->
             none

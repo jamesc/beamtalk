@@ -18,28 +18,27 @@ longer has (`beamtalk_workspace_dependency_sync`).
 
 -doc """
 Build a map from BEAM module atom to Beamtalk class name binary.
-Queries all registered class processes in a single pass.
+Reads every loaded class once.
 """.
 -spec module_to_class_name_map() -> #{atom() => binary()}.
 module_to_class_name_map() ->
-    Pids =
+    ClassNames =
         try
-            beamtalk_runtime_api:all_classes()
+            beamtalk_runtime_api:all_class_names()
         catch
             _:_ -> []
         end,
     lists:foldl(
-        fun(Pid, Acc) ->
+        fun(ClassName, Acc) ->
             try
-                ModAtom = beamtalk_runtime_api:module_name(Pid),
-                ClassName = beamtalk_runtime_api:class_name(Pid),
+                ModAtom = beamtalk_runtime_api:module_name(ClassName),
                 Acc#{ModAtom => atom_to_binary(ClassName, utf8)}
             catch
                 _:_ -> Acc
             end
         end,
         #{},
-        Pids
+        ClassNames
     ).
 
 -doc """

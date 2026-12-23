@@ -83,9 +83,9 @@ classes (ADR 0071 Phase 5) exactly as `get_completions/1` does.
 """.
 -spec class_name_completions(binary()) -> [binary()].
 class_name_completions(Prefix) ->
-    ClassPids =
+    AllNames =
         try
-            beamtalk_runtime_api:all_classes()
+            beamtalk_runtime_api:all_class_names()
         catch
             _:_ -> []
         end,
@@ -94,10 +94,9 @@ class_name_completions(Prefix) ->
     %% named package (e.g. stdlib) are excluded. Internal classes with no package
     %% (user-loaded) are kept since they share the REPL's nil package.
     ClassNames = lists:filtermap(
-        fun(Pid) ->
+        fun(Name) ->
             try
-                Name = beamtalk_runtime_api:class_name(Pid),
-                case is_cross_package_internal(Pid) of
+                case is_cross_package_internal(Name) of
                     true -> false;
                     false -> {true, atom_to_binary(Name, utf8)}
                 end
@@ -105,7 +104,7 @@ class_name_completions(Prefix) ->
                 _:_ -> false
             end
         end,
-        ClassPids
+        AllNames
     ),
     [Name || Name <- ClassNames, prefix_match(Name, Prefix)].
 
@@ -573,8 +572,8 @@ superclass_name(ClassName) ->
     try beamtalk_runtime_api:ensure_class(ClassName) of
         undefined ->
             none;
-        Pid ->
-            case beamtalk_runtime_api:superclass(Pid) of
+        _Registered ->
+            case beamtalk_runtime_api:superclass(ClassName) of
                 none -> none;
                 Super when is_atom(Super) -> {ok, Super}
             end
@@ -720,7 +719,7 @@ partial set of selectors collected from the ancestors actually visited
 before the guard tripped — not `[]` — and logs a `?LOG_WARNING`
 naming the ancestor where the cycle was detected.
 """.
--spec collect_methods_with_fun(atom(), non_neg_integer(), fun((pid()) -> [atom()])) -> [atom()].
+-spec collect_methods_with_fun(atom(), non_neg_integer(), fun((atom()) -> [atom()])) -> [atom()].
 collect_methods_with_fun(ClassName, _Depth, Fun) ->
     StepFun = fun({CurrentClassName, AccMap}, _WalkDepth) ->
         case
@@ -732,10 +731,10 @@ collect_methods_with_fun(ClassName, _Depth, Fun) ->
         of
             undefined ->
                 {found, AccMap};
-            ClassPid ->
+            _Registered ->
                 LocalMethods =
                     try
-                        Fun(ClassPid)
+                        Fun(CurrentClassName)
                     catch
                         _:_ -> []
                     end,
@@ -746,7 +745,7 @@ collect_methods_with_fun(ClassName, _Depth, Fun) ->
                 NewAcc = maps:merge(LocalMap, AccMap),
                 Superclass =
                     try
-                        beamtalk_runtime_api:superclass(ClassPid)
+                        beamtalk_runtime_api:superclass(CurrentClassName)
                     catch
                         _:_ -> none
                     end,
@@ -777,17 +776,14 @@ package than the REPL's implicit nil package. Returns true for internal classes
 from named packages (e.g. stdlib). Returns false for public classes and for
 internal classes with no package (user-loaded in REPL, same nil package).
 """.
--spec is_cross_package_internal(pid()) -> boolean().
-is_cross_package_internal(Pid) ->
+-spec is_cross_package_internal(atom()) -> boolean().
+is_cross_package_internal(ClassName) ->
     try
-        case beamtalk_runtime_api:is_internal(Pid) of
+        case beamtalk_runtime_api:is_internal(ClassName) of
             false ->
                 false;
             true ->
                 %% Internal class — check if it belongs to a named package
-                %% using the ETS module table for fast lookup (avoids gen_server
-                %% calls that can timeout on mock class processes in tests).
-                ClassName = beamtalk_runtime_api:class_name(Pid),
                 case beamtalk_class_metadata:lookup_module(ClassName) of
                     not_found ->
                         false;

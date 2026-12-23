@@ -251,16 +251,16 @@ explain(Reason, _ClassName, _Missing) ->
 %% The live methods of the class that read or write `Field`, for a message.
 -spec users(binary(), binary()) -> iodata().
 users(ClassName, Field) ->
-    ClassPid = beamtalk_runtime_api:whereis_class(binary_to_existing_atom(ClassName, utf8)),
+    Class = binary_to_existing_atom(ClassName, utf8),
     Sides = [
-        {instance, <<>>, beamtalk_runtime_api:local_instance_methods(ClassPid)},
-        {class, <<"class ">>, beamtalk_runtime_api:local_class_methods(ClassPid)}
+        {instance, <<>>, beamtalk_runtime_api:local_instance_methods(Class)},
+        {class, <<"class ">>, beamtalk_runtime_api:local_class_methods(Class)}
     ],
     Users = [
         [<<"`">>, Prefix, atom_to_binary(Selector, utf8), <<"`">>]
      || {Side, Prefix, Selectors} <- Sides,
         Selector <- lists:sort(Selectors),
-        uses_field(beamtalk_runtime_api:compiled_method(ClassPid, Side, Selector), Field)
+        uses_field(beamtalk_runtime_api:compiled_method(Class, Side, Selector), Field)
     ],
     case Users of
         [] -> <<"its methods">>;

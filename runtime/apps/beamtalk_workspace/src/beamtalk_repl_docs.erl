@@ -58,24 +58,24 @@ format_class_docs(ClassName) ->
     case beamtalk_runtime_api:ensure_class(ClassName) of
         undefined ->
             {error, {class_not_found, ClassName}};
-        ClassPid ->
+        _Registered ->
             try
-                Superclass = beamtalk_runtime_api:superclass(ClassPid),
-                IsSealed = beamtalk_runtime_api:is_sealed(ClassPid),
-                IsAbstract = beamtalk_runtime_api:is_abstract(ClassPid),
+                Superclass = beamtalk_runtime_api:superclass(ClassName),
+                IsSealed = beamtalk_runtime_api:is_sealed(ClassName),
+                IsAbstract = beamtalk_runtime_api:is_abstract(ClassName),
                 %% ADR 0071 Phase 5: Read visibility
                 IsInternal =
                     try
-                        beamtalk_runtime_api:is_internal(ClassPid)
+                        beamtalk_runtime_api:is_internal(ClassName)
                     catch
                         _:_ -> false
                     end,
 
                 %% Get class doc from runtime (ADR 0033)
-                ModuleDoc = normalize_class_doc(beamtalk_runtime_api:class_doc(ClassPid)),
+                ModuleDoc = normalize_class_doc(beamtalk_runtime_api:class_doc(ClassName)),
 
                 %% Walk class hierarchy to collect #{Sel => {DefiningClass, MethodInfo}}
-                Flattened = collect_flattened_methods(ClassName, ClassPid),
+                Flattened = beamtalk_hierarchy_docs:collect_flattened_methods(ClassName),
 
                 %% Build method listing grouped by defining class.
                 %% ADR 0071 Phase 5: Also extract method visibility for annotation.
@@ -100,7 +100,7 @@ format_class_docs(ClassName) ->
                 SealedMap = #{S => Sealed || {S, Sealed, _} <- Own},
                 InternalMap = #{S => Int || {S, _, Int} <- Own},
                 OwnDocs = get_method_signatures_with_modifiers(
-                    ClassPid, OwnSelectors, SealedMap, InternalMap
+                    ClassName, OwnSelectors, SealedMap, InternalMap
                 ),
 
                 %% Group inherited by defining class
@@ -128,10 +128,6 @@ format_class_docs(ClassName) ->
                 ),
                 {ok, Output}
             catch
-                exit:{timeout, _} ->
-                    {error, {class_not_found, ClassName}};
-                exit:{noproc, _} ->
-                    {error, {class_not_found, ClassName}};
                 error:#{error := #beamtalk_error{kind = class_not_found}} ->
                     {error, {class_not_found, ClassName}}
             end
@@ -149,13 +145,13 @@ format_method_doc(ClassName, SelectorBin) ->
     case beamtalk_runtime_api:ensure_class(ClassName) of
         undefined ->
             {error, {class_not_found, ClassName}};
-        ClassPid ->
+        _Registered ->
             case safe_to_existing_atom(SelectorBin) of
                 {error, badarg} ->
                     {error, {method_not_found, ClassName, SelectorBin}};
                 {ok, SelectorAtom} ->
                     try
-                        case resolve_method_obj(ClassPid, SelectorAtom) of
+                        case resolve_method_obj(ClassName, SelectorAtom) of
                             {ok, MethodObj, DefClass} ->
                                 DocInfo = method_doc_info(MethodObj, SelectorAtom),
                                 {ok,
@@ -164,10 +160,6 @@ format_method_doc(ClassName, SelectorBin) ->
                                 {error, {method_not_found, ClassName, SelectorBin}}
                         end
                     catch
-                        exit:{timeout, _} ->
-                            {error, {class_not_found, ClassName}};
-                        exit:{noproc, _} ->
-                            {error, {class_not_found, ClassName}};
                         error:#{error := #beamtalk_error{kind = class_not_found}} ->
                             {error, {class_not_found, ClassName}}
                     end
@@ -186,13 +178,13 @@ format_method_doc_class_side(ClassName, SelectorBin) ->
     case beamtalk_runtime_api:ensure_class(ClassName) of
         undefined ->
             {error, {class_not_found, ClassName}};
-        ClassPid ->
+        _Registered ->
             case safe_to_existing_atom(SelectorBin) of
                 {error, badarg} ->
                     {error, {method_not_found, ClassName, SelectorBin}};
                 {ok, SelectorAtom} ->
                     try
-                        case resolve_class_side_method_obj(ClassPid, SelectorAtom) of
+                        case resolve_class_side_method_obj(ClassName, SelectorAtom) of
                             {ok, MethodObj, DefClass} ->
                                 DocInfo = method_doc_info(MethodObj, SelectorAtom),
                                 {ok,
@@ -203,10 +195,6 @@ format_method_doc_class_side(ClassName, SelectorBin) ->
                                 {error, {method_not_found, ClassName, SelectorBin}}
                         end
                     catch
-                        exit:{timeout, _} ->
-                            {error, {class_not_found, ClassName}};
-                        exit:{noproc, _} ->
-                            {error, {class_not_found, ClassName}};
                         error:#{error := #beamtalk_error{kind = class_not_found}} ->
                             {error, {class_not_found, ClassName}}
                     end
@@ -224,15 +212,16 @@ Class-protocol fallthrough (Class→Behaviour→Object) is intentionally exclude
 methods like `allMethods`, `name`, `reload` are class-object methods and should
 only appear under `:h ClassName class selector`, not `:h ClassName selector`.
 """.
--spec resolve_method_obj(pid(), atom()) -> {ok, map(), atom()} | not_found.
-resolve_method_obj(ClassPid, Selector) ->
-    case beamtalk_method_resolver:resolve(ClassPid, Selector) of
+-spec resolve_method_obj(beamtalk_object_class_read:class_ref(), atom()) ->
+    {ok, map(), atom()} | not_found.
+resolve_method_obj(Class, Selector) ->
+    case beamtalk_method_resolver:resolve(Class, Selector) of
         MethodObj when is_map(MethodObj) ->
-            {ok, MethodObj, find_defining_class(ClassPid, Selector)};
+            {ok, MethodObj, find_defining_class(Class, Selector)};
         nil ->
-            case beamtalk_runtime_api:compiled_method(ClassPid, class, Selector) of
+            case beamtalk_runtime_api:compiled_method(Class, class, Selector) of
                 ClassMethodObj when is_map(ClassMethodObj) ->
-                    {ok, ClassMethodObj, find_defining_class_method(ClassPid, Selector)};
+                    {ok, ClassMethodObj, find_defining_class_method(Class, Selector)};
                 nil ->
                     not_found
             end
@@ -243,11 +232,12 @@ Try class-side lookup strategies for a class object (Integer foo, not 42 foo):
   1. Class-side methods (explicitly declared class methods, walked up hierarchy)
   2. Class-protocol fallthrough (Class→Behaviour→Object instance methods)
 """.
--spec resolve_class_side_method_obj(pid(), atom()) -> {ok, map(), atom()} | not_found.
-resolve_class_side_method_obj(ClassPid, Selector) ->
-    case beamtalk_runtime_api:compiled_method(ClassPid, class, Selector) of
+-spec resolve_class_side_method_obj(beamtalk_object_class_read:class_ref(), atom()) ->
+    {ok, map(), atom()} | not_found.
+resolve_class_side_method_obj(Class, Selector) ->
+    case beamtalk_runtime_api:compiled_method(Class, class, Selector) of
         ClassMethodObj when is_map(ClassMethodObj) ->
-            {ok, ClassMethodObj, find_defining_class_method(ClassPid, Selector)};
+            {ok, ClassMethodObj, find_defining_class_method(Class, Selector)};
         nil ->
             case beamtalk_runtime_api:whereis_class('Class') of
                 undefined ->
@@ -369,24 +359,25 @@ help:` uses, the browser pane and `:help` never disagree on a method's docs.
 back to the selector name (never `null` on a hit). Both are `null` when the
 method cannot be resolved at all (missing / timed-out class process).
 """.
--spec method_doc_signature_resolved(pid(), boolean(), atom()) ->
+-spec method_doc_signature_resolved(beamtalk_object_class_read:class_ref(), boolean(), atom()) ->
     {binary() | null, binary() | null}.
-method_doc_signature_resolved(ClassPid, ClassSide, Selector) ->
+method_doc_signature_resolved(Class, ClassSide, Selector) ->
     Resolve =
         case ClassSide of
             true -> fun resolve_class_side_method_obj/2;
             false -> fun resolve_method_obj/2
         end,
-    try Resolve(ClassPid, Selector) of
+    try Resolve(Class, Selector) of
         {ok, MethodObj, _DefClass} ->
             {Sig, Doc, _IsSealed, _IsInternal} = method_doc_info(MethodObj, Selector),
             {doc_to_null(Doc), Sig};
         not_found ->
             {null, null}
     catch
+        error:#{error := #beamtalk_error{kind = class_not_found}} -> {null, null};
+        %% `beamtalk_repl_ops_browse` still gives the pid (BT-6714).
         exit:{timeout, _} -> {null, null};
-        exit:{noproc, _} -> {null, null};
-        error:#{error := #beamtalk_error{kind = class_not_found}} -> {null, null}
+        exit:{noproc, _} -> {null, null}
     end.
 
 -spec doc_to_null(binary() | none) -> binary() | null.
@@ -397,12 +388,14 @@ doc_to_null(Doc) when is_binary(Doc) -> Doc.
 Get method signatures and docs with both sealed and internal flags.
 ADR 0071 Phase 5: Extended version that includes method visibility.
 """.
--spec get_method_signatures_with_modifiers(pid(), [atom()], map(), map()) ->
+-spec get_method_signatures_with_modifiers(
+    beamtalk_object_class_read:class_ref(), [atom()], map(), map()
+) ->
     [{atom(), binary(), binary() | none, boolean(), boolean()}].
-get_method_signatures_with_modifiers(ClassPid, Selectors, SealedMap, InternalMap) ->
+get_method_signatures_with_modifiers(Class, Selectors, SealedMap, InternalMap) ->
     lists:map(
         fun(Selector) ->
-            {Sig, Doc} = get_method_doc_from_class(ClassPid, Selector),
+            {Sig, Doc} = get_method_doc_from_class(Class, Selector),
             IsSealed = maps:get(Selector, SealedMap, false),
             IsInternal = maps:get(Selector, InternalMap, false),
             {Selector, Sig, Doc, IsSealed, IsInternal}
@@ -411,9 +404,10 @@ get_method_signatures_with_modifiers(ClassPid, Selectors, SealedMap, InternalMap
     ).
 
 -doc "Get method signature and doc text from a class's runtime state.".
--spec get_method_doc_from_class(pid(), atom()) -> {binary(), binary() | none}.
-get_method_doc_from_class(ClassPid, Selector) ->
-    case beamtalk_runtime_api:compiled_method(ClassPid, instance, Selector) of
+-spec get_method_doc_from_class(beamtalk_object_class_read:class_ref(), atom()) ->
+    {binary(), binary() | none}.
+get_method_doc_from_class(Class, Selector) ->
+    case beamtalk_runtime_api:compiled_method(Class, instance, Selector) of
         nil ->
             {atom_to_binary(Selector, utf8), none};
         MethodObj when is_map(MethodObj) ->
@@ -429,9 +423,9 @@ Delegates to `beamtalk_hierarchy_docs:find_defining_class/2`, the
 implementation shared with `beamtalk_interface`'s programmatic reflection
 path (both apps depend on `beamtalk_runtime`).
 """.
--spec find_defining_class(pid(), atom()) -> atom().
-find_defining_class(ClassPid, Selector) ->
-    beamtalk_hierarchy_docs:find_defining_class(ClassPid, Selector).
+-spec find_defining_class(beamtalk_object_class_read:class_ref(), atom()) -> atom().
+find_defining_class(Class, Selector) ->
+    beamtalk_hierarchy_docs:find_defining_class(Class, Selector).
 
 -doc """
 Find which class in the hierarchy defines a class-side method.
@@ -441,9 +435,9 @@ exactly where the method is defined.
 
 Delegates to `beamtalk_hierarchy_docs:find_defining_class_method/2`.
 """.
--spec find_defining_class_method(pid(), atom()) -> atom().
-find_defining_class_method(ClassPid, Selector) ->
-    beamtalk_hierarchy_docs:find_defining_class_method(ClassPid, Selector).
+-spec find_defining_class_method(beamtalk_object_class_read:class_ref(), atom()) -> atom().
+find_defining_class_method(Class, Selector) ->
+    beamtalk_hierarchy_docs:find_defining_class_method(Class, Selector).
 
 -doc """
 Find which class in the Class chain defines a class-protocol method.
@@ -459,7 +453,7 @@ exact defining class.
 find_class_protocol_defining_class(Selector) ->
     case beamtalk_runtime_api:whereis_class('Class') of
         undefined -> 'Class';
-        ClassPid -> find_defining_class(ClassPid, Selector)
+        _Registered -> find_defining_class('Class', Selector)
     end.
 
 -doc "Group inherited methods by defining class.".
@@ -763,20 +757,6 @@ format_see_also(Entries) ->
      || {Name, Desc} <- Entries
     ],
     iolist_to_binary([<<"\nSee also:\n">>, lists:join(<<"\n">>, Lines)]).
-
--doc """
-Walk the class hierarchy and build a flattened method map.
-
-ADR 0032 Phase 1: Replaces get_flattened_methods gen_server call.
-Returns #{Selector => {DefiningClass, MethodInfo}} where local methods
-shadow inherited ones, walking from ClassName upward.
-
-Delegates to `beamtalk_hierarchy_docs:collect_flattened_methods/2`,
-the implementation shared with `beamtalk_interface`.
-""".
--spec collect_flattened_methods(atom(), pid()) -> map().
-collect_flattened_methods(ClassName, ClassPid) ->
-    beamtalk_hierarchy_docs:collect_flattened_methods(ClassName, ClassPid).
 
 -doc "Format method-specific documentation output.".
 -spec format_method_output(
