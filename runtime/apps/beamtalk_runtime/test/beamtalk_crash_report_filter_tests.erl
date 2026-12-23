@@ -110,7 +110,7 @@ gen_server_terminate() ->
     drain(),
     {ok, Pid} = gen_server:start(?MOD, #{}, []),
     Pid ! trigger,
-    Event = await(fun
+    Event = await(Pid, fun
         ({gen_server, terminate}) -> true;
         (_) -> false
     end),
@@ -120,8 +120,8 @@ gen_server_terminate() ->
 
 proc_lib_keyword_selector() ->
     drain(),
-    _ = proc_lib:spawn(?MOD, 'at:put:', []),
-    Event = await(fun
+    Pid = proc_lib:spawn(?MOD, 'at:put:', []),
+    Event = await(Pid, fun
         ({proc_lib, crash}) -> true;
         (_) -> false
     end),
@@ -131,8 +131,8 @@ proc_lib_keyword_selector() ->
 
 proc_lib_crash() ->
     drain(),
-    _ = proc_lib:spawn(?MOD, crash, []),
-    Event = await(fun
+    Pid = proc_lib:spawn(?MOD, crash, []),
+    Event = await(Pid, fun
         ({proc_lib, crash}) -> true;
         (_) -> false
     end),
@@ -150,7 +150,7 @@ supervisor_child() ->
     unlink(Sup),
     [{_, Child, _, _}] = supervisor:which_children(Sup),
     Child ! trigger,
-    Event = await(fun
+    Event = await(Sup, fun
         ({supervisor, child_terminated}) -> true;
         (_) -> false
     end),
@@ -165,7 +165,7 @@ raw_stays_in_report() ->
     drain(),
     {ok, Pid} = gen_server:start(?MOD, #{}, []),
     Pid ! trigger,
-    #{msg := {report, Report}} = await(fun
+    #{msg := {report, Report}} = await(Pid, fun
         ({gen_server, terminate}) -> true;
         (_) -> false
     end),
@@ -223,15 +223,17 @@ malformed_report() ->
 format(Event) ->
     unicode:characters_to_binary(logger_formatter:format(Event, #{single_line => false})).
 
-await(Match) ->
+%% The report that `Pid` itself logged: a server of an earlier test logs its
+%% `proc_lib` crash after the `terminate` report that ended that test.
+await(Pid, Match) ->
     receive
-        {captured, #{msg := {report, #{label := L}}} = E} ->
+        {captured, #{msg := {report, #{label := L}}, meta := #{pid := Pid}} = E} ->
             case Match(L) of
                 true -> E;
-                false -> await(Match)
+                false -> await(Pid, Match)
             end;
         {captured, _} ->
-            await(Match)
+            await(Pid, Match)
     after 5000 ->
         %% BT-5051: name what the wait saw, not just that it expired. A primary
         %% level left at `none` by an earlier cancelled test looks the same as

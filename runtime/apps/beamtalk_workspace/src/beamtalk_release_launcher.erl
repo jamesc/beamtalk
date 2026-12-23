@@ -47,6 +47,12 @@ WebSocket `run-entry` op and these launcher verbs — never a second one.
 %% applications before dispatching anyway, and how often it re-checks.
 -define(BOOT_WAIT_MS, 60000).
 -define(BOOT_POLL_MS, 50).
+%% How long `stop` waits for the node's process to exit, unless
+%% RELEASE_STOP_TIMEOUT says otherwise. Below systemd's default limit of 90 s
+%% for a stop command, so the message naming the pid is still printed.
+-define(STOP_TIMEOUT_S, 60).
+%% How long `stop` waits for each answer about the target's process.
+-define(STOP_QUERY_TIMEOUT_MS, 5000).
 %% How long `ping` waits for the target's boot-complete answer.
 -define(PING_READY_TIMEOUT_MS, 5000).
 
@@ -89,6 +95,8 @@ WebSocket `run-entry` op and these launcher verbs — never a second one.
     ping_ready/2,
     ping_readiness/2,
     stop_client_main/0,
+    stop_timeout_ms/1,
+    stop_target/3,
     tls_preflight_main/0,
     tls_preflight/2,
     vm_args_dist_flags/1,
@@ -545,24 +553,117 @@ ping_readiness(NodeStr, Other) ->
 `bin/<name> stop`'s Erlang-side entry point. Expects
 `init:get_plain_arguments/0` to be `[NodeStr]`. Calls `init:stop/0` on the
 target over distribution — a graceful shutdown that runs the supervision
-tree down, unlike `System halt:` (ADR 0099 §3).
+tree down, unlike `System halt:` (ADR 0099 §3) — and returns once the target's
+operating-system process has exited, so its name and ports are free (BT-6907).
+Halts with 1 if it is still running after `stop_timeout_ms/1`, or if the node
+did not say which process it is.
 """.
 -spec stop_client_main() -> no_return().
 stop_client_main() ->
-    case init:get_plain_arguments() of
-        [NodeStr] ->
+    case {init:get_plain_arguments(), stop_timeout_ms(os:getenv("RELEASE_STOP_TIMEOUT"))} of
+        {[NodeStr], {ok, TimeoutMs}} ->
             Node = list_to_atom(NodeStr),
             case net_adm:ping(Node) of
                 pong ->
-                    _ = rpc:call(Node, init, stop, []),
-                    erlang:halt(0);
+                    erlang:halt(stop_node(Node, TimeoutMs));
                 pang ->
                     beamtalk_script_harness:write_error("~ts is not running~n", [NodeStr]),
                     erlang:halt(1)
             end;
+        {_, {error, Message}} ->
+            beamtalk_script_harness:write_error("error: ~ts~n", [Message]),
+            erlang:halt(2);
         _ ->
             erlang:halt(2)
     end.
+
+-spec stop_node(node(), pos_integer()) -> 0 | 1.
+stop_node(Node, TimeoutMs) ->
+    %% Asked first: a stopping node soon no longer answers.
+    Target =
+        case rpc:call(Node, os, getpid, [], ?STOP_QUERY_TIMEOUT_MS) of
+            PidStr when is_list(PidStr) ->
+                Pid = list_to_integer(PidStr),
+                stop_target(
+                    Pid,
+                    beamtalk_os_process:identify(Pid),
+                    rpc:call(Node, beamtalk_os_process, identify, [Pid], ?STOP_QUERY_TIMEOUT_MS)
+                );
+            {badrpc, _} ->
+                unknown
+        end,
+    _ = rpc:call(Node, init, stop, []),
+    case Target of
+        {OsPid, Identity} ->
+            case beamtalk_os_process:await_exit(OsPid, Identity, TimeoutMs) of
+                ok ->
+                    0;
+                timeout ->
+                    io:format(
+                        standard_error,
+                        "error: ~ts was asked to stop, but its process (PID ~b) was not seen to exit "
+                        "within ~b s. It may still be shutting down: check it, and end it yourself "
+                        "if it is stuck. Set RELEASE_STOP_TIMEOUT to wait longer (in seconds).~n",
+                        [Node, OsPid, TimeoutMs div 1000]
+                    ),
+                    1
+            end;
+        unknown ->
+            io:format(
+                standard_error,
+                "error: ~ts was asked to stop, but it could not be found out which process it is, "
+                "so this did not wait for it to exit. Check that it has stopped.~n",
+                [Node]
+            ),
+            1;
+        not_visible ->
+            io:format(
+                standard_error,
+                "note: ~ts was asked to stop, but its process cannot be seen from here, so "
+                "this did not wait for it to exit~n",
+                [Node]
+            ),
+            0
+    end.
+
+-doc """
+How long `stop` waits, from the value of `RELEASE_STOP_TIMEOUT` (whole seconds,
+at least 1) or `false` when it is not set.
+""".
+-spec stop_timeout_ms(string() | false) -> {ok, pos_integer()} | {error, unicode:chardata()}.
+stop_timeout_ms(Unset) when Unset =:= false; Unset =:= "" ->
+    {ok, ?STOP_TIMEOUT_S * 1000};
+stop_timeout_ms(Value) ->
+    try list_to_integer(Value) of
+        Seconds when Seconds > 0 -> {ok, Seconds * 1000};
+        _ -> stop_timeout_error(Value)
+    catch
+        error:badarg -> stop_timeout_error(Value)
+    end.
+
+stop_timeout_error(Value) ->
+    {error,
+        io_lib:format("RELEASE_STOP_TIMEOUT '~ts' is not a whole number of seconds above 0", [
+            Value
+        ])}.
+
+-doc """
+The process `stop` waits for, given the target node's pid and what this VM and
+the target each see under it. `not_visible` when this VM sees none, or another
+process: the target then runs in another PID namespace (a sidecar container)
+or on another host. A target from before BT-6907 has no such function
+(`undef`); what this VM sees is then trusted. `unknown` when a look or the call
+failed.
+""".
+-spec stop_target(pos_integer(), Look, Look | {badrpc, term()}) ->
+    {pos_integer(), beamtalk_os_process:identity()} | not_visible | unknown
+when
+    Look :: beamtalk_os_process:look().
+stop_target(_Pid, not_found, _There) -> not_visible;
+stop_target(Pid, {running, Identity}, {running, Identity}) -> {Pid, Identity};
+stop_target(_Pid, {running, _}, {running, _}) -> not_visible;
+stop_target(Pid, {running, Identity}, {badrpc, {'EXIT', {undef, _}}}) -> {Pid, Identity};
+stop_target(_Pid, _Here, _There) -> unknown.
 
 %%% ============================================================================
 %%% RELEASE_DISTRIBUTION=tls — check the opt-in before any node starts

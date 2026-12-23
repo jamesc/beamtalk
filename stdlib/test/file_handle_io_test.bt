@@ -340,6 +340,21 @@ TestCase subclass: FileHandleIoTest
     result := File open: "target/bt-test-tmp/handle_lines.txt" mode: #read do: [:h | h lines asList]
     self assert: result unwrap size equals: 3
 
+  // BT-6631: `lines` reads ahead, but the handle stays at the last line answered.
+  testReadsGoOnAfterTheLastLineAnswered =>
+    path := "target/bt-test-tmp/handle_lines_position.txt"
+    File writeAll: path contents: "header\nfirst\nsecond\nrest"
+    result := File
+      open: path
+      mode: #read
+      do: [:h |
+        header := h lines take: 1
+        position := h position unwrap
+        line := h lines take: 1
+        #(header, position, line, h readAll unwrap asStringUnchecked)
+      ]
+    self assert: result unwrap equals: #(#("header"), 7, #("first"), "second\nrest")
+
   // === respondsTo: sees the incremental I/O surface ===
   testRespondsToIoSelectors =>
     File writeAll: "target/bt-test-tmp/handle_responds.txt" contents: "x"

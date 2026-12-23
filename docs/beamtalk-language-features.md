@@ -929,7 +929,9 @@ used (assigned, passed, returned, or the receiver of another send). A
 pipeline statement is flagged once, at its last stage. A cascade statement
 keeps `cascade-drops-update`, so no span is reported twice. Binary sends
 are flagged too, except pure ones such as `n + 1.` on plain operands, which
-keep the `effect_free` lint. `Dynamic` and union receivers, actors and
+keep the `effect_free` lint. An operator, `min:` or `max:` sent to a number stays silent when it
+may run a user class's method: the receiver is a `Number`, or nothing says that the argument is
+a built-in number (`n + u.`). `Dynamic` and union receivers, actors and
 non-value classes stay silent. A method whose body answers its own receiver
 on every path (BT-4739) is not an update either: a value cannot mutate itself
 (`TestCase` can assign its own slots, so a body with `self.x := …` always
@@ -1689,7 +1691,7 @@ processPayment => self notImplemented
 
 | Method | Purpose | Error message |
 |--------|---------|---------------|
-| `subclassResponsibility` | Abstract method; subclass must override | `"This method is abstract and must be overridden by a subclass"` |
+| `subclassResponsibility` | Abstract method; subclass must override | ``"`area` is abstract in Shape: Blob must define it"`` when it is the method's whole body; otherwise `"This method is abstract and must be overridden by a subclass"` |
 | `notImplemented` | Work-in-progress stub | `"Method not yet implemented"` |
 
 Both methods raise a runtime error with a clear message. The distinction is intent: `subclassResponsibility` signals an interface contract, while `notImplemented` marks incomplete work.
@@ -3053,6 +3055,8 @@ Collection(Integer) subclass: IntArray
 Array(E) subclass: SortedArray(E)
 ```
 
+A superclass written without type arguments leaves its parameters `Dynamic` in what the subclass inherits. The same name links nothing: `Collection subclass: Bag(E)` inherits `Dynamic` elements, `Collection(E) subclass: Bag(E)` elements of type `E`. The compiler gives a hint for a generic class written the first way.
+
 ### Block Type Parameters
 
 `Block(...)` is special-cased — the last type parameter is always the return type:
@@ -3941,7 +3945,7 @@ n :: Nested := #(1, #("two"))
 
 - Doc comments (`///`) above a `type` declaration are preserved and shown by `Beamtalk help: <Alias>` and LSP hover.
 
-**Erlang interop.** Codegen emits a named Erlang `-type` attribute for each alias declared in a module, and method `-spec` attributes reference it via `user_type` instead of expanding to `any()`. Erlang/Elixir consumers of a compiled Beamtalk module see idiomatic Dialyzer types (e.g. `-type restart_strategy() :: 'temporary' | 'transient' | 'permanent'.`), parametric and recursive ones included. See [Dialyzer Spec Generation](#dialyzer-spec-generation) for details.
+**Erlang interop.** Codegen emits a named Erlang `-type` attribute for each alias declared in a module, and method `-spec` attributes reference it via `user_type` instead of expanding to `any()`. Erlang/Elixir consumers of a compiled Beamtalk module see idiomatic Dialyzer types (e.g. `-type restart_strategy() :: 'temporary' | 'transient' | 'permanent'.`), parametric and recursive ones included. The Erlang name is the alias's name in snake_case, so `MyType` and `My_type` are one Erlang type: declaring both in one file, using both in one class, or loading both in a workspace is an error that names the two aliases. See [Dialyzer Spec Generation](#dialyzer-spec-generation) for details.
 
 **REPL echo.** Declaring an alias at the REPL echoes its name as a String. An alias has no runtime value, so there is nothing else to show:
 
@@ -5010,12 +5014,16 @@ Actor subclass: Ticker
   getValue => self.count
 ```
 
-A timer block runs in the timer's process, away from the actor (ADR 0137): a
+A timer block runs in a process of the timer's own, away from the actor (ADR 0137): a
 field read there sees the value from when the block was made, a field write
 raises `actor_state_unreachable`, and a self-send is an ordinary message to
 the actor. Prefer the `!` cast: a synchronous `self tick` from the timer
-works, but it blocks the timer until the actor answers, and it deadlocks if
-the actor is ever waiting on that timer.
+works, but it delays the timer's next tick until the actor answers.
+
+`cancel` never waits for a block: it answers `true` if it stopped a firing that
+had not started, `false` if there was nothing left to stop. A repeating timer
+cancelled while its block runs answers `true`, and the block finishes but does
+not run again.
 
 No `state:` for the timer reference, no `terminate:` cleanup needed — the link handles it.
 
@@ -5969,6 +5977,14 @@ temp match: [-1 -> "minus one"; 0 -> "zero"; _ -> "other"]
 ]
 // => 6
 
+// Literals inside an array pattern
+#["add", 2, #ok] match: [
+  #["sub", n, _] -> 0 - n;
+  #["add", n, #ok] -> n;
+  _ -> 0
+]
+// => 2
+
 // Constructor patterns (Result ok:/error: only in this release)
 (Result ok: 42) match: [
   Result ok: v    -> v;
@@ -6186,7 +6202,7 @@ Four runtime-representation nuances (see ADR 0107 Implementation for the full co
 | Negative number | `-1` | Negative integer/float match |
 | Variable | `x` | Binds matched value to name |
 | Tuple | `{a, b}` | Destructure tuple in assignment and match arms (`{a, b}` is also a tuple literal expression — see Tuple Literals). A whole-arm or destructure tuple pattern does not match an actor reference, `String`, future or supervisor handle of its size, like `x :: Tuple` |
-| Array | `#[a, b]` | Match and destructure an Array by exact size (in `:=`, a List of that size too, BT-5831); nested arrays supported; element names must be distinct in destructuring (BT-5052) |
+| Array | `#[a, b]` | Match and destructure an Array by exact size (in `:=`, a List of that size too, BT-5831); nested arrays supported; in a `match:` arm an element is a variable, `_`, a literal or `nil`, a type pattern (`x :: T`; `_ :: True` for a boolean) or an array pattern, and a tuple, list, map, binary or constructor pattern there is a compile error (bind the element and match it in the arm's body); element names must be distinct in destructuring (BT-5052) |
 | List | `#()`, `#(a, b)`, `#(h \| t)`, `#(a, b \| rest)` | Match a List: without `\|`, exactly that many elements; with it, at least that many, the tail binding the rest. Elements and tail are full patterns, so lists nest (`#(a \| #(b \| t))`). See [List Patterns](#list-patterns-bt-5301) (BT-5301) |
 | Array rest | `#[a, ...rest]`, `#(a, ..._)` | Destructure at least the first elements, bind remaining to a sub-sequence of the source's kind: an Array source gives an Array, a List source a List (destructuring assignment only); the rest name must not repeat an element name (BT-5050) |
 | Dict/Map | `#{#k => v}`, `#{?#k => v}`, `#{?"k" => v = 0}` | Match a Dictionary containing key `#k`, bind value to `v`; partial match (other keys ignored). A `?` key is optional: absent binds `nil` or the `= literal` default. See [Optional Map Keys](#optional-map-keys-adr-0155) (ADR 0155) |
@@ -6750,12 +6766,12 @@ audit trail is exhaustive on purpose.
 ```
 
 `Workspace changes` returns a [`ChangeLog`](#changelog) object (see below).
-`Workspace flush` returns a `FlushResult` summary with `#flushed`, `#files`,
-`#newClasses`, `#removedClasses`, `#skipped`, and `#conflicts`. A non-empty
-`#conflicts` list means the listed entries remain pending and require manual
+`Workspace flush` returns a `FlushResult`, a value that answers `flushed`, `files`,
+`newClasses`, `removedClasses`, `skipped` and `conflicts`. A non-empty
+`conflicts` list means the listed entries remain pending and require manual
 reconciliation; as a rule nothing else is written either. An edit whose file is gone
 is the exception: it is listed, and the other files are written, unless the flush also
-removes a class or renames something in that file. A non-empty `#skipped` list names durable work that is still only
+removes a class or renames something in that file. A non-empty `skipped` list names durable work that is still only
 in memory, each entry with its `#reason`: `"destructive"` for a pending
 destructive (Tier 2) entry — see
 [Destructive flush](#destructive-flush--flushincludingdestructive-and-confirmdestructive-adr-0113)
@@ -6793,7 +6809,7 @@ Workspace changes flushKinds: #(#agent, #'new-class')  // both filters AND toget
 // ... another editor (or `git pull`) modifies examples/getting-started/src/counter.bt on disk ...
 > Workspace flush
 => _   // FlushResult with #conflicts: [#{#file => "examples/getting-started/src/counter.bt",
-       //                                  #reason => #external_edit, ...}]
+       //                                  #reason => "external_edit", ...}]
        // The patch stays pending; memory is still ahead of disk.
 ```
 
@@ -7699,10 +7715,10 @@ and the root supervisor on `Program rootSupervisor`.
 | `test` | `TestResult` | Run all loaded test classes |
 | `test: AClass` | `TestResult` | Run a specific test class |
 | `changes` | `ChangeLog` | Pending in-memory changes (ADR 0082) — see [Saving live edits back to disk](#saving-live-edits-back-to-disk--compilesource-changelog-and-flush-adr-0082) |
-| `flush` | `Dictionary` | Write every durable + flushable ChangeEntry back to its source file (ADR 0082) |
-| `flush: filter` | `Dictionary` | Flush a subset (Class / Symbol kind / `#{#file => path}`) |
-| `flush: filter confirmDestructive: bool` | `Dictionary` | Flush a subset, confirming destructive entries (ADR 0113) |
-| `flushIncludingDestructive` | `Dictionary` | Flush including destructive entries (ADR 0113) |
+| `flush` | `FlushResult` | Write every durable + flushable ChangeEntry back to its source file (ADR 0082) |
+| `flush: filter` | `FlushResult` | Flush a subset (Class / Symbol kind / `#{#file => path}`) |
+| `flush: filter confirmDestructive: bool` | `FlushResult` | Flush a subset, confirming destructive entries (ADR 0113) |
+| `flushIncludingDestructive` | `FlushResult` | Flush including destructive entries (ADR 0113) |
 | `autoflush` | `Boolean` | Workspace setting (default `false`); persists across restarts |
 | `autoflush: enabled` | `Boolean` | Toggle write-through: every durable patch immediately flushes (best-effort) |
 | `startSupervisor: AClass` / `stopSupervisor: AClass` | `Supervisor` / `Nil` | Attach / stop a supervisor under the workspace supervisor |
@@ -7742,7 +7758,7 @@ Text is UTF-8. Every launcher (`beamtalk run`, `beamtalk test`, releases, the es
 
 On macOS and Windows Erlang uses Unicode for these by default, so there the locale never mattered.
 
-**Reading input.** `Console readLine` answers one line of stdin with its newline stripped, or `nil` at end of input. `Console readAll` answers everything left on stdin as one `String`, line endings kept, or `""` at end of input. Use `readAll` for a program that consumes piped input as a whole (a filter, a parser): it reads through the same io server in large chunks, several times faster than joining `readLine` results, and it can follow `readLine` calls, answering what they left. Under the REPL stdin is closed, so `readLine` answers `nil` and `readAll` answers `""`. So do they in a release started with `foreground`, and in a program started without an input (`< /dev/null`, `< NUL`, a scheduled task) by `beamtalk run`, as an escript, or by a release's `eval` or `rpc`, and always under `beamtalk test`. On Windows, start an escript by its `.cmd` file for that: with `escript name < NUL`, what the program prints after its first read is lost.
+**Reading input.** `Console readLine` answers one line of stdin with its newline stripped, or `nil` at end of input. `Console readAll` answers everything left on stdin as one `String`, line endings kept, or `""` at end of input. Use `readAll` for a program that consumes piped input as a whole (a filter, a parser): it reads through the same io server in large chunks, several times faster than joining `readLine` results, and it can follow `readLine` calls, answering what they left. `Console linesDo: [:line | ...]` runs a block with each line left on stdin. It answers the same lines as a `readLine` loop. On a pipe or a terminal the block runs with each line as soon as it arrives (`tail -f log | program`), at about the speed of that loop. When stdin is redirected from a file (`program < file`), it reads a megabyte at a time, several times faster (on Windows, line by line). What it has read past the current line stays with the calling process, so a block may call `readLine` itself, and after a block that leaves early (`^`, an exception) `readLine`, `readAll` and `linesDo:` in that process go on with the following line. Under the REPL stdin is closed, so `readLine` answers `nil`, `readAll` answers `""` and `linesDo:` runs no block. So do they in a release started with `foreground`, and in a program started without an input (`< /dev/null`, `< NUL`, a scheduled task) by `beamtalk run`, as an escript, or by a release's `eval` or `rpc`, and always under `beamtalk test`. On Windows, start an escript by its `.cmd` file for that: with `escript name < NUL`, what the program prints after its first read is lost.
 
 **Asking for a terminal.** `Console isTerminal`, `isErrorTerminal` and `isInputTerminal` answer whether stdout, stderr and stdin are a terminal rather than a pipe or a file; each can be redirected alone. `Console columns` answers the width of the terminal the program writes to, or `nil` without one. Use them to write colours or progress lines for a person only, and to ask a question only when someone can answer:
 
@@ -8083,7 +8099,7 @@ left pending and reported in the summary's `#skipped` field
 ```beamtalk
 Counter removeFromSystem                          // memory step: unconditional, as above
 Workspace flush
-=> _   // FlushResult with #skipped: [#{#reason => #destructive, ...}]
+=> _   // FlushResult with skipped: #(#{#reason => "destructive", ...})
        // Counter.bt is untouched; the removal stays pending.
 ```
 
@@ -10374,7 +10390,7 @@ Write-capable modes create missing parent directories.
 | `handle sync` | `nil` | fsync — force data to physical storage |
 | `handle close` | `nil` | Close the handle (idempotent) |
 | `handle isOpen` | `Boolean` | Whether the handle is still open |
-| `handle lines` | `Stream(String)` | Lazy lines from the current position |
+| `handle lines` | `Stream(String)` | Lazy lines from the current position, which moves past each line answered |
 
 Every method returns a `Result` except `isOpen`, which answers a Boolean, and
 `lines`, which answers a Stream — with no Result to carry an error, `lines`

@@ -112,6 +112,11 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
 %% Shared with the workspace's project-root check (BT-6823).
 -export([stored_link_target/1]).
 
+%% Where a line Stream reads from next: `line_reader/2`.
+-type line_reader() ::
+    {chunks, file:io_device(), beamtalk_file_cursor:t(), beamtalk_file_cursor:buffer()}
+    | {lines, file:io_device()}.
+
 -type file_handle() :: beamtalk_file_handle:t().
 -export_type([file_handle/0]).
 %% How `do_open/4` performs the underlying `file:open/2` (see `open_for_owner/3`).
@@ -1003,12 +1008,13 @@ open_and_sync(Path) ->
 Return a lazy Stream of lines from a file.
 
 Opens the file handle and returns a Result ok map with a Stream whose
-generator reads one line at a time via file:read_line/1. The handle closes
+generator answers one line at a time, read in large chunks from a regular file
+and line by line from a FIFO or a terminal (`line_reader/2`). The handle closes
 automatically when the stream is exhausted. If the stream is abandoned, the
 BEAM's process-linked file handle ensures cleanup when the owning process exits.
 
-Cross-process constraint: file-backed Streams must be consumed by the same
-process that created them (BEAM file handles are process-local).
+The descriptor is not `raw`, so another process can consume the Stream while the
+one that created it is alive. One consumer at a time: see `beamtalk_file_cursor`.
 """.
 -spec lines(beamtalk_string:t() | binary()) -> beamtalk_result:t().
 lines(Path0) ->
@@ -2288,21 +2294,22 @@ that handle's lifetime — the enclosing block for `open:do:` / `open:mode:do:`,
 or the caller's `close` for a handle from `open:mode:`.
 """.
 -spec handleLines(file_handle()) -> beamtalk_stream:t().
-handleLines(#{?BT_CLASS_TAG_KEY := 'FileHandle', fd := Fd} = Handle) ->
+handleLines(#{?BT_CLASS_TAG_KEY := 'FileHandle'} = Handle) ->
     %% `lines` returns a Stream, not a Result, so a closed or
     %% write-only handle has to raise. Reading a write-only descriptor crashes
     %% the file_io_server, silently breaking every later write on the handle —
     %% and a closed one would surface only as a mysteriously empty stream.
     ok = beamtalk_file_handle:ensure_readable(Handle, 'lines'),
-    make_line_stream_from_fd(Fd).
+    make_line_stream_from_handle(Handle).
 
 %%% ============================================================================
 %%% Stream Generator Helpers
 %%% ============================================================================
 
 -doc "Create a Stream of lines from a file path, with finalizer-based cleanup.".
+-spec make_line_stream(pid(), binary()) -> beamtalk_stream:t().
 make_line_stream(Fd, Path) ->
-    Gen = make_line_gen_no_close(Fd),
+    Gen = make_line_gen_no_close(line_reader(Fd, beamtalk_file_cursor:new())),
     Desc = iolist_to_binary([<<"File.lines('">>, Path, <<"')">>]),
     Finalizer = fun() -> file:close(Fd) end,
     beamtalk_stream:make_stream(Gen, Desc, Finalizer).
@@ -2311,17 +2318,48 @@ make_line_stream(Fd, Path) ->
 Create a Stream of lines from an already-open file handle.
 Used by handle lines within open:do: blocks.
 """.
-make_line_stream_from_fd(Fd) ->
-    Gen = make_line_gen_no_close(Fd),
+-spec make_line_stream_from_handle(file_handle()) -> beamtalk_stream:t().
+make_line_stream_from_handle(#{fd := Fd} = Handle) ->
+    %% A handle opened before a code upgrade has no cursor.
+    Gen = make_line_gen_no_close(line_reader(Fd, maps:get(cursor, Handle, undefined))),
     beamtalk_stream:make_stream(Gen, <<"FileHandle.lines">>).
+
+-doc """
+How to read the next line of a descriptor: answers it and the next reader.
+
+A regular file is read a chunk at a time (`beamtalk_file_cursor`), which is
+several times faster than one request per line (BT-6631). A FIFO or a device is
+read with `file:read_line/1`: a chunk would hold its lines back until the writer
+has sent a whole one (BT-6643), and it has no position to go back to.
+""".
+-spec line_reader(file:io_device(), beamtalk_file_cursor:t() | undefined) -> line_reader().
+line_reader(Fd, Cursor) ->
+    case Cursor =/= undefined andalso file:read_file_info(Fd) of
+        {ok, #file_info{type = regular}} -> {chunks, Fd, Cursor, none};
+        _ -> {lines, Fd}
+    end.
+
+-spec read_line(line_reader()) -> {ok, binary(), line_reader()} | eof | {error, term()}.
+read_line({chunks, Fd, Cursor, Buffer}) ->
+    case beamtalk_file_cursor:next_line(Fd, Cursor, Buffer) of
+        {ok, Line, Buffer1} -> {ok, Line, {chunks, Fd, Cursor, Buffer1}};
+        Other -> Other
+    end;
+read_line({lines, Fd} = Reader) ->
+    case file:read_line(Fd) of
+        {ok, Line} -> {ok, Line, Reader};
+        Other -> Other
+    end.
 
 -doc """
 Generator that reads lines without closing (handle managed by finalizer or open:do:).
 """.
-make_line_gen_no_close(Fd) ->
+-spec make_line_gen_no_close(line_reader()) ->
+    fun(() -> {beamtalk_string:t(), fun()} | done).
+make_line_gen_no_close(Reader) ->
     fun() ->
-        case file:read_line(Fd) of
-            {ok, Line} ->
+        case read_line(Reader) of
+            {ok, Line, Reader1} ->
                 %% BT-4170: `File lines:` answers `Stream(String)` — each line
                 %% is only text when valid UTF-8. A stream has no per-element
                 %% error channel, so an invalid line raises `parse_error`
@@ -2342,7 +2380,7 @@ make_line_gen_no_close(Fd) ->
                                 beamtalk_error:with_details(Error0, #{offset => Offset})
                             )
                     end,
-                {Tagged, make_line_gen_no_close(Fd)};
+                {Tagged, make_line_gen_no_close(Reader1)};
             eof ->
                 done;
             {error, Reason} ->

@@ -283,12 +283,12 @@ pub fn parse(tokens: Vec<Token>) -> (Module, Vec<Diagnostic>) {
 /// method side (instance vs class) are supplied out-of-band by the caller, so
 /// the source round-trips byte-for-byte.
 ///
-/// Returns `Some(method)` only when the source is *exactly* one method
-/// definition. It returns `None` (always with an error diagnostic) when the
-/// source is not a method definition at all (e.g. a missing `=>`) OR when a
-/// valid method body is followed by trailing tokens (a second method / stray
-/// expression) — so the `Option` alone is a reliable success signal and callers
-/// cannot accidentally compile a fragment.
+/// Returns `None` (always with an error diagnostic) when the source is not a
+/// method definition at all (e.g. a missing `=>`) OR when a valid method body
+/// is followed by trailing tokens (a second method / stray expression), so a
+/// fragment is never answered as `Some(method)`. `Some` alone does not mean
+/// success: the method can come with errors (e.g. an `@expect` on the header's
+/// `=>` line), so callers check the diagnostics too.
 #[must_use]
 pub fn parse_method(tokens: Vec<Token>) -> (Option<crate::ast::MethodDefinition>, Vec<Diagnostic>) {
     // Looked for before parsing, which takes the tokens' kinds.

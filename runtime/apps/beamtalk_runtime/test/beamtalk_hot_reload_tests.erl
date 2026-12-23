@@ -871,11 +871,11 @@ killed_workers_are_replaced_test() ->
             end,
         [Second] = Pids -- [First],
         ?assertEqual(suspended, sys_state(Second)),
-        %% The first's worker waits for the change, the second's watches the reloader.
-        {monitored_by, [Changer]} = process_info(First, monitored_by),
-        {monitored_by, Watchers} = process_info(Reloader, monitored_by),
-        [Waiter] = Watchers -- [Test],
-        Workers = [Changer, Waiter],
+        %% The reloader's own list of its workers: who watches the reloader is learnt
+        %% from a signal, which can still be on its way.
+        {monitors, Monitored} = process_info(Reloader, monitors),
+        Workers = [Worker || {process, Worker} <- Monitored],
+        ?assertEqual(2, length(Workers)),
         lists:foreach(fun(Worker) -> exit(Worker, kill) end, Workers),
         lists:foreach(fun beamtalk_test_wait:dead/1, Workers),
         %% The first actor's change ends without a worker, and then is made again. Either

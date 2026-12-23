@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7015: a class-side `new` that sends to `self`.
+Object subclass: ClassNewSelf
+
+  class new => self helper
+
+  class helper => 42
