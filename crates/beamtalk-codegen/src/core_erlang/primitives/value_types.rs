@@ -172,8 +172,8 @@ pub(crate) fn generate_value_bif(selector: &str, _params: &[String]) -> Option<D
 
 /// Set primitive implementations.
 ///
-/// Sets are represented as tagged maps: `#{'$beamtalk_class' => 'Set', elements => OrdsetData}`.
-/// Operations delegate to `beamtalk_set` helper module which wraps Erlang `ordsets`.
+/// Every operation is a call to the runtime module `beamtalk_set`, the only one that knows how a
+/// Set keeps its elements.
 pub(crate) fn generate_set_bif(selector: &str, params: &[String]) -> Option<Document<'static>> {
     match selector {
         "fromList:" | "withAll:" => {

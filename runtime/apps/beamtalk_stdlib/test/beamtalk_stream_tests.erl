@@ -212,7 +212,7 @@ on_string_test() ->
 
 %% on: creates a stream from a Set
 on_set_test() ->
-    Set = #{'$beamtalk_class' => 'Set', elements => [1, 2, 3]},
+    Set = beamtalk_set:from_list([1, 2, 3]),
     Stream = beamtalk_stream:on(Set),
     ?assertEqual([1, 2, 3], beamtalk_stream:asList(Stream)).
 
