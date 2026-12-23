@@ -113,6 +113,7 @@ and dispatches through the shared synchronous path.
 """.
 -spec eval_main() -> no_return().
 eval_main() ->
+    ok = beamtalk_null_stdin:end_input_if_null(),
     %% Stdout is the entry's output.
     ok = beamtalk_logging_config:log_to_stderr(),
     logger:set_process_metadata(#{domain => [beamtalk, runtime]}),
@@ -419,6 +420,8 @@ target and calls `rpc_entry/3` on it.
 """.
 -spec rpc_client_main() -> no_return().
 rpc_client_main() ->
+    %% The entry reads this node's stdin: it runs with this node's group leader.
+    ok = beamtalk_null_stdin:end_input_if_null(),
     ok = beamtalk_logging_config:ignore_forwarded_events(),
     case rpc_client_words(init:get_plain_arguments()) of
         [NodeStr, ClassBin, SelectorBin | Argv] ->
