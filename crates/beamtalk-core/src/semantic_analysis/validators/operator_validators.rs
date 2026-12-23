@@ -91,7 +91,7 @@ pub(crate) fn check_compiler_answered_methods(
         !matches!(method.selector, MessageSelector::Binary(_))
             && method.selector.is_answered_by_compiler()
             && !is_primitive_declaration(method)
-            && !(stdlib_mode && !is_hash(&method.selector))
+            && (is_hash(&method.selector) || !stdlib_mode)
     };
     for protocol in &module.protocols {
         for method in protocol.provided_methods.iter().filter(refused) {
