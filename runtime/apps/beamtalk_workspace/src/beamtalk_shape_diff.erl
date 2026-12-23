@@ -319,10 +319,10 @@ not_upgraded_finding(_ClassNameBin, _ToVersion, #{not_upgraded := []}) ->
 not_upgraded_finding(ClassNameBin, ToVersion, #{migrated := Migrated, not_upgraded := Left}) ->
     Message = unicode:characters_to_binary(
         io_lib:format(
-            "~p instance(s) of ~s not upgraded: the node is at its process limit — they run "
+            "~p instance(s) of ~ts not upgraded: the node is at its process limit — they run "
             "the new code with their old state (any that were suspended still are). To upgrade "
             "them, end some processes, flush unsaved edits of the class (a reload takes the "
-            "file's version), and send `~s reload`; a class without a file is defined again. A "
+            "file's version), and send `~ts reload`; a class without a file is defined again. A "
             "sync skips a file that has not changed",
             [length(Left), ClassNameBin, ClassNameBin]
         )
