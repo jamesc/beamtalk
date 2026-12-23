@@ -255,7 +255,9 @@ pub const UTF8_STDIO_ARGS: [&str; 3] = ["-kernel", "standard_io_encoding", "unic
 /// (program arguments, environment variables, file names) as UTF-8 whatever
 /// the locale (BT-6926). Without it Erlang follows the locale, and with none
 /// (a container, cron, ssh) it takes each byte for a Latin-1 character, so the
-/// argument `café` arrives as `cafÃ©`. On macOS and Windows it is Erlang's
+/// argument `café` arrives as `cafÃ©`. `-eval` text is an argument too: write
+/// non-ASCII text in it as `<<"…"/utf8>>`, since a plain `<<"…">>` cuts each
+/// character to a byte. On macOS and Windows it is Erlang's
 /// default, so there it changes nothing.
 pub const UTF8_NAMES_ARG: &str = "+fnu";
 

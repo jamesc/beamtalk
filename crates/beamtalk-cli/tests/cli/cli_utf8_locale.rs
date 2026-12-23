@@ -30,11 +30,29 @@ const LIMIT: Duration = Duration::from_secs(100);
 /// `é` is a Latin-1 character too; the emoji is not.
 const TEXT: &str = "é😀";
 
+struct ProbeProject {
+    root: PathBuf,
+    _temp: tempfile::TempDir,
+}
+
+impl ProbeProject {
+    fn path(&self) -> &Path {
+        &self.root
+    }
+}
+
 /// A project whose `Cli probe:` prints a text and its size, prints `$BT_TEXT`,
 /// writes a file named after the text into `$BT_DIR` and prints that
 /// directory's entries. `Cli report:` answers the same facts as a value.
-fn probe_project() -> tempfile::TempDir {
-    let project = tempfile::tempdir().expect("tempdir");
+///
+/// The project's own directory has a non-ASCII name: nodes get its path in
+/// their boot code and as their current directory.
+fn probe_project() -> ProbeProject {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let project = ProbeProject {
+        root: temp.path().join("café-日本"),
+        _temp: temp,
+    };
     let files = [
         (
             "beamtalk.toml",
@@ -279,8 +297,7 @@ fn test_text_is_utf8_in_any_locale_bt_6926() {
     assert_text_is_utf8(|| beamtalk(project.path(), &["test"]), "1 passed, 0 failed");
 }
 
-/// The workspace node. The detached one gets the same flags
-/// (`beamtalk_process::erl`'s unit tests).
+/// `repl --foreground`'s own node.
 #[test]
 fn repl_text_is_utf8_in_any_locale_bt_6926() {
     let project = probe_project();
@@ -299,4 +316,45 @@ fn repl_text_is_utf8_in_any_locale_bt_6926() {
         },
         &report(),
     );
+}
+
+/// A detached workspace: `run .` boots it and starts the project's application
+/// in it, `repl` evaluates in it.
+#[test]
+fn workspace_text_is_utf8_in_any_locale_bt_6926() {
+    let project = probe_project();
+    for locale in LOCALES {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let _stop = cli_common::WorkspaceStopGuard {
+            project_dir: project.path().to_path_buf(),
+            name: None,
+        };
+        let run = |script: &str| {
+            let mut cmd = Command::new("sh");
+            cmd.args(["-c", script])
+                .arg(cli_common::beamtalk_binary())
+                .envs(cli_common::test_env())
+                .env("LC_ALL", locale)
+                .current_dir(project.path());
+            let out = output(cmd, locale);
+            assert!(out.status.success(), "LC_ALL={locale}: {out:?}");
+            String::from_utf8(out.stdout).expect("UTF-8 output")
+        };
+        run("exec \"$0\" run .");
+        // A detached node gets only some of the caller's variables, so the
+        // session sets the two the probe reads.
+        let input = format!(
+            "System setEnv: \"BT_TEXT\" value: \"{TEXT}\"\n\
+             System setEnv: \"BT_DIR\" value: \"{}\"\n\
+             Cli report: #(\"{TEXT}\")\n",
+            dir.path().display()
+        );
+        std::fs::write(project.path().join("input.txt"), input).expect("write input");
+        let stdout = run("exec \"$0\" repl < input.txt");
+        assert!(
+            stdout.contains(&report()),
+            "LC_ALL={locale}: expected {} in:\n{stdout}",
+            report()
+        );
+    }
 }
