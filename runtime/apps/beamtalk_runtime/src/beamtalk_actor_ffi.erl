@@ -365,8 +365,8 @@ FFI shim for `unregister -> Symbol`.
 Idempotent: returns `#ok` even if the receiver was not registered or was
 already unregistered. Only raises on real failures (reserved-name, type
 error) — and, for a node-qualified proxy pointing at a genuinely remote
-node (ADR 0126 §3), `node_down`/`timeout` when that node cannot be reached
-to find out, since the name may still be registered there.
+node (ADR 0126 §3), `node_down`/`timeout`/`resource_error` when that node cannot
+be reached, or has no room for a process, to find out, since the name may still be registered there.
 """.
 -spec unregister(#beamtalk_object{}) -> ok.
 unregister(#beamtalk_object{pid = {registered, Name0, Node0}} = Self) when
@@ -406,6 +406,12 @@ unregister(#beamtalk_object{pid = {registered, Name0, Node0}} = Self) when
             beamtalk_error:raise(
                 beamtalk_actor_remote:remote_timeout_error_record(
                     Self#beamtalk_object.class, unregister, true
+                )
+            );
+        {error, {no_room, _}} ->
+            beamtalk_error:raise(
+                beamtalk_call_failure:no_room_error(
+                    Self#beamtalk_object.class, unregister, Node0
                 )
             );
         {error, {other, {erpc, _} = ErpcReason}} ->
