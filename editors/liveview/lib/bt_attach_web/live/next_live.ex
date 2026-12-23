@@ -152,7 +152,7 @@ defmodule BtAttachWeb.NextLive do
         list_open: false
       )
 
-    {:noreply, socket |> Find.close() |> clear_unread() |> read()}
+    {:noreply, socket |> Find.close() |> clear_unread() |> leave_class(place) |> read()}
   end
 
   # Without a session nothing can be read, and what the last place showed must not
@@ -161,6 +161,11 @@ defmodule BtAttachWeb.NextLive do
 
   defp clear_unread(socket),
     do: assign(socket, page: nil, method: nil, uses: nil, object: nil, processes: nil)
+
+  # Going to `/next` opens where the Code view opens, whatever was on the page; only
+  # reading the page again keeps its class.
+  defp leave_class(socket, :home), do: assign(socket, page: nil)
+  defp leave_class(socket, _place), do: socket
 
   # Read what the current place shows. Called again whenever the image changed.
   defp read(%{assigns: %{attached: false}} = socket), do: socket

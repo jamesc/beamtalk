@@ -151,6 +151,15 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".banner", "went away")
     end
 
+    test "going back to /next opens what it opened on, not the class left", %{conn: conn} do
+      view = open(conn, "/next")
+      assert has_element?(view, "h1", "Counter")
+      render_patch(view, "/next/code/Ledger")
+      assert has_element?(view, "h1", "Ledger")
+      render_patch(view, "/next")
+      assert has_element?(view, "h1", "Counter")
+    end
+
     test "when the session dies the page says so and stops offering to run code", %{conn: conn} do
       view = open(conn, "/next")
       assert has_element?(view, "#print-form")

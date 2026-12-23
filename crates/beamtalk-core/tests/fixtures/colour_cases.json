@@ -46,6 +46,10 @@
       "spans": [["string", "\"over\n  two "], ["interp", "{"], ["var", "x"], ["binary", "+"], ["number", "1"], ["interp", "}"], ["string", " lines\""]]
     },
     {
+      "source": "\"last {x\n// a {comment}\n} line\"",
+      "spans": [["string", "\"last "], ["interp", "{"], ["var", "x"], ["comment", "// a {comment}"], ["interp", "}"], ["string", " line\""]]
+    },
+    {
       "source": "// a comment with \"a quote\n\"a string with // slashes\"",
       "spans": [["comment", "// a comment with \"a quote"], ["string", "\"a string with // slashes\""]]
     },
