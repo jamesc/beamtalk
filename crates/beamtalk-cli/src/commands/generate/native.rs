@@ -9,6 +9,7 @@
 
 use beamtalk_codegen::core_erlang::escape_atom_chars;
 use beamtalk_core::ast::{ClassDefinition, MessageSelector, MethodDefinition};
+use beamtalk_process::{errln, outln};
 use camino::Utf8PathBuf;
 use miette::{Context, Result};
 use std::fmt::Write as _;
@@ -65,7 +66,7 @@ pub fn run(class_name: &str, force: bool) -> Result<()> {
         .collect();
 
     if delegate_methods.is_empty() {
-        eprintln!(
+        errln!(
             "warning: Class '{class_name}' has native: declaration but no `self delegate` methods"
         );
     }
@@ -101,8 +102,8 @@ pub fn run(class_name: &str, force: bool) -> Result<()> {
             .wrap_err_with(|| format!("Failed to write '{output_path}'"))?;
     }
 
-    println!("Generated {output_path} from {bt_path}");
-    println!(
+    outln!("Generated {output_path} from {bt_path}");
+    outln!(
         "  {} handle_call/3 clause(s) for delegate methods",
         delegate_methods.len()
     );

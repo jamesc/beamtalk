@@ -13,6 +13,7 @@
 #![allow(unused_assignments)]
 
 use beamtalk_core::source_analysis::{Diagnostic as CoreDiagnostic, Severity, Span};
+use beamtalk_process::errln;
 use miette::{Diagnostic, SourceSpan};
 
 /// A compilation diagnostic with rich formatting.
@@ -125,7 +126,7 @@ pub fn print_diagnostics_text(
         }
         record_diagnostic(diagnostic, source_path, source);
         let compile_diag = CompileDiagnostic::from_core_diagnostic(diagnostic, source_path, source);
-        eprintln!("{:?}", miette::Report::new(compile_diag));
+        errln!("{:?}", miette::Report::new(compile_diag));
     }
 }
 
@@ -267,7 +268,7 @@ pub fn print_provision_diagnostics(
         // Record the merged diagnostic itself (real `code`, notes kept
         // separate), attributed to the protocol's file.
         record_diagnostic(&merged, compile_diag.src.name(), compile_diag.src.inner());
-        eprintln!("{:?}", miette::Report::new(compile_diag));
+        errln!("{:?}", miette::Report::new(compile_diag));
     }
 }
 

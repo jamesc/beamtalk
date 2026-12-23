@@ -17,6 +17,7 @@ use beamtalk_cli::env::Env;
 use beamtalk_core::semantic_analysis::CoverageReport;
 use beamtalk_language_service::{ByteOffset, Position};
 use beamtalk_package::lint_pipeline::{self, DependencyMetadata};
+use beamtalk_process::outln;
 use beamtalk_project::package;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{IntoDiagnostic, Result};
@@ -123,7 +124,8 @@ pub fn run(
     match format {
         OutputFormat::Text => print_text_report(&report, detail, &file_sources),
         OutputFormat::Json => {
-            print_json_report(&report, at_least, &mut std::io::stdout()).into_diagnostic()?;
+            print_json_report(&report, at_least, &mut beamtalk_process::console::Stdout)
+                .into_diagnostic()?;
         }
     }
 
@@ -146,23 +148,28 @@ fn print_text_report(
     detail: bool,
     file_sources: &[(Utf8PathBuf, String)],
 ) {
-    println!("Type Coverage Report");
-    println!("====================");
-    println!();
-    println!("{:<30} {:<20} Coverage", "File", "Class");
+    outln!("Type Coverage Report");
+    outln!("====================");
+    outln!();
+    outln!("{:<30} {:<20} Coverage", "File", "Class");
 
     for class in &report.classes {
         let pct = class.coverage_percent();
-        println!(
+        outln!(
             "{:<30} {:<20} {:.1}%  ({}/{} expressions, {} narrowing)",
-            class.file, class.name, pct, class.typed, class.total, class.narrowing_casts
+            class.file,
+            class.name,
+            pct,
+            class.typed,
+            class.total,
+            class.narrowing_casts
         );
     }
 
     let separator = "\u{2500}".repeat(70);
-    println!("{separator}");
+    outln!("{separator}");
     let pct = report.coverage_percent();
-    println!(
+    outln!(
         "{:<30} {:<20} {:.1}%  ({}/{} expressions, {} narrowing)",
         "Total",
         "",
@@ -172,7 +179,7 @@ fn print_text_report(
         report.narrowing_casts
     );
     if report.narrowing_casts > 0 {
-        println!(
+        outln!(
             "Narrowing casts: {} (local annotations narrower than their right-hand side; \
              unchecked at runtime, not subtracted from coverage)",
             report.narrowing_casts
@@ -195,25 +202,26 @@ fn print_text_report(
     };
 
     if detail && !report.narrowing_entries.is_empty() {
-        println!();
-        println!("Narrowing casts:");
+        outln!();
+        outln!("Narrowing casts:");
         for entry in &report.narrowing_entries {
             let location = locate(&entry.file, entry.span);
-            println!(
+            outln!(
                 "  {location:<40} (:: {} from {})",
-                entry.declared, entry.rhs
+                entry.declared,
+                entry.rhs
             );
         }
     }
 
     if detail && !report.dynamic_entries.is_empty() {
-        println!();
-        println!("Dynamic expressions:");
+        outln!();
+        outln!("Dynamic expressions:");
 
         for entry in &report.dynamic_entries {
             let location = locate(&entry.file, entry.span);
             let reason = entry.reason.description().unwrap_or("unknown");
-            println!("  {location:<40} ({reason})");
+            outln!("  {location:<40} ({reason})");
         }
     }
 }

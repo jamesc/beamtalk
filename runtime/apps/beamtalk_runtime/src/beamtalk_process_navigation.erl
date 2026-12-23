@@ -631,7 +631,6 @@ infra_deny_list() ->
             beamtalk_bootstrap,
             beamtalk_stdlib,
             beamtalk_trace_store,
-            beamtalk_subprocess_sup,
             beamtalk_reactive_subprocess_sup,
             %% Class gen_servers moved under a supervisor; keep them
             %% (and their recovery monitor) out of the default snapshot, as

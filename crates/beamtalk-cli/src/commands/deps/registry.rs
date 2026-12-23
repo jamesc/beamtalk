@@ -66,6 +66,7 @@
 //! index.
 
 use beamtalk_cli::env::{BeamtalkPaths, Env};
+use beamtalk_process::errln;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
 use serde::Deserialize;
@@ -628,7 +629,7 @@ fn with_index_recovery<T>(
     let cache_help =
         || format!("delete the registry cache '{cache_root}' and run `beamtalk deps update` again");
     warn!(%index_root, error = %err, "Corrupt registry cache entry; re-cloning the index");
-    eprintln!("The cached registry index at '{index_root}' is corrupt; cloning it again");
+    errln!("The cached registry index at '{index_root}' is corrupt; cloning it again");
     let index_root =
         reclone_git_index(env, url, project_root).map_err(|e| with_help(e, cache_help()))?;
     // A fresh clone that still cannot be read means the registry itself

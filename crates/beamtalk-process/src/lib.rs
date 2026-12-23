@@ -18,6 +18,8 @@
 //! - [`std_handles`]: keep the handles a binary was started with (its
 //!   caller's pipes) out of the children it spawns (Windows), so a detached
 //!   node never holds a caller's pipe.
+//! - [`console`]: the binaries' own stdout and stderr, which a reader that
+//!   hangs up never turns into a panic (BT-6953).
 //! - [`bounded_output`]: a child's output with one deadline covering the
 //!   child *and* its pipes, which a descendant may hold open.
 //! - [`descendants`]: kill and reap every process a binary started before
@@ -35,7 +37,12 @@
 //! - `winproc` (Windows only): the process table, a process's executable
 //!   path and the TCP ports it listens on.
 
+// BT-6953: `println!` and `eprintln!` panic when the reader has gone away.
+// Write through `beamtalk_process::console` instead.
+#![warn(clippy::print_stdout, clippy::print_stderr)]
+
 pub mod bounded_output;
+pub mod console;
 pub mod descendants;
 pub mod erl;
 pub mod escalate;

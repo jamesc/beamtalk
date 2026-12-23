@@ -25,6 +25,7 @@
 //! harness.
 
 use beamtalk_cli::env::Env;
+use beamtalk_process::{err, errln, outln};
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -87,7 +88,7 @@ pub fn build_escript(
 
     // Compile the project (produces the project `bt@*.beam`).
     // Status output goes to stderr, matching `beamtalk run`.
-    eprintln!("Building...");
+    errln!("Building...");
     super::build::build(env, project_root.as_str(), options, force)?;
 
     // The escript boot module is named after the output basename, sanitised to a
@@ -149,7 +150,7 @@ pub fn build_escript(
 
     set_executable(output_path.as_std_path())?;
 
-    println!(
+    outln!(
         "Created escript '{output_path}' (entry: {class_name} {selector})\n  Run it: ./{output_name} [args...]"
     );
     info!(output = %output_path, "escript created");
@@ -293,7 +294,7 @@ fn check_priv_dirs(apps: &[StagedApp], options: &beamtalk_core::CompilerOptions)
         miette::bail!("{message}\nThe build treats warnings as errors.");
     }
     if !options.suppress_warnings {
-        eprint!("warning: {message}");
+        err!("warning: {message}");
     }
     Ok(())
 }
