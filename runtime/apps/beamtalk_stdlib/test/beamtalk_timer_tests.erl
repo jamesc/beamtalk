@@ -302,6 +302,24 @@ cancel_of_a_held_up_timer_answers_what_happens_test() ->
     ?awaitMessage({answer, true}, 1000),
     wait_for_exit(Pid, 1000).
 
+cancel_between_ticks_ends_the_block_process_test() ->
+    Test = self(),
+    T = beamtalk_timer:every(100, fun() -> Test ! {tick_in, self()} end),
+    ?awaitMessage({tick_in, Runner}, 1000),
+    %% It monitors the timer once it waits for the next tick.
+    beamtalk_test_wait:until(fun() ->
+        process_info(Runner, monitors) =:= {monitors, [{process, maps:get(pid, T)}]}
+    end),
+    ?assert(beamtalk_timer:cancel(T)),
+    wait_for_exit(Runner, 1000).
+
+a_fired_one_shot_leaves_no_process_test() ->
+    Test = self(),
+    T = beamtalk_timer:'after'(1, fun() -> Test ! {ran_in, self()} end),
+    ?awaitMessage({ran_in, Runner}, 1000),
+    wait_for_exit(maps:get(pid, T), 1000),
+    wait_for_exit(Runner, 1000).
+
 a_block_can_cancel_its_own_timer_test() ->
     Test = self(),
     Block = fun() ->

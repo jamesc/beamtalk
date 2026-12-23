@@ -45,8 +45,6 @@ A target that has died makes the timer a silent no-op, as in OTP. A global
 name is resolved once, when the timer is created. A one-shot timer reference
 is node-local: `cancel`/`isActive` answer false on another node.
 
-## Cancel Protocol
-
 ## Block Timers and `cancel`
 
 The process a Timer names never runs user code. A block timer runs its block in
@@ -400,18 +398,13 @@ block_timer(Ms, Mode, RunnerFun, Runner0) ->
         Pid ! {run_block, self()},
         case await_block(Pid, Mon, Mode, false) of
             next -> block_timer(Ms, Mode, RunnerFun, Runner);
-            stop -> stop_runner(Pid)
+            stop -> ok
         end
     end).
 
 -spec ensure_runner({pid(), reference()} | undefined, fun(() -> ok)) -> {pid(), reference()}.
 ensure_runner(undefined, RunnerFun) -> spawn_opt(RunnerFun, [link, monitor]);
 ensure_runner(Runner, _RunnerFun) -> Runner.
-
--spec stop_runner(pid()) -> ok.
-stop_runner(Pid) ->
-    Pid ! stop_runner,
-    ok.
 
 %% Answer `ask/2` while the block runs. A one-shot has fired, so it cannot be
 %% cancelled any more; cancelling a repeating timer stops its further ticks.
@@ -436,15 +429,26 @@ await_block(Pid, Mon, Mode, Cancelled) ->
             stop
     end.
 
-%% The process a timer's block runs in: the same one for every tick.
+%% The process a timer's block runs in: the same one for every tick. It ends
+%% with its timer process, however that ends. The link does not do that for a
+%% normal exit, so it monitors the timer while it waits for the next tick, and
+%% only then: a block can empty its own mailbox.
 -spec block_runner(function()) -> ok.
 block_runner(Block) ->
     receive
+        {run_block, Timer} -> run_ticks(Block, Timer)
+    end.
+
+-spec run_ticks(function(), pid()) -> ok.
+run_ticks(Block, Timer) ->
+    run_block(Block),
+    Timer ! {block_done, self()},
+    Mon = erlang:monitor(process, Timer),
+    receive
         {run_block, Timer} ->
-            run_block(Block),
-            Timer ! {block_done, self()},
-            block_runner(Block);
-        stop_runner ->
+            erlang:demonitor(Mon, [flush]),
+            run_ticks(Block, Timer);
+        {'DOWN', Mon, process, Timer, _Reason} ->
             ok
     end.
 

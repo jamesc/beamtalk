@@ -9477,7 +9477,7 @@
       {
         "selector": "isActive",
         "signature": "isActive",
-        "doc": "True if this timer is still scheduled to fire.\n\n## Examples\n```beamtalk\nt := Timer after: 10000 do: [Transcript showCr: \"never\"]\nt isActive    // => true\nt cancel      // => true\nt isActive    // => false\n```"
+        "doc": "True if this timer is still scheduled to fire, or is running its block.\nFalse once cancelled, also while a last tick is still running.\n\n## Examples\n```beamtalk\nt := Timer after: 10000 do: [Transcript showCr: \"never\"]\nt isActive    // => true\nt cancel      // => true\nt isActive    // => false\n```"
       },
       {
         "selector": "printString",

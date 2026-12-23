@@ -131,7 +131,8 @@ sealed typed Object subclass: Timer native: beamtalk_timer
   /// ```
   cancel -> Boolean => self delegate
 
-  /// True if this timer is still scheduled to fire.
+  /// True if this timer is still scheduled to fire, or is running its block.
+  /// False once cancelled, also while a last tick is still running.
   ///
   /// ## Examples
   /// ```beamtalk
