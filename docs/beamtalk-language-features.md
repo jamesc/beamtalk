@@ -7020,7 +7020,8 @@ for a class that has a source file changes that much of the class and keeps its
 methods. The answer is `Counter redefined, 3 methods kept`, and it names what the new
 definition leaves out, such as `internal` or the default value of a field. Expressions
 may follow the definition in the same text; the answer then comes as a warning. A text
-with an expression before a definition is an error, and nothing of it runs. The change
+with an expression before a definition is an error, and nothing of it runs. So is one
+with an expression after a protocol or a `Foo >> bar` method definition. The change
 is logged like a method patch: `flush` writes the header and fields into the file and
 nothing else, and `revert:` brings the old definition back. If the class does not
 compile with the new definition, nothing changes; methods that no longer fit the new
