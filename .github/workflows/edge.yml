@@ -13,7 +13,8 @@
 #   * linux-x86_64 and macos-arm64 only. macOS is here so macOS-only regressions
 #     (BT-5264) surface within the hour, not the next night. macos-x86_64 and
 #     Windows stay in nightly.yml (daily) and release.yml (tags).
-#   * No extra test matrix — every push to `main` already passed ci.yml. That
+#   * No extra test matrix — ci.yml tests `main`, the newest merge at a time, so
+#     this commit's own run may have been replaced by a newer one. It
 #     means ONE OTP version (BT-6082, ADR 0159 decision 2): the BEAM suites ran
 #     on the newest OTP in the window, every other suite on the .tool-versions
 #     OTP. An edge build has NOT been tested on the older OTP; the nightly and a
