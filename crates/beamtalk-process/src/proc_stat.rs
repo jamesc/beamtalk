@@ -6,7 +6,9 @@
 //! Field 2 (`comm`) is in parentheses and may itself contain spaces and
 //! `)`, so fields from 3 on are counted from the *last* `)`. Used by
 //! [`crate::descendants`] (field 4, `ppid`) and `beamtalk-workspace`'s
-//! `pid_liveness` (field 3, `state`; field 22, `starttime`).
+//! `pid_liveness` (field 3, `state`; field 22, `starttime`). A release's
+//! `stop` reads those two in Erlang (`beamtalk_os_process`); both are pinned to
+//! `tests/conformance/proc_stat_conformance.json`.
 
 /// Field `n` of a `/proc/<pid>/stat` line, numbered as in `proc(5)` (1 is
 /// the pid, 3 the state, 4 the ppid, 22 the start time). Only `n >= 3`
@@ -27,6 +29,26 @@ mod tests {
         assert_eq!(field(stat, 3), Some("S"));
         assert_eq!(field(stat, 4), Some("7"));
         assert_eq!(field("43 (a) b (c)) R 9 43", 4), Some("9"));
+    }
+
+    #[test]
+    fn state_and_start_time_match_the_shared_conformance_fixture() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/conformance/proc_stat_conformance.json");
+        let fixture: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let cases = fixture["cases"].as_array().unwrap();
+        let malformed = fixture["malformed"].as_array().unwrap();
+        assert!(!cases.is_empty() && !malformed.is_empty());
+        for case in cases {
+            let line = case["line"].as_str().unwrap();
+            assert_eq!(field(line, 3), case["state"].as_str(), "{line}");
+            assert_eq!(field(line, 22), case["start_time"].as_str(), "{line}");
+        }
+        for line in malformed {
+            let line = line.as_str().unwrap();
+            assert_eq!((field(line, 3), field(line, 22)), (None, None), "{line}");
+        }
     }
 
     #[test]

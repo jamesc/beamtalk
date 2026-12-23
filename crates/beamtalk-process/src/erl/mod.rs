@@ -279,6 +279,14 @@ pub fn utf8_boot_flags() -> String {
     format!("{UTF8_NAMES_ARG} {}", UTF8_STDIO_ARGS.join(" "))
 }
 
+/// Flags that limit how long (ms) a node's final `halt` may spend flushing
+/// output to its ports. Without a limit it waits for ever when a child process
+/// stopped reading its stdin with output still queued for it: every
+/// application has stopped, but the node never exits (BT-6894, BT-6907). By
+/// then every application has saved its state, so only that output is lost: it
+/// is dropped, and the node's exit status is then 255.
+pub const HALT_FLUSH_ARGS: [&str; 2] = ["+zhft", "5000"];
+
 /// Environment variable naming the `beamtalk-exec` helper
 /// (`beamtalk_exec_port:find_exec_binary/0` reads it first).
 pub const EXEC_PORT_BIN_ENV: &str = "BEAMTALK_EXEC_PORT_BIN";
