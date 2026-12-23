@@ -1195,6 +1195,7 @@ revert_rename_entry(ClassNameBin, Entry) ->
     ok = refuse_rename_with_later_edits(
         Entry, beamtalk_workspace_changelog:without_undone(MadeAfter) ++ LaterRenames
     ),
+    ok = refuse_uses_of_undone_name(Entry),
     Retire = fun(RevertedClassBin) ->
         retire_reverted_rename_entry(RevertedClassBin, Entry, MadeAfter)
     end,
@@ -1203,6 +1204,19 @@ revert_rename_entry(ClassNameBin, Entry) ->
             class_object_for(RevertedClassBin);
         {error, Reason} ->
             beamtalk_error:raise(ensure_revert_error(Reason, ClassNameBin, undefined))
+    end.
+
+%% The undo of a class rename takes the present name away, as a rename does with the old
+%% one, so the same uses are in its way (BT-7028).
+-spec refuse_uses_of_undone_name(beamtalk_workspace_changelog:entry()) -> ok.
+refuse_uses_of_undone_name(Entry) ->
+    Class = beamtalk_workspace_changelog:entry_class(Entry),
+    case
+        beamtalk_workspace_changelog:entry_kind(Entry) =:= 'rename-class' andalso
+            beamtalk_workspace_changelog:entry_old_class(Entry) =/= Class
+    of
+        true -> beamtalk_class_refactor:refuse_uses_outside_classes('revert:', Class);
+        false -> ok
     end.
 
 %% BT-6910: a flush wrote the rename in some of its files and failed on another. An undo

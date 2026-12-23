@@ -71,6 +71,8 @@ renamed_edits_test_() ->
             fun undo_of_a_class_rename_in_declarations/1,
             fun definition_after_a_class_rename/1,
             fun class_rename_with_uses_outside_classes/1,
+            fun undo_of_a_class_rename_with_uses_outside_classes/1,
+            fun class_rename_with_field_after_a_method/1,
             fun method_rename_in_declarations/1,
             fun edits_after_a_move/1,
             fun class_rename_after_one_file_failed/1,
@@ -1472,36 +1474,130 @@ definition_after_a_class_rename(Ctx) ->
     end}.
 
 %% The rewrite changes classes only, so the rename says what it cannot change.
-class_rename_with_uses_outside_classes(#{project := Project} = Ctx) ->
+class_rename_with_uses_outside_classes(Ctx) ->
     [
-        {Text, fun() ->
+        {lists:flatten(["rename: ", Text]), fun() ->
             {Class, Path} = start(Ctx, instance),
-            Other = "Outside" ++ beamtalk_test_unique:id(),
-            OtherPath = filename:join(Project, Other ++ ".bt"),
-            Source = iolist_to_binary(
-                string:replace(string:replace(Text, "OTHER", Other), "CLASS", Class, all)
-            ),
-            case Kind of
-                protocol -> load(OtherPath, Source);
-                alias -> ok = file:write_file(OtherPath, Source);
-                same_file -> load(Path, <<Source/binary, (start_text(Class, instance))/binary>>)
-            end,
+            {Named, Remove} = use_outside_classes(Ctx, Kind, Word, Text, Class, Path),
             {error, {eval_error, error, #{error := Error}}, _, _, _} = beamtalk_repl_eval:do_eval(
                 Class ++ " renameTo: #New" ++ Class, beamtalk_repl_state:new()
             ),
-            #beamtalk_error{message = {beamtalk_string, Message}} = Error,
-            Named = list_to_binary([Word, " ", Other]),
-            ?assertMatch({_, _}, binary:match(Message, Named)),
+            ?assertMatch({_, _}, binary:match(message(Error), Named)),
             ?assertEqual([{aa, 1}, {sum, 2}], methods(Class, instance)),
             ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
-            _ = file:delete(OtherPath)
+            Remove()
         end}
-     || {Kind, Word, Text} <- [
-            {protocol, "protocol", "Protocol define: OTHER\n  fresh -> Object => CLASS new\n"},
-            {protocol, "protocol", "Protocol define: OTHER\n  make -> CLASS\n"},
-            {alias, "type", "type OTHER = CLASS | Nil\n"},
-            {same_file, "type", "type OTHER = CLASS | Nil\n\n"}
-        ]
+     || {Kind, Word, Text} <- uses_outside_classes()
+    ].
+
+%% Undoing a class rename takes a name away as well (BT-7028).
+undo_of_a_class_rename_with_uses_outside_classes(Ctx) ->
+    [
+        {lists:flatten(["undo: ", Text]), fun() ->
+            {Class, Path} = start(Ctx, instance),
+            New = "New" ++ Class,
+            eval([Class, " renameTo: #", New]),
+            Pending = pending_seqs(),
+            {Named, Remove} = use_outside_classes(Ctx, Kind, Word, Text, New, Path),
+            {error, Error} = revert(New, 'rename-class', undefined),
+            ?assertMatch({_, _}, binary:match(message(Error), <<"Cannot undo the rename">>)),
+            ?assertMatch({_, _}, binary:match(message(Error), Named)),
+            ?assertEqual([{aa, 1}, {sum, 2}], methods(New, instance)),
+            ?assertEqual(Pending, pending_seqs()),
+            Remove(),
+            undo(New, 'rename-class', undefined),
+            ?assertEqual([{aa, 1}, {sum, 2}], methods(Class, instance)),
+            ?assertEqual([], beamtalk_workspace_changelog:active_entries())
+        end}
+     || {Kind, Word, Text} <- uses_outside_classes(), Kind =/= same_file
+    ].
+
+uses_outside_classes() ->
+    [
+        {protocol, "protocol", "Protocol define: OTHER\n  fresh -> Object => CLASS new\n"},
+        {protocol, "protocol", "Protocol define: OTHER\n  make -> CLASS\n"},
+        {alias, "type", "type OTHER = CLASS | Nil\n"},
+        {prompt, "type", "type OTHER = CLASS | Nil"},
+        {same_file, "type", "type OTHER = CLASS | Nil\n\n"}
+    ].
+
+%% Declares it. Answers how an error names it, and what takes the use away.
+use_outside_classes(#{project := Project}, Kind, Word, Text, Class, Path) ->
+    Other = "Outside" ++ beamtalk_test_unique:id(),
+    OtherPath = filename:join(Project, Other ++ ".bt"),
+    Using = fun(Name) ->
+        iolist_to_binary(string:replace(string:replace(Text, "OTHER", Other), "CLASS", Name, all))
+    end,
+    Remove =
+        case Kind of
+            protocol ->
+                load(OtherPath, Using(Class)),
+                fun() ->
+                    load(OtherPath, Using("List")),
+                    ok = file:delete(OtherPath)
+                end;
+            alias ->
+                ok = file:write_file(OtherPath, Using(Class)),
+                fun() -> ok = file:delete(OtherPath) end;
+            prompt ->
+                eval(binary_to_list(Using(Class))),
+                fun() -> eval(binary_to_list(Using("Integer"))) end;
+            same_file ->
+                load(Path, [Using(Class), start_text(Class, instance)]),
+                fun() -> ok end
+        end,
+    {list_to_binary([Word, " ", Other]), Remove}.
+
+message(#beamtalk_error{message = {beamtalk_string, Message}}) -> Message.
+
+%% A field can be declared after a method, whose edit moves it (BT-7028).
+class_rename_with_field_after_a_method(#{project := Project}) ->
+    [
+        {lists:flatten(io_lib:format("field after a method: ~p", [Edit])), fun() ->
+            Class = "Late" ++ beamtalk_test_unique:id(),
+            New = "New" ++ Class,
+            Path = filename:join(Project, Class ++ ".bt"),
+            Text = fun(Name, Body) ->
+                iolist_to_binary([
+                    [
+                        "Collection(",
+                        Name,
+                        ") subclass: ",
+                        Name,
+                        "\n  field: one :: ",
+                        Name,
+                        " | Nil = nil\n\n"
+                    ],
+                    ["  aa => ", Body, "\n\n"],
+                    ["  cc => ", Name, " new\n\n"],
+                    ["  // ", Class, "\n  field: two :: ", Name, " | Nil = nil\n"],
+                    ["  field: all :: List(", Name, ") = #()\n\n  bb => ", Name, " new aa\n"]
+                ])
+            end,
+            load(Path, Text(Class, "1")),
+            Long = "10 + 20 + 30",
+            case Edit of
+                edit_first ->
+                    save(Class, instance, "aa", Long),
+                    #{flushed := 1} = accounted(fun beamtalk_workspace_flush:flush/0),
+                    eval([Class, " renameTo: #", New]);
+                rename_first ->
+                    eval([Class, " renameTo: #", New]),
+                    save(New, instance, "aa", Long)
+            end,
+            ?assertEqual(60, eval([New, " new bb"])),
+            #{conflicts := [], skipped := []} =
+                accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+            [NewPath] = [
+                P
+             || P <- filelib:wildcard(filename:join(Project, "*" ++ Class ++ ".bt"))
+            ],
+            ?assertEqual({ok, Text(New, Long)}, file:read_file(NewPath)),
+            ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+            load(NewPath, Text(New, Long)),
+            ?assertEqual(60, eval([New, " new bb"]))
+        end}
+     || Edit <- [edit_first, rename_first]
     ].
 
 %% Whose method a send in a default value reaches cannot be told, as for a send to any
