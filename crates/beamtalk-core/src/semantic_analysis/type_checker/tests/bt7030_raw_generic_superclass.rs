@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! BT-7030: a class that extends a generic class without type arguments does
-//! not bind the superclass's parameters by position; only a parameter of the
-//! same name is the same one (`self_applied_follows_same_named_parameters`).
+//! not bind the superclass's parameters by position or by name.
 
 use super::common::*;
 
@@ -21,11 +20,9 @@ typed Mid subclass: SameName(R)
 
 typed Raw subclass: RawTwice(Y)
 
-typed Raw subclass: NameTooHighUp(R)
-
 typed Base(R) subclass: Two(R, Q)
 
-typed Two subclass: Swapped(Q, R)
+typed Two(R, Q) subclass: Swapped(Q, R)
 
 typed Mid(X) subclass: Passed(X)
 
@@ -55,7 +52,7 @@ fn a_raw_superclass_leaves_its_parameters_unbound() {
     for receiver in [
         "Raw(String)",
         "RawTwice(String)",
-        "NameTooHighUp(String)",
+        "SameName(String)",
         "Below",
     ] {
         for body in [
@@ -78,7 +75,6 @@ fn passed_and_fixed_type_arguments_are_checked() {
         ("Passed(String)", "1", "\"a\""),
         ("Fixed(String)", "\"a\"", "1"),
         ("RawOverFixed(String)", "\"a\"", "1"),
-        ("SameName(String)", "1", "\"a\""),
         ("Swapped(Integer, String)", "1", "\"a\""),
     ] {
         let found = messages(receiver, &format!("x take: {bad}"));

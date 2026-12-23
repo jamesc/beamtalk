@@ -3053,6 +3053,8 @@ Collection(Integer) subclass: IntArray
 Array(E) subclass: SortedArray(E)
 ```
 
+A superclass written without type arguments leaves its parameters `Dynamic` in what the subclass inherits. The same name links nothing: `Collection subclass: Bag(E)` inherits `Dynamic` elements, `Collection(E) subclass: Bag(E)` elements of type `E`.
+
 ### Block Type Parameters
 
 `Block(...)` is special-cased — the last type parameter is always the return type:
