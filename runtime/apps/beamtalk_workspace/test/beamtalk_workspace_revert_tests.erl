@@ -1639,7 +1639,7 @@ undoing_a_set_leaves_a_class_loaded_from_its_file_since(#{tmp := Tmp, unique := 
     {ok, #{reverted := Reverted, left := [#{reason := Reason}]}} = revert_agent_edits(),
     [
         ?_assertEqual(0, Reverted),
-        ?_assertNotEqual(nomatch, binary:match(Reason, <<"was loaded from ">>)),
+        ?_assertNotEqual(nomatch, binary:match(Reason, <<"Load that file">>)),
         ?_assertEqual(<<"f => 5">>, live_text(Name, <<"f">>))
     ].
 
