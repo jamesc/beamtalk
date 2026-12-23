@@ -1,9 +1,9 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// BT-6947: a name that Erlang code uses as a marker is an ordinary session variable. The names
-// here are atoms that Erlang code uses as markers: a variable called `none`
-// could not be read back, because `none` also meant "assigns nothing".
+// BT-6947: a name that Erlang code uses as a marker is an ordinary session
+// variable. A variable called `none` could not be read back, because `none`
+// also meant "assigns nothing".
 
 none := 3
 // => 3
