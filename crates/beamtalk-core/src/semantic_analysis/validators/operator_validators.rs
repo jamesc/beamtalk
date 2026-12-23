@@ -50,7 +50,7 @@
 //! source file is compiled (`ClassBuilder`).
 
 use crate::ast::{
-    ClassDefinition, Expression, MessageSelector, MethodDefinition, Module, WellKnownSelector,
+    ClassDefinition, Expression, KeywordPart, MessageSelector, MethodDefinition, Module, WellKnownSelector,
 };
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::source_analysis::{Diagnostic, Span, is_equality_operator};
@@ -70,8 +70,8 @@ pub(crate) fn check_non_overridable_operator_methods(
 }
 
 /// Reject a method that the compiler answers itself, instance or class side: in
-/// a class body, a standalone `Foo >> isNil` (also an extension), or a
-/// protocol's provided method. The equality operators have their own error,
+/// a class body, a standalone `Foo >> isNil` (also an extension), a protocol's
+/// provided method, or what the fields of a value class define. The equality operators have their own error,
 /// [`check_non_overridable_operator_methods`].
 ///
 /// A trait's copy in a using class keeps the protocol's span, so it is reported
@@ -87,22 +87,24 @@ pub(crate) fn check_compiler_answered_methods(
     stdlib_mode: bool,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
+    let refused_name = |selector: &MessageSelector| {
+        !matches!(selector, MessageSelector::Binary(_))
+            && selector.is_answered_by_compiler()
+            && (is_hash(selector) || !stdlib_mode)
+    };
     let refused = |method: &&MethodDefinition| {
-        !matches!(method.selector, MessageSelector::Binary(_))
-            && method.selector.is_answered_by_compiler()
-            && !is_primitive_declaration(method)
-            && (is_hash(&method.selector) || !stdlib_mode)
+        refused_name(&method.selector) && !is_primitive_declaration(method)
     };
     for protocol in &module.protocols {
         for method in protocol.provided_methods.iter().filter(refused) {
-            let provider = Some(protocol.name.name.as_str());
-            diagnostics.push(answered_error(method, method.head_span(), provider));
+            let by = DefinedBy::Protocol(&protocol.name.name);
+            diagnostics.push(answered_error(&method.selector, method.head_span(), by));
         }
     }
     for class in &module.classes {
         for method in class.methods.iter().filter(refused) {
             let Some(origin) = trait_origin(class, method, hierarchy) else {
-                diagnostics.push(answered_error(method, method.head_span(), None));
+                diagnostics.push(answered_error(&method.selector, method.head_span(), DefinedBy::Method));
                 continue;
             };
             if module.protocols.iter().any(|p| p.name.name == origin) {
@@ -113,17 +115,57 @@ pub(crate) fn check_compiler_answered_methods(
                 .iter()
                 .find(|u| u.protocol.name == origin)
                 .map_or(class.name.span, |u| u.span);
-            diagnostics.push(answered_error(method, span, Some(origin)));
+            diagnostics.push(answered_error(&method.selector, span, DefinedBy::Protocol(origin)));
         }
         for method in class.class_methods.iter().filter(refused) {
-            diagnostics.push(answered_error(method, method.head_span(), None));
+            diagnostics.push(answered_error(&method.selector, method.head_span(), DefinedBy::Method));
+        }
+        if hierarchy.is_value_subclass(&class.name.name) {
+            for (selector, span, by) in methods_of_fields(class) {
+                if refused_name(&selector) {
+                    diagnostics.push(answered_error(&selector, span, by));
+                }
+            }
         }
     }
     for method in module.method_definitions.iter().map(|m| &m.method) {
         if refused(&method) {
-            diagnostics.push(answered_error(method, method.head_span(), None));
+            diagnostics.push(answered_error(&method.selector, method.head_span(), DefinedBy::Method));
         }
     }
+}
+
+/// What the fields of the value class `class` define, unless it has a method of
+/// that name: a getter each, and the constructor that takes them all. The copier
+/// `with<Field>:` never has a name that the compiler answers.
+fn methods_of_fields(
+    class: &ClassDefinition,
+) -> impl Iterator<Item = (MessageSelector, Span, DefinedBy<'_>)> {
+    let undefined = |methods: &[MethodDefinition], selector: &MessageSelector| {
+        !methods.iter().any(|m| m.selector.name() == selector.name())
+    };
+    let getters = class.state.iter().filter_map(move |field| {
+        let selector = MessageSelector::Unary(field.name.name.clone());
+        undefined(&class.methods, &selector).then_some((
+            selector,
+            field.name.span,
+            DefinedBy::Getter,
+        ))
+    });
+    let constructor = class.state.first().and_then(|first| {
+        let parts = class
+            .state
+            .iter()
+            .map(|f| KeywordPart::new(format!("{}:", f.name.name), f.name.span))
+            .collect();
+        let selector = MessageSelector::Keyword(parts);
+        undefined(&class.class_methods, &selector).then_some((
+            selector,
+            first.name.span,
+            DefinedBy::Constructor,
+        ))
+    });
+    getters.chain(constructor)
 }
 
 /// The protocol that gave `class` its instance-side `method`, if one did.
@@ -146,29 +188,48 @@ fn is_hash(selector: &MessageSelector) -> bool {
     matches!(selector.well_known(), Some(WellKnownSelector::Hash))
 }
 
-/// `protocol` is the one that provides the method, if any, so that the error
-/// names the method to change and not only the class that takes it.
-fn answered_error(method: &MethodDefinition, span: Span, protocol: Option<&str>) -> Diagnostic {
-    let selector = method.selector.name();
-    let provided = protocol
-        .map(|protocol| format!(" (provided by `{protocol} >> {selector}`)"))
-        .unwrap_or_default();
-    let (reason, hint) = if is_hash(&method.selector) {
+/// What defines a refused method, so that the error names what to change.
+#[derive(Clone, Copy)]
+enum DefinedBy<'a> {
+    /// A method written in the class.
+    Method,
+    /// The protocol that provides it.
+    Protocol(&'a str),
+    /// The field of a value class whose getter it is.
+    Getter,
+    /// The fields of a value class, whose constructor it is.
+    Constructor,
+}
+
+fn answered_error(selector: &MessageSelector, span: Span, by: DefinedBy) -> Diagnostic {
+    let name = selector.name();
+    let (source, rename) = match by {
+        DefinedBy::Method => (String::new(), "method"),
+        DefinedBy::Protocol(protocol) => (format!(" (provided by `{protocol} >> {name}`)"), "method"),
+        DefinedBy::Getter => (" by a field, whose getter it is".to_string(), "field"),
+        DefinedBy::Constructor => (
+            " by the fields, whose constructor it is".to_string(),
+            "field",
+        ),
+    };
+    let (reason, hint) = if is_hash(selector) {
         (
             "`x hash` is compiled to Erlang's own `phash2`, and `Dictionary`, `Set` and \
              `List>>unique` compare values inside the VM"
                 .to_string(),
-            "Give the method a name of its own, such as `cacheKey`, or store the class's \
-             data in one normal form so that equal values are built the same way.",
+            format!(
+                "Give the {rename} a name of its own, such as `cacheKey`, or store the class's \
+                 data in one normal form so that equal values are built the same way."
+            ),
         )
     } else {
         (
-            format!("the compiler answers `{selector}` itself, without asking the object"),
-            "Give the method a name of its own, and send that one instead.",
+            format!("the compiler answers `{name}` itself, without asking the object"),
+            format!("Give the {rename} a name of its own, and send that one instead."),
         )
     };
     Diagnostic::error(
-        format!("`{selector}` cannot be defined{provided} — {reason}, so this method would never be used"),
+        format!("`{name}` cannot be defined{source} — {reason}, so this method would never be used"),
         span,
     )
     .with_hint(hint)

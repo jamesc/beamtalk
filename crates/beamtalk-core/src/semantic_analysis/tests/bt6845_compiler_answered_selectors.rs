@@ -63,6 +63,49 @@ fn every_way_of_defining_one_is_refused_once() {
     }
 }
 
+/// A value class gets a getter for each field and a constructor from all of
+/// them; an actor and an object do not.
+#[test]
+fn a_field_that_would_define_one_is_refused() {
+    let value = |fields: &[&str]| {
+        let fields: String = fields.iter().map(|f| format!("  field: {f} = 1\n")).collect();
+        format!("Value subclass: Tag\n{fields}")
+    };
+    for (selector, fields) in [
+        ("isNil", vec!["isNil"]),
+        ("notNil", vec!["a", "notNil"]),
+        ("class", vec!["class"]),
+        ("yourself", vec!["yourself", "b"]),
+        ("hash", vec!["hash"]),
+        ("respondsTo:", vec!["respondsTo"]),
+        ("ifNil:", vec!["ifNil"]),
+        ("ifNil:ifNotNil:", vec!["ifNil", "ifNotNil"]),
+    ] {
+        let src = value(&fields);
+        let found = errors(&src, false);
+        assert!(
+            found.len() == 1
+                && found[0].starts_with(&format!("`{selector}` cannot be defined by "))
+                && found[0].contains("field"),
+            "{src}: {found:#?}"
+        );
+    }
+
+    // A method of that name is written, so the field defines none.
+    let written = format!("{}  isNil => true\n", value(&["isNil"]));
+    assert_eq!(errors(&written, false).len(), 1, "{written}");
+
+    // `ifNil:other:` is an ordinary name, and so is a getter `ifNil`.
+    let ordinary = value(&["ifNil", "other"]);
+    assert!(errors(&ordinary, false).is_empty(), "{ordinary}");
+    for kind in ["Actor", "Object"] {
+        let keyword = if kind == "Actor" { "state" } else { "field" };
+        let src = format!("{kind} subclass: Tag\n  {keyword}: isNil = 1\n");
+        let found = errors(&src, false);
+        assert!(!found.iter().any(|e| e.contains("cannot be defined")), "{src}: {found:#?}");
+    }
+}
+
 #[test]
 fn a_protocol_may_require_one() {
     for (_, head) in HEADS {
