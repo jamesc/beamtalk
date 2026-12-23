@@ -40,7 +40,7 @@ set of alias names that compile's own annotations transitively depended on
 why the set already spans the full transitive expansion walk: resolving `p
 :: B` where `type B = A | #z` reports both `B` and `A`). `beamtalk_repl_loader`
 reads this field at class-install time and calls `register_class/2` here —
-exactly mirroring how `beamtalk_object_class:init/1` reads `method_xref` out
+exactly mirroring how `beamtalk_class_facts:new/2` reads `method_xref` out
 of `__beamtalk_meta/0` and calls `beamtalk_xref:register_class/2`, just from
 a compiler-port response instead of installed BEAM metadata.
 

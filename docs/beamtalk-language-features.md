@@ -6834,7 +6834,7 @@ name is resolved in this order:
    `ClassBuilder` class) reads the same way: the kill removes the class and the rename
    record that led to it (BT-6559).
 
-**Known gap (BT-6561).** A `ClassBuilder` subclass define waits for a rename of its superclass that is in progress and then names the renamed class. A define that read the old superclass name in the instant before the rename began, and finishes just after the rename, can still name the old superclass; if another class later takes that name, the subclass inherits from it. Define the subclass again after the rename to fix it.
+A subclass that is defined while its superclass is being renamed becomes a subclass of the renamed class.
 
 Because dispatch always walks the class chain live (ADR 0032 — no flattened
 method-table cache), removing an overriding method instantly re-exposes

@@ -9,8 +9,10 @@ A class is never found before its methods while it loads (BT-6781).
 
 Each test stops the loader at one step of class loading or registration and sends to the
 class from another process, as generated code does: `erlang:whereis/1` of the registered
-name, then `beamtalk_object_class:class_send/3`. The name is registered before `init/1`
-runs, so such a send can reach a class whose first start has not returned. `new` and
+name, then `beamtalk_object_class:class_send/3`. A class process holds its name before
+`beamtalk_class_registrar` publishes the class, so such a send can reach a class that is not
+there yet. The registrar is what a test stops, by holding one of the
+`beamtalk_class_publish` calls it makes. `new` and
 `spawn` wait in the sender (ADR 0167 §3, §4); neither may run before the module's
 code is current, nor hold the load up.
 """.
@@ -22,13 +24,15 @@ code is current, nor hold the load up.
 setup() ->
     beamtalk_test_boot:registry(),
     StopOwners = beamtalk_test_boot:constructor_owners(),
+    Registrar = beamtalk_test_boot:ensure_server(beamtalk_class_registrar, [], #{unlink => true}),
     ok = beamtalk_class_shadow_flags:mark_ready(),
     ok = meck:new(beamtalk_class_publish, [passthrough]),
-    StopOwners.
+    {StopOwners, Registrar}.
 
-teardown(StopOwners) ->
+teardown({StopOwners, Registrar}) ->
     %% Every module a test mocked too.
     _ = meck:unload(),
+    ok = beamtalk_test_boot:stop_server(Registrar),
     StopOwners().
 
 load_window_start_test_() ->
@@ -64,8 +68,6 @@ load_window_test_() ->
         {"an owner lookup under the class's tag lock does not wait for a start that needs it",
             fun no_wait_under_tag_lock/0},
         {"a class being removed is not waited for", fun no_wait_for_a_removal/0},
-        {"a class sending to itself inside its own start does not wait for itself",
-            fun send_inside_own_start/0},
         {"spawn during a reload does not wait for the class process", fun spawn_during_reload/0},
         {"spawn of a class whose module does not load raises, and does not wait",
             fun spawn_module_never_loads/0},
@@ -85,14 +87,14 @@ send_during_first_start() ->
     Name = beamtalk_test_unique:atom("BT6781First"),
     hold_at(register_xref, 2, Name),
     Definer = define(Name, info(none, #{foo => fun(_Self) -> foo end})),
-    Class = held(),
-    ?assertNot(beamtalk_class_metadata:is_acknowledged(Name)),
+    Registrar = held(),
+    Class = class_pid(Name),
+    ?assert(beamtalk_class_metadata:is_published(Name)),
     ?assertEqual({ok, Name}, beamtalk_class_registry:class_name_for_pid(Class)),
-    Sender = send(Name, foo),
-    settled(Sender),
-    Class ! release,
+    %% The class is there, so the send does not wait for the rest of the definition.
+    ?assertEqual({value, foo}, answer(send(Name, foo))),
+    Registrar ! release,
     ?assertEqual({ok, Class}, answer(Definer)),
-    ?assertEqual({value, foo}, answer(Sender)),
     ?assertEqual({value, foo}, answer(send(Name, foo))),
     beamtalk_test_class:stop(Name).
 
@@ -100,11 +102,12 @@ send_before_row() ->
     Name = beamtalk_test_unique:atom("BT6781NoRow"),
     hold_at(publish_class, 5, Name),
     Definer = define(Name, info(none, #{foo => fun(_Self) -> foo end})),
-    Class = held(),
-    ?assertEqual(not_found, beamtalk_class_registry:class_name_for_pid(Class)),
+    Registrar = held(),
+    Class = class_pid(Name),
+    ?assertNot(beamtalk_class_metadata:is_published(Name)),
     Sender = send(Name, foo),
     settled(Sender),
-    Class ! release,
+    Registrar ! release,
     ?assertEqual({ok, Class}, answer(Definer)),
     ?assertEqual({value, foo}, answer(Sender)),
     beamtalk_test_class:stop(Name).
@@ -113,13 +116,14 @@ unknown_selector() ->
     Name = beamtalk_test_unique:atom("BT6781Unknown"),
     hold_at(register_xref, 2, Name),
     Definer = define(Name, info(none, #{})),
-    Class = held(),
+    Registrar = held(),
+    Class = class_pid(Name),
     Sender = run(fun() ->
         ?assertBtError(does_not_understand, class_send(Name, 'bt6781Unknown')),
         not_understood
     end),
     settled(Sender),
-    Class ! release,
+    Registrar ! release,
     ?assertEqual({ok, Class}, answer(Definer)),
     ?assertEqual({value, not_understood}, answer(Sender)),
     beamtalk_test_class:stop(Name).
@@ -127,15 +131,16 @@ unknown_selector() ->
 inherited() ->
     Base = beamtalk_test_unique:atom("BT6781Base"),
     Name = beamtalk_test_unique:atom("BT6781Sub"),
-    {ok, _} = beamtalk_class_builder:start_or_update(
+    {ok, _} = beamtalk_class_registrar:register(
         Base, info(none, #{foo => fun(_Self) -> base_foo end})
     ),
     hold_at(register_xref, 2, Name),
     Definer = define(Name, info(Base, #{})),
-    Class = held(),
+    Registrar = held(),
+    Class = class_pid(Name),
     Sender = send(Name, foo),
     settled(Sender),
-    Class ! release,
+    Registrar ! release,
     ?assertEqual({ok, Class}, answer(Definer)),
     ?assertEqual({value, base_foo}, answer(Sender)),
     beamtalk_test_class:stop(Name),
@@ -149,10 +154,10 @@ send_during_on_load() ->
     hold_at(register_xref, 2, Name),
     {Module, Bin} = beamtalk_test_module:compile(class_source(Module, Name, none, [foo])),
     Loader = run(fun() -> beamtalk_test_module:load_binary(Module, Bin) end),
-    Class = held(),
+    Registrar = held(),
     Sender = send(Name, foo),
     settled(Sender),
-    Class ! release,
+    Registrar ! release,
     ?assertEqual({value, ok}, answer(Loader)),
     ?assertEqual({value, {Module, foo}}, answer(Sender)),
     beamtalk_test_class:stop(Name),
@@ -166,10 +171,10 @@ no_stall() ->
     hold_at(publish_class, 5, Name),
     {Module, Bin} = beamtalk_test_module:compile(class_source(Module, Name, none, [foo])),
     Loader = run(fun() -> beamtalk_test_module:load_binary(Module, Bin) end),
-    Class = held(),
+    Registrar = held(),
     Sender = send(Name, foo),
     settled(Sender),
-    Class ! release,
+    Registrar ! release,
     ?assertEqual({value, ok}, answer(Loader)),
     ?assertEqual({value, {Module, foo}}, answer(Sender)),
     beamtalk_test_class:stop(Name),
@@ -181,11 +186,12 @@ still_loading() ->
     Name = beamtalk_test_unique:atom("BT6781Slow"),
     hold_at(publish_class, 5, Name),
     Definer = define(Name, info(none, #{foo => fun(_Self) -> foo end})),
-    Class = held(),
+    Registrar = held(),
+    Class = class_pid(Name),
     ?assertBtError(
         timeout, Name, foo, beamtalk_class_dispatch:started_class_name(Class, foo, 10)
     ),
-    Class ! release,
+    Registrar ! release,
     ?assertEqual({ok, Class}, answer(Definer)),
     ?assertEqual({ok, Name}, beamtalk_class_dispatch:started_class_name(Class, foo, 10)),
     beamtalk_test_class:stop(Name).
@@ -201,21 +207,21 @@ loads_send_to_each_other() ->
     Load = fun(Name, Other) ->
         run(fun() ->
             Info = info(none, #{foo => fun(_Self) -> Name end}),
-            {ok, _} = beamtalk_class_builder:start_or_update(Name, Info),
+            {ok, _} = beamtalk_class_registrar:register(Name, Info),
             receive
                 send -> class_send(Other, foo)
             end
         end)
     end,
     {LoaderA, _} = LoadA = Load(A, B),
-    ClassA = held(),
+    Registrar = held(),
     {LoaderB, _} = LoadB = Load(B, A),
     LoaderB ! send,
-    ClassA ! release,
-    ClassB = held(),
+    Registrar ! release,
+    Registrar = held(),
     LoaderA ! send,
     settled(LoadA),
-    ClassB ! release,
+    Registrar ! release,
     ?assertEqual({value, B}, answer(LoadA)),
     ?assertEqual({value, A}, answer(LoadB)),
     beamtalk_test_class:stop(A),
@@ -229,11 +235,12 @@ no_wait_under_tag_lock() ->
     Tag = beamtalk_class_registry:class_object_tag(Name),
     hold_at(publish_class, 5, Name),
     Definer = define(Name, info(none, #{foo => fun(_Self) -> foo end})),
-    Class = held(),
+    Registrar = held(),
+    Class = class_pid(Name),
     Lookup = run(fun() ->
         beamtalk_class_shadow_flags:with_tag_lock(Tag, fun() ->
-            Class ! release,
-            ok = beamtalk_test_wait:until(fun() -> waits_for_lock(Class) end),
+            Registrar ! release,
+            ok = beamtalk_test_wait:until(fun() -> waits_for_lock(Registrar) end),
             beamtalk_class_dispatch:in_caller_owner(Class, foo)
         end)
     end),
@@ -251,28 +258,13 @@ no_wait_for_a_removal() ->
     Name = beamtalk_test_unique:atom("BT6781Removed"),
     hold_at(publish_class, 5, Name),
     Definer = define(Name, info(none, #{foo => fun(_Self) -> foo end})),
-    Class = held(),
+    Registrar = held(),
+    Class = class_pid(Name),
     ok = beamtalk_class_removal:mark(Name),
     ?assertEqual(not_found, beamtalk_class_dispatch:started_class_name(Class, foo, 10)),
     ok = beamtalk_class_removal:unmark(Name),
-    Class ! release,
+    Registrar ! release,
     _ = answer(Definer),
-    beamtalk_test_class:stop(Name).
-
-send_inside_own_start() ->
-    Name = beamtalk_test_unique:atom("BT6781Own"),
-    Test = self(),
-    ok = meck:expect(beamtalk_class_publish, register_xref, fun(Class, Xref) ->
-        Class =:= Name andalso
-            (Test ! {own, catch_kind(fun() -> class_send(Name, foo) end)}),
-        meck:passthrough([Class, Xref])
-    end),
-    Definer = define(Name, info(none, #{foo => fun(_Self) -> foo end})),
-    ?assertMatch({ok, _}, answer(Definer)),
-    receive
-        {own, Kind} -> ?assertEqual(dispatch_error, Kind)
-    after 0 -> erlang:error(no_send)
-    end,
     beamtalk_test_class:stop(Name).
 
 %% BT-6804: the module's code is held back until the load has ended. `new`, which runs in
@@ -281,10 +273,10 @@ start_before_row(Sel) ->
     {Name, Module, Bin} = instantiable_class(Sel, "BT6804Row"),
     hold_at(publish_class, 5, Name),
     Loader = run(fun() -> beamtalk_test_module:load_binary(Module, Bin) end),
-    Class = held(),
+    Registrar = held(),
     Sender = send(Name, Sel),
     settled(Sender),
-    Class ! release,
+    Registrar ! release,
     ?assertEqual({value, ok}, answer(Loader)),
     ?assertEqual(Module, started(answer(Sender))),
     unload(Name, Module).
@@ -337,8 +329,8 @@ start_during_load_of_deleted_module(Sel) ->
     ok = beamtalk_test_module:load_binary(Module, Bin),
     beamtalk_test_module:unload(Module),
     Test = self(),
-    ok = meck:new(beamtalk_class_builder, [passthrough]),
-    ok = meck:expect(beamtalk_class_builder, start_or_update, fun(N, Info) ->
+    ok = meck:new(beamtalk_class_registrar, [passthrough]),
+    ok = meck:expect(beamtalk_class_registrar, register, fun(N, Info) ->
         N =:= Name andalso hold(Test),
         meck:passthrough([N, Info])
     end),
@@ -371,7 +363,7 @@ start_loads_module(Sel) ->
     end,
     unload(Name, Module).
 
-%% The class process is held inside the update, which does not concern a `spawn`: the module's
+%% The registrar is held inside the update, which does not concern a `spawn`: the module's
 %% old code is current until the load ends.
 spawn_during_reload() ->
     {Name, Module, Bin} = instantiable_class(spawn, "BT6706Reload"),
@@ -382,9 +374,9 @@ spawn_during_reload() ->
         class_source(Module, Name, 'Actor', [foo, bar])
     ),
     Loader = run(fun() -> beamtalk_test_module:load_binary(Module, Bin2) end),
-    Class = held(),
+    Registrar = held(),
     ?assertEqual(Module, started(answer(send(Name, spawn)))),
-    Class ! release,
+    Registrar ! release,
     ?assertEqual({value, ok}, answer(Loader)),
     ?assertEqual(Module, started(answer(send(Name, spawn)))),
     unload(Name, Module).
@@ -403,11 +395,11 @@ new_during_reload() ->
     hold_at(refresh_xref, 2, Name),
     {Module, Bin2} = beamtalk_test_module:compile(class_source(Module, Name, none, [foo, bar])),
     Loader = run(fun() -> beamtalk_test_module:load_binary(Module, Bin2) end),
-    Class = held(),
-    %% The class process is held in the update, and the sender waits for the load to end.
+    Registrar = held(),
+    %% The registrar is held in the update, and the sender waits for the load to end.
     Sender = send(Name, new),
     settled(Sender),
-    Class ! release,
+    Registrar ! release,
     ?assertEqual({value, {new, Module}}, answer(Sender)),
     ?assertEqual({value, ok}, answer(Loader)),
     ?assertEqual({value, {new, Module}}, answer(send(Name, new))),
@@ -432,7 +424,8 @@ caller_timeout() ->
     Name = beamtalk_test_unique:atom("BT6804Timeout"),
     hold_at(publish_class, 5, Name),
     Definer = define(Name, info(none, #{foo => fun(_Self) -> foo end})),
-    Class = held(),
+    Registrar = held(),
+    Class = class_pid(Name),
     [
         ?assertBtError(
             timeout, Name, Selector, beamtalk_object_class:class_send(Class, Selector, Args, 10)
@@ -441,7 +434,7 @@ caller_timeout() ->
             {foo, []}, {new, []}, {'new:', [#{}]}, {spawn, []}, {'spawnWith:', [#{}]}
         ]
     ],
-    Class ! release,
+    Registrar ! release,
     ?assertEqual({ok, Class}, answer(Definer)),
     beamtalk_test_class:stop(Name).
 
@@ -475,9 +468,9 @@ reload_adds_override() ->
     {Module, Bin} = beamtalk_test_module:compile(class_source(Module, Name, Base, [bar, foo])),
     hold_at(refresh_xref, 2, Name),
     Loader = run(fun() -> beamtalk_test_module:load_binary(Module, Bin) end),
-    Class = held(),
+    Registrar = held(),
     ?assertEqual({value, {BaseModule, foo}}, answer(send(Name, foo))),
-    Class ! release,
+    Registrar ! release,
     ?assertEqual({value, ok}, answer(Loader)),
     ?assertEqual({value, {Module, foo}}, answer(send(Name, foo))),
     beamtalk_test_class:stop(Name),
@@ -524,8 +517,8 @@ class_pid(Name) ->
 %% Stop each `-on_load` that defines `Name` after the start or update has returned.
 hold_after_start(Name) ->
     Test = self(),
-    ok = meck:new(beamtalk_class_builder, [passthrough]),
-    ok = meck:expect(beamtalk_class_builder, start_or_update, fun(N, Info) ->
+    ok = meck:new(beamtalk_class_registrar, [passthrough]),
+    ok = meck:expect(beamtalk_class_registrar, register, fun(N, Info) ->
         Result = meck:passthrough([N, Info]),
         N =:= Name andalso hold(Test),
         Result
@@ -556,15 +549,7 @@ timeout_message(Class, Selector, Timeout) ->
             Text
     end.
 
-%% The kind of the structured error `Fun` raises, in the process that calls this.
-catch_kind(Fun) ->
-    try
-        {answered, Fun()}
-    catch
-        error:Wrapped -> (maps:get(error, Wrapped))#beamtalk_error.kind
-    end.
-
-%% Stop the class process of each of `Names` where it calls `beamtalk_class_publish:Fun`,
+%% Stop the registrar where it calls `beamtalk_class_publish:Fun` for each of `Names`,
 %% once, until it is told `release`.
 hold_at(Fun, Arity, Name) when is_atom(Name) ->
     hold_at(Fun, Arity, [Name]);
@@ -609,7 +594,7 @@ info(Superclass, ClassMethods) ->
     }.
 
 define(Name, Info) ->
-    run_raw(fun() -> beamtalk_class_builder:start_or_update(Name, Info) end).
+    run_raw(fun() -> beamtalk_class_registrar:register(Name, Info) end).
 
 %% What generated code does for `Name selector`.
 send(Name, Selector) ->
@@ -658,7 +643,7 @@ class_source(Module, Name, Superclass, Selectors) ->
         [io_lib:format("class_~p(_Self) -> {~p, ~p}.\n", [S, Module, S]) || S <- Selectors],
         io_lib:format(
             "register_class() ->\n"
-            "    {ok, _} = beamtalk_class_builder:start_or_update(~p, ~p),\n"
+            "    {ok, _} = beamtalk_class_registrar:register(~p, ~p),\n"
             "    ok.\n",
             [Name, compiled_info(Module, Superclass, Selectors)]
         )

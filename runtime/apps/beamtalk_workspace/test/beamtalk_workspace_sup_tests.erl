@@ -20,6 +20,11 @@ test_project_path() ->
     {beamtalk_string, TmpDir} = beamtalk_file:'tempDirectory'(),
     <<TmpDir/binary, "/bt-sup-test">>.
 
+%% The supervisor makes the tables that live as long as the workspace, so its `init/1`
+%% runs in a process of its own: made in EUnit's, they would outlive this suite.
+init_sup(Config) ->
+    beamtalk_test_proc:in_fresh_process(fun() -> beamtalk_workspace_sup:init(Config) end).
+
 test_config() ->
     #{
         mode => workspace,
@@ -33,13 +38,13 @@ test_config() ->
 %%% Supervisor flags tests
 
 supervisor_strategy_test() ->
-    {ok, {SupFlags, _ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
+    {ok, {SupFlags, _ChildSpecs}} = init_sup(test_config()),
 
     %% Should use one_for_one strategy
     ?assertEqual(one_for_one, maps:get(strategy, SupFlags)).
 
 supervisor_intensity_test() ->
-    {ok, {SupFlags, _ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
+    {ok, {SupFlags, _ChildSpecs}} = init_sup(test_config()),
 
     %% Should allow 5 restarts in 10 seconds
     ?assertEqual(5, maps:get(intensity, SupFlags)),
@@ -48,7 +53,7 @@ supervisor_intensity_test() ->
 %%% Child specification tests
 
 children_count_test() ->
-    {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
+    {ok, {_SupFlags, ChildSpecs}} = init_sup(test_config()),
 
     %% Should have 17 children: workspace_capability_guard, workspace_meta, workspace_changelog,
     %% workspace_signature_store, workspace_shape_store,
@@ -75,7 +80,7 @@ children_count_test() ->
     ?assertEqual(17, length(ChildSpecs)).
 
 children_ids_test() ->
-    {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
+    {ok, {_SupFlags, ChildSpecs}} = init_sup(test_config()),
 
     %% Verify all expected children are present.
     %% Workspace is a class-side facade —
@@ -106,7 +111,7 @@ children_ids_test() ->
     ?assert(lists:member(beamtalk_repl_test_stops, Ids)).
 
 workspace_meta_spec_test() ->
-    {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
+    {ok, {_SupFlags, ChildSpecs}} = init_sup(test_config()),
 
     %% Find workspace_meta child spec
     [MetaSpec] = [S || S <- ChildSpecs, maps:get(id, S) == beamtalk_workspace_meta],
@@ -122,11 +127,11 @@ workspace_meta_spec_test() ->
     ?assert(maps:is_key(workspace_id, Config)).
 
 actor_registry_not_a_workspace_child_test() ->
-    {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
+    {ok, {_SupFlags, ChildSpecs}} = init_sup(test_config()),
     ?assertEqual([], [S || S <- ChildSpecs, maps:get(id, S) == beamtalk_actor_registry]).
 
 repl_server_spec_test() ->
-    {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
+    {ok, {_SupFlags, ChildSpecs}} = init_sup(test_config()),
 
     %% Find repl_server child spec
     [ReplSpec] = [S || S <- ChildSpecs, maps:get(id, S) == beamtalk_repl_server],
@@ -145,7 +150,7 @@ repl_server_spec_test() ->
 
 idle_monitor_spec_test() ->
     Config = test_config(),
-    {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(Config),
+    {ok, {_SupFlags, ChildSpecs}} = init_sup(Config),
 
     %% Find idle_monitor child specs
     MonitorSpecs = [S || S <- ChildSpecs, maps:get(id, S) == beamtalk_idle_monitor],
@@ -159,7 +164,7 @@ idle_monitor_spec_test() ->
     ?assertEqual(permanent, maps:get(restart, MonitorSpec)).
 
 session_sup_spec_test() ->
-    {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
+    {ok, {_SupFlags, ChildSpecs}} = init_sup(test_config()),
 
     %% Find session_sup child spec
     [SessionSupSpec] = [S || S <- ChildSpecs, maps:get(id, S) == beamtalk_session_sup],
@@ -172,7 +177,7 @@ session_sup_spec_test() ->
 %%% Singleton child spec tests (ADR 0010 Phase 2)
 
 transcript_stream_spec_test() ->
-    {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
+    {ok, {_SupFlags, ChildSpecs}} = init_sup(test_config()),
 
     [Spec] = [S || S <- ChildSpecs, maps:get(id, S) == 'bt@stdlib@transcript_stream'],
     ?assertEqual(worker, maps:get(type, Spec)),
@@ -185,14 +190,14 @@ transcript_stream_spec_test() ->
     ).
 
 system_dictionary_spec_test() ->
-    {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
+    {ok, {_SupFlags, ChildSpecs}} = init_sup(test_config()),
 
     %% Beamtalk is a plain class, not a singleton — it must NOT appear as a supervisor child.
     Specs = [S || S <- ChildSpecs, maps:get(id, S) == 'bt@stdlib@beamtalk'],
     ?assertEqual([], Specs).
 
 singletons_after_metadata_test() ->
-    {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
+    {ok, {_SupFlags, ChildSpecs}} = init_sup(test_config()),
 
     Ids = [maps:get(id, S) || S <- ChildSpecs],
     %% Actor singletons must come after workspace_meta (boot ordering)
@@ -203,7 +208,7 @@ singletons_after_metadata_test() ->
 %%% Bootstrap child spec tests (ADR 0019 Phase 2)
 
 bootstrap_spec_test() ->
-    {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
+    {ok, {_SupFlags, ChildSpecs}} = init_sup(test_config()),
 
     [Spec] = [S || S <- ChildSpecs, maps:get(id, S) == beamtalk_workspace_bootstrap],
     ?assertEqual(worker, maps:get(type, Spec)),
@@ -214,7 +219,7 @@ bootstrap_spec_test() ->
     ).
 
 bootstrap_after_singletons_before_repl_test() ->
-    {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
+    {ok, {_SupFlags, ChildSpecs}} = init_sup(test_config()),
 
     Ids = [maps:get(id, S) || S <- ChildSpecs],
     BootstrapIdx = index_of(beamtalk_workspace_bootstrap, Ids),
@@ -229,7 +234,7 @@ session_sup_before_repl_server_test() ->
     %% client connects, beamtalk_ws_handler:create_session exits with `noproc` and
     %% the connection is dropped, surfacing as the flaky "port accepting TCP but
     %% WebSocket health check failed" CI failure.
-    {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
+    {ok, {_SupFlags, ChildSpecs}} = init_sup(test_config()),
 
     Ids = [maps:get(id, S) || S <- ChildSpecs],
     SessionSupIdx = index_of(beamtalk_session_sup, Ids),
@@ -363,7 +368,7 @@ default_auto_cleanup_test() ->
         project_path => test_project_path(),
         tcp_port => 49152
     },
-    {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(Config),
+    {ok, {_SupFlags, ChildSpecs}} = init_sup(Config),
 
     [MonitorSpec] = [S || S <- ChildSpecs, maps:get(id, S) == beamtalk_idle_monitor],
     {beamtalk_idle_monitor, start_link, [MonitorConfig]} = maps:get(start, MonitorSpec),
@@ -377,7 +382,7 @@ default_max_idle_seconds_test() ->
         project_path => test_project_path(),
         tcp_port => 49152
     },
-    {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(Config),
+    {ok, {_SupFlags, ChildSpecs}} = init_sup(Config),
 
     [MonitorSpec] = [S || S <- ChildSpecs, maps:get(id, S) == beamtalk_idle_monitor],
     {beamtalk_idle_monitor, start_link, [MonitorConfig]} = maps:get(start, MonitorSpec),
@@ -387,7 +392,7 @@ idle_monitor_config_propagation_test() ->
     %% Custom max_idle_seconds should be propagated
     Config0 = test_config(),
     Config = Config0#{max_idle_seconds => 1800},
-    {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(Config),
+    {ok, {_SupFlags, ChildSpecs}} = init_sup(Config),
 
     [MonitorSpec] = [S || S <- ChildSpecs, maps:get(id, S) == beamtalk_idle_monitor],
     {beamtalk_idle_monitor, start_link, [MonitorConfig]} = maps:get(start, MonitorSpec),
@@ -396,7 +401,7 @@ idle_monitor_config_propagation_test() ->
 %%% Shutdown configuration tests
 
 session_sup_shutdown_infinity_test() ->
-    {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
+    {ok, {_SupFlags, ChildSpecs}} = init_sup(test_config()),
 
     [SessionSupSpec] = [S || S <- ChildSpecs, maps:get(id, S) == beamtalk_session_sup],
     ?assertEqual(infinity, maps:get(shutdown, SessionSupSpec)).
@@ -404,7 +409,7 @@ session_sup_shutdown_infinity_test() ->
 %%% Workspace interface child spec test
 
 workspace_environment_spec_test() ->
-    {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
+    {ok, {_SupFlags, ChildSpecs}} = init_sup(test_config()),
 
     %% Workspace is a class-side facade — must NOT appear as a supervisor child.
     Specs = [S || S <- ChildSpecs, maps:get(id, S) == 'bt@stdlib@workspace'],
@@ -418,7 +423,7 @@ file_logger_disabled_by_env_test() ->
     try
         os:putenv("BEAMTALK_NO_FILE_LOG", "1"),
         %% init should succeed without adding a file handler
-        {ok, {_SupFlags, _ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
+        {ok, {_SupFlags, _ChildSpecs}} = init_sup(test_config()),
         ok
     after
         case OldVal of
@@ -430,7 +435,7 @@ file_logger_disabled_by_env_test() ->
 %%% Bootstrap child spec details test
 
 bootstrap_spec_modules_test() ->
-    {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
+    {ok, {_SupFlags, ChildSpecs}} = init_sup(test_config()),
 
     [Spec] = [S || S <- ChildSpecs, maps:get(id, S) == beamtalk_workspace_bootstrap],
     ?assertEqual([beamtalk_workspace_bootstrap], maps:get(modules, Spec)),
@@ -439,7 +444,7 @@ bootstrap_spec_modules_test() ->
 %%% Singleton child spec generation tests
 
 singleton_specs_have_local_registration_test() ->
-    {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
+    {ok, {_SupFlags, ChildSpecs}} = init_sup(test_config()),
 
     %% Actor singletons use {local, Name} registration.
     %% Workspace is a class-side facade — not children.
@@ -463,7 +468,7 @@ singleton_specs_have_local_registration_test() ->
 repl_server_config_test() ->
     Config0 = test_config(),
     Config = Config0#{tcp_port => 12345, workspace_id => <<"ws-custom">>},
-    {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(Config),
+    {ok, {_SupFlags, ChildSpecs}} = init_sup(Config),
 
     [ReplSpec] = [S || S <- ChildSpecs, maps:get(id, S) == beamtalk_repl_server],
     ?assertEqual(
@@ -482,7 +487,7 @@ repl_server_config_test() ->
 repl_server_custom_bind_addr_test() ->
     Config0 = test_config(),
     Config = Config0#{bind_addr => {192, 168, 1, 5}},
-    {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(Config),
+    {ok, {_SupFlags, ChildSpecs}} = init_sup(Config),
 
     [ReplSpec] = [S || S <- ChildSpecs, maps:get(id, S) == beamtalk_repl_server],
     {beamtalk_repl_server, start_link, [ReplConfig]} = maps:get(start, ReplSpec),
@@ -498,7 +503,7 @@ workspace_meta_config_test() ->
         tcp_port => 5555,
         auto_cleanup => false
     },
-    {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(Config),
+    {ok, {_SupFlags, ChildSpecs}} = init_sup(Config),
 
     [MetaSpec] = [S || S <- ChildSpecs, maps:get(id, S) == beamtalk_workspace_meta],
     {beamtalk_workspace_meta, start_link, [MetaConfig]} = maps:get(start, MetaSpec),
@@ -537,11 +542,11 @@ console_child_ids() ->
     ['bt@stdlib@transcript_stream', beamtalk_session_sup, beamtalk_repl_server].
 
 child_ids(Config) ->
-    {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(Config),
+    {ok, {_SupFlags, ChildSpecs}} = init_sup(Config),
     [maps:get(id, S) || S <- ChildSpecs].
 
 child_spec(Id, Config) ->
-    {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(Config),
+    {ok, {_SupFlags, ChildSpecs}} = init_sup(Config),
     [Spec] = [S || S <- ChildSpecs, maps:get(id, S) == Id],
     Spec.
 
@@ -642,7 +647,7 @@ release_mode_console_requires_tcp_port_test() ->
     with_capabilities_restored(fun() ->
         ?assertError(
             {bad_config, missing_tcp_port_for_repl},
-            beamtalk_workspace_sup:init((release_mode_config())#{console => true})
+            init_sup((release_mode_config())#{console => true})
         )
     end).
 
@@ -906,20 +911,20 @@ workspace_mode_missing_tcp_port_fails_fast_test() ->
     },
     ?assertError(
         {bad_config, missing_tcp_port_for_repl},
-        beamtalk_workspace_sup:init(Config)
+        init_sup(Config)
     ).
 
 missing_mode_fails_fast_test() ->
     %% `mode` is required — there is no default.
     ?assertError(
         {bad_config, missing_mode},
-        beamtalk_workspace_sup:init(maps:remove(mode, test_config()))
+        init_sup(maps:remove(mode, test_config()))
     ).
 
 invalid_mode_fails_fast_test() ->
     ?assertError(
         {bad_config, {invalid_mode, repl}},
-        beamtalk_workspace_sup:init((test_config())#{mode => repl})
+        init_sup((test_config())#{mode => repl})
     ).
 
 removed_repl_key_fails_fast_test() ->
@@ -927,7 +932,7 @@ removed_repl_key_fails_fast_test() ->
     %% instead of being silently mapped to a mode.
     ?assertError(
         {bad_config, {removed_key, repl, use_mode}},
-        beamtalk_workspace_sup:init((run_mode_config())#{repl => false})
+        init_sup((run_mode_config())#{repl => false})
     ).
 
 %%% sync_file_logger/0 (BT-5507)
