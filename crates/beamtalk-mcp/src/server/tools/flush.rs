@@ -192,7 +192,7 @@ impl BeamtalkMcp {
             );
         }
         if value["pending_truncated"] == true {
-            text.push_str("\nThere are more pending changes than the workspace lists at once; the oldest were left out.");
+            text.push_str("\nThe ChangeLog has more entries than the workspace lists at once; some older pending changes may be missing here.");
         }
 
         timer.ok_text(text)
@@ -277,7 +277,8 @@ fn keep_newest_diffs(pending: &mut [serde_json::Value]) -> usize {
             continue;
         };
         used += diff.len();
-        if used > DIFFS_MAX {
+        // The newest diff stays whatever its size: there is no other way to ask for it.
+        if used > DIFFS_MAX && used > diff.len() {
             if let Some(entry) = entry.as_object_mut() {
                 entry.remove("diff");
                 entry.insert("diffOmitted".to_string(), true.into());

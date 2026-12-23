@@ -922,7 +922,7 @@ async fn list_changes_says_when_entries_were_left_out() {
     ))
     .await;
     let text = call_text(&mcp.list_changes().await.unwrap());
-    assert!(text.contains("left out"), "{text}");
+    assert!(text.contains("may be missing"), "{text}");
 
     // Only saved entries are missing.
     let (_fake, mcp) = fake_mcp(respond_value(
@@ -954,6 +954,30 @@ async fn list_changes_leaves_out_the_oldest_diffs_of_a_long_list() {
     assert!(list[0]["diff"].is_null());
     assert!(list[1]["diff"].is_string() && list[2]["diff"].is_string());
     assert!(note.contains("1 of the older entries"), "{note}");
+}
+
+#[tokio::test]
+async fn list_changes_keeps_the_newest_diff_whatever_its_size() {
+    let entries: Vec<_> = [100, 70_000]
+        .iter()
+        .zip(1..)
+        .map(|(size, seq)| {
+            changelog_entry(
+                seq,
+                "value",
+                &serde_json::json!({"diff": "x".repeat(*size)}),
+            )
+        })
+        .collect();
+    let (_fake, mcp) = fake_mcp(respond_value(
+        serde_json::json!({"entries": entries, "truncated": false, "pending_truncated": false, "dirty": {}}),
+    ))
+    .await;
+    let text = call_text(&mcp.list_changes().await.unwrap());
+    let (list, _note) = text.split_once('\n').unwrap();
+    let list: serde_json::Value = serde_json::from_str(list).unwrap();
+    assert_eq!(list[0]["diffOmitted"], true);
+    assert!(list[1]["diff"].is_string());
 }
 
 #[tokio::test]
