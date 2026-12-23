@@ -10,8 +10,8 @@
 
 use beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo;
 use beamtalk_etf::{
-    map_get, term_to_atom, term_to_bool, term_to_string_list, term_to_string_map_checked,
-    term_to_usize,
+    map_get, term_to_atom, term_to_bool, term_to_string, term_to_string_list,
+    term_to_string_map_checked, term_to_usize,
 };
 use eetf::{Map, Term};
 
@@ -709,6 +709,48 @@ pub(crate) fn extract_optional_string_map(
         None => Ok(std::collections::HashMap::new()),
         Some(term) => term_to_string_map_checked(term, key).map_err(|e| error_response(&[e])),
     }
+}
+
+/// One protocol of a request's `protocol_sources`: the text of its `.bt` file, and
+/// the file's path unless it was defined in the REPL.
+pub(crate) struct ProtocolSourceEntry {
+    pub name: String,
+    pub text: String,
+    pub path: Option<String>,
+}
+
+/// Extract the optional `protocol_sources` field: a list of maps with `name`, `text`
+/// and optionally `path`.
+///
+/// Returns an empty list when the key is absent, and an error response Term when the
+/// key is present but malformed.
+pub(crate) fn protocol_source_entries(request: &Map) -> Result<Vec<ProtocolSourceEntry>, Term> {
+    let Some(term) = map_get(request, "protocol_sources") else {
+        return Ok(Vec::new());
+    };
+    let malformed = || {
+        error_response(&[
+            "Invalid 'protocol_sources': expected a list of maps with name and text".to_string(),
+        ])
+    };
+    let Term::List(list) = term else {
+        return Err(malformed());
+    };
+    list.elements
+        .iter()
+        .map(|entry| {
+            let Term::Map(entry) = entry else {
+                return None;
+            };
+            let field = |key| map_get(entry, key).and_then(term_to_string);
+            Some(ProtocolSourceEntry {
+                name: field("name")?,
+                text: field("text")?,
+                path: field("path"),
+            })
+        })
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(malformed)
 }
 
 /// Extract an optional `class_hierarchy` field, returning `Vec<ClassInfo>`.

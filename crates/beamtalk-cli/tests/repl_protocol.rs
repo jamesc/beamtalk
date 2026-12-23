@@ -2605,6 +2605,230 @@ fn e2e_sync_reloads_changed_dependency() {
     );
 }
 
+/// BT-6949: two dependencies with a protocol of the same name. Every user has the
+/// provisions of the package that `beamtalk build` takes for it, after a compile in
+/// the workspace too, and a change in one package leaves the other's protocol alone.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+fn e2e_same_protocol_name_in_two_dependencies() {
+    let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+    let app = tmp_dir.path().join("app");
+    let user = |name: &str, used: &str, version: u32| {
+        format!(
+            "Value subclass: {name}\n  uses: {used}\n\n  greeterName -> String => \"v{version}\"\n"
+        )
+    };
+    // `e2e_second` depends on `e2e_first`, so the build compiles `e2e_first` before
+    // it, and that is where a plain `uses: E2eGreets` of the project comes from.
+    let write_dependency = |name: &str, dependencies: &str, (file, class), word: &str| {
+        write_package(
+            &tmp_dir.path().join(name),
+            name,
+            dependencies,
+            &[
+                (
+                    "src/greets.bt",
+                    format!(
+                        "Protocol define: E2eGreets\n  greeterName -> String\n\n  \
+                         greeting -> String => \"{word}\"\n"
+                    ),
+                ),
+                (file, user(class, "E2eGreets", 1)),
+            ],
+        );
+    };
+    let write_first = |word: &str| {
+        write_dependency("e2e_first", "", ("src/first_user.bt", "FirstUser"), word);
+    };
+    let write_second = |word: &str| {
+        write_dependency(
+            "e2e_second",
+            "e2e_first = { path = \"../e2e_first\" }\n",
+            ("src/second_user.bt", "SecondUser"),
+            word,
+        );
+    };
+    let write_app = |first: &str, version: u32| {
+        write_package(
+            &app,
+            "e2e_app",
+            "e2e_first = { path = \"../e2e_first\" }\n\
+             e2e_second = { path = \"../e2e_second\" }\n",
+            &[
+                ("src/app_first.bt", user("AppFirst", first, version)),
+                (
+                    "src/app_second.bt",
+                    user("AppSecond", "e2e_second@E2eGreets", version),
+                ),
+                ("src/app_plain.bt", user("AppPlain", "E2eGreets", version)),
+            ],
+        );
+    };
+    write_first("first");
+    write_second("second");
+    write_app("e2e_first@E2eGreets", 1);
+    build_project(&app);
+
+    let manager = ProcessManager::start_library_project(&app, "e2e_app", &[]);
+    let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
+    // The version of the project's code, and the greeting of those that take the
+    // protocol of `e2e_first` and of `e2e_second`, a dependency's class last.
+    let state = |client: &mut ReplClient| {
+        let mut send = |class: &str, selector: &str| {
+            let expression = format!("{class} new {selector}");
+            client.eval(&expression).expect(&expression)
+        };
+        [
+            send("AppFirst", "greeterName"),
+            send("AppFirst", "greeting"),
+            send("AppPlain", "greeting"),
+            send("FirstUser", "greeting"),
+            send("AppSecond", "greeting"),
+            send("SecondUser", "greeting"),
+        ]
+    };
+    // An edit in the workspace does not reach a dependency's class.
+    let edited = |version: &str, first: &str, second: &str, built: &str| {
+        [version, first, first, first, second, built].map(|text| format!("\"{text}\""))
+    };
+    let expected =
+        |version: &str, first: &str, second: &str| edited(version, first, second, second);
+    assert_eq!(state(&mut client), expected("v1", "first", "second"));
+
+    // The workspace compiles the project's files.
+    write_app("e2e_first@E2eGreets", 2);
+    sync(&mut client, &app).expect("sync the project's changed files");
+    assert_eq!(state(&mut client), expected("v2", "first", "second"));
+
+    // So does the prompt.
+    client
+        .eval("Value subclass: PromptUser\n  uses: e2e_first@E2eGreets\n\n  greeterName -> String => \"p\"")
+        .expect("define a class at the prompt");
+    assert_eq!(client.eval("PromptUser new greeting").unwrap(), "\"first\"");
+
+    // An edit by name is about the protocol that the name stands for in the image,
+    // which was loaded last.
+    client
+        .eval("E2eGreets >> greeting => \"live\"")
+        .expect("edit a protocol in the workspace");
+    assert_eq!(state(&mut client), edited("v2", "first", "live", "second"));
+
+    // New code of one package.
+    // The edit of the other's protocol is still a pending change, and the name still
+    // stands for that one.
+    write_first("first again");
+    sync(&mut client, &app).expect("sync the changed dependency");
+    assert_eq!(
+        state(&mut client),
+        edited("v2", "first again", "live", "second")
+    );
+    assert_eq!(client.eval("(Workspace changes) size").unwrap(), "1");
+    client
+        .eval("E2eGreets >> greeting => \"live 2\"")
+        .expect("edit the same protocol again");
+    assert_eq!(
+        state(&mut client),
+        edited("v2", "first again", "live 2", "second")
+    );
+
+    // Of both at once.
+    write_first("first 3");
+    write_second("second 3");
+    sync(&mut client, &app).expect("sync both changed dependencies");
+    assert_eq!(state(&mut client), expected("v2", "first 3", "second 3"));
+
+    // One package has the protocol no more: its name finds nothing there, and the
+    // other's goes on.
+    fs::remove_file(tmp_dir.path().join("e2e_first/src/greets.bt")).expect("remove protocol");
+    fs::write(
+        tmp_dir.path().join("e2e_first/src/first_user.bt"),
+        "Value subclass: FirstUser\n  greeting -> String => \"own\"\n",
+    )
+    .expect("write class");
+    write_app("e2e_first@E2eGreets", 4);
+    let response = client
+        .send_op(&RequestBuilder::load_project(&app.to_string_lossy(), false))
+        .expect("sync a use of the protocol that is gone");
+    let errors = format!("{:?}", response.errors);
+    assert!(errors.contains("e2e_first@E2eGreets"), "{errors}");
+    write_app("e2e_second@E2eGreets", 4);
+    sync(&mut client, &app).expect("sync the mended project");
+    for class in ["AppFirst", "AppPlain", "AppSecond", "SecondUser"] {
+        let expression = format!("{class} new greeting");
+        assert_eq!(client.eval(&expression).unwrap(), "\"second 3\"", "{class}");
+    }
+}
+
+/// BT-6949: which of two dependencies a plain `uses: Name` of the project takes
+/// follows the build's order. A sync compiles the project again when a dependency that
+/// comes first is added, and when only the order has changed.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+fn e2e_plain_protocol_use_follows_the_dependency_order() {
+    let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+    let app = tmp_dir.path().join("app");
+    let write_dependency = |name: &str, dependencies: &str| {
+        write_package(
+            &tmp_dir.path().join(name),
+            name,
+            dependencies,
+            &[(
+                "src/greets.bt",
+                format!("Protocol define: E2eGreets\n  greeting -> String => \"{name}\"\n"),
+            )],
+        );
+    };
+    let on = |name: &str| format!("{name} = {{ path = \"../{name}\" }}\n");
+    let write_app = |dependencies: &str| {
+        write_package(
+            &app,
+            "e2e_app",
+            dependencies,
+            &[(
+                "src/app_plain.bt",
+                "Value subclass: AppPlain\n  uses: E2eGreets\n".to_string(),
+            )],
+        );
+    };
+    write_dependency("e2e_one", "");
+    write_dependency("e2e_two", &on("e2e_one"));
+    write_app(&on("e2e_one"));
+    build_project(&app);
+
+    let manager = ProcessManager::start_library_project(&app, "e2e_app", &[]);
+    let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
+    let expect_greeting = |client: &mut ReplClient, name: &str| {
+        assert_eq!(
+            client.eval("AppPlain new greeting").unwrap(),
+            format!("\"{name}\"")
+        );
+    };
+    expect_greeting(&mut client, "e2e_one");
+
+    // Added behind the first.
+    write_app(&(on("e2e_one") + &on("e2e_two")));
+    sync(&mut client, &app).expect("sync the added dependency");
+    expect_greeting(&mut client, "e2e_one");
+
+    // The other way round, with the same code in both.
+    write_dependency("e2e_two", "");
+    write_dependency("e2e_one", &on("e2e_two"));
+    let summary = sync(&mut client, &app).expect("sync the other order");
+    assert_eq!(summary, "Reloaded 1 of 1 files");
+    expect_greeting(&mut client, "e2e_two");
+    let summary = sync(&mut client, &app).expect("sync without a change");
+    assert_eq!(summary, "Reloaded 0 of 1 files (1 unchanged)");
+
+    // Added in front of both.
+    write_dependency("e2e_zero", "");
+    write_dependency("e2e_two", &on("e2e_zero"));
+    write_app(&(on("e2e_one") + &on("e2e_two") + &on("e2e_zero")));
+    sync(&mut client, &app).expect("sync the dependency in front");
+    expect_greeting(&mut client, "e2e_zero");
+}
+
 /// BT-6888: a sync fetches a git dependency whose pin changed. When that fails, the
 /// old code goes on, and a project that did not change needs no network.
 #[test]

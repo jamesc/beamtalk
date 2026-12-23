@@ -34,17 +34,16 @@ and can be queried by other components (e.g., idle monitor).
 -export([register_module/1, register_module/2, unregister_module/1, loaded_modules/0]).
 -export([set_class_source/2, get_class_source/1, all_class_sources/0, remove_class_source/1]).
 %% ADR 0127 §10a / BT-3593: protocol source tracking, mirroring the class
-%% source API above — see set_protocol_source/2's own doc for why this
+%% source API above — see set_protocol_source/1's own doc for why this
 %% exists (cross-file `uses:` flattening for both an ordinary `:load` and
 %% the protocol-reload fan-out). Deliberately NOT persisted to
 %% `metadata.json` like `class_sources` is — see that function's doc.
 -export([
-    set_protocol_source/2,
-    set_protocol_source/3,
-    get_protocol_source/1,
-    all_protocol_sources/0,
-    all_protocol_source_paths/0
+    set_protocol_source/1,
+    protocol_sources/1,
+    all_protocol_sources/0
 ]).
+-export_type([protocol_source/0]).
 %% File mtime tracking for incremental load-project.
 -export([set_file_mtime/2, get_file_mtimes/0, remove_file_mtime/1]).
 -export([get_package_name/0]).
@@ -95,6 +94,21 @@ and can be queried by other components (e.g., idle monitor).
 -type file_mtime() :: calendar:datetime() | {load_again, calendar:datetime()}.
 -type file_mtimes() :: #{string() => file_mtime()}.
 
+-doc """
+The text of a protocol and where it came from. `package` is the root directory of the
+package that declares it, `undefined` for the workspace's own project and for a protocol
+defined without a file, so a definition at the prompt and the project's file replace
+each other. `path` is the `.bt` file (absent without one), `module` the module that
+defines the protocol.
+""".
+-type protocol_source() :: #{
+    name := binary(),
+    package := file:filename() | undefined,
+    source := string(),
+    module := module() | undefined,
+    path => string()
+}.
+
 -record(state, {
     workspace_id :: binary(),
     project_path :: binary() | undefined,
@@ -107,13 +121,9 @@ and can be queried by other components (e.g., idle monitor).
     loaded_modules :: #{atom() => string() | undefined},
     class_sources :: #{binary() => string()},
     %% ADR 0127 §10a / BT-3593: protocol source tracking — see
-    %% set_protocol_source/2's doc. Deliberately not persisted (see that
+    %% set_protocol_source/1's doc. Deliberately not persisted (see that
     %% same doc), unlike class_sources.
-    protocol_sources :: #{binary() => string()},
-    %% BT-4828: protocol name -> the `.bt` path its source was loaded from
-    %% (absent for a REPL-defined protocol). Tracked in step with
-    %% `protocol_sources`; not persisted either.
-    protocol_source_paths :: #{binary() => string()},
+    protocol_sources :: #{{binary(), file:filename() | undefined} => protocol_source()},
     %% Map from absolute file path (string) to mtime (erlang:universaltime()).
     %% Used by incremental load-project to detect changed files.
     file_mtimes :: file_mtimes(),
@@ -313,14 +323,15 @@ all_class_sources() ->
     end.
 
 -doc """
-Store source text for a protocol (ADR 0127 §10a / BT-3593), keyed by
-protocol name — the same shape `set_class_source/2` uses for classes.
+Store the source text of a protocol (ADR 0127 §10a / BT-3593), in place of the one
+its package had under that name. Two packages can each have a protocol of one name
+(BT-6949), so the package is part of the key; see `protocol_source/0`.
 
 Recorded on every successful load or reload of a protocol file
 (`beamtalk_repl_loader:load_protocol_module/3`,
-`beamtalk_repl_loader_support:install_protocol/3`) so `all_protocol_sources/0` can hand a
-full, ambient `protocol_sources` map (ADR 0127 §10a's `external_protocols`
-wire carrier) to `beamtalk_compiler:compile/2` for both an ordinary `:load`
+`beamtalk_repl_loader_support:install_protocol/3`) so `all_protocol_sources/0` can hand
+all of them (the `protocol_sources` option, ADR 0127 §10a) to
+`beamtalk_compiler:compile/2` for both an ordinary `:load`
 of a class in a DIFFERENT file from the protocol it `uses:`, and each fan-out
 user's own recompile during a protocol reload — neither can otherwise see a
 cross-file protocol's full AST (the ambient `protocol_registry` cache is
@@ -334,67 +345,33 @@ way a class's tracked source is (for `Workspace recheckImage`, `>>` method
 patching, etc.). Adding persistence here is a reasonable follow-up if a
 cross-session need for it emerges, not a gap this feature depends on today.
 """.
--spec set_protocol_source(binary(), string()) -> ok.
-set_protocol_source(ProtocolName, Source) ->
-    set_protocol_source(ProtocolName, Source, undefined).
-
--doc """
-Like `set_protocol_source/2`, also recording the `.bt` path the source came
-from (BT-4828), or `undefined` for a REPL-defined protocol. The path rides to
-codegen beside the source so the per-file `'__beamtalk_method_lines'/0` table
-covers methods an actor gets from a protocol in another file.
-""".
--spec set_protocol_source(binary(), string(), string() | undefined) -> ok.
-set_protocol_source(ProtocolName, Source, Path) when is_binary(ProtocolName) ->
+-spec set_protocol_source(protocol_source()) -> ok.
+set_protocol_source(#{name := _, package := _} = ProtocolSource) ->
     try
-        gen_server:call(?MODULE, {set_protocol_source, ProtocolName, Source, Path})
+        gen_server:call(?MODULE, {set_protocol_source, ProtocolSource})
     catch
         exit:{noproc, _} ->
             ok
     end.
 
--doc "Get stored source text for a protocol. Returns undefined if not found or server not started.".
--spec get_protocol_source(binary()) -> string() | undefined.
-get_protocol_source(ProtocolName) when is_binary(ProtocolName) ->
-    try
-        gen_server:call(?MODULE, {get_protocol_source, ProtocolName})
-    catch
-        exit:{noproc, _} ->
-            undefined
-    end.
+-doc "The stored sources of the protocols named `Name`, at most one of each package.".
+-spec protocol_sources(binary()) -> [protocol_source()].
+protocol_sources(Name) when is_binary(Name) ->
+    [ProtocolSource || #{name := N} = ProtocolSource <- all_protocol_sources(), N =:= Name].
 
 -doc """
-Every currently-recorded `{ProtocolName, Source}` pair — the ambient
-`protocol_sources` map both an ordinary cross-file `:load` and the
-protocol-reload fan-out merge into their own compile options (see
-`set_protocol_source/2`'s doc). Returns an empty map (not an error) if the
-server is not started, mirroring `all_class_sources/0`'s contract.
+The stored source of every protocol, in no order. Empty (not an error) if the server
+is not started, mirroring `all_class_sources/0`'s contract.
 """.
--spec all_protocol_sources() -> #{binary() => string()}.
+-spec all_protocol_sources() -> [protocol_source()].
 all_protocol_sources() ->
     try
         gen_server:call(?MODULE, all_protocol_sources)
     catch
         exit:{noproc, _} ->
-            #{};
+            [];
         exit:{timeout, _} ->
-            #{}
-    end.
-
--doc """
-Every recorded `{ProtocolName, Path}` pair (BT-4828) — the ambient
-`protocol_source_paths` map sent beside `all_protocol_sources/0`. Protocols
-defined without a file are absent. Empty if the server is not started.
-""".
--spec all_protocol_source_paths() -> #{binary() => string()}.
-all_protocol_source_paths() ->
-    try
-        gen_server:call(?MODULE, all_protocol_source_paths)
-    catch
-        exit:{noproc, _} ->
-            #{};
-        exit:{timeout, _} ->
-            #{}
+            []
     end.
 
 -doc """
@@ -873,7 +850,6 @@ init(InitialMetadata) ->
         loaded_modules = #{},
         class_sources = #{},
         protocol_sources = #{},
-        protocol_source_paths = #{},
         file_mtimes = #{},
         settings = #{},
         metadata_path = MetadataPath,
@@ -924,26 +900,12 @@ handle_call({set_class_source, ClassName, Source}, _From, State) ->
     Sources = State#state.class_sources,
     State2 = State#state{class_sources = Sources#{ClassName => Source}},
     {reply, ok, schedule_persist(State2)};
-handle_call({get_protocol_source, ProtocolName}, _From, State) ->
-    Result = maps:get(ProtocolName, State#state.protocol_sources, undefined),
-    {reply, Result, State};
 handle_call(all_protocol_sources, _From, State) ->
-    {reply, State#state.protocol_sources, State};
-handle_call(all_protocol_source_paths, _From, State) ->
-    {reply, State#state.protocol_source_paths, State};
-handle_call({set_protocol_source, ProtocolName, Source, Path}, _From, State) ->
-    %% Not persisted (see set_protocol_source/2's doc) — no schedule_persist/1.
+    {reply, maps:values(State#state.protocol_sources), State};
+handle_call({set_protocol_source, #{name := Name, package := Package} = New}, _From, State) ->
+    %% Not persisted (see set_protocol_source/1's doc) — no schedule_persist/1.
     Sources = State#state.protocol_sources,
-    Paths = State#state.protocol_source_paths,
-    Paths2 =
-        case Path of
-            undefined -> maps:remove(ProtocolName, Paths);
-            _ -> Paths#{ProtocolName => Path}
-        end,
-    State2 = State#state{
-        protocol_sources = Sources#{ProtocolName => Source}, protocol_source_paths = Paths2
-    },
-    {reply, ok, State2};
+    {reply, ok, State#state{protocol_sources = Sources#{{Name, Package} => New}}};
 handle_call(get_file_mtimes, _From, State) ->
     {reply, {ok, State#state.file_mtimes}, State};
 handle_call({get_setting, Key, Default}, _From, State) ->
@@ -979,22 +941,20 @@ handle_cast({register_module, Module, NewSource}, State) ->
 handle_cast({unregister_module, Module}, State) ->
     %% Remove a module when removeFromSystem is called.
     Modules = State#state.loaded_modules,
-    State2 = State#state{loaded_modules = maps:remove(Module, Modules)},
+    State2 = State#state{
+        loaded_modules = maps:remove(Module, Modules),
+        protocol_sources = without_module(Module, State#state.protocol_sources)
+    },
     {noreply, schedule_persist(State2)};
 handle_cast({remove_class_source, ClassName}, State) ->
     %% Remove a class's stored source when removeFromSystem is called.
     Sources = State#state.class_sources,
     State2 = State#state{class_sources = maps:remove(ClassName, Sources)},
     {noreply, schedule_persist(State2)};
-handle_cast({remove_protocol_source, ProtocolName}, State) ->
-    %% Not persisted — no schedule_persist/1, see set_protocol_source/2's doc.
-    Sources = State#state.protocol_sources,
-    Paths = State#state.protocol_source_paths,
-    State2 = State#state{
-        protocol_sources = maps:remove(ProtocolName, Sources),
-        protocol_source_paths = maps:remove(ProtocolName, Paths)
-    },
-    {noreply, State2};
+handle_cast({remove_protocol_sources, Module}, State) ->
+    %% Not persisted — no schedule_persist/1, see set_protocol_source/1's doc.
+    Sources = without_module(Module, State#state.protocol_sources),
+    {noreply, State#state{protocol_sources = Sources}};
 handle_cast({set_file_mtime, FilePath, Mtime}, State) ->
     Mtimes = State#state.file_mtimes,
     State2 = State#state{file_mtimes = Mtimes#{FilePath => Mtime}},
@@ -1045,6 +1005,10 @@ code_change(_OldVsn, State, _Extra) ->
     {ok, State}.
 
 %%% Internal functions
+
+-doc "`Sources` without those of the protocols that `Module` defines.".
+without_module(Module, Sources) ->
+    maps:filter(fun(_Key, #{module := Defining}) -> Defining =/= Module end, Sources).
 
 -doc """
 Schedule a debounced persist to disk.

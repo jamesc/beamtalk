@@ -20,8 +20,8 @@
 //! was first compiled, so repeating the check there would re-warn on every
 //! method edit.
 
-use std::collections::HashMap;
-
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use beamtalk_core::ast::{Module, ProtocolDefinition};
@@ -35,7 +35,7 @@ use eetf::{Map, Term};
 
 use crate::decode::{
     extract_class_hierarchy, extract_known_type_aliases, extract_optional_string_map,
-    extract_protocol_registry,
+    extract_protocol_registry, protocol_source_entries,
 };
 use crate::project_context::RequestScope;
 
@@ -78,45 +78,35 @@ pub(super) enum SourceExtent {
 /// - `class_hierarchy`: the classes of the live image.
 /// - `protocol_registry`: the names and signatures of its protocols, which a type
 ///   annotation needs.
-/// - `protocol_sources` (name -> the text of the `.bt` file) with
-///   `protocol_source_paths` (name -> its path, absent for a protocol defined in
-///   the REPL): the protocols with their method bodies, which `uses:` flattens
-///   (ADR 0127 §10a) and codegen maps lines through (BT-4828). The stdlib's
-///   protocols are baked into the compiler and need no entry.
+/// - `protocol_sources`: the protocols with their method bodies, which `uses:`
+///   flattens (ADR 0127 §10a) and codegen maps lines through (BT-4828). A list of
+///   maps with `name`, `text` (of the `.bt` file) and `path` (absent for a protocol
+///   defined in the REPL); two packages can each have one of a name (BT-6949). The
+///   stdlib's protocols are baked into the compiler and need no entry.
 /// - `known_type_aliases`: the session's aliases, with those of the file's
 ///   project (`scope`).
 ///
 /// A protocol from another package than `scope`'s is stamped with its package, as
 /// `beamtalk build` does, so `uses: dep@Name` finds it and its bodies resolve
-/// their class names there.
+/// their class names there. A plain `uses: Name` takes the first, in the build's
+/// order: the request's own package, then the dependencies.
 pub(super) fn request_package(
     request: &Map,
     scope: &RequestScope,
     extent: SourceExtent,
 ) -> Result<Arc<PackageContext>, Term> {
-    let texts = extract_optional_string_map(request, "protocol_sources")?;
-    let paths = extract_optional_string_map(request, "protocol_source_paths")?;
-    let mut packages: HashMap<Option<&std::path::Path>, Option<String>> = HashMap::new();
     let mut defs = Vec::new();
     let mut sources = ProtocolSourceMap::new();
-    for (name, text) in &texts {
-        let path = paths.get(name);
-        // The protocols of a package are mostly in one directory: read its
-        // manifest once.
-        let package = path.and_then(|path| {
-            packages
-                .entry(std::path::Path::new(path).parent())
-                .or_insert_with(|| scope.foreign_package(path))
-                .clone()
-        });
-        defs.extend(parse_protocol_def(name, text, package.as_deref()));
+    for protocol in carried_protocols(request, scope)? {
+        let package = protocol.package.as_deref();
+        defs.extend(parse_protocol_def(&protocol.name, &protocol.text, package));
         insert_protocol_source(
             &mut sources,
-            &name.as_str().into(),
+            &protocol.name.as_str().into(),
             ProtocolSource {
-                path: path.map(|path| path.as_str().into()),
-                text: text.as_str().into(),
-                package: package.map(Into::into),
+                path: protocol.path.map(Into::into),
+                text: protocol.text.into(),
+                package: protocol.package.map(Into::into),
             },
         );
     }
@@ -132,6 +122,52 @@ pub(super) fn request_package(
         .with_protocol_sources(sources)
         .with_aliases(aliases)
         .into_shared())
+}
+
+/// One entry of a request's `protocol_sources`.
+struct CarriedProtocol {
+    name: String,
+    text: String,
+    path: Option<String>,
+    /// The package that declares it, unless that is the request's own.
+    package: Option<String>,
+}
+
+/// The request's `protocol_sources`, with the first definition of a name before the
+/// others: the request's own package, then the dependencies in the build's order.
+fn carried_protocols(request: &Map, scope: &RequestScope) -> Result<Vec<CarriedProtocol>, Term> {
+    let mut packages: HashMap<Option<PathBuf>, Option<String>> = HashMap::new();
+    let mut protocols = Vec::new();
+    for entry in protocol_source_entries(request)? {
+        // The protocols of a package are mostly in one directory: read its
+        // manifest once.
+        let package = entry.path.as_deref().and_then(|path| {
+            packages
+                .entry(Path::new(path).parent().map(Path::to_path_buf))
+                .or_insert_with(|| scope.foreign_package(path))
+                .clone()
+        });
+        protocols.push(CarriedProtocol {
+            name: entry.name,
+            text: entry.text,
+            path: entry.path,
+            package,
+        });
+    }
+    let names: HashSet<&str> = protocols.iter().map(|p| p.name.as_str()).collect();
+    if names.len() < protocols.len() {
+        // Only a name that is there twice needs the order, and so the manifests of
+        // the project's dependencies.
+        let order = scope.dependency_order();
+        protocols.sort_by_key(|protocol| {
+            let place = |package| order.iter().position(|name| name == package);
+            protocol
+                .package
+                .as_ref()
+                .map(|package| (place(package).unwrap_or(order.len()), package.clone()))
+        });
+    }
+    Ok(protocols)
 }
 
 /// The protocol `name` declared in `source`, a file's text. `None` when the text

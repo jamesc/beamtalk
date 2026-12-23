@@ -255,9 +255,9 @@ compile_expression_trace(Source, ModuleName, KnownVars, Options) ->
 -doc """
 Compile a file/class definition.
 Options: #{path => binary(), stdlib_mode => boolean(),
-protocol_sources => #{binary() => binary()},
-protocol_source_paths => #{binary() => binary()}} — the last two map a protocol's
-name to its `.bt` text and path (ADR 0127 §10a / BT-3593), so that a class which
+protocol_sources => [#{name := binary(), text := binary(), path => binary()}]} —
+the last is the `.bt` text and path of each protocol (ADR 0127 §10a / BT-3593), of
+which two packages can each have one of a name (BT-6949), so that a class which
 `uses:` a protocol of another file gets its method bodies (the
 `protocol_registry` cache below has signatures only). Every compile and
 `diagnostics/3` take them. The caller decides which text is meant: the workspace
@@ -1256,7 +1256,7 @@ do_handle_call({diagnostics, Source, Mode, Options}, _From, State) ->
         Protocols,
         maps:get(known_vars, Options, []),
         maps:with(
-            [source_path, protocol_sources, protocol_source_paths, project_root], Options
+            [source_path, protocol_sources, project_root], Options
         )
     ),
     {reply, Result, State};
@@ -1578,8 +1578,8 @@ do_compile_method(Port, ClassSource, MethodSource, Options) ->
 %% and same `"method"'-mode exclusion as `Classes'/`Aliases'.
 %% `KnownVars' (BT-6877) are names the buffer may read as already bound.
 %% `Options' goes along as it is: `source_path' (BT-4325), when a binary, scopes
-%% the check to that file's project, and `protocol_sources' with
-%% `protocol_source_paths' (BT-6924) are the protocols of other files — see
+%% the check to that file's project, and `protocol_sources' (BT-6924) are the
+%% protocols of other files — see
 %% `diagnostics/3'. `project_root' (BT-6925) is the project the workspace runs.
 do_diagnostics(Port, Source, Mode, Classes, Aliases, Protocols, KnownVars, Options) ->
     Request0 = #{

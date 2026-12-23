@@ -1306,8 +1306,8 @@ dependency_reason(SourceFile) ->
 source_file_of(NameBin, Module) ->
     case beamtalk_reflection:source_file_from_module(Module) of
         nil ->
-            case beamtalk_workspace_meta:all_protocol_source_paths() of
-                #{NameBin := Path} -> beamtalk_native_text:from_native(Path);
+            case beamtalk_repl_loader_support:live_protocol_source(NameBin) of
+                #{path := Path} -> beamtalk_native_text:from_native(Path);
                 _ -> nil
             end;
         Path ->

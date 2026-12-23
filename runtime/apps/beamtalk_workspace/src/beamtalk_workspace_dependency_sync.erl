@@ -45,7 +45,7 @@ the whole sync is refused instead, before anything is loaded.
 -export([
     ensure_table/0,
     load_order/1,
-    record_activated/2,
+    record_activated/3,
     build_if_changed/1,
     load_changed/3,
     project_compiled/1
@@ -73,6 +73,8 @@ the whole sync is refused instead, before anything is loaded.
     md5 :: binary() | undefined,
     %% The previous code, to go back to. Not kept for a rebar3 package.
     binary :: binary() | undefined,
+    %% The protocols the module defines.
+    protocols = [] :: [binary()],
     %% Why the module could not be loaded.
     error :: term()
 }).
@@ -80,7 +82,8 @@ the whole sync is refused instead, before anything is loaded.
 -type loaded() :: #{
     reloaded := [binary()],
     %% Whether the project's files are still to be compiled against dependency code
-    %% that this sync, or an earlier one that was stopped, has loaded.
+    %% that this sync, or an earlier one that was stopped, has loaded, or in another
+    %% order of the dependencies.
     recompile := boolean(),
     errors := [{atom(), term()}],
     warnings := [binary()]
@@ -329,9 +332,10 @@ load_changed_code(BuildDir, Dependencies, {Packages, Prepared}, LoadWait) ->
     New = changed_files(BuildDir, Dependencies),
     New =/= [] andalso load_previous_natives(BuildDir),
     Pending = project_pending(BuildDir),
-    Edits = live_edits(New),
+    Protocols = registered_protocols(),
+    Edits = live_edits(New, Protocols),
     maybe
-        ok ?= install_all(New, LoadWait, []),
+        {ok, Installed} ?= install_all(New, LoadWait, []),
         %% Before the table or the node has the new code for good: this process can be
         %% stopped at any point, and the project's files must be compiled then too.
         true = ets:insert(?TABLE, {project_pending, {project_pending, BuildDir}}),
@@ -340,15 +344,19 @@ load_changed_code(BuildDir, Dependencies, {Packages, Prepared}, LoadWait) ->
             Row
          || #code{file = File} = Row <- rows(BuildDir), not filelib:is_regular(File)
         ],
-        lists:foreach(fun({Code, _Previous}) -> loaded(Code) end, New),
+        lists:foreach(fun({Code, _Previous}) -> loaded(Code) end, Installed),
         {Removed, Warnings} = remove_all(Gone),
+        ok = bring_back(still_tracked(Protocols)),
         Changed = lists:usort([D || {#code{dependency = D}, _} <- New] ++ owners(Removed)),
         Reloaded =
             %% In build order; one that is no longer a dependency comes after them.
             [N || #{name := N} <- Dependencies, lists:member(N, Changed)] ++
                 (Changed -- [N || #{name := N} <- Dependencies]) ++
                 lists:usort([N || #code{dependency = N} <- Packages]),
-        Reloaded =:= [] andalso not Pending andalso project_loaded(BuildDir),
+        Order = [N || #{name := N} <- Dependencies],
+        Reloaded =:= [] andalso not Pending andalso not is_reordered(BuildDir, Order) andalso
+            project_loaded(BuildDir),
+        ok = record_order(BuildDir, Order),
         ok = refresh_metadata(BuildDir, Changed),
         Errors = [
             {Module, Reason}
@@ -370,22 +378,38 @@ load_changed_code(BuildDir, Dependencies, {Packages, Prepared}, LoadWait) ->
 %% The live edits of these files' classes and protocols: which other module than one of
 %% a dependency defines each name. An edit of a dependency's protocol, or a definition
 %% of a class of the same name, is loaded beside the dependency's module.
--spec live_edits([{#code{}, #code{} | undefined}]) -> [{atom(), module()}].
-live_edits(New) ->
-    Names =
-        beamtalk_protocol_registry:all_protocol_names() ++
-            [
-                % elp:fixme W0023 the class module's own attribute has the atom
-                list_to_atom(Name)
-             || {#code{kind = class, binary = Binary}, _} <- New,
-                #{name := Name} <- classes_of(Binary)
-            ],
+-spec live_edits([{#code{}, #code{} | undefined}], [{atom(), module()}]) ->
+    [{atom(), module()}].
+live_edits(New, Protocols) ->
+    Classes = [
+        {Class, Module}
+     || {#code{kind = class, binary = Binary}, _} <- New,
+        #{name := Name} <- classes_of(Binary),
+        % elp:fixme W0023 the class module's own attribute has the atom
+        Class <- [list_to_atom(Name)],
+        Module <- defining_module(Class)
+    ],
     [
-        {Name, Module}
-     || Name <- lists:usort(Names),
-        Module <- defining_module(Name),
+        Edit
+     || {_Name, Module} = Edit <- lists:usort(Protocols ++ Classes),
         not ets:member(?TABLE, Module)
     ].
+
+%% Every protocol with the module that registered it last.
+-spec registered_protocols() -> [{atom(), module()}].
+registered_protocols() ->
+    [
+        {Name, Module}
+     || Name <- beamtalk_protocol_registry:all_protocol_names(), Module <- defining_module(Name)
+    ].
+
+%% Those of `Protocols` whose module still holds a package's protocol: a new version of
+%% another package with one of the same name (BT-6949) has not replaced them, although it
+%% registered its own.
+-spec still_tracked([{atom(), module()}]) -> [{atom(), module()}].
+still_tracked(Protocols) ->
+    Tracked = #{M => true || #{module := M} <- beamtalk_workspace_meta:all_protocol_sources()},
+    [Protocol || {_Name, Module} = Protocol <- Protocols, is_map_key(Module, Tracked)].
 
 %% A protocol also has a class, which keeps its module when the protocol is edited.
 -spec defining_module(atom()) -> [module()].
@@ -405,12 +429,12 @@ defining_module(Name) ->
 replaced(Edits) ->
     [Edit || {Name, Module} = Edit <- Edits, defining_module(Name) =/= [Module]].
 
-%% After a load that was undone: the edits' modules are still loaded.
+%% Register these again where a load has replaced them: their modules are still loaded.
 -spec bring_back([{atom(), module()}]) -> ok.
 bring_back(Edits) ->
     lists:foreach(
         fun({_Name, Module}) ->
-            %% It logs a failure; the sync's own error is what the user gets.
+            %% It logs a failure. The user gets the sync's own result.
             _ = beamtalk_module_activation:activate_module(Module, #{})
         end,
         replaced(Edits)
@@ -477,13 +501,15 @@ project_loaded(BuildDir) ->
 
 %% Once nothing can be undone any more: `Code` is what the node runs.
 -spec loaded(#code{}) -> ok.
-loaded(#code{kind = Kind, module = Module, file = File} = Code) ->
+loaded(#code{kind = Kind, module = Module, file = File, protocols = Protocols} = Code) ->
     true = ets:insert(?TABLE, Code),
     case Kind of
         native ->
             ok;
         class ->
-            beamtalk_repl_loader_support:track_module_protocols(Module, source_path(Module, File))
+            beamtalk_repl_loader_support:track_module_protocols(
+                Module, Protocols, source_path(Module, File)
+            )
     end.
 
 %% The files whose code this node has not loaded, in load order, with the row of
@@ -576,13 +602,16 @@ changed_file(Previous, #code{module = Module, file = File} = Code) ->
     [{#code{}, #code{} | undefined}],
     beamtalk_repl_loader_support:load_wait(),
     [{#code{}, #code{} | undefined}]
-) -> ok | {error, #beamtalk_error{}}.
-install_all([], _LoadWait, _Installed) ->
-    ok;
-install_all([{Code, _} = Entry | Rest], LoadWait, Installed) ->
+) -> {ok, [{#code{}, #code{} | undefined}]} | {error, #beamtalk_error{}}.
+install_all([], _LoadWait, Installed) ->
+    {ok, lists:reverse(Installed)};
+install_all([{Code, Previous} = Entry | Rest], LoadWait, Installed) ->
     case install(Code, LoadWait) of
         ok ->
-            install_all(Rest, LoadWait, [Entry | Installed]);
+            %% Before the next package can register a protocol of the same name.
+            Protocols = beamtalk_repl_loader_support:module_protocols(Code#code.module),
+            New = {Code#code{protocols = Protocols}, Previous},
+            install_all(Rest, LoadWait, [New | Installed]);
         {error, Reason} ->
             %% The failed module too: it can fail after it was loaded.
             Lost = restore_all([Entry | Installed], LoadWait),
@@ -970,19 +999,42 @@ load_failed(Message, Hint) ->
 
 -doc """
 Record the dependency code of the project at `ProjectPath` that was just activated
-(`beamtalk_workspace_bootstrap:activate_dependency_modules/1`), with `Errors` the
-modules that could not be. Without a workspace nothing is recorded: a table made here
+(`beamtalk_workspace_bootstrap:activate_dependency_modules/1`), in `Order`
+(`load_order/1`), with `Errors` the modules that could not be. Without a workspace nothing is recorded: a table made here
 would belong to the calling process and outlive the project (BT-6888).
 """.
--spec record_activated(file:filename(), [{atom(), term()}]) -> ok.
-record_activated(ProjectPath, Errors) ->
+-spec record_activated(file:filename(), [file:filename()], [{atom(), term()}]) -> ok.
+record_activated(ProjectPath, Order, Errors) ->
     case has_table() of
-        true -> record_activated(ProjectPath, build_dir(ProjectPath), Errors);
-        false -> ok
+        true ->
+            BuildDir = build_dir(ProjectPath),
+            ok = record_order(BuildDir, [beamtalk_native_text:from_native(N) || N <- Order]),
+            record_modules(ProjectPath, BuildDir, Errors);
+        false ->
+            ok
     end.
 
--spec record_activated(file:filename(), file:filename(), [{atom(), term()}]) -> ok.
-record_activated(ProjectPath, BuildDir, Errors) ->
+%% The order decides whose protocol a plain `uses: Name` of the project takes when
+%% several dependencies have one of that name (BT-6949).
+-spec record_order(file:filename(), [binary()]) -> ok.
+record_order(BuildDir, Names) ->
+    true = ets:insert(?TABLE, {order, {order, BuildDir}, Names}),
+    ok.
+
+%% Whether two dependencies that were there before have changed places. One that is new,
+%% or gone, comes with a change of the loaded code.
+-spec is_reordered(file:filename(), [binary()]) -> boolean().
+is_reordered(BuildDir, Names) ->
+    case ets:lookup(?TABLE, {order, BuildDir}) of
+        [{order, _, Previous}] ->
+            [N || N <- Previous, lists:member(N, Names)] =/=
+                [N || N <- Names, lists:member(N, Previous)];
+        [] ->
+            false
+    end.
+
+-spec record_modules(file:filename(), file:filename(), [{atom(), term()}]) -> ok.
+record_modules(ProjectPath, BuildDir, Errors) ->
     lists:foreach(
         fun(#{name := Name}) ->
             Ebin = dependency_ebin(BuildDir, Name),

@@ -922,6 +922,38 @@ remove_class_source_when_not_started_test() ->
     %% Should not crash when server is not running.
     ?assertEqual(ok, beamtalk_workspace_meta:remove_class_source(<<"Foo">>)).
 
+%%% Protocol sources
+
+%% BT-6949: two packages can have a protocol of one name. A new text replaces the one
+%% of its package, and a module that goes takes only its own text along.
+protocol_sources_are_per_package_test() ->
+    stop_if_running(),
+    {ok, Pid} = beamtalk_workspace_meta:start_link(test_metadata()),
+    Greets = fun(Package, Module, Source) ->
+        #{
+            name => <<"Greets">>,
+            package => Package,
+            module => Module,
+            source => Source,
+            path => filename:join(Package, "greets.bt")
+        }
+    end,
+    One = Greets("one", 'bt@one@greets', "one"),
+    Two = Greets("two", 'bt@two@greets', "two"),
+    [ok = beamtalk_workspace_meta:set_protocol_source(P) || P <- [One, Two]],
+    ?assertEqual([One, Two], lists:sort(beamtalk_workspace_meta:protocol_sources(<<"Greets">>))),
+    ?assertEqual([], beamtalk_workspace_meta:protocol_sources(<<"Other">>)),
+
+    %% An edit is another module of the same package.
+    Edited = Greets("two", 'bt@greets', "edited"),
+    ok = beamtalk_workspace_meta:set_protocol_source(Edited),
+    ok = beamtalk_workspace_meta:unregister_module('bt@two@greets'),
+    ?assertEqual([Edited, One], lists:sort(beamtalk_workspace_meta:all_protocol_sources())),
+    ok = beamtalk_workspace_meta:unregister_module('bt@one@greets'),
+    ?assertEqual([Edited], beamtalk_workspace_meta:all_protocol_sources()),
+
+    gen_server:stop(Pid).
+
 %%% Debounce coalescing test
 
 debounce_coalesces_rapid_changes_test() ->

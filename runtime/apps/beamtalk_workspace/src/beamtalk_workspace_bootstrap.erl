@@ -131,8 +131,9 @@ failures reported by dependency activation.
 """.
 -spec activate_dependency_modules(string()) -> [{atom(), term()}].
 activate_dependency_modules(ProjectPath) ->
+    Order = beamtalk_workspace_dependency_sync:load_order(ProjectPath),
     Opts = #{
-        dependency_order => beamtalk_workspace_dependency_sync:load_order(ProjectPath),
+        dependency_order => Order,
         on_activate => fun({Module, SourcePath}) ->
             beamtalk_workspace_meta:register_module(Module, SourcePath),
             beamtalk_repl_loader_support:track_module_protocols(Module, SourcePath)
@@ -149,7 +150,7 @@ activate_dependency_modules(ProjectPath) ->
                 #{errors => DepErrors, domain => [beamtalk, runtime]}
             )
     end,
-    ok = beamtalk_workspace_dependency_sync:record_activated(ProjectPath, DepErrors),
+    ok = beamtalk_workspace_dependency_sync:record_activated(ProjectPath, Order, DepErrors),
     DepErrors.
 
 -doc """
