@@ -69,8 +69,6 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     ensure_available_for_row/1,
     ensure_class_for_row/1,
     is_deliberate_stop/1,
-    is_gone_reason/1,
-    call_resolved/4,
     ensure_pid_table/0,
     ensure_pending_errors_table/0,
     record_class_pid/2,
@@ -663,7 +661,7 @@ name into the module a `#beamtalk_object{}` for an actor needs.
 backing_module(ClassName) ->
     try ensure_class(ClassName) of
         undefined -> undefined;
-        ClassPid -> beamtalk_object_class:module_name_safe(ClassPid)
+        _Pid -> beamtalk_object_class_read:named_module(ClassName)
     catch
         _:_ -> undefined
     end.
@@ -1413,47 +1411,6 @@ is_deliberate_stop(normal) -> true;
 is_deliberate_stop(shutdown) -> true;
 is_deliberate_stop({shutdown, _}) -> true;
 is_deliberate_stop(_) -> false.
-
-%% A call that exits with these found its class gone: `noproc` and `killed` leave the row, so a
-%% resolve restarts the class; a deliberate stop removed it, so a resolve answers no class.
--spec is_gone_reason(term()) -> boolean().
-is_gone_reason(noproc) -> true;
-is_gone_reason(killed) -> true;
-is_gone_reason(Reason) -> is_deliberate_stop(Reason).
-
--doc """
-The one resolve-call-handle-exit of a by-name class operation (BT-6497): writes
-(`beamtalk_object_class:update_class/2`, `rename/2`), the hierarchy walk step
-(`beamtalk_behaviour_intrinsics`) and the method lookup by name (`beamtalk_method_resolver`).
-`Resolve()` answers the pid, or the caller's own answer, returned as it is. A
-`gen_server:call` exit of `Call(Pid)` that `Retryable(Reason, Own)` accepts (`Own`: the call
-was to `Pid`) resolves and calls again, `Attempts` times in all, then `exhausted`; any other
-is answered `{exit, Reason, Exit, Stacktrace}`.
-""".
--spec call_resolved(
-    fun(() -> pid() | Unresolved),
-    fun((pid()) -> Reply),
-    fun((term(), boolean()) -> boolean()),
-    non_neg_integer()
-) -> {ok, Reply} | Unresolved | exhausted | {exit, term(), term(), list()} when
-    Unresolved :: term(), Reply :: term().
-call_resolved(_Resolve, _Call, _Retryable, 0) ->
-    exhausted;
-call_resolved(Resolve, Call, Retryable, Attempts) ->
-    case Resolve() of
-        Pid when is_pid(Pid) ->
-            try
-                {ok, Call(Pid)}
-            catch
-                exit:{Reason, {gen_server, call, [Callee | _]}} = Exit:Stack ->
-                    case Retryable(Reason, Callee =:= Pid) of
-                        true -> call_resolved(Resolve, Call, Retryable, Attempts - 1);
-                        false -> {exit, Reason, Exit, Stack}
-                    end
-            end;
-        Unresolved ->
-            Unresolved
-    end.
 
 -doc """
 Drop the reverse-index rows of a class that is being removed: `Pid`'s own

@@ -427,11 +427,17 @@ fn comments_left_out(previous: &str, current: &str) -> Vec<String> {
             .map(|trivia| trivia.as_str().trim().to_string())
             .collect()
     };
-    let kept = comments(current);
-    comments(previous)
-        .into_iter()
-        .filter(|comment| !kept.contains(comment))
-        .collect()
+    let mut kept = comments(current);
+    let mut left_out = comments(previous);
+    // Each comment of `current` accounts for one of `previous`.
+    left_out.retain(|comment| match kept.iter().position(|k| k == comment) {
+        Some(i) => {
+            kept.swap_remove(i);
+            false
+        }
+        None => true,
+    });
+    left_out
 }
 
 /// One part of a class's definition that a new text of it can leave out.
@@ -1002,6 +1008,12 @@ mod tests {
             "Value subclass: A\n  field: x = 2 // one\n  field: y = 3",
         );
         assert_eq!(found.missing, ["// the header", "// see the RFC"]);
+        let twice = "Value subclass: A\n  field: x = 1 // TODO\n  field: y = 2 // TODO\n";
+        let found_once = replaced(
+            twice,
+            "Value subclass: A\n  field: x = 1 // TODO\n  field: y = 2",
+        );
+        assert_eq!(found_once.missing, ["// TODO"]);
         assert!(found.merged.contains("  // of the method\n  m => 1\n"));
     }
 }

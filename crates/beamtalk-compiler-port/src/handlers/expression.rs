@@ -152,6 +152,47 @@ pub(crate) fn assigned_variable(expression: &beamtalk_core::ast::Expression) -> 
     }
 }
 
+/// The error for a text whose expressions would run too late, or never. Every
+/// definition of a text takes effect before any of its expressions runs, and only a
+/// class definition has the expressions after it run.
+fn misplaced_expression(
+    module: &beamtalk_core::ast::Module,
+) -> Option<beamtalk_core::source_analysis::Diagnostic> {
+    // A `Foo >> bar` of a class in the same text is among the methods of the class.
+    let methods = module
+        .classes
+        .iter()
+        .flat_map(|class| class.methods.iter().chain(&class.class_methods));
+    let last_definition = module
+        .classes
+        .iter()
+        .map(|class| class.span)
+        .chain(methods.map(|method| method.span))
+        .chain(module.protocols.iter().map(|protocol| protocol.span))
+        .chain(module.method_definitions.iter().map(|method| method.span))
+        .max_by_key(|span| span.start())?;
+    let first_expression = module.expressions.first()?.expression.span();
+    let (message, hint) = if first_expression.start() < last_definition.start() {
+        (
+            "An expression cannot come before a definition in the same text. Nothing was run or \
+             changed.",
+            "Evaluate the expression on its own first, then the definition.",
+        )
+    } else if module.classes.is_empty() {
+        (
+            "An expression cannot follow a protocol or method definition in the same text. \
+             Nothing was run or changed.",
+            "Evaluate the definition on its own first, then the expression.",
+        )
+    } else {
+        return None;
+    };
+    Some(
+        beamtalk_core::source_analysis::Diagnostic::error(message, first_expression)
+            .with_hint(hint),
+    )
+}
+
 /// Handle a single `compile_expression` request.
 pub(crate) fn handle_compile_expression(request: &Map) -> Term {
     handle_compile_expression_with_options(
@@ -227,6 +268,10 @@ fn compile_expression_request(
             Ok(r) => r,
             Err(resp) => return resp,
         };
+
+    if let Some(diagnostic) = misplaced_expression(&module) {
+        return diagnostic_error_response(&[&diagnostic], &source, package.protocol_sources());
+    }
 
     // Extract optional module_name override for inline class definitions
     // so they produce the same module name as file-based compilation in package mode.
