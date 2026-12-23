@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # BT-7010 spike: builds the prototypes into a temporary directory, checks them
-# against a model, then measures. Usage: run.sh [check|time|grow|worst|all]
+# against a model, then measures. Usage: run.sh [check|time|grow|small|worst|all]
 # `beamtalk_set` and `beamtalk_list` are taken from commit c0261c0, so "today"
 # stays the version that was measured.
 set -euo pipefail
@@ -37,4 +37,5 @@ if [[ $what == grow || $what == all ]]; then
   erl -noshell -eval 'grow:main(10000,[hyb_32,lt32,tup32]),halt().'
   erl -noshell -eval 'grow:once(str,10000,[beamtalk_set]),grow:once(str,100000,[hyb_32,lt32,tup32]),halt().'
 fi
+if [[ $what == small || $what == all ]]; then erl -noshell -eval 'small:main(),halt().'; fi
 if [[ $what == worst || $what == all ]]; then erl -noshell -eval 'w:main(),halt().'; fi

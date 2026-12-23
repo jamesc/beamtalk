@@ -14,18 +14,20 @@ large form and recommends the sorted tuple.
 
 | File | What it is |
 |---|---|
-| `run.sh` | Builds everything in a temporary directory; `check`, `time`, `grow`, `worst` or `all` |
+| `run.sh` | Builds everything in a temporary directory; `check`, `time`, `grow`, `small`, `worst` or `all` |
 | `exact.hrl` | Exact total order: term order, and `1` before `1.0` |
 | `hyb.src` | List up to a threshold, map above (options 1 and 3; threshold 0 is option 1) |
 | `treap.src` | Treap, priority stored or recomputed (option 4) |
 | `lt32.erl` | List up to 32, treap above (option 5) |
 | `tup32.erl` | List up to 32, sorted tuple with binary search above (option 6) |
+| `tupf.erl` | `tup32.erl` with faster short lists: the version to build from |
+| `small.erl` | Sets of 1 to 100 elements, averaged over every place in the order |
 | `grow.erl` | Builds sets by adding one element after the other (third report) |
 | `check.erl` | Compares every prototype with a model, 1,500 random cases each |
 | `b3.erl`, `tab.py` | Timings and their table (second report) |
 | `w.erl` | Worst cases: equal hashes, 100,000 elements, hashes on another node, raw printing |
 | `proto.erl`, `bench.erl`, `bench2.erl` | First report: map prototype and its measurements |
-| `results/` | `timings-table.txt` is the third report's run: all options and operations, atoms, strings and tuples. `timings-raw.txt` and `first-run-while-building.txt` belong to the second and first report, `grow.txt` to the third |
+| `results/` | `timings-table.txt` is the third report's run: all options and operations, atoms, strings and tuples. `timings-raw.txt` and `first-run-while-building.txt` belong to the second and first report, `grow.txt` and `small.txt` to the third |
 
 All figures: OTP 28, 4 cores, functions called directly from Erlang, not through
 compiled Beamtalk. The same cell of the second report varied by up to 1.5 to 2
@@ -136,8 +138,9 @@ shuffled / ascending order (`results/grow.txt`):
 
 - It is as fast as today or faster at nearly everything, and takes half of
   today's memory. The exceptions: `isSubsetOf:` 1.2 to 2.1 times, `asList` a copy
-  instead of free, `intersection:` and `difference:` of atoms as above, and `add:`
-  and `do:` at 100 elements up to 1.4 times.
+  instead of free, `intersection:` and `difference:` of atoms as above, `do:`
+  from 33 to about 1,000 elements up to 1.3 times, and `add:` of an element that sorts
+  first in a set of 100 atoms 1.4 times (averaged over all places it is faster).
 - Its shape is only its elements in order. There is no hash, so crafted elements
   can't slow it down, and no balance to get wrong. Equal sets are equal terms as
   long as the order is right.
@@ -153,6 +156,41 @@ larger set needs a structured error.
 
 I'd choose the treap instead if sets of more than some 30,000 elements that grow
 one element at a time are a real use.
+
+### Small sets
+
+The table of all operations showed `add:` of a string to 10 elements at 0.06 µs
+today and 0.12 µs with every form that starts as a short list. That is
+recovered, in `tupf.erl`:
+
+- **Where the time went:** the prototypes first searched the whole list for the
+  element, then walked it again to insert, comparing up to twice per element.
+  Today's code stops at the element's place. The benchmark added one element,
+  and it sorts before all others, which is today's best case.
+- **The change:** find the place, stop there, and copy up to it without comparing.
+
+`add:` of a new string to 10 elements, ns, by the number of elements before it:
+
+| Place | 0 | 2 | 5 | 8 | 10 |
+|---|---|---|---|---|---|
+| Today | 58 | 145 | 264 | 389 | 423 |
+| `tup32` | 113 | 177 | 271 | 325 | 367 |
+| `tupf` | 58 | 90 | 138 | 189 | 194 |
+
+Averaged over all places, `add:` with `tupf` is no slower than today at any
+measured size from 1 to 100, for atoms, strings and tuples (`results/small.txt`).
+
+Up to 32 elements these stay slower than today, by the ns given per call:
+
+| | Slower by | Example, atoms, 10 elements |
+|---|---|---|
+| `isSubsetOf:` of an equal set | 9 to 28 ns | 50 to 72 ns |
+| `intersection:`, `difference:` | up to 12 ns (once 21, 3%) | 85 to 95 ns, 75 to 81 ns |
+| `remove:` at 1 and 3 elements | up to 8 ns | faster than today |
+| `includes:` at 1 element | 3 to 4 ns | faster than today |
+
+Writing the walks as today's code does and not updating the old map got part of
+this back. The rest was not tracked down.
 
 ## Findings
 
