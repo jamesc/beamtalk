@@ -371,7 +371,7 @@ load_changed_code(BuildDir, Dependencies, {Packages, Prepared}, LoadWait) ->
     else
         {error, _} = Error ->
             Pending orelse project_loaded(BuildDir),
-            ok = bring_back(Edits),
+            ok = bring_back(lists:usort(Edits ++ still_tracked(Protocols))),
             Error
     end.
 
@@ -751,6 +751,12 @@ remove_all(Gone) ->
 
 -spec remove(#code{}, #{atom() => binary()}) -> ok | {refused, binary(), #beamtalk_error{}}.
 remove(#code{module = Module, kind = Kind}, ModToClass) ->
+    %% The loaded module tells it: its `.beam` is gone.
+    Path =
+        case beamtalk_reflection:source_file_bytes_from_module(Module) of
+            nil -> undefined;
+            Source -> beamtalk_native_text:to_native(Source)
+        end,
     Result =
         case Kind of
             native -> beamtalk_workspace_module_removal:remove_native(Module);
@@ -758,6 +764,8 @@ remove(#code{module = Module, kind = Kind}, ModToClass) ->
         end,
     case Result of
         ok ->
+            Kind =:= class andalso
+                beamtalk_repl_loader_support:forget_file_protocols(Module, Path),
             true = ets:delete(?TABLE, Module),
             ok;
         {refused, _, _} ->

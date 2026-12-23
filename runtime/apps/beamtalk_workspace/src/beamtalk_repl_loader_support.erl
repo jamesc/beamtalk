@@ -41,6 +41,7 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     track_module_protocols/3,
     track_declared_protocols/3,
     forget_module_protocols/1,
+    forget_file_protocols/2,
     with_ambient_protocol_sources/1,
     class_name_atoms/1,
     is_stdlib_path/1,
@@ -937,7 +938,8 @@ track_module_protocols(Module, Registered, SourcePath) ->
 
 -doc """
 Track the protocols that `Source`, the text that the class module `Module` was just
-compiled from, declares beside its classes: none, for a file that had a protocol before.
+compiled from, declares: none, for a file that had one before (it has a class or a
+protocol, never both).
 """.
 -spec track_declared_protocols(module(), string(), string() | undefined) -> ok.
 track_declared_protocols(_Module, _Source, NoPath) when NoPath =:= undefined; NoPath =:= "" ->
@@ -991,6 +993,17 @@ forget_module_protocols(Module) ->
     ],
     ok = beamtalk_workspace_meta:unregister_module(Module),
     hand_over(Owned).
+
+-doc """
+Forget the texts of the protocols of a dependency's file that is gone, a live edit's
+included. `Module` is what the file was compiled to.
+""".
+-spec forget_file_protocols(module(), string() | undefined) -> ok.
+forget_file_protocols(_Module, undefined) ->
+    ok;
+forget_file_protocols(Module, Path) ->
+    File = #{package => beamtalk_module_name:package_of(Module), module => Module, path => Path},
+    hand_over(beamtalk_workspace_meta:replace_protocol_sources(File, [])).
 
 %% The registry has one protocol of a name. Where that was one of `Dropped`, which are
 %% gone, and another package has one too, that one is registered in its place (BT-6949).

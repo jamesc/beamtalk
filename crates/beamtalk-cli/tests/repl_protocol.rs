@@ -2943,6 +2943,73 @@ fn e2e_protocols_follow_their_files() {
         .expect("edit a protocol that is there");
 }
 
+/// BT-6949: a dependency's file that goes takes its protocol along, with a live edit of
+/// it, and another package's one of that name is registered in its place.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+fn e2e_a_removed_protocol_file_leaves_another_packages_protocol() {
+    let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+    let app = tmp_dir.path().join("app");
+    // `e2e_one` is built first.
+    for (dir, name, other, dependencies) in [
+        ("one", "e2e_one", "OneOther", ""),
+        (
+            "two",
+            "e2e_two",
+            "TwoOther",
+            "e2e_one = { path = \"../one\" }\n",
+        ),
+    ] {
+        write_package(
+            &tmp_dir.path().join(dir),
+            name,
+            dependencies,
+            &[
+                (
+                    "src/greets.bt",
+                    "Protocol define: E2eGreets\n  greeting -> String => \"hello\"\n".to_string(),
+                ),
+                (
+                    &format!("src/{other}.bt"),
+                    format!("Value subclass: {other}\n"),
+                ),
+            ],
+        );
+    }
+    write_package(
+        &app,
+        "e2e_app",
+        "e2e_one = { path = \"../one\" }\ne2e_two = { path = \"../two\" }\n",
+        &[("src/app_main.bt", "Value subclass: AppMain\n".to_string())],
+    );
+    build_project(&app);
+
+    let manager = ProcessManager::start_library_project(&app, "e2e_app", &[]);
+    let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
+    let registered = |client: &mut ReplClient| {
+        client
+            .eval("((Erlang beamtalk_protocol_registry) protocol_info: #E2eGreets) at: #module")
+            .unwrap()
+    };
+    assert_eq!(registered(&mut client), "#'bt@e2e_two@greets'");
+    fs::remove_file(tmp_dir.path().join("two/src/greets.bt")).expect("remove the second one");
+    sync(&mut client, &app).expect("sync without the second one");
+    assert_eq!(registered(&mut client), "#'bt@e2e_one@greets'");
+
+    client
+        .eval("E2eGreets >> greeting => \"live\"")
+        .expect("edit the protocol that is left");
+    fs::remove_file(tmp_dir.path().join("one/src/greets.bt")).expect("remove the last one");
+    sync(&mut client, &app).expect("sync without any protocol");
+    assert_eq!(
+        client
+            .eval("((Erlang beamtalk_workspace_meta) all_protocol_sources) size")
+            .unwrap(),
+        "0"
+    );
+}
+
 /// BT-6888: a sync fetches a git dependency whose pin changed. When that fails, the
 /// old code goes on, and a project that did not change needs no network.
 #[test]
