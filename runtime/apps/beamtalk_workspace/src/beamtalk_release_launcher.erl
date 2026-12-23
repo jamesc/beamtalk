@@ -149,8 +149,7 @@ eval_main() ->
                     beamtalk_script_harness:halt_unless_stopping(1)
             end;
         _ ->
-            io:format(
-                standard_error,
+            beamtalk_script_harness:write_error(
                 "usage: eval \"ClassName selector [args...]\"~n",
                 []
             ),
@@ -230,23 +229,15 @@ do_eval_main(ClassBin, SelectorBin, Argv) ->
                 {script_exit, Code} ->
                     beamtalk_script_harness:stop_node(Code);
                 {error, Err} ->
-                    try
-                        io:put_chars(
-                            standard_error, [beamtalk_error:format_safe(Err, []), $\n]
-                        )
-                    catch
-                        _:_ -> ok
-                    end,
+                    beamtalk_script_harness:write_error("~ts~n", [
+                        beamtalk_error:format_safe(Err, [])
+                    ]),
                     %% The entry's call chain can fail (e.g. time out) while an
                     %% actor's `Program exit: N` graceful stop is in flight.
                     beamtalk_script_harness:halt_unless_stopping(1)
             end;
         {error, Err} ->
-            try
-                io:put_chars(standard_error, [beamtalk_error:format_safe(Err, []), $\n])
-            catch
-                _:_ -> ok
-            end,
+            beamtalk_script_harness:write_error("~ts~n", [beamtalk_error:format_safe(Err, [])]),
             erlang:halt(1)
     end.
 
@@ -443,30 +434,25 @@ rpc_client_main() ->
                 {script_exit, Code} ->
                     erlang:halt(Code);
                 {error, Err} ->
-                    try
-                        io:put_chars(
-                            standard_error, [beamtalk_error:format_safe(Err, []), $\n]
-                        )
-                    catch
-                        _:_ -> ok
-                    end,
+                    beamtalk_script_harness:write_error("~ts~n", [
+                        beamtalk_error:format_safe(Err, [])
+                    ]),
                     erlang:halt(1);
                 {badrpc, nodedown} ->
-                    io:format(
-                        standard_error, "~ts is not running (no response from ~p)~n", [
+                    beamtalk_script_harness:write_error(
+                        "~ts is not running (no response from ~p)~n", [
                             NodeStr, Node
                         ]
                     ),
                     erlang:halt(1);
                 {badrpc, Reason} ->
-                    io:format(standard_error, "rpc failed: ~p~n", [
+                    beamtalk_script_harness:write_error("rpc failed: ~p~n", [
                         beamtalk_value_redaction:redact(Reason)
                     ]),
                     erlang:halt(1)
             end;
         _ ->
-            io:format(
-                standard_error,
+            beamtalk_script_harness:write_error(
                 "usage: rpc \"ClassName selector [args...]\"~n",
                 []
             ),
@@ -506,10 +492,11 @@ ping_client_main() ->
                         fun() -> rpc:call(Node, init, get_status, [], ?PING_READY_TIMEOUT_MS) end
                     ),
                     {Code, Device, Message} = ping_readiness(NodeStr, Ready),
-                    io:put_chars(Device, Message),
+                    %% Its answer is the status too: a closed device changes nothing.
+                    _ = io:request(Device, {put_chars, unicode, Message}),
                     erlang:halt(Code);
                 pang ->
-                    io:format(standard_error, "~ts is not running (pang)~n", [NodeStr]),
+                    beamtalk_script_harness:write_error("~ts is not running (pang)~n", [NodeStr]),
                     erlang:halt(1)
             end;
         _ ->
@@ -570,7 +557,7 @@ stop_client_main() ->
                     _ = rpc:call(Node, init, stop, []),
                     erlang:halt(0);
                 pang ->
-                    io:format(standard_error, "~ts is not running~n", [NodeStr]),
+                    beamtalk_script_harness:write_error("~ts is not running~n", [NodeStr]),
                     erlang:halt(1)
             end;
         _ ->
@@ -597,8 +584,7 @@ tls_preflight_main() ->
         {ok, VmArgs} ->
             tls_preflight_main(VmArgs);
         {error, Problem} ->
-            io:format(
-                standard_error,
+            beamtalk_script_harness:write_error(
                 "error: RELEASE_DISTRIBUTION=tls is set, but this node cannot start with it:~n"
                 "  - ~ts~n",
                 [Problem]
@@ -621,7 +607,7 @@ tls_preflight_main(VmArgs) ->
             %% `ping` every few seconds should not repeat them. The launcher
             %% names its verb with `-beamtalk_launcher_verb`.
             [
-                io:format(standard_error, "note: ~ts~n", [Note])
+                beamtalk_script_harness:write_error("note: ~ts~n", [Note])
              || init_words(beamtalk_launcher_verb) =:= ["foreground"],
                 Note <- maps:get(notes, Result)
             ],
@@ -631,12 +617,11 @@ tls_preflight_main(VmArgs) ->
             ),
             erlang:halt(0);
         {error, Problems} ->
-            io:format(
-                standard_error,
+            beamtalk_script_harness:write_error(
                 "error: RELEASE_DISTRIBUTION=tls is set, but this node cannot start with it:~n",
                 []
             ),
-            [io:format(standard_error, "  - ~ts~n", [P]) || P <- Problems],
+            [beamtalk_script_harness:write_error("  - ~ts~n", [P]) || P <- Problems],
             erlang:halt(2)
     end.
 

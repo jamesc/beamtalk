@@ -990,8 +990,9 @@ apply_source_path(Options, Path) when is_list(Path) ->
         true -> Options#{source_path => beamtalk_native_text:from_native(Path)};
         false -> Options
     end;
-apply_source_path(Options, _) ->
-    Options.
+apply_source_path(Options, NotAPath) ->
+    %% The compiler refuses what is not text (BT-6971).
+    Options#{source_path => NotAPath}.
 
 -doc """
 Wrap compiler calls with shared error handling for exit/error/throw.
