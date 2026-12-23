@@ -143,7 +143,7 @@ instantiation_test_() ->
             %% Ancestor exit handling during default collection
             {"new on a child stays robust when its builder ancestor process is gone",
                 fun test_generic_new_ancestor_gone/0},
-            %% Fun-backed instance dispatch from inside the class process
+            %% Fun-backed instance dispatch from inside a class method
             {"self new + instance-method dispatch resolves inside the class process",
                 fun test_self_new_instance_method_dispatch/0},
             {"self new + inherited instance-method dispatch resolves inside the class process",
@@ -1266,21 +1266,18 @@ test_generic_new_ancestor_gone() ->
     end.
 
 %%====================================================================
-%% Fun-backed instance dispatch from inside the class process
+%% Fun-backed instance dispatch from inside a class method
 %%====================================================================
 
 test_self_new_instance_method_dispatch() ->
-    %% A fun-backed class method that does `self new` then sends an
-    %% instance-method message runs entirely inside the class gen_server. Before
-    %% The `Pid =/= self()` guard reported `none` for the self case and
-    %% dispatch fell through to does_not_understand; now the local instance-method
-    %% record in the row resolves the block fun deadlock-free.
+    %% A fun-backed class method that does `self new` then sends an instance-method
+    %% message: the local instance-method record in the row resolves the block fun.
     GetA = fun(Self) -> maps:get(a, Self) end,
     %% Class method `makeAndGetA` (arity selector_arity+1 = 1): build an instance
-    %% via the self-instantiation path, then send it `getA` while inside the
-    %% class process.
-    MakeAndGetA = fun(_ClassSelf) ->
-        {ClassName, Module, _} = beamtalk_object_class_read:own_class_facts(),
+    %% via the self-instantiation path, then send it `getA`.
+    MakeAndGetA = fun(ClassSelf) ->
+        ClassName = beamtalk_class_object:name(ClassSelf),
+        Module = beamtalk_class_object:module(ClassSelf),
         Inst = beamtalk_class_instantiation:class_self_new(ClassName, Module, []),
         beamtalk_message_dispatch:send(Inst, 'getA', [])
     end,
@@ -1291,12 +1288,7 @@ test_self_new_instance_method_dispatch() ->
     ),
     try
         ?assertEqual(
-            {ok, 42},
-            gen_server:call(
-                Pid,
-                {class_method_call, 'makeAndGetA', [],
-                    beamtalk_class_dispatch:local_session_context()}
-            )
+            42, beamtalk_class_dispatch:class_send(Pid, 'makeAndGetA', [])
         )
     after
         gen_server:stop(Pid, normal, 5000)
@@ -1304,14 +1296,14 @@ test_self_new_instance_method_dispatch() ->
 
 test_self_new_inherited_instance_method_dispatch() ->
     %% The self-dispatch path also resolves *inherited* fun-backed instance
-    %% methods: the child class process consults its local cache, misses, then
-    %% walks to the parent process (a distinct pid — safe to gen_server:call).
+    %% methods, by walking to the parent class.
     GetP = fun(Self) -> maps:get(p, Self) end,
     ParentPid = register_builder_class(
         'BT2277SelfParent', 'Object', #{p => 7}, #{'getP' => GetP}
     ),
-    MakeAndGetP = fun(_ClassSelf) ->
-        {ClassName, Module, _} = beamtalk_object_class_read:own_class_facts(),
+    MakeAndGetP = fun(ClassSelf) ->
+        ClassName = beamtalk_class_object:name(ClassSelf),
+        Module = beamtalk_class_object:module(ClassSelf),
         Inst = beamtalk_class_instantiation:class_self_new(ClassName, Module, []),
         beamtalk_message_dispatch:send(Inst, 'getP', [])
     end,
@@ -1320,12 +1312,7 @@ test_self_new_inherited_instance_method_dispatch() ->
     ),
     try
         ?assertEqual(
-            {ok, 7},
-            gen_server:call(
-                ChildPid,
-                {class_method_call, 'makeAndGetP', [],
-                    beamtalk_class_dispatch:local_session_context()}
-            )
+            7, beamtalk_class_dispatch:class_send(ChildPid, 'makeAndGetP', [])
         )
     after
         gen_server:stop(ChildPid, normal, 5000),

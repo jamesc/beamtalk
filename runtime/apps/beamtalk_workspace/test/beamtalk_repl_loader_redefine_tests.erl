@@ -51,9 +51,25 @@ redefine_test_() ->
             with_case("a set undoes a definition and a replacement", fun set_with_replacement/1),
             with_case("no difference shown for a doc comment", fun changes_view/1),
             with_case("trace mode answers one step", fun trace_mode/1),
+            with_case("expressions after a definition", fun then_expressions/1),
+            with_case("an error in the expressions after it", fun then_an_error/1),
+            with_case("trace mode with expressions", fun trace_then_expressions/1),
             with_case("a class without a file is replaced", fun without_a_file/1),
-            with_case("a text with methods warns that the file is lost", fun whole_class/1)
+            with_case("a text with methods warns that the file is lost", fun whole_class/1),
+            with_case("no answer from the compiler", fun compiler_is_gone/1)
         ]}}.
+
+%% The answer is not `none`, with which the text could replace the whole class.
+compiler_is_gone(_) ->
+    ok = application:stop(beamtalk_compiler),
+    try
+        ?assertMatch(
+            {error, <<_/binary>>},
+            beamtalk_repl_loader_redefine:target("Value subclass: A\n  field: x = 1")
+        )
+    after
+        beamtalk_test_boot:compiler()
+    end.
 
 %% One EUnit case per scenario.
 with_case(Name, Fun) ->
@@ -399,7 +415,9 @@ set_before_a_definition(#{name := N} = Ctx) ->
     Set = seqs(N),
     {_, []} = eval(["Value subclass: ", N, "\n  field: x = 5"]),
     ?assertMatch(
-        {ok, #{reverted := 1, left := [#{selector := nil, reason := <<"it was edited after that">>}]}},
+        {ok, #{
+            reverted := 1, left := [#{selector := nil, reason := <<"it was edited after that">>}]
+        }},
         revert_set(Set)
     ),
     ?assertMatch({10, _}, eval([N, " new double"])).
@@ -525,6 +543,39 @@ trace_mode(#{name := N} = Ctx) ->
         {ok, [{Text, Answer}], _, _, _},
         beamtalk_repl_eval:do_eval_trace(binary_to_list(Text), beamtalk_repl_state:new())
     ).
+
+%% BT-6981.
+then_expressions(#{name := N} = Ctx) ->
+    Path = load(Ctx, ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+    {Value, [Kept]} = eval([
+        "Value subclass: ", N, "\n  field: x = 4\n\n// Then.\np := ", N, " new.\np double"
+    ]),
+    ?assertEqual(8, Value),
+    ?assertEqual(<<N/binary, " redefined, 2 methods kept">>, Kept),
+    ?assertEqual(1, flushed()),
+    ?assertEqual(bin(["Value subclass: ", N, "\n  field: x = 4\n" ?METHODS]), read(Path)).
+
+then_an_error(#{name := N} = Ctx) ->
+    _ = load(Ctx, ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+    Definition = ["Value subclass: ", N, "\n  field: x = 4\n\n"],
+    Eval = fun(Text) ->
+        beamtalk_repl_eval:do_eval(binary_to_list(bin(Text)), beamtalk_repl_state:new())
+    end,
+    %% The class is changed, so the error says so.
+    {error, _, _, [Kept | _], _} = Eval([Definition, N, " new nope"]),
+    ?assertEqual(<<N/binary, " redefined, 2 methods kept">>, Kept),
+    ?assertMatch({4, _}, eval([N, " new x"])),
+    %% A refused definition runs nothing after it.
+    {error, _, _, [], _} = Eval(["Value subclass: ", N, "\n\nnil foo"]),
+    ?assertMatch({4, _}, eval([N, " new x"])).
+
+trace_then_expressions(#{name := N} = Ctx) ->
+    _ = load(Ctx, ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+    Definition = bin(["Value subclass: ", N, "\n  field: x = 4\n"]),
+    Text = bin([Definition, "1 + 1.\n", N, " new double"]),
+    {ok, Steps, _, _, _} =
+        beamtalk_repl_eval:do_eval_trace(binary_to_list(Text), beamtalk_repl_state:new()),
+    ?assertMatch([{Definition, <<_/binary>>}, {_, 2}, {_, 8}], Steps).
 
 without_a_file(#{name := N}) ->
     {N, _} = eval(["Value subclass: ", N, "\n  one => 1"]),

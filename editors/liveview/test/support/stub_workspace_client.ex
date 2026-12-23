@@ -277,7 +277,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
       {:ok, class_name} ->
         update(:defined_classes, &MapSet.put(&1, class_name))
-        {:ok, "class #{class_name} defined", "", []}
+        {:ok, class_name, "", []}
 
       :error ->
         {:ok, "stub-result", "", []}
@@ -1168,6 +1168,12 @@ defmodule BtAttachWeb.StubWorkspaceClient do
      %{
        "class" => class,
        "definition" => definition,
+       # `Sampled` stands in for a class without a source: a default is known to be
+       # there, and its text is not.
+       "state" => [
+         %{"name" => "limit", "default" => "10", "has_default" => true},
+         %{"name" => "probe", "default" => :null, "has_default" => class == "Sampled"}
+       ],
        "comment" => "The #{class} class.\n\n## Overview\nA stubbed class comment.",
        # BT-2578: `Subprocess` / `Headless` stand in for native: classes (ADR
        # 0056) so the System Browser's "Erlang backend" badge + native pane can be

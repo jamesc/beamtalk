@@ -95,7 +95,11 @@ compiler_error(File, Reason, Message) ->
     Err2 = beamtalk_error:with_message(
         Err1,
         iolist_to_binary([
-            <<"Could not check the new text of ">>, file_label(File), <<": ">>, Message
+            <<"Could not check the new text of ">>,
+            file_label(File),
+            <<": ">>,
+            Message,
+            <<". Nothing was written; the edits are still pending">>
         ])
     ),
     beamtalk_error:with_details(Err2, #{reason => Reason}).

@@ -1074,14 +1074,14 @@ Snapshot of `Announcer`'s subscriptions to exactly `ClassRef` as
 `SubscriptionNode` records, each stamped with `Announcer`. Scoped to the
 announcer's namespace. Backs `Announcer subscribersOf:` and
 `AnnouncementNavigation subscribersOf:`. `ClassRef` is resolved to its class-name
-atom the same way subscribe does (`class_name/1`), so a class object or a bare
-atom both work. Reads the by-class index for the `SubRef`s, then the primary
-table for each row; `[]` for an unknown / never-subscribed class.
+atom the same way subscribe does (`subscribed_class/1`): a class object of a class
+that is not there raises `class_not_found`, and a bare atom is taken as it is. Reads the by-class index for the `SubRef`s, then the primary
+table for each row; `[]` for a class with no subscription.
 """.
 -spec 'subscriptionNodesFor'(announcer() | system_announcer(), term()) ->
     [subscription_node()].
 'subscriptionNodesFor'(Announcer, ClassRef) ->
-    Class = class_name(ClassRef),
+    Class = subscribed_class(ClassRef),
     AnnouncerRef = announcer_ref(Announcer),
     case ets:whereis(?SUBS_TABLE) of
         undefined ->

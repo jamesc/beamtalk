@@ -875,6 +875,8 @@ changelog_live_test_() ->
         fun flush_empty_log_returns_summary/1,
         fun flush_via_dispatch_returns_summary/1,
         fun flush_filter_via_dispatch/1,
+        fun flush_of_a_missing_class_raises/1,
+        fun flush_of_a_removed_class_with_entries/1,
         fun flush_kinds_valid_list_with_empty_log/1,
         fun revert_no_active_entry_raises_state_error/1,
         fun revert_via_object_keyed_map/1,
@@ -950,6 +952,29 @@ flush_filter_via_dispatch(_Ctx) ->
         ?_assert(is_map(Summary)),
         ?_assertEqual(0, maps:get(flushed, Summary))
     ].
+
+%% A name that is neither a class nor in the ChangeLog would match nothing (BT-6713).
+flush_of_a_missing_class_raises(_Ctx) ->
+    Gone = beamtalk_class_object:new('BT6713FlushGone'),
+    ?assertBtError(class_not_found, beamtalk_workspace_interface_primitives:flush(Gone)),
+    ?assertBtError(class_not_found, beamtalk_workspace_interface_primitives:flush(Gone, true)),
+    [].
+
+%% The removal of a class is flushed after the class is gone.
+flush_of_a_removed_class_with_entries(_Ctx) ->
+    {ok, _} = beamtalk_workspace_changelog:append(#{
+        class => <<"BT6713FlushRemoved">>,
+        selector => undefined,
+        kind => 'remove-class',
+        intent => durable,
+        flushable => true,
+        author => <<"sess-test">>,
+        author_kind => human,
+        source_file => <<"bt6713_flush_removed.bt">>
+    }),
+    Removed = beamtalk_class_object:new('BT6713FlushRemoved'),
+    Summary = beamtalk_workspace_interface_primitives:flush(Removed),
+    [?_assertEqual(0, maps:get(flushed, Summary)), ?_assertMatch([_], maps:get(skipped, Summary))].
 
 %% dispatch('flush:confirmDestructive:', [Filter, Bool]) routes to flush/2.
 %% Over an empty log the summary has flushed=0.
