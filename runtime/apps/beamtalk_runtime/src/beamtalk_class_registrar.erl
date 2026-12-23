@@ -66,7 +66,7 @@ then:
   (`remove_dead/1`) is not: made again it can answer `gone`, and then nobody announces it.
 
 The new registrar also drops the class processes that have no row yet, so the class is as it
-was before the request, has the monitor watch every class again, and stops the constructor
+was before the request, has the monitor watch every live class again, and stops the constructor
 owners of classes that are gone.
 
 ## persistent_term
@@ -374,8 +374,10 @@ renamed_to(OldName, Pid) ->
     end.
 
 %% A registrar killed right after it wrote a row has not ended an earlier class's rename away
-%% from the name, nor told the monitor. Both can be done again for every class: to watch a
-%% process that is watched already changes nothing, and the monitor restarts one that has died.
+%% from the name, nor told the monitor. Both can be done again for every live class: to watch a
+%% process that is watched already changes nothing. A class that has crashed is left to the
+%% next lookup, which restarts it: after a stop and start of the runtime there is a row for every
+%% class of before, and none of them is to come back by itself.
 -spec finish_definitions() -> ok.
 finish_definitions() ->
     lists:foreach(
@@ -383,7 +385,7 @@ finish_definitions() ->
             ok = beamtalk_class_registry:forget_renames_from(Name),
             ok = beamtalk_class_monitor:watch(Name, Pid)
         end,
-        beamtalk_class_registry:loaded_class_entries() ++ beamtalk_class_metadata:crashed()
+        beamtalk_class_registry:loaded_class_entries()
     ).
 
 %% A registrar killed between the start of a class process and its row leaves a process that

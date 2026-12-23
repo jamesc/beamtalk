@@ -15,7 +15,10 @@ A test that needs a request to be running holds the registrar inside one of the
 
 -define(XREF, register_xref).
 
+%% The tests kill the registrar more often than `beamtalk_runtime_sup` allows (five restarts in
+%% ten seconds), and would take a runtime that an earlier module left running down with it.
 setup() ->
+    _ = application:stop(beamtalk_runtime),
     beamtalk_test_boot:registry(),
     ok = beamtalk_protocol_registry:init(),
     StopOwners = beamtalk_test_boot:constructor_owners(),
@@ -80,6 +83,7 @@ registrar_test_() ->
             fun() -> interrupted_define(publish_class) end},
         {"a class whose registrar is killed while it removes it leaves no constructor owner",
             fun interrupted_removal/0},
+        {"a new registrar does not bring back the classes that are down", fun crashed_stays_down/0},
         {"a class defined right after its predecessor crashed gets none of its owners",
             fun crash_takes_constructed/0},
         {"an index that dies during a definition does not undo it", fun index_dies/0},
@@ -526,6 +530,21 @@ rename_takes_constructed() ->
     stop([Old, New]),
     ok = beamtalk_constructor_owner:stop_all(New).
 
+%% After a stop and start of the runtime there is a row for every class of before. The new
+%% registrar leaves them alone.
+crashed_stays_down() ->
+    {Name, Module, Info} = compiled_class("BT6711Down"),
+    {ok, Class} = beamtalk_class_registrar:register(Name, Info),
+    ok = beamtalk_class_monitor:unwatch(Name),
+    ok = beamtalk_test_proc:kill_and_wait(Class),
+    Next = kill_registrar(),
+    ok = beamtalk_test_wait:sync(beamtalk_class_monitor),
+    ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
+    ?assert(is_pid(beamtalk_class_registry:ensure_class(Name))),
+    stop([Name]),
+    beamtalk_test_module:unload(Module),
+    beamtalk_test_boot:stop_server(Next).
+
 %% Found by the model test. A crashed class without a module is removed by the first process that
 %% sees it, and a second one finds no class to remove.
 interrupted_removal() ->
@@ -604,15 +623,9 @@ kill_registrar() ->
     ok = beamtalk_test_proc:kill_and_wait(whereis(beamtalk_class_registrar)),
     next_registrar().
 
-%% The supervisor starts the next registrar, or the test does when it has no runtime.
+%% The runtime is stopped (`setup/0`), so the test starts the next registrar.
 next_registrar() ->
-    case whereis(beamtalk_runtime_sup) of
-        undefined ->
-            beamtalk_test_boot:ensure_server(beamtalk_class_registrar, [], #{unlink => true});
-        _ ->
-            ok = beamtalk_test_wait:until(fun() -> beamtalk_class_registrar:sync(1000) =:= ok end),
-            {running, whereis(beamtalk_class_registrar)}
-    end.
+    beamtalk_test_boot:ensure_server(beamtalk_class_registrar, [], #{unlink => true}).
 
 index_dies() ->
     {Name, Module, Info0} = compiled_class("BT5940NoIndex"),

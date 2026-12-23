@@ -1002,7 +1002,7 @@ one leaves its restart history behind (BT-6470, a bug), so the model generates n
 document, remove) is one request to `beamtalk_class_registrar`, and a row is one insert, so no reader
 sees a row that mixes two writes. A write that is in flight when the registrar dies answers `registrar_down`,
 and the caller makes it again; the next registrar finishes a rename that was cut off and has every
-class watched. What a constructor made in the class's constructor owner survives a crash of the owner,
+live class watched. What a constructor made in the class's constructor owner survives a crash of the owner,
 follows a rename and goes with the class. The registry model kills both processes and checks all of
 this (`beamtalk_class_registry_model_tests`, BT-6711). Its `BT-6711` notes list the
 windows that need a kill at an exact moment and are not fixed.

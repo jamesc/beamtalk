@@ -57,9 +57,7 @@ Every write of a class is one request to `beamtalk_class_registrar`. The model c
 * **The next registrar repairs what the last one left.** `define_interrupted/3` and
   `rename_interrupted/3` leave a class without its monitor watch, or a rename half done. The
   commands that follow must see the finished state, and `nothing_left/0` fails a case that leaves
-  a process, a rename record, an owner or a table behind once every class is removed. It
-  runs at the start of the **next** case, so a `left_behind` failure is about the case before
-  the one that is reported.
+  a process, a rename record, an owner or a table behind once every class is removed.
 
 ## The constructor owner (ADR 0167 §4, BT-6711)
 
@@ -73,8 +71,9 @@ Once the class is removed the table is gone.
 Races that ordinary use reaches were fixed in the runtime. Windows that need a process killed at an
 exact moment are noted at the code that steps around them (search for `BT-6711`):
 
-* a class and the registrar that crash together: until the next registrar has restarted the class,
-  a look-up finds nothing (`asked/1`);
+* a class and the registrar that crash together: until the next registrar is there, a look-up
+  finds nothing (`asked/1`), and afterwards it is a look-up that restarts the class, not always the
+  monitor (`is_restarted/3`);
 * a registrar killed between starting the process of a crash restart and writing its row
   (`stop_class/1`);
 * a class that crashes while it is being removed (`after_removal/2`);
@@ -2098,6 +2097,7 @@ reset() ->
     lists:foreach(fun disarm_kills/1, ?NAMES),
     true = ets:delete_all_objects(?EFFECTS),
     ok = await_registrar(),
+    ok = await_registrar(),
     lists:foreach(fun reset_class/1, ?NAMES),
     beamtalk_test_wait:sync(beamtalk_class_monitor),
     lists:foreach(fun reset_class/1, ?NAMES),
@@ -2119,8 +2119,27 @@ nothing_left() ->
         %% A class that crashed for good tells its owner to stop and does not wait for it.
         beamtalk_test_wait:until(fun() -> Left() =:= None end)
     catch
-        error:{wait_timeout, _} -> erlang:error({left_behind, Left()})
+        error:{wait_timeout, _} ->
+            #{tables := Tables} = Found = Left(),
+            Known = known_owners(Tables),
+            %% The next case is not to fail for the same table.
+            lists:foreach(fun beamtalk_ets_heir:drop/1, Tables),
+            erlang:error({left_behind, Found, Known})
     end.
+
+%% For the counterexample: who owns each table, and what the owners' registry says.
+known_owners(Tables) ->
+    #{
+        table_owners => [{T, ets:info(T, owner), ets:info(T, heir)} || T <- Tables],
+        ets_heir => whereis(beamtalk_ets_heir),
+        %% There is none before the first constructor owner.
+        registry => [
+            Row
+         || T <- [ets:whereis(beamtalk_constructor_owners)],
+            T =/= undefined,
+            Row <- ets:tab2list(T)
+        ]
+    }.
 
 reset_class(Name) ->
     reset_class(Name, 20).
@@ -2152,9 +2171,14 @@ reset_class(Name, Left) ->
     end.
 
 %% Decision 2: `beamtalk_test_log:quietly/1` per case. The helper calls this around the
-%% commands of one case, after `reset/0`.
+%% commands of one case, after `reset/0`. Reset again afterwards, so that a case answers for
+%% what it leaves behind itself (`nothing_left/0`), and can be shrunk and replayed.
 around_case(Fun) ->
-    beamtalk_test_log:quietly(Fun).
+    beamtalk_test_log:quietly(fun() ->
+        Result = Fun(),
+        ok = reset(),
+        Result
+    end).
 
 %%% ===========================================================================
 %%% Model
@@ -2592,7 +2616,9 @@ postcondition(_S, {call, _, kill_owner, _}, R) ->
 postcondition(#{made := Made}, {call, _, read_made, [T]}, R) ->
     case lists:keyfind(T, 1, Made) of
         _ when R =:= unresolved -> not is_made(T);
-        {_, gone} -> R =:= gone;
+        %% The row goes first and the owner's tables next: a removal is not one step for a
+        %% reader that overlaps it. `nothing_left/0` finds a table that stays.
+        {_, gone} -> R =:= gone orelse (R =:= kept andalso ?M:concurrent());
         {_, going} -> R =:= gone orelse R =:= kept;
         {_, _Class} -> R =:= kept
     end;
@@ -3186,11 +3212,11 @@ write(Write, Make, Left) when Left > 0 ->
 
 %% NOT FIXED, kill-timing (BT-6711): a class and the registrar that crash together. The class is
 %% restarted by a request to the registrar, so a read that needs the class meanwhile answers
-%% as if there were no such class. The next registrar has the class restarted, and a read made
-%% then finds it. The same goes for a registrar that dies in the middle of a rename: until the
-%% next one has finished it, the class answers to neither name. So a read that found nothing,
-%% and that met either of the two, is made again. Any other answer is judged as it is, and so
-%% is every read of the row alone (`row/1`).
+%% as if there were no such class. A read made once the next registrar is there finds it. The
+%% same goes for a registrar that dies in the middle of a rename: until the next one has
+%% finished it, the class answers to neither name. So a read that found nothing, and that met
+%% either of the two, is made again. Any other answer is judged as it is, and so is every read
+%% of the row alone (`row/1`).
 asked(Read) ->
     asked(Read, 100).
 
@@ -3206,9 +3232,13 @@ asked(Read, Left) when Left > 0 ->
     end.
 
 registrar_state() ->
-    {whereis(beamtalk_class_registrar), beamtalk_class_registry:unfinished_renames()}.
+    Registrar = whereis(beamtalk_class_registrar),
+    case ets:lookup(?EFFECTS, ready_registrar) of
+        [{_, Registrar}] -> {Registrar, beamtalk_class_registry:unfinished_renames()};
+        _ -> starting
+    end.
 
-is_steady({Registrar, []}, {Registrar, []}) -> is_pid(Registrar);
+is_steady({Registrar, []}, {Registrar, []}) -> true;
 is_steady(_Before, _After) -> false.
 
 found_nothing(Answer) ->
@@ -3275,7 +3305,15 @@ await_registrar() ->
         {error, _} ->
             _ = supervisor:which_children(registrar_supervisor()),
             beamtalk_test_wait:until(fun() -> beamtalk_class_registrar:sync(1000) =:= ok end)
-    end.
+    end,
+    note_ready().
+
+%% A registrar holds its name before `init/1` has run, so a process under the name is not yet
+%% one that has repaired what the last one left. One that has answered is.
+note_ready() ->
+    Registrar = whereis(beamtalk_class_registrar),
+    true = ets:insert(?EFFECTS, {ready_registrar, Registrar}),
+    ok.
 
 registrar_supervisor() -> persistent_term:get({?MODULE, registrar_supervisor}).
 
@@ -3366,10 +3404,16 @@ define_killed_armed(Name, Sels) ->
 %% restarts a backed class eagerly), and the restart would spend the armed kills: wait
 %% until the class is live or its row is gone.
 quiesce(Name) ->
+    ok = await_registrar(),
     beamtalk_test_wait:sync(beamtalk_class_monitor),
     await_class(Name, quiesce, fun() ->
         is_pid(beamtalk_class_registry:whereis_class(Name)) orelse
-            beamtalk_class_metadata:lookup_owner(Name) =:= not_found
+            beamtalk_class_metadata:lookup_owner(Name) =:= not_found orelse
+            begin
+                %% BY DESIGN: as in `is_restarted/3`. The registrar can have died before this.
+                _ = recover_class(Name),
+                false
+            end
     end).
 
 %% Park points (BT-6512): the next process that reaches `Point` for `Name` tells the caller
@@ -3550,6 +3594,7 @@ remove_class(Name) ->
 %% class's module next, and the next look at the class drops a row that has no module. The
 %% pool's modules stay loaded, so here the removal is made again.
 stop_class(Name) ->
+    ok = await_registrar(),
     Before = registrar_state(),
     case beamtalk_class_registry:whereis_class(Name) of
         Pid when is_pid(Pid) ->
@@ -3626,10 +3671,12 @@ exhaust(Name) ->
 exhaust_class(Name, 0) ->
     {exhaust, not_down, Name};
 exhaust_class(Name, Left) ->
+    ok = await_registrar(),
+    Before = registrar_state(),
     case beamtalk_class_registry:whereis_class(Name) of
         Pid when is_pid(Pid) ->
             ok = beamtalk_test_proc:kill_and_wait(Pid),
-            settle(Name, Pid),
+            await_class(Name, exhaust, fun() -> is_restarted(Name, Pid, Before) end),
             exhaust_class(Name, Left - 1);
         undefined ->
             case is_down(Name) of
@@ -3640,11 +3687,26 @@ exhaust_class(Name, Left) ->
                 false ->
                     %% A restart is on its way: wait for it, then kill that process.
                     await_class(Name, exhaust, fun() ->
-                        beamtalk_class_registry:whereis_class(Name) =/= undefined orelse
-                            gone_or_down(Name)
+                        is_restarted(Name, undefined, Before)
                     end),
                     exhaust_class(Name, Left - 1)
             end
+    end.
+
+%% Whether another process than `Old` is there, or the class is gone or down.
+%%
+%% BY DESIGN (BT-6711): a class process that dies before a registrar that was killed right
+%% after the row could have it watched is not restarted by the monitor. The class is then a
+%% crashed one that the next look-up restarts, so look it up once the registrar has died.
+is_restarted(Name, Old, Before) ->
+    case beamtalk_class_registry:whereis_class(Name) of
+        Pid when is_pid(Pid), Pid =/= Old ->
+            true;
+        _ ->
+            IsGoneOrDown = gone_or_down(Name),
+            %% The next poll judges what the look-up did.
+            IsGoneOrDown orelse is_steady(Before, registrar_state()) orelse recover_class(Name),
+            IsGoneOrDown
     end.
 
 %% `ensure_class/1` with the reason: a class that is down answers the restart-limit

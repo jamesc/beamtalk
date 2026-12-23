@@ -357,9 +357,12 @@ handle_info(_Info, State) ->
 
 terminate(?CLASS_REMOVED, _State) ->
     {ok, ClassName} = owned_class(),
+    %% While this process is still on record as an owner: another owner that ends now leaves the
+    %% tables of a recorded owner alone, and could not delete them.
+    ok = drop_own_tables(ClassName),
     drop_rows(self()),
-    %% The last owner takes the class's tables with it. `stop_all/1` does this again for a
-    %% class that has no owner left.
+    %% The last owner takes the tables of killed owners with it. `stop_all/1` does this again
+    %% for a class that has no owner left.
     case owners(ClassName) of
         [] -> forget(ClassName);
         _ -> ok
@@ -426,6 +429,21 @@ forget(ClassName) ->
         %% No registry: no class ever had an owner.
         error:badarg -> ok
     end.
+
+-spec drop_own_tables(class_name()) -> ok.
+drop_own_tables(ClassName) ->
+    lists:foreach(
+        fun([Tid]) ->
+            case ets:info(Tid, owner) =:= self() of
+                true ->
+                    ok = drop_table(Tid),
+                    true = ets:delete(?TABLE, {table, Tid});
+                false ->
+                    ok
+            end
+        end,
+        ets:match(?TABLE, {{table, '$1'}, ClassName})
+    ).
 
 -spec is_other_owner(pid() | undefined) -> boolean().
 is_other_owner(Pid) ->

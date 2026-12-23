@@ -410,7 +410,9 @@ change_test_() ->
             ok = beamtalk_test_wait:dead(Owner),
             ?assertEqual(undefined, ets:info(Table)),
             ?assertEqual(not_found, beamtalk_constructor_owner:lookup(Class))
-        end}
+        end},
+        {"an owner that is told to stop takes its tables with it, also when it is not the last",
+            fun one_of_two_owners/1}
     ]).
 
 compiled_class_test_() ->
@@ -489,6 +491,22 @@ renamed_onto_owner(Class) ->
     ?assertNot(is_process_alive(OldOwner)),
     ?assertNot(is_process_alive(NewOwner)),
     ?assertEqual(undefined, ets:info(Table)).
+
+%% Found by the model test. The last owner deletes what is left of the class, but cannot delete
+%% a table whose owner has not quite ended: that table would go to the heir, and stay.
+one_of_two_owners(Class) ->
+    New = beamtalk_test_unique:atom("Bt6711Two"),
+    {First, Table} = new(Class, fun() -> {self(), ets:new(bt6711, [public])} end),
+    ok = define(New, methods()),
+    Second = new(New, fun self/0),
+    _ = beamtalk_class_refactor:install_class_rename(Class, New, #{}),
+    ok = sys:suspend(Second),
+    %% A ClassBuilder class has no module to be restarted from, so it is gone.
+    ok = beamtalk_test_proc:kill_and_wait(beamtalk_class_registry:whereis_class(New)),
+    ok = beamtalk_test_wait:dead(First),
+    ?assertEqual(undefined, ets:info(Table)),
+    ok = sys:resume(Second),
+    ok = beamtalk_test_wait:dead(Second).
 
 %% The row names the new module before the load of that module ends.
 moved_while_loading(Class, Owner) ->
