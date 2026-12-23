@@ -8,6 +8,7 @@
 //! recompilation, and removes `.beam`/`.core`/`.app` artifacts that no longer
 //! correspond to a current source file or package name.
 
+use beamtalk_process::errln;
 use camino::{Utf8Path, Utf8PathBuf};
 use ecow::EcoString;
 use miette::{Context, IntoDiagnostic, Result};
@@ -400,7 +401,7 @@ fn beam_output_is_intact(
                 beam = %beam_file,
                 "Compiled output changed since it was built; recompiling it"
             );
-            eprintln!(
+            errln!(
                 "Recompiling '{source_file}': its compiled output '{beam_file}' changed since it was built"
             );
             false

@@ -134,8 +134,7 @@ impl From<miette::Report> for LogsError {
 
 /// Write one line to stdout, reporting a closed pipe as [`LogsError::BrokenPipe`].
 fn emit_line(line: &str) -> std::result::Result<(), LogsError> {
-    use std::io::Write;
-    match writeln!(std::io::stdout().lock(), "{line}") {
+    match beamtalk_process::console::try_out(format_args!("{line}\n")) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Err(LogsError::BrokenPipe),
         Err(e) => Err(LogsError::Other(miette!("Error writing to stdout: {e}"))),

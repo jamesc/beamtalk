@@ -26,6 +26,7 @@ use crate::commands::build::compile_loop::{
 };
 use beamtalk_cli::env::Env;
 use beamtalk_package::native_type_specs::extract_stdlib_type_specs;
+use beamtalk_process::outln;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
 use std::collections::BTreeSet;
@@ -72,7 +73,7 @@ pub fn build_stdlib(env: &Env, quiet: bool, warnings: crate::commands::WarningFl
     let source_files = find_stdlib_files(&lib_dir)?;
 
     if source_files.is_empty() {
-        println!("No .bt source files found in '{lib_dir}'");
+        outln!("No .bt source files found in '{lib_dir}'");
         return Ok(());
     }
 
@@ -95,7 +96,7 @@ pub fn build_stdlib(env: &Env, quiet: bool, warnings: crate::commands::WarningFl
         // `rebar3 compile` since the last stdlib build (`just build-erlang`)
         // re-copies the class beams and regenerates its own `.app`.
         sync_rebar3_stdlib_ebin(&ebin_dir, &rebar3_stdlib_ebin())?;
-        println!("Stdlib up to date (skipped)");
+        outln!("Stdlib up to date (skipped)");
         return Ok(());
     }
 
@@ -118,7 +119,7 @@ pub fn build_stdlib(env: &Env, quiet: bool, warnings: crate::commands::WarningFl
     }
 
     if !quiet {
-        println!("Compiling {} stdlib module(s)...", source_files.len());
+        outln!("Compiling {} stdlib module(s)...", source_files.len());
     }
 
     // Compiler options: stdlib mode enabled
@@ -182,7 +183,7 @@ pub fn build_stdlib(env: &Env, quiet: bool, warnings: crate::commands::WarningFl
     // doesn't own, and `ebin/` was left untouched above for the same
     // reason). See `util::CoreOutputDir::snapshot_only`.
     if core_output_dir_guard.snapshot_only() {
-        println!(
+        outln!(
             "Snapshotted {} stdlib module(s) to .core only (BEAMTALK_CORE_SNAPSHOT_ONLY=1); \
              skipped .beam/.app/generated-source output",
             source_files.len()
@@ -208,7 +209,7 @@ pub fn build_stdlib(env: &Env, quiet: bool, warnings: crate::commands::WarningFl
 
     sync_rebar3_stdlib_ebin(&ebin_dir, &rebar3_stdlib_ebin())?;
 
-    println!("Built {} stdlib modules", source_files.len());
+    outln!("Built {} stdlib modules", source_files.len());
 
     Ok(())
 }
@@ -304,7 +305,7 @@ pub(super) fn compile_all_stdlib_files(
 
         if is_protocol_only_file(source_file)? {
             if !quiet {
-                println!("  Compiling {source_file} (protocol)...");
+                outln!("  Compiling {source_file} (protocol)...");
             }
             compile_stdlib_file(
                 source_file,
@@ -342,7 +343,7 @@ pub(super) fn compile_all_stdlib_files(
         class_metadata.push(meta);
 
         if !quiet {
-            println!("  Compiling {source_file}...");
+            outln!("  Compiling {source_file}...");
         }
         compile_stdlib_file(
             source_file,

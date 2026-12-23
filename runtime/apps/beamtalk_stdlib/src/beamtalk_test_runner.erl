@@ -695,7 +695,8 @@ run_replay_for_cli(Token) ->
         run_replay(Token)
     catch
         error:#{error := #beamtalk_error{message = Message}} ->
-            io:format(standard_error, "error: ~ts~n", [beamtalk_text:to_binary(Message)]),
+            %% Console: a closed stderr must not lose the status (BT-6953).
+            beamtalk_console:errorLine(<<"error: ", (beamtalk_text:to_binary(Message))/binary>>),
             erlang:halt(2)
     end.
 

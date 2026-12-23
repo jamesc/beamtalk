@@ -17,6 +17,7 @@
 //! unrelated whitespace elsewhere in `beamtalk.toml` are left untouched.
 
 use beamtalk_cli::env::Env;
+use beamtalk_process::outln;
 use camino::Utf8Path;
 use miette::{IntoDiagnostic, Result, WrapErr};
 use std::cmp::Ordering;
@@ -94,7 +95,7 @@ fn lock_manifest_edit(
 /// Print the package's current version.
 fn run_show(manifest_path: &Utf8Path) -> Result<()> {
     let manifest = manifest::parse_manifest(manifest_path)?;
-    println!("{}", manifest.version);
+    outln!("{}", manifest.version);
     Ok(())
 }
 
@@ -120,7 +121,7 @@ fn run_set(env: &Env, manifest_path: &Utf8Path, new_version: &str) -> Result<()>
     }
 
     set_version_in_manifest(manifest_path, new_version)?;
-    println!("{current} -> {new_version}");
+    outln!("{current} -> {new_version}");
     Ok(())
 }
 
@@ -139,7 +140,7 @@ fn run_bump(env: &Env, manifest_path: &Utf8Path, part: BumpPart) -> Result<()> {
     };
 
     set_version_in_manifest(manifest_path, &new_version)?;
-    println!("{current} -> {new_version}");
+    outln!("{current} -> {new_version}");
     Ok(())
 }
 
