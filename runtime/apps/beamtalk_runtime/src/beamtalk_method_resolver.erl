@@ -41,7 +41,7 @@ Resolve a compiled method from a class reference.
 Accepts:
 - Class process pid
 - Class name atom (e.g., 'Counter')
-- Class or metaclass object: the class it stands for now, resolved by name
+- Class or metaclass object: the class of that name
 
 Returns a CompiledMethod map or nil if the method is not found.
 Raises beamtalk_error for invalid class references.
@@ -58,12 +58,12 @@ resolve(ClassPid, Selector) when is_pid(ClassPid) ->
 resolve(Meta, Selector) when ?IS_METACLASS_OBJECT(Meta) ->
     resolve_by_name(
         fun resolve_class_side/2,
-        beamtalk_class_object:current_name(Meta),
+        beamtalk_class_object:name(Meta),
         Selector,
         ?RESOLVE_ATTEMPTS
     );
 resolve(Class, Selector) when ?IS_CLASS_OBJECT(Class) ->
-    resolve(beamtalk_class_object:current_name(Class), Selector);
+    resolve(beamtalk_class_object:name(Class), Selector);
 resolve(#beamtalk_object{class = ClassTag, pid = ClassPid} = Obj, _Selector) when
     is_atom(ClassTag), is_pid(ClassPid)
 ->

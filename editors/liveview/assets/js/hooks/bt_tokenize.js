@@ -6,56 +6,11 @@
 // (`code_paint.js`). No CodeMirror import, so a page can use it on plain text
 // and a test can run it in Node.
 //
-// The compiler's lexer is the authority on what a token is (ADR 0169 Decision 7).
+// The compiler's lexer is the authority on what a token is (ADR 0169 Decision 7):
+// `editors/github-chrome/test/colours.test.js` holds `tokenize` to a fixture the
+// lexer generates. Change the lexer's fixture first, then this.
 
-// Reserved (pseudo-variable) identifiers — coloured `.tok-reserved`.
-const RESERVED = new Set(["self", "super", "nil", "true", "false", "thisContext"])
-
-// The ordered token grammar. Each rule's `^`-anchored regex is matched against
-// the remaining source; the first hit wins. `_string`/`field`/`ident` get
-// special post-classification in `tokenize` below.
-const RULES = [
-  { cls: "comment", re: /^\/\/[^\n]*/ }, // // line comment
-  { cls: "_string", re: /^"(?:\\.|[^"\\])*"/ }, // "double quoted string"
-  {
-    cls: "symbol",
-    re: /^#(?:'(?:''|[^'])*'|\{|\(|[A-Za-z_][\w]*[:]?|[-+*/~<>=&|@%,?!]+)/,
-  }, // #sym #{ #(
-  { cls: "field", re: /^\.[A-Za-z_]\w*/ }, // .field (after self/obj)
-  { cls: "number", re: /^\d+r[0-9A-Za-z]+/ }, // radix
-  { cls: "number", re: /^\d+(?:\.\d+)?(?:e-?\d+)?/ }, // int / float
-  { cls: "arrow", re: /^=>/ }, // method body arrow
-  { cls: "match", re: /^->/ }, // pattern / association arrow
-  { cls: "assign", re: /^:=/ }, // assignment
-  { cls: "return", re: /^\^/ }, // early return
-  { cls: "keyword", re: /^[A-Za-z_]\w*:/ }, // keyword message part  foo:
-  { cls: "ident", re: /^[A-Za-z_]\w*/ }, // identifier (resolved below)
-  { cls: "send", re: /^!/ }, // async send suffix
-  { cls: "cascade", re: /^;/ }, // cascade
-  // pipeline `|>` (ADR 0145): one token, ahead of `binary`, which would
-  // otherwise take `|` and `>` as binary characters and run them into a
-  // following operator (`|>-`).
-  { cls: "pipe", re: /^\|>/ },
-  { cls: "binary", re: /^(?:=:=|=\/=|\/=|==|\*\*|\+\+|<=|>=|[-+*/<>=~&|@%?])+/ },
-  { cls: "punct", re: /^[\[\]{}().|]/ },
-  { cls: "ws", re: /^\s+/ },
-  { cls: "other", re: /^./ },
-]
-
-// Sticky (`y`) variants of the rules so the tokenizer scans in true O(n):
-// matching at an explicit `lastIndex` avoids the per-character `src.slice(i)`
-// (O(n²)) a `^`-anchored `.match()` would force here. The leading `^` anchor is
-// dropped — `y` already pins the match to `lastIndex`.
-//
-// These compiled regexes live at module scope and `tokenize` mutates their
-// `lastIndex`, so a single `tokenize` call must run to completion before another
-// starts. JS's single-threaded execution guarantees that (no two generators
-// interleave mid-call), so this is safe — but it's why the regexes aren't shared
-// across concurrent tokenizations.
-const STICKY_RULES = RULES.map((rule) => ({
-  cls: rule.cls,
-  re: new RegExp(rule.re.source.replace(/^\^/, ""), "y"),
-}))
+const RESERVED = new Set(["self", "super", "nil", "true", "false"])
 
 export const CLASSES = [
   "comment",
@@ -76,67 +31,126 @@ export const CLASSES = [
   "send",
   "cascade",
   "pipe",
+  "directive",
   "punct",
 ]
 
-// Split a "double-quoted string" token into `.tok-string` runs with `.tok-interp`
-// spans lifted out for `{interpolation}`, as non-overlapping ranges.
-function* stringRanges(start, text) {
-  let i = 0
-  let segStart = 0
-  while (i < text.length) {
-    if (text[i] === "{") {
-      const end = text.indexOf("}", i)
-      if (end > i) {
-        if (i > segStart) yield { from: start + segStart, to: start + i, cls: "string" }
-        yield { from: start + i, to: start + end + 1, cls: "interp" }
-        i = end + 1
-        segStart = i
-        continue
-      }
-    }
-    i += 1
-  }
-  if (segStart < text.length) {
-    yield { from: start + segStart, to: start + text.length, cls: "string" }
-  }
+// Tried in order at the current place; the first that matches is the token.
+// Sticky, so each match starts exactly there. Strings are not here: they hold
+// code of their own (`string` below).
+const RULES = [
+  ["space", /\s+/y],
+  ["comment", /\/\/[^\r\n]*/y],
+  ["string", /\$(?:\\[^]|[\uD800-\uDBFF][\uDC00-\uDFFF]|[^])/y], // a character: $a
+  ["symbol", /#'(?:''|[^'])*'/y],
+  ["symbol", /#[A-Za-z_]\w*(?::(?!=)(?:[A-Za-z_]\w*:(?!=))*(?:[A-Za-z_]\w*)?)?/y],
+  ["punct", /#[{([]/y],
+  ["symbol", /#[-+*/<>=~%&?,\\]+/y],
+  ["keyword", /[A-Za-z_]\w*:(?![:=])/y],
+  ["name", /[A-Za-z_]\w*/y],
+  ["match", /->/y],
+  ["number", /-?\d+(?:r[0-9A-Za-z]+|(?:\.\d+)?(?:[eE][+-]?\d+)?)/y],
+  ["assign", /:=/y],
+  ["arrow", /=>/y],
+  ["pipe", /\|>/y],
+  ["return", /\^/y],
+  ["cascade", /;/y],
+  ["send", /!/y],
+  ["directive", /(?<!\w)@(?:primitive|intrinsic|expect|unchecked)\b/y],
+  ["punct", /(?<=\w)@/y], // the package of a class: json@Parser
+  ["punct", /\.\.\.|::|[()[\]{}.|:#]|,(?![-+*/<>=~%&?,\\])/y],
+  ["binary", /=:=|=\/=|<<|>>|[-+*/<>=~%&?,\\]+/y],
+]
+
+// How deep strings inside interpolations are followed; the text of one deeper
+// down is coloured as a string only.
+const MAX_DEPTH = 20
+
+// The coloured parts of `src` as `{from, to, cls}`, in order, without overlap.
+export function tokenize(src) {
+  const out = []
+  let at = 0
+  while (at < src.length) at = code(src, at, out, 0)
+  return out
 }
 
-// Walk the source with the RULES, yielding {from, to, cls} ranges (identifiers
-// resolve to reserved/global/var; `.field` splits into a punct dot + field name).
-export function* tokenize(src) {
-  let i = 0
-  const n = src.length
-  while (i < n) {
-    let matched = false
-    for (const rule of STICKY_RULES) {
-      rule.re.lastIndex = i
-      const m = rule.re.exec(src)
-      if (!m) continue
-      const text = m[0]
-      const start = i
-      i += text.length
-      matched = true
-      if (rule.cls === "ws" || rule.cls === "other") {
-        // no decoration for whitespace / unclassified single chars
-      } else if (rule.cls === "_string") {
-        yield* stringRanges(start, text)
-      } else if (rule.cls === "field") {
-        yield { from: start, to: start + 1, cls: "punct" }
-        yield { from: start + 1, to: i, cls: "field" }
-      } else if (rule.cls === "ident") {
-        const cls = RESERVED.has(text) ? "reserved" : /^[A-Z]/.test(text) ? "global" : "var"
-        yield { from: start, to: i, cls }
-      } else {
-        yield { from: start, to: i, cls: rule.cls }
+// Colours code from `at` to the end or, inside an interpolation, to the `}` that
+// closes it. Answers where it stopped.
+function code(src, at, out, depth) {
+  let open = 0
+  while (at < src.length) {
+    if (src[at] === '"') {
+      const kept = out.length
+      const end = string(src, at, out, depth)
+      if (end !== null) {
+        at = end
+        continue
       }
-      break
+      if (depth > 0) return src.length
+      // Not closed: a string to the end of its line, as the lexer resumes there.
+      out.length = kept
+      const line = src.indexOf("\n", at)
+      const stop = line === -1 ? src.length : line
+      out.push({ from: at, to: stop, cls: "string" })
+      at = stop
+      continue
     }
-    // Defensive guard against an infinite loop: advance past a char no rule
-    // claimed. With the current rules this never actually fires — `ws` (`\s+`,
-    // and `\s` includes the line terminators `.` skips in non-dotall mode) plus
-    // `other` (`/^./`) together match every code unit — but it keeps the scan
-    // safe if the rule set ever stops being total.
-    if (!matched) i += 1
+    if (depth > 0 && open === 0 && src[at] === "}") return at
+    const [cls, to] = token(src, at)
+    if (cls === "punct") {
+      if (src[to - 1] === "{") open += 1
+      else if (src[at] === "}") open -= 1
+    }
+    if (cls !== null) out.push({ from: at, to, cls })
+    at = to
   }
+  return at
+}
+
+// The token at `at`: its class, or null for none, and its end.
+function token(src, at) {
+  for (const [rule, re] of RULES) {
+    re.lastIndex = at
+    if (!re.test(src)) continue
+    const to = re.lastIndex
+    if (rule === "space") return [null, to]
+    return [rule === "name" ? nameClass(src, at, to) : rule, to]
+  }
+  return [null, at + 1]
+}
+
+function nameClass(src, from, to) {
+  if (src[from - 1] === "." && src.slice(from - 3, from) !== "...") return "field"
+  const name = src.slice(from, to)
+  if (RESERVED.has(name)) return "reserved"
+  return /^[A-Z]/.test(name) ? "global" : "var"
+}
+
+// Colours the string that opens at `at`, with the code in its interpolations.
+// Answers its end, or null when nothing closes it.
+function string(src, at, out, depth) {
+  let from = at
+  let i = at + 1
+  while (i < src.length) {
+    const c = src[i]
+    if (c === "\\") {
+      i += 2
+    } else if (c === '"') {
+      if (src[i + 1] !== '"') {
+        out.push({ from, to: i + 1, cls: "string" })
+        return i + 1
+      }
+      i += 2
+    } else if (c === "{" && depth < MAX_DEPTH) {
+      if (i > from) out.push({ from, to: i, cls: "string" })
+      out.push({ from: i, to: i + 1, cls: "interp" })
+      const close = code(src, i + 1, out, depth + 1)
+      if (close >= src.length) return null
+      out.push({ from: close, to: close + 1, cls: "interp" })
+      from = i = close + 1
+    } else {
+      i += 1
+    }
+  }
+  return null
 }

@@ -26,18 +26,18 @@ what the value is, so nothing reads a name suffix to tell a class from an actor.
 - Neither a send nor equality follows a rename. After `Foo renameTo: #Bar` a held `Foo` fails,
   as the word `Foo` does. When a new `Foo` is defined later, the held `Foo` stands for that new
   class, and is `==` to it.
-- The runtime's own functions that take a class object still follow the rename record
-  (`current_name/1`): a read that is under way while the class is renamed, and the tools that
-  edit classes. A message to a renamed class fails before it reaches them.
+- A class object given as an argument is taken by its name too: `current_name/1` follows the
+  rename record only for a read that is under way while its class is renamed, and for the
+  tools that edit classes.
+
+A class literal in code is the same term, a constant (`generate_class_reference` in
+`beamtalk-codegen`), so it costs nothing to write and fails where a held one does.
 
 **The older shape.** `{Tag, Name, Pid}`, with the class process as a third element, is what
-earlier releases built. A module compiled by one, or a peer node running one, can still hand
-it over, so every reader accepts it and ignores the pid (`name/1`, `normalise/1`,
-`?IS_CLASS_OBJECT`). Nothing here builds it. It is not `==` to the name-only shape, so the
-places where a raw term enters (an FFI result) normalise it. A build recompiles everything when
-the compiler changes (its toolchain stamp), so a project never mixes the two. After a release
-upgrade that left a module of the earlier release loaded, messages from it work, and its
-`x == Foo` is `false` until that module is replaced.
+earlier releases built. It is not a class object any more: no guard or reader here takes it.
+A module compiled by such a release is refused when it is loaded (`beamtalk_module_abi`). A
+peer node running one can still answer it to an `erpc` call, so the one place where a raw
+term enters, an FFI result, rewrites it (`normalise/1`).
 """.
 
 -include("beamtalk.hrl").
@@ -60,9 +60,8 @@ upgrade that left a module of the earlier release loaded, messages from it work,
 
 -export_type([class_object/0, metaclass_object/0, t/0]).
 
--type class_object() :: {?BT_CLASS_OBJECT_TAG, atom()} | {?BT_CLASS_OBJECT_TAG, atom(), pid()}.
--type metaclass_object() ::
-    {?BT_METACLASS_OBJECT_TAG, atom()} | {?BT_METACLASS_OBJECT_TAG, atom(), pid()}.
+-type class_object() :: {?BT_CLASS_OBJECT_TAG, atom()}.
+-type metaclass_object() :: {?BT_METACLASS_OBJECT_TAG, atom()}.
 -type t() :: class_object() | metaclass_object().
 
 -doc "A class object for the class `Name`.".
@@ -89,7 +88,8 @@ is_class_or_meta(Term) -> ?IS_CLASS_OBJECT(Term) orelse ?IS_METACLASS_OBJECT(Ter
 
 -doc """
 `Term` with the older `{Tag, Name, Pid}` shape rewritten to `{Tag, Name}`; any other term
-unchanged. Shallow: it looks at `Term` itself, not inside it.
+unchanged. For a raw term from outside this node's compiled code (an FFI result). Shallow: it
+looks at `Term` itself, not inside it.
 """.
 -spec normalise(term()) -> term().
 normalise({Tag, Name, _Pid}) when Tag =:= ?BT_CLASS_OBJECT_TAG; Tag =:= ?BT_METACLASS_OBJECT_TAG ->
@@ -100,16 +100,15 @@ normalise(Term) ->
 -doc "The class name of a class or metaclass object.".
 -spec name(t()) -> atom().
 name({Tag, Name}) when Tag =:= ?BT_CLASS_OBJECT_TAG; Tag =:= ?BT_METACLASS_OBJECT_TAG ->
-    Name;
-name({Tag, Name, _Pid}) when Tag =:= ?BT_CLASS_OBJECT_TAG; Tag =:= ?BT_METACLASS_OBJECT_TAG ->
     Name.
 
 -doc """
 The name the object stands for now (BT-6479): its held name, else the name the class
 was renamed to (`beamtalk_class_registry:current_name/1`), else the held name again
 when no class is there (a read answers empty for it, an edit raises `class_not_found`).
-The functions behind a read or an edit of a class object resolve its name through this. A send
-does not (`beamtalk_class_dispatch:class_object_send/4`).
+The functions behind a read of a class object that a rename can overtake, and those that edit a
+class, resolve its name through this. A send does not
+(`beamtalk_class_dispatch:class_object_send/4`), nor does a class given as an argument.
 """.
 -spec current_name(t()) -> atom().
 current_name(Self) ->
@@ -136,11 +135,11 @@ live_name(Self) ->
 -doc """
 The backing module of the class a class or metaclass object stands for, from the
 published class row (no class-process call), or `undefined` when the class has
-no row. A class object carries no module (ADR 0158 D2).
+no row: it is not there, or was renamed. A class object carries no module (ADR 0158 D2).
 """.
 -spec module(t()) -> module() | undefined.
 module(Self) ->
-    case beamtalk_class_metadata:lookup_module(current_name(Self)) of
+    case beamtalk_class_metadata:lookup_module(name(Self)) of
         {ok, Module} -> Module;
         not_found -> undefined
     end.

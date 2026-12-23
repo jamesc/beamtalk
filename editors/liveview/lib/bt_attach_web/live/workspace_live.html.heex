@@ -725,7 +725,7 @@
                           <%!-- Revert one pending change (ADR 0082 Phase 5,
                                completeness BT-2663/BT-2664/BT-2665; ADR 0114
                                Phase 5 BT-3274 for rename-class/rename-method).
-                               Owner-only (`revert` is an :execute op).
+                               Owner-only (`revert` is a :change op).
                                Instance-side and class-side method patches are
                                revertable (a modify re-installs the prior body;
                                an add removes the method), a new-class entry is
@@ -896,7 +896,7 @@
                    human-facing VCS surface — disk↔HEAD, distinct from the
                    Changes pane's memory↔disk dirty view. status/diff/log are
                    :read (Observer-visible); stage/unstage/commit/revert are
-                   :execute (Owner-gated) and the controls are hidden for the
+                   :save (Owner-gated) and the controls are hidden for the
                    Observer role. Degrades to an error note when the project
                    is not a git repo or `git` is absent. --%>
               <div class="dock-pane panel-body git-pane" hidden={@dock_tab != "git"}>
@@ -1126,7 +1126,7 @@
 
               <%!-- TESTS tab (BT-2557): the cockpit Test Runner. Discovery
                    (`list_tests`, :read) lists the live image's TestCase
-                   subclasses; running (`run_tests`, :execute) is owner-gated
+                   subclasses; running (`run_tests`, :change) is owner-gated
                    like the eval form. The last run's per-case results render
                    above the catalogue; a failing case opens in the method
                    editor. --%>

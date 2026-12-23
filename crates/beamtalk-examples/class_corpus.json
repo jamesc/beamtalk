@@ -1156,7 +1156,7 @@
       {
         "selector": "inheritsFrom:",
         "signature": "inheritsFrom: aClass",
-        "doc": "Test whether the receiver strictly inherits from aClass (self not included).\n\nPure Beamtalk — delegates to allSuperclasses.\n\n## Examples\n```beamtalk\nCounter inheritsFrom: Actor    // => true\nCounter inheritsFrom: Counter  // => false\n```"
+        "doc": "Test whether the receiver strictly inherits from aClass (self not included).\n\nRaises `class_not_found` when aClass names a class that was removed or\nrenamed.\n\n## Examples\n```beamtalk\nCounter inheritsFrom: Actor    // => true\nCounter inheritsFrom: Counter  // => false\n```"
       },
       {
         "selector": "includesBehaviour:",

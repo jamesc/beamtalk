@@ -35,7 +35,7 @@ a `stop_not_recorded` error). Renewing a stop already held is never refused,
 and neither is the stop for a run that is registered and being killed
 (`mark_running/1`): those are bounded by the runs on the node. So a client
 can keep the cap full for as long as it keeps renewing; it needs the
-`execute` grant for that, which already lets it run any code on the node.
+`change` grant for that, which already lets it run any code on the node.
 
 Every call goes through this process, so calls are applied one at a time, in
 the order they reach it.

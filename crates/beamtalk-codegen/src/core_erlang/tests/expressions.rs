@@ -1370,7 +1370,7 @@ fn test_concat_chain_stops_at_a_super_send() {
 
 #[test]
 fn test_concat_chain_with_a_class_reference_or_free_name_stays_nested() {
-    // A class reference can raise `class_not_found` and a free name
+    // A class reference (at the REPL prompt) can raise `class_not_found` and a free name
     // `undefined_variable`, so neither may be evaluated ahead of an earlier
     // step's check: `"a" ++ x ++ Missing` stays nested.
     for third in [
