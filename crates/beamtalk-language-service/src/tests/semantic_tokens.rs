@@ -132,6 +132,15 @@ Object subclass: Drawer
     );
 }
 
+/// No standard-library source is indexed here.
+#[test]
+fn a_standard_library_alias() {
+    assert_eq!(
+        tokens("type Wait = Timeout\n"),
+        ["0:Wait type!", "0:Timeout type*"]
+    );
+}
+
 #[test]
 fn blocks_patterns_and_interpolations() {
     let source = "\

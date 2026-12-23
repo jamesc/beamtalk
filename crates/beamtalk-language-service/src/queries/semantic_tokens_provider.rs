@@ -41,7 +41,7 @@ use beamtalk_core::ast_walker::{
     WalkNode, for_each_expr_type_annotation, for_each_type_child, walk_expression_and_patterns,
 };
 use beamtalk_core::semantic_analysis::{
-    BindingKind, ProtocolRegistry, is_generic_type_param, resolve_variable_names,
+    BindingKind, ClassHierarchy, ProtocolRegistry, is_generic_type_param, resolve_variable_names,
 };
 use beamtalk_core::source_analysis::Span;
 use ecow::EcoString;
@@ -122,9 +122,15 @@ impl Names<'_> {
         if is_protocol || self.protocols.has_protocol(name) {
             return Some((SemanticTokenKind::Interface, self.is_stdlib(name)));
         }
-        let alias = self.index.alias_registry().get(name)?;
-        let is_stdlib = alias.package.as_deref() == Some(STDLIB_PACKAGE_MARKER);
-        Some((SemanticTokenKind::Type, is_stdlib))
+        if let Some(alias) = self.index.alias_registry().get(name) {
+            let is_stdlib = alias.package.as_deref() == Some(STDLIB_PACKAGE_MARKER);
+            return Some((SemanticTokenKind::Type, is_stdlib));
+        }
+        // Known without the standard library's source, like its classes.
+        ClassHierarchy::generated_stdlib_aliases_shared()
+            .iter()
+            .any(|alias| alias.name == name)
+            .then_some((SemanticTokenKind::Type, true))
     }
 
     fn is_stdlib(&self, name: &str) -> bool {
