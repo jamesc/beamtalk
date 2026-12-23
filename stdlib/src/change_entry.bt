@@ -183,9 +183,9 @@ sealed typed Value subclass: ChangeEntry
   /// Whether this entry created a new class (kind `#'new-class'`, no selector).
   isNewClass -> Boolean => self.kind =:= #'new-class'
 
-  /// Whether this entry redefined an *existing* class's whole definition
-  /// (kind `#'class-def'`, no selector — the cockpit `:def` tab's "Compile"
-  /// action against an already-loaded class, ADR 0082 extension, BT-3248).
+  /// Whether this entry changed the definition of an *existing* class (kind
+  /// `#'class-def'`, no selector): its header and fields, or the whole class when
+  /// it has no file or the new text also defined methods (ADR 0082).
   isClassDef -> Boolean => self.kind =:= #'class-def'
 
   /// Whether this entry removed a method (`removeSelector:`, ADR 0112).

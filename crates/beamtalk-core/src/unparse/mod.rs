@@ -57,10 +57,10 @@ use crate::ast::{
     StandaloneMethodDefinition, StateDeclaration, StringSegment, TypeAliasDefinition,
     TypeAnnotation, TypeParamDecl,
 };
-use crate::source_analysis::method_span::find_matching_definitions;
+use crate::source_analysis::method_span::{find_matching_definitions, resolve_in_module};
 use crate::source_analysis::{
     BYTE_ORDER_MARK, MethodSide, Severity, SpanResolveError, TokenKind, binary_binding_power,
-    lex_with_eof, line_ending, parse, parse_method, resolve_method_span,
+    lex_with_eof, line_ending, parse, parse_method,
 };
 use crate::span::Span;
 use beamtalk_cerl_doc::docvec;
@@ -247,16 +247,15 @@ pub fn is_method_of_source(
     side: MethodSide,
     method_source: &str,
 ) -> Result<bool, SpanResolveError> {
+    let (module, _diagnostics) = parse(lex_with_eof(source));
     // Reports an absent class or selector and an ambiguous match.
-    let (span, _diagnostics) = resolve_method_span(source, class, selector, side);
-    let span = span?;
+    let span = resolve_in_module(&module, source, class, selector, side)?;
     let lay_out = |method: &MethodDefinition| {
         let mut method = method.clone();
         // A `Class class >>` header or a reflected text may leave the side out.
         method.is_class_method = side == MethodSide::Class;
         unparse_method(&method)
     };
-    let (module, _diagnostics) = parse(lex_with_eof(source));
     let (_, defined) = find_matching_definitions(&module, class, selector, side);
     // Inside a class body, so that a leading `@expect` parses.
     let (own, _diagnostics) = parse(lex_with_eof(&format!(

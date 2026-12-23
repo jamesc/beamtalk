@@ -183,6 +183,7 @@ defmodule BtAttach.FacadeTest do
 
     # BT-2590: the autoflush flag read returns a bare boolean (not a tuple).
     def autoflush, do: record({:autoflush}) && true
+    def project, do: record({:project}) && %{name: "bank"}
   end
 
   setup do
@@ -222,7 +223,7 @@ defmodule BtAttach.FacadeTest do
                      senders implementors required_methods conforming_classes
                      callers_of_native_module keyword_selector symbols
                      git_status git_diff git_log
-                     autoflush)a do
+                     autoflush project)a do
         assert Facade.capability(read) == :read, "#{read} should be :read"
       end
 
@@ -610,6 +611,11 @@ defmodule BtAttach.FacadeTest do
     test "the observer role may read autoflush (read capability, BT-2590)" do
       assert Facade.dispatch(:autoflush, %{}, %{role: :observer}) == true
       assert {:autoflush} in RecordingClient.calls()
+    end
+
+    test "the observer role may read the project" do
+      assert Facade.dispatch(:project, %{}, %{role: :observer}) == %{name: "bank"}
+      assert {:project} in RecordingClient.calls()
     end
 
     test "mutating ops route to the client and pass their arg through" do

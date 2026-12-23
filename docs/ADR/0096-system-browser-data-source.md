@@ -250,8 +250,10 @@ spike's `definition` + `state` + `comment`.
    <<"superclass">> => <<"Actor">>,
    <<"category">>   => <<"Demo-Counting">>,
    <<"definition">> => <<"Actor subclass: Counter\n  state: value = 0\n  state: step = 1">>,
-   <<"state">>      => [ #{ <<"name">> => <<"value">>, <<"default">> => <<"0">> },
-                         #{ <<"name">> => <<"step">>,  <<"default">> => <<"1">> } ],
+   <<"state">>      => [ #{ <<"name">> => <<"value">>, <<"default">> => <<"0">>,
+                            <<"has_default">> => true },
+                         #{ <<"name">> => <<"step">>,  <<"default">> => <<"1">>,
+                            <<"has_default">> => true } ],
    <<"comment">>    => <<"The canonical live object...">>,
    <<"origin">>     => <<"both">>,
    <<"disk_differs">> => false }
@@ -260,6 +262,12 @@ spike's `definition` + `state` + `comment`.
 - **`definition`** comes from `aClass sourceString` (the class skeleton; method
   bodies excluded — the definition pane shows only the class header + slots, per
   Pharo). Patch-aware via the same BT-2196/ADR-0085 path.
+- **Amended 2026-12-23 (BT-6973):** `definition` is the text of the class's source,
+  without the `///` comment: the whole header (`internal`, `uses:`, type parameters
+  and the rest) and every field with its default. Evaluating it unchanged changes
+  nothing. Without a source (ClassBuilder, stdlib) it is a skeleton built from
+  reflection; a compiled class does not keep the text of a default, so a slot then has
+  `default: null` with `has_default: true`.
 - **`state`** is field reflection (ADR 0035) — names + default expressions, no
   user code run.
 - **`comment`** is the class doc (full text here, unlike the first-line `comment`
