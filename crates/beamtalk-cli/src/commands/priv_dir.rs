@@ -5,13 +5,10 @@
 //! followed, for a release, an escript's check and the copy of a dependency's
 //! `priv/` that every build makes.
 
+use beamtalk_project::dependency_inputs::MAX_PRIV_ENTRIES;
 use camino::Utf8Path;
 use miette::{Context, IntoDiagnostic, Result};
 
-/// Upper bound on the files and directories one budget allows, over all its
-/// `priv/` sources together (BT-5187): a directory symlink such as
-/// `priv/big -> /` must fail fast, not walk a filesystem.
-const MAX_PRIV_ENTRIES: u64 = 100_000;
 /// Upper bound on the bytes one budget allows.
 const MAX_PRIV_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
