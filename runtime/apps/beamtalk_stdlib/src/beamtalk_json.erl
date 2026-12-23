@@ -37,7 +37,7 @@ instance method returning a JSON-representable value.
 
 -export([parse/1, generate/1, prettyPrint/1]).
 
--export([prettify_term/1]).
+-export([prettify_term/1, raise_no_json/1]).
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
@@ -81,10 +81,10 @@ parse(Arg) ->
 -doc """
 Generate a JSON string from a Beamtalk value.
 
-Dictionaries become JSON objects, Lists become arrays, Strings become
-JSON strings, Integer/Float become numbers, true/false become JSON
-booleans, nil becomes null. Custom objects that implement `asJson`
-are converted via that hook.
+Dictionaries become JSON objects, other collections become arrays
+(`Collection>>asJson`), Strings become JSON strings, Integer/Float become
+numbers, true/false become JSON booleans, nil becomes null. Custom objects
+that implement `asJson` are converted via that hook.
 """.
 -spec generate(term()) -> beamtalk_string:t().
 generate(Value) ->
@@ -253,8 +253,6 @@ prepare_for_encode(Map, Seen) when is_map(Map) ->
             encode_map_fields(Map, Seen);
         'Dictionary' ->
             encode_map_fields(Map, Seen);
-        'Set' ->
-            prepare_for_encode(beamtalk_set:as_list(Map), Seen);
         _Class ->
             case try_as_json_hook(Map, Seen) of
                 {ok, Prepared} -> Prepared;
@@ -281,18 +279,26 @@ prepare_for_encode(Other, Seen) ->
         {ok, Prepared} ->
             Prepared;
         no_hook ->
-            %% No selector — callers add the correct one via their catch blocks
-            beamtalk_error:raise_type_error(
-                'Json',
-                undefined,
-                <<
-                    "Only Dictionary, List, Set, String, Integer, Float, Boolean, and nil "
-                    "convert to JSON natively; implement asJson to give this class "
-                    "a JSON representation"
-                >>,
-                #{value => Other}
-            )
+            raise_no_json(Other)
     end.
+
+-doc """
+Raise the type error for a value without a JSON form. `Tuple>>asJson` uses it too:
+a Tuple is a `Collection`, but does not take over its `asJson`.
+""".
+-spec raise_no_json(term()) -> no_return().
+raise_no_json(Value) ->
+    %% No selector — callers add the correct one via their catch blocks
+    beamtalk_error:raise_type_error(
+        'Json',
+        undefined,
+        <<
+            "Only collections (except Tuple), String, Symbol, Integer, Float, Boolean, and nil "
+            "convert to JSON natively; implement asJson to give this class "
+            "a JSON representation"
+        >>,
+        #{value => Value}
+    ).
 
 -doc """
 Encode a map's entries as a JSON object, stripping the `$beamtalk_class` tag.

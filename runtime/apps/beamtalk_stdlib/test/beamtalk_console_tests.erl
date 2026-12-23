@@ -184,15 +184,18 @@ read_line_exit_from_io_server_returns_nil_test() ->
 %% Each read request is reported to the test process as `{mock_read, Req}`,
 %% each option change as `{mock_setopts, Opts}`. `getopts` reports a list-mode
 %% device, as `standard_io` is in a Beamtalk process.
-mock_gl_seq(Owner, Replies) ->
+mock_gl_seq(Owner, Opts0, Replies) ->
     receive
         {io_request, From, ReplyAs, Req} ->
             {Reply, Rest} =
                 case Req of
                     getopts ->
-                        {[{binary, false}, {encoding, unicode}], Replies};
+                        {Opts0 ++ [{binary, false}, {encoding, unicode}], Replies};
                     {setopts, Opts} ->
                         Owner ! {mock_setopts, Opts},
+                        {ok, Replies};
+                    {put_chars, _, _} ->
+                        Owner ! {mock_read, Req},
                         {ok, Replies};
                     _ ->
                         Owner ! {mock_read, Req},
@@ -202,21 +205,27 @@ mock_gl_seq(Owner, Replies) ->
                         end
                 end,
             From ! {io_reply, ReplyAs, Reply},
-            mock_gl_seq(Owner, Rest)
+            mock_gl_seq(Owner, Opts0, Rest)
     end.
 
 with_mock_gl_seq(Replies, Fun) ->
+    with_mock_gl_seq([], Replies, Fun).
+
+%% `Opts` are further options the device reports.
+with_mock_gl_seq(Opts, Replies, Fun) ->
     OldGL = group_leader(),
     Self = self(),
     %% Requests reported by an earlier test in this process are not this test's.
     _ = drain_reads(),
     _ = drain_setopts(),
-    MockGL = spawn(fun() -> mock_gl_seq(Self, Replies) end),
+    MockGL = spawn(fun() -> mock_gl_seq(Self, Opts, Replies) end),
     group_leader(MockGL, self()),
     try
         Fun()
     after
         group_leader(OldGL, self()),
+        %% White-box: EUnit may run the next test in this process, on another device.
+        erase('$beamtalk_console_unread'),
         exit(MockGL, kill)
     end.
 
@@ -308,6 +317,142 @@ read_all_invalid_utf8_raises_io_error_test() ->
 read_all_exit_from_io_server_answers_empty_string_test() ->
     with_dying_gl(fun() ->
         ?assertEqual(str(<<>>), beamtalk_console:readAll())
+    end).
+
+%%% ============================================================================
+%%% linesDo:/1 — chunked line reading, and the input it leaves (BT-6631)
+%%% ============================================================================
+
+%% The lines `linesDo:` runs its block with.
+lines_do() ->
+    Self = self(),
+    ?assertEqual(nil, beamtalk_console:linesDo(fun(Line) -> Self ! {line, Line} end)),
+    drain_lines().
+
+%% `linesDo:` as it reads a stdin that is a regular file. The mock device has no
+%% file, so the choice itself is covered end to end by the CLI tests.
+chunks_do(Block) ->
+    beamtalk_console:lines_do(fun beamtalk_console:read_chunk/0, Block).
+
+drain_lines() ->
+    receive
+        {line, Line} -> [Line | drain_lines()]
+    after 0 -> []
+    end.
+
+%% Leave `linesDo:` from inside its block, as `^` does, at the line `Last`.
+stop_at(Last) ->
+    ?assertThrow(
+        stop, chunks_do(fun(Line) -> Line =:= str(Last) andalso throw(stop) end)
+    ).
+
+lines_do_splits_lines_across_chunks_test() ->
+    %% Binary and codepoint-list chunks, CRLF cut in two, no final newline.
+    with_mock_gl_seq([<<"one\ntw">>, "o\n\nthree\r", <<"\ncafé"/utf8>>], fun() ->
+        ?assertEqual(
+            [str(<<"one">>), str(<<"two">>), str(<<>>), str(<<"three">>), str(<<"café"/utf8>>)],
+            lines_do()
+        )
+    end).
+
+lines_do_empty_input_runs_no_block_test() ->
+    with_mock_gl_seq([], fun() -> ?assertEqual([], lines_do()) end).
+
+lines_do_closed_stdin_ends_test() ->
+    lists:foreach(
+        fun(Reason) ->
+            with_mock_gl_seq([<<"a\nb">>, {error, Reason}], fun() ->
+                ?assertEqual([str(<<"a">>), str(<<"b">>)], lines_do())
+            end)
+        end,
+        [terminated, ebadf, epipe]
+    ),
+    with_dying_gl(fun() -> ?assertEqual([], lines_do()) end).
+
+lines_do_reads_a_chunk_in_binary_mode_and_restores_before_the_block_test() ->
+    with_mock_gl_seq([<<"a\nb\n">>], fun() ->
+        ok = block_sees(fun drain_setopts/0, [
+            [[{binary, true}], [{binary, false}]], []
+        ]),
+        ?assertMatch(
+            [{get_chars, unicode, _, 1048576}, {get_chars, unicode, _, 1048576}], drain_reads()
+        )
+    end).
+
+%% Run `linesDo:` and check what `Look()` answers during each block.
+block_sees(Look, Expected) ->
+    Self = self(),
+    nil = chunks_do(fun(_) -> Self ! {line, Look()} end),
+    ?assertEqual(Expected, drain_lines()),
+    ok.
+
+lines_do_reads_a_terminal_line_by_line_test() ->
+    %% A chunk would keep the first line back until a megabyte was typed.
+    with_mock_gl_seq([{stdin, true}], [<<"a\n">>, <<"b\n">>], fun() ->
+        ?assertEqual([str(<<"a">>), str(<<"b">>)], lines_do()),
+        ?assertMatch([{get_line, _, _}, {get_line, _, _}, {get_line, _, _}], drain_reads())
+    end).
+
+lines_do_genuine_error_raises_and_keeps_what_was_read_test() ->
+    with_mock_gl_seq([<<"a\nb">>, {error, enotsup}, <<"c\n">>], fun() ->
+        ?assertBtError(io_error, 'Console', 'linesDo:', lines_do()),
+        ?assertEqual([str(<<"a">>)], drain_lines()),
+        ?assertEqual(str(<<"bc">>), beamtalk_console:readLine())
+    end).
+
+lines_do_invalid_utf8_raises_and_the_next_line_follows_test() ->
+    with_mock_gl_seq([<<255, "\nb\n">>], fun() ->
+        ?assertBtError(io_error, 'Console', 'linesDo:', lines_do()),
+        ?assertEqual([str(<<"b">>)], lines_do())
+    end).
+
+lines_do_non_block_raises_type_error_test() ->
+    ?assertBtError(type_error, 'Console', 'linesDo:', beamtalk_console:linesDo(42)).
+
+stopping_lines_do_early_leaves_the_rest_to_every_reader_test() ->
+    with_mock_gl_seq([<<"a\nb\nc\nd\ne\nf">>, <<"g\nh">>], fun() ->
+        stop_at(<<"a">>),
+        ?assertEqual(str(<<"b">>), beamtalk_console:readLine()),
+        ?assertEqual(str(<<"c">>), beamtalk_console:readLine(<<>>)),
+        stop_at(<<"d">>),
+        ?assertEqual(str(<<"e">>), beamtalk_console:readLine()),
+        %% Joined with the device's next answer.
+        ?assertEqual(str(<<"fg">>), beamtalk_console:readLine()),
+        ?assertEqual(str(<<"h">>), beamtalk_console:readLine()),
+        ?assertEqual(nil, beamtalk_console:readLine())
+    end).
+
+read_all_after_lines_do_stopped_early_answers_the_rest_test() ->
+    with_mock_gl_seq([<<"a\nb\nc">>, <<"d\n">>], fun() ->
+        stop_at(<<"a">>),
+        ?assertEqual(str(<<"b\ncd\n">>), beamtalk_console:readAll()),
+        ?assertEqual(str(<<>>), beamtalk_console:readAll())
+    end).
+
+failed_read_all_keeps_what_was_read_test() ->
+    with_mock_gl_seq([<<"a\nb\nc">>, <<"d\n">>, {error, enotsup}], fun() ->
+        stop_at(<<"a">>),
+        ?assertBtError(io_error, 'Console', readAll, beamtalk_console:readAll()),
+        ?assertEqual(str(<<"b">>), beamtalk_console:readLine()),
+        ?assertEqual(str(<<"cd">>), beamtalk_console:readLine())
+    end).
+
+lines_do_block_may_read_the_next_line_itself_test() ->
+    with_mock_gl_seq([<<"key\nvalue\nkey\nvalue\n">>], fun() ->
+        Self = self(),
+        nil = chunks_do(fun(Key) ->
+            Self ! {line, {Key, beamtalk_console:readLine()}}
+        end),
+        Pair = {str(<<"key">>), str(<<"value">>)},
+        ?assertEqual([Pair, Pair], drain_lines())
+    end).
+
+prompt_is_written_when_the_line_is_already_read_test() ->
+    with_mock_gl_seq([<<"a\nb\n">>], fun() ->
+        stop_at(<<"a">>),
+        _ = drain_reads(),
+        ?assertEqual(str(<<"b">>), beamtalk_console:readLine(<<"? ">>)),
+        ?assertMatch([{put_chars, unicode, _}], drain_reads())
     end).
 
 drain_mock_requests() ->

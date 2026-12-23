@@ -743,7 +743,7 @@ The check runs nightly only (owner decision 2026-12-23), through the composite a
   and `ci-triage.yml` files the issue. Before you merge a change to test setup or teardown, run
   `just test-isolation reverse` (`--part` narrows it).
 
-When a PR run fails, the log ends with `===== reproduce locally =====`: the command
+When a run fails, the log ends with `===== reproduce locally =====`: the command
 that reruns the same order (`just test-isolation reverse --part P`, or `random
 --seed S`) and, for each failed module, `just test-isolation alone --only M` and
 `just test-isolation culprit M`, which names the module that leaves state behind.
@@ -1602,7 +1602,7 @@ the recipes `just ci` does not run (`[ci_only]`, each with a reason: for example
 `test-desktop` needs the Tauri system packages, `otp-matrix` only prints a matrix,
 `run-test-fixture-readers` is a subset of `test-corpus`, and `run-test-rust-shard`,
 `unpack-build`, `run-dialyzer-specs`, `run-check-rust-linux-partition`,
-`core-diff-compare-ci` and `test-isolation` only make sense as CI's split of work `just ci`
+and `core-diff-compare-ci` only make sense as CI's split of work `just ci`
 does whole). `just check-ci-recipes` (part of
 `lint`) fails when `ci.yml` calls a recipe that is neither reachable from `ci` nor
 on that list, when a row of `ci-table.toml` no longer matches `ci.yml`, or when `ci-changed` leaves a
@@ -1652,8 +1652,12 @@ jobs whose result depends on the OTP version; every other suite runs on the OTP 
 `full-env.yml`, `ci-platforms.yml` and the two LiveView workflows finish the run that is going and keep only
 the newest waiting one, as `edge.yml` does. A running run is never cancelled. When merges land faster than a
 run takes, the ones in between get no run of their own: theirs ends as `cancelled` without starting a job. So
-a run tests a range of commits, and a red `main` means "since the last tested commit"; `ci-triage.yml` names
-that range. To test one commit of it, dispatch the workflow on a branch or tag at that commit
+a run tests a range of commits, and a red `main` means "since the last green commit"; `ci-triage.yml` names
+that range. In the six test workflows a re-run of an old push run gets a group of its own, so it doesn't replace the
+newest waiting merge. `edge.yml` is the exception: its publishes must stay in one queue, so a re-run of an old
+edge run can still replace the newest waiting one, and a re-run of its publish job puts the older build back.
+Don't re-run an old edge run; dispatch `edge.yml` on `main` instead.
+To test one commit of it, dispatch the workflow on a branch or tag at that commit
 (`gh workflow run ci.yml --ref <tag or branch>`; a dispatch does not take a bare SHA): it is keyed on its
 commit, so a push neither replaces it nor waits for it. A release does not need the push run: `window-gate`
 runs the OTP window itself when the commit has none, and warns, with that command, when no `ci.yml` run of
@@ -1838,8 +1842,13 @@ runs `cargo build` or `just build`.
 - **Checks that moved into `build`**, because in a job that only downloads they would pass without
   checking anything: `verify-generated-builtins` (`just build` rewrites those files in place; downloaded, they
   equal `HEAD`), `check-cli-reference`, `test-doctests` (every package; nextest and a bare test binary cannot
-  run them) and, on a pull request, `dialyzer-specs` (it left `lint`). On a push to `main` the -spec check
-  stays in `test-dialyzer`, on that leg's OTP, as `just run-dialyzer-specs` (the `beamtalk` from `bins`).
+  run them). The generated -spec check compiles the stdlib itself, so it runs over the download as `just
+  run-dialyzer-specs` (the `beamtalk` from `bins`): in `test-integration-b` on a pull request, in
+  `test-dialyzer`, on that leg's OTP, on a push to `main`.
+- **`GIT_OPTIONAL_LOCKS=0` for the whole of `ci.yml`.** The build scripts watch `.git/index`, which `git
+  status` rewrites after a checkout; the next cargo command then recompiles the CLI and everything above it
+  (about 30 s). `git diff` rewrites the index even with this setting if a tracked file's time changed, so a
+  generator writes a tracked file only when its content changes (`beamtalk_core::build_layout::write_if_changed`).
 - **Keep their own build, on purpose:** `lint` (clippy is a different cargo invocation),
   `check-release-build` (the release profile), `test-install` and `test-cluster` (`full-env.yml`; a clean
   checkout is their point, BT-4119) and
@@ -1859,10 +1868,10 @@ runs `cargo build` or `just build`.
   artifacts: that works until they expire (2 days), then the download fails and the run needs "Re-run all jobs".
 - **What to do when `build` fails.** `ci-ok` is red on `build` and the consumers are skipped (a skipped consumer
   is red in `ci-ok` as well; the verdict lists it, but the cause is `build`). Read `build`'s log: it is a compile
-  error, one of the moved checks (the generated-artifact diff, the CLI reference, a doctest, the -spec check) or
+  error, one of the moved checks (the generated-artifact diff, the CLI reference, a doctest) or
   an upload problem. Fix that, not the consumers. Reproduce locally with `just build` followed by the failing
   recipe (`just verify-generated-builtins`, `just check-cli-reference`, `just test-doctests`,
-  `just dialyzer-specs`). A consumer failing at the download step means the artifacts expired: re-run all jobs.
+  `just pack-build`). A consumer failing at the download step means the artifacts expired: re-run all jobs.
 - **macOS and Windows** (ci-platforms.yml, opt-in): see "macOS and Windows checks".
 
 ### Test timeouts (BT-6079, ADR 0159 decision 4)
@@ -2192,7 +2201,8 @@ The same patterns are the list of what it runs (`scripts/ci/os_tests.py`):
 It does not run on Windows: there the same recipe took 10m18s with warm caches, over
 the 10 minute limit for this job (BUnit 106 s against 9 s on macOS). Windows runs
 everything nightly, and a PR with `ci:all-platforms` runs the Rust tests and the
-path-sensitive EUnit modules there.
+path-sensitive EUnit modules there. A PR with `cfg(windows)` or `cfg(unix)` code needs that label: apart from
+`check-exec-windows` (two crates), no PR job compiles for Windows, so a break shows in the nightly.
 
 Every other test runs on Linux on every pull request (`test-beam`, `test-runtime`) and
 on macOS and Windows in the nightly. `test_os_tests.py` (in `just test-ci-ok`) fails when
