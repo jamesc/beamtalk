@@ -204,7 +204,8 @@ abstract Object subclass: DynamicSupervisor(C)
   /// OTP restarts replay the same args. Readable from the configuration
   /// methods (inside `init`) and from outside; raises with kind
   /// `#stale_handle` when the pool is no longer running, and `#node_down`
-  /// when a remote pool's node cannot be reached.
+  /// when a remote pool's node cannot be reached, or `#resource_error` when
+  /// that node is at its process limit.
   args -> Dynamic => ((Erlang beamtalk_supervisor) args: self) unwrap
 
   /// Lifecycle hook called after the dynamic supervisor has started.
@@ -389,8 +390,9 @@ abstract Object subclass: DynamicSupervisor(C)
   /// Is this supervisor running?
   ///
   /// A supervisor on another node is asked through its node (as an actor
-  /// is), and raises `#node_down` when that node cannot answer. Sealed, like
-  /// `stop` (BT-3984): the runtime answers both without a method lookup.
+  /// is), and raises `#node_down` when that node cannot answer, or
+  /// `#resource_error` when it is at its process limit. Sealed, like `stop`
+  /// (BT-3984): the runtime answers both without a method lookup.
   ///
   /// WARNING: check-then-act is racy; the supervisor can stop right after.
   sealed isAlive -> Boolean => (Erlang beamtalk_supervisor) isAlive: self
