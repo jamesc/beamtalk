@@ -1007,6 +1007,7 @@ forget_file_protocols(Module, Path) ->
 
 %% The registry has one protocol of a name. Where that was one of `Dropped`, which are
 %% gone, and another package has one too, that one is registered in its place (BT-6949).
+%% Else the name is no protocol any more, as in a build.
 -spec hand_over([beamtalk_workspace_meta:protocol_source()]) -> ok.
 hand_over(Dropped) ->
     lists:foreach(
@@ -1019,7 +1020,10 @@ hand_over(Dropped) ->
                         %% It logs a failure.
                         beamtalk_module_activation:activate_module(Next, #{});
                 [] ->
-                    ok
+                    maybe
+                        {ok, Protocol} ?= beamtalk_repl_errors:safe_to_existing_atom(Name),
+                        beamtalk_protocol_registry:unregister_protocol(Protocol, Module)
+                    end
             end
         end,
         Dropped

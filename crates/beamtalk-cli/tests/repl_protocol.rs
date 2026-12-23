@@ -2943,8 +2943,9 @@ fn e2e_protocols_follow_their_files() {
         .expect("edit a protocol that is there");
 }
 
-/// BT-6949: a dependency's file that goes takes its protocol along, with a live edit of
-/// it, and another package's one of that name is registered in its place.
+/// BT-6949: a dependency's file that goes, alone or with the dependency, takes its
+/// protocol along, with a live edit of it, and another package's one of that name is
+/// registered in its place.
 #[test]
 #[ignore = "slow test - run with `just test-repl-protocol`"]
 #[serial(e2e)]
@@ -2971,43 +2972,69 @@ fn e2e_a_removed_protocol_file_leaves_another_packages_protocol() {
                     "Protocol define: E2eGreets\n  greeting -> String => \"hello\"\n".to_string(),
                 ),
                 (
+                    "src/waves.bt",
+                    "Protocol define: E2eWaves\n  wave -> String => \"wave\"\n".to_string(),
+                ),
+                (
                     &format!("src/{other}.bt"),
                     format!("Value subclass: {other}\n"),
                 ),
             ],
         );
     }
-    write_package(
-        &app,
-        "e2e_app",
-        "e2e_one = { path = \"../one\" }\ne2e_two = { path = \"../two\" }\n",
-        &[("src/app_main.bt", "Value subclass: AppMain\n".to_string())],
-    );
+    let write_app = |second: &str| {
+        write_package(
+            &app,
+            "e2e_app",
+            &format!("e2e_one = {{ path = \"../one\" }}\n{second}"),
+            &[("src/app_main.bt", "Value subclass: AppMain\n".to_string())],
+        );
+    };
+    write_app("e2e_two = { path = \"../two\" }\n");
     build_project(&app);
 
     let manager = ProcessManager::start_library_project(&app, "e2e_app", &[]);
     let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
-    let registered = |client: &mut ReplClient| {
+    let registered = |client: &mut ReplClient, name: &str| {
         client
-            .eval("((Erlang beamtalk_protocol_registry) protocol_info: #E2eGreets) at: #module")
+            .eval(&format!(
+                "((Erlang beamtalk_protocol_registry) protocol_info: #{name}) at: #module"
+            ))
             .unwrap()
     };
-    assert_eq!(registered(&mut client), "#'bt@e2e_two@greets'");
-    fs::remove_file(tmp_dir.path().join("two/src/greets.bt")).expect("remove the second one");
-    sync(&mut client, &app).expect("sync without the second one");
-    assert_eq!(registered(&mut client), "#'bt@e2e_one@greets'");
-
-    client
-        .eval("E2eGreets >> greeting => \"live\"")
-        .expect("edit the protocol that is left");
-    fs::remove_file(tmp_dir.path().join("one/src/greets.bt")).expect("remove the last one");
-    sync(&mut client, &app).expect("sync without any protocol");
-    assert_eq!(
+    // How many protocol texts there are, and how many edits of `E2eGreets` are pending.
+    let counts = |client: &mut ReplClient| {
+        [
+            "((Erlang beamtalk_workspace_meta) all_protocol_sources) size",
+            "((Workspace changes collect: [:c | c className]) select: [:n | n =:= #E2eGreets]) size",
+        ]
+        .map(|expression| client.eval(expression).unwrap())
+    };
+    let edit = |client: &mut ReplClient| {
         client
-            .eval("((Erlang beamtalk_workspace_meta) all_protocol_sources) size")
-            .unwrap(),
-        "0"
-    );
+            .eval("E2eGreets >> greeting => \"live\"")
+            .expect("edit the registered protocol");
+    };
+    // One file of the second dependency goes.
+    assert_eq!(registered(&mut client, "E2eWaves"), "#'bt@e2e_two@waves'");
+    fs::remove_file(tmp_dir.path().join("two/src/waves.bt")).expect("remove the second one");
+    sync(&mut client, &app).expect("sync without the second one");
+    assert_eq!(registered(&mut client, "E2eWaves"), "#'bt@e2e_one@waves'");
+
+    // The whole dependency goes, with a live edit of its other protocol.
+    assert_eq!(registered(&mut client, "E2eGreets"), "#'bt@e2e_two@greets'");
+    edit(&mut client);
+    assert_eq!(counts(&mut client), ["3", "1"]);
+    write_app("");
+    sync(&mut client, &app).expect("sync without the second dependency");
+    assert_eq!(registered(&mut client, "E2eGreets"), "#'bt@e2e_one@greets'");
+    assert_eq!(counts(&mut client), ["2", "0"]);
+
+    // The last one's file goes, with a live edit.
+    edit(&mut client);
+    fs::remove_file(tmp_dir.path().join("one/src/greets.bt")).expect("remove the last one");
+    sync(&mut client, &app).expect("sync without the last one");
+    assert_eq!(counts(&mut client), ["1", "0"]);
 }
 
 /// BT-6888: a sync fetches a git dependency whose pin changed. When that fails, the

@@ -69,6 +69,9 @@ the whole sync is refused instead, before anything is loaded.
     dependency :: binary() | undefined,
     kind :: class | native | package,
     file :: file:filename(),
+    %% The `.bt` file of a class module. Kept, because the module tells it only with the
+    %% help of a file beside it, and a build deletes both with the dependency.
+    source :: file:filename() | undefined,
     stamp :: stamp() | undefined,
     md5 :: binary() | undefined,
     %% The previous code, to go back to. Not kept for a rebar3 package.
@@ -501,16 +504,12 @@ project_loaded(BuildDir) ->
 
 %% Once nothing can be undone any more: `Code` is what the node runs.
 -spec loaded(#code{}) -> ok.
-loaded(#code{kind = Kind, module = Module, file = File, protocols = Protocols} = Code) ->
+loaded(#code{kind = native} = Code) ->
     true = ets:insert(?TABLE, Code),
-    case Kind of
-        native ->
-            ok;
-        class ->
-            beamtalk_repl_loader_support:track_module_protocols(
-                Module, Protocols, source_path(Module, File)
-            )
-    end.
+    ok;
+loaded(#code{kind = class, module = Module, source = Source, protocols = Protocols} = Code) ->
+    true = ets:insert(?TABLE, Code),
+    beamtalk_repl_loader_support:track_module_protocols(Module, Protocols, Source).
 
 %% The files whose code this node has not loaded, in load order, with the row of
 %% the code each one replaces (`undefined` for a new module).
@@ -581,7 +580,7 @@ changed_file(#code{stamp = Stamp} = Previous, #code{stamp = Stamp, dependency = 
 changed_file(Previous, #code{module = Module, file = File} = Code) ->
     {ok, Binary} = file:read_file(File),
     {ok, {Module, Md5}} = beam_lib:md5(Binary),
-    New = Code#code{binary = Binary, md5 = Md5},
+    New = Code#code{binary = Binary, md5 = Md5, source = source_path(Code)},
     case Previous of
         #code{md5 = Md5, error = undefined} ->
             %% Written again with the same code.
@@ -634,13 +633,15 @@ install(#code{kind = native, module = Module, file = File, binary = Binary}, Loa
             {error, Reason} -> {error, {load_error, Reason}}
         end
     end);
-install(#code{kind = class, module = Module, file = File, binary = Binary}, LoadWait) ->
+install(
+    #code{kind = class, module = Module, file = File, source = Source, binary = Binary}, LoadWait
+) ->
     Classes = classes_of(Binary),
     Step = #{
         module => Module,
         classes => Classes,
         binary => Binary,
-        source_path => source_path(Module, File),
+        source_path => Source,
         sources => []
     },
     %% The `.beam` is the module's file, as when it was first activated: its
@@ -750,13 +751,7 @@ remove_all(Gone) ->
     }.
 
 -spec remove(#code{}, #{atom() => binary()}) -> ok | {refused, binary(), #beamtalk_error{}}.
-remove(#code{module = Module, kind = Kind}, ModToClass) ->
-    %% The loaded module tells it: its `.beam` is gone.
-    Path =
-        case beamtalk_reflection:source_file_bytes_from_module(Module) of
-            nil -> undefined;
-            Source -> beamtalk_native_text:to_native(Source)
-        end,
+remove(#code{module = Module, kind = Kind, source = Source}, ModToClass) ->
     Result =
         case Kind of
             native -> beamtalk_workspace_module_removal:remove_native(Module);
@@ -765,7 +760,7 @@ remove(#code{module = Module, kind = Kind}, ModToClass) ->
     case Result of
         ok ->
             Kind =:= class andalso
-                beamtalk_repl_loader_support:forget_file_protocols(Module, Path),
+                beamtalk_repl_loader_support:forget_file_protocols(Module, Source),
             true = ets:delete(?TABLE, Module),
             ok;
         {refused, _, _} ->
@@ -1105,7 +1100,9 @@ record_module(BuildDir, Ebin, Name, Kind, Module, Errors) ->
             case SameFile andalso file:read_file(File) of
                 {ok, Binary} ->
                     {ok, {Module, Md5}} = beam_lib:md5(Binary),
-                    true = ets:insert(?TABLE, Code#code{binary = Binary, md5 = Md5}),
+                    true = ets:insert(
+                        ?TABLE, Code#code{binary = Binary, md5 = Md5, source = source_path(Code)}
+                    ),
                     ok;
                 _ ->
                     ok
@@ -1184,8 +1181,10 @@ classes_of(Binary) ->
 
 %% The `.bt` file a class module says it is from. A new one is not loaded yet, so
 %% its attribute is read from the file, against the root the build noted beside it.
--spec source_path(module(), file:filename()) -> file:filename() | undefined.
-source_path(Module, File) ->
+-spec source_path(#code{}) -> file:filename() | undefined.
+source_path(#code{kind = native}) ->
+    undefined;
+source_path(#code{kind = class, module = Module, file = File}) ->
     case beamtalk_reflection:source_file_bytes_from_beam(Module, File) of
         nil -> undefined;
         Path -> beamtalk_native_text:to_native(Path)
