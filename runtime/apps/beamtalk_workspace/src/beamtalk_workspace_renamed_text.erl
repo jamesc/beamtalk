@@ -14,7 +14,7 @@ made while a rename is pending and that touches what the rename changed: a patch
 the renamed method, of a method whose sends were rewritten, or a new method under
 the old name. The file then has to be read as the rename will leave it.
 
-`apply_entries/3` gives that text. The recording of an edit (`edit_base/4`) and the
+`apply_entries/3` gives that text. The recording of an edit (`text_after/3`) and the
 flush (`beamtalk_workspace_flush_rename`) both use it, so what an edit was recorded
 against is what it is written into.
 
@@ -26,7 +26,8 @@ a conflict as everywhere else in a flush.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
--export([apply_entries/3, edit_base/4, renames_before/2, renames_in/2]).
+-export([apply_entries/3, last_rename/4, renames_before/2, renames_in/2, text_after/3]).
+-export_type([outcome/0]).
 
 -define(LOG, beamtalk_workspace_changelog).
 -define(SUPPORT, beamtalk_workspace_flush_support).
@@ -40,51 +41,43 @@ a conflict as everywhere else in a flush.
 %%% ----------------------------------------------------------------------------
 
 -doc """
-What an edit of `Class >> Selector`, made now, applies to:
-
-  - `file`: the text of `File` on disk. No pending rename changed this method.
-  - `{after_rename, Text, Seq}`: `Text`, the file as the pending renames leave it;
-    `Seq` is the newest one that changed the method, which has to be written first.
-  - `unknown`: a pending rename changed this method, but its text cannot be worked
-    out, because the file was edited externally since.
+The pending rename that an edit of `Class >> Selector`, made now, comes after: the newest
+one that changed the method, which has to be written first. `undefined` when no pending
+rename in `File` did; the edit then applies to the file as it is.
 
 Whether a rename changed the method is read from the rename's sites, not by
 comparing texts: after `a` -> `b` -> `a` the text is the same as before, but an edit
 of `a` or `b` written first would get in the way of both renames.
 """.
--spec edit_base(binary(), binary(), binary(), side()) ->
-    file | {after_rename, binary(), non_neg_integer()} | unknown.
-edit_base(File, Class, Selector, Side) ->
-    Pending = newest(?LOG:flushable_pending()),
+-spec last_rename(binary(), binary(), binary(), side()) -> non_neg_integer() | undefined.
+last_rename(File, Class, Selector, Side) ->
     case renames_up_to_change(File, Class, Selector, Side, ?LOG:durable_pending()) of
-        [] ->
-            file;
-        Renames ->
-            Seq = ?LOG:entry_seq(lists:last(Renames)),
-            Made =
-                Renames ++
-                    [
-                        E
-                     || E <- Pending,
-                        is_edit(E),
-                        ?LOG:entry_source_file(E) =:= File,
-                        ?LOG:entry_seq(E) < Seq
-                    ],
-            maybe
-                {ok, Disk} ?= ?LOG:current_source(File),
-                {ok, Text} ?= apply_entries(File, Disk, Made),
-                {after_rename, Text, Seq}
-            else
-                _ -> unknown
-            end
+        [] -> undefined;
+        Renames -> ?LOG:entry_seq(lists:last(Renames))
     end.
+
+-doc """
+`Disk`, the contents of `File`, as the pending renames up to `Seq` will leave it, with the
+edits made before them. That is what an edit made after the rename `Seq` applies to. It
+cannot be worked out when the file was edited externally since.
+""".
+-spec text_after(binary(), binary(), non_neg_integer()) -> outcome().
+text_after(File, Disk, Seq) ->
+    UpTo = fun(Entries) -> [E || E <- Entries, ?LOG:entry_seq(E) =< Seq] end,
+    Edits = [
+        E
+     || E <- UpTo(newest(?LOG:flushable_pending())),
+        is_edit(E),
+        ?LOG:entry_source_file(E) =:= File
+    ],
+    apply_entries(File, Disk, renames_in(File, UpTo(?LOG:durable_pending())) ++ Edits).
 
 -doc """
 The renames among `Entries` that have to be written before `Edit`, oldest first: those
 it was made after, up to the newest that changed its method and is not written in its
 file yet. Without any, the edit applies to the file like one made after no rename.
 
-This is the rule of `edit_base/4` for an edit made earlier. Everything that asks whether
+This is the rule of `last_rename/4` for an edit made earlier. Everything that asks whether
 a rename is still in front of an edit has to use it: the edit's target
 (`shadow_key/1`), the flush and the undo of a rename.
 """.

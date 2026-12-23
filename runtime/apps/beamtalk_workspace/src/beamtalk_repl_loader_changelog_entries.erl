@@ -66,10 +66,10 @@ fails. Each entry kind passes its own span resolver as a fun.
 -type emit_result() :: ok | {warning, binary()}.
 -export_type([emit_result/0]).
 
-%% An entry kind's span resolver for `resolve_flushability/4,5`: given the
-%% in-project `SourceFile` and its current on-disk contents, return the
+%% An entry kind's span resolver for `resolve_flushability/4,5`: given the entry so
+%% far, the in-project `SourceFile` and the text the edit applies to, return the
 %% finished entry (flushable with a span, or downgraded with a reason).
--type span_resolver() :: fun((SourceFile :: binary(), DiskSource :: binary()) -> map()).
+-type span_resolver() :: fun((Base :: map(), SourceFile :: binary(), Text :: binary()) -> map()).
 
 %%% ----------------------------------------------------------------------------
 %%% Shared skeletons
@@ -156,28 +156,34 @@ Owns the steps every span-carrying entry kind shares:
   3. An in-project file: read it from disk. A read failure logs
      `ReadFailedMsg` and downgrades to memory-only
      (`not_flushable_reason => <<"disk_read_failed">>`); a successful read
-     calls `ResolveFun(SourceFile, DiskSource)`, which resolves the entry
+     calls `ResolveFun(Base, SourceFile, Text)`, which resolves the entry
      kind's own span and returns the finished entry.
+
+`Text` is what the edit applies to: the file, or, when a pending rename changed the
+method, the file as the rename will leave it (BT-6910). The entry then says which
+rename it was made after (`after_rename`), and a flush does not write it before that
+one. That is part of the edit's target, so it is set before anything that can fail:
+an edit that cannot be flushed still replaces the older ones of its method.
 
 Equivalent to `resolve_flushability/5` with no pre-read check.
 """.
 -spec resolve_flushability(map(), binary(), string(), span_resolver()) -> map().
 resolve_flushability(Base, ClassNameBin, ReadFailedMsg, ResolveFun) ->
     resolve_flushability(
-        Base, ClassNameBin, ReadFailedMsg, fun(_SourceFile) -> continue end, ResolveFun
+        Base, ClassNameBin, ReadFailedMsg, fun(_Base, _SourceFile) -> continue end, ResolveFun
     ).
 
 -doc """
 `resolve_flushability/4` with a `PreReadFun` that runs after the file is
 classified as in-project but before it is read.
 
-`PreReadFun(SourceFile)` returns `continue` to go on to the read, or the
+`PreReadFun(Base, SourceFile)` returns `continue` to go on to the read, or the
 finished entry map to stop there. The `'class-def'` chain uses it to refuse
 a `source` that is not header+state-only before touching the disk, which
 keeps its original check order (that refusal wins over a read failure).
 """.
 -spec resolve_flushability(
-    map(), binary(), string(), fun((binary()) -> continue | map()), span_resolver()
+    map(), binary(), string(), fun((map(), binary()) -> continue | map()), span_resolver()
 ) -> map().
 resolve_flushability(Base, ClassNameBin, ReadFailedMsg, PreReadFun, ResolveFun) ->
     case class_source_file(ClassNameBin) of
@@ -186,15 +192,28 @@ resolve_flushability(Base, ClassNameBin, ReadFailedMsg, PreReadFun, ResolveFun) 
         SourceFile when is_binary(SourceFile) ->
             case classify_source_file(SourceFile) of
                 {flushable, _AbsPath} ->
-                    case PreReadFun(SourceFile) of
+                    Placed = put_after_rename(Base, SourceFile),
+                    case PreReadFun(Placed, SourceFile) of
                         continue ->
-                            read_and_resolve(Base, SourceFile, ReadFailedMsg, ResolveFun);
+                            read_and_resolve(Placed, SourceFile, ReadFailedMsg, ResolveFun);
                         Entry when is_map(Entry) ->
                             Entry
                     end;
                 {not_flushable, Reason} ->
                     Base#{flushable => false, not_flushable_reason => Reason}
             end
+    end.
+
+%% Say which pending rename a method edit is made after, with the file, which is needed
+%% to tell whether the rename is still in front of it.
+-spec put_after_rename(map(), binary()) -> map().
+put_after_rename(#{kind := 'class-def'} = Base, _SourceFile) ->
+    Base;
+put_after_rename(#{class := Class, selector := Selector, kind := Kind} = Base, SourceFile) ->
+    Side = maps:get(side, Base, Kind),
+    case beamtalk_workspace_renamed_text:last_rename(SourceFile, Class, Selector, Side) of
+        undefined -> Base;
+        Seq -> Base#{after_rename => Seq, source_file => SourceFile}
     end.
 
 %% Read the current on-disk file and hand it to the entry kind's span
@@ -206,7 +225,15 @@ resolve_flushability(Base, ClassNameBin, ReadFailedMsg, PreReadFun, ResolveFun) 
 read_and_resolve(Base, SourceFile, ReadFailedMsg, ResolveFun) ->
     case beamtalk_workspace_changelog:current_source(SourceFile) of
         {ok, DiskSource} ->
-            ResolveFun(SourceFile, DiskSource);
+            case text_to_edit(Base, SourceFile, DiskSource) of
+                {ok, Text} ->
+                    ResolveFun(Base, SourceFile, Text);
+                _ ->
+                    Base#{
+                        flushable => false,
+                        not_flushable_reason => <<"renamed_method_unresolved">>
+                    }
+            end;
         {error, ReadReason} ->
             ?LOG_WARNING(
                 ReadFailedMsg,
@@ -218,6 +245,13 @@ read_and_resolve(Base, SourceFile, ReadFailedMsg, ResolveFun) ->
             ),
             Base#{flushable => false, not_flushable_reason => <<"disk_read_failed">>}
     end.
+
+-spec text_to_edit(map(), binary(), binary()) ->
+    beamtalk_workspace_renamed_text:outcome().
+text_to_edit(#{after_rename := Seq}, SourceFile, DiskSource) ->
+    beamtalk_workspace_renamed_text:text_after(SourceFile, DiskSource, Seq);
+text_to_edit(_Base, _SourceFile, DiskSource) ->
+    {ok, DiskSource}.
 
 %% Emit the durable `new-class` ChangeEntry for a freshly created class. Best
 %% effort: a ChangeLog write must never fail or undo the in-memory install (the
@@ -413,9 +447,11 @@ add_class_def_flushability(Base, ClassNameBin) ->
         Base,
         ClassNameBin,
         "ChangeLog: could not read sourceFile for class-def entry; recording memory-only",
-        fun(SourceFile) -> class_def_pre_read_check(Base, ClassNameBin, SourceFile) end,
-        fun(SourceFile, DiskSource) ->
-            resolve_class_def_span_entry(Base, ClassNameBin, SourceFile, DiskSource)
+        fun(Placed, SourceFile) ->
+            class_def_pre_read_check(Placed, ClassNameBin, SourceFile)
+        end,
+        fun(Placed, SourceFile, Text) ->
+            resolve_class_def_span_entry(Placed, ClassNameBin, SourceFile, Text)
         end
     ).
 
@@ -797,29 +833,10 @@ add_flushability(Base, ClassNameBin, SelectorBin, Side) ->
         Base,
         ClassNameBin,
         "ChangeLog: could not read sourceFile for live patch; recording memory-only",
-        fun(SourceFile, DiskSource) ->
-            on_edit_base(Base, SourceFile, DiskSource, fun(Base1, Text) ->
-                resolve_span_entry(Base1, ClassNameBin, SelectorBin, Side, SourceFile, Text)
-            end)
+        fun(Placed, SourceFile, Text) ->
+            resolve_span_entry(Placed, ClassNameBin, SelectorBin, Side, SourceFile, Text)
         end
     ).
-
-%% Finish the entry of a method edit with `ResolveFun(Base, Text)`, where `Text` is
-%% what the edit applies to: the file, or, when a pending rename changed this
-%% method, the file as the rename will leave it (BT-6910). The entry then says which
-%% rename it was made after, and a flush does not write it before that one.
--spec on_edit_base(map(), binary(), binary(), fun((map(), binary()) -> map())) -> map().
-on_edit_base(Base, SourceFile, DiskSource, ResolveFun) ->
-    #{class := Class, selector := Selector, kind := Kind} = Base,
-    Side = maps:get(side, Base, Kind),
-    case beamtalk_workspace_renamed_text:edit_base(SourceFile, Class, Selector, Side) of
-        file ->
-            ResolveFun(Base, DiskSource);
-        {after_rename, Text, Seq} ->
-            ResolveFun(Base#{after_rename => Seq}, Text);
-        unknown ->
-            Base#{flushable => false, not_flushable_reason => <<"renamed_method_unresolved">>}
-    end.
 
 %% Reason for a class with no backing `.bt' sourceFile (`class_source_file/1'
 %% returned nil). Distinguishes a stdlib class — whose module is compiled to a
@@ -1110,12 +1127,10 @@ add_removal_flushability(Base, ClassNameBin, SelectorBin, Side) ->
         Base,
         ClassNameBin,
         "ChangeLog: could not read sourceFile for method removal; recording memory-only",
-        fun(SourceFile, DiskSource) ->
-            on_edit_base(Base, SourceFile, DiskSource, fun(Base1, Text) ->
-                resolve_removal_span_entry(
-                    Base1, ClassNameBin, SelectorBin, Side, SourceFile, Text
-                )
-            end)
+        fun(Placed, SourceFile, Text) ->
+            resolve_removal_span_entry(
+                Placed, ClassNameBin, SelectorBin, Side, SourceFile, Text
+            )
         end
     ).
 

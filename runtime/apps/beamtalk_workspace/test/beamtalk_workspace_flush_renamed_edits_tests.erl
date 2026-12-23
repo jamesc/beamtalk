@@ -38,6 +38,7 @@ renamed_edits_test_() ->
             fun undo_goes_back_through_the_rename/1,
             fun undo_of_the_rename_is_refused/1,
             fun older_version_is_not_written/1,
+            fun older_edit_is_not_written_for_one_that_cannot_be/1,
             fun retry_of_a_written_rename/1,
             fun flush_after_one_file_failed/1,
             fun flush_after_marking_failed/1,
@@ -339,6 +340,79 @@ older_version_is_not_written(Ctx) ->
         Without = binary:replace(start_text(Class, instance), <<"  aa => 1\n">>, <<>>),
         ?assertEqual({ok, Without}, file:read_file(Path))
     end}.
+
+%% The newest edit after a rename could not be recorded for the file: it stays live and
+%% pending, and the flush writes the rename without the older edit. A later edit settles
+%% all of them.
+older_edit_is_not_written_for_one_that_cannot_be(Ctx) ->
+    [
+        {sequence_name([Side, Fault, Step]), fun() ->
+            {Class, Path} = start(Ctx, Side),
+            step(Class, Side, {rename, aa, bbb}, 0),
+            {_, Selector} = Step,
+            step(Class, Side, {save, Selector}, 5),
+            with_fault(Fault, Path, fun() -> step(Class, Side, Step, 6) end),
+            Live = methods(Class, Side),
+            ?assertMatch({error, #beamtalk_error{}}, revert(Class, Selector, Side)),
+            ?assertEqual(Live, methods(Class, Side)),
+            #{conflicts := [], skipped := [_]} =
+                accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+            Renamed = [{"bbb", "1"}, {"sum", caller(Side, "bbb")}],
+            ?assertEqual({ok, text(Class, Side, Renamed)}, file:read_file(Path)),
+            ?assertEqual(Live, methods(Class, Side)),
+            step(Class, Side, {save, Selector}, 7),
+            #{conflicts := [], skipped := []} = accounted(fun beamtalk_workspace_flush:flush/0),
+            ?assertEqual(
+                {ok,
+                    text(
+                        Class,
+                        Side,
+                        case Selector of
+                            bbb -> lists:keyreplace("bbb", 1, Renamed, {"bbb", "7"});
+                            aa -> Renamed ++ [{"aa", "7"}]
+                        end
+                    )},
+                file:read_file(Path)
+            ),
+            ?assertEqual([], beamtalk_workspace_changelog:active_entries())
+        end}
+     || Side <- [instance, class],
+        Step <- [{save, bbb}, {save, aa}, {remove, bbb}],
+        Fault <- [gone, edited, no_layout, no_span],
+        %% A removal has no text to lay out, and is refused when the method is not found.
+        Step =/= {remove, bbb} orelse lists:member(Fault, [gone, edited])
+    ].
+
+%% Run `Fun` while the file is away or edited by something else, or while the compiler
+%% cannot lay out the new text or find the method.
+with_fault(gone, Path, Fun) ->
+    {ok, Text} = file:read_file(Path),
+    ok = file:delete(Path),
+    Fun(),
+    ok = file:write_file(Path, Text);
+with_fault(edited, Path, Fun) ->
+    {ok, Text} = file:read_file(Path),
+    ok = file:write_file(Path, string:replace(Text, "aa", "zz", all)),
+    Fun(),
+    ok = file:write_file(Path, Text);
+with_fault(no_layout, _Path, Fun) ->
+    with_compiler_fault([reindent_method_source, reshape_method_source], 3, Fun);
+with_fault(no_span, _Path, Fun) ->
+    with_compiler_fault([resolve_method_span], 4, Fun).
+
+with_compiler_fault(Functions, Arity, Fun) ->
+    ok = meck:new(beamtalk_compiler, [passthrough]),
+    try
+        [
+            ok = meck:expect(
+                beamtalk_compiler, F, lists:duplicate(Arity, '_'), {error, port_error, <<"down">>}
+            )
+         || F <- Functions
+        ],
+        Fun()
+    after
+        meck:unload(beamtalk_compiler)
+    end.
 
 %% The file already holds the rename, as after a flush that failed on another file.
 %% The new name starts with the old one: it must not be written twice.

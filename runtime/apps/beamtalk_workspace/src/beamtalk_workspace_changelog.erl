@@ -781,13 +781,12 @@ match_selector(SelectorBin) -> SelectorBin.
 %% conflict check before writing.
 -spec recover_prev_from_disk(entry()) ->
     {ok, binary(), entry()} | {remove, entry()} | {error, no_prev_source}.
-recover_prev_from_disk(#entry{after_rename = Seq, prev_source_ref = PrevRef} = Entry) when
-    Seq =/= undefined
-->
+recover_prev_from_disk(#entry{after_rename = Seq} = Entry) when Seq =/= undefined ->
     %% BT-6910: the file still has the text from before the rename, which says
-    %% nothing about this edit.
-    case PrevRef of
-        undefined -> {remove, Entry};
+    %% nothing about this edit. Only a flushable entry was compared with the renamed
+    %% text: without a previous text it is a new method. For any other it is unknown.
+    case Entry of
+        #entry{flushable = true, prev_source_ref = undefined} -> {remove, Entry};
         _ -> {error, no_prev_source}
     end;
 recover_prev_from_disk(
