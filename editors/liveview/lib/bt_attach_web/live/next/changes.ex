@@ -258,7 +258,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
   """
   def agent_question(changes) do
     named = fn kind ->
-      for %{kind: ^kind, class: class, agent_seqs: [_ | _]} <- changes, do: class
+      for %{kind: ^kind, class: class, by: "Agent", agent_seqs: [_ | _]} <- changes, do: class
     end
 
     objects =
