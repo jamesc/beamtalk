@@ -358,6 +358,12 @@ the other files (BT-6996). Work that belongs together stays together: a rename w
 files include such a file stops the flush, and so does such a file in a flush that
 removes a class, since its edits may be what makes the removal safe.
 
+## One edit
+
+A flush is one edit of the single writer (`beamtalk_workspace_edit_executor`, ADR 0157).
+An edit sent while it runs waits, and is then recorded against the files as the flush left
+them (BT-6996, BT-7007). A flush started inside an edit, as autoflush is, is part of it.
+
 ## Return value
 
 A summary map (the value `Workspace flush` returns to the REPL):
@@ -705,6 +711,14 @@ is_class_name_atom(Atom) ->
 
 -spec do_flush(filter(), boolean()) -> {ok, map()} | {error, #beamtalk_error{}}.
 do_flush(Filter, ConfirmDestructive) ->
+    beamtalk_repl_loader_support:run_edit_of(
+        <<"Workspace flush">>,
+        fun() -> flush_pending(Filter, ConfirmDestructive) end,
+        fun(Busy) -> {error, Busy} end
+    ).
+
+-spec flush_pending(filter(), boolean()) -> {ok, map()} | {error, #beamtalk_error{}}.
+flush_pending(Filter, ConfirmDestructive) ->
     %% Shadow duplicates before the filter: only the newest entry of a target may
     %% be written, also when the filter would pick an older one and leave the
     %% newest out (BT-6910). Shadowed entries are marked flushed with the newer one.
@@ -1322,6 +1336,7 @@ phase_b(Prepared, Shadowed, Skipped, RenameExpectedFiles) ->
     %% deleting the files it has not renamed yet (a torn multi-file flush).
     %% Refused once the workspace is stopping: commit nothing, undo Phase A.
     Staged = [T || #prepared{op = Op, tmp = T} <- Prepared, Op =:= write orelse Op =:= move],
+    ok = claim_commit(Prepared),
     case beamtalk_workspace_staging:begin_commit(Staged) of
         ok ->
             Selected = lists:append([P#prepared.entries || P <- Prepared]),
@@ -1342,6 +1357,18 @@ phase_b(Prepared, Shadowed, Skipped, RenameExpectedFiles) ->
             ],
             {ok, Summary, _} = phase_b_loop([], Shadowed, [], Failed, Skipped, RenameExpectedFiles),
             {ok, Summary}
+    end.
+
+%% An interrupt stops a flush before the first file is written, or not at all. Reloading
+%% a moved class claims the commit too, and by then the files have changed.
+-spec claim_commit([#prepared{}]) -> ok.
+claim_commit(Prepared) ->
+    try
+        beamtalk_workspace_install_job:claim_commit()
+    catch
+        error:install_interrupted ->
+            beamtalk_workspace_flush_support:cleanup_tmps(Prepared),
+            error(install_interrupted)
     end.
 
 %% Every entry chosen for this flush is either marked, or named in the summary: one
@@ -1624,7 +1651,7 @@ complete_flush(Files, Renamed, Failed, Seqs, Written, Skipped) ->
     %% the failure as a conflict-shaped entry on the summary instead.
     MarkResult =
         try
-            beamtalk_workspace_changelog:mark_flushed(Seqs, Written, moved_files(Renamed))
+            beamtalk_workspace_changelog:mark_flushed(Seqs, Written)
         catch
             exit:ExitReason -> {error, {changelog_unreachable, ExitReason}}
         end,
@@ -1657,14 +1684,6 @@ complete_flush(Files, Renamed, Failed, Seqs, Written, Skipped) ->
             },
             {ok, success_summary(Files, Renamed, [MarkerFailure | Failed], Skipped, Seqs)}
     end.
-
-%% The files of renamed classes that were moved, with their new paths.
--spec moved_files([#prepared{}]) -> #{binary() => binary()}.
-moved_files(Committed) ->
-    maps:from_list([
-        {Old, New}
-     || #prepared{old_file = Old, file = New} <- Committed, Old =/= undefined, Old =/= New
-    ]).
 
 %% Announce `FlushCompleted` on the `SystemAnnouncer` bus after a flush has
 %% written files to disk (ADR 0093 §2). `files` carries the absolute

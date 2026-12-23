@@ -79,7 +79,6 @@ changelog_test_() ->
         fun rename_class_json_round_trip/1,
         fun rename_method_json_round_trip/1,
         fun written_sites_survive_a_restart/1,
-        fun entries_follow_a_moved_file/1,
         fun rename_method_decode_drops_malformed_candidate_site/1,
         fun rename_class_entry_accessors_expose_fields/1,
         fun rename_method_entry_accessors_expose_fields/1,
@@ -981,37 +980,6 @@ written_sites_survive_a_restart(_Ctx) ->
         ?_assertEqual([Other], beamtalk_workspace_changelog:entry_open_sites(Pending)),
         ?_assertEqual([Other], beamtalk_workspace_changelog:entry_open_sites(Decoded)),
         ?_assertEqual(2, length(beamtalk_workspace_changelog:entry_sites(Decoded)))
-    ].
-
-%% BT-6996: the class's file is moved and another file of the rename is not written yet. An
-%% edit made meanwhile names the new path; the rename keeps the paths of what it moved.
-entries_follow_a_moved_file(_Ctx) ->
-    {ok, Rename} = beamtalk_workspace_changelog:append(rename_class_input()),
-    [RenameEntry] = beamtalk_workspace_changelog:entries(),
-    Old = beamtalk_workspace_changelog:entry_old_path(RenameEntry),
-    {ok, Edit} = beamtalk_workspace_changelog:append(#{
-        class => <<"Counter">>,
-        selector => <<"increment">>,
-        kind => instance,
-        source => <<"increment => 1">>,
-        intent => durable,
-        flushable => true,
-        author => <<"t">>,
-        author_kind => human,
-        source_file => Old
-    }),
-    ok = beamtalk_workspace_changelog:mark_flushed(
-        [], #{Rename => [Old]}, #{Old => <<"/proj/src/moved.bt">>}
-    ),
-    #{Rename := Renamed, Edit := Edited} = maps:from_list([
-        {beamtalk_workspace_changelog:entry_seq(E), E}
-     || E <- beamtalk_workspace_changelog:entries()
-    ]),
-    [
-        ?_assertEqual(Old, beamtalk_workspace_changelog:entry_old_path(Renamed)),
-        ?_assertEqual(
-            <<"/proj/src/moved.bt">>, beamtalk_workspace_changelog:entry_source_file(Edited)
-        )
     ].
 
 %% Three distinct malformed `candidate_sites` shapes (missing `span`,
