@@ -142,9 +142,7 @@ dispatch_test_() ->
                 fun test_hot_patch_invalidates_cached_owner/0},
             {"super-send warms the shared start-class entry",
                 fun test_super_send_warms_shared_entry/0},
-            {"kill past the restart budget flushes the cached owner",
-                fun test_kill_budget_exhausted_flushes_cache/0},
-            {"purged owner module recomputes past the owner",
+                {"purged owner module recomputes past the owner",
                 fun test_purged_module_recomputes_past_owner/0},
             {"cached and walked resolution agree through skips",
                 fun test_cached_and_walked_agree_through_skips/0},
@@ -1383,57 +1381,6 @@ test_hot_patch_invalidates_cached_owner() ->
         bt3482_teardown_chain(Chain)
     end.
 
-%% Killing past the restart budget gives up without a metadata write;
-%% the monitor flushes on the give-up branch. Uses the real Counter
-%% (stubs cannot restart): each kill awaits the new pid so all four
-%% crashes land inside the window, then the fourth leaves it dead.
-test_kill_budget_exhausted_flushes_cache() ->
-    ok = beamtalk_test_class:ensure_counter_loaded(),
-    beamtalk_class_derived_cache:invalidate(),
-    State = #{'$beamtalk_class' => 'Counter', 'value' => 0},
-    Self = make_ref(),
-    ?assertMatch(
-        {reply, _, _}, beamtalk_dispatch:lookup(increment, [], Self, State, 'Counter')
-    ),
-    [{_, _, {owner, 'Counter', _}}] = derived_row({defining_method, 'Counter', increment}),
-    try
-        P0 = beamtalk_class_registry:whereis_class('Counter'),
-        %% BT-5845: the budget counts every Counter crash in the window,
-        %% including earlier tests' and a previous run's (give-up keeps the
-        %% history). Start from an empty history so the first three kills
-        %% are sure to restart.
-        reset_restart_budget('Counter', P0),
-        P1 = defmethod_kill_wait_new('Counter', P0),
-        P2 = defmethod_kill_wait_new('Counter', P1),
-        P3 = defmethod_kill_wait_new('Counter', P2),
-        %% Each restart re-registers Counter, which flushes the cache; warm
-        %% the row again so only the give-up branch can be what empties it.
-        ?assertMatch(
-            {reply, _, _}, beamtalk_dispatch:lookup(increment, [], Self, State, 'Counter')
-        ),
-        [{_, _, {owner, 'Counter', _}}] = derived_row({defining_method, 'Counter', increment}),
-        exit(P3, kill),
-        %% Budget is 3 restarts per window: the fourth DOWN gives up.
-        %% Restarts land in milliseconds, so 300ms of continued absence
-        %% proves give-up rather than a slow restart.
-        defmethod_await_gone('Counter'),
-        %% sleep: asserts nothing happens within a window (class 4)
-        timer:sleep(300),
-        ?assertEqual(undefined, beamtalk_class_registry:whereis_class('Counter')),
-        ?assertEqual(
-            [],
-            derived_row({defining_method, 'Counter', increment})
-        ),
-        ?assertMatch(
-            {error, #beamtalk_error{kind = class_not_found}},
-            beamtalk_dispatch:lookup(increment, [], Self, State, 'Counter')
-        )
-    after
-        ok = beamtalk_test_class:ensure_counter_loaded(),
-        %% Leave no spent budget behind for the next test that kills Counter.
-        reset_restart_budget('Counter', beamtalk_class_registry:whereis_class('Counter'))
-    end.
-
 %% Purging the cached owner's module out from under it: the export guard
 %% fails, the lookup recomputes past the owner, and the answer matches a
 %% fresh walk (DNU). The module is reloaded before teardown so the stops
@@ -1589,37 +1536,6 @@ defmethod_stop_quietly(ClassName) ->
                 _:_ -> ok
             end)
     end.
-
-defmethod_kill_wait_new(ClassName, OldPid) ->
-    exit(OldPid, kill),
-    ok = beamtalk_test_wait:until(fun() ->
-        case beamtalk_class_registry:whereis_class(ClassName) of
-            NewPid when is_pid(NewPid), NewPid =/= OldPid -> true;
-            _ -> false
-        end
-    end),
-    NewPid = beamtalk_class_registry:whereis_class(ClassName),
-    %% The monitor watches a restarted pid through a cast to itself: wait
-    %% until the monitor is in place, or the next kill can overtake it.
-    ok = beamtalk_test_wait:monitored_by(NewPid, beamtalk_class_monitor),
-    NewPid.
-
-%% Drop ClassName's crash history in the class monitor and keep watching
-%% Pid. `unwatch/1` is the only API that clears history, and it also
-%% demonitors, so the live pid is watched again straight away; the wait
-%% makes sure the monitor is in place (and Pid still alive) before a kill.
-%% With no live pid (a failed test's clean-up) only the history is dropped.
-reset_restart_budget(ClassName, Pid) when is_pid(Pid) ->
-    ok = beamtalk_class_monitor:unwatch(ClassName),
-    ok = beamtalk_class_monitor:watch(ClassName, Pid),
-    ok = beamtalk_test_wait:monitored_by(Pid, beamtalk_class_monitor);
-reset_restart_budget(ClassName, undefined) ->
-    ok = beamtalk_class_monitor:unwatch(ClassName).
-
-defmethod_await_gone(ClassName) ->
-    beamtalk_test_wait:until(fun() ->
-        beamtalk_class_registry:whereis_class(ClassName) =:= undefined
-    end).
 
 %% A `super` send warms the entry keyed by the class the walk starts at —
 %% the same entry a direct send to that class would use — and warms

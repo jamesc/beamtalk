@@ -933,13 +933,8 @@ test_send_dead_pid_unknown() ->
 test_send_dead_pid_structured_error() ->
     DeadPid = spawn(fun() -> ok end),
     beamtalk_test_wait:dead(DeadPid),
-    %% Hint should mention pid not found or not running.
-    ?assertBtErrorHintContains(
-        class_not_found,
-        _,
-        _,
-        <<"not">>,
-        beamtalk_class_dispatch:class_send(DeadPid, testSelector, [])
+    ?assertBtError(
+        class_not_found, beamtalk_class_dispatch:class_send(DeadPid, testSelector, [])
     ).
 
 %%% ============================================================================

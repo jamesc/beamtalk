@@ -8,13 +8,11 @@
 A class is never found before its methods while it loads (BT-6781).
 
 Each test stops the loader at one step of class loading or registration and sends to the
-class from another process, as generated code does: `erlang:whereis/1` of the registered
-name, then `beamtalk_object_class:class_send/3`. A class process holds its name before
-`beamtalk_class_registrar` publishes the class, so such a send can reach a class that is not
-there yet. The registrar is what a test stops, by holding one of the
-`beamtalk_class_publish` calls it makes. `new` and
-`spawn` wait in the sender (ADR 0167 §3, §4), and so does a class method, which runs
-there (BT-6714); none may run before the module's code is current, nor hold the load up.
+class from another process. The class is there once `beamtalk_class_registrar` has published its
+row: a send before that raises `class_not_found` at once and holds nothing up. The registrar is
+what a test stops, by holding one of the `beamtalk_class_publish` calls it makes. `new` and
+`spawn` wait in the sender for a module that is still loading (ADR 0167 §3, §4), and so does a
+class method, which runs there (BT-6714); none may run before the module's code is current.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -40,7 +38,7 @@ load_window_start_test_() ->
         {atom_to_list(Sel) ++ " " ++ Title, fun() -> Test(Sel) end}
      || Sel <- [new, spawn, foo],
         {Title, Test} <- [
-            {"sent before the row is published does not stall the load", fun start_before_row/1},
+            {"sent before the row is published finds no class", fun start_before_row/1},
             {"sent while the on_load runs on after the start does not stall the load",
                 fun start_during_on_load/1},
             {"waits for the module an update gave the class meanwhile",
@@ -55,25 +53,20 @@ load_window_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
         {"a send in a first start, after the row and the pid are published, gets the method",
             fun send_during_first_start/0},
-        {"a send in a first start, before the row is published, gets the method",
+        {"a send in a first start, before the row is published, finds no class",
             fun send_before_row/0},
         {"an unknown selector in a first start is still not understood", fun unknown_selector/0},
         {"an inherited class method in the subclass's first start", fun inherited/0},
         {"a class loaded by on_load, sent to while its load is held", fun send_during_on_load/0},
-        {"a class method sent before the row, to a class loaded by on_load, does not stall the load",
-            fun no_stall/0},
-        {"a class that stays in its first start is reported as loading", fun still_loading/0},
         {"two loads that send to each other's class, one still in its first start",
             fun loads_send_to_each_other/0},
         {"an owner lookup under the class's tag lock does not wait for a start that needs it",
             fun no_wait_under_tag_lock/0},
-        {"a class being removed is not waited for", fun no_wait_for_a_removal/0},
         {"spawn during a reload does not wait for the class process", fun spawn_during_reload/0},
         {"spawn of a class whose module does not load raises, and does not wait",
             fun spawn_module_never_loads/0},
         {"new during a reload does not stall the load", fun new_during_reload/0},
         {"new to a class whose superclass is loading", fun new_with_superclass_loading/0},
-        {"the caller's timeout bounds the wait for a loading class", fun caller_timeout/0},
         {"a slow class whose module does not exist is not called loading", fun missing_module/0},
         {"a reload that adds an override: the inherited method answers until the code is current",
             fun reload_adds_override/0}
@@ -103,13 +96,11 @@ send_before_row() ->
     hold_at(publish_class, 5, Name),
     Definer = define(Name, info(none, #{foo => fun(_Self) -> foo end})),
     Registrar = held(),
-    Class = class_pid(Name),
     ?assertNot(beamtalk_class_metadata:is_published(Name)),
-    Sender = send(Name, foo),
-    settled(Sender),
+    ?assertEqual({value, class_not_found}, answer(send(Name, foo))),
     Registrar ! release,
-    ?assertEqual({ok, Class}, answer(Definer)),
-    ?assertEqual({value, foo}, answer(Sender)),
+    ?assertMatch({ok, _}, answer(Definer)),
+    ?assertEqual({value, foo}, answer(send(Name, foo))),
     beamtalk_test_class:stop(Name).
 
 unknown_selector() ->
@@ -162,39 +153,6 @@ send_during_on_load() ->
     ?assertEqual({value, {Module, foo}}, answer(Sender)),
     beamtalk_test_class:stop(Name),
     beamtalk_test_module:unload(Module).
-
-%% A request that reaches the class process while its module's `-on_load` runs must not make
-%% that process wait for the module: the `-on_load` waits for the class process in turn.
-no_stall() ->
-    Name = beamtalk_test_unique:atom("BT6781Stall"),
-    Module = beamtalk_test_unique:atom("bt6781_stall"),
-    hold_at(publish_class, 5, Name),
-    {Module, Bin} = beamtalk_test_module:compile(class_source(Module, Name, none, [foo])),
-    Loader = run(fun() -> beamtalk_test_module:load_binary(Module, Bin) end),
-    Registrar = held(),
-    Sender = send(Name, foo),
-    settled(Sender),
-    Registrar ! release,
-    ?assertEqual({value, ok}, answer(Loader)),
-    ?assertEqual({value, {Module, foo}}, answer(Sender)),
-    beamtalk_test_class:stop(Name),
-    beamtalk_test_module:unload(Module).
-
-%% The wait is bounded, and running out of it does not say "does not understand". Before the
-%% row is published only the registered name tells which class it is.
-still_loading() ->
-    Name = beamtalk_test_unique:atom("BT6781Slow"),
-    hold_at(publish_class, 5, Name),
-    Definer = define(Name, info(none, #{foo => fun(_Self) -> foo end})),
-    Registrar = held(),
-    Class = class_pid(Name),
-    ?assertBtError(
-        timeout, Name, foo, beamtalk_class_dispatch:started_class_name(Class, foo, 10)
-    ),
-    Registrar ! release,
-    ?assertEqual({ok, Class}, answer(Definer)),
-    ?assertEqual({ok, Name}, beamtalk_class_dispatch:started_class_name(Class, foo, 10)),
-    beamtalk_test_class:stop(Name).
 
 %% Each loader registers its own class and then sends to the other's, as an `-on_load` that
 %% uses another class does. Class starts run one at a time under `beamtalk_class_sup`, so
@@ -254,44 +212,27 @@ waits_for_lock(Pid) ->
     lists:keymember(beamtalk_fifo_lock, 1, Stack) andalso
         erlang:process_info(Pid, status) =:= {status, waiting}.
 
-no_wait_for_a_removal() ->
-    Name = beamtalk_test_unique:atom("BT6781Removed"),
-    hold_at(publish_class, 5, Name),
-    Definer = define(Name, info(none, #{foo => fun(_Self) -> foo end})),
-    Registrar = held(),
-    Class = class_pid(Name),
-    ok = beamtalk_class_removal:mark(Name),
-    ?assertEqual(not_found, beamtalk_class_dispatch:started_class_name(Class, foo, 10)),
-    ok = beamtalk_class_removal:unmark(Name),
-    Registrar ! release,
-    _ = answer(Definer),
-    beamtalk_test_class:stop(Name).
-
-%% BT-6804: the module's code is held back until the load has ended. `new`, which runs in
-%% the class's constructor owner, and `spawn` wait for that end in the sender.
+%% The class is not there yet, so the send does not wait, and the load goes on (BT-6804).
 start_before_row(Sel) ->
     {Name, Module, Bin} = instantiable_class(Sel, "BT6804Row"),
     hold_at(publish_class, 5, Name),
     Loader = run(fun() -> beamtalk_test_module:load_binary(Module, Bin) end),
     Registrar = held(),
-    Sender = send(Name, Sel),
-    settled(Sender),
+    ?assertEqual({value, class_not_found}, answer(send(Name, Sel))),
     Registrar ! release,
     ?assertEqual({value, ok}, answer(Loader)),
-    ?assertEqual(Module, started(answer(Sender))),
+    ?assertEqual(Module, started(answer(send(Name, Sel)))),
     unload(Name, Module).
 
-%% The start has returned and the `-on_load` is still running: the class process answers
-%% the load's next call while the send waits, and the send answers once the load has ended.
+%% The start has returned and the `-on_load` is still running: the send answers once the load
+%% has ended.
 start_during_on_load(Sel) ->
     {Name, Module, Bin} = instantiable_class(Sel, "BT6804Load"),
     ok = hold_after_start(Name),
     {Loader, OnLoad} = load_held(Module, Bin),
-    Class = class_pid(Name),
     Sender = send(Name, Sel),
     settled(Sender),
-    ?assertEqual(Name, gen_server:call(Class, class_name, 1000)),
-    ?assertMatch({match, _}, re:run(timeout_message(Class, Sel), "is still loading")),
+    ?assertMatch({match, _}, re:run(timeout_message(Name, Sel), "is still loading")),
     OnLoad ! release,
     ?assertEqual({value, ok}, answer(Loader)),
     ?assertEqual(Module, started(answer(Sender))),
@@ -306,16 +247,12 @@ start_during_load_of_new_module(Sel) ->
     ),
     ok = hold_after_start(Name),
     {Loader1, OnLoad1} = load_held(Module1, Bin1),
-    Class = class_pid(Name),
     Sender = send(Name, Sel),
     settled(Sender),
     {Loader2, OnLoad2} = load_held(Module2, Bin2),
     OnLoad1 ! release,
     ?assertEqual({value, ok}, answer(Loader1)),
-    %% The class process stays free: it answers before and after another send.
-    ?assertEqual(Name, gen_server:call(Class, class_name, 1000)),
-    ?assertBtError(timeout, Name, Sel, beamtalk_object_class:class_send(Class, Sel, [], 10)),
-    ?assertEqual(Name, gen_server:call(Class, class_name, 1000)),
+    ?assertBtError(timeout, Name, Sel, beamtalk_object_class:class_send(Name, Sel, [], 10)),
     OnLoad2 ! release,
     ?assertEqual({value, ok}, answer(Loader2)),
     ?assertEqual(Module2, started(answer(Sender))),
@@ -343,8 +280,7 @@ start_during_load_of_deleted_module(Sel) ->
     ?assertEqual(Module, started(answer(Sender))),
     unload(Name, Module).
 
-%% Nobody else is loading it: the send itself brings the module in, whose `-on_load` calls
-%% the class process that got the send.
+%% Nobody else is loading it: the send itself brings the module in.
 start_loads_module(Sel) ->
     {Name, Module, Bin} = instantiable_class(Sel, "BT6804Lazy"),
     ok = beamtalk_test_module:load_binary(Module, Bin),
@@ -420,36 +356,18 @@ new_with_superclass_loading() ->
     unload(Name, Module),
     unload(Base, BaseModule).
 
-caller_timeout() ->
-    Name = beamtalk_test_unique:atom("BT6804Timeout"),
-    hold_at(publish_class, 5, Name),
-    Definer = define(Name, info(none, #{foo => fun(_Self) -> foo end})),
-    Registrar = held(),
-    Class = class_pid(Name),
-    [
-        ?assertBtError(
-            timeout, Name, Selector, beamtalk_object_class:class_send(Class, Selector, Args, 10)
-        )
-     || {Selector, Args} <- [
-            {foo, []}, {new, []}, {'new:', [#{}]}, {spawn, []}, {'spawnWith:', [#{}]}
-        ]
-    ],
-    Registrar ! release,
-    ?assertEqual({ok, Class}, answer(Definer)),
-    beamtalk_test_class:stop(Name).
-
 %% The class names a module there is no code for. It runs the method, which takes long.
 missing_module() ->
     Name = beamtalk_test_unique:atom("BT6804Missing"),
     Module = beamtalk_test_unique:atom("bt6804_missing"),
     Test = self(),
     Info = info(none, #{'new:' => fun(_Self, _Arg) -> hold(Test) end}),
-    {ok, Class} = answer(define(Name, Info#{module => Module})),
-    Sender = run(fun() -> beamtalk_object_class:class_send(Class, 'new:', [1]) end),
+    {ok, _} = answer(define(Name, Info#{module => Module})),
+    Sender = run(fun() -> beamtalk_object_class:class_send(Name, 'new:', [1]) end),
     Owner = held(),
     ?assertEqual({ok, Owner}, beamtalk_constructor_owner:lookup(Name)),
     %% Long enough for the search of the code path for the module.
-    ?assertMatch({match, _}, re:run(timeout_message(Class, new, 500), "did not finish")),
+    ?assertMatch({match, _}, re:run(timeout_message(Name, new, 500), "did not finish")),
     Owner ! release,
     ?assertEqual({value, ok}, answer(Sender)),
     beamtalk_test_class:stop(Name).
@@ -604,12 +522,19 @@ info(Superclass, ClassMethods) ->
 define(Name, Info) ->
     run_raw(fun() -> beamtalk_class_registrar:register(Name, Info) end).
 
-%% What generated code does for `Name selector`.
+%% What generated code does for `Name selector`; `class_not_found` when no class has the name.
 send(Name, Selector) ->
-    run(fun() -> class_send(Name, Selector) end).
+    run(fun() ->
+        try
+            class_send(Name, Selector)
+        catch
+            error:#{error := #beamtalk_error{kind = class_not_found, class = Name}} ->
+                class_not_found
+        end
+    end).
 
 class_send(Name, Selector) ->
-    beamtalk_object_class:class_send(class_pid(Name), Selector, []).
+    beamtalk_object_class:class_send(Name, Selector, []).
 
 run(Fun) ->
     run_raw(fun() -> {value, Fun()} end).

@@ -453,16 +453,14 @@ compiled_class_test_() ->
 renamed(Class, Rename) ->
     New = beamtalk_test_unique:atom("Bt6709Renamed"),
     {Owner, Table} = new(Class, fun() -> {self(), ets:new(bt6709, [public])} end),
-    Held = beamtalk_class_registry:whereis_class(Class),
     _ = Rename(New),
     try
         ?assertEqual({ok, Owner}, beamtalk_constructor_owner:lookup(New)),
         ?assertEqual(not_found, beamtalk_constructor_owner:lookup(Class)),
         ?assertEqual({Owner, New}, new(New, fun() -> {self(), owned_name(New)} end)),
-        %% A class object taken before the rename follows it.
-        ?assertEqual(Owner, beamtalk_class_dispatch:class_send(Held, 'new:', [fun self/0])),
+        ?assertBtError(class_not_found, new(Class, fun self/0)),
         #{classes := Classes} = beamtalk_constructor_owner:stats(),
-        ?assertEqual(3, maps:get(New, Classes)),
+        ?assertEqual(2, maps:get(New, Classes)),
         ?assertNot(maps:is_key(Class, Classes))
     after
         ok = remove(New)
