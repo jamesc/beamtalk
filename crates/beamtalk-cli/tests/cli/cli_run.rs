@@ -94,6 +94,8 @@ fn run_script_mode_redacts_secrets_in_a_crash_report_bt_6934() {
 
 /// BT-6934: `beamtalk run … 2>&1 | head -1`. The reader of stderr is gone when
 /// the program logs: it runs to its end, with its own output and exit status.
+/// A warning that met the dying log handler used to raise in the program (1 run
+/// in 10); `log_to_stderr_survives_the_death_of_its_handler_test` forces that.
 #[test]
 fn run_script_mode_survives_a_closed_stderr_bt_6934() {
     let project = log_main_project();

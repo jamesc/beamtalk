@@ -71,8 +71,8 @@ Otherwise runs two stages, per the ADR's "all-or-nothing" requirement:
    but NOTHING is installed yet, mirroring `beamtalk_repl_loader_rewrite:rewrite_sites/2`'s own
    compile-then-install split. A user with no tracked source (no backing
    file, or a class the workspace never loaded from one) is not a failure:
-   it is recorded under `skipped` and warned about via `?LOG_WARNING`, per
-   the ADR's "users without workspace source keep their old code" allowance.
+   the edit's reply warns about it, per the ADR's "users without workspace
+   source keep their old code" allowance.
    If ANY user's recompile fails, the whole reload is rejected —
    `{error, #beamtalk_error{}}` naming every failing user with its own
    diagnostic — and nothing from this call installs, not even the protocol
@@ -203,10 +203,15 @@ fanout_users(
                 maps:merge(TrackedPaths, maps:from_keys(ProtocolNames, PathBin))
         end,
     FanoutOpts = BatchOpts#{protocol_source_paths => ProtocolSourcePaths},
-    warn_skipped_fanout_users(ProtocolAtoms, SkippedNameBins),
     case compile_fanout_users(TargetAtoms, ProtocolSources, FanoutOpts) of
         {ok, CompiledUsers} ->
-            install_protocol_fanout(ProtocolResult, Path, Source, CompiledUsers);
+            case install_protocol_fanout(ProtocolResult, Path, Source, CompiledUsers) of
+                {ok, _} = Installed ->
+                    ok = warn_skipped_fanout_users(ProtocolNames, SkippedNameBins),
+                    Installed;
+                {error, _} = Error ->
+                    Error
+            end;
         {error, Failures} ->
             {error, protocol_reload_rejected_error(ProtocolAtoms, Failures)}
     end.
@@ -271,24 +276,28 @@ build_protocol_sources_map(ProtocolAtoms, Source) ->
      || ProtocolAtom <- ProtocolAtoms
     ]).
 
-%% Best-effort warning for every fan-out user this reload will leave on its
-%% old code because it has no workspace-tracked source (ADR 0127 §11's "users
-%% without workspace source keep their old code" allowance). Never fails the
-%% reload — a class with no source to recompile from was ALREADY going to
-%% keep running its old (still perfectly valid) code either way.
--spec warn_skipped_fanout_users([atom()], [binary()]) -> ok.
-warn_skipped_fanout_users(_ProtocolAtoms, []) ->
+%% Say which users an installed reload left on their old code because the workspace
+%% has no source of them (ADR 0127 §11's "users without workspace source keep their
+%% old code" allowance), as for the classes of a dependency. The warning goes to the
+%% reply of the edit.
+-spec warn_skipped_fanout_users([binary()], [binary()]) -> ok.
+warn_skipped_fanout_users(_ProtocolNames, []) ->
     ok;
-warn_skipped_fanout_users(ProtocolAtoms, SkippedNameBins) ->
-    ?LOG_WARNING(
-        "Protocol reload: ~p user(s) of ~p have no workspace-tracked source and keep their old code",
-        [length(SkippedNameBins), ProtocolAtoms],
-        #{
-            domain => [beamtalk, runtime],
-            skipped_users => SkippedNameBins,
-            protocols => ProtocolAtoms
-        }
-    ).
+warn_skipped_fanout_users(ProtocolNames, SkippedNameBins) ->
+    Text = iolist_to_binary([
+        "The change of ",
+        lists:join(", ", ProtocolNames),
+        " does not reach these classes, which the workspace cannot compile again "
+        "(the classes of a dependency, for example): ",
+        lists:join(", ", SkippedNameBins),
+        ". They keep the old methods"
+    ]),
+    ?LOG_WARNING("~ts", [Text], #{
+        domain => [beamtalk, runtime],
+        skipped_users => SkippedNameBins,
+        protocols => ProtocolNames
+    }),
+    beamtalk_refactor_support:note_changelog_result({warning, Text}).
 
 %% Stage 1: compile (never install) every fan-out target from its own
 %% tracked source, with `protocol_sources` context. All-or-nothing — a

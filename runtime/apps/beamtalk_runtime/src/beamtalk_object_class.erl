@@ -187,14 +187,7 @@ A class whose process died is restarted first. The answer is
 """.
 -spec rename(class_name(), class_name()) -> {ok, pid()} | {error, term()}.
 rename(OldName, NewName) ->
-    case change_running(OldName, fun() -> beamtalk_class_registrar:rename(OldName, NewName) end) of
-        {ok, _} = Renamed ->
-            %% ADR 0167 §4: what the class's constructors made follows it.
-            ok = beamtalk_constructor_owner:class_gone(OldName),
-            Renamed;
-        {error, _} = Failed ->
-            Failed
-    end.
+    change_running(OldName, fun() -> beamtalk_class_registrar:rename(OldName, NewName) end).
 
 %% How often a change of a running class is asked again when the class died before the
 %% registrar got to it, over the restarts that its restart limit allows.

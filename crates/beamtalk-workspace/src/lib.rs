@@ -117,7 +117,8 @@ pub fn hex_encode(bytes: &[u8]) -> String {
 /// carry their own copy (see `docs/development/architecture-principles.md`
 /// § Duplication & the Shared-Leaf-Module Pattern). Symlinks are followed,
 /// which suits source fixtures; a tree whose symlinks must survive (an ERTS
-/// copy) needs `beamtalk-cli`'s release-assembly copy instead.
+/// copy) needs `beamtalk-cli`'s release-assembly copy instead, and a package's
+/// own `priv/` its `priv_dir` copy, which keeps links within the package.
 ///
 /// # Errors
 ///
