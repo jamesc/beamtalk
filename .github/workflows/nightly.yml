@@ -464,8 +464,8 @@ jobs:
   eunit-isolation:
     needs: check-activity
     if: needs.check-activity.outputs.has_commits == 'true'
-    # Pinned, not floating: uat tests each target on the image that built it (ADR 0154 § 3).
-    runs-on: ubuntu-24.04
+    # The image that builds the `linux-test` Rust cache (BT-6878, test_rust_cache_rule.py).
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -496,7 +496,8 @@ jobs:
   models-soak-otp:
     needs: check-activity
     if: needs.check-activity.outputs.has_commits == 'true'
-    runs-on: ubuntu-24.04
+    # The image that builds the `linux-test` Rust cache (BT-6878, test_rust_cache_rule.py).
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
       otp: ${{ steps.newest.outputs.otp }}
@@ -520,7 +521,8 @@ jobs:
   models-soak:
     needs: [check-activity, models-soak-otp]
     if: needs.check-activity.outputs.has_commits == 'true'
-    runs-on: ubuntu-24.04
+    # The image that builds the `linux-test` Rust cache (BT-6878, test_rust_cache_rule.py).
+    runs-on: ubuntu-latest
     # The soak step has its own, shorter timeout (the action's `soak-timeout-minutes`, via timeout(1));
     # this one also covers the toolchain setup and the build.
     timeout-minutes: 60
@@ -543,7 +545,8 @@ jobs:
   properties-soak:
     needs: [check-activity, models-soak-otp]
     if: needs.check-activity.outputs.has_commits == 'true'
-    runs-on: ubuntu-24.04
+    # The image that builds the `linux-test` Rust cache (BT-6878, test_rust_cache_rule.py).
+    runs-on: ubuntu-latest
     # The soak step has its own, shorter timeout (the action's `soak-timeout-minutes`, via timeout(1));
     # this one also covers the toolchain setup and the build.
     timeout-minutes: 90
@@ -562,7 +565,8 @@ jobs:
   eunit-node-groups:
     needs: check-activity
     if: needs.check-activity.outputs.has_commits == 'true'
-    runs-on: ubuntu-24.04
+    # The image that builds the `linux-test` Rust cache (BT-6878, test_rust_cache_rule.py).
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     # Temporary (BT-6339, 2026-12-15): remove this line when BT-6084 makes the
     # node groups the `just test-runtime` run, so a red job fails the night. Not
