@@ -48,6 +48,10 @@ into REPL session state. Workspace readiness is detected via
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
+%% What a flush answers to Beamtalk code. The compiler reads the class from the tag.
+-type flush_result() :: #{?BT_CLASS_TAG_KEY := 'FlushResult', atom() => term()}.
+-export_type([flush_result/0]).
+
 -export([dispatch/3]).
 %% Stable external API (called by repl_eval and repl_shell)
 -export([get_user_bindings/0, get_session_bindings/0]).
@@ -302,7 +306,7 @@ what conflicted — a pending `'remove-class'` (Tier 2) entry is reported in
 is missing) are raised as structured `#beamtalk_error{}` so they surface at
 the call site.
 """.
--spec flush() -> map().
+-spec flush() -> flush_result().
 flush() ->
     ok = beamtalk_capability:require(flush, 'Workspace', <<"Workspace flush">>),
     flush_result(beamtalk_workspace_flush:flush()).
@@ -315,7 +319,7 @@ Called via `(Erlang beamtalk_workspace_interface_primitives) flush: filter`.
 `#{ #file => "..." }` (Symbol-keyed). Anything else surfaces a structured
 `#beamtalk_error{}`. Equivalent to `flush(Filter, false)`.
 """.
--spec flush(term()) -> map().
+-spec flush(term()) -> flush_result().
 flush(Filter) ->
     ok = beamtalk_capability:require('flush:', 'Workspace', <<"Workspace flush:">>),
     ok = check_flush_class(Filter),
@@ -331,7 +335,7 @@ confirmDestructive: confirmDestructive`, backing `Workspace flush: aClass
 confirmDestructive: true`. `ConfirmDestructive` must be a literal Boolean —
 never read from a workspace setting.
 """.
--spec flush(term(), term()) -> map().
+-spec flush(term(), term()) -> flush_result().
 flush(Filter, ConfirmDestructive) ->
     ok = beamtalk_capability:require(
         'flush:confirmDestructive:', 'Workspace', <<"Workspace flush:confirmDestructive:">>
@@ -342,7 +346,7 @@ flush(Filter, ConfirmDestructive) ->
 %% The `FlushResult` value for Beamtalk code. The flush answers its texts (paths, class
 %% names, reasons) as plain binaries, for the JSON of the REPL ops; here they are Strings
 %% (BT-6914).
--spec flush_result({ok, map()} | {error, #beamtalk_error{}}) -> map().
+-spec flush_result({ok, map()} | {error, #beamtalk_error{}}) -> flush_result().
 flush_result({ok, Summary}) -> beamtalk_primitive:deep_tag_strings(Summary);
 flush_result({error, Err}) -> beamtalk_error:raise(Err).
 
@@ -366,7 +370,7 @@ Called via `(Erlang beamtalk_workspace_interface_primitives)
 flushIncludingDestructive`, backing the unscoped `Workspace
 flushIncludingDestructive` bare-unary selector.
 """.
--spec flushIncludingDestructive() -> map().
+-spec flushIncludingDestructive() -> flush_result().
 flushIncludingDestructive() ->
     ok = beamtalk_capability:require(
         flushIncludingDestructive, 'Workspace', <<"Workspace flushIncludingDestructive">>
@@ -462,7 +466,7 @@ Returns the same `FlushResult` summary as `Workspace flush`. Equivalent to
 (`#'remove-class'`) is reported in `skipped`, not applied; see
 `changeLogFlushKinds/2`.
 """.
--spec changeLogFlushKinds(term()) -> map().
+-spec changeLogFlushKinds(term()) -> flush_result().
 changeLogFlushKinds(KindsSet) ->
     changeLogFlushKinds(KindsSet, false).
 
@@ -475,7 +479,7 @@ Called via `(Erlang beamtalk_workspace_interface_primitives) changeLogFlushKinds
 aSet confirmDestructive: confirmDestructive` from `ChangeLog>>flushKinds:confirmDestructive:`,
 backing `Workspace changes flushKinds: aSet confirmDestructive: true`.
 """.
--spec changeLogFlushKinds(term(), term()) -> map().
+-spec changeLogFlushKinds(term(), term()) -> flush_result().
 changeLogFlushKinds(KindsSet, ConfirmDestructive) ->
     %% Same flush machinery as `flush/0,1,2`, so the same refusal on a release
     %% node (ADR 0125 §1.5). `changeLogFlushKinds/1` delegates here.
