@@ -18,12 +18,9 @@ guard_test_() ->
     {setup, fun setup/0, fun teardown/1, fun({Builtin, Tmp}) ->
         [
             {"the list holds classes and protocols", fun() -> builtin_list(Builtin) end},
-            {"none is removed",
-                {timeout, 60, fun() -> refused_by(Builtin, fun remove_refused/1) end}},
-            {"none is renamed",
-                {timeout, 60, fun() -> refused_by(Builtin, fun rename_refused/1) end}},
-            {"none is moved",
-                {timeout, 60, fun() -> refused_by(Builtin, answers_refusal(fun move/1)) end}},
+            {"none is removed", fun() -> refused_by(Builtin, fun remove_refused/1) end},
+            {"none is renamed", fun() -> refused_by(Builtin, fun rename_refused/1) end},
+            {"none is moved", fun() -> refused_by(Builtin, answers_refusal(fun move/1)) end},
             {"no method is compiled", fun() ->
                 refused_by(Builtin, answers_refusal(fun compile/1))
             end},
