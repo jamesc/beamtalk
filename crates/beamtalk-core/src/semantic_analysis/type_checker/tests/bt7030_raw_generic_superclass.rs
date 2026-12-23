@@ -88,3 +88,49 @@ fn passed_and_fixed_type_arguments_are_checked() {
     assert_eq!(messages("Passed(String)", "x item abs").len(), 1);
     assert_eq!(messages("Fixed(String)", "x item size").len(), 1);
 }
+
+/// Only a generic class that extends a generic one without arguments is
+/// hinted at.
+#[test]
+fn generic_superclass_without_arguments_gets_a_hint() {
+    let hints = |class: &str| -> Vec<String> {
+        let source = format!(
+            "typed Object subclass: Base(R)\n\ntyped Object subclass: Two(A, B)\n\n{class}\n"
+        );
+        crate::semantic_analysis::analyse(&parse_ok(&source))
+            .diagnostics
+            .iter()
+            .filter(|d| d.message.contains("without type arguments"))
+            .map(|d| {
+                assert_eq!(d.severity, crate::source_analysis::Severity::Hint);
+                format!("{} / {}", d.message, d.hint.as_deref().unwrap_or(""))
+            })
+            .collect()
+    };
+    for (class, example) in [
+        ("Base subclass: Leaf(X)", "`Base(X) subclass: Leaf(X)`"),
+        (
+            "Two subclass: Leaf(B)",
+            "`Two(Object, B) subclass: Leaf(B)`",
+        ),
+        (
+            "Two subclass: Leaf(X)",
+            "`Two(X, Object) subclass: Leaf(X)`",
+        ),
+    ] {
+        let found = hints(class);
+        assert!(
+            found.len() == 1 && found[0].contains(example),
+            "{class}: {found:#?}"
+        );
+    }
+    for class in [
+        "Base subclass: Leaf",
+        "Base(X) subclass: Leaf(X)",
+        "Base(Integer) subclass: Leaf(X)",
+        "Object subclass: Leaf(X)",
+    ] {
+        let found = hints(class);
+        assert!(found.is_empty(), "{class}: {found:#?}");
+    }
+}
