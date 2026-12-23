@@ -493,9 +493,8 @@ which case `Argv` (the program arguments as a `List(String)`, i.e. a list of
 UTF-8 binaries) is passed as the single method argument; a unary entry (`run`)
 receives no arguments. `Subscriber` is the streaming output sink (the connecting
 client) — `Console` writes reach it via the captured group leader, mirroring the
-streaming `eval` path. Because the entry itself runs one process hop away in its
-class's gen_server, the capture process is also published as the *entry group
-leader* so that hop adopts it; see the inline note below.
+streaming `eval` path. The capture process is also published as the *entry group
+leader*, for the constructors the entry calls; see the inline note below.
 
 Returns the shared `eval_result()` shape (`{ok, …}` / `{error, …}` /
 `{script_exit, …}`) so the shell's existing `eval_result` handling applies
@@ -508,12 +507,12 @@ raised.
 ) -> eval_result().
 do_dispatch(ClassNameBin, SelectorBin, Argv, Subscriber, State) ->
     {CapturePid, _PrevGroupLeader} = CaptureRef = beamtalk_io_capture:start(Subscriber),
-    %% `beamtalk_io_capture:start/1` only redirects *this* worker's IO, but
-    %% the entry runs one hop away in its class's gen_server, which kept the
-    %% node's group leader from spawn — so its `Console` output went to the
-    %% detached node's stdout and the client saw nothing. Publishing the
-    %% capture process as the entry group leader makes the class gen_server
-    %% adopt it for the duration of the call
+    %% `beamtalk_io_capture:start/1` only redirects *this* worker's IO. The
+    %% entry runs here, but a constructor it calls can run in its class's
+    %% constructor owner, which keeps the node's group leader — so its
+    %% `Console` output would go to the detached node's stdout and the client
+    %% would see nothing. Publishing the capture process as the entry group
+    %% leader makes the owner adopt it for the duration of the call
     %% (`beamtalk_class_session:seed_session_context_from/1`), giving
     %% `--connect` the same "the program's output is my output" contract run
     %% mode gets for free from the node's own stdout. Scoped to this
@@ -576,7 +575,7 @@ resolve_entry_receiver(ClassNameBin) ->
             error
     end.
 
-%% Send a resolved entry class-side through the class's gen_server.
+%% Send a resolved entry class-side; the method runs in this process.
 -spec send_entry(entry_receiver(), atom(), list()) -> term().
 send_entry({class, ClassPid}, Selector, Args) ->
     beamtalk_class_dispatch:class_send(ClassPid, Selector, Args).
