@@ -57,6 +57,17 @@ rows() ->
         {'bt@stdlib@digest', 'class_md5:', beamtalk_digest, md5, 'Digest', 'md5:', class, [
             [<<"abc">>], [Tagged]
         ]},
+        {'bt@stdlib@file', 'class_parentDirectory:', beamtalk_file, parentDirectory, 'File',
+            'parentDirectory:', class, [
+                [<<"/a/b.txt">>], [42], [Tagged]
+            ]},
+        {'bt@stdlib@file', 'class_fileName:', beamtalk_file, fileName, 'File', 'fileName:', class, [
+                [<<"/a/b.txt">>], [42], [Tagged]
+            ]},
+        {'bt@stdlib@file', 'class_extension:', beamtalk_file, extension, 'File', 'extension:',
+            class, [
+                [<<"/a/b.txt">>], [42], [Tagged]
+            ]},
         {'bt@stdlib@file', 'class_exists:', beamtalk_file, exists, 'File', 'exists:', class, [
             [<<"no_such_file_bt4765">>], [42], [Tagged]
         ]},
