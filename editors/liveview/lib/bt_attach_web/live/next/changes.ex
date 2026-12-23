@@ -1,0 +1,266 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule BtAttachWeb.Live.Next.Changes do
+  @moduledoc """
+  The Changes view of `/next` (ADR 0169 Decision 1): what runs but is not on
+  disk yet, saving it, and committing what was saved.
+
+  There is no undo here yet: ADR 0169 Phase 1 waits for BT-6898, and for a
+  redefined class for BT-6905.
+  """
+
+  import Phoenix.Component, only: [assign: 2, assign: 3, update: 3]
+
+  alias BtAttach.Facade
+  alias BtAttach.Workspace
+  alias BtAttachWeb.Live.Next.Code
+  alias BtAttachWeb.Live.Next.Paths
+  alias BtAttachWeb.Live.Next.SourceLines
+  alias BtAttachWeb.Live.RequestContext
+  alias BtAttachWeb.Live.UnifiedDiff
+
+  # Changes that delete or move files: saving everything skips them, and each
+  # one is saved on its own after a question (ADR 0113, ADR 0114).
+  @confirmed %{
+    "remove-class" => "Delete its file",
+    "rename-class" => "Rename it on disk",
+    "rename-method" => "Rename it on disk"
+  }
+
+  def init_assigns do
+    %{
+      changes: [],
+      changes_cut: false,
+      changes_error: nil,
+      closed_changes: MapSet.new(),
+      saved: nil,
+      save_error: nil,
+      git: nil,
+      commit_message: "",
+      commit_error: nil,
+      committed: nil
+    }
+  end
+
+  # ── What is not on disk ─────────────────────────────────────────────────────
+
+  def load(socket) do
+    case Facade.dispatch(:changes, %{}, RequestContext.build(socket)) do
+      {:ok, rows, cut} when is_list(rows) ->
+        assign(socket,
+          changes: rows |> Enum.map(&change/1) |> with_applied(),
+          changes_cut: cut == true,
+          changes_error: nil
+        )
+
+      other ->
+        assign(socket, changes_error: Code.error_text(other))
+    end
+  end
+
+  defp change(row) do
+    method? = row.selector != "(class)"
+    side = Map.get(row, :side) || "instance"
+
+    %{
+      key: Enum.join([row.class, side, row.selector], " "),
+      class: row.class,
+      selector: if(method?, do: row.selector),
+      name: name(row, method?),
+      what: what(row.kind),
+      by: if(row.author_kind == "agent", do: "Agent", else: "You"),
+      to: open_path(row, method?, side),
+      lines: diff_lines(row.diff),
+      confirm: Map.get(@confirmed, row.kind),
+      savable: row.flushable
+    }
+  end
+
+  # What confirming a change applies: a method's rename with everything else that
+  # waits under that name, because the workspace saves both sides of the class; a
+  # class's change with every other one of that class, because the workspace saves a
+  # class as a whole. What was edited in a class that goes is not saved.
+  defp with_applied(changes) do
+    for change <- changes do
+      applied =
+        if change.selector,
+          do:
+            Enum.filter(changes, &(&1.class == change.class and &1.selector == change.selector)),
+          else: saved_with(changes, change)
+
+      Map.put(change, :applies, applied |> Enum.map(& &1.name) |> Enum.uniq())
+    end
+  end
+
+  defp saved_with(changes, change) do
+    [
+      change
+      | Enum.filter(
+          changes,
+          &(&1.class == change.class and
+              (&1.confirm != nil or (&1.savable and change.what != "Class removed")))
+        )
+    ]
+  end
+
+  defp name(%{class: class, side: "class", selector: selector}, true),
+    do: "#{class} class » #{selector}"
+
+  defp name(%{class: class, selector: selector}, true), do: "#{class} » #{selector}"
+  defp name(%{class: class}, false), do: class
+
+  defp what("new-class"), do: "New class"
+  defp what("remove-class"), do: "Class removed"
+  defp what("remove-method"), do: "Method removed"
+  defp what("rename-" <> _), do: "Renamed"
+  defp what(_kind), do: nil
+
+  defp open_path(%{kind: "remove-class"}, _method?, _side), do: nil
+  defp open_path(%{kind: "remove-method", class: class}, _method?, _side), do: Paths.class(class)
+  defp open_path(row, true, side), do: Paths.method(row.class, side, row.selector)
+  defp open_path(row, false, _side), do: Paths.class(row.class)
+
+  @doc """
+  A unified diff as lines for `Next.Components.diff/1`, without its file headers.
+  """
+  def diff_lines(diff) do
+    for %{kind: kind, marker: marker, content: text} <- UnifiedDiff.parse(diff), kind != :meta do
+      # The workspace writes a marker and a space in front of every line.
+      text = String.replace_prefix(text, " ", "")
+      %{kind: kind, marker: marker, text: text, indent: SourceLines.indent(text)}
+    end
+  end
+
+  def toggle(socket, key) do
+    update(socket, :closed_changes, fn closed ->
+      if MapSet.member?(closed, key),
+        do: MapSet.delete(closed, key),
+        else: MapSet.put(closed, key)
+    end)
+  end
+
+  # ── Saving ──────────────────────────────────────────────────────────────────
+
+  @doc "Write every change to disk, except the ones that ask first."
+  def save(socket), do: flush(socket, %{})
+
+  @doc "Write one change that deletes or renames on disk."
+  def save_confirmed(socket, key) do
+    case Enum.find(socket.assigns.changes, &(&1.key == key and &1.confirm != nil)) do
+      %{class: class, selector: nil} ->
+        flush(socket, %{class: class, confirm_destructive: true})
+
+      %{class: class, selector: selector} ->
+        flush(socket, %{class: class, selector: selector, confirm_destructive: true})
+
+      nil ->
+        socket
+    end
+  end
+
+  defp flush(socket, params) do
+    case Facade.dispatch(:flush, params, RequestContext.build(socket)) do
+      {:ok, summary} ->
+        socket
+        |> assign(
+          saved: saved_text(summary),
+          save_error: Workspace.format_flush_conflicts(summary)
+        )
+        |> assign(committed: nil)
+        |> load()
+        |> load_git()
+
+      other ->
+        assign(socket, saved: nil, save_error: Code.error_text(other))
+    end
+  end
+
+  # Files, not changes: the workspace also counts edits that a later one replaced.
+  defp saved_text(summary) do
+    written =
+      case length(List.wrap(summary["files"] || summary[:files])) do
+        0 -> "Nothing was written."
+        files -> "Saved. #{count(files, "file")} written."
+      end
+
+    # A class that moved and could not be loaded as its file now says.
+    warnings = List.wrap(summary["warnings"] || summary[:warnings])
+    Enum.join([written | Enum.map(warnings, &"Warning: #{&1}")], " ")
+  end
+
+  def count(1, word), do: "1 #{word}"
+  def count(n, word), do: "#{n} #{word}s"
+
+  # ── Committing ──────────────────────────────────────────────────────────────
+
+  @doc """
+  Read what Git sees. Outside a repository (or without Git) `git` is
+  `{:none, reason}` and the page offers no commit.
+  """
+  def load_git(socket) do
+    git =
+      case Facade.dispatch(:git_status, %{}, RequestContext.build(socket)) do
+        {:ok, %{files: files} = status} ->
+          rows =
+            for %{path: path, index: index, worktree: worktree} <- files, index != :ignored do
+              staged = index not in [:unmodified, :untracked, nil]
+              %{path: path, in: staged, more: staged and worktree not in [:unmodified, nil]}
+            end
+
+          %{branch: status.branch, files: rows, cut: Map.get(status, :truncated) == true}
+
+        other ->
+          {:none, Code.error_text(other)}
+      end
+
+    assign(socket, :git, git)
+  end
+
+  @doc "Put `path` into the next commit, or take it out."
+  def toggle_file(%{assigns: %{git: %{files: files}}} = socket, path) do
+    ctx = RequestContext.build(socket)
+
+    case Enum.find(files, &(&1.path == path)) do
+      nil -> socket
+      %{in: true, more: false} -> git(socket, Facade.dispatch(:git_unstage, %{path: path}, ctx))
+      _ -> git(socket, Facade.dispatch(:git_stage, %{path: path}, ctx))
+    end
+  end
+
+  def toggle_file(socket, _path), do: socket
+
+  def commit(socket, message) do
+    message = String.trim(message)
+    socket = assign(socket, :commit_message, message)
+
+    cond do
+      message == "" ->
+        assign(socket, :commit_error, "Say what changed first.")
+
+      not match?(%{files: _}, socket.assigns.git) or
+          not Enum.any?(socket.assigns.git.files, & &1.in) ->
+        assign(socket, :commit_error, "Tick the files to commit first.")
+
+      true ->
+        in_commit = Enum.count(socket.assigns.git.files, & &1.in)
+        ctx = RequestContext.build(socket)
+        socket = git(socket, Facade.dispatch(:git_commit, %{message: message}, ctx))
+
+        if socket.assigns.commit_error,
+          do: socket,
+          else:
+            assign(socket,
+              commit_message: "",
+              committed: "Committed #{count(in_commit, "file")}."
+            )
+    end
+  end
+
+  defp git(socket, reply) do
+    case reply do
+      {:ok, _} -> socket |> assign(commit_error: nil, committed: nil) |> load_git()
+      other -> assign(socket, commit_error: Code.error_text(other), committed: nil)
+    end
+  end
+end

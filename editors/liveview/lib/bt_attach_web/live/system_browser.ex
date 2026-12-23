@@ -1382,7 +1382,8 @@ defmodule BtAttachWeb.Live.SystemBrowser do
   # `implementors` nav-query, whose `binary_to_existing_atom` guard turns an
   # unknown selector into an empty result set, so a wrong guess is a graceful
   # "no definition", never a crash.
-  defp goto_selector(socket, token, context) do
+  @doc false
+  def goto_selector(socket, token, context) do
     cond do
       token == "" ->
         nil

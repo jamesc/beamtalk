@@ -24,8 +24,17 @@ defmodule BtAttachWeb.SessionProbe do
 
   @log __MODULE__.Log
 
-  @doc "Start the per-test session log. Call in `setup`; it dies with the test."
-  def start_link, do: Agent.start_link(fn -> [] end, name: @log)
+  @doc """
+  Start the per-test session log. Call in `setup`. ExUnit stops it, and waits
+  until it is gone, before the next test starts: a log that was only linked to the
+  test could still hold the name when the next `setup` ran.
+  """
+  def start_link do
+    ExUnit.Callbacks.start_supervised(%{
+      id: @log,
+      start: {Agent, :start_link, [fn -> [] end, [name: @log]]}
+    })
+  end
 
   @doc """
   Record one `start_session/2` request and answer with a fake session pid that

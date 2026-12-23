@@ -1,0 +1,28 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule BtAttachWeb.Live.Next.Paths do
+  @moduledoc """
+  The address of every place in `/next`. A selector or an object key can hold
+  any character (`/`, `+`, a space), so each part is encoded whole.
+  """
+
+  @root "/next"
+
+  def code, do: @root
+  def class(class), do: join(["code", class])
+  def method(class, side, selector), do: join(["code", class, side, selector])
+  def uses(selector), do: join(["uses", selector])
+  def objects, do: join(["objects"])
+  def object(path) when is_list(path), do: join(["objects" | path])
+  def processes, do: join(["processes"])
+  def transcript, do: join(["transcript"])
+  def changes, do: join(["changes"])
+
+  defp join(parts),
+    do:
+      Enum.join(
+        [@root | Enum.map(parts, &URI.encode(&1, fn c -> URI.char_unreserved?(c) end))],
+        "/"
+      )
+end
