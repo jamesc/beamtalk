@@ -116,9 +116,21 @@ A class object becomes `{'$beamtalk_class', Name}` and a metaclass object `{'$be
 | Class removed | a send raises `class_not_found` (structured, as a dead class does today) |
 | Removed, then a new `Foo` defined | `==` to the new `Foo`; a send goes to the new class |
 
-**Confirmed by the owner (2026-12-23):** after `Foo renameTo: #Bar`, `Foo` fails right away. A send to the old name raises `class_not_found`, for the word `Foo` in code and for a held class object alike, because the two are the same term. A send that had found the class before the rename is on its way to it and is answered. The error says that `Foo` was renamed to `Bar` while the rename record knows it. The runtime functions behind reads and edits (`beamtalk_class_object:current_name/1`, BT-6479) still follow the record; a message to the old name fails before it reaches them. BT-6713 looks at the places where a user can still see that.
+**Confirmed by the owner (2026-12-23):** after `Foo renameTo: #Bar`, `Foo` fails right away. A send to the old name raises `class_not_found`, for the word `Foo` in code and for a held class object alike, because the two are the same term. A send that had found the class before the rename is on its way to it and is answered. The error says that `Foo` was renamed to `Bar` while the rename record knows it. The runtime functions behind reads and edits (`beamtalk_class_object:current_name/1`, BT-6479) still follow the record; a message to the old name fails before it reaches them. A class given as an argument (`x isKindOf: Foo`, `Bar inheritsFrom: Foo`, `supervisor which: Foo`, `announcer when: Foo do: […]`, an FFI argument) fails the same way since BT-6713; before, some of these followed the record and some answered `false`. The record is still followed by a read that was under way when the class was renamed, and by the tools that edit classes.
 
-**What the runtime half costs until the process is gone (BT-6712, measured 2026-12-23).** The class object no longer brings the pid, so a send to a class in a variable looks the process up by name: `bench-dispatch` row c5 goes from 239.5 to 294.2 ns (reductions 27.1 to 30.0), and `bench-vs-elixir` row 3e from 25 to 31.1 reductions. BT-6713 removes the cost in 3e, and BT-6714, with the process, the one in c5. The stage 2 gate (BT-6715) checks that both are back at or below the first figure.
+**What the runtime half costs until the process is gone (BT-6712, measured 2026-12-23).** The class object no longer brings the pid, so a send to a class in a variable looks the process up by name: `bench-dispatch` row c5 goes from 239.5 to 294.2 ns (reductions 27.1 to 30.0), and `bench-vs-elixir` row 3e from 25 to 31.1 reductions. BT-6714 removes both, with the process. The stage 2 gate (BT-6715) checks that both are back at or below the first figure.
+
+**What the codegen half gives (BT-6713, measured 2026-12-23).** `bench-vs-elixir`, before and after, medians of three alternating runs, net of the loop:
+
+| Row | Before | After |
+|---|---|---|
+| 14b class reference | 27.3 ns, 1 reduction | 0.2 ns, 0 reductions |
+| 3e inherited class method | 558 ns, 31.1 reductions, 41 words | 392 ns, 32.0 reductions, 37 words |
+| 3a sealed class method | 21.6 ns, 3 reductions | 22.1 ns, 3 reductions |
+| 3d class in a variable | 452 ns, 30 reductions | 428 ns, 30 reductions |
+| 12b `isKindOf:` | 238 ns, 14.1 reductions | 219 ns, 14.1 reductions |
+
+Row 3e does not get its 25 reductions back here, as this ADR first expected: the send hands the runtime the name and saves the look-up from pid to name, and what is left is there because the class has a process (the registered name, its `whereis`, `is_process_alive`). Codegen still emits a `whereis` where it asks whether a class is there: a class name typed at the REPL prompt, the filter of `on:do:`, the inline `isKindOf:` tests and `class` of a typed receiver. Those move to the class row in BT-6714.
 
 - **A class reference is a literal.** Codegen emits `{'$beamtalk_class', 'Foo'}` in place of today's `persistent_term` read (`class_send.rs`, `util.rs`), so row 14b becomes a literal, like Elixir's module name. This is the read-free class send ADR 0166 records as parked (BT-5268, 19-32 ns to 9 ns on class-method sends): it was parked because a name-carrying reference broke pid-based identity, which this decision removes.
 - **Equality and hashing are structural**, so they are the name. Raw-term paths (FFI, `erpc` results, raw messages) carry the name, which means the same thing on every node, so the BT-5274 patch-up (`local_class_pid/3`, `ensure_local_class_object`) is deleted. The wire terms `{'$beamtalk_class_ref', Name}` and `{'$beamtalk_metaclass_ref', Name}` do not change.
