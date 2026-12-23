@@ -136,9 +136,7 @@ TestCase subclass: UserDefinedIntrinsicSelectorTest
 
   testOperatorInALoopWritesTheSendersState =>
     r := Bt6946Callback new
-    self
-      assert: (Bt6946OpsActor spawn loopThroughArrow: r)
-      equals: #(#turn, #turn, 2)
+    self assert: (Bt6946OpsActor spawn loopThroughArrow: r) equals: #(#turn, #turn, 2)
 
   // --- a class without the method ---
   testReceiverWithoutTheMethod =>

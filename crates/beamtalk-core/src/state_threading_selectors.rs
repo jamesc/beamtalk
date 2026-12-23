@@ -797,7 +797,7 @@ pub fn binary_is_always_sent(receiver: &Expression, op: &str) -> bool {
     use crate::semantic_analysis::number_coercion::OperatorFamily;
     match structural_binary(op) {
         Some(StructuralBinary::MethodLookup) => {
-            !matches!(receiver.unwrap_parens(), Expression::ClassReference { .. })
+            !matches!(receiver, Expression::ClassReference { .. })
         }
         Some(_) => false,
         None => OperatorFamily::of(op).is_none(),
