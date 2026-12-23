@@ -29,8 +29,8 @@ type, because message arguments are arbitrary runtime terms: `c addAll:
 | `Object`-kind instance without `handleScope:` (`Unknown`) | passed as a raw term, unwalked |
 | `#beamtalk_error{}` / Exception | passed as a raw term (runtime-owned shape, BT-3528) |
 | actor `#beamtalk_object{}` | kept; a local `{registered, Name}` ref is node-qualified to `{registered, Name, node()}` |
-| **class object** `{'\$beamtalk_class', Name, Pid}` | rewritten to `{'\$beamtalk_class_ref', Name}`, resolved on the *receiving* node's class registry on decode |
-| **metaclass object** `{'\$beamtalk_metaclass', Name, Pid}` | rewritten to `{'\$beamtalk_metaclass_ref', Name}`, resolved to the *receiving* node's metaclass of that name on decode (ADR 0158 D2; a peer from before BT-5939 is not supported) |
+| **class object** `{'\$beamtalk_class', Name}` | rewritten to `{'\$beamtalk_class_ref', Name}`, resolved on the *receiving* node's class registry on decode |
+| **metaclass object** `{'\$beamtalk_metaclass', Name}` | rewritten to `{'\$beamtalk_metaclass_ref', Name}`, resolved to the *receiving* node's metaclass of that name on decode (ADR 0158 D2; a peer from before BT-5939 is not supported) |
 | NLR tuple (`?IS_NLR`) | `Value` slot walked; `Token`/`State` passed raw |
 | fun (block), pid, port, ref, other | raw term |
 
@@ -78,9 +78,6 @@ ADR 0126 §5.1 calls out explicitly (a *builtin* collection's contents, and a
 -export([
     encode/1,
     decode/1,
-    localise_class_object/1,
-    ensure_local_class_object/1,
-    ensure_local_class_object/2,
     wire_version_unsupported_error/4
 ]).
 
@@ -111,58 +108,6 @@ node.
 -spec decode(term()) -> {ok, term()} | {error, #beamtalk_error{}}.
 decode(Term) ->
     decode_at(Term, [], 0).
-
--doc """
-Normalise a class object that reached this node **without** crossing the wire
-(BT-5274): a raw FFI result, an `rpc`/`erpc` result, or a raw message, any of
-which can carry a peer's class pid. A class object whose pid is on another
-node is resolved by name on **this** node, exactly as `decode/1` resolves a
-`{'\$beamtalk_class_ref', ClassName}` (ADR 0126 §5.1/§5.5: a class object that
-crosses a node is the receiving node's class of the same name, never a
-reference into a peer's class process). The name is in the object's own tuple
-(`beamtalk_class_object:name/1`), so nothing asks the peer.
-
-Answers `{ok, Term}` unchanged for anything else: a local class object, an
-actor reference (an actor on another node is a legitimate remote ref), or any
-other term. Answers `{error, #beamtalk_error{kind = class_not_found}}` when the
-class is not registered here, the same error `decode/1` gives. Shallow: it
-looks at `Term` itself, not inside it (see `beamtalk_message_dispatch` for the
-send-time normalisation that covers a nested ref).
-""".
--spec localise_class_object(term()) -> {ok, term()} | {error, #beamtalk_error{}}.
-localise_class_object({Tag, Name, Pid}) when
-    (Tag =:= ?BT_CLASS_OBJECT_TAG orelse Tag =:= ?BT_METACLASS_OBJECT_TAG),
-    is_pid(Pid),
-    node(Pid) =/= node()
-->
-    case Tag of
-        ?BT_CLASS_OBJECT_TAG -> decode_class_ref(Name);
-        ?BT_METACLASS_OBJECT_TAG -> decode_metaclass_ref(Name)
-    end;
-localise_class_object(Term) ->
-    {ok, Term}.
-
--doc """
-`localise_class_object/1` for a caller that wants the value: answers the
-(possibly resolved) term, or raises the `class_not_found` error.
-""".
--spec ensure_local_class_object(term()) -> term().
-ensure_local_class_object(Term) ->
-    case localise_class_object(Term) of
-        {ok, Local} -> Local;
-        {error, Error} -> beamtalk_error:raise(Error)
-    end.
-
--doc """
-`ensure_local_class_object/1` for a send of `Selector`: the `class_not_found`
-error names the selector, as every other failed send does.
-""".
--spec ensure_local_class_object(term(), atom()) -> term().
-ensure_local_class_object(Term, Selector) ->
-    case localise_class_object(Term) of
-        {ok, Local} -> Local;
-        {error, Error} -> beamtalk_error:raise(beamtalk_error:with_selector(Error, Selector))
-    end.
 
 -doc """
 Construct `#beamtalk_error{kind = wire_version_unsupported}` for a
@@ -356,15 +301,15 @@ encode_classified_instance(Class, Map, Path, _Depth) ->
     beamtalk_class_object:class_object() | beamtalk_class_object:metaclass_object()
 ) ->
     {ok, {?BT_CLASS_REF_TAG | ?BT_METACLASS_REF_TAG, atom()}}.
-encode_class_object({?BT_CLASS_OBJECT_TAG, Name, _Pid}) ->
+encode_class_object(Class) when ?IS_CLASS_OBJECT(Class) ->
     %% Class object: rewritten to a by-name reference, resolved on the receiving
     %% node's own class registry on decode (ADR 0126 §5.1/§5.5): a class object
     %% that crosses a node is that node's class of the same name, never a remote
-    %% class process. The name is in the tuple, so nothing asks the pid.
-    {ok, {?BT_CLASS_REF_TAG, Name}};
-encode_class_object({?BT_METACLASS_OBJECT_TAG, Name, _Pid}) ->
+    %% class process.
+    {ok, {?BT_CLASS_REF_TAG, beamtalk_class_object:name(Class)}};
+encode_class_object(Meta) when ?IS_METACLASS_OBJECT(Meta) ->
     %% Metaclass object: the same, as a metaclass reference (ADR 0158 D2).
-    {ok, {?BT_METACLASS_REF_TAG, Name}}.
+    {ok, {?BT_METACLASS_REF_TAG, beamtalk_class_object:name(Meta)}}.
 
 -spec encode_beamtalk_object(#beamtalk_object{}) -> {ok, term()}.
 encode_beamtalk_object(#beamtalk_object{pid = Pid} = Obj) ->
@@ -573,7 +518,7 @@ not_serialisable_error(Class, Path) ->
     PathBin = format_path(Path),
     Hint = unicode:characters_to_binary(
         io_lib:format(
-            "~s at ~s is a node-scoped handle (HandleScoped) — not serialisable across a node boundary",
+            "~ts at ~ts is a node-scoped handle (HandleScoped) — not serialisable across a node boundary",
             [Class, PathBin]
         )
     ),
@@ -589,7 +534,7 @@ not_serialisable_error(Class, Path) ->
 depth_exceeded_error(Path) ->
     PathBin = format_path(Path),
     Hint = unicode:characters_to_binary(
-        io_lib:format("wire walk exceeded the recursion depth limit at ~s", [PathBin])
+        io_lib:format("wire walk exceeded the recursion depth limit at ~ts", [PathBin])
     ),
     beamtalk_error:with_hint(beamtalk_error:new(not_serialisable, 'Object'), Hint).
 
@@ -599,7 +544,7 @@ class_ref_not_found_error(ClassName) ->
         beamtalk_error:new(class_not_found, ClassName),
         unicode:characters_to_binary(
             io_lib:format(
-                "class '~s' is not registered on this node — a class object rewritten "
+                "class '~ts' is not registered on this node — a class object rewritten "
                 "on the sending node resolves by name on the receiver",
                 [ClassName]
             )
@@ -612,11 +557,11 @@ class_ref_not_found_error(ClassName) ->
 -spec format_path([term()]) -> binary().
 format_path(RevPath) ->
     Segments = lists:reverse(RevPath),
-    iolist_to_binary(["<value>" | [format_segment(S) || S <- Segments]]).
+    beamtalk_error:chars_to_binary(["<value>" | [format_segment(S) || S <- Segments]]).
 
 -spec format_segment(term()) -> iolist().
 format_segment({field, Field}) when is_atom(Field) ->
-    io_lib:format(".~s", [Field]);
+    io_lib:format(".~ts", [Field]);
 format_segment({index, Index}) when is_integer(Index) ->
     io_lib:format("[~p]", [Index]);
 format_segment({key, Key}) ->

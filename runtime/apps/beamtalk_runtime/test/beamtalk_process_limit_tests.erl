@@ -25,6 +25,8 @@ visible peer (`connected/1`), with this node as the other end of its connection.
 %% Called on the peer.
 -export([
     promotion/0,
+    caches_resume/0,
+    class_on_load/0,
     class_process/0,
     constructor_owner/0,
     child_start/0,
@@ -40,12 +42,15 @@ visible peer (`connected/1`), with this node as the other end of its connection.
     future_callback/0,
     name_conflict/0,
     owned_handles/0,
+    hot_reload/0,
     class_load/1,
     connect_checks/1,
     peer_reload/1,
     monitor_restart/1,
     off_sender/1,
     remote_actor/0,
+    keep_full/0,
+    class_version_1/0,
     init/1,
     start_worker/0
 ]).
@@ -81,6 +86,20 @@ process_limit_test_() ->
                             )
                         end}
                      || {Title, Test} <- connected()
+                    ] ++
+                    [
+                        {"a check of a full peer is made when the peer has room", fun() ->
+                            full_peer_on_connect(VisibleNode)
+                        end},
+                        {"a reload's check of a full peer is made when it has room", fun() ->
+                            full_peer_on_reload(VisibleNode)
+                        end}
+                    ] ++
+                    [
+                        {"asking a full peer for " ++ Title, fun() ->
+                            full_peer_answer(VisibleNode, Ask, Kind)
+                        end}
+                     || {Title, Kind, Ask} <- requests()
                     ]
             end}}.
 
@@ -88,6 +107,8 @@ process_limit_test_() ->
 alone() ->
     [
         {"a cache hit answers, and keys are promoted again afterwards", promotion},
+        {"a pause of the caches ends", caches_resume},
+        {"a class that is loaded is refused, and can be loaded later", class_on_load},
         {"a class process that needs a helper answers an error and lives on", class_process},
         {"a constructor whose owner cannot start says that it did not run", constructor_owner},
         {"child_start_failed names the limit in its details", child_start},
@@ -102,7 +123,8 @@ alone() ->
         {"an async send that cannot be watched is not sent", async_send},
         {"a settled future runs a late callback when there is room", future_callback},
         {"the loser of a global name conflict is stopped", name_conflict},
-        {"a dead owner's file handles are closed when there is room", owned_handles}
+        {"a dead owner's file handles are closed when there is room", owned_handles},
+        {"a reload without room for its workers leaves no actor suspended", hot_reload}
     ].
 
 %% On the visible peer. In this order: each starts from the skew the one before it left.
@@ -140,6 +162,57 @@ await_promoted(Key, Fetch) ->
         value = Fetch(Key),
         persistent_term:get({beamtalk_class_derived_cache, warm, Key}, undefined) =/= undefined
     end).
+
+%% A class load pauses the caches, and nobody would end the pause later (BT-6956).
+caches_resume() ->
+    Resume = fun(ok) -> outcome(fun(ok) -> beamtalk_class_derived_cache:resume() end, ok) end,
+    {ok, Outcome} = at_limit(0, fun beamtalk_class_derived_cache:pause/0, Resume),
+    ?assertEqual(ok, Outcome()),
+    ?assertNot(beamtalk_class_derived_cache:is_paused()),
+    ?assert(is_integer(beamtalk_class_derived_cache:generation())),
+    ok.
+
+%% There is room for the process that runs the `-on_load`, and not for the one that watches it.
+class_on_load() ->
+    Setup = fun() ->
+        Name = beamtalk_test_unique:atom("Bt6956Limit"),
+        Mod = beamtalk_test_unique:atom("bt6956_limit"),
+        {Mod, Beam} = beamtalk_test_module:compile(
+            io_lib:format(
+                "-module(~p).\n"
+                "-on_load(register_class/0).\n"
+                "-export([register_class/0]).\n"
+                "register_class() ->\n"
+                "    Answer = beamtalk_class_builder:register(#{className => ~p,\n"
+                "        superclassRef => none, moduleName => ~p,\n"
+                "        fieldSpecs => #{}, methodSpecs => #{}}),\n"
+                "    ~p ! {~p, Answer},\n"
+                "    ok.\n",
+                [Mod, Name, Mod, ?MODULE, Name]
+            )
+        ),
+        {Name, Mod, Beam}
+    end,
+    Load = fun({Name, Mod, Beam}) ->
+        {module, Mod} = code:load_binary(Mod, "", Beam),
+        receive
+            {Name, Answer} -> Answer
+        after 1000 -> error(not_registered)
+        end
+    end,
+    true = register(?MODULE, self()),
+    {{Name, Mod, _} = Class, Refused} = at_limit(1, Setup, Load),
+    ?assertMatch(
+        {error, #beamtalk_error{
+            kind = resource_error, class = Name, details = #{reason := system_limit}
+        }},
+        Refused
+    ),
+    ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
+    ?assertNot(beamtalk_class_derived_cache:is_paused()),
+    true = code:delete(Mod),
+    ?assertMatch({ok, _}, Load(Class)),
+    ok.
 
 class_process() ->
     %% A class whose module is not loaded: each request waits for the load in a helper.
@@ -499,6 +572,169 @@ off_sender(Other) ->
     true = exit(Actor, kill),
     ok.
 
+%% BT-6962. These run on this node, and it is the peer that is full. The tests above leave
+%% the peer with version 2 of the cart; this node has version 1.
+full_peer_on_connect(Peer) ->
+    Test = self(),
+    {ok, Sub} = beamtalk_announcements:subscribe(
+        'NodeVersionSkew', Test, fun(Event) -> Test ! {version_skew, Event} end, false
+    ),
+    try
+        %% The shape check and the version check.
+        while_full(Peer, 2, fun() ->
+            beamtalk_node_monitor ! {nodeup, Peer, []},
+            %% A new connection's entry holds no result yet.
+            ?assertEqual(0, beamtalk_node_monitor:skew_count(Peer))
+        end),
+        ok = await_skew(Peer, 1),
+        %% Full is not old: both nodes run the same version.
+        receive
+            {version_skew, Event} -> error({unexpected, Event})
+        after 0 -> ok
+        end
+    after
+        beamtalk_announcements:unsubscribe(Sub)
+    end.
+
+full_peer_on_reload(Peer) ->
+    ok = await_skew(Peer, 1),
+    %% Not announced, so only the check of this node's reload can find it.
+    ok = erpc:call(Peer, ?MODULE, class_version_1, []),
+    while_full(Peer, 1, fun() ->
+        beamtalk_announcements:system_announce('ClassLoaded', #{className => ?CART})
+    end),
+    await_skew(Peer, 0).
+
+%% BT-6969: every request that needs a process on the peer: `{Title, Kind, Ask}`.
+requests() ->
+    Node = fun(Peer) -> #{?BT_CLASS_TAG_KEY => 'Node', name => Peer} end,
+    Ref = fun(Peer) -> {registered, bt6969_no_such_name, Peer} end,
+    Raised = fun(Fun) -> result(beamtalk_result:tryDo(Fun)) end,
+    Supervisor = fun(Pid) -> {beamtalk_supervisor, 'Supervisor', supervisor, Pid} end,
+    [
+        {"its shape manifest", resource_error, fun(Peer, _) ->
+            result(beamtalk_node:shapeManifest(Node(Peer)))
+        end},
+        {"its actors", resource_error, fun(Peer, _) ->
+            result(beamtalk_node:actors(Node(Peer)))
+        end},
+        {"its supervision tree", resource_error, fun(Peer, _) ->
+            beamtalk_process_navigation:on(Node(Peer))
+        end},
+        {"a named actor", resource_error, fun(Peer, _) ->
+            beamtalk_actor_remote:remote_named(Peer, 'Actor', bt6969_no_such_name)
+        end},
+        {"its named actors", resource_error, fun(Peer, _) ->
+            beamtalk_actor_remote:remote_all_registered(Peer)
+        end},
+        {"the actor behind a name", resource_error, fun(Peer, _) ->
+            beamtalk_actor_send:resolve_proxy_or_error(Ref(Peer), increment)
+        end},
+        {"an unregistration", resource_error, fun(Peer, _) ->
+            Raised(fun() ->
+                beamtalk_actor_ffi:unregister(#beamtalk_object{
+                    class = 'Actor', class_mod = beamtalk_actor, pid = Ref(Peer)
+                })
+            end)
+        end},
+        {"the liveness of a pid", resource_error, fun(_, Pid) ->
+            beamtalk_pid:ask_alive(Pid, 'Pid', isAlive)
+        end},
+        {"the liveness of a supervisor", resource_error, fun(_, Pid) ->
+            Raised(fun() -> beamtalk_supervisor:isAlive(Supervisor(Pid)) end)
+        end},
+        {"a supervisor's args", resource_error, fun(_, Pid) ->
+            beamtalk_supervisor:args(Supervisor(Pid))
+        end},
+        %% The kind of any failed spawn.
+        {"a new actor", instantiation_error, fun(Peer, _) ->
+            beamtalk_actor_remote:remote_spawn(Peer, 'Bt6969NoSuchClass', undefined, 'spawnOn:')
+        end}
+    ].
+
+result(#{isOk := false, errReason := #{error := Error}}) -> {error, Error};
+result(#{isOk := true}) -> {ok, answered}.
+
+full_peer_answer(Peer, Ask, Kind) ->
+    Pid = erpc:call(Peer, erlang, whereis, [init]),
+    Error = while_kept_full(Peer, fun() -> refusal(fun() -> Ask(Peer, Pid) end) end),
+    ?assertMatch(#beamtalk_error{kind = Kind, details = #{reason := system_limit}}, Error),
+    _ = Kind =:= resource_error andalso ?assertMatch(#{node := Peer}, Error#beamtalk_error.details),
+    ok.
+
+%% The peer has room for a moment when one of its processes ends, and answers: there is no
+%% such name or class. Ask again then.
+refusal(Ask) ->
+    Answer = Ask(),
+    case Answer of
+        {error, #beamtalk_error{kind = Kind} = Error} ->
+            case lists:member(Kind, [class_not_found, name_not_registered, no_such_process]) of
+                true -> refusal(Ask);
+                false -> Error
+            end;
+        {ok, _} ->
+            refusal(Ask)
+    end.
+
+class_version_1() ->
+    cart_version(1).
+
+%% Run `Fun` while `Peer` has no free process slot, until the peer has refused `Checks` of
+%% the processes that `Fun` makes this node start.
+while_full(Peer, Checks, Fun) ->
+    while_kept_full(Peer, fun() ->
+        _ = erlang:trace_pattern({erpc, call, 5}, [{'_', [], [{exception_trace}]}], []),
+        _ = erlang:trace(new_processes, true, [call]),
+        try
+            Fun(),
+            await_refused(Checks, [])
+        after
+            _ = erlang:trace(all, false, [call]),
+            _ = erlang:trace_pattern({erpc, call, 5}, false, [])
+        end
+    end).
+
+while_kept_full(Peer, Fun) ->
+    Keeper = erpc:call(Peer, ?MODULE, keep_full, []),
+    beamtalk_test_wait:until(fun() ->
+        beamtalk_call_failure:no_room(
+            case beamtalk_call_failure:erpc(Peer, erlang, node, [], 1000) of
+                {ok, _} -> none;
+                {error, Error} -> Error
+            end
+        )
+    end),
+    try
+        Fun()
+    after
+        Ref = monitor(process, Keeper),
+        Keeper ! free,
+        ?awaitMessage({'DOWN', Ref, process, _, _})
+    end.
+
+await_refused(0, _Seen) ->
+    ok;
+await_refused(Checks, Seen) ->
+    receive
+        {trace, Pid, exception_from, {erpc, call, 5}, {error, {erpc, system_limit}}} ->
+            case lists:member(Pid, Seen) of
+                true -> await_refused(Checks, Seen);
+                false -> await_refused(Checks - 1, [Pid | Seen])
+            end
+    after 3000 -> error({not_refused, Checks})
+    end.
+
+%% Called on the peer: a process that takes each slot that comes free, until told to stop.
+keep_full() ->
+    spawn(fun() -> keep_full([]) end).
+
+keep_full(Held) ->
+    Taken = beamtalk_test_process_limit:take_all() ++ Held,
+    receive
+        free -> beamtalk_test_process_limit:free(Taken)
+    after 10 -> keep_full(Taken)
+    end.
+
 remote_actor() ->
     {ok, Actor} = test_counter:start(0),
     Actor.
@@ -518,7 +754,7 @@ cart_version(1) ->
     ok.
 
 await_skew(Other, N) ->
-    beamtalk_test_wait:until(fun() -> beamtalk_node_monitor:skew_count(Other) =:= N end).
+    beamtalk_test_wait:until(fun() -> beamtalk_node_monitor:skew_count(Other) =:= N end, 3000).
 
 %%% Helpers
 
@@ -528,6 +764,54 @@ event() ->
 forward() ->
     Self = self(),
     fun(#{value := Value}) -> Self ! {event, Value} end.
+
+%% Room for two of the four workers (BT-6961).
+hot_reload() ->
+    Actors = beamtalk_hot_reload_tests,
+    Reload = fun(Pids) ->
+        beamtalk_hot_reload:trigger_code_change(Actors, Pids, {mark, new})
+    end,
+    Migrated = fun(Pids) ->
+        [
+            try
+                gen_server:call(Pid, migrated, 300)
+            catch
+                exit:{timeout, _} -> suspended
+            end
+         || Pid <- Pids
+        ]
+    end,
+    Setup = fun() ->
+        [
+            begin
+                {ok, Pid} = gen_server:start(Actors, #{}, []),
+                Pid
+            end
+         || _ <- lists:seq(1, 4)
+        ]
+    end,
+    {Pids, {Answer, OldStates}} = at_limit(2, Setup, fun(Pids) ->
+        Result =
+            try
+                Reload(Pids)
+            catch
+                Class:Reason -> {raised, Class, Reason}
+            end,
+        {Result, Migrated(Pids)}
+    end),
+    ?assertEqual([undefined, undefined, undefined, undefined], OldStates),
+    {ok, 0, Failures} = Answer,
+    ?assertEqual(Pids, [Pid || {Pid, _} <- beamtalk_hot_reload:failures_not_upgraded(Failures)]),
+    [
+        ?assertMatch(
+            #beamtalk_error{kind = resource_error, details = #{reason := system_limit}}, Error
+        )
+     || {_, {not_upgraded, Error}} <- Failures
+    ],
+    ?assertEqual({ok, 4, []}, Reload(Pids)),
+    ?assertEqual([new, new, new, new], Migrated(Pids)),
+    lists:foreach(fun gen_server:stop/1, Pids),
+    ok.
 
 init(pool) ->
     {ok,

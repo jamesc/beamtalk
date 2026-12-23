@@ -10,6 +10,7 @@
 //! `startup.status` (`ok`, `exit N` or `crash`) and, on failure, a report
 //! block into `startup.log`.
 
+use beamtalk_process::errln;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -103,7 +104,7 @@ pub(super) fn wait_for_boot(
             Some(Status::Ended(ending)) => ending,
             None if !alive => Ending::Unknown,
             None if Instant::now() >= deadline => {
-                eprintln!(
+                errln!(
                     "Warning: the node has not finished starting after {} s.",
                     budget.as_secs()
                 );

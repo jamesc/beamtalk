@@ -851,7 +851,7 @@ type_error(Sel, Hint, Got) ->
         error_with_hint(
             type_error,
             Sel,
-            iolist_to_binary([
+            beamtalk_error:chars_to_binary([
                 Hint, io_lib:format(", got: ~tp", [beamtalk_value_redaction:redact(Got)])
             ])
         )

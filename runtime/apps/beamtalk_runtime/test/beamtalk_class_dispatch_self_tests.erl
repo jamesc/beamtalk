@@ -27,7 +27,7 @@ chain(Owner, Selector) ->
         Selector,
         [],
         {ok, Owner, ?HELPER},
-        {?BT_CLASS_OBJECT_TAG, 'BT5430Class', self()}
+        {?BT_CLASS_OBJECT_TAG, 'BT5430Class'}
     ).
 
 %% A structured error's hint is a Beamtalk string, `{beamtalk_string, Bin}`.
@@ -64,10 +64,10 @@ unwrap_outcome_test_() ->
     ].
 
 fallthrough_dnu_test_() ->
-    ClassSelf = {?BT_CLASS_OBJECT_TAG, 'BT5430Class', self()},
+    ClassSelf = {?BT_CLASS_OBJECT_TAG, 'BT5430Class'},
     [
         {"a class-self send with no pid raises a hinted does_not_understand", fun() ->
-            NoPid = {?BT_CLASS_OBJECT_TAG, 'BT5430Class', undefined},
+            NoPid = {?BT_CLASS_OBJECT_TAG, 'BT5430Class'},
             ?assertBtErrorWith(
                 does_not_understand,
                 'BT5430Class',

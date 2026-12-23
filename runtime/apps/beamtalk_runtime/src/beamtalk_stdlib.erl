@@ -178,7 +178,7 @@ load_protocol_modules() ->
                             });
                         {error, Reason} ->
                             ?LOG_WARNING(
-                                "Failed to load protocol module ~s: ~p",
+                                "Failed to load protocol module ~ts: ~p",
                                 [format_bt_module(Mod), Reason],
                                 #{
                                     module => Mod,
@@ -229,7 +229,7 @@ discover_and_load_fallback(Dir) ->
                             });
                         {error, Reason} ->
                             ?LOG_WARNING(
-                                "Failed to load module ~s: ~p",
+                                "Failed to load module ~ts: ~p",
                                 [format_bt_module(Mod), Reason],
                                 #{
                                     module => Mod,
@@ -268,8 +268,8 @@ The Beamtalk class provides system reflection methods:
 dispatch(allClasses, [], _Receiver) ->
     %% Return list of all registered classes as class objects
     [
-        beamtalk_class_object:new(Name, Pid)
-     || {Name, _Mod, Pid} <- beamtalk_class_registry:live_class_entries()
+        beamtalk_class_object:new(Name)
+     || {Name, _Mod, _Pid} <- beamtalk_class_registry:live_class_entries()
     ];
 dispatch('classNamed:', [ClassName], _Receiver) when is_atom(ClassName) ->
     %% Look up a class by name, return wrapped class object or nil.
@@ -277,7 +277,7 @@ dispatch('classNamed:', [ClassName], _Receiver) when is_atom(ClassName) ->
     %% resolver, under the shared restart limit).
     case beamtalk_class_registry:ensure_class(ClassName) of
         undefined -> nil;
-        Pid -> beamtalk_class_object:new(ClassName, Pid)
+        _Pid -> beamtalk_class_object:new(ClassName)
     end;
 dispatch(version, [], _Receiver) ->
     %% Return Beamtalk version from OTP application metadata

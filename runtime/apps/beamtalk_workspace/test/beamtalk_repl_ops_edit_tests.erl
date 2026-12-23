@@ -262,7 +262,10 @@ save_method_refuses_stale_protocol_edit() ->
     {ok, _, _, _, _} = beamtalk_repl_eval:do_eval(
         binary_to_list(Source), beamtalk_repl_state:new()
     ),
-    ok = beamtalk_workspace_meta:set_protocol_source(Name, binary_to_list(Source)),
+    #{module := Module} = beamtalk_protocol_registry:protocol_info(binary_to_atom(Name)),
+    ok = beamtalk_repl_loader_support:track_protocol_source(
+        #{protocols => [Name], module_name => Module}, binary_to_list(Source), undefined
+    ),
     {value, #{<<"source">> := Text, <<"version">> := Read}} =
         request(<<"browse-method-source">>, #{
             <<"class">> => Name, <<"side">> => <<"instance">>, <<"selector">> => <<"greet">>
@@ -287,7 +290,9 @@ save_method_refuses_stale_protocol_edit() ->
     ),
     ?assertMatch({value, _}, save_from(Name, <<"greet">>, Greet($3), First)),
     %% A failed lookup is not a method that is not there.
-    ok = beamtalk_workspace_meta:set_protocol_source(Name, "Protocol define: Other\n"),
+    ok = beamtalk_repl_loader_support:track_protocol_source(
+        #{protocols => [Name], module_name => Module}, "Protocol define: Other\n", undefined
+    ),
     ?assertEqual(null, version(Name, <<"instance">>, New)),
     ?assertMatch(
         {error, #beamtalk_error{kind = version_unreadable}},

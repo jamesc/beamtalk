@@ -315,7 +315,7 @@ generate_session_id() ->
     Timestamp = erlang:system_time(microsecond),
     RandomBytes = crypto:strong_rand_bytes(8),
     RandomHex = lists:flatten([io_lib:format("~2.16.0b", [B]) || <<B>> <= RandomBytes]),
-    list_to_binary(io_lib:format("session_~p_~s", [Timestamp, RandomHex])).
+    beamtalk_error:chars_to_binary(io_lib:format("session_~b_~ts", [Timestamp, RandomHex])).
 
 %%% Protocol-aware request handling
 

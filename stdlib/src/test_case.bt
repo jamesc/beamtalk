@@ -330,6 +330,10 @@ Value subclass: TestCase
   /// count is `propertyCases` (default 100). `setUp` and `tearDown` run once per
   /// test, not once per case.
   ///
+  /// A named actor or supervisor that a case starts (`spawnAs:`) is stopped
+  /// after the case, so the next one can take the name. An unnamed actor from
+  /// `spawn` is left running: stop it with `forAll:check:ensure:`.
+  ///
   /// ## Examples
   /// ```beamtalk
   /// self forAll: Arbitrary integer check: [:n | n + 0 =:= n]

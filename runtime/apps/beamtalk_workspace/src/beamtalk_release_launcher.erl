@@ -450,7 +450,7 @@ rpc_client_main() ->
                     erlang:halt(1);
                 {badrpc, nodedown} ->
                     io:format(
-                        standard_error, "~s is not running (no response from ~p)~n", [
+                        standard_error, "~ts is not running (no response from ~p)~n", [
                             NodeStr, Node
                         ]
                     ),
@@ -506,7 +506,7 @@ ping_client_main() ->
                     io:put_chars(Device, Message),
                     erlang:halt(Code);
                 pang ->
-                    io:format(standard_error, "~s is not running (pang)~n", [NodeStr]),
+                    io:format(standard_error, "~ts is not running (pang)~n", [NodeStr]),
                     erlang:halt(1)
             end;
         _ ->
@@ -536,18 +536,18 @@ its answer to `boot_complete/0`: `{ExitCode, Device, Message}`.
 -spec ping_readiness(string(), term()) ->
     {0 | 1, standard_io | standard_error, unicode:chardata()}.
 ping_readiness(NodeStr, true) ->
-    {0, standard_io, io_lib:format("~s is running (pong)~n", [NodeStr])};
+    {0, standard_io, io_lib:format("~ts is running (pong)~n", [NodeStr])};
 ping_readiness(NodeStr, false) ->
     {1, standard_error,
         io_lib:format(
-            "~s is starting (not ready yet; its applications are still booting)~n", [NodeStr]
+            "~ts is starting (not ready yet; its applications are still booting)~n", [NodeStr]
         )};
 ping_readiness(NodeStr, Other) ->
     %% e.g. `{badrpc, _}`: the node went away between the two calls, or
     %% answered without a readiness check. Say so rather than calling it
     %% "starting".
     {1, standard_error,
-        io_lib:format("~s answered but its boot status is unavailable: ~tp~n", [
+        io_lib:format("~ts answered but its boot status is unavailable: ~tp~n", [
             NodeStr, beamtalk_value_redaction:redact(Other)
         ])}.
 
@@ -567,7 +567,7 @@ stop_client_main() ->
                     _ = rpc:call(Node, init, stop, []),
                     erlang:halt(0);
                 pang ->
-                    io:format(standard_error, "~s is not running~n", [NodeStr]),
+                    io:format(standard_error, "~ts is not running~n", [NodeStr]),
                     erlang:halt(1)
             end;
         _ ->

@@ -125,7 +125,8 @@ sealed typed Value subclass: Node native: beamtalk_node
   /// `Beamtalk shapeManifest` exposes locally, never re-derived. Applies
   /// the same §9 host policy as `connect`: an off-host node without TLS
   /// distribution answers `kind = insecure_distribution` without an erpc
-  /// attempt. An unreachable node answers `kind = node_down`.
+  /// attempt. An unreachable node answers `kind = node_down`, and a node at its
+  /// process limit `kind = resource_error`.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -138,8 +139,8 @@ sealed typed Value subclass: Node native: beamtalk_node
   // Reads of node state. Every query answers a `Result` on every receiver,
   // including `Node current`, so one selector has one return type; a peer is
   // reached via `erpc` and its failures come back as `Error` values
-  // (`node_down`, `timeout`, `insecure_distribution`, `remote_code_mismatch`),
-  // never raised.
+  // (`node_down`, `timeout`, `resource_error` for a peer at its process limit,
+  // `insecure_distribution`, `remote_code_mismatch`), never raised.
 
   /// Every live actor on this node, from the runtime-owned actor registry
   /// (available in every boot context, including `beamtalk test`).

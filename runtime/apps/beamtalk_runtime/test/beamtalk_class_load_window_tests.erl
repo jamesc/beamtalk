@@ -241,7 +241,7 @@ no_wait_under_tag_lock() ->
         beamtalk_class_shadow_flags:with_tag_lock(Tag, fun() ->
             Registrar ! release,
             ok = beamtalk_test_wait:until(fun() -> waits_for_lock(Registrar) end),
-            beamtalk_class_dispatch:in_caller_owner(Class, foo)
+            beamtalk_class_dispatch:in_caller_owner(Name, foo)
         end)
     end),
     ?assertEqual({value, decline}, answer(Lookup)),

@@ -92,21 +92,20 @@ TestCase subclass: GuardedStaticCallTest
     self assert: GscWarmPatched answer equals: #compiled
     self assert: (self lookUp: #GscWarmPatched) answer equals: #compiled
 
-  // (e) After the class process is killed and the class monitor restarts it,
-  // the callee's `ClassSelf` holds the new pid. A class object taken before the
-  // kill still answers through the restarted process (BT-4552: the eager
-  // restart must not forget the dead pid's class name).
-  testRestartedClassProcessIsTheNewClassSelf =>
+  // (e) After the class process is killed and the class monitor restarts it, the
+  // callee's `ClassSelf` is the same class object as before: a class object is its
+  // name (ADR 0167 §2). One held from before the kill equals it, and still answers.
+  testRestartedClassProcessKeepsTheClassSelf =>
     oldPid := Erlang beamtalk_class_registry whereis_class: #GscRestart
-    stale := self lookUp: #GscRestart
-    self assert: (Erlang beamtalk_class_object pid: GscRestart me) equals: oldPid
+    held := self lookUp: #GscRestart
+    self assert: GscRestart me equals: held
     Erlang erlang exit: oldPid with: #kill
     newPid := self pidOf: #GscRestart other: oldPid tries: 500
     self deny: newPid =:= oldPid
-    self assert: (Erlang beamtalk_class_object pid: GscRestart me) equals: newPid
-    self assert: (Erlang beamtalk_class_object pid: (self lookUp: #GscRestart) me) equals: newPid
-    self assert: (Erlang beamtalk_class_object pid: stale) equals: oldPid
-    self assert: stale name equals: #GscRestart
+    self assert: GscRestart me equals: held
+    self assert: held me equals: held
+    self assert: (self lookUp: #GscRestart) hash equals: held hash
+    self assert: held name equals: #GscRestart
 
   // The registered pid of class `name` once it is a live pid other than
   // `oldPid`, polling every 10 ms up to `tries` times.

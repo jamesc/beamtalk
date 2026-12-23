@@ -218,7 +218,7 @@ native_module(Module, Version) ->
 
 start_waiting_in(N) ->
     Name = list_to_atom(class_name(N)),
-    Class = beamtalk_class_object:new(Name, beamtalk_class_registry:whereis_class(Name)),
+    Class = beamtalk_class_object:new(Name),
     start_waiting(fun(Test) -> beamtalk_message_dispatch:send(Class, 'wait:', [Test]) end).
 
 %% A process that waits in `await/1` below `Wait` and exits with what `Wait` answers.

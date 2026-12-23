@@ -144,9 +144,11 @@ crashes the test (never skips) if the class does not register.
 -spec ensure_fixture_loaded(atom(), atom() | file:filename()) -> ok.
 ensure_fixture_loaded(ClassName, Module) when is_atom(Module) ->
     {module, Module} = code:ensure_loaded(Module),
+    ok = beamtalk_test_wait:caching(),
     register_if_needed(ClassName, Module);
 ensure_fixture_loaded(ClassName, BeamPath) ->
     {module, Module} = code:load_abs(BeamPath),
+    ok = beamtalk_test_wait:caching(),
     register_if_needed(ClassName, Module).
 
 register_if_needed(ClassName, Module) ->

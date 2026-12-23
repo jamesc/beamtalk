@@ -116,6 +116,10 @@ A class object becomes `{'$beamtalk_class', Name}` and a metaclass object `{'$be
 | Class removed | a send raises `class_not_found` (structured, as a dead class does today) |
 | Removed, then a new `Foo` defined | `==` to the new `Foo`; a send goes to the new class |
 
+**Confirmed by the owner (2026-12-23):** after `Foo renameTo: #Bar`, `Foo` fails right away. A send to the old name raises `class_not_found`, for the word `Foo` in code and for a held class object alike, because the two are the same term. A send that had found the class before the rename is on its way to it and is answered. The error says that `Foo` was renamed to `Bar` while the rename record knows it. The runtime functions behind reads and edits (`beamtalk_class_object:current_name/1`, BT-6479) still follow the record; a message to the old name fails before it reaches them. BT-6713 looks at the places where a user can still see that.
+
+**What the runtime half costs until the process is gone (BT-6712, measured 2026-12-23).** The class object no longer brings the pid, so a send to a class in a variable looks the process up by name: `bench-dispatch` row c5 goes from 239.5 to 294.2 ns (reductions 27.1 to 30.0), and `bench-vs-elixir` row 3e from 25 to 31.1 ns. BT-6713 removes the cost in 3e, and BT-6714, with the process, the one in c5. The stage 2 gate (BT-6715) checks that both are back at or below the first figure.
+
 - **A class reference is a literal.** Codegen emits `{'$beamtalk_class', 'Foo'}` in place of today's `persistent_term` read (`class_send.rs`, `util.rs`), so row 14b becomes a literal, like Elixir's module name. This is the read-free class send ADR 0166 records as parked (BT-5268, 19-32 ns to 9 ns on class-method sends): it was parked because a name-carrying reference broke pid-based identity, which this decision removes.
 - **Equality and hashing are structural**, so they are the name. Raw-term paths (FFI, `erpc` results, raw messages) carry the name, which means the same thing on every node, so the BT-5274 patch-up (`local_class_pid/3`, `ensure_local_class_object`) is deleted. The wire terms `{'$beamtalk_class_ref', Name}` and `{'$beamtalk_metaclass_ref', Name}` do not change.
 - Dispatch reads the module from the row by `Name`, as the static call keys already do. Every cache keyed on the class pid (static call keys, the class-method owner memo, the pg group `beamtalk_classes`, `class_name_for_pid`) re-keys on the name.
@@ -290,7 +294,7 @@ Epic to be planned with `/plan-adr`; BT-5940 (parked "Remove the per-class proce
 | BT-6712 | 2 | Name-only identity, runtime half | BT-5940, BT-6711 |
 | BT-6713 | 2 | Name-only identity, codegen half | BT-6712 |
 | BT-6714 | 2 | Delete the per-class process | BT-6713, BT-6709, BT-6706 |
-| BT-6715 | 2 | Gate: benchmarks, REPL end-to-end tests, docs | BT-6714 |
+| BT-6715 | 2 | Gate: benchmarks (rows c5 and 3e: §2), REPL end-to-end tests, docs | BT-6714 |
 | BT-6716 | 3 | Decision on dropping owners (needs-spec) | BT-6709, BT-6710 |
 
 Related outside the epic: BT-6690 (row 3e cache bug), BT-6701 (boot profile, before BT-5940).

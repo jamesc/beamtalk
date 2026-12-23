@@ -171,6 +171,8 @@ fn init_tracing(verbose: u8) {
         // LSP is consumed by editors/tools, so logs should be plain text (no ANSI escapes).
         .with_ansi(false)
         .with_writer(std::io::stderr)
+        // Its report of a failed write is an `eprintln!` (BT-6953).
+        .log_internal_errors(false)
         .init();
 }
 

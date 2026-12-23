@@ -422,8 +422,8 @@ class_object(Class) ->
             error -> undefined
         end,
     case Resolved of
-        {?BT_CLASS_OBJECT_TAG, _, _} = ClassObject -> {ok, ClassObject};
-        undefined -> {error, beamtalk_repl_errors:class_not_found(Class, repl)}
+        undefined -> {error, beamtalk_repl_errors:class_not_found(Class, repl)};
+        ClassObject -> {ok, ClassObject}
     end.
 
 %% `Counter` for the instance side, `Counter class` for the class side: the

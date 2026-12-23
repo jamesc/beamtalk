@@ -65,13 +65,13 @@ live_registry_test_() ->
                 ?assert(is_list(Classes)),
                 ?assert(length(Classes) > 0),
                 lists:foreach(
-                    fun(C) -> ?assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, C) end,
+                    fun(C) -> ?assertMatch({?BT_CLASS_OBJECT_TAG, _}, C) end,
                     Classes
                 )
             end},
             {"classNamed by atom returns a class object", fun() ->
                 ?assertMatch(
-                    {?BT_CLASS_OBJECT_TAG, 'Integer', _},
+                    {?BT_CLASS_OBJECT_TAG, 'Integer'},
                     beamtalk_interface:classNamed('Integer')
                 )
             end},
@@ -87,7 +87,7 @@ live_registry_test_() ->
             end},
             {"classNamed by binary returns a class object", fun() ->
                 ?assertMatch(
-                    {?BT_CLASS_OBJECT_TAG, 'Integer', _},
+                    {?BT_CLASS_OBJECT_TAG, 'Integer'},
                     beamtalk_interface:classNamed(<<"Integer">>)
                 )
             end},
@@ -96,13 +96,13 @@ live_registry_test_() ->
             end},
             {"classNamed metaclass tag returns a metaclass object", fun() ->
                 ?assertMatch(
-                    {?BT_METACLASS_OBJECT_TAG, 'Integer', _},
+                    {?BT_METACLASS_OBJECT_TAG, 'Integer'},
                     beamtalk_interface:classNamed('Integer class')
                 )
             end},
             {"classNamed resolves a known class", fun() ->
                 ?assertMatch(
-                    {?BT_CLASS_OBJECT_TAG, 'Integer', _},
+                    {?BT_CLASS_OBJECT_TAG, 'Integer'},
                     beamtalk_interface:classNamed('Integer')
                 )
             end},
@@ -178,15 +178,13 @@ live_registry_test_() ->
                 )
             end},
             {"help: on a metaclass object answers the class-side protocol (BT-6184)", fun() ->
-                Pid = beamtalk_class_registry:whereis_class('Integer'),
-                Meta = beamtalk_class_object:new_meta('Integer', Pid),
+                Meta = beamtalk_class_object:new_meta('Integer'),
                 {beamtalk_string, H} = beamtalk_interface:help(Meta),
                 ?assertMatch(<<"== Integer class ==", _/binary>>, H),
                 ?assertEqual(nomatch, binary:match(H, <<"== Integer < ">>))
             end},
             {"help:selector: on a metaclass object looks at the class side only (BT-6184)", fun() ->
-                    Pid = beamtalk_class_registry:whereis_class('Integer'),
-                    Meta = beamtalk_class_object:new_meta('Integer', Pid),
+                    Meta = beamtalk_class_object:new_meta('Integer'),
                     %% `+` is an instance method of Integer, not a class method.
                     ?assertBtError(does_not_understand, beamtalk_interface:help(Meta, '+')),
                     %% `name` is in the `Class` protocol every class object answers.
@@ -247,7 +245,7 @@ live_registry_test_() ->
             end},
             {"dispatch classNamed: routes to handle_class_named", fun() ->
                 ?assertMatch(
-                    {?BT_CLASS_OBJECT_TAG, 'Integer', _},
+                    {?BT_CLASS_OBJECT_TAG, 'Integer'},
                     beamtalk_interface:classNamed('Integer')
                 )
             end},

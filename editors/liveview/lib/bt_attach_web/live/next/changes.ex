@@ -87,22 +87,29 @@ defmodule BtAttachWeb.Live.Next.Changes do
 
   # What confirming a change applies: a method's rename with everything else that
   # waits under that name, because the workspace saves both sides of the class; a
-  # class's change with every other one of that class that asks first, because the
-  # workspace saves a class as a whole.
+  # class's change with every other one of that class, because the workspace saves a
+  # class as a whole. What was edited in a class that goes is not saved.
   defp with_applied(changes) do
     for change <- changes do
       applied =
         if change.selector,
           do:
             Enum.filter(changes, &(&1.class == change.class and &1.selector == change.selector)),
-          else: asking_in(changes, change)
+          else: saved_with(changes, change)
 
       Map.put(change, :applies, applied |> Enum.map(& &1.name) |> Enum.uniq())
     end
   end
 
-  defp asking_in(changes, change) do
-    [change | Enum.filter(changes, &(&1.class == change.class and &1.confirm != nil))]
+  defp saved_with(changes, change) do
+    [
+      change
+      | Enum.filter(
+          changes,
+          &(&1.class == change.class and
+              (&1.confirm != nil or (&1.savable and change.what != "Class removed")))
+        )
+    ]
   end
 
   defp name(%{class: class, side: "class", selector: selector}, true),
@@ -295,10 +302,15 @@ defmodule BtAttachWeb.Live.Next.Changes do
 
   # Files, not changes: the workspace also counts edits that a later one replaced.
   defp saved_text(summary) do
-    case length(List.wrap(summary["files"] || summary[:files])) do
-      0 -> "Nothing was written."
-      files -> "Saved. #{count(files, "file")} written."
-    end
+    written =
+      case length(List.wrap(summary["files"] || summary[:files])) do
+        0 -> "Nothing was written."
+        files -> "Saved. #{count(files, "file")} written."
+      end
+
+    # A class that moved and could not be loaded as its file now says.
+    warnings = List.wrap(summary["warnings"] || summary[:warnings])
+    Enum.join([written | Enum.map(warnings, &"Warning: #{&1}")], " ")
   end
 
   def count(1, word), do: "1 #{word}"
