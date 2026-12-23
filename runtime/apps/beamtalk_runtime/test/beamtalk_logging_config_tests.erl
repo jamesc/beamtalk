@@ -1036,12 +1036,17 @@ log_to_stderr_writes_warnings_of_every_domain_test() ->
                 #{domain => [some_library]}
             ]
         ],
-        ?assertEqual(warning, beamtalk_logging_config:logLevel()),
+        %% The node's level is as it was: `Transcript` output is a notice. Also
+        %% after a program puts back the level it read.
+        ?assertEqual(notice, beamtalk_logging_config:logLevel()),
+        ?assert(logger:allow(notice, beamtalk_transcript_facade)),
         ?assertNot(default_handler_writes(info, #{domain => [beamtalk, user]})),
         ?assertNot(default_handler_writes(notice, #{domain => [otp]})),
         ?assert(
             default_handler_writes(error, #{domain => [beamtalk, user], gl => remote_pid()})
-        )
+        ),
+        nil = beamtalk_logging_config:logLevel(beamtalk_logging_config:logLevel()),
+        ?assert(logger:allow(notice, beamtalk_transcript_facade))
     end).
 
 %% `ERL_FLAGS="-kernel logger_level info"`.

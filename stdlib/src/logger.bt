@@ -190,8 +190,8 @@ sealed typed Object subclass: Logger
   ///   code, `#runtime` the whole runtime, `#dispatch` and the like a part of it.
   /// - A class (`Counter`): the `Logger` sends in its methods. The target is the
   ///   class name, so a reload of the class keeps it.
-  /// - An actor (`myCounter`): the events of its process. The target goes away
-  ///   with the process, so a restarted actor is not one.
+  /// - An actor (`myCounter`): the `Logger` sends in its process. The target goes
+  ///   away with the process, so a restarted actor is not one.
   ///
   /// A target stays on until `disableDebug:` or `disableAllDebug`, also when the
   /// process or session that enabled it is gone. `activeDebugTargets` and

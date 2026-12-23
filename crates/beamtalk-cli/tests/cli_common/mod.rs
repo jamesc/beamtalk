@@ -357,7 +357,7 @@ pub fn add_log_main_class(root: &Path) {
          \x20\x20\x20\x20Logger debug: \"a trace\"\n\
          \x20\x20\x20\x20Logger disableDebug: LogMain\n\
          \x20\x20\x20\x20Logger debug: \"after\"\n\
-         \x20\x20\x20\x20Console printLine: \"done\"\n\
+         \x20\x20\x20\x20Transcript showCr: \"done\"\n\
          \n\
          \x20\x20class goAfterALine -> Nil =>\n\
          \x20\x20\x20\x20Console readLine\n\
@@ -409,7 +409,8 @@ pub fn assert_log_main_output(output: &std::process::Output) {
 }
 
 /// Assert what one `LogMain goTraced` shows (BT-6954): on stderr the one debug
-/// event sent while `LogMain` was a debug target, and only `done` on stdout.
+/// event sent while `LogMain` was a debug target, and only the `Transcript`'s
+/// `done` on stdout.
 #[allow(dead_code)]
 pub fn assert_log_main_traced(output: &std::process::Output) {
     let stdout = String::from_utf8_lossy(&output.stdout);

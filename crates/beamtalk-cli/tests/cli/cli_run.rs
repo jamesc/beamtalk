@@ -62,6 +62,7 @@ fn run_script_mode_logs_warnings_and_errors_to_stderr_bt_6934() {
     };
 
     cli_common::assert_log_main_output(&run("go"));
+    cli_common::assert_log_main_traced(&run("goTraced"));
 
     let at_info = run("goAtInfo");
     let stderr = String::from_utf8_lossy(&at_info.stderr);
@@ -154,7 +155,7 @@ fn run_script_mode_shows_the_events_of_debug_targets_bt_6954() {
         String::from_utf8_lossy(&output.stdout)
             .lines()
             .collect::<Vec<_>>(),
-        ["warning", "warning"]
+        ["notice", "notice"]
     );
 }
 

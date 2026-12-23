@@ -178,11 +178,12 @@ runtime_target() ->
     beamtalk_logging_config:disableAllDebug(),
     nil = beamtalk_logging_config:enableDebug(runtime),
     ?assertEqual(
-        [beamtalk_dispatch, beamtalk_class_publish],
+        [beamtalk_dispatch, beamtalk_class_publish, beamtalk_stdlib],
         logged(fun() ->
             user_debug('A'),
             runtime_debug(beamtalk_dispatch),
-            runtime_debug(beamtalk_class_publish)
+            runtime_debug(beamtalk_class_publish),
+            runtime_log(beamtalk_stdlib, debug, [beamtalk, stdlib])
         end)
     ),
     nil = beamtalk_logging_config:disableDebug(runtime),

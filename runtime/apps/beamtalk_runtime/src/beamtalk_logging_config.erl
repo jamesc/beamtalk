@@ -249,9 +249,10 @@ log_to_stderr() ->
             ok = logger:add_handler(
                 default,
                 beamtalk_stderr_handler,
-                (program_log_config(Config))#{config := #{type => standard_error}}
-            ),
-            quiet_stock_level();
+                (program_log_config(program_log_level(Config)))#{
+                    config := #{type => standard_error}
+                }
+            );
         {ok, #{module := logger_std_h, config := #{type := standard_error}} = Config} ->
             %% Chosen (`ERL_FLAGS`): only the module changes.
             ok = logger:remove_handler(default),
@@ -260,15 +261,17 @@ log_to_stderr() ->
             ok
     end.
 
-%% A program's log starts at `warning`. This is the primary level, so that
-%% `Logger logLevel` answers the level in force. Any other level than OTP's
-%% default was chosen (`ERL_FLAGS`), and stays.
--spec quiet_stock_level() -> ok.
-quiet_stock_level() ->
+%% The level of a program's log: `warning`, unless `ERL_FLAGS` chose one, for the
+%% handler or for the node. The primary level stays, because `Transcript` output
+%% is a `notice` event on its way to stdout.
+-spec program_log_level(logger:handler_config()) -> logger:handler_config().
+program_log_level(#{level := all} = Config) ->
     case logger:get_primary_config() of
-        #{level := notice} -> logger:set_primary_config(level, warning);
-        _ -> ok
-    end.
+        #{level := notice} -> Config#{level := warning};
+        _ -> Config
+    end;
+program_log_level(Config) ->
+    Config.
 
 %% `Config` with OTP's stock filters and formatter, whichever it still
 %% has, replaced by those of a program's log.
@@ -400,7 +403,14 @@ flush_transcript() ->
         end,
     ok.
 
--doc "Return the current OTP primary log level as an atom.".
+-doc """
+Return the current OTP primary log level as an atom.
+
+A program's log starts at `warning`, above the primary level
+(`program_log_level/1`), until `logLevel/1` sets both. That start is not
+reported here: `Logger logLevel: Logger logLevel` would then raise the primary
+level and silence `Transcript`.
+""".
 %% Narrow return: the primary log level is one of the eight standard
 %% OTP levels, or the special `all`/`none` sentinels that disable filtering.
 %% Naming this union (rather than bare `atom()`) documents the real return set
@@ -947,10 +957,10 @@ is_target_event(Meta) ->
         IsActive(maps:get(beamtalk_class, Meta, undefined)) orelse
             IsActive(maps:get(pid, Meta, undefined)) orelse
             case Meta of
-                #{domain := [beamtalk, Domain | _]} when Domain =:= user; Domain =:= runtime ->
-                    IsActive(Domain);
-                _ ->
-                    false
+                #{domain := [beamtalk, user | _]} -> IsActive(user);
+                %% The compiler, the stdlib and the workspace have their own.
+                #{domain := [beamtalk | _]} -> IsActive(runtime);
+                _ -> false
             end orelse
             case Meta of
                 #{mfa := {Module, _, _}} ->
@@ -981,7 +991,7 @@ format_debug_target({actor, Pid, ClassName}) ->
         atom_to_binary(ClassName, utf8),
         <<" actor (">>,
         PidBin,
-        <<") -> events of its process\n">>
+        <<") -> Logger sends in its process\n">>
     ];
 format_debug_target(T) when is_atom(T) ->
     ModulesStr =

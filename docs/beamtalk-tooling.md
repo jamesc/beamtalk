@@ -115,14 +115,14 @@ Each position has a test in `crates/beamtalk-core/src/unparse/tests/format_comme
 | `beamtalk run Class selector --connect`, `bin/<name> rpc` | the log of the node it connects to | that node's level |
 | a release's `bin/<name> foreground` | OTP's `default` handler: stdout, or what the release's `sys.config` says | `notice` and above |
 
-`Logger logLevel: #info` in the program shows more (or less), and `Logger logFormat: #json` switches the log to one JSON object per event, which also carries the `metadata:`. Under `bin/<name> foreground` the release's `sys.config` chooses the format; `logFormat:` changes nothing there. Log lines never go to the stdout of the commands in the first row, so piped output and `--format json` stay clean. A closed stderr (`beamtalk run … 2>&1 | head`) ends the log, not the program. Secrets are redacted in the same way in all of them. A release in the foreground logs to stdout because container platforms collect a service's log there.
+`Logger logLevel: #info` in the program shows more (or less). Until it is sent, a log on stderr starts at `#warning` although `Logger logLevel` answers `#notice`, the level of the node. `Transcript` output outside a workspace is a notice, so `Logger logLevel: #warning` or above silences it. `Logger logFormat: #json` switches the log to one JSON object per event, which also carries the `metadata:`. Under `bin/<name> foreground` the release's `sys.config` chooses the format; `logFormat:` changes nothing there. Log lines never go to the stdout of the commands in the first row, so piped output and `--format json` stay clean. A closed stderr (`beamtalk run … 2>&1 | head`) ends the log, not the program. Secrets are redacted in the same way in all of them. A release in the foreground logs to stdout because container platforms collect a service's log there.
 
 **Debug targets:** `Logger enableDebug:` shows the events of one part of the node in that log, whatever the level is, and leaves `Logger logLevel` as it is:
 
 | Target | Shown |
 |---|---|
 | `Logger enableDebug: Counter` | the `Logger` sends in the methods of `Counter`, also after a reload |
-| `Logger enableDebug: myCounter` (an actor) | the events of that process, until it ends |
+| `Logger enableDebug: myCounter` (an actor) | the `Logger` sends in that process, until it ends |
 | `Logger enableDebug: #user` | every `Logger` send in Beamtalk code |
 | `Logger enableDebug: #runtime`, `#dispatch`, `#supervisor`, … (`Logger debugTargets`) | the runtime, or a part of it |
 

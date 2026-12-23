@@ -1521,7 +1521,7 @@ fn release_launcher_foreground_ping_eval_rpc_stop_lifecycle_test() {
     // among the entry's output (`crash` ends when it reads the end of stdin).
     assert_eq!(rpc_out("LogMain go"), "done\nnil");
     assert_eq!(rpc_out("LogMain crash"), "nil");
-    assert_eq!(rpc_out("LogMain goTraced"), "done\nnil");
+    assert_eq!(rpc_out("LogMain goTraced"), "nil");
 
     // BT-5126 / BT-5185: `remote_console` boots with the cookie from its
     // private cookie home and restores `HOME` before the shell connects. Feed
