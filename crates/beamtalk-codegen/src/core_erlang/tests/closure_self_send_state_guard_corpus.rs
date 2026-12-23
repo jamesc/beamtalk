@@ -27,6 +27,8 @@ const KINDS: &[(&str, &str)] = &[
     ("keyword2", "self peek: x with: 1"),
     // BT-3985: a binary selector sent to `self` is a self-dispatch too.
     ("binary", "self + x"),
+    // BT-6919: so is `++`, whose List and String lowerings never apply to it.
+    ("concat", "self ++ x"),
 ];
 
 /// Hosts that make the block a real closure: (label, template with `{B}`).
@@ -59,6 +61,7 @@ fn actor(header: &str, body: &str) -> String {
   peek: x => self.total + x
   peek: x with: y => self.total + x + y
   + x => self.total + x
+  ++ x => self.total + x
   run => {body}
 "
     )
@@ -87,7 +90,7 @@ fn no_self_send_in_a_closure_is_guarded() {
             }
         }
     }
-    assert_eq!(checked, 2 * 4 * 9);
+    assert_eq!(checked, 2 * KINDS.len() * 9);
 }
 
 /// `super` send kinds: (label, expression using `x`).

@@ -220,7 +220,7 @@ pub(crate) fn handle_inline_class_definition(
 /// `compile_expression` path and `handle_compile`'s file-compile path)
 /// pass a genuinely-computed set, never a hardcoded empty one.
 /// Accepts `package` — the request's classes and aliases, built by
-/// `analysis_prelude::codegen_package` and handed to `CodegenOptions::with_package`
+/// `analysis_prelude::request_package` and handed to `CodegenOptions::with_package`
 /// exactly as the other three call sites do (`handle_inline_class_definition`,
 /// `handle_compile`'s class path, `handle_compile_method`) — so a protocol
 /// method signature referencing a cross-module alias resolves to a `user_type`

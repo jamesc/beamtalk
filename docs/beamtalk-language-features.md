@@ -1203,7 +1203,7 @@ Binary operators follow standard math precedence (highest to lowest):
 #### Additive
 - `+` - Addition: `3 + 4` → `7`
 - `-` - Subtraction: `10 - 3` → `7`
-- `++` - String concatenation: `"Hello" ++ " World"` → `"Hello World"`
+- `++` - Concatenation of two Strings or two Lists: `"Hello" ++ " World"` → `"Hello World"`; a class can define its own (see [Overloading `++`](#overloading-))
 
 ##### The type of a number operation
 
@@ -1287,6 +1287,32 @@ A type author who commits to number-on-the-left arithmetic at all typically impl
 ```
 
 This is receiver-dispatch's mirror image, not a new arithmetic mechanism: no `generality`/coercion tower, no `perform:`-based reflective retry — each reflected method is an ordinary, fully-typed method, so static typing (covariant-return refinement) and compile-time DNU checking work on it exactly as they do on `+`/`-`/`*`/`/` themselves. A type that never implements number-on-the-left arithmetic pays no cost for it: a statically-typed call site (`total + delta`, both operands' types known at compile time) compiles to the identical bare arithmetic instruction whether or not this mechanism exists. The comparison operators (`< > <= >=`) take the same convention, with their hooks above; see [Comparison](#comparison). See [ADR 0116](ADR/0116-number-on-the-left-arithmetic-coercion.md) for the full double-dispatch design, the rejected alternatives (a Smalltalk-style `generality` tower, `perform:`-based retry), and the zero-cost measurement for the statically-typed case.
+
+##### Overloading `++`
+
+`++` is a message to its receiver, like `+ - * /`. `String` and `List` define it (sealed, and compiled in place), and a class of your own can define it too, on the instance or the class side. The receiver decides at run time, so it does not matter whether its type is known. In a chain, the answer of each step is the receiver of the next:
+
+```beamtalk
+Value subclass: Route
+  field: stops :: List = #()
+
+  ++ stop -> Route => Route stops: (self.stops add: stop)
+```
+
+```beamtalk
+aRoute := Route stops: #("Oslo")
+aRoute ++ "Bergen" ++ "Voss"   // => Route(stops: #("Oslo", "Bergen", "Voss"))
+"a" ++ "b" ++ "c"              // => "abc"
+```
+
+A receiver whose class has no `++` raises `does_not_understand`. That includes `nil`, a number, a `Symbol` and a raw `Binary`:
+
+```beamtalk
+nothing := nil
+nothing ++ "x"   // => ERROR: UndefinedObject does not understand '++'
+```
+
+A `String` or `List` on the left takes only its own kind on the right: `"a" ++ aRoute` raises a `type_error`, and there is no reflected method for it.
 
 #### Comparison
 - `<` - Less than: `3 < 5` → `true`
@@ -1414,7 +1440,7 @@ Note: bare `=` is **not** a valid Beamtalk operator — it has no entry in the p
 
 ##### Equality operators cannot be overridden
 
-Unlike the arithmetic (`+ - * /`) and ordering (`< > <= >=`) operators, which are dispatched as messages so a value type can overload them, all four equality operators are lowered directly to the corresponding Erlang BIF at codegen time (ADR 0002). There is no method lookup, so a class-level `=:=` / `=/=` / `==` / `/=` method could never be called. **Declaring one is a compile error** (BT-2997). A *dynamic* send — `x perform: #'==' withArguments: #(y)`, `x respondsTo: #'=='` — works on every receiver (integers, pids, references, value objects, actors): it reaches `ProtoObject`'s declarations, whose bodies are the same BIFs (BT-3919).
+Unlike the arithmetic (`+ - * /`), concatenation (`++`) and ordering (`< > <= >=`) operators, which are dispatched as messages so a value type can overload them, all four equality operators are lowered directly to the corresponding Erlang BIF at codegen time (ADR 0002). There is no method lookup, so a class-level `=:=` / `=/=` / `==` / `/=` method could never be called. **Declaring one is a compile error** (BT-2997). A *dynamic* send — `x perform: #'==' withArguments: #(y)`, `x respondsTo: #'=='` — works on every receiver (integers, pids, references, value objects, actors): it reaches `ProtoObject`'s declarations, whose bodies are the same BIFs (BT-3919).
 
 <!-- btskip: does not run as written: '=:=' cannot be overridden — this method can never be called. Per ADR  -->
 ```beamtalk
@@ -8501,6 +8527,8 @@ Actor messages automatically carry a propagated context map across boundaries. T
 |---------|-----|-----|
 | **What is happening** — log messages, debug output | `Logger info:`, `Logger enableDebug:` | [ADR 0064](ADR/0064-runtime-logging-control-and-observability-api.md) |
 | **How fast is it happening** — timing, call counts, bottlenecks | `Tracing stats`, `Tracing slowMethods:` | [ADR 0069](ADR/0069-actor-observability-and-tracing.md) |
+
+Log output goes to `workspace.log` in a workspace and to stderr in a program (`beamtalk run Class selector`, `beamtalk test`, an escript); see [Where log output goes](beamtalk-tooling.md).
 
 Runtime logging configuration lives on class-side `Logger` (BT-3653, [ADR 0129](ADR/0129-class-side-system-facades.md)): `Logger logLevel:`, `Logger logFormat:`, `Logger enableDebug:` / `disableDebug:`, `Logger debugTargets`, `Logger activeDebugTargets`, `Logger disableAllDebug` and `Logger loggerInfo`. These moved from `Beamtalk` with no shim.
 

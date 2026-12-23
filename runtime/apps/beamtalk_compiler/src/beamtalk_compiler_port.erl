@@ -293,6 +293,8 @@ expression_roundtrip(Command, Port, Source, ModuleName, KnownVars, Options) ->
 %%     cross-directory module names;
 %%   class_hierarchy (ADR 0050 Phase 4) / protocol_registry — the ambient
 %%     caches (see `beamtalk_compiler_server:inject_ambient/2');
+%%   protocol_sources / protocol_source_paths (ADR 0127 §10a) — the text and the
+%%     `.bt` path of each protocol, for the `uses:` of a class in another file;
 %%   known_type_aliases (ADR 0108 Phase 8) — aliases declared in earlier turns.
 %% `constructor_check' (ADR 0167 §4) comes from the application environment, not from
 %% `Options': a development workspace sets it for all its compiles
@@ -317,6 +319,8 @@ add_compile_options(Request0, Options) ->
             {class_module_index, #{}},
             {class_hierarchy, #{}},
             {protocol_registry, #{}},
+            {protocol_sources, #{}},
+            {protocol_source_paths, #{}},
             {known_type_aliases, []}
         ]
     ).
@@ -1157,9 +1161,9 @@ dependency_state(_Port, _ProjectRoot) ->
 -spec handle_dependency_state_response(term()) ->
     {ok, beamtalk_compiler:dependency_state()} | {error, atom(), binary()}.
 handle_dependency_state_response(#{
-    status := ok, current := Current, dependencies := Dependencies
-}) when is_boolean(Current), is_list(Dependencies) ->
-    {ok, #{current => Current, dependencies => Dependencies}};
+    status := ok, current := Current, dependencies := Dependencies, packages := Packages
+}) when is_boolean(Current), is_list(Dependencies), is_list(Packages) ->
+    {ok, #{current => Current, dependencies => Dependencies, packages => Packages}};
 handle_dependency_state_response(#{status := error, reason := _} = Resp) ->
     reason_error(Resp);
 handle_dependency_state_response(Other) ->
@@ -1352,6 +1356,7 @@ reply_atoms() ->
         occurrences,
         ok,
         other,
+        packages,
         param_types,
         params,
         pre_loaded_alias_collision,

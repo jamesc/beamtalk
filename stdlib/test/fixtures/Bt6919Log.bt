@@ -1,0 +1,37 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6919: fixture for user_concat_operator_test.bt: an actor with its own `++`,
+// which writes a field and answers the number of entries.
+
+Actor subclass: Bt6919Log
+  state: entries :: List = #()
+
+  ++ other -> Integer =>
+    self.entries := self.entries add: other
+    self.entries size
+
+  entries -> List => self.entries
+
+  viaSelf: other -> Integer => self ++ other
+
+  viaSelfTwice: other -> List =>
+    self ++ other
+    n := self ++ other
+    self.entries add: n
+
+  viaBlock: items :: List -> List =>
+    items do: [:each | self ++ each]
+    self.entries
+
+  viaStoredBlock: items :: List -> List =>
+    block := [:each | self ++ each]
+    items collect: block
+
+  // The receiver's `++` runs in this actor and calls back into nothing: the
+  // field written before the send must survive it.
+  around: receiver with: other -> List =>
+    self.entries := self.entries add: #before
+    answer := receiver ++ other
+    self.entries := self.entries add: answer
+    self.entries

@@ -564,8 +564,6 @@ handle_load_empty_file_test() ->
 
 %%% is_internal_key/1 tests
 
-%%% register_class_module/1 tests
-
 %%% trigger_hot_reload/2 tests
 
 trigger_hot_reload_unknown_class_test() ->
@@ -579,8 +577,6 @@ trigger_hot_reload_list_name_test() ->
 trigger_hot_reload_atom_name_test() ->
     Classes = [#{name => xyzzy_nonexistent_class_77777}],
     ?assertEqual(ok, beamtalk_repl_loader_activate:trigger_hot_reload(some_module, Classes)).
-
-%%% activate_module/2 tests
 
 %%% io_passthrough_loop tests
 
@@ -1213,107 +1209,46 @@ handle_protocol_definition_load_failure_returns_structured_error_test() ->
     {error, Err, _, _, _} = Result,
     ?assertEqual(io_error, Err#beamtalk_error.kind).
 
--doc "Test that register_class/0 failure surfaces as a structured #beamtalk_error{}.".
-handle_protocol_definition_register_class_failure_returns_structured_error_test() ->
-    State = beamtalk_repl_state:new(),
-    %% Dynamically compile a module whose register_class/0 throws an error
-    ModuleName = '__bt_test_failing_register_protocol',
-    Forms = [
-        {attribute, 1, module, ModuleName},
-        {attribute, 2, export, [{register_class, 0}]},
-        {function, 3, register_class, 0, [
-            {clause, 3, [], [], [
-                {call, 3, {remote, 3, {atom, 3, erlang}, {atom, 3, error}}, [
-                    {atom, 3, registration_boom}
-                ]}
-            ]}
-        ]}
-    ],
-    {ModuleName, Binary} = beamtalk_test_module:compile(Forms),
-    ProtocolInfo = #{
-        binary => Binary,
-        module_name => ModuleName,
-        protocols => [<<"FailProto">>]
-    },
-    Result = beamtalk_repl_eval:handle_protocol_definition(ProtocolInfo, [], "", State),
-    ?assertMatch({error, #beamtalk_error{}, <<>>, [], _}, Result),
-    {error, Err, _, _, _} = Result,
-    ?assertEqual(registration_error, Err#beamtalk_error.kind),
-    %% Verify the error message mentions the module and reason
-    ?assertNotEqual(
-        nomatch, binary:match(element(2, Err#beamtalk_error.message), <<"registration failed">>)
-    ),
-    ?assertNotEqual(
-        nomatch, binary:match(element(2, Err#beamtalk_error.message), <<"registration_boom">>)
-    ),
-    %% Cleanup
-    beamtalk_test_module:unload(ModuleName).
-
 -doc """
-`register_class/0` RETURNING `{error, Reason}` (rather than
-throwing) is a distinct branch from the exception path above — same
-structured-error contract, no exception ever raised.
+BT-5015: a protocol module whose `on_load` (`register_class/0`) fails, by a raise or
+by an `{error, _}` answer, is not defined, and its module is not left behind.
 """.
-handle_protocol_definition_register_class_returns_error_tuple_test() ->
-    State = beamtalk_repl_state:new(),
-    ModuleName = '__bt_test_error_return_register_protocol',
-    Forms = [
-        {attribute, 1, module, ModuleName},
-        {attribute, 2, export, [{register_class, 0}]},
-        {function, 3, register_class, 0, [
-            {clause, 3, [], [], [
-                {tuple, 3, [{atom, 3, error}, {atom, 3, registration_declined}]}
-            ]}
-        ]}
-    ],
-    {ModuleName, Binary} = beamtalk_test_module:compile(Forms),
-    ProtocolInfo = #{
-        binary => Binary,
-        module_name => ModuleName,
-        protocols => [<<"DeclineProto">>]
-    },
-    Result = beamtalk_repl_eval:handle_protocol_definition(ProtocolInfo, [], "", State),
-    ?assertMatch({error, #beamtalk_error{}, <<>>, [], _}, Result),
-    {error, Err, _, _, _} = Result,
-    ?assertEqual(registration_error, Err#beamtalk_error.kind),
-    ?assertNotEqual(
-        nomatch, binary:match(element(2, Err#beamtalk_error.message), <<"registration_declined">>)
-    ),
-    beamtalk_test_module:unload(ModuleName).
+handle_protocol_definition_registration_failure_test() ->
+    lists:foreach(
+        fun(Body) ->
+            State = beamtalk_repl_state:new(),
+            {ModuleName, _} = Compiled = registering_module(Body),
+            Result = define_compiled_protocol(Compiled, State),
+            ?assertMatch({error, #beamtalk_error{kind = io_error}, <<>>, [], _}, Result),
+            ?assertEqual(false, code:is_loaded(ModuleName))
+        end,
+        ["erlang:error(registration_boom)", "{error, registration_declined}"]
+    ).
 
--doc "Test that successful protocol definition calls register_class/0.".
 handle_protocol_definition_success_test() ->
     State = beamtalk_repl_state:new(),
-    %% Dynamically compile a module whose register_class/0 sets a process flag
-    %% to prove it was actually called (not just skipped).
-    ModuleName = '__bt_test_good_protocol',
-    %% register_class/0 sets a process dict flag to prove it ran
-    Forms = [
-        {attribute, 1, module, ModuleName},
-        {attribute, 2, export, [{register_class, 0}]},
-        {function, 3, register_class, 0, [
-            {clause, 3, [], [], [
-                {call, 3, {remote, 3, {atom, 3, erlang}, {atom, 3, put}}, [
-                    {atom, 3, '__bt_test_register_called'}, {atom, 3, true}
-                ]}
-            ]}
-        ]}
-    ],
-    {ModuleName, Binary} = beamtalk_test_module:compile(Forms),
-    %% Clear the flag before the test
-    erlang:erase('__bt_test_register_called'),
+    {ModuleName, _} = Compiled = registering_module("ok"),
+    ?assertMatch(
+        {ok, <<"Protocol RegisteringProto defined">>, <<>>, [], _},
+        define_compiled_protocol(Compiled, State)
+    ),
+    beamtalk_test_module:unload(ModuleName).
+
+registering_module(Body) ->
+    beamtalk_test_module:compile([
+        "-module('__bt_test_registering_protocol').\n",
+        "-on_load(register_class/0).\n",
+        "-export([register_class/0]).\n",
+        ["register_class() -> ", Body, ".\n"]
+    ]).
+
+define_compiled_protocol({ModuleName, Binary}, State) ->
     ProtocolInfo = #{
         binary => Binary,
         module_name => ModuleName,
-        protocols => [<<"GoodProto">>]
+        protocols => [<<"RegisteringProto">>]
     },
-    Result = beamtalk_repl_eval:handle_protocol_definition(ProtocolInfo, [], "", State),
-    ?assertMatch({ok, <<"Protocol GoodProto defined">>, <<>>, [], _}, Result),
-    %% Verify register_class/0 was actually called
-    ?assertEqual(true, erlang:get('__bt_test_register_called')),
-    %% Cleanup
-    erlang:erase('__bt_test_register_called'),
-    beamtalk_test_module:unload(ModuleName).
+    beamtalk_repl_eval:handle_protocol_definition(ProtocolInfo, [], "", State).
 
 -doc "Test protocol definition success when register_class/0 is not exported.".
 handle_protocol_definition_no_register_class_test() ->
