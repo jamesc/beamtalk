@@ -106,6 +106,29 @@ async fn load_type_cache_applies_project_stubs() {
     );
 }
 
+/// Diagnostics without some types can be wrong, so the user is told, once, and
+/// the root is read again on the next load.
+#[tokio::test]
+async fn load_type_cache_tells_of_missing_types_once() {
+    use futures_util::{FutureExt as _, StreamExt as _};
+
+    let temp = tempfile::TempDir::new().unwrap();
+    let root = temp.path().to_path_buf();
+    let (service, mut socket) = tower_lsp::LspService::new(Backend::new);
+    let backend: &Backend = service.inner();
+    *backend.type_cache_outcome.lock().unwrap() = Some(false);
+
+    backend.load_type_cache(std::slice::from_ref(&root)).await;
+    let message = socket.next().await.expect("a message");
+    assert_eq!(message.method(), "window/showMessage");
+    let text = message.params().expect("params")["message"].to_string();
+    assert!(text.contains("types of some Erlang functions"), "{text}");
+
+    backend.load_type_cache(std::slice::from_ref(&root)).await;
+    assert!(socket.next().now_or_never().is_none(), "told twice");
+    assert_eq!(backend.type_cache_extractions.lock().unwrap().len(), 2);
+}
+
 #[tokio::test]
 async fn fetch_content_returns_error_for_unsupported_scheme() {
     let (service, _socket) = tower_lsp::LspService::new(Backend::new);

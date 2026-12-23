@@ -179,7 +179,9 @@ When walking a directory, `beamtalk lint` — like `fmt` and MCP lint — skips 
 
 A `.beamtalk-lint-exempt` file in the linted directory lists subdirectory names (one per line, `#` comments) whose diagnostics are suppressed: they are not printed, not counted, and do not affect the exit code. The exempted directories still feed cross-file context — resolution and type information — so they do not create false positives in the files that are reported. This is CLI-only; MCP `lint` does not read the file.
 
-`beamtalk lint` also loads FFI type signatures from the build cache (`_build/type_cache/`) so that lint and build agree on Erlang FFI return types. Cache entries are validated against live `.beam` file mtimes and against the producing compiler's Erlang→Beamtalk type-mapping stamp (BT-2852) — if the underlying module has been recompiled since the cache was written, or the entry was written by a `beamtalk` build with different type-mapping logic, the stale entry is skipped and lint falls back to untyped-FFI inference. If the project has never been built, lint proceeds without a cache (matching its pre-cache behaviour).
+`beamtalk lint` types calls to Erlang functions from the `-spec`s of the installed Erlang/OTP, the package's own Erlang modules and its dependencies, as `beamtalk build` does, and needs no build first. What it reads is cached in `_build/type_cache/`, checked against the `.beam` files.
+
+If some of these types cannot be read, for example because `erl` does not start, `beamtalk lint`, `beamtalk type-coverage` and MCP `lint` stop with an error that gives the reason: without the types they would report correct calls and miss wrong ones. `beamtalk build`, `check` and `test` print the same text as a warning and go on, and the language server shows it as a message.
 
 ### `long-line` lint (BT-6344)
 
