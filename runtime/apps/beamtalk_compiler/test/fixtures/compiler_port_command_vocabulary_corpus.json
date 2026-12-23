@@ -22,7 +22,7 @@
   "class_definition_source",
   "is_method_of_source",
   "categorize_methods",
-  "class_of_definition_only",
+  "leading_class_definition",
   "replace_class_definition",
   "find_selector_send_spans",
   "find_definition_selector_spans",
