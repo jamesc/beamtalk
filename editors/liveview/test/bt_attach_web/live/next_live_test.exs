@@ -36,6 +36,36 @@ defmodule BtAttachWeb.NextLiveTest do
     def revert(_class, _selector, _side), do: {:error, "Methods edited since would be lost: f"}
   end
 
+  # The class lost its own method, and inherits one with the same text.
+  defmodule Inherited do
+    use BtAttachWeb.StubClientOverrides
+
+    def browse_method_source(class, side, selector) do
+      {:value, method} =
+        Stub.browse_method_source(class, side, selector)
+
+      {:value, %{method | "version" => "none"}}
+    end
+
+    def save_method(_class, _selector, _source, _side, _author, _base_version) do
+      {:error,
+       {:beamtalk_error, :stale_edit, :Workspace, :undefined, "It has changed since",
+        "Nothing was saved.", %{}}}
+    end
+  end
+
+  # A protocol's method while the compiler does not answer.
+  defmodule Unreadable do
+    use BtAttachWeb.StubClientOverrides
+
+    def browse_method_source(class, side, selector) do
+      {:value, method} =
+        Stub.browse_method_source(class, side, selector)
+
+      {:value, %{method | "source" => nil, "version" => nil}}
+    end
+  end
+
   setup %{conn: conn} do
     Application.put_env(:bt_attach, :workspace_client, Stub)
 
@@ -383,6 +413,13 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, "#open-method button", "Edit")
     end
 
+    test "a source that cannot be read is not said to be missing", %{conn: conn} do
+      Application.put_env(:bt_attach, :workspace_client, Unreadable)
+      view = open(conn, @increment)
+      assert has_element?(view, "#open-method", "Its source could not be read")
+      refute has_element?(view, "#open-method", "has no source")
+    end
+
     test "an address of a method that is gone says so", %{conn: conn} do
       view = open(conn, "/next/code/Counter/instance/old%3A")
       assert has_element?(view, ".trouble", "Counter has no method old:")
@@ -469,6 +506,21 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, "textarea[name=source]", "self.value + 1")
     end
 
+    test "code that cannot be read is not said to be removed", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      Stub.fail_method_source(true)
+      send(view.pid, :next_code)
+      assert has_element?(view, "form.edit", "Could not read the code that runs now")
+      refute has_element?(view, "form.edit", "was removed")
+      assert has_element?(view, "form.edit button:not([name])", "Accept")
+      refute has_element?(view, "form.edit button[name=over]")
+
+      Stub.fail_method_source(false)
+      send(view.pid, :next_code)
+      refute has_element?(view, "form.edit", "Could not read")
+    end
+
     test "typed text survives a method filter that hides the editor", %{conn: conn} do
       view = open(conn, @increment)
       view |> element("#open-method button", "Edit") |> render_click()
@@ -491,6 +543,98 @@ defmodule BtAttachWeb.NextLiveTest do
       view |> element("#open-method button", "Edit") |> render_click()
       assert has_element?(view, "textarea[name=source]", "increment => 7")
       refute has_element?(view, "form.edit", "changed while you were typing")
+    end
+
+    test "an edit from an out-of-date copy is refused, and replaces only when told", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      # Someone else, whose edit this screen has not heard of yet.
+      Stub.update_compiled_source("Counter", "increment", "increment => 7")
+
+      view |> form("#open-method form.edit") |> render_submit(%{source: "increment => 42"})
+      assert has_element?(view, "form.edit .running", "increment => 7")
+      refute has_element?(view, "form.edit button", "Accept")
+      refute Enum.any?(Stub.calls(), &match?({:save, "Counter", "increment", _}, &1))
+
+      # ⌘S sends no button: still refused.
+      view |> form("#open-method form.edit") |> render_submit(%{source: "increment => 42"})
+      assert has_element?(view, "form.edit .running")
+
+      view
+      |> form("#open-method form.edit", %{source: "increment => 42"})
+      |> put_submitter("button[name=over]")
+      |> render_submit()
+
+      refute has_element?(view, "form.edit")
+      assert has_element?(view, "#open-method .bt-code", "increment => 42")
+    end
+
+    test "a refused edit says so also when the text that runs is the same", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      Application.put_env(:bt_attach, :workspace_client, Inherited)
+
+      view |> form("#open-method form.edit") |> render_submit(%{source: "increment => 42"})
+      assert has_element?(view, "form.edit .running")
+      assert has_element?(view, "form.edit button[name=over]")
+    end
+
+    test "a refused edit says so also when its own version runs again", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+
+      Stub.put_save_result(
+        {:error,
+         {:beamtalk_error, :stale_edit, :Workspace, :undefined, "It has changed since",
+          "Nothing was saved.", %{}}}
+      )
+
+      view |> form("#open-method form.edit") |> render_submit(%{source: "increment => 42"})
+      refute has_element?(view, "form.edit .running")
+      assert has_element?(view, "form.edit", "Accept again")
+
+      Stub.put_save_result(nil)
+      view |> form("#open-method form.edit") |> render_submit(%{source: "increment => 42"})
+      assert has_element?(view, "#open-method .bt-code", "increment => 42")
+    end
+
+    test "a refused edit is kept when the class cannot be read again", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+
+      Stub.put_save_result(
+        {:error,
+         {:beamtalk_error, :stale_edit, :Workspace, :undefined, "It has changed since",
+          "Nothing was saved.", %{}}}
+      )
+
+      Stub.fail_class_definition(true)
+      view |> form("#open-method form.edit") |> render_submit(%{source: "increment => 42"})
+      assert has_element?(view, ".trouble")
+
+      Stub.fail_class_definition(false)
+      view |> element(".tab", "Changes") |> render_click()
+      assert has_element?(view, ".block", "Typed, not accepted")
+      view |> element(".block a", "Counter » increment") |> render_click()
+      view |> element("#open-method button", "Go on editing") |> render_click()
+      assert has_element?(view, "textarea[name=source]", "increment => 42")
+    end
+
+    test "a comment that someone else changed is shown before it is replaced", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      Stub.update_compiled_source("Counter", "increment", "/// Counts.\nincrement => 7")
+
+      view |> form("#open-method form.edit") |> render_submit(%{source: "increment => 42"})
+      assert has_element?(view, "form.edit .running", "/// Counts.")
+    end
+
+    test "a new method does not replace one with the same name", %{conn: conn} do
+      view = open(conn, "/next/code/Counter")
+      view |> element("button", "New method") |> render_click()
+      view |> form(".new form.edit") |> render_submit(%{source: "increment => 0"})
+      assert has_element?(view, ".new .trouble", "Counter already has a method increment")
+      refute Enum.any?(Stub.calls(), &match?({:save, "Counter", _, _}, &1))
     end
 
     test "text typed for a method that is gone can still be reached", %{conn: conn} do

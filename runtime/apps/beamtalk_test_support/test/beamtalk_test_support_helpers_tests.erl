@@ -148,6 +148,34 @@ class_start_stop_wait_test() ->
 
 %% BT-4899: throwaway-module loader.
 
+%% Subclasses go before their superclass, which refuses to go while it has any; a class
+%% that was there before stays.
+remove_since_removes_only_later_classes_test() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    ok = beamtalk_capability:set(#{mode => workspace, include_compiler => true}),
+    [Kept, Parent, Child] = [
+        beamtalk_test_unique:atom(Label)
+     || Label <- ["Bt6158Kept", "Bt6158Parent", "Bt6158Child"]
+    ],
+    Start = fun(Name, Superclass) ->
+        beamtalk_test_class:start(Name, #{name => Name, superclass => Superclass})
+    end,
+    try
+        KeptPid = Start(Kept, 'Object'),
+        Before = beamtalk_test_class:live_names(),
+        _ = Start(Parent, 'Object'),
+        _ = Start(Child, Parent),
+        ?assertEqual(
+            lists:sort([Parent, Child]), lists:sort(beamtalk_test_class:live_names() -- Before)
+        ),
+        ?assertEqual(ok, beamtalk_test_class:remove_since(Before)),
+        ?assertEqual([], beamtalk_test_class:live_names() -- Before),
+        ?assertEqual(KeptPid, beamtalk_class_registry:whereis_class(Kept))
+    after
+        beamtalk_test_class:stop(Kept),
+        ok = beamtalk_capability:clear()
+    end.
+
 module_load_source_and_unload_test() ->
     Name = beamtalk_test_unique:atom("bt4899_src"),
     Src = io_lib:format("-module(~p).\n-export([f/0]).\nf() -> ok.\n", [Name]),

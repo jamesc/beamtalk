@@ -630,6 +630,35 @@ assert_command_recognized(<<"find_selector_send_spans">>) ->
         {ok, [[_ | _] | _]},
         beamtalk_compiler:find_selector_send_spans(<<"self basicNew">>, basicNew, newBasic)
     );
+assert_command_recognized(<<"find_uses_outside_classes">>) ->
+    ?assertEqual(
+        {ok, [<<"type MaybeMaker">>]},
+        beamtalk_compiler:find_uses_outside_classes(
+            <<"type MaybeMaker = Maker | Nil\n">>, <<"Maker">>
+        )
+    );
+assert_command_recognized(<<"find_declaration_uses">>) ->
+    Source = <<"Value subclass: Bt6990\n  field: m :: Maker = Maker one\n">>,
+    ?assertEqual(
+        {ok, #{
+            start => 0, spans => [#{start => 37, 'end' => 42}, #{start => 45, 'end' => 50}]
+        }},
+        beamtalk_compiler:find_declaration_uses(Source, <<"Bt6990">>, <<"Maker">>, class)
+    ),
+    ?assertEqual(
+        {ok, #{start => 0, spans => [#{start => 25, 'end' => 54}]}},
+        beamtalk_compiler:find_declaration_uses(Source, <<"Bt6990">>, <<"one">>, selector)
+    ),
+    ?assertMatch(
+        {error, class_not_found, _},
+        beamtalk_compiler:find_declaration_uses(Source, <<"Missing">>, <<"one">>, selector)
+    ),
+    ?assertMatch(
+        {error, declaration_parse_error, _},
+        beamtalk_compiler:find_declaration_uses(
+            <<Source/binary, "  broken: => (\n">>, <<"Bt6990">>, <<"Maker">>, class
+        )
+    );
 assert_command_recognized(<<"find_definition_selector_spans">>) ->
     ?assertMatch(
         {ok, [_ | _]},
