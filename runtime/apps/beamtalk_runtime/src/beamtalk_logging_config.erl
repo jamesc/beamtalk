@@ -196,8 +196,8 @@ A configuration someone chose wins (a release's `sys.config`, `ERL_FLAGS`): its
 level, filters and formatter are kept, and a `default` handler that is absent
 or does not write to stdout is left alone.
 
-When the reader of stderr goes away (`2>&1 | head -1`), OTP removes the
-handler at the next event, without a report, and the program runs on.
+When the reader of stderr goes away (`2>&1 | head -1`), the handler is removed
+at the next event, and the program runs on (`beamtalk_stderr_handler`).
 """.
 -spec log_to_stderr() -> ok.
 log_to_stderr() ->
@@ -206,7 +206,7 @@ log_to_stderr() ->
             ok = logger:remove_handler(default),
             ok = logger:add_handler(
                 default,
-                logger_std_h,
+                beamtalk_stderr_handler,
                 (program_log_config(Config))#{config := #{type => standard_error}}
             );
         _ ->
