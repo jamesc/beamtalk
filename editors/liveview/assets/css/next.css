@@ -116,31 +116,28 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 .page { overflow-y: auto; padding: 24px 30px 48px; }
 .in { max-width: 880px; margin: 0 auto; }
 
-/* The Workspace panel, beside every view */
-.work { grid-column: 1 / -1; min-height: 0; display: flex; flex-direction: column; background: var(--lift); border-top: 1px solid var(--edge); height: 44vh; }
-.work.folded { height: auto; }
-.work-bar { flex: none; display: flex; align-items: center; gap: 4px 16px; min-height: 40px; padding: 0 20px; }
-.work-bar .last { flex: 1; min-width: 0; color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The Workspace panel: at the right of every view, or below it in a narrow window */
+.body { grid-template: minmax(0, 1fr) / 260px minmax(0, 1fr) var(--work, 420px); }
+.body.changes { grid-template-columns: minmax(0, 1fr) var(--work, 420px); }
+.body.work-folded { --work: 44px; }
+.work { grid-column: -2 / -1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--side); border-left: 1px solid var(--line); }
+.work-bar { flex: none; display: flex; align-items: center; gap: 4px 16px; min-height: 48px; padding: 0 16px; }
+.work-bar .last { flex: 1; min-width: 0; color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: none; }
+.work.folded .work-bar { flex: 1; flex-direction: column; justify-content: flex-start; padding: 16px 0; }
+.work.folded .fold { writing-mode: vertical-rl; }
 .work-in { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .work-in[hidden] { display: none; }
-.work-log { flex: 1; min-height: 0; overflow-y: auto; padding: 0 20px 10px; }
-.entry { padding: 8px 0 10px; border-top: 1px solid var(--line); }
-.entry-code { display: flex; gap: 16px; align-items: start; }
+.work-log { flex: 1; min-height: 0; overflow-y: auto; padding: 0 16px 12px; display: flex; flex-direction: column; gap: 14px; }
+.work-log > :first-child { margin-top: auto; }
+.entry-code { display: flex; gap: 12px; align-items: start; padding: 6px 12px; border-radius: 8px; background: var(--pick); }
 .entry-code .bt-code { flex: 1; min-width: 0; }
 .entry-code .again { flex: none; min-height: 23px; font-size: 12.5px; }
-.entry .out, .entry .value, .entry .bad, .entry .amber { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.entry .out, .entry .value, .entry .bad, .entry .amber { margin: 6px 0 0; padding: 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .entry .link { min-height: 0; }
-.work-form { flex: none; display: flex; gap: 12px; align-items: end; padding: 10px 20px 14px; border-top: 1px solid var(--line); }
-.work-form .cm-wrap { flex: 1; min-width: 0; }
+.work-form { flex: none; display: grid; gap: 10px; padding: 4px 16px 16px; }
+.work-form > * { min-width: 0; }
 .work .cm-wrap .cm-content { min-height: 66px; }
 .work-form .cm-scroller { max-height: 40vh; overflow-y: auto; }
-@media (min-width: 1200px) {
-  .body.right { grid-template: minmax(0, 1fr) / 288px minmax(0, 1fr) 460px; }
-  .body.right.changes { grid-template-columns: minmax(0, 1fr) 460px; }
-  .body.right > .work { grid-column: -2 / -1; grid-row: 1; height: auto; border-top: 0; border-left: 1px solid var(--edge); }
-  .body.right .work-form { flex-direction: column; align-items: stretch; }
-}
-@media (max-width: 1199px) { .wide { display: none; } }
 
 /* The list on the left */
 .list .group { padding-top: 14px; }
@@ -286,7 +283,12 @@ a.slot:hover { background: var(--side); }
   .phone { display: inline-flex; order: 2; }
   .find kbd { display: none; }
   .bar .old { margin-left: 0; }
-  .body { grid-template-columns: minmax(0, 1fr); }
+  .body, .body.changes { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
+  .work { grid-column: 1 / -1; height: 45dvh; border-left: 0; border-top: 1px solid var(--edge); }
+  .work.folded { height: auto; }
+  .work.folded .work-bar { flex-direction: row; padding: 0 16px; }
+  .work.folded .fold { writing-mode: horizontal-tb; }
+  .work-bar .last { display: block; }
   .list { display: none; border-right: 0; }
   .list-open .list { display: block; }
   .list-open .page { display: none; }

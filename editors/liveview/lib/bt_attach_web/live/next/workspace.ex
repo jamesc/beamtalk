@@ -18,7 +18,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   # The most entries the list keeps.
   @kept 200
 
-  def init_assigns, do: %{entries: [], entries_dropped: 0, work_open: true, work_side: "bottom"}
+  def init_assigns, do: %{entries: [], entries_dropped: 0, work_open: true}
 
   @doc "Add what a run gave at the end of the list."
   def add(socket, outcome) do
@@ -33,8 +33,10 @@ defmodule BtAttachWeb.Live.Next.Workspace do
 
   @doc "The address of the object a run answered, when it has one: a running actor."
   def object({:beamtalk_object, _class, _module, pid}) when is_pid(pid) do
-    root = pid |> :erlang.pid_to_list() |> to_string() |> String.trim("<") |> String.trim(">")
-    Paths.object([root])
+    # As the workspace itself writes the pid: seen from here, its first number is
+    # the workspace's node.
+    [_node, id, serial] = pid |> :erlang.pid_to_list() |> to_string() |> String.split(".")
+    Paths.object(["0.#{id}.#{String.trim_trailing(serial, ">")}"])
   end
 
   def object(_term), do: nil
@@ -42,12 +44,11 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   attr :entries, :list, required: true
   attr :dropped, :integer, required: true
   attr :open, :boolean, required: true
-  attr :side, :string, required: true
   attr :running, :any, required: true
 
   def panel(assigns) do
     ~H"""
-    <section class={["work", @side, !@open && "folded"]} aria-label="Workspace">
+    <section class={["work", !@open && "folded"]} aria-label="Workspace">
       <div class="work-bar">
         <button
           type="button"
@@ -64,15 +65,14 @@ defmodule BtAttachWeb.Live.Next.Workspace do
         <button :if={!@open} type="button" class="last mono" phx-click="work_fold" tabindex="-1">
           {last(List.last(@entries))}
         </button>
-        <span :if={!@open and @entries == []} class="mute">Write and run Beamtalk</span>
-        <span class="end line">
-          <button :if={@open and @entries != []} type="button" class="link" phx-click="work_clear">
-            Clear
-          </button>
-          <button :if={@open} type="button" class="link wide" phx-click="work_side">
-            {if @side == "bottom", do: "Move to the right", else: "Move to the bottom"}
-          </button>
-        </span>
+        <button
+          :if={@open and @entries != []}
+          type="button"
+          class="link end"
+          phx-click="work_clear"
+        >
+          Clear
+        </button>
       </div>
       <div class="work-in" id="work-in" hidden={!@open}>
         <div class="work-log" id="work-log" phx-hook="WorkLog" role="log" aria-label="What was run">

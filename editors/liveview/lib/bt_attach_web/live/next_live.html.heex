@@ -42,7 +42,7 @@
     </button>
   </div>
 
-  <div class={["body", @view, @list_open && "list-open", @work_side]}>
+  <div class={["body", @view, @list_open && "list-open", !@work_open && "work-folded"]}>
     <nav :if={@view == :code} class="list" aria-label="Classes">
       <.filter
         id="class-filter"
@@ -793,7 +793,6 @@
       entries={@entries}
       dropped={@entries_dropped}
       open={@work_open}
-      side={@work_side}
       running={@running}
     />
   </div>

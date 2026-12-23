@@ -358,9 +358,6 @@ defmodule BtAttachWeb.NextLive do
   def handle_event("work_fold", _params, socket),
     do: {:noreply, update(socket, :work_open, &(not &1))}
 
-  def handle_event("work_side", _params, socket),
-    do: {:noreply, update(socket, :work_side, &if(&1 == "bottom", do: "right", else: "bottom"))}
-
   def handle_event("work_clear", _params, socket),
     do: {:noreply, assign(socket, entries: [], entries_dropped: 0)}
 
