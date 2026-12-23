@@ -53,6 +53,9 @@ pub struct PackageContext {
     classes: Vec<Arc<ClassInfo>>,
     /// Protocol name/signature metadata from outside the file under analysis.
     protocols: Vec<Arc<ProtocolInfo>>,
+    /// Classes and protocols known to be declared outside the file under
+    /// analysis, whether or not their definitions are in the lists above.
+    declared_names: Arc<HashSet<EcoString>>,
     /// Full protocol ASTs (ADR 0127 §10a), for `uses:` flattening.
     protocol_defs: Vec<Arc<ProtocolDefinition>>,
     /// Source identity (file and package) of `protocol_defs` (ADR 0127 §3).
@@ -177,6 +180,21 @@ impl PackageContext {
         self.classes = classes.into_iter().map(Arc::new).collect();
         self.caches = DerivedFacts::default();
         self
+    }
+
+    /// Names of classes and protocols that the package or its dependencies
+    /// declare, for a caller that knows a name before its definition (the
+    /// compiler port, while a project loads file by file). Such a name is not
+    /// unknown; nothing else is known about it.
+    #[must_use]
+    pub fn with_declared_names(mut self, names: Arc<HashSet<EcoString>>) -> Self {
+        self.declared_names = names;
+        self
+    }
+
+    /// See [`Self::with_declared_names`].
+    pub(crate) fn declared_names(&self) -> &Arc<HashSet<EcoString>> {
+        &self.declared_names
     }
 
     /// The classes, already shared: no `ClassInfo` is copied.

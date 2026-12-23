@@ -900,10 +900,22 @@ fn registered_dependency_checkout_uses_its_own_set() {
 /// The unresolved-class messages of a one-file project that names `Gone`,
 /// with `package_roots` registered and the preload complete.
 fn unknown_class_messages(package_roots: Vec<(Utf8PathBuf, bool)>) -> Vec<String> {
+    unknown_class_messages_beside(package_roots, &[], true)
+}
+
+/// [`unknown_class_messages`] for a project that also has `other_files`.
+fn unknown_class_messages_beside(
+    package_roots: Vec<(Utf8PathBuf, bool)>,
+    other_files: &[(&str, &str)],
+    preloaded: bool,
+) -> Vec<String> {
     let mut service = SimpleLanguageService::new();
     let file = Utf8PathBuf::from("proj").join("src").join("foo.bt");
     service.set_package_roots(package_roots);
-    service.set_project_complete(true);
+    service.set_project_complete(preloaded);
+    for (name, source) in other_files {
+        service.update_file(file.with_file_name(name), (*source).into());
+    }
     service.update_file(
         file.clone(),
         "Object subclass: Foo\n  make => Gone new\n".into(),
@@ -920,6 +932,37 @@ fn unknown_class_messages(package_roots: Vec<(Utf8PathBuf, bool)>) -> Vec<String
 fn a_one_class_package_reports_an_unknown_class() {
     let messages = unknown_class_messages(vec![(Utf8PathBuf::from("proj"), true)]);
     assert_eq!(messages.len(), 1, "got: {messages:?}");
+}
+
+/// BT-7014: other classes in view do not make up for the part that is missing.
+#[test]
+fn a_package_with_a_missing_part_reports_no_unknown_class() {
+    let others = [("bar.bt", "Object subclass: Bar\n")];
+    for (all_dependencies, preloaded, expected) in
+        [(true, true, 1), (false, true, 0), (true, false, 0)]
+    {
+        let roots = vec![(Utf8PathBuf::from("proj"), all_dependencies)];
+        let messages = unknown_class_messages_beside(roots, &others, preloaded);
+        assert_eq!(
+            messages.len(),
+            expected,
+            "{all_dependencies}, {preloaded}: {messages:?}"
+        );
+    }
+}
+
+/// The parser drops a class whose header it cannot read, so `Gone` may exist.
+#[test]
+fn a_package_file_with_parse_errors_leaves_other_files_without_unknown_classes() {
+    let roots = || vec![(Utf8PathBuf::from("proj"), true)];
+    for (source, expected) in [
+        ("Collection(E subclass: Gone\n", 0),
+        ("Object subclass: Bar\n  broken => (\n", 0),
+        ("Object subclass: Bar\n", 1),
+    ] {
+        let messages = unknown_class_messages_beside(roots(), &[("bar.bt", source)], true);
+        assert_eq!(messages.len(), expected, "{source}: {messages:?}");
+    }
 }
 
 #[test]
