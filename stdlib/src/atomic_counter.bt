@@ -96,6 +96,23 @@ typed Object subclass: AtomicCounter native: beamtalk_atomic_counter
   /// ```
   decrementBy: n :: Integer -> Integer => self delegate
 
+  /// Atomically set the value to `newValue` if it is `expected`. Returns whether
+  /// it was; if not, the counter is unchanged.
+  ///
+  /// Of several processes that try the same step at once, exactly one gets
+  /// `true`, so a counter can pick the one that does a piece of work. Raises
+  /// `argument_error` if `newValue` doesn't fit in a signed 64-bit integer.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// c := AtomicCounter new: #docCompareAndSet
+  /// c compareAndSet: 0 to: 1    // => true
+  /// c compareAndSet: 0 to: 2    // => false
+  /// c value                     // => 1
+  /// c delete
+  /// ```
+  compareAndSet: expected :: Integer to: newValue :: Integer -> Boolean => self delegate
+
   // === Accessing & Lifecycle ===
 
   // `value` stays inline FFI (not `self delegate`, ADR 0101 / BT-2731): the

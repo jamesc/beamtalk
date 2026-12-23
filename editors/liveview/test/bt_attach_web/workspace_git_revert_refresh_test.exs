@@ -188,7 +188,7 @@ defmodule BtAttachWeb.WorkspaceGitRevertRefreshTest do
     test "a revert is blocked when the file has unflushed in-memory edits", %{conn: conn} do
       {:ok, view, _html} = live(owner_conn(conn), "/")
 
-      # `path_has_pending_edits?/2` (Dock) maps the pending class to a file via
+      # `PendingFile.touched?/3` (Dock) maps the pending class to a file via
       # `browser_classes`, so this guard needs the mount-load class tree too.
       render_async(view, 2_000)
 
@@ -232,7 +232,7 @@ defmodule BtAttachWeb.WorkspaceGitRevertRefreshTest do
       # The in-image method body diverges from disk (a `>>` recompile / external
       # edit reloaded into the image). Use `seed_disk_differs/2` (not `seed_change`)
       # so we model image≠disk WITHOUT a saved-but-unflushed ChangeLog entry — the
-      # latter would trip `path_has_pending_edits?` and block the revert, testing
+      # latter would trip `PendingFile.touched?` and block the revert, testing
       # the wrong path.
       StubWorkspaceClient.seed_disk_differs("Counter", "increment")
 

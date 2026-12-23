@@ -1751,12 +1751,14 @@ fn build_packages(env: &Env, pipeline: &mut TestPipeline) -> Result<()> {
                 optimize: pipeline.optimize_beam,
             },
         );
-        super::build::build(env, pkg_root.as_str(), &build_options, false).wrap_err_with(|| {
-            format!(
-                "Failed to build package '{}' before running tests",
-                pkg.name
-            )
-        })?;
+        super::build::build_for_tests(env, pkg_root.as_str(), &build_options).wrap_err_with(
+            || {
+                format!(
+                    "Failed to build package '{}' before running tests",
+                    pkg.name
+                )
+            },
+        )?;
         // A dependency resolve that failed at the start of the run is retried
         // here and fails hard, as the clash check always did.
         inputs

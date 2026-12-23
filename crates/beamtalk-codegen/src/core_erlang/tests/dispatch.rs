@@ -4791,22 +4791,27 @@ fn test_explicit_ffi_class_new_bakes_direct_new() {
     super::assert_compiles_through_erlc("test", &code);
 
     // The verdict is sound only because `new/0` is the `class_new` delegate
-    // the class process's `{new, []}` handler would call (with no
-    // `ClassSelf`): pin that shape for both accepted bodies, so a change to
-    // `generate_delegating_new` cannot leave the verdict stale silently.
+    // the class process's `{new, []}` handler would call: pin that shape for
+    // both accepted bodies, so a change to `generate_delegating_new` cannot
+    // leave the verdict stale silently.
     let native = codegen_source(
         "Value subclass: Q native: beamtalk_queue\n\n  class sealed new -> Q => self delegate\n",
     );
-    for (what, module) in [("FFI forward", &code), ("native `self delegate`", &native)] {
+    for (what, class, module) in [
+        ("FFI forward", "Tag", &code),
+        ("native `self delegate`", "Q", &native),
+    ] {
         assert_has(
             &format!("{what}: bakes a direct `new` verdict"),
             module,
             &["'direct_constructors' => ['new']"],
         );
         assert_has(
-            &format!("{what}: `new/0` must delegate to `class_new('undefined')`"),
+            &format!("{what}: `new/0` must delegate to `class_new/1`"),
             module,
-            &["'new'/0 = fun () ->\n    call 'test':'class_new'('undefined')"],
+            &[&format!(
+                "'new'/0 = fun () ->\n    call 'test':'class_new'({{'$beamtalk_class', '{class}'}})"
+            )],
         );
     }
 

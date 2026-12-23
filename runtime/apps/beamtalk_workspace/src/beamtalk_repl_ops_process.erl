@@ -49,6 +49,11 @@ Param `pid`. `{value, Map}` with `pid`, `alive`, and for a live process
 `alive: false` and nothing else, never an error: the term is a handle that
 was live a moment ago.
 
+With `supervision: true` a live process also has `registeredName`, `supervisor`
+and `startsAgain` (`beamtalk_process_navigation:supervision/1`): what a client
+says before it stops the process. That asks the supervisor, so it is not the
+default.
+
 ## `process-tree` and `process-tree-system`
 
 No params. `{value, #{<<"nodes">> => [Row], <<"truncated">> => boolean()}}`:
@@ -110,7 +115,20 @@ handle_term(<<"children">>, Params, _Msg, _SessionPid) ->
 handle_term(<<"process-info">>, Params, _Msg, _SessionPid) ->
     case beamtalk_repl_params:process_pid(Params, <<"pid">>) of
         {ok, Pid, PidBin} ->
-            {value, read_process_info(Pid, PidBin)};
+            case maps:get(<<"supervision">>, Params, false) of
+                false ->
+                    {value, read_process_info(Pid, PidBin)};
+                true ->
+                    {value, with_supervision(Pid, read_process_info(Pid, PidBin))};
+                _ ->
+                    {error,
+                        beamtalk_repl_errors:make(
+                            invalid_argument,
+                            'Workspace',
+                            <<"process-info: supervision must be a Boolean">>,
+                            <<"Pass true to be told its supervisor, or omit it.">>
+                        )}
+            end;
         {error, _} = Err ->
             Err
     end;
@@ -193,6 +211,12 @@ read_process_info(Pid, PidBin) ->
                 <<"reductions">> => proplists:get_value(reductions, Facts)
             }
     end.
+
+-spec with_supervision(pid(), map()) -> map().
+with_supervision(Pid, #{<<"alive">> := true} = Info) ->
+    maps:merge(Info, beamtalk_process_navigation:supervision(Pid));
+with_supervision(_Pid, Info) ->
+    Info.
 
 %% The wire form of a `children` result: each live handle becomes its stable
 %% id, since JSON cannot carry a tuple holding a pid. Called by

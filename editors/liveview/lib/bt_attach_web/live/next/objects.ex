@@ -36,6 +36,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
       objects_error: nil,
       object: nil,
       watched: nil,
+      stopping: nil,
       object_stale: false,
       sent: nil,
       processes: nil,
@@ -264,6 +265,52 @@ defmodule BtAttachWeb.Live.Next.Objects do
       else: text
   end
 
+  @doc "Ask whether to stop the actor on the page, and say what that does."
+  def ask_stop(%{assigns: %{object: %{actor: true}, watched: term}} = socket) when term != nil do
+    says =
+      case Facade.dispatch(:supervision, %{term: term}, RequestContext.build(socket)) do
+        {:ok, known} -> by_name(known.name) ++ by_supervisor(known)
+        _ -> ["Whether a supervisor starts it again could not be read."]
+      end
+
+    assign(socket, :stopping, Enum.join(["What it holds is lost." | says], " "))
+  end
+
+  def ask_stop(socket), do: socket
+
+  defp by_name(nil), do: []
+
+  defp by_name(name),
+    do: ["It is registered as #{name}: messages sent to that name fail until it is taken again."]
+
+  defp by_supervisor(%{supervisor: nil}), do: ["No supervisor starts it again."]
+
+  defp by_supervisor(%{supervisor: supervisor, starts_again: true}),
+    do: ["Its supervisor, #{supervisor}, starts a new one at once."]
+
+  defp by_supervisor(%{supervisor: supervisor, starts_again: false}),
+    do: ["Its supervisor, #{supervisor}, does not start it again."]
+
+  defp by_supervisor(%{supervisor: supervisor}),
+    do: ["#{supervisor} supervises it, and did not say whether it starts a new one."]
+
+  def keep(socket), do: assign(socket, :stopping, nil)
+
+  @doc "Stop the actor that the question on the page is about."
+  def stop(
+        %{assigns: %{stopping: asked, object: %{actor: true, path: path}, watched: term}} = socket
+      )
+      when asked != nil and term != nil do
+    socket = assign(socket, :stopping, nil)
+
+    case Facade.dispatch(:kill, %{term: term}, RequestContext.build(socket)) do
+      :ok -> socket |> watch(nil) |> load() |> assign(:object, %{path: path, gone: true})
+      other -> update(socket, :object, &%{&1 | note: "It still runs: " <> Code.error_text(other)})
+    end
+  end
+
+  def stop(socket), do: socket
+
   # ── Following an actor ──────────────────────────────────────────────────────
 
   defp watch(%{assigns: %{watched: watched}} = socket, term) do
@@ -273,6 +320,8 @@ defmodule BtAttachWeb.Live.Next.Objects do
       socket
     else
       ctx = RequestContext.build(socket)
+      # A question about stopping it is about the object that was here.
+      socket = assign(socket, :stopping, nil)
       if watched, do: Facade.dispatch(:unsubscribe_object, %{term: watched, pid: self()}, ctx)
       # Best effort: without the push the page still shows the object, and is read
       # again on every visit and after every message sent from it.

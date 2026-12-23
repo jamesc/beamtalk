@@ -3,16 +3,24 @@
 
 /// Set — Unordered collection of unique elements.
 ///
-/// Sets are immutable collections. The elements are kept as a term-order-sorted
-/// list of distinct values inside a tagged map, so `asList` answers them in that
-/// order. Element identity is strict (`=:=`), as for `Dictionary` keys: `1` and
-/// `1.0` are two elements. Operations that "modify" a set return a new set.
+/// Sets are immutable collections: operations that "modify" a set return a new
+/// set. Element identity is strict (`=:=`), as for `Dictionary` keys: `1` and
+/// `1.0` are two elements. Two sets with the same elements are `=:=`.
 ///
-/// Deliberately has no `first`/`last` — a Set promises no ordering, so
-/// either name would misleadingly suggest one. Use `anyOne` to grab a
-/// single element (no ordering guarantee, may differ between calls), or
-/// `asList first` / `asList last` if you specifically want the sorted order
-/// `asList` answers in.
+/// ## Order
+/// A Set is unordered. `do:`, `asList`, `printString` and everything else that
+/// goes through the elements may do so in any order, and the order may change in
+/// a later version. Where the order matters, for example in an Exdura workflow,
+/// which must do the same steps again on replay, sort first (`aSet asList sort`),
+/// as for the keys of a `Dictionary`. The `collections` package has a `SortedSet`
+/// that keeps its elements in order. For the same reason a Set has no
+/// `first`/`last`; `anyOne` answers one element, no matter which.
+///
+/// ## Large sets
+/// `includes:` stays fast however large the set is. `add:` and `remove:` copy the
+/// elements, so build a large set in one go, with `Set withAll: aList` or
+/// `aList asSet`, not by adding one element at a time. A set holds at most
+/// 16,777,215 elements; making a larger one raises a `resource_error`.
 ///
 /// ## Examples
 /// ```beamtalk
@@ -22,7 +30,14 @@
 /// (Set withAll: #(1, 2, 2, 3)) size   // => 3
 /// ```
 sealed typed Collection(E) subclass: Set(E)
-  field: elements :: List(E) = #()
+
+  /// Create an empty set.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Set new size                     // => 0
+  /// ```
+  class new -> Set(E) => (Erlang beamtalk_set) new
 
   /// Create a Set from a list, deduplicating elements. This is the constructor.
   ///
@@ -39,7 +54,7 @@ sealed typed Collection(E) subclass: Set(E)
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Set new: #(1, 2, 2, 3)           // => Set(1, 2, 3)
+  /// (Set new: #(1, 2, 2, 3)) size   // => 3
   /// ```
   class new: elements :: Dynamic -> Set(E) => self withAll: elements
 
@@ -125,8 +140,9 @@ sealed typed Collection(E) subclass: Set(E)
 
   /// Convert the set to a list of elements.
   ///
-  /// Perf override of `Collection>>asList`: returns the stored sorted element
-  /// list directly, faster than the generic `do:`-fold.
+  /// The order is not defined; send `sort` to the list if you need one.
+  ///
+  /// Perf override of `Collection>>asList`: faster than the generic `do:`-fold.
   ///
   /// ## Examples
   /// ```beamtalk

@@ -93,6 +93,41 @@ fn workspace_attach_evaluates_piped_input_bt_5702() {
     assert_evaluated_piped_input("workspace attach", &out);
 }
 
+/// An actor of the project that reads stdin while the project starts gets end
+/// of input, in the REPL's own node and in a workspace in the background alike
+/// (BT-7008). On Windows the read ended the node's stdout, so the REPL waited
+/// for a port that never came.
+#[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "requires beamtalk binary and erlang runtime (boots a live workspace, slow)"
+)]
+fn an_actor_that_reads_stdin_does_not_stop_the_start_bt_7008() {
+    let project = cli_common::fixture_project();
+    cli_common::make_releasable(project.path());
+    cli_common::add_reader_actor(project.path());
+    let _stop = cli_common::WorkspaceStopGuard {
+        project_dir: project.path().to_path_buf(),
+        name: None,
+    };
+    for args in [&["repl", "--foreground"][..], &["repl"][..]] {
+        let out = cli_common::beamtalk()
+            .current_dir(project.path())
+            .args(args)
+            .write_stdin("(FixtureSup current which: Reader) unwrap lineRead isNil\r1 + 1\r")
+            .timeout(std::time::Duration::from_mins(3))
+            .output()
+            .expect("run a piped REPL session");
+        assert_evaluated_piped_input(&format!("{args:?}"), &out);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            own_line(&stdout, "true").is_some(),
+            "{args:?}: the actor did not read end of input\n{stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
 /// The index of the first line of `text` that is `value` with only
 /// whitespace around it: uat looks for a REPL's answer with `/^\s*2\s*$/m`
 /// (cli/repl.test.ts) and `/^424242\r?$/m` (J10). A value printed on the

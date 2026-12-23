@@ -437,8 +437,6 @@ from_to_starts_at_first_element_test() ->
 %%  * `from_to/3`, last clause, `Start < 1` -> `Start =< 1` or `Start < 2`: a
 %%    start of 1 (integer) is always taken by one of the two clauses before it
 %%    (End >= Start, or End < Start).
-%%  * `strict_member_sorted/2`, `H < Elem` -> `H =< Elem`: the `H == Elem` clause
-%%    above it takes every equal element first.
 %%  * `at/2`, `error:badarg` catch clause: `lists:nth/2` raises `function_clause`
 %%    for every list and index the guard admits (see
 %%    `at_improper_list_out_of_bounds_test`); `badarg` is not reachable.
@@ -528,20 +526,6 @@ unique_output_is_sorted_test() ->
 unique_non_numeric_terms_test() ->
     ?assertEqual([a, b, c], beamtalk_list:unique([c, b, a, b])),
     ?assertEqual([<<"a">>, <<"b">>], beamtalk_list:unique([<<"b">>, <<"a">>, <<"b">>])).
-
-strict_member_distinguishes_int_from_float_test() ->
-    ?assert(beamtalk_list:strict_member_sorted(1, [1])),
-    ?assertNot(beamtalk_list:strict_member_sorted(1.0, [1])),
-    ?assertNot(beamtalk_list:strict_member_sorted(1, [1.0])),
-    %% Both present: each is found on its own terms.
-    ?assert(beamtalk_list:strict_member_sorted(1, [1, 1.0])),
-    ?assert(beamtalk_list:strict_member_sorted(1.0, [1, 1.0])).
-
-strict_member_absent_and_empty_test() ->
-    ?assertNot(beamtalk_list:strict_member_sorted(9, [1, 2, 3])),
-    ?assertNot(beamtalk_list:strict_member_sorted(1, [])),
-    %% Stops early once the sorted list passes the element.
-    ?assertNot(beamtalk_list:strict_member_sorted(0, [1, 2, 3])).
 
 sorted_strict_unique_preserves_equal_run_test() ->
     %% A run of mutually-`==` terms keeps one of each distinct value.
