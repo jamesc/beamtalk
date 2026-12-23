@@ -215,7 +215,7 @@ only appear under `:h ClassName class selector`, not `:h ClassName selector`.
 -spec resolve_method_obj(beamtalk_object_class_read:class_ref(), atom()) ->
     {ok, map(), atom()} | not_found.
 resolve_method_obj(Class, Selector) ->
-    case beamtalk_method_resolver:resolve(Class, Selector) of
+    case instance_method_obj(Class, Selector) of
         MethodObj when is_map(MethodObj) ->
             {ok, MethodObj, find_defining_class(Class, Selector)};
         nil ->
@@ -226,6 +226,16 @@ resolve_method_obj(Class, Selector) ->
                     not_found
             end
     end.
+
+%% A name that no class holds raises `class_not_found`, as the other readers here do.
+-spec instance_method_obj(atom() | pid(), atom()) -> map() | nil.
+instance_method_obj(Class, Selector) when is_atom(Class) ->
+    case beamtalk_method_resolver:resolve_named(Class, Selector) of
+        {ok, MethodObj} -> MethodObj;
+        class_not_found -> beamtalk_error:raise(beamtalk_error:new(class_not_found, Class))
+    end;
+instance_method_obj(ClassPid, Selector) ->
+    beamtalk_method_resolver:resolve(ClassPid, Selector).
 
 -doc """
 Try class-side lookup strategies for a class object (Integer foo, not 42 foo):
