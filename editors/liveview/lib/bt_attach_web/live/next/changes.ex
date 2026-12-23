@@ -65,8 +65,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
     lines = diff_lines(row.diff)
 
     %{
-      # A class can wait both as new and as redefined, so the kind is in the key.
-      key: Enum.join([row.class, side, if(method?, do: row.selector, else: row.kind)], " "),
+      key: key(row, method?, side),
       class: row.class,
       selector: if(method?, do: row.selector),
       name: name(row, method?),
@@ -81,6 +80,14 @@ defmodule BtAttachWeb.Live.Next.Changes do
       savable: row.flushable
     }
   end
+
+  # A class can wait both as new and as redefined, and a method both renamed and
+  # edited, so the kind is in the key.
+  defp key(%{kind: kind} = row, true, side) when kind in ["rename-method", "remove-method"],
+    do: Enum.join([row.class, side, row.selector, kind], " ")
+
+  defp key(row, true, side), do: Enum.join([row.class, side, row.selector], " ")
+  defp key(row, false, side), do: Enum.join([row.class, side, row.kind], " ")
 
   # What confirming a change applies: a method's rename with everything else that
   # waits under that name, because the workspace saves both sides of the class; a
@@ -132,6 +139,8 @@ defmodule BtAttachWeb.Live.Next.Changes do
     do: "Its earlier code comes back. Objects lose the fields that code does not have."
 
   defp undoes("remove-" <> _, _lines), do: "It comes back. " <> @objects_keep
+  # Moving a class to another file is a rename that keeps the name.
+  defp undoes("rename-class", _lines), do: "Its rename or move is undone. " <> @objects_keep
   defp undoes("rename-" <> _, _lines), do: "It gets its old name back. " <> @objects_keep
 
   # A method that the file does not have has only new lines.
