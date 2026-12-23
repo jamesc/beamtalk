@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// HibernatingNativeHeir - BT-6858: a `native:` actor that only inherits
+// `class hibernateAfter`, whose backing module has no start_link/2.
+
+HibernatingActor subclass: HibernatingNativeHeir native: beamtalk_test_native_counter
+
+  getValue -> Integer => self delegate

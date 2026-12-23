@@ -378,6 +378,35 @@ Every actor has a compiled `format_status/1` that applies the declarations:
 - Declare both methods in the class's own file (in the class body, or as a same-file `SessionStore class >> secretState => ...`). The compiler bakes the list in from that file; a `class >> secretState` in another file is a compile error (cross-file extension methods were removed, ADR 0152).
 - `fieldAt:` and an actor's own accessors answer the real value.
 
+### Hibernating Idle Actors (BT-6858)
+
+An actor that waits keeps the heap its last work left behind, garbage included. A program with many waiting actors can get that memory back: a class asks for its actors to hibernate after being idle for a while.
+
+```beamtalk
+Actor subclass: WaitingWorkflow
+  state: step = 0
+
+  /// Hibernate after five idle seconds.
+  class hibernateAfter -> Timeout => 5000
+
+  advance => self.step := self.step + 1
+
+WaitingWorkflow hibernateAfter
+// => 5000
+Actor hibernateAfter
+// => #infinity
+```
+
+A hibernating actor has had a full garbage collection, and its heap holds only its live data. Any message wakes it, and it keeps its state. The value is OTP's `hibernate_after`: the time restarts with each message, so a busy actor never hibernates.
+
+- **The value** is a literal: a whole number of milliseconds from 0 to 4294967295, or `#infinity` (never), the default. The compiler reads it at compile time, as it does `secretState`, so no user code runs when an actor starts. Anything else, `60 * 1000` included, is a compile error. A subclass inherits the value, and can turn it off with `#infinity`.
+- **What it saves.** 10,000 idle actors that had done some work took 21.0 KiB each, and 1.4 KiB each when hibernating (OTP 28, `runtime/perf/bench_hibernate.escript`). How much you save depends on the garbage your actors leave: an actor with a large live state keeps that state.
+- **What it costs.** In the same measurement the first message to a hibernating actor took about 9 µs instead of 4 µs, and one that did some work about 25 µs instead of 13 µs, since the heap has to grow again. Going into hibernation costs a full collection.
+- **When not to use it.** Leave the default for an actor that gets messages all the time, for a few long-lived actors whose memory does not matter, and for one with a large live state, which every hibernation copies. Don't choose a time shorter than the usual gap between two messages, or the actor pays for hibernating again and again: seconds are a better start than milliseconds.
+- **Every way to start an actor** uses it: `spawn`, `spawnWith:`, the monitored and named variants, `spawnOn:`, a supervisor's children, and the generated `start_link/1,2` that an Erlang or Elixir host calls. A `native:` class that declares or inherits a number needs a backing module that exports `start_link/2`, otherwise it cannot start; see [Native Erlang Integration](beamtalk-native-erlang.md#key-rules).
+- **Reload.** The value is taken when an actor starts, because a running `gen_server` cannot change it. A reload that changes it applies to actors started afterwards, restarts by a supervisor included; running actors keep the value they started with. Replacing the code of a class does not depend on it: hibernating actors are migrated and run the new methods like any other. A migration wakes them, and they hibernate again once they have been idle for the same time.
+- **Everything else wakes it as a message does:** a `continueWith:` step, a timer, the answer of a `PendingCall`, a monitor's `#DOWN`, `sys:suspend`, and looking at the actor with `inspect` or `sys:get_state`. An actor that waits inside a method, for the reply to a send, is not idle and does not hibernate.
+
 ### Secret Fields of a Value (BT-6812)
 
 A `Value` that carries a secret names the field in `class secretFields`. The field's value then shows as `"[redacted]"` wherever an instance is shown:
