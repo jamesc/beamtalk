@@ -52,6 +52,7 @@ mod cli_ssh;
 mod cli_test;
 mod cli_test_metamorphic;
 mod cli_transcript;
+mod cli_utf8_locale;
 mod cli_version;
 mod cli_workspace;
 mod cli_workspace_corrupt_metadata;
