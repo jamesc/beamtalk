@@ -120,7 +120,7 @@ spawn() -> beamtalk_actor_start:spawn_instance('Counter', 'bt@app@counter', #{},
 
 - `Counter spawn` with a literal class compiles as today, to a call of that function.
 - An abstract actor's functions call one raising function instead, so the normal path pays for no check. The dynamic route checks for abstract as today.
-- A `native:` actor uses the same entry, which knows about backing modules. Its monitored forms raise from there. 
+- A `native:` actor uses the same entry, which knows about backing modules. Its monitored forms raise from there.
 - **Linking** follows the one rule that ordinary actors have today, for `native:` actors too: a started actor is not linked to its caller, except in a supervised child's factory (`withClassMethod:`), where the caller is the supervisor and the link is what makes the restart work. The monitored forms never link.
 - `new/0,1` of an actor become one call to a runtime function that raises.
 
@@ -351,7 +351,7 @@ Conditions for steps 2 and 4:
 
 No source has to change. Erlang code can stay as it is; `beamtalk_native_api:send/3` is still the better call, because it sees inherited constructors.
 
-One behaviour changes. A `native:` actor started with a literal class, outside a supervised child's factory, is linked to the caller today and will not be: it no longer dies with the process that started it. The owner decided for BT-6706 that a started actor is not linked to its caller. ADR 0167 §3 did that for a class held in a variable, and the language reference already says it for both. If that is fixed on its own first, nothing changes here.
+One behaviour changes. A `native:` actor started with a literal class, outside a supervised child's factory, is linked to the caller today and will not be: it no longer dies with the process that started it. This follows from the owner's decision for BT-6706, which was about started actors in general and did not name this case, and from the language reference, which already says it for both. ADR 0167 §3 did it for a class held in a variable. BT-7047 is to fix the literal case on its own; if it lands first, nothing changes here.
 
 ## Open Questions for the Owner
 
@@ -362,6 +362,6 @@ One behaviour changes. A `native:` actor started with a literal class, outside a
 5. **Before or after stage 3 of ADR 0167 (BT-6716)?** Recommended: independent, but better before. It removes the rules for `new` that stage 3 would otherwise have to handle.
 
 ## References
-- Related issues: BT-7018; BT-4029, BT-4479, BT-4588, BT-4738, BT-7015, BT-6859; BT-5986, BT-6058; BT-6706, BT-6714, BT-6716
+- Related issues: BT-7018; BT-4029, BT-4479, BT-4588, BT-4738, BT-7015, BT-6859; BT-5986, BT-6058; BT-6706, BT-6714, BT-6716, BT-7047
 - Related ADRs: ADR 0013, ADR 0125, ADR 0129 §6, ADR 0153, ADR 0166 §6a, ADR 0167 §4
 - Measurements and prototype: `benchmarks/constructors/`
