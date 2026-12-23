@@ -34,16 +34,16 @@ and can be queried by other components (e.g., idle monitor).
 -export([register_module/1, register_module/2, unregister_module/1, loaded_modules/0]).
 -export([set_class_source/2, get_class_source/1, all_class_sources/0, remove_class_source/1]).
 %% ADR 0127 §10a / BT-3593: protocol source tracking, mirroring the class
-%% source API above — see set_protocol_source/1's own doc for why this
+%% source API above — see replace_protocol_sources/2's own doc for why this
 %% exists (cross-file `uses:` flattening for both an ordinary `:load` and
 %% the protocol-reload fan-out). Deliberately NOT persisted to
 %% `metadata.json` like `class_sources` is — see that function's doc.
 -export([
-    set_protocol_source/1,
+    replace_protocol_sources/2,
     protocol_sources/1,
     all_protocol_sources/0
 ]).
--export_type([protocol_source/0]).
+-export_type([protocol_source/0, protocol_file/0]).
 %% File mtime tracking for incremental load-project.
 -export([set_file_mtime/2, get_file_mtimes/0, remove_file_mtime/1]).
 -export([get_package_name/0]).
@@ -95,15 +95,23 @@ and can be queried by other components (e.g., idle monitor).
 -type file_mtimes() :: #{string() => file_mtime()}.
 
 -doc """
-The text of a protocol and where it came from. `package` is the root directory of the
-package that declares it, `undefined` for the workspace's own project and for a protocol
+Where a protocol came from. `package` is the name of the dependency that declares it, so
+that it stays the same when the dependency's directory is another; the root directory of
+a package that is neither; `undefined` for the workspace's own project and for a protocol
 defined without a file, so a definition at the prompt and the project's file replace
 each other. `path` is the `.bt` file (absent without one), `module` the module that
 defines the protocol.
 """.
+-type protocol_file() :: #{
+    package := binary() | file:filename() | undefined,
+    module := module() | undefined,
+    path => string()
+}.
+
+-doc "The text of a protocol and where it came from.".
 -type protocol_source() :: #{
     name := binary(),
-    package := file:filename() | undefined,
+    package := binary() | file:filename() | undefined,
     source := string(),
     module := module() | undefined,
     path => string()
@@ -121,9 +129,9 @@ defines the protocol.
     loaded_modules :: #{atom() => string() | undefined},
     class_sources :: #{binary() => string()},
     %% ADR 0127 §10a / BT-3593: protocol source tracking — see
-    %% set_protocol_source/1's doc. Deliberately not persisted (see that
+    %% replace_protocol_sources/2's doc. Deliberately not persisted (see that
     %% same doc), unlike class_sources.
-    protocol_sources :: #{{binary(), file:filename() | undefined} => protocol_source()},
+    protocol_sources :: #{{binary(), binary() | file:filename() | undefined} => protocol_source()},
     %% Map from absolute file path (string) to mtime (erlang:universaltime()).
     %% Used by incremental load-project to detect changed files.
     file_mtimes :: file_mtimes(),
@@ -323,9 +331,12 @@ all_class_sources() ->
     end.
 
 -doc """
-Store the source text of a protocol (ADR 0127 §10a / BT-3593), in place of the one
-its package had under that name. Two packages can each have a protocol of one name
-(BT-6949), so the package is part of the key; see `protocol_source/0`.
+Store the source texts of the protocols that `File` defines (ADR 0127 §10a / BT-3593),
+in place of everything stored for that file and of what its package had under these
+names. A file that declares a protocol no more so takes its text along. Two packages can
+each have a protocol of one name (BT-6949), so the package is part of the key.
+
+Answers the stored protocols that the file no longer has.
 
 Recorded on every successful load or reload of a protocol file
 (`beamtalk_repl_loader:load_protocol_module/3`,
@@ -345,13 +356,13 @@ way a class's tracked source is (for `Workspace recheckImage`, `>>` method
 patching, etc.). Adding persistence here is a reasonable follow-up if a
 cross-session need for it emerges, not a gap this feature depends on today.
 """.
--spec set_protocol_source(protocol_source()) -> ok.
-set_protocol_source(#{name := _, package := _} = ProtocolSource) ->
+-spec replace_protocol_sources(protocol_file(), [protocol_source()]) -> [protocol_source()].
+replace_protocol_sources(#{package := _, module := _} = File, ProtocolSources) ->
     try
-        gen_server:call(?MODULE, {set_protocol_source, ProtocolSource})
+        gen_server:call(?MODULE, {replace_protocol_sources, File, ProtocolSources})
     catch
         exit:{noproc, _} ->
-            ok
+            []
     end.
 
 -doc "The stored sources of the protocols named `Name`, at most one of each package.".
@@ -902,10 +913,15 @@ handle_call({set_class_source, ClassName, Source}, _From, State) ->
     {reply, ok, schedule_persist(State2)};
 handle_call(all_protocol_sources, _From, State) ->
     {reply, maps:values(State#state.protocol_sources), State};
-handle_call({set_protocol_source, #{name := Name, package := Package} = New}, _From, State) ->
-    %% Not persisted (see set_protocol_source/1's doc) — no schedule_persist/1.
-    Sources = State#state.protocol_sources,
-    {reply, ok, State#state{protocol_sources = Sources#{{Name, Package} => New}}};
+handle_call({replace_protocol_sources, File, ProtocolSources}, _From, State) ->
+    %% Not persisted (see replace_protocol_sources/2's doc) — no schedule_persist/1.
+    New = #{{Name, P} => S || #{name := Name, package := P} = S <- ProtocolSources},
+    {OfFile, Others} = lists:partition(
+        fun({_Key, Stored}) -> is_from_file(File, Stored) end,
+        maps:to_list(State#state.protocol_sources)
+    ),
+    Dropped = [Stored || {Key, Stored} <- OfFile, not is_map_key(Key, New)],
+    {reply, Dropped, State#state{protocol_sources = maps:merge(maps:from_list(Others), New)}};
 handle_call(get_file_mtimes, _From, State) ->
     {reply, {ok, State#state.file_mtimes}, State};
 handle_call({get_setting, Key, Default}, _From, State) ->
@@ -952,7 +968,7 @@ handle_cast({remove_class_source, ClassName}, State) ->
     State2 = State#state{class_sources = maps:remove(ClassName, Sources)},
     {noreply, schedule_persist(State2)};
 handle_cast({remove_protocol_sources, Module}, State) ->
-    %% Not persisted — no schedule_persist/1, see set_protocol_source/1's doc.
+    %% Not persisted — no schedule_persist/1, see replace_protocol_sources/2's doc.
     Sources = without_module(Module, State#state.protocol_sources),
     {noreply, State#state{protocol_sources = Sources}};
 handle_cast({set_file_mtime, FilePath, Mtime}, State) ->
@@ -1005,6 +1021,15 @@ code_change(_OldVsn, State, _Extra) ->
     {ok, State}.
 
 %%% Internal functions
+
+%% A live edit of a protocol is another module of the same file. Two packages' live edits
+%% can have the same module name, so the package counts too.
+-spec is_from_file(protocol_file(), protocol_source()) -> boolean().
+is_from_file(#{package := Package, module := Module} = File, #{package := Package} = Stored) ->
+    maps:get(module, Stored) =:= Module orelse
+        (is_map_key(path, File) andalso maps:find(path, File) =:= maps:find(path, Stored));
+is_from_file(_File, _Stored) ->
+    false.
 
 -doc "`Sources` without those of the protocols that `Module` defines.".
 without_module(Module, Sources) ->

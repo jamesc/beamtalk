@@ -712,15 +712,17 @@ pub(crate) fn extract_optional_string_map(
 }
 
 /// One protocol of a request's `protocol_sources`: the text of its `.bt` file, and
-/// the file's path unless it was defined in the REPL.
+/// the file's path unless it was defined in the REPL. `package` is there for a
+/// dependency's: its directory can be another by now, or gone.
 pub(crate) struct ProtocolSourceEntry {
     pub name: String,
     pub text: String,
     pub path: Option<String>,
+    pub package: Option<String>,
 }
 
 /// Extract the optional `protocol_sources` field: a list of maps with `name`, `text`
-/// and optionally `path`.
+/// and optionally `path` and `package`.
 ///
 /// Returns an empty list when the key is absent, and an error response Term when the
 /// key is present but malformed.
@@ -747,6 +749,7 @@ pub(crate) fn protocol_source_entries(request: &Map) -> Result<Vec<ProtocolSourc
                 name: field("name")?,
                 text: field("text")?,
                 path: field("path"),
+                package: field("package"),
             })
         })
         .collect::<Option<Vec<_>>>()

@@ -237,20 +237,21 @@ impl RequestScope {
         }
     }
 
-    /// The package that declares the file at `path`, when it is not the
-    /// request's own. A request that belongs to no file, such as one from the
-    /// prompt, is in the package that the workspace runs. `None` without any
-    /// project too: nothing says which package is its own then, and a protocol
-    /// without a package answers any `uses:` qualifier.
-    pub(crate) fn foreign_package(&self, path: &str) -> Option<String> {
-        let own = match &self.project {
+    /// The package that the request's file is in. A request that belongs to no file,
+    /// such as one from the prompt, is in the package that the workspace runs. `None`
+    /// without any project.
+    pub(crate) fn own_package(&self) -> Option<String> {
+        match &self.project {
             Some(project) => project.analysis_project.package_name.clone(),
-            None => Some(beamtalk_project::package::read_package_name(
+            None => beamtalk_project::package::read_package_name(
                 self.workspace_root.as_deref()?.as_std_path(),
-            )?),
-        };
-        let package = beamtalk_project::package::read_package_name(&find_project_root(path)?)?;
-        (Some(&package) != own.as_ref()).then_some(package)
+            ),
+        }
+    }
+
+    /// The package that declares the file at `path`.
+    pub(crate) fn package_of_file(path: &str) -> Option<String> {
+        beamtalk_project::package::read_package_name(&find_project_root(path)?)
     }
 
     /// The project directory of the request's own file.

@@ -39,6 +39,8 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     module_protocols/1,
     track_module_protocols/2,
     track_module_protocols/3,
+    track_declared_protocols/3,
+    forget_module_protocols/1,
     with_ambient_protocol_sources/1,
     class_name_atoms/1,
     is_stdlib_path/1,
@@ -844,7 +846,7 @@ The path rides beside the text, so codegen can attribute a cross-file protocol's
 methods to its own file (BT-4828), and the compiler can tell which package has it.
 """.
 -spec protocol_sources_with([beamtalk_workspace_meta:protocol_source()]) ->
-    [#{name := binary(), text := binary(), path => binary()}].
+    [wire_protocol_source()].
 protocol_sources_with(New) ->
     Key = fun(#{name := Name, package := Package}) -> {Name, Package} end,
     Kept = [
@@ -854,10 +856,19 @@ protocol_sources_with(New) ->
     ],
     [wire_protocol_source(ProtocolSource) || ProtocolSource <- New ++ Kept].
 
--spec wire_protocol_source(beamtalk_workspace_meta:protocol_source()) ->
-    #{name := binary(), text := binary(), path => binary()}.
-wire_protocol_source(#{name := Name, source := Source} = ProtocolSource) ->
-    Entry = #{name => Name, text => encode_source(Source)},
+-type wire_protocol_source() :: #{
+    name := binary(), text := binary(), path => binary(), package => binary()
+}.
+
+-spec wire_protocol_source(beamtalk_workspace_meta:protocol_source()) -> wire_protocol_source().
+wire_protocol_source(#{name := Name, package := Package, source := Source} = ProtocolSource) ->
+    Named = #{name => Name, text => encode_source(Source)},
+    %% Else the compiler asks the manifest above the path.
+    Entry =
+        case Package of
+            Dependency when is_binary(Dependency) -> Named#{package => Dependency};
+            _ -> Named
+        end,
     case ProtocolSource of
         #{path := Path} -> Entry#{path => source_path_binary(Path)};
         _ -> Entry
@@ -876,14 +887,7 @@ live_protocol_source(Name) ->
         [Only] ->
             Only;
         Several ->
-            Live =
-                maybe
-                    {ok, Protocol} ?= beamtalk_repl_errors:safe_to_existing_atom(Name),
-                    #{module := Module} ?= beamtalk_protocol_registry:protocol_info(Protocol),
-                    Module
-                else
-                    _ -> undefined
-                end,
+            Live = registered_module(Name),
             case [P || #{module := M} = P <- Several, M =:= Live] of
                 [ProtocolSource | _] -> ProtocolSource;
                 [] -> undefined
@@ -901,30 +905,122 @@ stores at startup.
 """.
 -spec track_module_protocols(module(), file:filename() | undefined) -> ok.
 track_module_protocols(Module, SourcePath) ->
-    track_module_protocols(Module, module_protocols(Module), SourcePath).
+    case module_protocols(Module) of
+        [] ->
+            ok;
+        Protocols when SourcePath =/= undefined ->
+            with_file_source(Module, SourcePath, fun(Source) ->
+                Info = #{protocols => Protocols, module_name => Module},
+                track_protocol_source(Info, Source, SourcePath)
+            end);
+        _ ->
+            ok
+    end.
 
 -doc """
-As `track_module_protocols/2`, for the `Protocols` that `module_protocols/1` answered
-when the module was loaded: a module of another package that is loaded after it can
-register a protocol of the same name.
+As `track_module_protocols/2`, for a module that may have replaced another version of
+itself. `Registered` is what `module_protocols/1` answered when the module was loaded: a
+module of another package that is loaded after it can register a protocol of the same name.
 """.
 -spec track_module_protocols(module(), [binary()], file:filename() | undefined) -> ok.
-track_module_protocols(_Module, _Protocols, undefined) ->
+track_module_protocols(_Module, _Registered, undefined) ->
     ok;
-track_module_protocols(_Module, [], _SourcePath) ->
+track_module_protocols(Module, Registered, SourcePath) ->
+    case Registered =/= [] orelse has_tracked_protocols(Module, SourcePath) of
+        true ->
+            with_file_source(Module, SourcePath, fun(Source) ->
+                track_declared(Module, Registered, Source, SourcePath)
+            end);
+        false ->
+            ok
+    end.
+
+-doc """
+Track the protocols that `Source`, the text that the class module `Module` was just
+compiled from, declares beside its classes: none, for a file that had a protocol before.
+""".
+-spec track_declared_protocols(module(), string(), string() | undefined) -> ok.
+track_declared_protocols(_Module, _Source, NoPath) when NoPath =:= undefined; NoPath =:= "" ->
     ok;
-track_module_protocols(Module, Protocols, SourcePath) ->
+track_declared_protocols(Module, Source, Path) ->
+    Registered = module_protocols(Module),
+    case Registered =/= [] orelse has_tracked_protocols(Module, Path) of
+        true -> track_declared(Module, Registered, Source, Path);
+        false -> ok
+    end.
+
+%% The registry still names `Module` for a protocol that only its previous version had, so
+%% the text decides. Without a compiler the registry has to do.
+-spec track_declared(module(), [binary()], string(), string()) -> ok.
+track_declared(Module, Registered, Source, Path) ->
+    Declared =
+        case beamtalk_workspace_project_files:scan_bt_source(encode_source(Source), Path) of
+            {ok, #{protocols := Protocols}} -> Protocols;
+            error -> Registered
+        end,
+    track_protocol_source(#{protocols => Declared, module_name => Module}, Source, Path).
+
+-spec has_tracked_protocols(module(), string()) -> boolean().
+has_tracked_protocols(Module, Path) ->
+    lists:any(
+        fun(#{module := M} = Tracked) ->
+            M =:= Module orelse maps:get(path, Tracked, undefined) =:= Path
+        end,
+        beamtalk_workspace_meta:all_protocol_sources()
+    ).
+
+-spec with_file_source(module(), file:filename(), fun((string()) -> ok)) -> ok.
+with_file_source(Module, SourcePath, Fun) ->
     case file:read_file(SourcePath) of
         {ok, Source} ->
-            track_protocol_source(
-                #{protocols => Protocols, module_name => Module}, source_text(Source), SourcePath
-            );
+            Fun(source_text(Source));
         {error, Reason} ->
             ?LOG_WARNING(
                 "Source of protocol module ~p not read: ~p",
                 [Module, Reason],
                 #{domain => [beamtalk, runtime]}
             )
+    end.
+
+-doc "Forget `Module`, which was removed, and the texts of the protocols it defines.".
+-spec forget_module_protocols(module()) -> ok.
+forget_module_protocols(Module) ->
+    Owned = [
+        P
+     || #{module := M} = P <- beamtalk_workspace_meta:all_protocol_sources(), M =:= Module
+    ],
+    ok = beamtalk_workspace_meta:unregister_module(Module),
+    hand_over(Owned).
+
+%% The registry has one protocol of a name. Where that was one of `Dropped`, which are
+%% gone, and another package has one too, that one is registered in its place (BT-6949).
+-spec hand_over([beamtalk_workspace_meta:protocol_source()]) -> ok.
+hand_over(Dropped) ->
+    lists:foreach(
+        fun(#{name := Name, module := Module}) ->
+            Remaining = beamtalk_workspace_meta:protocol_sources(Name),
+            case [M || #{module := M} <- Remaining, M =/= undefined] of
+                [Next | _] = Modules ->
+                    registered_module(Name) =:= Module andalso
+                        not lists:member(Module, Modules) andalso
+                        %% It logs a failure.
+                        beamtalk_module_activation:activate_module(Next, #{});
+                [] ->
+                    ok
+            end
+        end,
+        Dropped
+    ).
+
+%% The module that registered protocol `Name` last.
+-spec registered_module(binary()) -> module() | undefined.
+registered_module(Name) ->
+    maybe
+        {ok, Protocol} ?= beamtalk_repl_errors:safe_to_existing_atom(Name),
+        #{module := Module} ?= beamtalk_protocol_registry:protocol_info(Protocol),
+        Module
+    else
+        _ -> undefined
     end.
 
 -doc "The names of the registered protocols that `Module` defines.".
@@ -945,10 +1041,13 @@ module_protocols(Module) ->
 %% this protocol's own install still has to run, mirroring this module's
 %% other pre-install bookkeeping calls (e.g. `prime_shape_capture/1`).
 -spec track_protocol_source(map(), string(), string() | undefined) -> ok.
-track_protocol_source(ProtocolInfo, Source, Path) ->
-    lists:foreach(
-        fun beamtalk_workspace_meta:set_protocol_source/1,
-        protocol_sources_of(ProtocolInfo, Source, Path)
+track_protocol_source(ProtocolInfo, Source, "") ->
+    track_protocol_source(ProtocolInfo, Source, undefined);
+track_protocol_source(#{module_name := Module} = ProtocolInfo, Source, Path) ->
+    hand_over(
+        beamtalk_workspace_meta:replace_protocol_sources(
+            protocol_file(Module, Path), protocol_sources_of(ProtocolInfo, Source, Path)
+        )
     ).
 
 -doc """
@@ -961,22 +1060,19 @@ was defined without one.
 protocol_sources_of(ProtocolInfo, Source, "") ->
     protocol_sources_of(ProtocolInfo, Source, undefined);
 protocol_sources_of(#{protocols := Names, module_name := Module}, Source, Path) ->
-    ProtocolSource = #{package => protocol_package(Path), source => Source, module => Module},
-    [
-        case Path of
-            undefined -> ProtocolSource#{name => Name};
-            _ -> ProtocolSource#{name => Name, path => Path}
-        end
-     || Name <- Names
-    ].
+    File = protocol_file(Module, Path),
+    [File#{name => Name, source => Source} || Name <- Names].
 
-%% The root directory of the package the file is in, unless that is the project of the
-%% workspace (see `beamtalk_workspace_meta:protocol_source()`). Without a project no
-%% package is the workspace's own, so a name has one text there.
--spec protocol_package(string() | undefined) -> file:filename() | undefined.
-protocol_package(undefined) ->
-    undefined;
-protocol_package(Path) ->
+-spec protocol_file(module(), string() | undefined) -> beamtalk_workspace_meta:protocol_file().
+protocol_file(Module, undefined) ->
+    #{package => undefined, module => Module};
+protocol_file(Module, Path) ->
+    #{package => protocol_package(Module, Path), module => Module, path => Path}.
+
+%% The package the file is in (see `beamtalk_workspace_meta:protocol_file()`). Without a
+%% project no package is the workspace's own, so a name has one text there.
+-spec protocol_package(module(), string()) -> binary() | file:filename() | undefined.
+protocol_package(Module, Path) ->
     maybe
         {ok, ProjectRoot} ?= beamtalk_repl_paths:project_root(),
         Dir = beamtalk_source_path:find_package_root(Path),
@@ -984,7 +1080,22 @@ protocol_package(Path) ->
         false ?=
             beamtalk_workspace_file:path_inside(ProjectRoot, Dir) andalso
             beamtalk_workspace_file:path_inside(Dir, ProjectRoot),
-        Dir
+        %% A dependency's module says whose it is. A live edit's does not, but the text
+        %% it edits is one of that directory that is tracked.
+        undefined ?= beamtalk_module_name:package_of(Module),
+        Tracked = beamtalk_workspace_meta:all_protocol_sources(),
+        case
+            [
+                Package
+             || #{path := P, package := Package} <- Tracked,
+                is_binary(Package),
+                beamtalk_source_path:find_package_root(P) =:= Dir
+            ]
+        of
+            [Package | _] -> Package;
+            [] -> Dir
+        end
     else
+        Dependency when is_binary(Dependency) -> Dependency;
         _ -> undefined
     end.

@@ -255,8 +255,9 @@ compile_expression_trace(Source, ModuleName, KnownVars, Options) ->
 -doc """
 Compile a file/class definition.
 Options: #{path => binary(), stdlib_mode => boolean(),
-protocol_sources => [#{name := binary(), text := binary(), path => binary()}]} —
-the last is the `.bt` text and path of each protocol (ADR 0127 §10a / BT-3593), of
+protocol_sources => [#{name := binary(), text := binary(), path => binary(),
+package => binary()}]} —
+the last is the `.bt` text, path and dependency of each protocol (ADR 0127 §10a / BT-3593), of
 which two packages can each have one of a name (BT-6949), so that a class which
 `uses:` a protocol of another file gets its method bodies (the
 `protocol_registry` cache below has signatures only). Every compile and
@@ -750,11 +751,11 @@ module_name_for_path(Path, PackageName, RootKind) ->
     ).
 
 -doc """
-Class declarations and native-module references in `Source', parsed with the
+Class and protocol declarations and native-module references in `Source', parsed with the
 real grammar (BT-4861) — see `beamtalk_compiler_port:scan_source_dependencies/2'.
 """.
 -spec scan_source_dependencies(binary()) ->
-    {ok, #{classes := [map()], native_refs := [binary()]}} | {error, atom(), binary()}.
+    {ok, beamtalk_compiler_port:source_scan()} | {error, atom(), binary()}.
 scan_source_dependencies(Source) ->
     safe_call(
         {port_call, scan_source_dependencies, [Source]}, ?CALL_TIMEOUT_MS, ?SPAN_DOWN, ?SPAN_TIMEOUT

@@ -136,17 +136,22 @@ struct CarriedProtocol {
 /// The request's `protocol_sources`, with the first definition of a name before the
 /// others: the request's own package, then the dependencies in the build's order.
 fn carried_protocols(request: &Map, scope: &RequestScope) -> Result<Vec<CarriedProtocol>, Term> {
+    let own = scope.own_package();
     let mut packages: HashMap<Option<PathBuf>, Option<String>> = HashMap::new();
     let mut protocols = Vec::new();
     for entry in protocol_source_entries(request)? {
         // The protocols of a package are mostly in one directory: read its
         // manifest once.
-        let package = entry.path.as_deref().and_then(|path| {
+        let declaring = entry.package.or_else(|| {
+            let path = entry.path.as_deref()?;
             packages
                 .entry(Path::new(path).parent().map(Path::to_path_buf))
-                .or_insert_with(|| scope.foreign_package(path))
+                .or_insert_with(|| RequestScope::package_of_file(path))
                 .clone()
         });
+        // Without any project nothing says which package is the request's own, and a
+        // protocol without a package answers any `uses:` qualifier.
+        let package = declaring.filter(|package| own.as_ref().is_some_and(|own| own != package));
         protocols.push(CarriedProtocol {
             name: entry.name,
             text: entry.text,

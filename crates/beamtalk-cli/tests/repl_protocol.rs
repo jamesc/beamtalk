@@ -51,7 +51,7 @@ use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tungstenite::WebSocket;
 
 /// Explicit cookie for E2E test BEAM nodes.
@@ -2827,6 +2827,120 @@ fn e2e_plain_protocol_use_follows_the_dependency_order() {
     write_app(&(on("e2e_one") + &on("e2e_two") + &on("e2e_zero")));
     sync(&mut client, &app).expect("sync the dependency in front");
     expect_greeting(&mut client, "e2e_zero");
+}
+
+/// BT-6949: what the workspace knows of a file's protocols is what the file declares
+/// now, also when a dependency is in another directory, and when a file that had a
+/// protocol has another one or a class. The name then finds the next package's.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+fn e2e_protocols_follow_their_files() {
+    let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+    let app = tmp_dir.path().join("app");
+    let protocol = |name: &str, word: &str| {
+        format!("Protocol define: {name}\n  greeting -> String => \"{word}\"\n")
+    };
+    // In build order: `e2e_one`, `e2e_two`, `e2e_three`.
+    let write_dependency = |dir: &str, name: &str, greets: String| {
+        let dependencies = match name {
+            "e2e_two" => "e2e_one = { path = \"../one\" }\n",
+            "e2e_three" => "e2e_two = { path = \"../two\" }\n",
+            _ => "",
+        };
+        write_package(
+            &tmp_dir.path().join(dir),
+            name,
+            dependencies,
+            &[("src/greets.bt", greets)],
+        );
+    };
+    let writes = std::cell::Cell::new(0);
+    // `own` is the text of the project's `greets.bt`.
+    let write_app = |one: &str, own: &str, version: u32| {
+        write_package(
+            &app,
+            "e2e_app",
+            &format!(
+                "e2e_one = {{ path = \"../{one}\" }}\ne2e_two = {{ path = \"../two\" }}\n\
+                 e2e_three = {{ path = \"../three\" }}\n"
+            ),
+            &[
+                ("src/greets.bt", own.to_string()),
+                (
+                    "src/app_plain.bt",
+                    format!(
+                        "Value subclass: AppPlain\n  uses: E2eGreets\n\n  version -> Integer => {version}\n"
+                    ),
+                ),
+            ],
+        );
+        // A sync tells a changed file by its modification time, in whole seconds.
+        writes.set(writes.get() + 1);
+        for file in ["src/greets.bt", "src/app_plain.bt"] {
+            fs::File::options()
+                .write(true)
+                .open(app.join(file))
+                .and_then(|file| {
+                    file.set_modified(SystemTime::now() + Duration::from_secs(writes.get()))
+                })
+                .expect("set modification time");
+        }
+    };
+    write_dependency("one", "e2e_one", protocol("E2eGreets", "one"));
+    write_dependency("two", "e2e_two", protocol("E2eGreets", "two"));
+    write_dependency("three", "e2e_three", protocol("E2eGreets", "three"));
+    let own = protocol("E2eGreets", "own");
+    write_app("one", &own, 1);
+    build_project(&app);
+
+    let manager = ProcessManager::start_library_project(&app, "e2e_app", &[]);
+    let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
+    let expect_greeting = |client: &mut ReplClient, word: &str| {
+        assert_eq!(
+            client.eval("AppPlain new greeting").unwrap(),
+            format!("\"{word}\"")
+        );
+    };
+    expect_greeting(&mut client, "own");
+
+    // The project's file has another protocol, then a class. The class that uses the
+    // name is compiled by a sync after the file's: within one, either can come first.
+    let mut version = 1;
+    let mut sync_own = |client: &mut ReplClient, own: &str| {
+        write_app("one", own, version);
+        sync(client, &app).expect("sync the project's file");
+        version += 1;
+        write_app("one", own, version);
+        sync(client, &app).expect("sync the class that uses the name");
+    };
+    sync_own(&mut client, &protocol("E2eHello", "hello"));
+    expect_greeting(&mut client, "one");
+    sync_own(&mut client, &own);
+    expect_greeting(&mut client, "own");
+    sync_own(&mut client, "Value subclass: Greets\n");
+    expect_greeting(&mut client, "one");
+
+    // The first dependency is in another directory, and the old one is gone.
+    write_dependency("moved", "e2e_one", protocol("E2eGreets", "moved"));
+    let two = tmp_dir.path().join("two/beamtalk.toml");
+    let manifest = fs::read_to_string(&two).expect("read manifest");
+    fs::write(&two, manifest.replace("../one", "../moved")).expect("write manifest");
+    fs::remove_dir_all(tmp_dir.path().join("one")).expect("remove the old directory");
+    write_app("moved", "Value subclass: Greets\n", 1);
+    sync(&mut client, &app).expect("sync the moved dependency");
+    expect_greeting(&mut client, "moved");
+
+    // Its file has another protocol.
+    write_dependency("moved", "e2e_one", protocol("E2eWaves", "wave"));
+    sync(&mut client, &app).expect("sync the dependency without the protocol");
+    expect_greeting(&mut client, "two");
+
+    // An edit by name is about one that is there, though the one that was loaded last,
+    // the first dependency's, is gone.
+    client
+        .eval("E2eGreets >> greeting => \"live\"")
+        .expect("edit a protocol that is there");
 }
 
 /// BT-6888: a sync fetches a git dependency whose pin changed. When that fails, the

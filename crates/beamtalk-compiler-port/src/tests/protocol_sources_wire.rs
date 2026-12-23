@@ -558,6 +558,40 @@ fn a_protocol_name_of_two_packages_resolves_as_in_a_build() {
     }
 }
 
+/// A dependency's protocol comes with the dependency's name, which holds when its
+/// directory is gone.
+#[test]
+fn a_carried_protocol_belongs_to_the_package_it_names() {
+    let (_dir, class_path, _) = project_with_dependency();
+    let compile = |used: &str| {
+        let entry = Map::from([
+            (atom("name"), binary("Ranked")),
+            (atom("text"), binary(RANKED_SOURCE)),
+            (atom("path"), binary("/gone/src/ranked.bt")),
+            (atom("package"), binary("elsewhere")),
+        ]);
+        let source = VERSION_SOURCE.replace("uses: Ranked", &format!("uses: {used}"));
+        handle_compile(&Map::from([
+            (atom("command"), atom("compile")),
+            (atom("source"), binary(source.as_str())),
+            (atom("module_name"), binary("bt@version")),
+            (atom("source_path"), binary(&class_path.to_string_lossy())),
+            (
+                atom("protocol_sources"),
+                Term::from(eetf::List::from(vec![Term::from(entry)])),
+            ),
+        ]))
+    };
+    for (used, status) in [("elsewhere@Ranked", "ok"), ("other@Ranked", "error")] {
+        let response = compile(used);
+        assert_eq!(
+            response_status(&response).as_deref(),
+            Some(status),
+            "{used}: {response:?}"
+        );
+    }
+}
+
 /// An error in a method that the protocol provides names the protocol's file and
 /// the line there: the saved method and its class do not contain it. A project
 /// whose `[diagnostics]` table makes type findings errors can have one.
