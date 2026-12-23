@@ -399,7 +399,8 @@ build_class_indexes() ->
 
 -doc """
 Compile options with what the live image knows and the compiler does not: the text
-and path of each protocol, for a class that `uses:` one of another file.
+and path of each protocol, for a class that `uses:` one of another file, and the
+root of the workspace's project, whose Erlang modules are on the code path (BT-6925).
 
 The one place this is put together (BT-6924). Each compile and check in this
 module calls it at the time of the compile, as does whoever calls
@@ -414,7 +415,11 @@ the file's project (from `source_path`).
 """.
 -spec with_image_context(map()) -> map().
 with_image_context(Options) ->
-    beamtalk_repl_loader_support:with_ambient_protocol_sources(Options).
+    WithProtocols = beamtalk_repl_loader_support:with_ambient_protocol_sources(Options),
+    case beamtalk_repl_paths:project_root() of
+        {ok, Root} -> maps:merge(#{project_root => Root}, WithProtocols);
+        {error, _} -> WithProtocols
+    end.
 
 -doc """
 Structured single-method compile + Core Erlang for the live-image write-surface.

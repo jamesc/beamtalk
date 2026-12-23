@@ -7,8 +7,9 @@
 //!
 //! For `native:` classes, generates a thin facade module instead of a full
 //! `gen_server` module. The facade delegates spawn to `BackingModule:start_link/1`
-//! and provides `has_method/1`, `__beamtalk_meta/0`, `register_class/0`, and
-//! dispatch functions for `self delegate` methods.
+//! (`start_link/2` for a class with a finite `hibernateAfter`) and provides
+//! `has_method/1`, `__beamtalk_meta/0`, `register_class/0`, and dispatch
+//! functions for `self delegate` methods.
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -28,7 +29,8 @@ impl CoreErlangGenerator {
     ///
     /// Instead of a full `gen_server` module with `init`/`handle_cast`/`handle_call`/etc.,
     /// this generates a lightweight facade that:
-    /// - `spawn/1` starts `BackingModule:start_link(Config)` through
+    /// - `spawn/1` starts `BackingModule:start_link(Config)` (or `start_link(Config, Options)`
+    ///   for a class with a finite `hibernateAfter`) through
     ///   `beamtalk_actor:safe_spawn_linked/2` and wraps as `#beamtalk_object{}`
     /// - `spawn/0` calls `spawn/1` with an empty map
     /// - `has_method/1` returns true for all declared selectors
@@ -268,7 +270,8 @@ impl CoreErlangGenerator {
     /// through `beamtalk_actor:safe_spawn_linked/2`.
     ///
     /// That is the start a supervised `native:` child uses: exits are trapped
-    /// around `BackingModule:start_link/1`, so a failing backing `init/1` is
+    /// around `BackingModule:start_link/1` (`start_link/2` for a class with a
+    /// finite `hibernateAfter`), so a failing backing `init/1` is
     /// answered as `{error, Reason}` instead of its exit signal killing a
     /// caller that does not trap exits (BT-6743). The runtime also announces
     /// the start (BT-4970). The success link is the backing `start_link`'s own.

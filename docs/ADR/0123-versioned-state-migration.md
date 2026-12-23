@@ -509,6 +509,12 @@ validator enforces.
   > seconds for all of them together. An instance that is still busy then is
   > reported (`instances_busy`) and upgraded once it is free.
   >
+  > If the node has no room for all the workers (BT-6961), no instance is
+  > suspended or upgraded: each is reported (`instances_not_upgraded`) and runs
+  > on with the new code and its old state until the next `aClass reload`. A
+  > worker that is killed is replaced, so that its instance does not stay
+  > suspended.
+  >
   > *Why.* The waits of one-at-a-time added up: every busy instance held the
   > reload up for 5 seconds. An instance that became free before its turn also ran
   > new code on its old state until the reload reached it.

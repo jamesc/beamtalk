@@ -36,6 +36,7 @@ runtime.
 - http://erlang.org/doc/design_principles/appup_cookbook.html
 """.
 
+-include("beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
 
@@ -54,6 +55,8 @@ runtime.
 -define(RESUME_TIMEOUT_MS, 60000).
 %% Re-suspends when an overlapping reload resumed the actor under us.
 -define(CHANGE_RETRIES, 3).
+%% How often a crashed worker is replaced before the reload reports the crash.
+-define(WORKER_REPLACEMENTS, 3).
 
 %% Public API
 -export([
@@ -64,7 +67,8 @@ runtime.
     trigger_code_changes/1,
     trigger_code_changes/2,
     failures_left_suspended/1,
-    failures_still_busy/1
+    failures_still_busy/1,
+    failures_not_upgraded/1
 ]).
 
 -ifdef(TEST).
@@ -79,6 +83,14 @@ runtime.
 -type change_opts() :: #{change_wait_ms => pos_integer(), max_concurrent => pos_integer()}.
 
 -export_type([change/0, change_result/0, change_opts/0]).
+
+%% One actor to upgrade; `Index` is the place of its change in the reload.
+-type job() :: {Index :: pos_integer(), pid(), Module :: atom(), Extra :: term()}.
+-type worker() :: {
+    Job :: pos_integer(), Monitor :: reference(), job(), Crashes :: non_neg_integer()
+}.
+-type workers() :: #{pid() => worker()}.
+-type start_fun() :: fun((pos_integer(), job()) -> {ok, {pid(), reference()}} | system_limit).
 
 %%====================================================================
 %% Public API
@@ -188,6 +200,12 @@ are handled first, by the new code on the old state.
 
 A test of the timeout path passes a short `change_wait_ms` rather than waiting for
 the default to expire (BT-6081).
+
+**All or none start (BT-6961).** No actor is suspended until every worker exists. If
+the node has no room for one of them, no actor of this reload is upgraded: each is left
+as it was, with its old state, and is reported as `{not_upgraded, Error}`. A running
+actor runs on; one that an earlier failed migration suspended stays suspended. A later
+reload upgrades both.
 """.
 -spec trigger_code_changes([change()], change_opts()) -> [change_result()].
 trigger_code_changes(Changes, Opts) ->
@@ -282,6 +300,15 @@ migration is slow. It is upgraded once it is free.
 -spec failures_still_busy([{pid(), term()}]) -> [{pid(), term()}].
 failures_still_busy(Failures) ->
     [F || {_Pid, timeout} = F <- Failures].
+
+-doc """
+The subset of `trigger_code_changes/2`'s `Failures` that the reload did not touch,
+because the node had no room for its worker processes (BT-6961): the actors run with
+their old state until the next reload. Each reason holds a `#beamtalk_error{}`.
+""".
+-spec failures_not_upgraded([{pid(), term()}]) -> [{pid(), term()}].
+failures_not_upgraded(Failures) ->
+    [F || {_Pid, {not_upgraded, _}} = F <- Failures].
 
 %%====================================================================
 %% Internal functions
@@ -431,8 +458,16 @@ finishes late resumes the actor only if it succeeded. A second reload that
 starts while the first migration is still running waits behind it, then retries.
 Only a migration that returned `{error, _}` stays suspended; it is logged at
 ERROR by the worker, and the reload reports those pids (`instances_suspended`).
+
+**A worker that is killed (BT-6961)** leaves its actor suspended, whether it was still
+waiting for its turn or the change was running. While the reload waits, another worker
+takes its place and changes the actor again, which a migration allows: it starts from
+the version the state then has.
+
+**One worker per actor, not a pool.** A worker is occupied for as long as its actor is
+busy, so with fewer workers than actors the busy ones would hold up the idle ones.
 """.
--spec change_all([{pos_integer(), pid(), atom(), term()}], pos_integer(), pos_integer()) ->
+-spec change_all([job()], pos_integer(), pos_integer()) ->
     [ok | {error, term()}].
 change_all([], _WaitMs, _Limit) ->
     [];
@@ -447,31 +482,71 @@ change_all(Jobs, WaitMs, Limit) ->
     %% by the worker.
     Claims = atomics:new(length(Jobs), []),
     Caller = self(),
-    Workers = maps:from_list([
-        {Worker, {Job, Mon, Pid, Module}}
-     || {Job, {_, Pid, Module, Extra}} <- lists:enumerate(Jobs),
-        {Worker, Mon} <- [
+    Start = fun(Job, {_, Pid, Module, Extra}) ->
+        beamtalk_late_spawn:attempt(fun() ->
             spawn_monitor(fun() ->
                 change_worker(Pid, Module, Extra, {Caller, Alias}, {Claims, Job}, WaitMs)
             end)
-        ]
-    ]),
-    Timer = erlang:start_timer(WaitMs, self(), Alias),
-    Outcomes = collect(#{
-        alias => Alias,
-        timer => Timer,
-        claims => Claims,
-        wait_ms => WaitMs,
-        workers => Workers,
-        free => Limit,
-        waiting => queue:new(),
-        changing => #{},
-        outcomes => #{}
-    }),
-    _ = erlang:cancel_timer(Timer),
-    unalias(Alias),
-    flush(Alias, Timer),
-    [maps:get(Job, Outcomes) || Job <- lists:seq(1, length(Jobs))].
+        end)
+    end,
+    case start_workers(lists:enumerate(Jobs), Start, #{}) of
+        {ok, Workers} ->
+            Timer = erlang:start_timer(WaitMs, self(), Alias),
+            maps:foreach(fun(Worker, _) -> Worker ! {start, Alias} end, Workers),
+            Outcomes = collect(#{
+                alias => Alias,
+                timer => Timer,
+                claims => Claims,
+                wait_ms => WaitMs,
+                start => Start,
+                workers => Workers,
+                free => Limit,
+                waiting => queue:new(),
+                changing => #{},
+                outcomes => #{}
+            }),
+            _ = erlang:cancel_timer(Timer),
+            unalias(Alias),
+            flush(Alias, Timer),
+            [maps:get(Job, Outcomes) || Job <- lists:seq(1, length(Jobs))];
+        {system_limit, Started} ->
+            maps:foreach(
+                fun(Worker, {_Job, Mon, _Change, _Crashes}) ->
+                    Worker ! {call_off, Alias},
+                    erlang:demonitor(Mon, [flush])
+                end,
+                Started
+            ),
+            unalias(Alias),
+            Error = not_upgraded_error(),
+            ?LOG_ERROR("Hot reload: no instance was upgraded", #{
+                reason => system_limit,
+                instance_count => length(Jobs),
+                domain => [beamtalk, runtime]
+            }),
+            [{error, {not_upgraded, Error}} || _ <- Jobs]
+    end.
+
+%% One worker per job, each waiting for `start` or `call_off`; `{system_limit, Started}`
+%% if the node has no room for all of them.
+-spec start_workers([{pos_integer(), job()}], start_fun(), workers()) ->
+    {ok, workers()} | {system_limit, workers()}.
+start_workers([], _Start, Workers) ->
+    {ok, Workers};
+start_workers([{Job, Change} | Jobs], Start, Workers) ->
+    case Start(Job, Change) of
+        {ok, {Worker, Mon}} ->
+            start_workers(Jobs, Start, Workers#{Worker => {Job, Mon, Change, 0}});
+        system_limit ->
+            {system_limit, Workers}
+    end.
+
+-spec not_upgraded_error() -> #beamtalk_error{}.
+not_upgraded_error() ->
+    beamtalk_error:with_message(
+        beamtalk_late_spawn:no_room_error('Behaviour', reload),
+        <<"the reload upgraded no instance: the node is at its process limit">>
+    ).
 
 %% Hands out the turns and gathers the outcomes until every worker has reported or
 %% the deadline passes. `workers` are the ones still to report, `waiting` those with
@@ -490,15 +565,10 @@ collect(#{alias := Alias, timer := Timer, workers := Workers} = Collector) ->
         {'DOWN', Mon, process, Worker, Reason} when
             element(2, map_get(Worker, Workers)) =:= Mon
         ->
-            #{Worker := {_Job, _Mon, Pid, Module}} = Workers,
-            ?LOG_ERROR(
-                #{msg => <<"code change worker crashed">>, module => Module, pid => Pid},
-                #{reason => Reason, domain => [beamtalk, runtime]}
-            ),
-            collect(finished(Worker, {error, {Reason, worker_crashed}}, Collector));
+            collect(crashed(Worker, Reason, Collector));
         {timeout, Timer, Alias} ->
             maps:fold(
-                fun(Worker, {Job, Mon, _Pid, _Module}, Acc) ->
+                fun(Worker, {Job, Mon, _Change, _Crashes}, Acc) ->
                     Acc#{Job => stop_waiting(Worker, Job, Mon, Collector)}
                 end,
                 maps:get(outcomes, Collector),
@@ -528,15 +598,45 @@ grant_turns(#{alias := Alias, free := Free, waiting := Waiting, changing := Chan
 
 -spec finished(pid(), ok | {error, term()}, map()) -> map().
 finished(Worker, Outcome, Collector) ->
-    #{workers := Workers, outcomes := Outcomes, changing := Changing, free := Free} = Collector,
-    {{Job, Mon, _Pid, _Module}, Left} = maps:take(Worker, Workers),
+    {{Job, _Mon, _Change, _Crashes}, Left} = forget(Worker, Collector),
+    with_outcome(Job, Outcome, Left).
+
+-spec with_outcome(pos_integer(), ok | {error, term()}, map()) -> map().
+with_outcome(Job, Outcome, #{outcomes := Outcomes} = Collector) ->
+    Collector#{outcomes := Outcomes#{Job => Outcome}}.
+
+%% The worker no longer counts, and its turn goes to another one.
+-spec forget(pid(), map()) -> {worker(), map()}.
+forget(Worker, #{workers := Workers, changing := Changing, free := Free} = Collector) ->
+    {{_Job, Mon, _Change, _Crashes} = Entry, Left} = maps:take(Worker, Workers),
     erlang:demonitor(Mon, [flush]),
-    Done = Collector#{workers := Left, outcomes := Outcomes#{Job => Outcome}},
+    Without = Collector#{workers := Left},
     case maps:take(Worker, Changing) of
         {true, StillChanging} ->
-            grant_turns(Done#{changing := StillChanging, free := Free + 1});
+            {Entry, grant_turns(Without#{changing := StillChanging, free := Free + 1})};
         error ->
-            Done
+            {Entry, Without}
+    end.
+
+%% Its actor may be suspended, before, during or after the change: a new worker does
+%% the whole change again. Only if none can be started, or they keep crashing, is the
+%% crash the outcome.
+-spec crashed(pid(), term(), map()) -> map().
+crashed(Worker, Reason, #{alias := Alias, claims := Claims, start := Start} = Collector) ->
+    {{Job, _Mon, {_, Pid, Module, _} = Change, Crashes}, Left} = forget(Worker, Collector),
+    ?LOG_ERROR(
+        #{msg => <<"code change worker crashed">>, module => Module, pid => Pid},
+        #{reason => Reason, crashes => Crashes + 1, domain => [beamtalk, runtime]}
+    ),
+    %% The dead worker may have claimed the report without sending it.
+    ok = atomics:put(Claims, Job, 0),
+    case Crashes < ?WORKER_REPLACEMENTS andalso Start(Job, Change) of
+        {ok, {Next, Mon}} ->
+            Next ! {start, Alias},
+            #{workers := Workers} = Left,
+            Left#{workers := Workers#{Next => {Job, Mon, Change, Crashes + 1}}};
+        _ ->
+            with_outcome(Job, {error, {Reason, worker_crashed}}, Left)
     end.
 
 %% The deadline passed. The worker keeps the suspension, no longer needs a turn,
@@ -573,7 +673,8 @@ flush(Alias, Timer) ->
         ok
     end.
 
-%% One actor's change, in a process of its own.
+%% One actor's change, in a process of its own. It touches the actor only once the
+%% reloading process has all its workers.
 -spec change_worker(
     pid(),
     atom(),
@@ -582,7 +683,30 @@ flush(Alias, Timer) ->
     {atomics:atomics_ref(), pos_integer()},
     pos_integer()
 ) -> ok.
-change_worker(Pid, Module, Extra, {Caller, Alias}, {Claims, Job}, WaitMs) ->
+change_worker(Pid, Module, Extra, {Caller, Alias} = Reload, Claim, WaitMs) ->
+    CallerMon = erlang:monitor(process, Caller),
+    Start =
+        receive
+            {start, Alias} -> true;
+            {call_off, Alias} -> false;
+            %% Killed while it started its workers: those that exist do their part.
+            {'DOWN', CallerMon, process, _, _} -> true
+        end,
+    erlang:demonitor(CallerMon, [flush]),
+    case Start of
+        true -> change_actor(Pid, Module, Extra, Reload, Claim, WaitMs);
+        false -> ok
+    end.
+
+-spec change_actor(
+    pid(),
+    atom(),
+    term(),
+    {pid(), reference()},
+    {atomics:atomics_ref(), pos_integer()},
+    pos_integer()
+) -> ok.
+change_actor(Pid, Module, Extra, {Caller, Alias}, {Claims, Job}, WaitMs) ->
     Turn = fun() -> await_turn(Caller, Alias) end,
     Outcome = run_change(Pid, Module, Extra, ?CHANGE_RETRIES, Turn),
     case atomics:compare_exchange(Claims, Job, 0, 1) of
