@@ -568,7 +568,10 @@ enableDebug(Target) when is_atom(Target) ->
     end;
 enableDebug(Target) ->
     case detect_target_type(Target) of
-        {class, ClassName} ->
+        {class, _ClassName} ->
+            %% A class that is not there raises `class_not_found`. `disableDebug/1`
+            %% does not ask: the target of a class that is gone can be turned off.
+            {ClassName, _Module} = beamtalk_refactor_support:argument_class(Target),
             enable_class_debug(ClassName);
         {actor, Pid, ClassName} ->
             enable_actor_debug(Pid, ClassName);

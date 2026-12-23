@@ -113,7 +113,8 @@ typed Value subclass: SupervisionTree
     self nodes select: [:node | node kind == aKind]
 
   /// The nodes backed by the Beamtalk class `aClass` — every running instance of
-  /// that class in the supervision tree.
+  /// that class in the supervision tree. Raises `class_not_found` when no class
+  /// has the name of `aClass`.
   ///
   /// ## Examples
   /// <!-- btskip: illustrative: `tree` is a placeholder receiver, not bound in the example -->
@@ -121,6 +122,8 @@ typed Value subclass: SupervisionTree
   /// tree findClass: Counter   // => List(SupervisionNode) for Counter actors
   /// ```
   findClass: aClass :: Class -> List(SupervisionNode) =>
+    // `==` sends nothing to `aClass`; `name` raises when the class is not there.
+    aClass name
     self nodes select: [:node | node behaviourClass == aClass]
 
   // === Converting ===

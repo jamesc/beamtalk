@@ -176,7 +176,10 @@ alone or with a `class` (BT-5297; REPL `:flush #sel` / `:flush Class>>#sel`, MCP
 flush implementation: MCP's `flush` tool and LiveView's "Save All to Disk" and
 per-row "Delete file" actions all dispatch it, and the destructive tier is
 applied only for a boolean `true` (anything else is refused, never read as
-false or true). `changes` lists the ChangeLog entries as wire-shaped maps for the
+false or true). A `class` that is neither loaded nor in the ChangeLog is refused
+as `class_not_found`, as `Workspace flush: aClass` refuses it (BT-6713); a
+Symbol, `Workspace flush: #Foo`, and a `selector` scope are filters and match
+nothing. `changes` lists the ChangeLog entries as wire-shaped maps for the
 Changes pane (at most 500, pending entries kept first, with `truncated`; BT-5728); the pane says the list is incomplete when the cut kept only pending entries, i.e. pending ones were lost (BT-5791). `info` answers version, node, workspace id and the `autoflush`
 setting; LiveView's readiness probe and its autoflush read both use it, so
 `beamtalk_version:get` and `get_setting` are no longer called. The findings
