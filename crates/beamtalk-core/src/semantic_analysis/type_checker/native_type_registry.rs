@@ -502,10 +502,10 @@ const FFI_SCALAR_CLASSES: &[&str] = &[
 /// `coerce_ffi_result/3` returns them unchanged in both modes: maps, funs,
 /// binaries (`Binary`) and Strings (`String`: a bare binary or the tagged
 /// `{beamtalk_string, Bin}` 2-tuple, which is neither `{ok, _}` nor
-/// `{error, _}`). `String` must be here for `binary()` to count: the spec
-/// reader maps `binary()` to the union `String | Binary` (BT-4755), and a
-/// union is proved only when every member is. `string()` maps to
-/// `String | List`, so a charlist result stays on the proxy via `List`.
+/// `{error, _}`). A `binary()` result is `Binary` and a
+/// `beamtalk_string:t()` one is `String`; a union of them is proved because
+/// every member is (BT-4755). `string()` maps to `String | List`, so a
+/// charlist result stays on the proxy via `List`.
 /// Arguments follow their own rule, [`FFI_ARG_EXTRA_CLASSES`].
 const FFI_RESULT_EXTRA_CLASSES: &[&str] = &["Dictionary", "Block", "String", "Binary"];
 
@@ -865,8 +865,9 @@ mod tests {
         assert!(ffi_arg_passes_unchanged(&ok_or_other));
     }
 
-    /// BT-4755: `binary()` reaches the checker as `String | Binary`, so both
-    /// members must be proved for a binary result to skip the proxy. A
+    /// BT-4755: `binary()` reaches the checker as `Binary` in a result and as
+    /// `String | Binary` in a parameter; both must be proved, as must a
+    /// `beamtalk_string:t() | binary()` result, which is the same union. A
     /// `string()` result (`String | List`, a charlist) must not.
     #[test]
     fn binary_spec_result_is_proved_but_charlist_is_not() {

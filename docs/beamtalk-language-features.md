@@ -2227,7 +2227,7 @@ parameters to the element type instead of `Dynamic`:
 |-------------|------------------------|
 | `[integer()]` | `List(Integer)` |
 | `[{atom(), pos_integer(), atom()}]` | `List(Tuple(Symbol, Integer, Symbol))` |
-| `{atom(), binary()}` | `Tuple(Symbol, String \| Binary)` |
+| `{atom(), binary()}` | `Tuple(Symbol, Binary)` |
 | `[term()]` / `tuple()` | `List` / `Tuple` (uninformative elements collapse to the bare type) |
 
 <!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->

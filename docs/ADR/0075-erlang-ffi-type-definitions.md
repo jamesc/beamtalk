@@ -911,3 +911,20 @@ To make the element types useful, the type checker gains two capabilities:
   types gain positional precision.
 
 **Tracking:** BT-2254.
+
+## Amendment: Text Types by Position (BT-6909)
+
+The table in "Current State" maps `binary()` to `String`. That predates the tagged
+`String` (`{beamtalk_string, Bin}`, BT-4173; ADR 0140 records why the representation
+stays). Since then the runtime treats text differently on each side of the boundary,
+and the spec reader follows it:
+
+| Erlang type | Parameter | Result, or the payload of a `Result` | Inside a returned list, tuple or map |
+|-------------|-----------|--------------------------------------|--------------------------------------|
+| `binary()` | `String \| Binary` (a String is unwrapped) | `Binary` | `Binary` |
+| `string()`, `[char()]` | `String \| List` | `String \| List` (a charlist is converted) | `List` (the conversion is shallow) |
+| `beamtalk_string:t()` | `String` | `String` | `String` |
+
+Before, a result used the parameter column. A binary that came straight from Erlang was
+typed `String | Binary`, so passing it back inside a list gave a wrong
+`ffi-nested-string` hint. The boundary itself is unchanged.

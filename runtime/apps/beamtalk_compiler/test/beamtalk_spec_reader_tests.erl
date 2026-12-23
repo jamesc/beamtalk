@@ -244,6 +244,39 @@ map_type_basic_test_() ->
      || {Name, Expected, Input} <- map_type_basic_cases()
     ].
 
+%% BT-6909: text has a different type on each side of the FFI boundary. A
+%% parameter accepts a String (it is unwrapped on the way in); a returned
+%% binary stays a raw `Binary`, and only a top-level charlist is converted to a
+%% `String`. Each row: {Erlang type, as a parameter, as a result}.
+text_type_by_position_test_() ->
+    Rows = [
+        {"binary()", <<"String | Binary">>, <<"Binary">>},
+        {"unicode:unicode_binary()", <<"String | Binary">>, <<"Binary">>},
+        {"unicode:chardata()", <<"Dynamic | String | Binary">>, <<"Dynamic | Binary">>},
+        {"string()", <<"String | List">>, <<"String | List">>},
+        {"[char()]", <<"String | List">>, <<"String | List">>},
+        {"{ok, string()} | {error, atom()}", <<"Result(String | List, Exception)">>,
+            <<"Result(String | List, Exception)">>},
+        {"{ok, binary()} | {error, atom()}", <<"Result(String | Binary, Exception)">>,
+            <<"Result(Binary, Exception)">>},
+        {"[binary()]", <<"List(String | Binary)">>, <<"List(Binary)">>},
+        {"[string()]", <<"List(String | List)">>, <<"List(List)">>},
+        {"{atom(), string()}", <<"Tuple(Symbol, String | List)">>, <<"Tuple(Symbol, List)">>},
+        {"#{a := binary(), b := string()}", <<"#{#a => String | Binary, #b => String | List}">>,
+            <<"#{#a => Binary, #b => List}">>},
+        %% A type that names the tag is a String on both sides.
+        {"beamtalk_string:t() | binary()", <<"String | Binary">>, <<"String | Binary">>},
+        {"[beamtalk_string:t()]", <<"List(String)">>, <<"List(String)">>}
+    ],
+    [
+        {Erlang, fun() ->
+            Type = parse_type_text(Erlang),
+            ?assertEqual(Param, beamtalk_spec_reader:map_type(Type)),
+            ?assertEqual(Result, beamtalk_spec_reader:map_return_type(Type))
+        end}
+     || {Erlang, Param, Result} <- Rows
+    ].
+
 map_type_non_neg_integer_test() ->
     ?assertEqual(<<"Integer">>, beamtalk_spec_reader:map_type({type, 0, non_neg_integer, []})).
 
@@ -680,7 +713,7 @@ map_type_result_bare_error_test() ->
 %%% Real OTP module verification (ADR 0076 Phase 2)
 %%% ---------------------------------------------------------------
 
-%% file:read_file/1 → Result(String | Binary, Exception) return type
+%% file:read_file/1 → Result(Binary, Exception) return type
 verify_file_read_file_result_test() ->
     BeamFile = code:which(file),
     ?assertNotEqual(non_existing, BeamFile),
@@ -694,8 +727,8 @@ verify_file_read_file_result_test() ->
     ?assert(length(ReadFileSpecs) > 0),
     [Spec | _] = ReadFileSpecs,
     RetType = maps:get(return_type, Spec),
-    %% Should start with "Result(" — the ok type is String | Binary from binary()
-    ?assertEqual(<<"Result(String | Binary, Exception)">>, RetType).
+    %% The ok type is Binary: a returned binary() is never a tagged String.
+    ?assertEqual(<<"Result(Binary, Exception)">>, RetType).
 
 %% os:putenv/2 params — `VarName :: env_var_name()` resolves to
 %% `nonempty_string()` and `Value :: env_var_value()` resolves to `string()`
@@ -820,8 +853,8 @@ bounded_fun_result_with_constraints_test() ->
     [Spec] = Result,
     ?assertEqual(<<"read_file">>, maps:get(name, Spec)),
     %% The union's type variables (Binary, Reason) must be resolved via constraints
-    %% before Result recognition, yielding Result(String | Binary, Exception)
-    ?assertEqual(<<"Result(String | Binary, Exception)">>, maps:get(return_type, Spec)).
+    %% before Result recognition, yielding Result(Binary, Exception)
+    ?assertEqual(<<"Result(Binary, Exception)">>, maps:get(return_type, Spec)).
 
 %%% ---------------------------------------------------------------
 %%% map_return_type/1 — lone (non-union) ok/error return specs (ADR 0121, BT-3498)
@@ -1707,7 +1740,7 @@ resolve_remote_type_posix_test() ->
     ?assert(length(ReadFileSpecs) > 0),
     [Spec | _] = ReadFileSpecs,
     %% posix() in error branch should resolve to Symbol (since posix() = atom())
-    ?assertEqual(<<"Result(String | Binary, Exception)">>, maps:get(return_type, Spec)).
+    ?assertEqual(<<"Result(Binary, Exception)">>, maps:get(return_type, Spec)).
 
 %% Remote type resolution: disk_log error types resolve.
 resolve_remote_type_disk_log_test() ->
