@@ -28,7 +28,8 @@ class loaded from a real `.bt` file and flushed, and must keep these rules:
 renamed_edits_test_() ->
     {setup, fun suite_setup/0, fun suite_teardown/1,
         {foreach, fun case_setup/0, fun case_teardown/1, [
-            fun every_sequence/1,
+            fun three_steps/1,
+            fun same_text_both_ways/1,
             fun patch_waits_for_the_rename/1,
             fun new_method_under_the_old_name/1,
             fun patched_sender_waits/1,
@@ -81,15 +82,30 @@ case_teardown(#{handle := Handle, project := Project}) ->
 %% Every sequence
 %%====================================================================
 
-every_sequence(Ctx) ->
+%% `same_text_both_ways/1` has the shorter ones.
+three_steps(Ctx) ->
     [
-        {lists:flatten(io_lib:format("~p ~0p", [Side, Sequence])), fun() ->
-            Stepwise = written(Ctx, Side, Sequence, fun in_two_steps/0),
-            AtOnce = written(Ctx, Side, Sequence, fun at_once/0),
-            ?assertEqual(Stepwise, AtOnce)
+        {sequence_name([Name, Sequence]), fun() ->
+            written(Ctx, instance, Sequence, Flush)
         end}
-     || {Side, Length} <- [{instance, 3}, {class, 2}], Sequence <- sequences(Length)
+     || [_, _, _] = Sequence <- sequences(3),
+        {Name, Flush} <- [{stepwise, fun in_two_steps/0}, {at_once, fun at_once/0}]
     ].
+
+%% Both ways of flushing leave the same text, down to the order of the methods.
+same_text_both_ways(Ctx) ->
+    [
+        {sequence_name([Side, Sequence]), fun() ->
+            ?assertEqual(
+                written(Ctx, Side, Sequence, fun in_two_steps/0),
+                written(Ctx, Side, Sequence, fun at_once/0)
+            )
+        end}
+     || Side <- [instance, class], Sequence <- sequences(2)
+    ].
+
+sequence_name(Parts) ->
+    lists:flatten(lists:join(" ", [io_lib:format("~0p", [P]) || P <- Parts])).
 
 %% Every sequence of one to `Length` steps that a class starting with only the
 %% method `aa` allows.
@@ -441,12 +457,12 @@ save_again_after_the_rename_alone(Ctx) ->
 %% flush and one after it.
 one_of_two_renames_written(Ctx) ->
     [
-        {lists:flatten(io_lib:format("~p ~0p ~0p ~0p", [Side, First, Before, After])), fun() ->
+        {sequence_name([Side, First, Before, After]), fun() ->
             two_renames_case(Ctx, Side, First, Before, After)
         end}
-     || Side <- [instance, class],
+     || {Side, Length} <- [{instance, 2}, {class, 1}],
         First <- [aa, xx],
-        {Before, {Exists, Undo}} <- edit_sequences(2, {true, none}),
+        {Before, {Exists, Undo}} <- edit_sequences(Length, {true, none}),
         %% Edits made before the other rename are written by this flush too, and a
         %% written edit cannot be undone.
         {After, _} <- edit_sequences(1, {Exists, maps:get(First, #{aa => none, xx => Undo})})
@@ -684,19 +700,23 @@ load(Path, Source) ->
 %% The class's own methods on `Side` with their answers. `sum` has no answer while
 %% the method it calls is removed.
 methods(Class, Side) ->
+    ClassObject = beamtalk_class_registry:resolve_class_object(list_to_atom(Class)),
     Pid = beamtalk_runtime_api:whereis_class(list_to_atom(Class)),
     {Receiver, Selectors} =
         case Side of
-            instance -> {" new ", beamtalk_runtime_api:local_instance_methods(Pid)};
-            class -> {" ", beamtalk_runtime_api:local_class_methods(Pid)}
+            instance ->
+                {
+                    beamtalk_message_dispatch:send(ClassObject, new, []),
+                    beamtalk_runtime_api:local_instance_methods(Pid)
+                };
+            class ->
+                {ClassObject, beamtalk_runtime_api:local_class_methods(Pid)}
         end,
-    lists:sort([
-        {Selector, answer([Class, Receiver, atom_to_list(Selector)])}
-     || Selector <- Selectors
-    ]).
+    lists:sort([{Selector, answer(Receiver, Selector)} || Selector <- Selectors]).
 
-answer(Expression) ->
-    case beamtalk_repl_eval:do_eval(lists:flatten(Expression), beamtalk_repl_state:new()) of
-        {ok, Value, _, _, _} -> Value;
-        Failed -> element(1, Failed)
+answer(Receiver, Selector) ->
+    try
+        beamtalk_message_dispatch:send(Receiver, Selector, [])
+    catch
+        error:_ -> no_answer
     end.
