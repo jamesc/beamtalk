@@ -409,7 +409,8 @@ fn all_files(root: &Utf8Path, name: &str) -> PackageFiles {
     let mut walk = Walk {
         package: root.as_std_path().canonicalize().ok(),
         files: PackageFiles::new(),
-        entries: MAX_PRIV_ENTRIES,
+        // One more than a copy reads: the directory itself is listed too.
+        entries: MAX_PRIV_ENTRIES + 1,
     };
     walk.visit(&root.as_std_path().join(name), name, &[]);
     walk.files
