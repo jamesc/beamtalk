@@ -260,7 +260,12 @@ save_method_refuses_stale_protocol_edit() ->
     {ok, _, _, _, _} = beamtalk_repl_eval:do_eval(
         binary_to_list(Source), beamtalk_repl_state:new()
     ),
-    ok = beamtalk_workspace_meta:set_protocol_source(Name, binary_to_list(Source)),
+    Module = beamtalk_runtime_api:module_name(
+        beamtalk_runtime_api:whereis_class('EditOpsProvider')
+    ),
+    ok = beamtalk_repl_loader_support:track_protocol_source(
+        #{protocols => [Name], module_name => Module}, binary_to_list(Source), undefined
+    ),
     {value, #{<<"source">> := Text, <<"version">> := Read}} =
         request(<<"browse-method-source">>, #{
             <<"class">> => Name, <<"side">> => <<"instance">>, <<"selector">> => <<"greet">>
