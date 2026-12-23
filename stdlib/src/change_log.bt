@@ -164,7 +164,8 @@ sealed typed Value subclass: ChangeLog
   /// change is undone with git), when the prior source cannot be recovered or no
   /// longer compiles, when a removed or renamed class's source has changed since,
   /// when methods edited after a class was redefined would be lost (it names
-  /// them; undo those first), and in a release.
+  /// them; undo those first), when a method undone after a class was redefined
+  /// would come back, and in a release.
   ///
   /// Returns the class object, or `nil` when undoing a `#'new-class'` creation.
   ///

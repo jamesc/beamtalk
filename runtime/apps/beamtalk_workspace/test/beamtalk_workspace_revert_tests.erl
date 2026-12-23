@@ -1041,7 +1041,7 @@ undo_method_then_redefinition(#{tmp := Tmp, unique := U}, Tag, Body) ->
     Refused = beamtalk_workspace_interface_primitives:revert_method(Name, <<"class-def">>),
     {error, #beamtalk_error{message = {beamtalk_string, Message}}} = Refused,
     [
-        ?_assertNotEqual(nomatch, binary:match(Message, <<"would be lost: g">>)),
+        ?_assertNotEqual(nomatch, binary:match(Message, <<"undone since would come back: g">>)),
         ?_assertNot(lists:member(g, live_methods(Name))),
         ?_assertMatch(
             ['class-def'],

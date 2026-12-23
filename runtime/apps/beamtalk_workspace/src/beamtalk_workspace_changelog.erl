@@ -570,7 +570,7 @@ must be restored. Returns:
   - `{revert_rename, Entry}` when the most recent active entry is a
     `'rename-class'`/`'rename-method'` (ADR 0114): a multi-site
     target, not a single prior body — the caller (`beamtalk_repl_loader:
-    revert_rename_sites/1`) rewrites every one of `Entry`'s own `sites` back
+    revert_rename_sites/2`) rewrites every one of `Entry`'s own `sites` back
     to its own recorded `prev_source_ref`, against that site's own recorded
     location, rather than a single `PrevBody` this function could return.
   - `{error, no_entry}` when no active entry targets `(Class, Selector)`

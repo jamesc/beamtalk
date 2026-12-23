@@ -20,7 +20,7 @@ identical fixture pattern (real `.bt` files on disk, `project_path` set so
 `classify_source_file/1` classifies them as flushable).
 
 Also adds the dependency-class refusal case (the fixture pattern above
-covers stdlib/dynamic already) and `revert_rename_sites/1` coverage for a
+covers stdlib/dynamic already) and `revert_rename_sites/2` coverage for a
 pending move entry — including the fix `move_class_revert_round_trip_test_`
 guards: reverting a pure move (`old_class == class`, no identity change) used
 to kill the class being reverted, see `finish_rename_class_revert/1`'s own
@@ -317,7 +317,7 @@ move_class_dependency_refusal(#{proj_dir := ProjDir, gadget_path := GadgetPath})
 %% Revert (ADR 0114 § Undo): a pending `moveClass:to:`
 %% entry is a `'rename-class'` ChangeEntry with `old_class == class` (a pure
 %% file-location move never changes a class's name — `move_class/2`'s own
-%% doc). `revert_rename_sites/1` must restore the class to its exact
+%% doc). `revert_rename_sites/2` must restore the class to its exact
 %% pre-move state without disturbing its live identity — the CURRENT and OLD
 %% names being IDENTICAL must not make `finish_rename_class_revert/1`
 %% resolve both to the same live pid and treat its own just-reinstalled
@@ -335,7 +335,7 @@ move_class_revert_round_trip(#{proj_dir := ProjDir}) ->
     OldPid = beamtalk_class_registry:whereis_class('Bt3272Gadget'),
     ok = beamtalk_repl_loader_rewrite:move_class('Bt3272Gadget', NewPathBin),
     [Entry] = beamtalk_workspace_changelog:entries(),
-    RevertResult = beamtalk_repl_loader_rewrite:revert_rename_sites(Entry),
+    RevertResult = beamtalk_repl_loader_rewrite:revert_rename_sites(Entry, fun(_) -> ok end),
     PidAfter = beamtalk_class_registry:whereis_class('Bt3272Gadget'),
     [
         ?_assertEqual({ok, <<"Bt3272Gadget">>}, RevertResult),
@@ -387,7 +387,7 @@ move_class_revert_after_drift(#{proj_dir := ProjDir}) ->
     DriftedSource =
         "Value subclass: Bt3272GadgetDrifted\n  greet -> String => \"hi\"",
     ok = beamtalk_workspace_meta:set_class_source(<<"Bt3272Gadget">>, DriftedSource),
-    Result = beamtalk_repl_loader_rewrite:revert_rename_sites(Entry),
+    Result = beamtalk_repl_loader_rewrite:revert_rename_sites(Entry, fun(_) -> ok end),
     [
         ?_assertMatch({error, {revert_site_drifted, <<"Bt3272Gadget">>, _}}, Result),
         %% Refused loudly — the drifted (edited) source is left exactly as
