@@ -34,7 +34,7 @@ used to guarantee is kept here:
 
 -include("beamtalk.hrl").
 
--export([spawn_actor/4, run_tests/5, construct/5]).
+-export([spawn_actor/4, run_tests/5, construct/5, started_live_class/3]).
 
 %% The reply tag `[alias | Alias]` is OTP's own improper list.
 -dialyzer({no_improper_lists, run_loaded_tests/3}).
@@ -90,6 +90,10 @@ start_actor(#send{selector = Selector} = Send) ->
 %% The name of the class, once it is published.
 -spec started_class(#send{}) -> atom().
 started_class(#send{class_pid = ClassPid, selector = Selector, wait = Wait}) ->
+    started_class(ClassPid, Selector, Wait).
+
+-spec started_class(pid(), beamtalk_class_dispatch:selector(), timeout()) -> atom().
+started_class(ClassPid, Selector, Wait) ->
     case beamtalk_class_dispatch:started_class_name(ClassPid, Selector, Wait) of
         {ok, ClassName} ->
             ClassName;
@@ -505,6 +509,18 @@ new_send(ClassPid, Selector, Args, Timeout, Wait) ->
 -spec remaining(integer() | infinity) -> timeout().
 remaining(infinity) -> infinity;
 remaining(Deadline) -> max(0, Deadline - erlang:monotonic_time(millisecond)).
+
+-doc """
+The class at `ClassPid` with its name, for a send that asks the class's row before it runs
+anything (`beamtalk_class_dispatch:metaclass_object_send/3`). A class that is down is
+restarted, and one that is starting is waited for, up to `Wait`. Raises as a class send does
+when there is no such class.
+""".
+-spec started_live_class(pid(), beamtalk_class_dispatch:selector(), timeout()) ->
+    {pid(), atom()}.
+started_live_class(ClassPid0, Selector, Wait) ->
+    ClassPid = live_class(ClassPid0, Selector),
+    {ClassPid, started_class(ClassPid, Selector, Wait)}.
 
 %% The class's process, restarted when it is down. Only this check runs under the crash
 %% recovery, which makes its action twice: a start must be made once.

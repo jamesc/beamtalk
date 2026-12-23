@@ -318,7 +318,7 @@ metaclass_dispatch_via_primitive() ->
         beamtalk_object_class_read:class_name_safe(ClassPid)
     ),
     %% Sending 'name' to a Metaclass-tagged object goes through primitive dispatch
-    %% which calls metaclass_send_dispatch and returns the metaclass name.
+    %% which calls metaclass_object_send and returns the metaclass name.
     %% name is a Symbol across the whole tower, so the metaclass name is the atom
     %% 'Object class' (printString carries the "Object class" String).
     Result = beamtalk_message_dispatch:send(MetaObj, name, []),

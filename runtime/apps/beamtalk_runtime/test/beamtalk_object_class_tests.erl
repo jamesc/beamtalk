@@ -1165,7 +1165,7 @@ class_method_self_call_spawn_with_test() ->
 Verify the error names the class the pid reverse index holds for the process.
 
 `beamtalk_object_class:init/1` records the class process in the reverse index;
-`handle_metaclass_self_call/2` and the self-instantiation fallback read it
+the self-instantiation fallback reads it
 (BT-4892: the registered-name parse was removed). Exercise the error path from
 a process that carries that entry.
 """.
