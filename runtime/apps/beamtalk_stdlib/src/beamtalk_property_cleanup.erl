@@ -26,8 +26,9 @@ caller's group leader (a class method in the class's process).
 The mark forwards I/O requests to the group leader it replaces. It is released
 by `release/1`, or by itself when the process that made it dies (a test killed
 at its deadline). A released mark keeps forwarding, for a write already on its
-way to it and for an announcement handler that runs under it later, and ends
-once it has been idle and no process carries it.
+way to it, and ends once it has been idle and no process carries it. Its idle
+time is short, because every release scans all processes, lingering marks
+included. What is started after the release is not stopped.
 
 ## What is released
 
@@ -45,9 +46,7 @@ on this node and on connected ones.
 %% How long one leftover process gets to stop before it is killed.
 -define(STOP_TIMEOUT_MS, 5000).
 %% How long a released mark waits for another write before it ends.
--define(DEFAULT_IDLE_MS, 5000).
-%% How long a connected node gets to hand back its processes.
--define(REMOTE_TIMEOUT_MS, 1000).
+-define(DEFAULT_IDLE_MS, 200).
 %% A process of the case may spawn while the others are handed back.
 -define(HAND_BACK_PASSES, 10).
 
@@ -58,11 +57,10 @@ with `group_leader(Mark, self())` before it runs any user code.
 -spec new_mark() -> pid().
 new_mark() ->
     Owner = self(),
-    Original = group_leader(),
     Idle = application:get_env(beamtalk_stdlib, property_mark_idle_ms, ?DEFAULT_IDLE_MS),
     spawn(fun() ->
         Ref = erlang:monitor(process, Owner),
-        forward(Original, Ref, Idle)
+        forward(Ref, Idle)
     end).
 
 -doc "Stop what `Mark`'s case left under a name, and release the mark.".
@@ -78,37 +76,39 @@ release(Mark) ->
             ok
     end.
 
-forward(Original, OwnerRef, Idle) ->
+%% The mark's own group leader is the one it forwards to. It is read at each
+%% write: the end of an output capture resets it, and the capture process it
+%% replaced then exits.
+forward(OwnerRef, Idle) ->
     receive
         {io_request, _, _, _} = Request ->
-            Original ! Request,
-            forward(Original, OwnerRef, Idle);
+            group_leader() ! Request,
+            forward(OwnerRef, Idle);
         released ->
             erlang:demonitor(OwnerRef, [flush]),
-            linger(Original, Idle);
+            linger(Idle);
         {'DOWN', OwnerRef, process, _, _} ->
             %% Released from another process: a stopping actor may still write
             %% through this one.
             Mark = self(),
             _ = spawn(fun() -> release(Mark) end),
-            forward(Original, OwnerRef, Idle);
+            forward(OwnerRef, Idle);
         _ ->
-            forward(Original, OwnerRef, Idle)
+            forward(OwnerRef, Idle)
     end.
 
-linger(Original, Idle) ->
+linger(Idle) ->
     receive
         {io_request, _, _, _} = Request ->
-            Original ! Request,
-            linger(Original, Idle);
+            group_leader() ! Request,
+            linger(Idle);
         _ ->
-            linger(Original, Idle)
+            linger(Idle)
     after Idle ->
-        %% A handler that ran under the mark since the release may have started
-        %% a process with it.
-        case hand_back(self(), Original) of
+        %% A process may have been given the mark since the release.
+        case hand_back(self(), group_leader()) of
             0 -> ok;
-            _ -> linger(Original, Idle)
+            _ -> linger(Idle)
         end
     end.
 
@@ -119,8 +119,9 @@ release(Mark, Original) ->
     lists:foreach(fun stop/1, Targets),
     lists:foreach(fun release_global/1, Held),
     _ = hand_back(Mark, Original),
-    %% A process started on another node (`spawnOn:`) carries the mark too.
-    _ = erpc:multicall(nodes(), ?MODULE, hand_back, [Mark, Original], ?REMOTE_TIMEOUT_MS),
+    %% A process started on another node (`spawnOn:`) carries the mark too. Not
+    %% waited for: a node that does not answer must not slow every case.
+    ok = erpc:multicast(nodes(), ?MODULE, hand_back, [Mark, Original]),
     ok.
 
 local_names() ->

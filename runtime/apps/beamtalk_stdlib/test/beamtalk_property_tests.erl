@@ -706,16 +706,16 @@ hands_back_processes_on_other_nodes() ->
                 {left, Pid} -> Pid
             end,
         ok = ?P:after_case(Evaluation, undefined),
-        ?assertEqual(
-            {group_leader, group_leader()},
-            rpc:call(Node, erlang, process_info, [Left, group_leader])
-        )
+        Expected = {group_leader, group_leader()},
+        ok = beamtalk_test_wait:until(fun() ->
+            rpc:call(Node, erlang, process_info, [Left, group_leader]) =:= Expected
+        end)
     after
         beamtalk_dist_test_helper:stop_peer(Peer)
     end.
 
 with_mark_idle(Fun) ->
-    beamtalk_test_boot:with_app_env(beamtalk_stdlib, property_mark_idle_ms, 20, Fun).
+    beamtalk_test_boot:with_app_env(beamtalk_stdlib, property_mark_idle_ms, 500, Fun).
 
 wait_for_stop() ->
     receive
