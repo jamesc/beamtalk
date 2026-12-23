@@ -1466,7 +1466,7 @@ doc-comment rendering regresses, check those three suites in that order.
 `beamtalk-tooling.md`, `beamtalk-agent-native-development.md`, `beamtalk-native-erlang.md`,
 `beamtalk-syntax-rationale.md`, `known-limitations.md`, `beamtalk-packages.md` and the
 repository `README.md` (BT-6175). It is `beamtalk test-docs` over those pages, and CI's
-`test-integration-a` runs it as `just run-test-learn` when the `learn` path gate matches: a change
+`test-integration-b` runs it as `just run-test-learn` when the `learn` path gate matches: a change
 to one of those pages, `docs/learning/`, the compiler crates, the runtime or `stdlib/`.
 
 **An unmarked block is run.** Each page gets a fresh workspace node and one REPL session, so
@@ -1522,7 +1522,7 @@ text, the REPL's display and the raw reply with its `value_type`.
 ` ```beamtalk ` blocks in `///` comments with `// =>` expected values. `just test-stdlib-docs` (BT-6176)
 runs them: it is `beamtalk test-docs --doc-comments --fixtures stdlib/doc-fixtures stdlib/src`, the same
 runner, display form, `ERROR:` and `_` rules, `// =>`-annotation and not-run marker as the docs recipe above.
-CI's `test-integration-a` runs it as `just run-test-stdlib-docs` under the same `learn` path gate as
+CI's `test-integration-b` runs it as `just run-test-stdlib-docs` under the same `learn` path gate as
 `test-learn` (a change to `stdlib/`, `crates/`, `runtime/`, ...).
 
 What differs from a Markdown page:
@@ -1730,8 +1730,8 @@ even if an earlier one failed, and dumps epmd state and workspace startup logs o
 
 | Job | Suites (recipes) |
 |---|---|
-| `test-integration-a` | REPL protocol (`just run-test-repl-protocol`), learning guide and reference pages (`just run-test-learn`) and the stdlib `///` examples (`just run-test-stdlib-docs`), both only when the `learn` path gate is true; see Documentation Examples |
-| `test-integration-b` | MCP (`just run-test-mcp`), workspace integration (`just run-test-integration`), parity (`just run-test-parity`) |
+| `test-integration-a` | REPL protocol (`just run-test-repl-protocol`) |
+| `test-integration-b` | MCP (`just run-test-mcp`), workspace integration (`just run-test-integration`), parity (`just run-test-parity`), learning guide and reference pages (`just run-test-learn`) and the stdlib `///` examples (`just run-test-stdlib-docs`), the last two only when the `learn` path gate is true; see Documentation Examples |
 
 Both are `needs` of `ci-ok` and carry the `changes.outputs.code` gate of the
 single job they replaced; `scripts/ci/ci_tool/tests/test_ci_ok.py` checks both. The grouping is by measured suite time (REPL protocol 294 s, MCP 130 s,
@@ -2003,8 +2003,8 @@ is the source of truth.
 | `test-runtime-order` (per shard) | 10 | 20 | provisional (BT-6158: two shards over the build, an estimate); was 20 / 40, p90 14.6 (12 runs) |
 | `test-beam` | 6 | 12 | p90 4.5; was 7 / 14 (BT-6090, provisional) and 14 / 28 (p90 10.9) |
 | `test-dialyzer` | 9 | 20, kept (`generous`: a cold PLT) | p90 6.5 (path-gated, 5 runs) |
-| `test-integration-a` | 10 | 20 | p90 7.6; was 8 / 16 (BT-6090, provisional: under its own p90) and 15 / 30 (p90 11.4) |
-| `test-integration-b` | 5 | 10 | p90 2.8, the floor of 5; was 16 / 32 (p90 12.6) before BT-6090 |
+| `test-integration-a` | 9 | 18 | p90 7.2 without the learning guide and stdlib examples, which moved to `-b` (BT-6158); was 10 / 20 with them |
+| `test-integration-b` | 7 | 14 | p90 5.4 with the learning guide and stdlib examples (BT-6158); was 5 / 10 without them (p90 2.8) |
 | `test-desktop` | 5 | 30, kept (`generous`: a cold Tauri build) | p90 4.3 |
 | `test-vscode` | 5 | 15, kept (`generous`: `npm install` on a cache miss) | p90 0.4 |
 | `test-corpus` | 15 | 30 | not measured (a PR runs it only with `ci:corpus`): half the timeout |

@@ -5,7 +5,7 @@ name: CI
 
 # docs/learning/** is put back after '!docs/**' (a later pattern overrides an
 # earlier one): its fixtures and chapters feed the MCP example corpus that
-# `just build` generates (build-corpus, BT-4614) and test-integration-a's
+# `just build` generates (build-corpus, BT-4614) and test-integration-b's
 # test-learn step (BT-3927), so a learning-guide-only change must still run
 # CI. docs/beamtalk-language-features.md is put back too: its code blocks also
 # feed the corpus (BT-4554). build-corpus's docs_corpus_sources_trigger_full_ci
@@ -126,7 +126,7 @@ jobs:
       # The core-diff snapshot pipelines changed: core-diff-modes has work.
       core_diff_modes: ${{ steps.filter.outputs.core_diff_modes }}
       # docs/learning/, a published reference page or the doctest pipeline
-      # changed: test-integration-a runs its test-learn step.
+      # changed: test-integration-b runs its test-learn step.
       learn: ${{ steps.filter.outputs.learn }}
       # runtime/ changed: test-dialyzer runs the (slow) `just dialyzer` step.
       runtime: ${{ steps.filter.outputs.runtime }}
@@ -1072,8 +1072,8 @@ jobs:
   # test-parity and test-learn into it to save two queued builds); once the Rust
   # job is split that would be the longest job on a PR. The two halves are
   # balanced by measured suite time (see testing-strategy.md):
-  #   integration-a: REPL protocol, learning guide
-  #   integration-b: MCP, workspace integration, parity
+  #   integration-a: REPL protocol
+  #   integration-b: MCP, workspace integration, parity, learning guide, stdlib examples
   # Every suite runs even when an earlier one failed (`!cancelled()`), so one red suite
   # never hides another's verdict. Both jobs carry the same gate and the same failure dump.
   #
@@ -1090,7 +1090,7 @@ jobs:
     needs: [changes, build]
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1110,17 +1110,6 @@ jobs:
         if: ${{ !cancelled() }}
         run: just run-test-repl-protocol
 
-      - name: Test learning guide and reference pages (docs/)
-        if: ${{ !cancelled() && needs.changes.outputs.learn == 'true' }}
-        run: just run-test-learn
-
-      # Stdlib `///` examples (BT-6176): every ```beamtalk block with a `// =>` line in
-      # stdlib/src runs in a session of its own; same gate as the learning guide, since
-      # both run against the compiler, the runtime and the stdlib.
-      - name: Test stdlib doc-comment examples (stdlib/src)
-        if: ${{ !cancelled() && needs.changes.outputs.learn == 'true' }}
-        run: just run-test-stdlib-docs
-
       # On any failure, surface epmd state + the most recent workspace startup
       # logs. The recurring "REPL did not report port" flake (BT-1599 and its
       # 2026-06 recurrence) means a workspace BEAM node booted but never became
@@ -1134,7 +1123,7 @@ jobs:
     needs: [changes, build]
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1161,6 +1150,17 @@ jobs:
       - name: Test parity (REPL / MCP / CLI / LSP)
         if: ${{ !cancelled() }}
         run: just run-test-parity
+
+      - name: Test learning guide and reference pages (docs/)
+        if: ${{ !cancelled() && needs.changes.outputs.learn == 'true' }}
+        run: just run-test-learn
+
+      # Stdlib `///` examples (BT-6176): every ```beamtalk block with a `// =>` line in
+      # stdlib/src runs in a session of its own; same gate as the learning guide, since
+      # both run against the compiler, the runtime and the stdlib.
+      - name: Test stdlib doc-comment examples (stdlib/src)
+        if: ${{ !cancelled() && needs.changes.outputs.learn == 'true' }}
+        run: just run-test-stdlib-docs
 
       # On any failure, surface epmd state + the most recent workspace startup
       # logs. The recurring "REPL did not report port" flake (BT-1599 and its

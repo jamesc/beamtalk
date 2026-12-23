@@ -68,12 +68,14 @@ budget = 9
 timeout = "generous"  # kept at 20
 reason = "no cold-cache run in the sample: a cold PLT (an OTP bump) can take far longer than these warm runs"
 
-[jobs.test-integration-a]  # p90 7.6, max 8.1: the old 8 was under its own p90
-budget = 10
+# BT-6158: the learning guide and the stdlib examples moved from -a to -b (2.0 of -a's 8.8 min, 20 runs of
+# 2026-12-23). Both budgets are the formula over those runs, with the two steps counted where they are now.
+[jobs.test-integration-a]  # p90 7.2
+budget = 9
 timeout = "2x"
 
-[jobs.test-integration-b]  # p90 2.8, max 2.9: the floor of 5
-budget = 5
+[jobs.test-integration-b]  # p90 5.4
+budget = 7
 timeout = "2x"
 
 [jobs.test-macos-os]     # PROVISIONAL (BT-6871): a macOS runner, path-gated; two warm samples of 6.2.
