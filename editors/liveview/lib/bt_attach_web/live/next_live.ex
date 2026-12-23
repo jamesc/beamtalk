@@ -218,7 +218,7 @@ defmodule BtAttachWeb.NextLive do
     do: socket |> Code.show_uses(selector) |> title(selector)
 
   defp read(socket, :object, %{"path" => [_ | _] = path}),
-    do: socket |> Objects.show(path) |> title(List.last(path))
+    do: read_object(socket, path, Objects.by_name(socket.assigns, path))
 
   defp read(socket, :processes, _params),
     do: socket |> Objects.load_processes() |> title("Processes")
@@ -229,6 +229,13 @@ defmodule BtAttachWeb.NextLive do
     do: socket |> Changes.load() |> Changes.load_git() |> title("Changes")
 
   defp read(socket, _objects, _params), do: title(socket, "Objects")
+
+  # An actor with a name has one page, whichever way it was opened.
+  defp read_object(socket, path, path),
+    do: socket |> Objects.show(path) |> title(List.last(path))
+
+  defp read_object(socket, _path, named),
+    do: push_patch(socket, to: Paths.object(named), replace: true)
 
   defp title(socket, title), do: assign(socket, :page_title, title)
 

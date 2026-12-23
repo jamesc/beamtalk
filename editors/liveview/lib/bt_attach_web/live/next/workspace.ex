@@ -31,7 +31,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
     |> update(:entries_dropped, &(&1 + dropped))
   end
 
-  @doc "The address of the object a run answered, when it has one: a running actor."
+  @doc "The address of the object a run answered, when it answered a running actor."
   def object({:beamtalk_object, _class, _module, pid}) when is_pid(pid) do
     # As the workspace itself writes the pid: seen from here, its first number is
     # the workspace's node.
