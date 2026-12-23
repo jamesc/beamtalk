@@ -199,12 +199,19 @@ TestCase subclass: SpawnFailureReasonTest
   // BT-6936: an unknown field is the pool child's failed start, named or not.
   testPoolChildWithAnUnknownField =>
     pool := Bt6835FailingPool spawn
-    options := #{#bogus => 1}
-    #((pool startChild: options) error, (pool startChild: options name: #bt6936_child) error)
-      do: [:e |
-        self assert: e kind equals: #child_start_failed
-        self assert: e reason kind equals: #unknown_field
-      ]
+    self assertPool: pool failsFor: #{#bogus => 1} reason: #unknown_field
+    pool stop
+
+  // Also what a `native:` child's `init/1` stops with, marked as rejected options or not,
+  // and options that are no Dictionary.
+  testNativePoolChildThatStopsInInit =>
+    pool := Bt4577NativePool spawn
+    #(
+      {#{#initFailure => #stop}, #type_error},
+      {#{#initFailure => #rejectOptions}, #argument_error},
+      {42, #type_error}
+    )
+      do: [:each | self assertPool: pool failsFor: (each at: 1) reason: (each at: 2)]
     pool stop
 
   testSupervisorInitialize =>
@@ -227,6 +234,13 @@ TestCase subclass: SpawnFailureReasonTest
     self assertCustom: (spawn value: Bt6835CustomErrorStart) error
     self assertPlain: (spawn value: Bt6835PlainErrorStart) error
     self assertErlang: (spawn value: Bt6835ErlangErrorStart) error
+
+  assertPool: pool failsFor: options reason: kind =>
+    #((pool startChild: options) error, (pool startChild: options name: #bt6936_child) error)
+      do: [:e |
+        self assert: e kind equals: #child_start_failed
+        self assert: e reason kind equals: kind
+      ]
 
   assertUnknownField: className causes: e =>
     self assert: e class equals: InstantiationError

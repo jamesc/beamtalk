@@ -239,7 +239,8 @@ Spawn an actor under a registered name (arity 2).
 Equivalent to `start_link({local, Name}, Module, [])`. Returns
 `{ok, Pid}` on success or `{error, #beamtalk_error{}}` on
 name-related failures. Other errors (crash in init, etc.) pass
-through from `gen_server:start_link/4` as `{error, Reason}`.
+through from `gen_server:start_link/4` as `{error, Reason}`, a
+`#beamtalk_error{}` among them as `{error, {start_failed, Error}}`.
 """.
 -spec 'spawnAs'(term(), term()) -> {ok, pid()} | {error, term()}.
 'spawnAs'(Name, Module) ->
@@ -325,11 +326,7 @@ structured `name_registered` error so the stdlib boundary can translate to
 -spec spawn_named_scoped(local | global, atom(), module(), term()) ->
     {ok, pid()} | {error, term()}.
 spawn_named_scoped(Scope, Name, Module, Args) ->
-    %% A supervisor gets the start's own reason.
-    case spawn_named_scoped(Scope, linked, Name, Module, Args) of
-        {error, {start_failed, Error}} -> {error, Error};
-        Result -> Result
-    end.
+    spawn_named_scoped(Scope, linked, Name, Module, Args).
 
 -doc """
 `spawn_named_scoped/4` with an explicit link mode (BT-3992): a caller that
