@@ -971,6 +971,33 @@ fn test_failure_keeps_non_ascii_text_bt_6945() {
     }
 }
 
+/// BT-6945: a file that cannot be written fails the build with its path, also
+/// in a directory with a name outside Latin-1. The compile worker crashed on
+/// that path and the build waited for it for ever.
+#[cfg(unix)]
+#[test]
+fn build_error_names_a_file_in_a_non_latin1_directory_bt_6945() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("日本");
+    write_bt(
+        &project,
+        "src/Foo.bt",
+        "Object subclass: Foo\n\n  class a -> Integer => 1\n",
+    );
+    std::fs::write(
+        project.join("beamtalk.toml"),
+        "[package]\nname = \"jp\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    let beam = "_build/dev/ebin/bt@jp@foo.beam";
+    std::fs::create_dir_all(project.join(beam)).unwrap();
+    for output in outputs_in_two_locales(&project, &["build"]) {
+        // miette wraps long lines, so compare without white space.
+        let text: String = output.split_whitespace().collect();
+        assert!(text.contains(&format!("日本/{beam}:eisdir")), "{output}");
+    }
+}
+
 /// BT-6945: as above for `test-script`: the expression, both values and the
 /// text of a crash.
 #[cfg(unix)]

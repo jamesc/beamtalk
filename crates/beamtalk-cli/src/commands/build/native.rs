@@ -1525,7 +1525,7 @@ fn otp_module_names(env: &Env) -> HashSet<String> {
         .args([
             "-noshell",
             "-eval",
-            "lists:foreach(fun({M,_,_}) -> io:format(\"~s~n\", [M]) end, \
+            "lists:foreach(fun({M,_,_}) -> io:format(\"~ts~n\", [M]) end, \
              code:all_available()), halt().",
         ])
         .output();

@@ -108,7 +108,7 @@ limit() ->
 -doc "A user-facing sentence for a `{restart_limit, ...}` error.".
 -spec describe({restart_limit, atom(), pos_integer(), pos_integer()}) -> binary().
 describe({restart_limit, ClassName, Max, WindowMs}) ->
-    iolist_to_binary(
+    beamtalk_error:chars_to_binary(
         io_lib:format(
             "Class ~ts crashed and was restarted ~b times within ~b ms; "
             "not restarting it again until the window passes (restart limit)",

@@ -573,7 +573,7 @@ not_serialisable_error(Class, Path) ->
     PathBin = format_path(Path),
     Hint = unicode:characters_to_binary(
         io_lib:format(
-            "~s at ~s is a node-scoped handle (HandleScoped) — not serialisable across a node boundary",
+            "~ts at ~ts is a node-scoped handle (HandleScoped) — not serialisable across a node boundary",
             [Class, PathBin]
         )
     ),
@@ -589,7 +589,7 @@ not_serialisable_error(Class, Path) ->
 depth_exceeded_error(Path) ->
     PathBin = format_path(Path),
     Hint = unicode:characters_to_binary(
-        io_lib:format("wire walk exceeded the recursion depth limit at ~s", [PathBin])
+        io_lib:format("wire walk exceeded the recursion depth limit at ~ts", [PathBin])
     ),
     beamtalk_error:with_hint(beamtalk_error:new(not_serialisable, 'Object'), Hint).
 
@@ -599,7 +599,7 @@ class_ref_not_found_error(ClassName) ->
         beamtalk_error:new(class_not_found, ClassName),
         unicode:characters_to_binary(
             io_lib:format(
-                "class '~s' is not registered on this node — a class object rewritten "
+                "class '~ts' is not registered on this node — a class object rewritten "
                 "on the sending node resolves by name on the receiver",
                 [ClassName]
             )
@@ -612,11 +612,11 @@ class_ref_not_found_error(ClassName) ->
 -spec format_path([term()]) -> binary().
 format_path(RevPath) ->
     Segments = lists:reverse(RevPath),
-    iolist_to_binary(["<value>" | [format_segment(S) || S <- Segments]]).
+    beamtalk_error:chars_to_binary(["<value>" | [format_segment(S) || S <- Segments]]).
 
 -spec format_segment(term()) -> iolist().
 format_segment({field, Field}) when is_atom(Field) ->
-    io_lib:format(".~s", [Field]);
+    io_lib:format(".~ts", [Field]);
 format_segment({index, Index}) when is_integer(Index) ->
     io_lib:format("[~p]", [Index]);
 format_segment({key, Key}) ->
