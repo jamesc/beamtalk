@@ -35,23 +35,32 @@ programs_end_when_the_node_stops() ->
             args => lists:append([["-pa", P] || P <- code:get_path()]),
             wait_boot => 60000
         }),
-        Mon = erlang:monitor(process, Peer),
-        {ok, _} = peer:call(Peer, application, ensure_all_started, [beamtalk_stdlib]),
-        %% The start `Subprocess open:args:` makes. The call's process ends
-        %% normally, so the actor linked to it stays.
-        Result = peer:call(Peer, beamtalk_subprocess, open, [
-            <<"/bin/sh">>, [<<"-c">>, program_recording_pids(PidFile)]
-        ]),
-        ?assertMatch(#{isOk := true}, Result),
-        Pids = beamtalk_test_wait:value(fun() -> recorded_pids(PidFile) end, 10000),
-        ?assert(lists:all(fun beamtalk_subprocess_test_helpers:os_alive/1, Pids)),
-        ok = peer:cast(Peer, init, stop, []),
-        receive
-            {'DOWN', Mon, process, Peer, _} -> ok
-        end,
-        ok = beamtalk_test_wait:until(fun() ->
-            not lists:any(fun beamtalk_subprocess_test_helpers:os_alive/1, Pids)
-        end)
+        try
+            Mon = erlang:monitor(process, Peer),
+            {ok, _} = peer:call(Peer, application, ensure_all_started, [beamtalk_stdlib], 30000),
+            %% The start `Subprocess open:args:` makes. The call's process ends
+            %% normally, so the actor linked to it stays.
+            Result = peer:call(Peer, beamtalk_subprocess, open, [
+                <<"/bin/sh">>, [<<"-c">>, program_recording_pids(PidFile)]
+            ]),
+            ?assertMatch(#{isOk := true}, Result),
+            Pids = beamtalk_test_wait:value(fun() -> recorded_pids(PidFile) end, 10000),
+            ?assert(lists:all(fun beamtalk_subprocess_test_helpers:os_alive/1, Pids)),
+            ok = peer:cast(Peer, init, stop, []),
+            receive
+                {'DOWN', Mon, process, Peer, _} -> ok
+            end,
+            ok = beamtalk_test_wait:until(fun() ->
+                not lists:any(fun beamtalk_subprocess_test_helpers:os_alive/1, Pids)
+            end)
+        after
+            %% Already gone when the test passed.
+            try
+                peer:stop(Peer)
+            catch
+                exit:_ -> ok
+            end
+        end
     after
         beamtalk_test_fs:rm_rf(Dir)
     end.
