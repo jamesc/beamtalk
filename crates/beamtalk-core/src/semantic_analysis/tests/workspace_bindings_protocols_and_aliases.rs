@@ -24,9 +24,9 @@ fn fixture_sourced_protocol_name_is_not_unresolved() {
     let tokens = crate::source_analysis::lex_with_eof(src);
     let (module, _parse_diags) = crate::source_analysis::parse(tokens);
 
-    // Provide at least one pre-loaded class so `has_cross_file_classes` is
-    // true and the unresolved-class validator actually runs. Without this
-    // sentinel, the check is suppressed and the test would pass vacuously.
+    // Provide at least one pre-loaded class: under the default
+    // `KnowledgeScope::ModuleOnly` the unresolved-class validator only runs with
+    // other classes in view, and the test would pass vacuously without it.
     let dummy_class = ClassInfo {
         ..ClassInfo::test("DummyClass", Some("Object"))
     };

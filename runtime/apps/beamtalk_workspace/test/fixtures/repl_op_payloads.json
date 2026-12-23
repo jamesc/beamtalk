@@ -686,6 +686,26 @@
         ]
       }
     },
+    "revert-entries": {
+      "op": "revert-entries",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "reverted": 3,
+          "left": [
+            {
+              "class": "Counter",
+              "selector": "increment",
+              "reason": "it was edited after that"
+            }
+          ]
+        }
+      }
+    },
     "revert-method": {
       "op": "revert-method",
       "response": {

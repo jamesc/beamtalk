@@ -369,19 +369,19 @@
   },
   "dependencies": {
     "vscode-languageclient": "^12.0.0",
-    "ws": "^8.23.2"
+    "ws": "^8.23.3"
   },
   "overrides": {
     "minimatch": "^11.0.10"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.10",
+    "@biomejs/biome": "^2.6.11",
     "@types/node": "^26.6.12",
     "@types/vscode": "^1.91.0",
     "@types/ws": "^8.18.2",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2",
     "vscode-oniguruma": "^2.0.1",
     "vscode-uri": "^3.2.0"

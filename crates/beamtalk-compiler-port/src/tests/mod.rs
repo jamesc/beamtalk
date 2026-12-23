@@ -186,5 +186,6 @@ mod span_resolution;
 mod type_alias_declarations;
 mod type_aliases;
 mod type_string_wire_fidelity;
+mod unknown_names_in_a_project;
 mod verifier_warnings;
 mod warning_hints;

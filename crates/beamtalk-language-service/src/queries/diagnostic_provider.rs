@@ -251,6 +251,7 @@ pub fn compute_diagnostics_and_analysis(
         .with_package(package)
         .with_native_type_registry(project.native_type_registry.clone())
         .with_known_erlang_modules(project.known_erlang_modules.clone());
+    ctx.knowledge_scope = project.knowledge_scope;
     if let Some(package) = project.package_name.as_deref() {
         ctx = ctx.with_current_package(package);
     }

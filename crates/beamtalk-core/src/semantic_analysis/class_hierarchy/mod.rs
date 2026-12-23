@@ -93,6 +93,10 @@ pub struct ClassHierarchy {
     /// [`KnowledgeScope::ModuleOnly`]; consulted by the receiver-knowledge
     /// classifier (ADR 0100 Rule 2).
     knowledge_scope: crate::semantic_analysis::receiver_knowledge::KnowledgeScope,
+    /// Classes and protocols declared outside the module under analysis whose
+    /// definitions may not be in `classes` (yet). Read only through
+    /// [`Self::is_declared`].
+    declared_names: Arc<HashSet<EcoString>>,
     /// The class names more than one package in this compilation's scope
     /// declares (BT-4151/BT-4283), installed by `analyse_full` and the
     /// codegen driver from [`crate::semantic_analysis::shadowed_class_names_in_scope`].
@@ -317,6 +321,7 @@ impl ClassHierarchy {
             protocol_classes: HashSet::new(),
             knowledge_scope: crate::semantic_analysis::receiver_knowledge::KnowledgeScope::default(
             ),
+            declared_names: Arc::default(),
             shadowed_class_names: crate::semantic_analysis::ShadowedClassNames::default(),
         }
     }
@@ -342,6 +347,7 @@ impl ClassHierarchy {
                     protocol_classes: HashSet::new(),
                     knowledge_scope:
                         crate::semantic_analysis::receiver_knowledge::KnowledgeScope::default(),
+                    declared_names: Arc::default(),
                     shadowed_class_names: crate::semantic_analysis::ShadowedClassNames::default(),
                 }
             })
@@ -422,6 +428,21 @@ impl ClassHierarchy {
         scope: crate::semantic_analysis::receiver_knowledge::KnowledgeScope,
     ) {
         self.knowledge_scope = scope;
+    }
+
+    /// Installs the names from
+    /// [`PackageContext::with_declared_names`](crate::semantic_analysis::PackageContext::with_declared_names).
+    pub(crate) fn set_declared_names(&mut self, names: Arc<HashSet<EcoString>>) {
+        self.declared_names = names;
+    }
+
+    /// Whether `name` is a class of this hierarchy, or a class or protocol
+    /// known to be declared elsewhere in the project. The question the
+    /// unknown-name checks ask; every other check needs the definition and asks
+    /// [`Self::has_class`].
+    #[must_use]
+    pub(crate) fn is_declared(&self, name: &str) -> bool {
+        self.has_class(name) || self.declared_names.contains(name)
     }
 
     /// Installs the class names declared by more than one package in this

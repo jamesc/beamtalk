@@ -234,6 +234,20 @@ defmodule BtAttach.WorkspaceTest do
       assert Workspace.pending_rows([entry(0, :render, active: false)]) == []
     end
 
+    test "a row knows every unsaved entry agents made in its class" do
+      agent = &Map.put(entry(&1, &2, &3), :authorKind, "agent")
+
+      rows =
+        Workspace.pending_rows([
+          agent.(0, :increment, active: false),
+          agent.(1, :increment, shadowed: true),
+          agent.(2, :reset, clean: true),
+          entry(3, :increment, [])
+        ])
+
+      assert [%{selector: "increment", agent_seqs: [1, 2]}] = rows
+    end
+
     test "a missing shadowed key (older workspace build) is treated as not shadowed" do
       raw = %{
         seq: 0,

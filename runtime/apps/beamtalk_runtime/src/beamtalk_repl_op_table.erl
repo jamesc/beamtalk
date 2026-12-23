@@ -241,6 +241,15 @@ ops() ->
             workspace,
             change
         ),
+        e(
+            <<"revert-entries">>,
+            beamtalk_repl_ops_edit,
+            [<<"seqs">>],
+            [],
+            workspace,
+            change,
+            <<"Undo a set of unsaved ChangeLog entries in one step; `seqs` lists their `seq`.">>
+        ),
         e(<<"reload-file">>, beamtalk_repl_ops_edit, [<<"path">>], [], compiler, change),
         %% Structural refactors (BT-5728): the class and selector names travel as
         %% params and are looked up, never spliced into an `eval` expression. Each
