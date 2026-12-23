@@ -2226,8 +2226,8 @@ bt3832_hierarchy_docs_no_cross_class_deadlock_test_() ->
             {
                 beamtalk_hierarchy_docs:find_defining_class(Pid, bt3832Foo),
                 beamtalk_hierarchy_docs:find_defining_class_method(Pid, bt3826Probe),
-                maps:keys(beamtalk_hierarchy_docs:collect_flattened_methods(Other, Pid)),
-                beamtalk_hierarchy_docs:collect_flattened_class_methods(Other, Pid)
+                maps:keys(beamtalk_hierarchy_docs:collect_flattened_methods(Other)),
+                beamtalk_hierarchy_docs:collect_flattened_class_methods(Other)
             }
         end,
         Results = bt3826_two_busy_classes("HierDocs", Extra, Site),
