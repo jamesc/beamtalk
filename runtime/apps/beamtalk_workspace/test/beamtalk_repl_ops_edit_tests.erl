@@ -286,7 +286,16 @@ save_method_refuses_stale_protocol_edit() ->
         {error, #beamtalk_error{kind = stale_edit}},
         save_from(Name, New, <<"editOpsProvided -> Integer => 2">>, <<"none">>)
     ),
-    ?assertMatch({value, _}, save_from(Name, <<"greet">>, Greet($3), First)).
+    ?assertMatch({value, _}, save_from(Name, <<"greet">>, Greet($3), First)),
+    %% A failed lookup is not a method that is not there.
+    ok = beamtalk_repl_loader_support:track_protocol_source(
+        #{protocols => [Name], module_name => Module}, "Protocol define: Other\n", undefined
+    ),
+    ?assertEqual(null, version(Name, <<"instance">>, New)),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = version_unreadable}},
+        save_from(Name, New, <<"editOpsProvided -> Integer => 3">>, <<"none">>)
+    ).
 
 save_method_from_version_of_unknown_class() ->
     ?assertMatch(
