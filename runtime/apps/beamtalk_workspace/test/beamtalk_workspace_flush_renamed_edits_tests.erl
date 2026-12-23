@@ -96,9 +96,15 @@ case_setup() ->
         project_path => list_to_binary(Project),
         created_at => erlang:system_time(second)
     }),
-    #{handle => Handle, project => Project, unique => beamtalk_test_unique:id()}.
+    #{
+        handle => Handle,
+        project => Project,
+        unique => beamtalk_test_unique:id(),
+        classes => beamtalk_test_class:live_names()
+    }.
 
-case_teardown(#{handle := Handle, project := Project}) ->
+case_teardown(#{handle := Handle, project := Project, classes := Classes}) ->
+    ok = beamtalk_test_class:remove_since(Classes),
     ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
     ok = beamtalk_test_fs:stop_changelog_workspace(Handle),
     beamtalk_test_fs:rm_rf(Project).
