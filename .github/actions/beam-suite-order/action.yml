@@ -1,56 +1,27 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
 #
-# BT-6051: the EUnit order-dependence check (`scripts/ci/eunit-isolation.escript`).
-# One definition, called by ci.yml (`test-runtime-order`: reverse order, only the
-# part of the suite a pull request's diff touches, in two shards over the `build` job's
-# download, BT-6158) and by nightly.yml
-# (`eunit-isolation`: alone, reverse and random, on the whole suite). The caller checks the repository out first.
+# BT-6051: the EUnit order-dependence check (`scripts/ci/eunit-isolation.escript`), on the
+# whole suite. Called by nightly.yml (`eunit-isolation`: alone, reverse and random), which
+# is the only place that runs it (owner decision 2026-12-23: before, a pull request ran
+# `reverse` on the part it touched). The caller checks the repository out first.
 name: EUnit order check
 description: "EUnit in an order the normal run never uses, to catch a test that relies on state another one left behind."
 inputs:
   mode:
     description: "alone, reverse, random or forward"
     required: true
-  part:
-    description: "runtime, stdlib or all: which node's suites"
-    required: false
-    default: all
-  shard:
-    description: "I/N: run only shard I of N (reverse, random, forward), e.g. 1/2; empty: the whole suite"
-    required: false
-    default: ''
-  from-build:
-    description: "Run the run-only recipe over the `build` job's download (ci.yml) instead of building (nightly.yml)"
-    required: false
-    default: 'false'
 runs:
   using: composite
   steps:
     - name: Set up Beamtalk toolchain
       uses: ./.github/actions/setup-beamtalk
       with:
-        rust: ${{ inputs.from-build != 'true' }}
-        rust-cache: ${{ inputs.from-build != 'true' }}
         rust-cache-shared-key: linux-test
         rust-cache-save-if: 'false'
-        erlang-cache: ${{ inputs.from-build != 'true' }}
-        from-build: ${{ inputs.from-build }}
 
-    - name: EUnit order check (${{ inputs.mode }}, ${{ inputs.part }}${{ inputs.shard != '' && format(', shard {0}', inputs.shard) || '' }})
-      if: inputs.from-build != 'true'
+    - name: EUnit order check (${{ inputs.mode }})
       shell: bash
       env:
         MODE: ${{ inputs.mode }}
-        PART: ${{ inputs.part }}
-        SHARD: ${{ inputs.shard }}
-      run: just test-isolation "$MODE" --part "$PART" ${SHARD:+--shard "$SHARD"}
-
-    - name: EUnit order check (${{ inputs.mode }}, ${{ inputs.part }}${{ inputs.shard != '' && format(', shard {0}', inputs.shard) || '' }}, from the build)
-      if: inputs.from-build == 'true'
-      shell: bash
-      env:
-        MODE: ${{ inputs.mode }}
-        PART: ${{ inputs.part }}
-        SHARD: ${{ inputs.shard }}
-      run: just run-test-isolation "$MODE" --part "$PART" ${SHARD:+--shard "$SHARD"}
+      run: just test-isolation "$MODE"

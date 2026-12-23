@@ -772,6 +772,18 @@ Nothing changes for users of the language. For contributors:
 - The 347 raised EUnit timeouts are on the allowlist the day it lands. A Rust test over 120 seconds is split before the nextest timeout lands. No test is skipped to make a phase pass.
 - Phase 2 can be reverted by pointing `just test-runtime` back at the single-node run, which the Windows and coverage recipes keep.
 
+**2026-12-23, owner decision: `main` tests the newest merge, and the EUnit order check is nightly.**
+- A push to `main` no longer gets a run of its own when merges land faster than a run takes: the running run
+  finishes, and only the newest waiting one is kept (`ci.yml`, `corpus.yml`, `full-env.yml`,
+  `ci-platforms.yml`, the LiveView workflows; `edge.yml` already did). This replaces BT-4209's run per merge.
+  A red `main` names a range of commits; a replaced commit can be tested by a dispatch on a tag or branch.
+  Estimate from the pushes of 2026-12-20 to 12-23: `ci.yml` 282 runs become about 161, `corpus.yml` 299 about
+  179, `full-env.yml` 299 about 247; at 81, 31 and 25 runner-minutes a run, about 4,700 runner-minutes a day less.
+- `test-runtime-order` (BT-6051, BT-6158) is gone from the pull request. The nightly's `eunit-isolation`
+  already ran `reverse` on the whole suite, a superset of it, so nothing had to move. It cost a pull request that ran it 11.8 runner-minutes (median of 50
+  runs). An order dependency is
+  now found the next night, not before the merge.
+
 ## References
 
 - Related issues: BT-6067 (this ADR), BT-6069 (the organization move; turning on the merge queue depends on it), BT-6046 (epic), BT-6047, BT-6048, BT-6049, BT-6051, BT-6052, BT-6054, BT-6066, BT-6068

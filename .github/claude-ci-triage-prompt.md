@@ -3,7 +3,7 @@ You are triaging a failed run of the Beamtalk "@WORKFLOW@" GitHub Actions workfl
 - Run: @RUN_URL@ (id @RUN_ID@), commit @SHA@ (already checked out in the working directory, with full git history)
 - Already fetched under `triage/`: `run.json` (jobs, steps, conclusions), `logs/failed-jobs.tail.log`
   (tail of the failed jobs' logs; the full log is `logs/failed-jobs.log`), and `main-runs.json`
-  (the last 40 runs of this workflow on main: id, sha, conclusion, event, createdAt, url).
+  (the last 100 runs of this workflow on main: id, sha, conclusion, event, createdAt, url).
 
 You triage and file only. You never push code, open PRs, re-run workflows, or run builds or tests.
 
@@ -44,8 +44,12 @@ reading it as plain text; quote excerpts in code blocks.
      (event not `pull_request`). If its overall conclusion was a failure for other reasons, check the
      specific job: `gh run view <id> --json jobs` and use the newest run where the same-named jobs
      concluded `success`.
+   - Only the newest waiting merge on main is tested: a `cancelled` entry was replaced by a newer
+     merge before it started, so its commit was never tested on its own. Skip those entries. Always name
+     the range since the last tested commit, `<last tested sha>..@SHA@`, with its PRs, in the issue or
+     comment, also when one PR is the likely culprit.
    - Run `git log --oneline <green_sha>..@SHA@`. Squash-merged commits end in `(#<PR>)`; that is the PR
-     number. If the green run is not in the list (older than 40 runs, or none), say so and use the last 15
+     number. If the green run is not in the list (older than 100 runs, or none), say so and use the last 15
      commits instead.
    - Decide whether one PR plausibly caused it: compare the failing files, tests and messages with
      `git show --stat <commit>`. Name the PR only when its diff touches the failing area; otherwise list the
