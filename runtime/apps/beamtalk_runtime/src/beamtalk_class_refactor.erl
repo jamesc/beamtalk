@@ -805,11 +805,12 @@ reason_text(Reason) ->
 -spec discover_rename_sites(atom(), binary(), binary(), map()) ->
     {map() | undefined, [map()]}.
 discover_rename_sites(OldName, OldNameBin, NewNameBin, Classification) ->
-    ok = refuse_uses_outside_classes(OldNameBin),
     DefinitionSite = definition_rewrite_site(OldNameBin, NewNameBin, Classification),
     ReferenceSites =
         reference_rewrite_sites(OldName, NewNameBin) ++
             declaration_rewrite_sites(OldNameBin, NewNameBin),
+    %% Last: a source that does not parse is refused above, naming the method.
+    ok = refuse_uses_outside_classes(OldNameBin),
     {DefinitionSite, ReferenceSites}.
 
 -spec definition_rewrite_site(binary(), binary(), map()) ->
