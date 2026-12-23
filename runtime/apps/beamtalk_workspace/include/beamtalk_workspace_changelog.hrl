@@ -140,6 +140,10 @@
     %% class was removed, BT-5016) rather than by writing it to disk: nothing
     %% reached disk, so history must not report it as flushed (BT-5084).
     cancelled = false :: boolean(),
+    %% The `seq` the next entry was to get when this one was cancelled, so that what
+    %% was undone can be put in order with the entries. `undefined` when it was not
+    %% cancelled, or an older build did it.
+    cancelled_at :: non_neg_integer() | undefined,
     %% Derived, in-memory only — not persisted (recomputed on restart).
     prior_epoch = false :: boolean(),
     orphan = false :: boolean()

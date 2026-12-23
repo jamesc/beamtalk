@@ -347,15 +347,16 @@ method_in(Source, ClassNameBin, Selector, Side) ->
         Body -> {ok, Body}
     end.
 
-%% The edits of a class after `Entry`, saved or not, that are not in `Except` and
-%% were not undone. A rename elsewhere that rewrote the class's file is one.
+%% The entries that changed a class since `Entry` was made and are not in `Except`:
+%% later edits, saved or not, and earlier ones undone since. A rename elsewhere
+%% that rewrote the class is one.
 -spec later_than(entry(), binary(), [entry()]) -> [entry()].
 later_than(Entry, ClassNameBin, Except) ->
     Known = [?LOG:entry_seq(E) || E <- [Entry | Except]],
     [
         E
      || E <- edits_of(ClassNameBin),
-        ?LOG:entry_seq(E) > ?LOG:entry_seq(Entry),
+        ?LOG:changed_code_since(E, ?LOG:entry_seq(Entry)),
         not lists:member(?LOG:entry_seq(E), Known)
     ].
 
@@ -374,7 +375,6 @@ edits_of(ClassNameBin) ->
         E
      || E <- ?LOG:entries(),
         not ?LOG:entry_is_prior_epoch(E),
-        not ?LOG:entry_cancelled(E),
         ?LOG:entry_class(E) =:= ClassNameBin orelse ?REVERT:rewrote(E, ClassNameBin, Files)
     ].
 
