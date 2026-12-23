@@ -80,6 +80,7 @@ Prefer `stdlib/test/*.bt` (BUnit TestCase) for new tests. Use `stdlib/bootstrap-
 ## Workflow
 
 - **Versioning & releases:** `VERSION` at repo root is the single source of truth; everything derives from it at build time. Don't hand-edit derived version strings. Full process: `docs/development/releasing.md`.
+- **Changelog:** Don't edit `CHANGELOG.md` in a pull request; parallel edits conflict. Write the entry in the PR description under a `## Changelog` heading: the section it belongs to (Breaking changes, Language, Standard Library, Runtime, Tooling or Internal), then the text for users, with the migration for a breaking change, or `none` for a change users can't notice. The daily documentation PR (`docs: daily refresh`) copies the entries into `CHANGELOG.md`; it and a release PR are the only ones that edit the file.
 - **Issues (Linear):** Project prefix `BT`. Always set labels `agent-state`, `item-area`, `issue-type`, `item-size`, and blocking relationships for dependencies. Include context, acceptance criteria, files to modify, and references. See `docs/agents/expanded.md` § Work Tracking for label lists and templates.
 - **Scope control:** Fix inline — formatting/typos in files you're touching, test failures from your changes. File follow-up issues for unrelated bugs, optimizations, or refactors not required for the task.
 

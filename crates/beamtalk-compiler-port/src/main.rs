@@ -30,17 +30,17 @@ use eetf::{Map, Term};
 
 use handlers::{
     handle_build_class_module_index_in_source, handle_categorize_methods,
-    handle_check_min_beamtalk, handle_class_state_field_defaults, handle_compile,
-    handle_compile_expression, handle_compile_expression_trace, handle_compile_method,
-    handle_complete_method_source, handle_dependency_state, handle_diagnostics,
-    handle_find_all_sends_in_source, handle_find_announce_sites_in_source,
+    handle_check_min_beamtalk, handle_class_definition_source, handle_class_of_definition_only,
+    handle_compile, handle_compile_expression, handle_compile_expression_trace,
+    handle_compile_method, handle_complete_method_source, handle_dependency_state,
+    handle_diagnostics, handle_find_all_sends_in_source, handle_find_announce_sites_in_source,
     handle_find_class_reference_spans, handle_find_definition_selector_spans,
     handle_find_ffi_sites_in_source, handle_find_field_readers_in_source,
     handle_find_field_writers_in_source, handle_find_selector_send_spans,
     handle_module_name_for_path, handle_parse_errors, handle_project_alias_declarations,
-    handle_reindent_method_source, handle_reshape_method_source, handle_resolve_class_span,
-    handle_resolve_completion_type, handle_resolve_method_insertion, handle_resolve_method_span,
-    handle_scan_source_dependencies, handle_version,
+    handle_reindent_method_source, handle_replace_class_definition, handle_reshape_method_source,
+    handle_resolve_class_span, handle_resolve_completion_type, handle_resolve_method_insertion,
+    handle_resolve_method_span, handle_scan_source_dependencies, handle_version,
 };
 use respond::error_response;
 
@@ -117,11 +117,13 @@ fn dispatch_command(command: &str, map: &Map) -> Term {
         "resolve_method_insertion" => handle_resolve_method_insertion(map),
         "parse_errors" => handle_parse_errors(map),
         "resolve_class_span" => handle_resolve_class_span(map),
+        "class_definition_source" => handle_class_definition_source(map),
         "find_selector_send_spans" => handle_find_selector_send_spans(map),
         "find_class_reference_spans" => handle_find_class_reference_spans(map),
         "find_definition_selector_spans" => handle_find_definition_selector_spans(map),
         "categorize_methods" => handle_categorize_methods(map),
-        "class_state_field_defaults" => handle_class_state_field_defaults(map),
+        "class_of_definition_only" => handle_class_of_definition_only(map),
+        "replace_class_definition" => handle_replace_class_definition(map),
         "build_class_module_index_in_source" => handle_build_class_module_index_in_source(map),
         "module_name_for_path" => handle_module_name_for_path(map),
         "scan_source_dependencies" => handle_scan_source_dependencies(map),
@@ -178,6 +180,8 @@ fn run() {
         let _ = tracing_subscriber::fmt()
             .with_env_filter(env_filter)
             .with_writer(std::io::stderr)
+            // Its report of a failed write is an `eprintln!` (BT-6953).
+            .log_internal_errors(false)
             .with_ansi(false)
             .try_init();
     }

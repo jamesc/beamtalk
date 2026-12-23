@@ -6,3 +6,6 @@
 # LiveView IDE, BT-2512) or "CodeMirror" (the LiveView IDE's editor) — would
 # otherwise trip the lint in prose/headings.
 doc-valid-idents = ["LiveView", "CodeMirror", ".."]
+
+# Unit tests may print (the crates that deny `print_stdout`, BT-6953).
+allow-print-in-tests = true

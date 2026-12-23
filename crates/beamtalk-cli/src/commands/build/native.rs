@@ -6,6 +6,7 @@
 //! and the cross-package native-module collision check.
 
 use beamtalk_cli::env::Env;
+use beamtalk_process::errln;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -74,7 +75,7 @@ pub(crate) fn compile_native_sources(
             &dep_ctx.resolved_deps,
         );
         for warning in &aggregated.warnings {
-            eprintln!("warning: {warning}");
+            errln!("warning: {warning}");
         }
 
         let rebar3_result = compile_with_rebar3(
@@ -86,7 +87,7 @@ pub(crate) fn compile_native_sources(
             &dep_ctx.resolved_deps,
             sources,
         )?;
-        eprintln!(
+        errln!(
             "Compiled native deps via rebar3 ({} package(s), {} ebin dir(s))",
             aggregated.dependencies.len(),
             rebar3_result.ebin_paths.len()
@@ -102,7 +103,7 @@ pub(crate) fn compile_native_sources(
             &build_env.project_root,
         )?;
         if !pruned.is_empty() {
-            eprintln!(
+            errln!(
                 "Pruned orphaned native package lock(s) from beamtalk.lock: {}",
                 pruned.join(", ")
             );
@@ -171,7 +172,7 @@ pub(crate) fn compile_own_native_for_check(
         Ok(())
     })();
     if let Err(e) = result {
-        eprintln!(
+        errln!(
             "warning: could not compile native Erlang sources for check ({e:#}); \
              FFI types from this package's native/ modules may be inferred as Dynamic"
         );
@@ -308,7 +309,7 @@ pub(crate) fn validate_native_class_references(
                             .get(module_atom)
                             .map(|c| format!(" (class {c})"))
                             .unwrap_or_default();
-                        eprintln!(
+                        errln!(
                             "warning: {}:{}:{}: hardcoded Beamtalk module reference \
                              '{module_atom}'{class_hint}; use ?BT_CLASS_MODULE_* macro \
                              from beamtalk_classes.hrl instead (BT-1730)",
@@ -1416,7 +1417,7 @@ pub(crate) fn compile_native_erlang_with_deps(
     // User-visible output confirming native Erlang compilation.
     if count > 0 {
         let plural = if count == 1 { "" } else { "s" };
-        eprintln!("Compiled {count} native Erlang file{plural}");
+        errln!("Compiled {count} native Erlang file{plural}");
     }
 
     Ok((!erl_files.is_empty()).then_some(ebin_dir))

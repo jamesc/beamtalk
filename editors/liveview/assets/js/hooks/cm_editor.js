@@ -53,6 +53,7 @@ import { backendCompletion, completionQuery } from "./cm_autocomplete"
 import { backendHover, hoverQuery } from "./cm_hover"
 import { backendLint, lintQuery, refreshLint } from "./cm_lint"
 import { gotoDefinition, gotoQuery } from "./cm_goto"
+import { wrapUnderIndent } from "./cm_wrap"
 
 export const CmEditor = {
   mounted() {
@@ -114,6 +115,7 @@ export const CmEditor = {
     // class-definition source) mounts with its cursor defaulted to line 1, which
     // would otherwise paint that line with a permanent, meaningless highlight.
     if (!readOnly) extensions.push(highlightActiveLine())
+    if (this.el.dataset.wrap === "true") extensions.push(wrapUnderIndent())
     if (placeholderText) extensions.push(placeholderExt(placeholderText))
     if (this.inlineResults) extensions.push(inlineResultsField)
     // Backend-driven autocomplete (BT-2544): candidates come from the live image

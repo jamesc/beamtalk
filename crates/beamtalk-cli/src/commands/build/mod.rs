@@ -21,6 +21,7 @@
 //! paths keep working unchanged.
 
 use beamtalk_cli::env::Env;
+use beamtalk_process::{errln, outln};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 
@@ -166,8 +167,8 @@ pub fn build(
     // Suppressed when --no-warnings is set (suppress_warnings), matching
     // the behaviour of individual warning suppression during compilation.
     if !options.suppress_warnings && !passes.diagnostic_summary.is_empty() {
-        eprintln!();
-        eprintln!("{}", passes.diagnostic_summary);
+        errln!();
+        errln!("{}", passes.diagnostic_summary);
     }
 
     post_process_package_artifacts(&build_env, &dep_ctx, &passes)?;
@@ -193,7 +194,7 @@ pub fn build_json(
         &facts,
         result.as_ref().err().map(ToString::to_string).as_deref(),
     );
-    println!("{report}");
+    outln!("{report}");
     result
 }
 
@@ -463,7 +464,7 @@ fn execute_build_passes(
 
     // Warn about orphaned .beam files (source deleted but .beam remains)
     for orphan in &changes.orphaned_beam_files {
-        eprintln!(
+        errln!(
             "warning: orphaned .beam file {orphan} has no corresponding .bt source (source may have been deleted)"
         );
     }
@@ -860,7 +861,7 @@ fn finish_pass2(
 /// provenance stamp's own probe-failure handling).
 pub(crate) fn warn_if_otp_out_of_window() {
     if let Some(msg) = otp_out_of_window_warning(current_otp_major()) {
-        eprintln!("warning: {msg}");
+        errln!("warning: {msg}");
     }
 }
 

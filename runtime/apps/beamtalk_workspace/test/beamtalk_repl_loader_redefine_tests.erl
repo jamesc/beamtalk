@@ -1,0 +1,427 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
+-module(beamtalk_repl_loader_redefine_tests).
+
+%%% **DDD Context:** REPL Session Context
+
+-moduledoc """
+A definition typed for a class that has a file changes its header and fields and
+keeps its methods (BT-6973, BT-6977): in the image, in the file after a flush, and
+back again with an undo. Every class here is compiled from a real file.
+""".
+
+-include_lib("eunit/include/eunit.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
+
+redefine_test_() ->
+    {setup, fun suite_setup/0, fun suite_teardown/1,
+        {foreach, fun case_setup/0, fun case_teardown/1, [
+            with_case("keeps the methods and the file", fun keeps_methods_and_file/1),
+            with_case("flush writes the header and fields only", fun flush_writes_definition/1),
+            with_case("every header part survives op and flush", fun header_parts_survive/1),
+            with_case("the op's text changes nothing when sent back", fun op_text_round_trips/1),
+            with_case("the op names defaults without a source", fun skeleton_has_default/1),
+            with_case("a doc comment is kept or replaced", fun doc_comment/1),
+            with_case("left out parts are named", fun left_out_parts_are_named/1),
+            with_case("two redefinitions before one flush", fun two_before_a_flush/1),
+            with_case("a compile error changes nothing", fun compile_error_changes_nothing/1),
+            with_case("a removed field that a method uses", fun removed_field_in_use/1),
+            with_case("a method of a field with a new type stays", fun changed_type_in_use/1),
+            with_case("live instances get the new field", fun live_instances/1),
+            with_case("a field below a method", fun state_below_a_method/1),
+            with_case("a file changed since the load", fun changed_on_disk/1),
+            with_case("a file that is gone", fun file_is_gone/1),
+            with_case("undo brings the definition back", fun undo/1),
+            with_case("undo takes back all pending ones", fun undo_all_pending/1),
+            with_case("undo of one that is not flushable", fun undo_not_flushable/1),
+            with_case(
+                "undo of a replacement keeps an earlier change",
+                fun undo_a_replacement_after_a_definition/1
+            ),
+            with_case("no difference shown for a doc comment", fun changes_view/1),
+            with_case("trace mode answers one step", fun trace_mode/1),
+            with_case("a class without a file is replaced", fun without_a_file/1),
+            with_case("a text with methods warns that the file is lost", fun whole_class/1)
+        ]}}.
+
+%% One EUnit case per scenario.
+with_case(Name, Fun) ->
+    fun(Ctx) -> {Name, fun() -> Fun(Ctx) end} end.
+
+suite_setup() ->
+    beamtalk_test_boot:compiler(),
+    ok = beamtalk_test_boot:boot_real_stdlib('ErlangModule'),
+    ok = beamtalk_test_wait:class('Object'),
+    ok = beamtalk_capability:set(#{mode => workspace, include_compiler => true}),
+    ok = beamtalk_workspace_callback:register(beamtalk_workspace_callback_impl).
+
+suite_teardown(_) ->
+    ok = beamtalk_workspace_callback:unregister(),
+    ok = beamtalk_capability:clear(),
+    _ = application:stop(beamtalk_compiler),
+    ok.
+
+case_setup() ->
+    {WorkspaceId, Tmp, OldHome} = beamtalk_test_fs:changelog_workspace(),
+    beamtalk_test_proc:stop(whereis(beamtalk_workspace_changelog)),
+    beamtalk_test_proc:stop(whereis(beamtalk_workspace_meta)),
+    {ok, Clog} = beamtalk_workspace_changelog:start_link(#{workspace_id => WorkspaceId}),
+    {ok, Meta} = beamtalk_workspace_meta:start_link(#{
+        workspace_id => WorkspaceId,
+        project_path => list_to_binary(Tmp),
+        created_at => erlang:system_time(second),
+        last_activity => erlang:system_time(second)
+    }),
+    #{
+        clog => Clog,
+        meta => Meta,
+        tmp => Tmp,
+        old_home => OldHome,
+        name => list_to_binary("Redef" ++ beamtalk_test_unique:id())
+    }.
+
+case_teardown(#{clog := Clog, meta := Meta, tmp := Tmp, old_home := OldHome}) ->
+    beamtalk_test_proc:shutdown(Meta),
+    beamtalk_test_proc:shutdown(Clog),
+    beamtalk_test_fs:restore_home(OldHome),
+    _ = file:del_dir_r(Tmp),
+    ok.
+
+%%====================================================================
+%% The change
+%%====================================================================
+
+-define(METHODS, "\n  x => self.x\n\n  double =>\n    self.x * 2\n").
+
+keeps_methods_and_file(#{name := N} = Ctx) ->
+    Path = load(Ctx, ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+    ?assertEqual(
+        {<<N/binary, " redefined, 2 methods kept">>, []},
+        eval(["Value subclass: ", N, "\n  field: x = 4\n  field: y = 1"])
+    ),
+    ?assertMatch({8, _}, eval([N, " new double"])),
+    ?assertEqual(
+        list_to_binary(Path), beamtalk_repl_loader_changelog_entries:class_source_file(N)
+    ),
+    %% A method save goes on from the new definition.
+    {ok, _} = beamtalk_repl_eval:compile_method(
+        N, <<"triple">>, <<"triple => self.x * 3 + self.y">>, durable, <<"t">>, human, instance
+    ),
+    ?assertMatch({13, _}, eval([N, " new triple"])).
+
+flush_writes_definition(#{name := N} = Ctx) ->
+    Path = load(Ctx, ["// Top.\n\nValue subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+    %% The type checker now asks for return types, as in a reload.
+    {_, [_, _]} = eval(["typed Value subclass: ", N, "\n  field: x :: Integer = 4"]),
+    [Entry] = pending(N),
+    ?assertEqual('class-def', beamtalk_workspace_changelog:entry_kind(Entry)),
+    ?assertEqual(1, flushed()),
+    ?assertEqual(
+        bin(["// Top.\n\ntyped Value subclass: ", N, "\n  field: x :: Integer = 4\n" ?METHODS]),
+        read(Path)
+    ),
+    ?assertEqual([], pending(N)).
+
+header_parts_survive(#{name := N} = Ctx) ->
+    Header = ["internal typed Value subclass: ", N, "(T)\n  shapeVersion: 3\n"],
+    Path = load(Ctx, [Header, "  field: x :: Integer = 21\n" ?METHODS]),
+    Text = maps:get(<<"definition">>, browse(N)),
+    ?assertEqual(bin([Header, "  field: x :: Integer = 21"]), Text),
+    {_, _} = eval(binary:replace(Text, <<"= 21">>, <<"= 22">>)),
+    ?assertEqual(1, flushed()),
+    ?assertEqual(bin([Header, "  field: x :: Integer = 22\n" ?METHODS]), read(Path)).
+
+op_text_round_trips(#{name := N} = Ctx) ->
+    Source = [
+        "Actor subclass: ",
+        N,
+        "\n  // why\n  state: x = #(1, 2)\n  state: y\n  state: z = \"é\"\n" ?METHODS
+    ],
+    Path = load(Ctx, Source),
+    #{<<"definition">> := Text, <<"state">> := State} = browse(N),
+    ?assertEqual(
+        [
+            {<<"x">>, <<"#(1, 2)">>, true},
+            {<<"y">>, null, false},
+            {<<"z">>, <<"\"é\""/utf8>>, true}
+        ],
+        lists:sort([
+            {Name, Default, Has}
+         || #{<<"name">> := Name, <<"default">> := Default, <<"has_default">> := Has} <- State
+        ])
+    ),
+    ?assertEqual({<<N/binary, " redefined, 2 methods kept">>, []}, eval(Text)),
+    _ = beamtalk_workspace_flush:flush(),
+    ?assertEqual(bin(Source), read(Path)),
+    ?assertEqual(Text, maps:get(<<"definition">>, browse(N))).
+
+%% The file and the stored source are gone: the text of a default is not known, and
+%% the answer says that there is one.
+skeleton_has_default(#{name := N} = Ctx) ->
+    Path = load(Ctx, ["Value subclass: ", N, "\n  field: x = 21\n  field: y\n" ?METHODS]),
+    #{name := Other} = Ctx2 = Ctx#{name := <<N/binary, "B">>},
+    _ = load(Ctx2, ["Value subclass: ", Other, "\n  field: q\n"]),
+    ok = beamtalk_workspace_meta:set_class_source(N, "Value subclass: Unrelated\n"),
+    ok = file:delete(Path),
+    #{<<"state">> := State} = browse(N),
+    ?assertEqual(
+        [{<<"x">>, null, true}, {<<"y">>, null, false}],
+        lists:sort([
+            {Name, Default, Has}
+         || #{<<"name">> := Name, <<"default">> := Default, <<"has_default">> := Has} <- State
+        ])
+    ).
+
+doc_comment(#{name := N} = Ctx) ->
+    Path = load(Ctx, ["/// Old.\nValue subclass: ", N, "\n  field: x = 1\n" ?METHODS]),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 2"]),
+    ?assertEqual(<<"Old.">>, maps:get(<<"comment">>, browse(N))),
+    {_, []} = eval(["/// New.\nValue subclass: ", N, "\n  field: x = 3"]),
+    ?assertEqual(<<"New.">>, maps:get(<<"comment">>, browse(N))),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 4"]),
+    {ok, #{conflicts := []}} = beamtalk_workspace_flush:flush(),
+    ?assertEqual(
+        bin(["/// New.\nValue subclass: ", N, "\n  field: x = 4\n" ?METHODS]), read(Path)
+    ).
+
+left_out_parts_are_named(#{name := N} = Ctx) ->
+    Path = load(Ctx, ["internal Value subclass: ", N, "\n  field: x = 1\n" ?METHODS]),
+    {Answer, []} = eval(["Value subclass: ", N, "\n  field: x"]),
+    ?assertEqual(
+        <<N/binary, " redefined, 2 methods kept; left out: internal, default value of x">>, Answer
+    ),
+    ?assertEqual(1, flushed()),
+    ?assertEqual(bin(["Value subclass: ", N, "\n  field: x\n" ?METHODS]), read(Path)).
+
+two_before_a_flush(#{name := N} = Ctx) ->
+    Path = load(Ctx, ["Value subclass: ", N, "\n  field: x = 1\n" ?METHODS]),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 2\n  field: y = 2"]),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 3"]),
+    {ok, #{conflicts := []}} = beamtalk_workspace_flush:flush(),
+    ?assertEqual(bin(["Value subclass: ", N, "\n  field: x = 3\n" ?METHODS]), read(Path)),
+    ?assertEqual([], pending(N)).
+
+compile_error_changes_nothing(#{name := N} = Ctx) ->
+    Source = ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS],
+    Path = load(Ctx, Source),
+    Before = beamtalk_workspace_meta:get_class_source(N),
+    ?assertMatch(
+        {error, _},
+        eval(["NoSuchSuperclass", N, " subclass: ", N, "\n  field: x = (1 +"])
+    ),
+    ?assertMatch({42, _}, eval([N, " new double"])),
+    ?assertEqual(Before, beamtalk_workspace_meta:get_class_source(N)),
+    ?assertEqual([], pending(N)),
+    ?assertEqual(bin(Source), read(Path)).
+
+%% A field that the class does not declare is a compile error, here as in a reload
+%% of the file.
+removed_field_in_use(#{name := N} = Ctx) ->
+    _ = load(Ctx, ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+    {error, #beamtalk_error{message = {beamtalk_string, Message}}} = eval([
+        "Value subclass: ", N, "\n  field: y = 1"
+    ]),
+    ?assertMatch({match, _}, re:run(Message, "so nothing changed")),
+    ?assertMatch({match, _}, re:run(Message, "the field `x` is used by `double`, `x`\\.")),
+    ?assertMatch({match, _}, re:run(Message, "Change those methods first")),
+    ?assertMatch({42, _}, eval([N, " new double"])),
+    ?assertEqual([], pending(N)).
+
+%% What the type checker says about the kept methods is a warning.
+changed_type_in_use(#{name := N} = Ctx) ->
+    Methods = "\n  double -> Integer => self.x * 2\n",
+    _ = load(Ctx, ["typed Value subclass: ", N, "\n  field: x :: Integer = 21\n", Methods]),
+    {Answer, Warnings} = eval(["typed Value subclass: ", N, "\n  field: x :: String = \"a\""]),
+    ?assertEqual(<<N/binary, " redefined, 1 method kept">>, Answer),
+    ?assertNotEqual([], Warnings).
+
+live_instances(#{name := N} = Ctx) ->
+    _ = load(Ctx, ["Actor subclass: ", N, "\n  state: x = 21\n\n  x => self.x\n"]),
+    {Actor, _} = eval([N, " spawn"]),
+    #beamtalk_object{pid = Pid} = Actor,
+    {<<_/binary>>, _} = eval(["Actor subclass: ", N, "\n  state: x = 4\n  state: y = 5"]),
+    %% White-box: the fields of an instance made before the change.
+    State = sys:get_state(Pid),
+    ?assertMatch(#{x := 21, y := 5}, State),
+    beamtalk_test_proc:stop(Pid).
+
+%%====================================================================
+%% What a flush does not write
+%%====================================================================
+
+state_below_a_method(#{name := N} = Ctx) ->
+    Source = ["Value subclass: ", N, "\n  one => 1\n\n  field: b = 2\n"],
+    Path = load(Ctx, Source),
+    {_, [Warning]} = eval(["Value subclass: ", N, "\n  field: b = 3"]),
+    ?assertMatch({match, _}, re:run(Warning, "below a method")),
+    ?assertEqual(<<"class_def_state_after_method">>, reason(N)),
+    ?assertMatch({1, _}, eval([N, " new one"])),
+    ?assertEqual(0, flushed()),
+    ?assertEqual(bin(Source), read(Path)).
+
+changed_on_disk(#{name := N} = Ctx) ->
+    Path = load(Ctx, ["Value subclass: ", N, "\n  field: x = 1\n" ?METHODS]),
+    Edited = bin(["internal Value subclass: ", N, "\n  field: x = 9\n" ?METHODS]),
+    ok = file:write_file(Path, Edited),
+    {_, [Warning]} = eval(["Value subclass: ", N, "\n  field: x = 2"]),
+    ?assertMatch({match, _}, re:run(Warning, "the file also has: internal")),
+    ?assertEqual(<<"class_def_changed_on_disk:internal">>, reason(N)),
+    ?assertEqual(0, flushed()),
+    ?assertEqual(Edited, read(Path)).
+
+file_is_gone(#{name := N} = Ctx) ->
+    Path = load(Ctx, ["Value subclass: ", N, "\n  field: x = 1\n" ?METHODS]),
+    ok = file:delete(Path),
+    {_, [_]} = eval(["Value subclass: ", N, "\n  field: x = 2"]),
+    ?assertEqual(<<"disk_read_failed">>, reason(N)),
+    ?assertMatch({4, _}, eval([N, " new double"])),
+    ?assertEqual(0, flushed()),
+    ?assertNot(filelib:is_regular(Path)).
+
+%%====================================================================
+%% Undo and the views
+%%====================================================================
+
+undo(#{name := N} = Ctx) ->
+    Source = ["/// Old.\ninternal Value subclass: ", N, "\n  field: x = 21\n" ?METHODS],
+    Path = load(Ctx, Source),
+    {Answer, []} = eval(["/// New.\nValue subclass: ", N, "\n  field: x\n  field: y"]),
+    ?assertMatch({match, _}, re:run(Answer, "left out: internal, default value of x$")),
+    {ok, _} = revert(N),
+    ?assertMatch({42, _}, eval([N, " new double"])),
+    ?assertEqual(<<"Old.">>, maps:get(<<"comment">>, browse(N))),
+    ?assertEqual([], pending(N)),
+    ?assertEqual(bin(Source), bin(beamtalk_workspace_meta:get_class_source(N))),
+    ?assertEqual(0, flushed()),
+    ?assertEqual(bin(Source), read(Path)).
+
+undo_all_pending(#{name := N} = Ctx) ->
+    _ = load(Ctx, ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 1"]),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 2"]),
+    {ok, _} = revert(N),
+    ?assertMatch({42, _}, eval([N, " new double"])),
+    ?assertEqual([], pending(N)).
+
+%% A text with methods replaces the class, so its undo gives the whole class back; the
+%% change of the definition before it is a change of its own.
+undo_a_replacement_after_a_definition(#{name := N} = Ctx) ->
+    Path = load(Ctx, ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 1"]),
+    [First] = pending(N),
+    Changed = beamtalk_workspace_meta:get_class_source(N),
+    {_, _} = eval(["Value subclass: ", N, "\n  only => 7"]),
+    ?assertMatch({7, _}, eval([N, " new only"])),
+    ?assertMatch([_, _], pending(N)),
+    {ok, _} = revert(N),
+    ?assertMatch({2, _}, eval([N, " new double"])),
+    ?assertEqual(bin(Changed), bin(beamtalk_workspace_meta:get_class_source(N))),
+    ?assertEqual([First], pending(N)),
+    ?assertEqual(1, flushed()),
+    ?assertEqual(bin(["Value subclass: ", N, "\n  field: x = 1\n" ?METHODS]), read(Path)).
+
+undo_not_flushable(#{name := N} = Ctx) ->
+    _ = load(Ctx, ["Value subclass: ", N, "\n  one => 1\n\n  field: b = 2\n\n  b => self.b\n"]),
+    {_, [_]} = eval(["Value subclass: ", N, "\n  field: b = 3"]),
+    {_, [_]} = eval(["Value subclass: ", N, "\n  field: b = 4"]),
+    {ok, _} = revert(N),
+    ?assertMatch({3, _}, eval([N, " new b"])),
+    {ok, _} = revert(N),
+    ?assertMatch({2, _}, eval([N, " new b"])),
+    ?assertEqual([], pending(N)).
+
+changes_view(#{name := N} = Ctx) ->
+    Source = ["/// Doc.\nValue subclass: ", N, "\n  field: x = 21"],
+    _ = load(Ctx, [Source, "\n" ?METHODS]),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 1"]),
+    ?assertMatch(#{clean := false, diff := <<_/binary>>}, last_change(N)),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 21"]),
+    ?assertMatch(#{clean := true, diff := nil}, last_change(N)).
+
+trace_mode(#{name := N} = Ctx) ->
+    _ = load(Ctx, ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+    Text = bin(["Value subclass: ", N, "\n  field: x = 1"]),
+    Answer = <<N/binary, " redefined, 2 methods kept">>,
+    ?assertMatch(
+        {ok, [{Text, Answer}], _, _, _},
+        beamtalk_repl_eval:do_eval_trace(binary_to_list(Text), beamtalk_repl_state:new())
+    ).
+
+without_a_file(#{name := N}) ->
+    {N, _} = eval(["Value subclass: ", N, "\n  one => 1"]),
+    ?assertMatch({N, _}, eval(["Value subclass: ", N, "\n  field: x = 1"])),
+    ?assertMatch({error, _}, eval([N, " new one"])).
+
+%%====================================================================
+%% Helpers
+%%====================================================================
+
+%% Write `Source` as the class's file and load it as `:load` does.
+whole_class(#{name := N} = Ctx) ->
+    Path = load(Ctx, ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+    Whole = ["Value subclass: ", N, "\n  field: x = 1\n\n  x => self.x\n"],
+    {_, [Warning]} = eval(Whole),
+    ?assertMatch({_, _}, binary:match(Warning, bin(["replaced the whole class ", N]))),
+    ?assertMatch({_, _}, binary:match(Warning, list_to_binary(Path))),
+    %% The class has no file now, so there is nothing to lose the second time.
+    ?assertMatch({_, []}, eval(Whole)).
+
+load(#{tmp := Tmp, name := Name}, Source) ->
+    Path = filename:join(Tmp, binary_to_list(Name) ++ ".bt"),
+    ok = file:write_file(Path, bin(Source)),
+    ?assertEqual(
+        ok,
+        element(
+            1,
+            beamtalk_repl_loader:handle_load(
+                Path, beamtalk_repl_state:new(), beamtalk_repl_compiler:build_class_indexes()
+            )
+        )
+    ),
+    Path.
+
+%% Without the session state, which would drown a failure's report.
+eval(Text) ->
+    case beamtalk_repl_eval:do_eval(binary_to_list(bin(Text)), beamtalk_repl_state:new()) of
+        {ok, Value, _Output, Warnings, _State} -> {Value, Warnings};
+        {error, Reason, _Output, _Warnings, _State} -> {error, Reason}
+    end.
+
+browse(Name) ->
+    {value, Value} = beamtalk_repl_ops_browse:handle_term(
+        <<"browse-class-definition">>, #{<<"class">> => Name}, undefined, self()
+    ),
+    Value.
+
+revert(Name) ->
+    beamtalk_workspace_interface_primitives:revert_method(Name, <<"class-def">>).
+
+pending(Name) ->
+    [
+        E
+     || E <- beamtalk_workspace_changelog:active_entries(),
+        beamtalk_workspace_changelog:entry_class(E) =:= Name
+    ].
+
+last_change(Name) ->
+    Class = binary_to_existing_atom(Name),
+    lists:last([
+        C
+     || #{className := N} = C <- beamtalk_workspace_changelog_views:change_entries(), N =:= Class
+    ]).
+
+reason(Name) ->
+    [Entry] = pending(Name),
+    beamtalk_workspace_changelog:entry_not_flushable_reason(Entry).
+
+flushed() ->
+    {ok, #{flushed := Flushed, conflicts := []}} = beamtalk_workspace_flush:flush(),
+    Flushed.
+
+read(Path) ->
+    {ok, Source} = file:read_file(Path),
+    Source.
+
+bin(Text) ->
+    unicode:characters_to_binary(Text).

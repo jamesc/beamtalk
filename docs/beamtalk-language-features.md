@@ -367,6 +367,7 @@ Every actor has a compiled `format_status/1` that applies the declarations:
 | the same logged events, last message and mailbox, for the answer of a `PendingCall` | nothing needs declaring: the answer becomes `"[redacted]"` in every actor, because the message does not say which selector it answers ([ADR 0168](ADR/0168-pending-calls.md)) |
 | the caller of a send that fails (dead actor, timeout, unreachable node) | nothing needs declaring: the `actor_dead`, `timeout` or `node_down` error names the selector and holds no arguments, for any selector, and the dispatch telemetry events and traces of that send leave the request out. If the actor crashed, its own crash reason is still in those events and traces, with any value that reason carries (see below). Erlang code that uses `gen_server:call` on the actor's pid itself gets OTP's exit reason, which holds the whole request |
 
+- **Another node gets the redacted report (BT-6958).** OTP also sends a log event to the node that started the process: a release's `remote_console`, any `erl -remsh`, an attached IDE. The runtime redacts the event before it leaves this node, so that node needs neither the classes nor any filter. If it cannot do that (an OTP release that changed its logger), it logs a warning at start and sends such events to no other node; this node's log has them, redacted.
 - Both methods default to `#()` on `Actor`, which leaves status output as it is, except for the answers of pending calls. A subclass's lists **add to** its superclass's.
 - The body must be a **literal list of symbols**: the compiler reads it at compile time and bakes it into the actor module, so no user code runs while OTP formats a status or crash report. Anything else is a compile error. A `secretState` name that is not a state slot, or a `secretSelectors` name the class does not understand, is a compile warning. Calling `SessionStore secretState` still answers the class's own list.
 - **Plain messages (BT-6762).** A message sent with `aServer pid send: msg`, a timer or a monitor has no selector to list. List `#handleInfo:` in `secretSelectors` to redact all of them for that server: `{#loaded, definition}` shows as `{#loaded, "[redacted]"}`, a Value shows its class name in the same form, a message that is a bare symbol (`#tick`) is unchanged, and anything else (a String, a List, a tuple that does not start with a symbol) shows only `"[redacted]"`. It applies to every plain message, so one nobody thought to list is covered too.
@@ -6991,6 +6992,25 @@ the new closures. The failure is only logged (`Autoflush reported conflicts —
 pending entries remain in the log`); the patch call itself still succeeds.
 
 Ephemeral patches via `tryCompile:source:` are never autoflushed.
+
+#### Changing a class definition
+
+A definition without methods (the header and the `state:` or `field:` lines) typed
+for a class that has a source file changes that much of the class and keeps its
+methods. The answer is `Counter redefined, 3 methods kept`, and it names what the new
+definition leaves out, such as `internal` or the default value of a field. The change
+is logged like a method patch: `flush` writes the header and fields into the file and
+nothing else, and `revert:` brings the old definition back. If the class does not
+compile with the new definition, nothing changes; methods that no longer fit the new
+fields give warnings.
+
+`flush` does not write the change, and the answer warns about it, when the file
+declares a field below a method, or when the definition in the file is not one the
+class has had (the file was edited since it was loaded). In the second case, load the
+file and repeat the change.
+
+A text that also defines methods, and any definition of a class without a source
+file, replace the whole class.
 
 #### Flushability — what `flush` writes
 
