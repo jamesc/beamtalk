@@ -98,10 +98,11 @@ env:
   # GitHub sets CI=true as well; this makes the contract explicit and keeps it
   # if a job ever clears CI.
   BEAMTALK_REQUIRE_ERLANG: "1"
-  # The build scripts watch `.git/index` (for the version's dirty marker), and `git status` and
-  # `git diff` rewrite it when file times changed, as after a checkout. The next cargo command then
-  # recompiled every crate above them: twice, about 30 s each, in the `build` job. With this
-  # git still reads the index but doesn't write it for a query.
+  # The build scripts watch `.git/index` (for the version's dirty marker) and run `git status`,
+  # which rewrites it when file times changed, as after a checkout. The next cargo command then
+  # recompiled every crate above them (about 30 s in the `build` job). With this `git status`
+  # doesn't write the index. `git diff` still does if a tracked file's time changed, so a
+  # generator must not rewrite a file with the same content (`build_layout::write_if_changed`).
   GIT_OPTIONAL_LOCKS: "0"
 
 jobs:

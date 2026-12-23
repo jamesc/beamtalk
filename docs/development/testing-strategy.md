@@ -1846,8 +1846,9 @@ runs `cargo build` or `just build`.
   run-dialyzer-specs` (the `beamtalk` from `bins`): in `test-integration-b` on a pull request, in
   `test-dialyzer`, on that leg's OTP, on a push to `main`.
 - **`GIT_OPTIONAL_LOCKS=0` for the whole of `ci.yml`.** The build scripts watch `.git/index`, which `git
-  status` and `git diff` rewrite after a checkout. Each rewrite made the next cargo command recompile the CLI
-  and everything above it, about 30 s, twice in `build`.
+  status` rewrites after a checkout; the next cargo command then recompiles the CLI and everything above it
+  (about 30 s). `git diff` rewrites the index even with this setting if a tracked file's time changed, so a
+  generator writes a tracked file only when its content changes (`beamtalk_core::build_layout::write_if_changed`).
 - **Keep their own build, on purpose:** `lint` (clippy is a different cargo invocation),
   `check-release-build` (the release profile), `test-install` and `test-cluster` (`full-env.yml`; a clean
   checkout is their point, BT-4119) and
