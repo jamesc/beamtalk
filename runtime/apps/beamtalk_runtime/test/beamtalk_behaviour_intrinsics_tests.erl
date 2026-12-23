@@ -3217,8 +3217,8 @@ rename_partial_failure_error_uses_structured_message_test() ->
 
 %%% --- by-name readers: class dies between ensure_available/1 and the row read (BT-6431) ---
 %%% `walk_hierarchy/3` resolves the class with `ensure_available/1` and then reads its row
-%%% by pid. A class killed in that window must not make the reader exit `noproc`
-%%% into the caller: the walk re-resolves, and a class that is gone answers as an
+%%% by name. A class removed in that window has no row, and the reader must not raise that
+%%% into the caller: the walk looks the class up again, and a class that is gone answers as an
 %%% unknown class does. meck (passthrough) on `ensure_available/1` kills the class (a
 %%% module-less one, so its recovery removes it) right after the real lookup returned its pid, the first time only.
 
@@ -3280,7 +3280,7 @@ from_name_reader_class_dies_after_lookup_test_() ->
     ]}.
 
 %%% `Foo >> #sel` resolves a name through `beamtalk_method_resolver:resolve/2`, which reads
-%%% the class and each ancestor by pid after `ensure_available/1` (BT-6431). A class killed in
+%%% the class and each ancestor by name after `ensure_available/1` (BT-6431). A class killed in
 %%% that window is not found, as an unregistered one is; no exit reaches the caller.
 method_resolver_class_dies_after_lookup_test_() ->
     {foreach, fun setup/0, fun teardown/1, [

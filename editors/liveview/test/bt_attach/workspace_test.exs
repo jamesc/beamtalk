@@ -195,6 +195,41 @@ defmodule BtAttach.WorkspaceTest do
       assert Enum.map(rows, & &1.selector) == ["decrement", "increment"]
     end
 
+    test "only the newest change of a method can be undone" do
+      undo = fn entries ->
+        for row <- Workspace.pending_rows(entries),
+            do: {row.kind, row.side, Workspace.revert_selector(row)}
+      end
+
+      renamed = %{entry(0, :bar, side: :instance) | kind: :"rename-method"}
+
+      assert undo.([renamed, entry(1, :bar, side: :instance)]) ==
+               [{"instance", "instance", "bar"}, {"rename-method", "instance", nil}]
+
+      # The edit is undone: the workspace reports it as clean.
+      assert undo.([renamed, entry(1, :bar, clean: true)]) ==
+               [{"rename-method", "instance", "bar"}]
+
+      # The other side of the class, another method and another class are not in the way.
+      others = [
+        %{entry(1, :bar, side: :class) | kind: :class},
+        entry(2, :baz, []),
+        %{entry(3, :bar, []) | className: :Other}
+      ]
+
+      assert {"rename-method", "instance", "bar"} in undo.([renamed | others])
+
+      # Changes of a whole class are told apart by their kind.
+      whole =
+        for {kind, seq} <- [{:"remove-class", 0}, {:"new-class", 1}],
+            do: %{entry(seq, nil, side: nil) | kind: kind}
+
+      assert undo.(whole) == [
+               {"new-class", nil, "new-class"},
+               {"remove-class", nil, "remove-class"}
+             ]
+    end
+
     test "drops inactive entries entirely" do
       assert Workspace.pending_rows([entry(0, :render, active: false)]) == []
     end

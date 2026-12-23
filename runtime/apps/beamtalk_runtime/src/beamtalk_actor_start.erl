@@ -546,7 +546,7 @@ hibernate_after_not_supported(Facade, Backing) ->
 hibernate_after_declared_by(Class) ->
     case beamtalk_class_registry:whereis_class(Class) of
         undefined -> Class;
-        ClassPid -> beamtalk_hierarchy_docs:find_defining_class_method(ClassPid, hibernateAfter)
+        _Pid -> beamtalk_hierarchy_docs:find_defining_class_method(Class, hibernateAfter)
     end.
 
 %% `StartArgs` are the arguments of the backing module's `start_link`, `Config` first.

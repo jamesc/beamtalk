@@ -1357,17 +1357,21 @@ handle_class_definition(
             %% Eval trailing expressions after class load
             case code:load_binary(TrailingModName, "", TrailingBinary) of
                 {module, TrailingModName} ->
-                    %% The text is a class definition followed by trailing
-                    %% expressions, never a single `name := ...` statement, so
-                    %% there is no variable to rebind to the call's result. Its
-                    %% trailing statements' facts come with the class compile.
+                    %% The trailing statements' facts come with the class compile.
                     #{step_assignments := TrailingAssignments, step_classes := TrailingClasses} =
                         maps:get(trailing_expression_info, ClassInfo, #{
                             step_assignments => [], step_classes => []
                         }),
+                    %% A single `name := ...` leaves its binding to the evaluator, as a
+                    %% text of only that statement does.
+                    AssignedVar =
+                        case TrailingAssignments of
+                            [Single] -> Single;
+                            _ -> none
+                        end,
                     eval_loaded_module(
                         TrailingModName,
-                        {result, none, TrailingAssignments, TrailingClasses},
+                        {result, AssignedVar, TrailingAssignments, TrailingClasses},
                         MergedBindings,
                         Subscriber,
                         Warnings,

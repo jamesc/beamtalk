@@ -440,3 +440,83 @@ reads_during_a_slow_write_return_the_old_row_without_waiting_test_() ->
 
 selector_of(#{'__selector__' := Selector}) -> Selector;
 selector_of(nil) -> nil.
+
+%%====================================================================
+%% Reads by class name (BT-6714)
+%%====================================================================
+
+by_name_readers() ->
+    [
+        {superclass_safe, fun beamtalk_object_class_read:superclass_safe/1, 'ReadNamedSuper'},
+        {instance_methods_safe, fun beamtalk_object_class_read:instance_methods_safe/1, [foo]},
+        {instance_variables_safe, fun beamtalk_object_class_read:instance_variables_safe/1, [bar]},
+        {module_safe, fun beamtalk_object_class_read:module_safe/1, read_named_module},
+        {local_class_method_selectors_safe,
+            fun beamtalk_object_class_read:local_class_method_selectors_safe/1, [make]},
+        {class_doc_safe, fun beamtalk_object_class_read:class_doc_safe/1, none},
+        {field_defaults_safe, fun beamtalk_object_class_read:field_defaults_safe/1, #{}},
+        {local_instance_method_infos_safe,
+            fun beamtalk_object_class_read:local_instance_method_infos_safe/1, #{}},
+        {compiled_method_safe,
+            fun(Class) ->
+                beamtalk_object_class_read:compiled_method_safe(Class, instance, zork)
+            end,
+            nil},
+        {is_sealed, fun beamtalk_object_class:is_sealed/1, false},
+        {is_abstract, fun beamtalk_object_class:is_abstract/1, false}
+    ].
+
+%% The row alone answers: the class has no process at all.
+a_name_is_read_from_the_row_without_a_process_test_() ->
+    with_registry(fun() ->
+        Name = 'ReadNamedClass',
+        beamtalk_test_class_row:insert(Name, read_named_module, [make], 'ReadNamedSuper', false),
+        beamtalk_test_class_row:put_reflection(Name, #{
+            instance_methods => [foo],
+            instance_variables => [bar],
+            is_sealed => false,
+            doc => none,
+            method_return_types => #{},
+            class_method_return_types => #{}
+        }),
+        try
+            ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
+            [
+                ?assertEqual({Reader, Expected}, {Reader, Read(Name)})
+             || {Reader, Read, Expected} <- by_name_readers()
+            ],
+            []
+        after
+            beamtalk_test_class_row:delete(Name)
+        end
+    end).
+
+a_name_without_a_row_raises_class_not_found_test_() ->
+    with_registry(fun() ->
+        [
+            {atom_to_list(Reader), fun() ->
+                ?assertBtError(class_not_found, Read('ReadNoSuchClass'))
+            end}
+         || {Reader, Read, _} <- by_name_readers()
+        ]
+    end).
+
+%% `beamtalk_class_registry:backing_module/1` answers from the row of a class that is there and
+%% never raises (the beamtalk-exdura package calls it).
+backing_module_answers_undefined_without_a_class_test_() ->
+    with_registry(fun() ->
+        [
+            ?_assertEqual(undefined, beamtalk_class_registry:backing_module('ReadNoSuchClass')),
+            fun() ->
+                Pid = beamtalk_test_class:start('ReadBackedClass', #{
+                    superclass => none, module => read_backed_module
+                }),
+                beamtalk_test_class:with_class(Pid, fun() ->
+                    ?assertEqual(
+                        read_backed_module,
+                        beamtalk_class_registry:backing_module('ReadBackedClass')
+                    )
+                end)
+            end
+        ]
+    end).
