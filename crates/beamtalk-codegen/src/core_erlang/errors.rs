@@ -225,9 +225,9 @@ impl BeamtalkErrorChain {
 /// `call 'beamtalk_class_instantiation':'<function>'(<class>,
 /// <selector>, <base>, <args>, [<extra...>])`. `function` is `check_init_args`
 /// for `new/1`, which raises to its caller, and `check_spawn_args` for `init/1`,
-/// which ends the start with a rejection the spawner recognises (BT-6936). The allowed set resolves
-/// from metadata at runtime, keeping inherited fields accepted without any
-/// compile-time ancestor knowledge. Each call site wraps this in its own
+/// which ends the start with a rejection the spawner recognises (BT-6936). The
+/// allowed set resolves from metadata at runtime, keeping inherited fields
+/// accepted without any compile-time ancestor knowledge. Each call site wraps this in its own
 /// idiom (`let`-prefix for `new/1`, `__skip_initialize__`-guarded case for
 /// `init/1`, whose parent-helper calls carry the leaf's keys and skip).
 pub(super) fn check_init_args_call_doc(

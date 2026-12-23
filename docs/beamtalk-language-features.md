@@ -306,6 +306,8 @@ e reason reason    // => #eaddrinuse
 
 It is the same for `spawnWith:`, `spawnMonitored`, `spawnAs:` and its variants, a spawn on another node (`spawnOn:`), and the forms that answer a `Result`. If a supervisor does not start because a child's `initialize` raised, the `reason` of the supervisor's own error (`#supervisor_start_failed`, or `#child_start_failed` from a pool) is the child's original error. `spawnMonitoredAsync` has no error to raise: the failure arrives in the `#DOWN` message.
 
+A field that `initialize` left without a value of its type is such a failure too. A key given to `spawnWith:` that the class does not declare is not: it is the caller's mistake, so the spawn raises the `#unknown_field` error itself.
+
 **Stopping with a reason** — `stop` stops an actor with reason `#normal`. `stopWith: reason` (and `stopWith: reason timeout: ms`) stops it with any reason you choose; `terminate:` receives exactly that reason, and so does every `onExit:` block. This lets an actor route its cleanup on *why* it stopped, OTP-style:
 
 ```beamtalk
