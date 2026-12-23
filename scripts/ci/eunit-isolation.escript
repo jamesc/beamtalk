@@ -85,9 +85,10 @@
 
 -define(NODE_TIMEOUT_MS, 900000).
 %% A node group runs about a quarter of the suite, in 3 to 6 minutes on a CI runner
-%% (2026-12-23). The limit is below that of every CI job that runs the groups, so a
-%% node that hangs is reported with its output, not cut off with the job.
--define(GROUP_TIMEOUT_MS, 720000).
+%% (2026-12-23), so 12 minutes is enough for four groups or more and is below the limit
+%% of `test-runtime`: a node that hangs is reported with its output, not cut off with the
+%% job. Fewer groups (a machine with fewer cores) are larger and get more, up to 30.
+group_timeout_ms(Groups) -> min(30, max(12, 48 div Groups)) * 60000.
 
 main(Args) ->
     {Mode, Opts} = parse_args(Args),
@@ -371,7 +372,7 @@ await_group(I, Pid, MRef, N) ->
 
 run_group(I, N, Mods, Paths) ->
     Tag = "group_" ++ integer_to_list(I),
-    Rs = run_node(Mods, Paths, Tag, #{cwd => true, timeout_ms => ?GROUP_TIMEOUT_MS}),
+    Rs = run_node(Mods, Paths, Tag, #{cwd => true, timeout_ms => group_timeout_ms(N)}),
     leak_report(report_dir(Tag), Mods),
     [R#{group => I, groups => N} || R <- Rs].
 

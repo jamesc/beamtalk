@@ -163,17 +163,19 @@ def eunit(label, args, env):
     return rc
 
 
-def eunit_one_node(env):
+def eunit_one_node(env, *, both=False):
     """The suite as `rebar3 eunit` runs it: one node, then a second one for the stdlib suites.
 
-    The stdlib half runs only if the first one passes.
+    The stdlib half runs only if the first one passes, or always with `both`.
     """
+    failed = 0
     for label, extra in (("EUnit runtime+workspace+compiler", []),
                          ("EUnit stdlib", ["--dir=apps/beamtalk_stdlib/test"])):
         rc = eunit(label, extra, env)
-        if rc != 0:
-            return rc
-    return 0
+        failed = failed or rc
+        if rc != 0 and not both:
+            break
+    return failed
 
 
 def eunit_node_groups(env, *extra):
@@ -189,6 +191,7 @@ def eunit_node_groups(env, *extra):
     reports = RUNTIME / "_build" / "isolation"
     for old in reports.glob("group_*"):  # of a run with more groups
         shutil.rmtree(old)
+    (reports / "groups-summary.md").unlink(missing_ok=True)
     cmd = ["escript", str(ROOT / "scripts/ci/eunit-isolation.escript"), "groups", *extra]
     if env.get("GITHUB_ACTIONS"):
         rc = run(cmd, env=env)
@@ -227,7 +230,8 @@ def cmd_runtime(args):
         shutil.rmtree(reference, ignore_errors=True)
         reference.mkdir(parents=True)
         start = time.monotonic()
-        rc = eunit_one_node({**env, "BEAMTALK_EUNIT_SUREFIRE_DIR": str(reference)})
+        # Both halves, also after a failure: the case check needs every report.
+        rc = eunit_one_node({**env, "BEAMTALK_EUNIT_SUREFIRE_DIR": str(reference)}, both=True)
         out(f"one node: {time.monotonic() - start:.0f}s, exit {rc}")
         rc = eunit_node_groups(env, "--check-cases", str(reference)) or rc
     else:

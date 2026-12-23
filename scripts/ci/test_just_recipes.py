@@ -149,12 +149,14 @@ class EunitNodeGroups(unittest.TestCase):
             groups = Path(tmp, "_build/isolation")
             (groups / "group_7").mkdir(parents=True)
             (groups / "group_7/TEST-stale.xml").write_text("")
+            (groups / "groups-summary.md").write_text("the previous run")
             surefire = Path(tmp, "surefire")
             surefire.mkdir()
 
             def fake(cmd, env=None, cwd=None):
                 seen.append((cmd, env))
                 if "groups" in cmd:
+                    self.assertFalse((groups / "groups-summary.md").exists())
                     (groups / "group_0").mkdir()
                     (groups / "group_0/TEST-a_tests.xml").write_text("")
                 return rc, "a\nb\nc\nd\n"
@@ -194,7 +196,11 @@ class EunitNodeGroups(unittest.TestCase):
         reference = seen[0][1]["BEAMTALK_EUNIT_SUREFIRE_DIR"]
         self.assertEqual(seen[2][0][-2:], ["--check-cases", reference])
         code, seen, _ = self.run_runtime(rc=1, one_node=True, check_groups=True)
-        self.assertEqual((code, len(seen)), (1, 2))  # the stdlib half does not run, the groups do
+        self.assertEqual((code, len(seen)), (1, 3))  # both halves run: the case check needs every report
+
+    def test_a_failed_half_stops_a_plain_one_node_run(self):
+        code, seen, _ = self.run_runtime(rc=1, one_node=True)
+        self.assertEqual((code, len(seen)), (1, 1))
 
 
 class ProgressSwitch(unittest.TestCase):
