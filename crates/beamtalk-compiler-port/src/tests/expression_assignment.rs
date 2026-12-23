@@ -420,3 +420,34 @@ fn a_broken_keyword_definition_keeps_its_own_error() {
         assert!(!text.contains("header included"), "{source}: {text}");
     }
 }
+
+#[test]
+fn a_method_patch_warns_about_an_assertion_comment_in_a_testcase_method() {
+    for (source, class_side) in [
+        ("testA => 1 // => 1", false),
+        ("testA =>\n    // => 1\n    1", false),
+        ("testB => 2 // => 2", true),
+    ] {
+        let request = Map::from([
+            (atom("command"), atom("compile_method")),
+            (
+                atom("class_source"),
+                binary("TestCase subclass: FooTest\n  testA => 1\n"),
+            ),
+            (atom("method_source"), binary(source)),
+            (
+                atom("is_class_method"),
+                atom(if class_side { "true" } else { "false" }),
+            ),
+        ]);
+        let r = handle_request(&Term::from(request));
+        assert_eq!(response_status(&r).as_deref(), Some("ok"), "{r:?}");
+        let warnings = response_warning_messages(&r);
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("not checked inside a TestCase method")),
+            "{source}: {warnings:?}"
+        );
+    }
+}

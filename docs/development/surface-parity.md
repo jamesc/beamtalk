@@ -901,9 +901,17 @@ surface-specific.
 A `Lint` warning on a `// =>` comment in a method of a `TestCase` subclass,
 where it asserts nothing. It reads the source text, so it is reported where the
 whole file or class definition is analysed: CLI `build`/`check`/`lint`/`test`,
-REPL load, the LSP and MCP `lint`. A single-method recompile
-(`compile_method`: a REPL `FooTest >> testA => …` or an IDE per-method save)
-analyses a re-unparsed class and does **not** report it.
+REPL load, the LSP and MCP `lint`, and a single-method recompile
+(`compile_method`, BT-6757: a REPL `FooTest >> testA => …`, or `save-method`
+from MCP and the IDE, which answers compiler warnings in `warnings`). The
+recompile analyses the whole class as re-unparsed text, so it repeats the other
+methods' warnings, and lines are that text's. One check of a file build is not
+made on any REPL or compiler-port path, whole file or single method: the
+near-miss section-divider warning. `beamtalk lint` passes are not run there
+either.
+
+A comment set off by a blank line, with no indented code after it, is a
+top-level note and is not flagged, however it is indented.
 
 ### `cascade-drops-update` diagnostic (ADR 0145 § 3, BT-4512)
 

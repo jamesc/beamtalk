@@ -420,7 +420,9 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
             stdlib_mode,
             stdlib_shadowing: false,
             extra: Vec::new(),
-            source: None,
+            // Lines of warnings, like those of the other class-context ones,
+            // are the merged source's.
+            source: Some(&merged_class_source),
         },
     );
     let referenced_aliases = analysis.referenced_aliases.clone();
