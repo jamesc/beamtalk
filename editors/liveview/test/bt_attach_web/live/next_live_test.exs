@@ -715,6 +715,52 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, "h1", "Counter")
     end
 
+    test "only what the question named is removed", %{conn: conn} do
+      view = open(conn, "/next")
+      assert has_element?(view, "h1", "Counter")
+      view |> element(".title button", "Rename") |> render_click()
+
+      # Another session removes the class while the question is open, and the page
+      # goes to the next one.
+      {:value, rows} = Stub.browse_classes()
+      Stub.set_browse_classes(Enum.reject(rows, &(&1["name"] == "Counter")))
+      send(view.pid, :next_code)
+      refute has_element?(view, "h1", "Counter")
+      refute has_element?(view, "#structure-form")
+
+      render_hook(view, "remove", %{"what" => "class", "class" => "Counter"})
+      assert has_element?(view, ".trouble", "Nothing was removed")
+
+      Stub.set_browse_classes(rows)
+      view = open(conn, @increment)
+      asked = %{"what" => "method", "class" => "Counter", "side" => "instance"}
+      render_hook(view, "remove", Map.put(asked, "selector", "value"))
+      assert has_element?(view, ".trouble", "Nothing was removed")
+      refute Enum.any?(Stub.calls(), &(elem(&1, 0) in [:remove_method, :remove_class]))
+    end
+
+    test "a class that cannot be removed says so when no method is shown", %{conn: conn} do
+      Application.put_env(:bt_attach, :workspace_client, NoStructure)
+      view = open(conn, @increment)
+      view |> form("#method-filter", q: "zzz") |> render_change()
+      refute has_element?(view, "#open-method")
+      view |> element(".title button", "Remove") |> render_click()
+      assert has_element?(view, ".trouble", "Ledger extends it")
+    end
+
+    test "what is typed in a form outlives a change of the code", %{conn: conn} do
+      view = open(conn, "/next")
+      view |> element(".list button", "New class") |> render_click()
+
+      view
+      |> form("#structure-form", name: "EventStore", superclass: "Act")
+      |> render_change()
+
+      send(view.pid, :next_code)
+      assert has_element?(view, "#structure-name[value=EventStore]")
+      assert has_element?(view, "#structure-superclass[value=Act]")
+    end
+
     test "a class of the standard library offers neither", %{conn: conn} do
       view = open(conn, "/next/code/Integer")
       assert has_element?(view, "h1", "Integer")
@@ -1179,9 +1225,11 @@ defmodule BtAttachWeb.NextLiveTest do
 
       render_hook(view, "structure", %{"what" => "new-class"})
       refute has_element?(view, "#structure-form")
-      render_hook(view, "remove", %{"what" => "method"})
+
+      method = %{"class" => "Counter", "side" => "instance", "selector" => "increment"}
+      render_hook(view, "remove", Map.put(method, "what", "method"))
       assert has_element?(view, "#open-method .trouble")
-      render_hook(view, "remove", %{"what" => "class"})
+      render_hook(view, "remove", %{"what" => "class", "class" => "Counter"})
       refute Enum.any?(Stub.calls(), &(elem(&1, 0) in [:remove_method, :remove_class]))
 
       render_hook(view, "print", %{"code" => "3 + 4"})
@@ -1201,7 +1249,7 @@ defmodule BtAttachWeb.NextLiveTest do
     view = open(conn, "/next")
 
     for event <-
-          ~w(print send accept find_search commit structure structure_submit remove nonsense),
+          ~w(print send accept find_search commit structure structure_typed structure_submit remove nonsense),
         do: render_hook(view, event)
 
     assert has_element?(view, "h1", "Counter")

@@ -158,7 +158,7 @@
 
         <div :if={@view == :code and match?(%{kind: :new_class}, @form)} class="open new">
           <h2>New class</h2>
-          <.structure_form form={@form} error={@structure_error} />
+          <.structure_form form={@form} error={Structure.error(@structure_error, :form)} />
         </div>
 
         <%!-- ── Code: a class ─────────────────────────────────────────── --%>
@@ -206,6 +206,7 @@
                 class="link"
                 phx-click="remove"
                 phx-value-what="class"
+                phx-value-class={@page.name}
                 phx-disable-with="Removing…"
                 data-confirm={"Remove the class #{@page.name}? It is gone from the running system at once, and its running objects are stopped. Its file stays until you delete it under Changes."}
               >
@@ -214,9 +215,9 @@
             </span>
           </div>
           <div :if={match?(%{kind: :rename_class}, @form)} class="open">
-            <.structure_form form={@form} error={@structure_error} />
+            <.structure_form form={@form} error={Structure.error(@structure_error, :form)} />
           </div>
-          <.trouble :if={@structure_error && !@form && !@method}>{@structure_error}</.trouble>
+          <.trouble :if={why = Structure.error(@structure_error, :class)}>{why}</.trouble>
           <p :if={Code.note(@edit_note, @page)} class="amber" role="status">
             {Code.note(@edit_note, @page)}
           </p>
@@ -324,9 +325,7 @@
                 draft={Code.draft?(@drafts, @method)}
                 owner={@role == :owner}
                 form={if match?(%{kind: :rename_method}, @form), do: @form}
-                form_error={
-                  if match?(%{kind: :rename_method}, @form) or @form == nil, do: @structure_error
-                }
+                structure_error={@structure_error}
                 ours={@page.origin == "project"}
               />
             </div>
