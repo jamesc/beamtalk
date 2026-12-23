@@ -121,8 +121,9 @@ so it runs for ALL spawn paths — direct, supervised, and named.
 A `native:` actor's facade module (ADR 0056) has no `init/1`. Its own
 `spawn/0,1`, and the paths above that are handed the facade (a supervised
 child, `spawnAs:`, a remote `spawnOn:`), all start
-`BackingModule:start_link/1` with exits trapped (`safe_start_native/4`,
-BT-4577, BT-6743), through `safe_spawn_linked/2`, `safe_spawn_named/5` or, for
+`BackingModule:start_link/1` (`start_link/2` for a class with a finite
+`hibernateAfter`) with exits trapped (`beamtalk_actor_start`, BT-4577,
+BT-6743), through `safe_spawn_linked/2`, `safe_spawn_named/5` or, for
 an unlinked anonymous start, `safe_spawn/2` (BT-6753). There is no Beamtalk
 `initialize` to await.
 

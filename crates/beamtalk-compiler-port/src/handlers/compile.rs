@@ -51,7 +51,8 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
     };
     let batch = map_get(request, "project_batch").and_then(term_to_string);
     let scope =
-        crate::project_context::RequestScope::for_source(scope_path.as_deref(), batch.as_deref());
+        crate::project_context::RequestScope::for_source(scope_path.as_deref(), batch.as_deref())
+            .in_workspace(request);
     let package = match request_package(request, &scope, SourceExtent::WholeFile) {
         Ok(package) => package,
         Err(resp) => return resp,
