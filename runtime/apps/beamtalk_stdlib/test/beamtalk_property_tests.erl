@@ -639,6 +639,55 @@ a_passing_evaluation_leaves_an_empty_mailbox_test() ->
     ?assertMatch(#{outcome := pass}, evaluate_isolated(?P:byte(), Check, 5000)),
     ?assertEqual([], flush_mailbox()).
 
+%% BT-6930: what a case leaves running gets the group leader the case's mark
+%% replaced, so it can still write once the mark is gone.
+released_case_hands_its_processes_back_test() ->
+    Parent = self(),
+    Check = fun(_) ->
+        Left = spawn(fun() ->
+            receive
+                stop -> ok
+            end
+        end),
+        Parent ! {left, Left},
+        true
+    end,
+    #{case_mark := Mark} = Evaluation = evaluate_isolated(?P:byte(), Check, 5000),
+    Left =
+        receive
+            {left, Pid} -> Pid
+        end,
+    ?assertEqual({group_leader, Mark}, process_info(Left, group_leader)),
+    MarkRef = monitor(process, Mark),
+    ok = ?P:after_case(Evaluation, undefined),
+    receive
+        {'DOWN', MarkRef, process, Mark, _} -> ok
+    end,
+    ?assertEqual({group_leader, group_leader()}, process_info(Left, group_leader)),
+    Left ! stop.
+
+%% A mark whose owner dies (a test killed at its deadline) releases itself.
+mark_of_a_dead_owner_releases_itself_test() ->
+    Parent = self(),
+    {Owner, OwnerRef} = spawn_monitor(fun() ->
+        Parent ! {mark, beamtalk_property_cleanup:new_mark()},
+        receive
+            stop -> ok
+        end
+    end),
+    Mark =
+        receive
+            {mark, M} -> M
+        end,
+    MarkRef = monitor(process, Mark),
+    exit(Owner, kill),
+    receive
+        {'DOWN', OwnerRef, process, Owner, _} -> ok
+    end,
+    receive
+        {'DOWN', MarkRef, process, Mark, _} -> ok
+    end.
+
 evaluate_isolated(G, Check, LimitMs) ->
     ?P:evaluate_isolated(G, Check, ?P:fresh_source(1), LimitMs).
 

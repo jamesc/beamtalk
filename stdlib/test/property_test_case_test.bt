@@ -96,6 +96,14 @@ TestCase subclass: PropertyTestCaseTest
     self assert: (summary includesSubstring: "property replayed: the case fails again")
     self assert: (Bt6452Tally named: #bt6930_named) isError
 
+  testNamedActorStartedFromParallelIsStopped =>
+    self assert: ((self run: #testNamedActorFromParallelPerCase) includesSubstring: "1 passed")
+    self assert: (Bt6452Tally named: #bt6930_parallel) isError
+
+  testNamedActorStartedFromForkIsStopped =>
+    self assert: ((self run: #testNamedActorFromForkPerCase) includesSubstring: "1 passed")
+    self assert: (Bt6452Tally named: #bt6930_fork) isError
+
   testCasesComeFromPropertyCases =>
     self assert: ((self run: #testFewCases) includesSubstring: "1 passed")
     self assert: ((self run: #testManyCases) includesSubstring: "1 passed")

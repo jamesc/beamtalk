@@ -135,6 +135,26 @@ abstract TestCase subclass: Bt6452PropertyFixture
     (Bt6452Tally named: #bt6930_behalf) unwrap stop
     starter stop
 
+  // The case starts the actor from a process it spawned: `Parallel` and `fork`
+  // are plain spawns, with no OTP `$ancestors`.
+  testNamedActorFromParallelPerCase =>
+    self
+      forAll: Arbitrary byte
+      check: [:n | (Parallel all: #([(Bt6452Tally spawnAs: #bt6930_parallel) unwrap])) first isOk]
+
+  testNamedActorFromForkPerCase =>
+    self
+      forAll: Arbitrary byte
+      check: [:n |
+        done := Bt6452Tally spawn
+        [
+          Bt6452Tally spawnAs: #bt6930_fork
+          done bump
+        ] fork
+        [done count =:= 0] whileTrue: []
+        (Bt6452Tally named: #bt6930_fork) isOk
+      ]
+
   testFewCases =>
     tally := Bt6452Tally spawn
     self

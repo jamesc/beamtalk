@@ -8,7 +8,7 @@ The first draft had two stdlib classes: `Gen`, a sealed class-side factory (`Gen
 
 "Cleanup of linked resources" (decision 2) listed `spawnAs:` and a `Supervisor` among what goes away with the worker. Neither does: `spawnAs:`, `spawnWith:as:` and a top-level supervisor drop the link to the caller (ADR 0079, ADR 0135). A named actor from one case was therefore still there in the next, whose `spawnAs:` failed with `name_registered`.
 
-After each evaluation, and after its `ensure:`, the runner now stops every Beamtalk actor and supervisor that holds a registered name (local or `global`, on this node) and has the case's worker among its OTP `$ancestors`. A process that the case did not start never matches. A supervisor the case started is stopped in place of its named children, which it would otherwise restart. Unnamed actors are still left to `ensure:`.
+Each case's worker now has a group leader of its own, which forwards I/O and which every process the case starts inherits, however it is spawned (`Parallel`, `fork`, `spawn`). After each evaluation, and after its `ensure:`, the runner stops every Beamtalk actor and supervisor with that group leader that holds a registered name (local or `global`, on this node). A process that was already running keeps its own group leader, so it never matches. (OTP `$ancestors` would not do: a plain spawn does not record them.) A supervisor the case started is stopped in place of its named children, which it would otherwise restart. Unnamed actors are still left to `ensure:`.
 
 ## Status
 Accepted (2026-12-19). Amended 2026-12-19 after phase 0 (BT-6449, [evidence](0163-property-tests-evidence.md)), by the maintainer's decisions recorded on BT-6450:

@@ -13,46 +13,83 @@ or by `supervise`) is not linked to the process that started it, so killing a
 case's worker leaves it running with its name taken, and the next case cannot
 start it.
 
-A process is the case's to stop when all of these hold:
+## The mark of a case
 
-- it holds a registered name, local or `global`, on this node;
-- its `'$ancestors'` (set by `proc_lib`) include the case's worker, so the case
-  started it, directly or through a process it started;
-- it is a Beamtalk actor or supervisor.
+The case's worker takes a group leader of its own, the *mark*. Every process
+inherits the group leader of the process that spawns it, however it is spawned
+(`Parallel`, `fork`, `erlang:spawn`, `gen_server:start`), so the processes with
+this group leader are exactly the ones the case started, directly or through one
+of its own. A process that was already running keeps its group leader, and so
+does what it starts, except while it runs on the case's behalf under the
+caller's group leader (a class method in the class's process).
 
-A process that existed before the case, or that an outside process started on
-the case's behalf, never has the worker among its ancestors. An unnamed actor
-is left alone: it takes no name a later case needs.
+The mark forwards I/O requests to the group leader it replaces. It lives until
+`release/1`, or until the process that made it dies (a test killed at its
+deadline), when it releases itself.
 
-A supervisor the case started is stopped instead of a named child of it, which
-it would otherwise restart.
+## What is released
+
+A process of the case that holds a registered name, local or `global`, and is a
+Beamtalk actor or supervisor, is stopped. A supervisor of the case is stopped
+instead of a named child of it, which it would otherwise restart. Every other
+process of the case is left running, with the group leader the mark replaced.
 """.
 
--export([stop_named_left_by/1, worker_identity/1]).
-
--export_type([worker/0]).
-
-%% `proc_lib` records a registered parent by its name, so both are matched.
--type worker() :: {pid(), atom() | undefined}.
+-export([new_mark/0, release/1]).
 
 %% How long one leftover process gets to stop before it is killed.
 -define(STOP_TIMEOUT_MS, 5000).
+%% A process of the case may spawn while the others are handed back.
+-define(HAND_BACK_PASSES, 10).
 
--doc "What identifies `Worker` in a descendant's `'$ancestors'`; ask while it is alive.".
--spec worker_identity(pid()) -> worker().
-worker_identity(Worker) ->
-    case erlang:process_info(Worker, registered_name) of
-        {registered_name, Name} -> {Worker, Name};
-        _ -> {Worker, undefined}
+-doc """
+A new mark, forwarding to the caller's group leader. The case's worker takes it
+with `group_leader(Mark, self())` before it runs any user code.
+""".
+-spec new_mark() -> pid().
+new_mark() ->
+    Owner = self(),
+    Original = group_leader(),
+    spawn(fun() ->
+        Ref = erlang:monitor(process, Owner),
+        forward(Original, Ref)
+    end).
+
+-doc "Stop what `Mark`'s case left under a name, and end the mark.".
+-spec release(pid()) -> ok.
+release(Mark) ->
+    case erlang:process_info(Mark, group_leader) of
+        {group_leader, Original} ->
+            release(Mark, Original),
+            exit(Mark, kill),
+            ok;
+        %% Already released.
+        undefined ->
+            ok
     end.
 
--doc "Stop every named Beamtalk actor and supervisor that `Worker`'s case left running.".
--spec stop_named_left_by(worker()) -> ok.
-stop_named_left_by(Worker) ->
-    Held = local_names() ++ global_names(),
-    Targets = lists:usort([Target || {_, Pid} <- Held, Target <- target(Pid, Worker)]),
+forward(Original, OwnerRef) ->
+    receive
+        {io_request, _, _, _} = Request ->
+            Original ! Request,
+            forward(Original, OwnerRef);
+        {'DOWN', OwnerRef, process, _, _} ->
+            %% Released from another process: a stopping actor may still write
+            %% through this one.
+            Mark = self(),
+            _ = spawn(fun() -> release(Mark) end),
+            forward(Original, OwnerRef);
+        _ ->
+            forward(Original, OwnerRef)
+    end.
+
+-spec release(pid(), pid()) -> ok.
+release(Mark, Original) ->
+    Held = [{Name, Pid} || {Name, Pid} <- local_names() ++ global_names(), marked(Pid, Mark)],
+    Targets = lists:usort([target(Pid, Mark) || {_, Pid} <- Held, is_beamtalk_process(Pid)]),
     lists:foreach(fun stop/1, Targets),
-    lists:foreach(fun release_global/1, Held).
+    lists:foreach(fun release_global/1, Held),
+    hand_back(Mark, Original, ?HAND_BACK_PASSES).
 
 local_names() ->
     [{{local, N}, P} || N <- erlang:registered(), P <- [erlang:whereis(N)], is_pid(P)].
@@ -66,62 +103,44 @@ global_names() ->
         node(P) =:= node()
     ].
 
-%% What to stop for the named process `Pid`: nothing unless the case started it
-%% and it is Beamtalk's; else the outermost supervisor between it and the
-%% worker, or the process itself when there is none.
--spec target(pid(), worker()) -> [pid()].
-target(Pid, Worker) ->
-    case started_by(Pid, Worker) of
-        {true, Between} ->
-            case is_beamtalk_process(Pid) of
-                true ->
-                    Supervisors = [P || A <- Between, P <- [resolve(A)], is_supervisor(P)],
-                    [lists:last([Pid | Supervisors])];
-                false ->
-                    []
-            end;
-        false ->
-            []
-    end.
+marked(Pid, Mark) ->
+    erlang:process_info(Pid, group_leader) =:= {group_leader, Mark}.
 
-%% `{true, Between}` when `Worker` is an ancestor of `Pid`, with the ancestors
-%% nearer to `Pid` than the worker is (nearest first).
--spec started_by(pid(), worker()) -> {true, [pid() | atom()]} | false.
-started_by(Pid, {WorkerPid, WorkerName}) ->
-    case beamtalk_process_dictionary:read(Pid, '$ancestors') of
-        {ok, Ancestors} ->
-            IsWorker = fun(A) ->
-                A =:= WorkerPid orelse (WorkerName =/= undefined andalso A =:= WorkerName)
-            end,
-            case lists:splitwith(fun(A) -> not IsWorker(A) end, Ancestors) of
-                {_, []} -> false;
-                {Between, _} -> {true, Between}
-            end;
-        _ ->
-            false
-    end.
+%% What to stop for the named process `Pid` of the case: the outermost
+%% supervisor of the case above it, or the process itself when there is none.
+-spec target(pid(), pid()) -> pid().
+target(Pid, Mark) ->
+    Ancestors =
+        case beamtalk_process_dictionary:read(Pid, '$ancestors') of
+            {ok, List} -> List;
+            _ -> []
+        end,
+    Supervisors = [
+        P
+     || A <- Ancestors, P <- [resolve(A)], is_pid(P), marked(P, Mark), is_supervisor(P)
+    ],
+    lists:last([Pid | Supervisors]).
 
+%% `proc_lib` records a registered ancestor by its name.
 resolve(Pid) when is_pid(Pid) -> Pid;
 resolve(Name) -> erlang:whereis(Name).
 
 is_beamtalk_process(Pid) ->
     beamtalk_actor_registry:pid_class_candidates(Pid) =/= [] orelse is_supervisor(Pid).
 
-is_supervisor(Pid) when is_pid(Pid) ->
+is_supervisor(Pid) ->
     case beamtalk_process_dictionary:read(Pid, '$initial_call') of
         {ok, {supervisor, Module, _}} ->
             beamtalk_class_registry:class_name_for_module(Module) =/= not_found;
         _ ->
             false
-    end;
-is_supervisor(_) ->
-    false.
+    end.
 
 %% A clean stop, so `terminate:` runs. `normal` does not take down a process the
 %% actor is linked to.
 stop(Pid) ->
     try
-        gen_server:stop(Pid, normal, ?STOP_TIMEOUT_MS)
+        beamtalk_stop:stop(Pid, normal, ?STOP_TIMEOUT_MS)
     catch
         exit:noproc ->
             ok;
@@ -142,3 +161,26 @@ release_global({{global, Name}, Pid}) ->
     end;
 release_global({{local, _}, _}) ->
     ok.
+
+%% Give what the case leaves running the group leader the mark replaced, so that
+%% it can still write once the mark is gone.
+hand_back(_Mark, _Original, 0) ->
+    ok;
+hand_back(Mark, Original, Passes) ->
+    case [P || P <- erlang:processes(), marked(P, Mark)] of
+        [] ->
+            ok;
+        Left ->
+            lists:foreach(
+                fun(P) ->
+                    %% It may have ended since it was listed.
+                    try
+                        group_leader(Original, P)
+                    catch
+                        error:badarg -> ok
+                    end
+                end,
+                Left
+            ),
+            hand_back(Mark, Original, Passes - 1)
+    end.
