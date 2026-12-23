@@ -70,7 +70,7 @@ settle(Fd, Cursor) ->
             ok
     end.
 
--doc "Drop what is buffered, for a descriptor that is being closed or moved elsewhere.".
+-doc "Drop what is buffered, for a descriptor that is being closed.".
 -spec detach(t()) -> ok.
 detach(Cursor) ->
     atomics:put(Cursor, ?POSITION, 0).

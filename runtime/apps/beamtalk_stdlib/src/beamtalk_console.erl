@@ -530,14 +530,18 @@ read_failure(Reason) ->
 
 -doc """
 Read chunks until end of input, collecting them newest-first in `Acc`, then
-join once.
+join once. What was read before a failure stays as the unread input.
 """.
 -spec read_all([binary()]) -> beamtalk_string:t().
 read_all(Acc) ->
     case read_device_chunk() of
-        {ok, Chunk} -> read_all([Chunk | Acc]);
-        eof -> joined(Acc);
-        {error, Reason} -> raise_io_error(readAll, Reason)
+        {ok, Chunk} ->
+            read_all([Chunk | Acc]);
+        eof ->
+            joined(Acc);
+        {error, Reason} ->
+            put_unread(iolist_to_binary(lists:reverse(Acc))),
+            raise_io_error(readAll, Reason)
     end.
 
 -spec joined([binary()]) -> beamtalk_string:t().

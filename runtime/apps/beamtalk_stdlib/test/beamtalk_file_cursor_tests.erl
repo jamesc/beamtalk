@@ -198,6 +198,14 @@ seek_moves_a_running_stream_test() ->
         ?assertEqual([<<"a">>], take(Handle, 1))
     end).
 
+refused_seek_leaves_the_position_test() ->
+    with_handle(<<"a\nb\nc\n">>, read, fun(Handle) ->
+        ?assertEqual([<<"a">>], take(Handle, 1)),
+        ?assertMatch(#{'isOk' := false}, beamtalk_file_handle:seek(Handle, 1 bsl 64)),
+        ?assertEqual(2, ok_value(beamtalk_file_handle:position(Handle))),
+        ?assertEqual([<<"b">>, <<"c">>], take(Handle, 2))
+    end).
+
 write_lands_after_the_last_line_answered_test() ->
     with_handle(<<"a\nb\nc\n">>, readWrite, fun(Handle) ->
         ?assertEqual([<<"a">>], take(Handle, 1)),

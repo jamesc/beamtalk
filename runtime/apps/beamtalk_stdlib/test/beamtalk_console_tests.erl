@@ -224,6 +224,8 @@ with_mock_gl_seq(Opts, Replies, Fun) ->
         Fun()
     after
         group_leader(OldGL, self()),
+        %% White-box: EUnit may run the next test in this process, on another device.
+        erase('$beamtalk_console_unread'),
         exit(MockGL, kill)
     end.
 
@@ -425,6 +427,14 @@ read_all_after_lines_do_stopped_early_answers_the_rest_test() ->
         stop_at(<<"a">>),
         ?assertEqual(str(<<"b\ncd\n">>), beamtalk_console:readAll()),
         ?assertEqual(str(<<>>), beamtalk_console:readAll())
+    end).
+
+failed_read_all_keeps_what_was_read_test() ->
+    with_mock_gl_seq([<<"a\nb\nc">>, <<"d\n">>, {error, enotsup}], fun() ->
+        stop_at(<<"a">>),
+        ?assertBtError(io_error, 'Console', readAll, beamtalk_console:readAll()),
+        ?assertEqual(str(<<"b">>), beamtalk_console:readLine()),
+        ?assertEqual(str(<<"cd">>), beamtalk_console:readLine())
     end).
 
 lines_do_block_may_read_the_next_line_itself_test() ->

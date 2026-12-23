@@ -245,7 +245,8 @@ seek(#{?BT_CLASS_TAG_KEY := 'FileHandle'} = Handle, Offset) when
     is_integer(Offset), Offset >= 0
 ->
     with_open(Handle, 'seek:', fun(Fd) ->
-        with_cursor(Handle, fun beamtalk_file_cursor:detach/1),
+        %% Settle, not detach: a refused seek must leave the position unchanged.
+        with_cursor(Handle, fun(Cursor) -> beamtalk_file_cursor:settle(Fd, Cursor) end),
         file:position(Fd, {bof, Offset})
     end);
 seek(#{?BT_CLASS_TAG_KEY := 'FileHandle'}, _) ->

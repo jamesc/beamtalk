@@ -112,14 +112,14 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
 %% Shared with the workspace's project-root check (BT-6823).
 -export([stored_link_target/1]).
 
--type file_handle() :: beamtalk_file_handle:t().
--export_type([file_handle/0]).
-%% How `do_open/4` performs the underlying `file:open/2` (see `open_for_owner/3`).
 %% Where a line Stream reads from next: `line_reader/2`.
 -type line_reader() ::
     {chunks, file:io_device(), beamtalk_file_cursor:t(), beamtalk_file_cursor:buffer()}
     | {lines, file:io_device()}.
 
+-type file_handle() :: beamtalk_file_handle:t().
+-export_type([file_handle/0]).
+%% How `do_open/4` performs the underlying `file:open/2` (see `open_for_owner/3`).
 -type open_fun() :: fun((binary(), [file:mode()]) -> {ok, pid()} | {error, term()}).
 
 -ifdef(TEST).
