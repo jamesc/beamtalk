@@ -6792,8 +6792,8 @@ Workspace changes flushKinds: #(#agent, #'new-class')  // both filters AND toget
 => "Counter>>increment"
 // ... another editor (or `git pull`) modifies examples/getting-started/src/counter.bt on disk ...
 > Workspace flush
-=> _   // FlushResult with #conflicts: [#{#file => "examples/getting-started/src/counter.bt",
-       //                                  #reason => "external_edit", ...}]
+=> _   // FlushResult with conflicts: #(#{#file => "examples/getting-started/src/counter.bt",
+       //                                  #reason => "external_edit", ...})
        // The patch stays pending; memory is still ahead of disk.
 ```
 
@@ -7944,6 +7944,10 @@ Counter class renameSelector: #ofSize: to: #withCapacity:
 Classes and protocols of the standard library can't be removed, renamed or moved.
 `renameTo:` and `moveClass:to:` take only a class: for a protocol of your own, change its
 source file and load it again.
+
+A live rename changes classes only. When a protocol or a `type` alias uses the class,
+`renameTo:` is refused, and so is undoing a rename when one uses the new name; the error
+names them. That includes an alias typed at the prompt: type it again without the class first.
 
 A collision with an existing name is refused, loudly, the same way
 `removeFromSystem` refuses a name it can't act on:
