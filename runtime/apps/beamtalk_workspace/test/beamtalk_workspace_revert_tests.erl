@@ -132,6 +132,10 @@ revert_e2e_test_() ->
             fun undoing_a_redefinition_is_refused_after_a_rename_that_rewrote_the_class/1,
             fun undoing_a_typed_redefinition_is_refused_after_a_rename_that_rewrote_the_class/1,
             fun undoing_a_redefinition_is_refused_when_a_later_one_is_saved/1,
+            fun undoing_a_redefinition_does_not_bring_back_an_undone_method/1,
+            fun undoing_a_redefinition_that_dropped_an_undone_method_is_refused/1,
+            fun undoing_a_redefinition_after_a_method_was_undone_before_it/1,
+            fun undoing_a_redefinition_does_not_bring_back_an_undone_rename/1,
             fun undoing_a_rename_does_not_undo_a_later_redefinition/1,
             %% BT-5942: an edit issued from inside a class process.
             fun class_process_removing_its_own_class_fails_at_once/1,
@@ -952,15 +956,7 @@ undoing_a_typed_redefinition_is_refused_after_a_rename_that_rewrote_the_class(Ct
 
 redefine_and_rename_a_method_it_sends(#{tmp := Tmp, unique := U}, Tag, PathOf) ->
     with_edit_servers(fun() ->
-        {ok, BasePid} = define_project_class(
-            Tmp, Base = list_to_binary("RedefBase" ++ Tag ++ U), <<"  old => 1\n">>
-        ),
-        Name = list_to_binary("RedefSub" ++ Tag ++ U),
-        Path = filename:join(Tmp, binary_to_list(Name) ++ ".bt"),
-        Source = <<Base/binary, " subclass: ", Name/binary, "\n  go => self old\n">>,
-        ok = file:write_file(Path, Source),
-        {ok, _} = beamtalk_repl_loader_reload:reload_class_file(Path),
-        ok = beamtalk_workspace_meta:set_class_source(Name, binary_to_list(Source)),
+        {Base, BasePid, Name, Path, Source} = class_that_sends_old(Tmp, Tag ++ U),
         ok = redefine(Name, PathOf(Path), <<"  go => self old + 1\n">>),
         _ = beamtalk_selector_refactor:classRenameSelector(
             instance_self(Base, BasePid), old, newer
@@ -985,6 +981,18 @@ redefine_and_rename_a_method_it_sends(#{tmp := Tmp, unique := U}, Tag, PathOf) -
         ]
     end).
 
+%% A class with a method `old`, and a subclass whose method `go` sends it.
+class_that_sends_old(Tmp, Tag) ->
+    Base = list_to_binary("RedefBase" ++ Tag),
+    {ok, BasePid} = define_project_class(Tmp, Base, <<"  old => 1\n">>),
+    Name = list_to_binary("RedefSub" ++ Tag),
+    Path = filename:join(Tmp, binary_to_list(Name) ++ ".bt"),
+    Source = <<Base/binary, " subclass: ", Name/binary, "\n  go => self old\n">>,
+    ok = file:write_file(Path, Source),
+    {ok, _} = beamtalk_repl_loader_reload:reload_class_file(Path),
+    ok = beamtalk_workspace_meta:set_class_source(Name, binary_to_list(Source)),
+    {Base, BasePid, Name, Path, Source}.
+
 %% A flush of what one kind of author did can save the second definition alone.
 undoing_a_redefinition_is_refused_when_a_later_one_is_saved(#{tmp := Tmp, unique := U}) ->
     {Name, Path, _Source} = saved_class(Tmp, "RedefSavedLater" ++ U),
@@ -1002,6 +1010,62 @@ undoing_a_redefinition_is_refused_when_a_later_one_is_saved(#{tmp := Tmp, unique
         ),
         ?_assertNotEqual(nomatch, binary:match(tracked_source(Name), <<"f => 3">>))
     ].
+
+%% Undoing an added method makes no entry of its own.
+undoing_a_redefinition_does_not_bring_back_an_undone_method(Ctx) ->
+    undo_method_then_redefinition(Ctx, "Kept", <<"  state: a = 1\n  f => 1\n  g => 2\n">>).
+
+undoing_a_redefinition_that_dropped_an_undone_method_is_refused(Ctx) ->
+    undo_method_then_redefinition(Ctx, "Dropped", <<"  state: a = 1\n  f => 1\n">>).
+
+undo_method_then_redefinition(#{tmp := Tmp, unique := U}, Tag, Body) ->
+    {Name, Path, _Source} = saved_class(Tmp, "RedefUndone" ++ Tag ++ U),
+    ok = edit(Name, <<"g">>, <<"g => 2">>),
+    ok = redefine(Name, Path, Body),
+    {ok, _} = beamtalk_workspace_interface_primitives:revert_method(Name, <<"g">>),
+    Refused = beamtalk_workspace_interface_primitives:revert_method(Name, <<"class-def">>),
+    {error, #beamtalk_error{message = {beamtalk_string, Message}}} = Refused,
+    [
+        ?_assertNotEqual(nomatch, binary:match(Message, <<"would be lost: g">>)),
+        ?_assertNot(lists:member(g, live_methods(Name))),
+        ?_assertMatch(
+            ['class-def'],
+            [
+                beamtalk_workspace_changelog:entry_kind(E)
+             || E <- beamtalk_workspace_changelog:active_entries()
+            ]
+        )
+    ].
+
+undoing_a_redefinition_after_a_method_was_undone_before_it(#{tmp := Tmp, unique := U}) ->
+    {Name, Path, _Source} = saved_class(Tmp, "RedefUndoneBefore" ++ U),
+    ok = edit(Name, <<"g">>, <<"g => 2">>),
+    {ok, _} = beamtalk_workspace_interface_primitives:revert_method(Name, <<"g">>),
+    Before = tracked_source(Name),
+    ok = redefine(Name, Path, <<"  state: a = 1\n">>),
+    _ = revert_row(Name, 'class-def'),
+    [
+        ?_assertEqual(Before, tracked_source(Name)),
+        ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
+    ].
+
+undoing_a_redefinition_does_not_bring_back_an_undone_rename(#{tmp := Tmp, unique := U}) ->
+    with_edit_servers(fun() ->
+        {Base, BasePid, Name, Path, _Source} = class_that_sends_old(Tmp, "Undone" ++ U),
+        _ = beamtalk_selector_refactor:classRenameSelector(
+            instance_self(Base, BasePid), old, newer
+        ),
+        %% The send stays where the rename put it, so undoing the rename still works.
+        ok = redefine(Name, Path, <<"  go => self newer\n  more => 1\n">>),
+        {ok, _} = beamtalk_workspace_interface_primitives:revert_method(Base, <<"newer">>),
+        Live = tracked_source(Name),
+        Refused = beamtalk_workspace_interface_primitives:revert_method(Name, <<"class-def">>),
+        [
+            ?_assertNotEqual(nomatch, binary:match(Live, <<"self old">>)),
+            ?_assertMatch({error, #beamtalk_error{}}, Refused),
+            ?_assertEqual(Live, tracked_source(Name))
+        ]
+    end).
 
 %% A rename row names its target `new-class`, which is not the redefinition.
 undoing_a_rename_does_not_undo_a_later_redefinition(#{tmp := Tmp, unique := U}) ->

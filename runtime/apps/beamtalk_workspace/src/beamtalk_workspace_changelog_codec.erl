@@ -60,12 +60,13 @@ entry_to_json(#entry{} = E) ->
         <<"flushed">> => E#entry.flushed,
         <<"cancelled">> => E#entry.cancelled
     },
-    %% Only a `'class-def'` line has these: two more `null`s on every line would
-    %% be paid for by every edit.
+    %% Only a `'class-def'` line, or a cancelled one, has these: more `null`s on
+    %% every line would be paid for by every edit.
     Undo = #{
         <<"undo_source_ref">> => E#entry.undo_source_ref,
         <<"undo_source_file">> => E#entry.undo_source_file,
-        <<"undo_module">> => E#entry.undo_module
+        <<"undo_module">> => E#entry.undo_module,
+        <<"cancelled_at">> => E#entry.cancelled_at
     },
     iolist_to_binary(
         json:encode(maps:merge(Map, maps:filter(fun(_, V) -> V =/= undefined end, Undo)))
@@ -114,7 +115,8 @@ entry_from_json(Line) ->
         %% pending on first restart (the correct conservative outcome — they
         %% never made it to disk).
         flushed = maps:get(<<"flushed">>, Map, false),
-        cancelled = maps:get(<<"cancelled">>, Map, false)
+        cancelled = maps:get(<<"cancelled">>, Map, false),
+        cancelled_at = from_null(maps:get(<<"cancelled_at">>, Map, null))
     }.
 
 %% Enum decoders use an explicit allowlist with a safe `unknown` fallback rather

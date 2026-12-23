@@ -495,10 +495,10 @@ first_redefinition(ClassNameBin) ->
                 )}
     end.
 
-%% The entries that loading the source from before `First` goes behind: those made
-%% since that changed the class, a rename of something it uses included. That includes edits a
-%% flush of one method has written since: they are no less lost from the running
-%% class.
+%% The entries that loading the source from before `First` goes behind: those that
+%% changed the class since, a rename of something it uses included. An edit that a
+%% flush of one method has written since is no less lost from the running class, and
+%% a change undone since, which that source still has, would come back.
 -spec touched_by_going_back(beamtalk_workspace_changelog:entry(), binary() | undefined) ->
     [beamtalk_workspace_changelog:entry()].
 touched_by_going_back(First, File) ->
@@ -511,8 +511,7 @@ touched_by_going_back(First, File) ->
     [
         E
      || E <- beamtalk_workspace_changelog:entries(),
-        beamtalk_workspace_changelog:entry_seq(E) > Seq,
-        not beamtalk_workspace_changelog:entry_cancelled(E),
+        beamtalk_workspace_changelog:changed_code_since(E, Seq),
         beamtalk_workspace_changelog:entry_class(E) =:= ClassNameBin orelse
             rewrote(E, ClassNameBin, Files)
     ].
@@ -587,7 +586,8 @@ no_longer_same_class_error(ClassNameBin) ->
             ClassNameBin,
             <<
                 ": the class was removed, created or renamed since, or a rename of "
-                "something it uses rewrote it. Undo that first"
+                "something it uses was made or undone. Undo that first, or define the "
+                "class again as it should be"
             >>
         ])
     ).

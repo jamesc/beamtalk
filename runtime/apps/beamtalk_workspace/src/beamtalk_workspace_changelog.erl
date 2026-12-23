@@ -54,6 +54,7 @@ Each `changes.jsonl` line is a JSON object with these fields (ADR 0082,
 | `undo_source_ref`      | string, or absent                                           | `"class-def"`-only: the class's whole live source before it was redefined, for `revert:` |
 | `undo_source_file`     | string, or absent                                           | `"class-def"`-only: the class's file before it was redefined, for `revert:` |
 | `undo_module`          | string, or absent                                           | `"class-def"`-only: the class's module before it was redefined, for `revert:` |
+| `cancelled_at`         | integer, or absent                                          | the `seq` the next entry was to get when this one was undone or dropped (`cancelled`) |
 | `sourceFile`           | string \| null                                              | null for stdlib/dynamic; also null for `"rename-class"`/`"rename-method"` (ambiguous for a multi-file entry — see `sites`) |
 | `span`                 | `{start,end}` \| null                                       | null for `new-class` and `"remove-class"` (no byte range within a whole-file removal); the excised span for `"remove-method"` (a future flush-excise step); null for `"rename-class"`/`"rename-method"` (see `sites`) |
 | `old_class`            | string \| null                                              | ADR 0114: `"rename-class"`-only — the pre-rename class name |
@@ -144,6 +145,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     entry_flushable/1,
     entry_flushed/1,
     entry_cancelled/1,
+    changed_code_since/2,
     entry_not_flushable_reason/1,
     read_source_body/1,
     read_prev_source_body/1,
@@ -1081,6 +1083,19 @@ entry_is_prior_epoch(#entry{prior_epoch = V}) -> V.
 -spec entry_cancelled(entry()) -> boolean().
 entry_cancelled(#entry{cancelled = V}) -> V.
 
+-doc """
+Whether `Entry` changed the running code since the entry numbered `Seq` was made:
+it was made after that and stands, or it was made before and undone after. What was
+both made and undone since then changed nothing.
+""".
+-spec changed_code_since(entry(), non_neg_integer()) -> boolean().
+changed_code_since(#entry{seq = Made, cancelled = Cancelled}, Seq) when Made > Seq ->
+    not Cancelled;
+changed_code_since(#entry{seq = Made, cancelled_at = Undone}, Seq) when is_integer(Undone) ->
+    Made < Seq andalso Undone > Seq;
+changed_code_since(_Entry, _Seq) ->
+    false.
+
 -spec entry_flushed(entry()) -> boolean().
 entry_flushed(#entry{flushed = V}) -> V.
 
@@ -1492,8 +1507,14 @@ do_mark_flushed(Seqs, Cancelled, State) ->
     Updated = lists:map(
         fun(E) ->
             case sets:is_element(E#entry.seq, SeqSet) of
-                true -> E#entry{flushed = true, cancelled = Cancelled orelse E#entry.cancelled};
-                false -> E
+                true when Cancelled, not E#entry.cancelled ->
+                    E#entry{
+                        flushed = true, cancelled = true, cancelled_at = State#state.next_seq
+                    };
+                true ->
+                    E#entry{flushed = true};
+                false ->
+                    E
             end
         end,
         All
