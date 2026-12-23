@@ -916,6 +916,13 @@ fn release_launcher_eval_adopts_program_exit_code_test() {
         .output()
         .expect("spawn bin/<name> eval");
     cli_common::assert_log_main_output(&logged);
+
+    // BT-6954: and so do a debug target's events.
+    let traced = isolated_launcher(&output_dir, "cli_subprocess_fixture", "l1trace")
+        .args(["eval", "LogMain goTraced"])
+        .output()
+        .expect("spawn bin/<name> eval");
+    cli_common::assert_log_main_traced(&traced);
 }
 
 /// BT-5783: the tarball is the same release as the directory. An operator
@@ -1514,6 +1521,7 @@ fn release_launcher_foreground_ping_eval_rpc_stop_lifecycle_test() {
     // among the entry's output (`crash` ends when it reads the end of stdin).
     assert_eq!(rpc_out("LogMain go"), "done\nnil");
     assert_eq!(rpc_out("LogMain crash"), "nil");
+    assert_eq!(rpc_out("LogMain goTraced"), "nil");
 
     // BT-5126 / BT-5185: `remote_console` boots with the cookie from its
     // private cookie home and restores `HOME` before the shell connects. Feed
@@ -1613,6 +1621,12 @@ fn release_launcher_foreground_ping_eval_rpc_stop_lifecycle_test() {
         assert!(log.contains(expected), "no {expected:?} in the log:\n{log}");
     }
     assert!(!log.contains("hunter2"), "a secret in the log:\n{log}");
+    // BT-6954: `goTraced`, once.
+    assert_eq!(log.matches("a trace").count(), 1, "log:\n{log}");
+    assert!(
+        !log.contains("before") && !log.contains("after"),
+        "log:\n{log}"
+    );
 }
 
 /// BT-5406 / BT-5408: `ping` answers only once the release has booted, so an

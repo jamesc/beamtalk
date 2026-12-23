@@ -286,7 +286,7 @@ busy_finding(_ClassNameBin, _ToVersion, #{busy := []}) ->
 busy_finding(ClassNameBin, ToVersion, #{migrated := Migrated, busy := Busy}) ->
     Message = unicode:characters_to_binary(
         io_lib:format(
-            "~p instance(s) of ~s too busy to upgrade during the reload (~p upgraded) — "
+            "~p instance(s) of ~ts too busy to upgrade during the reload (~p upgraded) — "
             "each is upgraded as soon as it is free",
             [length(Busy), ClassNameBin, Migrated]
         )
@@ -323,7 +323,7 @@ suspended_finding(ClassNameBin, ToVersion, #{migrated := Migrated, suspended := 
         end,
     Message = unicode:characters_to_binary(
         io_lib:format(
-            "~p instance(s) of ~s suspended: ~ts~ts — fix the hook and reload "
+            "~p instance(s) of ~ts suspended: ~ts~ts — fix the hook and reload "
             "again, or stop them via Node current actors",
             [Count, ClassNameBin, Text, More]
         )
@@ -358,7 +358,7 @@ dropped_or_retyped_finding(ClassNameBin, Version, Version, shape_change, FieldCh
             Fields = lists:usort([field_name(FC) || FC <- Dropped]),
             Message = unicode:characters_to_binary(
                 io_lib:format(
-                    "shape of ~s changed (~s) but shapeVersion is still ~p; bump "
+                    "shape of ~ts changed (~ts) but shapeVersion is still ~p; bump "
                     "shapeVersion: and add class migrateFromV~p:",
                     [ClassNameBin, join_fields(Fields), Version, Version]
                 )
@@ -390,7 +390,7 @@ added_only_finding(ClassNameBin, Version, Version, shape_change, FieldChanges) -
             Fields = lists:usort([field_name(FC) || FC <- FieldChanges]),
             Message = unicode:characters_to_binary(
                 io_lib:format(
-                    "~s shape gained ~s; shapeVersion unchanged — structural fallback "
+                    "~ts shape gained ~ts; shapeVersion unchanged — structural fallback "
                     "applies, nothing to do",
                     [ClassNameBin, join_fields(Fields)]
                 )
@@ -427,7 +427,7 @@ bumped_without_migration_finding(ClassNameBin, FromVersion, ToVersion, Migration
         false ->
             Message = unicode:characters_to_binary(
                 io_lib:format(
-                    "~s shapeVersion ~p -> ~p has no migrateFromV~p:; structural fallback applies",
+                    "~ts shapeVersion ~p -> ~p has no migrateFromV~p:; structural fallback applies",
                     [ClassNameBin, FromVersion, ToVersion, FromVersion]
                 )
             ),
@@ -453,7 +453,7 @@ bumped_without_migration_finding(_ClassNameBin, _FromVersion, _ToVersion, _Migra
 version_decreased_finding(ClassNameBin, FromVersion, ToVersion) when ToVersion < FromVersion ->
     Message = unicode:characters_to_binary(
         io_lib:format(
-            "~s shapeVersion decreased from ~p to ~p",
+            "~ts shapeVersion decreased from ~p to ~p",
             [ClassNameBin, FromVersion, ToVersion]
         )
     ),

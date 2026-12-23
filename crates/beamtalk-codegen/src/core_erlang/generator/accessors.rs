@@ -9,9 +9,7 @@
 //! **DDD Context:** Compilation — Code Generation
 
 use crate::core_erlang::class_meta;
-use crate::core_erlang::field_types::{
-    ComparisonKinds, FieldTypeFact, NUMERIC_TYPES, classify_fields,
-};
+use crate::core_erlang::field_types::{ComparisonKinds, FieldTypeFact, classify_fields};
 use crate::core_erlang::generator::CoreErlangGenerator;
 use crate::core_erlang::generator::{ClassContext, DirectCallTable, ReplContext, ValueTypeContext};
 use crate::core_erlang::util;
@@ -442,12 +440,12 @@ impl CoreErlangGenerator {
             .insert(source_name.to_string(), type_name.to_string());
     }
 
-    /// Whether `name` refers to a `:: Integer/Float/Number`-annotated
-    /// parameter of the current method.
-    pub(in crate::core_erlang) fn param_is_numeric(&self, name: &str) -> bool {
+    /// Whether `name` refers to a parameter of the current method annotated
+    /// with one of `types` (simple type names).
+    pub(in crate::core_erlang) fn param_is_one_of(&self, name: &str, types: &[&str]) -> bool {
         self.current_method_param_types
             .get(name)
-            .is_some_and(|ty| NUMERIC_TYPES.contains(&ty.as_str()))
+            .is_some_and(|ty| types.contains(&ty.as_str()))
     }
 
     /// The comparison kinds of `name` when it is a parameter declared with a
@@ -515,10 +513,12 @@ impl CoreErlangGenerator {
         self.current_class_field_types.get(name)
     }
 
-    /// `self.<field>` is arithmetic-bare when known numeric. A name with no
-    /// fact is guarded: the runtime guard is always correct (BT-3892).
-    pub(in crate::core_erlang) fn field_is_numeric(&self, name: &str) -> bool {
-        self.field_fact(name).is_some_and(FieldTypeFact::is_numeric)
+    /// Whether `self.<name>` is declared as one of `types`, so an operator on
+    /// it needs no guard. A name with no fact is guarded: the runtime guard is
+    /// always correct (BT-3892).
+    pub(in crate::core_erlang) fn field_is_one_of(&self, name: &str, types: &[&str]) -> bool {
+        self.field_fact(name)
+            .is_some_and(|fact| fact.is_one_of(types))
     }
 
     /// Returns whether stdlib mode is active.

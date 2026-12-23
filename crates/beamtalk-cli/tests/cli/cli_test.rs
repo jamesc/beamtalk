@@ -38,6 +38,10 @@ fn test_shows_warnings_on_stderr_bt_6934() {
          \x20\x20testWarns =>\n\
          \x20\x20\x20\x20Logger warning: \"a test warning\"\n\
          \x20\x20\x20\x20Logger info: \"a test info\"\n\
+         \x20\x20\x20\x20Logger enableDebug: WarnTest\n\
+         \x20\x20\x20\x20Logger debug: \"a trace\"\n\
+         \x20\x20\x20\x20Logger disableDebug: WarnTest\n\
+         \x20\x20\x20\x20Logger debug: \"after\"\n\
          \x20\x20\x20\x20Console errorLine: \"a test error line\"\n\
          \x20\x20\x20\x20self assert: 1 equals: 1\n",
     )
@@ -57,6 +61,10 @@ fn test_shows_warnings_on_stderr_bt_6934() {
             stderr.contains("[warning] a test warning"),
             "stderr:\n{stderr}"
         );
+        // BT-6954
+        assert!(stderr.contains("[debug] a trace"), "stderr:\n{stderr}");
+        assert_eq!(stderr.matches("[debug]").count(), 1, "stderr:\n{stderr}");
+        assert!(!stdout.contains("a trace"), "stdout:\n{stdout}");
         assert!(stderr.contains("a test error line"), "stderr:\n{stderr}");
         assert!(!stderr.contains("a test info"), "stderr:\n{stderr}");
         assert!(!stdout.contains("a test warning"), "stdout:\n{stdout}");
@@ -960,6 +968,33 @@ fn test_failure_keeps_non_ascii_text_bt_6945() {
                 "{args:?}: {output}"
             );
         }
+    }
+}
+
+/// BT-6945: a file that cannot be written fails the build with its path, also
+/// in a directory with a name outside Latin-1. The compile worker crashed on
+/// that path and the build waited for it for ever.
+#[cfg(unix)]
+#[test]
+fn build_error_names_a_file_in_a_non_latin1_directory_bt_6945() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("日本");
+    write_bt(
+        &project,
+        "src/Foo.bt",
+        "Object subclass: Foo\n\n  class a -> Integer => 1\n",
+    );
+    std::fs::write(
+        project.join("beamtalk.toml"),
+        "[package]\nname = \"jp\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    let beam = "_build/dev/ebin/bt@jp@foo.beam";
+    std::fs::create_dir_all(project.join(beam)).unwrap();
+    for output in outputs_in_two_locales(&project, &["build"]) {
+        // miette wraps long lines, so compare without white space.
+        let text: String = output.split_whitespace().collect();
+        assert!(text.contains(&format!("日本/{beam}:eisdir")), "{output}");
     }
 }
 
