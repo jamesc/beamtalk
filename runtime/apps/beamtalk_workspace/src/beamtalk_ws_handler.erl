@@ -961,7 +961,8 @@ Dispatch a protocol message after authentication.
 
 Every op is checked against the connection's access grant
 (`beamtalk_repl_ops:check_access/2`, BT-5727): the classes its `auth` message
-asked for, or all of them. Connections on the version-exempt `shutdown` admin
+asked for, or all of them. Ending its own session and stopping its own request need
+no class (`concerns_own_connection/3`). Connections on the version-exempt `shutdown` admin
 surface (BT-4327) may only issue the `shutdown` op — anything else is rejected and the
 connection closed, so the exemption grants no compilation or eval
 capability to a version-mismatched client.
@@ -991,7 +992,7 @@ handle_protocol(Data, SessionPid, State) ->
                 false ->
                     %% BT-5727: every op, table-routed or served here, is
                     %% checked against this connection's access grant.
-                    case beamtalk_repl_ops:check_access(Op, State#ws_state.grant) of
+                    case check_access(Op, Msg, State) of
                         ok ->
                             dispatch_protocol_op(Op, Msg, SessionPid, State);
                         {error, Refusal} ->
@@ -1004,6 +1005,30 @@ handle_protocol(Data, SessionPid, State) ->
             ErrorJson = beamtalk_repl_json:encode_unreadable_request(DecodeError),
             {[{text, ErrorJson}], State}
     end.
+
+check_access(Op, Msg, State) ->
+    case concerns_own_connection(Op, Msg, State) of
+        true -> ok;
+        false -> beamtalk_repl_ops:check_access(Op, State#ws_state.grant)
+    end.
+
+%% A `close` of this connection's own session, and an `interrupt` that names a
+%% request this connection has running, touch nobody else. A client that may only
+%% read still has to be able to leave, or its session lingers until the idle bound.
+concerns_own_connection(<<"close">>, Msg, _State) ->
+    beamtalk_repl_protocol:get_session(Msg) =:= undefined;
+concerns_own_connection(<<"interrupt">>, Msg, #ws_state{jobs = Jobs}) ->
+    Target = maps:get(<<"target">>, beamtalk_repl_protocol:get_params(Msg), undefined),
+    beamtalk_repl_protocol:get_session(Msg) =:= undefined andalso
+        Target =/= undefined andalso
+        lists:any(
+            fun({_MonRef, Job}) ->
+                Job =/= undefined andalso beamtalk_repl_protocol:get_id(Job) =:= Target
+            end,
+            maps:values(Jobs)
+        );
+concerns_own_connection(_Op, _Msg, _State) ->
+    false.
 
 dispatch_protocol_op(<<"eval">>, Msg, SessionPid, State) ->
     %% Streaming eval through the op layer (BT-5728):

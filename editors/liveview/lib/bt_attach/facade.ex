@@ -31,7 +31,8 @@ defmodule BtAttach.Facade do
   @type capability :: :read | :change | :save | :admin
 
   # The authorized op vocabulary and its capability class (ADR 0091 Decision 3/4).
-  # `eval`/`save`/`flush`/`reload` inject or run code (change);
+  # `eval`/`save`/`reload` inject or run code (change); `flush`, the mutating git
+  # ops and the direct source writes change files, the index or history (save);
   # the read ops trigger no user code; `kill` is admin. Every op here has an
   # `invoke/3` clause: there is no reserved vocabulary (BT-5206 removed
   # `rotate_cookie`, which belongs in the release tooling, not the editor).

@@ -1066,6 +1066,32 @@ read_only_connection_refuses_every_other_op_test_() ->
         ]
     ].
 
+%% A connection that may only read can still end its own session and stop its own
+%% running request, and nobody else's.
+read_only_connection_may_leave_and_stop_its_own_request_test_() ->
+    Job = make_msg(<<"browse-classes">>),
+    JobId = beamtalk_repl_protocol:get_id(Job),
+    State = (authed_state())#ws_state{
+        grant = [read],
+        session_pid = beamtalk_test_proc:dead_pid(),
+        jobs = #{self() => {make_ref(), Job}}
+    },
+    Refused = fun(Op, Params) ->
+        {Frames, _} = beamtalk_ws_handler:websocket_handle({text, op_json(Op, Params)}, State),
+        Text = iolist_to_binary(json:encode(first_text(Frames))),
+        binary:match(Text, <<"access, which this connection does not hold">>) =/= nomatch
+    end,
+    [
+        ?_assertNot(Refused(<<"close">>, #{})),
+        ?_assertNot(Refused(<<"interrupt">>, #{<<"target">> => JobId})),
+        ?_assert(Refused(<<"close">>, #{<<"session">> => <<"sess-2">>})),
+        ?_assert(Refused(<<"interrupt">>, #{})),
+        ?_assert(Refused(<<"interrupt">>, #{<<"target">> => <<"another">>})),
+        ?_assert(
+            Refused(<<"interrupt">>, #{<<"session">> => <<"sess-2">>, <<"target">> => JobId})
+        )
+    ].
+
 %% A connection with `change` and not `save` may edit the running system and is
 %% refused what writes files, the index or history (ADR 0169 Decision 3).
 change_without_save_refuses_ops_that_write_to_disk_test_() ->
