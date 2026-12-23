@@ -1162,7 +1162,8 @@ defmodule BtAttachWeb.NextLiveTest do
       Stub.put_bindings([{"c", term}])
       Stub.put_actors([row])
 
-      view = open(conn, "/next/objects/0.901.0")
+      view = open(conn, "/next")
+      render_patch(view, "/next/objects/0.901.0")
       assert_patch(view, "/next/objects/c")
       assert has_element?(view, "h1", "c")
     end
