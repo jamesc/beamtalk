@@ -540,7 +540,7 @@ save_method(Class, Selector, Source, Side, Params) ->
                     {value,
                         beamtalk_repl_ops:with_warnings(
                             case Version of
-                                unknown -> Saved;
+                                _ when is_atom(Version) -> Saved;
                                 _ -> Saved#{<<"version">> => Version}
                             end,
                             Warnings
@@ -560,7 +560,7 @@ save_method(Class, Selector, Source, Side, Params) ->
     binary() | any, binary(), binary(), instance | class, fun(
         () -> {ok, binary()} | {error, term()}
     )
-) -> {ok, binary(), binary() | unknown} | {error, term()}.
+) -> {ok, binary(), binary() | unknown | unreadable} | {error, term()}.
 save_from_version(BaseVersion, Class, Selector, Side, Save) ->
     beamtalk_repl_loader_support:edit_module_classes(
         [Class],
@@ -569,6 +569,8 @@ save_from_version(BaseVersion, Class, Selector, Side, Save) ->
                 %% The check that was asked for cannot be made.
                 unknown when BaseVersion =/= any ->
                     {error, beamtalk_repl_errors:class_not_found(Class, repl)};
+                unreadable when BaseVersion =/= any ->
+                    {error, version_unreadable_error(Class, Selector)};
                 Current when BaseVersion =:= any; Current =:= BaseVersion ->
                     case Save() of
                         {ok, ClassName} ->
@@ -582,6 +584,15 @@ save_from_version(BaseVersion, Class, Selector, Side, Save) ->
             end
         end,
         fun(Busy) -> {error, Busy} end
+    ).
+
+-spec version_unreadable_error(binary(), binary()) -> #beamtalk_error{}.
+version_unreadable_error(Class, Selector) ->
+    beamtalk_repl_errors:make(
+        version_unreadable,
+        'Workspace',
+        <<"Could not tell whether ", Class/binary, ">>", Selector/binary, " has changed">>,
+        <<"Nothing was saved. Try again; if it stays, look at the source of the protocol.">>
     ).
 
 -spec stale_edit_error(binary(), binary()) -> #beamtalk_error{}.
