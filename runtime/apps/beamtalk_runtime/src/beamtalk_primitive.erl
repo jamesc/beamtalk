@@ -549,7 +549,10 @@ text if it has at most `Max` bytes, else a longer text with the same first `Max`
 bytes, which the caller has to cut. A collection renders no more elements once
 `Max` is spent, so the caller's length cap bounds the work too (BT-6818).
 
-A class's own `printString` runs in full; it does not know the limit.
+A class's own `printString` runs in full; it does not know the limit, except
+`Result`'s and `Bag`'s, which are handed it. The keys of a Dictionary are the
+other exception to the bound: they decide its order, so every key is rendered,
+each up to the whole of `Max`, and keys nested in keys multiply that work.
 """.
 -spec print_string(term(), beamtalk_list_shape:limit()) -> binary().
 print_string(X, _Max) when is_integer(X) -> erlang:integer_to_binary(X);
