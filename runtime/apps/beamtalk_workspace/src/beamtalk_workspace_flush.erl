@@ -349,6 +349,9 @@ Parse conflict: the edits would give a file that compiled a syntax error.
 Surfaced as `reason: "result_does_not_parse"`, with the file and the parser's
 message (BT-6940).
 
+Rename conflict: the file has both the old and the new name of a renamed method.
+Surfaced as `reason: "renamed_method_exists"` (BT-6910).
+
 A whole-flush Phase A failure (any single file's preparation produced a
 conflict) aborts *all* file writes: no tmp file is renamed, no entry is
 marked flushed. A Phase B failure leaves a mixed state — files renamed before
@@ -405,7 +408,7 @@ the newest edit of each method or class is listed, and only those the filter pic
 -ifdef(TEST).
 -export([
     announce_flush_completed/2,
-    complete_flush/5,
+    complete_flush/6,
     delete_staging_path/3,
     entry_tier/1,
     filter_shadowed_by_survivor/2,
@@ -1359,7 +1362,12 @@ phase_b_loop([], Shadowed, Committed, Failed, Skipped, RenameExpectedFiles) ->
     AppliedShadowed = filter_shadowed_by_survivor(Shadowed, SurvivorKeys),
     EntriesToMark = FullyCommitted ++ AppliedShadowed,
     Seqs = lists:usort([beamtalk_workspace_changelog:entry_seq(E) || E <- EntriesToMark]),
-    {ok, Summary} = complete_flush(Files, lists:reverse(Committed), Failed, Seqs, Skipped),
+    Written = beamtalk_workspace_flush_rename:written_files(
+        CommittedEntries -- FullyCommitted, Files
+    ),
+    {ok, Summary} = complete_flush(
+        Files, lists:reverse(Committed), Failed, Seqs, Written, Skipped
+    ),
     {ok, Summary, Seqs};
 phase_b_loop([P | Rest], Shadowed, Committed, Failed, Skipped, RenameExpectedFiles) ->
     case commit(P) of
@@ -1479,7 +1487,7 @@ emit a `'class-def'` ChangeLog entry (see its own doc) so this never creates
 a fresh pending entry for a subsequent flush to trip over, and it does not
 touch the ChangeLog at all — this call runs inside `phase_b_loop/6`'s
 per-item recursion, right after each successful `commit/1` (so BEFORE
-`complete_flush/5`, which only runs once every `#prepared{}` has been
+`complete_flush/6`, which only runs once every `#prepared{}` has been
 processed), but since it never touches the ChangeLog either way, nothing
 here can race `mark_flushed/1` regardless of that ordering.
 """.
@@ -1567,9 +1575,15 @@ filter_shadowed_by_survivor(Shadowed, SurvivorKeys) ->
 %% already been renamed at this point — we never return a hard `{error, _}`
 %% here because on-disk state has moved forward and the caller still needs
 %% to see which files were written.
--spec complete_flush([binary()], [#prepared{}], [map()], [non_neg_integer()], [map()]) ->
-    {ok, map()}.
-complete_flush(Files, Renamed, Failed, Seqs, Skipped) ->
+-spec complete_flush(
+    [binary()],
+    [#prepared{}],
+    [map()],
+    [non_neg_integer()],
+    #{non_neg_integer() => [binary()]},
+    [map()]
+) -> {ok, map()}.
+complete_flush(Files, Renamed, Failed, Seqs, Written, Skipped) ->
     %% ADR 0082 Phase 3: broadcast flush completion so LSP clients
     %% can emit `workspace/applyEdit` for each touched file. Fire BEFORE
     %% `mark_flushed/1` so editor refresh fires reliably in the mixed-success
@@ -1595,7 +1609,7 @@ complete_flush(Files, Renamed, Failed, Seqs, Skipped) ->
     %% the failure as a conflict-shaped entry on the summary instead.
     MarkResult =
         try
-            beamtalk_workspace_changelog:mark_flushed(Seqs)
+            beamtalk_workspace_changelog:mark_flushed(Seqs, Written)
         catch
             exit:ExitReason -> {error, {changelog_unreachable, ExitReason}}
         end,
@@ -1693,7 +1707,7 @@ file_kind_map(#prepared{file = File, entries = [Entry | _], old_file = OldFile})
 
 -doc """
 `Flushed`/`newClasses`/`removedClasses` are counted over `Seqs` — the seqs
-`complete_flush/5` actually asked `mark_flushed/1` to mark, i.e. exactly
+`complete_flush/6` actually asked `mark_flushed/1` to mark, i.e. exactly
 the entries `phase_b_loop/6` decided are fully committed — rather than
 naively flattening `Committed`'s `.entries` fields. For every existing
 single-file kind these two sets always coincide (each entry belongs to

@@ -56,7 +56,10 @@
     %% taken from that method started. A `'rename-method'` flush finds the site
     %% through it, so an edit elsewhere in the file does not move the site away.
     %% Absent for a `'rename-class'` site.
-    method => site_method()
+    method => site_method(),
+    %% BT-6910: a flush wrote this site and then failed on another file of the same
+    %% `'rename-method'` entry. The next flush leaves it alone.
+    written => true
 }.
 
 -type site_method() :: #{

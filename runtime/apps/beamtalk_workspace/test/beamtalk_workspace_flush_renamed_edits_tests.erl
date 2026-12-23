@@ -38,6 +38,9 @@ renamed_edits_test_() ->
             fun undo_of_the_rename_is_refused/1,
             fun older_version_is_not_written/1,
             fun retry_of_a_written_rename/1,
+            fun flush_after_one_file_failed/1,
+            fun flush_after_marking_failed/1,
+            fun rename_onto_a_removed_method/1,
             fun edits_and_a_class_rename/1
         ]}}.
 
@@ -329,6 +332,101 @@ retry_of_a_written_rename(Ctx) ->
             accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
         ?assertEqual({ok, Renamed}, file:read_file(Path))
     end}.
+
+%% One file of the rename was written and the other was not. The next flush writes
+%% only the other one: in the first, `aa` is a new method by now.
+flush_after_one_file_failed(#{project := Project} = Ctx) ->
+    [
+        {lists:flatten(io_lib:format("~p ~p", [Side, Case])), fun() ->
+            {Class, Path} = start(Ctx, Side),
+            Sub = "Sub" ++ Class,
+            SubPath = filename:join(Project, Sub ++ ".bt"),
+            SubText = fun(Methods) ->
+                binary:replace(text(Sub, Side, Methods), <<"Value">>, list_to_binary(Class))
+            end,
+            load(SubPath, SubText([{"aa", "2"}])),
+            step(Class, Side, {rename, aa, bbb}, 0),
+            {Methods, SubMethods} =
+                case Case of
+                    edits ->
+                        step(Class, Side, {save, aa}, 5),
+                        step(Sub, Side, {save, bbb}, 6),
+                        {[{"bbb", "1"}, {"sum", caller(Side, "bbb")}, {"aa", "5"}], [{"bbb", "6"}]};
+                    second_rename ->
+                        step(Class, Side, {rename, bbb, cc}, 0),
+                        {[{"cc", "1"}, {"sum", caller(Side, "cc")}], [{"cc", "2"}]}
+                end,
+            {ok, #{files := [_], conflicts := [#{reason := <<"rename_failed">>}]}} =
+                with_failing(beamtalk_workspace_staging, commit, SubPath, fun() ->
+                    beamtalk_workspace_flush:flush_including_destructive()
+                end),
+            ?assertEqual({ok, text(Class, Side, Methods)}, file:read_file(Path)),
+            ?assertEqual({ok, SubText([{"aa", "2"}])}, file:read_file(SubPath)),
+            #{conflicts := [], skipped := []} =
+                accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+            ?assertEqual({ok, text(Class, Side, Methods)}, file:read_file(Path)),
+            ?assertEqual({ok, SubText(SubMethods)}, file:read_file(SubPath)),
+            ?assertEqual([], beamtalk_workspace_changelog:active_entries())
+        end}
+     || Side <- [instance, class], Case <- [edits, second_rename]
+    ].
+
+%% The file was written, but the ChangeLog could not record it. The next flush must
+%% not rename the new `aa` as well.
+flush_after_marking_failed(Ctx) ->
+    {"marking failed", fun() ->
+        {Class, Path} = start(Ctx, instance),
+        step(Class, instance, {rename, aa, bbb}, 0),
+        step(Class, instance, {save, aa}, 5),
+        {ok, #{conflicts := [#{reason := <<"flush_marker_failed">>}]}} =
+            with_failing(beamtalk_workspace_changelog_log, rewrite_log, any, fun() ->
+                beamtalk_workspace_flush:flush_including_destructive()
+            end),
+        Written = text(Class, instance, [{"bbb", "1"}, {"sum", "self bbb + 1"}, {"aa", "5"}]),
+        ?assertEqual({ok, Written}, file:read_file(Path)),
+        #{conflicts := [#{reason := <<"renamed_method_exists">>}]} =
+            accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+        ?assertEqual({ok, Written}, file:read_file(Path))
+    end}.
+
+%% `bbb` is removed and `aa` takes its name. Writing only the rename would give the
+%% file two methods `bbb`.
+rename_onto_a_removed_method(Ctx) ->
+    [
+        {atom_to_list(Side), fun() ->
+            #{project := Project, unique := U} = Ctx,
+            Class = "Onto" ++ U ++ atom_to_list(Side),
+            Path = filename:join(Project, Class ++ ".bt"),
+            Before = text(Class, Side, [{"aa", "1"}, {"bbb", "2"}]),
+            load(Path, Before),
+            step(Class, Side, {remove, bbb}, 0),
+            step(Class, Side, {rename, aa, bbb}, 0),
+            {ok, #{flushed := 0, conflicts := [#{reason := <<"renamed_method_exists">>}]}} =
+                beamtalk_workspace_flush:flush('rename-method', true),
+            ?assertEqual({ok, Before}, file:read_file(Path)),
+            ok = in_two_steps(),
+            %% Removing the last method leaves the blank line above it.
+            Renamed = text(Class, Side, [{"bbb", "1"}]),
+            ?assertEqual({ok, <<Renamed/binary, "\n">>}, file:read_file(Path))
+        end}
+     || Side <- [instance, class]
+    ].
+
+%% Run `Fun` while `Module:Function/2` fails, for the path given as its second
+%% argument or for `any`.
+with_failing(Module, Function, Target, Fun) ->
+    ok = meck:new(Module, [passthrough]),
+    try
+        ok = meck:expect(Module, Function, fun(A, B) ->
+            case Target =:= any orelse iolist_to_binary(B) =:= iolist_to_binary(Target) of
+                true -> {error, enospc};
+                false -> meck:passthrough([A, B])
+            end
+        end),
+        Fun()
+    after
+        meck:unload(Module)
+    end.
 
 %%====================================================================
 %% Class renames

@@ -936,12 +936,12 @@ mark_flushed_failure_is_reported(#{proj_dir := ProjDir, pid := Pid}) ->
         )
     ),
     %% Simulate a marker failure by routing through the exported
-    %% complete_flush/5 helper with seqs that the (live) ChangeLog server
+    %% complete_flush/6 helper with seqs that the (live) ChangeLog server
     %% cannot mark — pass a manually-crafted scenario by killing the
     %% ChangeLog gen_server before calling mark_flushed.
     beamtalk_test_proc:shutdown(Pid),
     %% Without a live ChangeLog server, mark_flushed/1 errors via the
-    %% gen_server:call mechanism. complete_flush/5 must wrap that into the
+    %% gen_server:call mechanism. complete_flush/6 must wrap that into the
     %% summary as a flush_marker_failed conflict.
     Files = [list_to_binary(File)],
     Renamed = [],
@@ -949,12 +949,12 @@ mark_flushed_failure_is_reported(#{proj_dir := ProjDir, pid := Pid}) ->
     Seqs = [1],
     Skipped = [],
     %% Trap exits so the failed gen_server:call does not nuke this test
-    %% process — complete_flush/5 should catch the exit and turn it into
+    %% process — complete_flush/6 should catch the exit and turn it into
     %% the marker conflict.
     process_flag(trap_exit, true),
     Result =
         try
-            beamtalk_workspace_flush:complete_flush(Files, Renamed, Failed, Seqs, Skipped)
+            beamtalk_workspace_flush:complete_flush(Files, Renamed, Failed, Seqs, #{}, Skipped)
         catch
             exit:_ -> caller_did_not_handle
         end,

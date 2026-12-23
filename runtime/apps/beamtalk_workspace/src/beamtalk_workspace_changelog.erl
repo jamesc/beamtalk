@@ -56,7 +56,7 @@ Each `changes.jsonl` line is a JSON object with these fields (ADR 0082,
 | `old_class`            | string \| null                                              | ADR 0114: `"rename-class"`-only — the pre-rename class name |
 | `old_selector`         | string \| null                                              | ADR 0114: `"rename-method"`-only — the pre-rename selector (`selector` holds the new one) |
 | `old_path`/`new_path`  | string \| null                                              | ADR 0114: `"rename-class"`-only — the file path before/after a rename that also moves the backing file; null for a dynamic class |
-| `sites`                | `[{sourceFile,span,source_ref,prev_source_ref}\|null,...] \| null` | ADR 0114: `"rename-class"`/`"rename-method"`-only — `sites[0]` is the definition/declaration site (`null` only for a dynamic class with no backing file), `sites[1..]` are every other rewritten reference. A `"rename-method"` site also has `method` (`{class,selector,side,start}`): the method that holds it and where that method started (BT-6910) |
+| `sites`                | `[{sourceFile,span,source_ref,prev_source_ref}\|null,...] \| null` | ADR 0114: `"rename-class"`/`"rename-method"`-only — `sites[0]` is the definition/declaration site (`null` only for a dynamic class with no backing file), `sites[1..]` are every other rewritten reference. A `"rename-method"` site also has `method` (`{class,selector,side,start}`): the method that holds it and where that method started; `written` is true once a flush that then failed on another file wrote it (BT-6910) |
 | `candidate_sites`      | `[{sourceFile,span},...] \| null`                           | ADR 0114: `"rename-method"`-only — reported, never auto-rewritten senders; no `source_ref`/`prev_source_ref` since nothing here is ever spliced |
 | `after_rename`         | integer \| null                                             | BT-6910: the `seq` of the `"rename-method"` entry this method edit was made after, when that rename was pending and had changed the method; `span`/`prev_source_ref` then refer to the renamed file |
 | `intent`               | `"durable"`\|`"ephemeral"`                                  | |
@@ -107,6 +107,8 @@ release nodes do not start a workspace, so this code is a no-op there.
     current_source/1,
     pending_new_class_source/1,
     mark_flushed/1,
+    mark_flushed/2,
+    entry_open_sites/1,
     retire_entries/1,
     retire_new_class_or_append/2,
     retire_added_method_or_append/1,
@@ -414,10 +416,22 @@ the log is a successful no-op (defensive callers can pass the full pending set
 without checking emptiness first).
 """.
 -spec mark_flushed([non_neg_integer()]) -> ok | {error, term()}.
-mark_flushed([]) ->
+mark_flushed(Seqs) ->
+    mark_flushed(Seqs, #{}).
+
+-doc """
+`mark_flushed/1`, and record for each `'rename-method'` entry in `Written` the files
+that already hold the rename although writing another of its files failed
+(BT-6910). That entry stays pending, and `entry_open_sites/1` no longer has the
+sites in those files. Whether a file is done cannot be told from its text: a new
+method may have the old selector again.
+""".
+-spec mark_flushed([non_neg_integer()], #{non_neg_integer() => [binary()]}) ->
+    ok | {error, term()}.
+mark_flushed([], Written) when map_size(Written) =:= 0 ->
     ok;
-mark_flushed(Seqs) when is_list(Seqs) ->
-    gen_server:call(?MODULE, {mark_flushed, Seqs}).
+mark_flushed(Seqs, Written) when is_list(Seqs), is_map(Written) ->
+    gen_server:call(?MODULE, {mark_flushed, Seqs, Written}).
 
 -doc """
 Retire the entries with the given sequence numbers without writing anything to
@@ -1208,6 +1222,13 @@ definition/declaration site; a bare `undefined` element (rather than a
 -spec entry_sites(entry()) -> [site() | undefined] | undefined.
 entry_sites(#entry{sites = V}) -> V.
 
+-doc "The sites of a rename that a flush still has to write (see `mark_flushed/2`).".
+-spec entry_open_sites(entry()) -> [site()].
+entry_open_sites(#entry{sites = undefined}) ->
+    [];
+entry_open_sites(#entry{sites = Sites}) ->
+    [S || S <- Sites, S =/= undefined, not is_map_key(written, S)].
+
 -ifdef(TEST).
 -doc """
 The reported-but-never-rewritten candidate sender list for a
@@ -1387,11 +1408,11 @@ handle_call({retire_added_method_or_append, Input}, _From, State) ->
     retire_or_append(pending_target_seqs(Target), Input, State);
 handle_call(epoch, _From, State) ->
     {reply, State#state.epoch, State};
-handle_call({mark_flushed, Seqs}, _From, State) ->
-    Reply = do_mark_flushed(Seqs, false, State),
+handle_call({mark_flushed, Seqs, Written}, _From, State) ->
+    Reply = do_mark_flushed(Seqs, Written, false, State),
     {reply, Reply, State#state{rotation_stuck = false}};
 handle_call({retire_entries, Seqs}, _From, State) ->
-    Reply = do_mark_flushed(Seqs, true, State),
+    Reply = do_mark_flushed(Seqs, #{}, true, State),
     {reply, Reply, State#state{rotation_stuck = false}};
 handle_call(get_sources_dir, _From, State) ->
     case State#state.changes_dir of
@@ -1516,7 +1537,7 @@ normalize_append_input(Input) ->
 retire_or_append([], Input, State) ->
     append_removal(Input, State);
 retire_or_append(Seqs, Input, State) ->
-    case do_mark_flushed(Seqs, true, State) of
+    case do_mark_flushed(Seqs, #{}, true, State) of
         ok ->
             {reply, {ok, cancelled}, State#state{rotation_stuck = false}};
         {error, Reason} ->
@@ -1565,15 +1586,17 @@ pending_new_class_seqs(ClassNameBin) ->
 %% in-memory ETS still showing entries as flushed while disk does not. To avoid
 %% diverging the live view from disk, we only flip the ETS flag *after* the
 %% log rewrite returns ok.
--spec do_mark_flushed([non_neg_integer()], boolean(), #state{}) -> ok | {error, term()}.
-do_mark_flushed(Seqs, Cancelled, State) ->
+-spec do_mark_flushed(
+    [non_neg_integer()], #{non_neg_integer() => [binary()]}, boolean(), #state{}
+) -> ok | {error, term()}.
+do_mark_flushed(Seqs, Written, Cancelled, State) ->
     SeqSet = sets:from_list(Seqs, [{version, 2}]),
     All = entries(),
     Updated = lists:map(
         fun(E) ->
             case sets:is_element(E#entry.seq, SeqSet) of
                 true -> E#entry{flushed = true, cancelled = Cancelled orelse E#entry.cancelled};
-                false -> E
+                false -> written_sites(E, maps:get(E#entry.seq, Written, []))
             end
         end,
         All
@@ -1585,6 +1608,25 @@ do_mark_flushed(Seqs, Cancelled, State) ->
         {error, _} = Err ->
             Err
     end.
+
+-spec written_sites(entry(), [binary()]) -> entry().
+written_sites(Entry, []) ->
+    Entry;
+written_sites(#entry{sites = Sites} = Entry, Files) ->
+    Entry#entry{
+        sites = [
+            case S of
+                #{source_file := F} ->
+                    case lists:member(F, Files) of
+                        true -> S#{written => true};
+                        false -> S
+                    end;
+                undefined ->
+                    undefined
+            end
+         || S <- Sites
+        ]
+    }.
 
 %%% ----------------------------------------------------------------------------
 %%% Bounded ring + archive rotation

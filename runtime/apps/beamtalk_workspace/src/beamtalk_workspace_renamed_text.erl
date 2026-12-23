@@ -114,12 +114,10 @@ renames_in(File, Entries) ->
 sites_in(File, Rename) ->
     [S || #{source_file := F} = S <- sites(Rename), F =:= File].
 
--spec sites(entry()) -> [beamtalk_workspace_changelog:site() | undefined].
+%% Without the files that already hold the rename.
+-spec sites(entry()) -> [beamtalk_workspace_changelog:site()].
 sites(Rename) ->
-    case ?LOG:entry_sites(Rename) of
-        undefined -> [];
-        Sites -> Sites
-    end.
+    ?LOG:entry_open_sites(Rename).
 
 %% Whether `apply_entries/3` can apply `Entry` as an edit of one method or class header.
 -spec is_edit(entry()) -> boolean().
@@ -249,6 +247,8 @@ apply_method_sites(File, Text, Rename, #{start := Start} = Method, Sites) ->
                 Applied ->
                     Applied
             end;
+        both_defined ->
+            {conflict, both_defined(File, Rename)};
         {error, Reason, _Message} when
             Reason =:= selector_not_found; Reason =:= class_not_found; Reason =:= ambiguous
         ->
@@ -257,27 +257,53 @@ apply_method_sites(File, Text, Rename, #{start := Start} = Method, Sites) ->
             {error, ?SUPPORT:compiler_error(File, Reason, Message)}
     end.
 
-%% Where the method starts in `Text`. A flush that is tried again after it failed
-%% halfway finds the definition under its new name already.
+%% Where the method starts in `Text`. A renamed method (the definition, or an override
+%% of it: they are renamed together) can have its new name already,
+%% when a flush wrote the file and could not record it. With both names there, one of
+%% them belongs to another method: which one cannot be told, and writing the rename
+%% would give two methods one name.
 -spec method_start(binary(), entry(), beamtalk_workspace_changelog:site_method()) ->
-    {ok, non_neg_integer()} | {error, atom(), binary()}.
+    {ok, non_neg_integer()} | both_defined | {error, atom(), binary()}.
 method_start(Text, Rename, #{class := Class, selector := Selector, side := Side}) ->
-    Old = ?LOG:entry_old_selector(Rename),
-    case beamtalk_compiler:resolve_method_span(Text, Class, Selector, Side) of
-        {ok, #{start := Start}, _} ->
-            {ok, Start};
-        {error, selector_not_found, _} when Selector =:= Old ->
-            case
-                beamtalk_compiler:resolve_method_span(
-                    Text, Class, ?LOG:entry_selector(Rename), Side
-                )
-            of
-                {ok, #{start := Start}, _} -> {ok, Start};
-                {error, _, _} = Err -> Err
+    Found = start_of(Text, Class, Selector, Side),
+    case {?LOG:entry_old_selector(Rename), ?LOG:entry_side(Rename)} of
+        {Selector, Side} ->
+            case {Found, start_of(Text, Class, ?LOG:entry_selector(Rename), Side)} of
+                {{ok, _}, {ok, _}} -> both_defined;
+                {{error, selector_not_found, _}, Renamed} -> Renamed;
+                {_, {error, selector_not_found, _}} -> Found;
+                {_, Failed} -> Failed
             end;
-        {error, _, _} = Err ->
-            Err
+        _ ->
+            Found
     end.
+
+-spec start_of(binary(), binary(), binary(), side()) ->
+    {ok, non_neg_integer()} | {error, atom(), binary()}.
+start_of(Text, Class, Selector, Side) ->
+    case beamtalk_compiler:resolve_method_span(Text, Class, Selector, Side) of
+        {ok, #{start := Start}, _} -> {ok, Start};
+        {error, _, _} = Err -> Err
+    end.
+
+-spec both_defined(binary(), entry()) -> map().
+both_defined(File, Rename) ->
+    Old = ?LOG:entry_old_selector(Rename),
+    New = ?LOG:entry_selector(Rename),
+    ?SUPPORT:conflict_map(
+        File,
+        <<"renamed_method_exists">>,
+        [Rename],
+        <<
+            "The file already has a method ",
+            New/binary,
+            " next to ",
+            Old/binary,
+            ", so the rename would give two methods one name. Flush a pending removal of ",
+            New/binary,
+            " first, or edit the file by hand"
+        >>
+    ).
 
 -spec move_site(beamtalk_workspace_changelog:site(), integer()) ->
     beamtalk_workspace_changelog:site().

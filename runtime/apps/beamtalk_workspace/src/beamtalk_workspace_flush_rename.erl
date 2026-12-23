@@ -23,6 +23,7 @@ engine in `beamtalk_workspace_flush_sites`.
     check_no_rename_method_file_collisions/3,
     phase_a_rename_methods/2,
     split_edits_after_renames/2,
+    written_files/2,
     phase_a_renames/1,
     rename_entry_all_files/1,
     rename_expected_files_map/1,
@@ -838,10 +839,23 @@ rename_method_entry_all_files(Entry) ->
 
 -spec entry_confirmed_sites(term()) -> [beamtalk_workspace_changelog:site()].
 entry_confirmed_sites(Entry) ->
-    case beamtalk_workspace_changelog:entry_sites(Entry) of
-        undefined -> [];
-        Sites -> Sites
-    end.
+    beamtalk_workspace_changelog:entry_open_sites(Entry).
+
+-doc """
+For the method renames among `Entries`, which `Files` were just written but whose
+other files were not: the files each of them no longer has to write
+(`beamtalk_workspace_changelog:mark_flushed/2`).
+""".
+-spec written_files([term()], [binary()]) -> #{non_neg_integer() => [binary()]}.
+written_files(Entries, Files) ->
+    maps:from_list([
+        {beamtalk_workspace_changelog:entry_seq(E), [
+            F
+         || F <- rename_method_entry_all_files(E), lists:member(F, Files)
+        ]}
+     || E <- Entries,
+        beamtalk_workspace_kinds:rename(beamtalk_workspace_changelog:entry_kind(E)) =:= method
+    ]).
 
 -doc """
 Per-entry expected file set for a `'rename-method'` entry: every file that
@@ -944,23 +958,21 @@ left. A `'rename-method'` entry has no file-move component, so every file is an
 ordinary in-place write; abort-with-cleanup on the first conflict or hard error
 exactly like `phase_a_loop/3`/`phase_a_renames_loop/3` do for their own groups.
 
-Files with edits come last. When writing stops halfway, the files written so far
-then hold only renamed text, which the next flush recognises as done.
+When writing stops halfway, the ChangeLog records which files are done
+(`written_files/2`), so the next flush goes on with the others.
 """.
 -spec phase_a_rename_methods([term()], [term()]) ->
     {ok, [#prepared{}]} | {error, #beamtalk_error{}} | {conflict, [map()]}.
 phase_a_rename_methods(RenameMethodEntries, Edits) ->
-    Groups = [
-        {[E || E <- Edits, beamtalk_workspace_changelog:entry_source_file(E) =:= File], File}
-     || File <- lists:usort(
-            lists:flatmap(fun rename_method_entry_all_files/1, RenameMethodEntries)
-        )
-    ],
-    {NoEdits, WithEdits} = lists:partition(fun({FileEdits, _}) -> FileEdits =:= [] end, Groups),
     phase_a_rename_methods_loop(
         [
-            {File, beamtalk_workspace_renamed_text:renames_in(File, RenameMethodEntries), FileEdits}
-         || {FileEdits, File} <- NoEdits ++ WithEdits
+            {File, beamtalk_workspace_renamed_text:renames_in(File, RenameMethodEntries), [
+                E
+             || E <- Edits, beamtalk_workspace_changelog:entry_source_file(E) =:= File
+            ]}
+         || File <- lists:usort(
+                lists:flatmap(fun rename_method_entry_all_files/1, RenameMethodEntries)
+            )
         ],
         [],
         []

@@ -204,14 +204,20 @@ site_to_json(
         <<"span">> => span_to_json(Span),
         <<"source_ref">> => null_or(SourceRef),
         <<"prev_source_ref">> => null_or(PrevRef),
-        <<"method">> => site_method_to_json(maps:get(method, Site, undefined))
+        <<"method">> => site_method_to_json(maps:get(method, Site, undefined)),
+        <<"written">> => maps:get(written, Site, false)
     }.
 
 -spec site_from_json(map() | null) -> site() | undefined.
 site_from_json(null) ->
     undefined;
 site_from_json(Map) when is_map(Map) ->
-    Site = #{
+    Written =
+        case maps:get(<<"written">>, Map, false) of
+            true -> #{written => true};
+            _ -> #{}
+        end,
+    Site = Written#{
         source_file => from_null(maps:get(<<"sourceFile">>, Map, null)),
         span => span_from_json(maps:get(<<"span">>, Map, null)),
         source_ref => from_null(maps:get(<<"source_ref">>, Map, null)),

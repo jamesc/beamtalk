@@ -77,6 +77,7 @@ changelog_test_() ->
         %% ADR 0114: rename-class / rename-method schema
         fun rename_class_json_round_trip/1,
         fun rename_method_json_round_trip/1,
+        fun written_sites_survive_a_restart/1,
         fun rename_method_decode_drops_malformed_candidate_site/1,
         fun rename_class_entry_accessors_expose_fields/1,
         fun rename_method_entry_accessors_expose_fields/1,
@@ -861,6 +862,23 @@ rename_method_json_round_trip(_Ctx) ->
         ?_assertEqual(instance, beamtalk_workspace_changelog:entry_side(Decoded)),
         ?_assertEqual(2, length(beamtalk_workspace_changelog:entry_sites(Decoded))),
         ?_assertEqual(1, length(beamtalk_workspace_changelog:entry_candidate_sites(Decoded)))
+    ].
+
+%% BT-6910: a flush wrote one file of the rename and failed on the other. The entry
+%% stays pending with only the other site left, also in the log on disk.
+written_sites_survive_a_restart(_Ctx) ->
+    {ok, Seq} = beamtalk_workspace_changelog:append(rename_method_input()),
+    [Entry] = beamtalk_workspace_changelog:entries(),
+    [#{source_file := File}, Other] = beamtalk_workspace_changelog:entry_open_sites(Entry),
+    ok = beamtalk_workspace_changelog:mark_flushed([], #{Seq => [File]}),
+    [Pending] = beamtalk_workspace_changelog:active_entries(),
+    Decoded = beamtalk_workspace_changelog_codec:entry_from_json(
+        beamtalk_workspace_changelog_codec:entry_to_json(Pending)
+    ),
+    [
+        ?_assertEqual([Other], beamtalk_workspace_changelog:entry_open_sites(Pending)),
+        ?_assertEqual([Other], beamtalk_workspace_changelog:entry_open_sites(Decoded)),
+        ?_assertEqual(2, length(beamtalk_workspace_changelog:entry_sites(Decoded)))
     ].
 
 %% Three distinct malformed `candidate_sites` shapes (missing `span`,

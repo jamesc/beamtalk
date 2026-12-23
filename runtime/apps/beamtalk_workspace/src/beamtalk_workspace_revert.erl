@@ -574,7 +574,7 @@ retire_reverted_remove_class_entry(ClassNameBin, Entry) ->
 %% `Retire`, and answer the class object. A ChangeLog write failure here must
 %% never surface as a raw crash (or, worse, leave the entries silently pending
 %% although their effect has been undone). Mirrors
-%% `beamtalk_workspace_flush:complete_flush/5`'s handling of `mark_flushed/1`:
+%% `beamtalk_workspace_flush:complete_flush/6`'s handling of `mark_flushed/1`:
 %% catch a `gen_server` exit (unreachable/timeout) as well as an explicit
 %% `{error, _}`, and raise a structured error either way. `Failure` completes
 %% the message `revert: <class>...`.
