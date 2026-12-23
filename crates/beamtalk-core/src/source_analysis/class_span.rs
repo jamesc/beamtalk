@@ -150,6 +150,47 @@ pub fn resolve_class_span(
     (result, diagnostics)
 }
 
+/// Where a new method of `class` (a class or a protocol) goes in `source`: the
+/// byte offset of the line after the last line of its body.
+///
+/// Whatever follows the body, such as a type alias or a `Class >> selector`
+/// definition, ends it for the parser, so a method written further down is not
+/// part of the class and the file no longer parses (BT-6940). Indented comment
+/// lines directly below the last member belong to the body.
+///
+/// The offset is the end of the source when the body's last line has no newline.
+pub fn resolve_method_insertion(
+    source: &str,
+    class: &str,
+) -> (Result<u32, ClassSpanResolveError>, Vec<Diagnostic>) {
+    let (module, diagnostics) = parse(lex_with_eof(source));
+    let protocol = module
+        .protocols
+        .iter()
+        .find(|protocol| protocol.name.name.as_str() == class);
+    let body = match protocol {
+        Some(protocol) => Ok(protocol.span),
+        None => find_class_def(&module, class).map(|class_def| class_def.span),
+    };
+    let insertion = body.map(|span| {
+        let mut end = extend_to_line_end(source, span.end());
+        loop {
+            let line = source[end as usize..].split_inclusive('\n').next();
+            match line {
+                Some(line) if is_indented_comment(line) => end = extend_to_line_end(source, end),
+                _ => break end,
+            }
+        }
+    });
+    (insertion, diagnostics)
+}
+
+/// A `///` line documents the definition after it, so it is not part of the body.
+fn is_indented_comment(line: &str) -> bool {
+    let text = line.trim_start();
+    line.starts_with([' ', '\t']) && text.starts_with("//") && !text.starts_with("///")
+}
+
 /// For every `state:`/`field:` declaration of `class` in `source`, its field
 /// name and whether it carries a default value (ADR 0082 extension).
 ///
@@ -363,6 +404,58 @@ mod tests {
             result,
             Err(ClassSpanResolveError::ClassNotFound {
                 class: "Missing".to_string()
+            })
+        );
+    }
+
+    // --- resolve_method_insertion tests (BT-6940) ---
+
+    /// `|` marks the expected offset.
+    #[track_caller]
+    fn assert_insertion(name: &str, marked: &str) {
+        let expected = marked.find('|').expect("a marked offset");
+        let source = marked.replacen('|', "", 1);
+        let (offset, _diagnostics) = resolve_method_insertion(&source, name);
+        assert_eq!(offset.map(|o| o as usize), Ok(expected), "in {source:?}");
+    }
+
+    #[test]
+    fn method_insertion_is_the_end_of_the_class_body() {
+        for marked in [
+            "Value subclass: A\n\n  one => 1\n|",
+            "Value subclass: A\n\n  one => 1|",
+            "Value subclass: A\n\n  one => 1\n|\n\n",
+            "Value subclass: A\n|",
+            "Value subclass: A\n|type S = #plus\n",
+            "Value subclass: A\n  field: size = 0\n|\ntype S = #plus\n",
+            "Value subclass: A\n\n  one => 1\n|\n/// Doc.\ntype S = #plus\n",
+            "Value subclass: A\n\n  one => 1\n|\nA >> two => 2\n",
+            "Value subclass: A\n\n  one => 1\n|\nA class >> two => 2\n",
+            "Value subclass: A\n\n  class one => 1\n|A >> two => 2\n",
+            "Value subclass: A\n\n  one => 1 // One\n  // Still in the body\n|\n// Not\n",
+            "Value subclass: A\n\n  one => 1\n|  /// About two.\nA >> two => 2\n",
+            "Value subclass: A\n\n  one =>\n    x := 1\n    x + 1\n|\ntype S = #plus\n",
+            "type S = #plus\n\nValue subclass: A\n\n  one => \"\n  // text\n\"\n|",
+        ] {
+            assert_insertion("A", marked);
+        }
+    }
+
+    #[test]
+    fn method_insertion_in_a_protocol() {
+        assert_insertion(
+            "P",
+            "Protocol define: P\n\n  one -> Integer\n\n  two => 2\n|\ntype S = #plus\n",
+        );
+    }
+
+    #[test]
+    fn method_insertion_needs_the_class() {
+        let (offset, _diagnostics) = resolve_method_insertion("type S = #plus\n", "A");
+        assert_eq!(
+            offset,
+            Err(ClassSpanResolveError::ClassNotFound {
+                class: "A".to_string()
             })
         );
     }

@@ -348,3 +348,59 @@ fn resolve_class_span_missing_class_name_field_is_error() {
     };
     assert_eq!(map_get(m, "status"), Some(&atom("error")), "{response:?}");
 }
+
+// --- Writing a new method into a file (BT-6940) ---
+
+#[test]
+fn resolve_method_insertion_answers_an_offset() {
+    let source = "Value subclass: A\n\n  one => 1\n\ntype S = #plus\n";
+    let request = |class: &str| {
+        Map::from([
+            (atom("command"), atom("resolve_method_insertion")),
+            (atom("source"), binary(source)),
+            (atom("class_name"), binary(class)),
+        ])
+    };
+    let Term::Map(ref m) = handle_resolve_method_insertion(&request("A")) else {
+        panic!("Expected map response");
+    };
+    let offset = map_get(m, "offset").and_then(term_to_usize);
+    assert_eq!(offset, source.find("\ntype"));
+
+    let Term::Map(ref m) = handle_resolve_method_insertion(&request("B")) else {
+        panic!("Expected map response");
+    };
+    assert_eq!(map_get(m, "reason"), Some(&atom("class_not_found")));
+}
+
+#[test]
+fn parse_errors_finds_a_method_outside_its_class() {
+    let errors = |source: &str| {
+        let request = Map::from([
+            (atom("command"), atom("parse_errors")),
+            (atom("source"), binary(source)),
+        ]);
+        let Term::Map(ref m) = handle_parse_errors(&request) else {
+            panic!("Expected map response");
+        };
+        let Some(Term::List(errors)) = map_get(m, "errors") else {
+            panic!("Expected errors");
+        };
+        errors
+            .elements
+            .iter()
+            .filter_map(term_to_string)
+            .collect::<Vec<_>>()
+    };
+    let class = "Value subclass: A\n\n  one => 1\n";
+    assert_eq!(errors(class), Vec::<String>::new());
+    for tail in ["type Sign = #plus\n", "A >> two => 2\n"] {
+        for method in ["  three => 3\n", "class three => 3\n"] {
+            let found = errors(&format!("{class}\n{tail}\n{method}"));
+            assert!(
+                found.first().is_some_and(|e| e.starts_with("Line 7: ")),
+                "{tail:?} {method:?}: {found:?}"
+            );
+        }
+    }
+}

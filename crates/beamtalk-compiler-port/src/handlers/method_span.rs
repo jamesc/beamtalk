@@ -100,6 +100,31 @@ pub(crate) fn handle_reindent_method_source(request: &Map) -> Term {
     ]))
 }
 
+/// Handle a `reshape_method_source` request (BT-6940).
+///
+/// Lays out the method in `source` as a drop-in for `replaced`, the text of the
+/// definition it replaces: at its indentation, and with its `Class >>` header
+/// when it stands outside the class body. An empty `replaced` gives the bare
+/// method.
+///
+/// Response: `#{status => ok, source => <<...>>}`, or an error when a header is
+/// needed and `source` does not parse.
+pub(crate) fn handle_reshape_method_source(request: &Map) -> Term {
+    let Some(source) = map_get(request, "source").and_then(term_to_string) else {
+        return error_response(&["Missing or invalid 'source' field".to_string()]);
+    };
+    let Some(replaced) = map_get(request, "replaced").and_then(term_to_string) else {
+        return error_response(&["Missing or invalid 'replaced' field".to_string()]);
+    };
+    let Some(reshaped) = beamtalk_core::unparse::reshape_method_source(&replaced, &source) else {
+        return error_response(&["'source' is not a single method definition".to_string()]);
+    };
+    Term::from(Map::from([
+        (atom("status"), atom("ok")),
+        (atom("source"), binary(&reshaped)),
+    ]))
+}
+
 /// Handle a `find_selector_send_spans` request (ADR 0114).
 ///
 /// Backs `Behaviour>>renameSelector:to:`'s reference-site rewrite: given one
