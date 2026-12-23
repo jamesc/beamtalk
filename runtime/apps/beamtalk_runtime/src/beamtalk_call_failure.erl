@@ -152,6 +152,8 @@ erpc(Node, M, F, A, Timeout) ->
             end;
         error:{exception, Reason, _Stack} ->
             {error, {other, Reason}};
+        exit:{exception, system_limit} ->
+            {error, {no_room, Node}};
         exit:{exception, Reason} ->
             {error, {other, Reason}};
         exit:{signal, Reason} ->

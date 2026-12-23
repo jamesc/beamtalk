@@ -462,7 +462,8 @@ ERROR by the worker, and the reload reports those pids (`instances_suspended`).
 **A worker that is killed (BT-6961)** leaves its actor suspended, whether it was still
 waiting for its turn or the change was running. While the reload waits, another worker
 takes its place and changes the actor again, which a migration allows: it starts from
-the version the state then has.
+the version the state then has. A worker killed after the reload stopped waiting is not
+replaced: its actor stays suspended until the class is reloaded again.
 
 **One worker per actor, not a pool.** A worker is occupied for as long as its actor is
 busy, so with fewer workers than actors the busy ones would hold up the idle ones.

@@ -2351,7 +2351,12 @@ t_kill_job_mid_install_recovers(Proj) ->
             {before_mark, stored},
             {before_mark, logged}
         ]
-    ).
+    ),
+    %% BT-6965: the process that would recover the job is killed as well: before the job
+    %% (`wrapper_and_job`), or while it recovers, its replacement too (`recoverers`).
+    kill_mid_install(Proj, activate, wrapper_and_job),
+    kill_mid_install(Proj, store, wrapper_and_job),
+    kill_mid_install(Proj, store, recoverers).
 
 %% Killed inside hot reload (parked on entry to `trigger_code_changes/1`, with the
 %% new code live and two actors running the class): recovery runs activation
@@ -2684,7 +2689,8 @@ kill_caller_at(Point, NameBin, NameAtom, Install) ->
 %% `Victim` is who gets `exit(_, kill)` at the park point: `caller` (an
 %% interrupt, BT-5923) or `job` (the install job itself, BT-5927: a job that
 %% dies anyway). With `job`, the caller's call returns or raises only after
-%% recovery has run, and that is awaited.
+%% recovery has run, and that is awaited. `wrapper_and_job` and `recoverers` kill
+%% the processes that recover the job too (BT-6965).
 kill_at(Point, Victim, NameBin, NameAtom, Install) ->
     Test = self(),
     %% Only the first arrival parks: a path may reach the gate again after it.
@@ -2788,21 +2794,29 @@ kill_at(Point, Victim, NameBin, NameAtom, Install) ->
                     {'DOWN', Mon, process, Worker, killed} -> ok
                 after 5000 -> error(worker_not_killed)
                 end;
-            job ->
+            _ ->
                 ?assertNotEqual(Parked, Worker),
                 ?assert(is_process_alive(Parked)),
-                JobDown = erlang:monitor(process, Parked),
-                exit(Parked, kill),
-                receive
-                    {'DOWN', JobDown, process, Parked, killed} -> ok
-                after 5000 -> error(job_not_killed)
+                case Victim of
+                    job ->
+                        ok;
+                    wrapper_and_job ->
+                        Wrapper = beamtalk_test_repl:install_wrapper(Parked),
+                        beamtalk_test_proc:kill_and_wait(Wrapper);
+                    recoverers ->
+                        ok = atomics:put(Armed, 1, 0)
+                end,
+                beamtalk_test_proc:kill_and_wait(Parked),
+                case Victim of
+                    recoverers -> kill_parked_recoverers(Armed, 2);
+                    _ -> ok
                 end,
                 receive
                     {'DOWN', Mon, process, Worker, _} -> ok
                 after 60000 -> error(recovery_did_not_finish)
                 end
         end,
-        case Victim =:= job orelse Parked =:= Worker of
+        case Victim =/= caller orelse Parked =:= Worker of
             %% The install ran in the killed caller: nothing is left to finish it.
             true ->
                 ok;
@@ -2817,6 +2831,19 @@ kill_at(Point, Victim, NameBin, NameAtom, Install) ->
         end
     after
         meck:unload(GateModule)
+    end.
+
+%% Kill the next `N` processes that reach the park point, one after the other; the one
+%% after them passes it.
+kill_parked_recoverers(_Armed, 0) ->
+    ok;
+kill_parked_recoverers(Armed, N) ->
+    receive
+        {parked, Pid} ->
+            _ = N > 1 andalso atomics:put(Armed, 1, 0),
+            beamtalk_test_proc:kill_and_wait(Pid),
+            kill_parked_recoverers(Armed, N - 1)
+    after 60000 -> error(recovery_did_not_park)
     end.
 
 %% BT-5928 (ADR 0157 owner decision 1(b)): `interrupt` reaches the shell while an

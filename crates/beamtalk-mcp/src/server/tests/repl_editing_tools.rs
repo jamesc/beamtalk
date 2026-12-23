@@ -866,6 +866,120 @@ async fn flush_error() {
     assert_eq!(result.is_error, Some(true));
 }
 
+fn changelog_entry(seq: u64, selector: &str, over: &serde_json::Value) -> serde_json::Value {
+    let mut entry = serde_json::json!({
+        "seq": seq, "className": "Counter", "selector": selector, "kind": "instance",
+        "side": "instance", "intent": "durable", "flushable": true, "authorKind": "agent",
+        "sourceFile": null, "active": true, "shadowed": false, "clean": false,
+        "diff": "+  value => 1\n",
+    });
+    for (key, value) in over.as_object().into_iter().flatten() {
+        entry[key.as_str()] = value.clone();
+    }
+    entry
+}
+
+#[tokio::test]
+async fn list_changes_and_dirty_methods_read_the_changes_op() {
+    let reply = serde_json::json!({
+        "entries": [
+            changelog_entry(1, "saved", &serde_json::json!({"active": false})),
+            changelog_entry(2, "value", &serde_json::json!({"shadowed": true})),
+            changelog_entry(3, "reset", &serde_json::json!({"clean": true})),
+            changelog_entry(4, "value", &serde_json::json!({})),
+        ],
+        "truncated": false,
+        "dirty": {"Counter": ["value"]},
+    });
+    // Any other operation, `eval` above all, answers an error.
+    let (_fake, mcp) = fake_mcp(Box::new(move |req| {
+        if req["op"] == "changes" {
+            serde_json::json!({"status": ["done"], "value": reply})
+        } else {
+            serde_json::json!({"status": ["done", "error"], "error": "not a read"})
+        }
+    }))
+    .await;
+
+    let listed = call_text(&mcp.list_changes().await.unwrap());
+    let listed: serde_json::Value = serde_json::from_str(&listed).unwrap();
+    assert_eq!(
+        listed,
+        serde_json::json!([{
+            "seq": 4, "className": "Counter", "selector": "value", "side": "instance",
+            "kind": "instance", "intent": "durable", "authorKind": "agent",
+            "flushable": true, "diff": "+  value => 1\n",
+        }])
+    );
+    let dirty = call_text(&mcp.dirty_methods().await.unwrap());
+    assert_eq!(dirty, r#"{"Counter":["value"]}"#);
+}
+
+#[tokio::test]
+async fn list_changes_says_when_entries_were_left_out() {
+    let (_fake, mcp) = fake_mcp(respond_value(
+        serde_json::json!({"entries": [], "truncated": true, "pending_truncated": true, "dirty": {}}),
+    ))
+    .await;
+    let text = call_text(&mcp.list_changes().await.unwrap());
+    assert!(text.contains("may be missing"), "{text}");
+
+    // Only saved entries are missing.
+    let (_fake, mcp) = fake_mcp(respond_value(
+        serde_json::json!({"entries": [], "truncated": true, "pending_truncated": false, "dirty": {}}),
+    ))
+    .await;
+    assert_eq!(call_text(&mcp.list_changes().await.unwrap()), "No changes");
+}
+
+#[tokio::test]
+async fn list_changes_leaves_out_the_oldest_diffs_of_a_long_list() {
+    let entries: Vec<_> = (1..=3)
+        .map(|seq| {
+            changelog_entry(
+                seq,
+                "value",
+                &serde_json::json!({"diff": "x".repeat(25_000)}),
+            )
+        })
+        .collect();
+    let (_fake, mcp) = fake_mcp(respond_value(
+        serde_json::json!({"entries": entries, "truncated": false, "pending_truncated": false, "dirty": {}}),
+    ))
+    .await;
+    let text = call_text(&mcp.list_changes().await.unwrap());
+    let (list, note) = text.split_once('\n').unwrap();
+    let list: serde_json::Value = serde_json::from_str(list).unwrap();
+    assert_eq!(list[0]["diffOmitted"], true);
+    assert!(list[0]["diff"].is_null());
+    assert!(list[1]["diff"].is_string() && list[2]["diff"].is_string());
+    assert!(note.contains("1 of the older entries"), "{note}");
+}
+
+#[tokio::test]
+async fn list_changes_keeps_the_newest_diff_whatever_its_size() {
+    let entries: Vec<_> = [100, 70_000]
+        .iter()
+        .zip(1..)
+        .map(|(size, seq)| {
+            changelog_entry(
+                seq,
+                "value",
+                &serde_json::json!({"diff": "x".repeat(*size)}),
+            )
+        })
+        .collect();
+    let (_fake, mcp) = fake_mcp(respond_value(
+        serde_json::json!({"entries": entries, "truncated": false, "pending_truncated": false, "dirty": {}}),
+    ))
+    .await;
+    let text = call_text(&mcp.list_changes().await.unwrap());
+    let (list, _note) = text.split_once('\n').unwrap();
+    let list: serde_json::Value = serde_json::from_str(list).unwrap();
+    assert_eq!(list[0]["diffOmitted"], true);
+    assert!(list[1]["diff"].is_string());
+}
+
 #[tokio::test]
 async fn list_changes_success_and_error() {
     let (_fake, mcp) = fake_mcp(respond(serde_json::json!({}))).await;

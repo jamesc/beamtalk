@@ -6,6 +6,8 @@
 //! Phase 3; the destructive tier is ADR 0113 Phase 2/4) and inspecting or
 //! re-validating the workspace's pending-change state.
 
+use std::fmt::Write as _;
+
 use beamtalk_repl_protocol::FlushScope;
 use rmcp::{handler::server::wrapper::Parameters, model::CallToolResult, tool, tool_router};
 
@@ -155,61 +157,67 @@ impl BeamtalkMcp {
 
     /// List pending `ChangeLog` entries (ADR 0082 Phase 3).
     ///
-    /// Compiles to `Workspace changes` — returns the `ChangeLog` object's
-    /// display form. Pair with `dirty_methods` for the per-class breakdown.
+    /// Sends the `changes` operation, a read, and shows its pending view: what
+    /// `Workspace changes` holds. Pair with `dirty_methods` for the per-class
+    /// breakdown.
     #[tool(
-        description = "Return the workspace ChangeLog — the navigable view of pending in-memory changes against the on-disk source files. Compiles to 'Workspace changes'. Pair with 'dirty_methods' for the per-class breakdown of dirty selectors, or 'flush' to write durable entries to disk. (ADR 0082 Phase 3, BT-2288.)",
+        description = "List the workspace's pending changes: what runs in memory but is not on disk yet. Returns a JSON array, oldest first, each with seq, className, selector, side, kind, authorKind ('human' or 'agent'), flushable, sourceFile and the diff against the file. The same view as 'Workspace changes'. Pair with 'dirty_methods' for the per-class breakdown or 'flush' to write durable entries to disk. (ADR 0082 Phase 3, BT-2288.)",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn list_changes(&self) -> Result<CallToolResult, rmcp::ErrorData> {
         let mut timer = ToolTimer::start("list_changes");
 
-        let response = self
-            .client
-            .evaluate_with_options("Workspace changes", false)
-            .await
-            .internal_err()?;
+        let response = self.client.changes().await.internal_err()?;
 
         check_response!(response, "Failed to list changes");
 
-        let text = {
-            let v = response.value_json_string();
-            if v.is_empty() {
-                "No changes".to_string()
-            } else {
-                v
-            }
+        let value = response.value.unwrap_or_default();
+        let mut pending: Vec<_> = value["entries"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|entry| is_pending(entry))
+            .map(pending_change)
+            .collect();
+        let diffs_left_out = keep_newest_diffs(&mut pending);
+        let mut text = if pending.is_empty() {
+            "No changes".to_string()
+        } else {
+            serde_json::Value::Array(pending).to_string()
         };
+        if diffs_left_out > 0 {
+            let _ = write!(
+                text,
+                "\nThe reply would be too long: {diffs_left_out} of the older entries came without their diff (\"diffOmitted\")."
+            );
+        }
+        if value["pending_truncated"] == true {
+            text.push_str("\nThe ChangeLog has more entries than the workspace lists at once; some older pending changes may be missing here.");
+        }
 
         timer.ok_text(text)
     }
 
     /// Per-class dirty selectors (ADR 0082 Phase 3).
     ///
-    /// Compiles to `Workspace changes dirtyMethods` — the per-class set of
-    /// dirty selectors, the structured "what specifically has changed?" view.
+    /// The `dirty` field of the `changes` operation's reply, which is
+    /// `Workspace changes dirtyMethods`: the structured "what specifically has
+    /// changed?" view.
     #[tool(
-        description = "Return the per-class set of dirty selectors in the workspace — the structured 'what specifically has changed?' view. Compiles to 'Workspace changes dirtyMethods'. Pair with 'list_changes' for the full summary or 'flush' to write durable entries to disk. (ADR 0082 Phase 3, BT-2288.)",
+        description = "Return the per-class set of dirty selectors in the workspace — the structured 'what specifically has changed?' view, the same as 'Workspace changes dirtyMethods'. Pair with 'list_changes' for the diffs or 'flush' to write durable entries to disk. (ADR 0082 Phase 3, BT-2288.)",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn dirty_methods(&self) -> Result<CallToolResult, rmcp::ErrorData> {
         let mut timer = ToolTimer::start("dirty_methods");
 
-        let response = self
-            .client
-            .evaluate_with_options("Workspace changes dirtyMethods", false)
-            .await
-            .internal_err()?;
+        let response = self.client.changes().await.internal_err()?;
 
         check_response!(response, "Failed to list dirty methods");
 
-        let text = {
-            let v = response.value_json_string();
-            if v.is_empty() {
-                "No dirty methods".to_string()
-            } else {
-                v
-            }
+        let value = response.value.unwrap_or_default();
+        let text = match value["dirty"].as_object() {
+            Some(dirty) if !dirty.is_empty() => value["dirty"].to_string(),
+            _ => "No dirty methods".to_string(),
         };
 
         timer.ok_text(text)
@@ -247,4 +255,59 @@ impl BeamtalkMcp {
 
         timer.ok_text(text)
     }
+}
+
+/// The entries that `Workspace changes` counts: not saved, not replaced by a later
+/// edit, and different from the file.
+fn is_pending(entry: &serde_json::Value) -> bool {
+    entry["active"] == true && entry["shadowed"] != true && entry["clean"] != true
+}
+
+/// The most text of diffs that `list_changes` answers, so that one call does not
+/// fill an agent's context after a long session.
+const DIFFS_MAX: usize = 60_000;
+
+/// Take the diffs out of the oldest entries once the newer ones have used up
+/// `DIFFS_MAX`, and answer how many were taken out.
+fn keep_newest_diffs(pending: &mut [serde_json::Value]) -> usize {
+    let mut used = 0;
+    let mut left_out = 0;
+    for entry in pending.iter_mut().rev() {
+        let Some(diff) = entry["diff"].as_str() else {
+            continue;
+        };
+        used += diff.len();
+        // The newest diff stays whatever its size: there is no other way to ask for it.
+        if used > DIFFS_MAX && used > diff.len() {
+            if let Some(entry) = entry.as_object_mut() {
+                entry.remove("diff");
+                entry.insert("diffOmitted".to_string(), true.into());
+            }
+            left_out += 1;
+        }
+    }
+    left_out
+}
+
+/// What a reader needs of a pending entry; absent values are left out.
+fn pending_change(entry: &serde_json::Value) -> serde_json::Value {
+    const KEYS: [&str; 12] = [
+        "seq",
+        "className",
+        "selector",
+        "side",
+        "kind",
+        "intent",
+        "authorKind",
+        "flushable",
+        "sourceFile",
+        "oldClass",
+        "oldSelector",
+        "diff",
+    ];
+    KEYS.iter()
+        .filter(|key| !entry[**key].is_null())
+        .map(|key| ((*key).to_string(), entry[*key].clone()))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
 }
