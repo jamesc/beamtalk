@@ -1151,7 +1151,24 @@ Load a .bt file, compiling and registering the class.
 On success, returns the loaded class object(s) so the REPL displays what was loaded.
 """.
 -spec handle_load(term()) -> term() | {error, #beamtalk_error{}}.
-handle_load(Path) when is_list(Path) ->
+handle_load(Path) ->
+    case beamtalk_text:unwrap(Path) of
+        {ok, Bin} ->
+            load_path(beamtalk_native_text:to_native(Bin));
+        error ->
+            Err0 = beamtalk_error:new(type_error, 'Workspace'),
+            Err1 = beamtalk_error:with_selector(Err0, 'load:'),
+            {error,
+                beamtalk_error:with_message(
+                    Err1,
+                    iolist_to_binary([
+                        <<"load: expects a String path, got ">>, value_type_name(Path)
+                    ])
+                )}
+    end.
+
+-spec load_path(string()) -> term() | {error, #beamtalk_error{}}.
+load_path(Path) ->
     %% Demand-driven native .erl recompilation. Previously
     %% wired into the deprecated `load-file` op handler; mirror the same
     %% pre-step here so `Workspace load: "path"` keeps native FFI working
@@ -1190,21 +1207,6 @@ handle_load(Path) when is_list(Path) ->
                 errors => NativeErrors
             }),
             {error, Err3}
-    end;
-handle_load(Path) ->
-    case beamtalk_text:unwrap(Path) of
-        {ok, Bin} ->
-            handle_load(beamtalk_native_text:to_native(Bin));
-        error ->
-            Err0 = beamtalk_error:new(type_error, 'Workspace'),
-            Err1 = beamtalk_error:with_selector(Err0, 'load:'),
-            {error,
-                beamtalk_error:with_message(
-                    Err1,
-                    iolist_to_binary([
-                        <<"load: expects a String path, got ">>, value_type_name(Path)
-                    ])
-                )}
     end.
 
 %% Path post-step extracted so the native-compile error path
