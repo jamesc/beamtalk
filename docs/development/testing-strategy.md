@@ -1653,7 +1653,7 @@ jobs whose result depends on the OTP version; every other suite runs on the OTP 
 the newest waiting one, as `edge.yml` does. A running run is never cancelled. When merges land faster than a
 run takes, the ones in between get no run of their own: theirs ends as `cancelled` without starting a job. So
 a run tests a range of commits, and a red `main` means "since the last green commit"; `ci-triage.yml` names
-that range. In the six test workflows a re-run of an old push run is keyed on its commit, so it doesn't replace the
+that range. In the six test workflows a re-run of an old push run gets a group of its own, so it doesn't replace the
 newest waiting merge. `edge.yml` is the exception: its publishes must stay in one queue, so a re-run of an old
 edge run can still replace the newest waiting one, and a re-run of its publish job puts the older build back.
 Don't re-run an old edge run; dispatch `edge.yml` on `main` instead.
