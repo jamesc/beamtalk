@@ -24,6 +24,9 @@ fn a_send_to_another_object_may_run_user_code() {
         "[super foo]",
         // A literal-block collection message may be a closure handed to a runtime fold.
         "[xs do: [:e | e]]",
+        // BT-6946: operators with no arm compiled in place.
+        "[x -> 1]",
+        "[x >> 1]",
     ] {
         assert!(analyzed(src).has_user_code_sends, "{src}");
     }
@@ -39,6 +42,10 @@ fn intrinsics_inlined_constructs_and_self_sends_do_not_count() {
         // A guarded operator's send is a rare slow path, never a call that
         // makes a body thread (see `send_may_run_user_code`).
         "[a + b]",
+        "[a % b]",
+        "[a ** b]",
+        "[a ++ b]",
+        "[Counter >> #increment]",
         "[x < 1]",
         "[self foo]",
         "[x foo!]",

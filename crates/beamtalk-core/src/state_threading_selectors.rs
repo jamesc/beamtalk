@@ -788,6 +788,22 @@ pub fn structural_binary(op: &str) -> Option<StructuralBinary> {
     }
 }
 
+/// Whether the binary send `receiver op …` is always an ordinary message send:
+/// `op` has no arm compiled in place for a built-in receiver, or, for `>>`, the
+/// receiver is not a class name. Such a send runs user code like a keyword send
+/// does; for every other operator the send is the rare slow path.
+#[must_use]
+pub fn binary_is_always_sent(receiver: &Expression, op: &str) -> bool {
+    use crate::semantic_analysis::number_coercion::OperatorFamily;
+    match structural_binary(op) {
+        Some(StructuralBinary::MethodLookup) => {
+            !matches!(receiver.unwrap_parens(), Expression::ClassReference { .. })
+        }
+        Some(_) => false,
+        None => OperatorFamily::of(op).is_none(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
