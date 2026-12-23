@@ -207,10 +207,11 @@ pub struct SimpleLanguageService {
     /// file under no registered root (no manifest, unreadable manifest) is
     /// never checked.
     root_qualifier_packages: Vec<(Utf8PathBuf, std::collections::HashSet<String>)>,
-    /// Every package root with a readable manifest, and whether all its
-    /// dependencies are on disk. Only a file in a package that has them all can
-    /// be diagnosed as project-complete: a loose file, or one in a folder with
-    /// no manifest, has no project to know, as in `beamtalk build`.
+    /// Every package root, and whether all its dependencies are on disk (not
+    /// known when its manifest cannot be read, so `false`). Only a file in a
+    /// package that has them all can be diagnosed as project-complete: a loose
+    /// file, or one in a folder with no manifest, has no project to know, as in
+    /// `beamtalk build`.
     package_roots: Vec<(Utf8PathBuf, bool)>,
     /// Whether workspace preload has completed with full coverage.
     ///
@@ -383,19 +384,30 @@ impl SimpleLanguageService {
         self.package_roots = package_roots;
     }
 
-    /// Whether `file`'s whole project is indexed: the preload covered
-    /// everything and the file is in a package whose dependencies are all on
-    /// disk. A dependency checkout that is not registered itself does not
-    /// inherit the consumer's answer.
-    fn knows_project_of(&self, file: &camino::Utf8Path) -> bool {
-        self.project_complete
-            && project_index::most_specific_root(&self.package_roots, file).is_some_and(
-                |(root, all_dependencies)| {
-                    *all_dependencies
-                        && (!project_index::is_dependency_checkout_file(file)
-                            || project_index::is_dependency_checkout_file(root))
-                },
-            )
+    /// How completely `file`'s project is indexed: `ProjectComplete` when the
+    /// preload covered everything and the file is in a package whose
+    /// dependencies are all on disk, `Incomplete` for a file in a package that
+    /// lacks either, `ModuleOnly` for a file in no known package. A dependency
+    /// checkout that is not registered itself does not inherit the consumer's
+    /// answer.
+    fn knowledge_scope_of(
+        &self,
+        file: &camino::Utf8Path,
+    ) -> beamtalk_core::semantic_analysis::KnowledgeScope {
+        use beamtalk_core::semantic_analysis::KnowledgeScope;
+        match project_index::most_specific_root(&self.package_roots, file) {
+            Some((root, all_dependencies))
+                if !project_index::is_dependency_checkout_file(file)
+                    || project_index::is_dependency_checkout_file(root) =>
+            {
+                if self.project_complete && *all_dependencies {
+                    KnowledgeScope::ProjectComplete
+                } else {
+                    KnowledgeScope::Incomplete
+                }
+            }
+            _ => KnowledgeScope::ModuleOnly,
+        }
     }
 
     /// Declare that workspace preload completed with full coverage.
@@ -1298,10 +1310,7 @@ impl LanguageService for SimpleLanguageService {
                 // After a full-coverage workspace preload the
                 // ProjectIndex holds every project file's classes, so the
                 // injected knowledge is project-complete.
-                if self.knows_project_of(file) {
-                    options.knowledge_scope =
-                        beamtalk_core::semantic_analysis::KnowledgeScope::ProjectComplete;
-                }
+                options.knowledge_scope = self.knowledge_scope_of(file);
                 // BT-4022: project-known Erlang modules (hex-dep/native
                 // ebins + own `native/*.erl`, set by the LSP server at
                 // startup) so the `unresolved_ffi` check agrees with

@@ -553,6 +553,9 @@ pub struct ProjectAnalysisContext {
     /// The package's project-known Erlang modules, applied as
     /// [`AnalysisContext::known_erlang_modules`].
     pub known_erlang_modules: crate::ffi_type_specs::KnownErlangModules,
+    /// How completely the caller sees the file's project, applied as
+    /// [`AnalysisContext::knowledge_scope`].
+    pub knowledge_scope: KnowledgeScope,
 }
 
 /// Perform semantic analysis on a module.
@@ -699,15 +702,22 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
         current_package,
     );
 
+    result
+        .class_hierarchy
+        .set_declared_names(Arc::clone(package.declared_names()));
+
     // Whether a name declared nowhere in view is unknown, rather than declared
     // in something this run has not seen. The caller says so with
     // `ProjectComplete` — also when the package has no other class, which an
-    // empty list alone cannot tell apart from "nobody looked". A caller that
-    // hands over other classes without claiming the whole project (the
-    // compiler port, with the workspace's live classes) has shown its view
-    // reaches past this module.
-    let report_unknown_names =
-        knowledge_scope == KnowledgeScope::ProjectComplete || !cross_file_classes.is_empty();
+    // empty list alone cannot tell apart from "nobody looked" — and rules it
+    // out with `Incomplete`. A caller that hands over other classes without
+    // saying either (the compiler port at the prompt, with the workspace's live
+    // classes) has shown its view reaches past this module.
+    let report_unknown_names = match knowledge_scope {
+        KnowledgeScope::ProjectComplete => true,
+        KnowledgeScope::Incomplete => false,
+        KnowledgeScope::ModuleOnly => !cross_file_classes.is_empty(),
+    };
 
     inject_cross_file_classes(
         module,

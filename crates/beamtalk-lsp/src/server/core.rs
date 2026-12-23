@@ -754,13 +754,17 @@ impl Backend {
                         })
                         .collect();
                 // Each of those packages, with whether all its dependencies are
-                // there to be indexed.
-                let package_roots: Vec<(Utf8PathBuf, bool)> = qualifiers
+                // there to be indexed. A manifest that does not parse still
+                // marks a package, and nobody knows its dependencies.
+                let package_roots: Vec<(Utf8PathBuf, bool)> = with_dependencies
                     .iter()
-                    .map(|(root, _)| {
-                        let all_found =
-                            beamtalk_package::dependency_classes::dependency_layout(root).all_found;
-                        (root.clone(), all_found)
+                    .filter_map(|root| {
+                        let root = Utf8PathBuf::from_path_buf(root.clone()).ok()?;
+                        if !root.join("beamtalk.toml").is_file() {
+                            return None;
+                        }
+                        let layout = beamtalk_package::dependency_classes::dependency_layout(&root);
+                        Some((root, layout.all_found))
                     })
                     .collect();
                 (names, qualifiers, package_roots)
