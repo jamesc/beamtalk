@@ -24,11 +24,12 @@ nothing. It takes two answers to know the null device:
 * what starts the node (`beamtalk run`, `beamtalk test`, a release's `.cmd`,
   an escript's `.cmd`) can tell a console from the rest, and sets
   `BEAMTALK_STDIN_REDIRECTED=1` when stdin is not one. A release's `foreground`
-  always does: it gives the node the null device.
+  and the start of a workspace always do: they give the node the null device.
 
 `-noinput` is no way out, on any OS: a node with that flag has no reader, and
 the first read ends `user_drv` in `prim_tty:read/1,2`, which has no clause for
-that (OTP 28.5, `maint-28`, `maint-29`, `master`; BT-7008).
+that (OTP 28.5, `maint-28`, `maint-29`, `master`; BT-7008). `-detached` implies it,
+unless `-noshell` comes after it.
 
 `escript name < NUL` without the generated `.cmd` has nothing to set the
 variable, so it still loses its output after a read (BT-7009).
