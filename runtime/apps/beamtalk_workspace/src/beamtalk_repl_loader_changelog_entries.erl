@@ -28,7 +28,7 @@ fails. Each entry kind passes its own span resolver as a fun.
     %% Entry emitters (best effort; return `ok` or `{warning, Text}`, never raise).
     class_def_entry/4,
     class_def_warnings/1,
-    replaced_class_entry/4,
+    emit_replaced_class_entry/4,
     emit_class_def_entry/1,
     emit_rewrite_change_entry/2,
     emit_new_class_entry/3,
@@ -66,7 +66,9 @@ fails. Each entry kind passes its own span resolver as a fun.
 %% Outcome of recording one ChangeLog entry: `ok`, or a user-visible warning
 %% when the live change was not recorded.
 -type emit_result() :: ok | {warning, binary()}.
--export_type([emit_result/0]).
+%% The source, file and module of a class before an install replaced it.
+-type prev_class() :: {string(), binary() | nil, binary() | undefined}.
+-export_type([emit_result/0, prev_class/0]).
 
 %% An entry kind's span resolver for `resolve_flushability/4`: given the entry so
 %% far, the in-project `SourceFile` and the text the edit applies to, return the
@@ -328,32 +330,60 @@ change_entry(MethodInfo) ->
     add_flushability(Base, ClassNameBin, SelectorBin, Side).
 
 -doc """
-Append a `'class-def'` entry built by `class_def_entry/4` or
-`replaced_class_entry/4`. Best effort: a ChangeLog write must never fail or undo
-the in-memory install (the class is already live), as in `emit_change_entry/1`.
+Append a `'class-def'` entry built by `class_def_entry/4`. Best effort: a ChangeLog
+write must never fail or undo the in-memory install (the class is already live), as
+in `emit_change_entry/1`.
 """.
 -spec emit_class_def_entry(map()) -> emit_result().
 emit_class_def_entry(#{class := ClassNameBin} = Entry) ->
+    emit_class_def(ClassNameBin, fun() -> Entry end).
+
+-spec emit_class_def(binary(), fun(() -> map())) -> emit_result().
+emit_class_def(ClassNameBin, Entry) ->
     append_entry(
         "Failed to emit ChangeLog entry for class redefinition (class still installed)",
         #{class_name => ClassNameBin},
-        fun() -> Entry end
+        Entry
     ).
 
 -doc """
-The `'class-def'` entry for a class that a whole new text replaced
-(`beamtalk_repl_loader:load_class_module/3`). The class has no file any more, so
+Append, as `emit_class_def_entry/1` does, the `'class-def'` entry for a class that a
+whole new text replaced (`beamtalk_repl_loader:load_class_module/3`). The class has no file any more, so
 the entry is never flushable: the text would not say what to do with the methods
 the file has.
+
+`PrevSource`, `PrevFile` and `PrevModule` are what the class had before, which
+`revert:` gives back.
 
 The author is the caller's, resolved where the edit entered (ADR 0157): an install
 job carries none of the caller's process state.
 """.
--spec replaced_class_entry(binary(), binary(), binary(), beamtalk_refactor_support:author()) ->
-    map().
-replaced_class_entry(ClassNameBin, NewSource, PrevSource, Author) ->
-    Base = class_def_base(ClassNameBin, NewSource, PrevSource, Author),
-    Base#{flushable => false, not_flushable_reason => no_source_reason(ClassNameBin)}.
+-spec emit_replaced_class_entry(
+    binary(), binary(), prev_class(), beamtalk_refactor_support:author()
+) -> emit_result().
+emit_replaced_class_entry(ClassNameBin, NewSource, Prev, Author) ->
+    emit_class_def(ClassNameBin, fun() ->
+        replaced_class_entry(ClassNameBin, NewSource, Prev, Author)
+    end).
+
+%% Stores the earlier source, so it needs the ChangeLog.
+-spec replaced_class_entry(
+    binary(), binary(), prev_class(), beamtalk_refactor_support:author()
+) -> map().
+replaced_class_entry(ClassNameBin, NewSource, {PrevSource, PrevFile, PrevModule}, Author) ->
+    PrevSourceBin = unicode:characters_to_binary(PrevSource),
+    Base = class_def_base(ClassNameBin, NewSource, PrevSourceBin, Author),
+    Base#{
+        flushable => false,
+        not_flushable_reason => no_source_reason(ClassNameBin),
+        undo_source_ref => store_body(PrevSourceBin),
+        undo_source_file =>
+            case PrevFile of
+                nil -> undefined;
+                _ -> PrevFile
+            end,
+        undo_module => PrevModule
+    }.
 
 -spec class_def_base(binary(), binary(), binary(), beamtalk_refactor_support:author()) -> map().
 class_def_base(ClassNameBin, NewSource, PrevSource, {Author, AuthorKind}) ->
@@ -593,15 +623,16 @@ site_append_input(
         source_file := SourceFile, span := Span, prev_source := PrevSource, source := Source
     } = Site
 ) ->
-    (maps:with([method], Site))#{
+    (maps:with([class, method], Site))#{
         source_file => SourceFile,
         span => Span,
-        source_ref => store_rewrite_site_ref(Source),
-        prev_source_ref => store_rewrite_site_ref(PrevSource)
+        source_ref => store_body(Source),
+        prev_source_ref => store_body(PrevSource)
     }.
 
--spec store_rewrite_site_ref(binary()) -> binary() | undefined.
-store_rewrite_site_ref(Body) ->
+%% Store a body an entry refers to besides its `source` and `prev_source`.
+-spec store_body(binary()) -> binary() | undefined.
+store_body(Body) ->
     case beamtalk_workspace_changelog:store_site_body(Body) of
         {ok, Ref} ->
             Ref;
@@ -609,7 +640,7 @@ store_rewrite_site_ref(Body) ->
             undefined;
         {error, Reason} ->
             ?LOG_WARNING(
-                "Failed to persist rewrite-site body to ChangeLog sources/ (site recorded without a body ref)",
+                "Failed to persist a body to ChangeLog sources/ (recorded without a body ref)",
                 #{reason => Reason, domain => [beamtalk, runtime]}
             ),
             undefined
@@ -1140,7 +1171,8 @@ class_source_file(ClassNameBin) ->
 %%
 %% `flushable' requires the file to resolve to an absolute path inside the active
 %% project source tree (per workspace metadata `project_path'). Files outside it
-%% are a dependency; a workspace with no project path treats all paths as
+%% are a dependency, as are those in its `_build`; a workspace with no project path treats
+%% all paths as
 %% non-flushable (nothing to flush into). The path in the answer starts with the project
 %% path, as the paths of compiled classes do, whichever name of the file was asked for.
 -spec classify_source_file(binary()) ->
@@ -1152,13 +1184,24 @@ classify_source_file(SourceFile) ->
         {ok, #{project_path := ProjectPath}} when is_binary(ProjectPath) ->
             ProjectRoot = filename:absname(beamtalk_native_text:to_native(ProjectPath)),
             case beamtalk_workspace_file:path_from(ProjectRoot, AbsPath) of
-                {ok, ProjectFile} -> {flushable, ProjectFile};
-                false -> {not_flushable, dependency_reason(SourceFile)}
+                {ok, ProjectFile} ->
+                    case is_build_file(ProjectRoot, ProjectFile) of
+                        true -> {not_flushable, dependency_reason(SourceFile)};
+                        false -> {flushable, ProjectFile}
+                    end;
+                false ->
+                    {not_flushable, dependency_reason(SourceFile)}
             end;
         _ ->
             %% No project context — cannot flush into a tree we do not know.
             {not_flushable, dependency_reason(SourceFile)}
     end.
+
+%% Below `_build` lie the checkouts of git dependencies (`_build/deps`). They are not the
+%% project's own files, and the next fetch replaces them (BT-6970).
+-spec is_build_file(string(), string()) -> boolean().
+is_build_file(ProjectRoot, ProjectFile) ->
+    lists:prefix(filename:split(filename:join(ProjectRoot, "_build")), filename:split(ProjectFile)).
 
 -spec dependency_reason(binary()) -> binary().
 dependency_reason(SourceFile) ->

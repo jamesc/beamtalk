@@ -20,6 +20,7 @@ Single-method install, precheck and removal for the loader (`install_method/8,9`
     install_method/8,
     install_method/9,
     remove_method/3,
+    restore_class_source/2,
     precheck_method/4,
     precheck_class_shape/2,
     capture_signature_removal/3,
@@ -576,6 +577,47 @@ remove_method(ClassNameBin, Selector, Side) ->
             )
     end.
 
+-doc """
+Give a class an earlier source back, without a ChangeLog entry (undoing a
+`'class-def'` one). `Choose` answers the source to load, the module and file it
+belongs to, and what the caller gets back. It runs inside the edit, so nothing
+else can edit a class between its answer and the load.
+""".
+-spec restore_class_source(
+    binary(),
+    fun(
+        () ->
+            {ok, binary(), {binary() | undefined, binary() | undefined}, Found}
+            | {error, #beamtalk_error{}}
+    )
+) -> {ok, Found} | {error, term()} when Found :: term().
+restore_class_source(ClassNameBin, Choose) ->
+    beamtalk_repl_loader_support:edit_module_classes(
+        [ClassNameBin],
+        fun() ->
+            case beamtalk_workspace_meta:get_class_source(ClassNameBin) of
+                undefined ->
+                    {error, beamtalk_repl_errors:class_not_found(ClassNameBin, repl)};
+                _Live ->
+                    maybe
+                        {ok, Source, Home, Found} ?= Choose(),
+                        Target = module_target(ClassNameBin, Home),
+                        {ok, _} ?= reload_class_source(ClassNameBin, Source, Target),
+                        {ok, Found}
+                    end
+            end
+        end,
+        fun(Busy) -> {error, Busy} end
+    ).
+
+%% The recorded module and file of a class, or those it has now when it had no file.
+-spec module_target(binary(), {binary() | undefined, binary() | undefined}) ->
+    {binary() | undefined, string() | undefined}.
+module_target(ClassNameBin, {_Module, undefined}) ->
+    beamtalk_repl_loader_support:patch_module_target(ClassNameBin);
+module_target(_ClassNameBin, {Module, File}) ->
+    {Module, beamtalk_native_text:to_native(File)}.
+
 -spec remove_class_method(binary(), binary(), instance | class) ->
     {ok, binary()} | {error, term()}.
 remove_class_method(ClassNameBin, SelectorBin, Side) ->
@@ -605,13 +647,13 @@ remove_class_method(ClassNameBin, SelectorBin, Side) ->
                     %% poisons the store with a removal that didn't happen.
                     RemovalCapture = capture_signature_removal(ClassNameBin, SelectorBin, Side),
                     NewSourceBin = splice_out_span(ClassSourceBin, Span),
-                    case reload_class_without_method(ClassNameBin, NewSourceBin) of
+                    case reload_class_source(ClassNameBin, NewSourceBin) of
                         {ok, _} = Ok ->
                             %% ADR 0105 Phase 1: the removal is
                             %% live — re-check known dependents (mirrors the
                             %% install success path in load_recompiled_method/8,
                             %% including that function's ordering-invariant
-                            %% comment: reload_class_without_method above loaded
+                            %% comment: reload_class_source above loaded
                             %% the class synchronously, and the load registered it,
                             %% so the compiler port's ambient class cache already
                             %% reflects this removal by the time
@@ -662,15 +704,19 @@ capture_signature_removal(ClassNameBin, SelectorBin, Side) ->
             not_captured
     end.
 
-%% Recompile the (method-removed) class source and hot-reload it, preserving the
+%% Recompile a class from an edited source and hot-reload it, preserving the
 %% class's package-qualified module name and on-disk source path so it stays a
 %% project class. Updates the workspace_meta class-source cache so subsequent
-%% patches resolve against the new (shorter) source.
--spec reload_class_without_method(binary(), binary()) -> {ok, binary()} | {error, term()}.
-reload_class_without_method(ClassNameBin, NewSourceBin) ->
-    {ModuleNameOverride, SourcePath} = beamtalk_repl_loader_support:patch_module_target(
-        ClassNameBin
-    ),
+%% patches resolve against the new source.
+-spec reload_class_source(binary(), binary()) -> {ok, binary()} | {error, term()}.
+reload_class_source(ClassNameBin, NewSourceBin) ->
+    reload_class_source(
+        ClassNameBin, NewSourceBin, beamtalk_repl_loader_support:patch_module_target(ClassNameBin)
+    ).
+
+-spec reload_class_source(binary(), binary(), {binary() | undefined, string() | undefined}) ->
+    {ok, binary()} | {error, term()}.
+reload_class_source(ClassNameBin, NewSourceBin, {ModuleNameOverride, SourcePath}) ->
     LoadPath = beamtalk_repl_loader_support:source_path_or_empty(SourcePath),
     NewSourceStr = unicode:characters_to_list(NewSourceBin),
     case

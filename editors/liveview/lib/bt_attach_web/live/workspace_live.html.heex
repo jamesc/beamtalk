@@ -735,16 +735,12 @@
                                `revert_method/3`'s side-aware selection from
                                BT-3187), and a `rename-class`/`rename-method`
                                entry is revertable (it splices every rewritten
-                               site back to its own prior body — BT-3274). Gate
-                               the button on a positive kind assertion so an
-                               unanticipated future kind hides the affordance
-                               rather than offering one that errors. New-class
-                               AND rename-class rows both carry no selector (a
-                               whole-class-identity entry, not a method-level
-                               one), so both send the `new-class` placeholder
-                               the workspace maps back to whichever of the
-                               two — by highest seq — the row shows
-                               (`find_revert_target/3`'s `match_selector/1`).
+                               site back to its own prior body — BT-3274), and a
+                               `class-def` entry is revertable (the class gets
+                               its earlier source back — BT-6905).
+                               `Workspace.revert_selector/1` decides which rows
+                               have the button and what it sends; of several
+                               changes of one method only the newest has it.
 
                                `phx-value-entry-side` (ADR 0112, BT-3187) carries
                                this *row's* side (`"instance"`/`"class"`, or `""`
@@ -760,26 +756,12 @@
                                selector would otherwise match both controls. --%>
                           <td :if={@role == :owner}>
                             <button
-                              :if={
-                                c.kind in [
-                                  "instance",
-                                  "class",
-                                  "new-class",
-                                  "remove-method",
-                                  "rename-class",
-                                  "rename-method"
-                                ]
-                              }
+                              :if={Workspace.revert_selector(c)}
                               class="btn-link"
                               type="button"
                               phx-click="revert"
                               phx-value-class={c.class}
-                              phx-value-selector={
-                                if(c.kind in ["new-class", "rename-class"],
-                                  do: "new-class",
-                                  else: c.selector
-                                )
-                              }
+                              phx-value-selector={Workspace.revert_selector(c)}
                               phx-value-entry-side={c[:side] || ""}
                               phx-disable-with="Reverting…"
                             >
@@ -823,10 +805,8 @@
                                  action) only renamed in memory; this click
                                  is what actually rewrites the confirmed
                                  sites on disk (a class-rename also moves
-                                 the `.bt` file itself). Revertable (unlike
-                                 `remove-class`), so this sits alongside —
-                                 not instead of — the "revert" button
-                                 above. --%>
+                                 the `.bt` file itself). It sits beside the
+                                 "revert" button above. --%>
                             <button
                               :if={c.kind in ["rename-class", "rename-method"]}
                               class="btn-link danger"

@@ -500,7 +500,7 @@ request(Method, Url, Headers, TimeoutMs) ->
 
 A class-side send from Erlang follows the same rule as one from Beamtalk (ADR 0142). It runs **in the caller**, the native code's own process, unless the selector is process-bound (`new`, `new:`, `startLink`, `startLink:`). There is no hop to another process and no timeout: a 30 s HTTP request takes 30 s.
 
-A constructor that is not proven to run in the caller runs **in the class's constructor owner** ([ADR 0167](ADR/0167-remove-the-per-class-process.md) §4) and the caller waits for the answer. `send/3` waits up to the default class-method call timeout, 60 seconds. For a method that may take longer, use `send/4`: its `Timeout` (milliseconds or `infinity`) replaces the default. Running out of it raises a structured `timeout` error (`#beamtalk_error{kind = timeout}`). `send/4`'s `Timeout` also bounds the wait for an actor instance's answer. It does not limit a send that runs in the caller, or a send to a value: there is no other process to wait for.
+A constructor that is not proven to run in the caller runs **in the class's constructor owner** ([ADR 0167](ADR/0167-remove-the-per-class-process.md) §4) and the caller waits for the answer. `send/3` waits up to 7 seconds for `new` and `new:`, and 60 seconds for `startLink` and `startLink:`. For a constructor that may take longer, use `send/4`: its `Timeout` (milliseconds or `infinity`) replaces the default. Running out of it raises a structured `timeout` error (`#beamtalk_error{kind = timeout}`). `send/4`'s `Timeout` also bounds the wait for an actor instance's answer. It does not limit a send that runs in the caller, or a send to a value: there is no other process to wait for.
 
 If a long call must not time out, pass a `send/4` timeout either way.
 

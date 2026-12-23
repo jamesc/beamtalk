@@ -430,6 +430,32 @@ Erlang maps get: #flushed with: _emptyKindsFlush
 // => 0
 
 // ===========================================================================
+// STEP 10 — REDEFINING A WHOLE CLASS CAN BE UNDONE (BT-6905)
+// ===========================================================================
+
+Actor subclass: FlushRedefined
+  answer => 41
+// => "FlushRedefined"
+
+Actor subclass: FlushRedefined
+  state: n = 0
+// => "FlushRedefined"
+
+Actor subclass: FlushRedefined
+  state: n = 0
+  state: m = 0
+// => "FlushRedefined"
+
+FlushRedefined spawn answer
+// => ERROR: does not understand 'answer'
+
+Workspace changes revert: ((Workspace changes activeEntries) detect: [:e | e isClassDef])
+// => FlushRedefined
+
+FlushRedefined spawn answer
+// => 41
+
+// ===========================================================================
 // CLEANUP — delete the temp files / directory we created.
 // ===========================================================================
 

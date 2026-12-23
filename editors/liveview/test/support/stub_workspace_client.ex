@@ -523,7 +523,8 @@ defmodule BtAttachWeb.StubWorkspaceClient do
       end)
       |> Enum.reverse()
 
-    {:ok, derived ++ get(:extra_changes), get(:changes_truncated) == true}
+    rows = BtAttach.Workspace.mark_buried(derived ++ get(:extra_changes))
+    {:ok, rows, get(:changes_truncated) == true}
   end
 
   @doc "Test helper: make `change_history/0` report the workspace cut the list (BT-5791)."
@@ -611,8 +612,23 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     {:ok, path}
   end
 
-  # `side` (ADR 0112, BT-3187): the entry's disambiguating side, unused by the stub.
-  def revert(class, _selector, _side), do: {:ok, class}
+  # Records the call and drops the newest seeded change it names.
+  def revert(class, selector, side) do
+    record({:revert, class, selector, side})
+
+    update(:extra_changes, fn rows ->
+      {before, rest} =
+        Enum.split_while(
+          rows,
+          &(&1.class != class or Map.get(&1, :side) != side or
+              BtAttach.Workspace.revert_selector(&1) != selector)
+        )
+
+      before ++ Enum.drop(rest, 1)
+    end)
+
+    {:ok, class}
+  end
 
   # BT-2598: reload a reverted .bt file from disk into the image. Records the call
   # (so a test can assert the revert reloads) and returns the class name(s) the

@@ -37,10 +37,11 @@ no hop to another process and no timeout (ADR 0153).
 
 A constructor (`new`, `new:`, `startLink`, `startLink:`) that is not proven to
 run in the caller runs in the class's constructor owner (ADR 0167 §4), and the
-caller waits for it. With `send/3` that wait is bounded by the default
-class-method call timeout (60 s). Pass another bound with `send/4`; running out
-of it raises a structured `timeout` error. An actor instance likewise answers in
-its own process, and `send/4`'s timeout bounds that wait too.
+caller waits for it. With `send/3` that wait is bounded by 7 s for `new` and
+`new:`, and by 60 s for `startLink` and `startLink:`. Pass another bound with
+`send/4`; running out of it raises a structured `timeout` error. An actor
+instance likewise answers in its own process, and `send/4`'s timeout bounds that
+wait too.
 
 ## Values crossing the boundary
 

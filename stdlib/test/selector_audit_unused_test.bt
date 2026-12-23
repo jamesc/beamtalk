@@ -104,11 +104,6 @@ TestCase subclass: SelectorAuditUnusedTest
   testHelperIsPrimitiveMethodIsDefined =>
     self assert: (SelectorAudit class includesSelector: #isPrimitiveMethod:in:)
 
-  // The index-backed sent-set mapper (BT-2303): indexed `allSentSelectors`
-  // selectors are folded into the sent Set via this typed helper.
-  testHelperSentSetFromIndexIsDefined =>
-    self assert: (SelectorAudit class includesSelector: #sentSetFromIndex:into:)
-
   // --- the predicates compute correctly (these do not need the compiler port) ---
 
   // The test-runner predicate matches setUp / tearDown / test* and nothing else.

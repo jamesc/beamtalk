@@ -1010,11 +1010,11 @@ undo_of_a_class_rename(Ctx) ->
             {New, _} = with_class_rename(Ctx, rename_first, instance, Edit),
             Live = methods(New, instance),
             Pending = pending_seqs(),
-            ?assertMatch({error, #beamtalk_error{}}, revert(New, 'new-class', undefined)),
+            ?assertMatch({error, #beamtalk_error{}}, revert(New, 'rename-class', undefined)),
             ?assertEqual(Live, methods(New, instance)),
             ?assertEqual(Pending, pending_seqs()),
             undo(New, bbb, instance),
-            undo(New, 'new-class', undefined),
+            undo(New, 'rename-class', undefined),
             "New" ++ Old = New,
             ?assertEqual([{aa, 1}, {sum, 2}], methods(Old, instance)),
             ?assertEqual([], beamtalk_workspace_changelog:active_entries())
@@ -1030,7 +1030,7 @@ removal_after_a_class_rename(Ctx) ->
         #{conflicts := [#{detail := Detail} | _], files := []} =
             accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
         ?assertMatch({_, _}, binary:match(Detail, <<"Undo the removal of the class">>)),
-        {ok, _} = revert(New, 'new-class', undefined),
+        {ok, _} = revert(New, 'remove-class', undefined),
         ?assertEqual([{aa, 5}, {sum, 6}], methods(New, instance)),
         #{conflicts := []} =
             accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
@@ -1084,7 +1084,7 @@ undo_of_a_header_after_a_class_rename(Ctx) ->
         Before = pending_seqs(),
         redefine(New, "  field: size = 7"),
         redefine(New, "  field: size = 8"),
-        undo(New, 'new-class', undefined),
+        undo(New, 'class-def', undefined),
         ?assertEqual(6, eval([New, " new size"])),
         ?assertEqual(Before, pending_seqs()),
         #{flushed := 1} = accounted(fun beamtalk_workspace_flush:flush/0),
@@ -1125,7 +1125,7 @@ new_header_of_a_subclass(#{project := Project, unique := U}) ->
         Before = pending_seqs(),
         eval(Definition("New" ++ Super, "4")),
         %% Undoing the later definition keeps the earlier one pending.
-        undo(Sub, 'new-class', undefined),
+        undo(Sub, 'class-def', undefined),
         ?assertEqual(Before, pending_seqs()),
         ?assertEqual(3, eval([Sub, " new y"])),
         eval(Definition("New" ++ Super, "5")),
@@ -1199,7 +1199,7 @@ class_rename_after_one_file_failed(#{project := Project}) ->
                 end),
             ?assertEqual(Live, methods(New, instance)),
             {error, #beamtalk_error{message = {beamtalk_string, Refused}}} =
-                revert(New, 'new-class', undefined),
+                revert(New, 'rename-class', undefined),
             ?assertEqual(
                 Written =/= [], binary:match(Refused, <<"already written in">>) =/= nomatch
             ),

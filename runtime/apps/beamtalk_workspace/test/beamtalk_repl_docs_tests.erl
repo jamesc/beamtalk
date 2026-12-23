@@ -813,3 +813,74 @@ value_synthetic_accessor_docs_test_() ->
             )
         end}
     ]}.
+
+%%====================================================================
+%% A class that is removed while its documentation is read (BT-6714)
+%%====================================================================
+
+-define(GONE_CLASS, 'BT6714DocsGone').
+
+%% The walks read the class by name, and a name with no row raises `class_not_found`. The class
+%% is removed right before the first read of its row by name (`Reader`): the answer is the
+%% documented one for a class that is not there, not the raise.
+class_removed_while_docs_are_read_test_() ->
+    Gone = {error, {class_not_found, ?GONE_CLASS}},
+    {setup, fun integration_setup/0, fun(_) -> ok end, [
+        {Title, fun() -> ?assertEqual(Expected, with_removal_before(Reader, Arity, Read)) end}
+     || {Title, Reader, Arity, Read, Expected} <- [
+            {"format_class_docs/1", local_instance_method_infos_safe, 1,
+                fun(_Pid) -> beamtalk_repl_docs:format_class_docs(?GONE_CLASS) end, Gone},
+            {"format_method_doc/2", compiled_method_safe, 3,
+                fun(_Pid) -> beamtalk_repl_docs:format_method_doc(?GONE_CLASS, <<"alpha">>) end,
+                Gone},
+            {"format_method_doc_class_side/2", local_class_method_selectors_safe, 1,
+                fun(_Pid) ->
+                    beamtalk_repl_docs:format_method_doc_class_side(?GONE_CLASS, <<"make">>)
+                end,
+                Gone},
+            {"method_doc_signature_resolved/3", compiled_method_safe, 3,
+                fun(Pid) -> beamtalk_repl_docs:method_doc_signature_resolved(Pid, false, alpha) end,
+                {null, null}}
+        ]
+    ]}.
+
+%% `Read(Pid)` for a class of its own, which is removed right before the first call of
+%% `beamtalk_object_class_read:Reader/Arity` with the class's name.
+with_removal_before(Reader, Arity, Read) ->
+    {ok, Pid} = beamtalk_class_registrar:register(?GONE_CLASS, #{
+        superclass => 'Object',
+        instance_methods => #{alpha => #{arity => 0}},
+        class_methods => #{make => #{block => fun(_ClassSelf) -> made end, arity => 1}}
+    }),
+    Test = self(),
+    Remove = fun(Class) ->
+        case Class =:= ?GONE_CLASS andalso self() =:= Test andalso put(?GONE_CLASS, true) of
+            undefined ->
+                beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(?GONE_CLASS);
+            _ ->
+                ok
+        end
+    end,
+    Mocked =
+        case Arity of
+            1 ->
+                fun(Class) ->
+                    Remove(Class),
+                    meck:passthrough([Class])
+                end;
+            3 ->
+                fun(Class, Side, Selector) ->
+                    Remove(Class),
+                    meck:passthrough([Class, Side, Selector])
+                end
+        end,
+    ok = meck:new(beamtalk_object_class_read, [passthrough, no_link]),
+    try
+        ok = meck:expect(beamtalk_object_class_read, Reader, Mocked),
+        Answer = Read(Pid),
+        ?assertEqual(undefined, beamtalk_class_registry:ensure_class(?GONE_CLASS)),
+        Answer
+    after
+        meck:unload(beamtalk_object_class_read),
+        erase(?GONE_CLASS)
+    end.
