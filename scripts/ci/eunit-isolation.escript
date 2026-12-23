@@ -23,8 +23,8 @@
 %%
 %% `--part runtime|stdlib` (reverse, random, forward, alone) runs one of the two
 %% nodes' suites: `runtime` is the runtime+workspace+compiler+test_support node,
-%% `stdlib` the stdlib one. A pull request runs the part its diff touches (BT-6051).
-%% `--shard I/N` (reverse, random, forward; I is 1..N, as ci.yml's matrix numbers its legs) runs
+%% `stdlib` the stdlib one.
+%% `--shard I/N` (reverse, random, forward; I is 1..N) runs
 %% only the modules `erlang:phash2(Module, N)` puts in shard I, in each node, in that mode's order: N jobs each run a
 %% shard (BT-6158). The shards together run every module once. A module is only
 %% ordered against the modules of its own shard, so a state leak from a module of
@@ -59,8 +59,10 @@
 %%            test cases the nodes ran with the surefire XML of a `rebar3 eunit` run
 %%            made with BEAMTALK_EUNIT_SUREFIRE_DIR=DIR (same count, same names),
 %%            and a mismatch fails the run. The result and times are also written to
-%%            `_build/isolation/groups-summary.md` for the CI job summary.
-%%            Shadow only: `just test-runtime` still runs `rebar3 eunit` (BT-6084).
+%%            `_build/isolation/groups-summary.md` for the CI job summary, and each
+%%            node's output to `_build/isolation/group_I/node.log`. This is
+%%            `just test-runtime` on Linux and macOS (BT-6084); the nightly also
+%%            runs the suite in one node (`just test-runtime-one-node`).
 %%
 %% The suites are the modules `runtime/rebar.config.script` computes for
 %% `rebar3 eunit` (`beamtalk_eunit_modules`, derived from `eunit_tests`,
@@ -82,9 +84,12 @@
 -mode(compile).
 
 -define(NODE_TIMEOUT_MS, 900000).
-%% A node group runs about a quarter of the suite: it never takes longer than the
-%% serial run (about 11 minutes), and this leaves room for a slow runner.
--define(GROUP_TIMEOUT_MS, 1800000).
+%% A node group runs about a quarter of the suite, in 3 to 6 minutes on a CI runner
+%% (2026-12-23), so 12 minutes is enough for four groups or more and is below the limit
+%% of `test-runtime`: a node that hangs is reported with its output, not cut off with the
+%% job. `otp-window-runtime` builds first in its 20 minutes, so it can be cut off; the
+%% uploaded `node.log` then holds the output so far. Fewer groups (a machine with fewer cores) are larger and get more, up to 30.
+group_timeout_ms(Groups) -> min(30, max(12, 48 div Groups)) * 60000.
 
 main(Args) ->
     {Mode, Opts} = parse_args(Args),
@@ -345,30 +350,39 @@ default_groups() ->
             list_to_integer(V)
     end.
 
-%% One fresh node per group, all at once. Each result carries its group.
+%% One fresh node per group, all at once. Each result carries its group; the
+%% results come in group order, the progress lines as each group ends.
 run_groups(Groups, N, Paths) ->
     Parent = self(),
-    Refs = [
-        {I, spawn_monitor(fun() ->
-            Parent ! {group_done, self(), run_group(I, N, Mods, Paths)}
-        end)}
+    Running = maps:from_list([
+        {
+            spawn_monitor(fun() ->
+                Parent ! {group_done, self(), run_group(I, N, Mods, Paths)}
+            end),
+            I
+        }
      || {I, Mods} <- Groups, Mods =/= []
-    ],
-    lists:append([await_group(I, Pid, MRef, N) || {I, {Pid, MRef}} <- Refs]).
+    ]),
+    lists:append([Rs || {_, Rs} <- lists:sort(await_groups(Running, N))]).
 
-await_group(I, Pid, MRef, N) ->
+await_groups(Running, _N) when map_size(Running) =:= 0 ->
+    [];
+await_groups(Running, N) ->
     receive
         {group_done, Pid, Rs} ->
+            [{Pid, MRef} = Key] = [K || {P, _} = K <- maps:keys(Running), P =:= Pid],
             erlang:demonitor(MRef, [flush]),
+            {I, Rest} = maps:take(Key, Running),
             progress_group(I, N, Rs),
-            Rs;
-        {'DOWN', MRef, process, Pid, Why} ->
+            [{I, Rs} | await_groups(Rest, N)];
+        {'DOWN', MRef, process, Pid, Why} when is_map_key({Pid, MRef}, Running) ->
+            I = maps:get({Pid, MRef}, Running),
             fail(io_lib:format("node group ~b runner died: ~p", [I, Why]))
     end.
 
 run_group(I, N, Mods, Paths) ->
     Tag = "group_" ++ integer_to_list(I),
-    Rs = run_node(Mods, Paths, Tag, #{cwd => true, timeout_ms => ?GROUP_TIMEOUT_MS}),
+    Rs = run_node(Mods, Paths, Tag, #{cwd => true, timeout_ms => group_timeout_ms(N)}),
     leak_report(report_dir(Tag), Mods),
     [R#{group => I, groups => N} || R <- Rs].
 
@@ -385,7 +399,7 @@ repro_lines(#{module := M, group := I, groups := N}) ->
         "  ~s: group ~b of ~b\n"
         "    rerun the group:  just test-isolation groups --groups ~b --group ~b\n"
         "    rerun the module: just test-isolation alone --only ~s\n"
-        "    its files:        runtime/_build/isolation/group_~b/ (cwd/ holds what the node wrote)\n",
+        "    its files:        runtime/_build/isolation/group_~b/ (node.log; cwd/ holds what the node wrote)\n",
         [M, I, N, N, I, M, I]
     );
 repro_lines(#{module := M}) ->
@@ -493,7 +507,7 @@ write_summary(N, Groups, Results, ElapsedMs, PrepMs, Check) ->
      || {I, Mods} <- Groups
     ],
     Md = [
-        io_lib:format("### EUnit node groups (shadow)~n~n", []),
+        "### EUnit node groups\n\n",
         io_lib:format(
             "~b groups at once, ~b modules, ~b tests, ~b modules failed, **wall time ~.1fs** "
             "(plus ~.1fs for the one rebar3 start that compiles the test build)~n~n",
@@ -669,7 +683,11 @@ run_node(Mods, Paths, Tag, Opts) ->
             Eval
         ],
     T0 = erlang:monotonic_time(millisecond),
-    {_Status, Out} = cmd("erl", Args, node_env(), Cwd, maps:get(timeout_ms, Opts, ?NODE_TIMEOUT_MS)),
+    %% Written as it arrives: a job cut off at its own limit still has every node's log.
+    {ok, Log} = file:open(filename:join(Dir, "node.log"), [write, raw]),
+    Timeout = maps:get(timeout_ms, Opts, ?NODE_TIMEOUT_MS),
+    {_Status, Out} = cmd("erl", Args, node_env(), Cwd, Timeout, fun(D) -> ok = file:write(Log, D) end),
+    ok = file:close(Log),
     Wall = erlang:monotonic_time(millisecond) - T0,
     Rs = [collect(M, Dir, Out, Wall, length(Mods)) || M <- Mods],
     case Mods of
@@ -872,7 +890,11 @@ report(Mode, Seed, Results, ElapsedMs, Check) ->
             io:format("~n===== failure detail =====~n"),
             [io:format("~n--- ~s ---~n~s~n", [M, D]) || #{module := M, detail := D} <- Failed],
             Mode =:= groups andalso
-                io:format("~n===== where the failures ran =====~n~s", [[repro_lines(R) || R <- Failed]]),
+                io:format(
+                    "~n===== where the failures ran =====~n~s"
+                    "  the suite in one node: just test-runtime-one-node~n~s",
+                    [[repro_lines(R) || R <- Failed], annotations(Failed)]
+                ),
             Mode =/= groups andalso Mode =/= culprit andalso
                 io:format("~n===== reproduce locally (from runtime/) =====~n~s", [order_repro(Mode, Seed, Failed)]),
             io:format(
@@ -889,33 +911,49 @@ report(Mode, Seed, Results, ElapsedMs, Check) ->
             halt(1)
     end.
 
+%% Under GitHub Actions, one `::error::` annotation per failed module, as
+%% eunit-failure-summary.sh writes one per failed test of a `rebar3 eunit` run.
+annotations(Failed) ->
+    case os:getenv("GITHUB_ACTIONS") of
+        Off when Off =:= false; Off =:= "" ->
+            [];
+        _ ->
+            [
+                io_lib:format("::error title=EUnit failed::~s (group ~b of ~b)~n", [M, I, N])
+             || #{module := M, group := I, groups := N} <- Failed
+            ]
+    end.
+
 %%% ── helpers ──────────────────────────────────────────────────────────────
 
 %% Runs an executable with env, returns {ExitStatus, Output} (stderr merged),
 %% killing it after ?NODE_TIMEOUT_MS.
 cmd(Exe, Args, Env) ->
-    cmd(Exe, Args, Env, ".", ?NODE_TIMEOUT_MS).
+    cmd(Exe, Args, Env, ".", ?NODE_TIMEOUT_MS, fun(_) -> ok end).
 
-cmd(Exe, Args, Env, Cwd, TimeoutMs) ->
+%% `Sink` gets each piece of the output as it arrives.
+cmd(Exe, Args, Env, Cwd, TimeoutMs, Sink) ->
     Path = os:find_executable(Exe),
     Path =/= false orelse fail("executable not found: " ++ Exe),
     Port = open_port(
         {spawn_executable, Path},
         [exit_status, stderr_to_stdout, binary, {args, Args}, {env, Env}, {cd, Cwd}]
     ),
-    collect_port(Port, [], erlang:monotonic_time(millisecond) + TimeoutMs).
+    collect_port(Port, [], erlang:monotonic_time(millisecond) + TimeoutMs, Sink).
 
-collect_port(Port, Acc, Deadline) ->
+collect_port(Port, Acc, Deadline, Sink) ->
     Left = max(0, Deadline - erlang:monotonic_time(millisecond)),
     receive
         {Port, {data, D}} ->
-            collect_port(Port, [D | Acc], Deadline);
+            Sink(D),
+            collect_port(Port, [D | Acc], Deadline, Sink);
         {Port, {exit_status, S}} ->
             {S, iolist_to_binary(lists:reverse(Acc))}
     after Left ->
         {os_pid, Pid} = erlang:port_info(Port, os_pid),
         os:cmd("kill -9 " ++ integer_to_list(Pid)),
         catch port_close(Port),
+        Sink(<<"\n(timed out)\n">>),
         {124, iolist_to_binary(lists:reverse([<<"\n(timed out)\n">> | Acc]))}
     end.
 

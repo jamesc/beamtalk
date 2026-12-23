@@ -22,7 +22,7 @@ Extracted from beamtalk_repl_server.
 -export([
     get_session_bindings/1,
     get_session_alias_names/1,
-    validate_selector_if_present/4,
+    validate_selector_if_present/3,
     %% White-box test of the diagnostics `mode` normalisation that
     %% mirrors the Elixir facade at the Erlang op boundary.
     normalize_diagnostics_mode/1,
@@ -740,9 +740,8 @@ Looks up the class in the runtime, validates the selector (if given),
 retrieves the authoritative live source from workspace metadata (falling back
 to the on-disk file), re-compiles for codegen, and returns Core Erlang.
 
-All gen_server calls on ClassPid are guarded against TOCTOU races: if the
-class is unloaded between the whereis_class/1 lookup and subsequent calls,
-the noproc exit is translated to a structured class_not_found error.
+A class that is unloaded between the look-up and a later read of its row
+answers a structured class_not_found error too.
 """.
 -spec show_codegen_class_method(
     binary(), binary() | undefined
@@ -756,33 +755,21 @@ show_codegen_class_method(ClassBin, SelectorBin) ->
             case beamtalk_runtime_api:ensure_class(ClassAtom) of
                 undefined ->
                     {error, beamtalk_repl_errors:class_not_found(ClassBin, repl)};
-                ClassPid ->
-                    %% Guard all ClassPid gen_server calls against unload/reload races.
+                _Registered ->
                     try
                         case
                             validate_selector_if_present(
-                                ClassBin, ClassAtom, ClassPid, SelectorBin
+                                ClassBin, ClassAtom, SelectorBin
                             )
                         of
                             {error, Err} ->
                                 {error, Err};
                             ok ->
-                                compile_class_source(ClassBin, ClassAtom, ClassPid)
+                                compile_class_source(ClassBin, ClassAtom)
                         end
                     catch
-                        exit:{noproc, _} ->
-                            {error, beamtalk_repl_errors:class_not_found(ClassBin, repl)};
-                        exit:{timeout, _} ->
-                            {error,
-                                beamtalk_repl_errors:make(
-                                    runtime_error,
-                                    ClassAtom,
-                                    iolist_to_binary([
-                                        <<"Class '">>,
-                                        ClassBin,
-                                        <<"' is not responding (may be under heavy load)">>
-                                    ])
-                                )}
+                        error:#{error := #beamtalk_error{kind = class_not_found}} ->
+                            {error, beamtalk_repl_errors:class_not_found(ClassBin, repl)}
                     end
             end
     end.
@@ -794,10 +781,10 @@ Reads from workspace_meta first (updated by :load and method patching), falling
 back to the on-disk file recorded in the beamtalk_source module attribute.
 """.
 -spec compile_class_source(
-    binary(), atom(), pid()
+    binary(), atom()
 ) -> beamtalk_repl_ops:op_result().
-compile_class_source(ClassBin, ClassAtom, ClassPid) ->
-    ModuleName = beamtalk_runtime_api:module_name(ClassPid),
+compile_class_source(ClassBin, ClassAtom) ->
+    ModuleName = beamtalk_runtime_api:module_name(ClassAtom),
     SourcePath = beamtalk_repl_modules:resolve_source_path(ModuleName),
     %% Prefer the live in-memory source over the on-disk file; the metadata is
     %% updated by handle_load and method-patching so it reflects the current state.
@@ -852,13 +839,13 @@ Returns `{error, #beamtalk_error{}}` when the selector is unknown (a
 structured error term rather than a pre-encoded JSON binary).
 """.
 -spec validate_selector_if_present(
-    binary(), atom(), pid(), binary() | undefined
+    binary(), atom(), binary() | undefined
 ) -> ok | {error, #beamtalk_error{}}.
-validate_selector_if_present(_ClassBin, _ClassAtom, _ClassPid, undefined) ->
+validate_selector_if_present(_ClassBin, _ClassAtom, undefined) ->
     ok;
-validate_selector_if_present(ClassBin, ClassAtom, ClassPid, SelectorBin) ->
-    InstanceMethods = beamtalk_runtime_api:local_instance_methods(ClassPid),
-    ClassMethods = beamtalk_runtime_api:local_class_methods(ClassPid),
+validate_selector_if_present(ClassBin, ClassAtom, SelectorBin) ->
+    InstanceMethods = beamtalk_runtime_api:local_instance_methods(ClassAtom),
+    ClassMethods = beamtalk_runtime_api:local_class_methods(ClassAtom),
     AllMethods = InstanceMethods ++ ClassMethods,
     SelectorFound =
         case beamtalk_repl_errors:safe_to_existing_atom(SelectorBin) of
@@ -1198,7 +1185,7 @@ Collects local instance methods and local class-side methods for the named
 class. Returns an empty list if the class name is unknown or not loaded.
 Each entry is a map with <<"name">>, <<"selector">>, <<"side">>, <<"line">>,
 <<"source_status">>, <<"signature">>, and <<"doc">> keys — see
-`method_ws_entry/4`.
+`method_ws_entry/3`.
 """.
 -spec list_class_methods_for_ws(binary()) -> [map()].
 list_class_methods_for_ws(ClassBin) when is_binary(ClassBin) ->
@@ -1210,17 +1197,19 @@ list_class_methods_for_ws(ClassBin) when is_binary(ClassBin) ->
             case beamtalk_runtime_api:ensure_class(ClassName) of
                 undefined ->
                     [];
-                Pid ->
+                _Registered ->
                     InstanceSelectors = lists:sort(
-                        beamtalk_runtime_api:local_instance_methods(Pid)
+                        beamtalk_runtime_api:local_instance_methods(ClassName)
                     ),
-                    ClassSelectors = lists:sort(beamtalk_runtime_api:local_class_methods(Pid)),
+                    ClassSelectors = lists:sort(
+                        beamtalk_runtime_api:local_class_methods(ClassName)
+                    ),
                     InstanceEntries = [
-                        method_ws_entry(ClassName, false, S, Pid)
+                        method_ws_entry(ClassName, false, S)
                      || S <- InstanceSelectors
                     ],
                     ClassEntries = [
-                        method_ws_entry(ClassName, true, S, Pid)
+                        method_ws_entry(ClassName, true, S)
                      || S <- ClassSelectors
                     ],
                     InstanceEntries ++ ClassEntries
@@ -1232,15 +1221,15 @@ Collect inherited (non-local) instance and class-side methods for the named
 class, each attributed to its defining class. Returns an empty
 list if the class name is unknown or not loaded.
 
-Reuses `beamtalk_hierarchy_docs:collect_flattened_methods/2` and
-`collect_flattened_class_methods/2` — the same defining-class-attributed
+Reuses `beamtalk_hierarchy_docs:collect_flattened_methods/1` and
+`collect_flattened_class_methods/1` — the same defining-class-attributed
 hierarchy walk the `:help` REPL command already builds on — rather
 than a new walk, then drops every selector whose defining class is the
 receiver itself (those are already covered by the local `\"methods\"` op).
 
-Each entry has the same shape as `method_ws_entry/4` plus a
+Each entry has the same shape as `method_ws_entry/3` plus a
 <<"defining_class">> key; source/doc/signature are resolved against the
-*defining* class's pid, since that's where the method actually lives.
+*defining* class, since that's where the method actually lives.
 """.
 -spec list_inherited_methods_for_ws(binary()) -> [map()].
 list_inherited_methods_for_ws(ClassBin) when is_binary(ClassBin) ->
@@ -1251,13 +1240,9 @@ list_inherited_methods_for_ws(ClassBin) when is_binary(ClassBin) ->
             case beamtalk_runtime_api:ensure_class(ClassName) of
                 undefined ->
                     [];
-                Pid ->
-                    FlatInstance = beamtalk_hierarchy_docs:collect_flattened_methods(
-                        ClassName, Pid
-                    ),
-                    FlatClass = beamtalk_hierarchy_docs:collect_flattened_class_methods(
-                        ClassName, Pid
-                    ),
+                _Registered ->
+                    FlatInstance = beamtalk_hierarchy_docs:collect_flattened_methods(ClassName),
+                    FlatClass = beamtalk_hierarchy_docs:collect_flattened_class_methods(ClassName),
                     InstanceEntries = inherited_ws_entries(ClassName, false, FlatInstance),
                     ClassEntries = inherited_ws_entries(ClassName, true, FlatClass),
                     InstanceEntries ++ ClassEntries
@@ -1267,8 +1252,8 @@ list_inherited_methods_for_ws(ClassBin) when is_binary(ClassBin) ->
 -doc """
 Build inherited-method ws entries from a flattened hierarchy map.
 `Flattened` is `#{Selector => {DefiningClass, MethodInfo}}` (instance side,
-from `collect_flattened_methods/2`) or `#{Selector => DefiningClass}` (class
-side, from `collect_flattened_class_methods/2`) — entries whose defining
+from `collect_flattened_methods/1`) or `#{Selector => DefiningClass}` (class
+side, from `collect_flattened_class_methods/1`) — entries whose defining
 class is `ClassName` itself are local, not inherited, and are dropped.
 """.
 -spec inherited_ws_entries(atom(), boolean(), map()) -> [map()].
@@ -1287,10 +1272,8 @@ inherited_ws_entries(ClassName, ClassSide, Flattened) ->
                     case beamtalk_runtime_api:ensure_class(DefiningClass) of
                         undefined ->
                             Acc;
-                        DefiningPid ->
-                            Entry = method_ws_entry(
-                                DefiningClass, ClassSide, Selector, DefiningPid
-                            ),
+                        _Registered ->
+                            Entry = method_ws_entry(DefiningClass, ClassSide, Selector),
                             [
                                 Entry#{
                                     <<"defining_class">> => atom_to_binary(DefiningClass, utf8)
@@ -1327,12 +1310,13 @@ instead of a second `source_status`-shaping implementation.
 `row_doc_signature/4` helper — a value accessor's sidebar hover
 shows its generated signature instead of a blank tooltip.
 """.
--spec method_ws_entry(atom(), boolean(), atom(), pid()) -> map().
-method_ws_entry(ClassName, ClassSide, Selector, ClassPid) ->
+-spec method_ws_entry(atom(), boolean(), atom()) -> map().
+method_ws_entry(ClassName, ClassSide, Selector) ->
     Info = beamtalk_xref:method_info(ClassName, ClassSide, Selector),
     {Line, SourceStatus, _Provenance} = beamtalk_repl_ops_browse:info_fields(Info),
+    %% `row_doc_signature/4` still takes the class's pid.
     {Doc, Signature} = beamtalk_repl_ops_browse:row_doc_signature(
-        ClassPid, ClassSide, Selector, SourceStatus
+        beamtalk_runtime_api:whereis_class(ClassName), ClassSide, Selector, SourceStatus
     ),
     #{
         <<"name">> => atom_to_binary(Selector, utf8),
@@ -1353,8 +1337,8 @@ list_state_vars_for_ws(ClassBin) when is_binary(ClassBin) ->
             case beamtalk_runtime_api:ensure_class(ClassName) of
                 undefined ->
                     [];
-                Pid ->
-                    IVars = lists:sort(beamtalk_runtime_api:instance_variables(Pid)),
+                _Registered ->
+                    IVars = lists:sort(beamtalk_runtime_api:instance_variables(ClassName)),
                     [
                         #{
                             <<"name">> => atom_to_binary(V, utf8),

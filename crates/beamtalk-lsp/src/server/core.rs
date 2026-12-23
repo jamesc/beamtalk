@@ -47,6 +47,7 @@ impl Backend {
             reload_diagnostics: Arc::new(std::sync::Mutex::new(HashMap::new())),
             publish_lock: Arc::new(tokio::sync::Mutex::new(())),
             panicked_files: Arc::default(),
+            semantic_tokens_refresh: Arc::default(),
             #[cfg(test)]
             analysis_probe: Arc::default(),
         };
@@ -754,13 +755,17 @@ impl Backend {
                         })
                         .collect();
                 // Each of those packages, with whether all its dependencies are
-                // there to be indexed.
-                let package_roots: Vec<(Utf8PathBuf, bool)> = qualifiers
+                // there to be indexed. A manifest that does not parse still
+                // marks a package, and nobody knows its dependencies.
+                let package_roots: Vec<(Utf8PathBuf, bool)> = with_dependencies
                     .iter()
-                    .map(|(root, _)| {
-                        let all_found =
-                            beamtalk_package::dependency_classes::dependency_layout(root).all_found;
-                        (root.clone(), all_found)
+                    .filter_map(|root| {
+                        let root = Utf8PathBuf::from_path_buf(root.clone()).ok()?;
+                        if !root.join("beamtalk.toml").is_file() {
+                            return None;
+                        }
+                        let layout = beamtalk_package::dependency_classes::dependency_layout(&root);
+                        Some((root, layout.all_found))
                     })
                     .collect();
                 (names, qualifiers, package_roots)
@@ -799,12 +804,12 @@ impl Backend {
                     // licence to claim completeness.
                     tracing::warn!(%e, "startup preload walk task failed");
                     PreloadedFiles {
-                        budget_exhausted: true,
+                        partial: true,
                         ..PreloadedFiles::default()
                     }
                 }
             };
-        self.spend_preload_budget(loaded.budget_used, loaded.budget_exhausted);
+        self.spend_preload_budget(loaded.budget_used, loaded.partial);
 
         // Register stdlib paths before indexing so they are available immediately.
         let stdlib_utf8: Vec<Utf8PathBuf> = loaded
@@ -842,8 +847,8 @@ impl Backend {
         }
         // With every workspace source file indexed, the ProjectIndex
         // is project-complete and diagnostics may say so (ADR 0100 Rule 2
-        // sequencing guard). A budget-exhausted preload has partial coverage
-        // and must keep the conservative ModuleOnly default.
+        // sequencing guard). A preload that ran out of budget or could not
+        // read something has partial coverage and must keep the conservative ModuleOnly default.
         //
         // "Complete" here means the conventional source layout (`src/`,
         // `test/`, dependency sources, stdlib) was fully walked. Files
@@ -953,7 +958,7 @@ impl Backend {
                 return;
             }
         };
-        self.spend_preload_budget(loaded.budget_used, loaded.budget_exhausted);
+        self.spend_preload_budget(loaded.budget_used, loaded.partial);
         {
             let stdlib_paths = self.stdlib_paths.lock_recover().clone();
             let mut svc = self.service.write_recover();
@@ -972,7 +977,7 @@ impl Backend {
             // claim project completeness (and, via the sticky flag, a later
             // startup preload cannot reclaim it); a full one leaves the
             // startup verdict for the other roots untouched.
-            if loaded.budget_exhausted {
+            if loaded.partial {
                 svc.set_project_complete(false);
             }
         }
@@ -1043,14 +1048,14 @@ impl Backend {
     }
 
     /// Records a preload walk against the session-wide budget: subtracts the
-    /// files it drew and, if it ran out, marks coverage partial for the rest
-    /// of the session (BT-4383).
-    fn spend_preload_budget(&self, used: usize, exhausted: bool) {
+    /// files it drew and, if some file may be missing, marks coverage partial
+    /// for the rest of the session (BT-4383).
+    fn spend_preload_budget(&self, used: usize, partial: bool) {
         {
             let mut remaining = self.preload_budget_remaining.lock_recover();
             *remaining = remaining.saturating_sub(used);
         }
-        if exhausted {
+        if partial {
             self.preload_coverage_partial
                 .store(true, std::sync::atomic::Ordering::SeqCst);
         }

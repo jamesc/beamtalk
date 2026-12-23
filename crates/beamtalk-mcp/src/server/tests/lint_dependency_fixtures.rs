@@ -35,12 +35,8 @@ fn write_git_dependency_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
     )
     .unwrap();
 
-    // A second project-local class so `has_cross_file_classes` is true
-    // independent of dependency resolution (matching the sentinel
-    // pattern `fixture_sourced_protocol_name_is_not_unresolved` uses in
-    // beamtalk-core). Without this, `check_unresolved_classes` would be
-    // skipped entirely for a single-file project and this test would
-    // pass vacuously regardless of whether the fix is in place.
+    // A second project-local class, so the package has a class in view
+    // whether or not its dependency is resolved, as most packages do.
     std::fs::write(src_dir.join("other.bt"), "Object subclass: Other\n").unwrap();
 
     let app_file = src_dir.join("app.bt");
@@ -139,9 +135,7 @@ fn write_transitive_git_dependency_fixture() -> (tempfile::TempDir, std::path::P
     )
     .unwrap();
 
-    // Sentinel class so `has_cross_file_classes` isn't vacuously true/false
-    // independent of dependency resolution, matching
-    // `write_git_dependency_fixture`'s pattern.
+    // A second project-local class, as in `write_git_dependency_fixture`.
     std::fs::write(src_dir.join("other.bt"), "Object subclass: Other\n").unwrap();
 
     let app_file = src_dir.join("app.bt");

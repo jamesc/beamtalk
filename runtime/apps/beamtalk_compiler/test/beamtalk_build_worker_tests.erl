@@ -12,6 +12,21 @@ file I/O, and parallel worker management.
 
 -include_lib("eunit/include/eunit.hrl").
 
+temp_file_matches_shared_conformance_fixture_test() ->
+    #{<<"written">> := Written} = beamtalk_test_corpus:load_json_fixture([
+        "tests", "conformance", "beam_temp_name_conformance.json"
+    ]),
+    ?assert(length(Written) > 0),
+    lists:foreach(
+        fun(#{<<"beam">> := Beam, <<"pid">> := Pid, <<"temp">> := Temp}) ->
+            ?assertEqual(
+                binary_to_list(Temp),
+                beamtalk_build_worker:temp_file(binary_to_list(Beam), integer_to_list(Pid))
+            )
+        end,
+        Written
+    ).
+
 %%% ---------------------------------------------------------------
 %%% compile_core_erlang/1 — pure function, no port or binary needed
 %%% ---------------------------------------------------------------
@@ -270,13 +285,13 @@ compile_modules_extra_opts_test_() ->
 %%% handle_read_specs/1 — {read_specs, BeamFiles} command
 %%% ---------------------------------------------------------------
 
-%% Empty file list still emits a result-ok line.
+%% An empty file list succeeds.
 handle_read_specs_empty_test() ->
     ?assertEqual(ok, beamtalk_build_worker:handle_read_specs([])).
 
 %% A readable .beam exercises the {ok, Specs} branch and a missing .beam
 %% exercises the per-module {error, Reason} warning branch. The batch still
-%% completes with result-ok (per-module errors are warnings, not fatal).
+%% succeeds (per-module errors are warnings, not fatal).
 %% We compile a real .beam to a temp dir rather than using code:which/1, which
 %% returns the atom `cover_compiled` for cover-instrumented modules.
 handle_read_specs_mixed_test_() ->
@@ -298,9 +313,9 @@ handle_read_specs_mixed_test_() ->
     end}.
 
 %% A non-list argument makes read_specs_batch/1 raise inside lists:map, which
-%% the handler's try/catch turns into a result-error line.
+%% the handler's try/catch turns into an error result.
 handle_read_specs_crash_caught_test() ->
-    ?assertEqual(ok, beamtalk_build_worker:handle_read_specs(not_a_list)).
+    ?assertEqual(error, beamtalk_build_worker:handle_read_specs(not_a_list)).
 
 %%% ---------------------------------------------------------------
 %%% main/0 — run in a node of its own, as the CLI does

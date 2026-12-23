@@ -7,7 +7,8 @@
 // method runs, through a literal receiver, a class held in a variable, and
 // `perform:`.
 //
-// Fixtures: fixtures/in_caller_probe.bt, fixtures/in_caller_probe_sub.bt.
+// Fixtures: fixtures/in_caller_probe.bt, fixtures/in_caller_probe_sub.bt,
+// fixtures/slow_constructor_probe.bt.
 
 TestCase subclass: ClassMethodInCallerTest
 
@@ -40,6 +41,17 @@ TestCase subclass: ClassMethodInCallerTest
     cls := InCallerProbe
     self assert: (cls perform: #call: withArguments: #(slow) timeout: 10) equals: #done
     self assert: (cls class perform: #call: withArguments: #(slow) timeout: 10) equals: #done
+
+  // The four constructors are the exception: one that runs in the class's
+  // constructor owner is waited for no longer than the timeout.
+  testTimeoutLimitsTheWaitForAConstructor =>
+    cls := SlowConstructorProbe
+    self should: [cls perform: #new withArguments: #() timeout: 50] raise: #timeout
+    self should: [cls perform: #new: withArguments: #(#(200)) timeout: 50] raise: #timeout
+    self should: [cls perform: #startLink withArguments: #() timeout: 50] raise: #timeout
+    self should: [cls perform: #startLink: withArguments: #(#(200)) timeout: 50] raise: #timeout
+    // The same pause as an ordinary class method is not cut off.
+    self assert: (cls perform: #pause: withArguments: #(#(200)) timeout: 50) isOk
 
   testInheritedStatelessClassMethodRunsInCaller =>
     self assert: (self pidThrough: InCallerProbeSub) equals: Erlang erlang self

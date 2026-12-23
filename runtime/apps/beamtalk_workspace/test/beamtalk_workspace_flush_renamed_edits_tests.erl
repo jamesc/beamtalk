@@ -50,7 +50,14 @@ renamed_edits_test_() ->
             fun edits_after_a_class_rename/1,
             fun filtered_class_rename_keeps_live_edits/1,
             fun unwritten_edit_stays_live/1,
-            fun save_during_the_flush_stays_live/1,
+            fun flush_waits_for_a_save/1,
+            fun edit_during_a_flush/1,
+            fun removal_during_a_flush/1,
+            fun undo_during_a_flush/1,
+            fun outside_edit_after_an_edit_during_a_flush/1,
+            fun flush_inside_an_edit/1,
+            fun flush_that_stops_before_it_writes/1,
+            fun flush_whose_caller_dies/1,
             fun edit_from_before_the_rename_is_named/1,
             fun older_edit_is_not_written_after_a_class_rename/1,
             fun older_header_is_not_written_after_a_class_rename/1,
@@ -60,6 +67,11 @@ renamed_edits_test_() ->
             fun undo_of_a_header_after_a_class_rename/1,
             fun new_class_text_after_a_class_rename/1,
             fun new_header_of_a_subclass/1,
+            fun class_rename_in_declarations/1,
+            fun undo_of_a_class_rename_in_declarations/1,
+            fun definition_after_a_class_rename/1,
+            fun class_rename_with_uses_outside_classes/1,
+            fun method_rename_in_declarations/1,
             fun edits_after_a_move/1,
             fun class_rename_after_one_file_failed/1,
             fun removal_after_a_class_rename/1,
@@ -91,12 +103,21 @@ case_setup() ->
         project_path => list_to_binary(Project),
         created_at => erlang:system_time(second)
     }),
-    #{handle => Handle, project => Project, unique => beamtalk_test_unique:id()}.
+    #{
+        handle => Handle,
+        project => Project,
+        unique => beamtalk_test_unique:id(),
+        classes => beamtalk_test_class:live_names()
+    }.
 
-case_teardown(#{handle := Handle, project := Project}) ->
-    ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
-    ok = beamtalk_test_fs:stop_changelog_workspace(Handle),
-    beamtalk_test_fs:rm_rf(Project).
+case_teardown(#{handle := Handle, project := Project, classes := Classes}) ->
+    try
+        ok = beamtalk_test_class:remove_since(Classes)
+    after
+        ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
+        ok = beamtalk_test_fs:stop_changelog_workspace(Handle),
+        beamtalk_test_fs:rm_rf(Project)
+    end.
 
 %%====================================================================
 %% Every sequence
@@ -849,16 +870,15 @@ unwritten_edit_stays_live(Ctx) ->
         ?assertMatch([{aa, 8}, {bbb, 5}, {sum, 9}], methods(New, instance))
     end}.
 
-%% A save that is running when the flush has moved the file and wants to compile the class
-%% again: the flush waits for it, and compiles what it installed.
-save_during_the_flush_stays_live(Ctx) ->
+%% A flush sent while a save is running waits for it, and writes it too.
+flush_waits_for_a_save(Ctx) ->
     {setup, fun() -> beamtalk_test_boot:ensure_server(beamtalk_workspace_edit_executor) end,
         fun
             ({started, Pid}) -> beamtalk_test_proc:shutdown(Pid);
             ({running, _}) -> ok
-        end, {"save during the flush", fun() -> save_during_the_flush(Ctx) end}}.
+        end, {"flush waits for a save", fun() -> flush_after_a_running_save(Ctx) end}}.
 
-save_during_the_flush(Ctx) ->
+flush_after_a_running_save(Ctx) ->
     {New, NewPath} = with_class_rename(Ctx, rename_first, instance, {save, aa}),
     Test = self(),
     Save = fun() ->
@@ -892,8 +912,11 @@ save_during_the_flush(Ctx) ->
             ?assertMatch({flushed, {ok, #{flushed := 2, conflicts := []}}}, FlushExit)
     end,
     ?assertEqual([{aa, 6}, {sum, 7}], methods(New, instance)),
-    %% It is still pending, and the next save applies to the moved file.
-    ?assertMatch([_], beamtalk_workspace_changelog:active_entries()),
+    ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+    ?assertEqual(
+        text(New, instance, [{"aa", "6"}, {"sum", caller(instance, "aa")}]), read(NewPath)
+    ),
+    %% The next save applies to the moved file.
     step(New, instance, {save, aa}, 7),
     #{flushed := 1, conflicts := []} = accounted(fun beamtalk_workspace_flush:flush/0),
     ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
@@ -901,6 +924,264 @@ save_during_the_flush(Ctx) ->
         {ok, text(New, instance, [{"aa", "7"}, {"sum", caller(instance, "aa")}])},
         file:read_file(NewPath)
     ).
+
+%% BT-6996, BT-7007: an edit sent when a flush has prepared everything and written nothing
+%% yet waits for it, so it is recorded against the files as the flush leaves them.
+edit_during_a_flush(Ctx) ->
+    [
+        {sequence_name([Flush, Side, Edit]), fun() ->
+            ok = beamtalk_workspace_changelog:clear(),
+            {Class, _} = prepare_flush(Flush, Ctx#{unique := beamtalk_test_unique:id()}, Side),
+            {{ok, #{flushed := Flushed, conflicts := []}}, {edited, _}} = with_writer(fun() ->
+                during_flush(fun() -> edit_in_the_gap(Edit, Ctx, Class, Side) end)
+            end),
+            ?assert(Flushed > 0),
+            ?assertMatch([_], beamtalk_workspace_changelog:active_entries()),
+            Now =
+                case Edit of
+                    rename_class -> "Next" ++ Class;
+                    _ -> Class
+                end,
+            Live = methods(Now, Side),
+            #{flushed := 1, files := [Path], conflicts := [], skipped := []} =
+                accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+            ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+            ?assertEqual(Live, methods(Now, Side)),
+            load(binary_to_list(Path), read(Path)),
+            ?assertEqual(Live, methods(Now, Side))
+        end}
+     || Flush <- [save, new_method, new_class, class_rename],
+        Side <- [instance, class],
+        Edit <- [
+            {save, aa},
+            {save, bbb},
+            {remove, aa},
+            {remove, bbb},
+            {rename, aa, ddd},
+            {rename, bbb, ddd},
+            move,
+            definition,
+            rename_class
+        ],
+        not (Flush =/= new_method andalso lists:member(Edit, [{remove, bbb}, {rename, bbb, ddd}]))
+    ].
+
+%% Something for a flush to write: a changed method, a new method, a new class, or a
+%% renamed class.
+prepare_flush(class_rename, Ctx, Side) ->
+    with_class_rename(Ctx, rename_first, Side, {save, ccc});
+prepare_flush(new_class, #{project := Project, unique := U}, Side) ->
+    Class = "Fresh" ++ U ++ atom_to_list(Side),
+    Path = filename:join(Project, Class ++ ".bt"),
+    _ = beamtalk_workspace_interface_primitives:newClass(
+        start_text(Class, Side), list_to_binary(Path)
+    ),
+    step(Class, Side, {save, aa}, 5),
+    {Class, Path};
+prepare_flush(Flush, Ctx, Side) ->
+    {Class, _} = Started = start(Ctx, Side),
+    step(Class, Side, {save, aa}, 5),
+    _ = Flush =:= new_method andalso step(Class, Side, {save, bbb}, 6),
+    Started.
+
+edit_in_the_gap(rename_class, _Ctx, Class, _Side) ->
+    eval([Class, " renameTo: #Next", Class]);
+edit_in_the_gap(move, #{project := Project}, Class, _Side) ->
+    To = filename:join(Project, string:lowercase(Class) ++ "_moved.bt"),
+    ok = beamtalk_repl_loader_rewrite:move_class(list_to_atom(Class), list_to_binary(To));
+edit_in_the_gap(definition, _Ctx, Class, _Side) ->
+    define(Class, "  field: gap = 1\n");
+edit_in_the_gap(Step, _Ctx, Class, Side) ->
+    step(Class, Side, Step, 7).
+
+%% A class removed while the flush writes its first file or an edit of it: the next flush
+%% deletes that file.
+removal_during_a_flush(Ctx) ->
+    [
+        {atom_to_list(Flush), fun() ->
+            ok = beamtalk_workspace_changelog:clear(),
+            {Class, Path} = prepare_flush(
+                Flush, Ctx#{unique := beamtalk_test_unique:id()}, instance
+            ),
+            {{ok, #{conflicts := []}}, {edited, _}} = with_writer(fun() ->
+                during_flush(fun() -> eval([Class, " removeFromSystem"]) end)
+            end),
+            ?assert(filelib:is_file(Path)),
+            ?assertMatch([_], beamtalk_workspace_changelog:active_entries()),
+            #{removedClasses := 1, conflicts := [], skipped := []} =
+                accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+            ?assertNot(filelib:is_file(Path)),
+            ?assertEqual([], beamtalk_workspace_changelog:active_entries())
+        end}
+     || Flush <- [save, new_class]
+    ].
+
+%% An undo sent during a flush finds the change written, so it changes nothing: the file
+%% and the class agree, and nothing is pending.
+undo_during_a_flush(Ctx) ->
+    [
+        {sequence_name([Flush, Side]), fun() ->
+            ok = beamtalk_workspace_changelog:clear(),
+            {Class, Path} = prepare_flush(
+                Flush, Ctx#{unique := beamtalk_test_unique:id()}, Side
+            ),
+            Live = methods(Class, Side),
+            {{ok, #{conflicts := []}}, {edited, {error, _}}} = with_writer(fun() ->
+                during_flush(fun() -> revert(Class, Selector, Side) end)
+            end),
+            ?assertEqual(Live, methods(Class, Side)),
+            ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+            load(Path, read(Path)),
+            ?assertEqual(Live, methods(Class, Side))
+        end}
+     || {Flush, Selector} <- [{save, aa}, {new_method, bbb}], Side <- [instance, class]
+    ].
+
+%% The file, changed from outside after the flush, is still a conflict for that edit.
+outside_edit_after_an_edit_during_a_flush(Ctx) ->
+    {"outside edit", fun() ->
+        {Class, Path} = prepare_flush(save, Ctx, instance),
+        {{ok, #{flushed := 1}}, _} = with_writer(fun() ->
+            during_flush(fun() -> step(Class, instance, {save, aa}, 7) end)
+        end),
+        Outside = text(Class, instance, [{"aa", "77"}, {"sum", caller(instance, "aa")}]),
+        ok = file:write_file(Path, Outside),
+        #{flushed := 0, conflicts := [#{reason := <<"external_edit">>}]} =
+            accounted(fun beamtalk_workspace_flush:flush/0),
+        ?assertEqual({ok, Outside}, file:read_file(Path))
+    end}.
+
+%% A flush inside an edit, as autoflush is, is part of it, also when it compiles a moved
+%% class again.
+flush_inside_an_edit(Ctx) ->
+    {"flush inside an edit", fun() ->
+        {_New, NewPath} = prepare_flush(class_rename, Ctx, instance),
+        {ok, {ok, #{flushed := 2, conflicts := []}}} = with_writer(fun() ->
+            beamtalk_workspace_edit_executor:run(
+                #{keys => []}, fun beamtalk_workspace_flush:flush_including_destructive/0
+            )
+        end),
+        ?assert(filelib:is_file(NewPath)),
+        ?assertEqual([], beamtalk_workspace_changelog:active_entries())
+    end}.
+
+%% A flush that fails, or is interrupted, before it writes leaves the files and the pending
+%% edits as they were, and the next edit runs.
+flush_that_stops_before_it_writes(Ctx) ->
+    [
+        {atom_to_list(Stop), fun() ->
+            {Class, Path} = prepare_flush(save, Ctx, instance),
+            Before = read(Path),
+            Pending = beamtalk_workspace_changelog:active_entries(),
+            with_writer(fun() ->
+                Caller = self(),
+                ?assertError(_, at_staging(fun() -> stop_flush(Stop, Caller) end)),
+                ?assertEqual(Before, read(Path)),
+                ?assertEqual(Pending, beamtalk_workspace_changelog:active_entries()),
+                step(Class, instance, {save, bbb}, 7),
+                {ok, #{flushed := 2, conflicts := []}} = beamtalk_workspace_flush:flush()
+            end),
+            ?assertEqual([], beamtalk_workspace_changelog:active_entries())
+        end}
+     || Stop <- [crash, interrupt]
+    ].
+
+stop_flush(crash, _Caller) ->
+    error(stopped_by_the_test);
+stop_flush(interrupt, Caller) ->
+    ?assertEqual(cancelled, beamtalk_workspace_install_job:interrupt(Caller)).
+
+%% A flush that has started writes everything also when its caller is gone.
+flush_whose_caller_dies(Ctx) ->
+    {"caller dies", fun() ->
+        {Class, Path} = prepare_flush(save, Ctx, instance),
+        with_writer(fun() ->
+            {Caller, Mon} = spawn_monitor(fun() ->
+                Self = self(),
+                at_staging(fun() ->
+                    Watch = monitor(process, Self),
+                    exit(Self, kill),
+                    receive
+                        {'DOWN', Watch, process, Self, _} -> ok
+                    end
+                end)
+            end),
+            receive
+                {'DOWN', Mon, process, Caller, Reason} -> ?assertEqual(killed, Reason)
+            end,
+            %% This edit runs after the flush.
+            step(Class, instance, {save, bbb}, 7)
+        end),
+        meck:unload(beamtalk_workspace_staging),
+        ?assertEqual(
+            text(Class, instance, [{"aa", "5"}, {"sum", caller(instance, "aa")}]), read(Path)
+        ),
+        ?assertMatch([_], beamtalk_workspace_changelog:active_entries())
+    end}.
+
+%% `Fun()` with the single writer running, as in a workspace.
+with_writer(Fun) ->
+    Servers = [beamtalk_workspace_install_job_sup, beamtalk_workspace_edit_executor],
+    [ok = beamtalk_test_proc:stop_registered(S) || S <- lists:reverse(Servers)],
+    [{ok, _} = S:start_link() || S <- Servers],
+    try
+        Fun()
+    after
+        [ok = beamtalk_test_proc:stop_registered(S) || S <- lists:reverse(Servers)]
+    end.
+
+%% A full flush, and an edit that another process sends when everything is prepared: what
+%% the flush answered and what the edit did. The flush goes on once the edit waits for it,
+%% or, if nothing makes it wait, is done.
+during_flush(Edit) ->
+    Test = self(),
+    Flushed = with_hook(begin_commit, fun() ->
+        Editor = spawn(fun() ->
+            Test !
+                {edit_result,
+                    try
+                        {edited, Edit()}
+                    catch
+                        Class:Reason -> {Class, Reason}
+                    end}
+        end),
+        beamtalk_test_wait:until(fun() ->
+            lists:member(Editor, beamtalk_workspace_edit_executor:queued()) orelse
+                not is_process_alive(Editor)
+        end)
+    end),
+    receive
+        {edit_result, Result} -> {Flushed, Result}
+    end.
+
+at_staging(Fun) ->
+    with_hook(stage, Fun).
+
+%% A full flush that runs `Fun` at its first call of `Function` in the staging module.
+with_hook(Function, Fun) ->
+    Once = atomics:new(1, []),
+    First = fun() -> atomics:add_get(Once, 1, 1) =:= 1 andalso Fun() end,
+    ok = meck:new(beamtalk_workspace_staging, [passthrough, no_link]),
+    ok =
+        case Function of
+            begin_commit ->
+                meck:expect(beamtalk_workspace_staging, begin_commit, fun(Staged) ->
+                    _ = First(),
+                    meck:passthrough([Staged])
+                end);
+            stage ->
+                meck:expect(beamtalk_workspace_staging, stage, fun(Path, Data) ->
+                    _ = First(),
+                    meck:passthrough([Path, Data])
+                end)
+        end,
+    try
+        Result = beamtalk_workspace_flush:flush_including_destructive(),
+        ?assert(atomics:get(Once, 1) > 0),
+        Result
+    after
+        meck:unload(beamtalk_workspace_staging)
+    end.
 
 %% A flush of only the class rename names an edit that no flush can write, also one made
 %% under the old name.
@@ -1138,6 +1419,164 @@ new_header_of_a_subclass(#{project := Project, unique := U}) ->
         ?assertEqual(5, eval([Sub, " new y"])),
         ?assertEqual(1, eval([Sub, " new answer"]))
     end}.
+
+%% A class is also used in declarations: as the superclass, in the type of a field and in
+%% its default value (BT-6990). In another class, a subclass and the renamed class itself.
+class_rename_in_declarations(Ctx) ->
+    {"uses in declarations", fun() ->
+        #{maker := Maker, new := New} = Names = load_makers(Ctx),
+        eval([Maker, " renameTo: #", New]),
+        makers_answer(Names, New),
+        #{flushed := 0} = accounted(fun beamtalk_workspace_flush:flush/0),
+        #{flushed := 1, conflicts := [], skipped := []} =
+            accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+        ?assertEqual(maker_texts(Names, New), read_makers(Names, New)),
+        [load(Path, Text) || {Path, Text} <- maker_texts(Names, New)],
+        makers_answer(Names, New)
+    end}.
+
+undo_of_a_class_rename_in_declarations(Ctx) ->
+    {"undo, uses in declarations", fun() ->
+        #{maker := Maker, new := New} = Names = load_makers(Ctx),
+        eval([Maker, " renameTo: #", New]),
+        undo(New, 'rename-class', undefined),
+        makers_answer(Names, Maker),
+        ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+        ?assertEqual(maker_texts(Names, Maker), read_makers(Names, Maker))
+    end}.
+
+%% A definition typed after the rename replaces what the rename rewrote, so it is written
+%% with the rename or after it.
+definition_after_a_class_rename(Ctx) ->
+    {"definition after uses in declarations", fun() ->
+        #{maker := Maker, new := New, user := User} = Names = load_makers(Ctx),
+        eval([Maker, " renameTo: #", New]),
+        eval(["Value subclass: ", User, "\n  field: made :: Object = ", New, " one + 1"]),
+        ?assertEqual(2, eval([User, " new made"])),
+        #{flushed := 0} = accounted(fun beamtalk_workspace_flush:flush/0),
+        #{flushed := 2, conflicts := []} =
+            accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+        ?assertEqual(2, eval([User, " new made"])),
+        [_, {UserPath, _}, Sub] = read_makers(Names, New),
+        ?assertEqual(
+            {ok,
+                iolist_to_binary([
+                    "Value subclass: ",
+                    User,
+                    "\n  field: made :: Object = ",
+                    New,
+                    " one + 1\n\n  text => \"",
+                    Maker,
+                    "\"\n"
+                ])},
+            file:read_file(UserPath)
+        ),
+        ?assertEqual(lists:last(maker_texts(Names, New)), Sub)
+    end}.
+
+%% The rewrite changes classes only, so the rename says what it cannot change.
+class_rename_with_uses_outside_classes(#{project := Project} = Ctx) ->
+    [
+        {Text, fun() ->
+            {Class, Path} = start(Ctx, instance),
+            Other = "Outside" ++ beamtalk_test_unique:id(),
+            OtherPath = filename:join(Project, Other ++ ".bt"),
+            Source = iolist_to_binary(
+                string:replace(string:replace(Text, "OTHER", Other), "CLASS", Class, all)
+            ),
+            case Kind of
+                protocol -> load(OtherPath, Source);
+                alias -> ok = file:write_file(OtherPath, Source);
+                same_file -> load(Path, <<Source/binary, (start_text(Class, instance))/binary>>)
+            end,
+            {error, {eval_error, error, #{error := Error}}, _, _, _} = beamtalk_repl_eval:do_eval(
+                Class ++ " renameTo: #New" ++ Class, beamtalk_repl_state:new()
+            ),
+            #beamtalk_error{message = {beamtalk_string, Message}} = Error,
+            Named = list_to_binary([Word, " ", Other]),
+            ?assertMatch({_, _}, binary:match(Message, Named)),
+            ?assertEqual([{aa, 1}, {sum, 2}], methods(Class, instance)),
+            ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+            _ = file:delete(OtherPath)
+        end}
+     || {Kind, Word, Text} <- [
+            {protocol, "protocol", "Protocol define: OTHER\n  fresh -> Object => CLASS new\n"},
+            {protocol, "protocol", "Protocol define: OTHER\n  make -> CLASS\n"},
+            {alias, "type", "type OTHER = CLASS | Nil\n"},
+            {same_file, "type", "type OTHER = CLASS | Nil\n\n"}
+        ]
+    ].
+
+%% Whose method a send in a default value reaches cannot be told, as for a send to any
+%% receiver but `self` and `super`, so such fields are reported and left alone.
+method_rename_in_declarations(Ctx) ->
+    {"method rename, sends in declarations", fun() ->
+        #{maker := Maker} = Names = load_makers(Ctx),
+        eval([Maker, " class renameSelector: #one to: #two"]),
+        [Entry] = beamtalk_workspace_changelog:active_entries(),
+        ?assertEqual(
+            [
+                {user, <<"field: made :: Object = ", (list_to_binary(Maker))/binary, " one">>},
+                {sub, <<"field: more = ", (list_to_binary(Maker))/binary, " one">>}
+            ],
+            [
+                {maker_role(Names, File), beamtalk_workspace_span:slice(read(File), Span)}
+             || #{source_file := File, span := Span} <- lists:sort(
+                    fun(A, B) -> maps:get(source_file, A) >= maps:get(source_file, B) end,
+                    beamtalk_workspace_changelog:entry_candidate_sites(Entry)
+                )
+            ]
+        ),
+        ?assertEqual(tl(maker_texts(Names, Maker)), tl(read_makers(Names, Maker))),
+        undo(Maker, two, class),
+        makers_answer(Names, Maker)
+    end}.
+
+load_makers(#{project := Project, unique := U}) ->
+    Unique = U ++ "x" ++ beamtalk_test_unique:id(),
+    Names = #{
+        project => Project,
+        maker => "Maker" ++ Unique,
+        new => "New" ++ Unique,
+        user => "User" ++ Unique,
+        sub => "Sub" ++ Unique
+    },
+    [load(Path, Text) || {Path, Text} <- maker_texts(Names, maps:get(maker, Names))],
+    makers_answer(Names, maps:get(maker, Names)),
+    Names.
+
+%% The files with the class called `Maker`, whose own file has its name.
+maker_texts(#{project := Project, maker := Old, user := User, sub := Sub}, Maker) ->
+    [
+        {filename:join(Project, Class ++ ".bt"), iolist_to_binary(Text)}
+     || {Class, Text} <- [
+            {Maker, [
+                ["Value subclass: ", Maker, "\n  field: next :: ", Maker, " | Nil = nil\n\n"],
+                "  class one => 1\n"
+            ]},
+            {User, [
+                ["Value subclass: ", User, "\n  // ", Old, "\n"],
+                ["  field: made :: Object = ", Maker, " one\n"],
+                ["  field: all :: List(", Maker, ") = #()\n\n  text => \"", Old, "\"\n"]
+            ]},
+            {Sub, [Maker, " subclass: ", Sub, "\n  field: more = ", Maker, " one\n"]}
+        ]
+    ].
+
+read_makers(Names, Maker) ->
+    [{Path, read(Path)} || {Path, _} <- maker_texts(Names, Maker)].
+
+read(Path) ->
+    {ok, Text} = file:read_file(Path),
+    Text.
+
+maker_role(#{user := User, sub := Sub}, File) ->
+    maps:get(filename:basename(binary_to_list(File), ".bt"), #{User => user, Sub => sub}).
+
+makers_answer(#{user := User, sub := Sub}, Maker) ->
+    ?assertEqual(1, eval([User, " new made"])),
+    ?assertEqual(1, eval([Sub, " new more"])),
+    ?assertEqual(nil, eval([Maker, " new next"])).
 
 %% `moveClass:to:` moves the file as a class rename does.
 edits_after_a_move(#{project := Project}) ->

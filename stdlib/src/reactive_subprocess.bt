@@ -87,6 +87,8 @@ typed Actor subclass: ReactiveSubprocess native: beamtalk_reactive_subprocess
   ///   env: #{#"CI" => #"true"} dir: "/tmp"
   ///   notify: delegate) unwrap
   /// ```
+  ///
+  /// A `nil` value in `env` removes that variable from the child's environment.
   class open: command :: String
       args: args :: List(String)
       env: env :: Dictionary

@@ -216,9 +216,8 @@ in `trigger_hot_reload/2`'s plan, so reaching it again here would double the
 suspend/change_code/resume cycle for the same instances.
 
 `whereis_class/1` and `module_name/1` are two independent calls with a gap
-between them — if a descendant's class process exits in that gap
-(concurrent removal/rename from another session, or an untrappable `kill`
-before `terminate/2` runs), `module_name/1` raises `exit({noproc, _})`.
+between them: a descendant that another session removes or renames in that
+gap makes `module_name/1` raise `class_not_found`.
 Since this runs before `activate_module/4`'s workspace bookkeeping steps
 and the new module code is already loaded by this point, an uncaught
 crash here would abort the whole reload half-applied — so a vanished
@@ -235,11 +234,11 @@ descendant_targets(ClassName, ReloadedNames) ->
                     case beamtalk_runtime_api:whereis_class(Descendant) of
                         undefined ->
                             false;
-                        ClassPid ->
+                        _Registered ->
                             try
-                                {true, {beamtalk_runtime_api:module_name(ClassPid), Descendant}}
+                                {true, {beamtalk_runtime_api:module_name(Descendant), Descendant}}
                             catch
-                                exit:{noproc, _} -> false
+                                error:#{error := #beamtalk_error{kind = class_not_found}} -> false
                             end
                     end
             end

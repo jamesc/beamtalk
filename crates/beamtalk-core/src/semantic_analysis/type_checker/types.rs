@@ -1286,7 +1286,8 @@ impl InferredType {
 /// type parameter lists. When a generic method like `Dictionary at:ifAbsent:`
 /// returns `V`, the type checker reports `V` as the variable's type. This
 /// helper identifies such types so diagnostics can provide better context.
-pub(in crate::semantic_analysis) fn is_generic_type_param(name: &str) -> bool {
+#[must_use]
+pub fn is_generic_type_param(name: &str) -> bool {
     let bytes = name.as_bytes();
     bytes.len() == 1 && bytes[0].is_ascii_uppercase()
 }

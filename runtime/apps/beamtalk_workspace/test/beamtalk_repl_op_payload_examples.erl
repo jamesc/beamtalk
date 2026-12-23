@@ -358,6 +358,17 @@ examples() ->
         {<<"save-class">>, <<"save-class">>, {value, #{<<"path">> => <<"src/Greeter.bt">>}}},
         {<<"revert-method">>, <<"revert-method">>,
             {value, #{<<"class">> => <<"Counter">>, <<"selector">> => <<"increment">>}}},
+        {<<"revert-entries">>, <<"revert-entries">>,
+            {value, #{
+                <<"reverted">> => 3,
+                <<"left">> => [
+                    #{
+                        <<"class">> => <<"Counter">>,
+                        <<"selector">> => <<"increment">>,
+                        <<"reason">> => <<"it was edited after that">>
+                    }
+                ]
+            }}},
         {<<"reload-file">>, <<"reload-file">>,
             {value, #{<<"classes">> => [<<"Counter">>, <<"Greeter">>]}}},
         %% BT-5204: workspace state. Each `{value, Map}` is the wire projection
@@ -398,7 +409,8 @@ examples() ->
                         <<"clean">> => false,
                         <<"diff">> => <<"-  increment => 1\n+  increment => 2\n">>,
                         <<"oldClass">> => null,
-                        <<"oldSelector">> => null
+                        <<"oldSelector">> => null,
+                        <<"files">> => [<<"src/counter.bt">>]
                     }
                 ],
                 <<"truncated">> => false,
@@ -440,7 +452,8 @@ examples() ->
                 <<"path">> => <<"src/counter.bt">>,
                 <<"worktree">> => <<"@@ -1 +1 @@\n-value => 0\n+value => 1\n">>,
                 <<"staged">> => <<>>,
-                <<"truncated">> => false
+                <<"truncated">> => false,
+                <<"version">> => <<"5f2c9a0d1e4b7c8f">>
             }}},
         {<<"git-log">>, <<"git-log">>,
             {value, #{

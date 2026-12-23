@@ -62,7 +62,7 @@ recipes = [
 ]
 
 # The one build (BT-6090): builds, runs the checks that need the build's own output, packs and
-# uploads. `dialyzer-specs` runs here on a pull request only (the condition it had in `lint`).
+# uploads. Every test job waits for it, so a check that can run over the download does not belong here.
 [job.build]
 group = "build"
 needs = ["changes"]
@@ -71,7 +71,6 @@ shards = 1
 recipes = [
   "build",
   "check-cli-reference",
-  "dialyzer-specs",
   "pack-build",
   "test-doctests",
   "verify-generated-builtins",
@@ -186,13 +185,6 @@ gates = []
 shards = 1
 recipes = ["run-test-runtime", "unpack-build"]
 
-[job.test-runtime-order]
-group = "eunit"
-needs = ["changes", "build"]
-gates = ["erlang_order"]
-shards = 2
-recipes = ["run-test-isolation", "unpack-build"]
-
 [job.test-dialyzer]
 group = "beam"
 needs = ["changes", "otp-matrix", "build"]
@@ -212,7 +204,8 @@ group = "integration-b"
 needs = ["changes", "build"]
 gates = ["code"]
 shards = 1
-recipes = ["run-test-integration", "run-test-mcp", "run-test-parity", "unpack-build"]
+# `run-dialyzer-specs` on a pull request only; on main it is test-dialyzer's.
+recipes = ["run-dialyzer-specs", "run-test-integration", "run-test-mcp", "run-test-parity", "unpack-build"]
 
 # BT-6871, BT-6879: the tests that depend on the operating system, on macOS
 # (a pull request that changes a path of `[gate.os_dependent]`). It builds for itself:
@@ -246,7 +239,6 @@ shards = 2
 # matches any pattern. `scope`:
 #   ci        a `changes` output of ci.yml (true for every gate on a push to main, a
 #             dispatch and a merge-queue run, except those the workflow sets itself)
-#   internal  read by `changes` to compute another output (`erlang_order`)
 #   local     read by `just ci-changed` only; CI does not gate on it
 # `just ci-changed` names a gate with `bt-ci ci-table match <gate>`.
 
@@ -293,30 +285,6 @@ patterns = [
 [gate.runtime]
 scope = "ci"
 patterns = ["runtime/*"]
-
-# BT-6051: the order-dependence check. The harness (escript, recipe, action, test_support,
-# rebar config) runs both parts; otherwise the part the diff touches.
-[gate.order_harness]
-scope = "internal"
-patterns = [
-  "scripts/ci/eunit-isolation.escript",
-  ".github/actions/beam-suite-order/action.yml",
-  "runtime/rebar.config*",
-  "runtime/apps/beamtalk_test_support/*",
-  "Justfile",
-]
-
-[gate.order_runtime]
-scope = "internal"
-patterns = [
-  "runtime/apps/beamtalk_runtime/*",
-  "runtime/apps/beamtalk_workspace/*",
-  "runtime/apps/beamtalk_compiler/*",
-]
-
-[gate.order_stdlib]
-scope = "internal"
-patterns = ["runtime/apps/beamtalk_stdlib/*"]
 
 # BT-6082 (ADR 0159 decision 2): the files that define the OTP support window and what
 # builds against it.
@@ -380,6 +348,7 @@ patterns = [
   "runtime/apps/beamtalk_stdlib/src/beamtalk_platform.erl",
   "runtime/apps/beamtalk_runtime/src/beamtalk_cookie_home.erl",
   "runtime/apps/beamtalk_runtime/src/beamtalk_null_stdin.erl",
+  "runtime/apps/beamtalk_workspace/src/beamtalk_os_process.erl",
   "runtime/apps/beamtalk_stdlib/test/beamtalk_file*",
   "runtime/apps/beamtalk_stdlib/test/beamtalk_*subprocess*",
   "runtime/apps/beamtalk_stdlib/test/beamtalk_exec_port*",
@@ -392,6 +361,7 @@ patterns = [
   "runtime/apps/beamtalk_runtime/test/beamtalk_cookie_home*",
   "runtime/apps/beamtalk_runtime/test/beamtalk_null_stdin*",
   "runtime/apps/beamtalk_runtime/test/beamtalk_native_text*",
+  "runtime/apps/beamtalk_workspace/test/beamtalk_os_process*",
   "runtime/apps/*/src/beamtalk_*path*.erl",
   "runtime/apps/*/src/beamtalk_*git*.erl",
   "runtime/apps/*/src/beamtalk_native_text.erl",

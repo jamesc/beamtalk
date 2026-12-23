@@ -20,7 +20,7 @@ A text that also defines methods, and a class without a file, are not for this
 module: the text replaces the whole class (`beamtalk_repl_loader:load_class_module/3`).
 """.
 
--export([target/1, redefine/2, revert/3]).
+-export([target/1, redefine/2, revert/3, put_back/4]).
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include("beamtalk_repl_loader.hrl").
@@ -144,16 +144,27 @@ revert(ClassName, Target, Retire) ->
     edit_source(ClassName, fun(Source) ->
         maybe
             {ok, #{definition := Definition, previous := Previous, seqs := Seqs}} ?= Target(),
-            {ok, #{span := #{start := Start, 'end' := End}}} ?=
-                replace_definition(Source, ClassName, Definition),
-            %% `Previous` has the `///` comment of the class only if it had one.
-            Merged = beamtalk_workspace_span:splice(
-                Source, {Start, End}, beamtalk_workspace_reshape:ensure_trailing_newline(Previous)
-            ),
+            {ok, Merged} ?= put_back(Source, ClassName, Definition, Previous),
             {ok, _Warnings} ?= install(ClassName, Merged, #{}),
             {ok, Seqs, Retire(Seqs)}
         end
     end).
+
+-doc """
+`Source` with the definition `Previous` in the place of the one that `Definition`
+installed. `Previous` has the `///` comment of the class only if it had one.
+""".
+-spec put_back(binary(), binary(), binary(), binary()) ->
+    {ok, binary()} | {error, {compile_error, binary()}}.
+put_back(Source, ClassName, Definition, Previous) ->
+    maybe
+        {ok, #{span := #{start := Start, 'end' := End}}} ?=
+            replace_definition(Source, ClassName, Definition),
+        {ok,
+            beamtalk_workspace_span:splice(
+                Source, {Start, End}, beamtalk_workspace_reshape:ensure_trailing_newline(Previous)
+            )}
+    end.
 
 %% Run `Fun` with the class's stored source as one edit of the single writer.
 -spec edit_source(binary(), fun((binary()) -> Result)) -> Result | {error, term()}.
@@ -251,16 +262,16 @@ explain(Reason, _ClassName, _Missing) ->
 %% The live methods of the class that read or write `Field`, for a message.
 -spec users(binary(), binary()) -> iodata().
 users(ClassName, Field) ->
-    ClassPid = beamtalk_runtime_api:whereis_class(binary_to_existing_atom(ClassName, utf8)),
+    Class = binary_to_existing_atom(ClassName, utf8),
     Sides = [
-        {instance, <<>>, beamtalk_runtime_api:local_instance_methods(ClassPid)},
-        {class, <<"class ">>, beamtalk_runtime_api:local_class_methods(ClassPid)}
+        {instance, <<>>, beamtalk_runtime_api:local_instance_methods(Class)},
+        {class, <<"class ">>, beamtalk_runtime_api:local_class_methods(Class)}
     ],
     Users = [
         [<<"`">>, Prefix, atom_to_binary(Selector, utf8), <<"`">>]
      || {Side, Prefix, Selectors} <- Sides,
         Selector <- lists:sort(Selectors),
-        uses_field(beamtalk_runtime_api:compiled_method(ClassPid, Side, Selector), Field)
+        uses_field(beamtalk_runtime_api:compiled_method(Class, Side, Selector), Field)
     ],
     case Users of
         [] -> <<"its methods">>;

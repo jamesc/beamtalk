@@ -30,7 +30,7 @@ defmodule VeBench do
   """
   import VeBench.Loop
 
-  alias VeBench.{Area, Counter, Helpers, Math, Point, Runner, Sub}
+  alias VeBench.{Area, Counter, Helpers, Math, Point, Runner, Sub, SuperMath, SuperSub}
 
   # Named constants as module attributes (rows 3k-3m).
   @protocol_error 1
@@ -42,6 +42,7 @@ defmodule VeBench do
   def point, do: %Point{x: 1, y: 2}
   def square, do: %VeBench.Square{}
   def sub, do: %Sub{}
+  def super_sub, do: %SuperSub{}
   def counter, do: elem(Counter.start(), 1)
   def sub_counter, do: elem(VeBench.SubCounter.start(), 1)
   def pool, do: elem(DynamicSupervisor.start_link(strategy: :one_for_one), 1)
@@ -101,6 +102,8 @@ defmodule VeBench do
 
   defbench(:delegate, s, do: Sub.base(s))
   defbench(:delegate_via_self, s, do: Sub.via_self(s))
+  defbench(:super_override, s, do: SuperSub.base(s))
+  defbench(:super_module, _, do: SuperMath.double(21))
   defbench(:has_key, s, do: Map.has_key?(s, :v))
 
   # === 6. Funs and Enum over a 100-element list ===

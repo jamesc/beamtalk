@@ -69,16 +69,21 @@ on:
   merge_group:
     types: [checks_requested]
 
-# PR runs cancel the superseded run for the same PR. A push to main is keyed on
-# its own SHA and never cancelled: main is the safety net for everything the PR
-# path skips (path-gated jobs; since BT-6082 not the older OTP, which runs
-# nightly and before a release), so every merge must get a complete
-# verdict even when the next merge lands minutes later (BT-4209). A merge-group
-# run is keyed on its SHA the same way (BT-5247): each queue entry has its own
-# test commit, so no entry cancels another or a PR run. This workflow never
-# reacts to labels; the opt-in macOS/Windows/desktop run is ci-platforms.yml.
+# PR runs cancel the superseded run for the same PR. Pushes to main share one group
+# and never cancel a running run: it finishes, and of the merges that land meanwhile
+# GitHub keeps only the newest waiting (owner decision 2026-12-23, as edge.yml does;
+# before, every merge had its own run, BT-4209). So main is still the safety net for
+# what the PR path skips (path-gated jobs; since BT-6082 not the older OTP, which runs
+# nightly and before a release), for a range of commits at a time. A replaced run ends
+# as `cancelled` without starting a job; ci-triage.yml names the range since the last
+# green commit. A re-run of an old push is keyed on its SHA, so it can't replace the
+# newest waiting merge. To test a replaced commit on its own, dispatch this workflow on a
+# branch or tag at that commit: a dispatch is keyed on its SHA, so it neither replaces
+# nor waits for a push. A merge-group run is keyed on its SHA too (BT-5247): each queue
+# entry has its own test commit, so no entry cancels another or a PR run. This workflow
+# never reacts to labels; the opt-in macOS/Windows/desktop run is ci-platforms.yml.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.run_attempt == 1)) && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -93,6 +98,12 @@ env:
   # GitHub sets CI=true as well; this makes the contract explicit and keeps it
   # if a job ever clears CI.
   BEAMTALK_REQUIRE_ERLANG: "1"
+  # The build scripts watch `.git/index` (for the version's dirty marker) and run `git status`,
+  # which rewrites it when file times changed, as after a checkout. The next cargo command then
+  # recompiled every crate above them (about 30 s in the `build` job). With this `git status`
+  # doesn't write the index. `git diff` still does if a tracked file's time changed, so a
+  # generator must not rewrite a file with the same content (`build_layout::write_if_changed`).
+  GIT_OPTIONAL_LOCKS: "0"
 
 jobs:
   # ─── Path decisions, computed once (BT-4209) ───────────────────────────
@@ -155,11 +166,6 @@ jobs:
       # .tool-versions or runtime/rebar.config*, a manual dispatch or a
       # merge-queue run. False on a push to main: one OTP, as on a PR.
       otp_window: ${{ steps.filter.outputs.otp_window }}
-      # Which part of the EUnit suite test-runtime-order runs in reverse module
-      # order (BT-6051): `runtime` (runtime, workspace, compiler, test_support),
-      # `stdlib`, `both` or `none`. Set by a PR that changes Erlang tests or
-      # sources; `none` on a push to main (nightly.yml runs every order there).
-      erlang_order: ${{ steps.filter.outputs.erlang_order }}
       # The matrix of each sharded job, `{job: [1..N]}`, from scripts/ci/ci-table.toml
       # (BT-6086): `test-rust` and `test-corpus` take `fromJSON(...)['<job>']`, so a
       # shard count is written once, in the table.
@@ -198,10 +204,6 @@ jobs:
               # (ADR 0159 open question 9: the queue is off and decides later).
               otp_window=true
               if [ "$EVENT_NAME" = push ]; then otp_window=false; fi
-              # BT-6051: a push to main does not repeat the PR-time order check
-              # (nightly.yml runs alone, reverse and random on main).
-              erlang_order=both
-              if [ "$EVENT_NAME" = push ]; then erlang_order=none; fi
               if [ "$EVENT_NAME" = merge_group ]; then
                 # Fail closed: any problem reading the diff runs the tier.
                 if git fetch --depth=1 origin "$QUEUE_BASE_SHA" &&
@@ -216,8 +218,8 @@ jobs:
               {
                 echo "code=true"
                 echo "corpus=$corpus"
-                # Every other path gate is true; the four that differ by event are set here.
-                python3 scripts/ci/bt-ci ci-table gates --all --set desktop=false --set "otp_window=$otp_window" --set "erlang_order=$erlang_order" --set "os_dependent=$os_dependent"
+                # Every other path gate is true; the three that differ by event are set here.
+                python3 scripts/ci/bt-ci ci-table gates --all --set desktop=false --set "otp_window=$otp_window" --set "os_dependent=$os_dependent"
               } >> "$GITHUB_OUTPUT"
               exit 0
               ;;
@@ -262,9 +264,7 @@ jobs:
 
           # Every path gate is scripts/ci/ci-table.toml's `[gate.*]` (shell globs, `*` crosses
           # `/`, so `dir/*` is a prefix match), read by `bt-ci ci-table gates`; `just ci-changed`
-          # reads the same tables. It prints `name=true|false` for the `ci` gates and
-          # `erlang_order` (BT-6051: which part of the EUnit suite a PR that changes Erlang
-          # sources or tests runs in reverse module order, `none` if neither).
+          # reads the same tables. It prints `name=true|false` for the `ci` gates.
           gates="$(printf '%s\n' "$changed" | python3 scripts/ci/bt-ci ci-table gates)" || fail_safe "cannot read the path gates"
           {
             echo "code=$code"
@@ -429,9 +429,8 @@ jobs:
   #
   # The checks that need the build's own output run here, because in a job that only downloads
   # they would pass without checking anything: the generated-artifact diff (`just build`
-  # rewrites those files in place; in a download-only job they equal HEAD), the CLI reference,
-  # every package's doctests (nextest and a bare test binary cannot run them) and, on a PR,
-  # the generated -spec check. If one fails the artifacts are not uploaded and the consumers
+  # rewrites those files in place; in a download-only job they equal HEAD), the CLI reference
+  # and every package's doctests (nextest and a bare test binary cannot run them). If one fails the artifacts are not uploaded and the consumers
   # skip: `ci-ok` is red on `build`. Fix that check; do not look for the consumers' result.
   #
   # Kept building for themselves, on purpose: `lint` (clippy is a different cargo invocation),
@@ -479,13 +478,6 @@ jobs:
       # test binaries from the archive, which skips them.
       - name: Doctests
         run: just test-doctests
-
-      # Generated -spec attributes are OTP-independent, but the Dialyzer that judges them is not.
-      # A PR validates them once, here, on the .tool-versions OTP, as the lint job used to (BT-4379);
-      # a push to main / workflow_dispatch validates them in test-dialyzer on its matrix's OTP.
-      - name: Dialyzer spec validation (generated -spec attributes)
-        if: github.event_name == 'pull_request'
-        run: just dialyzer-specs
 
       - name: Pack the build
         run: just pack-build
@@ -986,7 +978,7 @@ jobs:
       matrix:
         otp: ${{ fromJson(needs.otp-matrix.outputs.matrix) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -997,48 +989,6 @@ jobs:
           otp: ${{ matrix.otp }}
           from-build: 'true'
 
-  # ─── EUnit order-dependence check (BT-6051) ───────────────────────────
-  # A test that leaks state (a leftover actor, an ETS row, a persistent_term)
-  # passes in `test-runtime`'s one fixed order and breaks another test in a
-  # different one; the nightly `eunit-isolation` job found three of these a day
-  # late (BT-5962, BT-5963, BT-6005). A PR that changes Erlang sources or tests
-  # runs the suites in reverse module order here, in the node its diff touches
-  # (`changes.erlang_order`), before it merges. Reverse is deterministic: the
-  # same commit gives the same verdict, and a failure prints the commands that
-  # reproduce it (the module alone, `culprit`). The seeded `random` and `alone`
-  # modes stay nightly (nightly.yml, same composite action). On `.tool-versions`'s
-  # single OTP, as test-integration-a/-b are: order dependence is in the tests,
-  # not in the OTP version.
-  #
-  # BT-6158: it ran at once and built for itself (6.7 of its 13 median minutes: Rust, Erlang,
-  # stdlib), then ran one node for 7 to 8. It now takes the `build` job's download like
-  # test-runtime and runs in two shards (`--shard I/N`, scripts/ci/eunit-isolation.escript), so a
-  # leg is the unpack, the test-profile compile and half the suite. Each shard orders only its own
-  # modules (testing-strategy.md § EUnit order check).
-  test-runtime-order:
-    needs: [changes, build]
-    # Skipped (not failed) when `build` fails, so the red job is `build`; `ci-ok` is red either way.
-    if: needs.changes.outputs.erlang_order != 'none'
-    name: test-runtime-order (${{ matrix.shard }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        # The shard numbers come from the table (scripts/ci/ci-table.toml, `test-runtime-order`).
-        shard: ${{ fromJSON(needs.changes.outputs.shards)['test-runtime-order'] }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: ./.github/actions/beam-suite-order
-        with:
-          mode: reverse
-          part: ${{ needs.changes.outputs.erlang_order == 'both' && 'all' || needs.changes.outputs.erlang_order }}
-          shard: ${{ matrix.shard }}/${{ strategy.job-total }}
-          from-build: 'true'
-
   test-dialyzer:
     needs: [changes, otp-matrix, build]
     # The whole job only runs when runtime/ changed, or when the OTP window
@@ -1046,7 +996,7 @@ jobs:
     # get Dialyzer on every OTP, ADR 0125 §3.3). Both are always true on a
     # push to main (and on a workflow_dispatch). Its `dialyzer-specs` step runs
     # only outside a PR, on the OTP(s) in the matrix; a PR validates the specs
-    # once in the lint job instead (see the comment there, BT-4379).
+    # once in test-integration-b instead (see the comment there, BT-4379).
     if: needs.changes.outputs.runtime == 'true' || needs.changes.outputs.otp_window == 'true'
     strategy:
       fail-fast: false
@@ -1162,6 +1112,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: just run-test-parity
 
+      # Generated -spec attributes are OTP-independent, but the Dialyzer that judges them is not.
+      # A PR validates them once, here, on the .tool-versions OTP (BT-4379); a push to main /
+      # workflow_dispatch validates them in test-dialyzer on its matrix's OTP. Not in `build`, which
+      # every test job waits for: this compiles the stdlib itself, with the downloaded `beamtalk`.
+      - name: Dialyzer spec validation (generated -spec attributes)
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        run: just run-dialyzer-specs
+
       # On any failure, surface epmd state + the most recent workspace startup
       # logs. The recurring "REPL did not report port" flake (BT-1599 and its
       # 2026-06 recurrence) means a workspace BEAM node booted but never became
@@ -1192,7 +1150,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: ${{ always() }}
-    needs: [changes, docs-checks, lint, build, test-rust, test-vscode, test-desktop, test-macos-os, check-release-build, check-exec-windows, core-diff-snapshot-only, core-diff-full, core-diff-relocated, core-diff-modes, test-corpus, otp-matrix, test-beam, test-runtime, test-runtime-order, test-dialyzer, test-integration-a, test-integration-b]
+    needs: [changes, docs-checks, lint, build, test-rust, test-vscode, test-desktop, test-macos-os, check-release-build, check-exec-windows, core-diff-snapshot-only, core-diff-full, core-diff-relocated, core-diff-modes, test-corpus, otp-matrix, test-beam, test-runtime, test-dialyzer, test-integration-a, test-integration-b]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -119,6 +119,10 @@ rows() ->
         ]},
         {"5b", dispatch, "self-send to inherited: s viaSelf / local call", 200000,
             'inheritedViaSelf:s:', sub, [{delegate_via_self, sub}]},
+        {"5d", dispatch, "super send: s base, the override calls super / defoverridable super", 200000,
+            'superInstance:s:', super_sub, [{super_override, super_sub}]},
+        {"5e", dispatch, "class-side super send: a class method calls super / defoverridable super",
+            50000, 'superClassSide:', none, [{super_module, none}]},
         {"5c", machinery, "runtime-resolved method: s hasField: #v / Map.has_key?", 20000,
             'hasField:s:', sub, [{has_key, sub}]},
         {"6a", alloc, "block value: x / fun.(x)", 200000, 'blockValue:blk:', adder, [
@@ -289,6 +293,7 @@ fixtures() ->
         square => {Bt(square), ?EX:square()},
         mod_square => {Bt(square), {'Elixir.VeBench.Square', ?EX:square()}},
         sub => {Bt(sub), ?EX:sub()},
+        super_sub => {Bt(superSub), ?EX:super_sub()},
         adder => {Bt(adder), ?EX:adder()},
         list100 => {Bt(list100), ?EX:list100()},
         dict => {Bt(dict), ?EX:dict()},
@@ -668,6 +673,8 @@ compiles_to("4c") -> "send(S, area, []), same path as 4a (open class stays dynam
 compiles_to("5a") -> "send(S, base, []): VbSub:dispatch/3 misses, extensions lookup, VbBase:dispatch/3";
 compiles_to("5b") -> "send(S, viaSelf, []), then `self base` is a second full send";
 compiles_to("5c") -> "send(S, 'hasField:', [v]) -> beamtalk_reflection:has_field/2";
+compiles_to("5d") -> "guarded direct call, then `super base` is beamtalk_dispatch:super_value/4 (hierarchy walk, owner memoised)";
+compiles_to("5e") -> "guarded direct call, then `super double:` is beamtalk_class_dispatch:class_super_dispatch/4 (walks the metaclass chain at run time)";
 compiles_to("6a") -> "is_function(Blk, 1) guard, then apply Blk(41)";
 compiles_to("6b") -> "lists:foldl over a fun whose accumulator is the bare `sum` (BT-4116); + with coercion try";
 compiles_to("6c") -> "is_list guard, lists:foreach(fun)";

@@ -57,6 +57,7 @@ deletes the table; a new counter of that name is then a current one.
 | `incrementBy:`  | Atomically add N; returns new value           |
 | `decrement`     | Atomically subtract 1; returns new value      |
 | `decrementBy:`  | Atomically subtract N; returns new value      |
+| `compareAndSet:to:` | Set the value if it is the expected one   |
 | `value`         | Read current value                            |
 | `reset`         | Set to 0; returns nil                         |
 | `delete`        | Delete the counter; returns nil               |
@@ -73,7 +74,8 @@ deletes the table; a new counter of that name is then a current one.
 -export([new/1, named/1]).
 
 %% Instance methods — no-colon forms used by the FFI proxy
--export([increment/1, incrementBy/2, decrement/1, decrementBy/2, reset/1, delete/1]).
+-export([increment/1, incrementBy/2, decrement/1, decrementBy/2, compareAndSet/3]).
+-export([reset/1, delete/1]).
 %% readValue/1: FFI shim for value/1 — avoids the `value:` block-eval codegen intercept.
 %% The Beamtalk method `value` dispatches via `(Erlang beamtalk_atomic_counter) readValue: self`
 %% because the unary `value` selector is intercepted by block-evaluation codegen (see ADR-0101).
@@ -174,6 +176,41 @@ decrementBy(#{?BT_CLASS_TAG_KEY := 'AtomicCounter'}, _N) ->
     beamtalk_error:raise_type_error(
         'AtomicCounter', 'decrementBy:', <<"Argument must be an Integer">>
     ).
+
+-doc """
+Atomically set the value to `New` if it is `Expected`. Returns whether it was.
+
+`New` must fit the counter; an `Expected` that doesn't can never be its value.
+""".
+-spec compareAndSet(t(), Expected :: integer(), New :: integer()) -> boolean().
+compareAndSet(#{?BT_CLASS_TAG_KEY := 'AtomicCounter'} = Self, Expected, New) when
+    is_integer(Expected), is_integer(New)
+->
+    case New >= ?MIN_VALUE andalso New =< ?MAX_VALUE of
+        true -> compare_and_set(Self, Expected, New);
+        false -> range_error('compareAndSet:to:')
+    end;
+compareAndSet(#{?BT_CLASS_TAG_KEY := 'AtomicCounter'}, _Expected, _New) ->
+    beamtalk_error:raise_type_error(
+        'AtomicCounter', 'compareAndSet:to:', <<"Both arguments must be Integers">>
+    ).
+
+-spec compare_and_set(t(), integer(), integer()) -> boolean().
+compare_and_set(Self, Expected, New) ->
+    case store(Self) of
+        undefined ->
+            stale_counter_error('compareAndSet:to:', Self);
+        {legacy_table, Table} ->
+            try
+                ets:select_replace(Table, [{{value, Expected}, [], [{{value, New}}]}]) =:= 1
+            catch
+                error:badarg -> stale_counter_error('compareAndSet:to:', Self)
+            end;
+        Ref when Expected >= ?MIN_VALUE, Expected =< ?MAX_VALUE ->
+            atomics:compare_exchange(Ref, ?VALUE, Expected, New) =:= ok;
+        _Ref ->
+            false
+    end.
 
 -doc "Read the current value.".
 -spec value(t()) -> integer().

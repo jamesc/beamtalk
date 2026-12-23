@@ -40,8 +40,10 @@ introspection; the code moved verbatim.
   `{error, no_workspace}` when no workspace is running. The remaining
   dynamic `erlang:apply/3` calls (invisible to `rebar3 xref`) are
   `beamtalk_repl_loader_changelog_entries:class_source_file/1`,
+  `beamtalk_repl_loader_support:project_declarations/0`,
   `beamtalk_workspace_meta:get_class_source/1` and
-  `beamtalk_compiler:resolve_class_span/2` / `resolve_method_span/4`. The
+  `beamtalk_compiler:resolve_class_span/2` / `resolve_method_span/4` /
+  `find_declaration_uses/4` / `find_uses_outside_classes/2`. The
   same indirection is used by `beamtalk_selector_refactor` and
   `beamtalk_refactor_support`.
 
@@ -85,6 +87,7 @@ which checks the new name before it turns it into an atom (BT-5728).
     %% Shared with beamtalk_selector_refactor (see moduledoc).
     class_source_file_for/1,
     current_class_source/1,
+    declaration_uses/2,
     method_token_span/4,
     refuse_if_protocol_provided/4,
     removal_target/1,
@@ -418,8 +421,8 @@ log_local_removal(ClassNameBin, Selector, Side, {Author, AuthorKind}) ->
 
 -doc """
 Rename the receiver class to `NewName`, rewriting every in-project reference
-site found via `SystemNavigation referencesTo:` / `beamtalk_class_registry:
-direct_subclasses/1`, and re-registering it under `NewName` in memory.
+site, in methods (`SystemNavigation referencesTo:`) and in class declarations
+(`declaration_uses/2`), and re-registering it under `NewName` in memory.
 
 Backs `@primitive "classRenameTo"` (`Behaviour>>renameTo:`), modelled on
 `classRemoveSelector/2`'s shape immediately above: resolve the target,
@@ -443,7 +446,7 @@ complete), while a dynamic (`ClassBuilder`) class is allowed with
    existing flushability classification (no new stdlib/dependency/dynamic
    detection logic — see that function's own doc). Still read-only.
 4. Site discovery (`discover_rename_sites/4`) — read-only: computes the
-   union of `referencesTo:`/`direct_subclasses/1` translated into
+   union of `referencesTo:` and the uses in class declarations translated into
    `beamtalk_repl_loader_rewrite:rewrite_site()` maps, plus the class's own
    declaration-header span as the definition site. It runs again
    inside the rename's edit, and the mutation works on what it found there
@@ -494,29 +497,33 @@ classRenameTo(Self, NewName, Author) when is_atom(NewName) ->
     ),
     ok = beamtalk_refactor_support:require_class_responsive(ClassPid, OldName, 'renameTo:'),
     ok = ensure_rename_collision_free(OldName, NewName),
-    OldNameBin = atom_to_binary(OldName, utf8),
-    %% The stdlib/dependency/dynamic classification comes from the workspace;
-    %% without it a stdlib class would look "dynamic" and be renamed, so fail
-    %% closed (at the classification itself, not in a separate check).
-    Classification =
-        case beamtalk_refactor_support:classify_class(OldNameBin) of
-            {ok, Snapshot} ->
-                Snapshot;
-            {error, no_workspace} ->
-                beamtalk_capability:raise_no_workspace('renameTo:', OldName);
-            {error, {classify_failed, _}} ->
-                %% Unknown stdlib/dependency/dynamic status: refuse rather than guess.
-                beamtalk_error:raise(
-                    beamtalk_error:with_message(
-                        beamtalk_error:new(runtime_error, OldName, 'renameTo:'),
-                        <<"Cannot rename: the workspace failed to classify the class (see the log); refusing rather than guessing whether it is a stdlib or dependency class">>
-                    )
-                )
-        end,
-    ok = ensure_class_renamable(OldName, Classification),
+    %% Refused before it waits for other edits; the rename itself reads this again inside
+    %% its edit, as an edit or a flush that runs first may move the class's file.
+    _ = renamable_class(OldName),
     ok = ensure_valid_class_name(OldName, NewName),
     NewNameBin = atom_to_binary(NewName, utf8),
-    do_rename_and_rewrite(OldName, OldNameBin, NewName, NewNameBin, Classification, Author).
+    do_rename_and_rewrite(OldName, atom_to_binary(OldName, utf8), NewName, NewNameBin, Author).
+
+%% The workspace's classification of a class that may be renamed. Only the workspace can
+%% tell a stdlib, dependency or dynamic class; without it a stdlib class would look
+%% "dynamic" and be renamed, so this fails closed.
+-spec renamable_class(atom()) -> map().
+renamable_class(OldName) ->
+    case beamtalk_refactor_support:classify_class(atom_to_binary(OldName, utf8)) of
+        {ok, Classification} ->
+            ok = ensure_class_renamable(OldName, Classification),
+            Classification;
+        {error, no_workspace} ->
+            beamtalk_capability:raise_no_workspace('renameTo:', OldName);
+        {error, {classify_failed, _}} ->
+            %% Unknown stdlib/dependency/dynamic status: refuse rather than guess.
+            beamtalk_error:raise(
+                beamtalk_error:with_message(
+                    beamtalk_error:new(runtime_error, OldName, 'renameTo:'),
+                    <<"Cannot rename: the workspace failed to classify the class (see the log); refusing rather than guessing whether it is a stdlib or dependency class">>
+                )
+            )
+    end.
 
 %% Ordering for a DYNAMIC class differs from an ordinary one (review
 %% feedback on PR #3523): a dynamic class's registry-identity move
@@ -548,72 +555,60 @@ classRenameTo(Self, NewName, Author) when is_atom(NewName) ->
 %% reference sites) is what installs the new pid — there is no separate
 %% identity-move step to reorder, so the original
 %% site-rewrite-then-retire-old-identity order stands.
+%%
+%% All steps are one edit of the workspace's single writer (BT-5777, BT-5824): a refusal
+%% of that edit comes before anything changes, as the workspace's "nothing changed, try
+%% again" busy error. The class's file and the sites are read inside the edit (BT-5798,
+%% BT-6996): what landed while the rename waited is not spliced over at stale offsets, and
+%% a class that gained a reference to `OldName` meanwhile is rewritten too.
 -spec do_rename_and_rewrite(
-    atom(), binary(), atom(), binary(), map(), beamtalk_refactor_support:author()
+    atom(), binary(), atom(), binary(), beamtalk_refactor_support:author()
 ) -> beamtalk_class_object:t().
-do_rename_and_rewrite(
-    OldName,
-    OldNameBin,
-    NewName,
-    NewNameBin,
-    #{not_flushable_reason := <<"dynamic">>} = Classification,
-    Author
-) ->
-    %% All three steps are one edit of the workspace's single writer (BT-5777):
-    %% a refusal of that edit comes before the identity moves, as the
-    %% workspace's "nothing changed, try again" busy error, not after the move
-    %% as a partial rename. The sites are found inside the edit (BT-5798): a
-    %% class that gained a reference to `OldName` while the rename waited in the
-    %% queue is rewritten too.
+do_rename_and_rewrite(OldName, OldNameBin, NewName, NewNameBin, Author) ->
     beamtalk_workspace_callback:with_discovered_classes_edit_lock(
-        locked_rename_sites(OldName, OldNameBin, NewNameBin, Classification),
-        fun({DefinitionSite, ReferenceSites}) ->
+        locked_rename_sites(OldName, OldNameBin, NewNameBin),
+        fun({Classification, DefinitionSite, ReferenceSites}) ->
             ok = ensure_rename_collision_free(OldName, NewName),
-            case validate_class_sites(OldName, DefinitionSite, ReferenceSites, Classification) of
-                ok ->
-                    NewPid = install_class_rename(OldName, NewName, Classification),
-                    case
-                        rewrite_after_identity_move(
-                            OldName, DefinitionSite, ReferenceSites, Classification
-                        )
-                    of
-                        {ok, RewriteResult} ->
-                            log_class_rename(
-                                OldNameBin, NewNameBin, Classification, RewriteResult, Author
-                            ),
-                            beamtalk_class_registry:class_object_from_pid(NewPid);
-                        {error, Reason} ->
-                            beamtalk_error:raise(
-                                rename_partial_failure_error(OldName, NewName, Reason)
-                            )
-                    end;
-                {error, Reason} ->
-                    beamtalk_error:raise(rename_rewrite_failed_error(OldName, Reason))
-            end
-        end
-    );
-do_rename_and_rewrite(OldName, OldNameBin, NewName, NewNameBin, Classification, Author) ->
-    %% The sites are found inside the rename's edit, as for a dynamic class
-    %% (BT-5824): the spans then match the source `rewrite_sites/2` snapshots
-    %% in the same edit, so an edit that landed while the rename waited is not
-    %% spliced over at stale offsets, and a class that gained a reference to
-    %% `OldName` meanwhile is rewritten too.
-    beamtalk_workspace_callback:with_discovered_classes_edit_lock(
-        locked_rename_sites(OldName, OldNameBin, NewNameBin, Classification),
-        fun({DefinitionSite, ReferenceSites}) ->
-            ok = ensure_rename_collision_free(OldName, NewName),
-            case rewrite_class_sites(OldName, DefinitionSite, ReferenceSites, Classification) of
-                {ok, RewriteResult} ->
-                    NewPid = install_class_rename(OldName, NewName, Classification),
-                    log_class_rename(
-                        OldNameBin, NewNameBin, Classification, RewriteResult, Author
-                    ),
-                    beamtalk_class_registry:class_object_from_pid(NewPid);
-                {error, Reason} ->
-                    beamtalk_error:raise(rename_rewrite_failed_error(OldName, Reason))
-            end
+            {NewPid, RewriteResult} =
+                rename_and_rewrite(
+                    OldName, NewName, DefinitionSite, ReferenceSites, Classification
+                ),
+            log_class_rename(OldNameBin, NewNameBin, Classification, RewriteResult, Author),
+            beamtalk_class_registry:class_object_from_pid(NewPid)
         end
     ).
+
+-spec rename_and_rewrite(atom(), atom(), map() | undefined, [map()], map()) -> {pid(), map()}.
+rename_and_rewrite(
+    OldName,
+    NewName,
+    DefinitionSite,
+    ReferenceSites,
+    #{not_flushable_reason := <<"dynamic">>} = Classification
+) ->
+    case validate_class_sites(OldName, DefinitionSite, ReferenceSites, Classification) of
+        ok ->
+            NewPid = install_class_rename(OldName, NewName, Classification),
+            case
+                rewrite_after_identity_move(
+                    OldName, DefinitionSite, ReferenceSites, Classification
+                )
+            of
+                {ok, RewriteResult} ->
+                    {NewPid, RewriteResult};
+                {error, Reason} ->
+                    beamtalk_error:raise(rename_partial_failure_error(OldName, NewName, Reason))
+            end;
+        {error, Reason} ->
+            beamtalk_error:raise(rename_rewrite_failed_error(OldName, Reason))
+    end;
+rename_and_rewrite(OldName, NewName, DefinitionSite, ReferenceSites, Classification) ->
+    case rewrite_class_sites(OldName, DefinitionSite, ReferenceSites, Classification) of
+        {ok, RewriteResult} ->
+            {install_class_rename(OldName, NewName, Classification), RewriteResult};
+        {error, Reason} ->
+            beamtalk_error:raise(rename_rewrite_failed_error(OldName, Reason))
+    end.
 
 %% The discovery a rename runs inside its edit
 %% (`beamtalk_workspace_callback:with_discovered_classes_edit_lock/2`): the
@@ -621,15 +616,16 @@ do_rename_and_rewrite(OldName, OldNameBin, NewName, NewNameBin, Classification, 
 %% inside the edit too (BT-5829): a class loaded under the new name while the
 %% rename waited in the queue is then refused, not overwritten by the renamed
 %% class.
--spec locked_rename_sites(atom(), binary(), binary(), map()) ->
-    fun(() -> {[binary()], {map() | undefined, [map()]}}).
-locked_rename_sites(OldName, OldNameBin, NewNameBin, Classification) ->
+-spec locked_rename_sites(atom(), binary(), binary()) ->
+    fun(() -> {[binary()], {map(), map() | undefined, [map()]}}).
+locked_rename_sites(OldName, OldNameBin, NewNameBin) ->
     fun() ->
+        Classification = renamable_class(OldName),
         {DefinitionSite, ReferenceSites} =
-            Sites = discover_rename_sites(OldName, OldNameBin, NewNameBin, Classification),
+            discover_rename_sites(OldName, OldNameBin, NewNameBin, Classification),
         {
             [NewNameBin | beamtalk_refactor_support:site_classes(DefinitionSite, ReferenceSites)],
-            Sites
+            {Classification, DefinitionSite, ReferenceSites}
         }
     end.
 
@@ -711,8 +707,8 @@ ensure_class_renamable(ClassName, #{not_flushable_reason := <<"stdlib">>}) ->
     beamtalk_error:raise(stdlib_rename_refusal_error(ClassName));
 ensure_class_renamable(ClassName, #{not_flushable_reason := <<"dependency:", _/binary>> = Reason}) ->
     beamtalk_error:raise(dependency_rename_refusal_error(ClassName, Reason));
-ensure_class_renamable(_ClassName, _Classification) ->
-    ok.
+ensure_class_renamable(ClassName, _Classification) ->
+    beamtalk_refactor_support:require_not_a_protocol(ClassName, 'renameTo:').
 
 -spec stdlib_rename_refusal_error(atom()) -> #beamtalk_error{}.
 stdlib_rename_refusal_error(ClassName) ->
@@ -794,23 +790,22 @@ reason_text(#beamtalk_error{message = {beamtalk_string, Message}}) when is_binar
 reason_text(Reason) ->
     io_lib:format("~tp", [beamtalk_value_redaction:redact(Reason)]).
 
-%% Full site list: the union of `referencesTo:`/`direct_subclasses/1`
-%% translated into `rewrite_site()` maps, plus the class's own declaration
-%% header as the definition site. `referencesTo:`/`direct_subclasses/1` only
-%% say WHICH method/header mentions `OldName` (owner, side, selector) — they
-%% carry no byte span — so each hit here is independently re-resolved to an
-%% exact byte span via `beamtalk_compiler:resolve_method_span/4` /
-%% `resolve_class_span/2` (both already-shipped, ADR 0082) rather than
-%% reimplementing span resolution. A dynamic class (no `source_file` in
-%% `Classification`) has no declaration to rewrite, matching the ChangeLog
-%% schema's `sites[0] = null` case.
+%% Full site list: the class's own declaration header as the definition site, the
+%% methods that `referencesTo:` names, and the uses in class declarations
+%% (`declaration_rewrite_sites/2`). `referencesTo:` only says WHICH method mentions
+%% `OldName` (owner, side, selector), without a byte span, so each hit is resolved to
+%% an exact span via `beamtalk_compiler:resolve_method_span/4` (ADR 0082). A dynamic
+%% class (no `source_file` in `Classification`) has no declaration to rewrite, matching
+%% the ChangeLog schema's `sites[0] = null` case.
 -spec discover_rename_sites(atom(), binary(), binary(), map()) ->
     {map() | undefined, [map()]}.
 discover_rename_sites(OldName, OldNameBin, NewNameBin, Classification) ->
     DefinitionSite = definition_rewrite_site(OldNameBin, NewNameBin, Classification),
     ReferenceSites =
         reference_rewrite_sites(OldName, NewNameBin) ++
-            subclass_header_rewrite_sites(OldName, OldNameBin, NewNameBin),
+            declaration_rewrite_sites(OldNameBin, NewNameBin),
+    %% Last: a source that does not parse is refused above, naming the method.
+    ok = refuse_uses_outside_classes(OldNameBin),
     {DefinitionSite, ReferenceSites}.
 
 -spec definition_rewrite_site(binary(), binary(), map()) ->
@@ -838,40 +833,140 @@ definition_rewrite_site(_OldNameBin, _NewNameBin, _Classification) ->
     %% Dynamic class: no backing source (ChangeLog schema's sites[0] = null).
     undefined.
 
-%% Every direct subclass's own declaration header names `OldName` as its
-%% superclass (`OldName subclass: Sub`) — the one reference kind
-%% `referencesTo:` doesn't cover (ADR 0114 § Decision).
--spec subclass_header_rewrite_sites(atom(), binary(), binary()) ->
-    [map()].
-subclass_header_rewrite_sites(OldName, OldNameBin, NewNameBin) ->
-    Subs = beamtalk_class_registry:direct_subclasses(OldName),
-    lists:filtermap(
-        fun(Sub) -> subclass_header_rewrite_site(Sub, OldNameBin, NewNameBin) end,
-        Subs
+%% A protocol or a type alias that uses the class refuses the rename (BT-6990): the
+%% rewrite changes classes only, and these would keep a name that is gone. A method that a
+%% protocol provides would then fail in every class that uses the protocol.
+-spec refuse_uses_outside_classes(binary()) -> ok.
+refuse_uses_outside_classes(OldNameBin) ->
+    Used = [
+        Use
+     || {Where, Source} <- sources_outside_classes(OldNameBin),
+        binary:match(Source, OldNameBin) =/= nomatch,
+        Use <- uses_outside_classes_or_refuse(OldNameBin, Where, Source)
+    ],
+    case lists:usort(Used) of
+        [] -> ok;
+        Uses -> beamtalk_error:raise(used_outside_classes_error(OldNameBin, Uses))
+    end.
+
+%% Everything that can declare a protocol or a type alias: the sources of the loaded
+%% classes, and what the workspace knows of the project's other files.
+-spec sources_outside_classes(binary()) -> [{binary(), binary()}].
+sources_outside_classes(OldNameBin) ->
+    OfClasses = [
+        {<<"the file of ", Owner/binary>>, Source}
+     || {Class, _Pid} <- beamtalk_class_registry:loaded_class_entries(),
+        Owner <- [atom_to_binary(Class)],
+        Source <- [current_class_source(Owner)],
+        Source =/= undefined
+    ],
+    try erlang:apply(beamtalk_repl_loader_support, project_declarations, []) of
+        {ok, OfProject} ->
+            lists:ukeysort(2, OfClasses ++ OfProject);
+        {error, Reason, Message} ->
+            raise_references_unresolved(
+                OldNameBin, <<"the type aliases of the project">>, Reason, Message
+            )
+    catch
+        error:undef -> OfClasses
+    end.
+
+-spec uses_outside_classes_or_refuse(binary(), binary(), binary()) -> [binary()].
+uses_outside_classes_or_refuse(OldNameBin, Where, Source) ->
+    try erlang:apply(beamtalk_compiler, find_uses_outside_classes, [Source, OldNameBin]) of
+        {ok, Uses} ->
+            Uses;
+        {error, Reason, Message} ->
+            raise_references_unresolved(OldNameBin, Where, Reason, Message)
+    catch
+        error:undef ->
+            raise_references_unresolved(
+                OldNameBin, Where, workspace_unavailable, <<"the compiler is not available">>
+            )
+    end.
+
+-spec used_outside_classes_error(binary(), [binary()]) -> #beamtalk_error{}.
+used_outside_classes_error(OldNameBin, Uses) ->
+    beamtalk_error:with_hint(
+        beamtalk_error:with_message(
+            beamtalk_error:new(runtime_error, binary_to_atom(OldNameBin, utf8), 'renameTo:'),
+            iolist_to_binary([
+                <<"Cannot rename: ">>,
+                OldNameBin,
+                <<" is used by ">>,
+                lists:join(<<", ">>, Uses),
+                <<". A live rename changes classes only. Nothing was changed.">>
+            ])
+        ),
+        <<
+            "Rename the class in the files, for example with the editor's Rename Symbol, "
+            "then run `Workspace sync`."
+        >>
     ).
 
--spec subclass_header_rewrite_site(atom(), binary(), binary()) ->
-    {true, map()} | false.
-subclass_header_rewrite_site(Sub, OldNameBin, NewNameBin) ->
-    SubBin = atom_to_binary(Sub, utf8),
-    case current_class_source(SubBin) of
-        undefined ->
-            false;
-        Source ->
-            Pattern = <<"(", OldNameBin/binary, ")\\s+subclass:">>,
-            case header_token_span(Source, SubBin, Pattern) of
-                {ok, Start, Span} ->
-                    {true, #{
-                        class => SubBin,
-                        source_file => class_source_file_for(SubBin),
-                        span => Span,
-                        new_text => NewNameBin,
-                        method => header_site(SubBin, Start)
-                    }};
-                not_found ->
-                    false
-            end
+%% The uses of `OldName` in the declarations of all classes, outside their methods, which
+%% `referencesTo:` does not cover (BT-6990): the superclass and its type arguments, and
+%% the types and default values of fields. The renamed class's own fields are among them.
+-spec declaration_rewrite_sites(binary(), binary()) -> [map()].
+declaration_rewrite_sites(OldNameBin, NewNameBin) ->
+    [
+        #{
+            class => Owner,
+            source_file => class_source_file_for(Owner),
+            span => Span,
+            new_text => NewNameBin,
+            method => header_site(Owner, Start)
+        }
+     || {Owner, Found} <- declaration_uses(OldNameBin, class),
+        {Start, Spans} <- [declaration_uses_or_refuse(OldNameBin, Owner, Found)],
+        Span <- Spans
+    ].
+
+-spec declaration_uses_or_refuse(binary(), binary(), declaration_uses()) ->
+    {non_neg_integer(), [map()]}.
+declaration_uses_or_refuse(_OldNameBin, _Owner, {ok, #{start := Start, spans := Spans}}) ->
+    {Start, Spans};
+declaration_uses_or_refuse(OldNameBin, Owner, {error, Reason, Message}) ->
+    raise_references_unresolved(
+        OldNameBin, <<"the declaration of ", Owner/binary>>, Reason, Message
+    ).
+
+-type declaration_uses() ::
+    {ok, #{start := non_neg_integer(), spans := [map()]}} | {error, atom(), binary()}.
+
+-doc """
+What the compiler finds of the class or selector `Name` in the declaration of each loaded
+class that has a source, outside its methods (`beamtalk_compiler:find_declaration_uses/4`).
+Only a class whose source has the text at all is asked for; one whose source does not
+declare it is left out.
+""".
+-spec declaration_uses(binary(), class | selector) -> [{binary(), declaration_uses()}].
+declaration_uses(Name, Kind) ->
+    %% `at:put:` is written with its arguments in between.
+    [Text | _] = binary:split(Name, <<":">>),
+    [
+        {Owner, Found}
+     || {Class, _Pid} <- lists:sort(beamtalk_class_registry:loaded_class_entries()),
+        Owner <- [atom_to_binary(Class)],
+        Source <- [current_class_source(Owner)],
+        Source =/= undefined,
+        binary:match(Source, Text) =/= nomatch,
+        Found <- [find_declaration_uses(Source, Owner, Name, Kind)],
+        not is_class_not_found(Found)
+    ].
+
+-spec find_declaration_uses(binary(), binary(), binary(), class | selector) ->
+    declaration_uses().
+find_declaration_uses(Source, Owner, Name, Kind) ->
+    try
+        erlang:apply(beamtalk_compiler, find_declaration_uses, [Source, Owner, Name, Kind])
+    catch
+        error:undef -> {error, workspace_unavailable, <<"the compiler is not available">>}
     end.
+
+-spec is_class_not_found(declaration_uses()) -> boolean().
+is_class_not_found({error, class_not_found, _}) -> true;
+is_class_not_found(_) -> false.
 
 %% Resolve `ClassNameBin`'s declaration-header + state-declaration span
 %% (`beamtalk_compiler:resolve_class_span/2`, ADR 0082 — deliberately
@@ -984,7 +1079,7 @@ method_body_rewrite_sites(Owner, IsClassSide, Method, OldNameBin, NewNameBin) ->
                     %% ambiguous definition), is refused: skipping it would
                     %% leave the old name in that method (BT-6248).
                     raise_references_unresolved(
-                        OldNameBin, {OwnerBin, Side, SelectorBin}, Reason, Message
+                        OldNameBin, method_text({OwnerBin, Side, SelectorBin}), Reason, Message
                     )
             end
     end.
@@ -1034,30 +1129,28 @@ class_reference_spans(MethodText, ClassNameBin, Method) ->
         {ok, Spans} ->
             [{S, E} || #{start := S, 'end' := E} <- Spans];
         {error, Reason, Message} ->
-            raise_references_unresolved(ClassNameBin, Method, Reason, Message)
+            raise_references_unresolved(ClassNameBin, method_text(Method), Reason, Message)
     end.
 
-%% Refuse `renameTo:` because the references to `ClassNameBin` in
-%% `Owner>>Selector` could not be found, naming the method and the reason.
-%% The one refusal for every way that lookup fails (BT-6248).
--spec raise_references_unresolved(
-    binary(), {binary(), instance | class, binary()}, atom(), binary()
-) -> no_return().
-raise_references_unresolved(ClassNameBin, {OwnerBin, Side, SelectorBin}, Reason, Message) ->
-    SideText =
-        case Side of
-            instance -> <<>>;
-            class -> <<" class">>
-        end,
+%% `Owner>>selector`, or `Owner class>>selector`.
+-spec method_text({binary(), instance | class, binary()}) -> binary().
+method_text({OwnerBin, instance, SelectorBin}) -> <<OwnerBin/binary, ">>", SelectorBin/binary>>;
+method_text({OwnerBin, class, SelectorBin}) -> <<OwnerBin/binary, " class>>", SelectorBin/binary>>.
+
+%% Refuse `renameTo:` because the references to `ClassNameBin` in `Where` could not be
+%% found, naming the place and the reason. The one refusal for every way that lookup
+%% fails (BT-6248).
+-spec raise_references_unresolved(binary(), binary(), atom(), binary()) -> no_return().
+raise_references_unresolved(ClassNameBin, Where, Reason, Message) ->
     beamtalk_error:raise(
         beamtalk_error:with_message(
             beamtalk_error:new(
                 runtime_error, binary_to_atom(ClassNameBin, utf8), 'renameTo:'
             ),
             beamtalk_error:format_text(
-                "Cannot rename: the references to ~ts in ~ts~ts>>~ts could not be "
+                "Cannot rename: the references to ~ts in ~ts could not be "
                 "found (~tp: ~ts). Nothing was changed.",
-                [ClassNameBin, OwnerBin, SideText, SelectorBin, Reason, Message]
+                [ClassNameBin, Where, Reason, Message]
             )
         )
     ).

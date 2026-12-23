@@ -352,6 +352,18 @@ marked flushed. A Phase B failure leaves a mixed state — files renamed before
 the failure are flushed; the failing file and any later ones report
 `reason: "rename_failed"` and stay pending for retry.
 
+One conflict does not stop the others: a file that cannot be read
+(`reason: "source_file_unreadable"`). It may never come back, and its edits need none of
+the other files (BT-6996). Work that belongs together stays together: a rename whose
+files include such a file stops the flush, and so does such a file in a flush that
+removes a class, since its edits may be what makes the removal safe.
+
+## One edit
+
+A flush is one edit of the single writer (`beamtalk_workspace_edit_executor`, ADR 0157).
+An edit sent while it runs waits, and is then recorded against the files as the flush left
+them (BT-6996, BT-7007). A flush started inside an edit, as autoflush is, is part of it.
+
 ## Return value
 
 A summary map (the value `Workspace flush` returns to the REPL):
@@ -665,15 +677,19 @@ normalise_filter(Bin) when is_binary(Bin) ->
     {ok, {class, Bin}};
 normalise_filter(Map) when is_map(Map) ->
     case maps:get(file, Map, undefined) of
-        %% BT-4173: a String file arrives tagged — unwrap to bytes.
-        {beamtalk_string, Tagged} when is_binary(Tagged) ->
-            {ok, {file, Tagged}};
-        File when is_binary(File) ->
-            {ok, {file, File}};
-        File when is_list(File) ->
-            {ok, {file, beamtalk_native_text:from_native(File)}};
         undefined ->
-            {error, filter_error(<<"flush: dictionary filter must include a `file` key">>)}
+            {error, filter_error(<<"flush: dictionary filter must include a `file` key">>)};
+        File ->
+            %% Erlang code may pass a charlist; a List of anything else is no path.
+            IsCharlist = File =/= [] andalso io_lib:char_list(File),
+            case beamtalk_text:unwrap(File) of
+                {ok, Bin} ->
+                    {ok, {file, Bin}};
+                error when IsCharlist ->
+                    {ok, {file, beamtalk_native_text:from_native(File)}};
+                error ->
+                    {error, filter_error(<<"flush: the `file` of a filter must be a String">>)}
+            end
     end;
 normalise_filter(_Other) ->
     {error,
@@ -699,6 +715,14 @@ is_class_name_atom(Atom) ->
 
 -spec do_flush(filter(), boolean()) -> {ok, map()} | {error, #beamtalk_error{}}.
 do_flush(Filter, ConfirmDestructive) ->
+    beamtalk_repl_loader_support:run_edit_of(
+        <<"Workspace flush">>,
+        fun() -> flush_pending(Filter, ConfirmDestructive) end,
+        fun(Busy) -> {error, Busy} end
+    ).
+
+-spec flush_pending(filter(), boolean()) -> {ok, map()} | {error, #beamtalk_error{}}.
+flush_pending(Filter, ConfirmDestructive) ->
     %% Shadow duplicates before the filter: only the newest entry of a target may
     %% be written, also when the filter would pick an older one and leave the
     %% newest out (BT-6910). Shadowed entries are marked flushed with the newer one.
@@ -851,22 +875,26 @@ run_flush(Applied0, Newest, Shadowed, Unwritable0, ConfirmDestructive) ->
         {conflict, Conflicts0} ->
             {ok, conflict_summary(Conflicts0, Skipped)};
         ok ->
+            {Ordinary, Unreadable} = phase_a(group_by_file(OrdinaryEntries)),
             Combined = combine_phase_a(
-                phase_a(group_by_file(OrdinaryEntries)),
+                Ordinary,
                 beamtalk_workspace_flush_rename:phase_a_renames(Renames, AfterRename)
             ),
             case Combined of
+                {ok, []} ->
+                    {ok, conflict_summary(Unreadable, Skipped)};
                 {ok, Prepared} ->
-                    phase_b(
+                    {ok, #{conflicts := Failed} = Summary} = phase_b(
                         Prepared,
                         Shadowed,
                         Skipped,
                         beamtalk_workspace_flush_rename:rename_expected_files_map(Renames)
-                    );
+                    ),
+                    {ok, Summary#{conflicts := Failed ++ Unreadable}};
                 {error, _} = Err ->
                     Err;
                 {conflict, Conflicts} ->
-                    {ok, conflict_summary(Conflicts, Skipped)}
+                    {ok, conflict_summary(Conflicts ++ Unreadable, Skipped)}
             end
     end.
 
@@ -1014,26 +1042,36 @@ group_by_file(Entries) ->
 %%% ----------------------------------------------------------------------------
 
 -spec phase_a([{binary(), [term()]}]) ->
-    {ok, [#prepared{}]} | {error, #beamtalk_error{}} | {conflict, [map()]}.
+    {{ok, [#prepared{}]} | {error, #beamtalk_error{}} | {conflict, [map()]}, Unreadable :: [map()]}.
 phase_a(Groups) ->
-    phase_a_loop(Groups, [], []).
+    phase_a_loop(Groups, [], [], []).
 
-phase_a_loop([], Prepared, []) ->
-    {ok, lists:reverse(Prepared)};
-phase_a_loop([], Prepared, Conflicts) ->
-    %% Any Phase A conflict aborts the whole flush — clean up tmps already
+phase_a_loop([], Prepared, [], Unreadable) ->
+    %% A `noop` deletes nothing: that class's file is gone already.
+    Removes = lists:any(fun(#prepared{op = Op}) -> Op =:= delete end, Prepared),
+    case Removes andalso Unreadable =/= [] of
+        true -> phase_a_loop([], Prepared, Unreadable, []);
+        false -> {{ok, lists:reverse(Prepared)}, lists:reverse(Unreadable)}
+    end;
+phase_a_loop([], Prepared, Conflicts, Unreadable) ->
+    %% Any other Phase A conflict aborts the whole flush — clean up tmps already
     %% written (a partial commit is *worse* than a conflict report).
     beamtalk_workspace_flush_support:cleanup_tmps(Prepared),
-    {conflict, lists:reverse(Conflicts)};
-phase_a_loop([{File, Entries} | Rest], Prepared, Conflicts) ->
+    {{conflict, lists:reverse(Conflicts)}, lists:reverse(Unreadable)};
+phase_a_loop([{File, Entries} | Rest], Prepared, Conflicts, Unreadable) ->
     case prepare_file(File, Entries) of
         {ok, Rec} ->
-            phase_a_loop(Rest, [Rec | Prepared], Conflicts);
+            phase_a_loop(Rest, [Rec | Prepared], Conflicts, Unreadable);
+        {conflict, #{reason := <<"source_file_unreadable">>} = ConflictMap} ->
+            %% The user may never get this file back (a class deleted in git, say), and
+            %% its edits need none of the other files, so those are written (BT-6996).
+            %% A rename goes through `phase_a_renames/2`: its files belong together.
+            phase_a_loop(Rest, Prepared, Conflicts, [ConflictMap | Unreadable]);
         {conflict, ConflictMap} ->
-            phase_a_loop(Rest, Prepared, [ConflictMap | Conflicts]);
+            phase_a_loop(Rest, Prepared, [ConflictMap | Conflicts], Unreadable);
         {error, _} = Err ->
             beamtalk_workspace_flush_support:cleanup_tmps(Prepared),
-            Err
+            {Err, lists:reverse(Unreadable)}
     end.
 
 %% One file's entries become one `<file>.tmp`, ready to be renamed in Phase B:
@@ -1302,6 +1340,7 @@ phase_b(Prepared, Shadowed, Skipped, RenameExpectedFiles) ->
     %% deleting the files it has not renamed yet (a torn multi-file flush).
     %% Refused once the workspace is stopping: commit nothing, undo Phase A.
     Staged = [T || #prepared{op = Op, tmp = T} <- Prepared, Op =:= write orelse Op =:= move],
+    ok = claim_commit(Prepared),
     case beamtalk_workspace_staging:begin_commit(Staged) of
         ok ->
             Selected = lists:append([P#prepared.entries || P <- Prepared]),
@@ -1322,6 +1361,18 @@ phase_b(Prepared, Shadowed, Skipped, RenameExpectedFiles) ->
             ],
             {ok, Summary, _} = phase_b_loop([], Shadowed, [], Failed, Skipped, RenameExpectedFiles),
             {ok, Summary}
+    end.
+
+%% An interrupt stops a flush before the first file is written, or not at all. Reloading
+%% a moved class claims the commit too, and by then the files have changed.
+-spec claim_commit([#prepared{}]) -> ok.
+claim_commit(Prepared) ->
+    try
+        beamtalk_workspace_install_job:claim_commit()
+    catch
+        error:install_interrupted ->
+            beamtalk_workspace_flush_support:cleanup_tmps(Prepared),
+            error(install_interrupted)
     end.
 
 %% Every entry chosen for this flush is either marked, or named in the summary: one

@@ -39,6 +39,8 @@ rows() ->
         {'bt@stdlib@binary', asHex, beamtalk_binary, asHex, 'Binary', asHex, instance, [
             [<<"abc">>], [42], [Tagged]
         ]},
+        {'bt@stdlib@binary', asStringLossy, beamtalk_binary, asStringLossy, 'Binary', asStringLossy,
+            instance, [[<<"abc">>], [<<255, 97>>], [42], [Tagged]]},
         {'bt@stdlib@binary', asBase64, beamtalk_binary, asBase64, 'Binary', asBase64, instance, [
             [<<"abc">>], [42], [Tagged]
         ]},
@@ -57,6 +59,17 @@ rows() ->
         {'bt@stdlib@digest', 'class_md5:', beamtalk_digest, md5, 'Digest', 'md5:', class, [
             [<<"abc">>], [Tagged]
         ]},
+        {'bt@stdlib@file', 'class_parentDirectory:', beamtalk_file, parentDirectory, 'File',
+            'parentDirectory:', class, [
+                [<<"/a/b.txt">>], [42], [Tagged]
+            ]},
+        {'bt@stdlib@file', 'class_fileName:', beamtalk_file, fileName, 'File', 'fileName:', class, [
+                [<<"/a/b.txt">>], [42], [Tagged]
+            ]},
+        {'bt@stdlib@file', 'class_extension:', beamtalk_file, extension, 'File', 'extension:',
+            class, [
+                [<<"/a/b.txt">>], [42], [Tagged]
+            ]},
         {'bt@stdlib@file', 'class_exists:', beamtalk_file, exists, 'File', 'exists:', class, [
             [<<"no_such_file_bt4765">>], [42], [Tagged]
         ]},
@@ -68,6 +81,8 @@ rows() ->
         {'bt@stdlib@system', class_osFamily, beamtalk_system, osFamily, 'System', osFamily, class, [
                 []
             ]},
+        {'bt@stdlib@system', class_maxOpenFiles, beamtalk_system, maxOpenFiles, 'System',
+            maxOpenFiles, class, [[]]},
         {'bt@stdlib@system', class_hostname, beamtalk_system, hostname, 'System', hostname, class, [
                 []
             ]},
@@ -126,7 +141,11 @@ exempt() ->
             {'bt@stdlib@file', class_openHandles}
         ],
         global_state_or_blocking => [
+            {'bt@stdlib@console', class_columns},
             {'bt@stdlib@console', class_flush},
+            {'bt@stdlib@console', class_isErrorTerminal},
+            {'bt@stdlib@console', class_isInputTerminal},
+            {'bt@stdlib@console', class_isTerminal},
             {'bt@stdlib@console', class_readAll},
             {'bt@stdlib@console', class_readLine},
             {'bt@stdlib@console', 'class_readLine:'},
@@ -220,13 +239,20 @@ switched_delegates_are_covered_test() ->
 switched_delegates() ->
     Dir = filename:dirname(code:which('bt@stdlib@binary')),
     Beams = filelib:wildcard(filename:join(Dir, "bt@stdlib@*.beam")),
+    %% Disassembling every module takes most of the 5 s limit on a busy machine, so only the ones
+    %% that import the function are.
     [
         {Mod, Fun}
      || Beam <- Beams,
+        imports_ffi_call_raised_9(Beam),
         {beam_file, Mod, _, _, _, Funs} <- [beam_disasm:file(Beam)],
         {function, Fun, _Arity, _, Code} <- Funs,
         lists:any(fun calls_ffi_call_raised_9/1, Code)
     ].
+
+imports_ffi_call_raised_9(Beam) ->
+    {ok, {_Mod, [{imports, Imports}]}} = beam_lib:chunks(Beam, [imports]),
+    lists:member({beamtalk_erlang_proxy, ffi_call_raised, 9}, Imports).
 
 calls_ffi_call_raised_9(Instr) when is_tuple(Instr) ->
     lists:any(

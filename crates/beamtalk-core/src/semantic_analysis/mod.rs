@@ -117,7 +117,7 @@ pub use definite_assignment::{
 pub use facts::{DispatchKind, SemanticFacts, compute_semantic_facts};
 pub use initialize_assigns::{analyze_initialize_assigns, has_dynamic_field_writer};
 pub use lowering::{apply_codegen_writebacks, lower_analysed_module_for_codegen};
-pub use name_resolver::NameResolver;
+pub use name_resolver::{NameOccurrence, NameResolver, resolve_variable_names};
 pub use package_context::{AliasCollision, PackageContext};
 pub use pattern_bindings::{extract_match_arm_bindings, extract_pattern_bindings};
 pub use protocol_registry::{ProtocolInfo, ProtocolRegistry};
@@ -132,7 +132,7 @@ pub use supervisor_kind_writeback::apply_supervisor_kind_writeback;
 pub use type_checker::{
     ClassCoverage, CoverageReport, DynamicEntry, DynamicReason, InferredType, MethodReturnKey,
     NarrowingEntry, TypeChecker, TypeMap, TypeProvenance, infer_method_return_types, infer_types,
-    infer_types_and_returns,
+    infer_types_and_returns, is_generic_type_param, type_keyword_class,
 };
 
 pub use validators::check_testcase_assertion_comments;
@@ -553,6 +553,9 @@ pub struct ProjectAnalysisContext {
     /// The package's project-known Erlang modules, applied as
     /// [`AnalysisContext::known_erlang_modules`].
     pub known_erlang_modules: crate::ffi_type_specs::KnownErlangModules,
+    /// How completely the caller sees the file's project, applied as
+    /// [`AnalysisContext::knowledge_scope`].
+    pub knowledge_scope: KnowledgeScope,
 }
 
 /// Perform semantic analysis on a module.
@@ -699,15 +702,22 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
         current_package,
     );
 
+    result
+        .class_hierarchy
+        .set_declared_names(Arc::clone(package.declared_names()));
+
     // Whether a name declared nowhere in view is unknown, rather than declared
     // in something this run has not seen. The caller says so with
     // `ProjectComplete` — also when the package has no other class, which an
-    // empty list alone cannot tell apart from "nobody looked". A caller that
-    // hands over other classes without claiming the whole project (the
-    // compiler port, with the workspace's live classes) has shown its view
-    // reaches past this module.
-    let report_unknown_names =
-        knowledge_scope == KnowledgeScope::ProjectComplete || !cross_file_classes.is_empty();
+    // empty list alone cannot tell apart from "nobody looked" — and rules it
+    // out with `Incomplete`. A caller that hands over other classes without
+    // saying either (the compiler port at the prompt, with the workspace's live
+    // classes) has shown its view reaches past this module.
+    let report_unknown_names = match knowledge_scope {
+        KnowledgeScope::ProjectComplete => true,
+        KnowledgeScope::Incomplete => false,
+        KnowledgeScope::ModuleOnly => !cross_file_classes.is_empty(),
+    };
 
     inject_cross_file_classes(
         module,
@@ -1784,6 +1794,12 @@ fn run_class_aware_validators(
         &result.class_hierarchy,
         &mut result.diagnostics,
     );
+    // BT-7030: a generic class that says nothing about its generic superclass
+    validators::check_generic_superclass_arguments(
+        module,
+        &result.class_hierarchy,
+        &mut result.diagnostics,
+    );
     // Error on -> Nil return type on Value instance methods
     validators::check_value_nil_return(module, &result.class_hierarchy, &mut result.diagnostics);
     // Validate supervisionPolicy overrides + warn for children without explicit policy
@@ -1937,6 +1953,7 @@ fn run_native_and_match_validators(
     // to opt out (bootstrap-test compilation uses this).
     validators::check_effect_free_statements(
         module,
+        &result.type_map,
         &mut result.diagnostics,
         cx.skip_module_expression_lint,
     );

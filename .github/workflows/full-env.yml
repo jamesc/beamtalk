@@ -21,8 +21,8 @@ name: Full-environment tier
 #                  including the `ssh://` round trips and one against a real sshd.
 #
 # Nothing here is a required check: a PR that wants one adds `ci:uat` (which also
-# starts uat-pr.yml's gate on the PR's bundle). Main runs all three on every
-# merge as the backstop, and ci-triage.yml triages a red main run. nightly.yml
+# starts uat-pr.yml's gate on the PR's bundle). Main runs all three as
+# the backstop (the newest merge, see `concurrency`), and ci-triage.yml triages a red main run. nightly.yml
 # calls this workflow without `test-install`, whose per-platform runs it already
 # has. The rule for what belongs here and what in uat is in
 # docs/development/testing-strategy.md.
@@ -42,11 +42,11 @@ on:
         type: boolean
         default: false
 
-# A PR run cancels its superseded run; a push to main is keyed on its SHA and
-# never cancelled. A label event for any other label gets its own group (and the
+# Same keying as ci.yml: a PR run cancels its superseded run; pushes to main share
+# one group, where a running run finishes and only the newest waiting one is kept. A label event for any other label gets its own group (and the
 # jobs' `if:` skips it), so it can't cancel a real run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci:uat' && '-label-noop' || '' }}
+  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.run_attempt == 1)) && github.ref || github.sha }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci:uat' && '-label-noop' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

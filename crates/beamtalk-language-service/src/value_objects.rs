@@ -469,6 +469,66 @@ pub enum DocumentSymbolKind {
     Category,
 }
 
+/// What a [`SemanticToken`] names, one variant per standard LSP token type
+/// the server reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SemanticTokenKind {
+    /// A type parameter of an alias, class, protocol or method.
+    TypeParameter,
+    /// A class.
+    Class,
+    /// A protocol.
+    Interface,
+    /// A type alias.
+    Type,
+    /// A field of an object.
+    Property,
+    /// A parameter of a method or block.
+    Parameter,
+    /// A local variable.
+    Variable,
+}
+
+impl SemanticTokenKind {
+    /// Every kind, in the order of the LSP legend.
+    pub const ALL: [Self; 7] = [
+        Self::TypeParameter,
+        Self::Class,
+        Self::Interface,
+        Self::Type,
+        Self::Property,
+        Self::Parameter,
+        Self::Variable,
+    ];
+
+    /// The standard LSP token type.
+    #[must_use]
+    pub const fn lsp_name(self) -> &'static str {
+        match self {
+            Self::TypeParameter => "typeParameter",
+            Self::Class => "class",
+            Self::Interface => "interface",
+            Self::Type => "type",
+            Self::Property => "property",
+            Self::Parameter => "parameter",
+            Self::Variable => "variable",
+        }
+    }
+}
+
+/// A name in the source and what it refers to, for semantic highlighting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SemanticToken {
+    /// The name, always within one line.
+    pub span: Span,
+    /// What it names.
+    pub kind: SemanticTokenKind,
+    /// The name is declared here (LSP modifier `declaration`).
+    pub is_declaration: bool,
+    /// The standard library declares it (LSP modifier `defaultLibrary`).
+    pub is_default_library: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

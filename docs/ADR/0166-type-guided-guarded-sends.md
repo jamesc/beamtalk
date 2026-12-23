@@ -397,6 +397,7 @@ When an untyped receiver gets a selector that exactly one class in scope defines
 - For: no annotation needed. n-body's `mass`, `vx`, `vy` and `vz` have one implementor each in the package.
 - Against: the implementor set is open (the REPL, other packages, stdlib selectors with many implementors, such as `x`, `size`, `at:`). Every untyped send with a unique-looking selector grows by about 85 bytes whether it hits or not. The hit rate is unknown until measured on real code.
 - Deferred, not rejected (maintainer decision 3).
+- Counted (BT-6615, [evidence](0166-guarded-sends-evidence.md#untyped-sends-whose-selector-has-one-implementor-bt-6615-maintainer-decision-3)): a selector has one implementor in scope at 35 of 52 untyped sites of the unannotated ports, 0 of 5 of today's ports and 29 of 85 of Buccaneer.
 
 ### Guard actor sends
 Rejected: about 1% of a 1.5 µs `gen_server:call`.

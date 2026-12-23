@@ -103,6 +103,37 @@ defmodule BtAttachWeb.Live.Next.Components do
 
   def site_label(%{class: class, selector: selector}), do: "#{class} » #{selector}"
 
+  attr :id, :string, required: true
+  attr :title, :string, required: true
+  attr :yes, :string, required: true
+  attr :doing, :string, required: true, doc: "what the button says while it works"
+  attr :click, :string, required: true
+  attr :keep, :string, required: true, doc: "the event of the button that changes nothing"
+  slot :inner_block, required: true
+
+  @doc "A question on the page itself, for one that shows more than a sentence."
+  def ask(assigns) do
+    ~H"""
+    <div
+      id={@id}
+      class="ask"
+      role="group"
+      aria-labelledby={"#{@id}-title"}
+      tabindex="-1"
+      phx-mounted={JS.focus()}
+    >
+      <p id={"#{@id}-title"} class="name">{@title}</p>
+      {render_slot(@inner_block)}
+      <div class="line">
+        <button type="button" class="btn" phx-click={@click} phx-disable-with={@doing}>
+          {@yes}
+        </button>
+        <button type="button" class="link" phx-click={@keep}>Keep it</button>
+      </div>
+    </div>
+    """
+  end
+
   slot :inner_block, required: true
   attr :role, :string, default: "alert"
 

@@ -72,17 +72,33 @@
 //! narrow generated specs.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use ecow::EcoString;
 
+use super::error::{CodeGenError, Result};
 use super::selector_mangler::safe_class_method_fn_name;
 use crate::core_erlang::sentinel_tags;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf::{atom, int_lit};
 use beamtalk_cerl_doc::{Document, join};
-use beamtalk_core::ast::{ClassDefinition, MethodDefinition, TypeAnnotation};
-use beamtalk_core::semantic_analysis::alias_registry::{AliasRegistry, alias_erlang_type_name};
+use beamtalk_core::ast::{ClassDefinition, Identifier, MethodDefinition, TypeAnnotation};
+use beamtalk_core::semantic_analysis::alias_registry::{
+    AliasInfo, AliasRegistry, alias_erlang_type_name,
+};
+use beamtalk_core::source_analysis::Span;
+
+/// The aliases a module's annotations emit a `user_type` reference for, each
+/// with the span of its first reference: the `-type`s the module must define
+/// ([`generate_alias_type_attrs`]), and where to report one that it cannot.
+#[derive(Debug, Default)]
+pub struct AliasUses(RefCell<BTreeMap<EcoString, Span>>);
+
+impl AliasUses {
+    fn record(&self, alias_name: &str, span: Span) {
+        self.0.borrow_mut().entry(alias_name.into()).or_insert(span);
+    }
+}
 
 /// Converts a `TypeAnnotation` to its Core Erlang abstract type representation.
 ///
@@ -103,7 +119,7 @@ use beamtalk_core::semantic_analysis::alias_registry::{AliasRegistry, alias_erla
 pub(super) fn type_annotation_to_spec(
     annotation: &TypeAnnotation,
     aliases: Option<&AliasRegistry>,
-    referenced: Option<&RefCell<HashSet<EcoString>>>,
+    referenced: Option<&AliasUses>,
 ) -> Document<'static> {
     annotation_spec(annotation, aliases, referenced, None)
 }
@@ -124,7 +140,7 @@ struct AliasParamScope<'p> {
 fn annotation_spec(
     annotation: &TypeAnnotation,
     aliases: Option<&AliasRegistry>,
-    referenced: Option<&RefCell<HashSet<EcoString>>>,
+    referenced: Option<&AliasUses>,
     scope: Option<&AliasParamScope<'_>>,
 ) -> Document<'static> {
     match annotation {
@@ -135,7 +151,7 @@ fn annotation_spec(
                 scope.used.borrow_mut().insert(id.name.clone());
                 docvec!["{'var', 0, ", atom(id.name.to_string()), "}"]
             } else if aliases.is_some_and(|registry| registry.has_alias(id.name.as_str())) {
-                alias_type_reference(id.name.as_str(), &[], aliases, referenced, scope)
+                alias_type_reference(id.name.as_str(), id.span, &[], aliases, referenced, scope)
             } else {
                 simple_type_to_spec(id.name.as_str())
             }
@@ -156,7 +172,7 @@ fn annotation_spec(
         }
         TypeAnnotation::Generic {
             base, parameters, ..
-        } => generic_type_to_spec(base.name.as_str(), parameters, aliases, referenced, scope),
+        } => generic_type_to_spec(base, parameters, aliases, referenced, scope),
         // Difference (`base \ excluded`) has no precise Erlang spec form; the
         // excluded set only narrows `base`, so the base spec is a sound (if
         // wider) over-approximation for the generated `-spec`. This same
@@ -201,13 +217,14 @@ fn annotation_spec(
 /// future call site automatically gets the bookkeeping for free.
 fn alias_type_reference(
     alias_name: &str,
+    span: Span,
     args: &[TypeAnnotation],
     aliases: Option<&AliasRegistry>,
-    referenced: Option<&RefCell<HashSet<EcoString>>>,
+    referenced: Option<&AliasUses>,
     scope: Option<&AliasParamScope<'_>>,
 ) -> Document<'static> {
-    if let Some(tracker) = referenced {
-        tracker.borrow_mut().insert(alias_name.into());
+    if let Some(uses) = referenced {
+        uses.record(alias_name, span);
     }
     let arity = aliases
         .and_then(|registry| registry.get(alias_name))
@@ -261,13 +278,13 @@ fn simple_type_to_spec(name: &str) -> Document<'static> {
 /// Unresolved type parameters (bare names like `T`, `E` that do not match a known class)
 /// are recursively resolved — ultimately falling through to `any()` via [`simple_type_to_spec`].
 fn generic_type_to_spec(
-    base_name: &str,
+    base: &Identifier,
     parameters: &[TypeAnnotation],
     aliases: Option<&AliasRegistry>,
-    referenced: Option<&RefCell<HashSet<EcoString>>>,
+    referenced: Option<&AliasUses>,
     scope: Option<&AliasParamScope<'_>>,
 ) -> Document<'static> {
-    match base_name {
+    match base.name.as_str() {
         // List(T) → list(T) — Erlang list type supports an element type parameter
         "List" => {
             if let Some(elem) = parameters.first() {
@@ -316,10 +333,17 @@ fn generic_type_to_spec(
         // `Simple` case in `annotation_spec`, with the arguments the
         // alias's arity takes (ADR 0164 §6).
         _ => {
-            if aliases.is_some_and(|registry| registry.has_alias(base_name)) {
-                alias_type_reference(base_name, parameters, aliases, referenced, scope)
+            if aliases.is_some_and(|registry| registry.has_alias(base.name.as_str())) {
+                alias_type_reference(
+                    base.name.as_str(),
+                    base.span,
+                    parameters,
+                    aliases,
+                    referenced,
+                    scope,
+                )
             } else {
-                simple_type_to_spec(base_name)
+                simple_type_to_spec(base.name.as_str())
             }
         }
     }
@@ -342,7 +366,7 @@ pub fn generate_method_spec(
     method: &MethodDefinition,
     is_value_type: bool,
     aliases: Option<&AliasRegistry>,
-    referenced: Option<&RefCell<HashSet<EcoString>>>,
+    referenced: Option<&AliasUses>,
 ) -> Option<Document<'static>> {
     let has_any_annotation = method.return_type.is_some()
         || method
@@ -424,7 +448,7 @@ pub fn generate_method_spec(
 fn generate_class_method_spec(
     method: &MethodDefinition,
     aliases: Option<&AliasRegistry>,
-    referenced: Option<&RefCell<HashSet<EcoString>>>,
+    referenced: Option<&AliasUses>,
 ) -> Option<Document<'static>> {
     let has_any_annotation = method.return_type.is_some()
         || method
@@ -504,7 +528,7 @@ pub fn generate_class_specs(
     class: &ClassDefinition,
     is_value_type: bool,
     aliases: Option<&AliasRegistry>,
-    referenced: Option<&RefCell<HashSet<EcoString>>>,
+    referenced: Option<&AliasUses>,
 ) -> Vec<Document<'static>> {
     // Only generate instance method specs for value types where methods
     // are standalone functions. Actor instance methods live inside safe_dispatch/3.
@@ -561,7 +585,7 @@ pub fn generate_type_alias(
     class: &ClassDefinition,
     class_name: &str,
     aliases: Option<&AliasRegistry>,
-    referenced: Option<&RefCell<HashSet<EcoString>>>,
+    referenced: Option<&AliasUses>,
 ) -> Option<Document<'static>> {
     if class.state.is_empty() {
         return None;
@@ -618,7 +642,7 @@ fn generate_alias_type_attr(
     params: &[EcoString],
     annotation: &TypeAnnotation,
     aliases: &AliasRegistry,
-    referenced: Option<&RefCell<HashSet<EcoString>>>,
+    referenced: Option<&AliasUses>,
 ) -> Document<'static> {
     let erlang_name = atom(alias_erlang_type_name(alias_name));
     let scope = AliasParamScope {
@@ -657,7 +681,7 @@ fn generate_alias_type_attr(
 /// expansions reference.
 ///
 /// One `Document` per alias, in alias-name sorted order (deterministic
-/// output — iteration order over `referenced`'s `HashSet` is unspecified).
+/// output).
 /// Pass the result to [`format_alias_type_attributes`] to join them for
 /// inclusion in the module `attributes [...]` list, mirroring
 /// [`generate_class_specs`] / [`format_spec_attributes`]'s shape for
@@ -685,21 +709,26 @@ fn generate_alias_type_attr(
 /// Transitive closure: an alias in `referenced` may itself reference further
 /// aliases (e.g. `type B = A | #z` — a module referencing only `B` must
 /// also emit `A`'s `-type`, discovered by walking `B`'s own expansion). Each
-/// alias is walked with its own fresh, throwaway tracker rather than the
-/// shared `referenced` accumulator, and only its newly-discovered
-/// dependencies are enqueued — an explicit worklist, so each alias is
-/// visited exactly once (linear in the closed reference set's size) rather
-/// than rescanning the whole accumulated set on every iteration.
+/// alias is walked once, with its own fresh tracker, off an explicit worklist.
+///
+/// # Errors
+///
+/// [`CodeGenError::AliasTypeNameCollision`] when two of those aliases have one
+/// Erlang `-type` ([`AliasInfo::same_erlang_type`]): a module may not define it
+/// twice. Aliases that no module emits together are never compared (BT-6671).
 pub fn generate_alias_type_attrs(
     aliases: &AliasRegistry,
-    referenced: &RefCell<HashSet<EcoString>>,
-) -> Vec<Document<'static>> {
-    let mut closure: HashSet<EcoString> = referenced.borrow().iter().cloned().collect();
-    let mut worklist: Vec<EcoString> = closure.iter().cloned().collect();
+    referenced: &AliasUses,
+) -> Result<Vec<Document<'static>>> {
+    // Each alias with the span of the annotation that brings it in: its own
+    // first reference, or that of the alias it was reached through.
+    let mut closure: BTreeMap<EcoString, Span> = referenced.0.borrow().clone();
+    let mut worklist: Vec<(EcoString, Span)> =
+        closure.iter().map(|(n, s)| (n.clone(), *s)).collect();
 
-    while let Some(name) = worklist.pop() {
+    while let Some((name, span)) = worklist.pop() {
         if let Some(info) = aliases.get(&name) {
-            let direct_deps = RefCell::new(HashSet::new());
+            let direct_deps = AliasUses::default();
             let scope = AliasParamScope {
                 params: &info.params,
                 used: RefCell::new(HashSet::new()),
@@ -710,28 +739,55 @@ pub fn generate_alias_type_attrs(
                 Some(&direct_deps),
                 Some(&scope),
             );
-            for dep in direct_deps.into_inner() {
-                if closure.insert(dep.clone()) {
-                    worklist.push(dep);
+            for dep in direct_deps.0.into_inner().into_keys() {
+                if !closure.contains_key(&dep) {
+                    closure.insert(dep.clone(), span);
+                    worklist.push((dep, span));
                 }
             }
         }
     }
 
-    let mut names: Vec<EcoString> = closure.into_iter().collect();
-    names.sort_unstable();
+    let emitted: Vec<(&AliasInfo, Span)> = closure
+        .iter()
+        .filter_map(|(name, span)| aliases.get(name).map(|info| (info, *span)))
+        .collect();
+    check_alias_type_names(&emitted)?;
 
-    names
+    Ok(emitted
         .into_iter()
-        .filter_map(|name| {
+        .map(|(info, _)| {
             // `referenced` is not passed here: the closure loop above has
             // already discovered every transitively-referenced name, so
             // this render pass has nothing further to track.
-            aliases.get(&name).map(|info| {
-                generate_alias_type_attr(&name, &info.params, &info.annotation, aliases, None)
-            })
+            generate_alias_type_attr(&info.name, &info.params, &info.annotation, aliases, None)
         })
-        .collect()
+        .collect())
+}
+
+/// Rejects two aliases of `emitted` with one Erlang `-type`, at the later of
+/// the two uses.
+fn check_alias_type_names(emitted: &[(&AliasInfo, Span)]) -> Result<()> {
+    for (i, (info, span)) in emitted.iter().enumerate() {
+        let Some((other, other_span)) = emitted[..i]
+            .iter()
+            .find(|(other, _)| other.same_erlang_type(info))
+        else {
+            continue;
+        };
+        let (first, second, span) = if other_span.start() <= span.start() {
+            (other, info, span)
+        } else {
+            (info, other, other_span)
+        };
+        return Err(CodeGenError::AliasTypeNameCollision {
+            first: first.name_and_file(),
+            second: second.name_and_file(),
+            erlang_name: alias_erlang_type_name(&second.name),
+            span: Some(*span),
+        });
+    }
+    Ok(())
 }
 
 /// Formats a list of alias `'type'` attribute Documents (from
@@ -758,7 +814,6 @@ mod tests {
         ClassModifiers, Identifier, KeywordPart, MessageSelector, MethodDefinition,
         ParameterDefinition, TypeAnnotation,
     };
-    use beamtalk_core::semantic_analysis::alias_registry::AliasInfo;
 
     use beamtalk_core::test_helpers::test_support::{alias_registry_with, test_span as span};
 
@@ -1776,6 +1831,71 @@ mod tests {
         );
     }
 
+    /// Uses of the aliases `names`, in that order in the source.
+    fn uses(names: &[&str]) -> AliasUses {
+        let uses = AliasUses::default();
+        for (at, name) in (0u32..).zip(names) {
+            uses.record(name, Span::new(at, at + 1));
+        }
+        uses
+    }
+
+    /// The registry of the declarations `decls`, each from its own file.
+    fn alias_files(decls: &[(&str, &str)]) -> AliasRegistry {
+        let mut registry = AliasRegistry::new();
+        for (file, decl) in decls {
+            let mut info = AliasRegistry::from_source_text(decl).expect("an alias");
+            info.file = Some((*file).into());
+            registry.register_test_alias(info);
+        }
+        registry
+    }
+
+    #[test]
+    fn aliases_of_one_erlang_type_used_together_are_rejected_at_the_later_use() {
+        let registry = alias_files(&[
+            ("a.bt", "type MyType = Integer"),
+            ("b.bt", "type My_type = String"),
+        ]);
+        for (names, first, second) in [
+            (["MyType", "My_type"], "`MyType` (a.bt)", "`My_type` (b.bt)"),
+            (["My_type", "MyType"], "`My_type` (b.bt)", "`MyType` (a.bt)"),
+        ] {
+            let error = generate_alias_type_attrs(&registry, &uses(&names)).unwrap_err();
+            assert_eq!(error.span(), Some(Span::new(1, 2)));
+            let message = error.to_string();
+            let (a, b) = (message.find(first), message.find(second));
+            assert!(a.is_some() && a < b, "{message}");
+            assert!(message.contains("`my_type()`"), "{message}");
+        }
+    }
+
+    #[test]
+    fn an_alias_reached_through_another_collides_at_the_annotation_that_reaches_it() {
+        let registry = alias_files(&[
+            ("a.bt", "type MyType = Integer"),
+            ("b.bt", "type My_type = String"),
+            ("b.bt", "type Wrapped = My_type | Nil"),
+        ]);
+        let error =
+            generate_alias_type_attrs(&registry, &uses(&["MyType", "Wrapped"])).unwrap_err();
+        assert_eq!(error.span(), Some(Span::new(1, 2)));
+        assert!(error.to_string().contains("`My_type` (b.bt)"), "{error}");
+    }
+
+    #[test]
+    fn aliases_of_one_erlang_type_not_used_together_are_accepted() {
+        let registry = alias_files(&[
+            ("a.bt", "type MyType = Integer"),
+            ("b.bt", "type My_type = String"),
+            ("c.bt", "type My_Type(T) = List(T)"),
+        ]);
+        for names in [&["MyType"][..], &["My_type"], &["MyType", "My_Type"]] {
+            let attrs = generate_alias_type_attrs(&registry, &uses(names)).unwrap();
+            assert_eq!(attrs.len(), names.len());
+        }
+    }
+
     #[test]
     fn generate_alias_type_attrs_sorted_deterministic() {
         let mut registry = AliasRegistry::new();
@@ -1803,8 +1923,9 @@ mod tests {
         // Both names must be marked referenced for this test —
         // `generate_alias_type_attrs` now only emits names present in the
         // `referenced` accumulator, not every name in `aliases`.
-        let referenced = RefCell::new(HashSet::from(["Zeta".into(), "Alpha".into()]));
+        let referenced = uses(&["Zeta", "Alpha"]);
         let attrs: Vec<String> = generate_alias_type_attrs(&registry, &referenced)
+            .expect("no colliding aliases")
             .iter()
             .map(render)
             .collect();
@@ -1822,8 +1943,12 @@ mod tests {
     #[test]
     fn generate_alias_type_attrs_empty_registry_returns_empty_vec() {
         let registry = AliasRegistry::new();
-        let referenced = RefCell::new(HashSet::new());
-        assert!(generate_alias_type_attrs(&registry, &referenced).is_empty());
+        let referenced = AliasUses::default();
+        assert!(
+            generate_alias_type_attrs(&registry, &referenced)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1853,8 +1978,9 @@ mod tests {
             file: None,
         });
 
-        let referenced = RefCell::new(HashSet::from(["Used".into()]));
+        let referenced = uses(&["Used"]);
         let attrs: Vec<String> = generate_alias_type_attrs(&registry, &referenced)
+            .expect("no colliding aliases")
             .iter()
             .map(render)
             .collect();
@@ -1921,8 +2047,9 @@ mod tests {
         });
 
         // Only B is directly referenced by the module's own specs.
-        let referenced = RefCell::new(HashSet::from(["B".into()]));
+        let referenced = uses(&["B"]);
         let attrs: Vec<String> = generate_alias_type_attrs(&registry, &referenced)
+            .expect("no colliding aliases")
             .iter()
             .map(render)
             .collect();
@@ -1992,8 +2119,9 @@ mod tests {
         });
 
         // Both C and D are directly referenced by the module's own specs.
-        let referenced = RefCell::new(HashSet::from(["C".into(), "D".into()]));
+        let referenced = uses(&["C", "D"]);
         let attrs: Vec<String> = generate_alias_type_attrs(&registry, &referenced)
+            .expect("no colliding aliases")
             .iter()
             .map(render)
             .collect();
@@ -2302,13 +2430,9 @@ mod tests {
                 registry.register_test_alias(info);
                 registry
             });
-        let referenced = RefCell::new(
-            ["Pair", "Table"]
-                .into_iter()
-                .map(EcoString::from)
-                .collect::<HashSet<_>>(),
-        );
+        let referenced = uses(&["Pair", "Table"]);
         let terms: Vec<String> = generate_alias_type_attrs(&registry, &referenced)
+            .expect("no colliding aliases")
             .iter()
             .map(alias_type_term)
             .collect();
@@ -2343,13 +2467,8 @@ mod tests {
                 registry.register_test_alias(info);
                 registry
             });
-        let referenced = RefCell::new(
-            referenced
-                .iter()
-                .map(|name| EcoString::from(*name))
-                .collect::<HashSet<_>>(),
-        );
-        generate_alias_type_attrs(&registry, &referenced)
+        generate_alias_type_attrs(&registry, &uses(referenced))
+            .expect("no colliding aliases")
             .iter()
             .map(alias_type_term)
             .collect()

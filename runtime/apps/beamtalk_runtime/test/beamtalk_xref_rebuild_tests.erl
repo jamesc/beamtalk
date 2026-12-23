@@ -39,11 +39,11 @@ setup() ->
     %% built, not whatever an earlier suite in this VM left (some clear it).
     _ = application:stop(beamtalk_runtime),
     ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
-    Pid = beamtalk_test_class:start_or_get(?USER_CLASS, user_class_info()),
+    Class = beamtalk_test_class:start_or_get(?USER_CLASS, user_class_info()),
     ok = beamtalk_test_wait:until(fun() ->
         lists:member(?USER_CLASS, [C || {C, _} <- beamtalk_class_registry:loaded_class_entries()])
     end),
-    Pid.
+    Class.
 
 %% The tests kill `beamtalk_xref` four times, which spends most of the runtime
 %% supervisor's restart budget (`intensity` 5 in 10 s). Stop the app so the next

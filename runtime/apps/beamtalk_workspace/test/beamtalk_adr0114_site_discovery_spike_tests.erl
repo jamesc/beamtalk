@@ -159,15 +159,15 @@ live_patch_setup() ->
         module => bt3268_live_fixture,
         instance_methods => #{}
     },
-    {ok, Pid} = beamtalk_object_class:start_link('BT3268LiveFixture', ClassInfo),
-    Pid.
+    Class = beamtalk_test_class:start('BT3268LiveFixture', ClassInfo),
+    Class.
 
-live_patch_teardown(Pid) ->
-    gen_server:stop(Pid),
+live_patch_teardown(Class) ->
+    beamtalk_test_class:stop_graceful(Class),
     beamtalk_xref:purge_class('BT3268LiveFixture'),
     ok.
 
-live_patch_gap(Pid) ->
+live_patch_gap(Class) ->
     %% One method, two syntactically distinct reference forms to the same
     %% class — a type annotation (return type) and a constructor send —
     %% mirroring the ADR's own examples of what `referencesTo:` normally
@@ -178,7 +178,7 @@ live_patch_gap(Pid) ->
             "  AtomicCounter new: #bt3268LiveFixture"
         >>,
     NewFun = fun() -> ok end,
-    ok = beamtalk_test_class_row:install_instance_fun(Pid, makeCounter, NewFun, Source),
+    ok = beamtalk_test_class_row:install_instance_fun(Class, makeCounter, NewFun, Source),
     %% Index the method the way `ClassBuilder`'s `methodSource:` install does.
     ok = beamtalk_xref:register_class('BT3268LiveFixture', [
         beamtalk_xref:build_method_entry(false, makeCounter, Source, indexed, class_builder)

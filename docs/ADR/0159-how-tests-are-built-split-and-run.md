@@ -149,7 +149,7 @@ test-rust:
 - **Binaries at their built paths.** Tests find binaries through paths fixed at compile time (`env!("CARGO_BIN_EXE_...")`), and the runtime looks for `target/debug/beamtalk-compiler-port`. So the archive is extracted into the checkout (`--extract-to`), not into a temporary directory, and `bins` is unpacked to `target/debug/`.
 - **Suites that are not nextest runs.** `test-repl-protocol`, `test-parity` and `test-integration` are `cargo test ... -- --ignored`, two of them with `--test-threads=1`, and the parity tests share one workspace per process. nextest runs each test in its own process, which would boot a workspace per test. Their run-only forms run the archived test binary directly with the same libtest flags.
 - **Doctests.** nextest cannot run them, and `cargo test --doc` needs the full target directory. They run in the build job.
-- **Checks tied to the build.** `verify-generated-builtins` diffs files that `build-stdlib` rewrites in place. In a job that only downloads, those files equal `HEAD` and the check passes without checking. It moves to the build job, with `check-cli-reference` and the build half of `dialyzer-specs`.
+- **Checks tied to the build.** `verify-generated-builtins` diffs files that `build-stdlib` rewrites in place. In a job that only downloads, those files equal `HEAD` and the check passes without checking. It moves to the build job, with `check-cli-reference`. (Amended by BT-6158: the build half of `dialyzer-specs` compiles the stdlib itself, so it runs over the downloaded build in `test-integration-b`.)
 
 **Windows and macOS.** Step A is how macOS already runs (two shards, each builds). Step B applies there the same way: where a platform has more than one job, one builds and the others download. Artifacts are never shared across operating systems. A platform with one job does not change.
 
@@ -226,6 +226,8 @@ test-rust:
 - **BT-6066 is not.** It is about how tests reach into the runtime, not about how they run.
 
 The gate to switch over: BT-6052 merged; `alone`, `reverse` and `random` clean on `main` for seven nights in a row; and the node-group mode itself run in shadow (nightly, or as a step that cannot fail the pull request) for at least twenty runs with no failure the serial run does not also show.
+
+**Update (2026-12-23, BT-6084): switched without the gate, by decision of the owner**, because the runs show the gain (on the same CI runner 1234 s in one node and 341 s in node groups on 2026-12-23) and the serial run had reached its job limits in the nightly (BT-7020). The gate was not met: the node groups had failed twice on 2026-12-22, once on a test title with a unique name in it (fixed before the switch) and once on a test that raced its peer (fixed with it). The one-node run stays in the nightly (`eunit-one-node`), and a failure is fixed at its cause.
 
 **Reason.** EUnit's time is mostly not CPU. 31% is fixtures and 17% is `rebar3` starting twice (Evidence 2.2). Running the suite in parallel nodes removes the second start and overlaps the waiting. BUnit already runs its classes concurrently and finishes 10,896 tests in 21 seconds.
 
@@ -402,7 +404,7 @@ corpus            build         2        run-test-corpus           (path-gated)
 |---|---|---|---|---|
 | `build` | none | none | 6.5 | 4.8 build and test compile, doctests, about 1.5 to pack and upload |
 | Rust shards | 22.4 | 3 × 10.2 + 2.2 (estimate); 38.0 measured in one run with 4 shards (11.3, 11.1, 8.0, 7.6) | 3 × 6 + 0.5 (the three-shard estimate; to be restated for four from the ten-run measurement) | 14.3 of tests in three (estimate); each shard builds (A) or downloads (B); the hermetic check recompiles (A) or does not (B) |
-| EUnit | 16.0 | 10.5 | 7 | node groups, 4 to 6 min of tests; full build (A) or download and test-profile compile (B) |
+| EUnit | 16.0 | 10.5 | 7 | node groups, 4 to 6 min of tests (measured 2026-12-22 and 23, nightly shadow runs: 2.6 to 5.7); full build (A) or download and test-profile compile (B) |
 | `test-beam` | 9.5 | 9.5 | 6 | no build in B |
 | Integration, two jobs | 14.6 (median of 13 PR runs: 14.4) | 2 × 9.5 (estimate); measured, split as in decision 8 (a: REPL protocol, learning guide; b: MCP, workspace integration, parity): a 7.8 to 11.9 min (median 9.2, 11 samples), b 9.6 to 12.6 min (median 10.3, 9 samples), about 19.5 runner-minutes for the pair. Samples are job reruns on the final grouping, so queue wait is excluded; b runs just over the 10 minute target, and about 5 min of each job is the build, which step B removes. The first draft's split (a: REPL protocol, MCP; b: the rest) measured 13.1 and 9.7 | 2 × 6.5 | split so neither is the longest job; each builds in A (about 5 min of each job is the build) |
 | `lint` | 6.1 | 6.1 | 6.1 | unchanged |
@@ -751,7 +753,7 @@ The step A `Build` step was 322 to 325 s in the integration jobs of that run; th
 
 **Epic:** BT-6071
 **Issues:** BT-6076 (phase 1: Rust shards), BT-6077 (phase 1: integration in two jobs), BT-6078 (phase 2: EUnit node-group mode and shadow runs), BT-6084 (phase 2: switch `just test-runtime` over), BT-6085 (phase 3: proof step), BT-6086 (phase 4: the shard table), BT-6089 (phase 4: run-only recipes), BT-6090 (phase 5: build once), BT-6079 (phase 6: nextest timeout and the EUnit timeout allowlist), BT-6080 (phase 6: BUnit per-test timeout and slowest-test summaries), BT-6081 (phase 7: timeout-path tests and sleeps), BT-6087 (phase 8: budget check and job timeouts), BT-6082 (phase 9: OTP window to nightly), BT-6083 (phase 10: docs say the queue is not active yet), BT-6088 (phase 11: turn on the merge queue). Phase 12 (docs for each phase) is part of each issue. BT-6070 (the path-gate bug) is done first, so the measurements are not inflated.
-**Status:** In progress (2026-12-14). Done: BT-6070, BT-6076, BT-6077, BT-6078, BT-6085, BT-6086, BT-6089, BT-6090, BT-6079, BT-6080, BT-6081, BT-6087, BT-6082, BT-6083. Open: BT-6084 (phase 2: switch `just test-runtime` and Linux CI over to the EUnit node groups) and BT-6088 (phase 11: turn on the merge queue, after the organization move, BT-6069).
+**Status:** In progress (2026-12-14). Done: BT-6070, BT-6076, BT-6077, BT-6078, BT-6085, BT-6086, BT-6089, BT-6090, BT-6079, BT-6080, BT-6081, BT-6087, BT-6082, BT-6083, BT-6084 (2026-12-23). Open: BT-6088 (phase 11: turn on the merge queue, after the organization move, BT-6069).
 
 **BT-6158 (2026-12-15): the budget check, measured.** `ci-budget` had failed on every run since it was added. Last 20 successful first-attempt pull-request runs that touched code: wall-clock median 19.4 to 20.6 min against the 14 target (up to 47% over), runner-minutes median 68.6 to 71.5 against 78 (ok). Two chains set the wall-clock: `build` (7.8 min median) then `test-runtime` (10.6; about 17.5 median, 20 p90), and `test-runtime-order` (13.2 median, 14.6 p90), which started at once and built for itself. The remaining gap to 14 is about 6.6 min. What BT-6158 did and what is left:
 
@@ -769,6 +771,18 @@ Nothing changes for users of the language. For contributors:
 - Each phase lands behind `ci-ok` and records wall-clock and runner-minutes before and after in its pull request.
 - The 347 raised EUnit timeouts are on the allowlist the day it lands. A Rust test over 120 seconds is split before the nextest timeout lands. No test is skipped to make a phase pass.
 - Phase 2 can be reverted by pointing `just test-runtime` back at the single-node run, which the Windows and coverage recipes keep.
+
+**2026-12-23, owner decision: `main` tests the newest merge, and the EUnit order check is nightly.**
+- A push to `main` no longer gets a run of its own when merges land faster than a run takes: the running run
+  finishes, and only the newest waiting one is kept (`ci.yml`, `corpus.yml`, `full-env.yml`,
+  `ci-platforms.yml`, the LiveView workflows; `edge.yml` already did). This replaces BT-4209's run per merge.
+  A red `main` names a range of commits; a replaced commit can be tested by a dispatch on a tag or branch.
+  Estimate from the pushes of 2026-12-20 to 12-23: `ci.yml` 282 runs become about 161, `corpus.yml` 299 about
+  179, `full-env.yml` 299 about 247; at 81, 31 and 25 runner-minutes a run, about 4,700 runner-minutes a day less.
+- `test-runtime-order` (BT-6051, BT-6158) is gone from the pull request. The nightly's `eunit-isolation`
+  already ran `reverse` on the whole suite, a superset of it, so nothing had to move. It cost a pull request that ran it 11.8 runner-minutes (median of 50
+  runs). An order dependency is
+  now found the next night, not before the merge.
 
 ## References
 

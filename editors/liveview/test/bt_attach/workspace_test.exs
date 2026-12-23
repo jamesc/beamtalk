@@ -179,6 +179,15 @@ defmodule BtAttach.WorkspaceTest do
       }
     end
 
+    test "a class rename that keeps the name is a move" do
+      rename = fn old -> Map.merge(entry(0, nil, []), %{kind: "rename-class", oldClass: old}) end
+
+      assert [%{moved: true}] = Workspace.pending_rows([rename.("Counter")])
+      assert [%{moved: false}] = Workspace.pending_rows([rename.("Tally")])
+      assert [%{moved: false}] = Workspace.pending_rows([rename.(nil)])
+      assert [%{moved: false}] = Workspace.pending_rows([entry(0, :increment, [])])
+    end
+
     test "drops shadowed entries, keeps active survivors, newest-first" do
       # Counter>>increment patched then reverted (the older entry is shadowed),
       # plus an unrelated Counter>>decrement patch.
@@ -232,6 +241,20 @@ defmodule BtAttach.WorkspaceTest do
 
     test "drops inactive entries entirely" do
       assert Workspace.pending_rows([entry(0, :render, active: false)]) == []
+    end
+
+    test "a row knows every unsaved entry agents made in its class" do
+      agent = &Map.put(entry(&1, &2, &3), :authorKind, "agent")
+
+      rows =
+        Workspace.pending_rows([
+          agent.(0, :increment, active: false),
+          agent.(1, :increment, shadowed: true),
+          agent.(2, :reset, clean: true),
+          entry(3, :increment, [])
+        ])
+
+      assert [%{selector: "increment", agent_seqs: [1, 2]}] = rows
     end
 
     test "a missing shadowed key (older workspace build) is treated as not shadowed" do

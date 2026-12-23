@@ -969,26 +969,8 @@ resolve_module_atoms(undefined, Classes) ->
 -ifdef(TEST).
 -spec resolve_class_to_module(atom()) -> atom().
 resolve_class_to_module(ClassName) ->
-    ClassPids =
-        try
-            beamtalk_runtime_api:all_classes()
-        catch
-            _:_ -> []
-        end,
-    resolve_class_to_module(ClassName, ClassPids).
-
-resolve_class_to_module(ClassName, []) ->
-    ClassName;
-resolve_class_to_module(ClassName, [Pid | Rest]) ->
-    try
-        case beamtalk_runtime_api:class_name(Pid) of
-            ClassName ->
-                beamtalk_runtime_api:module_name(Pid);
-            _ ->
-                resolve_class_to_module(ClassName, Rest)
-        end
-    catch
-        _:_ ->
-            resolve_class_to_module(ClassName, Rest)
+    case lists:member(ClassName, beamtalk_runtime_api:all_class_names()) of
+        true -> beamtalk_runtime_api:module_name(ClassName);
+        false -> ClassName
     end.
 -endif.

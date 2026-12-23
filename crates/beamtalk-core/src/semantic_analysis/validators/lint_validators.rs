@@ -22,6 +22,7 @@ use crate::ast_walker::{
 use crate::semantic_analysis::ClassHierarchy;
 use crate::semantic_analysis::block_facts::{outer_local_writes, while_body_block};
 use crate::semantic_analysis::facts::block_has_nlr;
+use crate::semantic_analysis::number_coercion::{OperatorFamily, may_run_argument_operator};
 use crate::semantic_analysis::type_checker::{DynamicReason, InferredType, TypeMap};
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, MethodSide, Span};
 use ecow::EcoString;
@@ -328,67 +329,111 @@ pub(crate) fn check_empty_method_bodies(module: &Module, diagnostics: &mut Vec<D
 /// Returns `true` if the expression is pure (no observable side effects).
 ///
 /// Only a conservative subset is classified as pure: literals, variable reads,
-/// class references, parenthesized pure expressions, and binary sends with a
-/// known arithmetic or comparison operator applied to pure operands.
-pub(crate) fn is_effect_free(expr: &Expression) -> bool {
+/// class references, parenthesized pure expressions, and binary sends of an
+/// operator that a built-in class computes ([`is_pure_operator`]) to pure
+/// operands. `types` holds the operands' inferred types.
+pub(crate) fn is_effect_free(expr: &Expression, types: &TypeMap) -> bool {
+    let pure = |e: &Expression| is_effect_free(e, types);
     match expr {
         Expression::Literal(_, _)
         | Expression::Identifier(_)
         | Expression::ClassReference { .. } => true,
-        Expression::MapLiteral { pairs, .. } => pairs
-            .iter()
-            .all(|p| is_effect_free(&p.key) && is_effect_free(&p.value)),
+        Expression::MapLiteral { pairs, .. } => {
+            pairs.iter().all(|p| pure(&p.key) && pure(&p.value))
+        }
         Expression::ArrayLiteral { elements, .. } | Expression::TupleLiteral { elements, .. } => {
-            elements.iter().all(is_effect_free)
+            elements.iter().all(pure)
         }
         Expression::ListLiteral { elements, tail, .. } => {
-            elements.iter().all(is_effect_free) && tail.as_ref().is_none_or(|t| is_effect_free(t))
+            elements.iter().all(pure) && tail.as_ref().is_none_or(|t| pure(t))
         }
-        Expression::Parenthesized { expression, .. } => is_effect_free(expression),
+        Expression::Parenthesized { expression, .. } => pure(expression),
         Expression::MessageSend {
             receiver,
-            selector,
+            selector: MessageSelector::Binary(op),
             arguments,
-            is_cast,
+            is_cast: false,
             ..
         } => {
-            if *is_cast {
+            let [argument] = arguments.as_slice() else {
                 return false;
-            }
-            match selector {
-                crate::ast::MessageSelector::Binary(op) => {
-                    is_pure_binary_op(op)
-                        && is_effect_free(receiver)
-                        && arguments.iter().all(is_effect_free)
-                }
-                _ => false,
-            }
+            };
+            pure(receiver) && pure(argument) && is_pure_operator(receiver, op, argument, types)
         }
         _ => false,
     }
 }
 
-/// Returns `true` if a binary operator is a known pure arithmetic/comparison op.
-fn is_pure_binary_op(op: &str) -> bool {
-    matches!(
-        op,
-        "+" | "-"
-            | "*"
-            | "/"
-            | "//"
-            | "\\\\"
-            | "**"
-            | "<"
-            | ">"
-            | "<="
-            | ">="
-            | "~~"
-            | "&"
-            | "|"
-            | "^"
-            | ">>"
-            | "<<"
-    )
+/// The built-in classes whose operators only compute a value. They are sealed,
+/// so no user method can answer an operator sent to one of their instances.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ComputingClass {
+    Number,
+    String,
+    Symbol,
+}
+
+impl ComputingClass {
+    /// The class that every value of type `ty` belongs to. `None` when some
+    /// value may be of another class, or nothing says what it is. `Number`
+    /// itself is open: a user class can extend it.
+    fn of(ty: &InferredType) -> Option<Self> {
+        if let InferredType::Union { members, .. } = ty {
+            let mut classes = members.iter().map(Self::of);
+            let first = classes.next()??;
+            return classes.all(|class| class == Some(first)).then_some(first);
+        }
+        match ty.selector_class()? {
+            "Integer" | "Float" | "Character" => Some(Self::Number),
+            "String" => Some(Self::String),
+            "Symbol" => Some(Self::Symbol),
+            _ => None,
+        }
+    }
+
+    /// Whether this class has the operator `op`.
+    fn defines(self, op: &str) -> bool {
+        match self {
+            Self::Number => OperatorFamily::of(op).is_some() || op == "**",
+            Self::String | Self::Symbol => OperatorFamily::of(op) == Some(OperatorFamily::Ordering),
+        }
+    }
+}
+
+/// Whether `receiver op argument` only computes a value: both operands are
+/// known to be of one [`ComputingClass`] that defines `op`. Any other class can
+/// have an operator of its own that does anything, and a number hands an operand
+/// that is not a number over to that operand's class (ADR 0116).
+fn is_pure_operator(
+    receiver: &Expression,
+    op: &str,
+    argument: &Expression,
+    types: &TypeMap,
+) -> bool {
+    let class_of = |e: &Expression| ComputingClass::of(types.get(e.span())?);
+    let Some(class) = class_of(receiver) else {
+        return false;
+    };
+    class.defines(op) && class_of(argument) == Some(class)
+}
+
+/// Whether `selector`, sent to a number with `argument`, may run an operator of a
+/// user class, which can do anything: the receiver is a `Number` (a user class
+/// can extend it), or the argument may be of a class that a built-in number
+/// hands the operation over to (ADR 0116).
+pub(crate) fn number_may_run_user_operator(
+    receiver: &Expression,
+    selector: &str,
+    argument: &Expression,
+    types: &TypeMap,
+) -> bool {
+    let is_built_in = |ty: &InferredType| ComputingClass::of(ty) == Some(ComputingClass::Number);
+    let Some(receiver_ty) = types.get(receiver.span()) else {
+        return false;
+    };
+    may_run_argument_operator(selector)
+        && (receiver_ty.selector_class() == Some("Number")
+            || (is_built_in(receiver_ty) && !types.get(argument.span()).is_some_and(is_built_in)))
 }
 
 /// Returns a short description of the expression kind for diagnostic messages.
@@ -408,13 +453,14 @@ fn effect_free_label(expr: &Expression) -> &'static str {
 /// Emit the effect-free warning for each non-last statement of `exprs`.
 fn warn_effect_free_in_seq(
     exprs: &[crate::ast::ExpressionStatement],
+    types: &TypeMap,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let len = exprs.len();
     for (i, stmt) in exprs.iter().enumerate() {
         let expr = &stmt.expression;
         let is_last = i == len - 1;
-        if !is_last && is_effect_free(expr) {
+        if !is_last && is_effect_free(expr, types) {
             let label = effect_free_label(expr);
             diagnostics.push(
                 Diagnostic::lint(format!("this {label} has no effect"), expr.span()).with_hint(
@@ -433,14 +479,15 @@ fn warn_effect_free_in_seq(
 /// statement-by-statement recursion would have produced them in.
 fn check_seq_for_effect_free(
     exprs: &[crate::ast::ExpressionStatement],
+    types: &TypeMap,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let first_new = diagnostics.len();
-    warn_effect_free_in_seq(exprs, diagnostics);
+    warn_effect_free_in_seq(exprs, types, diagnostics);
     for stmt in exprs {
         walk_expression(&stmt.expression, &mut |e| {
             if let Expression::Block(block) = e {
-                warn_effect_free_in_seq(&block.body, diagnostics);
+                warn_effect_free_in_seq(&block.body, types, diagnostics);
             }
         });
     }
@@ -456,22 +503,24 @@ fn check_seq_for_effect_free(
 /// bootstrap-test compilation uses this because those files intentionally use
 /// top-level expressions as test assertions paired with `// =>` comments.
 ///
-/// Effect-free expressions include literals, variable references, and pure
-/// binary arithmetic / comparison expressions composed from pure sub-expressions.
+/// Effect-free expressions include literals, variable references, and arithmetic
+/// and comparisons between built-in numbers, strings or symbols composed from pure
+/// sub-expressions.
 ///
 /// Uses `Severity::Lint` so the warning is suppressed during normal compilation
 /// and only surfaces when running `beamtalk lint` or in the REPL.
 pub(crate) fn check_effect_free_statements(
     module: &Module,
+    types: &TypeMap,
     diagnostics: &mut Vec<Diagnostic>,
     skip_module_expression_lint: bool,
 ) {
     // Check module-level expressions unless the caller opts out.
     if !skip_module_expression_lint {
-        check_seq_for_effect_free(&module.expressions, diagnostics);
+        check_seq_for_effect_free(&module.expressions, types, diagnostics);
     }
     for method in module.all_methods() {
-        check_seq_for_effect_free(&method.body, diagnostics);
+        check_seq_for_effect_free(&method.body, types, diagnostics);
     }
 }
 
@@ -1253,7 +1302,7 @@ mod tests {
         let module =
             parse_ok("Object subclass: Foo\n  bar =>\n    #{#x => 1}\n    self doSomething");
         let mut diagnostics = Vec::new();
-        check_effect_free_statements(&module, &mut diagnostics, false);
+        check_effect_free_statements(&module, &TypeMap::new(), &mut diagnostics, false);
         assert_eq!(diagnostics.len(), 1, "got: {diagnostics:?}");
         assert!(diagnostics[0].message.contains("map literal"));
     }
@@ -1264,7 +1313,7 @@ mod tests {
         let module =
             parse_ok("Object subclass: Foo\n  bar =>\n    #{#x => self baz}\n    self doSomething");
         let mut diagnostics = Vec::new();
-        check_effect_free_statements(&module, &mut diagnostics, false);
+        check_effect_free_statements(&module, &TypeMap::new(), &mut diagnostics, false);
         assert!(diagnostics.is_empty(), "got: {diagnostics:?}");
     }
 
@@ -1273,7 +1322,7 @@ mod tests {
     fn discarded_module_level_map_literal_emits_lint() {
         let module = parse_ok("#{#x => 1}\n#{#y => 2}");
         let mut diagnostics = Vec::new();
-        check_effect_free_statements(&module, &mut diagnostics, false);
+        check_effect_free_statements(&module, &TypeMap::new(), &mut diagnostics, false);
         assert_eq!(diagnostics.len(), 1, "got: {diagnostics:?}");
         assert!(diagnostics[0].message.contains("map literal"));
     }
@@ -1283,7 +1332,7 @@ mod tests {
     fn single_module_level_expression_not_flagged() {
         let module = parse_ok("1 + 2");
         let mut diagnostics = Vec::new();
-        check_effect_free_statements(&module, &mut diagnostics, false);
+        check_effect_free_statements(&module, &TypeMap::new(), &mut diagnostics, false);
         assert!(diagnostics.is_empty(), "got: {diagnostics:?}");
     }
 
@@ -1293,7 +1342,7 @@ mod tests {
         let src = "Object subclass: Foo\n  bar => 42";
         let module = parse_ok(src);
         let mut diagnostics = Vec::new();
-        check_effect_free_statements(&module, &mut diagnostics, false);
+        check_effect_free_statements(&module, &TypeMap::new(), &mut diagnostics, false);
         assert!(
             diagnostics.is_empty(),
             "Expected no lint for single literal return value, got: {diagnostics:?}"
@@ -1306,7 +1355,7 @@ mod tests {
         let src = "Object subclass: Foo\n  bar =>\n    42\n    self doSomething";
         let module = parse_ok(src);
         let mut diagnostics = Vec::new();
-        check_effect_free_statements(&module, &mut diagnostics, false);
+        check_effect_free_statements(&module, &TypeMap::new(), &mut diagnostics, false);
         assert_eq!(
             diagnostics.len(),
             1,
@@ -1330,7 +1379,7 @@ mod tests {
         let src = "Object subclass: Foo\n  bar =>\n    \"hello\"\n    self doSomething";
         let module = parse_ok(src);
         let mut diagnostics = Vec::new();
-        check_effect_free_statements(&module, &mut diagnostics, false);
+        check_effect_free_statements(&module, &TypeMap::new(), &mut diagnostics, false);
         assert_eq!(
             diagnostics.len(),
             1,
@@ -1339,24 +1388,90 @@ mod tests {
         assert_eq!(diagnostics[0].severity, Severity::Lint);
     }
 
-    /// `x + y` as a non-last statement (pure arithmetic) should produce a lint.
+    const OWN_OPERATORS: [&str; 13] = [
+        "+", "-", "*", "/", "%", "**", "<", ">", "<=", ">=", ">>", "->", "++",
+    ];
+
+    /// The "pure expression" and "result is discarded" findings for `statement` in a method whose parameters
+    /// are `n :: Integer`, `s :: String`, `t :: Tracer` (it writes a field in every
+    /// one of [`OWN_OPERATORS`]), `m :: Number` and an untyped `u`.
+    fn pure_expression_lints(statement: &str) -> Vec<String> {
+        let own_operators = OWN_OPERATORS
+            .map(|op| format!("  {op} other => self.log := other\n"))
+            .concat();
+        let module = parse_ok(&format!(
+            "Actor subclass: Tracer\n  state: log = nil\n{own_operators}  \
+             run: n :: Integer s: s :: String t: t :: Tracer m: m :: Number u: u =>\n    \
+             {statement}\n    1\n"
+        ));
+        crate::semantic_analysis::analyse(&module)
+            .diagnostics
+            .iter()
+            .filter(|d| {
+                d.message.contains("this pure expression has no effect")
+                    || d.category == Some(DiagnosticCategory::DiscardedUpdate)
+            })
+            .map(|d| format!("{:?}", d.severity))
+            .collect()
+    }
+
     #[test]
-    fn pure_binary_expr_non_last_emits_lint() {
-        let src = "Object subclass: Foo\n  bar: x and: y =>\n    x + y\n    self doSomething";
-        let module = parse_ok(src);
-        let mut diagnostics = Vec::new();
-        check_effect_free_statements(&module, &mut diagnostics, false);
-        assert_eq!(
-            diagnostics.len(),
-            1,
-            "Expected 1 lint for pure binary expression, got: {diagnostics:?}"
-        );
-        assert_eq!(diagnostics[0].severity, Severity::Lint);
-        assert!(
-            diagnostics[0].message.contains("pure expression"),
-            "Got: {}",
-            diagnostics[0].message
-        );
+    fn operator_of_a_built_in_class_emits_lint() {
+        for statement in [
+            "3 ** 4",
+            "n + 1",
+            "n - 1",
+            "n * 2.5",
+            "n / 2",
+            "n < 1",
+            "n >= 1",
+            "s < \"b\"",
+            "#a <= #b",
+            "$a > 1",
+            "(n + 1) * n",
+        ] {
+            assert_eq!(pure_expression_lints(statement), ["Lint"], "{statement}");
+        }
+    }
+
+    /// BT-6966: the class's own operator runs, and may do anything.
+    #[test]
+    fn operator_of_a_class_that_may_be_the_users_emits_no_lint() {
+        for op in OWN_OPERATORS {
+            // `self`, a typed receiver, `Number` (a user class can extend it),
+            // an untyped receiver, and a number that hands over to its operand.
+            for (left, right) in [
+                ("self", "n"),
+                ("t", "n"),
+                ("m", "n"),
+                ("u", "n"),
+                ("n", "t"),
+                ("n", "u"),
+                ("m", "u"),
+                ("2.5", "u"),
+            ] {
+                // `%` and `**` are never handed over, so a number's unused
+                // result is reported (below).
+                if matches!(op, "%" | "**") && matches!(left, "m" | "n" | "2.5") {
+                    continue;
+                }
+                let statement = format!("{left} {op} {right}");
+                let lints = pure_expression_lints(&statement);
+                assert!(lints.is_empty(), "{statement}: {lints:?}");
+            }
+        }
+    }
+
+    /// `min:` and `max:` run `<` and `>`; `%` and `**` stay with the number.
+    #[test]
+    fn discarded_number_result_is_reported_when_no_user_method_can_run() {
+        for statement in ["n max: u", "n min: t", "2.5 max: u", "m max: n"] {
+            let lints = pure_expression_lints(statement);
+            assert!(lints.is_empty(), "{statement}: {lints:?}");
+        }
+        for statement in ["n max: 1", "2.5 min: n", "2.5 ** u", "n % u"] {
+            assert_eq!(pure_expression_lints(statement), ["Warning"], "{statement}");
+        }
     }
 
     /// A message send with side effects (keyword send) should NOT produce a lint.
@@ -1365,7 +1480,7 @@ mod tests {
         let src = "Object subclass: Foo\n  bar =>\n    self doSomething\n    self doOtherThing";
         let module = parse_ok(src);
         let mut diagnostics = Vec::new();
-        check_effect_free_statements(&module, &mut diagnostics, false);
+        check_effect_free_statements(&module, &TypeMap::new(), &mut diagnostics, false);
         assert!(
             diagnostics.is_empty(),
             "Expected no lint for effectful sends, got: {diagnostics:?}"
@@ -1378,7 +1493,7 @@ mod tests {
         let src = "Object subclass: Foo\n  bar => [42. self doSomething] value";
         let module = parse_ok(src);
         let mut diagnostics = Vec::new();
-        check_effect_free_statements(&module, &mut diagnostics, false);
+        check_effect_free_statements(&module, &TypeMap::new(), &mut diagnostics, false);
         assert_eq!(
             diagnostics.len(),
             1,
@@ -1393,7 +1508,7 @@ mod tests {
         let src = "Object subclass: Foo\n  bar =>\n    42\n    \"hello\"\n    self doSomething";
         let module = parse_ok(src);
         let mut diagnostics = Vec::new();
-        check_effect_free_statements(&module, &mut diagnostics, false);
+        check_effect_free_statements(&module, &TypeMap::new(), &mut diagnostics, false);
         assert_eq!(
             diagnostics.len(),
             2,
@@ -1407,7 +1522,7 @@ mod tests {
         let src = "42.\nself doSomething";
         let module = parse_ok(src);
         let mut diagnostics = Vec::new();
-        check_effect_free_statements(&module, &mut diagnostics, false);
+        check_effect_free_statements(&module, &TypeMap::new(), &mut diagnostics, false);
         assert_eq!(
             diagnostics.len(),
             1,
@@ -1422,7 +1537,7 @@ mod tests {
         let src = "42.\nself doSomething";
         let module = parse_ok(src);
         let mut diagnostics = Vec::new();
-        check_effect_free_statements(&module, &mut diagnostics, true);
+        check_effect_free_statements(&module, &TypeMap::new(), &mut diagnostics, true);
         assert!(
             diagnostics.is_empty(),
             "Expected no lint when skip_module_expression_lint is true, got: {diagnostics:?}"
@@ -1440,7 +1555,7 @@ mod tests {
             "Expected 1 standalone method"
         );
         let mut diagnostics = Vec::new();
-        check_effect_free_statements(&module, &mut diagnostics, false);
+        check_effect_free_statements(&module, &TypeMap::new(), &mut diagnostics, false);
         assert_eq!(
             diagnostics.len(),
             1,

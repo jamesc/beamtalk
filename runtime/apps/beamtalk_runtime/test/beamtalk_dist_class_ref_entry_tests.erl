@@ -139,13 +139,14 @@ class_info() ->
 %% class process.
 with_classes(PeerNode, Test) ->
     Name = beamtalk_test_unique:atom("BT5274Class"),
-    LocalPid = beamtalk_test_class:start(Name, class_info()),
+    Name = beamtalk_test_class:start(Name, class_info()),
+    LocalPid = beamtalk_class_registry:whereis_class(Name),
     {ok, PeerPid} = rpc:call(PeerNode, beamtalk_object_class, start, [Name, class_info()]),
     try
         ?assertEqual(PeerNode, node(PeerPid)),
         Test(Name, LocalPid, PeerPid)
     after
-        beamtalk_test_class:stop(LocalPid),
+        beamtalk_test_class:stop(Name),
         rpc:call(PeerNode, gen_server, stop, [PeerPid])
     end.
 
