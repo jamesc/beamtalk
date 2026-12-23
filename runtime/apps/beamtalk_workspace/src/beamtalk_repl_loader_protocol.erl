@@ -27,6 +27,9 @@ single-site class paths share; the loader modules call into this module from
 -export([
     reload_protocol_fanout/3,
     has_users/1,
+    users_of/1,
+    reload_users/2,
+    reload_users_of_gone/2,
     reload_protocol_fanout/4,
     is_protocol_name/1,
     patch_protocol_provision/6,
@@ -119,8 +122,9 @@ reload_protocol_fanout(ProtocolResult, Path, Source) ->
 -spec reload_protocol_fanout({ok, protocol_definition, map()}, string(), string(), map()) ->
     {ok, [map()]} | {error, #beamtalk_error{}}.
 reload_protocol_fanout(
-    {ok, protocol_definition, ProtocolInfo} = ProtocolResult, Path, Source, BatchOpts
+    {ok, protocol_definition, ProtocolInfo} = ProtocolResult, Path, Source, Opts
 ) ->
+    {UsersLater, BatchOpts} = beamtalk_repl_loader_support:take_users_later(Opts),
     case beamtalk_repl_loader_support:is_stdlib_path(Path) of
         true ->
             {error, stdlib_protocol_reload_read_only_error(ProtocolInfo)};
@@ -139,7 +143,11 @@ reload_protocol_fanout(
             beamtalk_repl_loader_support:run_edit(
                 maps:get(protocols, ProtocolInfo),
                 fun() ->
-                    {TargetAtoms, SkippedNameBins} = discover_fanout_targets(ProtocolAtoms),
+                    {TargetAtoms, SkippedNameBins} =
+                        case UsersLater of
+                            true -> {[], []};
+                            false -> discover_fanout_targets(ProtocolAtoms)
+                        end,
                     fanout_users(
                         ProtocolResult,
                         Path,
@@ -164,6 +172,82 @@ the first time has none.
 has_users(ProtocolInfo) ->
     {Targets, Skipped} = discover_fanout_targets(protocol_atoms_from_info(ProtocolInfo)),
     Targets =/= [] orelse Skipped =/= [].
+
+-doc "The loaded classes that use one of these protocols, sorted.".
+-spec users_of([binary()]) -> [atom()].
+users_of(Names) ->
+    lists:usort([
+        User
+     || Name <- protocol_atoms_from_info(#{protocols => Names}),
+        User <- beamtalk_protocol_registry:users_of(Name)
+    ]).
+
+-doc """
+Compile these classes again from the source the workspace has of them and install them,
+each on its own, as a build compiles each file. For users of the protocols `Names` that a
+load has already installed or removed. Answers the classes that did not compile, which go
+on with their old code; the ones without a source are warned about.
+""".
+-spec reload_users([atom()], [binary()]) -> [{atom(), string(), term()}].
+reload_users(Users, Names) ->
+    {Targets, Skipped} = partition_by_stored_source(Users),
+    Failed = [
+        {Class, Path, Reason}
+     || Class <- Targets, {Path, {error, Reason}} <- [reload_user(Class)]
+    ],
+    ok = warn_skipped_fanout_users(Names, Skipped),
+    Failed.
+
+-spec reload_user(atom()) -> {string(), {ok, [map()]} | {error, term()}}.
+reload_user(Class) ->
+    beamtalk_repl_loader_support:run_edit(
+        [atom_to_binary(Class)],
+        fun() ->
+            {Path, Compiled} = compile_fanout_user(Class, #{}),
+            case Compiled of
+                {error, _} -> {Path, Compiled};
+                _ -> {Path, beamtalk_repl_loader_reload:install_reload_result(Compiled, Path)}
+            end
+        end,
+        fun(Refusal) -> {"", {error, Refusal}} end
+    ).
+
+-doc """
+Run `Load`, which loads the file at `Path`, and compile the users of the protocols that
+the file has no more. The file is loaded then, so a user that does not compile is a
+warning.
+""".
+-spec reload_users_of_gone(string() | undefined, fun(() -> Result)) -> Result.
+reload_users_of_gone(Path, Load) ->
+    Before = protocols_of_file(Path),
+    Result = Load(),
+    case Before -- protocols_of_file(Path) of
+        [] ->
+            ok;
+        Gone ->
+            lists:foreach(
+                fun({Class, _Path, Reason}) ->
+                    Text = iolist_to_binary([
+                        "These classes used ",
+                        lists:join(", ", Gone),
+                        " and keep the old methods:\n",
+                        format_fanout_failure(Class, Reason)
+                    ]),
+                    ok = beamtalk_refactor_support:note_changelog_result({warning, Text})
+                end,
+                reload_users(users_of(Gone), Gone)
+            )
+    end,
+    Result.
+
+-spec protocols_of_file(string() | undefined) -> [binary()].
+protocols_of_file(undefined) ->
+    [];
+protocols_of_file(Path) ->
+    lists:usort([
+        Name
+     || #{name := Name, path := P} <- beamtalk_workspace_meta:all_protocol_sources(), P =:= Path
+    ]).
 
 %% One protocol edit by name (`P >> sel =>`, `P removeSelector:`): it reads the
 %% source and fans out inside one edit of the single writer (BT-5775, BT-5954).

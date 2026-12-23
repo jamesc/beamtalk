@@ -193,10 +193,11 @@ seed_sync_baseline(Module, SourcePath, {seed, SrcDir}) ->
             filelib:is_regular(SourcePath)
     of
         true ->
+            Stamp = beamtalk_workspace_project_files:file_stamp(SourcePath),
             SrcMtime = beamtalk_workspace_project_files:get_file_mtime(SourcePath),
             case filelib:last_modified(BeamPath) of
                 BeamMtime when BeamMtime =/= 0, BeamMtime > SrcMtime ->
-                    beamtalk_workspace_meta:set_file_mtime(SourcePath, SrcMtime);
+                    beamtalk_workspace_meta:set_file_mtime(SourcePath, Stamp);
                 _ ->
                     ok
             end;

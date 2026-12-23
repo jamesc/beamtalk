@@ -91,7 +91,9 @@ and can be queried by other components (e.g., idle monitor).
 
 %% The mtime of the version of a file that is loaded. `load_again`: a project sync is to
 %% compile it again, though the file has not changed.
--type file_mtime() :: calendar:datetime() | {load_again, calendar:datetime()}.
+-type file_mtime() ::
+    beamtalk_workspace_project_files:file_stamp()
+    | {load_again, beamtalk_workspace_project_files:file_stamp()}.
 -type file_mtimes() :: #{string() => file_mtime()}.
 
 -doc """

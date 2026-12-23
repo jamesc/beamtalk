@@ -344,6 +344,20 @@ unregister_protocol_removes_matching_module_test() ->
     ?assertNot(beamtalk_protocol_registry:is_protocol('BT3105Proto')),
     ?assertEqual(undefined, beamtalk_protocol_registry:protocol_info('BT3105Proto')).
 
+%% BT-6964: a file that has another protocol now. Not when the name is another module's.
+unregister_one_protocol_of_a_module_test() ->
+    setup(),
+    ok = beamtalk_protocol_registry:register_protocol(#{
+        name => 'BT6964Proto',
+        module => 'bt6964_mod',
+        required_methods => [],
+        type_params => []
+    }),
+    ok = beamtalk_protocol_registry:unregister_protocol('BT6964Proto', 'bt6964_other'),
+    ?assert(beamtalk_protocol_registry:is_protocol('BT6964Proto')),
+    ok = beamtalk_protocol_registry:unregister_protocol('BT6964Proto', 'bt6964_mod'),
+    ?assertNot(beamtalk_protocol_registry:is_protocol('BT6964Proto')).
+
 %% Two protocols share nothing but the table; unregistering one module's
 %% protocol must not disturb a protocol defined by a different module.
 unregister_protocol_leaves_other_modules_protocols_test() ->

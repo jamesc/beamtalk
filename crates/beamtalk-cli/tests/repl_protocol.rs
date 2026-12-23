@@ -2943,6 +2943,126 @@ fn e2e_protocols_follow_their_files() {
         .expect("edit a protocol that is there");
 }
 
+/// BT-6964: a sync compiles the classes that use a changed protocol again, whether
+/// their files come before or after the protocol's, with a session and without. When the
+/// protocol is gone they give the error that a build gives, until it is back.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+fn e2e_sync_reaches_the_users_of_a_changed_protocol() {
+    for with_session in [true, false] {
+        let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+        let app = tmp_dir.path().join("app");
+        let protocol = |name: &str, word: &str| {
+            format!("Protocol define: {name}\n  greeting -> String => \"{word}\"\n")
+        };
+        let user = |class: &str, name: &str| format!("Value subclass: {class}\n  uses: {name}\n");
+        write_package(
+            &app,
+            "e2e_app",
+            "",
+            &[
+                ("src/greets.bt", protocol("E2eGreets", "one")),
+                ("src/aa_first.bt", user("AaFirst", "E2eGreets")),
+                ("src/zz_last.bt", user("ZzLast", "E2eGreets")),
+                // Has the protocol's method through its superclass.
+                (
+                    "src/mid_child.bt",
+                    "ZzLast subclass: MidChild\n".to_string(),
+                ),
+            ],
+        );
+        build_project(&app);
+        let manager = ProcessManager::start_library_project(&app, "e2e_app", &[]);
+        let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
+        let greetings = |client: &mut ReplClient| {
+            ["AaFirst", "ZzLast", "MidChild"].map(|class| {
+                client
+                    .eval(&format!("{class} new greeting"))
+                    .unwrap_or_else(|error| error)
+            })
+        };
+        // What the sync reports, errors included.
+        let run_sync = |client: &mut ReplClient| {
+            if with_session {
+                let response = client
+                    .send_op(&RequestBuilder::load_project(&app.to_string_lossy(), false))
+                    .expect("sync");
+                format!("{:?} {:?}", response.summary, response.errors)
+            } else {
+                client.eval("Workspace sync").unwrap_or_else(|error| error)
+            }
+        };
+        // One modification time for every version: a sync has to look at the content.
+        let modified = SystemTime::now() + Duration::from_secs(600);
+        let write = |file: &str, text: &str| {
+            let path = app.join(file);
+            fs::write(&path, text).expect("write source");
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .and_then(|file| file.set_modified(modified))
+                .expect("set modification time");
+        };
+        let all = |word: &str| [(); 3].map(|()| format!("\"{word}\""));
+        run_sync(&mut client);
+        assert_eq!(greetings(&mut client), all("one"));
+
+        // A class that is in no file of the project.
+        client
+            .eval("Value subclass: AtPrompt\n  uses: E2eGreets\n")
+            .expect("define a class at the prompt");
+        for word in ["two", "six"] {
+            write("src/greets.bt", &protocol("E2eGreets", word));
+            let report = run_sync(&mut client);
+            assert_eq!(greetings(&mut client), all(word), "{report}");
+            assert_eq!(
+                client.eval("AtPrompt new greeting").unwrap(),
+                format!("\"{word}\""),
+                "{report}"
+            );
+        }
+        let unchanged = run_sync(&mut client);
+        assert!(!unchanged.contains("Reloaded 1"), "{unchanged}");
+
+        // Another name in the file: the users do not compile, and are tried again.
+        write("src/greets.bt", &protocol("E2eHello", "hello"));
+        for _ in 0..2 {
+            let report = run_sync(&mut client);
+            for file in ["aa_first.bt", "zz_last.bt"] {
+                assert!(report.contains(file), "no error for {file}: {report}");
+            }
+            assert!(report.contains("E2eGreets"), "{report}");
+        }
+        // The users follow.
+        write("src/aa_first.bt", &user("AaFirst", "E2eHello"));
+        write("src/zz_last.bt", &user("ZzLast", "E2eHello"));
+        let report = run_sync(&mut client);
+        assert_eq!(greetings(&mut client), all("hello"), "{report}");
+
+        // The file goes, and comes back.
+        fs::remove_file(app.join("src/greets.bt")).expect("remove the protocol's file");
+        for _ in 0..2 {
+            let report = run_sync(&mut client);
+            assert!(report.contains("aa_first.bt"), "{report}");
+            assert!(report.contains("E2eHello"), "{report}");
+        }
+        write("src/greets.bt", &protocol("E2eHello", "back"));
+        let report = run_sync(&mut client);
+        assert_eq!(greetings(&mut client), all("back"), "{report}");
+
+        // A load of the one file.
+        write("src/greets.bt", &protocol("E2eHello", "load"));
+        client
+            .eval(&format!(
+                "Workspace load: \"{}\"",
+                app.join("src/greets.bt").display()
+            ))
+            .expect("load the protocol's file");
+        assert_eq!(greetings(&mut client), all("load"));
+    }
+}
+
 /// BT-6949: a dependency's file that goes takes its protocol along, with a live edit of
 /// it, and another package's one of that name is registered in its place.
 #[test]

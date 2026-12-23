@@ -345,17 +345,27 @@ do_sync_project_clean(
             false ->
                 classify_files_by_change(AllBtFiles, PrevBtMtimes)
         end,
+    ok = settle_stamps(UnchangedErl ++ UnchangedBt, ProjectMtimes),
+    %% Before a deleted or changed file takes its protocols along.
+    Tracked = tracked_protocols(),
+    DeletedBtCount = handle_deleted_files(DeletedBt),
+    ChangedInfos = [bt_file_info(P, Tracked) || P <- ChangedBt],
+    Protocols = lists:usort(
+        [N || #{defined := Defined} <- ChangedInfos, {protocol, N} <- Defined] ++
+            [N || P <- DeletedBt, N <- maps:get(P, Tracked, [])]
+    ),
     %% A changed dependency can change what the compiler makes of a file that did
-    %% not (the methods of a protocol it uses, a superclass's fields).
+    %% not (the methods of a protocol it uses, a superclass's fields). So can a changed
+    %% protocol.
+    {UserFiles, OtherUsers} = protocol_users(Protocols, AllBtFiles, PackageName),
     Recompiled =
         case RecompileAll of
-            false -> [];
+            false -> [P || P <- UnchangedBt, lists:member(P, UserFiles)];
             true -> UnchangedBt
         end,
     %% Not for a forced load, which takes every file from disk.
     PutOff = [P || not Force, P <- put_off(ChangedBt, PrevBtMtimes)],
     LiveSources = unsaved_sources(Recompiled ++ PutOff),
-    DeletedBtCount = handle_deleted_files(DeletedBt),
     lists:foreach(
         fun(P) ->
             ?LOG_INFO(
@@ -412,9 +422,9 @@ do_sync_project_clean(
         not sets:is_element(P, ErlErrorPaths)
     ],
     record_file_mtimes_from_snapshot(SuccessfulErlMtimes),
-    SortedChanged = sort_bt_files_by_deps(ChangedBt ++ Recompiled),
+    SortedChanged = sort_bt_infos(ChangedInfos ++ [bt_file_info(P, Tracked) || P <- Recompiled]),
     PreLoadMtimes = snapshot_file_mtimes(SortedChanged),
-    {AllClasses, BtErrors, LoadWarnings} =
+    {AllClasses, FileErrors, LoadWarnings} =
         case SessionPid of
             undefined ->
                 %% No session: the loads run in this process, so their
@@ -424,6 +434,8 @@ do_sync_project_clean(
             _ ->
                 load_files_sequential(SortedChanged, LiveSources, SessionPid, LoadWait)
         end,
+    %% In this process, so the warnings are queued for its caller, as a native module's.
+    BtErrors = FileErrors ++ reload_other_users(OtherUsers, Protocols, LoadWait),
     %% Only record mtimes for .bt files that compiled successfully (no error entry).
     BtErrorPaths = sets:from_list([
         beamtalk_native_text:to_native(maps:get(<<"path">>, E))
@@ -560,34 +572,103 @@ same_dir(A, B) ->
     string:trim(filename:absname(A), trailing, "/") =:=
         string:trim(filename:absname(B), trailing, "/").
 
+-type definition() :: binary() | {protocol, binary()}.
+-type bt_file_info() :: #{path := string(), defined := [definition()], needs := [definition()]}.
+
+%% What the file defines and what it needs from other files. A protocol that it had when
+%% it was last loaded (`Tracked`) goes when it is loaded, so that is before its users too.
+-spec bt_file_info(string(), #{string() => [binary()]}) -> bt_file_info().
+bt_file_info(Path, Tracked) ->
+    {Classes, Declared} =
+        case beamtalk_workspace_project_files:scan_bt_file(Path) of
+            {ok, #{classes := Cs, protocols := Ps}} -> {Cs, Ps};
+            error -> {[], []}
+        end,
+    Defined =
+        [Name || #{name := Name} <- Classes] ++
+            [{protocol, Name} || Name <- lists:usort(Declared ++ maps:get(Path, Tracked, []))],
+    Needs =
+        [Superclass || #{superclass := Superclass} <- Classes] ++
+            [{protocol, Name} || #{uses := Uses} <- Classes, Name <- Uses],
+    #{path => Path, defined => Defined, needs => lists:usort(Needs) -- Defined}.
+
+-ifdef(TEST).
+-spec sort_bt_files_by_deps([string()]) -> [string()].
+sort_bt_files_by_deps(Files) ->
+    sort_bt_infos([bt_file_info(Path, #{}) || Path <- Files]).
+-endif.
+
 -doc """
-Sort .bt files in topological dependency order (superclass before subclass).
+Sort .bt files in topological dependency order: a superclass before its subclasses, and a
+protocol before the classes that use it.
 A file declaring several classes is ordered after every other project file
 that defines a superclass of any of its classes; a superclass declared in the
 same file never counts as a dependency. Files whose superclasses are not in the
 project set come first, and independent files keep their original order.
 """.
--spec sort_bt_files_by_deps([string()]) -> [string()].
-sort_bt_files_by_deps([]) ->
-    [];
-sort_bt_files_by_deps(Files) ->
-    Infos = lists:map(
-        fun(Path) ->
-            Decls = beamtalk_workspace_project_files:extract_bt_class_infos(Path),
-            Defined = [C || {C, _} <- Decls],
-            Needs = lists:usort([
-                S
-             || {_, S} <- Decls, S =/= undefined, not lists:member(S, Defined)
-            ]),
-            #{path => Path, defined => Defined, needs => Needs}
-        end,
-        Files
-    ),
-    ProjectClasses = sets:from_list([C || #{defined := Defined} <- Infos, C <- Defined]),
-    topo_sort_loop(Infos, ProjectClasses, sets:new(), []).
+-spec sort_bt_infos([bt_file_info()]) -> [string()].
+sort_bt_infos(Infos) ->
+    InProject = sets:from_list([D || #{defined := Defined} <- Infos, D <- Defined]),
+    topo_sort_loop(Infos, InProject, sets:new(), []).
 
--spec topo_sort_loop([map()], sets:set(binary()), sets:set(binary()), [string()]) ->
-    [string()].
+%% The protocols that each file had when it was last loaded.
+-spec tracked_protocols() -> #{string() => [binary()]}.
+tracked_protocols() ->
+    maps:groups_from_list(
+        fun(#{path := Path}) -> filename:absname(Path) end,
+        fun(#{name := Name}) -> Name end,
+        [P || #{path := _} = P <- beamtalk_workspace_meta:all_protocol_sources()]
+    ).
+
+%% The loaded classes that use one of these protocols: the project's files that they are
+%% in, and the classes that are in none of them (defined at the prompt, in a test file
+%% that this sync leaves alone). A class of another package has a protocol of that name
+%% from its own package or its dependencies, not this one.
+-spec protocol_users([binary()], [string()], binary() | undefined) -> {[string()], [atom()]}.
+protocol_users(Protocols, Files, PackageName) ->
+    Located = [
+        {Class, class_file(Class)}
+     || Class <- beamtalk_repl_loader_protocol:users_of(Protocols)
+    ],
+    {InFiles, Others} = lists:partition(fun({_, File}) -> lists:member(File, Files) end, Located),
+    {lists:usort([File || {_, File} <- InFiles]), [
+        Class
+     || {Class, _} <- Others,
+        {ok, Module} <- [
+            beamtalk_repl_loader_changelog_entries:class_module(atom_to_binary(Class))
+        ],
+        lists:member(beamtalk_module_name:package_of(Module), [undefined, PackageName])
+    ]}.
+
+-spec class_file(atom()) -> string() | undefined.
+class_file(Class) ->
+    case beamtalk_repl_loader_changelog_entries:class_source_file(atom_to_binary(Class)) of
+        nil -> undefined;
+        File -> filename:absname(beamtalk_native_text:to_native(File))
+    end.
+
+-spec reload_other_users([atom()], [binary()], beamtalk_repl_loader_support:load_wait()) ->
+    [map()].
+reload_other_users([], _Protocols, _LoadWait) ->
+    [];
+reload_other_users(Classes, Protocols, LoadWait) ->
+    Failed = beamtalk_repl_loader_support:with_load_wait(LoadWait, fun() ->
+        beamtalk_repl_loader_protocol:reload_users(Classes, Protocols)
+    end),
+    lists:append([
+        structured_file_errors(
+            case Path of
+                "" -> atom_to_list(Class);
+                _ -> Path
+            end,
+            Reason
+        )
+     || {Class, Path, Reason} <- Failed
+    ]).
+
+-spec topo_sort_loop(
+    [bt_file_info()], sets:set(definition()), sets:set(definition()), [string()]
+) -> [string()].
 topo_sort_loop([], _ProjectClasses, _Loaded, Acc) ->
     lists:reverse(Acc);
 topo_sort_loop(Pending, ProjectClasses, Loaded, Acc) ->
@@ -771,11 +852,17 @@ tracked_sources(Path, ProtocolsOf) ->
 %% `load_wait' is the loaders' (`beamtalk_repl_loader_support:take_load_wait/1'),
 %% not a compile option.
 -spec new_project_batch(beamtalk_repl_loader_support:load_wait()) ->
-    #{project_batch := binary(), load_wait := beamtalk_repl_loader_support:load_wait()}.
+    #{
+        project_batch := binary(),
+        load_wait := beamtalk_repl_loader_support:load_wait(),
+        users_later := true
+    }.
 new_project_batch(LoadWait) ->
     #{
         project_batch => integer_to_binary(erlang:unique_integer([positive])),
-        load_wait => LoadWait
+        load_wait => LoadWait,
+        %% The load has them among its files, or loads them at its end.
+        users_later => true
     }.
 
 -doc """
@@ -912,9 +999,10 @@ Classify files into changed, unchanged, and deleted lists.
 
 A file is "changed" if:
   - It is new (not in PreviousMtimes)
-  - Its current mtime differs from the stored mtime
+  - It is another version than the stored stamp tells
 
-A file is "unchanged" if its mtime matches the stored value.
+A file is "unchanged" if it is still the version of the stored stamp
+(`beamtalk_workspace_project_files:is_current/2`).
 
 "Deleted" files are those present in PreviousMtimes but not in
 the current file list.
@@ -926,9 +1014,10 @@ classify_files_by_change(CurrentFiles, PreviousMtimes) ->
     {Changed, Unchanged} = lists:partition(
         fun(Path) ->
             case maps:find(Path, PreviousMtimes) of
-                {ok, OldMtime} ->
-                    CurrentMtime = beamtalk_workspace_project_files:get_file_mtime(Path),
-                    CurrentMtime =/= OldMtime;
+                {ok, {load_again, _}} ->
+                    true;
+                {ok, Stamp} ->
+                    not beamtalk_workspace_project_files:is_current(Path, Stamp);
                 error ->
                     %% New file — always changed
                     true
@@ -977,9 +1066,10 @@ filter_mtimes_under_project(Mtimes, ProjectRoot) ->
 Snapshot mtimes for a list of files before loading.
 Returns a list of {Path, Mtime} tuples.
 """.
--spec snapshot_file_mtimes([string()]) -> [{string(), calendar:datetime()}].
+-spec snapshot_file_mtimes([string()]) ->
+    [{string(), beamtalk_workspace_project_files:file_stamp()}].
 snapshot_file_mtimes(Files) ->
-    [{Path, beamtalk_workspace_project_files:get_file_mtime(Path)} || Path <- Files].
+    [{Path, beamtalk_workspace_project_files:file_stamp(Path)} || Path <- Files].
 
 %% Have the next sync that covers these files compile them, though they have not
 %% changed. `Recorded` tells which version of each is loaded; a file that is not in it
@@ -1007,12 +1097,32 @@ put_off(Paths, Recorded) ->
     [
         Path
      || Path <- Paths,
-        #{Path := {load_again, Mtime}} <- [Recorded],
-        beamtalk_workspace_project_files:get_file_mtime(Path) =:= Mtime
+        #{Path := {load_again, Stamp}} <- [Recorded],
+        beamtalk_workspace_project_files:is_current(Path, Stamp)
     ].
 
+%% Unchanged files need no hash from now on, unless they could still change without
+%% another time.
+-spec settle_stamps([string()], beamtalk_workspace_meta:file_mtimes()) -> ok.
+settle_stamps(Paths, Recorded) ->
+    lists:foreach(
+        fun(Path) ->
+            maybe
+                #{Path := {recent, _, _} = Stamp} ?= Recorded,
+                Settled = beamtalk_workspace_project_files:settled_stamp(Stamp),
+                true ?= Settled =/= Stamp,
+                %% The stamp was compared before the time was enough.
+                true ?= beamtalk_workspace_project_files:is_current(Path, Stamp),
+                beamtalk_workspace_meta:set_file_mtime(Path, Settled)
+            end
+        end,
+        Paths
+    ).
+
 -doc "Record file mtimes from a pre-load snapshot.".
--spec record_file_mtimes_from_snapshot([{string(), calendar:datetime()}]) -> ok.
+-spec record_file_mtimes_from_snapshot([
+    {string(), beamtalk_workspace_project_files:file_stamp()}
+]) -> ok.
 record_file_mtimes_from_snapshot(Snapshot) ->
     lists:foreach(
         fun({Path, Mtime}) ->

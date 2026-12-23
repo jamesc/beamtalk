@@ -31,6 +31,7 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     end_load_wait/1,
     with_load_wait/2,
     take_load_wait/1,
+    take_users_later/1,
     not_purged_error/3,
     track_protocol_source/3,
     protocol_sources_of/3,
@@ -285,6 +286,14 @@ the compiler port.
 -spec take_load_wait(map()) -> {load_wait() | undefined, map()}.
 take_load_wait(Opts) ->
     {maps:get(load_wait, Opts, undefined), maps:remove(load_wait, Opts)}.
+
+-doc """
+Whether the caller compiles the users of the protocols it loads itself, and the options
+without that: a project load does it once for all of its protocols (BT-6964).
+""".
+-spec take_users_later(map()) -> {boolean(), map()}.
+take_users_later(Opts) ->
+    {maps:get(users_later, Opts, false), maps:remove(users_later, Opts)}.
 
 -spec end_load_wait(load_wait()) -> ok.
 end_load_wait(Wait) ->
@@ -1007,6 +1016,7 @@ forget_file_protocols(Module, Path) ->
 
 %% The registry has one protocol of a name. Where that was one of `Dropped`, which are
 %% gone, and another package has one too, that one is registered in its place (BT-6949).
+%% Else the name is no protocol any more, as in a build.
 -spec hand_over([beamtalk_workspace_meta:protocol_source()]) -> ok.
 hand_over(Dropped) ->
     lists:foreach(
@@ -1019,7 +1029,10 @@ hand_over(Dropped) ->
                         %% It logs a failure.
                         beamtalk_module_activation:activate_module(Next, #{});
                 [] ->
-                    ok
+                    maybe
+                        {ok, Protocol} ?= beamtalk_repl_errors:safe_to_existing_atom(Name),
+                        beamtalk_protocol_registry:unregister_protocol(Protocol, Module)
+                    end
             end
         end,
         Dropped
