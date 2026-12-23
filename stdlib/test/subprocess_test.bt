@@ -284,8 +284,22 @@ TestCase subclass: SubprocessTest
           )
       ]
 
+  // `cmd` would cut the command line at the line break, so the start is refused.
   testBatchFileIsNotStartedWithALineBreakInAnArgument =>
     self.isUnix ifFalse: [
-      seen := self argumentsSeenBy: "args.bat" given: #("a\r\necho INJECTED")
-      self assert: seen equals: #()
+      dir := "target/bt-test-tmp/sub proc line break"
+      path := dir ++ "/args.bat"
+      (File mkdirAll: dir) unwrap
+      (File writeAll: path contents: "@echo off\r\necho started>""%~dp0started.txt""\r\n") unwrap
+      [
+        #("a\r\necho INJECTED", "a\necho INJECTED", "a\recho INJECTED") do: [:argument |
+          result := Subprocess open: path args: #(argument)
+          self assert: result isError
+          self
+            assert: result error message
+            equals: "cannot start '{path}': batch file arguments are invalid"
+          self deny: (result error printString includesSubstring: "INJECTED")
+        ]
+        self deny: (File exists: dir ++ "/started.txt")
+      ] ensure: [(File deleteAll: dir) unwrap]
     ]

@@ -111,18 +111,16 @@ sealed typed Object subclass: SelectorAudit
     sendRows := self liveRowsOf: XrefIndex allSends
     // Defined set = indexed defines + protocol-required + the documented
     // runtime-provided selectors.
-    indexedDefined := self definedSetFromIndex: definedRows into: Set new
-    withProtocolDefined := self protocolRequiredSelectors
-      inject: indexedDefined
-      into: [:acc :sel | acc add: sel]
-    excludedSet := self runtimeProvidedSelectors
-      inject: withProtocolDefined
-      into: [:acc :sel | acc add: sel]
+    indexedDefined := self
+      lookupOf: (definedRows collect: [:row | row at: #selector])
+      into: Dictionary new
+    withProtocolDefined := self lookupOf: self protocolRequiredSelectors into: indexedDefined
+    excludedSet := self lookupOf: self runtimeProvidedSelectors into: withProtocolDefined
     // The coarse DNU heuristic suppresses `self`/`super` sends in a class that
     // defines `doesNotUnderstand:args:`. Build the set of scope keys (owner +
     // side) that handle DNU from the SAME defined-selector rows, so the send
     // walk can replay the per-scope `handlesDnu` decision without re-probing.
-    dnuScopes := self dnuHandlerScopesFrom: definedRows into: Set new
+    dnuScopes := self dnuHandlerScopesFrom: definedRows into: Dictionary new
     // Group send sites by their sent selector, applying the FFI / DNU /
     // defined exclusions.
     grouped := self
@@ -157,20 +155,23 @@ sealed typed Object subclass: SelectorAudit
       ]
     rows select: [:row | liveness at: (row at: #owner)]
 
-  /// Add each indexed `definedSelectors` row's `#selector` Symbol to the Set
-  /// `result`. Returns the (possibly extended) Set. The explicit `-> Set(Symbol)`
-  /// return anchors element-type inference for the defined-set accumulator
-  /// (mirrors `indexedSelectorsFrom:into:`), keeping `acc` strongly typed rather
-  /// than `Dynamic` (BT-2303).
-  class internal definedSetFromIndex: definedRows :: List(Dictionary)
-      into: result :: Set(Symbol) -> Set(Symbol) =>
-    definedRows inject: result into: [:acc :row | acc add: (row at: #selector)]
+  /// Add each element of `items` as a key of the Dictionary `result`, and return
+  /// it: a membership table for `includesKey:`.
+  ///
+  /// The audits ask one membership question per indexed send or method, over
+  /// everything that is loaded. A `Set` is a sorted list, so `includes:` walks
+  /// it and an audit would cost sends times selectors; a Dictionary key is
+  /// found by hash (BT-7001).
+  class internal lookupOf: items :: List(E)
+      into: result :: Dictionary(E, Boolean) -> Dictionary(E, Boolean) =>
+    items inject: result into: [:acc :item | acc at: item put: true]
 
   /// Build the set of scope keys (`ownerName` for an instance-side scope,
   /// `ownerName ++ " class"` for a class-side scope) whose methods include
   /// `doesNotUnderstand:args:` — the classes the coarse DNU heuristic must
   /// suppress `self`/`super` sends in (see `unimplementedSelectors`). Returns the
-  /// (possibly extended) Set of String keys.
+  /// (possibly extended) Dictionary, whose keys are the scope keys (see
+  /// `lookupOf:into:`).
   ///
   /// The handler set is read from the SAME indexed `definedSelectors` rows
   /// the defined set comes from (a row whose `#selector` is
@@ -178,13 +179,15 @@ sealed typed Object subclass: SelectorAudit
   /// owner + side keeps the side-specific semantics: instance-side DNU
   /// suppresses instance-side sends, class-side DNU suppresses class-side sends.
   class internal dnuHandlerScopesFrom: definedRows :: List(Dictionary)
-      into: result :: Set(String) -> Set(String) =>
+      into: result :: Dictionary(String, Boolean) -> Dictionary(String, Boolean) =>
     definedRows
       inject: result
       into: [:acc :row |
         (row at: #selector) == #doesNotUnderstand:args:
           ifTrue: [
-            acc add: (self dnuScopeKeyForOwner: (row at: #owner) classSide: (row at: #class_side))
+            acc
+              at: (self dnuScopeKeyForOwner: (row at: #owner) classSide: (row at: #class_side))
+              put: true
           ]
           ifFalse: [acc]
       ]
@@ -206,12 +209,12 @@ sealed typed Object subclass: SelectorAudit
   /// `#sent` (the sent selector), `#owner` (class-name Symbol), `#class_side` (Boolean), `#method`
   /// (the containing method's selector), `#line` (positive Integer), and `#recv` (the receiver tag
   /// `#self` / `#super` / `#erlang_ffi` / `#other`). A send is dropped when its `#sent` selector is
-  /// in `excluded`, when `#recv` is `#erlang_ffi`, or when its scope handles DNU and `#recv` is
-  /// `#self` / `#super` — the three exclusions the audit applies. A send whose owner no longer
+  /// a key of `excluded`, when `#recv` is `#erlang_ffi`, or when its scope handles DNU and `#recv`
+  /// is `#self` / `#super` — the three exclusions the audit applies. A send whose owner no longer
   /// resolves (class removed since the rows were read) is dropped too (BT-4111).
   class internal groupIndexedSends: sendRows :: List(Dictionary)
-      excluding: excluded :: Set(Symbol)
-      dnuScopes: dnuScopes :: Set(String)
+      excluding: excluded :: Dictionary(Symbol, Boolean)
+      dnuScopes: dnuScopes :: Dictionary(String, Boolean)
       into: result :: Dictionary -> Dictionary =>
     sendRows
       inject: result
@@ -220,9 +223,9 @@ sealed typed Object subclass: SelectorAudit
         recv := row at: #recv
         skipForFfi := recv == #erlang_ffi
         handlesDnu := dnuScopes
-          includes: (self dnuScopeKeyForOwner: (row at: #owner) classSide: (row at: #class_side))
+          includesKey: (self dnuScopeKeyForOwner: (row at: #owner) classSide: (row at: #class_side))
         skipForDnu := handlesDnu and: [(recv == #self) or: [recv == #super]]
-        cls := ((excluded includes: sentSel) or: [skipForFfi or: [skipForDnu]])
+        cls := ((excluded includesKey: sentSel) or: [skipForFfi or: [skipForDnu]])
           ifTrue: [nil]
           ifFalse: [
             SystemNavigation senderClassFor: (row at: #owner) classSide: (row at: #class_side)
@@ -365,8 +368,8 @@ sealed typed Object subclass: SelectorAudit
     classList := SystemNavigation allClasses
     // ADR 0087: the index hands back the distinct sent selectors (Erlang-FFI
     // sends and stale rows already dropped).
-    fullSentSet := self sentSetFromIndex: XrefIndex allSentSelectors into: Set new
-    excluded := self runtimeCalledSelectors inject: Set new into: [:acc :sel | acc add: sel]
+    fullSentSet := self lookupOf: XrefIndex allSentSelectors into: Dictionary new
+    excluded := self lookupOf: self runtimeCalledSelectors into: Dictionary new
     SystemNavigation
       liveClassesIn: classList
       inject: List new
@@ -384,16 +387,6 @@ sealed typed Object subclass: SelectorAudit
           excluded: excluded
           into: withInstance
       ]
-
-  /// Add each indexed `allSentSelectors` selector Symbol to the Set
-  /// `result`. Returns the (possibly extended) Set. Each indexed element is
-  /// `Dynamic` (it comes through the FFI), so the explicit
-  /// `-> Set(Symbol)` return anchors element-type inference for the sent-set
-  /// accumulator (mirrors `definedSetFromIndex:into:`), keeping `acc` strongly
-  /// typed rather than `Dynamic` (BT-2303).
-  class internal sentSetFromIndex: indexedSent :: List(Symbol)
-      into: result :: Set(Symbol) -> Set(Symbol) =>
-    indexedSent inject: result into: [:acc :sel | acc add: sel]
 
   /// Selectors the runtime / framework invokes WITHOUT a source-visible Beamtalk
   /// send, so an override of one would otherwise look unused to `unusedSelectors`.
@@ -464,8 +457,8 @@ sealed typed Object subclass: SelectorAudit
   /// the base class too.
   class internal collectUnusedFor: aScope :: Behaviour
       owner: owner :: Object
-      sent: sent :: Set(Symbol)
-      excluded: excluded :: Set(Symbol)
+      sent: sent :: Dictionary(Symbol, Boolean)
+      excluded: excluded :: Dictionary(Symbol, Boolean)
       into: result :: List(Dictionary) -> List(Dictionary) =>
     isTestCase := (aScope respondsTo: #includesBehaviour:) and: [aScope includesBehaviour: TestCase]
     aScope methods
@@ -494,12 +487,12 @@ sealed typed Object subclass: SelectorAudit
       scope: aScope :: Behaviour
       owner: owner :: Object
       isTestCase: isTestCase :: Boolean
-      sent: sent :: Set(Symbol)
-      excluded: excluded :: Set(Symbol)
+      sent: sent :: Dictionary(Symbol, Boolean)
+      excluded: excluded :: Dictionary(Symbol, Boolean)
       into: result :: List(Dictionary) -> List(Dictionary) =>
     skipForTest := isTestCase and: [self isTestRunnerSelector: methodSel]
-    ((sent includes: methodSel) or: [
-      (excluded includes: methodSel)
+    ((sent includesKey: methodSel) or: [
+      (excluded includesKey: methodSel)
         or: [skipForTest or: [self isPrimitiveMethod: methodSel in: aScope]]
     ]
     ) ifTrue: [result] ifFalse: [result add: #{#class => owner, #selector => methodSel}]

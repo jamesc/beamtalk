@@ -897,6 +897,44 @@ fn registered_dependency_checkout_uses_its_own_set() {
     assert_eq!(unknown_package_messages(&service, &file).len(), 1);
 }
 
+/// The unresolved-class messages of a one-file project that names `Gone`,
+/// with `package_roots` registered and the preload complete.
+fn unknown_class_messages(package_roots: Vec<(Utf8PathBuf, bool)>) -> Vec<String> {
+    let mut service = SimpleLanguageService::new();
+    let file = Utf8PathBuf::from("proj").join("src").join("foo.bt");
+    service.set_package_roots(package_roots);
+    service.set_project_complete(true);
+    service.update_file(
+        file.clone(),
+        "Object subclass: Foo\n  make => Gone new\n".into(),
+    );
+    service
+        .diagnostics(&file)
+        .into_iter()
+        .map(|d| d.message.to_string())
+        .filter(|m| m.contains("Unresolved class"))
+        .collect()
+}
+
+#[test]
+fn a_one_class_package_reports_an_unknown_class() {
+    let messages = unknown_class_messages(vec![(Utf8PathBuf::from("proj"), true)]);
+    assert_eq!(messages.len(), 1, "got: {messages:?}");
+}
+
+#[test]
+fn a_file_with_no_project_to_know_reports_no_unknown_class() {
+    // No manifest above the file, or a dependency that is not on disk.
+    for package_roots in [
+        Vec::new(),
+        vec![(Utf8PathBuf::from("other"), true)],
+        vec![(Utf8PathBuf::from("proj"), false)],
+    ] {
+        let messages = unknown_class_messages(package_roots.clone());
+        assert!(messages.is_empty(), "{package_roots:?}: {messages:?}");
+    }
+}
+
 // -----------------------------------------------------------------------
 // ADR 0070 §3 (BT-5800): package class-name clashes in the LSP, with the
 // same text `beamtalk build` prints
