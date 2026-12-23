@@ -1356,6 +1356,7 @@
       "toBytes",
       "asString",
       "asStringUnchecked",
+      "asStringLossy",
       "asBase64",
       "asBase64Url",
       "asBase64UrlUnpadded",
@@ -1441,6 +1442,11 @@
         "selector": "asStringUnchecked",
         "signature": "asStringUnchecked",
         "doc": "Return this binary as a String without UTF-8 validation.\n\nUse when you trust the source data is valid UTF-8.\n\n## Examples\n```beamtalk\n(Binary fromBytes: #(104, 101, 108, 108, 111)) asStringUnchecked   // => \"hello\"\n```"
+      },
+      {
+        "selector": "asStringLossy",
+        "signature": "asStringLossy",
+        "doc": "Decode these bytes as UTF-8, writing U+FFFD (the replacement character)\nfor each invalid sequence, so the answer is always a valid String.\n\nOne U+FFFD replaces one \"maximal subpart\" of an ill-formed sequence\n(the Unicode and WHATWG rule, as web browsers decode). Valid UTF-8 comes\nback unchanged. Use `asString` to reject bad input instead.\n\n## Examples\n```beamtalk\n(Binary fromBytes: #(104, 105)) asStringLossy           // => \"hi\"\n(Binary fromBytes: #(97, 255, 98)) asStringLossy size   // => 3\n```"
       },
       {
         "selector": "asBase64",
