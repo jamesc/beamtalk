@@ -60,6 +60,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
   defp change(row) do
     method? = row.selector != "(class)"
     side = Map.get(row, :side) || "instance"
+    lines = diff_lines(row.diff)
 
     %{
       # A class can wait both as new and as redefined, so the kind is in the key.
@@ -70,10 +71,10 @@ defmodule BtAttachWeb.Live.Next.Changes do
       what: what(row.kind),
       by: if(row.author_kind == "agent", do: "Agent", else: "You"),
       to: open_path(row, method?, side),
-      lines: diff_lines(row.diff),
+      lines: lines,
       confirm: Map.get(@confirmed, row.kind),
       undo: Workspace.revert_selector(row),
-      undoes: undoes(row.kind),
+      undoes: undoes(row.kind, lines),
       side: Map.get(row, :side),
       savable: row.flushable
     }
@@ -112,10 +113,18 @@ defmodule BtAttachWeb.Live.Next.Changes do
   defp what("rename-" <> _), do: "Renamed"
   defp what(_kind), do: nil
 
-  defp undoes("new-class"), do: "The class is removed from the running system."
-  defp undoes("remove-" <> _), do: "It comes back."
-  defp undoes("rename-" <> _), do: "It gets its old name back."
-  defp undoes(_kind), do: "Its earlier code comes back."
+  defp undoes("new-class", _lines), do: "The class is removed from the running system."
+  defp undoes("remove-" <> _, _lines), do: "It comes back."
+  defp undoes("rename-" <> _, _lines), do: "It gets its old name back."
+
+  # A method that the file does not have has only new lines.
+  defp undoes(kind, [_ | _] = lines) when kind in ["instance", "class"] do
+    if Enum.all?(lines, &(&1.kind == :add)),
+      do: "The method is removed from the running system.",
+      else: "Its earlier code comes back."
+  end
+
+  defp undoes(_kind, _lines), do: "Its earlier code comes back."
 
   defp open_path(%{kind: "remove-class"}, _method?, _side), do: nil
   defp open_path(%{kind: "remove-method", class: class}, _method?, _side), do: Paths.class(class)
