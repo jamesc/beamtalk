@@ -869,6 +869,7 @@ impl TypeChecker {
                 // flag entirely correct code as a mismatch.
                 let class_subst: HashMap<EcoString, InferredType> =
                     TypeChecker::build_inherited_substitution_map(
+                        &self.resolution_context(hierarchy),
                         hierarchy,
                         &class_name,
                         receiver_type_args,

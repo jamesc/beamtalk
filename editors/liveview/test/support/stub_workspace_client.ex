@@ -648,6 +648,22 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     {:ok, class}
   end
 
+  # Rows by an agent go, except the ones `put_left/1` says were left alone.
+  def revert_entries(seqs) do
+    record({:revert_entries, seqs})
+    left = get(:left) || []
+    stays = Enum.map(left, &{&1.class, &1.selector})
+
+    update(:extra_changes, fn rows ->
+      Enum.reject(rows, &(&1.author_kind == "agent" and {&1.class, &1.selector} not in stays))
+    end)
+
+    {:ok, length(seqs) - length(left), left}
+  end
+
+  @doc "Test helper: what `revert_entries/1` leaves alone."
+  def put_left(left), do: put(:left, left)
+
   # BT-2598: reload a reverted .bt file from disk into the image. Records the call
   # (so a test can assert the revert reloads) and returns the class name(s) the
   # path defines — derived from the path basename, mirroring the real reload's

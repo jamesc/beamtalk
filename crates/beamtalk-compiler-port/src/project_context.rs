@@ -85,13 +85,14 @@ use beamtalk_core::compilation::dep_order::topological_order;
 use beamtalk_core::compilation::diagnostics_policy::DiagnosticsTable;
 use beamtalk_core::compilation::ffi_stubs::{PROJECT_STUBS_DIR, load_project_stub_registry};
 use beamtalk_core::compilation::load_diagnostics_table_for_root;
-use beamtalk_core::semantic_analysis::ProjectAnalysisContext;
 use beamtalk_core::semantic_analysis::alias_registry::{AliasInfo, AliasRegistry};
 use beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry;
+use beamtalk_core::semantic_analysis::{KnowledgeScope, ProjectAnalysisContext};
 use beamtalk_etf::{map_get, term_to_string};
 use beamtalk_project::dependencies::parse_manifest_dependencies;
 use beamtalk_project::dependency_graph::discover_dependency_graph;
 use camino::{Utf8Path, Utf8PathBuf};
+use ecow::EcoString;
 use eetf::Map;
 
 use crate::registry::load_native_type_registry_from;
@@ -107,6 +108,10 @@ pub(crate) struct FileProjectContext {
     /// Cross-file aliases: the project's own first, then each resolved
     /// dependency's, mirroring the build's merge order.
     pub aliases: Vec<ProjectAlias>,
+    /// Every class and protocol that the project and its dependencies declare.
+    /// A load compiles the project file by file, so the request's classes do
+    /// not include the ones that come later.
+    pub declared_names: Arc<HashSet<EcoString>>,
 }
 
 /// One project or dependency `type` alias, with the file declaring it — so
@@ -237,6 +242,15 @@ impl RequestScope {
         }
     }
 
+    /// The names that the file's project declares, for
+    /// [`PackageContext::with_declared_names`](beamtalk_core::semantic_analysis::PackageContext::with_declared_names).
+    pub(crate) fn declared_names(&self) -> Arc<HashSet<EcoString>> {
+        self.project
+            .as_ref()
+            .map(|project| Arc::clone(&project.declared_names))
+            .unwrap_or_default()
+    }
+
     /// The package that the request's file is in. A request that belongs to no file,
     /// such as one from the prompt, is in the package that the workspace runs. `None`
     /// without any project.
@@ -269,6 +283,7 @@ impl RequestScope {
         let manifest =
             std::fs::read_to_string(root.join("beamtalk.toml").as_std_path()).unwrap_or_default();
         dependency_roots(&root, &manifest)
+            .found
             .into_iter()
             .map(|(_, name)| name)
             .collect()
@@ -318,6 +333,8 @@ impl RequestScope {
 struct CachedProject {
     alias_files: Vec<Fingerprint>,
     registry_files: Vec<Fingerprint>,
+    /// Whether every file in `alias_files` was read and parsed.
+    declarations_read: bool,
     /// The scope last resolved for this root.
     context: FileProjectContext,
     /// The `project_batch` whose request last verified the fingerprints
@@ -408,45 +425,151 @@ pub(crate) fn package_class_errors(
 /// The project's source files for alias extraction: the one shared
 /// [`collect_project_source_files`](beamtalk_core::file_walker::collect_project_source_files)
 /// rule the build itself uses, so a layout change there applies here too.
-/// A walk failure degrades to no project aliases (with a warning) rather
-/// than failing the compile — the sibling file is unreadable, not the file
-/// being compiled.
-fn project_source_files(root: &Utf8Path) -> Vec<Utf8PathBuf> {
+/// A walk failure degrades to no project aliases (`None`, with a warning)
+/// rather than failing the compile — the sibling file is unreadable, not the
+/// file being compiled.
+fn project_source_files(root: &Utf8Path) -> Option<Vec<Utf8PathBuf>> {
     match beamtalk_core::file_walker::collect_project_source_files(root) {
-        Ok(files) => files,
+        Ok(files) => Some(files),
         Err(error) => {
             tracing::warn!(
                 root = %root,
                 %error,
                 "project alias scan: failed to walk source dir, continuing with no project aliases"
             );
-            Vec::new()
+            None
         }
     }
 }
 
-/// Parse every file and extract its `type` aliases, stamped with `package`
-/// by the build's own
-/// [`extract_package_alias_infos`](AliasRegistry::extract_package_alias_infos).
-/// Unreadable files are skipped, like the build's scan.
-fn extract_aliases(files: &[Utf8PathBuf], package: &str) -> Vec<ProjectAlias> {
-    let mut aliases = Vec::new();
-    for file in files {
-        let Ok(source) = std::fs::read_to_string(file.as_std_path()) else {
-            continue;
+/// The `.bt` files of the project's `test/` directory that are not among its
+/// `sources` (the root itself is the source dir of a project with no `src/`).
+/// `None` when the directory cannot be walked.
+fn project_test_files(root: &Utf8Path, sources: &[Utf8PathBuf]) -> Option<Vec<Utf8PathBuf>> {
+    let test_dir = root.join("test");
+    if !test_dir.is_dir() {
+        return Some(Vec::new());
+    }
+    let mut files = beamtalk_core::file_walker::FileWalker::source_files()
+        .walk(&test_dir)
+        .ok()?;
+    files.retain(|file| !sources.contains(file));
+    Some(files)
+}
+
+/// The source files that say what a project declares: its own and those of its
+/// resolved dependencies.
+struct ProjectFiles {
+    /// Each dependency's root and package name, in the build's order.
+    dependencies: Vec<(Utf8PathBuf, String)>,
+    /// The files of each package with its name, in the build's merge order: the
+    /// project first.
+    packages: Vec<(Vec<Utf8PathBuf>, String)>,
+    /// The project's `test/` files, known by name only: a load with tests
+    /// compiles them too, but the build of the sources does not see them.
+    tests: Vec<Utf8PathBuf>,
+    /// Whether that is all of them: no dependency is missing, and every
+    /// directory could be walked.
+    complete: bool,
+}
+
+impl ProjectFiles {
+    fn list(root: &Utf8Path, manifest_toml: &str, package_name: &str) -> Self {
+        let DependencyRoots {
+            found: dependencies,
+            mut complete,
+        } = dependency_roots(root, manifest_toml);
+        let mut walked = |files: Option<Vec<Utf8PathBuf>>| {
+            complete &= files.is_some();
+            files.unwrap_or_default()
         };
-        let tokens = beamtalk_core::source_analysis::lex_with_eof(&source);
-        let (module, _diagnostics) = beamtalk_core::source_analysis::parse(tokens);
-        aliases.extend(
-            AliasRegistry::extract_package_alias_infos(&module, Some(package), Some(file.as_str()))
+        let own = walked(project_source_files(root));
+        let tests = walked(project_test_files(root, &own));
+        let mut packages = vec![(own, package_name.to_string())];
+        for (dep_root, dep_name) in &dependencies {
+            packages.push((walked(project_source_files(dep_root)), dep_name.clone()));
+        }
+        Self {
+            dependencies,
+            packages,
+            tests,
+            complete,
+        }
+    }
+
+    fn all(&self) -> Vec<Utf8PathBuf> {
+        let sources = self.packages.iter().flat_map(|(files, _)| files);
+        sources.chain(&self.tests).cloned().collect()
+    }
+
+    fn declarations(&self) -> Declarations {
+        let mut declarations = Declarations::new();
+        for (files, package) in &self.packages {
+            declarations.add_files(files, Some(package));
+        }
+        declarations.add_files(&self.tests, None);
+        declarations
+    }
+}
+
+/// What the files of a project and its dependencies declare.
+struct Declarations {
+    aliases: Vec<ProjectAlias>,
+    /// The names of their classes, protocols and `type` aliases, those of the
+    /// tests' aliases too, which `aliases` leaves out.
+    names: HashSet<EcoString>,
+    /// Whether every file was read and parsed, so that `names` has them all.
+    complete: bool,
+}
+
+impl Declarations {
+    fn new() -> Self {
+        Self {
+            aliases: Vec::new(),
+            names: HashSet::new(),
+            complete: true,
+        }
+    }
+
+    /// Parse every file and add the names it declares. `alias_package`
+    /// also adds its `type` aliases, stamped with that package by the build's own
+    /// [`extract_package_alias_infos`](AliasRegistry::extract_package_alias_infos).
+    /// Unreadable files are skipped, like the build's scan.
+    fn add_files(&mut self, files: &[Utf8PathBuf], alias_package: Option<&str>) {
+        for file in files {
+            let Ok(source) = std::fs::read_to_string(file.as_std_path()) else {
+                self.complete = false;
+                continue;
+            };
+            let tokens = beamtalk_core::source_analysis::lex_with_eof(&source);
+            let (module, diagnostics) = beamtalk_core::source_analysis::parse(tokens);
+            // The parser may have dropped a declaration it could not read.
+            self.complete &= !diagnostics
+                .iter()
+                .any(|d| d.severity == beamtalk_core::source_analysis::Severity::Error);
+            self.names
+                .extend(module.classes.iter().map(|class| class.name.name.clone()));
+            self.names
+                .extend(module.protocols.iter().map(|p| p.name.name.clone()));
+            self.names
+                .extend(module.type_aliases.iter().map(|a| a.name.name.clone()));
+            let Some(package) = alias_package else {
+                continue;
+            };
+            self.aliases.extend(
+                AliasRegistry::extract_package_alias_infos(
+                    &module,
+                    Some(package),
+                    Some(file.as_str()),
+                )
                 .into_iter()
                 .map(|info| ProjectAlias {
                     file: file.as_std_path().to_path_buf(),
                     info,
                 }),
-        );
+            );
+        }
     }
-    aliases
 }
 
 /// Exact path→(mtime, length) fingerprint of a file set (sorted, so
@@ -537,7 +660,10 @@ fn registry_fingerprint(root: &Utf8Path, cache_dir: &Path) -> Vec<Fingerprint> {
 /// relative to the declaring manifest, git/registry ones under
 /// `_build/deps/<name>/`); this function only prunes it by the snapshot and
 /// orders the result.
-fn dependency_roots(root: &Utf8Path, manifest_toml: &str) -> Vec<(Utf8PathBuf, String)> {
+///
+/// [`DependencyRoots::complete`] is `false` when a dependency is missing from
+/// the result, whether it is not on disk or not in the snapshot yet.
+fn dependency_roots(root: &Utf8Path, manifest_toml: &str) -> DependencyRoots {
     let layout = BuildLayout::new(root);
     let declared = declared_dependency_names_from_manifest_toml(manifest_toml);
     let resolved_names = match read_dep_graph_snapshot(layout.dep_graph_path().as_std_path()) {
@@ -558,9 +684,11 @@ fn dependency_roots(root: &Utf8Path, manifest_toml: &str) -> Vec<(Utf8PathBuf, S
     // walkable graph; its declared names are still looked up under
     // `_build/deps/` below.
     let direct =
-        parse_manifest_dependencies(manifest_toml, &layout.project_root().join("beamtalk.toml"))
-            .unwrap_or_default();
-    let mut located: BTreeMap<String, LocatedDependency> = discover_dependency_graph(root, direct)
+        parse_manifest_dependencies(manifest_toml, &layout.project_root().join("beamtalk.toml"));
+    let manifest_read = direct.is_ok();
+    let graph = discover_dependency_graph(root, direct.unwrap_or_default());
+    let reached: Vec<String> = graph.found.iter().map(|dep| dep.name.clone()).collect();
+    let mut located: BTreeMap<String, LocatedDependency> = graph
         .found
         .into_iter()
         // Without a usable snapshot every dependency a manifest reaches
@@ -597,6 +725,8 @@ fn dependency_roots(root: &Utf8Path, manifest_toml: &str) -> Vec<(Utf8PathBuf, S
         }
     }
 
+    let complete =
+        manifest_read && graph.all_found && reached.iter().all(|name| located.contains_key(name));
     let edges: BTreeMap<String, Vec<String>> = located
         .iter()
         .map(|(name, dep)| (name.clone(), dep.declared.clone()))
@@ -605,10 +735,21 @@ fn dependency_roots(root: &Utf8Path, manifest_toml: &str) -> Vec<(Utf8PathBuf, S
     // worth ordering; fall back to name order rather than failing a compile.
     let order = topological_order(&edges, "")
         .unwrap_or_else(|_| located.keys().cloned().collect::<Vec<_>>());
-    order
-        .into_iter()
-        .filter_map(|name| located.remove(&name).map(|dep| (dep.root, name)))
-        .collect()
+    DependencyRoots {
+        found: order
+            .into_iter()
+            .filter_map(|name| located.remove(&name).map(|dep| (dep.root, name)))
+            .collect(),
+        complete,
+    }
+}
+
+/// What [`dependency_roots`] found.
+struct DependencyRoots {
+    /// Each dependency's root and package name, in compilation order.
+    found: Vec<(Utf8PathBuf, String)>,
+    /// Whether that is every dependency the manifests reach.
+    complete: bool,
 }
 
 /// A resolved dependency's on-disk root and the names its own manifest
@@ -699,24 +840,16 @@ fn resolve_project_context(root: PathBuf, batch: Option<&str>) -> Option<FilePro
     let package_name = beamtalk_project::package::read_package_name(&root).unwrap_or_default();
     let diagnostics_table = load_diagnostics_table_for_root(root.as_path());
 
-    // Alias scan inputs: project sources plus every resolved dependency's
-    // sources, in build merge order (project first).
-    let mut alias_inputs: Vec<(Vec<Utf8PathBuf>, String)> =
-        vec![(project_source_files(&utf8_root), package_name.clone())];
-    let dep_roots = dependency_roots(&utf8_root, &manifest);
-    for (dep_root, dep_name) in &dep_roots {
-        alias_inputs.push((project_source_files(dep_root), dep_name.clone()));
-    }
-    let alias_files: Vec<Utf8PathBuf> = alias_inputs.iter().flat_map(|(f, _)| f.clone()).collect();
+    let files = ProjectFiles::list(&utf8_root, &manifest, &package_name);
     // The manifests and the dependency-graph snapshot decide the package
     // stamps and the dependency set, so a change to either — a `[package]
     // name` rename, a removed dependency, a re-resolve — re-resolves too.
-    let mut alias_fingerprint = fingerprint(&alias_files);
+    let mut alias_fingerprint = fingerprint(&files.all());
     alias_fingerprint.push(file_fingerprint(&manifest_path));
     alias_fingerprint.push(file_fingerprint(
         BuildLayout::new(&utf8_root).dep_graph_path().as_std_path(),
     ));
-    for (dep_root, _) in &dep_roots {
+    for (dep_root, _) in &files.dependencies {
         alias_fingerprint.push(file_fingerprint(
             dep_root.join("beamtalk.toml").as_std_path(),
         ));
@@ -732,12 +865,16 @@ fn resolve_project_context(root: PathBuf, batch: Option<&str>) -> Option<FilePro
     // The known Erlang modules ride the registry's memo: their inputs
     // (dependency `.beam` files, `native/*.erl`) are exactly the registry
     // fingerprint's.
-    let (aliases, registry, known_erlang_modules) = match cache.get(&root) {
+    let (aliases, declared_names, declarations_read, registry, known_erlang_modules) = match cache
+        .get(&root)
+    {
         Some(entry)
             if entry.alias_files == alias_fingerprint && entry.registry_files == registry_files =>
         {
             (
                 entry.context.aliases.clone(),
+                Arc::clone(&entry.context.declared_names),
+                entry.declarations_read,
                 entry.context.analysis_project.native_type_registry.clone(),
                 {
                     // A disabled set means the OTP probe failed (e.g. no
@@ -752,14 +889,16 @@ fn resolve_project_context(root: PathBuf, batch: Option<&str>) -> Option<FilePro
                 },
             )
         }
-        _ => (
-            alias_inputs
-                .iter()
-                .flat_map(|(files, package)| extract_aliases(files, package))
-                .collect(),
-            load_project_registry(&utf8_root),
-            beamtalk_core::ffi_type_specs::collect_known_erlang_modules(&utf8_root),
-        ),
+        _ => {
+            let declarations = files.declarations();
+            (
+                declarations.aliases,
+                Arc::new(declarations.names),
+                declarations.complete,
+                load_project_registry(&utf8_root),
+                beamtalk_core::ffi_type_specs::collect_known_erlang_modules(&utf8_root),
+            )
+        }
     };
 
     // ADR 0070 Phase 2: a `pkg@Class` qualifier must name a declared
@@ -784,8 +923,16 @@ fn resolve_project_context(root: PathBuf, batch: Option<&str>) -> Option<FilePro
             package_name: (!package_name.is_empty()).then_some(package_name),
             native_type_registry: registry,
             known_erlang_modules,
+            // The files on disk say what the project declares, so this holds
+            // while a load still fills the workspace's classes.
+            knowledge_scope: if files.complete && declarations_read {
+                KnowledgeScope::ProjectComplete
+            } else {
+                KnowledgeScope::Incomplete
+            },
         },
         aliases,
+        declared_names,
     };
     if !cache.contains_key(&root) && cache.len() >= MAX_CACHED_PROJECTS {
         cache.clear();
@@ -795,6 +942,7 @@ fn resolve_project_context(root: PathBuf, batch: Option<&str>) -> Option<FilePro
         CachedProject {
             alias_files: alias_fingerprint,
             registry_files,
+            declarations_read,
             context: context.clone(),
             verified_batch: batch.map(str::to_string),
         },
