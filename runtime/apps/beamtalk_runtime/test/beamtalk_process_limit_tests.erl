@@ -463,13 +463,23 @@ peer_reload(Other) ->
 
 %% Room for the monitor itself only: no process for its subscriptions or its checks.
 monitor_restart(Other) ->
+    Subscribers = fun() ->
+        [length(beamtalk_announcements:subscribers_of(E)) || E <- ['ClassLoaded', 'ClassRemoved']]
+    end,
     Setup = fun() ->
         case whereis(beamtalk_node_monitor) of
             undefined -> ok;
             _ -> beamtalk_dist_shape_skew_tests:stop_monitor()
-        end
+        end,
+        %% The monitor is the only subscriber; the bus drops it on its 'DOWN'.
+        beamtalk_test_wait:until(fun() -> Subscribers() =:= [0, 0] end)
     end,
-    {ok, ok} = at_limit(1, Setup, fun(ok) -> beamtalk_dist_shape_skew_tests:start_monitor() end),
+    {ok, Refused} = at_limit(1, Setup, fun(_) ->
+        ok = beamtalk_dist_shape_skew_tests:start_monitor(),
+        Subscribers()
+    end),
+    ?assertEqual([0, 0], Refused),
+    beamtalk_test_wait:until(fun() -> Subscribers() =:= [1, 1] end),
     ok = cart_version(2),
     beamtalk_announcements:system_announce('ClassLoaded', #{className => ?CART}),
     await_skew(Other, 1).
