@@ -122,6 +122,7 @@ that the Behaviour/Class libraries can rely on.
     remove_class_recorded/2,
     %% Programmatic class removal by name (for workspace/MCP unload)
     classRemoveFromSystemByName/1,
+    remove_class_unrecorded/1,
     %% ADR 0040 Phase 2 — class-based reload
     classSourceFile/1,
     classReload/1,
@@ -1437,7 +1438,20 @@ classRemoveFromSystemByName(ClassName) ->
     ),
     nil.
 
--spec remove_class_by_name_recorded(atom(), beamtalk_refactor_support:author()) ->
+-doc """
+`classRemoveFromSystemByName/1` for a class whose source is gone already, which a sync
+found: nobody removed it in the workspace, so it gets no ChangeLog entry (BT-6970). An
+entry would have the next flush delete the file, should it be back by then.
+""".
+-spec remove_class_unrecorded(atom()) -> 'nil'.
+remove_class_unrecorded(ClassName) ->
+    _ = remove_class_by_name_recorded(ClassName, unrecorded),
+    nil.
+
+%% Who removes a class, for its ChangeLog entry, or `unrecorded` for no entry.
+-type remover() :: beamtalk_refactor_support:author() | unrecorded.
+
+-spec remove_class_by_name_recorded(atom(), remover()) ->
     non_neg_integer() | undefined.
 remove_class_by_name_recorded(ClassName, Author) ->
     ok = beamtalk_refactor_support:refuse_in_own_constructor(ClassName, removeFromSystem),
@@ -1452,12 +1466,12 @@ remove_class_by_name_recorded(ClassName, Author) ->
         remove_from_system_locked(ClassName, Author)
     end).
 
--spec remove_from_system_locked(atom(), beamtalk_refactor_support:author()) ->
+-spec remove_from_system_locked(atom(), remover()) ->
     non_neg_integer() | undefined.
 remove_from_system_locked(ClassName, Author) ->
     remove_recovered(ClassName, beamtalk_class_registry:recover_class(ClassName), Author).
 
--spec remove_recovered(atom(), {ok, pid()} | {error, term()}, beamtalk_refactor_support:author()) ->
+-spec remove_recovered(atom(), {ok, pid()} | {error, term()}, remover()) ->
     non_neg_integer() | undefined.
 remove_recovered(ClassName, Recovered, Author) ->
     case Recovered of
@@ -1506,7 +1520,7 @@ teardown announced `ClassRemoved`, so it is announced once per removed class. Th
 does not unload the BEAM module, so a class built from a module (not a module-less
 `ClassBuilder` class, the one the racing teardown serves) can leave it loaded then.
 """.
--spec remove_class(atom(), atom(), {live, pid()} | down, beamtalk_refactor_support:author()) ->
+-spec remove_class(atom(), atom(), {live, pid()} | down, remover()) ->
     non_neg_integer() | undefined.
 remove_class(ClassName, Module, Target, Author) ->
     ok = require_removable(ClassName, Module),
@@ -1579,9 +1593,7 @@ remove_class(ClassName, Module, Target, Author) ->
                         %% compiler cache, workspace class_sources), then notify the
                         %% workspace and REPL.
                         ok = announce_removal(Target, ClassName, Module),
-                        beamtalk_refactor_support:log_class_removal(
-                            ClassNameBin, RemovalSnapshot, Author
-                        )
+                        record_removal(ClassNameBin, RemovalSnapshot, Author)
                 end
         end
     of
@@ -1601,12 +1613,18 @@ remove_class(ClassName, Module, Target, Author) ->
 %% still holds (BT-6497). The mark refuses every restart, this one's too: a revived class that
 %% died since has its dead rows removed as a down class's are. Every other answer is the
 %% first pass's.
--spec rerun_removal(atom(), beamtalk_refactor_support:author()) -> non_neg_integer() | undefined.
+-spec rerun_removal(atom(), remover()) -> non_neg_integer() | undefined.
 rerun_removal(ClassName, Author) ->
     case beamtalk_class_registry:recover_class(ClassName) of
         {error, {class_being_removed, _}} -> remove_down_class(ClassName, Author);
         Recovered -> remove_recovered(ClassName, Recovered, Author)
     end.
+
+-spec record_removal(binary(), map(), remover()) -> non_neg_integer() | undefined.
+record_removal(_ClassNameBin, _Snapshot, unrecorded) ->
+    undefined;
+record_removal(ClassNameBin, Snapshot, Author) ->
+    beamtalk_refactor_support:log_class_removal(ClassNameBin, Snapshot, Author).
 
 %% Stop the class gen_server (`beamtalk_class_registrar` removes what it held) or, for a
 %% down class, remove its dead registration without announcing it. `{alive, Pid}` says the
@@ -1694,7 +1712,7 @@ require_removable(ClassName, Module) ->
 spent (BT-6480). The class is removed, not refused with the restart-limit error (BT-6254),
 which stays for operations that need it running.
 """.
--spec remove_down_class(atom(), beamtalk_refactor_support:author()) ->
+-spec remove_down_class(atom(), remover()) ->
     non_neg_integer() | undefined.
 remove_down_class(ClassName, Author) ->
     Module = beamtalk_object_class_read:named_module(ClassName),

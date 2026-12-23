@@ -59,7 +59,8 @@ See `docs/development/erlang-guidelines.md` § Approved Cross-Context API.
 %%% Class Removal
 %%% ===================================================================
 -export([
-    remove_class_from_system/1
+    remove_class_from_system/1,
+    remove_class_unrecorded/1
 ]).
 
 %%% ===================================================================
@@ -232,6 +233,18 @@ death) — see `module_name_safe/1`'s doc for the full explanation.
 """.
 -spec remove_class_from_system(atom()) -> {ok, module()} | {error, #beamtalk_error{}}.
 remove_class_from_system(ClassName) ->
+    remove_class(ClassName, fun beamtalk_behaviour_intrinsics:classRemoveFromSystemByName/1).
+
+-doc """
+`remove_class_from_system/1` without a ChangeLog entry, for a class whose source a sync
+found gone (`beamtalk_behaviour_intrinsics:remove_class_unrecorded/1`).
+""".
+-spec remove_class_unrecorded(atom()) -> {ok, module()} | {error, #beamtalk_error{}}.
+remove_class_unrecorded(ClassName) ->
+    remove_class(ClassName, fun beamtalk_behaviour_intrinsics:remove_class_unrecorded/1).
+
+-spec remove_class(atom(), fun((atom()) -> nil)) -> {ok, module()} | {error, #beamtalk_error{}}.
+remove_class(ClassName, Remove) ->
     try
         %% Look up the module name inside the protected block to catch races
         %% where the class dies between whereis_class/1 and module_name/1.
@@ -240,7 +253,7 @@ remove_class_from_system(ClassName) ->
                 undefined -> undefined;
                 ClassPid -> beamtalk_object_class:module_name_safe(ClassPid)
             end,
-        beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(ClassName),
+        nil = Remove(ClassName),
         {ok, ModuleName}
     catch
         error:#{error := #beamtalk_error{} = Error} -> {error, Error}
