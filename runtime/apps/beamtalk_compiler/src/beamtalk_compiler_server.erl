@@ -59,10 +59,12 @@ to avoid temp files on disk.
     resolve_method_span/4,
     resolve_class_span/2,
     is_method_of_source/5,
+    class_definition_source/2,
     resolve_method_insertion/2,
     parse_errors/1,
     categorize_methods/2,
-    class_state_field_defaults/2,
+    class_of_definition_only/1,
+    replace_class_definition/3,
     reindent_method_source/2,
     reindent_method_source/3,
     reshape_method_source/3,
@@ -107,11 +109,13 @@ to avoid temp files on disk.
     {resolve_method_span, 5},
     {resolve_class_span, 3},
     {is_method_of_source, 6},
+    {class_definition_source, 3},
     {find_selector_send_spans, 4},
     {find_class_reference_spans, 3},
     {find_definition_selector_spans, 6},
     {categorize_methods, 3},
-    {class_state_field_defaults, 3},
+    {class_of_definition_only, 2},
+    {replace_class_definition, 4},
     {build_class_module_index_in_source, 4},
     {module_name_for_path, 4},
     {scan_source_dependencies, 2},
@@ -811,21 +815,27 @@ dependency_state(ProjectRoot) ->
     ).
 
 -doc """
-Field-level default-value presence for `ClassName''s `state:'/`field:'
-declarations in `Source' (ADR 0082 extension).
-
-Backs `beamtalk_repl_loader:class_def_source_is_skeleton_shaped/2''s sibling
-safety check before marking a `'class-def'' ChangeEntry flushable — see
-`beamtalk_compiler_port:class_state_field_defaults/3''s doc for the full
-"why". Returns `{ok, #{FieldNameBin => boolean()}}' on success. Resolution
-failures return `{error, class_not_found, Message}'; transport failures
-return `{error, port_error | noproc | timeout, Message}'.
+The class whose header and fields are all that `Source' holds (BT-6973). See
+`beamtalk_compiler_port:class_of_definition_only/2'.
 """.
--spec class_state_field_defaults(binary(), atom() | binary()) ->
-    {ok, #{binary() => boolean()}} | {error, atom(), binary()}.
-class_state_field_defaults(Source, ClassName) ->
+-spec class_of_definition_only(binary()) -> {ok, binary() | none} | {error, atom(), binary()}.
+class_of_definition_only(Source) ->
     safe_call(
-        {port_call, class_state_field_defaults, [Source, ClassName]},
+        {port_call, class_of_definition_only, [Source]},
+        ?CALL_TIMEOUT_MS,
+        ?SPAN_DOWN,
+        ?SPAN_TIMEOUT
+    ).
+
+-doc """
+Replace the header and fields of `ClassName' in `Source' (BT-6973). See
+`beamtalk_compiler_port:replace_class_definition/4'.
+""".
+-spec replace_class_definition(binary(), atom() | binary(), binary()) ->
+    {ok, beamtalk_compiler_port:class_replacement()} | {error, atom(), binary()}.
+replace_class_definition(Source, ClassName, Definition) ->
+    safe_call(
+        {port_call, replace_class_definition, [Source, ClassName, Definition]},
         ?CALL_TIMEOUT_MS,
         ?SPAN_DOWN,
         ?SPAN_TIMEOUT
@@ -901,6 +911,20 @@ Whether `MethodSource' is the method `Source' defines (BT-6972). See
 is_method_of_source(Source, ClassName, Selector, Side, MethodSource) ->
     safe_call(
         {port_call, is_method_of_source, [Source, ClassName, Selector, Side, MethodSource]},
+        ?CALL_TIMEOUT_MS,
+        ?SPAN_DOWN,
+        ?SPAN_TIMEOUT
+    ).
+
+-doc """
+The definition of `ClassName' as `Source' writes it (BT-6973). See
+`beamtalk_compiler_port:class_definition_source/3'.
+""".
+-spec class_definition_source(binary(), atom() | binary()) ->
+    {ok, binary(), [{binary(), binary() | none}]} | {error, atom(), binary()}.
+class_definition_source(Source, ClassName) ->
+    safe_call(
+        {port_call, class_definition_source, [Source, ClassName]},
         ?CALL_TIMEOUT_MS,
         ?SPAN_DOWN,
         ?SPAN_TIMEOUT

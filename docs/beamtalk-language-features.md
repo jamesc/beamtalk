@@ -7003,6 +7003,25 @@ pending entries remain in the log`); the patch call itself still succeeds.
 
 Ephemeral patches via `tryCompile:source:` are never autoflushed.
 
+#### Changing a class definition
+
+A definition without methods (the header and the `state:` or `field:` lines) typed
+for a class that has a source file changes that much of the class and keeps its
+methods. The answer is `Counter redefined, 3 methods kept`, and it names what the new
+definition leaves out, such as `internal` or the default value of a field. The change
+is logged like a method patch: `flush` writes the header and fields into the file and
+nothing else, and `revert:` brings the old definition back. If the class does not
+compile with the new definition, nothing changes; methods that no longer fit the new
+fields give warnings.
+
+`flush` does not write the change, and the answer warns about it, when the file
+declares a field below a method, or when the definition in the file is not one the
+class has had (the file was edited since it was loaded). In the second case, load the
+file and repeat the change.
+
+A text that also defines methods, and any definition of a class without a source
+file, replace the whole class.
+
 #### Flushability — what `flush` writes
 
 A class is **flushable** iff its `sourceFile` is non-nil **and** lies inside the

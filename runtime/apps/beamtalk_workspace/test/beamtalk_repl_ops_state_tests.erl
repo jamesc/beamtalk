@@ -76,6 +76,9 @@ state_ops_test_() ->
         end,
         fun(_Ctx) -> {"info answers version, node, workspace id, settings", fun info_shape/0} end,
         fun(_Ctx) -> {"info reads the autoflush setting", fun info_autoflush/0} end,
+        fun(Ctx) ->
+            {"info names the project", fun() -> info_project(Ctx) end}
+        end,
         fun(_Ctx) -> {"results encode as JSON at the edge", fun results_encode_as_json/0} end,
         fun(_Ctx) -> {"wire/1 projects runtime terms", fun wire_projection/0} end
     ]}.
@@ -441,6 +444,23 @@ info_shape() ->
     ?assert(is_binary(maps:get(<<"workspace_id">>, Info))),
     ?assertNotEqual(<<>>, maps:get(<<"workspace_id">>, Info)),
     ?assertEqual(#{<<"autoflush">> => false}, maps:get(<<"settings">>, Info)).
+
+info_project(#{workspace_id := WorkspaceId}) ->
+    ?assertMatch({value, #{<<"project">> := null}}, request(<<"info">>, #{})),
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
+    beamtalk_test_boot:with_app_env(beamtalk_runtime, root_package, <<"bank">>, fun() ->
+        {ok, Pid} = beamtalk_workspace_meta:start_link(#{
+            workspace_id => WorkspaceId,
+            created_at => erlang:system_time(second),
+            mode => run
+        }),
+        try
+            {value, #{<<"project">> := Project}} = request(<<"info">>, #{}),
+            ?assertEqual(#{<<"name">> => <<"bank">>}, Project)
+        after
+            beamtalk_test_proc:stop(Pid)
+        end
+    end).
 
 info_autoflush() ->
     ok = beamtalk_workspace_meta:set_setting(autoflush, true),

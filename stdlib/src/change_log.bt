@@ -149,18 +149,20 @@ sealed typed Value subclass: ChangeLog
   ///   - a `#'remove-class'` removal: the class is re-installed (ADR 0113)
   ///   - a `#'rename-class'` or `#'rename-method'`: every rewritten site is
   ///     restored (ADR 0114)
+  ///   - a `#'class-def'` change of the header and fields of a class that has a
+  ///     file: the old ones are put back, and the methods stay
   ///
   /// Undo goes back to what is on disk, not to the previous edit: undoing a
   /// `tryCompile:source:` made over an unflushed `compile:source:` undoes both.
   ///
-  /// A `#'class-def'` entry (a whole class redefined) cannot be undone, and
-  /// while it is active neither can an earlier change to the class itself, such
-  /// as its creation.
+  /// A `#'class-def'` entry of a class without a file (the whole class was
+  /// replaced) cannot be undone, and while it is active neither can an earlier
+  /// change to the class itself, such as its creation.
   ///
   /// Only re-installing a method's prior body emits a new ChangeEntry. The
   /// original entry stays in `allEntries`, so the audit history is intact.
   ///
-  /// Raises a structured error for a `#'class-def'` entry, when the target has
+  /// Raises a structured error for such a `#'class-def'` entry, when the target has
   /// no active entry (a flushed change is undone with git), when the prior source
   /// cannot be recovered or no longer compiles, when a removed or renamed class's
   /// source has changed since, and in a release.
