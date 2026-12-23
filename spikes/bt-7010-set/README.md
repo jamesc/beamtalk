@@ -128,9 +128,9 @@ shuffled / ascending order (`results/grow.txt`):
 
 | Elements | Today | 3: map above 32 | 5: treap above 32 | 6: tuple above 32 |
 |---|---|---|---|---|
-| 1,000 | 11 / 21 | 0.3 / 0.2 | 1.0 / 0.6 | 0.6 / 0.6 |
-| 10,000 | 1,026 / not measured | 3.4 / 3.2 | 14 / 6.6 | 38 / 36 |
-| 100,000 (one run) | not measured | 49 / 50 | 237 / 98 | 7,626 / 6,350 |
+| 1,000 | 11 / 21 | 0.2 / 0.2 | 1.0 / 0.6 | 0.6 / 0.7 |
+| 10,000 (today: one run) | 1,047 / 2,077 | 3.5 / 3.4 | 15 / 7.4 | 40 / 38 |
+| 100,000 (one run) | not measured | 74 / 49 | 250 / 101 | 8,323 / 6,842 |
 
 **I'd take the tuple as the only large form.**
 
@@ -145,9 +145,9 @@ shuffled / ascending order (`results/grow.txt`):
   plus helpers from `hyb.src`. Raw Erlang output stays readable: `{a,b,c}`.
 
 **What it costs:** each `add:` and `remove:` copies the tuple, so building a large
-set one element at a time is quadratic. That is 27 times faster than today at
-10,000 elements, but takes 6 to 8 s at 100,000, where the treap takes 0.1 to
-0.2 s. `withAll:`, `asSet` and `union:` don't have the problem; the class comment
+set one element at a time is quadratic. That is 26 times faster than today or more
+at 10,000 elements, but takes 6 to 8 s at 100,000, where the treap takes 0.1 to
+0.25 s. `withAll:`, `asSet` and `union:` don't have the problem; the class comment
 should point to them. Erlang also limits a tuple to 16,777,215 elements, so a
 larger set needs a structured error.
 
