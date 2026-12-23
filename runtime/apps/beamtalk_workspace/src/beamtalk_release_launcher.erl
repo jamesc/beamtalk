@@ -113,8 +113,8 @@ and dispatches through the shared synchronous path.
 """.
 -spec eval_main() -> no_return().
 eval_main() ->
-    %% eval VM has no sys.config logger redirect; route to stderr before any log call.
-    _ = logger:update_handler_config(default, config, #{type => standard_error}),
+    %% Stdout is the entry's output.
+    ok = beamtalk_logging_config:log_to_stderr(),
     logger:set_process_metadata(#{domain => [beamtalk, runtime]}),
     case entry_words(init:get_plain_arguments()) of
         [ClassBin, SelectorBin | Argv] ->
@@ -419,6 +419,7 @@ target and calls `rpc_entry/3` on it.
 """.
 -spec rpc_client_main() -> no_return().
 rpc_client_main() ->
+    ok = beamtalk_logging_config:ignore_forwarded_events(),
     case rpc_client_words(init:get_plain_arguments()) of
         [NodeStr, ClassBin, SelectorBin | Argv] ->
             Node = list_to_atom(NodeStr),

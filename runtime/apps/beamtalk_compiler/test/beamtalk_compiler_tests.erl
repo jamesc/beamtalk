@@ -632,7 +632,7 @@ assert_command_recognized(<<"dependency_state">>) ->
     {ok, Cwd} = file:get_cwd(),
     Root = filename:join(Cwd, "bt6888_no_project"),
     ?assertEqual(
-        {ok, #{current => true, dependencies => []}},
+        {ok, #{current => true, dependencies => [], packages => []}},
         beamtalk_compiler:dependency_state(unicode:characters_to_binary(Root))
     );
 assert_command_recognized(Command) ->

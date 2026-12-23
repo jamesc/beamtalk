@@ -19,6 +19,7 @@ from a changed `.bt` file is `repl_protocol.rs`'s
 
 -define(BASE, 'bt@bt6888_a@base').
 -define(CHILD, 'bt@bt6888_b@child').
+-define(EDIT, 'bt@base').
 -define(NATIVE, bt6888_native).
 -define(PACKAGE, bt6888_package).
 
@@ -30,17 +31,28 @@ dependency_sync_test_() ->
     {setup, fun boot/0, fun(_) -> ok end,
         {foreach, fun project/0, fun cleanup/1, [
             with(fun changed_code_is_loaded_in_dependency_order/1),
+            with(fun a_loaded_class_is_registered_once/1),
             with(fun unchanged_code_is_left_alone/1),
             with(fun a_rewritten_file_with_the_same_code_is_no_change/1),
             with(fun a_load_that_fails_halfway_restores_the_previous_code/1),
             with(fun a_new_module_is_removed_when_a_later_load_fails/1),
+            with(fun replaced_edits_are_reported/1),
+            with(fun edits_survive_a_failed_load/1),
             with(fun modules_that_are_gone_are_removed/1),
             with(fun a_dependency_added_later_is_loaded/1),
             with(fun an_unchanged_project_runs_no_build/1),
             with(fun a_failed_build_loads_nothing/1),
             with(fun a_build_overtaken_by_changes_is_not_loaded/1),
             with(fun a_missing_command_is_reported/1),
-            with(fun a_changed_package_in_use_is_refused/1),
+            with(fun a_changed_package_is_loaded/1),
+            with(fun a_package_whose_old_code_still_runs_is_refused/1),
+            with(fun a_package_stays_when_other_code_does_not_load/1),
+            with(fun a_package_that_does_not_load_undoes_the_other_code/1),
+            with(fun other_code_that_cannot_be_undone_is_named/1),
+            with(fun an_added_package_is_stopped_when_other_code_does_not_load/1),
+            with(fun a_package_with_code_at_load_is_refused/1),
+            with(fun an_added_package_is_started/1),
+            with(fun an_added_package_that_does_not_start_is_refused/1),
             with(fun two_syncs_do_not_interleave/1),
             with(fun a_stopped_sync_leaves_the_project_to_be_compiled/1),
             with(fun a_native_file_that_failed_is_compiled_again/1),
@@ -100,7 +112,9 @@ cleanup({Dir, Owner}) ->
     ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
     ModToClass = beamtalk_workspace_module_removal:module_to_class_name_map(),
     [beamtalk_workspace_module_removal:remove_class(M, ModToClass) || M <- [?CHILD, ?BASE]],
-    [beamtalk_test_module:unload(M) || M <- [?CHILD, ?BASE, ?NATIVE, ?PACKAGE]],
+    [beamtalk_test_module:unload(M) || M <- [?CHILD, ?BASE, ?EDIT, ?NATIVE, ?PACKAGE]],
+    [application:stop(A) || A <- [bt6888_added, bt6888_hex]],
+    [application:unload(A) || A <- [bt6888_added, bt6888_hex]],
     [code:del_path(P) || P <- code:get_path(), lists:prefix(Dir, P)],
     ok = beamtalk_test_proc:kill_and_wait(Owner),
     beamtalk_test_fs:rm_rf(Dir).
@@ -115,7 +129,8 @@ answer(Current) ->
         dependencies => [
             #{name => <<"bt6888_a">>, native_modules => [atom_to_binary(?NATIVE)]},
             #{name => <<"bt6888_b">>, native_modules => []}
-        ]
+        ],
+        packages => []
     }}.
 
 write_class(Dir, Dependency, Module, Class, Superclass, Version) ->
@@ -160,8 +175,29 @@ write_native(Dir, Version) ->
     ).
 
 write_package(Dir, Version) ->
-    Ebin = filename:join([Dir, "_build/dev/native/default/lib/bt6888_hex/ebin"]),
-    write_module(Ebin, version_source(?PACKAGE, Version)),
+    write_package(Dir, Version, "").
+
+write_package(Dir, Version, Attributes) ->
+    Ebin = write_app(Dir, bt6888_hex, []),
+    write_module(Ebin, [
+        "-module(bt6888_package).\n",
+        Attributes,
+        "-export([init/0, version/0, serve/0]).\n"
+        "init() -> ok.\n"
+        "version() -> ",
+        integer_to_list(Version),
+        ".\n"
+        "serve() -> receive {version, From} -> From ! {self(), version()}, serve() end.\n"
+    ]),
+    Ebin.
+
+write_app(Dir, App, Properties) ->
+    Ebin = filename:join([Dir, "_build/dev/native/default/lib", App, "ebin"]),
+    ok = filelib:ensure_path(Ebin),
+    ok = file:write_file(
+        filename:join(Ebin, atom_to_list(App) ++ ".app"),
+        io_lib:format("~p.~n", [{application, App, [{vsn, "1.0.0"} | Properties]}])
+    ),
     Ebin.
 
 version_source(Module, Version) ->
@@ -202,6 +238,15 @@ changed_code_is_loaded_in_dependency_order(Dir) ->
     end),
     ?assertEqual({2, 2, 2}, versions()),
     ?assertEqual([?NATIVE, ?BASE, ?CHILD], Loads).
+
+%% BT-6923. The start of the workspace, in `project/0`, was the first load.
+a_loaded_class_is_registered_once(Dir) ->
+    write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Object', 2),
+    ?assertMatch(
+        {{ok, #{dependencies := [<<"bt6888_a">>]}}, 1},
+        beamtalk_test_registrations:count('Bt6888Base', fun() -> sync(Dir) end)
+    ),
+    ?assertEqual({2, 1, 1}, versions()).
 
 %% The modules loaded during `Fun`, in order.
 traced_loads(Fun) ->
@@ -251,6 +296,40 @@ a_new_module_is_removed_when_a_later_load_fails(Dir) ->
     ?assertMatch({error, #beamtalk_error{kind = dependency_load_failed}}, sync(Dir)),
     ?assertEqual(undefined, beamtalk_class_registry:whereis_class('Bt6888Added')),
     ?assertEqual({1, 1, 1}, versions()).
+
+replaced_edits_are_reported(Dir) ->
+    ok = edit(Dir),
+    write_class(Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 2),
+    ?assertMatch({ok, #{warnings := []}}, sync(Dir)),
+    ?assertEqual({ok, ?EDIT}, defined_by(<<"Bt6888Base">>)),
+    write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Object', 2),
+    {ok, #{warnings := Warnings}} = sync(Dir),
+    ?assertMatch([_], [
+        W
+     || W <- Warnings, string:find(W, "replaced the Bt6888Base that was loaded") =/= nomatch
+    ]),
+    ?assertEqual({ok, ?BASE}, defined_by(<<"Bt6888Base">>)).
+
+edits_survive_a_failed_load(Dir) ->
+    ok = edit(Dir),
+    write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Object', 2),
+    write_class(
+        Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 2, "{ok, _} -> {error, broken}"
+    ),
+    ?assertMatch({error, #beamtalk_error{kind = dependency_load_failed}}, sync(Dir)),
+    ?assertEqual({ok, ?EDIT}, defined_by(<<"Bt6888Base">>)).
+
+%% A live definition of the base class: another module than the dependency's.
+edit(Dir) ->
+    Elsewhere = filename:join(Dir, "elsewhere"),
+    write_class(Elsewhere, "bt6888_a", ?EDIT, 'Bt6888Base', 'Object', 9),
+    true = code:add_pathz(filename:join(Elsewhere, "_build/deps/bt6888_a/ebin")),
+    {module, ?EDIT} = code:ensure_loaded(?EDIT),
+    ?assertEqual({ok, ?EDIT}, defined_by(<<"Bt6888Base">>)),
+    ok.
+
+defined_by(Class) ->
+    beamtalk_repl_loader_changelog_entries:class_module(Class).
 
 modules_that_are_gone_are_removed(Dir) ->
     ?assertEqual({1, 1, 1}, versions()),
@@ -331,21 +410,173 @@ a_missing_command_is_reported(Dir) ->
 %% rebar3 packages, two syncs
 %%====================================================================
 
-a_changed_package_in_use_is_refused(Dir) ->
+a_changed_package_is_loaded(Dir) ->
     true = code:add_pathz(write_package(Dir, 1)),
     %% Not in use yet: a new version is simply the one that gets loaded.
     write_package(Dir, 2),
-    ?assertMatch({ok, _}, sync(Dir)),
+    ?assertMatch({ok, #{dependencies := []}}, sync(Dir)),
     ?assertEqual(2, ?PACKAGE:version()),
-    ?assertMatch({ok, _}, sync(Dir)),
+    ?assertMatch({ok, #{dependencies := []}}, sync(Dir)),
+    Process = serve(),
     write_package(Dir, 3),
+    write_native(Dir, 2),
+    ?assertMatch({ok, #{dependencies := [<<"bt6888_a">>, <<"bt6888_hex">>]}}, sync(Dir)),
+    ?assertEqual(3, ?PACKAGE:version()),
+    ?assertEqual({1, 1, 2}, versions()),
+    ?assertEqual(2, version_of(Process)),
+    ?assertMatch({ok, #{dependencies := []}}, sync(Dir)),
+    ok = beamtalk_test_proc:kill_and_wait(Process).
+
+%% The VM keeps two versions of a module: the next load would end the process.
+a_package_whose_old_code_still_runs_is_refused(Dir) ->
+    ok = with_package(Dir),
+    Process = serve(),
+    write_package(Dir, 2),
+    {ok, _} = sync(Dir),
+    write_package(Dir, 3),
+    write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Object', 2),
+    write_native(Dir, 2),
+    Loads = traced_loads(fun() ->
+        {error, Error} = sync(Dir),
+        ?assertEqual(dependency_load_failed, Error#beamtalk_error.kind),
+        assert_says("bt6888_hex (module bt6888_package)", Error),
+        assert_says(pid_to_list(Process), Error)
+    end),
+    %% The native module had not been used, so its previous code is loaded.
+    ?assertEqual([?NATIVE], Loads),
+    ?assertEqual({1, 1, 1}, versions()),
+    ?assertEqual(2, ?PACKAGE:version()),
+    ?assertEqual(1, version_of(Process)),
+    ok = beamtalk_test_proc:kill_and_wait(Process),
+    ?assertMatch({ok, #{dependencies := [<<"bt6888_a">>, <<"bt6888_hex">>]}}, sync(Dir)),
+    ?assertEqual({2, 1, 2}, versions()),
+    ?assertEqual(3, ?PACKAGE:version()).
+
+a_package_stays_when_other_code_does_not_load(Dir) ->
+    ok = with_package(Dir),
+    write_package(Dir, 2),
+    write_class(
+        Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 2, "{ok, _} -> {error, broken}"
+    ),
+    ?assertMatch({error, #beamtalk_error{kind = dependency_load_failed}}, sync(Dir)),
+    ?assertEqual(1, ?PACKAGE:version()),
+    ?assertEqual({1, 1, 1}, versions()).
+
+%% A process enters the old code between the check and the load.
+a_package_that_does_not_load_undoes_the_other_code(Dir) ->
+    ok = with_package(Dir),
+    Process = serve(),
+    write_package(Dir, 2),
+    {ok, _} = sync(Dir),
+    write_package(Dir, 3),
+    write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Object', 2),
+    meck:new(beamtalk_repl_loader_support, [passthrough]),
+    meck:expect(beamtalk_repl_loader_support, await_old_code_unused, fun([?PACKAGE]) -> ok end),
+    {error, Error} = sync(Dir),
+    ?assertEqual(dependency_load_failed, Error#beamtalk_error.kind),
+    assert_says("bt6888_hex (module bt6888_package)", Error),
+    ?assertEqual({1, 1, 1}, versions()),
+    ?assertEqual(2, ?PACKAGE:version()),
+    ?assertEqual(1, version_of(Process)),
+    ok = beamtalk_test_proc:kill_and_wait(Process).
+
+other_code_that_cannot_be_undone_is_named(Dir) ->
+    ok = with_package(Dir),
+    Process = serve(),
+    write_package(Dir, 2),
+    {ok, _} = sync(Dir),
+    write_package(Dir, 3),
+    write_native(Dir, 2),
+    meck:new(beamtalk_repl_loader_support, [passthrough]),
+    meck:expect(beamtalk_repl_loader_support, await_old_code_unused, fun([?PACKAGE]) -> ok end),
+    meck:expect(
+        beamtalk_repl_loader_support,
+        load_module_binary,
+        ['_', '_', '_'],
+        %% The previous module, the new one, and going back.
+        meck:seq([meck:passthrough(), meck:passthrough(), meck:val({error, busy})])
+    ),
+    {error, Error} = sync(Dir),
+    ?assertEqual(dependency_load_failed, Error#beamtalk_error.kind),
+    assert_says("The previous code of " ++ atom_to_list(?NATIVE) ++ " could not be", Error),
+    ?assertEqual(nomatch, string:find(message(Error), "nothing was loaded")),
+    ?assertEqual({1, 1, 2}, versions()),
+    ok = beamtalk_test_proc:kill_and_wait(Process).
+
+an_added_package_is_stopped_when_other_code_does_not_load(Dir) ->
+    _ = write_app(Dir, bt6888_added, []),
+    added(<<"bt6888_added">>),
+    write_class(
+        Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 2, "{ok, _} -> {error, broken}"
+    ),
+    ?assertMatch({error, #beamtalk_error{kind = dependency_load_failed}}, sync(Dir)),
+    ?assertNot(is_running(bt6888_added)),
+    write_class(Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 3),
+    ?assertMatch({ok, _}, sync(Dir)),
+    ?assert(is_running(bt6888_added)).
+
+a_package_with_code_at_load_is_refused(Dir) ->
+    ok = with_package(Dir),
+    write_package(Dir, 2, "-on_load(init/0).\n"),
     write_native(Dir, 2),
     {error, Error} = sync(Dir),
     ?assertEqual(dependency_load_failed, Error#beamtalk_error.kind),
-    assert_says("bt6888_hex", Error),
-    assert_says(atom_to_list(?PACKAGE), Error),
-    ?assertEqual(2, ?PACKAGE:version()),
+    assert_says("bt6888_hex (module bt6888_package): it runs code of its own", Error),
+    ?assertEqual(1, ?PACKAGE:version()),
     ?assertEqual({1, 1, 1}, versions()).
+
+an_added_package_is_started(Dir) ->
+    _ = write_app(Dir, bt6888_added, []),
+    added(<<"bt6888_added">>),
+    ?assertMatch({ok, _}, sync(Dir)),
+    ?assert(is_running(bt6888_added)),
+    %% One that somebody stopped is left so.
+    ok = application:stop(bt6888_added),
+    ?assertMatch({ok, _}, sync(Dir)),
+    ?assertNot(is_running(bt6888_added)).
+
+an_added_package_that_does_not_start_is_refused(Dir) ->
+    _ = write_app(Dir, bt6888_added, [{applications, [bt6888_no_such_app]}]),
+    added(<<"bt6888_added">>),
+    write_native(Dir, 2),
+    {error, Error} = sync(Dir),
+    ?assertEqual(dependency_load_failed, Error#beamtalk_error.kind),
+    assert_says("bt6888_added", Error),
+    assert_says("bt6888_no_such_app", Error),
+    ?assertEqual({1, 1, 1}, versions()),
+    %% Tried again when it is mended.
+    _ = write_app(Dir, bt6888_added, []),
+    ?assertMatch({ok, #{dependencies := [<<"bt6888_a">>]}}, sync(Dir)),
+    ?assert(is_running(bt6888_added)).
+
+%% The package `bt6888_hex`, version 1, in use as from the workspace's start.
+with_package(Dir) ->
+    added(<<"bt6888_hex">>),
+    true = code:add_pathz(write_package(Dir, 1)),
+    {ok, _} = application:ensure_all_started(bt6888_hex),
+    ?assertEqual(1, ?PACKAGE:version()),
+    ok.
+
+added(Package) ->
+    meck:expect(beamtalk_compiler, dependency_state, fun(_) ->
+        {ok, #{packages := Packages} = State} = answer(true),
+        {ok, State#{packages := [Package | Packages]}}
+    end).
+
+is_running(App) ->
+    lists:keymember(App, 1, application:which_applications()).
+
+%% A process that stays in the package's code of now.
+serve() ->
+    Process = spawn(?PACKAGE, serve, []),
+    _ = version_of(Process),
+    Process.
+
+version_of(Process) ->
+    Process ! {version, self()},
+    receive
+        {Process, Version} -> Version
+    end.
 
 two_syncs_do_not_interleave(Dir) ->
     Test = self(),

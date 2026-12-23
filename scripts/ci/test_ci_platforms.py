@@ -173,7 +173,7 @@ class LinuxRustShards(unittest.TestCase):
         text = JUSTFILE.read_text()
         self.assertRegex(
             text,
-            r'(?m)^test-rust-shard SHARD: pack-rust-tests \(run-test-rust-shard SHARD\) \(test-doctests SHARD\)$',
+            r'(?m)^test-rust-shard SHARD: build-erlang pack-rust-tests \(run-test-rust-shard SHARD\) \(test-doctests SHARD\)$',
         )
         run = text[text.index("\nrun-test-rust-shard SHARD:"):]
         run = run[: run.index("\n\n", 1)]
