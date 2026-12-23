@@ -142,8 +142,9 @@ defines the protocol.
     file_mtimes :: file_mtimes(),
     %% What a project sync has still to compile again.
     stale_uses = [] :: [stale_use()],
-    %% By project: the protocols from before its sync, while that has not finished.
-    protocols_before = #{} :: #{string() => #{term() => protocol_source()}},
+    %% By project, while its sync has not finished: the protocols from before it, and the
+    %% names of those that changed in syncs before it that did not finish.
+    protocols_before = #{} :: #{string() => {#{term() => protocol_source()}, [binary()]}},
     %% ADR 0082 Phase 4: workspace-scoped settings (e.g. `autoflush`).
     %% Keyed by atom; persisted to metadata.json. Treated as opaque so future
     %% settings slot in without a schema migration.
@@ -419,8 +420,9 @@ stale_uses() ->
 
 -doc """
 A sync of `Project` starts. The protocols are remembered as they are now until
-`sync_finished/2`. After a sync that was stopped before that, or that failed, they stay as
-they were before that one: its changes have not reached every class that uses them.
+`sync_finished/2`. What changed in a sync that was stopped before that, or that failed,
+counts as changed in this one too, also when it is undone: it can have reached some of the
+classes that use it, and not others.
 """.
 -spec sync_started(string()) -> ok.
 sync_started(Project) ->
@@ -444,22 +446,25 @@ sync_call(Request, Default) ->
         exit:{noproc, _} -> Default
     end.
 
--spec changed_names(Sources, Sources) -> [binary()] when
+-spec changed_names({Sources, [binary()]}, Sources) -> [binary()] when
     Sources :: #{term() => protocol_source()}.
-changed_names(Same, Same) ->
-    [];
-changed_names(Before, Now) ->
+changed_names({Same, Earlier}, Same) ->
+    Earlier;
+changed_names({Before, Earlier}, Now) ->
     Text = fun(Key, Sources) ->
         case Sources of
             #{Key := #{source := Source}} -> Source;
             #{} -> undefined
         end
     end,
-    lists:usort([
-        Name
-     || {Key, #{name := Name}} <- maps:to_list(Before) ++ maps:to_list(Now),
-        Text(Key, Before) =/= Text(Key, Now)
-    ]).
+    lists:usort(
+        Earlier ++
+            [
+                Name
+             || {Key, #{name := Name}} <- maps:to_list(Before) ++ maps:to_list(Now),
+                Text(Key, Before) =/= Text(Key, Now)
+            ]
+    ).
 
 -doc """
 Get all tracked file mtimes.
@@ -987,11 +992,12 @@ handle_call({replace_protocol_sources, File, ProtocolSources}, _From, State) ->
 handle_call(stale_uses, _From, State) ->
     {reply, State#state.stale_uses, State};
 handle_call({sync_started, Project}, _From, State) ->
-    #state{protocols_before = Before, protocol_sources = Sources} = State,
-    {reply, ok, State#state{protocols_before = maps:merge(#{Project => Sources}, Before)}};
+    #state{protocols_before = Before, protocol_sources = Now} = State,
+    Unfinished = changed_names(maps:get(Project, Before, {Now, []}), Now),
+    {reply, ok, State#state{protocols_before = Before#{Project => {Now, Unfinished}}}};
 handle_call({changed_protocols, Project}, _From, State) ->
     #state{protocols_before = Before, protocol_sources = Now} = State,
-    {reply, changed_names(maps:get(Project, Before, Now), Now), State};
+    {reply, changed_names(maps:get(Project, Before, {Now, []}), Now), State};
 handle_call({sync_finished, Project, Uses}, _From, State) ->
     Before = maps:remove(Project, State#state.protocols_before),
     {reply, ok, State#state{protocols_before = Before, stale_uses = Uses}};

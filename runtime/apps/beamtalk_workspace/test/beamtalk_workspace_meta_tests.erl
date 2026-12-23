@@ -1001,6 +1001,11 @@ protocols_changed_since_an_unfinished_sync_test() ->
     ?assertEqual([], beamtalk_workspace_meta:changed_protocols("b")),
     ok = beamtalk_workspace_meta:sync_finished("b", []),
 
+    %% The change is undone.
+    ok = beamtalk_workspace_meta:sync_started("a"),
+    [] = replace_protocols([Greets("old")]),
+    ?assertEqual([<<"Greets">>, <<"Waves">>], beamtalk_workspace_meta:changed_protocols("a")),
+
     ok = beamtalk_workspace_meta:sync_started("a"),
     ok = beamtalk_workspace_meta:unregister_module('bt@one@greets'),
     ?assertEqual([<<"Greets">>, <<"Waves">>], beamtalk_workspace_meta:changed_protocols("a")),

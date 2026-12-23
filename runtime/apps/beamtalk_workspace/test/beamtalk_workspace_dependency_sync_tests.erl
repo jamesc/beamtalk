@@ -756,7 +756,7 @@ a_stopped_sync_leaves_the_project_to_be_compiled(Dir) ->
 %% the class that uses the protocol is not compiled yet.
 a_stopped_sync_leaves_the_users_of_a_protocol_to_be_compiled(Dir) ->
     ok = with_workspace(Dir),
-    _ = beamtalk_test_boot:ensure_server(beamtalk_workspace_edit_executor),
+    Executor = beamtalk_test_boot:ensure_server(beamtalk_workspace_edit_executor),
     [Greets, User] = [
         filename:join([Dir, "src", Name])
      || Name <- ["bt6964_greets.bt", "bt6964_user.bt"]
@@ -803,7 +803,8 @@ a_stopped_sync_leaves_the_users_of_a_protocol_to_be_compiled(Dir) ->
     after
         ok = file:delete(User),
         file:delete(Greets),
-        sync(Dir)
+        sync(Dir),
+        beamtalk_test_boot:stop_server(Executor)
     end.
 
 compiled() ->
