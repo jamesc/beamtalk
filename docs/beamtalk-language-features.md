@@ -6891,7 +6891,8 @@ answered. When a new class `Foo` is defined later, the kept object stands for th
 and `Foo class` answer. What needs the class raises `class_not_found`: every message sent to it,
 and a message that takes it as an argument and works on it, such as `x isKindOf: Foo`,
 `Bar inheritsFrom: Foo`, `Beamtalk help: Foo`, `supervisor which: Foo` and `[…] on: Foo do: […]`
-(checked before the block runs). A name typed at the REPL prompt is looked up first, so `Foo`
+(checked before the block runs). Two messages take the name as it is, because it can matter after
+the class is gone: `Logger disableDebug: Foo` and `Workspace flush: Foo`. A name typed at the REPL prompt is looked up first, so `Foo`
 alone still raises `class_not_found` there.
 
 A comparison sends nothing to `Foo`: `x class == Foo` answers `false` when no class `Foo` exists,

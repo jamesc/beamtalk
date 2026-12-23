@@ -249,7 +249,8 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   /// Phase 2).
   ///
   /// `filter` is one of:
-  ///   - a Class — flush only entries targeting that class
+  ///   - a Class — flush only entries targeting that class, by its name: a
+  ///     removed or renamed class can have pending entries too
   ///   - a Symbol (e.g. `#'new-class'`) — flush only entries of that kind
   ///   - a Dictionary `#{#file => "path"}` — flush only entries against that
   ///     source file

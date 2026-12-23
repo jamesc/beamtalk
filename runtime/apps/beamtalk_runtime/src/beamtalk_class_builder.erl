@@ -193,7 +193,7 @@ check_sealed_methods(#{name := ClassName, superclass := SuperclassName} = ClassI
 %% A rename that failed leaves the old name held, so the old name is kept; a name renamed
 %% again meanwhile is followed, and a rename of the new name is waited for in turn, all within
 %% the one rename wait (`rename_wait_deadline/0`, one second) taken at the first.
-%% A superclass given as a pid or a class object needs no wait: its name is asked of the
+%% A superclass given as a pid needs no wait: its name is asked of the
 %% class process (`resolve_superclass_name/1`), which answers after its rename handler.
 %% Past the deadline the define is refused, and nothing changed.
 -spec superclass_after_rename(term(), integer() | no_deadline) ->
@@ -225,8 +225,17 @@ superclass_after_rename(Name, Deadline0) when is_atom(Name), Name =/= nil ->
             end
     end;
 superclass_after_rename(ClassObj, Deadline) when ?IS_CLASS_OBJECT(ClassObj) ->
-    %% A class object is its name: from here on the superclass is named, as an atom names it.
-    superclass_after_rename(beamtalk_class_object:name(ClassObj), Deadline);
+    %% From here on the superclass is named, as an atom names it. A name may come before its
+    %% class (modules load in any order); a class object stands for a class that is there.
+    case superclass_after_rename(beamtalk_class_object:name(ClassObj), Deadline) of
+        {ok, Name} ->
+            case beamtalk_class_registry:whereis_class(Name) of
+                undefined -> {error, no_superclass_error(Name)};
+                _Pid -> {ok, Name}
+            end;
+        {error, _} = Error ->
+            Error
+    end;
 superclass_after_rename(Ref, _Deadline) ->
     {ok, Ref}.
 
@@ -260,9 +269,9 @@ superclass_after_rename(Ref, _Deadline) ->
 %% run wholly before or after the registration, and the check
 %% that the superclass found by `register/1` is still registered under its name
 %% is atomic with the install. If it is not, the registration is refused as
-%% `class_not_found` and nothing is installed. A superclass that was not
-%% registered at all when `register/1` ran stays allowed, as before (name
-%% resolution fails later). A superclass restarted under the same name is
+%% `class_not_found` and nothing is installed. A superclass given by its bare
+%% name that was not registered at all when `register/1` ran stays allowed, as
+%% before (name resolution fails later); given as a class object it is refused. A superclass restarted under the same name is
 %% still registered, so it is accepted. The registration is one edit of the
 %% single writer, so a rename, removal or edit of the class or its superclass
 %% runs before or after it, never between the check and the install (BT-5850),
@@ -311,6 +320,11 @@ superclass_moved(#{superclass := SuperclassName}, _SuperclassPid) ->
         undefined -> {true, SuperclassName};
         _Registered -> false
     end.
+
+%% The superclass given is a class object, and no class has its name.
+-spec no_superclass_error(atom()) -> #beamtalk_error{}.
+no_superclass_error(SuperclassName) ->
+    beamtalk_class_dispatch_recovery:no_class_error(SuperclassName, 'superclass:').
 
 -spec superclass_gone_error(atom()) -> #beamtalk_error{}.
 superclass_gone_error(SuperclassName) ->
