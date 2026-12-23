@@ -1462,7 +1462,8 @@ defmodule BtAttach.Workspace do
   `ClassLoaded`, so any source change reaches the subscriber. On that signal the
   cockpit refreshes its open editor/browser windows and the browser class list,
   rather than each action manually re-pulling — this also covers multi-session
-  and external-edit freshness. The bus prunes the subscription on dist
+  and external-edit freshness. The stream also carries `:ChangeLogChanged`: read
+  the ChangeLog again (BT-6951). The bus prunes the subscription on dist
   disconnect; the LiveView re-subscribes on its next (re)mount.
   """
   def subscribe_classes(pid) when is_pid(pid) do

@@ -335,6 +335,9 @@ do_register(ClassName, ClassInfo) ->
             %% already structured (it names the module and says to recompile);
             %% do not bury it in an internal_error.
             {error, Refused};
+        {error, #beamtalk_error{kind = resource_error} = Refused} ->
+            %% The node has no room for a process the load needs (BT-6956): says so itself.
+            {error, Refused};
         {error, Reason} ->
             ?LOG_WARNING("ClassBuilder register failed", #{
                 class => ClassName,
