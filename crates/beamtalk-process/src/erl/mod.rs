@@ -156,6 +156,8 @@ impl ErlCommand {
     ) -> Self {
         // On Windows, `-detached` does not work reliably from a Rust spawn;
         // `CREATE_NO_WINDOW` below keeps a console from popping up instead.
+        // `-noshell` comes last: `-detached` alone leaves a node whose first
+        // read of stdin ends its `user` process (BT-7008).
         let mut cmd = Command::new(erl_program(env));
         #[cfg(not(windows))]
         cmd.arg("-detached");
@@ -201,9 +203,9 @@ impl ErlCommand {
         for var in ["USERPROFILE", "SystemRoot", "COMSPEC", "PATHEXT", "APPDATA"] {
             forward_var(&mut cmd, env, var);
         }
-        cmd.stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+        // An actor of the project may read stdin (BT-7008).
+        null_stdin(&mut cmd);
+        cmd.stdout(Stdio::null()).stderr(Stdio::null());
         detach(&mut cmd);
         Self { cmd }
     }
@@ -653,6 +655,8 @@ mod tests {
             "COMSPEC",
             "PATHEXT",
             "APPDATA",
+            // Windows only.
+            STDIN_REDIRECTED_ENV,
         ];
         for (name, _) in cmd.get_envs() {
             let name = name.to_string_lossy();
@@ -660,6 +664,21 @@ mod tests {
                 allowed.contains(&name.as_ref()),
                 "unexpected variable {name}"
             );
+        }
+    }
+
+    #[test]
+    fn a_detached_node_knows_that_its_stdin_is_the_null_device() {
+        let env = test_env().with(STDIN_REDIRECTED_ENV, "0");
+        let cmd = ErlCommand::detached_workspace_node(&env, None, Some(&|_| false)).into_command();
+        if cfg!(windows) {
+            assert_eq!(
+                env_of(&cmd, STDIN_REDIRECTED_ENV),
+                Some(Some("1".to_string()))
+            );
+        } else {
+            let args: Vec<_> = cmd.get_args().collect();
+            assert_eq!(args[..2], ["-detached", "-noshell"]);
         }
     }
 

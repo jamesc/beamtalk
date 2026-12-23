@@ -113,7 +113,8 @@ mod tests {
 
     /// A process that runs until it is killed or its stdin closes.
     fn running_child() -> Child {
-        let program = if cfg!(windows) { "more" } else { "cat" };
+        // `Command` looks for `more.exe` when the name has no extension.
+        let program = if cfg!(windows) { "more.com" } else { "cat" };
         Command::new(program)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())

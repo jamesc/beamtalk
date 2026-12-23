@@ -32,6 +32,7 @@ Phase 2 coverage:
 
 %% OTP supervisor callback + worker/child start functions.
 -export([init/1, start_worker/1, start_actor_worker/2, start_named_worker/2, start_child_sup/1]).
+-export([start_proc_worker/0, start_proc_worker_with_child/1]).
 
 %%====================================================================
 %% Supervisor callback / worker start functions
@@ -58,6 +59,18 @@ start_actor_worker(ParentPid, ClassName) ->
         idle()
     end),
     {ok, Pid}.
+
+%% Worker started as OTP starts one: `proc_lib` records its ancestors.
+start_proc_worker() ->
+    {ok, proc_lib:spawn_link(fun idle/0)}.
+
+%% The same, with a process of its own that no supervisor knows.
+start_proc_worker_with_child(ParentPid) ->
+    {ok,
+        proc_lib:spawn_link(fun() ->
+            ParentPid ! {started_child, proc_lib:spawn(fun idle/0)},
+            idle()
+        end)}.
 
 %% Start a nested (foreign OTP) supervisor with one plain worker child, so a
 %% parent supervisor can carry a supervisor child for the nested test.
@@ -656,6 +669,61 @@ node_field_accessors_test() ->
         #{maxRestarts => 10, window => 60}, beamtalk_process_navigation:restartIntensity(Node)
     ),
     ?assertEqual(true, beamtalk_process_navigation:truncated(Node)).
+
+%%====================================================================
+%% Tests: supervision/1
+%%====================================================================
+
+%% Whether a supervisor starts a child again depends on how it was told to hold
+%% it, for a fixed child and for one of a pool (which has no id).
+supervision_says_whether_it_starts_again_test() ->
+    lists:foreach(
+        fun({Strategy, Restart, Expected}) ->
+            Spec = (worker_spec(w1, start_proc_worker, []))#{restart => Restart},
+            {ok, Sup} = supervisor:start_link(
+                ?MODULE, {#{strategy => Strategy, intensity => 1, period => 5}, [Spec]}
+            ),
+            _ = [{ok, _} = supervisor:start_child(Sup, []) || Strategy =:= simple_one_for_one],
+            [{_, Pid, _, _}] = supervisor:which_children(Sup),
+            try
+                ?assertEqual(
+                    #{
+                        <<"registeredName">> => null,
+                        <<"supervisor">> => <<"process">>,
+                        <<"startsAgain">> => Expected
+                    },
+                    beamtalk_process_navigation:supervision(Pid)
+                )
+            after
+                gen_server:stop(Sup)
+            end
+        end,
+        [
+            {Strategy, Restart, Expected}
+         || Strategy <- [one_for_one, simple_one_for_one],
+            {Restart, Expected} <- [{permanent, true}, {transient, true}, {temporary, false}]
+        ]
+    ).
+
+%% A process started from a supervised one is not itself held by the supervisor.
+supervision_of_a_process_no_supervisor_holds_test() ->
+    Self = self(),
+    {ok, Sup} = supervisor:start_link(
+        ?MODULE,
+        {#{strategy => one_for_one, intensity => 1, period => 5}, [
+            worker_spec(w1, start_proc_worker_with_child, [Self])
+        ]}
+    ),
+    ?awaitMessage({started_child, Child}, 1000),
+    try
+        ?assertMatch(
+            #{<<"supervisor">> := null, <<"startsAgain">> := false},
+            beamtalk_process_navigation:supervision(Child)
+        )
+    after
+        exit(Child, kill),
+        gen_server:stop(Sup)
+    end.
 
 %%====================================================================
 %% Tests: child_handles/1 — Inspector supervisor-aware inspection

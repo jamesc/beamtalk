@@ -361,6 +361,26 @@ defmodule BtAttachWeb.WorkspaceTestsPaneTest do
       assert Process.alive?(view.pid)
     end
 
+    test "a class loaded later is listed without a refresh", %{conn: conn} do
+      {:ok, view, _html} = live(owner_conn(conn), "/")
+      render_click(view, "dock_tab", %{"tab" => "tests"})
+      assert render_async(view, 2_000) =~ "StubDemoTest"
+
+      StubWorkspaceClient.set_test_classes({:ok, [%{"class" => "LateTest", "selectors" => []}]})
+      send(view.pid, {:beamtalk_announcement, make_ref(), :ClassLoaded, :handler, %{}})
+      # The refresh that `ClassLoaded` schedules, here without its delay.
+      send(view.pid, :do_source_refresh)
+      assert render_async(view, 2_000) =~ "LateTest"
+    end
+
+    test "a class loaded before the tab was opened discovers nothing", %{conn: conn} do
+      {:ok, view, _html} = live(owner_conn(conn), "/")
+      _ = render_async(view, 2_000)
+      send(view.pid, :do_source_refresh)
+      _ = render_async(view, 2_000)
+      refute {:list_tests} in StubWorkspaceClient.calls()
+    end
+
     test "shows a discovering state, not the empty state, until discovery resolves",
          %{conn: conn} do
       {:ok, view, _html} = live(owner_conn(conn), "/")

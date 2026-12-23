@@ -54,6 +54,15 @@ defmodule BtAttachWeb.WorkspaceDiffParseTest do
     assert hunk.content == "@@ -1,3 +1,4 @@ Foo class >> bar"
   end
 
+  test "a changed line that looks like a file header is a changed line" do
+    file = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n--- old\n+++ new\n"
+    parsed = WorkspaceLive.parse_diff(file <> file)
+
+    kinds = [:meta, :meta, :meta, :hunk, :remove, :add]
+    assert Enum.map(parsed, & &1.kind) == kinds ++ kinds
+    assert Enum.map(Enum.slice(parsed, 4, 2), & &1.content) == ["-- old", "++ new"]
+  end
+
   test "preserves leading whitespace in content (only the marker is stripped)" do
     # A real method diff line: marker, then the source's own indentation.
     diff = "+    parseEtfBinary: bin offset: off size: sz acc: acc =>"

@@ -232,6 +232,16 @@ impl TypeChecker {
             return;
         };
         let name = selector.name();
+        if let [argument] = arguments.as_slice()
+            && crate::semantic_analysis::validators::number_may_run_user_operator(
+                receiver,
+                &name,
+                argument,
+                &self.type_map,
+            )
+        {
+            return;
+        }
         if !cascade_drops_update(hierarchy, &receiver_ty, &name) {
             return;
         }

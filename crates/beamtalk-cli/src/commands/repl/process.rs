@@ -150,9 +150,9 @@ pub(crate) fn start_beam_node(
         .arg("logger")
         .arg(repl_startup::KERNEL_LOGGER_STDERR)
         .current_dir(spawn_dir.cwd())
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    beamtalk_process::erl::null_stdin(&mut cmd);
 
     // Tell the compiler app where to find the compiler port binary and this command.
     // In installed mode, they live next to the beamtalk binary in bin/.

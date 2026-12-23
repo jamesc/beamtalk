@@ -73,6 +73,15 @@
           {label}
         </button>
       </div>
+      <button
+        :if={@role == :owner and @attached}
+        type="button"
+        class="link pad"
+        phx-click="structure"
+        phx-value-what="new-class"
+      >
+        New class
+      </button>
       <p :if={@rows_error} class="trouble" role="alert">{@rows_error}</p>
       <div
         :for={group <- Code.groups(@rows, @class_filter, @class_order, @open_groups)}
@@ -147,6 +156,11 @@
       <div class="in">
         <p :if={not @attached and not @lost and @attach_error == nil} class="mute">Connecting…</p>
 
+        <div :if={@view == :code and match?(%{kind: :new_class}, @form)} class="open new">
+          <h2>New class</h2>
+          <.structure_form form={@form} error={Structure.error(@structure_error, :form)} />
+        </div>
+
         <%!-- ── Code: a class ─────────────────────────────────────────── --%>
         <section
           :if={@view == :code and @page == nil and @uses == nil and @attached}
@@ -194,7 +208,35 @@
                 do: "Standard library",
                 else: @page.package || "Dependency"}
             </span>
+            <span :if={@role == :owner and @page.origin == "project"} class="end">
+              <button
+                type="button"
+                class="link"
+                phx-click="structure"
+                phx-value-what="rename-class"
+              >
+                Rename
+              </button>
+              <button
+                type="button"
+                class="link"
+                phx-click="remove"
+                phx-value-what="class"
+                phx-value-class={@page.name}
+                phx-disable-with="Removing…"
+                data-confirm={"Remove the class #{@page.name}? It is gone from the running system at once, and its running objects are stopped. Its file stays until you delete it under Changes."}
+              >
+                Remove
+              </button>
+            </span>
           </div>
+          <div :if={match?(%{kind: :rename_class}, @form)} class="open">
+            <.structure_form form={@form} error={Structure.error(@structure_error, :form)} />
+          </div>
+          <.trouble :if={why = Structure.error(@structure_error, :class)}>{why}</.trouble>
+          <p :if={Code.note(@edit_note, @page)} class="amber" role="status">
+            {Code.note(@edit_note, @page)}
+          </p>
           <div :if={@page.doc} class="doc">{@page.doc}</div>
           <details class="def">
             <summary>Definition</summary>
@@ -299,6 +341,9 @@
                 running={Code.running_instead(assigns)}
                 draft={Code.draft?(@drafts, @method)}
                 owner={@role == :owner}
+                form={if match?(%{kind: :rename_method}, @form), do: @form}
+                structure_error={@structure_error}
+                ours={@page.origin == "project"}
               />
             </div>
           </div>
@@ -406,7 +451,26 @@
               {@object.class}
             </.link>
             <span :if={@object.class == nil} class="mute">{@object.what}</span>
+            <button
+              :if={@object.actor and @role == :owner}
+              type="button"
+              class="link end"
+              phx-click="ask_stop_object"
+            >
+              Stop it…
+            </button>
           </div>
+          <.ask
+            :if={@stopping}
+            id="ask-stop"
+            title={"Stop #{@object.name}?"}
+            yes="Stop it"
+            doing="Stopping…"
+            click="stop_object"
+            keep="keep_object"
+          >
+            <p>{@stopping}</p>
+          </.ask>
           <p :if={@object.printed} class="printed mono">{@object.printed}</p>
           <div :if={@object.rows != []} class="rows">
             <div :for={row <- @object.rows} class="slot">
@@ -588,17 +652,63 @@
             <p class="mute">
               <span :if={@git.branch}>Branch <span class="mono">{@git.branch}</span>. </span>Tick what goes into the next commit.
             </p>
-            <label :for={file <- @git.files} class="file">
-              <input
-                type="checkbox"
-                checked={file.in}
-                disabled={@role != :owner}
-                phx-click="toggle_file"
-                phx-value-path={file.path}
-              />
-              <span class="mono">{file.path}</span>
-              <span :if={file.more} class="amber small">Changed again since you ticked it</span>
-            </label>
+            <div :for={file <- @git.files}>
+              <div class="line">
+                <label class="file">
+                  <input
+                    type="checkbox"
+                    checked={file.in}
+                    disabled={@role != :owner}
+                    phx-click="toggle_file"
+                    phx-value-path={file.path}
+                  />
+                  <span class="mono">{file.path}</span>
+                  <span :if={file.more} class="amber small">Changed again since you ticked it</span>
+                </label>
+                <button
+                  type="button"
+                  class="link"
+                  phx-click="show_file"
+                  phx-value-path={file.path}
+                  aria-expanded={to_string(@file[:path] == file.path)}
+                >
+                  What changed<span class="sr"> in {file.path}</span>
+                </button>
+                <button
+                  :if={file.discard and @role == :owner}
+                  type="button"
+                  class="link"
+                  phx-click="ask_discard_file"
+                  phx-value-path={file.path}
+                >
+                  Discard…<span class="sr"> what changed in {file.path}</span>
+                </button>
+              </div>
+              <.ask
+                :if={@discarding[:path] == file.path}
+                id="ask-discard"
+                title={"Throw away what changed in #{file.path} since #{if file.more, do: "you ticked it", else: "the last commit"}?"}
+                yes="Throw it away"
+                doing="Throwing away…"
+                click="discard_file"
+                keep="keep_file"
+              >
+                <p :if={@discarding.note} class="amber">{@discarding.note}</p>
+                <.diff lines={@discarding.lines} label={"What would be lost in #{file.path}"} />
+                <p>It cannot be brought back. The file is then loaded again.</p>
+              </.ask>
+              <div :if={@file[:path] == file.path} class="shown">
+                <.trouble :if={@file.error}>{@file.error}</.trouble>
+                <p :if={@file.parts == [] and @file.error == nil} class="mute small">
+                  Nothing to compare: it is new, or not text.
+                </p>
+                <%= for part <- @file.parts do %>
+                  <p :if={file.more} class="mute small">{part.title}</p>
+                  <.diff lines={part.lines} label={"What changed in #{file.path}"} />
+                <% end %>
+                <p :if={@file.cut} class="amber small">It is too long to show whole.</p>
+              </div>
+            </div>
             <p :if={@git.cut} class="mute">There are more files; the list is cut.</p>
             <form :if={@role == :owner} phx-submit="commit" class="line" id="commit-form">
               <label class="sr" for="commit-in">What changed</label>
@@ -615,6 +725,24 @@
           </div>
           <.trouble :if={@commit_error}>{@commit_error}</.trouble>
           <p :if={@committed} role="status" class="good">{@committed}</p>
+          <div :if={match?(%{files: _}, @git)} class="block">
+            <button
+              type="button"
+              class="fold name"
+              phx-click="commits"
+              aria-expanded={to_string(@commits != nil)}
+            >
+              <.chevron />Commits before this
+            </button>
+            <.trouble :if={@commits[:error]}>{@commits.error}</.trouble>
+            <p :if={match?(%{rows: [], error: nil}, @commits)} class="mute">None yet.</p>
+            <div :if={@commits} class="rows">
+              <div :for={commit <- @commits.rows} class="slot">
+                <span class="mono mute">{commit.short_sha}</span>
+                <span>{commit.subject} <span class="mute small">{commit.author}</span></span>
+              </div>
+            </div>
+          </div>
           <p :if={match?({:none, _}, @git)} class="mute small block">
             No commit from here: {elem(@git, 1)}
           </p>

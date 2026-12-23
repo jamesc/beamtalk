@@ -213,6 +213,15 @@ s3 size         // => 3
 
 ```
 
+A Set promises no order, so sort when you need one:
+
+```beamtalk
+s asList sort  // => #(1, 2, 3)
+```
+
+`add:` copies the Set. Build a large one in one go, with `Set withAll:` or
+`asSet`, not by adding one element at a time.
+
 ## Converting between collection types
 
 List to Set (removes duplicates):

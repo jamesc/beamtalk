@@ -225,6 +225,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
         "  testFails =>\n    self assert: 1 equals: 2"
     )
     |> click("button[value='do_it']")
+    |> assert_has(".eval-status", text: "evaluated")
     # Open the Tests dock tab and refresh discovery so the catalogue reflects the
     # just-installed class (discovery is the live `list-tests` op).
     |> click("button[phx-value-tab='tests']")
