@@ -409,12 +409,14 @@ fn a_keyword_method_compiles_with_its_header_and_names_it_when_missing() {
 
 #[test]
 fn a_broken_keyword_definition_keeps_its_own_error() {
-    for source in [
-        "withdraw: amount => self.value :=",
-        "withdraw: amount self.value",
-        "sealed withdraw: => self.value",
+    for (source, selector) in [
+        ("withdraw: amount => self.value :=", "withdraw:"),
+        ("withdraw: amount self.value", "withdraw:"),
+        ("sealed withdraw: => self.value", "withdraw:"),
+        ("-> other self.value", "->"),
+        (">> other self.value", ">>"),
     ] {
-        let r = compile_method_with_selector(source, Some("withdraw:"));
+        let r = compile_method_with_selector(source, Some(selector));
         assert_eq!(response_status(&r).as_deref(), Some("error"), "{r:?}");
         let text = diagnostic_messages(&r).join("\n");
         assert!(!text.contains("header included"), "{source}: {text}");

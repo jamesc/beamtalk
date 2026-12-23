@@ -126,6 +126,17 @@ expression_info_defaults_when_absent_test() ->
         })
     ).
 
+%% BT-6902: a keyword method without its header has no complete definition.
+complete_method_source_missing_header_test() ->
+    Port = beamtalk_compiler_port:open(),
+    try
+        {error, missing_header, Message} =
+            beamtalk_compiler_port:complete_method_source(Port, <<"self foo">>, <<"at:put:">>),
+        ?assertNotEqual(nomatch, binary:match(Message, <<"at: arg1 put: arg2 => ...">>))
+    after
+        beamtalk_compiler_port:close(Port)
+    end.
+
 complete_method_source_test() ->
     with_port(fun(Port) ->
         ?assertEqual(

@@ -1273,7 +1273,8 @@ do_compile_method(ClassNameBin, SelectorBin, Source, Intent, Author, AuthorKind,
             %% collector this is a no-op.
             lists:foreach(
                 fun(W) ->
-                    beamtalk_refactor_support:note_changelog_result({warning, warning_text(W)})
+                    Text = beamtalk_repl_protocol:warning_text(W),
+                    beamtalk_refactor_support:note_changelog_result({warning, Text})
                 end,
                 Warnings
             ),
@@ -1281,10 +1282,6 @@ do_compile_method(ClassNameBin, SelectorBin, Source, Intent, Author, AuthorKind,
         {error, Reason, _Output, _W, _S} ->
             {error, Reason}
     end.
-
--spec warning_text(beamtalk_repl_protocol:warning()) -> binary().
-warning_text(#{message := Message}) -> Message;
-warning_text(Message) when is_binary(Message) -> Message.
 
 %% `{ok, Module}' when `ClassNameBin' names a loaded built-in (stdlib) class,
 %% `none' otherwise (`beamtalk_class_registry:is_builtin_module/1', asked for the

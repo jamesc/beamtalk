@@ -114,6 +114,9 @@ fn starts_with_header(source: &str, selector: &str) -> bool {
         })
         .is_some_and(|kind| match kind {
             TokenKind::Keyword(part) | TokenKind::BinarySelector(part) => part == first_part,
+            // Binary selectors with token kinds of their own.
+            TokenKind::Arrow => first_part == "->",
+            TokenKind::GtGt => first_part == ">>",
             _ => false,
         })
 }

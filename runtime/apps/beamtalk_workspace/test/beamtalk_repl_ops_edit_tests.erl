@@ -280,6 +280,11 @@ save_method_refuses_stale_protocol_edit() ->
         {error, #beamtalk_error{kind = stale_edit}},
         save_from(Name, <<"greet">>, Greet($2), Read)
     ),
+    %% BT-6902: a protocol's keyword method without its header says what to send.
+    {error, #beamtalk_error{message = {beamtalk_string, NoHeader}}} = request(<<"save-method">>, #{
+        <<"class">> => Name, <<"selector">> => <<"at:put:">>, <<"source">> => <<"self foo">>
+    }),
+    ?assertNotEqual(nomatch, binary:match(NoHeader, <<"at: arg1 put: arg2 => ...">>)),
     %% A new one, by two editors at once.
     New = <<"editOpsProvided">>,
     ?assertEqual(<<"none">>, version(Name, <<"instance">>, New)),
@@ -420,6 +425,8 @@ single_method_edits_report_assertion_comment() ->
         <<"source">> => <<"testA => 1 // => 1">>
     }),
     ?assert(lists:any(fun is_assertion_comment_warning/1, Saved)),
+    %% The hint, which says what to write instead, comes with it.
+    ?assert(lists:any(fun(W) -> binary:match(W, <<"self assert:">>) =/= nomatch end, Saved)),
     {ok, _, _, Typed, _} = beamtalk_repl_eval:do_eval(
         "EditOpsNoteTest >> testB => 2 // => 2", State
     ),
