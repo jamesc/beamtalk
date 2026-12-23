@@ -140,7 +140,9 @@ defmodule BtAttachWeb.Live.Next.Structure do
            RequestContext.build(socket)
          ) do
       {:ok, warnings} ->
-        done(socket, {name, nil, nil}, ["#{class} is now #{name}." | warnings])
+        socket
+        |> Code.rename_drafts(class, name)
+        |> done({name, nil, nil}, ["#{class} is now #{name}." | warnings])
 
       other ->
         refused(socket, Code.error_text(other))
@@ -162,7 +164,12 @@ defmodule BtAttachWeb.Live.Next.Structure do
 
     case Facade.dispatch(:rename_method, params, RequestContext.build(socket)) do
       {:ok, warnings} ->
-        text = ["#{selector} is now #{name}.", left_behind(socket, selector) | warnings]
+        text = [
+          "#{selector} is now #{name}.",
+          left_behind(socket, selector),
+          typed_before(socket, form) | warnings
+        ]
+
         done(socket, {class, side, name}, text)
 
       other ->
@@ -178,6 +185,12 @@ defmodule BtAttachWeb.Live.Next.Structure do
       1 -> "1 method still sends #{selector}."
       n -> "#{n} methods still send #{selector}."
     end
+  end
+
+  # Its first line has the old name, so it cannot just go on under the new one.
+  defp typed_before(socket, form) do
+    if Code.draft?(socket.assigns.drafts, form),
+      do: "What you typed for #{form.selector} and did not accept is kept under Changes."
   end
 
   @doc """

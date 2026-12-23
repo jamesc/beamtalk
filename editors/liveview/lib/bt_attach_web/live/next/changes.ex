@@ -231,6 +231,10 @@ defmodule BtAttachWeb.Live.Next.Changes do
   def say(socket, text),
     do: assign(socket, saved: nil, save_error: nil, undone: text, left: [], committed: nil)
 
+  @doc "Drop what was said about the last thing done, once another view is shown."
+  def leave(%{assigns: %{view: :changes}} = socket), do: socket
+  def leave(socket), do: assign(socket, saved: nil, undone: nil, left: [], committed: nil)
+
   # ── Undoing ─────────────────────────────────────────────────────────────────
 
   @doc """
