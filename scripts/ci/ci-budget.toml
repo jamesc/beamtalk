@@ -132,8 +132,8 @@ timeout = "generous"
 budget = 3
 timeout = "generous"
 
-[jobs.check-exec-windows] # p90 0.5
-budget = 2
+[jobs.check-exec-windows] # PROVISIONAL: the whole workspace since 2026-12-23 (was p90 0.5 for two crates)
+budget = 4
 timeout = "generous"
 
 [jobs.docs-checks]        # p90 0.2

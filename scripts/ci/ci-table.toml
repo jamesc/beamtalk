@@ -311,10 +311,7 @@ patterns = [
 [gate.exec]
 scope = "ci"
 patterns = [
-  "crates/beamtalk-exec/*",
-  "crates/beamtalk-etf/*",
-  "crates/beamtalk-process/*",
-  "crates/beamtalk-build/*",
+  "crates/*",
   "Cargo.toml",
   "Cargo.lock",
   "rust-toolchain.toml",

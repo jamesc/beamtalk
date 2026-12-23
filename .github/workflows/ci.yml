@@ -137,8 +137,8 @@ jobs:
       # Rust/Cargo sources, the recipes or workflows that build them changed:
       # check-release-build runs.
       rust: ${{ steps.filter.outputs.rust }}
-      # beamtalk-exec (or the manifests it builds from) changed:
-      # check-exec-windows cross-checks it for Windows (BT-5057).
+      # A crate (or the manifests it builds from) changed: check-exec-windows
+      # type-checks the workspace for Windows (BT-5057).
       exec: ${{ steps.filter.outputs.exec }}
       # Code whose behaviour depends on the operating system, or its tests:
       # test-macos-os runs (BT-6871). Never true on a push to main: the pull
@@ -694,11 +694,15 @@ jobs:
       - name: Check release build (warnings denied, no test-only code)
         run: just check-release-build
 
-  # ─── beamtalk-exec compiles for Windows (BT-5057) ──────────────────────
-  # `cargo check` needs no linker, and beamtalk-exec's dependencies are pure
-  # Rust, so a Linux runner type-checks the Windows cfg half (lib and tests)
-  # in about a minute. A missing `#[cfg(unix)]`-gated import broke Windows
-  # on main once (#5530) because only the opt-in platform job built it.
+  # ─── The Rust workspace compiles for Windows (BT-5057) ─────────────────
+  # `cargo check` needs no linker, so a Linux runner type-checks the Windows cfg
+  # half of every crate, tests included. It builds nothing that runs: the Windows
+  # tests are ci-platforms.yml's (opt-in) and the nightly's. An import gated on the
+  # wrong platform broke Windows on main twice because only those built it: #5530
+  # (beamtalk-exec) and #7104 (the beamtalk-cli tests, which this job did not check
+  # then). The job keeps its first name, which the CI table, the budget and the cache
+  # rule use. The target is `-gnu`, not the `-msvc` the release builds: `psm` compiles
+  # assembler in its build script, and mingw is the compiler a Linux runner can have.
   check-exec-windows:
     needs: changes
     if: needs.changes.outputs.exec == 'true'
@@ -719,12 +723,17 @@ jobs:
       # rust-toolchain.toml pins the channel cargo actually uses, so the target
       # goes on that toolchain.
       - name: Add the Windows target
-        run: rustup target add x86_64-pc-windows-msvc
+        run: rustup target add x86_64-pc-windows-gnu
 
-      - name: Check beamtalk-exec and beamtalk-process for Windows (warnings denied)
+      - name: Install the mingw C compiler (psm's build script)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends gcc-mingw-w64-x86-64
+
+      - name: Check the workspace for Windows, tests included (warnings denied)
         env:
           RUSTFLAGS: -D warnings
-        run: cargo check --target x86_64-pc-windows-msvc -p beamtalk-exec -p beamtalk-process --all-targets
+        run: cargo check --target x86_64-pc-windows-gnu --workspace --all-targets
 
   # ─── core-diff snapshot-only vs full equivalence (BT-3934) ────────────
   # `core-diff`'s snapshot-only mode (BT-3887) is only sound if it leaves
