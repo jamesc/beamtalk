@@ -7,8 +7,8 @@
 
 -moduledoc """
 Shared leaf helpers for the flush modules: conflict-map and error builders,
-staging-file I/O (`write_tmp/2`, `cleanup_tmps/1`) and the `#prepared{}`
-accessors (`seq/1`, `span_start/1`). Moved verbatim out of
+staging-file I/O (`stage/4`, `cleanup_tmps/1`) and the `#prepared{}`
+accessor (`seq/1`). Moved verbatim out of
 `beamtalk_workspace_flush` so `..._flush_sites` and `..._flush_rename` can use
 them without calling back up into the orchestrator.
 """.
@@ -19,30 +19,86 @@ them without calling back up into the orchestrator.
 
 -export([
     cleanup_tmps/1,
+    compiler_error/3,
     conflict_map/4,
     prev_source_error/2,
     seq/1,
     source_body_error/2,
-    span_start/1,
-    wrap_io_error/2,
-    write_tmp/2
+    stage/4,
+    wrap_io_error/2
 ]).
 
 %%% ----------------------------------------------------------------------------
 %%% Helpers
 %%% ----------------------------------------------------------------------------
 
-%% Phase A staging write. The temp name is unique per call
-%% (`beamtalk_workspace_file:write_temp/2`), not a fixed `<file>.tmp`: flush
-%% runs in its caller's process (an autoflush after a live patch, or a manual
-%% `Workspace flush` from another session), so two flushes can stage the same
-%% file at once, and with a shared temp name one could rename the other's
-%% half-written body into place.
--spec write_tmp(string(), binary()) -> {ok, string()} | {error, term()}.
-write_tmp(AbsPath, Body) ->
-    _ = filelib:ensure_dir(AbsPath),
-    %% BT-5409: tracked, so a workspace stopped before the commit deletes it.
-    beamtalk_workspace_staging:stage(AbsPath, Body).
+-doc """
+Phase A staging write: put `New`, the text `File` is to have, into a temp file.
+`Old` is the text it replaces, or `none` for a new file.
+
+This is the one place a flush writes Beamtalk source, so it is also where a flush
+makes sure that it does not break a file: when `New` has syntax errors and `Old`
+had none, nothing is written and the answer is a `result_does_not_parse` conflict
+(BT-6940). A file that was already broken is the user's to repair; an edit that
+fits it is still written.
+
+The temp name is unique per call (`beamtalk_workspace_file:write_temp/2`), not a
+fixed `<file>.tmp`: flush runs in its caller's process (an autoflush after a live
+patch, or a manual `Workspace flush` from another session), so two flushes can stage
+the same file at once, and with a shared temp name one could rename the other's
+half-written body into place.
+""".
+-spec stage(binary(), binary() | none, binary(), [term()]) ->
+    {ok, string()} | {conflict, map()} | {error, #beamtalk_error{}}.
+stage(File, Old, New, Entries) ->
+    case new_syntax_errors(Old, New) of
+        {ok, []} ->
+            AbsPath = beamtalk_native_text:to_native(File),
+            _ = filelib:ensure_dir(AbsPath),
+            %% BT-5409: tracked, so a workspace stopped before the commit deletes it.
+            case beamtalk_workspace_staging:stage(AbsPath, New) of
+                {ok, Tmp} -> {ok, Tmp};
+                {error, _} = Err -> wrap_io_error(Err, File)
+            end;
+        {ok, [First | _]} ->
+            {conflict,
+                conflict_map(File, <<"result_does_not_parse">>, Entries, <<
+                    "The file would no longer compile with these edits, so it was left as "
+                    "it is (",
+                    First/binary,
+                    "). Edit the file by hand, or undo the edits"
+                >>)};
+        {error, Reason, Message} ->
+            {error, compiler_error(File, Reason, Message)}
+    end.
+
+%% The syntax errors of `New`, or none if `Old` had some already.
+-spec new_syntax_errors(binary() | none, binary()) ->
+    {ok, [binary()]} | {error, atom(), binary()}.
+new_syntax_errors(Old, New) ->
+    case beamtalk_compiler:parse_errors(New) of
+        {ok, [_ | _] = Errors} when is_binary(Old) ->
+            case beamtalk_compiler:parse_errors(Old) of
+                {ok, []} -> {ok, Errors};
+                {ok, _} -> {ok, []};
+                {error, _, _} = Err -> Err
+            end;
+        Result ->
+            Result
+    end.
+
+-doc "The compiler could not be asked about the text of `File`, so nothing is written.".
+-spec compiler_error(binary() | undefined, atom(), binary()) -> #beamtalk_error{}.
+compiler_error(File, Reason, Message) ->
+    Err0 = beamtalk_error:new(flush_io_error, 'Workspace'),
+    Err1 = beamtalk_error:with_selector(Err0, 'flush'),
+    Err2 = beamtalk_error:with_message(
+        Err1,
+        iolist_to_binary([
+            <<"Could not check the new text of ">>, file_label(File), <<": ">>, Message
+        ])
+    ),
+    beamtalk_error:with_details(Err2, #{reason => Reason}).
 
 %% Undo Phase A staging for every not-yet-committed `Prepared` record, so an
 %% aborted flush (Phase A conflict on another file, or a Phase B failure
@@ -84,13 +140,6 @@ cleanup_one(#prepared{op = move, tmp = Tmp}) ->
 %% happened this round, nothing to undo.
 cleanup_one(#prepared{op = move_noop}) ->
     ok.
-
--spec span_start(term()) -> integer().
-span_start(E) ->
-    case beamtalk_workspace_changelog:entry_span(E) of
-        #{start := S} -> S;
-        undefined -> -1
-    end.
 
 -spec seq(term()) -> non_neg_integer().
 seq(E) ->

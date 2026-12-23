@@ -22,10 +22,34 @@ no new port round-trip.
 """.
 
 -export([
+    insert_method/3,
     strip_trailing_newlines/1,
     ensure_trailing_newline/1,
     leading_ws/1
 ]).
+
+-doc """
+Put the text of a new method into `Body` at `Offset`, the place
+`beamtalk_compiler:resolve_method_insertion/2` gives, with a blank line on either
+side. The rest of `Body` keeps its bytes.
+""".
+-spec insert_method(binary(), non_neg_integer(), binary()) -> binary().
+insert_method(Body, Offset, Method) ->
+    <<Before:Offset/binary, After/binary>> = Body,
+    Gap =
+        case After of
+            <<>> -> <<>>;
+            <<"\n", _/binary>> -> <<>>;
+            <<"\r\n", _/binary>> -> <<>>;
+            _ -> <<"\n">>
+        end,
+    <<
+        (ensure_trailing_newline(Before))/binary,
+        "\n",
+        (ensure_trailing_newline(Method))/binary,
+        Gap/binary,
+        After/binary
+    >>.
 
 %% The number of leading space/tab bytes in `Line'.
 -spec leading_ws_len(binary()) -> non_neg_integer().
