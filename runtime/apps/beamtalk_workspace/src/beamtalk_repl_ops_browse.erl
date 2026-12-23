@@ -598,8 +598,10 @@ method_version(ClassNameBin, Side, SelectorBin) ->
                     ?NO_METHOD_VERSION;
                 {ClassPid, {ok, Selector}} ->
                     case provision_source(ClassName, Side =:= class, Selector) of
-                        {ok, Provision} -> version_of_source(Provision);
-                        none -> version_of(ClassName, read_method(ClassPid, Side =:= class, Selector))
+                        {ok, Provision} ->
+                            version_of_source(Provision);
+                        none ->
+                            version_of(ClassName, read_method(ClassPid, Side =:= class, Selector))
                     end
             end;
         {error, _} ->
