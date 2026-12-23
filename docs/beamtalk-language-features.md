@@ -6895,8 +6895,9 @@ and a message that takes it as an argument and works on it, such as `x isKindOf:
 `SystemNavigation isRemoved: Foo` asks just that, `Logger disableDebug: Foo` turns its debug target
 off, and `Workspace flush: Foo` flushes the entries it left in the ChangeLog (without any, it
 raises). At the REPL prompt a name is looked up first, wherever it stands, so `Foo` alone still
-raises `class_not_found` there, and so do these three messages. For a class that is gone, type
-`:flush Foo` or `Workspace flush: #Foo`.
+raises `class_not_found` there, and so do these three messages. To flush the entries of a class that
+is gone, type `:flush Foo` or `Workspace flush: #Foo`; `Logger disableAllDebug` turns its debug
+target off, with all others.
 
 A comparison sends nothing to `Foo`: `x class == Foo` answers `false` when no class `Foo` exists,
 also when `Foo` has been renamed. The compiler warns ``Unresolved class `Foo` `` about such a name.
