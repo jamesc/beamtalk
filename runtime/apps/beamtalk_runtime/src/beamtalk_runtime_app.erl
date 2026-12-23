@@ -154,4 +154,10 @@ stop(_State) ->
     %% tree, and removing the filter would let their crash reports through
     %% raw. It ignores every other event, and installing it again on the
     %% next start is a no-op.
-    ok.
+    %%
+    %% BT-6929: the program's applications have stopped, so what they wrote is
+    %% queued; `init` halts after this and would wait for a stuck child for ever.
+    case beamtalk_script_harness:stop_requested() of
+        {ok, Code} -> beamtalk_node_halt:halt_if_stuck(Code);
+        none -> ok
+    end.

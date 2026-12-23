@@ -256,19 +256,18 @@ halt_unless_stopping(Code) ->
             after infinity -> ok
             end;
         none ->
-            flush_loggers(),
-            erlang:halt(Code)
+            halt_node(Code)
     end.
 
 -doc """
 Halt the node immediately with `Code` (`System halt:` where the program owns
 the node). No `terminate/2` and no OTP shutdown, but Logger handlers are
-flushed first (ADR 0129 §5); `erlang:halt/1` flushes the `io` layer.
+flushed first (ADR 0129 §5), and `beamtalk_node_halt` waits for queued output.
 """.
 -spec halt_node(0..255) -> no_return().
 halt_node(Code) ->
     flush_loggers(),
-    erlang:halt(Code).
+    beamtalk_node_halt:halt(Code).
 
 -doc """
 Best-effort synchronous flush of every Logger handler that can flush: one whose
