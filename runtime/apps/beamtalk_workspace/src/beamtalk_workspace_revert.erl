@@ -622,6 +622,7 @@ the reverted state IS the pre-rename state, nothing new needs recording.
 """.
 -spec revert_rename_entry(binary(), beamtalk_workspace_changelog:entry()) -> term().
 revert_rename_entry(ClassNameBin, Entry) ->
+    ok = refuse_half_written_rename(Entry),
     Seq = beamtalk_workspace_changelog:entry_seq(Entry),
     Pending = beamtalk_workspace_changelog:durable_pending(),
     MadeAfter = [
@@ -640,6 +641,33 @@ revert_rename_entry(ClassNameBin, Entry) ->
             retire_reverted_rename_entry(RevertedClassBin, Entry, MadeAfter);
         {error, Reason} ->
             beamtalk_error:raise(ensure_revert_error(Reason, ClassNameBin, undefined))
+    end.
+
+%% BT-6910: a flush wrote the rename in some of its files and failed on another. An undo
+%% changes no file, so the written ones would keep the new name with nothing pending.
+-spec refuse_half_written_rename(beamtalk_workspace_changelog:entry()) -> ok.
+refuse_half_written_rename(Rename) ->
+    Sites =
+        case beamtalk_workspace_changelog:entry_sites(Rename) of
+            undefined -> [];
+            All -> All
+        end,
+    case lists:usort([File || #{written := _, source_file := File} <- Sites]) of
+        [] ->
+            ok;
+        Written ->
+            beamtalk_error:raise(
+                revert_state_error(
+                    iolist_to_binary([
+                        <<"revert: cannot undo the rename: it is already written in ">>,
+                        lists:join(<<", ">>, Written),
+                        <<
+                            ", and not in all its files. Write the rest with `Workspace "
+                            "flushIncludingDestructive`, then rename back"
+                        >>
+                    ])
+                )
+            )
     end.
 
 %% BT-6910: an edit made after the rename applies to the renamed file. With the

@@ -214,7 +214,7 @@ A Phase A failure (a target span no longer resolves) aborts the whole batch befo
 > - An edit of a method that a pending rename changed (the renamed method, a method whose send was rewritten, a new method under the old name) is recorded against the file *as the rename leaves it*. Its entry has the rename's `seq` in `after_rename`.
 > - A plain `Workspace flush` skips such an edit, with a reason that names `Workspace flushIncludingDestructive`. That flush writes the rename and the edit together, in the order they were made. The same goes for several renames in one file.
 > - Each rewritten site records the method that holds it (`method`), and flush finds the site through that method. Flushing another method of the file first no longer turns the rename into an `external_edit` conflict.
-> - A rename is not undone while a later edit depends on it. `revert:` names the edits to undo first.
+> - A rename is not undone while a later edit depends on it. `revert:` names the edits to undo first. Nor is a rename that a flush wrote in only some of its files: write the rest first, then rename back.
 > - When writing stops halfway, the sites in the files that were written are recorded as done (`written`), and the next flush writes only the other files. If the files were written but the ChangeLog could not be updated, the next flush can report `external_edit` or `renamed_method_exists`; it changes nothing then.
 > - A file that has both the old and the new name of a renamed method gives a `renamed_method_exists` conflict: a flush never writes two methods with one name. A filter that leaves out the pending removal of the new name gets there.
 >

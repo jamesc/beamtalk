@@ -45,6 +45,7 @@ renamed_edits_test_() ->
             fun save_again_after_the_rename_alone/1,
             fun one_of_two_renames_written/1,
             fun new_method_removed_after_half_a_rename/1,
+            fun undo_of_half_a_rename_is_refused/1,
             fun edits_and_a_class_rename/1
         ]}}.
 
@@ -536,6 +537,42 @@ new_method_removed_after_half_a_rename(#{project := Project} = Ctx) ->
                 {ok, text(Class, Side, [{"bbb", "1"}, {"sum", caller(Side, "bbb")}])},
                 file:read_file(Path)
             ),
+            ?assertEqual([], beamtalk_workspace_changelog:active_entries())
+        end}
+     || Side <- [instance, class]
+    ].
+
+%% An undo changes no file, so the written one would keep the new name. The way out the
+%% error names works: write the rest, then rename back.
+undo_of_half_a_rename_is_refused(#{project := Project} = Ctx) ->
+    [
+        {atom_to_list(Side), fun() ->
+            {Class, Path} = start(Ctx, Side),
+            Sub = "Sub" ++ Class,
+            SubPath = filename:join(Project, Sub ++ ".bt"),
+            SubText = binary:replace(
+                text(Sub, Side, [{"aa", "2"}]), <<"Value">>, list_to_binary(Class)
+            ),
+            load(SubPath, SubText),
+            step(Class, Side, {rename, aa, bbb}, 0),
+            Live = {methods(Class, Side), methods(Sub, Side)},
+            {ok, #{files := [_], conflicts := [#{reason := <<"rename_failed">>}]}} =
+                with_failing(beamtalk_workspace_staging, commit, SubPath, fun() ->
+                    beamtalk_workspace_flush:flush('rename-method', true)
+                end),
+            {error, #beamtalk_error{message = {beamtalk_string, Message}}} =
+                revert(Class, bbb, Side),
+            ?assertMatch({_, _}, binary:match(Message, <<"flushIncludingDestructive">>)),
+            ?assertMatch({_, _}, binary:match(Message, list_to_binary(Path))),
+            ?assertEqual(Live, {methods(Class, Side), methods(Sub, Side)}),
+            ?assertMatch([_], beamtalk_workspace_changelog:active_entries()),
+            #{conflicts := [], skipped := []} =
+                accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+            step(Class, Side, {rename, bbb, aa}, 0),
+            #{conflicts := [], skipped := []} =
+                accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+            ?assertEqual({ok, start_text(Class, Side)}, file:read_file(Path)),
+            ?assertEqual({ok, SubText}, file:read_file(SubPath)),
             ?assertEqual([], beamtalk_workspace_changelog:active_entries())
         end}
      || Side <- [instance, class]
