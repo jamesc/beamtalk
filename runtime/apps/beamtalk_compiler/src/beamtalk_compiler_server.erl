@@ -1301,7 +1301,9 @@ do_handle_call({diagnostics, Source, Mode, Options}, _From, State) ->
         maps:get(known_type_aliases, Options, Aliases),
         Protocols,
         maps:get(known_vars, Options, []),
-        maps:with([source_path, protocol_sources, protocol_source_paths], Options)
+        maps:with(
+            [source_path, protocol_sources, protocol_source_paths, project_root], Options
+        )
     ),
     {reply, Result, State};
 do_handle_call({port_call, Fun, Args}, _From, #state{port = Port} = State) ->
@@ -1624,7 +1626,7 @@ do_compile_method(Port, ClassSource, MethodSource, Options) ->
 %% `Options' goes along as it is: `source_path' (BT-4325), when a binary, scopes
 %% the check to that file's project, and `protocol_sources' with
 %% `protocol_source_paths' (BT-6924) are the protocols of other files — see
-%% `diagnostics/3'.
+%% `diagnostics/3'. `project_root' (BT-6925) is the project the workspace runs.
 do_diagnostics(Port, Source, Mode, Classes, Aliases, Protocols, KnownVars, Options) ->
     Request0 = #{
         command => diagnostics,
