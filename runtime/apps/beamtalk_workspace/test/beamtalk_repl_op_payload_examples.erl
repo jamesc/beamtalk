@@ -350,7 +350,11 @@ examples() ->
             }}},
         %% BT-5203: the editing writes, each `{value, Map}` of scalars.
         {<<"save-method">>, <<"save-method">>,
-            {value, #{<<"class">> => <<"Counter">>, <<"selector">> => <<"increment">>}}},
+            {value, #{
+                <<"class">> => <<"Counter">>,
+                <<"selector">> => <<"increment">>,
+                <<"version">> => <<"0f1e2d3c4b5a6978">>
+            }}},
         {<<"save-class">>, <<"save-class">>, {value, #{<<"path">> => <<"src/Greeter.bt">>}}},
         {<<"revert-method">>, <<"revert-method">>,
             {value, #{<<"class">> => <<"Counter">>, <<"selector">> => <<"increment">>}}},

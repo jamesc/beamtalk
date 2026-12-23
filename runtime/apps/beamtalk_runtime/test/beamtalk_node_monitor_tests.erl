@@ -1150,7 +1150,7 @@ version_read_outcome_test_() ->
         ),
         ?_assertEqual(
             skip,
-            beamtalk_node_monitor:version_read_outcome({error, {other, {erpc, system_limit}}})
+            beamtalk_node_monitor:version_read_outcome({error, {no_room, 'p@h'}})
         ),
         ?_assertEqual(
             unknown,

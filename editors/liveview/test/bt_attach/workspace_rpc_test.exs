@@ -1058,6 +1058,20 @@ defmodule BtAttach.WorkspaceRpcTest do
                {:ok, "Counter"}
     end
 
+    test "save_method/6 sends the version the edit started from, and none when not given" do
+      for {base, sent} <- [{"0f1e", "0f1e"}, {nil, nil}] do
+        mock_rpc(
+          decode_asserting(
+            fn request -> assert request["base_version"] == sent end,
+            {:value, %{"class" => "Counter", "selector" => "inc", "version" => "2d3c"}}
+          )
+        )
+
+        assert Workspace.save_method("Counter", "inc", "1", "instance", "liveview", base) ==
+                 {:ok, "Counter"}
+      end
+    end
+
     test "save_method/5 sends a class-side save as side class (BT-5421)" do
       mock_rpc(
         decode_asserting(

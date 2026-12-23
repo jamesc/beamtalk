@@ -98,7 +98,7 @@ class_enumeration_excludes_peer_classes(PeerNode) ->
         %% SystemNavigation's per-class liveness probe never calls into a
         %% peer's class process: before BT-5192 it answered the peer class's
         %% name by `gen_server:call`.
-        RemoteClassObj = {?BT_CLASS_OBJECT_TAG, 'BT5192PeerOnlyClass', RemotePid},
+        RemoteClassObj = {?BT_CLASS_OBJECT_TAG, 'BT5192PeerOnlyClass'},
         ?assertEqual(nil, beamtalk_behaviour_intrinsics:classLiveName(RemoteClassObj)),
         %% And every member listed is this node's own.
         ?assertEqual(

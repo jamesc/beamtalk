@@ -365,8 +365,8 @@ FFI shim for `unregister -> Symbol`.
 Idempotent: returns `#ok` even if the receiver was not registered or was
 already unregistered. Only raises on real failures (reserved-name, type
 error) — and, for a node-qualified proxy pointing at a genuinely remote
-node (ADR 0126 §3), `node_down`/`timeout` when that node cannot be reached
-to find out, since the name may still be registered there.
+node (ADR 0126 §3), `node_down`/`timeout`/`resource_error` when that node cannot
+be reached, or has no room for a process, to find out, since the name may still be registered there.
 """.
 -spec unregister(#beamtalk_object{}) -> ok.
 unregister(#beamtalk_object{pid = {registered, Name0, Node0}} = Self) when
@@ -406,6 +406,12 @@ unregister(#beamtalk_object{pid = {registered, Name0, Node0}} = Self) when
             beamtalk_error:raise(
                 beamtalk_actor_remote:remote_timeout_error_record(
                     Self#beamtalk_object.class, unregister, true
+                )
+            );
+        {error, {no_room, _}} ->
+            beamtalk_error:raise(
+                beamtalk_call_failure:no_room_error(
+                    Self#beamtalk_object.class, unregister, Node0
                 )
             );
         {error, {other, {erpc, _} = ErpcReason}} ->
@@ -1033,15 +1039,12 @@ doAllRegisteredOn(_Self, NodeArg) ->
 
 -spec class_self_to_name_and_module(term()) ->
     {ok, atom(), module()} | {error, #beamtalk_error{}}.
-class_self_to_name_and_module({?BT_CLASS_OBJECT_TAG, _Name, ClassPid}) when
-    is_pid(ClassPid)
-->
-    try
-        ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
-        Module = beamtalk_object_class:module_name_safe(ClassPid),
-        {ok, ClassName, Module}
-    catch
-        exit:_ ->
+class_self_to_name_and_module(ClassSelf) when ?IS_CLASS_OBJECT(ClassSelf) ->
+    ClassName = beamtalk_class_object:current_name(ClassSelf),
+    case beamtalk_class_metadata:lookup_module(ClassName) of
+        {ok, Module} ->
+            {ok, ClassName, Module};
+        not_found ->
             {error,
                 beamtalk_error:with_hint(
                     beamtalk_error:new(type_error, 'Actor'),
