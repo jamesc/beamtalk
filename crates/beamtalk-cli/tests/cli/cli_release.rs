@@ -1062,16 +1062,42 @@ fn add_quitter_classes(project: &std::path::Path) {
     .expect("write src/Trigger.bt");
 }
 
+/// Start a `Reader` actor with the application, which reads stdin and then
+/// prints and logs (BT-7008).
+fn add_reader_actor(project: &std::path::Path) {
+    std::fs::write(
+        project.join("src/Reader.bt"),
+        "// Copyright 2026 James Casey\n\
+         // SPDX-License-Identifier: Apache-2.0\n\
+         \n\
+         Actor subclass: Reader\n\
+         \n\
+         \x20\x20initialize =>\n\
+         \x20\x20\x20\x20Console printLine: \"line \" ++ Console readLine printString\n\
+         \x20\x20\x20\x20Console printLine: \"rest \" ++ Console readAll printString\n\
+         \x20\x20\x20\x20Logger warning: \"logged after the read\"\n",
+    )
+    .expect("write src/Reader.bt");
+    let supervisor = project.join("src/FixtureSup.bt");
+    let source = std::fs::read_to_string(&supervisor).expect("read src/FixtureSup.bt");
+    std::fs::write(&supervisor, source.replace("#()", "#(Reader)"))
+        .expect("write src/FixtureSup.bt");
+}
+
 /// BT-3634 (ADR 0125 §1.7, ADR 0099 §3 amendment): in a release booted with
 /// `foreground`, the program owns the node. An actor's `Program exit: 3`
 /// stops the node gracefully with status 3 (instead of restarting the actor),
 /// and `System halt: 4` halts it with status 4.
+///
+/// BT-7008: an actor of it that reads stdin gets end of input, and what the
+/// program prints and logs afterwards arrives.
 #[test]
 fn release_foreground_actor_program_exit_and_system_halt_test() {
     let project = cli_common::fixture_project();
     let output_dir = project.path().join("dist");
     make_releasable(project.path());
     add_quitter_classes(project.path());
+    add_reader_actor(project.path());
     cli_common::beamtalk()
         .current_dir(project.path())
         .args(["release", "--output"])
@@ -1118,6 +1144,15 @@ fn release_foreground_actor_program_exit_and_system_halt_test() {
             Some(expected_status),
             "`{entry}` should end the foreground node with status {expected_status}"
         );
+        let mut stdout = String::new();
+        std::io::Read::read_to_string(
+            &mut foreground.0.stdout.take().expect("piped stdout"),
+            &mut stdout,
+        )
+        .expect("read the node's stdout");
+        for printed in ["line nil", "rest \"\"", "logged after the read"] {
+            assert!(stdout.contains(printed), "no `{printed}` in:\n{stdout}");
+        }
     }
 }
 
