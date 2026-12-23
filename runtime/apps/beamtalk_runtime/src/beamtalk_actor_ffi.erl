@@ -1130,7 +1130,7 @@ class_matches(ActualClass, ReceiverClass) ->
         beamtalk_class_restart_limit:catch_down(fun() ->
             beamtalk_behaviour_intrinsics:walk_hierarchy(
                 ActualClass,
-                fun(CN, _CPid, _Acc) ->
+                fun(CN, _Acc) ->
                     case CN of
                         ReceiverClass -> {halt, true};
                         _ -> {cont, false}
