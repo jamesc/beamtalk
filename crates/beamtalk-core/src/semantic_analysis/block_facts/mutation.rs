@@ -658,7 +658,8 @@ fn send_may_run_user_code(
     }
     if matches!(selector, MessageSelector::Binary(_)) {
         // A binary operator is a guarded BIF: the message send is its rare
-        // slow path (a receiver that is not a number). It is bracketed where
+        // slow path (a receiver that is not a number, or for `++` neither a
+        // List nor a String). It is bracketed where
         // the body threads `State`, but never makes a body thread: an
         // arithmetic loop over untyped locals (`sum := sum + i`) must keep its
         // direct parameters, and the slow path reaching a user-defined
