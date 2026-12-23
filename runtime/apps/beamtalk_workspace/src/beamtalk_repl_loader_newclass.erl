@@ -163,17 +163,17 @@ revert_remove_class(_Source, _TargetPath) ->
 ) ->
     {ok, [beamtalk_class_object:class_object()]} | {error, #beamtalk_error{}}.
 new_class_compile(Source, TargetPath, AbsPath, Mode) ->
-    StdlibMode = beamtalk_repl_loader_support:is_stdlib_path(TargetPath),
+    StdlibMode = beamtalk_repl_loader_support:is_stdlib_path(AbsPath),
     %% `compile_file/4`'s success-typing return here is a class binary or an
     %% error (the protocol-definition variant declared in its spec is produced by
     %% a different compiler entry, not this one — dialyzer confirms it can never
     %% arrive). A protocol-only source therefore surfaces as a compile error or
     %% as a class-less result that `declared_class_name([])` rejects loudly.
     Compiled =
-        case beamtalk_repl_loader_reload:compute_package_module_name(TargetPath) of
+        case beamtalk_repl_loader_reload:compute_package_module_name(AbsPath) of
             {ok, ModuleNameOverride} ->
                 beamtalk_repl_compiler:compile_file(
-                    Source, TargetPath, StdlibMode, ModuleNameOverride
+                    Source, AbsPath, StdlibMode, ModuleNameOverride
                 );
             {error, _} = NameError ->
                 NameError

@@ -3852,6 +3852,43 @@ rename_class_input(NewClass, OldClass, OldPath, NewPath, Sites) ->
         author_kind => human
     }.
 
+%% A move whose two paths name one file, as 0.9.0 could record it for a project that is
+%% reached through a link, keeps the file.
+move_onto_the_same_file_keeps_it_test_() ->
+    {setup, fun beamtalk_test_fs:start_changelog_workspace/0,
+        fun beamtalk_test_fs:stop_changelog_workspace/1, fun(_) ->
+            beamtalk_test_boot:compiler(),
+            Dir = beamtalk_test_fs:tmp_dir("flush_same_file"),
+            Link = Dir ++ "-link",
+            Linked = file:make_symlink(Dir, Link),
+            Source = <<"Value subclass: MovedOntoItself\n\n  one => 1\n">>,
+            [Path, SamePath] = [
+                list_to_binary(filename:join(D, "moved_onto_itself.bt"))
+             || D <- [Dir, Link]
+            ],
+            ok = file:write_file(Path, Source),
+            Header = <<"Value subclass: MovedOntoItself">>,
+            Site = rename_site(Path, 0, byte_size(Header), Header, Header),
+            {ok, _} = beamtalk_workspace_changelog:append(
+                rename_class_input(
+                    <<"MovedOntoItself">>, <<"MovedOntoItself">>, Path, SamePath, [Site]
+                )
+            ),
+            Result = [
+                beamtalk_workspace_flush:flush_including_destructive()
+             || Linked =:= ok
+            ],
+            After = file:read_file(Path),
+            _ = file:delete(Link),
+            beamtalk_test_fs:rm_rf(Dir),
+            [
+                %% Windows may not give the privilege to make links.
+                ?_assert(Linked =:= ok orelse element(1, os:type()) =:= win32),
+                ?_assert(lists:all(fun({ok, #{flushed := N}}) -> N =:= 1 end, Result)),
+                ?_assertEqual({ok, Source}, After)
+            ]
+        end}.
+
 %% One `site()` map for a `'rename-class'`/`'rename-method'` entry, with its
 %% `source_ref`/`prev_source_ref` bodies actually persisted to the ChangeLog's
 %% `sources/` directory (via `store_site_body/1`) so `beamtalk_workspace_flush`

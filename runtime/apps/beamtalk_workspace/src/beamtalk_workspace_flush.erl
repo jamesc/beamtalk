@@ -1432,7 +1432,13 @@ commit(#prepared{op = move, tmp = Tmp, file = NewPath, old_file = OldPath}) ->
             beamtalk_workspace_staging:commit(Tmp, beamtalk_native_text:to_native(NewPath)), NewPath
         )
     of
-        ok -> file:delete(beamtalk_native_text:to_native(OldPath));
+        ok ->
+            %% One file can have two names: through a link, or in another case on a disk
+            %% that ignores case. Then the text just written is all there is.
+            case beamtalk_workspace_file:path_inside(NewPath, OldPath) of
+                true -> ok;
+                false -> file:delete(beamtalk_native_text:to_native(OldPath))
+            end;
         {error, _} = Err -> Err
     end;
 commit(#prepared{op = move_noop}) ->

@@ -42,6 +42,7 @@ flush_edits_test_() ->
             fun removed_from_the_file/1,
             fun edits_of_an_unsaved_class_are_saved_with_it/1,
             fun unsaved_class_with_a_relative_path/1,
+            fun unsaved_class_in_a_linked_project/1,
             fun flush_that_leaves_out_an_unsaved_class/1,
             fun undo_in_an_unsaved_class/1,
             fun rename_in_an_unsaved_class/1,
@@ -467,6 +468,63 @@ unsaved_class_with_a_relative_path(#{project := Project, unique := U}) ->
             "relative path",
             Class,
             Path,
+            class_source(Class, ["  one => 2\n", "\n", "  class two => 3\n"])
+        )
+    ].
+
+%% The project is reached through a link, as every project under the temporary directory
+%% of macOS is. A new class and its patches go into one file and one module, whichever
+%% name of the file `newClass:at:` gets.
+unsaved_class_in_a_linked_project(#{project := Real, unique := U}) ->
+    Link = Real ++ "-link",
+    case file:make_symlink(Real, Link) of
+        {error, Reason} ->
+            %% Windows without the privilege to make links.
+            {"no links here", ?_assertMatch({win32, _, _}, {element(1, os:type()), links, Reason})};
+        ok ->
+            try
+                ok = filelib:ensure_path(filename:join(Real, "src")),
+                ok = application:set_env(beamtalk_runtime, root_package, <<"linked">>),
+                ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
+                {ok, _} = beamtalk_workspace_meta:start_link(#{
+                    workspace_id => <<"linked">>,
+                    project_path => list_to_binary(Link),
+                    created_at => erlang:system_time(second)
+                }),
+                [linked_case(Label, Dir, Link, U) || {Label, Dir} <- [{"link", Link}, {"real", Real}, {"relative", ""}]]
+            after
+                ok = application:unset_env(beamtalk_runtime, root_package),
+                ok = file:delete(Link)
+            end
+    end.
+
+linked_case(Label, Dir, Link, U) ->
+    Class = "FlushLinked" ++ Label ++ U,
+    File = filename:join("src", Class ++ ".bt"),
+    {ok, Cwd} = file:get_cwd(),
+    %% The working directory answers the name without the link.
+    ok = file:set_cwd(Link),
+    try
+        new_class(filename:join([Dir || Dir =/= ""] ++ [File]), class_source(Class, ["  one => 1\n"]))
+    after
+        ok = file:set_cwd(Cwd)
+    end,
+    Module = beamtalk_object_class:module_name_safe(
+        beamtalk_class_registry:whereis_class(list_to_existing_atom(Class))
+    ),
+    save(compile_source, Class, instance, "one", "2"),
+    save(compile_source, Class, class, "two", "3"),
+    Files = [
+        beamtalk_workspace_changelog:entry_source_file(E)
+     || E <- beamtalk_workspace_changelog:active_entries()
+    ],
+    [
+        {Label ++ " file", ?_assertEqual([list_to_binary(filename:join(Link, File))], lists:usort(Files))},
+        {Label ++ " module", ?_assertMatch("bt@linked@" ++ _, atom_to_list(Module))},
+        check(
+            Label,
+            Class,
+            filename:join(Link, File),
             class_source(Class, ["  one => 2\n", "\n", "  class two => 3\n"])
         )
     ].

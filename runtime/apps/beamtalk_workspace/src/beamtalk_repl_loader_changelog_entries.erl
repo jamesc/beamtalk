@@ -1309,7 +1309,8 @@ class_source_file(ClassNameBin) ->
 %% `flushable' requires the file to resolve to an absolute path inside the active
 %% project source tree (per workspace metadata `project_path'). Files outside it
 %% are a dependency; a workspace with no project path treats all paths as
-%% non-flushable (nothing to flush into).
+%% non-flushable (nothing to flush into). The path in the answer starts with the project
+%% path, as the paths of compiled classes do, whichever name of the file was asked for.
 -spec classify_source_file(binary()) ->
     {flushable, string()} | {not_flushable, binary()}.
 classify_source_file(SourceFile) ->
@@ -1318,8 +1319,8 @@ classify_source_file(SourceFile) ->
     case beamtalk_workspace_meta:get_metadata() of
         {ok, #{project_path := ProjectPath}} when is_binary(ProjectPath) ->
             ProjectRoot = filename:absname(beamtalk_native_text:to_native(ProjectPath)),
-            case beamtalk_workspace_file:path_inside(ProjectRoot, AbsPath) of
-                true -> {flushable, AbsPath};
+            case beamtalk_workspace_file:path_from(ProjectRoot, AbsPath) of
+                {ok, ProjectFile} -> {flushable, ProjectFile};
                 false -> {not_flushable, dependency_reason(SourceFile)}
             end;
         _ ->
