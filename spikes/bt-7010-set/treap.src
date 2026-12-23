@@ -1,0 +1,75 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
+-compile(export_all). -compile(nowarn_export_all).
+-include("exact.hrl").
+-ifdef(BAD). 
+-define(H(E),0).
+-else.
+-define(H(E),erlang:phash2(erlang:phash2(E,16#100000000),16#100000000)).
+-endif.
+-ifdef(STORED).
+-define(N(P,L,E,R),{P,L,E,R}).
+-define(PR(P,E),P).
+-else.
+-define(N(P,L,E,R),{L,E,R}).
+-define(PR(P,E),?H(E)).
+-endif.
+-ifdef(STORED).
+pr({P,_,_,_})->P.
+el({_,_,E,_})->E.
+-else.
+pr({_,E,_})->?H(E).
+el({_,E,_})->E.
+-endif.
+mk(N,T)->#{'$beamtalk_class'=>'Set',elements=>{N,T}}.
+tr(#{elements:={_,T}})->T.
+size(#{elements:={N,_}})->N.
+hi(P1,E1,P2,E2)-> P1 > P2 orelse (P1 =:= P2 andalso lt(E1,E2)).
+from_list(L)-> S=usort(L), mk(length(S),build(S)).
+build(S)->bld(S,[]).
+bld([E|T],St)-> P=?H(E), bld(T,pop(P,E,nil,St));
+bld([],St)->unwind(St,nil).
+pop(P,E,R,[{P2,L2,E2}|St]=St0)-> case hi(P,E,P2,E2) of true->pop(P,E,?N(P2,L2,E2,R),St); false->[{P,R,E}|St0] end;
+pop(P,E,R,[])->[{P,R,E}].
+unwind([{_P,L,E}|St],R)->unwind(St,?N(_P,L,E,R)); unwind([],R)->R.
+as_list(S)->tl_(tr(S),[]).
+tl_(nil,A)->A; tl_(?N(_,L,E,R),A)->tl_(L,[E|tl_(R,A)]).
+do(S,F)->fe(tr(S),F),nil.
+fe(nil,_)->ok; fe(?N(_,L,E,R),F)->fe(L,F),F(E),fe(R,F).
+includes(S,E)->mem(E,tr(S)).
+mem(_,nil)->false;
+mem(E,?N(_,L,X,R))-> if E < X->mem(E,L); E > X->mem(E,R); E =:= X->true; true->case tie_lt(E,X) of true->mem(E,L);false->mem(E,R) end end.
+add(#{elements:={N,T}}=S,E)-> case ins(E,?H(E),T) of same->S; T1->S#{elements:={N+1,T1}} end.
+ins(E,_P,nil)->?N(_P,nil,E,nil);
+ins(E,_,?N(_,_,X,_)) when E =:= X->same;
+ins(E,P,?N(_P2,L,X,R)=T)-> case hi(P,E,?PR(_P2,X),X) of
+  true->{A,_,B}=split(E,T),?N(P,A,E,B);
+  false->case lt(E,X) of true->case ins(E,P,L) of same->same;L1->?N(_P2,L1,X,R) end; false->case ins(E,P,R) of same->same;R1->?N(_P2,L,X,R1) end end end.
+split(_,nil)->{nil,false,nil};
+split(E,?N(_,L,X,R)) when E =:= X->{L,true,R};
+split(E,?N(_P,L,X,R))->case lt(E,X) of true->{A,F,B}=split(E,L),{A,F,?N(_P,B,X,R)}; false->{A,F,B}=split(E,R),{?N(_P,L,X,A),F,B} end.
+join(nil,B)->B; join(A,nil)->A;
+join(?N(_P1,L1,E1,R1)=A,?N(_P2,L2,E2,R2)=B)->case hi(?PR(_P1,E1),E1,?PR(_P2,E2),E2) of true->?N(_P1,L1,E1,join(R1,B)); false->?N(_P2,join(A,L2),E2,R2) end.
+remove(#{elements:={N,T}}=S,E)-> case del(E,T) of same->S; T1->S#{elements:={N-1,T1}} end.
+del(_,nil)->same;
+del(E,?N(_,L,X,R)) when E =:= X->join(L,R);
+del(E,?N(_P,L,X,R))->case lt(E,X) of true->case del(E,L) of same->same;L1->?N(_P,L1,X,R) end; false->case del(E,R) of same->same;R1->?N(_P,L,X,R1) end end.
+cnt(nil)->0; cnt(?N(_,L,_,R))->cnt(L)+1+cnt(R).
+out(T)->mk(cnt(T),T).
+union(A,B)->out(un(tr(A),tr(B))).
+un(nil,B)->B; un(A,nil)->A;
+un(?N(_P1,L1,E1,R1)=A,?N(_P2,L2,E2,R2)=B)->case E1=:=E2 orelse hi(?PR(_P1,E1),E1,?PR(_P2,E2),E2) of
+  true->{X,_,Y}=split(E1,B),?N(_P1,un(L1,X),E1,un(R1,Y)); false->{X,_,Y}=split(E2,A),?N(_P2,un(X,L2),E2,un(Y,R2)) end.
+intersection(A,B)->out(it(tr(A),tr(B))).
+it(nil,_)->nil; it(_,nil)->nil;
+it(?N(_P1,L1,E1,R1),B)->{X,F,Y}=split(E1,B),L=it(L1,X),R=it(R1,Y),case F of true->?N(_P1,L,E1,R); false->join(L,R) end.
+difference(A,B)->out(df(tr(A),tr(B))).
+df(nil,_)->nil; df(A,nil)->A;
+df(?N(_P1,L1,E1,R1),B)->{X,F,Y}=split(E1,B),L=df(L1,X),R=df(R1,Y),case F of false->?N(_P1,L,E1,R); true->join(L,R) end.
+is_subset_of(A,B)->sub(as_list(A),as_list(B)).
+sub([],_)->true; sub(_,[])->false;
+sub([A|T],[B|U]) when A=:=B->sub(T,U);
+sub([A|_]=X,[B|U])->case lt(B,A) of true->sub(X,U);false->false end.
+%% set operations by merging the ordered lists and rebuilding
+depth(#{elements:={_,T}})->dp(T); depth(nil)->0. dp(nil)->0; dp(?N(_,L,_,R))->1+max(dp(L),dp(R)).

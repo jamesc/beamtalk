@@ -1,0 +1,30 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
+-compile(export_all). -compile(nowarn_export_all).
+-include("exact.hrl").
+mk(X)->#{'$beamtalk_class'=>'Set',elements=>X}.
+el(#{elements:=X})->X.
+norm(M) when map_size(M) > ?T->mk(M); norm(M)->mk(usort(maps:keys(M))).
+m(M) when is_map(M)->M; m(L)->maps:from_keys(L,[]).
+from_list(L)->case short(L,?T) of true->mk(usort(L)); false->norm(maps:from_keys(L,[])) end.
+short([],_)->true; short(_,0)->false; short([_|T],N)->short(T,N-1).
+as_list(S)->case el(S) of L when is_list(L)->L; M->usort(maps:keys(M)) end.
+do(S,F)->lists:foreach(F,as_list(S)),nil.
+includes(#{elements:=M},E) when is_map(M)->is_map_key(E,M);
+includes(#{elements:=L},E)->lists:member(E,L).
+size(#{elements:=M}) when is_map(M)->map_size(M); size(#{elements:=L})->length(L).
+add(#{elements:=M}=S,E) when is_map(M)->S#{elements:=M#{E=>[]}};
+add(#{elements:=L}=S,E)->case lists:member(E,L) of true->S; false->case length(L)<?T of true->S#{elements:=in(E,L)}; false->mk(maps:from_keys([E|L],[])) end end.
+in(E,[H|T]=L)->case lt(E,H) of true->[E|L];false->[H|in(E,T)] end; in(E,[])->[E].
+remove(#{elements:=M}=S,E) when is_map(M)->case M of #{E:=_}->norm(maps:remove(E,M)); _->S end;
+remove(#{elements:=L}=S,E)->case lists:member(E,L) of true->S#{elements:=rm(E,L)}; false->S end.
+rm(E,[H|T]) when E=:=H->T; rm(E,[H|T])->[H|rm(E,T)].
+union(A,B)->case {el(A),el(B)} of {X,Y} when is_list(X),is_list(Y)->from_list(mg(X,Y)); {X,Y}->mk(maps:merge(m(X),m(Y))) end.
+mg([],Y)->Y; mg(X,[])->X;
+mg([A|T],[B|U]) when A=:=B->[A|mg(T,U)];
+mg([A|T]=X,[B|U]=Y)->case lt(A,B) of true->[A|mg(T,Y)];false->[B|mg(X,U)] end.
+intersection(A,B)->case el(A) of X when is_list(X)->mk([E||E<-X,includes(B,E)]); X->case el(B) of Y when is_list(Y)->mk([E||E<-Y,is_map_key(E,X)]); Y->norm(maps:intersect(X,Y)) end end.
+difference(A,B)->case el(A) of X when is_list(X)->mk([E||E<-X,not includes(B,E)]); X->norm(#{E=>[]||E:=_<-X,not includes(B,E)}) end.
+is_subset_of(A,B)->?MODULE:size(A)=<?MODULE:size(B) andalso case el(A) of X when is_list(X)->lists:all(fun(E)->includes(B,E) end,X); M->sb(maps:next(maps:iterator(M)),el(B)) end.
+sb(none,_)->true; sb({K,_,I},B)->is_map_key(K,B) andalso sb(maps:next(I),B).

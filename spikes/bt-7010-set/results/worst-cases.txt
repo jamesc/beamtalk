@@ -1,0 +1,27 @@
+list: pair {33702,44741}, survives a suffix true, a prefix false
+tuple: pair {13971,28094}, survives a suffix false, a prefix false
+binary 64-bit blocks: pair {13536,73552}, survives a suffix false, a prefix false
+crafted list suffix: 4096 elements, 581 distinct hashes, biggest group 512, found in 277.1 ms
+  treap depth 29 (balanced random 30); includes 12.45 us, add 0.54 us, map includes 12.217 us
+crafted list prefix: 4096 elements, 3840 distinct hashes, biggest group 2, found in 122.7 ms
+  treap depth 29 (balanced random 30); includes 14.30 us, add 1.08 us, map includes 12.156 us
+crafted tuple suffix: 4096 elements, 4095 distinct hashes, biggest group 2, found in 367.2 ms
+  treap depth 27 (balanced random 30); includes 14.14 us, add 1.00 us, map includes 12.023 us
+crafted tuple prefix: 4096 elements, 4094 distinct hashes, biggest group 2, found in 223.2 ms
+  treap depth 25 (balanced random 30); includes 12.14 us, add 1.17 us, map includes 12.171 us
+100000 atoms beamtalk_set: withAll 87.9 ms, do 1.67 ms, union(+build) 49.1 ms, includes 653.21 us, add 1445.45 us, words 200008, depth '-'
+100000 atoms hyb_32: withAll 17.9 ms, do 83.83 ms, union(+build) 24.1 ms, includes 0.03 us, add 0.14 us, words 377538, depth '-'
+100000 atoms treap_s: withAll 79.4 ms, do 1.48 ms, union(+build) 19.8 ms, includes 0.41 us, add 0.40 us, words 500011, depth 48
+100000 atoms treap_r: withAll 90.0 ms, do 2.33 ms, union(+build) 15.4 ms, includes 0.40 us, add 0.46 us, words 400011, depth 48
+all hashes equal, 100000: depth 100000 build 9.2 do 1.2 add last 5.2 union+ext+eq+hash 35.5 ms; heap 27 MB
+pid/ref hash: before distribution {3489961716,2776719152}, now {3489961716,
+                                                                2776719152}, on another node {3489961716,
+                                                                                              2776719152}
+beamtalk_set: #{'$beamtalk_class' => 'Set',elements => [a,b,c,d]}
+hyb_0: #{'$beamtalk_class' => 'Set',elements => #{c => [],a => [],b => [],d => []}}
+treap_s: #{'$beamtalk_class' => 'Set',elements => {4,{3244214227,{1010504391,nil,a,nil},b,{2657808698,nil,c,{1868938241,nil,d,nil}}}}}
+treap_r: #{'$beamtalk_class' => 'Set',elements => {4,{{nil,a,nil},b,{nil,c,{nil,d,nil}}}}}
+beamtalk_set ~p of 100: 1153 bytes
+hyb_0 ~p of 100: 1858 bytes
+treap_s ~p of 100: 4358 bytes
+treap_r ~p of 100: 2665 bytes

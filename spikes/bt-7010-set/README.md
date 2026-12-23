@@ -1,0 +1,130 @@
+# BT-7010 spike: how should `Set` keep its elements?
+
+Measurements and throwaway prototypes, 2026-12-23, for the decision in BT-7010.
+Nothing here is built into the runtime. "Today" is `beamtalk_set` at c0261c0, a
+sorted list in a tagged map.
+
+**State of the decision:** open. The owner asked whether a `Set` needs an order
+at all, and for a review of one `Set` against several set types. Both reports
+below were written before that question, on the rule that iterating stays in
+term order. Without that rule, option 2 is back in play.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `run.sh` | Builds everything in a temporary directory; `check`, `time`, `worst` or `all` |
+| `exact.hrl` | Exact total order: term order, and `1` before `1.0` |
+| `hyb.src` | List up to a threshold, map above (options 1 and 3; threshold 0 is option 1) |
+| `treap.src` | Treap, priority stored or recomputed (option 4) |
+| `lt32.erl` | List up to 32, treap above (option 5) |
+| `check.erl` | Compares every prototype with a model, 1,500 random cases each |
+| `b3.erl`, `tab.py` | Timings and their table (second report) |
+| `w.erl` | Worst cases: equal hashes, 100,000 elements, hashes on another node, raw printing |
+| `proto.erl`, `bench.erl`, `bench2.erl` | First report: map prototype and its measurements |
+| `results/` | Raw output. `timings-table.txt` has all operations for atoms, strings and tuples |
+
+All figures: OTP 28, 4 cores, functions called directly from Erlang, not through
+compiled Beamtalk. The same cell of the second report varied by up to 1.5 to 2
+times between runs, and `add:` at 10,000 elements by up to 3 times.
+
+## The options
+
+1. Map with the elements as keys, sorted on each iteration.
+2. The same map, with `do:` and `collect:` in the map's own order.
+3. Sorted list up to a threshold, map above it.
+4. Treap: a search tree whose shape depends only on its elements, so equal sets
+   are the same term. Priority is a hash of the element, stored (4a) or
+   recomputed (4b).
+5. Sorted list up to 32 elements, treap above.
+
+## First report: a map, and whether to sort
+
+Atoms, µs, today → map. "Work" is a block that hashes and formats its element.
+A single run on a quiet machine.
+
+| Elements | `do:`, empty, sorted | `do:`, empty, unordered | `do:`, work, sorted | `do:`, work, unordered | `includes:` | `add:` |
+|---|---|---|---|---|---|---|
+| 10 | 0.10 → 0.30 | 0.10 → 0.14 | 1.35 → 2.40 | 1.35 → 1.47 | 0.065 → 0.014 | 0.17 → 0.24 |
+| 100 | 0.85 → 8.8 | 0.85 → 1.82 | 14.7 → 24.3 | 14.7 → 18.2 | 0.41 → 0.015 | 1.1 → 0.12 |
+| 1,000 | 7.9 → 227 | 7.9 → 19 | 231 → 499 | 231 → 269 | 6.7 → 0.017 | 17 → 0.12 |
+| 10,000 | 83 → 3,086 | 83 → 180 | 1,682 → 5,026 | 1,682 → 1,890 | 35 → 0.017 | 111 → 0.15 |
+
+- Sorting makes iterating clearly slower at ordinary sizes. That is the stop
+  condition of the issue, so nothing was built.
+- Without sorting, iterating takes 1.2 to 2.5 times today with an empty block
+  (integers and strings included), because walking a map costs more than walking
+  a list. With a block that does work the difference is mostly small.
+- The order of a map with more than 32 keys is not specified by Erlang. I
+  expect it can differ between runs and nodes, but did not test that. It
+  would matter for code that must replay the same way, such as Exdura
+  workflows.
+- `results/first-run-while-building.txt` covers all operations, but a build was
+  running, so it gives orders of magnitude only.
+
+## Second report: all options
+
+Strings, µs, median of 3 runs, at 10 / 100 / 1,000 / 10,000 elements.
+
+| | Today | 1: map, sorted | 3: list to 32, map | 4b: treap | 5: list to 32, treap |
+|---|---|---|---|---|---|
+| `do:`, empty block | 0.11 / 0.85 / 11 / 112 | 0.43 / 14 / 316 / 3,140 | 0.11 / 15 / 229 / 3,700 | 0.10 / 0.64 / 7.7 / 109 | 0.10 / 0.65 / 7.6 / 113 |
+| `asList` | 0.02 at any size | 0.37 / 13 / 225 / 4,040 | 0.02 / 14 / 220 / 3,070 | 0.11 / 0.69 / 7 / 95 | 0.02 / 0.70 / 8.9 / 103 |
+| `includes:` | 0.13 / 1.1 / 17 / 117 | 0.06 / 0.04 / 0.06 / 0.05 | 0.08 / 0.04 / 0.04 / 0.05 | 0.07 / 0.16 / 0.29 / 0.48 | 0.07 / 0.17 / 0.42 / 0.47 |
+| `add:` | 0.06 / 0.23 / 2.6 / 502 | 0.26 / 0.15 / 0.22 / 0.28 | 0.12 / 0.14 / 0.15 / 0.10 | 0.24 / 0.58 / 0.70 / 1.5 | 0.12 / 0.62 / 1.2 / 1.4 |
+| `remove:` | 0.13 / 0.40 / 41 / 76 | 0.09 / 0.09 / 0.15 / 0.18 | 0.09 / 0.08 / 0.09 / 0.15 | 0.13 / 0.29 / 0.35 / 0.66 | 0.09 / 0.31 / 0.54 / 0.63 |
+| `withAll:`, shuffled | 0.95 / 16 / 327 / 4,890 | 0.39 / 6.5 / 139 / 1,490 | 0.67 / 5.7 / 103 / 1,560 | 1.2 / 19 / 279 / 5,140 | 0.70 / 18 / 388 / 3,710 |
+| `union:` | 1.4 / 20 / 199 / 1,830 | 0.17 / 1.6 / 21 / 316 | 0.82 / 1.9 / 14 / 290 | 0.84 / 11 / 181 / 2,040 | 0.37 / 12 / 259 / 2,030 |
+| `intersection:` | 0.33 / 6.6 / 71 / 613 | 0.86 / 7.2 / 112 / 1,280 | 0.64 / 7.3 / 97 / 1,290 | 0.42 / 7.2 / 112 / 1,460 | 0.74 / 7.7 / 167 / 1,350 |
+| `difference:` | 0.31 / 6.6 / 70 / 560 | 0.81 / 6.0 / 112 / 1,490 | 0.66 / 6.5 / 86 / 1,100 | 0.83 / 8.1 / 108 / 1,430 | 0.71 / 8.2 / 177 / 1,310 |
+| equality | 0.01 / 0.16 / 4.1 / 39 | 0.02 / 0.37 / 4.0 / 83 | 0.01 / 0.38 / 3.8 / 75 | 0.06 / 0.39 / 3.6 / 89 | 0.01 / 0.53 / 5.3 / 89 |
+| memory, words | 28 / 208 / 2,008 / 20,008 | 32 / 386 / 3,742 / 37,736 | 28 / 386 / 3,742 / 37,736 | 51 / 411 / 4,011 / 40,011 | 28 / 411 / 4,011 / 40,011 |
+
+Option 2 has the same figures as option 1 except for `do:`, which is in the first
+report. Options 4a (priority stored) and 3 with a threshold of 128 are in
+`results/timings-table.txt`. Storing the priority saves up to about half on
+`add:` and costs 25% more memory. The threshold of 128 makes set operations at
+100 elements 7 to 9 times slower than today.
+
+If iterating must stay in term order, I recommended option 5. Its costs:
+
+- At 10 elements, `add:` takes 0.12 instead of 0.06 µs, and `intersection:` and
+  `difference:` about twice as long.
+- Above 32 elements: about twice the memory, equality up to about 6 times today,
+  `intersection:` and `difference:` 1.2 to 5 times, `isSubsetOf:` about 4 to 6
+  times, and `asList` walks the set.
+- Two to three times the code of the map.
+
+## Findings
+
+- **Priority.** `phash2` of an atom follows its letters, which made a treap 566
+  deep at 100,000 atoms. Hashing the result again gives 48. All treap figures use
+  the double hash.
+- **Worst case.** With all hashes equal the treap is a chain. At 100,000 elements
+  it still works, with `add:` at about 6 ms (today about 1.8 ms). Lists of
+  integers with equal hashes can be crafted: 512 of them in about 0.3 s. I found
+  no such groups for tuples and did not try to craft them for strings.
+- **Correctness.** Every prototype agrees with the model. Order is as today,
+  except that `1` always comes before `1.0`.
+- **A bug today.** `(Set withAll: #(1.0, 1)) =:= (Set withAll: #(1, 1.0))` answers
+  `false`, because the stored order depends on the order of adding. Every option
+  fixes it if ties are ordered exactly.
+- **Old sets.** The plan was to convert them when met: in the methods of `Set`, in
+  `Binary deserialize:` and when decoding messages from other nodes. One gap
+  stays: `=:=` compiles to the Erlang operator, so an old set read with a raw
+  `binary_to_term` is unequal to a new one until it is converted.
+- **Packages.** I read 20 repositories, not the private `beamtalk-uat-security`.
+  Exdura stores event payloads with raw `term_to_binary`, so a `Set` in one has
+  the old form, and `execution_process.bt:1447` compares payload values with
+  `=:=`. Factory journals are JSON lines and hold no `Set` form. I found no
+  package that reads the `elements` of a `Set`. `beamtalk-collections` already has
+  a `SortedSet`.
+- **What shows the inside today.** `aSet elements`, `fieldAt: #elements` and
+  `Json generate:` (`{"elements":[1,2,3]}`) answer the list. In the runtime,
+  `beamtalk_error`, `beamtalk_primitive`, `beamtalk_inspector`, `beamtalk_stream`
+  and `beamtalk_workspace_interface_primitives` read it directly.
+- **Secrets.** `beamtalk_actor_redaction:redact_slots/2` does not look at map keys.
+  With elements as map keys, secrets in a `Set` could reach crash logs unless
+  that is changed too.
+- **Between nodes.** A treap has to be rebuilt if its elements change in transit.
+  Sending a set as its sorted list avoids that.
