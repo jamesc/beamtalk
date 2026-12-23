@@ -104,7 +104,18 @@ Each position has a test in `crates/beamtalk-core/src/unparse/tests/format_comme
 
 **`beamtalk run .` environment:** service mode starts the workspace node with your shell's environment, so a service reads its configuration the usual way (`PORT=8080 beamtalk run .`), as script mode does. The node does not take `ERL_AFLAGS`, `ERL_FLAGS`, `ERL_ZFLAGS`, `ERL_LIBS`, `ERL_COMPILER_OPTIONS`, `ERL_ROOTDIR` or `ERL_INETRC`, which would change how it boots or compiles. The workspace is persistent, so a client that attaches to it later (you, with its cookie) can read the same variables through `System getEnv:`. Other workspaces (`beamtalk repl`, `beamtalk workspace start`) still get only a short allowlist (`PATH`, `HOME`, locale, temp directories, …). If the project's workspace is already running, `run .` starts the service in it, with that workspace's environment; run `beamtalk workspace stop` first to pass your shell's.
 
-**`beamtalk run` output routing:** Status and progress lines (`Building...`, `Running ClassName>>selector...`, `Connecting to workspace...`, and service mode's `Started <app> v<version> / Supervisor / REPL port` banner) are written to **stderr** in all three run modes — script, connected, and service (`beamtalk run .`). Stdout carries only the dispatched program's own output, keeping it clean for piped/programmatic consumers (`beamtalk run MyApp run | head`). `beamtalk build --escript` follows the same convention for its `Building...` line.
+**`beamtalk run` output routing:** Status and progress lines (`Building...`, `Running ClassName>>selector...`, `Connecting to workspace...`, and service mode's `Started <app> v<version> / Supervisor / REPL port / Logs` banner) are written to **stderr** in all three run modes — script, connected, and service (`beamtalk run .`). Stdout carries only the dispatched program's own output, keeping it clean for piped/programmatic consumers (`beamtalk run MyApp run | head`). `beamtalk build --escript` follows the same convention for its `Building...` line.
+
+**Where log output goes:** `Logger warning:`, `Logger error:`, the runtime's own warnings and OTP's crash reports go to one place per node:
+
+| Command | Log | Shown by default |
+|---|---|---|
+| `beamtalk run Class selector`, `beamtalk test`, an escript, a release's `bin/<name> eval` | stderr | `warning` and above |
+| `beamtalk run .`, `beamtalk repl`, `beamtalk workspace start` | the workspace's `workspace.log` (`beamtalk workspace logs`) | `info` and above (`beamtalk repl --log-level`) |
+| `beamtalk run Class selector --connect`, `bin/<name> rpc` | the log of the node it connects to | that node's level |
+| a release's `bin/<name> foreground` | OTP's `default` handler: stdout, or what the release's `sys.config` says | `notice` and above |
+
+`Logger logLevel: #info` in the program shows more (or less), and `Logger logFormat: #json` switches the log to one JSON object per event, which also carries the `metadata:`. Log lines never go to the stdout of the commands in the first row, so piped output and `--format json` stay clean. A closed stderr (`beamtalk run … 2>&1 | head`) ends the log, not the program. Secrets are redacted in the same way in all of them. A release in the foreground logs to stdout because container platforms collect a service's log there.
 
 **`beamtalk run` exit codes (Unix):** 0 on clean exit, SIGINT (Ctrl+C) or SIGTERM (the node shuts down cleanly). 1 when the program raises an uncaught error or the class or selector does not exist. `128 + signal` when the BEAM process is killed by a signal it does not handle (e.g. 137 for SIGKILL, 139 for SIGSEGV). Windows always exits 1 on abnormal termination.
 

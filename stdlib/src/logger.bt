@@ -15,6 +15,10 @@ type LogFormat = #text | #json
 /// `enableDebug:`, ...) works identically in the REPL, `run`, `test` and
 /// releases.
 ///
+/// A workspace (`beamtalk repl`, `beamtalk run .`) logs to its `workspace.log`.
+/// A program (`beamtalk run Class selector`, `beamtalk test`, an escript) logs
+/// to stderr, from `#warning` up unless it sets `logLevel:`.
+///
 /// ## Examples
 /// ```beamtalk
 /// Logger info: "service started"
@@ -157,7 +161,7 @@ sealed typed Object subclass: Logger
   /// ```
   class logFormat -> LogFormat => (Erlang beamtalk_logging_config) logFormat
 
-  /// Switch the log format on the file handler.
+  /// Switch the format of the log: a workspace's log file or a program's stderr.
   ///
   /// ## Examples
   /// ```beamtalk

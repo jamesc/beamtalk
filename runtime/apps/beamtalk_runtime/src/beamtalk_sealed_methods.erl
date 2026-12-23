@@ -163,12 +163,17 @@ overriding(Subclasses, Side, Selector) ->
     ]).
 
 %% Stdlib classes may override sealed methods (`stdlib_mode` in the compiler), and
-%% at boot a compiled class replaces a bootstrap stub that sealed nothing.
+%% at boot a compiled class replaces a bootstrap stub that sealed nothing. A
+%% subclass that is still a stub then (`Metaclass`, when `Class` loads) is a
+%% stdlib class too, though its module is not named like one.
 -spec stdlib_class(class_name()) -> boolean().
 stdlib_class(Class) ->
     case beamtalk_class_metadata:lookup_module(Class) of
-        {ok, Module} when is_atom(Module) -> beamtalk_module_name:is_stdlib_module(Module);
-        _ -> false
+        {ok, Module} when is_atom(Module) ->
+            beamtalk_module_name:is_stdlib_module(Module) orelse
+                beamtalk_class_registry:is_bootstrap_stub_module(Module);
+        _ ->
+            false
     end.
 
 -spec sealed_in(selector(), methods()) -> boolean().
