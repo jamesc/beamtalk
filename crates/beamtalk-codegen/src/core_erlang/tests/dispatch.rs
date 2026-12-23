@@ -4791,8 +4791,9 @@ fn test_explicit_ffi_class_new_bakes_direct_new() {
     super::assert_compiles_through_erlc("test", &code);
 
     // The verdict is sound only because `new/0` is the `class_new` delegate
-    // the class process's `{new, []}` handler would call: pin that shape for both accepted bodies, so a change to
-    // `generate_delegating_new` cannot leave the verdict stale silently.
+    // the class process's `{new, []}` handler would call: pin that shape for
+    // both accepted bodies, so a change to `generate_delegating_new` cannot
+    // leave the verdict stale silently.
     let native = codegen_source(
         "Value subclass: Q native: beamtalk_queue\n\n  class sealed new -> Q => self delegate\n",
     );
