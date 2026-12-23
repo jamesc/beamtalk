@@ -1694,14 +1694,15 @@ log_failed_version_read(PeerNode, Read, Announced) ->
 
 -doc """
 How a connect-time `dist_versions` read counts for `NodeVersionSkew`
-(ADR 0126 Amendment (BT-5193) D3, as amended by BT-5240):
+(ADR 0126 Amendment (BT-5193) D3, as amended by BT-5240 and BT-6962):
 
 - `{remote, {Wire, Version}}` — the peer answered; compare.
 - `unknown` — the peer answered with an error, or with something that is
   not a version pair: most likely too old to export the function. That is
   real skew, announced with `nil` remote fields.
 - `skip` — the read timed out, the peer dropped during it, or the peer had no
-  room for a process to answer (BT-6962). None is evidence of skew, so nothing is announced; the failure is only logged.
+  room for a process to answer (BT-6962). None is evidence of skew, so nothing
+  is announced; the failure is only logged.
 """.
 -spec version_read_outcome({ok, term()} | {error, beamtalk_call_failure:erpc_error()}) ->
     {remote, {integer(), binary()}} | unknown | skip.
