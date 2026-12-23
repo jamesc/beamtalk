@@ -287,8 +287,8 @@ pub fn parse(tokens: Vec<Token>) -> (Module, Vec<Diagnostic>) {
 /// definition. It returns `None` (always with an error diagnostic) when the
 /// source is not a method definition at all (e.g. a missing `=>`) OR when a
 /// valid method body is followed by trailing tokens (a second method / stray
-/// expression) — so the `Option` alone is a reliable success signal and callers
-/// cannot accidentally compile a fragment.
+/// expression). The exception is an `@expect` on the `=>` line, which is an
+/// error that is returned with the method, so callers check the diagnostics.
 #[must_use]
 pub fn parse_method(tokens: Vec<Token>) -> (Option<crate::ast::MethodDefinition>, Vec<Diagnostic>) {
     // Looked for before parsing, which takes the tokens' kinds.

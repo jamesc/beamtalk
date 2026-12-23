@@ -15,8 +15,11 @@ type SchemeObject = SchemePair | SchemeLambda | SchemePromise | SchemeBox
 ///
 /// It is kept in that process, not in an actor, because Scheme data shares
 /// structure. A message copies its term and loses that sharing, so sending
-/// such values to an actor grew them exponentially. Use an environment from
-/// one process; `Main` gives each session a process of its own.
+/// such values to an actor grew them exponentially. Only the process that
+/// made an environment can use it; anywhere else raises. The REPL and the IDE
+/// evaluate every input in a process of its own, so there use `Main`, which
+/// gives each session a process of its own, or make and use the environment in
+/// one input.
 ///
 /// ## The heap and its collector
 ///
@@ -32,15 +35,16 @@ type SchemeObject = SchemePair | SchemeLambda | SchemePromise | SchemeBox
 ///
 /// ## Examples
 /// ```beamtalk
-/// env := SchemeEnv empty
-/// env define: "x" value: 42
-/// env lookup: "x"    // => 42
+/// env := SchemeEnv empty. env define: "x" value: 42. env lookup: "x"   // => 42
 /// ```
 typed Value subclass: SchemeEnv
   field: key :: Reference
 
   /// An empty environment.
-  class empty -> SchemeEnv => SchemeEnv key: Reference new
+  class empty -> SchemeEnv =>
+    env := SchemeEnv key: Reference new
+    ProcessDictionary at: {env key, #owner} put: true
+    env
 
   /// The value bound to `name`. Raises "Unbound variable: <name>" if there
   /// is none.
@@ -66,8 +70,7 @@ typed Value subclass: SchemeEnv
   ///
   /// ## Examples
   /// ```beamtalk
-  /// frame := SchemeEval defaultEnv extend: #("x", "y") values: #(3, 4) cells: #()
-  /// frame lookup: "x"   // => 3
+  /// (SchemeEval defaultEnv extend: #("x") values: #(3) cells: #()) lookup: "x"   // => 3
   /// ```
   extend: params :: List(String)
       values: vals :: List(SchemeValue)
@@ -250,10 +253,26 @@ typed Value subclass: SchemeEnv
     stored :: List(Integer) := self at: #survivors ifAbsent: [#()]
     stored
 
-  /// One part of this environment's state, in the calling process.
+  /// One part of this environment's state. A part that is missing may be
+  /// missing because this is not the environment's process, so that is
+  /// checked before `default` answers for it.
   at: part :: Object ifAbsent: default :: Block(Object) -> Object =>
-    ProcessDictionary at: {self.key, part} ifAbsent: default
+    ProcessDictionary
+      at: {self.key, part}
+      ifAbsent: [
+        self requireOwnProcess
+        default value
+      ]
 
   put: part :: Object value: value :: Object -> Object =>
+    self requireOwnProcess
     ProcessDictionary at: {self.key, part} put: value
     value
+
+  /// Answer this environment, raising unless the calling process made it.
+  requireOwnProcess -> SchemeEnv =>
+    owned := ProcessDictionary at: {self.key, #owner} ifAbsent: [false]
+    owned =:= true ifFalse: [
+      self error: "This Scheme environment belongs to another process: only the process that made it can use it. The REPL and the IDE evaluate every input in a process of its own, so use Main for a session, or evaluate everything in one input."
+    ]
+    self
