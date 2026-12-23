@@ -4118,7 +4118,9 @@ fn e2e_method_save_keeps_the_other_text_of_the_class() {
     let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
     let app = tmp_dir.path().join("app");
     let class = |name: &str| {
-        format!("Value subclass: {name}\n  /// ünit\n  who -> String => \"é→\"\n\n  gone => 1\n")
+        format!(
+            "/// Ünit — class\nValue subclass: {name}\n  /// ünit\n  who -> String => \"é→\"\n\n  gone => 1\n"
+        )
     };
     write_package(
         &app,
@@ -4141,7 +4143,7 @@ fn e2e_method_save_keeps_the_other_text_of_the_class() {
     build_project(&app);
     let manager = ProcessManager::start_library_project(&app, "e2e_text_app", &[]);
     let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
-    let mut eval = |send: &str| {
+    let eval = |client: &mut ReplClient, send: &str| {
         client
             .eval(send)
             .unwrap_or_else(|error| panic!("{send}: {error}"))
@@ -4149,28 +4151,51 @@ fn e2e_method_save_keeps_the_other_text_of_the_class() {
 
     let loaded = app.join("src/text_loaded.bt");
     fs::write(&loaded, class("TextLoaded")).expect("write class");
-    eval(&format!(
-        "Workspace load: \"{}\"",
-        loaded.to_string_lossy().replace('\\', "/")
-    ));
-    eval(&class("TextTyped"));
+    eval(
+        &mut client,
+        &format!(
+            "Workspace load: \"{}\"",
+            loaded.to_string_lossy().replace('\\', "/")
+        ),
+    );
+    eval(&mut client, &class("TextTyped"));
 
     for name in ["TextBuilt", "TextLoaded", "TextTyped"] {
-        eval(&format!("{name} >> added => 1"));
-        assert_eq!(eval(&format!("{name} new who")), "\"é→\"", "{name}");
-        eval(&format!(
-            "{name} compile: #who source: ({name} >> #who) source"
-        ));
-        eval(&format!("{name} removeSelector: #gone"));
-        assert_eq!(eval(&format!("{name} new who")), "\"é→\"", "{name}");
+        let texts = |client: &mut ReplClient| {
+            [
+                format!("{name} new who"),
+                format!("{name} doc"),
+                format!("({name} >> #who) doc"),
+                format!("({name} >> #who) source"),
+            ]
+            .map(|send| eval(client, &send))
+        };
+        let before = texts(&mut client);
+        for (text, expected) in before.iter().zip(["é→", "Ünit — class", "ünit", "é→"]) {
+            assert!(text.contains(expected), "{name}: {text}");
+        }
+
+        eval(&mut client, &format!("{name} >> added => 1"));
+        assert_eq!(texts(&mut client), before, "{name} after `>>`");
+        client
+            .send_op(&RequestBuilder::save_method(name, "added", "added => 2"))
+            .unwrap_or_else(|error| panic!("{name} save-method: {error}"));
+        assert_eq!(eval(&mut client, &format!("{name} new added")), "2");
+        assert_eq!(texts(&mut client), before, "{name} after save-method");
+        eval(
+            &mut client,
+            &format!("{name} compile: #who source: ({name} >> #who) source"),
+        );
+        eval(&mut client, &format!("{name} removeSelector: #gone"));
+        assert_eq!(texts(&mut client), before, "{name} after its source again");
     }
 
     // The same for a protocol that was loaded from its beam.
-    eval("TextGreets >> other -> Integer => 2");
-    assert_eq!(eval("TextUser new other"), "2");
-    assert_eq!(eval("TextUser new hello"), "\"é→\"");
+    eval(&mut client, "TextGreets >> other -> Integer => 2");
+    assert_eq!(eval(&mut client, "TextUser new other"), "2");
+    assert_eq!(eval(&mut client, "TextUser new hello"), "\"é→\"");
 
-    eval("Workspace flush");
+    eval(&mut client, "Workspace flush");
     for file in ["text_built.bt", "text_loaded.bt", "text_greets.bt"] {
         let text = fs::read_to_string(app.join("src").join(file)).expect("read source");
         assert!(
