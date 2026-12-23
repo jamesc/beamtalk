@@ -28,6 +28,7 @@ fn analyse_on_lsp_stack(source: String) -> Vec<String> {
             let diagnostics = service.diagnostics(&file);
             let _ = service.document_symbols(&file);
             let _ = service.folding_ranges(&file);
+            let _ = service.semantic_tokens(&file);
             let _ = service.code_actions(&file, 0, end);
             for column in [0, 40, 400] {
                 let position = Position::new(2, column);

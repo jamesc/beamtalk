@@ -110,6 +110,19 @@ impl NameResolver {
         self.record_occurrence(name, span, true);
     }
 
+    /// Whether assigning to `name` starts a local that hides a field: a bare
+    /// name reads the field, but only `self.name :=` writes it.
+    ///
+    /// Only answered while recording occurrences. The diagnostics treat such
+    /// an assignment as one to the field, so they never call the local unused.
+    fn starts_recorded_local_over_field(&self, name: &str) -> bool {
+        self.occurrences.is_some()
+            && self
+                .scope
+                .lookup_immut(name)
+                .is_some_and(|binding| binding.kind == BindingKind::InstanceField)
+    }
+
     /// Records what `name` at `span` resolves to in the current scope.
     fn record_occurrence(&mut self, name: &str, span: Span, is_declaration: bool) {
         let Some(occurrences) = &mut self.occurrences else {
@@ -413,6 +426,14 @@ impl NameResolver {
             }
 
             Assignment { target, value, .. } => {
+                if let Identifier(id) = target.as_ref()
+                    && self.starts_recorded_local_over_field(&id.name)
+                {
+                    // The value still reads the field.
+                    self.resolve_expression(value);
+                    self.declare(&id.name, id.span, BindingKind::Local);
+                    return;
+                }
                 // Handle assignment target
                 match target.as_ref() {
                     Identifier(id) => {
@@ -584,7 +605,9 @@ impl NameResolver {
                     crate::semantic_analysis::extract_pattern_bindings(pattern);
                 self.diagnostics.extend(pattern_diagnostics);
                 for binding in bindings {
-                    if self.scope.lookup_immut(&binding.name).is_none() {
+                    if self.scope.lookup_immut(&binding.name).is_none()
+                        || self.starts_recorded_local_over_field(&binding.name)
+                    {
                         self.declare(&binding.name, binding.span, BindingKind::Local);
                     } else {
                         self.record_occurrence(&binding.name, binding.span, false);
@@ -1307,5 +1330,95 @@ mod tests {
             "Expected self-outside-method error, got: {:?}",
             resolver.diagnostics()
         );
+    }
+
+    /// Each occurrence in `src`, as `line:name kind`, `!` marking a
+    /// declaration.
+    fn occurrences(src: &str) -> Vec<String> {
+        let mut found = resolve_variable_names(&parse_bt(src));
+        found.sort_by_key(|o| o.span.start());
+        found
+            .iter()
+            .map(|o| {
+                let line = src[..o.span.start() as usize].matches('\n').count();
+                assert_eq!(&src[o.span.as_range()], o.name.as_str());
+                let mark = if o.is_declaration { "!" } else { "" };
+                format!("{line}:{} {:?}{mark}", o.name, o.kind)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn occurrences_follow_parameters_locals_and_block_scopes() {
+        let src = "Object subclass: Foo\n  run: a =>\n    b := a\n    [:c | b := c]\n    self with: true\n";
+        assert_eq!(
+            occurrences(src),
+            [
+                "1:a Parameter!",
+                "2:b Local!",
+                "2:a Parameter",
+                "3:c Parameter!",
+                "3:b Local",
+                "3:c Parameter",
+            ]
+        );
+    }
+
+    #[test]
+    fn occurrences_leave_out_undefined_names() {
+        let src = "Object subclass: Foo\n  run => missing\n";
+        assert_eq!(occurrences(src), Vec::<String>::new());
+    }
+
+    #[test]
+    fn occurrences_in_a_match_arm_are_pattern_variables() {
+        let src = "Object subclass: Foo\n  run: a =>\n    a match: [{#ok, v} -> v; _ -> a]\n";
+        assert_eq!(
+            occurrences(src),
+            [
+                "1:a Parameter!",
+                "2:a Parameter",
+                "2:v Pattern!",
+                "2:v Pattern",
+                "2:a Parameter",
+            ]
+        );
+    }
+
+    #[test]
+    fn assigning_a_bare_field_name_starts_a_local() {
+        let src =
+            "Value subclass: Foo\n  field: x = 1\n  run =>\n    x := x + 1\n    x\n  other => x\n";
+        assert_eq!(
+            occurrences(src),
+            [
+                "3:x Local!",
+                "3:x InstanceField",
+                "4:x Local",
+                "5:x InstanceField",
+            ]
+        );
+    }
+
+    #[test]
+    fn destructuring_into_a_bare_field_name_starts_a_local() {
+        let src = "Value subclass: Foo\n  field: x = 1\n  run: t =>\n    {x, y} := t\n    x + y\n";
+        assert_eq!(
+            occurrences(src),
+            [
+                "2:t Parameter!",
+                "3:x Local!",
+                "3:y Local!",
+                "3:t Parameter",
+                "4:x Local",
+                "4:y Local",
+            ]
+        );
+    }
+
+    #[test]
+    fn diagnostics_do_not_call_a_local_over_a_field_unused() {
+        let src = "Value subclass: Foo\n  field: x = 1\n  run =>\n    x := 5\n    2\n";
+        assert!(run(src).diagnostics().is_empty());
     }
 }

@@ -24,6 +24,7 @@ mod native_types_and_protocol_registry;
 mod pipeline_stage_navigation;
 mod property_tests;
 mod rename;
+mod semantic_tokens;
 mod shape_keys;
 mod simple_service_and_call_hierarchy;
 mod type_hierarchy;
