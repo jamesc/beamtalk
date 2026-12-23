@@ -213,7 +213,7 @@ sealed typed Object subclass: SelectorAudit
   class internal groupIndexedSends: sendRows :: List(Dictionary)
       excluding: excluded :: Dictionary(Symbol, Boolean)
       dnuScopes: dnuScopes :: Dictionary(String, Boolean)
-      into: result :: Dictionary -> Dictionary =>
+      into: result :: Dictionary -> Dictionary(Symbol, List(Dictionary)) =>
     sendRows
       inject: result
       into: [:acc :row |

@@ -37,8 +37,11 @@ TestCase subclass: SystemNavigationListBuildingTest
 
   /// The queries answer in the order of the index rows.
   testSendersAreInIndexOrder =>
-    rows := (XrefIndex sendersOf: #squared) collect: [:row | row at: #line]
-    found := (SystemNavigation sendersOf: #squared) collect: [:site | site at: #line]
+    selector := #indexedSiteRecordsFrom:into:
+    rows := (XrefIndex sendersOf: selector) collect: [:row | row at: #method]
+    found := (SystemNavigation sendersOf: selector) collect: [:site | site at: #selector]
+    // With fewer than two senders the order would not be tested.
+    self assert: rows size > 1
     self assert: found equals: rows
 
   /// Assert that `add`, which appends 2000 records, does not copy the result it
