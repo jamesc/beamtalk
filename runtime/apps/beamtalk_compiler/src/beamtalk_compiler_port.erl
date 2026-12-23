@@ -1374,11 +1374,8 @@ reply_atoms() ->
         methods,
         module_name,
         name,
-<<<<<<< HEAD
         names,
-=======
         native_modules,
->>>>>>> claude/bt-6905-undo-class-def
         native_refs,
         new_text,
         none,
