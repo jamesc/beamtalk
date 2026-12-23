@@ -10,8 +10,10 @@ use crate::core_erlang::util::index_lit;
 use crate::core_erlang::{CodeGenError, CoreErlangGenerator, Result};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
+use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Identifier, MatchArm, Pattern};
+use beamtalk_core::source_analysis::Span;
 use std::collections::HashSet;
 
 use super::match_lowering::MatchThreading;
@@ -310,6 +312,19 @@ impl CoreErlangGenerator {
         ])
     }
 
+    /// The error for an element pattern of a kind (`what`, with its article)
+    /// that an array pattern in a `match:` arm does not take.
+    fn unsupported_array_element(what: &str, span: Span) -> CodeGenError {
+        CodeGenError::UnsupportedFeature {
+            feature: format!(
+                "{what} pattern inside an array pattern is not supported in a match: arm — \
+                 bind the element to a name and match it in the arm's body, e.g. \
+                 '#[x, _] -> x match: [...]'"
+            ),
+            span: Some(span),
+        }
+    }
+
     /// Recursively builds element-extraction `let`-bindings for an array pattern arm.
     ///
     /// Handles nested `Pattern::Array` elements by wrapping the continuation in a
@@ -416,10 +431,50 @@ impl CoreErlangGenerator {
                 failure_doc,
                 already_bound,
             ),
-            elem => Err(CodeGenError::UnsupportedFeature {
-                feature: "Unsupported pattern in Array match arm element".to_string(),
-                span: Some(elem.span()),
-            }),
+            // BT-6724: matched as the same literal is in a top-level arm.
+            elem @ (Pattern::Literal(..) | Pattern::Nil(_)) => {
+                let literal = self.generate_pattern(elem)?;
+                let next = self.build_array_arm_body(
+                    array_var,
+                    elements,
+                    start + 1,
+                    continuation,
+                    failure_doc,
+                    already_bound,
+                )?;
+                let elem_var = self.fresh_temp_var("LitElem");
+                let mismatch_var = self.fresh_temp_var("Mismatch");
+                let element = self.runtime_send_call(
+                    leaf::var(array_var.to_string()),
+                    "at:",
+                    vec![index_lit(one_based)],
+                );
+                Ok(form::let_in(
+                    leaf::var(elem_var.clone()),
+                    element,
+                    form::case_of(
+                        leaf::var(elem_var),
+                        [
+                            form::clause([literal], None, next, Layout::Flat),
+                            form::clause(
+                                [leaf::var(mismatch_var)],
+                                None,
+                                failure_doc.clone(),
+                                Layout::Flat,
+                            ),
+                        ],
+                        Layout::Flat,
+                    ),
+                    Layout::Flat,
+                ))
+            }
+            Pattern::Tuple { span, .. } => Err(Self::unsupported_array_element("A tuple", *span)),
+            Pattern::List { span, .. } => Err(Self::unsupported_array_element("A list", *span)),
+            Pattern::Map { span, .. } => Err(Self::unsupported_array_element("A map", *span)),
+            Pattern::Binary { span, .. } => Err(Self::unsupported_array_element("A binary", *span)),
+            Pattern::Constructor { span, .. } => {
+                Err(Self::unsupported_array_element("A constructor", *span))
+            }
         }
     }
 }

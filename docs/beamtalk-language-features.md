@@ -5969,6 +5969,14 @@ temp match: [-1 -> "minus one"; 0 -> "zero"; _ -> "other"]
 ]
 // => 6
 
+// Literals inside an array pattern
+#["add", 2, #ok] match: [
+  #["sub", n, _] -> 0 - n;
+  #["add", n, #ok] -> n;
+  _ -> 0
+]
+// => 2
+
 // Constructor patterns (Result ok:/error: only in this release)
 (Result ok: 42) match: [
   Result ok: v    -> v;
@@ -6186,7 +6194,7 @@ Four runtime-representation nuances (see ADR 0107 Implementation for the full co
 | Negative number | `-1` | Negative integer/float match |
 | Variable | `x` | Binds matched value to name |
 | Tuple | `{a, b}` | Destructure tuple in assignment and match arms (`{a, b}` is also a tuple literal expression — see Tuple Literals). A whole-arm or destructure tuple pattern does not match an actor reference, `String`, future or supervisor handle of its size, like `x :: Tuple` |
-| Array | `#[a, b]` | Match and destructure an Array by exact size (in `:=`, a List of that size too, BT-5831); nested arrays supported; element names must be distinct in destructuring (BT-5052) |
+| Array | `#[a, b]` | Match and destructure an Array by exact size (in `:=`, a List of that size too, BT-5831); nested arrays supported; in a `match:` arm an element is a variable, `_`, a literal or `nil`, a type pattern (`x :: T`; `_ :: True` for a boolean) or an array pattern, and a tuple, list, map, binary or constructor pattern there is a compile error (bind the element and match it in the arm's body); element names must be distinct in destructuring (BT-5052) |
 | List | `#()`, `#(a, b)`, `#(h \| t)`, `#(a, b \| rest)` | Match a List: without `\|`, exactly that many elements; with it, at least that many, the tail binding the rest. Elements and tail are full patterns, so lists nest (`#(a \| #(b \| t))`). See [List Patterns](#list-patterns-bt-5301) (BT-5301) |
 | Array rest | `#[a, ...rest]`, `#(a, ..._)` | Destructure at least the first elements, bind remaining to a sub-sequence of the source's kind: an Array source gives an Array, a List source a List (destructuring assignment only); the rest name must not repeat an element name (BT-5050) |
 | Dict/Map | `#{#k => v}`, `#{?#k => v}`, `#{?"k" => v = 0}` | Match a Dictionary containing key `#k`, bind value to `v`; partial match (other keys ignored). A `?` key is optional: absent binds `nil` or the `= literal` default. See [Optional Map Keys](#optional-map-keys-adr-0155) (ADR 0155) |
