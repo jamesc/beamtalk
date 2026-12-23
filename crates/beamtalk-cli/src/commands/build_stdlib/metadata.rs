@@ -475,11 +475,9 @@ pub(super) fn collect_stdlib_alias_sources(
 /// rest of stdlib.
 ///
 /// That would degrade *silently*, with no diagnostic at all — not even a
-/// warning: `build_stdlib()` never sets `pre_loaded_classes` either, so
-/// `has_cross_file_classes` is always `false` for every stdlib compile,
-/// which gates off `check_unresolved_classes` entirely (see its call site's
-/// doc in `semantic_analysis/mod.rs` — "only check ... when cross-file
-/// metadata has been loaded"). So a missing `Printable` registration would
+/// warning: `build_stdlib()` never sets `pre_loaded_classes` or claims
+/// `ProjectComplete`, so no stdlib compile runs `check_unresolved_classes`
+/// (see `analyse_full`'s `report_unknown_names`). So a missing `Printable` registration would
 /// never surface as an `UnresolvedClass` diagnostic in this
 /// pipeline in the first place. The actual damage would be one level deeper: the
 /// type checker's `check_protocol_argument_conformance`
