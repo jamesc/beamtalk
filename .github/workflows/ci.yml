@@ -428,9 +428,8 @@ jobs:
   #
   # The checks that need the build's own output run here, because in a job that only downloads
   # they would pass without checking anything: the generated-artifact diff (`just build`
-  # rewrites those files in place; in a download-only job they equal HEAD), the CLI reference,
-  # every package's doctests (nextest and a bare test binary cannot run them) and, on a PR,
-  # the generated -spec check. If one fails the artifacts are not uploaded and the consumers
+  # rewrites those files in place; in a download-only job they equal HEAD), the CLI reference
+  # and every package's doctests (nextest and a bare test binary cannot run them). If one fails the artifacts are not uploaded and the consumers
   # skip: `ci-ok` is red on `build`. Fix that check; do not look for the consumers' result.
   #
   # Kept building for themselves, on purpose: `lint` (clippy is a different cargo invocation),
@@ -996,7 +995,7 @@ jobs:
     # get Dialyzer on every OTP, ADR 0125 §3.3). Both are always true on a
     # push to main (and on a workflow_dispatch). Its `dialyzer-specs` step runs
     # only outside a PR, on the OTP(s) in the matrix; a PR validates the specs
-    # once in the lint job instead (see the comment there, BT-4379).
+    # once in test-integration-b instead (see the comment there, BT-4379).
     if: needs.changes.outputs.runtime == 'true' || needs.changes.outputs.otp_window == 'true'
     strategy:
       fail-fast: false

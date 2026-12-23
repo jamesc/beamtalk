@@ -1602,7 +1602,7 @@ the recipes `just ci` does not run (`[ci_only]`, each with a reason: for example
 `test-desktop` needs the Tauri system packages, `otp-matrix` only prints a matrix,
 `run-test-fixture-readers` is a subset of `test-corpus`, and `run-test-rust-shard`,
 `unpack-build`, `run-dialyzer-specs`, `run-check-rust-linux-partition`,
-`core-diff-compare-ci` only make sense as CI's split of work `just ci`
+and `core-diff-compare-ci` only make sense as CI's split of work `just ci`
 does whole). `just check-ci-recipes` (part of
 `lint`) fails when `ci.yml` calls a recipe that is neither reachable from `ci` nor
 on that list, when a row of `ci-table.toml` no longer matches `ci.yml`, or when `ci-changed` leaves a
@@ -1653,7 +1653,10 @@ jobs whose result depends on the OTP version; every other suite runs on the OTP 
 the newest waiting one, as `edge.yml` does. A running run is never cancelled. When merges land faster than a
 run takes, the ones in between get no run of their own: theirs ends as `cancelled` without starting a job. So
 a run tests a range of commits, and a red `main` means "since the last green commit"; `ci-triage.yml` names
-that range. A re-run of an old push run is keyed on its commit, so it doesn't replace the newest waiting merge.
+that range. In the six test workflows a re-run of an old push run is keyed on its commit, so it doesn't replace the
+newest waiting merge. `edge.yml` is the exception: its publishes must stay in one queue, so a re-run of an old
+edge run can still replace the newest waiting one, and a re-run of its publish job puts the older build back.
+Don't re-run an old edge run; dispatch `edge.yml` on `main` instead.
 To test one commit of it, dispatch the workflow on a branch or tag at that commit
 (`gh workflow run ci.yml --ref <tag or branch>`; a dispatch does not take a bare SHA): it is keyed on its
 commit, so a push neither replaces it nor waits for it. A release does not need the push run: `window-gate`
@@ -2197,7 +2200,8 @@ The same patterns are the list of what it runs (`scripts/ci/os_tests.py`):
 It does not run on Windows: there the same recipe took 10m18s with warm caches, over
 the 10 minute limit for this job (BUnit 106 s against 9 s on macOS). Windows runs
 everything nightly, and a PR with `ci:all-platforms` runs the Rust tests and the
-path-sensitive EUnit modules there.
+path-sensitive EUnit modules there. A PR with `cfg(windows)` or `cfg(unix)` code needs that label: apart from
+`check-exec-windows` (two crates), no PR job compiles for Windows, so a break shows in the nightly.
 
 Every other test runs on Linux on every pull request (`test-beam`, `test-runtime`) and
 on macOS and Windows in the nightly. `test_os_tests.py` (in `just test-ci-ok`) fails when

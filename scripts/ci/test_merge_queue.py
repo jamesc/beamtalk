@@ -206,6 +206,7 @@ class NewestMergeOnMain(unittest.TestCase):
         edge = yaml.safe_load((WORKFLOWS / "edge.yml").read_text())["concurrency"]
         self.assertIn("github.ref == 'refs/heads/main' && 'edge'", edge["group"])
         self.assertIs(edge["cancel-in-progress"], False)
+        # Not edge.yml: its publishes stay in one queue, re-runs too (testing-strategy.md, What `main` tests).
         for name in sorted(set(self.TESTED) - {"edge.yml"}):
             conc = yaml.safe_load((WORKFLOWS / name).read_text())["concurrency"]
             first, second = ctx("push", "refs/heads/main", "s1"), ctx("push", "refs/heads/main", "s2")
