@@ -25,13 +25,6 @@ class-self send makes the same number of calls as before the split.
     undefined_class_function/4
 ]).
 
-%% Appended to the self-call hint when a class-object protocol method, reached
-%% through `class_self_protocol_fallthrough/4`, messaged the class (BT-4252).
--define(PROTOCOL_SELF_CALL_NOTE, <<
-    " The selector named is the class-object protocol message sent from the "
-    "class method; the call that messaged the class may be one it makes in turn."
->>).
-
 -doc """
 The class-method chain step shared by `class_self_dispatch_local/4`,
 `class_self_send/3` and `class_super_dispatch/4`: each does its own chain
@@ -141,35 +134,9 @@ class_self_protocol_fallthrough(ClassName, Selector, Args, ClassSelf) ->
 ) ->
     term() | no_return().
 class_self_protocol_fallthrough(ClassName, Selector, Args, ClassSelf, Forward) ->
-    try beamtalk_class_dispatch:try_class_chain_fallthrough(ClassSelf, Selector, Args) of
+    case beamtalk_class_dispatch:try_class_chain_fallthrough(ClassSelf, Selector, Args) of
         {ok, Result} -> Result;
         not_found -> class_self_unknown(ClassName, Selector, Args, ClassSelf, Forward)
-    catch
-        %% A protocol method that messages the receiving class (`doc`'s
-        %% a raw `gen_server:call(ClassPid, ...)`, or a Beamtalk body
-        %% whose send reaches a raw call) cannot answer from inside that
-        %% class's own process. The `calling_self` exit reaches here
-        %% either raw or already wrapped by the method dispatch (as a
-        %% `runtime_error` carrying it under `details.reason`); report
-        %% it as the structured `dispatch_error` every other send back
-        %% to the running class raises (`handle_class_self_call/2`).
-        %% `Selector` is the outermost protocol send, which is not
-        %% necessarily the one that messaged the class (a Beamtalk
-        %% body may reach it through further sends); the hint says so.
-        %% Anything else, and every throw (a `^` or a script exit),
-        %% propagates unchanged.
-        Class:Reason:Stack when Class =/= throw ->
-            case
-                beamtalk_class_registry:whereis_class(beamtalk_class_object:name(ClassSelf)) =:=
-                    self() andalso beamtalk_exception_handler:contains_calling_self(Reason)
-            of
-                true ->
-                    beamtalk_class_dispatch:handle_class_self_call(
-                        Selector, ?PROTOCOL_SELF_CALL_NOTE
-                    );
-                false ->
-                    erlang:raise(Class, Reason, Stack)
-            end
     end.
 
 -spec class_self_dispatch_local(

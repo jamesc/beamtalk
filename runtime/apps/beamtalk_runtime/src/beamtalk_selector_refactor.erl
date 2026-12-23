@@ -185,11 +185,10 @@ classRenameSelectorIfAbsent(Self, OldSelector, NewSelector, AbsentBlock) when
     beamtalk_class_object:t(), atom(), atom(), atom(), beamtalk_refactor_support:author()
 ) -> renamed | absent.
 rename_selector(Self, OldSelector, NewSelector, Sent, Author) ->
-    {Side, ClassPid} = beamtalk_class_refactor:removal_target(Self),
-    ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, Sent),
+    {Side, ClassName} = beamtalk_class_refactor:removal_target(Self),
     ok = beamtalk_refactor_support:require_method_capability(
         'renameSelector:to:',
-        beamtalk_object_class_read:class_name_safe(ClassPid),
+        ClassName,
         OldSelector
     ),
     %% A runtime class-method fun has no source to rewrite, so rename sees
@@ -198,7 +197,6 @@ rename_selector(Self, OldSelector, NewSelector, Sent, Author) ->
         false ->
             absent;
         true ->
-            ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
             ok = ensure_valid_new_selector(ClassName, NewSelector, Sent),
             %% The LSP's order (`plan_selector_rename`): an ancestor defining
             %% the old selector, then the new name taken on the class, then

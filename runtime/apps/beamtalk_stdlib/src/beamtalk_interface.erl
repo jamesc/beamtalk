@@ -247,10 +247,10 @@ handle_class_named(ClassName) when is_binary(ClassName) ->
             resolve_metaclass_tag(ClassName)
     end;
 handle_class_named(ClassName) when is_atom(ClassName) ->
-    case beamtalk_class_registry:ensure_class(ClassName) of
-        undefined ->
+    case beamtalk_class_registry:class_exists(ClassName) of
+        false ->
             resolve_metaclass_tag(ClassName);
-        _Registered ->
+        true ->
             beamtalk_class_object:new(ClassName)
     end;
 handle_class_named(_ClassName) ->
@@ -282,9 +282,9 @@ Accepts an atom or binary. A binary is parsed without interning the full
 resolve_metaclass_tag(Tag) ->
     case beamtalk_class_registry:class_side_key_parse(Tag) of
         {BaseClass, true} ->
-            case beamtalk_class_registry:ensure_class(BaseClass) of
-                undefined -> nil;
-                _Registered -> beamtalk_class_object:new_meta(BaseClass)
+            case beamtalk_class_registry:class_exists(BaseClass) of
+                false -> nil;
+                true -> beamtalk_class_object:new_meta(BaseClass)
             end;
         _ ->
             nil
@@ -296,10 +296,10 @@ resolve_metaclass_tag(Tag) ->
 %% answers the class-side protocol (`:help Counter class`).
 handle_help(Meta) when ?IS_METACLASS_OBJECT(Meta) ->
     ClassName = beamtalk_class_object:name(Meta),
-    case beamtalk_class_registry:ensure_class(ClassName) of
-        undefined ->
+    case beamtalk_class_registry:class_exists(ClassName) of
+        false ->
             {error, make_class_not_found_error(ClassName)};
-        _Registered ->
+        true ->
             while_there(ClassName, fun() -> format_class_side_help(ClassName) end)
     end;
 handle_help(ClassArg) ->
@@ -307,10 +307,10 @@ handle_help(ClassArg) ->
         {error, Err} ->
             {error, Err};
         {ok, ClassName} ->
-            case beamtalk_class_registry:ensure_class(ClassName) of
-                undefined ->
+            case beamtalk_class_registry:class_exists(ClassName) of
+                false ->
                     {error, make_class_not_found_error(ClassName)};
-                _Registered ->
+                true ->
                     while_there(ClassName, fun() -> format_class_help(ClassName) end)
             end
     end.
@@ -334,10 +334,10 @@ If none match, returns method_not_found.
 %% an instance method of the same name is never reported for `Counter class`.
 handle_help_selector(Meta, SelectorArg) when ?IS_METACLASS_OBJECT(Meta) ->
     ClassName = beamtalk_class_object:name(Meta),
-    case beamtalk_class_registry:ensure_class(ClassName) of
-        undefined ->
+    case beamtalk_class_registry:class_exists(ClassName) of
+        false ->
             {error, make_class_not_found_error(ClassName)};
-        _Registered ->
+        true ->
             case ensure_atom(SelectorArg) of
                 {error, Err} ->
                     {error, Err};
@@ -361,10 +361,10 @@ handle_help_selector(ClassArg, SelectorArg) ->
                     handle_metaclass_help_selector(SelectorAtom)
             end;
         {ok, ClassName} ->
-            case beamtalk_class_registry:ensure_class(ClassName) of
-                undefined ->
+            case beamtalk_class_registry:class_exists(ClassName) of
+                false ->
                     {error, make_class_not_found_error(ClassName)};
-                _Registered ->
+                true ->
                     case ensure_atom(SelectorArg) of
                         {error, Err} ->
                             {error, Err};
@@ -416,10 +416,10 @@ resolve_class_side_help_method(ClassName, SelectorAtom) ->
             DefiningClass = find_defining_class_method(ClassName, SelectorAtom),
             format_method_help(ClassName, SelectorAtom, DefiningClass, ClassMethodObj);
         nil ->
-            case beamtalk_class_registry:whereis_class('Class') of
-                undefined ->
+            case beamtalk_class_registry:class_exists('Class') of
+                false ->
                     {error, make_method_not_found_error(ClassName, SelectorAtom)};
-                _ ->
+                true ->
                     case beamtalk_method_resolver:resolve('Class', SelectorAtom) of
                         ProtoObj when is_map(ProtoObj) ->
                             format_method_help(ClassName, SelectorAtom, 'Class', ProtoObj);

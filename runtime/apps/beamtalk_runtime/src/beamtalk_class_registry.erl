@@ -27,6 +27,7 @@ Extracted from `beamtalk_object_class` for single-responsibility.
 -include_lib("kernel/include/logger.hrl").
 
 -export([
+    class_exists/1,
     whereis_class/1,
     all_classes/0,
     all_class_names/0,
@@ -124,6 +125,18 @@ Extracted from `beamtalk_object_class` for single-responsibility.
 %%====================================================================
 %% Class Lookup
 %%====================================================================
+
+-doc """
+Whether a class has the name `ClassName`: its row is there (`beamtalk_class_metadata`).
+
+One ETS read, and no message, so it is safe anywhere. A class that is being defined exists once
+its row is written, one that is being removed until its row is dropped, and one that is being
+renamed under both names until the old row goes. It does not follow a finished rename:
+`current_name/1` does.
+""".
+-spec class_exists(class_name()) -> boolean().
+class_exists(ClassName) ->
+    beamtalk_class_metadata:is_published(ClassName).
 
 -doc """
 Look up a class's process by its registered name. This is the raw process lookup: it

@@ -1528,12 +1528,8 @@ What a reload round finds about `ClassName` on this node (BT-5729):
 
 - `{present, Entry}` — a live project-scope class, with its shape entry.
 - `not_project` — a live class that is not one (a stdlib class, ADR 0098).
-- `absent` — confirmed gone: no process registered under the class's
-  name, and no registry row (`beamtalk_class_metadata`) either. That is
-  the state a removal (`removeFromSystem`) leaves.
-- `unsettled` — no process registered, but the registry row is still
-  there: the class's process is restarting. Not evidence the class is
-  gone, so it is never cleared on this; a later round re-reads it.
+- `absent` — confirmed gone: no registry row (`beamtalk_class_metadata`), the state a
+  removal (`removeFromSystem`) leaves.
 
 None of these but `absent` is evidence a class is gone; a removal part-way
 through its teardown can read as any of them (see
@@ -1547,20 +1543,14 @@ local_class_state(ClassName) ->
     end.
 
 -doc """
-For a class with no shape entry to compare: `not_project` while its
-process is registered, `absent` when neither its process nor its registry
-row exists, and `unsettled` in between (see `local_class_state/1`).
+For a class with no shape entry to compare: `not_project` while the class is there, else
+`absent`.
 """.
--spec class_presence(atom()) -> absent | not_project | unsettled.
+-spec class_presence(atom()) -> absent | not_project.
 class_presence(ClassName) ->
-    case beamtalk_class_registry:whereis_class(ClassName) of
-        Pid when is_pid(Pid) ->
-            not_project;
-        undefined ->
-            case beamtalk_class_metadata:lookup_module(ClassName) of
-                not_found -> absent;
-                {ok, _Module} -> unsettled
-            end
+    case beamtalk_class_registry:class_exists(ClassName) of
+        true -> not_project;
+        false -> absent
     end.
 
 -doc """

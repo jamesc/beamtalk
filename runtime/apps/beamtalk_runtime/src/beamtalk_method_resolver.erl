@@ -204,10 +204,10 @@ resolve_by_name(Read, ClassName, Selector) ->
 -spec find_by_name(fun((atom(), selector()) -> compiled_method() | 'nil'), atom(), selector()) ->
     {ok, compiled_method() | 'nil'} | class_not_found.
 find_by_name(Read, ClassName, Selector) ->
-    case beamtalk_class_registry:ensure_available(ClassName) of
-        undefined ->
+    case beamtalk_class_registry:class_exists(ClassName) of
+        false ->
             class_not_found;
-        _Available ->
+        true ->
             try
                 {ok, Read(ClassName, Selector)}
             catch
@@ -270,8 +270,8 @@ available_superclass(ClassName) ->
         none ->
             none;
         SuperName ->
-            case beamtalk_class_registry:ensure_available(SuperName) of
-                undefined -> none;
-                _Available -> SuperName
+            case beamtalk_class_registry:class_exists(SuperName) of
+                false -> none;
+                true -> SuperName
             end
     end.

@@ -327,7 +327,7 @@ fetch_super_verdict(CurrentClass, Selector) ->
 -spec compute_super_target(class_name(), selector()) ->
     {cache, {value | owner, class_name(), module()}} | {nocache, walk}.
 compute_super_target(CurrentClass, Selector) ->
-    case visible_class(CurrentClass) of
+    case beamtalk_class_registry:class_exists(CurrentClass) of
         false ->
             {nocache, walk};
         true ->
@@ -363,13 +363,11 @@ direct_value_owner(_Owner, Module, Selector) ->
 -spec super_walk(selector(), args(), bt_self(), state(), class_name()) -> dispatch_result().
 super_walk(Selector, Args, Self, State, CurrentClass) ->
     %% Look up the current class to get its superclass
-    %% BT-6250: a crashed class is restarted; from inside a class process the
-    %% resolver never restarts (it answers `undefined`, as before).
-    case beamtalk_class_registry:ensure_class(CurrentClass) of
-        undefined ->
+    case beamtalk_class_registry:class_exists(CurrentClass) of
+        false ->
             %% Class not found - return error
             {error, beamtalk_error:new(class_not_found, CurrentClass, Selector)};
-        _Registered ->
+        true ->
             case beamtalk_object_class_read:superclass_safe(CurrentClass) of
                 none ->
                     %% No superclass - method not found
@@ -868,7 +866,7 @@ when the class does not define the selector, as before.
 -spec probe_class(class_name(), selector()) ->
     unregistered | defines | {inherits, class_name() | none}.
 probe_class(ClassName, Selector) ->
-    case visible_class(ClassName) of
+    case beamtalk_class_registry:class_exists(ClassName) of
         false ->
             unregistered;
         true ->
@@ -879,13 +877,6 @@ probe_class(ClassName, Selector) ->
                     {inherits, beamtalk_object_class_read:superclass_safe(ClassName)}
             end
     end.
-
-%% A class without a row yet is unregistered to the walk, though its name is: it is no class
-%% yet for any reader by name.
--spec visible_class(class_name()) -> boolean().
-visible_class(ClassName) ->
-    beamtalk_class_registry:whereis_class(ClassName) =/= undefined andalso
-        beamtalk_class_metadata:is_published(ClassName).
 
 -doc """
 The runtime fun for `Selector` on a module-less class, only when it has the

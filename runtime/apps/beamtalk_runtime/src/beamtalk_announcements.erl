@@ -2343,9 +2343,9 @@ snapshots can carry rich class objects (navigable) rather than bare atoms.
 class_object(nil) ->
     nil;
 class_object(ClassName) when is_atom(ClassName) ->
-    case beamtalk_class_registry:ensure_class(ClassName) of
-        undefined -> nil;
-        Pid when is_pid(Pid) -> beamtalk_class_object:new(ClassName)
+    case beamtalk_class_registry:class_exists(ClassName) of
+        false -> nil;
+        true -> beamtalk_class_object:new(ClassName)
     end;
 class_object(_) ->
     nil.

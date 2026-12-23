@@ -705,7 +705,7 @@ install_static_call_locked(Tag, Key, Ref) ->
     end.
 
 %% The class reference a static call of `Module:FunName/Arity` may pass, or
-%% `false`: the registered class process is alive, `direct_call_ok/2` holds
+%% `false`: the class is there, `direct_call_ok/2` holds
 %% (no ADR 0084 runtime fun shadows the class), and the dynamic path's owner
 %% (`in_caller_owner/2`) runs `Selector` sent to this class as exactly this
 %% exported function. ADR 0153 §5 (BT-5161) split the guard: the in-caller
@@ -723,9 +723,8 @@ static_call_ref({Module, new, _Tag}, ClassName, new, 0) ->
     %% `new` path's own (`lookup_direct_constructor/3`, which also requires
     %% `direct_call_ok/2` and the `new/0` export). The reference is only the
     %% "installed" witness: `new/0` takes no `ClassSelf`.
-    Pid = beamtalk_class_registry:whereis_class(ClassName),
     case
-        is_pid(Pid) andalso is_process_alive(Pid) andalso
+        beamtalk_class_registry:class_exists(ClassName) andalso
             beamtalk_class_dispatch:lookup_direct_constructor(ClassName, new, [])
     of
         {ok, Module} -> beamtalk_class_object:new(ClassName);
@@ -733,9 +732,8 @@ static_call_ref({Module, new, _Tag}, ClassName, new, 0) ->
     end;
 static_call_ref(Key, ClassName, Selector, Arity) ->
     {Module, FunName, Tag} = key_target(Key),
-    Pid = beamtalk_class_registry:whereis_class(ClassName),
     case
-        is_pid(Pid) andalso direct_call_ok(Tag, ClassName) andalso
+        direct_call_ok(Tag, ClassName) andalso
             beamtalk_class_dispatch:in_caller_owner(ClassName, Selector)
     of
         {owner, ClassName, Tag, _ClassModule, DefiningClass, Module, FunName} ->
