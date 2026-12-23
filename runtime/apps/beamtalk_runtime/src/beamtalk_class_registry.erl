@@ -661,7 +661,7 @@ name into the module a `#beamtalk_object{}` for an actor needs.
 backing_module(ClassName) ->
     try ensure_class(ClassName) of
         undefined -> undefined;
-        ClassPid -> beamtalk_object_class:module_name_safe(ClassPid)
+        _Pid -> beamtalk_object_class_read:named_module(ClassName)
     catch
         _:_ -> undefined
     end.

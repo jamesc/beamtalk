@@ -500,3 +500,23 @@ a_name_without_a_row_raises_class_not_found_test_() ->
          || {Reader, Read, _} <- by_name_readers()
         ]
     end).
+
+%% `beamtalk_class_registry:backing_module/1` answers from the row of a class that is there and
+%% never raises (the beamtalk-exdura package calls it).
+backing_module_answers_undefined_without_a_class_test_() ->
+    with_registry(fun() ->
+        [
+            ?_assertEqual(undefined, beamtalk_class_registry:backing_module('ReadNoSuchClass')),
+            fun() ->
+                Pid = beamtalk_test_class:start('ReadBackedClass', #{
+                    superclass => none, module => read_backed_module
+                }),
+                beamtalk_test_class:with_class(Pid, fun() ->
+                    ?assertEqual(
+                        read_backed_module,
+                        beamtalk_class_registry:backing_module('ReadBackedClass')
+                    )
+                end)
+            end
+        ]
+    end).
