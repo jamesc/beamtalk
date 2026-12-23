@@ -1449,7 +1449,10 @@ defmodule BtAttachWeb.NextLiveTest do
       view = open(conn, "/next/changes")
       ask = fn -> view |> element("button", "Discard… what changed in") |> render_click() end
 
+      view |> element("button", "What changed in src/counter.bt") |> render_click()
+      assert has_element?(view, ".shown .add", "one")
       ask.()
+      refute has_element?(view, ".shown")
       assert has_element?(view, ".ask", "since the last commit")
       assert has_element?(view, ".ask .add", "one")
       view |> element(".ask button", "Keep it") |> render_click()
