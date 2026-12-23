@@ -40,14 +40,15 @@ Whether the send runs a user-written constructor that is not proven to create no
 to the process that runs it. A doubt (a fact the class never published) answers `true`,
 which costs a hop and never loses a resource. The proven ones answer `false` for a
 `class_method` only: `beamtalk_class_dispatch` has already run a proven `instantiate` in the
-caller.
+caller. A class method that is no constructor never needs the owner (ADR 0153 §5).
 """.
 -spec needs_owner(kind(), class_name(), atom()) -> boolean().
 needs_owner(class_method, ClassName, Selector) ->
-    case beamtalk_class_dispatch:find_class_side_method_from_class(Selector, ClassName) of
-        not_found -> false;
-        {method, _, _} -> not is_proven(ClassName, Selector)
-    end;
+    is_constructor(Selector) andalso
+        case beamtalk_class_dispatch:find_class_side_method_from_class(Selector, ClassName) of
+            not_found -> false;
+            {method, _, _} -> not is_proven(ClassName, Selector)
+        end;
 needs_owner(instantiate, ClassName, new) ->
     is_shadowed(ClassName, new) orelse
         beamtalk_class_metadata:inherits_user_class_new(ClassName) orelse

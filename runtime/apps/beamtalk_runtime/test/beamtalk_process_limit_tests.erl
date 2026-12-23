@@ -27,7 +27,7 @@ visible peer (`connected/1`), with this node as the other end of its connection.
     promotion/0,
     caches_resume/0,
     class_on_load/0,
-    class_process/0,
+    module_load/0,
     constructor_owner/0,
     child_start/0,
     named_spawn/0,
@@ -109,14 +109,14 @@ alone() ->
         {"a cache hit answers, and keys are promoted again afterwards", promotion},
         {"a pause of the caches ends", caches_resume},
         {"a class that is loaded is refused, and can be loaded later", class_on_load},
-        {"a class process that needs a helper answers an error and lives on", class_process},
+        {"a send that must load its class's module answers an error, and works later", module_load},
         {"a constructor whose owner cannot start says that it did not run", constructor_owner},
         {"child_start_failed names the limit in its details", child_start},
         {"a named spawn names the limit in its details", named_spawn},
         {"a native actor that has started stays started", native_observer},
         {"a bounded print answers error at once", bounded_print},
         {"a class write still moves the memo generation on", memo_generation},
-        {"a class process asked to run tests answers an error and lives on", test_run},
+        {"a test run that cannot start answers an error, and the class lives on", test_run},
         {"a subscription is refused and the bus lives on", subscription},
         {"a subscription's process is started again when there is room", delivery_restart},
         {"announceAndWait goes on without a handler that cannot start", announce_and_wait},
@@ -214,22 +214,21 @@ class_on_load() ->
     ?assertMatch({ok, _}, Load(Class)),
     ok.
 
-class_process() ->
-    %% A class whose module is not loaded: each request waits for the load in a helper.
+module_load() ->
+    %% A class whose module is not loaded: each send waits for the load in a helper.
     Setup = fun() ->
         class("Bt6884Lazy", #{module => bt6884_no_such_module}, #{
             foo => #{block => fun(_Self) -> foo end, arity => 0}
         })
     end,
     Send = fun({_Name, Class}) ->
-        beamtalk_class_dispatch:class_method_call(Class, foo, [], 2000)
+        beamtalk_class_dispatch:class_send(Class, foo, [], 2000)
     end,
     {{Name, Class} = Receiver, Outcome} = at_limit(0, Setup, fun(C) -> outcome(Send, C) end),
     ?assertBtErrorMatch(
         #beamtalk_error{kind = resource_error, details = #{reason := system_limit}}, Outcome()
     ),
     ?assertEqual(Class, beamtalk_class_registry:whereis_class(Name)),
-    ?assertNot(beamtalk_object_class:is_waiting_for_code(Class)),
     ?assertEqual(foo, Send(Receiver)),
     ok.
 
@@ -311,7 +310,7 @@ memo_generation() ->
 test_run() ->
     Class = beamtalk_class_registry:whereis_class('TestCase'),
     ?assert(is_pid(Class)),
-    Run = fun(Pid) -> beamtalk_class_dispatch:class_method_call(Pid, runAll, [], 2000) end,
+    Run = fun(Pid) -> beamtalk_class_dispatch:class_send(Pid, runAll, [], 2000) end,
     {Class, Outcome} = at_limit(0, fun() -> Class end, fun(Pid) -> outcome(Run, Pid) end),
     ?assertBtErrorMatch(
         #beamtalk_error{kind = resource_error, details = #{reason := system_limit}}, Outcome()

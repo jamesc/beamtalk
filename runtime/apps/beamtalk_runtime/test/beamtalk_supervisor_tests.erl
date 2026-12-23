@@ -1369,43 +1369,41 @@ static_init_two_argument_form_rejects_pre_adr_0135_module_test() ->
 bt3963_supervisor_child_class(Name) ->
     fake_supervisor_class(Name, bt3963_child_mod).
 
-%% A fake Supervisor-subclass class process (ADR 0135 §3). A bare class in a
-%% child list goes through `Class supervisionSpec` -> `childSpec`: the fake
-%% answers `supervisionSpec` with its own class object and `childSpec` with
-%% the default Beamtalk child-spec dict `SupervisionSpec childSpec` builds for
-%% a supervisor (`#spawn`, no args, `#permanent`, shutdown `#infinity`).
+%% A fake Supervisor subclass (ADR 0135 §3). A bare class in a child list goes through
+%% `Class supervisionSpec` -> `childSpec`: the fake answers `supervisionSpec` with its own
+%% class object and `childSpec` with the default Beamtalk child-spec dict
+%% `SupervisionSpec childSpec` builds for a supervisor (`#spawn`, no args, `#permanent`,
+%% shutdown `#infinity`). Its process only holds the class's name.
 fake_supervisor_class(Name, Module) ->
     beamtalk_class_metadata:new(),
-    beamtalk_test_class_row:insert(Name, Module, undefined, 'Supervisor', undefined),
+    ClassObj = beamtalk_class_object:new(Name),
     Parent = self(),
     Ref = make_ref(),
     ClassPid = spawn(fun() ->
         %% A class object reaches its class by name.
         true = register(beamtalk_class_registry:registry_name(Name), self()),
-        ClassObj = beamtalk_class_object:new(Name),
+        ok = beamtalk_test_class_row:insert(Name, Module, undefined, 'Supervisor', undefined),
+        ok = beamtalk_test_class_row:as_class_process(Name),
+        ok = beamtalk_test_class_row:shadow_class_method(Name, supervisionSpec, fun(_Self) ->
+            ClassObj
+        end),
+        ok = beamtalk_test_class_row:shadow_class_method(Name, childSpec, fun(_Self) ->
+            #{
+                id => Name,
+                start => #{
+                    '$beamtalk_class' => 'Array',
+                    data => #{0 => ClassObj, 1 => spawn, 2 => []}
+                },
+                restart => permanent,
+                shutdown => infinity,
+                type => supervisor
+            }
+        end),
         Parent ! {Ref, ClassObj},
         (fun Loop() ->
             receive
                 {'$gen_call', From, class_name} ->
                     gen_server:reply(From, Name),
-                    Loop();
-                {'$gen_call', From, {class_method_call, supervisionSpec, [], _}} ->
-                    gen_server:reply(From, {ok, ClassObj}),
-                    Loop();
-                {'$gen_call', From, {class_method_call, childSpec, [], _}} ->
-                    gen_server:reply(
-                        From,
-                        {ok, #{
-                            id => Name,
-                            start => #{
-                                '$beamtalk_class' => 'Array',
-                                data => #{0 => ClassObj, 1 => spawn, 2 => []}
-                            },
-                            restart => permanent,
-                            shutdown => infinity,
-                            type => supervisor
-                        }}
-                    ),
                     Loop();
                 stop ->
                     ok

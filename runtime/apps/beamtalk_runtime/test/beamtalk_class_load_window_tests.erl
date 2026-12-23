@@ -13,8 +13,8 @@ name, then `beamtalk_object_class:class_send/3`. A class process holds its name 
 `beamtalk_class_registrar` publishes the class, so such a send can reach a class that is not
 there yet. The registrar is what a test stops, by holding one of the
 `beamtalk_class_publish` calls it makes. `new` and
-`spawn` wait in the sender (ADR 0167 §3, §4); neither may run before the module's
-code is current, nor hold the load up.
+`spawn` wait in the sender (ADR 0167 §3, §4), and so does a class method, which runs
+there (BT-6714); none may run before the module's code is current, nor hold the load up.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -38,7 +38,7 @@ teardown({StopOwners, Registrar}) ->
 load_window_start_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
         {atom_to_list(Sel) ++ " " ++ Title, fun() -> Test(Sel) end}
-     || Sel <- [new, spawn],
+     || Sel <- [new, spawn, foo],
         {Title, Test} <- [
             {"sent before the row is published does not stall the load", fun start_before_row/1},
             {"sent while the on_load runs on after the start does not stall the load",
@@ -302,7 +302,7 @@ start_during_load_of_new_module(Sel) ->
     {Name, Module1, Bin1} = instantiable_class(Sel, "BT6804Swap"),
     Module2 = beamtalk_test_unique:atom("bt6804_module"),
     {Module2, Bin2} = beamtalk_test_module:compile(
-        class_source(Module2, Name, superclass(Sel), [foo])
+        class_source(Module2, Name, superclass(Sel), [foo], published_list(Sel))
     ),
     ok = hold_after_start(Name),
     {Loader1, OnLoad1} = load_held(Module1, Bin1),
@@ -483,29 +483,37 @@ reload_adds_override() ->
 %%% ============================================================================
 
 compiled_class(Prefix, Selectors) ->
-    compiled_class(Prefix, none, Selectors).
+    compiled_class(Prefix, none, Selectors, published_list(any)).
 
-%% A class that `Sel` (`new` or `spawn`) instantiates.
+%% A class that answers `Sel`: `new`, `spawn` or the class method `foo`.
 instantiable_class(Sel, Prefix) ->
-    compiled_class(Prefix, superclass(Sel), [foo]).
+    compiled_class(Prefix, superclass(Sel), [foo], published_list(Sel)).
 
 superclass(new) -> none;
+superclass(foo) -> none;
 superclass(spawn) -> 'Actor'.
 
-%% The module that answered a `new` or a `spawn`.
+%% The module that answered a `new`, a `spawn` or a `foo`.
 started({value, {new, Module}}) ->
+    Module;
+started({value, {Module, foo}}) ->
     Module;
 started({value, #beamtalk_object{class_mod = Module, pid = Pid}}) ->
     beamtalk_test_proc:kill_and_wait(Pid),
     Module.
 
-compiled_class(Prefix, Superclass, Selectors) ->
+compiled_class(Prefix, Superclass, Selectors, List) ->
     Name = beamtalk_test_unique:atom(Prefix),
     Module = beamtalk_test_unique:atom("bt6804_module"),
     {Module, Bin} = beamtalk_test_module:compile(
-        class_source(Module, Name, Superclass, Selectors)
+        class_source(Module, Name, Superclass, Selectors, List)
     ),
     {Name, Module, Bin}.
+
+%% The class that `foo` is sent to publishes no list of process-bound selectors, so the send
+%% cannot know that `foo` is not one (BT-6714).
+published_list(foo) -> #{};
+published_list(_) -> #{process_bound_class_selectors => [new, 'new:', spawn, 'spawnWith:']}.
 
 unload(Name, Module) ->
     beamtalk_test_class:stop(Name),
@@ -627,6 +635,9 @@ settled({Pid, _Ref}) ->
 %% A module shaped like a compiled class module: `-on_load` registers the class, and
 %% `class_<sel>/1` answers `{Module, Sel}`. `spawn/0` starts a process that only waits.
 class_source(Module, Name, Superclass, Selectors) ->
+    class_source(Module, Name, Superclass, Selectors, published_list(any)).
+
+class_source(Module, Name, Superclass, Selectors, List) ->
     lists:flatten([
         io_lib:format("-module(~p).\n-on_load(register_class/0).\n", [Module]),
         "-export([new/0, spawn/0, register_class/0, '$handle_undefined_function'/2]).\n",
@@ -645,24 +656,23 @@ class_source(Module, Name, Superclass, Selectors) ->
             "register_class() ->\n"
             "    {ok, _} = beamtalk_class_registrar:register(~p, ~p),\n"
             "    ok.\n",
-            [Name, compiled_info(Module, Superclass, Selectors)]
+            [Name, compiled_info(Module, Superclass, Selectors, List)]
         )
     ]).
 
-compiled_info(Module, Superclass, Selectors) ->
+compiled_info(Module, Superclass, Selectors, List) ->
     #{
         superclass => Superclass,
         module => Module,
         instance_methods => #{},
         class_methods => #{},
-        meta => #{
+        meta => List#{
             superclass =>
                 case Superclass of
                     none -> nil;
                     _ -> Superclass
                 end,
             module_abi => beamtalk_module_abi:abi(),
-            process_bound_class_selectors => [new, 'new:', spawn, 'spawnWith:'],
             class_method_info => maps:from_keys(Selectors, #{arity => 0})
         }
     }.

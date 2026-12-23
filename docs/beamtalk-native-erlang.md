@@ -498,9 +498,9 @@ request(Method, Url, Headers, TimeoutMs) ->
 
 ### Where a class-side send runs
 
-A class-side send from Erlang follows the same rule as one from Beamtalk (ADR 0142). It runs **in the caller**, the native code's own process, when nothing shadows the class method (no runtime-installed method) and the selector is not process-bound (`new`, `new:`, `startLink`, ...). There is no class-process hop and no timeout: a 30 s HTTP request takes 30 s.
+A class-side send from Erlang follows the same rule as one from Beamtalk (ADR 0142). It runs **in the caller**, the native code's own process, unless the selector is process-bound (`new`, `new:`, `startLink`, `startLink:`). There is no hop to another process and no timeout: a 30 s HTTP request takes 30 s.
 
-Otherwise the class method runs **in the class's process** and the caller waits for the answer. `send/3` waits up to the default class-method call timeout, 60 seconds. For a method that may take longer, use `send/4`: its `Timeout` (milliseconds or `infinity`) replaces the default. Running out of it raises a structured `timeout` error (`#beamtalk_error{kind = timeout}`). `send/4`'s `Timeout` also bounds the wait for an actor instance's answer. It does not limit a send that runs in the caller, or a send to a value: there is no other process to wait for.
+A constructor that is not proven to run in the caller runs **in the class's constructor owner** ([ADR 0167](ADR/0167-remove-the-per-class-process.md) §4) and the caller waits for the answer. `send/3` waits up to the default class-method call timeout, 60 seconds. For a method that may take longer, use `send/4`: its `Timeout` (milliseconds or `infinity`) replaces the default. Running out of it raises a structured `timeout` error (`#beamtalk_error{kind = timeout}`). `send/4`'s `Timeout` also bounds the wait for an actor instance's answer. It does not limit a send that runs in the caller, or a send to a value: there is no other process to wait for.
 
 If a long call must not time out, pass a `send/4` timeout either way.
 

@@ -834,19 +834,16 @@ down_superclass_is_unavailable_up_the_chain_test_() ->
         ?assertEqual({ran, compiled, 'BT0162RegA', alpha}, send('BT0162RegC', alpha, static))
     end).
 
-%% The in-process path (BT-6490 review): a process-bound inherited class method runs in the
-%% receiving class's own gen_server, where a raise would crash the live subclass. The walk's
-%% restart-limit error is a reply, and the subclass keeps its process.
+%% BT-6490 review: a constructor can run in the receiving class's constructor owner, which
+%% answers what it is given. The walk's restart-limit error is a reply, never a raise, and
+%% the subclass keeps its process.
 down_superclass_does_not_crash_the_subclass_process_test_() ->
     down_case(fun() ->
         ok = define('BT0162RegA', [alpha]),
         ok = define('BT0162RegC', [beta]),
         Pid = beamtalk_class_registry:whereis_class('BT0162RegC'),
         ok = exhaust('BT0162RegA'),
-        {reply, {error, Error}} =
-            beamtalk_class_dispatch:handle_class_method_call(
-                alpha, [], 'BT0162RegC', undefined, #{}
-            ),
+        {error, Error} = beamtalk_class_dispatch:run_class_method(alpha, [], 'BT0162RegC'),
         ?assert(beamtalk_class_restart_limit:is_limit_error(Error)),
         ?assertEqual(Pid, beamtalk_class_registry:whereis_class('BT0162RegC'))
     end).

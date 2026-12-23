@@ -1813,7 +1813,7 @@ bt1982_code_change_delegates_group() ->
             %% compiled class_new:/2.
             Result = beamtalk_object_class:new(Pid, [anything]),
             %% The compiled class_new:/2 returns its raw {reply, ...}
-            %% tuple which handle_class_method_call passes back — we just
+            %% tuple which the send passes back — we just
             %% need to confirm the has_class_new_in_chain branch executed
             %% (not the generic field-init path, which would try to treat
             %% `anything` as a map and fail differently).
