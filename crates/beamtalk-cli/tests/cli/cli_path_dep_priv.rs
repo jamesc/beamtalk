@@ -10,8 +10,8 @@
 
 #![cfg(unix)]
 
-use crate::cli_common;
-use crate::cli_escript::{manifest, run_escript, write_files};
+use crate::cli_common::{self, manifest, write_files};
+use crate::cli_escript::run_escript;
 
 use beamtalk_core::build_layout::BuildLayout;
 
