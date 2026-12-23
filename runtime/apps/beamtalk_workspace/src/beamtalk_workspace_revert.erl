@@ -699,13 +699,33 @@ install_revert_patch(ClassNameBin, SelectorAtom, PrevBody, Side) ->
     %% "Undo": revert is itself a patch, not a log mutation).
     case
         beamtalk_repl_eval:compile_method(
-            ClassNameBin, SelectorAtom, PrevBody, durable, <<"repl/revert">>, human, Side
+            ClassNameBin,
+            SelectorAtom,
+            bare_method(ClassNameBin, SelectorAtom, PrevBody),
+            durable,
+            <<"repl/revert">>,
+            human,
+            Side
         )
     of
         {ok, _ClassName} ->
             class_object_for(ClassNameBin);
         {error, Reason} ->
             beamtalk_error:raise(revert_install_error(ClassNameBin, SelectorAtom, Reason))
+    end.
+
+%% The recorded prior body is the text of the file, which for a method defined
+%% outside its class starts with `Thing >>' (BT-6940). An install takes the method
+%% alone; the class and the side are its other arguments.
+-spec bare_method(binary(), atom(), binary()) -> binary().
+bare_method(ClassNameBin, SelectorAtom, PrevBody) ->
+    case beamtalk_compiler:reshape_method_source(PrevBody, <<>>, undefined) of
+        {ok, Method} ->
+            Method;
+        {error, _Reason, Message} ->
+            beamtalk_error:raise(
+                revert_install_error(ClassNameBin, SelectorAtom, {compile_error, Message})
+            )
     end.
 
 -spec class_object_for(binary()) -> term().
