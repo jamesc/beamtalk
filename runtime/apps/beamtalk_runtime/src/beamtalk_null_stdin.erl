@@ -41,7 +41,7 @@ and the variable can go; `cli_null_stdin` then has to pass on Windows without
 them.
 """.
 
--export([end_input_if_null/0]).
+-export([end_input_if_null/0, is_null/0]).
 -ifdef(TEST).
 -export([is_null/3, end_input/0]).
 -endif.
@@ -55,10 +55,15 @@ them.
 -doc "Make every read of stdin answer end of input when stdin is Windows' null device.".
 -spec end_input_if_null() -> ok.
 end_input_if_null() ->
-    case is_null(os:type(), os:getenv(?REDIRECTED_ENV), prim_tty:isatty(stdin)) of
+    case is_null() of
         true -> end_input();
         false -> ok
     end.
+
+-doc "Whether stdin is Windows' null device, as far as what started the node said.".
+-spec is_null() -> boolean().
+is_null() ->
+    is_null(os:type(), os:getenv(?REDIRECTED_ENV), prim_tty:isatty(stdin)).
 
 %% No handle at all is `ebadf`; the terminal driver opens the null device then.
 -spec is_null({atom(), atom()}, string() | false, boolean() | ebadf) -> boolean().
