@@ -5,6 +5,10 @@
 //
 // Reuses the shared MyCustomError fixture (stdlib/test/fixtures/my_custom_error.bt)
 // as a distinguishable error class for nonRetryableErrors matching.
+//
+// The tests here take about 0.1 s together. A run of this file alone still
+// takes over a minute, because `beamtalk test <file>` first compiles every
+// fixture in `stdlib/test/fixtures` (BT-6869), as it does for any other file.
 
 TestCase subclass: RetryPolicyTest
   field: counter = nil
