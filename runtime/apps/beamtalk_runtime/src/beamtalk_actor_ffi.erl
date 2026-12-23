@@ -1156,11 +1156,18 @@ class_mod_for(ClassName) ->
 proxy_ref_for_scope(local, Name) -> {registered, Name};
 proxy_ref_for_scope(global, Name) -> {global, Name}.
 
+%% The error of a start that failed with `Reason`, which `beamtalk_error:tag_start_failure/1`
+%% may have marked.
 -spec generic_spawn_error(atom(), atom(), term()) -> #beamtalk_error{}.
+generic_spawn_error(ClassName, Selector, {start_failed, Error}) ->
+    generic_spawn_error(ClassName, Selector, Error);
 generic_spawn_error(ClassName, Selector, Reason) ->
-    Error = beamtalk_error:new_fmt(
-        instantiation_error, ClassName, Selector, "spawn failed: ~tp", [Reason]
-    ),
+    {Fmt, Shown} =
+        case Reason of
+            #beamtalk_error{} -> {"spawn failed: ~ts", beamtalk_error:start_reason_hint(Reason)};
+            _ -> {"spawn failed: ~tp", Reason}
+        end,
+    Error = beamtalk_error:new_fmt(instantiation_error, ClassName, Selector, Fmt, [Shown]),
     beamtalk_error:with_start_cause(
         beamtalk_error:with_details(Error, beamtalk_supervisor_errors:reason_details(Reason)),
         Reason

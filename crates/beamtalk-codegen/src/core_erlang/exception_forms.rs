@@ -127,14 +127,7 @@ pub(super) fn build_caught_triple_doc(error: Document<'static>, prefix: &str) ->
                 Some(leaf::atom("true")),
                 form::let_in(
                     built_v.clone(),
-                    // Built first (the primop must run in the catching process), then
-                    // reduced: a `function_clause`/`undef` top frame holds its argument
-                    // list, which must not be shipped to the caller.
-                    form::call(
-                        "beamtalk_exception_handler",
-                        "capture_stacktrace",
-                        [form::primop("build_stacktrace", [raw_v])],
-                    ),
+                    captured_trace_doc(raw_v),
                     docvec!["{", type_v, ", ", reason_v, ", ", built_v, "}"],
                     Layout::Flat,
                 ),
@@ -148,6 +141,19 @@ pub(super) fn build_caught_triple_doc(error: Document<'static>, prefix: &str) ->
             ),
         ],
         Layout::Flat,
+    )
+}
+
+/// The frames of `raw`, the opaque trace a catch clause binds.
+///
+/// Built first (the primop must run in the catching process), then reduced: a
+/// `function_clause`/`undef` top frame holds its argument list, which must not be
+/// shipped to the caller or written to a log.
+pub(super) fn captured_trace_doc(raw: Document<'static>) -> Document<'static> {
+    form::call(
+        "beamtalk_exception_handler",
+        "capture_stacktrace",
+        [form::primop("build_stacktrace", [raw])],
     )
 }
 

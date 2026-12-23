@@ -452,7 +452,7 @@ fn test_generate_spawn_function() {
         "test_generate_spawn_function",
         &code,
         &[
-            "call 'beamtalk_class_instantiation':'check_init_args'",
+            "call 'beamtalk_class_instantiation':'check_spawn_args'",
             "call 'maps':'merge'(DefaultState, CheckedArgs)",
             "call 'beamtalk_actor':'take_init_ack'(FinalState, 'initialized')",
             "{'ok', AckState}",

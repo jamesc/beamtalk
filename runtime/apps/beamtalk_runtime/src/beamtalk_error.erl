@@ -54,7 +54,9 @@ See docs/internal/design-self-as-object.md Section 3.8 for error taxonomy.
     generate_message/3,
     format_reason/2,
     is_does_not_understand/1,
-    is_unknown_field/1
+    is_unknown_field/1,
+    start_reason_hint/1,
+    tag_start_failure/1
 ]).
 
 %% Type definition for the internal error record.
@@ -213,16 +215,44 @@ with_start_cause(#beamtalk_error{details = Details} = Error, StartReason) ->
     Error#beamtalk_error{details = Details#{?BT_START_CAUSE_KEY => Cause}}.
 
 -doc """
-Mark `Error` as a `native:` actor backing's rejection of the options the caller
-passed to `spawnWith:` (BT-6933). The backing stops with it from `init/1`:
+The hint of an `instantiation_error`: the `Reason` of the start's `{error, Reason}`. An
+error that is itself the reason (the uninitialized-field check, a `native:` backing's
+`{stop, Error}`) reads as its message; `with_hint/2` writes any other term out.
+""".
+-spec start_reason_hint(term()) -> term().
+start_reason_hint(#beamtalk_error{} = Error) -> format_safe(Error);
+start_reason_hint(Reason) -> Reason.
+
+-doc """
+Tell an error that a start failed with from a refusal of the spawn itself, for the
+named and remote spawns, which answer both as `{error, _}` (BT-6936). An actor's
+`{stop, #beamtalk_error{}}` becomes `{error, {start_failed, Error}}`, of which
+`beamtalk_actor_ffi:generic_spawn_error/3` makes the `instantiation_error`. Its
+rejection of the caller's options (`as_config_rejection/1`) and any other result stay as
+they are.
+""".
+-spec tag_start_failure(Result) -> Result | {error, {start_failed, #beamtalk_error{}}} when
+    Result :: term().
+tag_start_failure({error, #beamtalk_error{} = Error} = Result) ->
+    case is_config_rejection(Error) of
+        true -> Result;
+        false -> {error, {start_failed, Error}}
+    end;
+tag_start_failure(Result) ->
+    Result.
+
+-doc """
+Mark `Error` as an actor's rejection of the options the caller passed to
+`spawnWith:`. A generated actor does it for an unknown field
+(`beamtalk_class_instantiation:check_spawn_args/5`, BT-6936), and the backing of a
+`native:` actor for its own options (BT-6933) by stopping with it from `init/1`:
 
 ```erlang
 {stop, beamtalk_error:as_config_rejection(Error)}
 ```
 
-The class's `spawn`/`spawnWith:` then raises `Error` itself, as a compiled actor
-does for an unknown field. Any other stop of `init/1`, whatever error it holds, is
-a failed start and raises `instantiation_error`.
+The class's `spawn`/`spawnWith:` then raises `Error` itself. Any other stop of `init/1`,
+whatever error it holds, is a failed start and raises `instantiation_error`.
 """.
 -spec as_config_rejection(#beamtalk_error{}) -> #beamtalk_error{}.
 as_config_rejection(#beamtalk_error{details = Details} = Error) ->
@@ -673,10 +703,9 @@ is_does_not_understand(_) -> false.
 -doc """
 Predicate: is this error an `unknown_field` initialiser rejection?
 
-Generated actor `spawn/0` and `spawn/1` use this to tell `init/1`'s own
-`check_init_args/5` rejection (re-raised transparently, BT-4030) apart
-from every other start failure (still wrapped as `instantiation_error`,
-e.g. a throwing `initialize` — see `actor_initialize_test.bt`).
+Only actors compiled before BT-6936 call this, from their `spawn/0` and `spawn/1`; it
+stays so that such a module keeps working on this runtime. Newer ones ask
+`is_config_rejection/1`.
 
 Total: `undefined` (no error found in the start reason) and any other
 term answer `false`, so generated code can call it directly on

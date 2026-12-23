@@ -325,13 +325,21 @@ structured `name_registered` error so the stdlib boundary can translate to
 -spec spawn_named_scoped(local | global, atom(), module(), term()) ->
     {ok, pid()} | {error, term()}.
 spawn_named_scoped(Scope, Name, Module, Args) ->
-    spawn_named_scoped(Scope, linked, Name, Module, Args).
+    %% A supervisor gets the start's own reason.
+    case spawn_named_scoped(Scope, linked, Name, Module, Args) of
+        {error, {start_failed, Error}} -> {error, Error};
+        Result -> Result
+    end.
 
 -doc """
 `spawn_named_scoped/4` with an explicit link mode (BT-3992): a caller that
 must not stay linked to the named actor passes `unlinked` (or
 caller_link_mode/0) instead of unlinking after the spawn returned — see
 start_link_and_await/3.
+
+`{error, #beamtalk_error{}}` is this function's refusal, or the actor's of the caller's
+options. An error the actor's start failed with is `{error, {start_failed, Error}}`
+(`beamtalk_error:tag_start_failure/1`).
 """.
 -spec spawn_named_scoped(local | global, beamtalk_actor:link_mode(), atom(), module(), term()) ->
     {ok, pid()} | {error, term()}.
@@ -367,8 +375,8 @@ spawn_named_scoped(Scope, Link, Name, Module, Args) ->
                             ),
                             #{name => Name}
                         )};
-                {error, Reason} ->
-                    {error, Reason}
+                {error, _} = Failed ->
+                    beamtalk_error:tag_start_failure(Failed)
             catch
                 %% gen_server:start_link can raise badarg from the local
                 %% registry (e.g., name already taken at the moment of

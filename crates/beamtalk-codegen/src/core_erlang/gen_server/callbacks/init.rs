@@ -336,10 +336,11 @@ impl CoreErlangGenerator {
 
     /// BT-4030: the leaf-only `spawnWith:` unknown-key check.
     ///
-    /// Binds `CheckedArgs` — `InitArgs` validated via `check_init_args/5`
+    /// Binds `CheckedArgs` — `InitArgs` validated via `check_spawn_args/5`
     /// against the class's full declared field set (own, inherited, and
-    /// `late`, resolved from metadata at runtime), raising `#unknown_field`
-    /// for undeclared keys. Guarded by `__skip_initialize__` like the
+    /// `late`, resolved from metadata at runtime). An undeclared key ends the
+    /// start with an `#unknown_field` rejection, which the spawner raises as
+    /// itself (`check_spawn_args/5`). Guarded by `__skip_initialize__` like the
     /// marker and `init_return` below: a parent-helper call carries the
     /// leaf's own keys and skips, leaving validation to the leaf. The
     /// `'$bt_init_ack'` protocol key rides in `ExtraAllowed` since the
@@ -360,6 +361,7 @@ impl CoreErlangGenerator {
                 arm(
                     [leaf::atom("false")],
                     crate::core_erlang::errors::check_init_args_call_doc(
+                        "check_spawn_args",
                         leaf::atom(class_name.to_owned()),
                         "spawnWith:",
                         Document::Str(base_state_var),
@@ -735,7 +737,6 @@ impl CoreErlangGenerator {
             let err_var1 = format!("_UErr{idx}b");
             let err_msg_var = format!("_UErrMsg{idx}");
             let class_name_var = format!("_UErrClass{idx}");
-            let fmt_var = format!("_UFmt{idx}");
             let hint_msg = format!(
                 "{owning_class} field '{field_name}' (:: {type_name}) was not initialized",
             );
@@ -774,13 +775,9 @@ impl CoreErlangGenerator {
                                     class_name_var,
                                     module_name: &self.module_name,
                                     format_safe_args: leaf::var(err_var1.clone()),
-                                    formatted_var: Some((
-                                        fmt_var.clone(),
-                                        leaf::var(err_var1.clone())
-                                    )),
-                                    reason: leaf::var(err_var1),
+                                    reason: leaf::var(err_var1.clone()),
                                     stacktrace: None,
-                                    stop_reason: leaf::var(fmt_var),
+                                    stop_reason: leaf::var(err_var1),
                                     stop_state: Document::Str("InitCleanState"),
                                 }),
                             ],
