@@ -18,6 +18,7 @@ defmodule BtAttachWeb.Live.Dock.GitChanges do
   alias BtAttachWeb.Live.ClassModals
   alias BtAttachWeb.Live.FacadeError
   alias BtAttachWeb.Live.MethodEditor
+  alias BtAttachWeb.Live.PendingFile
   alias BtAttachWeb.Live.RequestContext
   alias BtAttachWeb.WorkspaceLive
 
@@ -34,7 +35,9 @@ defmodule BtAttachWeb.Live.Dock.GitChanges do
   # `git_revert_event/2`.
   @doc false
   def git_mutate_event(socket, :git_revert_file, %{path: path} = params) do
-    if path_has_pending_edits?(socket, path) do
+    %{changes: changes, browser_classes: rows} = socket.assigns
+
+    if PendingFile.touched?(changes || [], rows || [], path) do
       # Decision 2: do not revert under unflushed in-memory ChangeLog edits —
       # live work would be silently lost. Block and tell the user to flush or
       # discard the pending entry first. No git call is made.
@@ -81,7 +84,7 @@ defmodule BtAttachWeb.Live.Dock.GitChanges do
         # editable definition buffer untouched (a generic push must not
         # clobber a concurrent edit). A revert is the safe exception: it is
         # blocked for this path under pending edits
-        # (`path_has_pending_edits?/2`, BT-2598 d2), so overwriting the
+        # (`PendingFile.touched?/3`, BT-2598 d2), so overwriting the
         # editable buffer for exactly the reloaded `:def` set is both safe
         # and expected. Method tabs are intentionally left to the refresh
         # below to avoid a redundant second `browse_method_source`
@@ -149,39 +152,6 @@ defmodule BtAttachWeb.Live.Dock.GitChanges do
         into: MapSet.new(),
         do: key
   end
-
-  # Whether the file `path` git is about to revert has unflushed in-memory
-  # ChangeLog edits (BT-2598 decision 2). The cockpit `changes` rows carry
-  # only `class`/`selector`, so map each pending class to its source file
-  # via the browser class list (which carries `source_file`) and compare
-  # against `path`. Path comparison is by trailing-segment match so a
-  # project-relative `path` (`src/Foo.bt`) matches an absolute or
-  # differently-rooted `source_file`.
-  defp path_has_pending_edits?(socket, path) do
-    pending_classes =
-      for %{class: class} <- socket.assigns[:changes] || [],
-          is_binary(class),
-          into: MapSet.new(),
-          do: class
-
-    if MapSet.size(pending_classes) == 0 do
-      false
-    else
-      Enum.any?(socket.assigns[:browser_classes] || [], fn row ->
-        is_map(row) and MapSet.member?(pending_classes, row["name"]) and
-          paths_match?(row["source_file"], path)
-      end)
-    end
-  end
-
-  # Two paths refer to the same file when one is a trailing-segment suffix of
-  # the other (so `src/Foo.bt` matches `/abs/project/src/Foo.bt`). Both
-  # nil/non-binary → no match.
-  defp paths_match?(a, b) when is_binary(a) and is_binary(b) do
-    a == b or String.ends_with?(a, "/" <> b) or String.ends_with?(b, "/" <> a)
-  end
-
-  defp paths_match?(_a, _b), do: false
 
   # The git-panel message shown when a revert is blocked because the file has
   # unflushed in-memory edits (BT-2598 decision 2) — names the path and the
