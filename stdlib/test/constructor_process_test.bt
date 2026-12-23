@@ -31,6 +31,15 @@ TestCase subclass: ConstructorProcessTest
         self assert: (cls perform: #startLink: withArguments: #(#(1, 2))) equals: #(2, 1)
       ]
 
+  testClassMethodsSentToTheMetaclassDoNotNeedTheClassProcess =>
+    self
+      withoutClassProcess: #ProvenConstructorProbe
+      do: [
+        cls := ProvenConstructorProbe
+        self assert: (cls class perform: #wrap: withArguments: #(#(1, 2))) equals: #(2, 1)
+        self assert: cls class name equals: #'ProvenConstructorProbe class'
+      ]
+
   testForwardToALongSelectorDoesNotNeedTheClassProcess =>
     self
       withoutClassProcess: #LongForwardConstructorProbe
