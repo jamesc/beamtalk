@@ -25,6 +25,8 @@ is_null_test_() ->
 reads_end_and_output_goes_on_test() ->
     Eval =
         "beamtalk_null_stdin:end_input(), "
+        %% The runtime and a launcher both call it.
+        "beamtalk_null_stdin:end_input(), "
         "io:format(\"~p ~p ~p after\", "
         "[io:get_line(\"\"), io:get_chars(\"\", 10), io:get_line(\"\")]), halt(3).",
     Port = open_port(

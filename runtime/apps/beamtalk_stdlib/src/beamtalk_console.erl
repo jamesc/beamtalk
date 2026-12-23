@@ -30,6 +30,10 @@ All methods are class-side — `Console` has no instances.
 | `readLine:`   | Write a prompt to stdout, then read one line      |
 | `linesDo:`    | Run a block with each line left on stdin          |
 | `readAll`     | Read the rest of stdin; `""` at EOF               |
+| `isTerminal`  | Does stdout go to a terminal                      |
+| `isErrorTerminal` | Does stderr go to a terminal                  |
+| `isInputTerminal` | Does stdin come from a terminal               |
+| `columns`     | Width of the terminal written to; `nil` without   |
 
 ## Unread input (BT-6631)
 
@@ -117,12 +121,13 @@ byte above 0x7F is not written unchanged; it is a `beamtalk run` / script featur
 
 -export([print/1, printLine/1, error/1, errorLine/1, writeBytes/1]).
 -export([flush/0, readLine/0, readLine/1, readAll/0, linesDo/1]).
+-export([isTerminal/0, isErrorTerminal/0, isInputTerminal/0, columns/0]).
 %% Shared with beamtalk_file (line streams).
 -export([strip_eol/1]).
 
 -ifdef(TEST).
 %% Expose pure internal helpers for EUnit testing.
--export([closed_device/1, to_binary/1, stderr_write_failure/2]).
+-export([closed_device/1, to_binary/1, stderr_write_failure/2, shows_output/3, is_null_stdin/1]).
 -endif.
 
 %% Process dictionary key: stdin read by this process and not yet answered.
@@ -253,6 +258,71 @@ lines_do(Block) ->
         Line ->
             _ = Block(Line),
             lines_do(Block)
+    end.
+
+%%% ============================================================================
+%%% Public API — terminal
+%%%
+%%% Asked of the device that `Console` writes to and reads from, so that code
+%%% whose output a REPL captures gets `false`: that device knows no `stdout`.
+%%% `standard_error` has no such option, but it is always the node's own.
+%%% ============================================================================
+
+-doc "Whether what `print:` writes goes to a terminal.".
+-spec isTerminal() -> boolean().
+isTerminal() ->
+    shows_output(
+        os:type(), device_option(standard_io, stdout, false), device_columns(standard_io)
+    ).
+
+-doc "Whether what `error:` writes goes to a terminal.".
+-spec isErrorTerminal() -> boolean().
+isErrorTerminal() ->
+    shows_output(os:type(), prim_tty:isatty(stderr), device_columns(standard_error)).
+
+-doc "Whether `readLine` reads from a terminal.".
+-spec isInputTerminal() -> boolean().
+isInputTerminal() ->
+    device_option(standard_io, stdin, false) =:= true andalso
+        not is_null_stdin(node(group_leader())).
+
+%% The device can be another node's: under a release's `rpc` it is the client's.
+%% That node may be plain Erlang, which knows nothing of the null device.
+-spec is_null_stdin(node()) -> boolean().
+is_null_stdin(Node) when Node =:= node() ->
+    beamtalk_null_stdin:is_null();
+is_null_stdin(Node) ->
+    try
+        erpc:call(Node, beamtalk_null_stdin, is_null, [], 5000)
+    catch
+        _:_ -> false
+    end.
+
+-doc """
+The width of the terminal that stdout goes to, or else stderr; `nil` when
+neither does, or when the terminal doesn't know its width.
+""".
+-spec columns() -> pos_integer() | 'nil'.
+columns() ->
+    case {isTerminal(), isErrorTerminal()} of
+        {true, _} -> device_columns(standard_io);
+        {false, true} -> device_columns(standard_error);
+        {false, false} -> nil
+    end.
+
+%% Windows takes the null device for a terminal, but one without a width. On Unix
+%% a terminal may have none: a pseudo terminal whose size nobody set.
+-spec shows_output({atom(), atom()}, term(), pos_integer() | nil) -> boolean().
+shows_output({win32, _}, IsTty, Columns) -> IsTty =:= true andalso Columns =/= nil;
+shows_output(_OsType, IsTty, _Columns) -> IsTty =:= true.
+
+-spec device_columns(atom()) -> pos_integer() | nil.
+device_columns(Device) ->
+    try io:columns(Device) of
+        {ok, Columns} when Columns > 0 -> Columns;
+        _ -> nil
+    catch
+        _:_ -> nil
     end.
 
 %%% ============================================================================
@@ -396,9 +466,9 @@ would come back as a million-element character list, hence binary mode.
 """.
 -spec read_chunk() -> {ok, binary()} | eof | {error, term()}.
 read_chunk() ->
-    case device_option(standard_io, stdin, false) of
+    case isInputTerminal() of
         true -> read_device_line();
-        _ -> with_device_option(standard_io, binary, true, false, fun read_device_chunk/0)
+        false -> with_device_option(standard_io, binary, true, false, fun read_device_chunk/0)
     end.
 
 -spec read_device_chunk() -> {ok, binary()} | eof | {error, term()}.

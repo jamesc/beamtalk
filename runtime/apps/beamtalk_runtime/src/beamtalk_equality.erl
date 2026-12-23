@@ -21,8 +21,8 @@ sending `equals:` from Beamtalk: `Collection>>includes:`, `List>>indexOf:`,
 `TestCase>>assert:equals:`.
 
 Keying and deduplication do **not**, and cannot: `Dictionary` *keys* are Erlang
-map keys and `Set` elements live in a term-order-sorted list, both decided
-inside the VM; `List>>unique` needs an order. All three use raw `=:=`. This is
+map keys, and `Set` elements (`beamtalk_set`) and `List>>unique` need an
+order. All three use raw `=:=`. This is
 the same constraint Java's `equals`/`hashCode` contract expresses — membership
 in a keyed structure needs an order or a hash that a user-defined `equals:`
 cannot supply.

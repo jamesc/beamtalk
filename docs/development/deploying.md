@@ -108,7 +108,7 @@ alongside the release and carry the same verbs (ADR 0027 tier 1):
 
 | Verb | Behaviour |
 |---|---|
-| `foreground` (default) | Boots in the foreground. Stdout is the container's stdout — `Console` output (ADR 0099) lands there, which is what 12-factor logging wants. |
+| `foreground` (default) | Boots in the foreground. Stdout is the container's stdout — `Console` output (ADR 0099) lands there, which is what 12-factor logging wants. Stdin is empty, whatever the launcher was given: `Console readLine` answers `nil`. |
 | `stop` | Graceful `init:stop()` in the running node, via distribution. |
 | `ping` | Liveness check, via distribution. |
 | `remote_console` | Attach an *Erlang* shell to the running node, from the same host (ADR 0091), or over TLS with [`RELEASE_DISTRIBUTION=tls`](#clustering-across-hosts). A Beamtalk `eval` inside it needs `include-compiler`. |

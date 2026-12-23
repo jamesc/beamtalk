@@ -780,6 +780,8 @@ src/util/math.bt  → bt@my_app@util@math
 
 Subdirectories within `src/` are namespacing only — they do not create subpackages. The entire `src/` tree belongs to one flat package.
 
+A package without a `src/` directory keeps its sources in the package root: every `.bt` file there and in its subdirectories is source, except in `test/` (only `beamtalk test` compiles it), `stubs/` (type declarations for Erlang modules), `_build/`, `target/` and `node_modules/`. Use `src/` for anything but a very small package.
+
 ## Build Behavior
 
 ### Package Mode (manifest found)

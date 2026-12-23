@@ -155,6 +155,18 @@ sealed typed Object subclass: System native: beamtalk_system
   /// ```
   class uptime -> Duration => self delegate
 
+  /// Return how many files this process may have open at once, or `nil` where
+  /// the platform doesn't say (Windows) (class method).
+  ///
+  /// Sockets, pipes and what the node itself has open count too. On Unix this is
+  /// the limit the node started under (`ulimit -n`).
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// System maxOpenFiles    // => _
+  /// ```
+  class maxOpenFiles -> Integer | Nil => self delegate
+
   // === Halting the VM ===
 
   /// Halt the whole VM with status 0 — the nuclear, whole-node option.

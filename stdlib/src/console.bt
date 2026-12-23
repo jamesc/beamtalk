@@ -187,3 +187,57 @@ sealed typed Object subclass: Console native: beamtalk_console
   /// // => _
   /// ```
   class readAll -> String => self delegate
+
+  // === Terminal ===
+
+  /// Test whether stdout goes to a terminal, not to a pipe or a file.
+  ///
+  /// Ask it before writing colours, progress lines or a layout of columns.
+  /// stdout, stderr and stdin can each be redirected alone, so each has its own
+  /// question: this one, `isErrorTerminal` and `isInputTerminal`.
+  ///
+  /// The answer is about this process's own streams. In a REPL and under
+  /// `beamtalk run --connect` the code runs in the workspace's node, which cannot
+  /// know the caller's terminal: `isTerminal`, `isErrorTerminal` and
+  /// `isInputTerminal` answer `false` there, and `columns` answers `nil`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// esc := (Character value: 27) asString
+  /// red := [:text | Console isTerminal ifTrue: [esc ++ "[31m" ++ text ++ esc ++ "[0m"] ifFalse: [text]]
+  /// Console printLine: (red value: "failed")    // => nil
+  /// ```
+  class isTerminal -> Boolean => self delegate
+
+  /// Test whether stderr goes to a terminal. See `isTerminal`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Console isErrorTerminal
+  /// // => _
+  /// ```
+  class isErrorTerminal -> Boolean => self delegate
+
+  /// Test whether stdin is a terminal, so that a person can answer a question.
+  /// See `isTerminal`.
+  ///
+  /// On Windows an escript that is started as `escript name < NUL`, without its
+  /// `.cmd` file, answers `true`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Console isInputTerminal
+  /// // => _
+  /// ```
+  class isInputTerminal -> Boolean => self delegate
+
+  /// Return the width in characters of the terminal that stdout goes to, or of
+  /// stderr's if stdout is redirected. `nil` when neither goes to a terminal, or
+  /// when the terminal doesn't tell. A changed window size shows in the next call.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// width := Console columns ifNil: [80]
+  /// width > 0    // => true
+  /// ```
+  class columns -> Integer | Nil => self delegate
