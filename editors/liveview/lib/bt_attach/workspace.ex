@@ -1871,10 +1871,7 @@ defmodule BtAttach.Workspace do
       "author_kind" => "human"
     }
 
-    params =
-      if base_version, do: Map.put(params, "base_version", base_version), else: params
-
-    case dispatch_browse("save-method", params) do
+    case dispatch_browse("save-method", maybe_put_param(params, "base_version", base_version)) do
       {:value, %{"class" => class_bin, "warnings" => [_ | _] = warnings}} ->
         {:ok, to_string(class_bin), Enum.map(warnings, &to_string/1)}
 

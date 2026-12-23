@@ -29,6 +29,10 @@ edit_ops_test_() ->
             fun save_method_refuses_taken_name/0},
         {"save-method takes an inherited class method as no method of the class",
             fun save_method_overrides_inherited_class_method/0},
+        {"save-method refuses to replace a protocol's method that changed meanwhile",
+            fun save_method_refuses_stale_protocol_edit/0},
+        {"save-method with a base_version refuses a class that is not loaded",
+            fun save_method_from_version_of_unknown_class/0},
         {"save-method rejects a base_version that is not a String",
             fun save_method_bad_base_version/0},
         {"save-method takes quotes, braces and backslashes as a value",
@@ -248,6 +252,44 @@ save_method_overrides_inherited_class_method() ->
         })
     ),
     ?assertEqual(2, class_motto(Name)).
+
+%% A protocol provides methods from its source, not from a class of its own.
+save_method_refuses_stale_protocol_edit() ->
+    Name = <<"EditOpsProvider">>,
+    Source = <<"Protocol define: EditOpsProvider\n  greet -> String => \"v0\"\n">>,
+    {ok, _, _, _, _} = beamtalk_repl_eval:do_eval(
+        binary_to_list(Source), beamtalk_repl_state:new()
+    ),
+    ok = beamtalk_workspace_meta:set_protocol_source(Name, binary_to_list(Source)),
+    {value, #{<<"source">> := Text, <<"version">> := Read}} =
+        request(<<"browse-method-source">>, #{
+            <<"class">> => Name, <<"side">> => <<"instance">>, <<"selector">> => <<"greet">>
+        }),
+    ?assertEqual(<<"greet -> String => \"v0\"">>, Text),
+    Greet = fun(N) -> <<"greet -> String => \"v", N, "\"">> end,
+    {value, #{<<"version">> := First}} = save_from(Name, <<"greet">>, Greet($1), Read),
+    ?assertEqual(First, version(Name, <<"instance">>, <<"greet">>)),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = stale_edit}},
+        save_from(Name, <<"greet">>, Greet($2), Read)
+    ),
+    %% A new one, by two editors at once.
+    New = <<"editOpsProvided">>,
+    ?assertEqual(<<"none">>, version(Name, <<"instance">>, New)),
+    ?assertMatch(
+        {value, _}, save_from(Name, New, <<"editOpsProvided -> Integer => 1">>, <<"none">>)
+    ),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = stale_edit}},
+        save_from(Name, New, <<"editOpsProvided -> Integer => 2">>, <<"none">>)
+    ),
+    ?assertMatch({value, _}, save_from(Name, <<"greet">>, Greet($3), First)).
+
+save_method_from_version_of_unknown_class() ->
+    ?assertMatch(
+        {error, #beamtalk_error{kind = class_not_found}},
+        save_from(<<"EditOpsNobody">>, <<"v">>, <<"v => 1">>, <<"none">>)
+    ).
 
 save_method_bad_base_version() ->
     [

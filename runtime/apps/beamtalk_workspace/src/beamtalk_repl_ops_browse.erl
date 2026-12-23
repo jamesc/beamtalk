@@ -469,11 +469,19 @@ browse_method_source(ClassName, ClassSide, Selector) ->
         undefined ->
             beamtalk_repl_ops_browse_support:not_found_error(<<"browse-method-source">>, ClassName);
         ClassPid ->
-            {Line, SourceStatus, Provenance} = info_fields(
+            {Line, InfoStatus, Provenance} = info_fields(
                 beamtalk_xref:method_info(ClassName, ClassSide, Selector)
             ),
-            {Source, Doc, Signature, Version} =
-                method_text_fields(ClassName, ClassPid, ClassSide, Selector, SourceStatus),
+            {SourceStatus, {Source, Doc, Signature, Version}} =
+                case provision_source(ClassName, ClassSide, Selector) of
+                    {ok, Provision} ->
+                        {indexed, {Provision, null, null, version_of_source(Provision)}};
+                    none ->
+                        {InfoStatus,
+                            method_text_fields(
+                                ClassName, ClassPid, ClassSide, Selector, InfoStatus
+                            )}
+                end,
             SourceFile = source_file_for_class(ClassName),
             ModName = beamtalk_runtime_api:module_name(ClassPid),
             SourceOrigin = beamtalk_repl_ops_browse_origin:source_origin_of(ModName, SourceFile),
@@ -572,6 +580,7 @@ read_method(ClassPid, ClassSide, Selector) ->
 The version of the source `ClassName` itself runs for `Selector` now, `<<"none">>`
 when it has no such method (an inherited one does not count), or `unknown` when
 the class is not loaded. It is the `version` that `browse-method-source` answers.
+For a protocol it is the version of the method it provides.
 """.
 -spec method_version(binary(), instance | class, binary()) -> binary() | unknown.
 method_version(ClassNameBin, Side, SelectorBin) ->
@@ -588,7 +597,10 @@ method_version(ClassNameBin, Side, SelectorBin) ->
                 {_ClassPid, {error, _}} ->
                     ?NO_METHOD_VERSION;
                 {ClassPid, {ok, Selector}} ->
-                    version_of(ClassName, read_method(ClassPid, Side =:= class, Selector))
+                    case provision_source(ClassName, Side =:= class, Selector) of
+                        {ok, Provision} -> version_of_source(Provision);
+                        none -> version_of(ClassName, read_method(ClassPid, Side =:= class, Selector))
+                    end
             end;
         {error, _} ->
             unknown
@@ -602,11 +614,38 @@ version_of(ClassName, #{'__defining_class__' := ClassName} = MethodObj) ->
         null ->
             ?NO_METHOD_VERSION;
         Source ->
-            <<Prefix:8/binary, _/binary>> = crypto:hash(sha256, Source),
-            binary:encode_hex(Prefix, lowercase)
+            version_of_source(Source)
     end;
 version_of(_ClassName, _MethodObj) ->
     ?NO_METHOD_VERSION.
+
+-spec version_of_source(binary()) -> binary().
+version_of_source(Source) ->
+    <<Prefix:8/binary, _/binary>> = crypto:hash(sha256, Source),
+    binary:encode_hex(Prefix, lowercase).
+
+%% The text of a method that a protocol provides. Its class object has no methods:
+%% they live in the protocol's source, which is what `save-method` patches.
+-spec provision_source(atom(), boolean(), atom()) -> {ok, binary()} | none.
+provision_source(_Name, true, _Selector) ->
+    none;
+provision_source(Name, false, Selector) ->
+    NameBin = atom_to_binary(Name, utf8),
+    maybe
+        true ?= beamtalk_runtime_api:is_protocol(Name),
+        Source = beamtalk_workspace_meta:get_protocol_source(NameBin),
+        true ?= Source =/= undefined,
+        {ok, _Span, Text} ?=
+            beamtalk_compiler:resolve_method_span(
+                unicode:characters_to_binary(Source),
+                NameBin,
+                atom_to_binary(Selector, utf8),
+                instance
+            ),
+        {ok, string:trim(Text)}
+    else
+        _ -> none
+    end.
 
 %% A CompiledMethod text field (`__source__` / `__doc__` / `__signature__`):
 %% the stored binary when present and non-empty, `null` otherwise.
