@@ -416,12 +416,13 @@ rem `minimal_boot_args` comment: with no `-boot`, erl.exe falls back to
 rem `%ROOT%\bin\start.boot`, which does not exist; `copy_erts` stages a
 rem plain kernel+stdlib `start_clean.boot` next to the bundled ERTS for
 rem exactly this. A host ERTS already has its own default boot file.
+rem Also the UTF-8 flags vm.args gives `foreground` (BT-6926).
 :minimal_boot_args
-set "BOOT_ARGS="
+set "BOOT_ARGS=__UTF8_FLAGS__"
 if /I "%INCLUDE_ERTS%"=="true" if exist "%ROOT%\erts-%ERTS_VSN%\bin\start_clean.boot" (
     rem BT-5134: delayed expansion; the root sits outside the quotes here and
     rem a close-paren in it would end this block.
-    set "BOOT_ARGS=-boot "!ROOT!\erts-%ERTS_VSN%\bin\start_clean""
+    set "BOOT_ARGS=__UTF8_FLAGS__ -boot "!ROOT!\erts-%ERTS_VSN%\bin\start_clean""
 )
 exit /b 0
 
