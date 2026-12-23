@@ -114,13 +114,17 @@ fn an_actor_that_reads_stdin_does_not_stop_the_start_bt_7008() {
         let out = cli_common::beamtalk()
             .current_dir(project.path())
             .args(args)
-            .write_stdin("(FixtureSup current which: Reader) lineRead\r1 + 1\r")
+            .write_stdin("(FixtureSup current which: Reader) unwrap lineRead isNil\r1 + 1\r")
             .timeout(std::time::Duration::from_mins(3))
             .output()
             .expect("run a piped REPL session");
         assert_evaluated_piped_input(&format!("{args:?}"), &out);
         let stdout = String::from_utf8_lossy(&out.stdout);
-        assert!(own_line(&stdout, "nil").is_some(), "{args:?}:\n{stdout}");
+        assert!(
+            own_line(&stdout, "true").is_some(),
+            "{args:?}: the actor did not read end of input\n{stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 }
 

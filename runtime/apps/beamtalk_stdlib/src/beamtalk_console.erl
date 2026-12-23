@@ -116,7 +116,7 @@ byte above 0x7F is not written unchanged; it is a `beamtalk run` / script featur
 
 -ifdef(TEST).
 %% Expose pure internal helpers for EUnit testing.
--export([closed_device/1, to_binary/1, stderr_write_failure/2, shows_output/3]).
+-export([closed_device/1, to_binary/1, stderr_write_failure/2, shows_output/3, is_null_stdin/1]).
 -endif.
 
 %% Characters per `io:get_chars/3` request in `readAll`. One request per

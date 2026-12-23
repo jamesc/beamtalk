@@ -562,6 +562,40 @@ shows_output_test_() ->
         ]
     ].
 
+%% BT-6935: under a release's `rpc` stdin is the client's, so the client's node
+%% knows whether it is the null device. This one says yes, a node without our
+%% modules says nothing.
+the_node_with_the_stdin_knows_the_null_device_test_() ->
+    {setup,
+        fun() ->
+            ok = beamtalk_dist_test_helper:ensure_distribution(),
+            {ok, Peer, Node} = beamtalk_dist_test_helper:start_peer("bt6935"),
+            {Peer, Node}
+        end,
+        fun({Peer, _Node}) -> beamtalk_dist_test_helper:stop_peer(Peer) end, fun({_Peer, Node}) ->
+            [
+                ?_assertEqual(false, beamtalk_console:is_null_stdin(node())),
+                ?_assertEqual(false, beamtalk_console:is_null_stdin(Node)),
+                fun() ->
+                    ok = replace_null_stdin(Node, [
+                        {attribute, 1, export, [{is_null, 0}]},
+                        {function, 1, is_null, 0, [{clause, 1, [], [], [{atom, 1, true}]}]}
+                    ]),
+                    ?assertEqual(true, beamtalk_console:is_null_stdin(Node))
+                end,
+                fun() ->
+                    ok = replace_null_stdin(Node, []),
+                    ?assertEqual(false, beamtalk_console:is_null_stdin(Node))
+                end
+            ]
+        end}.
+
+replace_null_stdin(Node, Forms) ->
+    Module = beamtalk_null_stdin,
+    {ok, Module, Beam} = compile:forms([{attribute, 1, module, Module} | Forms]),
+    {module, Module} = erpc:call(Node, code, load_binary, [Module, "test", Beam]),
+    ok.
+
 %% BT-6935: a REPL captures output with a device that knows no terminal.
 a_capturing_device_is_no_terminal_test() ->
     with_mock_gl({error, enotsup}, fun() ->
