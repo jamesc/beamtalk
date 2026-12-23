@@ -245,11 +245,18 @@ get_last_activity() ->
 register_module(Module) ->
     register_module(Module, undefined).
 
--doc "Register a loaded module with its .bt source file path.".
+-doc """
+Register a loaded module with its `.bt` source file, kept by the project's name for it
+(`beamtalk_repl_paths:project_file/1`): a sync that finds the file gone looks for it.
+""".
 -spec register_module(atom(), string() | binary() | undefined) -> ok.
 register_module(Module, SourcePath) when is_atom(Module) ->
     %% Normalise binary to string so persist_metadata_to_disk/1 always sees a list.
-    NormalizedPath = normalize_source_path(SourcePath),
+    NormalizedPath =
+        case normalize_source_path(SourcePath) of
+            undefined -> undefined;
+            Path -> beamtalk_repl_paths:project_file(Path)
+        end,
     try
         gen_server:cast(?MODULE, {register_module, Module, NormalizedPath})
     catch

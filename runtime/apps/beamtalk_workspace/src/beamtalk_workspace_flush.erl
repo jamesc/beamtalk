@@ -1508,7 +1508,7 @@ commit_failure({old_file_kept, OldPath}) ->
             <<"the class was written, but ">>,
             OldPath,
             <<" was not deleted, because it can't be told whether it is another file. ">>,
-            <<"If it is, delete it and flush again">>
+            <<"If it is, delete it and flush again. If it is the same file, undo the move">>
         ])};
 commit_failure(Reason) ->
     {<<"rename_failed">>, atom_to_binary(Reason, utf8)}.

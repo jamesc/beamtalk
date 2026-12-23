@@ -238,6 +238,24 @@ sorted_names(Dir) ->
     {ok, Names} = file:list_dir(Dir),
     {ok, lists:sort(Names)}.
 
+%% BT-7025: a name that another spelling of it finds, as the directory lists it.
+listed_name_test_() ->
+    Names = ["greets.bt", "Sub", [$c, $a, $f, 16#e9]],
+    [
+        ?_assertEqual(
+            Listed, beamtalk_workspace_file:listed_name(Name, Names, fun() -> Exists end)
+        )
+     || {Name, Exists, Listed} <- [
+            {"greets.bt", true, "greets.bt"},
+            {"Greets.BT", true, "greets.bt"},
+            {"sub", true, "Sub"},
+            {[$c, $a, $f, $e, 16#301], true, [$c, $a, $f, 16#e9]},
+            %% A disk that tells case apart has no such file, or lists both.
+            {"Greets.bt", false, "Greets.bt"},
+            {"other.bt", true, "other.bt"}
+        ]
+    ].
+
 %% BT-7024: the long name of an 8.3 short name, as `file:altname/1` gives the short ones.
 long_name_test_() ->
     ShortOf = fun

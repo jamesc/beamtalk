@@ -1142,7 +1142,11 @@ project_declarations() ->
 protocol_file(Module, undefined) ->
     #{package => undefined, module => Module};
 protocol_file(Module, Path) ->
-    #{package => protocol_package(Module, Path), module => Module, path => Path}.
+    #{
+        package => protocol_package(Module, Path),
+        module => Module,
+        path => beamtalk_repl_paths:project_file(Path)
+    }.
 
 %% The package the file is in (see `beamtalk_workspace_meta:protocol_file()`). Without a
 %% project no package is the workspace's own, so a name has one text there.

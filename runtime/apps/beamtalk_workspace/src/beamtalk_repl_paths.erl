@@ -59,8 +59,10 @@ project_root() ->
 -doc """
 The absolute name of `Path` as the project writes it: it starts with the project root when
 the file is in the project, whichever name of the file `Path` is (see
-`beamtalk_workspace_file:path_from/2`). Compare two paths by this: the working directory
-answers another name of the project than its root when a link leads to it (BT-7025).
+`beamtalk_workspace_file:path_from/2` and `listed_path/2`). Compare two paths by this: the
+working directory answers another name of the project than its root when a link leads to it
+(BT-7025). Keep a path by this too: which file another spelling of a name means can't be
+told once the file is gone.
 """.
 -spec project_file(file:filename()) -> file:filename().
 project_file(Path) ->
@@ -68,10 +70,13 @@ project_file(Path) ->
     maybe
         {ok, RootBin} ?= project_root(),
         Root = beamtalk_native_text:to_native(RootBin),
-        %% Most paths have the project's name already, and links are slow to follow.
-        false ?= beamtalk_workspace_file:relative_parts(Root, AbsPath),
-        {ok, File} ?= beamtalk_workspace_file:path_from(Root, AbsPath),
-        File
+        {ok, File} ?=
+            case beamtalk_workspace_file:relative_parts(Root, AbsPath) of
+                %% Most paths start with the root, and links are slow to follow.
+                {ok, _} -> {ok, AbsPath};
+                false -> beamtalk_workspace_file:path_from(Root, AbsPath)
+            end,
+        beamtalk_workspace_file:listed_path(Root, File)
     else
         _ -> AbsPath
     end.

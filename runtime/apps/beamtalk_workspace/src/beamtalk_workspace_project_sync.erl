@@ -1216,13 +1216,10 @@ handle_deleted_files([]) ->
 handle_deleted_files(DeletedFiles) ->
     %% Build the module-to-class map once for all deleted files.
     ModToClass = beamtalk_workspace_module_removal:module_to_class_name_map(),
-    %% A module has the path that its last load was given.
     LoadedModules =
         case beamtalk_workspace_meta:loaded_modules() of
-            {ok, Mods} ->
-                [{M, beamtalk_repl_paths:project_file(P)} || {M, P} <- Mods, P =/= undefined];
-            {error, _} ->
-                []
+            {ok, Mods} -> Mods;
+            {error, _} -> []
         end,
     lists:foreach(
         fun(Path) ->
@@ -1240,7 +1237,9 @@ handle_deleted_files(DeletedFiles) ->
     length(DeletedFiles).
 
 -doc "Find and unload all modules that were loaded from a given source path.".
--spec unload_modules_for_path(string(), #{atom() => binary()}, [{atom(), string()}]) -> ok.
+-spec unload_modules_for_path(string(), #{atom() => binary()}, [
+    {atom(), string() | undefined}
+]) -> ok.
 unload_modules_for_path(Path, ModToClass, LoadedModules) ->
     lists:foreach(
         fun(ModuleName) ->

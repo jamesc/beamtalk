@@ -63,8 +63,8 @@ case_teardown(#{handle := Handle, project := Project}) ->
     ok = beamtalk_test_fs:stop_changelog_workspace(Handle),
     beamtalk_test_fs:rm_rf(Project).
 
-%% The file was loaded by another name than the sync's since: a relative one, or the name
-%% without the link that leads to the project (BT-7025).
+%% The file was loaded by another name than the sync's since: a relative one, one through a
+%% link, or one in another case (BT-7025).
 file_loaded_by_another_name(#{project := Project, class := Class, path := Path}) ->
     [
         {"loaded by a name that is " ++ Label, fun() ->
@@ -92,6 +92,14 @@ file_loaded_by_another_name(#{project := Project, class := Class, path := Path})
                 (Link, true) -> filename:join(Link, File);
                 %% Windows without the privilege to make links.
                 (_, false) -> Path
+            end},
+            {"in another case", fun(_, _) ->
+                Upper = filename:join([Project, "SRC", string:uppercase(Class) ++ ".bt"]),
+                case filelib:is_regular(Upper) of
+                    true -> Upper;
+                    %% A disk that tells case apart.
+                    false -> Path
+                end
             end}
         ]
     ].

@@ -45,6 +45,7 @@ Windows.
 -export([
     path_inside/2,
     path_from/2,
+    listed_path/2,
     same_file/2,
     same_dir/2,
     relative_parts/2,
@@ -71,6 +72,7 @@ Windows.
     is_otp_swap_name/1,
     link_step/3,
     long_name/3,
+    listed_name/3,
     same_entry/2
 ]).
 -endif.
@@ -154,6 +156,54 @@ path_from(Root, Path) ->
                 end,
             {ok, filename:join([Root | Parts])}
     end.
+
+-doc """
+`Path`, which is below `Root`, with each component below `Root` as its directory lists it.
+A disk that ignores case has one file for `a.bt` and `A.bt`, and Windows one for a long
+name and its short one (BT-7025). A component that isn't there stays as written, so ask
+while the file exists.
+""".
+-spec listed_path(file:filename(), file:filename()) -> file:filename().
+listed_path(Root, Path) ->
+    case relative_parts(Root, Path) of
+        {ok, Parts} ->
+            lists:foldl(
+                fun(Name, Dir) ->
+                    Given = filename:join(Dir, Name),
+                    case file:list_dir(Dir) of
+                        {ok, Names} ->
+                            Exists = fun() -> element(1, file:read_link_info(Given)) =:= ok end,
+                            Listed = filename:join(Dir, listed_name(Name, Names, Exists)),
+                            expand_short_name(os:type(), Dir, filename:basename(Listed), Listed);
+                        {error, _} ->
+                            Given
+                    end
+                end,
+                Root,
+                Parts
+            );
+        false ->
+            Path
+    end.
+
+%% The one of `Names`, what a directory lists, that `Name` stands for. A name that isn't
+%% listed but `Exists` is another spelling of one that is.
+-spec listed_name(string(), [string()], fun(() -> boolean())) -> string().
+listed_name(Name, Names, Exists) ->
+    maybe
+        false ?= lists:member(Name, Names),
+        true ?= Exists(),
+        {value, Listed} ?= lists:search(fun(N) -> same_spelling(N, Name) end, Names),
+        Listed
+    else
+        _ -> Name
+    end.
+
+%% Whether a disk can take these for one name: macOS also ignores how an accented letter
+%% is composed.
+-spec same_spelling(string(), string()) -> boolean().
+same_spelling(A, B) ->
+    string:equal(A, B, true, nfc).
 
 %% The components of `Path` below `Root` with every link followed, or `false` when it is
 %% not inside.
@@ -252,7 +302,7 @@ same_listed_name(Dir, A, B) ->
         {ok, Names} ->
             case lists:member(A, Names) andalso lists:member(B, Names) of
                 true -> false;
-                false -> string:casefold(A) =:= string:casefold(B) orelse unknown
+                false -> same_spelling(A, B) orelse unknown
             end;
         {error, _} ->
             unknown
