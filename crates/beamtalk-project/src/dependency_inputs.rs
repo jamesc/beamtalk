@@ -21,6 +21,7 @@
 //! build itself, which waits for the other one's project lock.
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use beamtalk_core::build_layout::BuildLayout;
@@ -36,7 +37,7 @@ use crate::dependency_graph::{
 };
 
 /// Schema of the record. A record with another one counts as missing.
-const SCHEMA: u32 = 1;
+const SCHEMA: u32 = 2;
 
 /// The owner under which the project's own manifest and lockfile are listed;
 /// no package can have this name.
@@ -46,24 +47,81 @@ const PROJECT: &str = ".";
 const PROJECT_FILES: [&str; 2] = ["beamtalk.toml", LOCKFILE];
 const LOCKFILE: &str = "beamtalk.lock";
 
-/// A file's size and modification time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Upper bound on the files and directories read of a `priv/` (BT-5187): a
+/// directory symlink such as `priv/big -> /` must fail fast, not walk a
+/// filesystem. A copy fails there; this module stops looking.
+pub const MAX_PRIV_ENTRIES: u64 = 100_000;
+
+/// What tells one state of a file from another without reading it. Behind a
+/// symbolic link it is the file the link leads to.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct FileStamp {
     size: u64,
     secs: u64,
     nanos: u32,
+    /// The Unix permission bits; elsewhere 1 for a read-only file. A copy of
+    /// `priv/` keeps them.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    mode: u32,
+    /// What a symbolic link says it points to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    link: Option<String>,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // the signature serde asks for
+fn is_zero(mode: &u32) -> bool {
+    *mode == 0
 }
 
 impl FileStamp {
-    fn of(path: &Utf8Path) -> Option<Self> {
-        let meta = std::fs::metadata(path).ok()?;
-        let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    /// `None` when there is nothing at `path`, not even a dangling link.
+    fn of(path: &Path) -> Option<Self> {
+        let link = std::fs::read_link(path).ok().map(|target| text_of(&target));
+        let meta = match std::fs::metadata(path) {
+            Ok(meta) if meta.is_file() => meta,
+            // A directory is listed for its name: its files have their own entries.
+            Ok(_) => {
+                return Some(Self {
+                    link,
+                    ..Self::default()
+                });
+            }
+            Err(_) => {
+                link.as_ref()?;
+                return Some(Self {
+                    link,
+                    ..Self::default()
+                });
+            }
+        };
+        let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH);
+        let modified = modified.unwrap_or_default();
         Some(Self {
             size: meta.len(),
             secs: modified.as_secs(),
             nanos: modified.subsec_nanos(),
+            mode: mode_of(&meta),
+            link,
         })
     }
+}
+
+#[cfg(unix)]
+fn mode_of(meta: &std::fs::Metadata) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    meta.permissions().mode() & 0o7777
+}
+
+#[cfg(not(unix))]
+fn mode_of(meta: &std::fs::Metadata) -> u32 {
+    u32::from(meta.permissions().readonly())
+}
+
+/// `path` as text; one that is not UTF-8 with its odd bytes escaped, so that
+/// two such names stay apart.
+fn text_of(path: &Path) -> String {
+    path.to_str()
+        .map_or_else(|| format!("{path:?}"), str::to_string)
 }
 
 /// The files of one package, by path relative to its root.
@@ -156,44 +214,65 @@ pub fn is_current(project_root: &Utf8Path, now: &DependencyInputs) -> bool {
         })
 }
 
-/// Whether a source file or the manifest of dependency `name` was added,
-/// removed or changed since the last recorded build. `false` when there is
-/// nothing to compare with.
+/// Whether dependency `name` must be compiled again: a source file, the
+/// manifest or anything in `priv/`, which is copied when it is compiled, was
+/// added, removed or changed since then. `false` when nothing was recorded.
 ///
-/// Its modification time alone cannot answer this: a removed file has none, and
+/// `native/` does not count. Its modules are compiled on their own, and that
+/// step finds their changes itself.
+///
+/// The modification time alone cannot answer this: a removed file has none, and
 /// a file can be replaced by an older one.
 #[must_use]
 pub fn sources_changed(project_root: &Utf8Path, now: &DependencyInputs, name: &str) -> bool {
-    let sources = |files: Option<&PackageFiles>| -> Option<PackageFiles> {
-        let mut files = files?.clone();
-        files.retain(|path, _| !in_dir(path, "native") && !in_dir(path, "priv"));
-        Some(files)
-    };
-    let Some(record) = read_record(project_root) else {
-        return false;
-    };
-    let before = sources(record.packages.get(name));
-    before.is_some() && before != sources(now.packages.get(name))
+    read_record(project_root).is_some_and(|record| {
+        without_native(record.packages.get(name)) != without_native(now.packages.get(name))
+    })
+}
+
+/// The files of a package that its compiled `ebin/` and copied `priv/` come from.
+fn without_native(files: Option<&PackageFiles>) -> Option<PackageFiles> {
+    let mut files = files?.clone();
+    files.retain(|path, _| !in_dir(path, "native"));
+    Some(files)
 }
 
 /// Say that the dependencies are about to be compiled: from now on
 /// [`is_current`] is false, until [`record_built`].
 ///
+/// A dependency that differs in `now` from its last build is dropped from the
+/// record: if the command fails, it may have compiled that one or not.
+///
 /// # Errors
 ///
 /// Returns the I/O error if an existing record cannot be rewritten. The caller
 /// must not go on then: a reader would take what it writes for complete.
-pub fn mark_incomplete(project_root: &Utf8Path) -> std::io::Result<()> {
-    match read_record(project_root) {
-        Some(record) if record.complete => write_record(
-            project_root,
-            &Record {
-                complete: false,
-                ..record
-            },
-        ),
-        _ => Ok(()),
+pub fn mark_incomplete(project_root: &Utf8Path, now: &DependencyInputs) -> std::io::Result<()> {
+    let Some(before) = read_record(project_root) else {
+        return Ok(());
+    };
+    let mut record = Record {
+        complete: false,
+        ..before.clone()
+    };
+    record.packages.retain(|name, files| {
+        name == PROJECT || without_native(Some(files)) == without_native(now.packages.get(name))
+    });
+    if record == before {
+        return Ok(());
     }
+    write_record(project_root, &record)
+}
+
+/// Record what the dependencies were compiled from, as [`record_built`] does,
+/// while the build is not finished: [`is_current`] stays false, but
+/// [`sources_changed`] can tell a later change, also when the build fails.
+///
+/// # Errors
+///
+/// Returns the I/O error if the record cannot be written.
+pub fn record_resolved(project_root: &Utf8Path, before: &DependencyInputs) -> std::io::Result<()> {
+    record(project_root, before, false)
 }
 
 /// Record that the dependencies were built, `before` being what [`scan`] saw
@@ -207,6 +286,14 @@ pub fn mark_incomplete(project_root: &Utf8Path) -> std::io::Result<()> {
 ///
 /// Returns the I/O error if the record cannot be written.
 pub fn record_built(project_root: &Utf8Path, before: &DependencyInputs) -> std::io::Result<()> {
+    record(project_root, before, true)
+}
+
+fn record(
+    project_root: &Utf8Path,
+    before: &DependencyInputs,
+    complete: bool,
+) -> std::io::Result<()> {
     let now = scan(project_root);
     if !now.declared {
         return Ok(());
@@ -222,12 +309,12 @@ pub fn record_built(project_root: &Utf8Path, before: &DependencyInputs) -> std::
     packages.retain(|name, _| now.packages.contains_key(name));
     let project = packages.entry(PROJECT.to_string()).or_default();
     match now.packages[PROJECT].get(LOCKFILE) {
-        Some(stamp) => project.insert(LOCKFILE.to_string(), *stamp),
+        Some(stamp) => project.insert(LOCKFILE.to_string(), stamp.clone()),
         None => project.remove(LOCKFILE),
     };
     let record = Record {
         schema: SCHEMA,
-        complete: true,
+        complete,
         packages,
     };
     if read_record(project_root).as_ref() == Some(&record) {
@@ -306,37 +393,76 @@ fn in_dir(path: &str, dir: &str) -> bool {
 fn package_files(root: &Utf8Path) -> PackageFiles {
     let mut files = vec![root.join("beamtalk.toml")];
     files.extend(collect_project_source_files(root).unwrap_or_default());
+    let mut files = stamps(root, files.into_iter());
     for dir in ["native", "priv"] {
-        let dir = root.join(dir);
-        if dir.is_dir() {
-            files.extend(all_files(&dir));
-        }
-    }
-    stamps(root, files.into_iter())
-}
-
-/// Every file below `dir`, whatever its extension and whether git ignores it.
-fn all_files(dir: &Utf8Path) -> Vec<Utf8PathBuf> {
-    let mut files = Vec::new();
-    let mut pending = vec![dir.to_path_buf()];
-    while let Some(dir) = pending.pop() {
-        for entry in dir.read_dir_utf8().into_iter().flatten().flatten() {
-            let path = entry.path().to_path_buf();
-            // Not through a symlinked directory: it could lead back here.
-            match entry.file_type() {
-                Ok(kind) if kind.is_dir() => pending.push(path),
-                _ => files.push(path),
-            }
-        }
+        files.extend(all_files(root, dir));
     }
     files
+}
+
+/// Everything in the directory `name` of the package at `root`, whatever its
+/// extension and whether git ignores it, directories too. A symbolic link that
+/// stays in the package is followed, as a build that copies `priv/` does. One
+/// that leaves it or leads back is only listed.
+fn all_files(root: &Utf8Path, name: &str) -> PackageFiles {
+    let mut walk = Walk {
+        package: root.as_std_path().canonicalize().ok(),
+        files: PackageFiles::new(),
+        entries: MAX_PRIV_ENTRIES,
+    };
+    walk.visit(&root.as_std_path().join(name), PathBuf::from(name), &[]);
+    walk.files
+}
+
+struct Walk {
+    /// The canonical root of the package.
+    package: Option<PathBuf>,
+    files: PackageFiles,
+    /// How many more entries to read: links to one directory multiply.
+    entries: u64,
+}
+
+impl Walk {
+    /// List `path` as `name`, and what is in it. `above` are the canonical
+    /// directories it was reached through.
+    fn visit(&mut self, path: &Path, name: PathBuf, above: &[PathBuf]) {
+        let Some(stamp) = FileStamp::of(path) else {
+            return;
+        };
+        let Some(entries) = self.entries.checked_sub(1) else {
+            return;
+        };
+        self.entries = entries;
+        let is_link = stamp.link.is_some();
+        // `/` whatever the platform, as the other names in the record.
+        self.files.insert(text_of(&name).replace('\\', "/"), stamp);
+        if !path.is_dir() {
+            return;
+        }
+        let here = match above.last() {
+            Some(parent) if !is_link => path.file_name().map(|file_name| parent.join(file_name)),
+            _ => path.canonicalize().ok(),
+        };
+        let Some(here) = here else { return };
+        let inside = self
+            .package
+            .as_ref()
+            .is_some_and(|package| here.starts_with(package));
+        if !inside || above.iter().any(|dir| dir.starts_with(&here)) {
+            return;
+        }
+        let above = [above, &[here]].concat();
+        for entry in path.read_dir().into_iter().flatten().flatten() {
+            self.visit(&entry.path(), name.join(entry.file_name()), &above);
+        }
+    }
 }
 
 fn stamps(root: &Utf8Path, files: impl Iterator<Item = Utf8PathBuf>) -> PackageFiles {
     files
         .filter_map(|file| {
             let relative = file.strip_prefix(root).unwrap_or(&file).to_string();
-            Some((relative, FileStamp::of(&file)?))
+            Some((relative, FileStamp::of(file.as_std_path())?))
         })
         .collect()
 }
@@ -402,6 +528,8 @@ mod tests {
             fixture.manifest("base", "");
             fixture.write("lib/src/A.bt", "Object subclass: A\n");
             fixture.write("lib/native/lib_native.erl", "-module(lib_native).\n");
+            fixture.write("lib/priv/a.txt", "a");
+            fixture.write("lib/assets/in.txt", "in");
             fixture.write("base/src/B.bt", "Object subclass: B\n");
             fixture
         }
@@ -443,7 +571,7 @@ mod tests {
     #[test]
     fn a_build_is_current_until_an_input_changes() {
         type Change = fn(&Fixture);
-        let changes: [(&str, Change); 7] = [
+        let changes: [(&str, Change); 8] = [
             ("nothing", |_| {}),
             ("a source is edited", |f| f.write("lib/src/A.bt", "edited")),
             ("a source is added", |f| f.write("base/src/C.bt", "")),
@@ -454,6 +582,9 @@ mod tests {
                 f.write("lib/native/include/x.hrl", "");
             }),
             ("a lockfile appears", |f| f.write("app/beamtalk.lock", "")),
+            ("a priv/ file is edited", |f| {
+                f.write("lib/priv/a.txt", "edited")
+            }),
             ("a compiled dependency is gone", |f| {
                 fs::remove_dir_all(f.top.join("app/_build/deps/base")).unwrap();
             }),
@@ -498,6 +629,157 @@ mod tests {
         ));
     }
 
+    /// Whether the compiled `lib` is out of date.
+    fn lib_changed(fixture: &Fixture) -> bool {
+        sources_changed(&fixture.app(), &scan(&fixture.app()), "lib")
+    }
+
+    /// A build copies `priv/`, so whatever changes the copy is a change.
+    #[test]
+    fn a_change_in_priv_counts_as_changed() {
+        type Change = fn(&Fixture);
+        let changes: [(&str, Change); 7] = [
+            ("nothing", |_| {}),
+            ("a file is edited", |f| f.write("lib/priv/a.txt", "edited")),
+            ("a file is added", |f| f.write("lib/priv/sub/b.txt", "")),
+            ("an empty directory is added", |f| {
+                fs::create_dir(f.top.join("lib/priv/empty")).unwrap();
+            }),
+            ("a file is removed", |f| {
+                fs::remove_file(f.top.join("lib/priv/a.txt")).unwrap();
+            }),
+            ("a file is renamed", |f| {
+                fs::rename(f.top.join("lib/priv/a.txt"), f.top.join("lib/priv/b.txt")).unwrap();
+            }),
+            ("priv/ is gone", |f| {
+                fs::remove_dir_all(f.top.join("lib/priv")).unwrap();
+            }),
+        ];
+        for (what, change) in changes {
+            let fixture = Fixture::new();
+            fixture.build();
+            change(&fixture);
+            assert_eq!(lib_changed(&fixture), what != "nothing", "{what}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_changed_mode_or_link_in_priv_counts_as_changed() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        type Change = fn(&Fixture);
+        let relink = |f: &Fixture, link: &str, target: &str| {
+            fs::remove_file(f.top.join(link)).unwrap();
+            symlink(target, f.top.join(link)).unwrap();
+        };
+        let changes: [(&str, Change); 6] = [
+            ("nothing", |_| {}),
+            ("the mode of a file", |f| {
+                fs::set_permissions(
+                    f.top.join("lib/priv/a.txt"),
+                    fs::Permissions::from_mode(0o755),
+                )
+                .unwrap();
+            }),
+            ("a file behind a directory link", |f| {
+                f.write("lib/assets/in.txt", "edited");
+            }),
+            ("a file behind a file link", |f| {
+                f.write("lib/assets/one.txt", "edited");
+            }),
+            ("the target of a file link", |f| {
+                f.write("lib/marker", "");
+            }),
+            ("the target of a directory link", |f| {
+                f.write("lib/marker_dir", "");
+            }),
+        ];
+        for (what, change) in changes {
+            let fixture = Fixture::new();
+            fixture.write("lib/assets/one.txt", "1");
+            fixture.write("lib/assets/two.txt", "2");
+            fixture.write("lib/other/in.txt", "in");
+            for (target, link) in [
+                ("../assets/one.txt", "one"),
+                ("../assets", "dir"),
+                (".", "loop"),
+            ] {
+                symlink(target, fixture.top.join("lib/priv").join(link)).unwrap();
+            }
+            fixture.build();
+            assert!(!lib_changed(&fixture), "{what}: just built");
+            change(&fixture);
+            if fixture.top.join("lib/marker").exists() {
+                relink(&fixture, "lib/priv/one", "../assets/two.txt");
+            } else if fixture.top.join("lib/marker_dir").exists() {
+                relink(&fixture, "lib/priv/dir", "../other");
+            }
+            assert_eq!(lib_changed(&fixture), what != "nothing", "{what}");
+        }
+    }
+
+    /// The error for a link out of the package comes from the copy. Here it is
+    /// only noted, whatever is behind it.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_out_of_the_package_is_not_followed() {
+        let fixture = Fixture::new();
+        fixture.write("outside/x.txt", "x");
+        std::os::unix::fs::symlink("../../outside", fixture.top.join("lib/priv/out")).unwrap();
+        let files = &scan(&fixture.app()).packages["lib"];
+        assert!(files.contains_key("priv/out"));
+        assert!(!files.keys().any(|path| path.contains("x.txt")));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_priv_file_name_that_is_not_utf8_counts() {
+        use std::os::unix::ffi::OsStrExt;
+        let fixture = Fixture::new();
+        let file = fixture
+            .top
+            .as_std_path()
+            .join("lib/priv")
+            .join(std::ffi::OsStr::from_bytes(b"\xe9.txt"));
+        fs::write(&file, "1").unwrap();
+        fixture.build();
+        assert!(!lib_changed(&fixture));
+        fs::write(&file, "two").unwrap();
+        assert!(lib_changed(&fixture));
+    }
+
+    /// A build can compile the dependencies and then fail. What they were
+    /// compiled from is known all the same, but they are not complete.
+    #[test]
+    fn resolved_dependencies_are_compared_though_no_build_has_finished() {
+        let fixture = Fixture::new();
+        let before = scan(&fixture.app());
+        record_resolved(&fixture.app(), &before).unwrap();
+        assert!(!fixture.current());
+        assert!(!lib_changed(&fixture));
+        fixture.write("lib/priv/a.txt", "edited");
+        assert!(lib_changed(&fixture));
+    }
+
+    /// A command that compiled a changed dependency and failed elsewhere may
+    /// have left the new one, so putting the old files back is a change too.
+    #[test]
+    fn a_change_that_is_undone_after_a_failed_build_counts_as_changed() {
+        let fixture = Fixture::new();
+        fixture.build();
+        let priv_dir = fixture.top.join("lib/priv");
+        let aside = fixture.top.join("aside");
+        fs::rename(&priv_dir, &aside).unwrap();
+        mark_incomplete(&fixture.app(), &scan(&fixture.app())).unwrap();
+        fs::rename(&aside, &priv_dir).unwrap();
+        assert!(lib_changed(&fixture));
+        assert!(!sources_changed(
+            &fixture.app(),
+            &scan(&fixture.app()),
+            "base"
+        ));
+    }
+
     #[test]
     fn a_file_edited_during_the_build_counts_as_changed() {
         let fixture = Fixture::new();
@@ -516,7 +798,7 @@ mod tests {
     fn a_started_build_is_not_current_until_it_is_recorded() {
         let fixture = Fixture::new();
         fixture.build();
-        mark_incomplete(&fixture.app()).unwrap();
+        mark_incomplete(&fixture.app(), &scan(&fixture.app())).unwrap();
         assert!(!fixture.current());
         // It still knows what the last build saw.
         fs::remove_file(fixture.top.join("lib/src/A.bt")).unwrap();

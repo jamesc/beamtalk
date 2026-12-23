@@ -91,7 +91,7 @@ pub fn ensure_deps_resolved(
     // A workspace must not take up what is written from here on before a build
     // has finished it (BT-6888).
     if !(fresh && dependency_inputs::is_current(project_root, &inputs)) {
-        dependency_inputs::mark_incomplete(project_root)
+        dependency_inputs::mark_incomplete(project_root, &inputs)
             .into_diagnostic()
             .wrap_err_with(|| format!("Failed to update the build record of '{project_root}'"))?;
     }
@@ -107,6 +107,10 @@ pub fn ensure_deps_resolved(
         // re-run *after* resolution so every git/registry checkout and every
         // transitive manifest is on disk and the recorded graph is complete.
         record_dep_graph_snapshot(project_root, &parsed);
+        // Also when the build then fails: what was compiled stays (BT-6957).
+        dependency_inputs::record_resolved(project_root, &inputs)
+            .into_diagnostic()
+            .wrap_err_with(|| format!("Failed to update the build record of '{project_root}'"))?;
         resolved
     };
 
@@ -668,7 +672,8 @@ fn deps_are_fresh(
         }
 
         // What a modification time does not show: a source that was removed, or
-        // replaced by an older file (BT-6888).
+        // replaced by an older file (BT-6888), and any change in `priv/`, which
+        // is copied when the dependency is compiled (BT-6957).
         if dep.is_path_dep && dependency_inputs::sources_changed(project_root, &inputs, &dep.name) {
             debug!(dep = %dep.name, "Path dependency has other sources than its last build — deps are stale");
             return false;
