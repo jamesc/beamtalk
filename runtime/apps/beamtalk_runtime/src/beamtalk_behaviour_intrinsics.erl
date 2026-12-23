@@ -96,6 +96,7 @@ that the Behaviour/Class libraries can rely on.
     classClass/1,
     %% BT-4065: `Object>>isKindOf:` in the caller, no class-process sends
     objectIsKindOf/2,
+    notInherited/1,
     primitiveIsKindOf/2,
     isKindOfBuiltin/3,
     isKindOfNamed/2,
@@ -922,6 +923,22 @@ objectIsKindOf(Receiver, Behaviour) ->
     end.
 
 -doc """
+`false`, the answer of `Behaviour>>inheritsFrom:` for a class that is not among the receiver's
+superclasses; raises `class_not_found` when `ClassArg` is a class or metaclass object that no
+class stands behind (BT-6713).
+
+A class object is only a name, so a class that was removed or renamed would otherwise compare
+unequal to every superclass, and `x isKindOf: OldName`, which comes here through
+`includesBehaviour:`, would answer `false` for an instance of the renamed class.
+""".
+-spec notInherited(term()) -> false.
+notInherited(ClassArg) when ?IS_CLASS_OBJECT(ClassArg); ?IS_METACLASS_OBJECT(ClassArg) ->
+    _ = beamtalk_refactor_support:argument_class(ClassArg),
+    false;
+notInherited(_Other) ->
+    false.
+
+-doc """
 An `isKindOf:` *send* to a primitive receiver (BT-4473).
 
 `beamtalk_message_dispatch:send/3` routes `Receiver isKindOf: Arg` here when
@@ -1216,7 +1233,7 @@ is_kind_of_by_send(Receiver, Behaviour) ->
     beamtalk_message_dispatch:send(
         beamtalk_primitive:class_of_object(Receiver),
         'includesBehaviour:',
-        [beamtalk_class_object:normalise(Behaviour)]
+        [Behaviour]
     ).
 
 %% Which behaviour `class_of_object(Receiver)` is: `{instance, C}` for an
@@ -1850,8 +1867,8 @@ once that class has been removed (`Behaviour liveName`, BT-6291, ADR of
 SystemNavigation native wrappers D8).
 
 Never sends a message to the class process: `beamtalk_class_object:live_name/1` reads
-the class rows. Like `className/1` it follows a rename and cannot exit; unlike it, it
-answers `nil` for a removed class, from the moment the removal drops the class's row. A
+the class rows and cannot exit. It answers `nil` for a class that was removed, from the moment
+the removal drops the class's row, and for a name whose class was renamed. A
 crashed class keeps its row until it is removed, so it still answers its name (BT-4552).
 A metaclass answers its class's name, without ` class`.
 """.

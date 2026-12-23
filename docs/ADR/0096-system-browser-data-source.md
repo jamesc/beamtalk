@@ -229,6 +229,9 @@ Fetches one method's source, image-accurate. This is the spike's `S[...]` lookup
   live (patched) source differs from the static/disk source — a live `>>` patch
   not yet flushed (ADR 0082). The browser shows a "live patch (unflushed)" badge.
   `null` when no static source exists to compare (file-less class).
+  The methods are compared, not their text, so layout makes no difference, and a
+  method provided by a `uses:` protocol is compared with the protocol's file
+  (2026-12-23, BT-6972).
 - **`links`** (added by ADR 0169 Decision 7): the class names and sent selectors
   in `source`, as `#{from, to, kind, name}` byte ranges from the compiler. `[]`
   when there is no source or no compiler that answers in time.

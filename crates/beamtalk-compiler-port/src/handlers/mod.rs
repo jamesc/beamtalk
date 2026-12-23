@@ -38,8 +38,8 @@ pub(crate) use diagnostics_and_version::{handle_diagnostics, handle_version};
 pub(crate) use expression::{handle_compile_expression, handle_compile_expression_trace};
 pub(crate) use method_span::{
     handle_find_class_reference_spans, handle_find_definition_selector_spans,
-    handle_find_selector_send_spans, handle_reindent_method_source, handle_reshape_method_source,
-    handle_resolve_method_span,
+    handle_find_selector_send_spans, handle_is_method_of_source, handle_reindent_method_source,
+    handle_reshape_method_source, handle_resolve_method_span,
 };
 pub(crate) use min_beamtalk::handle_check_min_beamtalk;
 pub(crate) use module_name::handle_module_name_for_path;

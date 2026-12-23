@@ -2169,12 +2169,12 @@ bt4485_direct_matches_proxy_test_() ->
     ].
 
 %%% ============================================================================
-%%% BT-4765: direct `self delegate` calls (ffi_call_raised/10)
+%%% BT-4765: direct `self delegate` calls (ffi_call_raised/9)
 %%% ============================================================================
 
 %% The shape codegen emits for a proved delegate: every argument is checked
-%% with the fixture's runtime guards; a pass goes direct (`ffi_call_raised/10`
-%% with `none` in its unused ninth slot on a raise), anything
+%% with the fixture's runtime guards; a pass goes direct (`ffi_call_raised/9`
+%% on a raise), anything
 %% else takes `native_call/5`, the call the delegate made before.
 bt4765_delegate(M, F, Args, {_, _} = Ctx, Mode) ->
     bt4770_delegate(M, F, Args, Ctx, Mode, fun(Raw) -> Raw end).
@@ -2199,7 +2199,7 @@ bt4770_delegate(M, F, Args, {_, _} = Ctx, Mode, Wrap) ->
                 C:E:S ->
                     Site = erlang:process_info(self(), current_stacktrace),
                     beamtalk_erlang_proxy:ffi_call_raised(
-                        C, E, S, M, F, Args, Mode, Site, none, Ctx
+                        C, E, S, M, F, Args, Mode, Site, Ctx
                     )
             end
     end.
@@ -2534,14 +2534,13 @@ function_clause_in_recursive_call_to_target_is_reported_at_head_test() ->
         beamtalk_erlang_proxy:direct_call(?MODULE, fc_sizes, [[<<"a">>, 1]], stock)
     ).
 
-%% ADR 0153 (BT-5159, BT-5770): the class-variable snapshot slot is gone. `/9`,
-%% which only pre-ADR-0153 modules called, is no longer exported (the ABI gate
-%% refuses those modules), and `/10` takes `none` in its ninth slot, answering
-%% exactly what `/8` does (here a binary `badarg` that retries with a charlist).
+%% ADR 0153 (BT-5159, BT-5770): there is no class-variable snapshot slot. `/10`, which had one,
+%% is no longer exported (the ABI gate refuses the modules that call it), and `/9`, with the
+%% delegate's context, answers what `/8` does (here a binary `badarg` that retries with a
+%% charlist).
 ffi_call_raised_has_no_snapshot_slot_test() ->
     Exports = beamtalk_erlang_proxy:module_info(exports),
-    ?assertNot(lists:member({ffi_call_raised, 9}, Exports)),
-    ?assert(lists:member({ffi_call_raised, 10}, Exports)),
+    ?assertEqual([8, 9], lists:sort([Arity || {ffi_call_raised, Arity} <- Exports])),
     Args = [<<"bt5159_legacy">>],
     Raise = fun(Call) ->
         try
@@ -2558,7 +2557,7 @@ ffi_call_raised_has_no_snapshot_slot_test() ->
         Expected,
         Raise(fun(C, E, S, Site) ->
             beamtalk_erlang_proxy:ffi_call_raised(
-                C, E, S, erlang, list_to_atom, Args, stock, Site, none, {'Probe', 'go:'}
+                C, E, S, erlang, list_to_atom, Args, stock, Site, {'Probe', 'go:'}
             )
         end)
     ).

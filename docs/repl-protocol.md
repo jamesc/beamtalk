@@ -34,7 +34,7 @@ The auth message accepts these fields:
 | `beamtalk_version` | string | yes (gated nodes) | Client toolchain version (`BEAMTALK_VERSION`, verbatim). Missing or mismatched values are rejected with `auth_error` — the field is required in practice; only pre-lock nodes accept auth without it. |
 | `protocol_version` | string | yes (gated nodes) | Client wire protocol version (`2.0`). Same required-in-practice status as `beamtalk_version`. |
 | `request_jobs` | boolean | no | Opt in to **per-request jobs** (BT-5933, ADR 0157 Part B, W1). Default `false`: the connection is served exactly as before, one request at a time, and every reply keeps its order. With `true`, the server runs each request other than `eval`, `run-entry`, `stdin`, `subscribe-logs`, `unsubscribe-logs`, `shutdown`, `close`, `interrupt` and `cancel-tests` as a job, so a slow op no longer holds up the requests behind it, and the replies may arrive **in any order**. The client must match every reply to its request by `id`. `interrupt` and `cancel-tests` are answered at once on the same socket (W9). The `auth_ok` frame echoes `"request_jobs": true`; any other `auth_ok` is unchanged. An older node ignores the field and serves one request at a time, so a client reads `capabilities.request_jobs` from `describe` or the echo before relying on it. See [Per-request jobs](#per-request-jobs-bt-5933). |
-| `access` | array of strings | no | The access classes this connection may use: a non-empty list of `"read"`, `"execute"` and `"admin"` (see *Access* in the [Op Reference](#op-reference)). Absent, the connection gets all three. Anything else (an empty list, an unknown name, a non-list) is rejected with `auth_error` and the connection closed, never widened. See [Access classes](#access-classes-bt-5727). |
+| `access` | array of strings | no | The access classes this connection may use: a non-empty list of `"read"`, `"change"`, `"save"` and `"admin"` (see *Access* in the [Op Reference](#op-reference)); `"execute"` is accepted and means `"change"` and `"save"`. Absent, the connection gets all of them. Anything else (an empty list, an unknown name, a non-list) is rejected with `auth_error` and the connection closed, never widened. See [Access classes](#access-classes-bt-5727). |
 
 ### Version lock (BT-4327)
 
@@ -62,9 +62,10 @@ For standalone BEAM nodes (no workspace), the default `~/.erlang.cookie` is used
 
 ### Access classes (BT-5727)
 
-Every op has an access class (`read`, `execute` or `admin`; the *Access* column of the [Op Reference](#op-reference)), and every transport checks it before the op runs, through one function, `beamtalk_repl_ops:check_access/2`:
+Every op has an access class (`read`, `change`, `save` or `admin`; the *Access* column of the [Op Reference](#op-reference)), and every transport checks it before the op runs, through one function, `beamtalk_repl_ops:check_access/2`:
 
-- **WebSocket.** The cookie authenticates the connection; the `auth` message's optional `access` list sets what it may do. Without it, the connection holds every class: the cookie is the workspace's trust boundary, so a client that holds it could always reconnect with full access anyway. A client that wants less (a read-only viewer, a tool that must never commit or run code) asks for it, and the server enforces it on every op, including those the WebSocket handler serves itself (`eval`, `stdin`, `run-entry`). A refused op answers a structured `permission_denied` error and the connection stays open.
+- **WebSocket.** The cookie authenticates the connection; the `auth` message's optional `access` list sets what it may do. Without it, the connection holds every class: the cookie is the workspace's trust boundary, so a client that holds it could always reconnect with full access anyway. A client that wants less (a read-only viewer, a tool that must never commit or run code) asks for it, and the server enforces it on every op, including those the WebSocket handler serves itself (`eval`, `stdin`, `run-entry`). A refused op answers a structured `permission_denied` error and the connection stays open. Two requests need no class, because they touch only the connection that sends them: a `close` without a `session` field, and an `interrupt` without one whose `target` is a request this connection has running. `change` and `save` were one class, `execute`, until ADR 0169; a grant that says `execute` still holds both.
+- **What `change` without `save` does not promise.** It refuses the ops that write files, the Git index or history. Evaluated code is still code: `eval` is a `change` op, and what it runs can write files itself, `Workspace flush` included. The split says what a connection is meant to do; it is not a wall (ADR 0169 Decision 3).
 - **Distribution.** A dist-attached client may call `beamtalk_repl_ops:request/4` with its user's grant; `request/3` holds every class. The Erlang distribution cookie grants arbitrary RPC on the node, so for a dist client the class is enforced by the front: LiveView's `BtAttach.Facade` maps each signed-in user's role (Owner, Observer) to classes and refuses an op before any dist call, then calls `request/3`. `request/4` lets a front also have the workspace check a user's grant.
 
 ## Message Format
@@ -394,7 +395,7 @@ List the workspace's live sessions that other clients can reach by id: those reg
 
 #### `close` — Close Session
 
-Close the current session. Terminates the shell process, removes the session from the workspace, and closes the WebSocket connection (close code 1000). On a session other shells have **joined** (BT-5768), `close` only disconnects the sender, with or without a `session` field naming it (BT-5899): the session ends when its last connection does, and a `close` naming a joined session from a connection that is not one of its shells drops nothing. `Program exit:` is the deliberate exception: it ends the session for every joined shell, which each see as the session's socket closing (1000). When `close` succeeds the server closes the sender's WebSocket (1000) either way, so a client cannot go on sending into a session that no longer counts it. If the shell is too busy to answer, the session is neither stopped nor left, and `close` answers `session_unavailable`; retry. Detached sessions that are not resumed within the idle timeout (default 4 hours) are automatically cleaned up.
+Close the current session. Terminates the shell process, removes the session from the workspace, and closes the WebSocket connection (close code 1000). From a connection without `change` access it terminates the shell only when no other client ever used the session (its own reconnect by `resume` counts as another client, because the two look the same); otherwise it disconnects just the sender, and the session stays for the others to `resume`, up to its idle bound. On a session other shells have **joined** (BT-5768), `close` only disconnects the sender, with or without a `session` field naming it (BT-5899): the session ends when its last connection does, and a `close` naming a joined session from a connection that is not one of its shells drops nothing. `Program exit:` is the deliberate exception: it ends the session for every joined shell, which each see as the session's socket closing (1000). When `close` succeeds the server closes the sender's WebSocket (1000) either way, so a client cannot go on sending into a session that no longer counts it. If the shell is too busy to answer, the session is neither stopped nor left, and `close` answers `session_unavailable`; retry. Detached sessions that are not resumed within the idle timeout (default 4 hours) are automatically cleaned up.
 
 With a `session` field, `close` ends that session instead of the sender's own (BT-5199). VS Code uses this to end the session of a REPL terminal it started once the terminal is gone; the sender's own connection stays open. A `session` that names no live session `sessions` lists closes nothing and is refused with a `session_not_found` error (BT-5807) whose `details.session` is the id — it never falls back to the sender's session. Like `interrupt` with a `session` field, this gives every client that holds the workspace cookie authority over every session of that workspace (`sessions` lists their ids); the cookie is the workspace's single trust boundary.
 
@@ -656,7 +657,7 @@ loads only `src/` and the test catalogue starts empty. This op delegates to the
 same incremental sync as `load-project`, scoped to the project's `test/`
 directory (`include_tests=true`) and to the workspace's current working
 directory (the project root). It compiles + loads user test code, so it carries
-the `:execute` capability (Owner-only) at the facade.
+the `:change` capability (Owner-only) at the facade.
 
 **Request:**
 ```json
@@ -692,8 +693,8 @@ job and `cancel-tests` is an alias of `interrupt` for the run id, so the
 message is the job rule's `Interrupted`, BT-5934). If `cancel-tests`
 reaches the node before the run has registered, the run does not start and
 answers the same error. Without `run`, a test op cannot be stopped this way.
-`cancel-tests` is `execute`, like the ops it stops; LiveView's Tests pane Stop
-sends it. Run ids are node-wide, not per session or connection, so any `execute`
+`cancel-tests` is `change`, like the ops it stops; LiveView's Tests pane Stop
+sends it. Run ids are node-wide, not per session or connection, so any `change`
 client that knows an id can stop that run: a client should use an id that
 cannot be guessed (LiveView sends 144 random bits).
 
@@ -973,9 +974,10 @@ give the wire examples for the commonly used ops; this table is the complete
 list. *Capability* is the node class from ADR 0125 §1.5: `compiler` ops need a
 compiler on the node, `workspace` ops need a working tree, and `always` ops run
 everywhere. *Access* is who may call the op (ADR 0091 Decisions 3 and 4, BT-5206):
-`read` runs no user code, so an Observer may call it; `execute` runs or loads code
-or changes the image, the ChangeLog, the working tree or history, so it is
-Owner-only; `admin` stops actors or the workspace. Every op has one, every
+`read` runs no user code, so an Observer may call it; `change` runs or loads code
+or changes the image or the ChangeLog; `save` writes files, the Git index or
+history (ADR 0169 Decision 3); `admin` stops actors or the workspace. All but
+`read` are Owner-only. Every op has one, every
 transport enforces it (see [Access classes](#access-classes-bt-5727)), and
 LiveView's `BtAttach.Facade` is tested against it. *Handler* names the Erlang
 module that serves the op.
@@ -988,46 +990,46 @@ this table drifts from the fixture. To refresh it after editing the op table:
 <!-- op-table:begin -->
 | Op | Required | Optional | Capability | Access | Handler |
 |----|--------|----------|------------|--------|---------|
-| `eval` | `code` | `trace` | `compiler` | `execute` | `beamtalk_repl_ops_eval` |
-| `stdin` | `value` | — | `always` | `execute` | `beamtalk_ws_handler` |
-| `run-entry` | `class`, `selector` | `args` | `always` | `execute` | `beamtalk_ws_handler` |
-| `interrupt` | — | `target` | `always` | `execute` | `beamtalk_repl_ops_actors` |
+| `eval` | `code` | `trace` | `compiler` | `change` | `beamtalk_repl_ops_eval` |
+| `stdin` | `value` | — | `always` | `change` | `beamtalk_ws_handler` |
+| `run-entry` | `class`, `selector` | `args` | `always` | `change` | `beamtalk_ws_handler` |
+| `interrupt` | — | `target` | `always` | `change` | `beamtalk_repl_ops_actors` |
 | `complete` | `code` | `cursor` | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `hover` | `code` | `before`, `suffix`, `class`, `side` | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `diagnostics` | `code` | `mode`, `source_path` | `compiler` | `read` | `beamtalk_repl_ops_dev` |
 | `show-codegen` | — | `code`, `class`, `selector` | `compiler` | `read` | `beamtalk_repl_ops_dev` |
 | `erlang-help` | `module` | `function` | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `erlang-complete` | — | `prefix`, `module` | `always` | `read` | `beamtalk_repl_ops_dev` |
-| `test` | — | `class`, `file`, `run`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay` | `always` | `execute` | `beamtalk_repl_ops_dev` |
-| `test-all` | — | `run`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay` | `always` | `execute` | `beamtalk_repl_ops_dev` |
+| `test` | — | `class`, `file`, `run`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay` | `always` | `change` | `beamtalk_repl_ops_dev` |
+| `test-all` | — | `run`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay` | `always` | `change` | `beamtalk_repl_ops_dev` |
 | `list-tests` | — | — | `always` | `read` | `beamtalk_repl_ops_dev` |
-| `load-tests` | — | `run` | `compiler` | `execute` | `beamtalk_repl_ops_dev` |
-| `cancel-tests` | `run` | — | `always` | `execute` | `beamtalk_repl_ops_dev` |
-| `load-source` | `source` | — | `compiler` | `execute` | `beamtalk_repl_ops_load` |
-| `load-project` | — | `path`, `include_tests`, `force`, `package_name` | `compiler` | `execute` | `beamtalk_repl_ops_load` |
-| `unload` | `module` | — | `workspace` | `execute` | `beamtalk_repl_ops_load` |
-| `save-native-source` | `module`, `source` | — | `workspace` | `execute` | `beamtalk_repl_ops_load` |
-| `save-section` | `class`, `new_name` | `old_name`, `before_selector`, `before_side` | `workspace` | `execute` | `beamtalk_repl_ops_load` |
-| `save-method` | `class`, `selector`, `source` | `side`, `author`, `author_kind`, `base_version` | `compiler` | `execute` | `beamtalk_repl_ops_edit` |
-| `save-class` | `source`, `path` | `author`, `author_kind` | `compiler` | `execute` | `beamtalk_repl_ops_edit` |
-| `revert-method` | `class`, `selector` | `side` | `workspace` | `execute` | `beamtalk_repl_ops_edit` |
-| `reload-file` | `path` | — | `compiler` | `execute` | `beamtalk_repl_ops_edit` |
-| `remove-method` | `class`, `selector` | `side`, `author`, `author_kind` | `compiler` | `execute` | `beamtalk_repl_ops_edit` |
-| `remove-class` | `class` | `author`, `author_kind` | `workspace` | `execute` | `beamtalk_repl_ops_edit` |
-| `rename-class` | `class`, `new_name` | `author`, `author_kind` | `workspace` | `execute` | `beamtalk_repl_ops_edit` |
-| `rename-method` | `class`, `selector`, `new_selector` | `side`, `author`, `author_kind` | `workspace` | `execute` | `beamtalk_repl_ops_edit` |
-| `flush` | — | `class`, `file`, `kind`, `selector`, `confirm_destructive` | `workspace` | `execute` | `beamtalk_repl_ops_state` |
+| `load-tests` | — | `run` | `compiler` | `change` | `beamtalk_repl_ops_dev` |
+| `cancel-tests` | `run` | — | `always` | `change` | `beamtalk_repl_ops_dev` |
+| `load-source` | `source` | — | `compiler` | `change` | `beamtalk_repl_ops_load` |
+| `load-project` | — | `path`, `include_tests`, `force`, `package_name` | `compiler` | `change` | `beamtalk_repl_ops_load` |
+| `unload` | `module` | — | `workspace` | `change` | `beamtalk_repl_ops_load` |
+| `save-native-source` | `module`, `source` | — | `workspace` | `save` | `beamtalk_repl_ops_load` |
+| `save-section` | `class`, `new_name` | `old_name`, `before_selector`, `before_side` | `workspace` | `save` | `beamtalk_repl_ops_load` |
+| `save-method` | `class`, `selector`, `source` | `side`, `author`, `author_kind`, `base_version` | `compiler` | `change` | `beamtalk_repl_ops_edit` |
+| `save-class` | `source`, `path` | `author`, `author_kind` | `compiler` | `change` | `beamtalk_repl_ops_edit` |
+| `revert-method` | `class`, `selector` | `side` | `workspace` | `change` | `beamtalk_repl_ops_edit` |
+| `reload-file` | `path` | — | `compiler` | `change` | `beamtalk_repl_ops_edit` |
+| `remove-method` | `class`, `selector` | `side`, `author`, `author_kind` | `compiler` | `change` | `beamtalk_repl_ops_edit` |
+| `remove-class` | `class` | `author`, `author_kind` | `workspace` | `change` | `beamtalk_repl_ops_edit` |
+| `rename-class` | `class`, `new_name` | `author`, `author_kind` | `workspace` | `change` | `beamtalk_repl_ops_edit` |
+| `rename-method` | `class`, `selector`, `new_selector` | `side`, `author`, `author_kind` | `workspace` | `change` | `beamtalk_repl_ops_edit` |
+| `flush` | — | `class`, `file`, `kind`, `selector`, `confirm_destructive` | `workspace` | `save` | `beamtalk_repl_ops_state` |
 | `changes` | — | — | `always` | `read` | `beamtalk_repl_ops_state` |
 | `info` | — | — | `always` | `read` | `beamtalk_repl_ops_state` |
 | `git-status` | — | — | `always` | `read` | `beamtalk_repl_ops_git` |
 | `git-diff` | `path` | — | `always` | `read` | `beamtalk_repl_ops_git` |
 | `git-log` | — | `count` | `always` | `read` | `beamtalk_repl_ops_git` |
-| `git-stage` | `path` | — | `workspace` | `execute` | `beamtalk_repl_ops_git` |
-| `git-unstage` | `path` | — | `workspace` | `execute` | `beamtalk_repl_ops_git` |
-| `git-commit` | `message` | — | `workspace` | `execute` | `beamtalk_repl_ops_git` |
-| `git-revert-file` | `path` | — | `workspace` | `execute` | `beamtalk_repl_ops_git` |
+| `git-stage` | `path` | — | `workspace` | `save` | `beamtalk_repl_ops_git` |
+| `git-unstage` | `path` | — | `workspace` | `save` | `beamtalk_repl_ops_git` |
+| `git-commit` | `message` | — | `workspace` | `save` | `beamtalk_repl_ops_git` |
+| `git-revert-file` | `path` | — | `workspace` | `save` | `beamtalk_repl_ops_git` |
 | `sessions` | — | — | `always` | `read` | `beamtalk_repl_ops_session` |
-| `close` | — | — | `always` | `execute` | `beamtalk_repl_ops_session` |
+| `close` | — | — | `always` | `change` | `beamtalk_repl_ops_session` |
 | `health` | — | — | `always` | `read` | `beamtalk_repl_ops_session` |
 | `shutdown` | — | `cookie` | `always` | `admin` | `beamtalk_repl_ops_session` |
 | `actors` | — | — | `always` | `read` | `beamtalk_repl_ops_actors` |
@@ -1037,7 +1039,7 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `children` | `supervisor` | — | `always` | `read` | `beamtalk_repl_ops_process` |
 | `process-info` | `pid` | — | `always` | `read` | `beamtalk_repl_ops_process` |
 | `process-tree` | — | — | `always` | `read` | `beamtalk_repl_ops_process` |
-| `process-tree-system` | — | — | `always` | `execute` | `beamtalk_repl_ops_process` |
+| `process-tree-system` | — | — | `always` | `change` | `beamtalk_repl_ops_process` |
 | `nodes` | — | — | `always` | `read` | `beamtalk_repl_ops_process` |
 | `describe` | — | — | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `methods` | `class` | — | `always` | `read` | `beamtalk_repl_ops_dev` |
@@ -1046,14 +1048,14 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `reload-findings` | — | — | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `nav-query` | `kind` | `selector`, `class`, `module`, `code`, `before`, `suffix` | `always` | `read` | `beamtalk_repl_ops_nav` |
 | `nav-symbols` | — | `scope` | `always` | `read` | `beamtalk_repl_ops_nav_symbols` |
-| `enable-tracing` | — | — | `always` | `execute` | `beamtalk_repl_ops_perf` |
-| `disable-tracing` | — | — | `always` | `execute` | `beamtalk_repl_ops_perf` |
-| `enable-stats` | — | — | `always` | `execute` | `beamtalk_repl_ops_perf` |
-| `profile` | `code` | `top` | `always` | `execute` | `beamtalk_repl_ops_perf` |
-| `disable-stats` | — | — | `always` | `execute` | `beamtalk_repl_ops_perf` |
+| `enable-tracing` | — | — | `always` | `change` | `beamtalk_repl_ops_perf` |
+| `disable-tracing` | — | — | `always` | `change` | `beamtalk_repl_ops_perf` |
+| `enable-stats` | — | — | `always` | `change` | `beamtalk_repl_ops_perf` |
+| `profile` | `code` | `top` | `always` | `change` | `beamtalk_repl_ops_perf` |
+| `disable-stats` | — | — | `always` | `change` | `beamtalk_repl_ops_perf` |
 | `get-traces` | — | `actor`, `selector`, `class`, `outcome`, `min_duration_ns`, `limit` | `always` | `read` | `beamtalk_repl_ops_perf` |
 | `actor-stats` | — | `actor` | `always` | `read` | `beamtalk_repl_ops_perf` |
-| `export-traces` | — | `path`, `actor`, `selector`, `class`, `outcome`, `min_duration_ns`, `limit` | `always` | `execute` | `beamtalk_repl_ops_perf` |
+| `export-traces` | — | `path`, `actor`, `selector`, `class`, `outcome`, `min_duration_ns`, `limit` | `always` | `save` | `beamtalk_repl_ops_perf` |
 | `browse-classes` | — | — | `always` | `read` | `beamtalk_repl_ops_browse` |
 | `browse-protocols` | `class`, `side` | — | `always` | `read` | `beamtalk_repl_ops_browse` |
 | `browse-method-source` | `class`, `side`, `selector` | — | `always` | `read` | `beamtalk_repl_ops_browse` |
@@ -1166,7 +1168,7 @@ the client to the `protocol_msg()` record. It is gone.
 
 **Process navigation (BT-5205).** `children` takes `supervisor` and answers `{children: [Row], truncated}` (at most 500 rows, and only those rows are built); a row is `{label, className, kind, pid, registeredName, childCount, isSupervisor, handle}`, where `handle` is `null` for a foreign or restarting child and otherwise `{kind: "supervisor" | "actor", class, pid}` on the wire (a client attached over Erlang distribution receives the live `{beamtalk_supervisor | beamtalk_object, Class, Module, Pid}` term instead). `process-info` takes `pid` and answers `{pid, alive, status, message_queue_len, memory, reductions}`; a dead pid is `{pid, alive: false}`. A pid param (`supervisor`, `pid`, and `actor` for `inspect`, `kill`, `pid-stats`) is the node-local text `<0.123.0>` or, over distribution, the live pid.
 
-**Supervision tree and node list (BT-5728).** `process-tree` and `process-tree-system` take no params and answer `ProcessNavigation default tree` and `ProcessNavigation system tree` as `{nodes, truncated}` (the messages are sent, not re-implemented): `nodes` is a JSON list of at most 500 rows from `SupervisionTree>>asDictionariesUpTo:`, one per node with `pid`, `registeredName`, `kind`, `class`, `childCount`, `isSupervisor` and `parentPid`, and `truncated` says whether the tree had more (only the kept rows are built, as for `children`, though the snapshot itself walks every process in scope; BT-5821). Before BT-5821 the reply was the bare list; the MCP `supervision_tree` tool is its only client and passes the object through. Any other raise (an unexpected crash; a supervisor exiting mid-walk gives a partial tree, not a raise) is logged and answered as a structured error. `process-tree` filters runtime plumbing and is `read`; `process-tree-system` shows every process on the node and is `execute` (ADR 0092). `nodes` takes no params and answers `[{name, skewCount}]`, one row per visible connected node, with 0 for a node that dropped between the two reads; it is `read`. The MCP `supervision_tree` and `nodes` tools send these operations.
+**Supervision tree and node list (BT-5728).** `process-tree` and `process-tree-system` take no params and answer `ProcessNavigation default tree` and `ProcessNavigation system tree` as `{nodes, truncated}` (the messages are sent, not re-implemented): `nodes` is a JSON list of at most 500 rows from `SupervisionTree>>asDictionariesUpTo:`, one per node with `pid`, `registeredName`, `kind`, `class`, `childCount`, `isSupervisor` and `parentPid`, and `truncated` says whether the tree had more (only the kept rows are built, as for `children`, though the snapshot itself walks every process in scope; BT-5821). Before BT-5821 the reply was the bare list; the MCP `supervision_tree` tool is its only client and passes the object through. Any other raise (an unexpected crash; a supervisor exiting mid-walk gives a partial tree, not a raise) is logged and answered as a structured error. `process-tree` filters runtime plumbing and is `read`; `process-tree-system` shows every process on the node and is `change` (ADR 0092). `nodes` takes no params and answers `[{name, skewCount}]`, one row per visible connected node, with 0 for a node that dropped between the two reads; it is `read`. The MCP `supervision_tree` and `nodes` tools send these operations.
 
 Every op returns one of these tagged terms. The tag and the arity are the
 contract; the table gives the shape per operation family.
@@ -1178,7 +1180,7 @@ contract; the table gives the shape per operation family.
 | Actors | `actors`, `inspect`, `kill`, `interrupt`, `pid-stats` | `{actors, [ActorMeta]}` (over distribution each also has `pid_text`; the wire does not) · `{inspect, FieldMap \| binary()}` · `{status, ok}` · `{value, StatsMap}` |
 | Sessions | `sessions`, `close`, `health`, `shutdown` | `{sessions, [SessionMeta]}` (`#{id, connections}`, sorted: every live session registered in `beamtalk_session_table`, the ids `resume`, `join` and `close` can act on; a LiveView session is not listed (BT-5807); the wire carries the same `id` and `connections`) · `{status, ok}` · `{health, WorkspaceId, Nonce}` |
 | Loading | `load-source`, `load-project`, `save-section`, `save-native-source`, `save-method`, `save-class`, `revert-method`, `reload-file`, `remove-method`, `remove-class`, `rename-class`, `rename-method` | `{loaded, [LoadedClass], Warnings}` · `{load_project, Classes, Errors, Summary, Warnings}` · `{value, Map}` |
-| Workspace state | `flush`, `changes`, `info` | `{value, Map}`: a `FlushResult` summary · `#{entries, truncated}` (at most 500 ChangeLog entries, oldest first; past 500 pending entries are kept first, then the newest others, and `truncated` is `true`) · `#{version, node, workspace_id, settings}`, wire-shaped (binary keys, `null` for absent) |
+| Workspace state | `flush`, `changes`, `info` | `{value, Map}`: a `FlushResult` summary · `#{entries, truncated, pending_truncated, dirty}` (at most 500 ChangeLog entries, oldest first; past 500 pending entries are kept first, then the newest others, and `truncated` is `true`; `pending_truncated` is `true` when a pending one may be missing; `dirty` lists every changed selector by class) · `#{version, node, workspace_id, settings}`, wire-shaped (binary keys, `null` for absent) |
 | Git | `git-status`, `git-diff`, `git-log`, `git-stage`, `git-unstage`, `git-commit`, `git-revert-file` | `{value, Map}`, wire-shaped: a status, a diff pair, a commit list, or the path / `committed` echoed back |
 | Process navigation | `children`, `process-info`, `process-tree`, `process-tree-system`, `nodes` | `{children, #{children, truncated}}` (rows keep a live `handle` over distribution; `encode/2` sends its stable id) · `{value, #{pid, alive, ...}}` · `{value, #{nodes => [Row], truncated}}` (process trees) · `{value, [Row]}` (`nodes`) |
 | Developer reads | `complete`, `erlang-complete`, `hover`, `erlang-help`, `diagnostics`, `describe`, `methods`, `inherited-methods`, `list-classes`, `show-codegen`, `test`, `test-all`, `list-tests`, `load-tests`, `cancel-tests` | `{completions, [binary()]}` · `{docs, binary()}` · `{diagnostics, [map()]}` · `{describe, Ops, Versions}` · `{methods, Methods, StateVars}` · `{inherited_methods, Methods}` · `{class_list, [ClassInfo]}` · `{codegen, CoreErlang, Warnings}` · `{test_results, TestResult}` · `{value, JsonValue}` |

@@ -194,20 +194,20 @@ defmodule BtAttach.FacadeTest do
 
   describe "vocabulary + capability classes (RBAC substrate, BT-2421)" do
     test "catalog covers the ADR 0091 op surface with correct capabilities" do
-      assert Facade.capability(:eval) == :execute
-      assert Facade.capability(:save) == :execute
-      # ADR 0082 Phase 5 (BT-2293): New File + revert install/run code → :execute.
-      assert Facade.capability(:new_class) == :execute
-      assert Facade.capability(:revert) == :execute
-      assert Facade.capability(:flush) == :execute
-      assert Facade.capability(:reload) == :execute
-      # BT-2557: running tests evaluates code → :execute; discovery is :read.
-      assert Facade.capability(:run_tests) == :execute
-      # BT-2557: loading test files compiles + loads user code → :execute.
-      assert Facade.capability(:load_tests) == :execute
+      assert Facade.capability(:eval) == :change
+      assert Facade.capability(:save) == :change
+      # ADR 0082 Phase 5 (BT-2293): New File + revert install/run code → :change.
+      assert Facade.capability(:new_class) == :change
+      assert Facade.capability(:revert) == :change
+      assert Facade.capability(:flush) == :save
+      assert Facade.capability(:reload) == :change
+      # BT-2557: running tests evaluates code → :change; discovery is :read.
+      assert Facade.capability(:run_tests) == :change
+      # BT-2557: loading test files compiles + loads user code → :change.
+      assert Facade.capability(:load_tests) == :change
       # BT-2670: saving a project native compiles + reloads + writes to disk →
-      # :execute (Owner-only, like save/new_class).
-      assert Facade.capability(:save_native_source) == :execute
+      # :save (Owner-only, like flush).
+      assert Facade.capability(:save_native_source) == :save
 
       for read <- ~w(inspect bindings actors complete hover
                      diagnostics
@@ -226,9 +226,9 @@ defmodule BtAttach.FacadeTest do
         assert Facade.capability(read) == :read, "#{read} should be :read"
       end
 
-      # BT-2586: the mutating git ops alter the index/working tree/history → :execute.
-      for execute <- ~w(git_stage git_unstage git_commit git_revert_file)a do
-        assert Facade.capability(execute) == :execute, "#{execute} should be :execute"
+      # BT-2586: the mutating git ops alter the index/working tree/history → :save.
+      for save <- ~w(git_stage git_unstage git_commit git_revert_file)a do
+        assert Facade.capability(save) == :save, "#{save} should be :save"
       end
 
       assert Facade.capability(:kill) == :admin
@@ -440,7 +440,7 @@ defmodule BtAttach.FacadeTest do
       assert Facade.dispatch(:browse_type_aliases, %{}, observer) ==
                {:value, [%{"name" => "RestartStrategy"}]}
 
-      # The same role is denied an execute op, with no dist call.
+      # The same role is denied a change op, with no dist call.
       assert Facade.dispatch(:eval, %{session_pid: self(), code: "1"}, observer) ==
                {:error, :unauthorized}
 
@@ -854,7 +854,7 @@ defmodule BtAttach.FacadeTest do
       assert RecordingClient.calls() == []
     end
 
-    test "the observer role may NOT run tests (execute capability)" do
+    test "the observer role may NOT run tests (change capability)" do
       observer = %{role: :observer}
 
       assert Facade.dispatch(:run_tests, %{class: nil}, observer) == {:error, :unauthorized}
@@ -866,7 +866,7 @@ defmodule BtAttach.FacadeTest do
       assert {:load_tests, nil} in RecordingClient.calls()
     end
 
-    test "the observer role may NOT load tests (execute capability)" do
+    test "the observer role may NOT load tests (change capability)" do
       observer = %{role: :observer}
 
       assert Facade.dispatch(:load_tests, %{}, observer) == {:error, :unauthorized}
@@ -897,7 +897,7 @@ defmodule BtAttach.FacadeTest do
       assert RecordingClient.calls() == []
     end
 
-    test "the observer role may NOT stop a run (execute capability)" do
+    test "the observer role may NOT stop a run (change capability)" do
       assert Facade.dispatch(:cancel_tests, %{run: "r1"}, %{role: :observer}) ==
                {:error, :unauthorized}
 
@@ -1006,7 +1006,7 @@ defmodule BtAttach.FacadeTest do
       assert RecordingClient.calls() == []
     end
 
-    test "the observer role is denied every refactor (execute), with no dist call" do
+    test "the observer role is denied every refactor (change), with no dist call" do
       observer = %{role: :observer}
 
       assert Facade.dispatch(:remove_method, %{class: "C", selector: "a"}, observer) ==
@@ -1056,7 +1056,7 @@ defmodule BtAttach.FacadeTest do
       assert RecordingClient.calls() == []
     end
 
-    test "the observer role is denied new_class/revert (execute capability), with no dist call" do
+    test "the observer role is denied new_class/revert (change capability), with no dist call" do
       observer = %{role: :observer}
 
       assert Facade.dispatch(:new_class, %{source: "x", path: "src/g.bt"}, observer) ==

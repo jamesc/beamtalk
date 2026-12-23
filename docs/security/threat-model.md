@@ -86,15 +86,19 @@ discipline, not a workspace-enforced wall — a Phoenix-app bug or compromise
 and full RPC power). The facade's value is enabling a non-`eval` role, not
 sandboxing `eval`.
 
-### ④ Two-level RBAC — execute vs. read
+### ④ Two-level RBAC — read vs. everything else
 
 Per-op authorization runs in Phoenix (the dist layer is all-or-nothing) before
 any dist call, keyed to the OIDC identity and audited.
 
-| Role | execute (eval, load-source, save/flush, reload) | read (inspect, bindings, actors, sessions, transcript, complete) | admin (kill) |
-|------|:--:|:--:|:--:|
-| **Owner** | ✅ | ✅ | ✅ |
-| **Observer** | ❌ | ✅ | ❌ |
+| Role | read (inspect, bindings, actors, sessions, transcript, complete) | change (eval, load-source, save-method, reload) | save (flush, git) | admin (kill) |
+|------|:--:|:--:|:--:|:--:|
+| **Owner** | ✅ | ✅ | ✅ | ✅ |
+| **Observer** | ✅ | ❌ | ❌ | ❌ |
+
+`change` and `save` are the two halves of what was `execute` (ADR 0169 Decision 3).
+A connection may hold `change` without `save`, but that is no containment: evaluated
+code can write files itself.
 
 `kill` is the only `:admin` op in the facade catalog today. Cookie rotation is future CLI work (see [Cookie rotation](../deployment/remote-liveview-ide.md#cookie-rotation)), not a facade op, so it has no role.
 

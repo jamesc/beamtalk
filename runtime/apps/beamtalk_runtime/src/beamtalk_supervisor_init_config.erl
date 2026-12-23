@@ -195,7 +195,7 @@ child_class_entry_with_kind({ChildClass, ChildModule} = Entry) ->
 child_class_entry(ClassName, ChildClass) ->
     case beamtalk_class_object:is_class(ChildClass) of
         true ->
-            Name = beamtalk_class_object:current_name(ChildClass),
+            Name = beamtalk_class_object:name(ChildClass),
             case beamtalk_class_metadata:lookup_module(Name) of
                 {ok, Module} -> {Name, Module};
                 %% An exit, as every other refusal of a configuration value here.

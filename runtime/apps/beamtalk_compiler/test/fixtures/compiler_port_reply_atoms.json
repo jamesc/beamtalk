@@ -71,6 +71,7 @@
   "refused",
   "reserved_test_directory",
   "return_type",
+  "same",
   "selector",
   "selector_not_found",
   "self",

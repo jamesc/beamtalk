@@ -467,17 +467,16 @@ take_protocol(Row) ->
 %% Fetches one method's source, image-accurate. Source comes from the live class
 %% object's stored method source (`{method, Sel}` / `{class_method, Sel}` →
 %% `__source__`) — the patch-aware per-method text. source_status from
-%% xref. `disk_differs` compares the image body against a live re-read of the
-%% on-disk class source (`current_disk_source/2`).
+%% xref. `disk_differs` compares the image's method with the one in the file as it
+%% is now (`disk_text/3`).
 -spec browse_method_source(atom(), boolean(), atom()) -> beamtalk_repl_ops:op_result().
 browse_method_source(ClassName, ClassSide, Selector) ->
     case beamtalk_runtime_api:ensure_class(ClassName) of
         undefined ->
             beamtalk_repl_ops_browse_support:not_found_error(<<"browse-method-source">>, ClassName);
         ClassPid ->
-            {Line, InfoStatus, Provenance} = info_fields(
-                beamtalk_xref:method_info(ClassName, ClassSide, Selector)
-            ),
+            Info = beamtalk_xref:method_info(ClassName, ClassSide, Selector),
+            {Line, InfoStatus, Provenance} = info_fields(Info),
             {SourceStatus, {Source, Doc, Signature, Version}} =
                 case provision_source(ClassName, ClassSide, Selector) of
                     {ok, Provision} ->
@@ -528,7 +527,9 @@ browse_method_source(ClassName, ClassSide, Selector) ->
                 ),
                 <<"source_origin">> => SourceOrigin,
                 <<"package">> => beamtalk_repl_ops_browse_origin:package_of(ModName, SourceOrigin),
-                <<"disk_differs">> => disk_differs(SourceFile, ClassName, Source)
+                <<"disk_differs">> => disk_differs(
+                    Source, Version, disk_text(ClassName, SourceFile, Info), ClassSide, Selector
+                )
             }}
     end.
 
@@ -1043,38 +1044,72 @@ method_row(#{selector := Selector, side := Side}) ->
         <<"side">> => atom_to_binary(Side, utf8)
     }.
 
-%% disk_differs (browse-method-source, op 3): true when the live per-method
-%% source is absent from the *current* on-disk class source — the signature of
-%% an unflushed live `>>` patch (ADR 0082). null when there is no static source
-%% to compare (file-less class, or a sourceless runtime method whose source is
-%% itself null). Heuristic: the disk store is whole-class source text and
-%% contains method bodies, so a patched body that no longer matches the disk
-%% text reads as `differs`; a whitespace-only reformat could read as a false
-%% positive, which is acceptable for a "you may be viewing unflushed state" cue.
-%% The class-definition pane (op 4) does NOT use this — see
-%% `class_definition_disk_differs/1`.
+%% disk_differs (browse-method-source, op 3): true when the live method is not the one
+%% in its file, the sign of an unflushed live `>>` patch (ADR 0082), or when the file
+%% has no such method. The methods are compared, not their text: the image keeps a
+%% method without the indentation it has in the class body (BT-6972).
 %%
-%% The comparison source is a *live re-read* of the on-disk class
-%% file (`current_disk_source/2`), not the load-time snapshot held in
-%% `beamtalk_workspace_meta`. The snapshot goes stale under out-of-band writes
-%% (an external editor, or another session flushing the file) and is mutated by
-%% in-memory `>>` patches (`load_recompiled_method/7` appends the patched body
-%% to it), both of which let `disk_differs` under-report divergence. Reading the
-%% file each browse keeps the signal pinned to the actual disk state; the
-%% snapshot remains the fallback when no source file is on record or the read
-%% fails. `SourceFile` is threaded in from the caller (already resolved there)
-%% so the divergence diff does not re-derive it with another class-process call.
--spec disk_differs(binary() | null, atom(), binary() | null) -> boolean() | null.
-disk_differs(_SourceFile, _ClassName, null) ->
+%% null when there is nothing to compare: no source for the method, no file and no
+%% snapshot, a method the class only inherits, or a file that defines it twice.
+%% The class-definition pane (op 4) does NOT use this, see
+%% `class_definition_disk_differs/1`.
+-spec disk_differs(
+    binary() | null, binary(), {atom(), binary()} | undefined, boolean(), atom()
+) -> boolean() | null.
+disk_differs(null, _Version, _Disk, _ClassSide, _Selector) ->
     null;
-disk_differs(SourceFile, ClassName, ImageText) when is_binary(ImageText) ->
-    case current_disk_source(SourceFile, ClassName) of
-        undefined ->
-            null;
-        DiskSource when is_binary(DiskSource) ->
-            %% The image text is a fragment of the whole-class disk source; it
-            %% "differs" when the disk source does not contain it verbatim.
-            binary:match(DiskSource, ImageText) =:= nomatch
+disk_differs(_ImageText, ?NO_METHOD_VERSION, _Disk, _ClassSide, _Selector) ->
+    null;
+disk_differs(_ImageText, _Version, undefined, _ClassSide, _Selector) ->
+    null;
+disk_differs(ImageText, _Version, {Owner, DiskText}, ClassSide, Selector) ->
+    Side =
+        case ClassSide of
+            true -> class;
+            false -> instance
+        end,
+    case beamtalk_compiler:is_method_of_source(DiskText, Owner, Selector, Side, ImageText) of
+        {ok, Same} ->
+            not Same;
+        {error, Absent, _Message} when Absent =:= class_not_found; Absent =:= selector_not_found ->
+            true;
+        {error, _Reason, _Message} ->
+            null
+    end.
+
+%% The current text of the file that defines the method, with the class or protocol
+%% it is a method of there. A method that a class gets from a protocol it `uses:` is
+%% in the protocol's file.
+%%
+%% The file is read again each time: the snapshot in `beamtalk_workspace_meta` goes
+%% stale when the file is written outside this workspace, and an in-memory `>>` patch
+%% changes it. The snapshot is the fallback without a file or when the read fails.
+-spec disk_text(atom(), binary() | null, beamtalk_xref:method_info() | undefined) ->
+    {atom(), binary()} | undefined.
+disk_text(_ClassName, _SourceFile, #{provenance := protocol, origin := Protocol}) when
+    is_atom(Protocol)
+->
+    protocol_disk_text(Protocol);
+disk_text(ClassName, SourceFile, _Info) ->
+    case beamtalk_runtime_api:is_protocol(ClassName) of
+        true ->
+            protocol_disk_text(ClassName);
+        false ->
+            case current_disk_source(SourceFile, ClassName) of
+                undefined -> undefined;
+                Text -> {ClassName, Text}
+            end
+    end.
+
+-spec protocol_disk_text(atom()) -> {atom(), binary()} | undefined.
+protocol_disk_text(Protocol) ->
+    maybe
+        #{path := Path} ?=
+            beamtalk_repl_loader_support:live_protocol_source(atom_to_binary(Protocol, utf8)),
+        {ok, Text} ?= file:read_file(Path),
+        {Protocol, Text}
+    else
+        _ -> undefined
     end.
 
 %% The class' current on-disk source for the divergence diff. Prefer a

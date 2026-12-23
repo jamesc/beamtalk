@@ -39,6 +39,30 @@ TestCase subclass: RenameToTest
     self assert: (Beamtalk classNamed: #Bt3278RenameFixtureRenamed) equals: self.renamedClass
     self assert: (Beamtalk classNamed: #Bt3278RenameFixtureTarget) isNil
 
+  // BT-6713: the old name fails right away, in code and as a held class alike,
+  // also where the class is an argument.
+  testTheOldNameFailsAfterARename =>
+    held := Object classBuilder name: #Bt6713RenamedAway; superclass: Object; register
+    instance := held new
+    @expect unresolved_class
+    self assert: held equals: Bt6713RenamedAway
+    @expect unresolved_class
+    self assert: (instance isKindOf: Bt6713RenamedAway)
+
+    self.renamedClass := held renameTo: #Bt6713RenamedTo
+
+    @expect unresolved_class
+    self should: [Bt6713RenamedAway name] raise: #class_not_found
+    @expect unresolved_class
+    self should: [Bt6713RenamedAway new] raise: #class_not_found
+    @expect unresolved_class
+    self should: [3 isKindOf: Bt6713RenamedAway] raise: #class_not_found
+    self should: [held name] raise: #class_not_found
+    self should: [held new] raise: #class_not_found
+    self should: [3 isKindOf: held] raise: #class_not_found
+    self should: [Integer inheritsFrom: held] raise: #class_not_found
+    self assert: (3 isKindOf: self.renamedClass) equals: false
+
   // Collision refusal (ADR 0114 § Decision): renaming to an already-loaded
   // class name raises rather than silently overwriting.
   testRenameRefusesCollisionWithExistingClass =>

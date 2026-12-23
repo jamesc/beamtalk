@@ -57,9 +57,10 @@ use crate::ast::{
     StandaloneMethodDefinition, StateDeclaration, StringSegment, TypeAliasDefinition,
     TypeAnnotation, TypeParamDecl,
 };
+use crate::source_analysis::method_span::find_matching_definitions;
 use crate::source_analysis::{
-    BYTE_ORDER_MARK, Severity, TokenKind, binary_binding_power, lex_with_eof, line_ending, parse,
-    parse_method,
+    BYTE_ORDER_MARK, MethodSide, Severity, SpanResolveError, TokenKind, binary_binding_power,
+    lex_with_eof, line_ending, parse, parse_method, resolve_method_span,
 };
 use crate::span::Span;
 use beamtalk_cerl_doc::docvec;
@@ -227,6 +228,50 @@ pub fn reshape_method_source(replaced: &str, source: &str) -> Option<String> {
         )),
         (None, None) => Some(shift_method_indent(base_indent, source)),
     }
+}
+
+/// Whether `method_source` is the method `(class, selector, side)` that `source`
+/// defines (BT-6972).
+///
+/// Both are laid out by [`unparse_method`] first, so indentation, line breaks and
+/// a `Class >>` header make no difference; a changed doc comment does. A
+/// `method_source` that is not one method is compared as text.
+///
+/// # Errors
+///
+/// When `source` does not define exactly one such method.
+pub fn is_method_of_source(
+    source: &str,
+    class: &str,
+    selector: &str,
+    side: MethodSide,
+    method_source: &str,
+) -> Result<bool, SpanResolveError> {
+    // Reports an absent class or selector and an ambiguous match.
+    let (span, _diagnostics) = resolve_method_span(source, class, selector, side);
+    let span = span?;
+    let lay_out = |method: &MethodDefinition| {
+        let mut method = method.clone();
+        // A `Class class >>` header or a reflected text may leave the side out.
+        method.is_class_method = side == MethodSide::Class;
+        unparse_method(&method)
+    };
+    let (module, _diagnostics) = parse(lex_with_eof(source));
+    let (_, defined) = find_matching_definitions(&module, class, selector, side);
+    // Inside a class body, so that a leading `@expect` parses.
+    let (own, _diagnostics) = parse(lex_with_eof(&format!(
+        "Object subclass: {class}\n{method_source}"
+    )));
+    let own_methods: Vec<&MethodDefinition> = own
+        .classes
+        .iter()
+        .flat_map(|c| c.methods.iter().chain(&c.class_methods))
+        .chain(own.method_definitions.iter().map(|m| &m.method))
+        .collect();
+    Ok(match (defined.as_slice(), own_methods.as_slice()) {
+        ([defined], [own]) => lay_out(defined.method) == lay_out(own),
+        _ => source[span.start() as usize..span.end() as usize].trim() == method_source.trim(),
+    })
 }
 
 /// `source` as one method definition without parse errors.
