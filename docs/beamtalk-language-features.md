@@ -6761,13 +6761,22 @@ audit trail is exhaustive on purpose.
 `Workspace flush` returns a `FlushResult` summary with `#flushed`, `#files`,
 `#newClasses`, `#removedClasses`, `#skipped`, and `#conflicts`. A non-empty
 `#conflicts` list means the listed entries remain pending and require manual
-reconciliation. A non-empty `#skipped` list names durable work that is still only
+reconciliation; as a rule nothing else is written either. An edit whose file is gone
+is the exception: it is listed, and the other files are written, unless the flush also
+removes a class or renames something in that file. A non-empty `#skipped` list names durable work that is still only
 in memory, each entry with its `#reason`: `"destructive"` for a pending
 destructive (Tier 2) entry — see
 [Destructive flush](#destructive-flush--flushincludingdestructive-and-confirmdestructive-adr-0113)
 below — `"not flushable (…)"` for an edit that has no file to go to (see
 [Flushability](#flushability--what-flush-writes)), or `"new class not flushed"`
 for an edit of a new class that a filter picked without the class itself.
+
+A flush and an edit never run at the same time. An edit sent while a flush is running
+waits, and the next flush writes it; a flush waits for the edits sent before it. That is
+short: 200 changed methods in 50 files take about 60 ms, and each renamed class adds
+about 57 ms or more, because it is compiled under its new path. An edit or a flush sent by
+a class process waits for at most 4.5 seconds and then raises an error that the workspace
+is busy, with nothing changed or written; send it again.
 
 Edits made to a class from `newClass:at:` before its first flush are written with
 it: the file gets the class as you last left it.
@@ -10268,6 +10277,7 @@ File open: "data.csv" do: [:handle |
 | `File exists: path` | `Boolean` | A file (not a directory) is at the path; `entryType:` answers for any entry |
 | `File readAll: path` | `Result(String, Error)` | Read entire file contents |
 | `File writeAll: path contents: text` | `Result(Nil, Error)` | Write text to file (create/overwrite) |
+| `File appendAll: path contents: text` | `Result(Nil, Error)` | Append text to file (create if needed) |
 | `File writeNew: path contents: text` | `Result(Nil, Error)` | Create a file only if nothing is at the path (`already_exists` otherwise); `writeNewBinary:contents:` for bytes |
 | `File writeNew: path contents: text mode: 8r600` | `Result(Nil, Error)` | The same, with the given permissions from the start; `writeNewBinary:contents:mode:` for bytes |
 | `File info: path` | `Result(FileInfo, Error)` | `type`, `size`, `isExecutable`, `mode`, `inode` and `device`, links not followed |
@@ -10284,6 +10294,9 @@ File open: "data.csv" do: [:handle |
 | `File rename: from to: to` | `Result(Nil, Error)` | Rename/move a file or directory |
 | `File syncDirectory: path` | `Result(Nil, Error)` | Force a directory's entries to disk, so a rename or new file survives a power cut |
 | `File absolutePath: path` | `Result(String, Error)` | Resolve path to absolute |
+| `File parentDirectory: path` | `String` | The path without its last part (`"."` for a bare name) |
+| `File fileName: path` | `String` | The last part of a path |
+| `File extension: path` | `String` | The extension of the last part, with its dot, or `""` |
 | `File tempDirectory` | `String` | OS temporary directory path |
 | `File open: path mode: mode` | `Result(FileHandle, Error)` | Open a handle the caller must close |
 | `File open: path mode: mode do: block` | `Result(R, Error)` | Block-scoped handle, closed on exit |

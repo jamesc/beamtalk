@@ -145,14 +145,21 @@ impl BeamtalkMcp {
 
         // The `FlushResult` summary (`flushed`, `files`, `skipped`,
         // `conflicts`, ...) as JSON, so a withheld destructive entry shows as
-        // `"reason":"destructive"` and a conflict is visible.
+        // `"reason":"destructive"` and a conflict is visible. With conflicts the
+        // report comes first, so a partial flush never reads as a success.
+        let report = response
+            .value
+            .as_ref()
+            .map(beamtalk_repl_protocol::format::format_flush_result)
+            .filter(|report| report.has_conflicts)
+            .map_or_else(String::new, |report| format!("{}\n", report.text));
         let text = response
             .value
             .as_ref()
             .and_then(|v| serde_json::to_string(v).ok())
             .unwrap_or_else(|| "Flushed".to_string());
 
-        timer.ok_text(format!("{text}\n{}", self.workspace_note()))
+        timer.ok_text(format!("{report}{text}\n{}", self.workspace_note()))
     }
 
     /// List pending `ChangeLog` entries (ADR 0082 Phase 3).

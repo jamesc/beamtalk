@@ -1,0 +1,15 @@
+{
+  "description": "Name of the staging file that a build worker writes and then renames to <module>.beam. `written`: the worker with OS process id `pid` stages `beam` as `temp`, and the CLI reads `pid` back from it to tell whether the writer is dead. `not_temp`: names the CLI must not take for such a file. Erlang beamtalk_build_worker:temp_file/2 and Rust beam_temp_writer both read this file.",
+  "written": [
+    { "beam": "demo@app@counter.beam", "pid": 14259, "temp": "demo@app@counter.beam.tmp-14259" },
+    { "beam": "plain.beam", "pid": 1, "temp": "plain.beam.tmp-1" }
+  ],
+  "not_temp": [
+    "demo@app@counter.beam",
+    "demo@app@counter.beam.tmp-",
+    "demo@app@counter.beam.tmp-12x",
+    "demo@app@counter.beam.tmp-+12",
+    "demo@app@counter.beam.tmp-99999999999",
+    "counter.core.tmp-14259"
+  ]
+}

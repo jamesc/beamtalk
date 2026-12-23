@@ -1699,19 +1699,23 @@ bt1982_restart_class_recovers_dead_process_test_() ->
 %% class_name_for_pid returns not_found when the pid table does not exist. The rows of the
 %% live classes are put back (BT-7002): a class without one is asked for its name by every
 %% read by pid, which then waits for the registrar (`beamtalk_object_class_read:await_name/1`).
+%% The runtime is up, so the new table goes to its heir and outlives this test's process.
 bt1982_class_name_for_pid_no_table_test() ->
-    _ = beamtalk_test_boot:registry(),
+    ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
+    Heir = whereis(beamtalk_ets_heir),
     {ok, Pid} = beamtalk_object_class:start('BT7002Kept', #{superclass => none}),
-    {_, Saved} = beamtalk_test_class_row:save_class_pids(),
-    try
-        %% White-box on purpose: drops the pid table to reach the no-table branch.
-        true = ets:delete(beamtalk_class_pids),
-        ?assertEqual(not_found, beamtalk_class_registry:class_name_for_pid(Pid))
-    after
-        ok = beamtalk_test_class_row:restore_class_pids({owned, Saved})
-    end,
-    ?assertEqual({ok, 'BT7002Kept'}, beamtalk_class_registry:class_name_for_pid(Pid)),
-    ok = beamtalk_test_class:stop(Pid).
+    beamtalk_test_class:with_class(Pid, fun() ->
+        {_, Saved} = beamtalk_test_class_row:save_class_pids(),
+        try
+            %% White-box on purpose: drops the pid table to reach the no-table branch.
+            true = ets:delete(beamtalk_class_pids),
+            ?assertEqual(not_found, beamtalk_class_registry:class_name_for_pid(Pid))
+        after
+            ok = beamtalk_test_class_row:restore_class_pids({owned, Saved})
+        end,
+        ?assertEqual({ok, 'BT7002Kept'}, beamtalk_class_registry:class_name_for_pid(Pid)),
+        ?assertEqual(Heir, ets:info(beamtalk_class_pids, heir))
+    end).
 
 %% get_method_return_type walks to superclass via hierarchy lookup when the
 %% class is registered but process exit during call produces `not_found` —
@@ -2226,8 +2230,8 @@ bt3832_hierarchy_docs_no_cross_class_deadlock_test_() ->
             {
                 beamtalk_hierarchy_docs:find_defining_class(Pid, bt3832Foo),
                 beamtalk_hierarchy_docs:find_defining_class_method(Pid, bt3826Probe),
-                maps:keys(beamtalk_hierarchy_docs:collect_flattened_methods(Other, Pid)),
-                beamtalk_hierarchy_docs:collect_flattened_class_methods(Other, Pid)
+                maps:keys(beamtalk_hierarchy_docs:collect_flattened_methods(Other)),
+                beamtalk_hierarchy_docs:collect_flattened_class_methods(Other)
             }
         end,
         Results = bt3826_two_busy_classes("HierDocs", Extra, Site),

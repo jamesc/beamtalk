@@ -119,8 +119,8 @@ pub struct DependencyScan {
     /// Whether the manifest declares `[dependencies]` — see
     /// [`resolve_dependency_class_infos`].
     pub has_package_dependencies: bool,
-    /// Whether some dependency is not on disk (or a manifest could not be
-    /// read), so the classes below are not all of them.
+    /// Whether some dependency is not on disk, or a manifest or source file
+    /// could not be read or parsed, so the classes below may not be all of them.
     pub missing_dependencies: bool,
     /// Every class defined in a dependency whose checkout is on disk.
     pub class_infos: Vec<ClassInfo>,
@@ -292,7 +292,9 @@ pub fn resolve_dependency_class_infos_with_sources(project_root: &Utf8Path) -> D
     // I/O — shared with the LSP (BT-4611, BT-4777).
     for dep in layout.found {
         let scan = scan_dep(&dep.root, &dep.name);
-        missing_dependencies |= scan.as_ref().is_none_or(|scan| !scan.all_read);
+        missing_dependencies |= scan
+            .as_ref()
+            .is_none_or(|scan| !scan.all_read || scan.parse_errors);
         if let Some(scan) = scan {
             scanned.push(DiscoveredDep {
                 name: dep.name,
@@ -513,6 +515,9 @@ pub struct ScannedDependency {
     alias_infos: Vec<beamtalk_core::semantic_analysis::alias_registry::AliasInfo>,
     /// Whether every file could be read.
     all_read: bool,
+    /// Whether a file has parse errors, so the parser may have dropped one of
+    /// its declarations.
+    parse_errors: bool,
 }
 
 /// What a dependency exports to its consumers: its [`ScannedDependency`] with
@@ -627,6 +632,7 @@ fn scan_source_files(files: &[Utf8PathBuf], dep_name: &str) -> ScannedDependency
     let mut protocol_infos = Vec::new();
     let mut alias_infos = Vec::new();
     let mut all_read = true;
+    let mut parse_errors = false;
     for file in files {
         let source = match std::fs::read_to_string(file) {
             Ok(source) => source,
@@ -651,6 +657,7 @@ fn scan_source_files(files: &[Utf8PathBuf], dep_name: &str) -> ScannedDependency
             .iter()
             .any(|d| d.severity == beamtalk_core::source_analysis::Severity::Error)
         {
+            parse_errors = true;
             for info in &mut file_class_infos {
                 info.surface_incomplete = true;
             }
@@ -685,6 +692,7 @@ fn scan_source_files(files: &[Utf8PathBuf], dep_name: &str) -> ScannedDependency
         protocol_infos,
         alias_infos,
         all_read,
+        parse_errors,
     }
 }
 
@@ -766,6 +774,37 @@ mod tests {
         assert!(layout.manifest_unreadable);
         assert!(layout.found.is_empty());
         assert!(!layout.all_found);
+    }
+
+    /// BT-7014: the parser drops a class whose header it cannot read, so the
+    /// classes found are not all of them, on a cached scan too.
+    #[test]
+    fn a_dependency_file_with_parse_errors_is_a_missing_part() {
+        for (source, expected) in [
+            ("Object subclass: Dep\n", false),
+            ("Collection(E subclass: Dep\n", true),
+        ] {
+            let tmp = TempDir::new().unwrap();
+            let base = Utf8Path::from_path(tmp.path()).unwrap();
+            for (path, text) in [
+                (
+                    "app/beamtalk.toml",
+                    "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n\
+                     [dependencies]\ndep = { path = \"../dep\" }\n",
+                ),
+                (
+                    "dep/beamtalk.toml",
+                    "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n",
+                ),
+                ("dep/src/dep.bt", source),
+            ] {
+                write(&base.join(path).into_std_path_buf(), text);
+            }
+            for _ in 0..2 {
+                let scan = resolve_dependency_class_infos_with_sources(&base.join("app"));
+                assert_eq!(scan.missing_dependencies, expected, "{source}");
+            }
+        }
     }
 
     #[test]

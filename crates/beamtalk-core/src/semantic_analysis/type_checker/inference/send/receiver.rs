@@ -1813,6 +1813,7 @@ impl TypeChecker {
         // (any parametric param type: Block, Result, Array, ...).
         let subst = site.class_subst.cloned().unwrap_or_else(|| {
             Self::build_inherited_substitution_map(
+                &self.resolution_context(hierarchy),
                 hierarchy,
                 site.subst_class,
                 site.type_args,
