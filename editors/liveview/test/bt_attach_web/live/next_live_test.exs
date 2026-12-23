@@ -801,6 +801,29 @@ defmodule BtAttachWeb.NextLiveTest do
                "The method is removed from the running system."
     end
 
+    test "the question before an undo says what becomes of the objects", %{conn: conn} do
+      says = %{
+        "new-class" => "its running objects are stopped",
+        "remove-class" => "The objects it had do not",
+        "class-def" => "Objects lose the fields that code does not have",
+        "rename-class" => "Objects keep what is in them"
+      }
+
+      for {kind, _text} <- says,
+          do: Stub.seed_change_row(row(class: kind, selector: "(class)", side: nil, kind: kind))
+
+      Stub.seed_change_row(row([]))
+      view = open(conn, "/next/changes")
+      question = fn name -> view |> element(".change", name) |> render() end
+
+      for {kind, text} <- says do
+        assert question.(kind) =~ text
+        assert question.(kind) =~ "Objects keep" == (kind == "rename-class")
+      end
+
+      assert question.("Counter") =~ "Objects keep what is in them"
+    end
+
     test "a class both new and redefined has an undo for each", %{conn: conn} do
       for kind <- ["new-class", "class-def"],
           do: Stub.seed_change_row(row(selector: "(class)", side: nil, kind: kind))
