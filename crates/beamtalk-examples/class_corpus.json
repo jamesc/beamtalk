@@ -5517,7 +5517,7 @@
       {
         "selector": "enableDebug:",
         "signature": "enableDebug: target",
-        "doc": "Enable debug logging for a subsystem, class, or actor instance.\n\nAccepts symbols (#actor, #compiler, ...), class references (Counter),\nor actor instances (myCounter).\n\n## Examples\n```beamtalk\nLogger enableDebug: #actor\nLogger enableDebug: Counter\nLogger enableDebug: myCounter\n```",
+        "doc": "Enable debug logging for a subsystem, class, or actor instance.\n\nThe target's events of every level go to the log (a workspace's log file or\na program's stderr), whatever `logLevel` is. `logLevel` does not change,\nand nothing else is logged at a lower level.\n\n- A symbol from `debugTargets`: `#user` is every `Logger` send in Beamtalk\n  code, `#runtime` the whole runtime, `#dispatch` and the like a part of it.\n- A class (`Counter`): the `Logger` sends in its methods. The target is the\n  class name, so a reload of the class keeps it.\n- An actor (`myCounter`): the `Logger` sends in its process. The target goes\n  away with the process, so a restarted actor is not one.\n\nA target stays on until `disableDebug:` or `disableAllDebug`, also when the\nprocess or session that enabled it is gone. `activeDebugTargets` and\n`loggerInfo` show what is on.\n\n## Examples\n```beamtalk\nLogger enableDebug: #actor\nLogger enableDebug: Counter\nLogger enableDebug: myCounter\n```",
         "class_side": true
       },
       {

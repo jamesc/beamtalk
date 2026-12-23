@@ -1,0 +1,15 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6946: fixture for user_defined_intrinsic_selector_test.bt: operators that
+// run their argument, so a block handed to one can write the sender's state.
+
+Value subclass: Bt6946Callback
+
+  -> block => block value
+
+  >> block => block value
+
+  % block => block value
+
+  repeat => #repeated

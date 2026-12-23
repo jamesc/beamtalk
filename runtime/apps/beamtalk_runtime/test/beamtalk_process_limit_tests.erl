@@ -40,6 +40,7 @@ visible peer (`connected/1`), with this node as the other end of its connection.
     future_callback/0,
     name_conflict/0,
     owned_handles/0,
+    hot_reload/0,
     class_load/1,
     connect_checks/1,
     peer_reload/1,
@@ -112,7 +113,8 @@ alone() ->
         {"an async send that cannot be watched is not sent", async_send},
         {"a settled future runs a late callback when there is room", future_callback},
         {"the loser of a global name conflict is stopped", name_conflict},
-        {"a dead owner's file handles are closed when there is room", owned_handles}
+        {"a dead owner's file handles are closed when there is room", owned_handles},
+        {"a reload without room for its workers leaves no actor suspended", hot_reload}
     ].
 
 %% On the visible peer. In this order: each starts from the skew the one before it left.
@@ -622,6 +624,54 @@ event() ->
 forward() ->
     Self = self(),
     fun(#{value := Value}) -> Self ! {event, Value} end.
+
+%% Room for two of the four workers (BT-6961).
+hot_reload() ->
+    Actors = beamtalk_hot_reload_tests,
+    Reload = fun(Pids) ->
+        beamtalk_hot_reload:trigger_code_change(Actors, Pids, {mark, new})
+    end,
+    Migrated = fun(Pids) ->
+        [
+            try
+                gen_server:call(Pid, migrated, 300)
+            catch
+                exit:{timeout, _} -> suspended
+            end
+         || Pid <- Pids
+        ]
+    end,
+    Setup = fun() ->
+        [
+            begin
+                {ok, Pid} = gen_server:start(Actors, #{}, []),
+                Pid
+            end
+         || _ <- lists:seq(1, 4)
+        ]
+    end,
+    {Pids, {Answer, OldStates}} = at_limit(2, Setup, fun(Pids) ->
+        Result =
+            try
+                Reload(Pids)
+            catch
+                Class:Reason -> {raised, Class, Reason}
+            end,
+        {Result, Migrated(Pids)}
+    end),
+    ?assertEqual([undefined, undefined, undefined, undefined], OldStates),
+    {ok, 0, Failures} = Answer,
+    ?assertEqual(Pids, [Pid || {Pid, _} <- beamtalk_hot_reload:failures_not_upgraded(Failures)]),
+    [
+        ?assertMatch(
+            #beamtalk_error{kind = resource_error, details = #{reason := system_limit}}, Error
+        )
+     || {_, {not_upgraded, Error}} <- Failures
+    ],
+    ?assertEqual({ok, 4, []}, Reload(Pids)),
+    ?assertEqual([new, new, new, new], Migrated(Pids)),
+    lists:foreach(fun gen_server:stop/1, Pids),
+    ok.
 
 init(pool) ->
     {ok,
