@@ -117,7 +117,7 @@ pub use definite_assignment::{
 pub use facts::{DispatchKind, SemanticFacts, compute_semantic_facts};
 pub use initialize_assigns::{analyze_initialize_assigns, has_dynamic_field_writer};
 pub use lowering::{apply_codegen_writebacks, lower_analysed_module_for_codegen};
-pub use name_resolver::NameResolver;
+pub use name_resolver::{NameOccurrence, NameResolver, resolve_variable_names};
 pub use package_context::{AliasCollision, PackageContext};
 pub use pattern_bindings::{extract_match_arm_bindings, extract_pattern_bindings};
 pub use protocol_registry::{ProtocolInfo, ProtocolRegistry};
@@ -132,7 +132,7 @@ pub use supervisor_kind_writeback::apply_supervisor_kind_writeback;
 pub use type_checker::{
     ClassCoverage, CoverageReport, DynamicEntry, DynamicReason, InferredType, MethodReturnKey,
     NarrowingEntry, TypeChecker, TypeMap, TypeProvenance, infer_method_return_types, infer_types,
-    infer_types_and_returns,
+    infer_types_and_returns, is_generic_type_param,
 };
 
 pub use validators::check_testcase_assertion_comments;

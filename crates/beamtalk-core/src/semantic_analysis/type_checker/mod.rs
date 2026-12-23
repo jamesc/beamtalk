@@ -108,8 +108,9 @@ pub(in crate::semantic_analysis) use type_resolver::type_keyword_class;
 pub(in crate::semantic_analysis) use type_resolver::{
     AliasDeps, ResolutionContext, resolve_bare_declared_name, resolve_type_annotation,
 };
-pub(in crate::semantic_analysis) use types::is_generic_type_param;
-pub use types::{DynamicReason, InferredType, ShapeFieldType, TypeProvenance};
+pub use types::{
+    DynamicReason, InferredType, ShapeFieldType, TypeProvenance, is_generic_type_param,
+};
 
 pub(crate) use env_key::EnvKey;
 pub(crate) use inference::TypeStringContext;

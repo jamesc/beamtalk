@@ -5,10 +5,11 @@
 //! coordinates and LSP protocol types.
 
 use beamtalk_core::source_analysis::{Severity, Span};
-use beamtalk_language_service::{DocumentSymbolKind, Position as BtPosition};
+use beamtalk_language_service::{DocumentSymbolKind, Position as BtPosition, SemanticTokenKind};
 use camino::Utf8PathBuf;
 use tower_lsp::lsp_types::{
-    DiagnosticSeverity, FoldingRange, FoldingRangeKind, Position, Range, SymbolKind, Url,
+    DiagnosticSeverity, FoldingRange, FoldingRangeKind, Position, Range, SemanticToken,
+    SemanticTokenModifier, SemanticTokenType, SemanticTokensLegend, SymbolKind, Url,
 };
 
 /// Converts an LSP URI to a `Utf8PathBuf`.
@@ -164,6 +165,55 @@ pub(in crate::server) fn span_to_folding_range(span: Span, source: &str) -> Fold
         kind: Some(FoldingRangeKind::Region),
         collapsed_text: None,
     }
+}
+/// The token types and modifiers [`encode_semantic_tokens`] refers to by
+/// index, which the server announces when it starts.
+pub(in crate::server) fn semantic_tokens_legend() -> SemanticTokensLegend {
+    SemanticTokensLegend {
+        token_types: SemanticTokenKind::ALL
+            .iter()
+            .map(|kind| SemanticTokenType::new(kind.lsp_name()))
+            .collect(),
+        token_modifiers: vec![
+            SemanticTokenModifier::DECLARATION,
+            SemanticTokenModifier::DEFAULT_LIBRARY,
+        ],
+    }
+}
+/// Encodes `tokens`, which are in source order, the way LSP sends them: each
+/// position relative to the token before it, in UTF-16 code units.
+pub(in crate::server) fn encode_semantic_tokens(
+    tokens: &[beamtalk_language_service::SemanticToken],
+    source: &str,
+) -> Vec<SemanticToken> {
+    let index = LineIndex::new(source);
+    let mut previous = Position::new(0, 0);
+    tokens
+        .iter()
+        .map(|token| {
+            let Range { start, end } = index.span_to_range(token.span);
+            let delta_line = start.line - previous.line;
+            let delta_start = if delta_line == 0 {
+                start.character - previous.character
+            } else {
+                start.character
+            };
+            previous = start;
+            let token_type = SemanticTokenKind::ALL
+                .iter()
+                .take_while(|kind| **kind != token.kind)
+                .map(|_| 1)
+                .sum();
+            SemanticToken {
+                delta_line,
+                delta_start,
+                length: end.character - start.character,
+                token_type,
+                token_modifiers_bitset: u32::from(token.is_declaration)
+                    | u32::from(token.is_default_library) << 1,
+            }
+        })
+        .collect()
 }
 /// Converts a byte offset to an LSP `Position`; see [`LineIndex::offset_to_position`].
 pub(in crate::server) fn offset_to_position(offset: usize, source: &str) -> Position {
