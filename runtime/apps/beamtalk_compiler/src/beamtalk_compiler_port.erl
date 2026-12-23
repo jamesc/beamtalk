@@ -35,7 +35,7 @@ verification that BEAM can invoke the Rust compiler via a port.
     resolve_method_insertion/3,
     parse_errors/2,
     categorize_methods/3,
-    class_of_definition_only/2,
+    leading_class_definition/2,
     replace_class_definition/4,
     reindent_method_source/3,
     reindent_method_source/4,
@@ -1130,33 +1130,36 @@ normalize_categorized_method(Other) ->
     error({malformed_categorize_methods_response, Other}).
 
 -doc """
-The class whose header and fields are all that `Source' holds, or `none'
-(BT-6973): no method, no other definition or expression, no syntax error.
+The class whose header and fields `Source' begins with, and the byte offset where
+they end (BT-6973). `none' when the class has a method, when anything but
+expressions follows, or for a syntax error.
 """.
--spec class_of_definition_only(port(), binary()) ->
-    {ok, binary() | none} | {error, atom(), binary()}.
-class_of_definition_only(Port, Source) when is_binary(Source) ->
+-spec leading_class_definition(port(), binary()) ->
+    {ok, {binary(), non_neg_integer()} | none} | {error, atom(), binary()}.
+leading_class_definition(Port, Source) when is_binary(Source) ->
     port_roundtrip(
         Port,
-        #{command => class_of_definition_only, source => Source},
-        class_of_definition,
+        #{command => leading_class_definition, source => Source},
+        leading_class_definition,
         ?PORT_TIMEOUT_MS,
-        fun handle_class_of_definition_response/1,
+        fun handle_leading_class_definition_response/1,
         port
     );
-class_of_definition_only(_Port, _Source) ->
-    {error, bad_argument, <<"class_of_definition_only: source must be binary">>}.
+leading_class_definition(_Port, _Source) ->
+    {error, bad_argument, <<"leading_class_definition: source must be binary">>}.
 
--spec handle_class_of_definition_response(term()) ->
-    {ok, binary() | none} | {error, atom(), binary()}.
-handle_class_of_definition_response(#{status := ok, class_name := Name}) when
-    is_binary(Name); Name =:= none
+-spec handle_leading_class_definition_response(term()) ->
+    {ok, {binary(), non_neg_integer()} | none} | {error, atom(), binary()}.
+handle_leading_class_definition_response(#{status := ok, class_name := none}) ->
+    {ok, none};
+handle_leading_class_definition_response(#{status := ok, class_name := Name, 'end' := End}) when
+    is_binary(Name), is_integer(End)
 ->
-    {ok, Name};
-handle_class_of_definition_response(#{status := error, reason := _} = Resp) ->
+    {ok, {Name, End}};
+handle_leading_class_definition_response(#{status := error, reason := _} = Resp) ->
     reason_error(Resp);
-handle_class_of_definition_response(Other) ->
-    unexpected_port_response("Unexpected class-of-definition response", Other).
+handle_leading_class_definition_response(Other) ->
+    unexpected_port_response("Unexpected leading-class-definition response", Other).
 
 %% What replacing a class's definition in a source gives.
 -type class_replacement() :: #{
@@ -1179,7 +1182,7 @@ handle_class_of_definition_response(Other) ->
 
 -doc """
 Replace the header and fields of `ClassName' in `Source' with `Definition', a text
-`class_of_definition_only/2' accepts for that class; its methods stay (BT-6973).
+`leading_class_definition/2' accepts for that class; its methods stay (BT-6973).
 Errors as for `resolve_class_span/3'.
 """.
 -spec replace_class_definition(port(), binary(), atom() | binary(), binary()) ->

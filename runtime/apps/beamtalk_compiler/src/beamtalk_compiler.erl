@@ -48,7 +48,7 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     resolve_method_insertion/2,
     parse_errors/1,
     categorize_methods/2,
-    class_of_definition_only/1,
+    leading_class_definition/1,
     replace_class_definition/3,
     reindent_method_source/2,
     reindent_method_source/3,
@@ -652,12 +652,13 @@ dependency_state(ProjectRoot) ->
     beamtalk_compiler_server:dependency_state(ProjectRoot).
 
 -doc """
-The class whose header and fields are all that `Source' holds, or `none' (BT-6973).
-See `beamtalk_compiler_port:class_of_definition_only/2'.
+The class whose header and fields `Source' begins with, and where they end
+(BT-6973). See `beamtalk_compiler_port:leading_class_definition/2'.
 """.
--spec class_of_definition_only(binary()) -> {ok, binary() | none} | {error, atom(), binary()}.
-class_of_definition_only(Source) ->
-    beamtalk_compiler_server:class_of_definition_only(Source).
+-spec leading_class_definition(binary()) ->
+    {ok, {binary(), non_neg_integer()} | none} | {error, atom(), binary()}.
+leading_class_definition(Source) ->
+    beamtalk_compiler_server:leading_class_definition(Source).
 
 -doc """
 Replace the header and fields of `ClassName' in `Source' with `Definition', its

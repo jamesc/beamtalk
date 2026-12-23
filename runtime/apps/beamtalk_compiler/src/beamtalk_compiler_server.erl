@@ -63,7 +63,7 @@ to avoid temp files on disk.
     resolve_method_insertion/2,
     parse_errors/1,
     categorize_methods/2,
-    class_of_definition_only/1,
+    leading_class_definition/1,
     replace_class_definition/3,
     reindent_method_source/2,
     reindent_method_source/3,
@@ -114,7 +114,7 @@ to avoid temp files on disk.
     {find_class_reference_spans, 3},
     {find_definition_selector_spans, 6},
     {categorize_methods, 3},
-    {class_of_definition_only, 2},
+    {leading_class_definition, 2},
     {replace_class_definition, 4},
     {build_class_module_index_in_source, 4},
     {module_name_for_path, 4},
@@ -815,13 +815,15 @@ dependency_state(ProjectRoot) ->
     ).
 
 -doc """
-The class whose header and fields are all that `Source' holds (BT-6973). See
-`beamtalk_compiler_port:class_of_definition_only/2'.
+The class whose header and fields `Source' begins with, and where they end
+(BT-6973). See
+`beamtalk_compiler_port:leading_class_definition/2'.
 """.
--spec class_of_definition_only(binary()) -> {ok, binary() | none} | {error, atom(), binary()}.
-class_of_definition_only(Source) ->
+-spec leading_class_definition(binary()) ->
+    {ok, {binary(), non_neg_integer()} | none} | {error, atom(), binary()}.
+leading_class_definition(Source) ->
     safe_call(
-        {port_call, class_of_definition_only, [Source]},
+        {port_call, leading_class_definition, [Source]},
         ?CALL_TIMEOUT_MS,
         ?SPAN_DOWN,
         ?SPAN_TIMEOUT
