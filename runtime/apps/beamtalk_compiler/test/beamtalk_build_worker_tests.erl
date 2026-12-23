@@ -12,6 +12,21 @@ file I/O, and parallel worker management.
 
 -include_lib("eunit/include/eunit.hrl").
 
+temp_file_matches_shared_conformance_fixture_test() ->
+    #{<<"written">> := Written} = beamtalk_test_corpus:load_json_fixture([
+        "tests", "conformance", "beam_temp_name_conformance.json"
+    ]),
+    ?assert(length(Written) > 0),
+    lists:foreach(
+        fun(#{<<"beam">> := Beam, <<"pid">> := Pid, <<"temp">> := Temp}) ->
+            ?assertEqual(
+                binary_to_list(Temp),
+                beamtalk_build_worker:temp_file(binary_to_list(Beam), integer_to_list(Pid))
+            )
+        end,
+        Written
+    ).
+
 %%% ---------------------------------------------------------------
 %%% compile_core_erlang/1 — pure function, no port or binary needed
 %%% ---------------------------------------------------------------

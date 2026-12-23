@@ -350,6 +350,19 @@ impl BeamCompiler {
     }
 }
 
+/// The pid of the build worker that wrote the staging file `name`
+/// (`<module>.beam.tmp-<pid>`, made by `beamtalk_build_worker:temp_file/2`), or
+/// `None` for any other name. Pinned to
+/// `tests/conformance/beam_temp_name_conformance.json`.
+pub(crate) fn beam_temp_writer(name: &str) -> Option<u32> {
+    let (_, pid) = name.rsplit_once(".beam.tmp-")?;
+    if crate::commands::util::is_decimal(pid) {
+        pid.parse().ok()
+    } else {
+        None
+    }
+}
+
 /// Build the one actionable error for a missing Port runtime: what is
 /// missing, where it was looked for, and how to install or build it.
 fn runtime_missing_error(what: &str, detail: &str) -> miette::Report {
@@ -525,6 +538,26 @@ mod tests {
     use beamtalk_core::source_analysis::Span;
     use std::fs;
     use tempfile::TempDir;
+
+    #[test]
+    fn beam_temp_writer_matches_the_shared_conformance_fixture() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/conformance/beam_temp_name_conformance.json");
+        let fixture: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        let written = fixture["written"].as_array().unwrap();
+        let not_temp = fixture["not_temp"].as_array().unwrap();
+        assert!(!written.is_empty() && !not_temp.is_empty());
+        for case in written {
+            let name = case["temp"].as_str().unwrap();
+            let pid = u32::try_from(case["pid"].as_u64().unwrap()).unwrap();
+            assert_eq!(beam_temp_writer(name), Some(pid), "{name}");
+        }
+        for name in not_temp {
+            let name = name.as_str().unwrap();
+            assert_eq!(beam_temp_writer(name), None, "{name}");
+        }
+    }
 
     #[test]
     fn test_write_core_erlang() {

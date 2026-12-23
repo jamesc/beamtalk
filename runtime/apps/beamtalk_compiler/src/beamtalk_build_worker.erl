@@ -43,7 +43,8 @@ Protocol:
     compile_core_file/3,
     compile_modules/2,
     compile_modules/3,
-    handle_read_specs/1
+    handle_read_specs/1,
+    temp_file/2
 ]).
 -endif.
 
@@ -297,7 +298,7 @@ compile_core_file(CoreFile, OutDir, ExtraOpts) ->
 %% moment. The temporary name does not end in `.beam`, so nothing takes it for a module.
 -spec write_beam(file:filename(), binary()) -> ok | {error, term()}.
 write_beam(BeamFile, BeamBinary) ->
-    Tmp = BeamFile ++ ".tmp-" ++ os:getpid(),
+    Tmp = temp_file(BeamFile, os:getpid()),
     Written =
         case file:write_file(Tmp, BeamBinary) of
             ok -> file:rename(Tmp, BeamFile);
@@ -305,6 +306,12 @@ write_beam(BeamFile, BeamBinary) ->
         end,
     _ = Written =:= ok orelse file:delete(Tmp),
     Written.
+
+%% The pid tells the CLI whose file this is, so that it can remove the one a killed worker
+%% left. Pinned to `tests/conformance/beam_temp_name_conformance.json'.
+-spec temp_file(file:filename(), string()) -> file:filename().
+temp_file(BeamFile, OsPid) ->
+    BeamFile ++ ".tmp-" ++ OsPid.
 
 %% Compile Core Erlang to BEAM bytecode in memory.
 %%

@@ -14,7 +14,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use beamtalk_core::build_layout::BuildLayout;
-use camino::Utf8Path;
+use camino::{Utf8Path, Utf8PathBuf};
 use fs2::FileExt;
 use miette::{Context, IntoDiagnostic, Result};
 use tracing::{debug, warn};
@@ -114,14 +114,17 @@ thread_local! {
     static HELD_BUILD_LOCKS: RefCell<HashSet<PathBuf>> = RefCell::new(HashSet::new());
 }
 
-/// Guard for the project build lock. Dropping it releases the lock; the kernel
-/// also releases it if the process dies, so no stale lock can outlive a crash.
+/// Guard for the project build lock. Dropping it removes the staging files of
+/// dead processes ([`crate::commands::dead_temps`]) and releases the lock; the
+/// kernel also releases it if the process dies, so no stale lock can outlive a
+/// crash.
 #[derive(Debug)]
 pub(crate) struct ProjectBuildLock {
     /// The held lock file; `None` for a nested (re-entrant) acquire.
     file: Option<std::fs::File>,
     /// The key registered in [`HELD_BUILD_LOCKS`] by the outermost acquire.
     key: Option<PathBuf>,
+    project_root: Utf8PathBuf,
 }
 
 impl ProjectBuildLock {
@@ -134,6 +137,15 @@ impl ProjectBuildLock {
 
     fn release_in_place(&mut self) {
         if let Some(key) = self.key.take() {
+            // Last thing under the lock, not first: the compile worker of a
+            // killed build outlives it, so it may still have been running when
+            // this process took the lock. `clean --all` has unlinked the file
+            // it holds, and a new lock file may already have another holder.
+            if let Some(file) = &self.file
+                && still_names_locked_file(&key, file)
+            {
+                crate::commands::dead_temps::sweep(&self.project_root);
+            }
             HELD_BUILD_LOCKS.with(|held| {
                 held.borrow_mut().remove(&key);
             });
@@ -199,6 +211,7 @@ pub(crate) fn lock_project_build(env: &Env, project_root: &Utf8Path) -> Result<P
         return Ok(ProjectBuildLock {
             file: None,
             key: None,
+            project_root: project_root.to_owned(),
         });
     }
     let lock_path = project_build_lock_path(project_root);
@@ -221,6 +234,7 @@ pub(crate) fn lock_project_build(env: &Env, project_root: &Utf8Path) -> Result<P
         return Ok(ProjectBuildLock {
             file: None,
             key: None,
+            project_root: project_root.to_owned(),
         });
     }
 
@@ -236,6 +250,7 @@ pub(crate) fn lock_project_build(env: &Env, project_root: &Utf8Path) -> Result<P
     Ok(ProjectBuildLock {
         file: Some(file),
         key: Some(key),
+        project_root: project_root.to_owned(),
     })
 }
 
