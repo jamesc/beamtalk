@@ -1633,10 +1633,11 @@ fn run_ends_although_a_child_does_not_read_bt_6929() {
         .assert()
         .success();
 
-    // At once: each waits for its child to stay silent for five seconds.
+    // At once, since each waits five seconds for its child. The last one's output is
+    // read only after the others have ended.
     let runs = [("returns", 0, 0), ("exits", 3, 0), ("halts", 4, 10_000_000)].map(
         |(selector, status, printed)| {
-            let run = std::process::Command::from(cli_common::beamtalk_run_command())
+            let run = cli_common::beamtalk_run_std()
                 .current_dir(project.path())
                 .args(["Stuck", selector])
                 .stdout(std::process::Stdio::piped())
