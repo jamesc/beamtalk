@@ -441,6 +441,11 @@ Actor subclass: FlushRedefined
   state: n = 0
 // => "FlushRedefined"
 
+Actor subclass: FlushRedefined
+  state: n = 0
+  state: m = 0
+// => "FlushRedefined"
+
 FlushRedefined spawn answer
 // => ERROR: does not understand 'answer'
 

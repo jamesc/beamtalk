@@ -141,6 +141,8 @@ release nodes do not start a workspace, so this code is a no-op there.
     entry_span/1,
     %% The `remove-class` op reports whether its entry can be flushed (BT-5728).
     entry_flushable/1,
+    entry_flushed/1,
+    entry_cancelled/1,
     entry_not_flushable_reason/1,
     read_source_body/1,
     read_prev_source_body/1,
@@ -179,12 +181,10 @@ release nodes do not start a workspace, so this code is a no-op there.
 -ifdef(TEST).
 -export([
     rotation_stuck/0,
-    entry_cancelled/1,
     size/0,
     epoch/0,
     entry_intent/1,
     entry_author/1,
-    entry_flushed/1,
     entry_is_orphan/1,
     entry_is_prior_epoch/1,
     entry_source_ref/1,
@@ -517,9 +517,6 @@ size() ->
 rotation_stuck() ->
     #state{rotation_stuck = Stuck} = sys:get_state(?MODULE),
     Stuck.
-
--spec entry_cancelled(entry()) -> boolean().
-entry_cancelled(#entry{cancelled = V}) -> V.
 
 -doc "The epoch assigned to entries appended in this session.".
 -spec epoch() -> non_neg_integer().
@@ -1086,10 +1083,12 @@ entry_is_orphan(#entry{orphan = V}) -> V.
 entry_is_prior_epoch(#entry{prior_epoch = V}) -> V.
 -endif.
 
--ifdef(TEST).
+-doc "Whether an entry was undone or dropped, so that nothing of it is live or on disk.".
+-spec entry_cancelled(entry()) -> boolean().
+entry_cancelled(#entry{cancelled = V}) -> V.
+
 -spec entry_flushed(entry()) -> boolean().
 entry_flushed(#entry{flushed = V}) -> V.
--endif.
 
 -spec entry_source_file(entry()) -> binary() | undefined.
 entry_source_file(#entry{source_file = V}) -> V.
