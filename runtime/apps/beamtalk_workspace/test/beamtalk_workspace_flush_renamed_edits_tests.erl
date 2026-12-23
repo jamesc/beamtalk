@@ -930,7 +930,9 @@ edit_while_the_file_moves(Ctx) ->
             ?assertEqual(Live, methods(Class, Side))
         end}
      || Side <- [instance, class],
-        Edit <- [{save, aa}, {save, bbb}, {remove, sum}, {rename, aa, bbb}, definition, rename_class]
+        Edit <- [
+            {save, aa}, {save, bbb}, {remove, sum}, {rename, aa, bbb}, definition, rename_class
+        ]
     ].
 
 edit_in_the_gap(rename_class, Class, _Side) ->
