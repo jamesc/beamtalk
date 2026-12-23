@@ -98,7 +98,7 @@ pub fn run(paths: &BeamtalkPaths, name_or_id: Option<&str>, recent: Option<usize
         // --recent N: display last N entries and continue streaming
         let start = buffer.len().saturating_sub(n);
         for entry in &buffer[start..] {
-            if !print_entry(entry) {
+            if !print_entry(entry)? {
                 return Ok(());
             }
         }
@@ -122,7 +122,7 @@ pub fn run(paths: &BeamtalkPaths, name_or_id: Option<&str>, recent: Option<usize
 
         let new_entries = cursor.update(&buffer);
         for entry in &new_entries {
-            if !print_entry(entry) {
+            if !print_entry(entry)? {
                 return Ok(());
             }
         }
@@ -132,13 +132,16 @@ pub fn run(paths: &BeamtalkPaths, name_or_id: Option<&str>, recent: Option<usize
 }
 
 /// Print a transcript entry as plain text.
-/// Returns false if stdout is broken (pipe closed), signaling the caller to exit.
-fn print_entry(entry: &str) -> bool {
+/// Returns false if stdout's pipe is closed, signaling the caller to exit.
+fn print_entry(entry: &str) -> Result<bool> {
     // Entries may contain newline characters; print as-is for faithful output
     // Written and flushed at once, so a closed pipe is seen here: the stream
     // has no end of its own.
-    !beamtalk_process::console::try_out(format_args!("{entry}"))
-        .is_err_and(|e| e.kind() == ErrorKind::BrokenPipe)
+    match beamtalk_process::console::try_out(format_args!("{entry}")) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == ErrorKind::BrokenPipe => Ok(false),
+        Err(e) => Err(miette!("Error writing to stdout: {e}")),
+    }
 }
 
 /// Transcript-specific client wrapping the shared protocol transport.

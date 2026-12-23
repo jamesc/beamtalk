@@ -170,7 +170,7 @@ pub fn run(env: &Env, command: DepsCommand) -> Result<()> {
                 // A documented exit status, not an error: nothing more to print.
                 use std::io::Write as _;
                 let _ = std::io::stdout().flush();
-                std::process::exit(code);
+                beamtalk_process::console::exit(code);
             }
             Ok(())
         }

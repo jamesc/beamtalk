@@ -661,7 +661,7 @@ fn main() {
         .expect("main thread panicked");
 
     match result {
-        Ok(code) => std::process::exit(code),
+        Ok(code) => beamtalk_process::console::exit(code),
         Err(e) => {
             errln!("{e:?}");
             std::process::exit(1);

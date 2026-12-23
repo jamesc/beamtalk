@@ -845,14 +845,6 @@ fn display_eval_response(response: &ReplResponse, raw_mfa: bool) {
     }
 }
 
-/// `Goodbye!` on leaving the loop, unless stdout is already closed (a parent
-/// that read what it needed and went, such as `beamtalk-mcp --start`):
-/// `println!` would panic there.
-fn say_goodbye() {
-    use std::io::Write;
-    let _ = writeln!(std::io::stdout(), "Goodbye!");
-}
-
 /// The prompt for a new entry.
 pub(super) const PROMPT: &str = "> ";
 /// The prompt for the next line of an incomplete entry.
@@ -944,7 +936,7 @@ pub(crate) fn repl_loop(
                     let _ = eval_with_reconnect(client, &input, &accumulated, &interrupted);
                 }
                 client.close_session();
-                say_goodbye();
+                outln!("Goodbye!");
                 break;
             }
             Err(e) => {
@@ -999,7 +991,7 @@ pub(crate) fn repl_loop(
                 }
                 CommandResult::Exit => {
                     client.close_session();
-                    say_goodbye();
+                    outln!("Goodbye!");
                     break;
                 }
                 CommandResult::NotACommand => {}

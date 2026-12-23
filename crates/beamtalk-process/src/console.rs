@@ -7,20 +7,43 @@
 //! `println!` and `eprintln!` panic when the write fails, so a reader that
 //! hangs up (`beamtalk run … 2>&1 | head -1`) turned a status line into a
 //! panic and exit 101. [`outln!`](crate::outln), [`out!`](crate::out),
-//! [`errln!`](crate::errln) and [`err!`](crate::err) drop the text instead:
-//! the command goes on and exits with the status it would have had with a
-//! reader. A command that writes until it is interrupted must notice that the
-//! reader has gone, and uses [`try_out`].
+//! [`errln!`](crate::errln) and [`err!`](crate::err) never panic: the command
+//! goes on. A closed stdout pipe means nobody wants the text, so the status is
+//! the one the command would have had with a reader. Any other stdout failure
+//! (a full disk) loses output somebody does want: it is reported on stderr and
+//! [`exit`] turns a successful status into 1. A failure on stderr has nowhere
+//! to be reported and is dropped. A command that writes until it is
+//! interrupted must notice either, and uses [`try_out`].
 //!
 //! `clippy::print_stdout` and `clippy::print_stderr` are on in the crates that
 //! use this module, so a new `println!` fails `just clippy`.
 
 use std::fmt;
 use std::io::{self, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Writes `args` to stdout; a failed write (a closed pipe) is dropped.
+/// Set once text somebody wanted could not be written to stdout.
+static OUTPUT_LOST: AtomicBool = AtomicBool::new(false);
+
+/// Writes `args` to stdout. A failure other than a closed pipe is reported,
+/// and remembered for [`exit`].
 pub fn out(args: fmt::Arguments<'_>) {
-    let _ = try_out(args);
+    if let Err(e) = try_out(args)
+        && e.kind() != io::ErrorKind::BrokenPipe
+        && !OUTPUT_LOST.swap(true, Ordering::Relaxed)
+    {
+        err(format_args!("error: failed to write to stdout: {e}\n"));
+    }
+}
+
+/// Ends the process with `code`, or with 1 where `code` is success but output
+/// was lost (see [`out`]).
+pub fn exit(code: i32) -> ! {
+    std::process::exit(exit_status(code, OUTPUT_LOST.load(Ordering::Relaxed)))
+}
+
+fn exit_status(code: i32, output_lost: bool) -> i32 {
+    if code == 0 && output_lost { 1 } else { code }
 }
 
 /// Writes `args` to stderr; a failed write (a closed pipe) is dropped.
@@ -29,7 +52,7 @@ pub fn err(args: fmt::Arguments<'_>) {
 }
 
 /// Writes `args` to stdout and flushes, returning the failure. For output with
-/// no end of its own (a followed log), where a closed pipe means stop.
+/// no end of its own (a followed log), where a failed write means stop.
 ///
 /// # Errors
 ///
@@ -110,5 +133,12 @@ mod tests {
         assert!(ignore_closed_pipe(closed, ()).is_ok());
         let full = Err::<(), _>(io::Error::from(io::ErrorKind::StorageFull));
         assert!(ignore_closed_pipe(full, ()).is_err());
+    }
+
+    #[test]
+    fn lost_output_fails_only_a_success() {
+        assert_eq!(exit_status(0, false), 0);
+        assert_eq!(exit_status(0, true), 1);
+        assert_eq!(exit_status(3, true), 3);
     }
 }

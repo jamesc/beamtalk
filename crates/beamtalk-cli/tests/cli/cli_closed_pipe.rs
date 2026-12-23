@@ -140,3 +140,22 @@ fn a_listing_and_an_error_end_quietly_bt_6953() {
         |_, _| {},
     );
 }
+
+/// Output that is wanted and cannot be written is not success. `/dev/full`
+/// fails every write with `ENOSPC`.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_disk_on_stdout_fails_the_command_bt_6953() {
+    let full = std::fs::File::options()
+        .write(true)
+        .open("/dev/full")
+        .expect("open /dev/full");
+    let output = cli_common::beamtalk_std()
+        .arg("--print-sysroot")
+        .stdout(full)
+        .output()
+        .expect("run beamtalk");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("failed to write to stdout"), "{stderr}");
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+}

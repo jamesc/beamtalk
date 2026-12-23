@@ -404,7 +404,7 @@ fn run_script(
         // A signal kill (SIGKILL, OOM, SIGSEGV) has no exit code and is
         // reported as 128 + signal, the shell convention, so CI sees a failure.
         info!(exit_code = code, "Forwarding script exit code");
-        std::process::exit(code);
+        beamtalk_process::console::exit(code);
     }
     // Clean exit, or Ctrl+C (SIGINT) — exit silently.
 
@@ -535,7 +535,7 @@ fn run_connected(
     // server-side while the shared node stays up.
     if let Some(code) = response.exit_code {
         info!(exit_code = code, "Adopting connected Program exit: status");
-        std::process::exit(i32::from(code));
+        beamtalk_process::console::exit(i32::from(code));
     }
 
     // An uncaught error → message to stderr + exit 1 (mirror the run harness).
@@ -801,7 +801,7 @@ fn report_startup_failure(app_name: &str, error: miette::Report) -> Result<()> {
     errln!("{}", ended.message(app_name));
     match ended.ending {
         workspace::Ending::Exited(0) => Ok(()),
-        workspace::Ending::Exited(status) => std::process::exit(i32::from(status)),
+        workspace::Ending::Exited(status) => beamtalk_process::console::exit(i32::from(status)),
         workspace::Ending::Crashed | workspace::Ending::Unknown => std::process::exit(1),
     }
 }
