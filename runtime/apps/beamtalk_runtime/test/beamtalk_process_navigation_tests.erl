@@ -293,7 +293,6 @@ deny_list_parity_test() ->
         beamtalk_xref,
         beamtalk_stdlib,
         beamtalk_trace_store,
-        beamtalk_subprocess_sup,
         beamtalk_reactive_subprocess_sup,
         beamtalk_class_sup,
         beamtalk_constructor_owner_sup,

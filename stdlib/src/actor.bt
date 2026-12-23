@@ -184,6 +184,10 @@ Object subclass: Actor
   /// `spawn` and `registerAs:`. Prefer this over post-spawn `registerAs:`
   /// whenever the name is known up front.
   ///
+  /// The link is dropped once the actor has started: as with `spawn`, it is
+  /// not tied to the caller and keeps running, with its name, after the
+  /// caller ends. Stop it, or supervise it, to end it.
+  ///
   /// Returns `Result ok: actor` on success, or `Result error:` with one of:
   /// - `name_registered` — another process is already registered under `name`
   /// - `reserved_name` — `name` is in the OTP kernel / stdlib blocklist

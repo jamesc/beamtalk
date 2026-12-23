@@ -5,6 +5,11 @@
 //!
 //! This is the main entry point for the `beamtalk` command.
 
+// BT-6953: `println!` and `eprintln!` panic when the reader has gone away.
+// Write through `beamtalk_process::console` instead.
+#![warn(clippy::print_stdout, clippy::print_stderr)]
+
+use beamtalk_process::{errln, outln};
 use clap::{ArgAction, Parser, Subcommand};
 use miette::Result;
 use std::path::PathBuf;
@@ -656,9 +661,9 @@ fn main() {
         .expect("main thread panicked");
 
     match result {
-        Ok(code) => std::process::exit(code),
+        Ok(code) => beamtalk_process::console::exit(code),
         Err(e) => {
-            eprintln!("{e:?}");
+            errln!("{e:?}");
             std::process::exit(1);
         }
     }
@@ -673,7 +678,7 @@ fn compute_sysroot() -> PathBuf {
     match std::env::current_exe() {
         Ok(exe) => sysroot_from_exe_path_or_fallback(&exe),
         Err(err) => {
-            eprintln!("warning: failed to read executable path: {err}; falling back to /usr/local");
+            errln!("warning: failed to read executable path: {err}; falling back to /usr/local");
             PathBuf::from("/usr/local")
         }
     }
@@ -686,7 +691,7 @@ fn compute_sysroot() -> PathBuf {
 /// on `std::env::current_exe()`'s actual value.
 fn sysroot_from_exe_path_or_fallback(exe: &std::path::Path) -> PathBuf {
     beamtalk_env::sysroot_from_exe_path(exe).unwrap_or_else(|| {
-        eprintln!(
+        errln!(
             "warning: unable to determine sysroot from '{}'; falling back to /usr/local",
             exe.display()
         );
@@ -714,14 +719,14 @@ fn run() -> Result<i32> {
     }
 
     if cli.print_sysroot {
-        println!("{}", compute_sysroot().display());
+        outln!("{}", compute_sysroot().display());
         return Ok(0);
     }
 
     // A dependency manifest's ignored keys are a user-visible warning on a
     // default run, not only a `-v` trace (BT-5785, docs/beamtalk-packages.md).
     beamtalk_package::manifest::set_manifest_warning_sink(|message| {
-        eprintln!("warning: {message}");
+        errln!("warning: {message}");
     });
 
     // The one place the process environment and the home directory are read
@@ -750,6 +755,9 @@ fn run() -> Result<i32> {
             // Diagnostics go to stderr; stdout is program output and machine
             // formats only (ADR 0154 § 5, BT-5371).
             .with_writer(std::io::stderr)
+            // Its report of a failed write is an `eprintln!`, which panics
+            // on the closed stderr that failed it (BT-6953).
+            .log_internal_errors(false)
             .with_ansi(stderr_is_tty)
             .try_init();
     }
@@ -1068,7 +1076,7 @@ fn dispatch_command(
         Command::WarmOtpCache => commands::warm_otp_cache::run(),
         Command::SpawnOrphan { argv } => commands::workspace::run_spawn_orphan(&argv),
         Command::OtpMatrix => {
-            println!("{}", beamtalk_cli::otp_support::majors_as_json_array());
+            outln!("{}", beamtalk_cli::otp_support::majors_as_json_array());
             Ok(())
         }
     }

@@ -72,7 +72,7 @@ fn run_script_mode_logs_warnings_and_errors_to_stderr_bt_6934() {
 
 /// BT-6954: a debug target shows its events in a program's log, once and not
 /// on stdout, whatever the level is; a secret in one is redacted. `logLevel`
-/// answers the level in force, so that a program can restore it.
+/// answers the node's level, which a debug target does not change.
 #[test]
 fn run_script_mode_shows_the_events_of_debug_targets_bt_6954() {
     let project = log_main_project();

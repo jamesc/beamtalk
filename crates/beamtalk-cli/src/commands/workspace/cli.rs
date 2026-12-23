@@ -8,6 +8,7 @@
 //! Provides `beamtalk workspace {list,stop,status,attach,transcript,logs,create,start}` subcommands.
 
 use beamtalk_cli::env::{BeamtalkPaths, Env};
+use beamtalk_process::{errln, outln};
 use clap::Subcommand;
 use miette::Result;
 
@@ -346,7 +347,7 @@ fn run_start(
             port: node_info.port,
             workspace_id,
         };
-        println!("{}", start.to_json());
+        outln!("{}", start.to_json());
     }
     Ok(())
 }
@@ -518,7 +519,7 @@ fn print_list_table(paths: &BeamtalkPaths, mut rows: Vec<ListRow>, total: usize)
     }
 
     if show_kind {
-        println!(
+        outln!(
             "{:<2} {:<14} {:<width$} {:<9} {:<10} {:<6}",
             "",
             "WORKSPACE",
@@ -529,7 +530,7 @@ fn print_list_table(paths: &BeamtalkPaths, mut rows: Vec<ListRow>, total: usize)
             width = project_width
         );
         for r in &rows {
-            println!(
+            outln!(
                 "{:<2} {:<14} {:<width$} {:<9} {:<10} {:<6}",
                 r.marker,
                 r.id,
@@ -541,7 +542,7 @@ fn print_list_table(paths: &BeamtalkPaths, mut rows: Vec<ListRow>, total: usize)
             );
         }
     } else {
-        println!(
+        outln!(
             "{:<2} {:<14} {:<width$} {:<10} {:<6}",
             "",
             "WORKSPACE",
@@ -551,7 +552,7 @@ fn print_list_table(paths: &BeamtalkPaths, mut rows: Vec<ListRow>, total: usize)
             width = project_width
         );
         for r in &rows {
-            println!(
+            outln!(
                 "{:<2} {:<14} {:<width$} {:<10} {:<6}",
                 r.marker,
                 r.id,
@@ -586,15 +587,15 @@ fn print_list_table(paths: &BeamtalkPaths, mut rows: Vec<ListRow>, total: usize)
         let _ = write!(counts, ", {unresponsive} unresponsive");
     }
     if rows.len() == total {
-        println!("\n{total} workspace(s) total ({counts})");
+        outln!("\n{total} workspace(s) total ({counts})");
     } else {
-        println!(
+        outln!(
             "\n{} workspace(s) shown ({counts}) — filtered from {total} total",
             rows.len(),
         );
     }
     if stale > 0 {
-        println!(
+        outln!(
             "Stale workspaces' nodes exited without `workspace stop`; `beamtalk workspace prune` removes them."
         );
     }
@@ -631,28 +632,28 @@ fn run_list(
         .filter(|ws| filter.as_ref().is_none_or(|f| ws.matches_project_filter(f)))
         .collect();
     for ws in &unreadable {
-        eprintln!("{}", ws.warning());
+        errln!("{}", ws.warning());
     }
     let unreadable = unreadable.len();
 
     if json {
         let output = serde_json::to_string_pretty(&workspaces)
             .map_err(|e| miette::miette!("Failed to serialize workspaces: {e}"))?;
-        println!("{output}");
+        outln!("{output}");
         return Ok(());
     }
 
     if workspaces.is_empty() {
         if total == 0 && unreadable > 0 {
             // A workspace exists; it just cannot be read (warned above).
-            println!("No readable workspaces ({unreadable} unreadable, see the warning above).");
+            outln!("No readable workspaces ({unreadable} unreadable, see the warning above).");
         } else if total == 0 {
-            println!("No workspaces found.");
-            println!("Start a REPL to create one: beamtalk repl");
+            outln!("No workspaces found.");
+            outln!("Start a REPL to create one: beamtalk repl");
         } else {
-            println!("No workspaces match the given filters ({total} total).");
+            outln!("No workspaces match the given filters ({total} total).");
             if let Some(hint) = nested_hint(only_with_nested) {
-                println!("{hint}");
+                outln!("{hint}");
             }
         }
         return Ok(());
@@ -683,9 +684,9 @@ fn run_prune(
     let report = super::prune_workspaces(env, paths, dry_run, project_filter, nested)?;
 
     if report.removed.is_empty() && report.failed.is_empty() {
-        println!("Nothing to prune.");
+        outln!("Nothing to prune.");
         if let Some(hint) = nested_hint(report.only_with_nested) {
-            println!("{hint}");
+            outln!("{hint}");
         }
     } else {
         for id in &report.removed {
@@ -694,7 +695,7 @@ fn run_prune(
             } else {
                 ""
             };
-            println!(
+            outln!(
                 "{} {id}{note}",
                 if dry_run { "would remove" } else { "removed" }
             );
@@ -703,18 +704,18 @@ fn run_prune(
     // An unreadable workspace prune left in place is never dropped
     // silently (BT-5787).
     for unreadable in &report.kept_unreadable {
-        eprintln!("{}", unreadable.warning());
+        errln!("{}", unreadable.warning());
     }
 
     if dry_run {
-        println!(
+        outln!(
             "\n{} workspace(s) would be removed ({} running and {} release(s) skipped)",
             report.removed.len(),
             report.skipped_running,
             report.skipped_releases
         );
     } else {
-        println!(
+        outln!(
             "\n{} workspace(s) pruned ({} running and {} release(s) skipped)",
             report.removed.len(),
             report.skipped_running,
@@ -725,9 +726,10 @@ fn run_prune(
     // Report every removal above before failing, so a mid-run error never
     // hides what was already deleted.
     for failure in &report.failed {
-        eprintln!(
+        errln!(
             "failed to remove {}: {}",
-            failure.workspace_id, failure.error
+            failure.workspace_id,
+            failure.error
         );
     }
     if !report.failed.is_empty() {
@@ -744,15 +746,15 @@ fn run_prune(
 fn run_status(paths: &BeamtalkPaths, name: Option<&str>) -> Result<()> {
     let detail = workspace_status(paths, name)?;
 
-    println!("Workspace: {}", detail.workspace_id);
-    println!("Project:   {}", detail.project_path.display());
-    println!("Status:    {}", detail.status);
+    outln!("Workspace: {}", detail.workspace_id);
+    outln!("Project:   {}", detail.project_path.display());
+    outln!("Status:    {}", detail.status);
     match detail.status {
-        super::lifecycle::WorkspaceStatus::Stale => println!(
+        super::lifecycle::WorkspaceStatus::Stale => outln!(
             "           (its node exited without `workspace stop`; \
              `beamtalk workspace prune` removes it)"
         ),
-        super::lifecycle::WorkspaceStatus::Unresponsive => println!(
+        super::lifecycle::WorkspaceStatus::Unresponsive => outln!(
             "           (its node is alive but not answering; \
              `beamtalk workspace stop --force` kills it)"
         ),
@@ -760,13 +762,13 @@ fn run_status(paths: &BeamtalkPaths, name: Option<&str>) -> Result<()> {
     }
 
     if let Some(ref node_name) = detail.node_name {
-        println!("Node:      {node_name}");
+        outln!("Node:      {node_name}");
     }
     if let Some(port) = detail.port {
-        println!("Port:      {port}");
+        outln!("Port:      {port}");
     }
     if let Some(pid) = detail.pid {
-        println!("PID:       {pid}");
+        outln!("PID:       {pid}");
     }
 
     // Show workspace age (creation time, not node start time)
@@ -776,7 +778,7 @@ fn run_status(paths: &BeamtalkPaths, name: Option<&str>) -> Result<()> {
     let age_secs = now.saturating_sub(detail.created_at);
     let hours = age_secs / 3600;
     let minutes = (age_secs % 3600) / 60;
-    println!("Age:       {hours}h {minutes}m");
+    outln!("Age:       {hours}h {minutes}m");
 
     // BT-5768: one row per session with its id and connection count, so a second
     // shell can `workspace attach --session <id>`. Only a running node can answer.
@@ -785,7 +787,7 @@ fn run_status(paths: &BeamtalkPaths, name: Option<&str>) -> Result<()> {
     {
         match list_sessions(paths, &detail.workspace_id, port) {
             Ok(sessions) => print_sessions(&sessions),
-            Err(e) => println!("Sessions:  (unavailable: {e})"),
+            Err(e) => outln!("Sessions:  (unavailable: {e})"),
         }
     }
 
@@ -837,14 +839,14 @@ fn session_rows(sessions: &[beamtalk_repl_protocol::SessionInfo]) -> Vec<String>
 
 fn print_sessions(sessions: &[beamtalk_repl_protocol::SessionInfo]) {
     if sessions.is_empty() {
-        println!("Sessions:  none");
+        outln!("Sessions:  none");
         return;
     }
-    println!("Sessions:  {}", sessions.len());
+    outln!("Sessions:  {}", sessions.len());
     for row in session_rows(sessions) {
-        println!("{row}");
+        outln!("{row}");
     }
-    println!("           (join one with `beamtalk workspace attach <name> --session <id>`)");
+    outln!("           (join one with `beamtalk workspace attach <name> --session <id>`)");
 }
 
 /// Create a new workspace.
@@ -855,9 +857,9 @@ fn run_create(env: &Env, paths: &BeamtalkPaths, name: &str) -> Result<()> {
 
     let metadata = create_workspace(env, paths, &project_root, Some(name))?;
 
-    println!("Workspace '{}' created", metadata.workspace_id);
-    println!("Project:   {}", metadata.project_path.display());
-    println!(
+    outln!("Workspace '{}' created", metadata.workspace_id);
+    outln!("Project:   {}", metadata.project_path.display());
+    outln!(
         "\nStart a REPL session: beamtalk repl --workspace {}",
         metadata.workspace_id
     );
@@ -897,18 +899,18 @@ fn run_create_background(
         && let Ok(Some(info)) = super::storage::get_node_info(paths, &workspace_id)
         && super::is_node_running(paths, &info, Some(&workspace_id))
     {
-        println!("Workspace '{workspace_id}' already running");
+        outln!("Workspace '{workspace_id}' already running");
         let has_startup_flags = bind.is_some() || port != 0 || persistent || idle_timeout.is_some();
         if has_startup_flags {
-            eprintln!(
+            errln!(
                 "  ⚠️  Startup flags (--port, --bind, --persistent, \
                          --idle-timeout) have no effect on an already-running workspace.\n  \
                          Stop it first with `beamtalk workspace stop {name}` to restart with new settings."
             );
         }
-        println!("Node:      {}", info.node_name);
-        println!("Port:      {}", info.port);
-        println!("\nAttach a REPL: beamtalk repl --workspace {workspace_id}");
+        outln!("Node:      {}", info.node_name);
+        outln!("Port:      {}", info.port);
+        outln!("\nAttach a REPL: beamtalk repl --workspace {workspace_id}");
         return Ok(());
     }
 
@@ -952,10 +954,10 @@ fn run_create_background(
         &config,
     )?;
 
-    println!("Workspace '{workspace_id}' started");
-    println!("Node:      {}", node_info.node_name);
-    println!("Port:      {}", node_info.port);
-    println!("\nAttach a REPL: beamtalk repl --workspace {workspace_id}");
+    outln!("Workspace '{workspace_id}' started");
+    outln!("Node:      {}", node_info.node_name);
+    outln!("Port:      {}", node_info.port);
+    outln!("\nAttach a REPL: beamtalk repl --workspace {workspace_id}");
 
     Ok(())
 }

@@ -18,6 +18,10 @@
 //! - [`repl_meta_commands`] — REPL meta-command argument parsing (the ops they send),
 //!   shared with `tests/repl_protocol.rs`
 
+// BT-6953: `println!` and `eprintln!` panic when the reader has gone away.
+// Write through `beamtalk_process::console` instead.
+#![warn(clippy::print_stdout, clippy::print_stderr)]
+
 pub mod assertion_pattern;
 pub mod compiler_port;
 pub mod env;

@@ -222,7 +222,7 @@
       {
         "selector": "spawnAs:",
         "signature": "spawnAs: name",
-        "doc": "Atomically spawn a new actor and register it under `name`.\n\nUses `gen_server:start_link({local, Name}, ...)` under the hood so the\nname is established during process startup — no TOCTOU window between\n`spawn` and `registerAs:`. Prefer this over post-spawn `registerAs:`\nwhenever the name is known up front.\n\nReturns `Result ok: actor` on success, or `Result error:` with one of:\n- `name_registered` — another process is already registered under `name`\n- `reserved_name` — `name` is in the OTP kernel / stdlib blocklist\n- `type_error` — `name` is not a Symbol\n\n## Examples\n```beamtalk\nc := (Counter spawnAs: #counter) unwrap\n(Counter spawnAs: #counter) onError: [:e | Logger warn: \"name taken\"]\n```",
+        "doc": "Atomically spawn a new actor and register it under `name`.\n\nUses `gen_server:start_link({local, Name}, ...)` under the hood so the\nname is established during process startup — no TOCTOU window between\n`spawn` and `registerAs:`. Prefer this over post-spawn `registerAs:`\nwhenever the name is known up front.\n\nThe link is dropped once the actor has started: as with `spawn`, it is\nnot tied to the caller and keeps running, with its name, after the\ncaller ends. Stop it, or supervise it, to end it.\n\nReturns `Result ok: actor` on success, or `Result error:` with one of:\n- `name_registered` — another process is already registered under `name`\n- `reserved_name` — `name` is in the OTP kernel / stdlib blocklist\n- `type_error` — `name` is not a Symbol\n\n## Examples\n```beamtalk\nc := (Counter spawnAs: #counter) unwrap\n(Counter spawnAs: #counter) onError: [:e | Logger warn: \"name taken\"]\n```",
         "class_side": true
       },
       {
@@ -5493,7 +5493,7 @@
       {
         "selector": "logLevel:",
         "signature": "logLevel: level",
-        "doc": "Set the OTP primary log level. Accepts every value `logLevel` can return\n(including `#all`/`#none`), so `Logger logLevel: Logger logLevel` is a no-op.\n\n## Examples\n```beamtalk\nLogger logLevel: #debug\n```",
+        "doc": "Set the OTP primary log level and that of the node's log. Accepts every\nvalue `logLevel` can return (including `#all`/`#none`).\n\nA program's log on stderr starts at `#warning`, above the `#notice` that\n`logLevel` answers. After `Logger logLevel: Logger logLevel` it shows\nnotices too.\n\n## Examples\n```beamtalk\nLogger logLevel: #debug\n```",
         "class_side": true
       },
       {
@@ -5689,7 +5689,7 @@
       {
         "selector": "shapeManifest",
         "signature": "shapeManifest",
-        "doc": "This node's shape manifest (ADR 0125 §3.4), fetched via `erpc`: the\nsame `className -> #{#version, #fields, #migrations}` projection\n`Beamtalk shapeManifest` exposes locally, never re-derived. Applies\nthe same §9 host policy as `connect`: an off-host node without TLS\ndistribution answers `kind = insecure_distribution` without an erpc\nattempt. An unreachable node answers `kind = node_down`.\n\n## Examples\n```beamtalk\nNode current shapeManifest isOk            // => true\n```"
+        "doc": "This node's shape manifest (ADR 0125 §3.4), fetched via `erpc`: the\nsame `className -> #{#version, #fields, #migrations}` projection\n`Beamtalk shapeManifest` exposes locally, never re-derived. Applies\nthe same §9 host policy as `connect`: an off-host node without TLS\ndistribution answers `kind = insecure_distribution` without an erpc\nattempt. An unreachable node answers `kind = node_down`, and a node at its\nprocess limit `kind = resource_error`.\n\n## Examples\n```beamtalk\nNode current shapeManifest isOk            // => true\n```"
       },
       {
         "selector": "actors",
@@ -6517,7 +6517,7 @@
       {
         "selector": "on:",
         "signature": "on: aNode",
-        "doc": "A `default`-scope navigation over `aNode`'s supervision tree, snapshotted\n**on that node** via `erpc` — the same `supervisor:which_children` walk\n`default` runs locally, never re-derived. Each returned `SupervisionNode`\ncarries `node => aNode` for free (the walk executes there, so `node()`\nthere already is `aNode`).\n\nApplies the same ADR 0126 §9 host policy as `Node>>connect`: an off-host\n`aNode` without TLS distribution answers `Result error:` with\n`kind = insecure_distribution`, without attempting the network. An\nunreachable node answers `kind = node_down`; a node that does not\nrespond in time answers `kind = timeout`.\n\n## Examples\n```beamtalk\n(ProcessNavigation on: peer) unwrap tree\n(ProcessNavigation on: peer) ifOk: [:nav | nav tree] ifError: [:e | nil]\n```",
+        "doc": "A `default`-scope navigation over `aNode`'s supervision tree, snapshotted\n**on that node** via `erpc` — the same `supervisor:which_children` walk\n`default` runs locally, never re-derived. Each returned `SupervisionNode`\ncarries `node => aNode` for free (the walk executes there, so `node()`\nthere already is `aNode`).\n\nApplies the same ADR 0126 §9 host policy as `Node>>connect`: an off-host\n`aNode` without TLS distribution answers `Result error:` with\n`kind = insecure_distribution`, without attempting the network. An\nunreachable node answers `kind = node_down`; a node that does not\nrespond in time answers `kind = timeout`, and one at its process limit\n`kind = resource_error`.\n\n## Examples\n```beamtalk\n(ProcessNavigation on: peer) unwrap tree\n(ProcessNavigation on: peer) ifOk: [:nav | nav tree] ifError: [:e | nil]\n```",
         "class_side": true
       }
     ],
@@ -9115,7 +9115,7 @@
       {
         "selector": "forAll:check:",
         "signature": "forAll: arbitrary check: check",
-        "doc": "State a property: `check` must hold for every value `arbitrary` makes.\n\nA case fails when `check` raises (a failed `assert:`, a\n`does_not_understand`, any error) or answers `false`; any other answer\npasses. The first failing case is shrunk to a smaller value that fails the\nsame way, and the test fails with that value and a replay token.\n\nEach evaluation of `check` runs in a fresh worker process that is killed\nwhen the evaluation ends, with a deadline (`propertyCaseLimits`). The case\ncount is `propertyCases` (default 100). `setUp` and `tearDown` run once per\ntest, not once per case.\n\n## Examples\n```beamtalk\nself forAll: Arbitrary integer check: [:n | n + 0 =:= n]\n```"
+        "doc": "State a property: `check` must hold for every value `arbitrary` makes.\n\nA case fails when `check` raises (a failed `assert:`, a\n`does_not_understand`, any error) or answers `false`; any other answer\npasses. The first failing case is shrunk to a smaller value that fails the\nsame way, and the test fails with that value and a replay token.\n\nEach evaluation of `check` runs in a fresh worker process that is killed\nwhen the evaluation ends, with a deadline (`propertyCaseLimits`). The case\ncount is `propertyCases` (default 100). `setUp` and `tearDown` run once per\ntest, not once per case.\n\nA named actor or supervisor that a case starts (`spawnAs:`) is stopped\nafter the case, so the next one can take the name. An unnamed actor from\n`spawn` is left running: stop it with `forAll:check:ensure:`.\n\n## Examples\n```beamtalk\nself forAll: Arbitrary integer check: [:n | n + 0 =:= n]\n```"
       },
       {
         "selector": "forAll:and:check:",
