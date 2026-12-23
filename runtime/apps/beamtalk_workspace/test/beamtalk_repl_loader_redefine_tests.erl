@@ -55,6 +55,7 @@ redefine_test_() ->
                 "a set with a method that no longer compiles", fun set_with_an_impossible_method/1
             ),
             with_case("a set that gave a class a new superclass", fun set_with_a_superclass/1),
+            with_case("a set with a field of the superclass", fun set_with_an_inherited_field/1),
             with_case("a set of definitions no flush writes", fun set_not_flushable/1),
             with_case("a set with a class comment", fun set_with_comment/1),
             with_case("a set that added the class comment", fun set_adds_a_comment/1),
@@ -520,6 +521,21 @@ set_with_a_superclass(#{name := N, tmp := Tmp} = Ctx) ->
     ?assertEqual([], pending(N) ++ pending(Base)),
     ?assertEqual(read(Path), bin(beamtalk_workspace_meta:get_class_source(N))),
     ?assertEqual(undefined, beamtalk_runtime_api:whereis_class(binary_to_atom(Base))).
+
+%% The earlier `m' compiles only once the superclass has its field back, which comes after
+%% the first try, in which `k' is undone.
+set_with_an_inherited_field(#{name := N, tmp := Tmp} = Ctx) ->
+    Base = <<N/binary, "Base">>,
+    _ = load(#{name => Base, tmp => Tmp}, ["Value subclass: ", Base, "\n  field: y = 2\n"]),
+    Path = load(Ctx, [Base, " subclass: ", N, "\n\n  m => self.y\n\n  k => 1\n"]),
+    {_, _} = eval(["Value subclass: ", Base, "\n  field: z = 3"]),
+    ok = method(N, <<"m">>, <<"m => 0">>),
+    ok = method(N, <<"k">>, <<"k => 0">>),
+    Set = seqs(N) ++ seqs(Base),
+    ?assertEqual(3, length(Set)),
+    ?assertEqual({ok, #{reverted => 3, left => []}}, revert_set(Set)),
+    ?assertMatch({2, _}, eval([N, " new m"])),
+    ?assertEqual(lines(read(Path)), lines(beamtalk_workspace_meta:get_class_source(N))).
 
 %% Taking a method out and putting it back moves methods and blank lines.
 lines(Text) ->
