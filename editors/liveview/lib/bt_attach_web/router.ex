@@ -77,5 +77,22 @@ defmodule BtAttachWeb.Router do
       on_mount: [{BtAttachWeb.Auth, :require_authenticated}] do
       live "/", WorkspaceLive
     end
+
+    # The new screen (ADR 0169): same gate, its own page shell and stylesheet.
+    # One route per place, so every place has an address of its own.
+    live_session :next,
+      on_mount: [{BtAttachWeb.Auth, :require_authenticated}],
+      root_layout: {BtAttachWeb.Layouts, :next_root},
+      layout: false do
+      live "/next", NextLive, :home
+      live "/next/code/:class", NextLive, :class
+      live "/next/code/:class/:side/:selector", NextLive, :method
+      live "/next/uses/:selector", NextLive, :uses
+      live "/next/objects", NextLive, :objects
+      live "/next/objects/*path", NextLive, :object
+      live "/next/processes", NextLive, :processes
+      live "/next/transcript", NextLive, :transcript
+      live "/next/changes", NextLive, :changes
+    end
   end
 end

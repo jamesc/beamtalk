@@ -1,0 +1,100 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule BtAttachWeb.NextBrowserTest do
+  @moduledoc """
+  What only a browser can show about `/next` (ADR 0169): colour painted over the
+  code, the text a copy gives, the way back, and the keyboard in "Go to
+  anything". It reads classes of the standard library, which every workspace has.
+  Setup and gates are those of `BtAttachWeb.WorkspaceBrowserTest`.
+  """
+  use PhoenixTest.Playwright.Case, async: false
+
+  @moduletag :workspace
+  @moduletag :playwright
+
+  @method "/next/code/Collection/instance/collect%3A"
+
+  test "code is coloured without touching its text, and copies as it is written", %{conn: conn} do
+    conn
+    |> visit(@method)
+    |> assert_has("#open-method .bt-code .ln")
+    |> evaluate(
+      """
+      new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => {
+        const code = document.querySelector("#open-method .bt-code")
+        const range = document.createRange()
+        range.selectNodeContents(code)
+        getSelection().removeAllRanges()
+        getSelection().addRange(range)
+        const clipboardData = new DataTransfer()
+        code.dispatchEvent(
+          new ClipboardEvent("copy", { clipboardData, bubbles: true, cancelable: true }),
+        )
+        const lines = [...code.querySelectorAll(".ln")].map((line) => line.textContent)
+        const inCode = [...CSS.highlights.get("bt-keyword")].some((r) =>
+          code.contains(r.startContainer),
+        )
+        resolve([inCode, clipboardData.getData("text/plain"), lines.join("\\n")])
+      })))
+      """,
+      fn [painted, copied, shown] ->
+        assert painted, "no keyword of the method was painted"
+        assert copied == shown
+        assert copied =~ "collect:"
+      end
+    )
+  end
+
+  test "Back returns to the place on the page that was left", %{conn: conn} do
+    conn
+    |> visit(@method)
+    |> assert_has(".phx-connected #open-method .bt-code .ln")
+    |> evaluate("document.getElementById('page').scrollTo(0, 150)")
+    # From script: a real click would first scroll the link into view.
+    |> evaluate("document.querySelector(\".crumbs a[href$='/Object']\").click()")
+    |> assert_has("h1", text: "Object", exact: true)
+    |> evaluate("history.back()")
+    |> assert_has("h1", text: "Collection")
+    |> evaluate(
+      "new Promise((resolve) => setTimeout(() => " <>
+        "resolve(document.getElementById('page').scrollTop), 300))",
+      fn top -> assert top == 150 end
+    )
+  end
+
+  test "a filter that hides the open editor does not lose what was typed", %{conn: conn} do
+    conn
+    |> visit(@method)
+    |> assert_has(".phx-connected #open-method button", text: "Edit")
+    |> click("#open-method button", "Edit")
+    |> type("#open-method .cm-content", "// typed ")
+    |> assert_has("#open-method .cm-content", text: "// typed")
+    |> type("#method-filter input", "zzz")
+    |> refute_has(".cm-content")
+    |> evaluate("""
+    const filter = document.querySelector("#method-filter input")
+    filter.value = ""
+    filter.dispatchEvent(new Event("input", { bubbles: true }))
+    """)
+    |> assert_has("#open-method .cm-content", text: "// typed")
+  end
+
+  test "the arrow keys walk the results of Go to anything", %{conn: conn} do
+    conn
+    |> visit("/next")
+    |> assert_has(".phx-connected #find-open")
+    |> click("#find-open", "Go to anything")
+    |> type("#find-in", "coll")
+    # Each key searched, and new results mark their first one: wait for the last.
+    |> assert_has(".hit.on", text: "collect:")
+    |> assert_has(".hit", text: "parallelCollect:")
+    |> press("#find-in", "ArrowDown")
+    |> evaluate(
+      "[...document.querySelectorAll('.hit')].findIndex((hit) => hit.classList.contains('on'))",
+      fn at -> assert at == 1 end
+    )
+    |> press("#find-in", "Enter")
+    |> assert_has("h1", text: "Collection")
+  end
+end

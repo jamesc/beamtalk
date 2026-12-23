@@ -5,7 +5,7 @@ defmodule BtAttachWeb.Live.RequestContextTest do
   use ExUnit.Case, async: true
 
   alias BtAttachWeb.Live.RequestContext
-  alias BtAttachWeb.WorkspaceLive
+  alias BtAttachWeb.Live.WorkspaceSession
 
   defp socket(assigns), do: %Phoenix.LiveView.Socket{assigns: Map.put(assigns, :__changed__, %{})}
 
@@ -23,20 +23,21 @@ defmodule BtAttachWeb.Live.RequestContextTest do
       alice = %{"sub" => "alice"}
       bob = %{"sub" => "bob"}
 
-      assert WorkspaceLive.scope_token("tab-1", alice) ==
-               WorkspaceLive.scope_token("tab-1", alice)
+      assert WorkspaceSession.scope_token("tab-1", alice) ==
+               WorkspaceSession.scope_token("tab-1", alice)
 
-      refute WorkspaceLive.scope_token("tab-1", alice) == WorkspaceLive.scope_token("tab-1", bob)
+      refute WorkspaceSession.scope_token("tab-1", alice) ==
+               WorkspaceSession.scope_token("tab-1", bob)
     end
 
     test "the user's subject and the token cannot be shifted across the boundary" do
-      refute WorkspaceLive.scope_token("b", %{"sub" => "a"}) ==
-               WorkspaceLive.scope_token("ab", %{"sub" => ""})
+      refute WorkspaceSession.scope_token("b", %{"sub" => "a"}) ==
+               WorkspaceSession.scope_token("ab", %{"sub" => ""})
     end
 
     test "with no authenticated subject the token is used as-is (auth disabled)" do
-      assert WorkspaceLive.scope_token("t", nil) == "t"
-      assert WorkspaceLive.scope_token("t", %{}) == "t"
+      assert WorkspaceSession.scope_token("t", nil) == "t"
+      assert WorkspaceSession.scope_token("t", %{}) == "t"
     end
   end
 end

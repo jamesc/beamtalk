@@ -3323,7 +3323,7 @@
       {
         "selector": "args",
         "signature": "args",
-        "doc": "The start args this pool was started with: `nil` for `supervise`.\n\nOTP restarts replay the same args. Readable from the configuration\nmethods (inside `init`) and from outside; raises with kind\n`#stale_handle` when the pool is no longer running, and `#node_down`\nwhen a remote pool's node cannot be reached."
+        "doc": "The start args this pool was started with: `nil` for `supervise`.\n\nOTP restarts replay the same args. Readable from the configuration\nmethods (inside `init`) and from outside; raises with kind\n`#stale_handle` when the pool is no longer running, and `#node_down`\nwhen a remote pool's node cannot be reached, or `#resource_error` when\nthat node is at its process limit."
       },
       {
         "selector": "initialize",
@@ -3363,7 +3363,7 @@
       {
         "selector": "isAlive",
         "signature": "isAlive",
-        "doc": "Is this supervisor running?\n\nA supervisor on another node is asked through its node (as an actor\nis), and raises `#node_down` when that node cannot answer. Sealed, like\n`stop` (BT-3984): the runtime answers both without a method lookup.\n\nWARNING: check-then-act is racy; the supervisor can stop right after."
+        "doc": "Is this supervisor running?\n\nA supervisor on another node is asked through its node (as an actor\nis), and raises `#node_down` when that node cannot answer, or\n`#resource_error` when it is at its process limit. Sealed, like `stop`\n(BT-3984): the runtime answers both without a method lookup.\n\nWARNING: check-then-act is racy; the supervisor can stop right after."
       },
       {
         "selector": "stop",
@@ -5493,7 +5493,7 @@
       {
         "selector": "logLevel:",
         "signature": "logLevel: level",
-        "doc": "Set the OTP primary log level. Accepts every value `logLevel` can return\n(including `#all`/`#none`), so `Logger logLevel: Logger logLevel` is a no-op.\n\n## Examples\n```beamtalk\nLogger logLevel: #debug\n```",
+        "doc": "Set the OTP primary log level and that of the node's log. Accepts every\nvalue `logLevel` can return (including `#all`/`#none`).\n\nA program's log on stderr starts at `#warning`, above the `#notice` that\n`logLevel` answers. After `Logger logLevel: Logger logLevel` it shows\nnotices too.\n\n## Examples\n```beamtalk\nLogger logLevel: #debug\n```",
         "class_side": true
       },
       {
@@ -8437,7 +8437,7 @@
       {
         "selector": "args",
         "signature": "args",
-        "doc": "The start args this supervisor was started with: `nil` for `supervise`.\n\nOTP restarts replay the same args, so a restarted supervisor recomputes\nthe same configuration. Readable from the configuration methods (inside\n`init`) and from outside; raises with kind `#stale_handle` when the\nsupervisor is no longer running, and `#node_down` when a remote\nsupervisor's node cannot be reached."
+        "doc": "The start args this supervisor was started with: `nil` for `supervise`.\n\nOTP restarts replay the same args, so a restarted supervisor recomputes\nthe same configuration. Readable from the configuration methods (inside\n`init`) and from outside; raises with kind `#stale_handle` when the\nsupervisor is no longer running, and `#node_down` when a remote\nsupervisor's node cannot be reached, or `#resource_error` when that node\nis at its process limit."
       },
       {
         "selector": "initialize",
@@ -8492,7 +8492,7 @@
       {
         "selector": "isAlive",
         "signature": "isAlive",
-        "doc": "Is this supervisor running?\n\nA supervisor on another node is asked through its node (as an actor\nis), and raises `#node_down` when that node cannot answer. Sealed, like\n`stop` (BT-3984): the runtime answers both without a method lookup.\n\nWARNING: check-then-act is racy; the supervisor can stop right after."
+        "doc": "Is this supervisor running?\n\nA supervisor on another node is asked through its node (as an actor\nis), and raises `#node_down` when that node cannot answer, or\n`#resource_error` when it is at its process limit. Sealed, like `stop`\n(BT-3984): the runtime answers both without a method lookup.\n\nWARNING: check-then-act is racy; the supervisor can stop right after."
       },
       {
         "selector": "stop",
