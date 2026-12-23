@@ -226,7 +226,7 @@ superclass_after_rename(Name, Deadline0) when is_atom(Name), Name =/= nil ->
     end;
 superclass_after_rename(ClassObj, Deadline) when ?IS_CLASS_OBJECT(ClassObj) ->
     %% A class object is its name: from here on the superclass is named, as an atom names it.
-    superclass_after_rename(beamtalk_class_object:current_name(ClassObj), Deadline);
+    superclass_after_rename(beamtalk_class_object:name(ClassObj), Deadline);
 superclass_after_rename(Ref, _Deadline) ->
     {ok, Ref}.
 

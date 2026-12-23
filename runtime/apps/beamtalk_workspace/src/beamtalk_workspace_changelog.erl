@@ -607,6 +607,7 @@ whichever has the higher `seq` — would be selected.
     {ok, binary(), entry()}
     | {remove, entry()}
     | {reinstall_class, binary(), entry()}
+    | {redefine_class, binary(), entry()}
     | {revert_rename, entry()}
     | restore_class
     | {error, no_entry | no_prev_source}.
@@ -626,6 +627,7 @@ side-agnostic behavior (used by callers, such as `revert_method/2`'s
     {ok, binary(), entry()}
     | {remove, entry()}
     | {reinstall_class, binary(), entry()}
+    | {redefine_class, binary(), entry()}
     | {revert_rename, entry()}
     | restore_class
     | {error, no_entry | no_prev_source}.
@@ -648,8 +650,6 @@ find_revert_target(Class, Selector, Side) when is_binary(Class) ->
         [#entry{kind = 'new-class'} = Entry | _] ->
             %% Reverting a new-class creation removes the class.
             {remove, Entry};
-        [#entry{kind = 'class-def'} | _] ->
-            restore_class;
         [#entry{kind = 'remove-class'} = Entry | _] ->
             %% Reverting a class removal recompiles and reinstalls the whole
             %% class from its recorded prior source (ADR 0113). If
@@ -674,6 +674,16 @@ find_revert_target(Class, Selector, Side) when is_binary(Class) ->
             %% function to resolve the way the modify/reinstall-class arms
             %% above do.
             {revert_rename, Entry};
+        [#entry{kind = 'class-def', source_file = File} = Entry | _] when is_binary(File) ->
+            %% The header and fields of a class that kept its methods and its file
+            %% (BT-6973): the caller puts the recorded definition back.
+            case read_prev_source_body(Entry) of
+                {ok, Body} -> {redefine_class, Body, Entry};
+                {error, _} -> {error, no_prev_source}
+            end;
+        [#entry{kind = 'class-def'} | _] ->
+            %% A whole new text replaced the class.
+            restore_class;
         [Entry | _] ->
             method_before(Entry)
     end.

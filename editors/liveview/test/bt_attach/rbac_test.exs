@@ -19,8 +19,8 @@ defmodule BtAttach.RbacTest do
     }
   }
 
-  # Execute + admin ops Observer must never reach; read ops Observer may.
-  @execute_admin_ops ~w(eval save flush reload kill run_tests cancel_tests)a
+  # Change, save and admin ops Observer must never reach; read ops Observer may.
+  @owner_ops ~w(eval save flush reload kill run_tests cancel_tests)a
   @read_ops ~w(autoflush inspect bindings actors complete subscribe_transcript)a
 
   describe "role_for/2 — claim → role (fail closed)" do
@@ -46,7 +46,7 @@ defmodule BtAttach.RbacTest do
     end
   end
 
-  describe "authorize/2 — per-op (execute vs read boundary)" do
+  describe "authorize/2 — per-op (owner vs read boundary)" do
     test "Owner is allowed every facade op" do
       for op <- Facade.ops() do
         assert Rbac.authorize(:owner, op) == :ok, "owner should be allowed #{op}"
@@ -59,8 +59,8 @@ defmodule BtAttach.RbacTest do
       end
     end
 
-    test "Observer is denied every execute/admin op" do
-      for op <- @execute_admin_ops do
+    test "Observer is denied every change/save/admin op" do
+      for op <- @owner_ops do
         assert Rbac.authorize(:observer, op) == {:error, :unauthorized},
                "observer must be denied #{op}"
       end

@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! ADR 0082 extension class-source-span commands: `resolve_class_span`,
-//! `class_state_field_defaults`, and
+//! `class_definition_source`, `replace_class_definition`, and
 //! `build_class_module_index_in_source`.
 
 use beamtalk_etf::{atom, binary_from_str as binary, int_term, map_get, term_to_string};
-use eetf::{List, Map, Term};
+use eetf::{List, Map, Term, Tuple};
 
 use crate::respond::error_response;
 
@@ -44,6 +44,41 @@ pub(crate) fn handle_resolve_class_span(request: &Map) -> Term {
     let (result, _diagnostics) = resolve_class_span(&source, &class_name);
     match result {
         Ok(span) => span_with_prev_source_response(&source, span, "class"),
+        Err(err) => class_span_error_response(&err),
+    }
+}
+
+/// Handle a `class_definition_source` request (BT-6973): the definition of
+/// `class_name` as `source` writes it, without its methods.
+///
+/// Response on success: `#{status => ok, definition => <<...>>, fields =>
+/// [{Name, Default}, ...]}`, where `Default` is the text of the default value or
+/// the atom `none`. Failures have the shape `resolve_class_span` gives them.
+pub(crate) fn handle_class_definition_source(request: &Map) -> Term {
+    use beamtalk_core::source_analysis::class_definition_source;
+
+    let Some(source) = map_get(request, "source").and_then(term_to_string) else {
+        return error_response(&["Missing or invalid 'source' field".to_string()]);
+    };
+    let Some(class_name) = map_get(request, "class_name").and_then(term_to_string) else {
+        return error_response(&["Missing or invalid 'class_name' field".to_string()]);
+    };
+    match class_definition_source(&source, &class_name) {
+        Ok(found) => {
+            let fields: Vec<Term> = found
+                .fields
+                .iter()
+                .map(|(name, default)| {
+                    let default = default.as_deref().map_or_else(|| atom("none"), binary);
+                    Term::from(Tuple::from(vec![binary(name), default]))
+                })
+                .collect();
+            Term::from(Map::from([
+                (atom("status"), atom("ok")),
+                (atom("definition"), binary(&found.definition)),
+                (atom("fields"), Term::from(List::from(fields))),
+            ]))
+        }
         Err(err) => class_span_error_response(&err),
     }
 }
@@ -102,64 +137,70 @@ pub(crate) fn handle_parse_errors(request: &Map) -> Term {
     ]))
 }
 
-/// Handle a `class_state_field_defaults` request (ADR 0082 extension).
+/// Handle a `class_of_definition_only` request (BT-6973): the class whose
+/// header and fields are all that `source` holds.
 ///
-/// Backs `beamtalk_repl_loader:class_def_source_is_skeleton_shaped/2`'s
-/// sibling safety check before marking a `'class-def'` `ChangeLog` entry
-/// flushable: whether resubmitting a candidate class-body text for `class`
-/// would silently drop a field's default value, compared against the
-/// on-disk text — see
-/// [`class_state_field_defaults`](beamtalk_core::source_analysis::class_state_field_defaults)'s
-/// own doc for the full "why" (live class reflection cannot recover a
-/// compiled class's default-value TEXT, only whether one exists).
-///
-/// Request fields:
-/// - `source` (binary): the class-body source text to inspect
-/// - `class_name` (binary): the target class name (e.g. `Counter`)
-///
-/// Response on success: `#{status => ok, field_defaults => #{FieldName =>
-/// true | false, ...}}`, one entry per declared `state:`/`field:`. Failures
-/// (class not found, ambiguous) come back as `#{status => error, ...}`, same
-/// shape as `resolve_class_span`.
-pub(crate) fn handle_class_state_field_defaults(request: &Map) -> Term {
-    use beamtalk_core::source_analysis::class_state_field_defaults;
-
+/// Response: `#{status => ok, class_name => <<"A">> | none}`.
+pub(crate) fn handle_class_of_definition_only(request: &Map) -> Term {
     let Some(source) = map_get(request, "source").and_then(term_to_string) else {
         return error_response(&["Missing or invalid 'source' field".to_string()]);
     };
-    let Some(class_name) = map_get(request, "class_name").and_then(term_to_string) else {
-        return error_response(&["Missing or invalid 'class_name' field".to_string()]);
-    };
+    let class_name = beamtalk_core::source_analysis::class_of_definition_only(&source);
+    Term::from(Map::from([
+        (atom("status"), atom("ok")),
+        (
+            atom("class_name"),
+            class_name.map_or_else(|| atom("none"), |name| binary(&name)),
+        ),
+    ]))
+}
 
-    match class_state_field_defaults(&source, &class_name) {
-        Some(defaults) => {
-            let mut field_map: std::collections::HashMap<Term, Term> =
-                std::collections::HashMap::new();
-            for (field, has_default) in defaults {
-                field_map.insert(
-                    binary(&field),
-                    atom(if has_default { "true" } else { "false" }),
-                );
-            }
+/// Handle a `replace_class_definition` request (BT-6973): `source` with the
+/// header and fields of `class_name` replaced by `definition`, its methods kept.
+///
+/// Response on success: `#{status => ok, merged, span => #{start, end},
+/// prev_source, replacement, previous, current, state_below_a_method => true |
+/// false, methods => N, missing => [<<"internal">>, ...]}`, see
+/// [`ClassDefinitionReplacement`](beamtalk_core::source_analysis::ClassDefinitionReplacement).
+/// Failures have the shape `resolve_class_span` gives them.
+pub(crate) fn handle_replace_class_definition(request: &Map) -> Term {
+    let field = |name: &str| map_get(request, name).and_then(term_to_string);
+    let (Some(source), Some(class_name), Some(definition)) =
+        (field("source"), field("class_name"), field("definition"))
+    else {
+        return error_response(&[
+            "Missing or invalid 'source', 'class_name' or 'definition' field".to_string(),
+        ]);
+    };
+    match beamtalk_core::source_analysis::replace_class_definition(
+        &source,
+        &class_name,
+        &definition,
+    ) {
+        Ok(found) => {
+            let prev_source = &source[found.span.start() as usize..found.span.end() as usize];
+            let below = found.state_below_a_method;
+            let missing: Vec<Term> = found.missing.iter().map(|part| binary(part)).collect();
             Term::from(Map::from([
                 (atom("status"), atom("ok")),
-                (atom("field_defaults"), Term::from(Map::from(field_map))),
+                (atom("merged"), binary(&found.merged)),
+                (atom("span"), span_term(found.span)),
+                (atom("prev_source"), binary(prev_source)),
+                (atom("replacement"), binary(&found.replacement)),
+                (atom("previous"), binary(&found.previous)),
+                (atom("current"), binary(&found.current)),
+                (
+                    atom("state_below_a_method"),
+                    atom(if below { "true" } else { "false" }),
+                ),
+                (
+                    atom("methods"),
+                    int_term(i32::try_from(found.methods).unwrap_or(i32::MAX)),
+                ),
+                (atom("missing"), Term::from(List::from(missing))),
             ]))
         }
-        // `class_state_field_defaults` collapses "not found" and "ambiguous"
-        // into one `None` (it has no splice-safety span to report, unlike
-        // `resolve_class_span`, so the finer distinction isn't needed by its
-        // one caller) — the loader treats either as "cannot confirm safety".
-        None => Term::from(Map::from([
-            (atom("status"), atom("error")),
-            (atom("reason"), atom("class_not_found")),
-            (
-                atom("message"),
-                binary(&format!(
-                    "class `{class_name}` not found or ambiguous in source"
-                )),
-            ),
-        ])),
+        Err(err) => class_span_error_response(&err),
     }
 }
 
@@ -249,6 +290,8 @@ pub(crate) fn handle_build_class_module_index_in_source(request: &Map) -> Term {
 /// listed in source order. `superclass` is absent for a root class and for a
 /// package-qualified superclass (`json@Parser subclass: X` names another
 /// package's class, which never orders against this project's files).
+/// `uses` has the protocols a class uses, with the same rule for a qualified one; it is
+/// absent when there are none (BT-6964).
 /// `protocols` has the name of every declared protocol (BT-6949).
 /// `native_refs` is the sorted, deduplicated union of `native: module`
 /// class-header backing modules and `Erlang module` FFI receivers.
@@ -271,6 +314,15 @@ pub(crate) fn handle_scan_source_dependencies(request: &Map) -> Term {
             let mut entry = vec![(atom("name"), binary(&class.name.name))];
             if let (Some(superclass), None) = (&class.superclass, &class.superclass_package) {
                 entry.push((atom("superclass"), binary(&superclass.name)));
+            }
+            let uses: Vec<Term> = class
+                .uses
+                .iter()
+                .filter(|used| used.package.is_none())
+                .map(|used| binary(&used.protocol.name))
+                .collect();
+            if !uses.is_empty() {
+                entry.push((atom("uses"), Term::from(List::from(uses))));
             }
             Term::from(Map::from(
                 entry

@@ -161,11 +161,13 @@ fn binary_bit_size_is_a_guarded_direct_call() {
         body.contains("call 'erlang':'is_binary'("),
         "the receiver is guarded by is_binary:\n{body}"
     );
-    // The error path is the delegate's: same `{Class, Selector}` context, after
-    // a `'none'` snapshot slot (ADR 0153: compiled code reads no snapshot).
+    // The error path is the delegate's: same `{Class, Selector}` context,
+    // right after the call site (no snapshot slot, ADR 0153).
     assert!(
-        body.contains("'none', {'Binary', 'bitSize'}") && !body.contains("FfiSnap"),
-        "ffi_call_raised/10 carries the delegate context and no snapshot:\n{body}"
+        body.contains(", {'Binary', 'bitSize'}")
+            && !body.contains("'none'")
+            && !body.contains("FfiSnap"),
+        "ffi_call_raised/9 carries the delegate context and no snapshot:\n{body}"
     );
     assert!(
         body.contains("'ffi_call_raised'("),
@@ -221,7 +223,7 @@ fn zero_arg_class_delegate_is_direct_without_a_guard() {
 }
 
 /// A scalar-typed argument: `is_number`/`is_atom`/`is_pid` guard, no
-/// `is_binary`, no snapshot (`ffi_call_raised/10` takes `'none'`).
+/// `is_binary`, no snapshot (`ffi_call_raised/9`).
 #[test]
 fn scalar_arg_class_delegate_is_guarded_without_snapshot() {
     let code = probe_class("  class scaled: n :: Integer -> Integer => self delegate\n");
@@ -233,7 +235,7 @@ fn scalar_arg_class_delegate_is_guarded_without_snapshot() {
     assert!(body.contains("call 'erlang':'is_number'("), "{body}");
     assert!(!body.contains("'is_binary'"), "{body}");
     assert!(!body.contains("'snapshot'"), "{body}");
-    assert!(body.contains(", 'none', {'Probe', 'scaled:'}"), "{body}");
+    assert!(body.contains(", {'Probe', 'scaled:'}"), "{body}");
     assert!(
         body.contains("<> when 'true' -> call 'beamtalk_erlang_proxy':'native_call'("),
         "{body}"

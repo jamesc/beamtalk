@@ -576,7 +576,7 @@ maxEvents(Size) ->
 extract_pid(#beamtalk_object{pid = Pid}) ->
     Pid;
 extract_pid(Class) when ?IS_CLASS_OBJECT(Class) ->
-    beamtalk_refactor_support:current_class_pid(Class);
+    beamtalk_refactor_support:argument_class_pid(Class);
 extract_pid(Pid) when is_pid(Pid) -> Pid;
 extract_pid(Other) ->
     error(#beamtalk_error{
