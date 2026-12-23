@@ -455,6 +455,26 @@ Workspace changes revert: ((Workspace changes activeEntries) detect: [:e | e isC
 FlushRedefined spawn answer
 // => 41
 
+// A set is undone in one step (ADR 0169): the redefinition and the edit after it.
+Actor subclass: FlushRedefined
+  state: n = 0
+// => "FlushRedefined"
+
+FlushRedefined >> other => 1
+// => "FlushRedefined>>other"
+
+(Workspace changes revertAll: (Workspace changes activeEntries)) at: #reverted
+// => 2
+
+FlushRedefined spawn answer
+// => 41
+
+Workspace changes isEmpty
+// => true
+
+Workspace changes revertAll: #()
+// => ERROR: nothing to undo
+
 // ===========================================================================
 // CLEANUP — delete the temp files / directory we created.
 // ===========================================================================
