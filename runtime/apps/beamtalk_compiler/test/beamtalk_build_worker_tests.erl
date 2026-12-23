@@ -303,6 +303,65 @@ handle_read_specs_crash_caught_test() ->
     ?assertEqual(ok, beamtalk_build_worker:handle_read_specs(not_a_list)).
 
 %%% ---------------------------------------------------------------
+%%% main/0 — run in a node of its own, as the CLI does
+%%% ---------------------------------------------------------------
+
+%% A file name that is no string crashes the compile worker. The node must end
+%% with an error: left running, it keeps its stdout open and the build hangs.
+main_ends_the_node_when_a_worker_crashes_test_() ->
+    {setup, fun setup_temp_dir/0, fun cleanup_temp_dir/1, fun(TmpDir) ->
+        fun() ->
+            {Status, Output} = run_main(io_lib:format("{~tp,[{no_path}]}.~n", [TmpDir])),
+            ?assertEqual(1, Status),
+            ?assertNotEqual(nomatch, string:find(Output, "the build worker crashed"))
+        end
+    end}.
+
+run_main(Request) ->
+    Port = open_port({spawn_executable, os:find_executable("erl")}, [
+        {args, [
+            "-noshell",
+            "-pa",
+            filename:dirname(code:which(beamtalk_build_worker)),
+            "-s",
+            "beamtalk_build_worker",
+            "main"
+        ]},
+        exit_status,
+        stderr_to_stdout,
+        binary
+    ]),
+    {os_pid, OsPid} = erlang:port_info(Port, os_pid),
+    port_command(Port, unicode:characters_to_binary(Request)),
+    collect_port(Port, OsPid, <<>>).
+
+collect_port(Port, OsPid, Acc) ->
+    receive
+        {Port, {data, Data}} -> collect_port(Port, OsPid, <<Acc/binary, Data/binary>>);
+        {Port, {exit_status, Status}} -> {Status, Acc}
+    after 4000 ->
+        _ = os:cmd("kill -9 " ++ integer_to_list(OsPid)),
+        {still_running, Acc}
+    end.
+
+%% Paths outside Latin-1 (`~s` raised badarg on them, BT-6945).
+compile_core_file_error_names_a_non_latin1_path_test_() ->
+    {setup, fun setup_temp_dir/0, fun cleanup_temp_dir/1, fun(TmpDir) ->
+        fun() ->
+            Dir = filename:join(TmpDir, [26085, 26412]),
+            ok = file:make_dir(Dir),
+            Missing = filename:join(Dir, "missing.core"),
+            ?assertEqual(error, beamtalk_build_worker:compile_core_file(Missing, Dir)),
+            Bad = filename:join(Dir, "bad.core"),
+            ok = file:write_file(Bad, <<"not core erlang">>),
+            ?assertEqual(error, beamtalk_build_worker:compile_core_file(Bad, Dir)),
+            Good = filename:join(Dir, "good.core"),
+            ok = file:write_file(Good, valid_core_erlang_source()),
+            ?assertEqual(error, beamtalk_build_worker:compile_core_file(Good, Good))
+        end
+    end}.
+
+%%% ---------------------------------------------------------------
 %%% Helpers
 %%% ---------------------------------------------------------------
 

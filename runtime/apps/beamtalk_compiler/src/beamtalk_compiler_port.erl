@@ -1711,7 +1711,7 @@ handle_field_response(#{status := ok, lines := Lines}, _Label) when is_list(Line
 handle_field_response(#{status := error, diagnostics := Diagnostics}, _Label) ->
     {error, normalize_diagnostics(Diagnostics)};
 handle_field_response(Other, Label) ->
-    unexpected_diag_response({"Unexpected ~s response", [Label]}, Other).
+    unexpected_diag_response({"Unexpected ~ts response", [Label]}, Other).
 
 -doc """
 Handle ETF response from a find_ffi_sites_in_source request.
