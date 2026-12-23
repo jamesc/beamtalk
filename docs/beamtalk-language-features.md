@@ -367,7 +367,7 @@ Every actor has a compiled `format_status/1` that applies the declarations:
 | the same logged events, last message and mailbox, for the answer of a `PendingCall` | nothing needs declaring: the answer becomes `"[redacted]"` in every actor, because the message does not say which selector it answers ([ADR 0168](ADR/0168-pending-calls.md)) |
 | the caller of a send that fails (dead actor, timeout, unreachable node) | nothing needs declaring: the `actor_dead`, `timeout` or `node_down` error names the selector and holds no arguments, for any selector, and the dispatch telemetry events and traces of that send leave the request out. If the actor crashed, its own crash reason is still in those events and traces, with any value that reason carries (see below). Erlang code that uses `gen_server:call` on the actor's pid itself gets OTP's exit reason, which holds the whole request |
 
-- **Another node gets the redacted report (BT-6958).** OTP also sends a log event to the node that started the process: a release's `remote_console`, any `erl -remsh`, an attached IDE. The runtime redacts the event before it leaves this node, so that node needs neither the classes nor any filter. If it cannot do that (an OTP release that changed its logger), it logs a warning at start and sends such events to no other node; this node's log has them, redacted.
+- **Another node gets the redacted report (BT-6958).** OTP also sends a log event to the node that started the process: a release's `remote_console`, any `erl -remsh`, an attached IDE. The runtime redacts the event before it leaves this node, so that node needs neither the classes nor any filter. If it cannot do that (an OTP release that changed its logger), it logs a warning at start and sends such events to no other node; this node's log has them, redacted. For a moment while the runtime starts, and after OTP stopped its forwarding process for overload (off by default), events meant for another node can be lost. They are never sent unredacted, and this node's log has them.
 - Both methods default to `#()` on `Actor`, which leaves status output as it is, except for the answers of pending calls. A subclass's lists **add to** its superclass's.
 - The body must be a **literal list of symbols**: the compiler reads it at compile time and bakes it into the actor module, so no user code runs while OTP formats a status or crash report. Anything else is a compile error. A `secretState` name that is not a state slot, or a `secretSelectors` name the class does not understand, is a compile warning. Calling `SessionStore secretState` still answers the class's own list.
 - **Plain messages (BT-6762).** A message sent with `aServer pid send: msg`, a timer or a monitor has no selector to list. List `#handleInfo:` in `secretSelectors` to redact all of them for that server: `{#loaded, definition}` shows as `{#loaded, "[redacted]"}`, a Value shows its class name in the same form, a message that is a bare symbol (`#tick`) is unchanged, and anything else (a String, a List, a tuple that does not start with a symbol) shows only `"[redacted]"`. It applies to every plain message, so one nobody thought to list is covered too.
@@ -2908,7 +2908,7 @@ Value subclass: Tag
                                      //          (did you mean `String`?)
 ```
 
-A class defined in another file of the package or in a dependency is known. The warning belongs to the `unresolved_class` category, so `@expect unresolved_class` suppresses it for a class that exists only at runtime.
+A class defined in another file of the package or in a dependency is known. In a package (a directory with a `beamtalk.toml`), a name that none of them declares is reported even when the package has only one class; a file compiled without its project is not checked for unknown names when it sees no other class. The warning belongs to the `unresolved_class` category, so `@expect unresolved_class` suppresses it for a class that exists only at runtime.
 
 ### Typed Class Diagnostics
 
@@ -6753,12 +6753,22 @@ audit trail is exhaustive on purpose.
 `Workspace flush` returns a `FlushResult`, a value that answers `flushed`, `files`,
 `newClasses`, `removedClasses`, `skipped` and `conflicts`. A non-empty
 `conflicts` list means the listed entries remain pending and require manual
-reconciliation. A non-empty `skipped` list names durable work that is still only
+reconciliation; as a rule nothing else is written either. An edit whose file is gone
+is the exception: it is listed, and the other files are written, unless the flush also
+removes a class or renames something in that file. A non-empty `skipped` list names durable work that is still only
 in memory, each entry with its `#reason`: `"destructive"` for a pending
 destructive (Tier 2) entry — see
 [Destructive flush](#destructive-flush--flushincludingdestructive-and-confirmdestructive-adr-0113)
-below — or `"not flushable (…)"` for an edit that has no file to go to (see
-[Flushability](#flushability--what-flush-writes)).
+below — `"not flushable (…)"` for an edit that has no file to go to (see
+[Flushability](#flushability--what-flush-writes)), or `"new class not flushed"`
+for an edit of a new class that a filter picked without the class itself.
+
+A flush and an edit never run at the same time. An edit sent while a flush is running
+waits, and the next flush writes it; a flush waits for the edits sent before it. That is
+short: 200 changed methods in 50 files take about 60 ms, and each renamed class adds
+about 57 ms or more, because it is compiled under its new path. An edit or a flush sent by
+a class process waits for at most 4.5 seconds and then raises an error that the workspace
+is busy, with nothing changed or written; send it again.
 
 Edits made to a class from `newClass:at:` before its first flush are written with
 it: the file gets the class as you last left it.
@@ -7019,7 +7029,9 @@ A definition without methods (the header and the `state:` or `field:` lines) typ
 for a class that has a source file changes that much of the class and keeps its
 methods. The answer is `Counter redefined, 3 methods kept`, and it names what the new
 definition leaves out, such as `internal` or the default value of a field. Expressions
-may follow the definition in the same text; the answer then comes as a warning. The change
+may follow the definition in the same text; the answer then comes as a warning. A text
+with an expression before a definition is an error, and nothing of it runs. So is one
+with an expression after a protocol or a `Foo >> bar` method definition. The change
 is logged like a method patch: `flush` writes the header and fields into the file and
 nothing else, and `revert:` brings the old definition back. If the class does not
 compile with the new definition, nothing changes; methods that no longer fit the new
@@ -7064,7 +7076,7 @@ that cannot be written, under `#skipped` with the reason in brackets
 | `do: block` | `Nil` | Iterate active entries |
 | `select: block` | `List` | Filter **all** entries (reaches orphans, prior-epoch, and shadowed entries too) |
 | `dirtyMethods` | `Dictionary` | `#{Class => Set(selectors)}` for the active set |
-| `revert: anEntry` | class, or `nil` for a new class | Undo the most recent active change to that entry's method or class: re-install the prior body (itself a durable patch), remove what was added, or restore what was removed or renamed |
+| `revert: anEntry` | class, or `nil` for a new class | Undo the most recent active change to that entry's method or class: re-install the prior body (itself a durable patch), remove what was added, or restore what was removed, renamed or redefined |
 | `clear` | `ChangeLog` | Discard every pending entry without writing to disk (memory keeps the patches until restart) |
 | `flushKinds: kinds` | `FlushResult` | Flush only entries matching a Set of `#instance` / `#class` / `#'new-class'` / `#'remove-method'` / `#'remove-class'` / `#'rename-class'` / `#'rename-method'` / `#'class-def'` / `#human` / `#agent` symbols (both dimensions AND together) |
 | `allEntries` | `List(ChangeEntry)` | Every logged entry, including prior-epoch, orphan, shadowed, and clean entries |
@@ -7686,9 +7698,9 @@ and the root supervisor on `Program rootSupervisor`.
 | `test: AClass` | `TestResult` | Run a specific test class |
 | `changes` | `ChangeLog` | Pending in-memory changes (ADR 0082) — see [Saving live edits back to disk](#saving-live-edits-back-to-disk--compilesource-changelog-and-flush-adr-0082) |
 | `flush` | `FlushResult` | Write every durable + flushable ChangeEntry back to its source file (ADR 0082) |
-| `flush: filter` | `Dictionary` | Flush a subset (Class / Symbol kind / `#{#file => path}`) |
-| `flush: filter confirmDestructive: bool` | `Dictionary` | Flush a subset, confirming destructive entries (ADR 0113) |
-| `flushIncludingDestructive` | `Dictionary` | Flush including destructive entries (ADR 0113) |
+| `flush: filter` | `FlushResult` | Flush a subset (Class / Symbol kind / `#{#file => path}`) |
+| `flush: filter confirmDestructive: bool` | `FlushResult` | Flush a subset, confirming destructive entries (ADR 0113) |
+| `flushIncludingDestructive` | `FlushResult` | Flush including destructive entries (ADR 0113) |
 | `autoflush` | `Boolean` | Workspace setting (default `false`); persists across restarts |
 | `autoflush: enabled` | `Boolean` | Toggle write-through: every durable patch immediately flushes (best-effort) |
 | `startSupervisor: AClass` / `stopSupervisor: AClass` | `Supervisor` / `Nil` | Attach / stop a supervisor under the workspace supervisor |
@@ -7728,7 +7740,7 @@ Text is UTF-8. Every launcher (`beamtalk run`, `beamtalk test`, releases, the es
 
 On macOS and Windows Erlang uses Unicode for these by default, so there the locale never mattered.
 
-**Reading input.** `Console readLine` answers one line of stdin with its newline stripped, or `nil` at end of input. `Console readAll` answers everything left on stdin as one `String`, line endings kept, or `""` at end of input. Use `readAll` for a program that consumes piped input as a whole (a filter, a parser): it reads through the same io server in large chunks, several times faster than joining `readLine` results, and it can follow `readLine` calls, answering what they left. Under the REPL stdin is closed, so `readLine` answers `nil` and `readAll` answers `""`.
+**Reading input.** `Console readLine` answers one line of stdin with its newline stripped, or `nil` at end of input. `Console readAll` answers everything left on stdin as one `String`, line endings kept, or `""` at end of input. Use `readAll` for a program that consumes piped input as a whole (a filter, a parser): it reads through the same io server in large chunks, several times faster than joining `readLine` results, and it can follow `readLine` calls, answering what they left. Under the REPL stdin is closed, so `readLine` answers `nil` and `readAll` answers `""`. So do they in a program started without an input (`< /dev/null`, `< NUL`, a scheduled task) by `beamtalk run`, as an escript, or by a release's `eval` or `rpc`, and always under `beamtalk test`. On Windows, start an escript by its `.cmd` file for that: with `escript name < NUL`, what the program prints after its first read is lost.
 
 **Writing bytes.** `Console print:` and `printLine:` write *text*, so a `Binary` that is not valid UTF-8 cannot go through them. Use `Console writeBytes:` for an image, gzip data or a binary protocol: it writes the `Binary` to stdout unchanged, whatever its byte values, and returns `nil`. A `String` is a `Binary`, so `writeBytes:` writes its UTF-8 bytes; any other value raises `type_error`. There is no byte path for stderr.
 

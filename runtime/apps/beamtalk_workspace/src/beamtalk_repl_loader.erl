@@ -500,15 +500,27 @@ store_class_sources(Classes, ClassModName, Expression, State) ->
 %%% Class-redefinition ChangeLog entry (ADR 0082 extension)
 %%% ----------------------------------------------------------------------------
 
+%% By class, its source, file and module before an install.
+-type prev_sources() :: #{
+    binary() => {string() | undefined, binary() | nil, binary() | undefined}
+}.
+
 %% Snapshot each class's currently-tracked source (workspace_meta's
-%% `class_sources`) before an inline class-body install overwrites it via
+%% `class_sources`), its file and its module before an inline class-body install overwrites it via
 %% `store_class_sources/4`. `undefined` for a class with no prior tracked
 %% source — see `emit_class_def_entries/4`'s doc for why that case is
 %% excluded from logging.
--spec snapshot_class_def_prev_sources([map()]) -> #{binary() => string() | undefined}.
+-spec snapshot_class_def_prev_sources([map()]) -> prev_sources().
 snapshot_class_def_prev_sources(Classes) ->
     maps:from_list([
-        {NameBin, beamtalk_workspace_meta:get_class_source(NameBin)}
+        {NameBin, {
+            beamtalk_workspace_meta:get_class_source(NameBin),
+            ?ENTRIES:class_source_file(NameBin),
+            case ?ENTRIES:class_module(NameBin) of
+                {ok, Module} -> atom_to_binary(Module, utf8);
+                error -> undefined
+            end
+        }}
      || #{name := Name} <- Classes,
         NameBin <- [beamtalk_repl_loader_support:normalize_class_source_key(Name)]
     ]).
@@ -545,36 +557,33 @@ Returns `true` iff at least one entry was appended, so the caller knows
 whether an autoflush pass is worth triggering.
 """.
 -spec emit_class_def_entries(
-    [map()], string(), #{binary() => string() | undefined}, beamtalk_refactor_support:author()
+    [map()], string(), prev_sources(), beamtalk_refactor_support:author()
 ) -> boolean().
 emit_class_def_entries(Classes, Expression, PrevSources, Author) ->
     case class_def_log_target(Classes, PrevSources) of
         none ->
             false;
-        {NameBin, PrevSource} ->
+        {NameBin, Prev} ->
             beamtalk_refactor_support:note_changelog_result(
-                ?ENTRIES:emit_class_def_entry(
-                    ?ENTRIES:replaced_class_entry(
-                        NameBin,
-                        unicode:characters_to_binary(Expression),
-                        unicode:characters_to_binary(PrevSource),
-                        Author
-                    )
+                ?ENTRIES:emit_replaced_class_entry(
+                    NameBin, unicode:characters_to_binary(Expression), Prev, Author
                 )
             ),
             true
     end.
 
 %% The one class an inline install logs a `'class-def'` entry for and its prior
-%% source, or `none` (see `emit_class_def_entries/4`'s doc for which installs
+%% source, file and module, or `none` (see `emit_class_def_entries/4`'s doc for which installs
 %% log nothing). Shared by the entry writer and the journal step.
--spec class_def_log_target([map()], #{binary() => string() | undefined}) ->
-    none | {binary(), string()}.
+-spec class_def_log_target([map()], prev_sources()) ->
+    none | {binary(), beamtalk_repl_loader_changelog_entries:prev_class()}.
 class_def_log_target([#{name := Name}], PrevSources) ->
     NameBin = beamtalk_repl_loader_support:normalize_class_source_key(Name),
-    case maps:get(NameBin, PrevSources, undefined) of
-        undefined -> none;
-        PrevSource -> {NameBin, PrevSource}
+    case PrevSources of
+        #{NameBin := {PrevSource, _File, _Module} = Prev} when PrevSource =/= undefined ->
+            {NameBin, Prev};
+        #{} ->
+            none
     end;
 class_def_log_target(_MultipleOrNoClasses, _PrevSources) ->
     none.
@@ -585,14 +594,14 @@ class_def_log_target(_MultipleOrNoClasses, _PrevSources) ->
     map(),
     [map()],
     string(),
-    #{binary() => string() | undefined},
+    prev_sources(),
     beamtalk_refactor_support:author()
 ) -> map().
 with_class_def_log(Step, Classes, Expression, PrevSources, Author) ->
     case class_def_log_target(Classes, PrevSources) of
         none ->
             Step;
-        {NameBin, _PrevSource} ->
+        {NameBin, _Prev} ->
             Step#{
                 log => #{
                     emit => fun() ->

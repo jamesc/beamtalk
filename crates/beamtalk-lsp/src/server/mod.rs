@@ -60,9 +60,11 @@ mod range_format;
 mod reload;
 
 pub(crate) use commands::CommandCall;
-pub(in crate::server) use commands::build_command_call;
 #[cfg(test)]
 pub(in crate::server) use commands::build_command_expression;
+pub(in crate::server) use commands::{
+    CMD_FLUSH, CMD_FLUSH_CLASS, CMD_FLUSH_FILE, CMD_FLUSH_KIND, build_command_call,
+};
 pub(in crate::server) use config::PreloadConfig;
 pub(in crate::server) use convert::{
     offset_to_position, position_to_offset, span_to_range, to_bt_position,
@@ -926,7 +928,8 @@ impl LanguageServer for Backend {
                     // will not write the file), or a class load whose protocol
                     // recheck kept the old provisions (BT-5776). The value
                     // keeps `warnings` too.
-                    let warnings = command_warnings(&answered, &response);
+                    let mut warnings = command_warnings(&answered, &response);
+                    warnings.extend(flush_conflicts(&params.command, &response));
                     for warning in &warnings {
                         self.client
                             .log_message(
@@ -961,6 +964,22 @@ impl LanguageServer for Backend {
         })
         .await
     }
+}
+
+/// The files a flush did not write, as `:flush` shows them. Nothing for a flush without
+/// conflicts or another command.
+fn flush_conflicts(
+    command: &str,
+    response: &beamtalk_repl_protocol::ReplResponse,
+) -> Option<String> {
+    if !matches!(
+        command,
+        CMD_FLUSH | CMD_FLUSH_CLASS | CMD_FLUSH_FILE | CMD_FLUSH_KIND
+    ) {
+        return None;
+    }
+    let report = beamtalk_repl_protocol::format::format_flush_result(response.value.as_ref()?);
+    report.has_conflicts.then_some(report.text)
 }
 
 /// The warnings a command's reply carries, one log line each: an editing op's

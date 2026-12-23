@@ -105,6 +105,7 @@ nothing is written to the application environment.
 """.
 -spec dispatch(pid(), atom(), list(), map()) -> no_return().
 dispatch(ClassPid, Selector, Args, Opts) ->
+    ok = beamtalk_null_stdin:end_input_if_null(),
     try beamtalk_class_dispatch:class_send(ClassPid, Selector, entry_args(Args)) of
         _Result -> halt_unless_stopping(0)
     catch

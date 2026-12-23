@@ -463,8 +463,8 @@ defmodule BtAttachWeb.Live.Dock do
   # class, mirroring `remove_class`/`revert`.
   def handle_event("flush_destructive", _params, socket), do: {:noreply, socket}
 
-  # Revert one pending in-memory method patch (ADR 0082 Phase 5 `Workspace
-  # changes revert:`, BT-2293), keyed by the `(class, selector)` carried on
+  # Revert one pending change (ADR 0082 Phase 5 `Workspace changes revert:`,
+  # BT-2293; which kinds can be reverted is `Workspace.revert/3`'s doc), keyed by the `(class, selector)` carried on
   # the ChangeLog row's revert button. `side` (ADR 0112, BT-3187) is the same
   # row's `side` — required to disambiguate a same-selector instance-side
   # entry from a class-side one, which are otherwise indistinguishable by

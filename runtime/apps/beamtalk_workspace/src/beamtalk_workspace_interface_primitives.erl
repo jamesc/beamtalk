@@ -205,22 +205,14 @@ newClass(Source, Path) ->
 
 %% Both arguments must be Strings. A non-String surfaces a typed error at the
 %% `newClass:at:` boundary rather than a deep crash inside the loader.
-%% BT-4173: String args arrive tagged — normalize first so a bad `path`
-%% is still reported as a `path` error (not `source`) when `source` is tagged.
 -spec validate_new_class_args(term(), term()) ->
     {ok, binary(), binary()} | {error, #beamtalk_error{}}.
 validate_new_class_args(Source, Path) ->
-    S = unwrap_text_arg(Source),
-    P = unwrap_text_arg(Path),
-    case {is_binary(S), is_binary(P)} of
-        {true, true} -> {ok, S, P};
-        {false, _} -> {error, new_class_arg_type_error(<<"source">>, Source)};
-        {true, false} -> {error, new_class_arg_type_error(<<"path">>, Path)}
+    case {beamtalk_text:unwrap(Source), beamtalk_text:unwrap(Path)} of
+        {{ok, SourceBin}, {ok, PathBin}} -> {ok, SourceBin, PathBin};
+        {error, _} -> {error, new_class_arg_type_error(<<"source">>, Source)};
+        {_, error} -> {error, new_class_arg_type_error(<<"path">>, Path)}
     end.
-
--spec unwrap_text_arg(term()) -> term().
-unwrap_text_arg({beamtalk_string, Bin}) when is_binary(Bin) -> Bin;
-unwrap_text_arg(Other) -> Other.
 
 -spec new_class_arg_type_error(binary(), term()) -> #beamtalk_error{}.
 new_class_arg_type_error(ArgName, Value) ->
@@ -267,10 +259,10 @@ moveClass(ClassArg, NewPath) ->
             ok
     end,
     NewPathBin =
-        case NewPath of
-            P when is_binary(P) ->
-                P;
-            _ ->
+        case beamtalk_text:unwrap(NewPath) of
+            {ok, Bin} ->
+                Bin;
+            error ->
                 beamtalk_error:raise(
                     move_class_arg_type_error(<<"a String for aNewPath">>, NewPath)
                 )
@@ -1138,11 +1130,6 @@ Load a .bt file, compiling and registering the class.
 On success, returns the loaded class object(s) so the REPL displays what was loaded.
 """.
 -spec handle_load(term()) -> term() | {error, #beamtalk_error{}}.
-%% BT-4173: a String path arrives tagged — unwrap to bytes.
-handle_load({beamtalk_string, Path}) when is_binary(Path) ->
-    handle_load(beamtalk_native_text:to_native(Path));
-handle_load(Path) when is_binary(Path) ->
-    handle_load(beamtalk_native_text:to_native(Path));
 handle_load(Path) when is_list(Path) ->
     %% Demand-driven native .erl recompilation. Previously
     %% wired into the deprecated `load-file` op handler; mirror the same
@@ -1183,15 +1170,21 @@ handle_load(Path) when is_list(Path) ->
             }),
             {error, Err3}
     end;
-handle_load(Other) ->
-    TypeName = value_type_name(Other),
-    Err0 = beamtalk_error:new(type_error, 'Workspace'),
-    Err1 = beamtalk_error:with_selector(Err0, 'load:'),
-    {error,
-        beamtalk_error:with_message(
-            Err1,
-            iolist_to_binary([<<"load: expects a String path, got ">>, TypeName])
-        )}.
+handle_load(Path) ->
+    case beamtalk_text:unwrap(Path) of
+        {ok, Bin} ->
+            handle_load(beamtalk_native_text:to_native(Bin));
+        error ->
+            Err0 = beamtalk_error:new(type_error, 'Workspace'),
+            Err1 = beamtalk_error:with_selector(Err0, 'load:'),
+            {error,
+                beamtalk_error:with_message(
+                    Err1,
+                    iolist_to_binary([
+                        <<"load: expects a String path, got ">>, value_type_name(Path)
+                    ])
+                )}
+    end.
 
 %% Path post-step extracted so the native-compile error path
 %% short-circuits without falling through to reload_class_file/1.
@@ -1331,14 +1324,7 @@ loaded_class_objects(ClassNames) ->
     ),
     Objects.
 
--doc "Return a human-readable type name for an Erlang/Beamtalk value.".
+-doc "The name of the class of `Value`, for an error about a wrong argument.".
 -spec value_type_name(term()) -> binary().
-value_type_name(V) when is_integer(V) -> <<"Integer">>;
-value_type_name(V) when is_float(V) -> <<"Float">>;
-value_type_name(V) when is_boolean(V) -> <<"Boolean">>;
-value_type_name(nil) -> <<"nil">>;
-value_type_name(V) when is_atom(V) -> <<"Symbol">>;
-value_type_name(V) when is_list(V) -> <<"List">>;
-value_type_name(V) when is_map(V) -> <<"Dictionary">>;
-value_type_name(#beamtalk_object{}) -> <<"Object">>;
-value_type_name(_) -> <<"Unknown">>.
+value_type_name(Value) ->
+    atom_to_binary(beamtalk_runtime_api:primitive_class_of(Value), utf8).

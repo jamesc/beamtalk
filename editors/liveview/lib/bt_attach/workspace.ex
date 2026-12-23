@@ -1932,8 +1932,9 @@ defmodule BtAttach.Workspace do
   Phase 5 `Workspace changes revert:`, BT-2293). This is the ChangeLog viewer's
   per-entry "revert" action: it undoes the most recent active entry for that
   target. A changed or removed method gets its prior body back; an added method
-  or a new class is removed; a removed class or a rename is restored. For a
-  class-level entry, which has no selector, pass `"new-class"`.
+  or a new class is removed; a removed class or a rename is restored; a redefined
+  class gets its earlier source back. For a class-level entry, which has no
+  selector, pass its kind (see `revert_selector/1`).
 
   `side` disambiguates a same-selector instance-side entry from a class-side
   one (ADR 0112, BT-3187) — e.g. an unflushed instance-side patch to `#foo` and
@@ -1948,8 +1949,8 @@ defmodule BtAttach.Workspace do
   binaries carried by a `change_history/0` row.
 
   Returns `{:ok, class}` on a successful revert, or `{:error, reason_term}` for
-  an entry that cannot be reverted (no recoverable prior source, or no active
-  entry) / an unreachable workspace.
+  an entry that cannot be reverted (no recoverable prior source, no active entry,
+  or an edit made since would be lost) / an unreachable workspace.
   """
   def revert(class, selector, side \\ nil) when is_binary(class) and is_binary(selector) do
     # `side` is optional on the wire: a row with no recorded side (a new-class
@@ -1965,6 +1966,30 @@ defmodule BtAttach.Workspace do
       other -> edit_error(other)
     end
   end
+
+  @doc """
+  What `revert/3` takes as the selector of a `changes/0` row, or `nil` for a kind
+  of change that has no undo here.
+
+  A change of a whole class has no selector, so its kind stands for it. Several can
+  be pending for one name, such as a removed class and a new one of the same name,
+  and each row must undo its own.
+
+  A method's changes share its selector, and `revert/3` undoes the newest. So a row
+  with a newer one above it (`buried`, see `mark_buried/1`), such as a rename and
+  then an edit of the renamed method, has no undo until that one is undone.
+  """
+  def revert_selector(%{buried: true}), do: nil
+
+  def revert_selector(%{kind: kind})
+      when kind in ["new-class", "class-def", "rename-class", "remove-class"],
+      do: kind
+
+  def revert_selector(%{kind: kind, selector: selector})
+      when kind in ["instance", "class", "remove-method", "rename-method"],
+      do: selector
+
+  def revert_selector(_row), do: nil
 
   @doc """
   Reload a `.bt` file from disk into the live image (BT-2598) — the disk→image
@@ -2605,6 +2630,27 @@ defmodule BtAttach.Workspace do
     |> Enum.filter(&pending_entry?/1)
     |> Enum.map(&entry_to_row/1)
     |> Enum.reverse()
+    |> mark_buried()
+  end
+
+  @doc """
+  Set `buried` on each of `rows`, newest first: whether a newer row changes the same
+  method. A row without a side may be about either one.
+  """
+  def mark_buried(rows) do
+    {rows, _newer} =
+      Enum.map_reduce(rows, [], fn row, newer ->
+        {Map.put(row, :buried, Enum.any?(newer, &same_method?(&1, row))), [row | newer]}
+      end)
+
+    rows
+  end
+
+  defp same_method?(%{selector: selector}, _row) when selector in [nil, "(class)"], do: false
+
+  defp same_method?(a, b) do
+    a.class == b.class and a.selector == b.selector and
+      (a[:side] == b[:side] or nil in [a[:side], b[:side]])
   end
 
   # A change entry belongs in the pending view when it is active (current epoch,

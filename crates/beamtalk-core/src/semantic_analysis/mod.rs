@@ -699,9 +699,15 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
         current_package,
     );
 
-    // Remember whether cross-file class metadata was provided so the
-    // structural validator can decide whether unresolved-class warnings are useful.
-    let has_cross_file_classes = !cross_file_classes.is_empty();
+    // Whether a name declared nowhere in view is unknown, rather than declared
+    // in something this run has not seen. The caller says so with
+    // `ProjectComplete` — also when the package has no other class, which an
+    // empty list alone cannot tell apart from "nobody looked". A caller that
+    // hands over other classes without claiming the whole project (the
+    // compiler port, with the workspace's live classes) has shown its view
+    // reaches past this module.
+    let report_unknown_names =
+        knowledge_scope == KnowledgeScope::ProjectComplete || !cross_file_classes.is_empty();
 
     inject_cross_file_classes(
         module,
@@ -751,7 +757,7 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
             current_package,
             provision_packages: &provision_packages,
         },
-        has_cross_file_classes,
+        report_unknown_names,
     );
 
     stdlib_protocols::stamp_provision_packages(&mut result.diagnostics, &resolved_uses);
@@ -1661,8 +1667,8 @@ struct ValidatorContext<'a> {
 
 /// Runs every `validators::check_*` pass over `module` in phase order
 /// (Phases 4–8 of [`analyse_full`]), appending to `result.diagnostics`.
-/// `has_cross_file_classes` says whether cross-file class metadata was
-/// loaded — the open-world gate for the unresolved-name checks.
+/// `report_unknown_names` is the open-world gate for the unresolved-name
+/// checks, decided in [`analyse_full`].
 ///
 /// Order is observable in the emitted diagnostics, so the phases below run
 /// in exactly the order they did inline.
@@ -1670,7 +1676,7 @@ fn run_validators(
     module: &Module,
     result: &mut AnalysisResult,
     cx: &ValidatorContext<'_>,
-    has_cross_file_classes: bool,
+    report_unknown_names: bool,
 ) {
     // Phase 4: Abstract instantiation check
     validators::check_abstract_instantiation(
@@ -1680,7 +1686,7 @@ fn run_validators(
     );
     run_class_aware_validators(module, result, cx);
     run_native_and_match_validators(module, result, cx);
-    run_structural_validators(module, result, cx, has_cross_file_classes);
+    run_structural_validators(module, result, cx, report_unknown_names);
     run_visibility_validators(module, result, cx);
 }
 
@@ -1941,13 +1947,13 @@ fn run_structural_validators(
     module: &Module,
     result: &mut AnalysisResult,
     cx: &ValidatorContext<'_>,
-    has_cross_file_classes: bool,
+    report_unknown_names: bool,
 ) {
     // Phase 5b: Structural validation
-    // Only check unresolved classes when cross-file metadata has been loaded
-    // (pre_loaded_classes non-empty). Without it, any class reference might
-    // be a cross-file dependency that we simply don't know about yet.
-    if has_cross_file_classes {
+    // Only check unresolved classes when unknown means undeclared. Otherwise
+    // any class reference might be a cross-file dependency that we simply
+    // don't know about yet.
+    if report_unknown_names {
         validators::check_unresolved_classes(
             module,
             &result.class_hierarchy,
@@ -1957,11 +1963,10 @@ fn run_structural_validators(
     }
     // BT-6523 (and ADR 0108's alias typos): warn when a type annotation
     // names no class, protocol, alias or type parameter. Gated on
-    // `has_cross_file_classes` for the same open-world reason as the
-    // unresolved-class check above: without cross-file metadata, a class
-    // from another file or a dependency is not loaded yet, and flagging it
-    // would be a false positive, not a real typo.
-    if has_cross_file_classes {
+    // `report_unknown_names` for the same open-world reason as the
+    // unresolved-class check above: a class from a file or dependency this
+    // run has not seen would be a false positive, not a real typo.
+    if report_unknown_names {
         validators::check_unresolved_type_annotations(
             module,
             &result.class_hierarchy,
@@ -1973,13 +1978,13 @@ fn run_structural_validators(
     // ADR 0107 Phase A: validate `Pattern::Type` class names in
     // `match:` arms (unknown class, abstract class with no subclass, `Character`
     // exclusion). A class with subclasses is legal (BT-4319).
-    // The unknown-class branch is internally gated on `has_cross_file_classes`,
+    // The unknown-class branch is internally gated on `report_unknown_names`,
     // same open-world policy as `check_unresolved_classes` above; the
     // abstract-class and `Character` checks run unconditionally.
     validators::check_type_pattern_classes(
         module,
         &result.class_hierarchy,
-        has_cross_file_classes,
+        report_unknown_names,
         &mut result.diagnostics,
     );
     // Warn on Erlang FFI calls to unknown modules. `known_erlang_modules`

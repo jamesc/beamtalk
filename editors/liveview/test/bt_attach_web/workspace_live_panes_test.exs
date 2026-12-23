@@ -537,6 +537,13 @@ defmodule BtAttachWeb.WorkspaceLivePanesTest do
       html = render_hook(view, "dock_tab", %{"tab" => "changes"})
 
       assert html =~ "class definition"
+
+      # What "revert" sends for each row; a kind it does not know has none.
+      assert html
+             |> Floki.parse_document!()
+             |> Floki.attribute(~s(button[phx-click="revert"]), "phx-value-selector")
+             |> Enum.sort() == ["bump", "class-def", "remove-class", "rename-class", "tick"]
+
       assert html =~ "remove class"
       assert html =~ "rename class"
       assert html =~ "rename (class)"

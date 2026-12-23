@@ -753,8 +753,19 @@ resolution, or rewrite failure — the FFI boundary raises it.
 """.
 -spec move_class(atom(), binary()) -> ok | {error, #beamtalk_error{}}.
 move_class(ClassName, NewPathBin) when is_atom(ClassName), is_binary(NewPathBin) ->
-    ClassNameBin = atom_to_binary(ClassName, utf8),
     Author = beamtalk_refactor_support:current_author_context(),
+    %% The class's file is read inside the edit: a flush or an edit that runs first may
+    %% move it (BT-6996).
+    beamtalk_repl_loader_support:run_edit(
+        [ClassName],
+        fun() -> move_class_locked(ClassName, NewPathBin, Author) end,
+        fun(Refusal) -> {error, Refusal} end
+    ).
+
+-spec move_class_locked(atom(), binary(), beamtalk_refactor_support:author()) ->
+    ok | {error, #beamtalk_error{}}.
+move_class_locked(ClassName, NewPathBin, Author) ->
+    ClassNameBin = atom_to_binary(ClassName, utf8),
     Classification = beamtalk_repl_loader_changelog_entries:capture_class_removal_snapshot(
         ClassNameBin
     ),
@@ -827,7 +838,7 @@ move_class_target(ClassName, OldPathBin, NewPathBin) ->
                     iolist_to_binary([
                         <<"moveClass:to: target is outside the project source tree: ">>,
                         NewPathBin,
-                        <<"; a class can only be moved to a path inside the current project">>
+                        <<"; a class can only be moved to a path inside the current project, not in its _build">>
                     ])
                 )}
     end.
@@ -981,10 +992,9 @@ here to LOCATE positions instead.
 
 ## Resolving each site's owning class
 
-A persisted `site()` carries `sourceFile`, not the class name that owns it
-(dropped when `installed_site/2`'s own `class` field is flattened into the
-ChangeLog's `site()` shape — see `site_append_input/1`) — and a file's
-basename is not a safe class-name guess (`newClass:at:` accepts a
+A persisted `site()` names its `sourceFile` and the class it was in at the time
+(`class`), which may have been renamed since, so the file decides when there is
+one (`site_owner/2`) — and a file's basename is not a safe class-name guess (`newClass:at:` accepts a
 `to_snake_case/1` basename too, per `beamtalk_workspace_flush:derive_new_
 path/3`'s doc). `class_names_by_source_file/0` asks the registry the same way
 `class_source_file/1` resolves the FORWARD direction, for every currently
@@ -1030,7 +1040,7 @@ failure (the shared mechanism's own all-or-nothing guarantee) or a single
 site whose owning class can no longer be resolved, or whose recorded body can
 no longer be read, aborts before anything is spliced. The caller (`beamtalk_workspace_revert:revert_rename_entry/2`) wraps any `{error, _}`
 into a structured `#beamtalk_error{}` and retires the original entry
-(`mark_flushed/1`, mirroring `'remove-class'` revert's own "undo emits no
+(`retire_entries/1`, mirroring `'remove-class'` revert's own "undo emits no
 fresh entry" convention) on success.
 
 Before splicing, every touched class's CURRENT tracked source is verified to
@@ -1339,7 +1349,7 @@ class_names_by_source_file() ->
 -type revert_site() :: #{
     is_definition := boolean(),
     class := binary(),
-    source_file := binary(),
+    source_file := binary() | undefined,
     orig_span := rewrite_span(),
     cur_len := non_neg_integer(),
     expected_current := binary(),
@@ -1391,52 +1401,50 @@ resolve_revert_sites([{Index, Site} | Rest], ClassMap, Acc) ->
 -spec resolve_revert_site(
     beamtalk_workspace_changelog:site(), #{binary() => binary()}, boolean()
 ) -> {ok, revert_site()} | {error, term()}.
-resolve_revert_site(#{source_file := undefined}, _ClassMap, _IsDefinition) ->
-    %% A NON-null site (this clause never reaches the dynamic-class
-    %% `sites[0] = null` case — that is filtered out by index before this
-    %% function is ever called) can still legitimately carry `source_file =
-    %% undefined`: `rewrite_site()`'s own doc says the field is
-    %% ChangeLog-attribution-only, and `class_source_file_for/1` returns
-    %% `undefined` for a class with no backing file — reachable if a
-    %% `'rename-method'` confirmed sender site lives in a sourceless dynamic
-    %% subclass. `class_names_by_source_file/0`'s reverse lookup has no file
-    %% to key by in that case, so this is reported distinctly from a
-    %% resolvable-but-unrecognised file rather than folded into the generic
-    %% `revert_site_malformed` catch-all below.
-    {error, revert_site_no_source_file};
 resolve_revert_site(#{source_file := SourceFile, span := Span} = Site, ClassMap, IsDefinition) when
-    is_binary(SourceFile), is_map(Span)
+    is_map(Span)
 ->
-    case maps:get(SourceFile, ClassMap, undefined) of
-        undefined ->
-            {error, {revert_site_class_unresolved, SourceFile}};
-        ClassBin ->
-            case
-                {
-                    beamtalk_workspace_changelog:read_site_body(
-                        maps:get(source_ref, Site, undefined)
-                    ),
-                    beamtalk_workspace_changelog:read_site_body(
-                        maps:get(prev_source_ref, Site, undefined)
-                    )
-                }
-            of
-                {{ok, CurrentBody}, {ok, PrevBody}} ->
-                    {ok, #{
-                        is_definition => IsDefinition,
-                        class => ClassBin,
-                        source_file => SourceFile,
-                        orig_span => Span,
-                        cur_len => byte_size(CurrentBody),
-                        expected_current => CurrentBody,
-                        new_text => PrevBody
-                    }};
-                _ ->
-                    {error, {revert_site_body_unreadable, SourceFile, Span}}
-            end
+    maybe
+        {ok, ClassBin} ?= site_owner(Site, ClassMap),
+        {ok, CurrentBody} ?=
+            beamtalk_workspace_changelog:read_site_body(maps:get(source_ref, Site, undefined)),
+        {ok, PrevBody} ?=
+            beamtalk_workspace_changelog:read_site_body(maps:get(prev_source_ref, Site, undefined)),
+        {ok, #{
+            is_definition => IsDefinition,
+            class => ClassBin,
+            source_file => SourceFile,
+            orig_span => Span,
+            cur_len => byte_size(CurrentBody),
+            expected_current => CurrentBody,
+            new_text => PrevBody
+        }}
+    else
+        {error, {revert_site_owner, Reason}} -> {error, Reason};
+        {error, _} -> {error, {revert_site_body_unreadable, SourceFile, Span}}
     end;
 resolve_revert_site(_Site, _ClassMap, _IsDefinition) ->
     {error, revert_site_malformed}.
+
+%% The class a site is in now. By its file, as the class may have been renamed since;
+%% a class without a file (typed at the REPL, dynamic) by the name recorded, which an
+%% entry of an older build lacks.
+-spec site_owner(beamtalk_workspace_changelog:site(), #{binary() => binary()}) ->
+    {ok, binary()} | {error, {revert_site_owner, term()}}.
+site_owner(#{source_file := undefined} = Site, _ClassMap) ->
+    maybe
+        ClassBin = maps:get(class, Site, undefined),
+        true ?= is_binary(ClassBin),
+        {ok, _Module} ?= beamtalk_repl_loader_changelog_entries:class_module(ClassBin),
+        {ok, ClassBin}
+    else
+        _ -> {error, {revert_site_owner, revert_site_no_source_file}}
+    end;
+site_owner(#{source_file := SourceFile}, ClassMap) ->
+    case ClassMap of
+        #{SourceFile := ClassBin} -> {ok, ClassBin};
+        #{} -> {error, {revert_site_owner, {revert_site_class_unresolved, SourceFile}}}
+    end.
 
 %% Group `RevertSites` by owning class and recompute + verify each group's
 %% CURRENT spans (`current_spans_for_group/1`) — `rewrite_sites/2`'s own
