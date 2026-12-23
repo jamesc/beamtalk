@@ -457,6 +457,61 @@ fn project_test_files(root: &Utf8Path, sources: &[Utf8PathBuf]) -> Option<Vec<Ut
     Some(files)
 }
 
+/// The source files that say what a project declares: its own and those of its
+/// resolved dependencies.
+struct ProjectFiles {
+    /// Each dependency's root and package name, in the build's order.
+    dependencies: Vec<(Utf8PathBuf, String)>,
+    /// The files of each package with its name, in the build's merge order: the
+    /// project first.
+    packages: Vec<(Vec<Utf8PathBuf>, String)>,
+    /// The project's `test/` files, known by name only: a load with tests
+    /// compiles them too, but the build of the sources does not see them.
+    tests: Vec<Utf8PathBuf>,
+    /// Whether that is all of them: no dependency is missing, and every
+    /// directory could be walked.
+    complete: bool,
+}
+
+impl ProjectFiles {
+    fn list(root: &Utf8Path, manifest_toml: &str, package_name: &str) -> Self {
+        let DependencyRoots {
+            found: dependencies,
+            mut complete,
+        } = dependency_roots(root, manifest_toml);
+        let mut walked = |files: Option<Vec<Utf8PathBuf>>| {
+            complete &= files.is_some();
+            files.unwrap_or_default()
+        };
+        let own = walked(project_source_files(root));
+        let tests = walked(project_test_files(root, &own));
+        let mut packages = vec![(own, package_name.to_string())];
+        for (dep_root, dep_name) in &dependencies {
+            packages.push((walked(project_source_files(dep_root)), dep_name.clone()));
+        }
+        Self {
+            dependencies,
+            packages,
+            tests,
+            complete,
+        }
+    }
+
+    fn all(&self) -> Vec<Utf8PathBuf> {
+        let sources = self.packages.iter().flat_map(|(files, _)| files);
+        sources.chain(&self.tests).cloned().collect()
+    }
+
+    fn declarations(&self) -> Declarations {
+        let mut declarations = Declarations::new();
+        for (files, package) in &self.packages {
+            declarations.add_files(files, Some(package));
+        }
+        declarations.add_files(&self.tests, None);
+        declarations
+    }
+}
+
 /// What the files of a project and its dependencies declare.
 struct Declarations {
     aliases: Vec<ProjectAlias>,
@@ -782,39 +837,16 @@ fn resolve_project_context(root: PathBuf, batch: Option<&str>) -> Option<FilePro
     let package_name = beamtalk_project::package::read_package_name(&root).unwrap_or_default();
     let diagnostics_table = load_diagnostics_table_for_root(root.as_path());
 
-    // Alias scan inputs: project sources plus every resolved dependency's
-    // sources, in build merge order (project first).
-    // `None`: a directory that could not be walked.
-    let dependencies = dependency_roots(&utf8_root, &manifest);
-    let dep_roots = dependencies.found;
-    let own_files = project_source_files(&utf8_root);
-    // Known by name only: a load with tests compiles these too.
-    let test_files = project_test_files(&utf8_root, own_files.as_deref().unwrap_or_default());
-    let mut alias_inputs: Vec<(Option<Vec<Utf8PathBuf>>, &str)> =
-        vec![(own_files, package_name.as_str())];
-    for (dep_root, dep_name) in &dep_roots {
-        alias_inputs.push((project_source_files(dep_root), dep_name));
-    }
-    let alias_files: Vec<Utf8PathBuf> = alias_inputs
-        .iter()
-        .map(|(files, _)| files)
-        .chain([&test_files])
-        .flatten()
-        .flatten()
-        .cloned()
-        .collect();
-    let every_file_listed = dependencies.complete
-        && test_files.is_some()
-        && alias_inputs.iter().all(|(files, _)| files.is_some());
+    let files = ProjectFiles::list(&utf8_root, &manifest, &package_name);
     // The manifests and the dependency-graph snapshot decide the package
     // stamps and the dependency set, so a change to either — a `[package]
     // name` rename, a removed dependency, a re-resolve — re-resolves too.
-    let mut alias_fingerprint = fingerprint(&alias_files);
+    let mut alias_fingerprint = fingerprint(&files.all());
     alias_fingerprint.push(file_fingerprint(&manifest_path));
     alias_fingerprint.push(file_fingerprint(
         BuildLayout::new(&utf8_root).dep_graph_path().as_std_path(),
     ));
-    for (dep_root, _) in &dep_roots {
+    for (dep_root, _) in &files.dependencies {
         alias_fingerprint.push(file_fingerprint(
             dep_root.join("beamtalk.toml").as_std_path(),
         ));
@@ -855,11 +887,7 @@ fn resolve_project_context(root: PathBuf, batch: Option<&str>) -> Option<FilePro
             )
         }
         _ => {
-            let mut declarations = Declarations::new();
-            for (files, package) in &alias_inputs {
-                declarations.add_files(files.as_deref().unwrap_or_default(), Some(package));
-            }
-            declarations.add_files(test_files.as_deref().unwrap_or_default(), None);
+            let declarations = files.declarations();
             (
                 declarations.aliases,
                 Arc::new(declarations.names),
@@ -894,7 +922,7 @@ fn resolve_project_context(root: PathBuf, batch: Option<&str>) -> Option<FilePro
             known_erlang_modules,
             // The files on disk say what the project declares, so this holds
             // while a load still fills the workspace's classes.
-            knowledge_scope: if every_file_listed && declarations_read {
+            knowledge_scope: if files.complete && declarations_read {
                 KnowledgeScope::ProjectComplete
             } else {
                 KnowledgeScope::Incomplete
