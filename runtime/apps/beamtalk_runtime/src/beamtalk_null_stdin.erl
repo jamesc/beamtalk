@@ -15,14 +15,20 @@ for the null device. That failure ends `user_drv`, and with it the node's
 stdout: the first `Console readLine` answers `nil`, and everything the program
 prints after it is lost (BT-7004). On Unix the same read answers end of input.
 
-`end_input_if_null/0` makes it so on Windows. A program's launcher calls it
-before the program runs. It takes two answers to know the null device:
+`end_input_if_null/0` makes it so on Windows. The runtime calls it when it
+starts, and a program's launcher before the program runs; a second call does
+nothing. It takes two answers to know the null device:
 
 * `prim_tty:isatty(stdin)` is `false` for a pipe and a file, but `true` for a
   console and for the null device alike;
 * what starts the node (`beamtalk run`, `beamtalk test`, a release's `.cmd`,
   an escript's `.cmd`) can tell a console from the rest, and sets
-  `BEAMTALK_STDIN_REDIRECTED=1` when stdin is not one.
+  `BEAMTALK_STDIN_REDIRECTED=1` when stdin is not one. A release's `foreground`
+  always does: it gives the node the null device.
+
+`-noinput` is no way out, on any OS: a node with that flag has no reader, and
+the first read ends `user_drv` in `prim_tty:read/1,2`, which has no clause for
+that (OTP 28.5, `maint-28`, `maint-29`, `master`; BT-7008).
 
 `escript name < NUL` without the generated `.cmd` has nothing to set the
 variable, so it still loses its output after a read (BT-7009).
