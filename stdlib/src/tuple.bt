@@ -166,7 +166,8 @@ sealed typed Collection subclass: Tuple
   /// ```
   printString -> String => self asString
 
-  /// A Tuple has no JSON form, unlike other collections: raises a type error.
+  /// A Tuple has no JSON form, unlike other collections: raises a type error. So it
+  /// conforms to `JsonRepresentable`, which asks only for the method, but can't be encoded.
   asJson -> Object => (Erlang beamtalk_json) raise_no_json: self
 
   // === Enumerating ===

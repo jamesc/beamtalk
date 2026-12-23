@@ -10023,7 +10023,7 @@
       {
         "selector": "asJson",
         "signature": "asJson",
-        "doc": "A Tuple has no JSON form, unlike other collections: raises a type error."
+        "doc": "A Tuple has no JSON form, unlike other collections: raises a type error. So it\nconforms to `JsonRepresentable`, which asks only for the method, but can't be encoded."
       },
       {
         "selector": "do:",
