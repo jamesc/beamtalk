@@ -1856,11 +1856,12 @@ local_session_context() ->
 %% that author too. A process with session metadata already carries its own.
 -spec session_meta_with_author() -> map() | undefined.
 session_meta_with_author() ->
-    Meta = get(beamtalk_session_meta),
-    case beamtalk_refactor_support:session_author() of
-        undefined -> Meta;
-        Author when is_map(Meta) -> Meta#{author => Author};
-        Author -> #{author => Author}
+    case {beamtalk_refactor_support:session_author(), get(beamtalk_session_meta)} of
+        {undefined, Meta} -> Meta;
+        %% Its kind says already that it is an agent's (ADR 0169).
+        {_Author, #{kind := <<"mcp">>} = Meta} -> Meta;
+        {Author, Meta} when is_map(Meta) -> Meta#{author => Author};
+        {Author, _NoMeta} -> #{author => Author}
     end.
 
 -doc """

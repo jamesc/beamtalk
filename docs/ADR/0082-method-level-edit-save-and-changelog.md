@@ -573,8 +573,8 @@ come from git; the cockpit ChangeLog shrinks to a dirty indicator), while
 audit trail + machine-readable net-vs-disk diff is where agents work).
 
 **Revised (2026-12-23) by [ADR 0169](0169-agent-centred-ide.md), Decision 4,** for
-the new LiveView screen at `/next`: edits stay off disk until they are saved,
-whoever made them.
+the new LiveView screen at `/next`: by default edits stay off disk until they are
+saved, whoever made them (`autoflush` remains opt-in).
 
 ### Problem
 

@@ -33,13 +33,17 @@ verbatim.
 -include("beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
--export_type([author/0]).
+-export_type([author/0, session_author/0]).
 
 %% The audit author of an edit: the name and whether a human or an agent made it
 %% (ADR 0082). Passed to every ChangeLog-recording primitive as an argument
 %% (ADR 0157); `current_author_context/0` resolves it once, where a request
 %% enters, and is the only reader of the caller's process dictionary.
 -type author() :: {binary(), human | agent}.
+
+%% Who a session acts for: a person's name, or an agent's (ADR 0169). It travels
+%% with a message, a `fork' and a spawn, where a bare name has always meant a person.
+-type session_author() :: binary() | {agent, binary()}.
 
 %% The session author an actor message or `fork` carried in (BT-5842).
 -define(PROPAGATED_AUTHOR_KEY, '$beamtalk_propagated_author').
@@ -495,13 +499,22 @@ take_changelog_warnings() ->
 %% the `continueWith:' steps it queues, until the next callback a new message
 %% (or a shutdown) starts clears it, so an edit an actor makes because of the
 %% session's message records the session's user.
+%%
+%% ADR 0169: every edit made on an MCP connection is an agent's, the ones it
+%% makes by evaluating code included, not only its editing tools' (which stamp
+%% `author_kind' on the op). The session author says so itself (`{agent, Name}'),
+%% so it stays an agent's in a forked block and in an actor the session messages.
 -spec current_author_context() -> author().
 current_author_context() ->
     case erlang:get('$beamtalk_author_kind') of
         agent ->
             {stamped_author(<<"agent">>), agent};
         _ ->
-            {stamped_author(session_author(<<"repl">>)), human}
+            case session_author() of
+                {agent, Name} -> {stamped_author(Name), agent};
+                undefined -> {stamped_author(<<"repl">>), human};
+                Name -> {stamped_author(Name), human}
+            end
     end.
 
 -spec stamped_author(binary()) -> binary().
@@ -511,20 +524,20 @@ stamped_author(Default) ->
         _ -> Default
     end.
 
--spec session_author(binary()) -> binary().
-session_author(Default) ->
-    case session_author() of
-        undefined -> Default;
-        A -> A
-    end.
-
 %% The session author this process acts for, if any (BT-5842): the `author' of
 %% its session metadata, else one an actor message or `fork' carried in. An
 %% explicit `'$beamtalk_author'' stamp is per op, not per session, and is not
-%% propagated.
--spec session_author() -> binary() | undefined.
+%% propagated. `{agent, Name}' is an agent's session (ADR 0169), a bare name a
+%% person's.
+-spec session_author() -> session_author() | undefined.
 session_author() ->
     case erlang:get(beamtalk_session_meta) of
+        #{kind := <<"mcp">>, author := A} when is_binary(A) ->
+            {agent, A};
+        #{kind := <<"mcp">>} ->
+            {agent, <<"mcp">>};
+        #{author := {agent, A} = Agent} when is_binary(A) ->
+            Agent;
         #{author := A} when is_binary(A) ->
             A;
         _ ->
@@ -532,27 +545,31 @@ session_author() ->
     end.
 
 %% The raw propagated author (BT-5863), for save/restore around a scoped set.
--spec propagated_author() -> binary() | undefined.
+-spec propagated_author() -> session_author() | undefined.
 propagated_author() ->
     case erlang:get(?PROPAGATED_AUTHOR_KEY) of
         A when is_binary(A) -> A;
+        {agent, A} = Agent when is_binary(A) -> Agent;
         _ -> undefined
     end.
 
 %% Hold the session author a message or `fork' carried in (BT-5842), or clear
 %% the one a previous message left. The author may come from another node, so
 %% it gets the same bound as an op's `author' param; anything that is not a
-%% non-empty UTF-8 String clears it. Every generated callback a new message
-%% starts clears it first (`beamtalk_actor:clear_propagated_author/0'), so a
-%% `handleInfo:', `terminate:' or later message never runs under it.
+%% non-empty UTF-8 String, alone or as `{agent, String}', clears it. Every
+%% generated callback a new message starts clears it first
+%% (`beamtalk_actor:clear_propagated_author/0'), so a `handleInfo:',
+%% `terminate:' or later message never runs under it.
 -spec set_propagated_author(term()) -> ok.
+set_propagated_author({agent, Name}) when is_binary(Name), Name =/= <<>> ->
+    case bound_author(Name) of
+        {ok, Bounded} -> hold_propagated_author({agent, Bounded});
+        error -> set_propagated_author(undefined)
+    end;
 set_propagated_author(Author) when is_binary(Author), Author =/= <<>> ->
     case bound_author(Author) of
-        {ok, Bounded} ->
-            _ = erlang:put(?PROPAGATED_AUTHOR_KEY, Bounded),
-            ok;
-        error ->
-            set_propagated_author(undefined)
+        {ok, Bounded} -> hold_propagated_author(Bounded);
+        error -> set_propagated_author(undefined)
     end;
 set_propagated_author(_) ->
     case erlang:get(?PROPAGATED_AUTHOR_KEY) of
@@ -562,6 +579,11 @@ set_propagated_author(_) ->
             _ = erlang:erase(?PROPAGATED_AUTHOR_KEY),
             ok
     end.
+
+-spec hold_propagated_author(session_author()) -> ok.
+hold_propagated_author(Author) ->
+    _ = erlang:put(?PROPAGATED_AUTHOR_KEY, Author),
+    ok.
 
 %% `Fun', wrapped to run in a new process for the session author this process
 %% acts for now (BT-5842). The one way a spawn site hands the author on:
