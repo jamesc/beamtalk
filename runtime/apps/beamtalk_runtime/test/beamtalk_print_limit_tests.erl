@@ -176,6 +176,8 @@ terms() ->
         holder(string("ééé")),
         result(true, string("éé")),
         result(false, [1, holder(2)]),
+        result(false, holder(1)),
+        bag([holder(1)]),
         bag([string("é"), 1, {a, b}]),
         leaf()
     ],
