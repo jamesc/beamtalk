@@ -775,8 +775,9 @@ Notes:
   methods additionally appear as `methodName/1` entries on the same module.
 - A class method runs in the caller's process (ADR 0153, ADR 0142), so
   `eprof:profile([self()], Fun)` captures its body. Only a process-bound
-  selector (`new`, `startLink`, ...) runs in the class's
-  `gen_server`; to profile one of those, add the class process to the
+  selector (`new`, `startLink`, ...) can run in the class's
+  constructor owner (`beamtalk_constructor_owner`); to profile one of
+  those, add the owner to the
   rootset (or use `tprof`'s MFA form on the method's module directly, as
   above).
 - `observer:start()` works for live memory/process inspection from the same
