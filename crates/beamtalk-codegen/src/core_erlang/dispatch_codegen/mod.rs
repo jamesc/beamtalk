@@ -331,19 +331,14 @@ impl CoreErlangGenerator {
 
         // For binary operators, use Erlang's built-in operators (these are synchronous)
         if let MessageSelector::Binary(op) = selector {
-            // Method lookup via `>>` operator (e.g., Counter >> #increment)
-            // Support `>>` on any expression, not just class literals
+            // `Counter >> #increment`: a class name is looked up directly. Any
+            // other receiver is sent `>>` like every other message (BT-6946).
             if super::operators::structural_binary(op)
                 == Some(super::operators::StructuralBinary::MethodLookup)
+                && let Expression::ClassReference { name, .. } = receiver
             {
-                if let Expression::ClassReference { name, .. } = receiver {
-                    return self
-                        .generate_method_lookup(&name.name, arguments)
-                        .map(Lowered::Value);
-                }
-                // Runtime fallback: evaluate receiver and call method/2
                 return self
-                    .generate_runtime_method_lookup(receiver, arguments)
+                    .generate_method_lookup(&name.name, arguments)
                     .map(Lowered::Value);
             }
 

@@ -309,7 +309,6 @@ const HAND_WRITTEN: &[&str] = &[
 /// A name added here must be hand-written (never derived from a user
 /// identifier) and must not contain [`TEMP_MARKER`].
 const HAND_WRITTEN_CAPITALIZED: &[&str] = &[
-    "Acc",
     "AccList",
     "AckState",
     "ArErr",
@@ -354,7 +353,6 @@ const HAND_WRITTEN_CAPITALIZED: &[&str] = &[
     "DnuErr",
     "DnuHint",
     "DnuSelector",
-    "Elem",
     "EncErr",
     "EncodedError",
     "EncodedResult",
