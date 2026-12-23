@@ -269,19 +269,24 @@ halt_node(Code) ->
     flush_loggers(),
     erlang:halt(Code).
 
--doc "Best-effort synchronous flush of every Logger handler that can flush.".
+-doc """
+Best-effort synchronous flush of every Logger handler that can flush: one whose
+module exports `filesync/1`, as OTP's handlers and `beamtalk_stderr_handler` do.
+""".
 -spec flush_loggers() -> ok.
 flush_loggers() ->
     lists:foreach(
-        fun
-            (#{id := Id, module := logger_std_h}) ->
-                try
-                    logger_std_h:filesync(Id)
-                catch
-                    _:_ -> ok
-                end;
-            (_) ->
-                ok
+        fun(#{id := Id, module := Module}) ->
+            case erlang:function_exported(Module, filesync, 1) of
+                true ->
+                    try
+                        Module:filesync(Id)
+                    catch
+                        _:_ -> ok
+                    end;
+                false ->
+                    ok
+            end
         end,
         logger:get_handler_config()
     ).

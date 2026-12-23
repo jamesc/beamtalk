@@ -51,6 +51,7 @@ runtime decides a table's owner and heir.
     adopt_owned_tables/0,
     reclaim/1,
     drop/1,
+    drop_later/1,
     ensure_table/2,
     ensure_shared_table/2,
     ensure_heir_owned_table/2
@@ -179,6 +180,14 @@ drop(Table) ->
         {error, no_heir},
         #{stopping => true}
     ).
+
+-doc """
+`drop/1` for a caller that must not wait for the heir (`beamtalk_class_registrar`). A heir that is
+gone, or dies first, takes the table with it.
+""".
+-spec drop_later(ets:table()) -> ok.
+drop_later(Table) ->
+    gen_server:cast(?MODULE, {drop, Table}).
 
 -doc """
 Create a named table owned by the caller, or take it back from the heir.
@@ -338,13 +347,7 @@ handle_call({reclaim, Table}, {CallerPid, _Tag}, State) ->
         end,
     {reply, Reply, State};
 handle_call({drop, Table}, _From, State) ->
-    case ets:info(Table, owner) =:= self() of
-        true ->
-            true = ets:delete(Table),
-            {reply, ok, State};
-        false ->
-            {reply, {error, not_owner}, State}
-    end;
+    {reply, drop_owned(Table), State};
 handle_call({create_table, Name, Opts}, _From, State) ->
     %% A bad request must never crash this process: its tables would go with it.
     Reply =
@@ -362,6 +365,9 @@ handle_call({create_table, Name, Opts}, _From, State) ->
 handle_call(_Request, _From, State) ->
     {reply, {error, unknown_request}, State}.
 
+handle_cast({drop, Table}, State) ->
+    _ = drop_owned(Table),
+    {noreply, State};
 handle_cast(_Msg, State) ->
     {noreply, State}.
 
@@ -370,3 +376,13 @@ handle_info({'ETS-TRANSFER', Table, FromPid, _HeirData}, State) ->
     {noreply, State};
 handle_info(_Info, State) ->
     {noreply, State}.
+
+-spec drop_owned(ets:table()) -> ok | {error, not_owner}.
+drop_owned(Table) ->
+    case ets:info(Table, owner) =:= self() of
+        true ->
+            true = ets:delete(Table),
+            ok;
+        false ->
+            {error, not_owner}
+    end.
