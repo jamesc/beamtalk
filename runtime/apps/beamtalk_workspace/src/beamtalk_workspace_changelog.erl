@@ -954,7 +954,7 @@ survivor_seqs(Entries) ->
 %% Whole-class-level entries (`'new-class'`, `'class-def'`, `'remove-class'`)
 %% carry no `selector`, so without a tie-breaker they would all collide on
 %% the same `(class, undefined, undefined)` key. Concretely: a `'class-def'`
-%% redefinition (always `flushable: false`) of a class whose
+%% redefinition that a flush does not write (`flushable: false`) of a class whose
 %% `'new-class'` creation (flushable, still pending) has not yet been
 %% flushed would win the shadow slot by seq and mark the `'new-class'` entry
 %% `shadowed`, hiding the entry `Workspace flush` actually acts on from the

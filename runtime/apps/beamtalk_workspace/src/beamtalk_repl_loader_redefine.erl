@@ -39,11 +39,15 @@ module: the text replaces the whole class (`beamtalk_repl_loader:load_class_modu
 -export_type([redefined/0, target/0]).
 
 -doc """
-The loaded class whose definition `Expression` (as typed, UTF-8 bytes) replaces, or
-`none` when it is anything other than the header and fields of one class that has
-a source file.
+The loaded class whose definition `Expression` (as typed, UTF-8 bytes) replaces,
+with the definition and the expressions after it. `none` when it is anything other
+than the header and fields of one class that has a source file, then expressions.
+
+The expressions keep their line numbers. An error when the compiler did not
+answer: taken for `none`, the text could then replace the class with its methods.
 """.
--spec target(string()) -> {ok, binary()} | none.
+-spec target(string()) ->
+    {ok, binary(), Definition :: binary(), Rest :: binary()} | none | {error, binary()}.
 target(Expression) ->
     Source = list_to_binary(Expression),
     %% Spares every other expression a round trip to the compiler.
@@ -51,23 +55,43 @@ target(Expression) ->
         nomatch ->
             none;
         _ ->
-            case beamtalk_compiler:class_of_definition_only(Source) of
-                {ok, ClassName} when is_binary(ClassName) -> target_class(ClassName);
-                _ -> none
+            case beamtalk_compiler:leading_class_definition(Source) of
+                {ok, {ClassName, End}} ->
+                    case has_file(ClassName) of
+                        true ->
+                            <<Definition:End/binary, Rest/binary>> = Source,
+                            {ok, ClassName, Definition, below(Definition, Rest)};
+                        false ->
+                            none
+                    end;
+                {ok, none} ->
+                    none;
+                {error, _Reason, Message} ->
+                    {error, Message}
             end
     end.
 
--spec target_class(binary()) -> {ok, binary()} | none.
-target_class(ClassName) ->
+%% `Rest` at the lines it has below `Definition`, empty when it is only blank.
+-spec below(binary(), binary()) -> binary().
+below(Definition, Rest) ->
+    case string:is_empty(string:trim(Rest)) of
+        true ->
+            <<>>;
+        false ->
+            <<
+                (binary:copy(<<"\n">>, length(binary:matches(Definition, <<"\n">>))))/binary,
+                Rest/binary
+            >>
+    end.
+
+-spec has_file(binary()) -> boolean().
+has_file(ClassName) ->
     case ?ENTRIES:class_module(ClassName) of
         {ok, Module} ->
-            HasFile = ?ENTRIES:class_source_file(ClassName) =/= nil,
-            case HasFile andalso not beamtalk_class_registry:is_stdlib_module(Module) of
-                true -> {ok, ClassName};
-                false -> none
-            end;
+            ?ENTRIES:class_source_file(ClassName) =/= nil andalso
+                not beamtalk_class_registry:is_stdlib_module(Module);
         error ->
-            none
+            false
     end.
 
 -doc """
