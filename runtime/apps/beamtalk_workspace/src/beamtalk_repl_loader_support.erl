@@ -1127,7 +1127,7 @@ project_declarations() ->
         {ok, Rows} ?= beamtalk_compiler:project_alias_declarations(Root),
         Aliases = [
             {<<"type ", Name/binary>>, beamtalk_repl_state:alias_declaration(Name, Row)}
-         || #{name := Name} = Row <- Rows
+         || #{name := Name, expansion := _} = Row <- Rows
         ],
         {ok, Protocols ++ Aliases}
     else
