@@ -184,7 +184,7 @@ that sent it, or in the class's constructor owner for `startLink`.
 -spec startLink(beamtalk_object()) ->
     {ok, {beamtalk_supervisor, atom(), module(), pid()}} | {error, #beamtalk_error{}}.
 startLink(Self) ->
-    {ClassName, Module} = class_identity(Self),
+    {ClassName, Module} = beamtalk_refactor_support:current_name_and_module(Self),
     supervise(ClassName, Module).
 
 -doc """
@@ -426,26 +426,26 @@ raised_error(Class, Reason, Stack) ->
 -doc "FFI shim for `class spawn` (ADR 0135 §1); see `class_start/4`.".
 -spec doSpawn(beamtalk_object()) -> term().
 doSpawn(Self) ->
-    {ClassName, Module} = class_identity(Self),
+    {ClassName, Module} = beamtalk_refactor_support:current_name_and_module(Self),
     class_start(ClassName, Module, spawn, []).
 
 -doc "FFI shim for `class spawnWith:` (ADR 0135 §1); see `class_start/4`.".
 -spec doSpawnWith(beamtalk_object(), term()) -> term().
 doSpawnWith(Self, Args) ->
-    {ClassName, Module} = class_identity(Self),
+    {ClassName, Module} = beamtalk_refactor_support:current_name_and_module(Self),
     class_start(ClassName, Module, 'spawnWith:', [Args]).
 
 -doc "FFI shim for `class spawnWith:as:` (ADR 0135 §1).".
 -spec doSpawnWith(beamtalk_object(), term(), term()) ->
     {ok, tuple()} | {error, #beamtalk_error{}}.
 doSpawnWith(Self, Args, Name) ->
-    {ClassName, Module} = class_identity(Self),
+    {ClassName, Module} = beamtalk_refactor_support:current_name_and_module(Self),
     spawn_named_instance(ClassName, Module, Args, Name, 'spawnWith:as:').
 
 -doc "FFI shim for `class spawnAs:` (ADR 0135 §1).".
 -spec doSpawnAs(beamtalk_object(), term()) -> {ok, tuple()} | {error, #beamtalk_error{}}.
 doSpawnAs(Self, Name) ->
-    {ClassName, Module} = class_identity(Self),
+    {ClassName, Module} = beamtalk_refactor_support:current_name_and_module(Self),
     spawn_named_instance(ClassName, Module, nil, Name, 'spawnAs:').
 
 -doc """
@@ -458,7 +458,7 @@ say), and `#type_error` for a non-Symbol name.
 """.
 -spec named(beamtalk_object(), term()) -> {ok, tuple()} | {error, #beamtalk_error{}}.
 named(Self, Name) when is_atom(Name) ->
-    {ClassName, _Module} = class_identity(Self),
+    {ClassName, _Module} = beamtalk_refactor_support:current_name_and_module(Self),
     case erlang:whereis(Name) of
         undefined ->
             {error,
@@ -481,7 +481,7 @@ named(Self, Name) when is_atom(Name) ->
             end
     end;
 named(Self, Name) ->
-    {ClassName, _Module} = class_identity(Self),
+    {ClassName, _Module} = beamtalk_refactor_support:current_name_and_module(Self),
     {error,
         beamtalk_error:new_fmt(
             type_error, ClassName, 'named:', "named: expects a Symbol, got ~tp", [Name]
@@ -507,25 +507,12 @@ wrong_class_error(ClassName, Name, Actual) ->
 
 -doc """
 FFI shim behind `class supervisionSpec` on Supervisor and DynamicSupervisor
-(ADR 0135 §3): the receiver as its canonical class object.
-
-An inherited class method's `self` carries the *defining* class's module
-(`beamtalk_class_dispatch:apply_class_method_in_context/6`), so the stdlib
-`supervisionSpec` would otherwise record `bt@stdlib@supervisor` as the
-child's module and the spec's `actorClass` would not equal the class.
+(ADR 0135 §3): the receiver as the class object of the class it stands for
+now, so the spec's `actorClass` equals that class.
 """.
 -spec classObject(beamtalk_class_object:class_object()) -> beamtalk_class_object:class_object().
 classObject(Self) ->
-    beamtalk_class_registry:class_object_from_pid(beamtalk_class_object:pid(Self)).
-
-%% `{ClassName, Module}` of a class object passed to an FFI shim.
--spec class_identity(beamtalk_class_object:class_object()) -> {atom(), module()}.
-class_identity(Self) ->
-    ClassPid = beamtalk_class_object:pid(Self),
-    {
-        beamtalk_object_class_read:class_name_safe(ClassPid),
-        beamtalk_object_class:module_name_safe(ClassPid)
-    }.
+    beamtalk_class_object:new(beamtalk_class_object:current_name(Self)).
 
 %% `spawn` / `spawnWith:`: start an anonymous, unlinked top-level instance and
 %% run its `initialize` in the caller. Raises `#supervisor_start_failed` when
@@ -1042,13 +1029,11 @@ sup_dictionary_value(Pid, Key) ->
 Return the running supervisor instance, or nil if not started.
 
 Called from `class current` on Supervisor and DynamicSupervisor subclasses.
-Self is the class object {'$beamtalk_class', 'ClassName', ClassPid}.
+Self is the class object {'$beamtalk_class', 'ClassName'}.
 """.
 -spec current(beamtalk_class_object:class_object()) -> term() | nil.
 current(Self) ->
-    ClassPid = beamtalk_class_object:pid(Self),
-    ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
-    Module = beamtalk_object_class:module_name_safe(ClassPid),
+    {ClassName, Module} = beamtalk_refactor_support:current_name_and_module(Self),
     case whereis(Module) of
         undefined ->
             nil;
@@ -1410,7 +1395,7 @@ whichChild(Self, ClassArg) ->
     SupPid = element(4, Self),
     ClassName = element(2, Self),
     ChildModule = beamtalk_class_object:module(ClassArg),
-    ChildClassPid = beamtalk_class_object:pid(ClassArg),
+    ChildClass = beamtalk_class_object:current_name(ClassArg),
     with_live_supervisor(Self, 'which:', fun() ->
         case
             beamtalk_supervisor_children:children_for_module(
@@ -1420,7 +1405,6 @@ whichChild(Self, ClassArg) ->
             [] ->
                 {ok, nil};
             [{_Id, ChildPid, _, _}] when is_pid(ChildPid) ->
-                ChildClass = beamtalk_object_class_read:class_name_safe(ChildClassPid),
                 {ok, beamtalk_supervisor_announce:wrap_child(ChildClass, ChildModule, ChildPid)};
             [_NotRunning] ->
                 {ok, nil};

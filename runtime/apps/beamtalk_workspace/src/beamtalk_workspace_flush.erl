@@ -442,7 +442,7 @@ Flush only the Tier 1 ChangeEntries that match `Filter` (ADR 0082 Phase 2).
 
 `Filter` is one of:
 
-  - a Beamtalk class object (`{'$beamtalk_class', Name, Pid}`) — filter by the
+  - a Beamtalk class object (`{'$beamtalk_class', Name}`) — filter by the
     class's name
   - a class name atom (`'Counter'`) or binary (`<<"Counter">>`) — filter by name
   - a selector atom, including `'new-class'` — filter by entry kind/selector
@@ -635,10 +635,10 @@ unknown_kind_error(Unknowns) ->
 %% Pin down the supported shapes here so the rest of the pipeline can pattern
 %% match on a small closed set.
 -spec normalise_filter(term()) -> {ok, filter()} | {error, #beamtalk_error{}}.
-normalise_filter({?BT_CLASS_OBJECT_TAG, ClassName, _Pid}) ->
+normalise_filter(Class) when ?IS_CLASS_OBJECT(Class) ->
     %% `Counter` evaluated at the REPL is a class *object*; its class name is the
     %% entry's `class` field.
-    {ok, {class, atom_to_binary(ClassName, utf8)}};
+    {ok, {class, atom_to_binary(beamtalk_class_object:name(Class), utf8)}};
 normalise_filter(#beamtalk_object{}) ->
     {error,
         filter_error(

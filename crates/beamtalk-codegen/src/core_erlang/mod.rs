@@ -805,8 +805,8 @@ impl CoreErlangGenerator {
         ])
     }
 
-    /// Builds the `<ClassPid> when 'true' -> {'$beamtalk_class', 'Name',
-    /// ClassPid}` case clause shared by the registry-resolved branches of
+    /// Builds the `<ClassPid> when 'true' -> {'$beamtalk_class',
+    /// 'Name'}` case clause shared by the registry-resolved branches of
     /// [`Self::generate_class_reference`] above. The class object carries no
     /// module (ADR 0158 D2), so no `module_name_safe/1` lookup is needed.
     pub(in crate::core_erlang) fn class_object_from_registry_clause(
@@ -817,30 +817,25 @@ impl CoreErlangGenerator {
             "<",
             leaf::var(class_pid_var.to_string()),
             "> when 'true' -> ",
-            Self::class_object_tuple_doc(class_name, leaf::var(class_pid_var.to_string())),
+            Self::class_object_tuple_doc(class_name),
             " ",
         ]
     }
 
-    /// `{'$beamtalk_class', 'Name', ClassPid}`: the class object for
-    /// `class_name` (ADR 0158 D2), the shape `beamtalk_class_object` builds at
-    /// run time (tag, class name atom, pid; no module slot, no `" class"`
-    /// suffix). Every codegen site that builds a class object from a class
-    /// pid uses this, so the field order lives in one place: the class
+    /// `{'$beamtalk_class', 'Name'}`: the class object for `class_name`
+    /// (ADR 0158 D2, ADR 0167 §2), the shape `beamtalk_class_object` builds at
+    /// run time (tag and class name atom; no pid, no module slot, no `" class"`
+    /// suffix). Every codegen site that builds a class object uses this, so
+    /// the field order lives in one place: the class
     /// literal ([`Self::generate_class_reference`]), the typed `class` send
     /// (`generate_typed_class_of`) and the guarded class direct call
     /// (`guarded_class_direct_call_doc`).
-    pub(in crate::core_erlang) fn class_object_tuple_doc(
-        class_name: &str,
-        class_pid: Document<'static>,
-    ) -> Document<'static> {
+    pub(in crate::core_erlang) fn class_object_tuple_doc(class_name: &str) -> Document<'static> {
         docvec![
             "{",
             leaf::atom(sentinel_tags::CLASS_OBJECT),
             ", ",
             leaf::atom(class_name.to_string()),
-            ", ",
-            class_pid,
             "}",
         ]
     }

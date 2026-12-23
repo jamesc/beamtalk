@@ -732,8 +732,8 @@ stderr_text_formatter() ->
 
 -doc "Detect whether a non-atom target is a class reference or actor instance.".
 -spec detect_target_type(term()) -> {class, atom()} | {actor, pid(), atom()} | unknown.
-detect_target_type({?BT_CLASS_OBJECT_TAG, ClassName, _Pid}) ->
-    {class, ClassName};
+detect_target_type(Class) when ?IS_CLASS_OBJECT(Class) ->
+    {class, beamtalk_class_object:name(Class)};
 detect_target_type(#beamtalk_object{class = ClassName, pid = Pid}) ->
     %% Actor instance — has a PID and a plain class name
     {actor, Pid, ClassName};

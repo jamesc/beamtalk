@@ -1288,7 +1288,7 @@ source_file_unreadable_is_conflict(#{proj_dir := ProjDir}) ->
         ?_assertEqual(<<"source_file_unreadable">>, maps:get(reason, hd(Conflicts)))
     ].
 
-%% Filter by a class *object* (`{?BT_CLASS_OBJECT_TAG, 'Counter', _}`):
+%% Filter by a class *object* (`{?BT_CLASS_OBJECT_TAG, 'Counter'}`):
 %% normalise_filter reads the class name from the tuple and matches the entry's
 %% class.
 filter_by_class_object(#{proj_dir := ProjDir}) ->
@@ -1310,7 +1310,7 @@ filter_by_class_object(#{proj_dir := ProjDir}) ->
             <<"Widget">>, <<"render">>, <<"render => 'x'\n">>, B2, list_to_binary(File2), S2, E2
         )
     ),
-    ClassObj = beamtalk_class_object:new('Counter', self()),
+    ClassObj = beamtalk_class_object:new('Counter'),
     {ok, Summary} = beamtalk_workspace_flush:flush(ClassObj),
     [
         ?_assertEqual(1, maps:get(flushed, Summary)),

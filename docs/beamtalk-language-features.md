@@ -763,7 +763,7 @@ Integer liveName        // => #Integer
 Integer class liveName  // => #Integer
 ```
 
-Class objects order by name (BT-6521). `<`, `<=`, `>` and `>=` on a class or metaclass compare `name`, so `Beamtalk allClasses sort` answers the classes in name order. A metaclass sorts by its own name (`Integer class`), just after its class. For live classes the operators agree with `==` and `hash`: two class objects have equal names only when they are the same class (a stale object kept across removal and redefinition keeps its old name). `sort`, `max` and `min` on elements that do not understand their ordering selector (`<` for `sort` and `min`, `>` for `max`) raise `does_not_understand` with a hint that names the operation and the fix: use `sort:` with a comparison block.
+Class objects order by name (BT-6521). `<`, `<=`, `>` and `>=` on a class or metaclass compare `name`, so `Beamtalk allClasses sort` answers the classes in name order. A metaclass sorts by its own name (`Integer class`), just after its class. For live classes the operators agree with `==` and `hash`: two class objects have equal names only when they are the same class. `sort`, `max` and `min` on elements that do not understand their ordering selector (`<` for `sort` and `min`, `>` for `max`) raise `does_not_understand` with a hint that names the operation and the fix: use `sort:` with a comparison block.
 
 ```beamtalk
 Integer < String          // => true
@@ -6816,18 +6816,18 @@ holds the name. A read already under way when the class is removed answers `[]` 
 `nil` (`Counter class superclass` answers `Class`, as for a root class); a message sent after
 the removal is covered below. A reflection read may restart a class that crashed.
 `shapeVersion` needs the class itself and raises `class_not_found` when none holds the name.
-While a class holds the name, no read or edit goes through the pid the object holds. The
-exceptions are `liveName`, which answers `nil` once the class behind the object's process is
-removed (BT-6291), and the `isKindOf:` cache, which only checks that the pids it was computed
-from are alive.
+A class object holds its name and nothing else ([ADR 0167](ADR/0167-remove-the-per-class-process.md) §2),
+so an object kept from before a reload, a crash or a removal and redefinition is `==` to a
+fresh one and has the same `hash`.
 
 A message sent through a class object after its class has been removed (one held in a
 variable, or in a list from an earlier `allSubclasses`) raises `class_not_found` naming the
 class, or reaches the new class once the name is defined again; `liveName` answers `nil`.
 
-**A class object follows a rename** (BT-6479). A class object kept across `renameTo:`
-keeps working: `name` answers the new name and the edits act on the renamed class. The
-name is resolved in this order:
+**A class object follows a rename** (BT-6479, BT-6712). A class object kept across `renameTo:`
+keeps working: `name` answers the new name, a message (also `new`) is answered by the renamed
+class, and the edits act on it. The name is resolved in this order, the same for a read, an
+edit and a message:
 
 1. a class holds the name the object holds: that class. A different class defined under
    the old name after the rename wins here, since a class object stands for its name;
@@ -6838,6 +6838,11 @@ name is resolved in this order:
    A class object whose class was renamed and then killed while it had no module (a
    `ClassBuilder` class) reads the same way: the kill removes the class and the rename
    record that led to it (BT-6559).
+
+Equality does not follow the rename. After `Foo renameTo: #Bar`, a `Foo` kept from before is not
+`==` to `Bar`, although both answer the same messages with the same results; compare
+`held name == Bar name` to ask whether they are the same class now. When a new class `Foo` is
+defined later, the kept `Foo` stands for that class and is `==` to it.
 
 A subclass that is defined while its superclass is being renamed becomes a subclass of the renamed class.
 
@@ -9011,7 +9016,7 @@ argument and result is walked and classified:
 |----------------|---------------------|
 | Numbers, Strings, Symbols, `Value` subclasses, `Node` | Copied, `Value` instances enveloped (version-tagged, ADR 0123/0125) |
 | Actors, `Pid` | Allowed — pids are node-qualified natively; a registered-name reference is rewritten to carry its origin node |
-| A class object (e.g. `Counter`) | Rewritten to a by-name reference, resolved against the **receiving** node's own class registry — a class object never crosses as a remote process reference. One that skips the wire (an FFI or `rpc`/`erpc` result, a raw Erlang message) is resolved the same way: at the FFI boundary (the result itself, or an `{ok, _}` payload), or, nested deeper, when it is sent a message (BT-5274); until then a nested one is not `==` to this node's class. A class not registered on the receiving node raises `class_not_found` |
+| A class object (e.g. `Counter`) | Rewritten to a by-name reference, resolved against the **receiving** node's own class registry — a class object never crosses as a remote process reference. One that skips the wire (an FFI or `rpc`/`erpc` result, a raw Erlang message) is its name too, so it is `==` to this node's class of that name and a message to it runs here; if this node has no such class, the message raises `class_not_found` (ADR 0167). From a peer on an earlier release, an object nested deeper than the result itself or an `{ok, _}` payload is not `==` to this node's class, but messages work. Decoding a wire reference to a class not registered on the receiving node raises `class_not_found` |
 | A metaclass object (e.g. `Counter class`) | Rewritten to a by-name metaclass reference (`{'$beamtalk_metaclass_ref', Name}`) and resolved to the **receiving** node's own metaclass of that name, exactly as a class object is (BT-5939); the same holds for one that skips the wire. A class not registered on the receiving node raises `class_not_found`. Nodes from before BT-5939 are not supported: they cannot exchange class or metaclass objects with this release (ADR 0158 D2 amendment) |
 | Blocks (closures) | Allowed, like Erlang funs — see the caveat below |
 | `IoDevice`, `ZlibStream` (`handleScope: #process`) | **Rejected** at encode time: `kind = not_serialisable` |

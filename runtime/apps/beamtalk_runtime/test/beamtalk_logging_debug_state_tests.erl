@@ -46,7 +46,7 @@ table_names_heir() ->
 
 disable_all_after_enabling_process_exits() ->
     beamtalk_logging_config:disableAllDebug(),
-    ClassRef = {?BT_CLASS_OBJECT_TAG, 'Bt5022Class', self()},
+    ClassRef = {?BT_CLASS_OBJECT_TAG, 'Bt5022Class'},
     %% A short-lived process (like a REPL eval) enables debug, then exits.
     nil = beamtalk_test_proc:in_fresh_process(fun() ->
         beamtalk_logging_config:enableDebug(ClassRef)
@@ -132,7 +132,7 @@ n_actors_one_filter_no_atoms() ->
 filters_are_external_funs() ->
     beamtalk_logging_config:disableAllDebug(),
     Pid = beamtalk_test_proc:spawn_idle(),
-    ClassRef = {?BT_CLASS_OBJECT_TAG, 'Bt5022Class', self()},
+    ClassRef = {?BT_CLASS_OBJECT_TAG, 'Bt5022Class'},
     nil = beamtalk_logging_config:enableDebug(actor_ref(Pid)),
     nil = beamtalk_logging_config:enableDebug(ClassRef),
     nil = beamtalk_logging_config:enableDebug(runtime),

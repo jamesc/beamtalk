@@ -91,9 +91,7 @@ of one class share ONE `persistent_term` key, the atom `'<Tag> static calls'`
 call site reads that key once and matches its own literal in the map (a BEAM
 map-match instruction, not a call), so the hit path is still one
 `persistent_term` read. A target's value is the class reference the callee
-receives as `ClassSelf`:
-`#beamtalk_object{class = Tag, class_mod = ClassModule, pid = Pid}` (the class's
-own module, which is `Module` unless the method is inherited), served from the
+receives as `ClassSelf`, `{'$beamtalk_class', Name}` (ADR 0167 §2), served from the
 literal area without a copy. The tag is part of the key because the module is
 not unique to a class over time: after `renameTo:` (same module, same process)
 or when a removed class's module name is reused, a call site still naming the
@@ -109,7 +107,7 @@ the reference another class installed. While a target is in its class's map:
   ADR 0084 runtime fun for the selector, whose writes erase this class's keys
   through `invalidate/1`'s descendant erase;
 - `erlang:function_exported(Module, FunName, Arity)` holds;
-- `Pid` is the class's live registered process.
+- the class has a live registered process.
 
 BT-4270: a class-literal send of a caller-safe signal primitive (`Error
 signal: m`) is keyed `{caller_safe_raise, Primitive, Module, FunName, Tag}`,
@@ -145,7 +143,7 @@ in the caller (ADR 0142 rule 3, the BT-4099 constructor fast path) is keyed
 takes no `ClassSelf`, so the stored class reference is only the "installed"
 witness. `new` is process-bound, so `in_caller_owner/2` never names it;
 instead the key needs the dynamic `new` path's own answer,
-`beamtalk_class_dispatch:lookup_direct_constructor(Pid, new, [])`, to be
+`beamtalk_class_dispatch:lookup_direct_constructor(ClassName, new, [])`, to be
 `{ok, Module}` (the class's baked `direct_constructors` lists `new`, it has no
 runtime fun, `direct_call_ok/2` holds and `Module` exports `new/0`), so the
 static and dynamic paths ask one question. A change to the baked set erases the
@@ -155,18 +153,14 @@ then answered by the fallback, which runs it in the class's constructor owner
 (`beamtalk_class_constructor`).
 
 BT-4756: a class literal (`x := Point`) is keyed `{class_ref, Tag}` in the same
-per-class map; its value is the class object `{beamtalk_object, Tag, Module,
-Pid}` the literal built before (the live registered pid and the module the
-published row names). The call site reads the map once and, on a miss, calls
-`class_ref/1`, which builds the object and installs it under the tag lock only
-while the pid is registered and alive and the row still names `Module`. It
-shares the per-tag index and every eraser above (a metadata write or reload, an
-ancestor's write, the class monitor's `'DOWN'`, row removal), so a reload that
-moves the class to another module is seen on the next literal. A restart is
-seen only once the monitor's `'DOWN'` has erased the key: between the class
-process dying and that `'DOWN'` the cached object still names the dead pid (the
-same window as the direct-call keys above). An unregistered class installs
-nothing: negative verdicts are not cached.
+per-class map; its value is the class object `{'$beamtalk_class', Name}`. The
+call site reads the map once and, on a miss, calls `class_ref/1`, which builds
+the object and installs it under the tag lock only while the class is
+registered, alive and published. It shares the per-tag index and every eraser
+above (a metadata write or reload, an ancestor's write, the class monitor's
+`'DOWN'`, row removal), so the literal of a removed class raises
+`class_not_found`. An unregistered class installs nothing: negative verdicts
+are not cached.
 
 `static_call_target/4` (the call site's miss path) derives all four and, under
 the class's tag lock, records the tag in the per-tag index
@@ -180,11 +174,10 @@ derived key another path erased), so every target is gone wherever the
 dynamic answer could change. Targets are never erased one at a time: any
 write that could change one class's answer erases the whole map, and the next
 send of each call site re-installs its own target. The class monitor's `'DOWN'` handler calls
-`invalidate/1` too, so a dead pid is not served once the monitor has seen the
-death. Between the death and that `'DOWN'`, a direct call may still receive the
-dead pid in `ClassSelf`: the same window as a `whereis` that answers just
-before the process dies, and harmless to a method that by construction needs
-no class process.
+`invalidate/1` too, so a dead class is not served once the monitor has seen the
+death. Between the death and that `'DOWN'`, a direct call may still run: the
+same window as a `whereis` that answers just before the process dies, and
+harmless to a method that by construction needs no class process.
 
 Reload has no `undef` window. A compiled module's `-on_load` hook registers
 the class synchronously (`register_class/0` ->
@@ -412,8 +405,7 @@ Erase every class's derived key and static call keys, each under its tag lock
 (BT-4316). Called by a (re)starting `beamtalk_class_monitor`: a class killed
 while the monitor was down sends it no `'DOWN'`, so the per-class
 `invalidate/1` that would erase its static call keys never runs, and those
-keys would keep serving the dead pid as `ClassSelf` after lazy recovery
-restarts the class. A fresh monitor is rare, so erasing all keys is cheap; the
+keys would keep answering for a class that is gone. A fresh monitor is rare, so erasing all keys is cheap; the
 next send of each call site re-installs from the live class. Must never be
 called from inside `with_tag_lock/2`.
 """.
@@ -685,7 +677,7 @@ static_call_target(Key, ClassName, Selector, Arity) ->
     case static_call_ref(Key, ClassName, Selector, Arity) of
         false ->
             false;
-        {?BT_CLASS_OBJECT_TAG, _, _} ->
+        _Ref ->
             with_install_lock(
                 Tag,
                 fun() ->
@@ -695,7 +687,7 @@ static_call_target(Key, ClassName, Selector, Arity) ->
                     of
                         false ->
                             false;
-                        {?BT_CLASS_OBJECT_TAG, _, _} = Ref ->
+                        Ref ->
                             install_static_call_locked(Tag, Key, Ref)
                     end
                 end,
@@ -710,17 +702,12 @@ raises `class_not_found`). The hit path is the call site's own read of the
 class's static call map for `{class_ref, Tag}`, so a
 literal costs one `persistent_term` read once warm.
 
-The answer is always what the literal compiled to before BT-4756: the live
-registered pid from `whereis` and the module `module_name_safe/1` reads, in a
-class object of the class's tag. When that answer is certified, it is also
-installed in the class's map: under the class's tag lock, the pid must still be
-the registered, alive one and the published metadata row must still name the
-module. Every eraser of the map (a metadata write or reload, the class
-monitor's `'DOWN'`, row removal) takes the same lock, so an install that read
-before a reload is removed by its erase, and one after it reads the new row.
-The module lookup runs before the lock (it may be a `gen_server:call` for an
-unpublished class, which must never run under the lock), and an answer the
-row does not certify is returned uncached. Nothing is installed for an
+When the answer is certified, it is also installed in the class's map: under
+the class's tag lock, the process seen must still be the registered, alive one
+and the class must have a published row. Every eraser of the map (a metadata
+write or reload, the class monitor's `'DOWN'`, row removal) takes the same
+lock, so an install that read before a removal is removed by its erase. An
+answer that is not certified is returned uncached. Nothing is installed for an
 unregistered class: negative verdicts are never cached (ADR 0142 §2).
 Never called from inside `with_tag_lock/2`.
 """.
@@ -729,12 +716,11 @@ class_ref(ClassName) ->
     case beamtalk_class_registry:whereis_class(ClassName) of
         Pid when is_pid(Pid) ->
             Tag = beamtalk_class_registry:class_object_tag(ClassName),
-            Module = beamtalk_object_class:module_name_safe(Pid),
-            Ref = beamtalk_class_object:new(ClassName, Pid),
+            Ref = beamtalk_class_object:new(ClassName),
             with_install_lock(
                 Tag,
                 fun() ->
-                    case class_ref_certified(ClassName, Pid, Module) of
+                    case class_ref_certified(ClassName, Pid) of
                         true -> _ = install_static_call_locked(Tag, {class_ref, Tag}, Ref);
                         false -> ok
                     end
@@ -746,20 +732,17 @@ class_ref(ClassName) ->
             undefined
     end.
 
-%% Whether the class object just built is still the one a fresh lookup would
-%% build: `Pid` is the registered, live process and the published row names
-%% `Module`. Reads ETS and the registry only (it runs under the tag lock).
--spec class_ref_certified(atom(), pid(), module()) -> boolean().
-class_ref_certified(ClassName, Pid, Module) ->
+%% Whether the class just looked up still exists: `Pid` is its registered, live
+%% process and it has a published row. Reads ETS and the registry only (it runs under the tag lock).
+-spec class_ref_certified(atom(), pid()) -> boolean().
+class_ref_certified(ClassName, Pid) ->
     beamtalk_class_registry:whereis_class(ClassName) =:= Pid andalso
         is_process_alive(Pid) andalso
-        beamtalk_class_metadata:lookup_module(ClassName) =:= {ok, Module}.
+        beamtalk_class_metadata:lookup_module(ClassName) =/= not_found.
 
 %% Add `Key => Ref` to the class's per-class static call map (BT-4442), under
-%% the tag lock. A target already present with this very reference is never
-%% rewritten (a rewrite would cost a `persistent_term` update for nothing); one
-%% holding another reference (a pid the class monitor has not yet erased after
-%% a restart) is replaced by the one just validated.
+%% the tag lock. A target already present is never rewritten (a rewrite would
+%% cost a `persistent_term` update for nothing).
 %% The per-tag index records the tag first, so a map is never installed
 %% without the row that lets `erase_all_static_call_keys/0` find it.
 -spec install_static_call_locked(
@@ -786,8 +769,7 @@ install_static_call_locked(Tag, Key, Ref) ->
 %% path runs a shadowed class's funs too, so "not shadowed" is checked here,
 %% for the static key only, and `runs_compiled_function/3` asks the fun store
 %% for the receiving class as for an ancestor. The reference is the
-%% `ClassSelf` that path builds (`class_send_plain/3`): this class's tag, its
-%% own module and its pid. Under the tag lock it takes no lock itself: the
+%% `ClassSelf` that path builds: this class's object. Under the tag lock it takes no lock itself: the
 %% caller installed the derived flag first, so `direct_call_ok/2` answers from
 %% it, and `in_caller_owner/2` reads readiness only (BT-5267).
 -spec static_call_ref(static_call_key(), atom(), atom(), arity()) ->
@@ -801,9 +783,9 @@ static_call_ref({Module, new, _Tag}, ClassName, new, 0) ->
     Pid = beamtalk_class_registry:whereis_class(ClassName),
     case
         is_pid(Pid) andalso is_process_alive(Pid) andalso
-            beamtalk_class_dispatch:lookup_direct_constructor(Pid, new, [])
+            beamtalk_class_dispatch:lookup_direct_constructor(ClassName, new, [])
     of
-        {ok, Module} -> beamtalk_class_object:new(ClassName, Pid);
+        {ok, Module} -> beamtalk_class_object:new(ClassName);
         _ -> false
     end;
 static_call_ref(Key, ClassName, Selector, Arity) ->
@@ -811,7 +793,7 @@ static_call_ref(Key, ClassName, Selector, Arity) ->
     Pid = beamtalk_class_registry:whereis_class(ClassName),
     case
         is_pid(Pid) andalso direct_call_ok(Tag, ClassName) andalso
-            beamtalk_class_dispatch:in_caller_owner(Pid, Selector)
+            beamtalk_class_dispatch:in_caller_owner(ClassName, Selector)
     of
         {owner, ClassName, Tag, _ClassModule, DefiningClass, Module, FunName} ->
             case
@@ -819,7 +801,7 @@ static_call_ref(Key, ClassName, Selector, Arity) ->
                     erlang:function_exported(Module, FunName, Arity) andalso
                     key_body_holds(Key, ClassName, DefiningClass, Selector)
             of
-                true -> beamtalk_class_object:new(ClassName, Pid);
+                true -> beamtalk_class_object:new(ClassName);
                 false -> false
             end;
         _ ->

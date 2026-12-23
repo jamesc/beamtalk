@@ -100,16 +100,20 @@ recovery_test_() ->
         {"(a) Beamtalk classNamed: answers the class, not nil", fun() ->
             Name = ?NAME('ClassNamed'),
             _ = crashed_class(Name),
-            ?assertMatch(
-                {_, Name, Pid} when is_pid(Pid),
+            ?assertEqual(
+                beamtalk_class_object:new(Name),
                 beamtalk_stdlib:dispatch('classNamed:', [Name], undefined)
-            )
+            ),
+            ?assert(is_pid(beamtalk_class_registry:whereis_class(Name)))
         end},
         {"(a) resolve_class_object answers a live class object", fun() ->
             Name = ?NAME('Resolve'),
             _ = crashed_class(Name),
-            {_, Name, Pid} = beamtalk_class_registry:resolve_class_object(Name),
-            ?assert(is_process_alive(Pid))
+            ?assertEqual(
+                beamtalk_class_object:new(Name),
+                beamtalk_class_registry:resolve_class_object(Name)
+            ),
+            ?assert(is_process_alive(beamtalk_class_registry:whereis_class(Name)))
         end},
         {"(b) a send through a held pid recovers and succeeds", fun() ->
             Name = ?NAME('Held'),
@@ -744,7 +748,7 @@ restart_limit_test_() ->
                 undefined,
                 <<"restart limit">>,
                 beamtalk_class_refactor:classRenameTo(
-                    {?BT_CLASS_OBJECT_TAG, Old, OldPid}, New, {<<"test">>, human}
+                    {?BT_CLASS_OBJECT_TAG, Old}, New, {<<"test">>, human}
                 )
             ),
             ?assert(is_process_alive(OldPid))

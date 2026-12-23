@@ -30,11 +30,11 @@ pub const WIRE: &str = "$beamtalk_wire";
 /// Key of the class tag in every value-type map and actor state map
 /// (`'$beamtalk_class' => 'Counter'`).
 pub const CLASS_TAG: &str = "$beamtalk_class";
-/// First element of a class object, `{'$beamtalk_class', Name, Pid}`
+/// First element of a class object, `{'$beamtalk_class', Name}`
 /// (ADR 0158 D2). The same atom as [`CLASS_TAG`]: it is a tuple tag here and a
 /// map key there, and the two never share a position.
 pub const CLASS_OBJECT: &str = "$beamtalk_class";
-/// First element of a metaclass object, `{'$beamtalk_metaclass', Name, Pid}`
+/// First element of a metaclass object, `{'$beamtalk_metaclass', Name}`
 /// (ADR 0158 D2).
 pub const METACLASS_OBJECT: &str = "$beamtalk_metaclass";
 /// Wire term a class object is rewritten to, `{'$beamtalk_class_ref', Name}`
@@ -88,7 +88,7 @@ pub fn erlang_header() -> String {
          %% Class tag key of every value-type map and actor state map.\n\
          -define(BT_CLASS_TAG_KEY, '{CLASS_TAG}').\n\
          \n\
-         %% First element of a class object, `{{BT_CLASS_OBJECT_TAG, Name, Pid}}`.\n\
+         %% First element of a class object, `{{BT_CLASS_OBJECT_TAG, Name}}`.\n\
          -define(BT_CLASS_OBJECT_TAG, '{CLASS_OBJECT}').\n\
          \n\
          %% First element of a metaclass object.\n\

@@ -1548,8 +1548,8 @@ class name: `MyAnnouncer new class` is `MyAnnouncer`.
     %% `Announcer`'s own compiled `new/0` has no receiver to pass
     %% (`class_new('undefined')`), and is only ever `Announcer new`.
     #{?BT_CLASS_TAG_KEY => 'Announcer', ref => make_ref()};
-'newAnnouncer'({?BT_CLASS_OBJECT_TAG, ClassName, _ClassPid}) ->
-    #{?BT_CLASS_TAG_KEY => ClassName, ref => make_ref()}.
+'newAnnouncer'(ClassSelf) when ?IS_CLASS_OBJECT(ClassSelf) ->
+    #{?BT_CLASS_TAG_KEY => beamtalk_class_object:name(ClassSelf), ref => make_ref()}.
 
 -doc """
 Return the singleton SystemAnnouncer handle. The system bus uses the atom
@@ -2206,14 +2206,14 @@ ensure_started() ->
 -doc """
 Extract the class name atom from a class reference. A class reference may be:
 - An atom (the class name directly, e.g. from Erlang code or a resolved literal)
-- A class object `{'$beamtalk_class', ClassName, Pid}` (a live class object)
+- A class object `{'$beamtalk_class', ClassName}`
 - A map with `$beamtalk_class` (a tagged map class representation)
 """.
 -spec class_name(term()) -> atom().
 class_name(Class) when is_atom(Class) ->
     Class;
-class_name({?BT_CLASS_OBJECT_TAG, Name, _Pid}) when is_atom(Name) ->
-    Name;
+class_name(Class) when ?IS_CLASS_OBJECT(Class) ->
+    beamtalk_class_object:name(Class);
 class_name(#{?BT_CLASS_TAG_KEY := Class}) when is_atom(Class) ->
     Class;
 class_name(_) ->
@@ -2230,7 +2230,7 @@ class_object(nil) ->
 class_object(ClassName) when is_atom(ClassName) ->
     case beamtalk_class_registry:ensure_class(ClassName) of
         undefined -> nil;
-        Pid when is_pid(Pid) -> beamtalk_class_registry:class_object_from_pid(Pid)
+        Pid when is_pid(Pid) -> beamtalk_class_object:new(ClassName)
     end;
 class_object(_) ->
     nil.
