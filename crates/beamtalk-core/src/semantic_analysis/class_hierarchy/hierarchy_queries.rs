@@ -718,7 +718,7 @@ impl ClassHierarchy {
     ///
     /// A class that defines `class new => <body>` (and no instance-side
     /// `new`) compiles a `new/0` that delegates to the body
-    /// (`generate_delegating_new` in codegen: `class_new('undefined')`), and
+    /// (`generate_delegating_new` in codegen: `class_new(ClassSelf)`), and
     /// the class process's `{new, []}` handler only ever calls that `new/0`.
     /// Codegen bakes the verdict into `direct_constructors` and every direct
     /// `new` is guarded at run time (BT-4409,
