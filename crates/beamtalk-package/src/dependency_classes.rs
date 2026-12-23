@@ -119,6 +119,9 @@ pub struct DependencyScan {
     /// Whether the manifest declares `[dependencies]` — see
     /// [`resolve_dependency_class_infos`].
     pub has_package_dependencies: bool,
+    /// Whether some dependency is not on disk (or a manifest could not be
+    /// read), so the classes below are not all of them.
+    pub missing_dependencies: bool,
     /// Every class defined in a dependency whose checkout is on disk.
     pub class_infos: Vec<ClassInfo>,
     /// Every provision-bearing protocol AST from those dependencies.
@@ -269,10 +272,12 @@ pub fn dependency_layout(project_root: &Utf8Path) -> DependencyLayout {
 pub fn resolve_dependency_class_infos_with_sources(project_root: &Utf8Path) -> DependencyScan {
     let layout = dependency_layout(project_root);
     let has_package_dependencies = layout.has_package_dependencies;
+    let mut missing_dependencies = !layout.all_found;
     let mut protocol_sources = beamtalk_core::semantic_analysis::ProtocolSourceMap::new();
     let Some(root_name) = layout.package_name else {
         return DependencyScan {
             has_package_dependencies,
+            missing_dependencies,
             protocol_sources,
             ..DependencyScan::default()
         };
@@ -286,7 +291,9 @@ pub fn resolve_dependency_class_infos_with_sources(project_root: &Utf8Path) -> D
     // The transitive walk over whatever checkouts are on disk — no network
     // I/O — shared with the LSP (BT-4611, BT-4777).
     for dep in layout.found {
-        if let Some(scan) = scan_dep(&dep.root, &dep.name) {
+        let scan = scan_dep(&dep.root, &dep.name);
+        missing_dependencies |= scan.as_ref().is_none_or(|scan| !scan.all_read);
+        if let Some(scan) = scan {
             scanned.push(DiscoveredDep {
                 name: dep.name,
                 dependencies: dep.dependencies,
@@ -341,6 +348,7 @@ pub fn resolve_dependency_class_infos_with_sources(project_root: &Utf8Path) -> D
 
     DependencyScan {
         has_package_dependencies,
+        missing_dependencies,
         class_infos,
         protocol_defs,
         protocol_sources,
@@ -353,6 +361,7 @@ pub fn resolve_dependency_class_infos_with_sources(project_root: &Utf8Path) -> D
 impl From<DependencyScan> for crate::lint_pipeline::DependencyMetadata {
     fn from(scan: DependencyScan) -> Self {
         Self {
+            missing_dependencies: scan.missing_dependencies,
             class_infos: scan.class_infos,
             protocol_infos: scan.protocol_infos,
             protocol_defs: scan.protocol_defs,

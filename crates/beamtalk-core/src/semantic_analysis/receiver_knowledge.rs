@@ -42,7 +42,9 @@ pub enum KnowledgeScope {
     ModuleOnly,
     /// The orchestrator walked the entire project: every project file's
     /// classes are present in the hierarchy (protocols ride the same channel as
-    /// they land).
+    /// they land), and so are the dependencies'. A name none of them declares
+    /// is unknown, even when the project has no other class, so claim this
+    /// only for a file that belongs to the project walked.
     ProjectComplete,
 }
 

@@ -88,7 +88,9 @@ is benign; a genuine I/O failure is surfaced.**
   `epipe` and the caller sees the io server gone), so `terminated` / `ebadf` /
   `epipe` are all treated as closed-device and drop — `prog | head -1` exits 0,
   the conventional Unix behaviour. A *genuine* data error (e.g. `badarg`) raises
-  `#beamtalk_error{kind = io_error}`.
+  `#beamtalk_error{kind = io_error}`. On Windows every write stderr refuses
+  drops, a full disk too: the reason is only a message text there
+  (`stderr_write_failure/2`).
 
 ## REPL caveat
 
@@ -109,7 +111,7 @@ byte above 0x7F is not written unchanged; it is a `beamtalk run` / script featur
 
 -ifdef(TEST).
 %% Expose pure internal helpers for EUnit testing.
--export([closed_device/1, to_binary/1]).
+-export([closed_device/1, to_binary/1, stderr_write_failure/2]).
 -endif.
 
 %% Characters per `io:get_chars/3` request in `readAll`. One request per
@@ -263,6 +265,8 @@ server under the name: `terminated`.
 -spec write_failure(atom(), term(), list()) -> term().
 write_failure(Device, badarg, [{_Module, _Function, _Args, Info} | _]) ->
     case proplists:get_value(error_info, Info) of
+        #{cause := {device, DeviceReason}} when Device =:= standard_error ->
+            stderr_write_failure(os:type(), DeviceReason);
         #{cause := {device, DeviceReason}} ->
             DeviceReason;
         _ ->
@@ -273,6 +277,23 @@ write_failure(Device, badarg, [{_Module, _Function, _Args, Info} | _]) ->
             end
     end;
 write_failure(_Device, Reason, _Stacktrace) ->
+    Reason.
+
+-doc """
+What `standard_error` answered for a write, as a reason `closed_device/1` knows.
+
+On Unix the reason of a write the descriptor refused is a POSIX name. On
+Windows it is the system's message text as an atom (`'The pipe is being
+closed.\\r\\n'`), in the language of the system, so a hung-up reader cannot be
+told from another refusal such as a full disk (BT-7003). The server stops
+after every refused write, so on Windows each one counts as `terminated`,
+which is what stdout reports for them on every system. `put_chars` is the
+one atom that is not about the descriptor: the text could not be encoded.
+""".
+-spec stderr_write_failure({atom(), atom()}, term()) -> term().
+stderr_write_failure({win32, _}, Reason) when is_atom(Reason), Reason =/= put_chars ->
+    terminated;
+stderr_write_failure(_OsType, Reason) ->
     Reason.
 
 -doc """

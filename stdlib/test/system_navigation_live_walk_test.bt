@@ -170,8 +170,8 @@ TestCase subclass: SystemNavigationLiveWalkTest
     )
     grouped := SelectorAudit
       groupIndexedSends: rows
-      excluding: Set new
-      dnuScopes: Set new
+      excluding: Dictionary new
+      dnuScopes: Dictionary new
       into: Dictionary new
     sites := grouped at: #bt4111Sent
     self assert: sites size equals: 1
