@@ -1,0 +1,62 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// The queries build their answer one record at a time, so adding a record must
+// cost the same however many are already there, or a query costs the square of
+// its answer (BT-7012). Counted in reductions, the VM's measure of work done by
+// this process, not in time.
+
+TestCase subclass: SystemNavigationListBuildingTest
+
+  testIndexedSelectors =>
+    rows := (1 to: 2000) asList collect: [:n | #{#selector => #foo}]
+    self assertCostDoesNotGrow: [:result |
+      SystemNavigation indexedSelectorsFrom: rows into: result
+    ]
+
+  testIndexedSiteRecords =>
+    rows := (1 to: 2000) asList collect: [:n |
+      #{#owner => #Integer, #class_side => false, #method => #squared, #line => n}
+    ]
+    self assertCostDoesNotGrow: [:result |
+      SystemNavigation indexedSiteRecordsFrom: rows into: result
+    ]
+
+  testUnusedSelectorRecords =>
+    selectors := (1 to: 2000) asList collect: [:n | #squared]
+    self assertCostDoesNotGrow: [:result |
+      selectors inject: result into: [:acc :sel |
+        SelectorAudit
+          recordUnused: sel
+          scope: Integer
+          owner: Integer
+          isTestCase: false
+          sent: #{}
+          excluded: #{}
+          into: acc
+      ]
+    ]
+
+  /// The queries answer in the order of the index rows.
+  testSendersAreInIndexOrder =>
+    rows := (XrefIndex sendersOf: #squared) collect: [:row | row at: #line]
+    found := (SystemNavigation sendersOf: #squared) collect: [:site | site at: #line]
+    self assert: found equals: rows
+
+  /// Assert that `add`, which appends 2000 records, does not copy the result it
+  /// appends to: copying 100000 elements for each would cost millions of
+  /// reductions. The allowance covers the garbage collections that a large
+  /// heap costs either way, which are well under it.
+  assertCostDoesNotGrow: add :: Block(List, List) =>
+    long := (1 to: 100000) asList
+    short := self reductionsOf: add on: List new
+    cost := self reductionsOf: add on: long
+    self assert: cost - short < 2000000
+
+  reductionsOf: add :: Block(List, List) on: result :: List =>
+    before := self reductions
+    add value: result
+    self reductions - before
+
+  reductions =>
+    ((Erlang erlang) process_info: (Erlang erlang) self with: #reductions) at: 2

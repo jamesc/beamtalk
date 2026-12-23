@@ -49,12 +49,12 @@ sealed typed Object subclass: SystemNavigation
   /// SystemNavigation classesNamed: #(#Integer, #NoSuchClass)  // => #(Integer)
   /// ```
   class classesNamed: names :: List(Symbol) -> List(Behaviour) =>
-    names
+    (names
       inject: List new
       into: [:acc :sym |
         cls := Beamtalk classNamed: sym
-        cls isNil ifTrue: [acc] ifFalse: [acc add: cls]
-      ]
+        cls isNil ifTrue: [acc] ifFalse: [acc addFirst: cls]
+      ]) reversed
 
   /// Fold `aBlock` over the classes of `aScope`, skipping any class that has
   /// been removed from the system.
@@ -95,10 +95,10 @@ sealed typed Object subclass: SystemNavigation
   /// ```
   class liveClassesIn: aScope :: List(Behaviour)
       select: aBlock :: Block(Behaviour, Boolean) -> List(Behaviour) =>
-    self
+    (self
       liveClassesIn: aScope
       inject: List new
-      into: [:acc :cls | (aBlock value: cls) ifTrue: [acc add: cls] ifFalse: [acc]]
+      into: [:acc :cls | (aBlock value: cls) ifTrue: [acc addFirst: cls] ifFalse: [acc]]) reversed
 
   /// Whether `aClass` (a class or metaclass) has been removed from the system.
   /// Reads the registry's metadata; sends nothing to the class.
@@ -312,12 +312,12 @@ sealed typed Object subclass: SystemNavigation
   /// after the xref partition was read) is dropped, so the result only ever
   /// holds classes, never a raw owner Symbol.
   class internal indexedImplementorsFrom: indexedRows :: List(Dictionary) -> List(Behaviour) =>
-    indexedRows
+    (indexedRows
       inject: List new
       into: [:acc :row |
         cls := self senderClassFor: (row at: #owner) classSide: (row at: #class_side)
-        cls isNil ifTrue: [acc] ifFalse: [acc add: cls]
-      ]
+        cls isNil ifTrue: [acc] ifFalse: [acc addFirst: cls]
+      ]) reversed
 
   // ===== Outgoing Calls (messagesSentBy:) =====
 
@@ -364,7 +364,7 @@ sealed typed Object subclass: SystemNavigation
     src := aMethod source
     src isNil ifTrue: [^List new]
     sends := MethodSourceScan allSendsIn: src
-    sends
+    (sends
       inject: List new
       into: [:acc :s |
         {sentSel, line, recv} := s
@@ -372,8 +372,10 @@ sealed typed Object subclass: SystemNavigation
         // `Erlang foo` chain is an Erlang call routed through the DNU bridge,
         // not a Beamtalk message send, so its "selectors" (module + function
         // names) must not appear in the outgoing-call list.
-        recv == #erlang_ffi ifTrue: [acc] ifFalse: [acc add: #{#selector => sentSel, #line => line}]
-      ]
+        recv == #erlang_ffi
+          ifTrue: [acc]
+          ifFalse: [acc addFirst: #{#selector => sentSel, #line => line}]
+      ]) reversed
 
   // ===== Senders Of (ADR 0087) & Site-Record Helpers =====
 
@@ -418,7 +420,7 @@ sealed typed Object subclass: SystemNavigation
       ifFalse: [self error: "SystemNavigation sendersOf: requires a Symbol argument"]
     // Plain index rows in ETS bag order; a row whose owner class was removed
     // since the read is dropped by the mapper (BT-4111).
-    self indexedSiteRecordsFrom: (XrefIndex sendersOf: aSelector) into: List new
+    (self indexedSiteRecordsFrom: (XrefIndex sendersOf: aSelector) into: List new) reversed
 
   /// Resolve an xref sender row's owning class (a class-name Symbol) and side
   /// flag to the class object the result record exposes as `#class`.
@@ -441,7 +443,7 @@ sealed typed Object subclass: SystemNavigation
 
   /// Map the xref index `bt_row()`s returned by `beamtalk_xref:sendersOf/1`
   /// or `referencesTo/1` onto `#{#class, #selector, #line}` result records,
-  /// appending to `result`.
+  /// prepending to `result` (newest first: the query reverses once).
   ///
   /// Each `row` is a Dictionary with atom keys `#owner` (class-name Symbol),
   /// `#class_side` (Boolean), `#method` (Symbol), and `#line` (positive
@@ -463,19 +465,19 @@ sealed typed Object subclass: SystemNavigation
         cls isNil
           ifTrue: [acc]
           ifFalse: [
-            acc add: #{#class => cls, #selector => (row at: #method), #line => (row at: #line)}
+            acc addFirst: #{#class => cls, #selector => (row at: #method), #line => (row at: #line)}
           ]
       ]
 
   /// Map the indexed `definedSelectors` rows to their `#selector` Symbols,
-  /// appending to `result`. Each row's `at: #selector` access is `Dynamic`, so
+  /// prepending to `result` (the caller sorts, so the order does not matter). Each row's `at: #selector` access is `Dynamic`, so
   /// the explicit `-> List(Symbol)` return anchors element-type inference for
   /// the `selectorsMatching:` fallback accumulator (mirrors
   /// `indexedSiteRecordsFrom:into:`), keeping `acc` strongly typed rather than
   /// `Dynamic` (BT-2302).
   class internal indexedSelectorsFrom: indexedRows :: List(Dictionary)
       into: result :: List(Symbol) -> List(Symbol) =>
-    indexedRows inject: result into: [:acc :row | acc add: (row at: #selector)]
+    indexedRows inject: result into: [:acc :row | acc addFirst: (row at: #selector)]
 
   /// The one per-class method walk shared by every `collect*For:in:into:` scan.
   /// Folds `aBlock` (`[:acc :method :methodSel | ...]`, answering the next
@@ -536,7 +538,7 @@ sealed typed Object subclass: SystemNavigation
       inject: List new
       into: [:acc :site |
         cls := site at: #announcementClass
-        (acc includes: cls) ifTrue: [acc] ifFalse: [acc add: cls]
+        (acc includes: cls) ifTrue: [acc] ifFalse: [acc addFirst: cls]
       ]
     // BT-4111: sort by the registry name, so an announcement class removed
     // since its site was found is dropped rather than raising on `name`.
@@ -580,10 +582,10 @@ sealed typed Object subclass: SystemNavigation
   class announcementSitesSentBy: aClass :: Behaviour -> List(Dictionary) =>
     self requireClassName: aClass selector: "announcementSitesSentBy:"
     instanceScan := self collectAnnounceSitesIn: aClass into: List new
-    self collectAnnounceSitesIn: aClass class into: instanceScan
+    (self collectAnnounceSitesIn: aClass class into: instanceScan) reversed
 
-  /// Append announcement emission sites found in any method of `aScope` (a class
-  /// or metaclass) to `result`. Returns the (possibly extended) result list.
+  /// Prepend the announcement emission sites found in any method of `aScope` (a
+  /// class or metaclass) to `result`, newest first: the query reverses once.
   ///
   /// Internal helper for `announcementSitesSentBy:`. Iterates `aScope methods`,
   /// fetches each method's source via `>>`, and asks the compiler for the
@@ -632,7 +634,7 @@ sealed typed Object subclass: SystemNavigation
         isAnnouncement := self isAnnouncementClass: cls
         isAnnouncement
           ifTrue: [
-            acc add: #{
+            acc addFirst: #{
               #class => aClass,
               #selector => methodSel,
               #line => line,
@@ -713,7 +715,7 @@ sealed typed Object subclass: SystemNavigation
     // `name` is a Symbol for both Class and Metaclass. The xref index is keyed
     // by the class-name atom, so the Symbol drives the index read directly.
     targetSymbol := self requireClassName: aClass selector: "referencesTo:"
-    self indexedSiteRecordsFrom: (XrefIndex referencesTo: targetSymbol) into: List new
+    (self indexedSiteRecordsFrom: (XrefIndex referencesTo: targetSymbol) into: List new) reversed
 
   // ===== Field Reader/Writer Queries =====
 
@@ -805,13 +807,15 @@ sealed typed Object subclass: SystemNavigation
       self error: "SystemNavigation " ++ selector ++ " " ++ aSym asString
         ++ " is not a field declared on " ++ aClass name asString
     ]
-    self
+    (self
       liveClassesIn: scopes
       inject: List new
-      into: [:acc :cls | self collectFieldAccessesFor: aSym in: cls readers: wantReaders into: acc]
+      into: [:acc :cls |
+        self collectFieldAccessesFor: aSym in: cls readers: wantReaders into: acc
+      ]) reversed
 
-  /// Append field access records found in any method of `aScope`
-  /// (a class or metaclass) to `result`. Returns the (possibly extended) list.
+  /// Prepend the field access records found in any method of `aScope` (a class
+  /// or metaclass) to `result`, newest first: the query reverses once.
   ///
   /// Internal helper for `collectFieldAccessesOf:in:readers:`. Iterates
   /// `aScope methods`, fetches each method's source via `>>`, and asks the
@@ -854,7 +858,9 @@ sealed typed Object subclass: SystemNavigation
       ifFalse: [MethodSourceScan findFieldWritersIn: methodSource field: aSym]
     lines
       inject: result
-      into: [:acc :line | acc add: #{#class => ownerClass, #selector => methodSel, #line => line}]
+      into: [:acc :line |
+        acc addFirst: #{#class => ownerClass, #selector => methodSel, #line => line}
+      ]
 
   // ===== Erlang FFI Call-Site Queries =====
 
@@ -909,7 +915,7 @@ sealed typed Object subclass: SystemNavigation
     rows isEmpty ifTrue: [^List new]
     instanceRows := self ffiRowsByOwner: rows classSide: false
     classRows := self ffiRowsByOwner: rows classSide: true
-    self
+    (self
       liveClassesIn: self allClasses
       inject: List new
       into: [:acc :cls |
@@ -927,7 +933,7 @@ sealed typed Object subclass: SystemNavigation
               in: cls class
               into: withInstance
           ]
-      ]
+      ]) reversed
 
   /// Parse an FFI spec String into its components, raising on a malformed shape.
   ///
@@ -978,12 +984,13 @@ sealed typed Object subclass: SystemNavigation
           ifTrue: [
             owner := row at: #owner
             existing := acc at: owner ifAbsent: [List new]
-            acc at: owner put: (existing add: row)
+            acc at: owner put: (existing addFirst: row)
           ]
           ifFalse: [acc]
       ]
 
-  /// Append one `#{#class, #selector, #line}` record per FFI row of `aScope`,
+  /// Prepend one `#{#class, #selector, #line}` record per FFI row of `aScope`
+  /// to `result` (newest first: the query reverses once),
   /// in `aScope methods` order and, within a method, line order. `aScope` is the
   /// class (instance side) or metaclass (class side) the rows belong to. Rows
   /// whose method is not in `aScope methods` are dropped. Internal helper for
@@ -1002,7 +1009,7 @@ sealed typed Object subclass: SystemNavigation
             mine
               inject: acc
               into: [:inner :row |
-                inner add: #{#class => aScope, #selector => methodSel, #line => (row at: #line)}
+                inner addFirst: #{#class => aScope, #selector => methodSel, #line => (row at: #line)}
               ]
           ]
       ]
@@ -1052,7 +1059,7 @@ sealed typed Object subclass: SystemNavigation
   class methodsMatching: aRegex :: Regex -> List(Dictionary) =>
     (aRegex isKindOf: Regex)
       ifFalse: [self error: "SystemNavigation methodsMatching: requires a Regex argument"]
-    self
+    (self
       liveClassesIn: self allClasses
       inject: List new
       into: [:acc :cls |
@@ -1062,10 +1069,11 @@ sealed typed Object subclass: SystemNavigation
         // methods with no source, so the metaclass walk is safe.
         withInstance := self collectMethodsMatching: aRegex in: cls into: acc
         self collectMethodsMatching: aRegex in: cls class into: withInstance
-      ]
+      ]) reversed
 
-  /// Append `{class, selector}` records for methods of `aScope` whose source
-  /// matches `aRegex` to `result`. Returns the (possibly extended) result.
+  /// Prepend a `{class, selector}` record to `result` for each method of
+  /// `aScope` whose source matches `aRegex` (newest first: the query reverses
+  /// once).
   ///
   /// Internal helper for `methodsMatching:`. Iterates `aScope methods`,
   /// fetches each via `>>`, and tests `aRegex` against the source. Methods
@@ -1083,7 +1091,7 @@ sealed typed Object subclass: SystemNavigation
           ifTrue: [acc]
           ifFalse: [
             (src matchesRegex: aRegex)
-              ifTrue: [acc add: #{#class => aScope, #selector => methodSel}]
+              ifTrue: [acc addFirst: #{#class => aScope, #selector => methodSel}]
               ifFalse: [acc]
           ]
       ]
