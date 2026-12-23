@@ -46,7 +46,7 @@ and can be queried by other components (e.g., idle monitor).
 -export_type([protocol_source/0, protocol_file/0]).
 %% File mtime tracking for incremental load-project.
 -export([set_file_mtime/2, get_file_mtimes/0, remove_file_mtime/1]).
--export([stale_uses/0, set_stale_uses/1]).
+-export([stale_uses/0, sync_started/1, changed_protocols/1, sync_finished/2]).
 -export([get_package_name/0]).
 -export([set_project_root_if_not_project/1]).
 %% ADR 0082 Phase 4: workspace-scoped boolean settings (autoflush).
@@ -142,6 +142,8 @@ defines the protocol.
     file_mtimes :: file_mtimes(),
     %% What a project sync has still to compile again.
     stale_uses = [] :: [stale_use()],
+    %% By project: the protocols from before its sync, while that has not finished.
+    protocols_before = #{} :: #{string() => #{term() => protocol_source()}},
     %% ADR 0082 Phase 4: workspace-scoped settings (e.g. `autoflush`).
     %% Keyed by atom; persisted to metadata.json. Treated as opaque so future
     %% settings slot in without a schema migration.
@@ -413,19 +415,51 @@ loaded from.
 """.
 -spec stale_uses() -> [stale_use()].
 stale_uses() ->
+    sync_call(stale_uses, []).
+
+-doc """
+A sync of `Project` starts. The protocols are remembered as they are now until
+`sync_finished/2`. After a sync that was stopped before that, or that failed, they stay as
+they were before that one: its changes have not reached every class that uses them.
+""".
+-spec sync_started(string()) -> ok.
+sync_started(Project) ->
+    sync_call({sync_started, Project}, ok).
+
+-doc "The names of the protocols that came, went or changed since `sync_started/1`.".
+-spec changed_protocols(string()) -> [binary()].
+changed_protocols(Project) ->
+    sync_call({changed_protocols, Project}, []).
+
+-doc "The sync of `Project` is complete, and `Uses` are still to be compiled again.".
+-spec sync_finished(string(), [stale_use()]) -> ok.
+sync_finished(Project, Uses) ->
+    sync_call({sync_finished, Project, Uses}, ok).
+
+-spec sync_call(term(), Default) -> Default.
+sync_call(Request, Default) ->
     try
-        gen_server:call(?MODULE, stale_uses)
+        gen_server:call(?MODULE, Request)
     catch
-        exit:{noproc, _} -> []
+        exit:{noproc, _} -> Default
     end.
 
--spec set_stale_uses([stale_use()]) -> ok.
-set_stale_uses(Uses) ->
-    try
-        gen_server:call(?MODULE, {set_stale_uses, Uses})
-    catch
-        exit:{noproc, _} -> ok
-    end.
+-spec changed_names(Sources, Sources) -> [binary()] when
+    Sources :: #{term() => protocol_source()}.
+changed_names(Same, Same) ->
+    [];
+changed_names(Before, Now) ->
+    Text = fun(Key, Sources) ->
+        case Sources of
+            #{Key := #{source := Source}} -> Source;
+            #{} -> undefined
+        end
+    end,
+    lists:usort([
+        Name
+     || {Key, #{name := Name}} <- maps:to_list(Before) ++ maps:to_list(Now),
+        Text(Key, Before) =/= Text(Key, Now)
+    ]).
 
 -doc """
 Get all tracked file mtimes.
@@ -952,8 +986,15 @@ handle_call({replace_protocol_sources, File, ProtocolSources}, _From, State) ->
     {reply, Dropped, State#state{protocol_sources = maps:merge(maps:from_list(Others), New)}};
 handle_call(stale_uses, _From, State) ->
     {reply, State#state.stale_uses, State};
-handle_call({set_stale_uses, Uses}, _From, State) ->
-    {reply, ok, State#state{stale_uses = Uses}};
+handle_call({sync_started, Project}, _From, State) ->
+    #state{protocols_before = Before, protocol_sources = Sources} = State,
+    {reply, ok, State#state{protocols_before = maps:merge(#{Project => Sources}, Before)}};
+handle_call({changed_protocols, Project}, _From, State) ->
+    #state{protocols_before = Before, protocol_sources = Now} = State,
+    {reply, changed_names(maps:get(Project, Before, Now), Now), State};
+handle_call({sync_finished, Project, Uses}, _From, State) ->
+    Before = maps:remove(Project, State#state.protocols_before),
+    {reply, ok, State#state{protocols_before = Before, stale_uses = Uses}};
 handle_call(get_file_mtimes, _From, State) ->
     {reply, {ok, State#state.file_mtimes}, State};
 handle_call({get_setting, Key, Default}, _From, State) ->

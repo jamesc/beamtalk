@@ -58,6 +58,7 @@ dependency_sync_test_() ->
             with(fun an_added_package_that_does_not_start_is_refused/1),
             with(fun two_syncs_do_not_interleave/1),
             with(fun a_stopped_sync_leaves_the_project_to_be_compiled/1),
+            with(fun a_stopped_sync_leaves_the_users_of_a_protocol_to_be_compiled/1),
             with(fun a_native_file_that_failed_is_compiled_again/1),
             with(fun a_native_file_that_never_loaded_is_not_unloaded/1),
             with(fun an_unsaved_edit_that_failed_is_compiled_again/1),
@@ -750,6 +751,60 @@ a_stopped_sync_leaves_the_project_to_be_compiled(Dir) ->
     ?assertEqual([{File, disk}], compiled()),
     {ok, _} = sync(Dir),
     ?assertEqual([], compiled()).
+
+%% BT-6964: the sync stops when the changed file is loaded, or the deleted one is gone, and
+%% the class that uses the protocol is not compiled yet.
+a_stopped_sync_leaves_the_users_of_a_protocol_to_be_compiled(Dir) ->
+    ok = with_workspace(Dir),
+    _ = beamtalk_test_boot:ensure_server(beamtalk_workspace_edit_executor),
+    [Greets, User] = [
+        filename:join([Dir, "src", Name])
+     || Name <- ["bt6964_greets.bt", "bt6964_user.bt"]
+    ],
+    Write = fun(Protocol) ->
+        ok = file:write_file(
+            Greets, ["Protocol define: ", Protocol, "\n  greeting -> Integer => 1\n"]
+        )
+    end,
+    StopAtUser = fun() ->
+        meck:expect(beamtalk_repl_loader_reload, reload_class_file, fun(Path, Session, Options) ->
+            Path =:= User andalso exit(self(), kill),
+            meck:passthrough([Path, Session, Options])
+        end),
+        {Pid, Ref} = spawn_monitor(fun() -> sync(Dir) end),
+        receive
+            {'DOWN', Ref, process, Pid, Reason} -> ?assertEqual(killed, Reason)
+        end,
+        meck:delete(beamtalk_repl_loader_reload, reload_class_file, 3)
+    end,
+    Errors = fun() ->
+        {ok, #{errors := Found}} = sync(Dir),
+        [{Path, Message} || #{<<"path">> := Path, <<"message">> := Message} <- Found]
+    end,
+    try
+        ok = file:write_file(User, "Value subclass: Bt6964User\n  uses: Bt6964Greets\n"),
+        Write("Bt6964Greets"),
+        ?assertEqual([], Errors()),
+        lists:foreach(
+            fun(Change) ->
+                Change(),
+                ok = StopAtUser(),
+                [{Path, Message}] = Errors(),
+                ?assertEqual(User, beamtalk_native_text:to_native(Path)),
+                Old = "Bt6964User still has the methods of the old Bt6964Greets",
+                ?assertNotEqual(nomatch, string:find(Message, Old)),
+                %% The protocol is back.
+                Write("Bt6964Greets"),
+                ?assertEqual([], Errors())
+            end,
+            [fun() -> Write("Bt6964Hello") end, fun() -> ok = file:delete(Greets) end]
+        ),
+        ?assertEqual([], beamtalk_workspace_meta:stale_uses())
+    after
+        ok = file:delete(User),
+        file:delete(Greets),
+        sync(Dir)
+    end.
 
 compiled() ->
     receive

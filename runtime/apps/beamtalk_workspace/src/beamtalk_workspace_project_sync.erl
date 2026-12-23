@@ -214,12 +214,11 @@ do_sync_project(AbsPath, IncludeTests, Force0, SessionPid, PackageName) ->
         LoadWait = beamtalk_repl_loader_support:new_load_wait(),
         try
             maybe
-                Before = protocol_texts(),
+                ok = beamtalk_workspace_meta:sync_started(AbsPath),
                 {ok, Loaded} ?=
                     beamtalk_workspace_dependency_sync:load_changed(
                         AbsPath, State, LoadWait
                     ),
-                ok = note_changed_protocols(Before, protocol_texts()),
                 do_sync_project_clean(
                     AbsPath,
                     IncludeTests,
@@ -358,7 +357,9 @@ do_sync_project_clean(
     ChangedInfos = [bt_file_info(P, Tracked) || P <- ChangedBt],
     Protocols = lists:usort(
         [N || #{defined := Defined} <- ChangedInfos, {protocol, N} <- Defined] ++
-            [N || P <- DeletedBt, N <- maps:get(P, Tracked, [])]
+            [N || P <- DeletedBt, N <- maps:get(P, Tracked, [])] ++
+            %% A dependency's, and those of a sync that was stopped.
+            beamtalk_workspace_meta:changed_protocols(AbsPath)
     ),
     %% A changed dependency can change what the compiler makes of a file that did
     %% not (the methods of a protocol it uses, a superclass's fields). So can a changed
@@ -454,12 +455,11 @@ do_sync_project_clean(
      || {File, Uses} <- maps:to_list(FileUses), sets:is_element(File, BtErrorPaths), Use <- Uses
     ],
     %% Those of another project's sync stay.
-    ok = beamtalk_workspace_meta:set_stale_uses(
+    StillStale =
         lists:usort(
             (Pending -- (lists:append(maps:values(FileUses)) ++ OtherUses)) ++
                 FileStale ++ OtherStale
-        )
-    ),
+        ),
     SuccessfulBtMtimes = [
         {P, M}
      || {P, M} <- PreLoadMtimes,
@@ -479,6 +479,7 @@ do_sync_project_clean(
     %% A new file is tried again without this, and must not count as loaded: when a
     %% native one goes, the module of its name would be removed, which can be another's.
     ok = load_again_next_time(Failed ++ ToLoadWithTests, ProjectMtimes),
+    ok = beamtalk_workspace_meta:sync_finished(AbsPath, StillStale),
     RecompileAll andalso beamtalk_workspace_dependency_sync:project_compiled(AbsPath),
     Errors = lists:reverse(NativeErrors, BtErrors),
     %% BT-3662: `beamtalk build` is the only writer of the `.app` class list, so
@@ -640,31 +641,6 @@ tracked_protocols() ->
     ).
 
 -type stale_uses() :: #{string() => [beamtalk_workspace_meta:stale_use()]}.
-
-%% The text of each package's protocols.
--spec protocol_texts() -> #{{binary() | undefined, binary()} => string()}.
-protocol_texts() ->
-    #{
-        {Package, Name} => Source
-     || #{package := Package, name := Name, source := Source} <-
-            beamtalk_workspace_meta:all_protocol_sources()
-    }.
-
-%% The dependencies are loaded: the users of their protocols that changed or are gone are
-%% to be compiled again, by a later sync if this one stops before that.
--spec note_changed_protocols(Texts, Texts) -> ok when
-    Texts :: #{{binary() | undefined, binary()} => string()}.
-note_changed_protocols(Same, Same) ->
-    ok;
-note_changed_protocols(Before, After) ->
-    Changed = lists:usort([
-        Name
-     || {{_, Name} = Key, Text} <- maps:to_list(Before), maps:find(Key, After) =/= {ok, Text}
-    ]),
-    Uses = beamtalk_repl_loader_protocol:uses_of(Changed),
-    beamtalk_workspace_meta:set_stale_uses(
-        lists:usort(Uses ++ beamtalk_workspace_meta:stale_uses())
-    ).
 
 %% The loaded classes that use one of these protocols, or that could not be compiled for
 %% one before (`Pending`) and still are what they were: by the project's file that they

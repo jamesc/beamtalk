@@ -981,6 +981,37 @@ a_file_replaces_all_its_protocol_sources_test() ->
 
     gen_server:stop(Pid).
 
+%% BT-6964: a sync that was stopped has not told every class of its changes, so the next
+%% one still sees them, and another project's sync does not hide them.
+protocols_changed_since_an_unfinished_sync_test() ->
+    stop_if_running(),
+    {ok, Pid} = beamtalk_workspace_meta:start_link(test_metadata()),
+    Greets = fun(Source) ->
+        tracked_protocol(<<"Greets">>, <<"one">>, 'bt@one@greets', Source, "one")
+    end,
+    Waves = tracked_protocol(<<"Waves">>, <<"two">>, 'bt@two@waves', "waves", "two"),
+    [] = replace_protocols([Greets("old")]),
+    ok = beamtalk_workspace_meta:sync_started("a"),
+    ?assertEqual([], beamtalk_workspace_meta:changed_protocols("a")),
+    [] = replace_protocols([Greets("new")]),
+    [] = replace_protocols([Waves]),
+    ?assertEqual([<<"Greets">>, <<"Waves">>], beamtalk_workspace_meta:changed_protocols("a")),
+
+    ok = beamtalk_workspace_meta:sync_started("b"),
+    ?assertEqual([], beamtalk_workspace_meta:changed_protocols("b")),
+    ok = beamtalk_workspace_meta:sync_finished("b", []),
+
+    ok = beamtalk_workspace_meta:sync_started("a"),
+    ok = beamtalk_workspace_meta:unregister_module('bt@one@greets'),
+    ?assertEqual([<<"Greets">>, <<"Waves">>], beamtalk_workspace_meta:changed_protocols("a")),
+    Stale = [{'Greeter', <<"Greets">>}],
+    ok = beamtalk_workspace_meta:sync_finished("a", Stale),
+    ?assertEqual(Stale, beamtalk_workspace_meta:stale_uses()),
+    ok = beamtalk_workspace_meta:sync_started("a"),
+    ?assertEqual([], beamtalk_workspace_meta:changed_protocols("a")),
+
+    gen_server:stop(Pid).
+
 tracked_protocol(Name, Package, Module, Source, Dir) ->
     #{
         name => Name,
