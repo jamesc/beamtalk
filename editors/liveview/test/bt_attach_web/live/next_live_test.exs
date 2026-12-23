@@ -390,6 +390,21 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, "textarea[name=source]", "self.value + 1")
     end
 
+    test "code that cannot be read is not said to be removed", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      Stub.fail_method_source(true)
+      send(view.pid, :next_code)
+      assert has_element?(view, "form.edit", "Could not read the code that runs now")
+      refute has_element?(view, "form.edit", "was removed")
+      assert has_element?(view, "form.edit button:not([name])", "Accept")
+      refute has_element?(view, "form.edit button[name=over]")
+
+      Stub.fail_method_source(false)
+      send(view.pid, :next_code)
+      refute has_element?(view, "form.edit", "Could not read")
+    end
+
     test "typed text survives a method filter that hides the editor", %{conn: conn} do
       view = open(conn, @increment)
       view |> element("#open-method button", "Edit") |> render_click()

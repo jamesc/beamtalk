@@ -586,16 +586,12 @@ defmodule BtAttachWeb.NextLive do
       </div>
       <.trouble :if={@error}>Not accepted, the old code is still running. {@error}</.trouble>
       <div :if={@running} class="running" role="status">
-        <p class="amber">
-          {if @running.lines == [],
-            do: "The method was removed while you were typing. Yours is not accepted.",
-            else: "The method changed while you were typing. Yours is not accepted. Running now:"}
-        </p>
+        <p class="amber">{moved_on_text(@running)}</p>
         <.code :if={@running.lines != []} lines={@running.lines} label="The code that runs now" />
       </div>
       <div class="line">
         <button
-          :if={@running}
+          :if={@running && @running.version}
           type="submit"
           class="btn go"
           name="over"
@@ -604,7 +600,12 @@ defmodule BtAttachWeb.NextLive do
         >
           {if @running.lines == [], do: "Put it back with mine", else: "Replace it with mine"}
         </button>
-        <button :if={!@running} type="submit" class="btn go" phx-disable-with="Accepting…">
+        <button
+          :if={!@running || !@running.version}
+          type="submit"
+          class="btn go"
+          phx-disable-with="Accepting…"
+        >
           Accept <kbd>⌘S</kbd>
         </button>
         <button type="button" class="btn" phx-click="cancel_edit">Cancel</button>
@@ -613,6 +614,15 @@ defmodule BtAttachWeb.NextLive do
     </form>
     """
   end
+
+  defp moved_on_text(%{version: nil}),
+    do: "Could not read the code that runs now, so it may differ from what you started from."
+
+  defp moved_on_text(%{lines: []}),
+    do: "The method was removed while you were typing. Yours is not accepted."
+
+  defp moved_on_text(_running),
+    do: "The method changed while you were typing. Yours is not accepted. Running now:"
 
   attr :drafts, :list, required: true, doc: "`Code.open_drafts/1`"
 

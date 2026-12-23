@@ -574,9 +574,10 @@ is_class_name(Name) ->
 %% browser shows "no source (runtime method)" rather than an empty pane (ADR
 %% 0096).
 %%
-%% The fourth field is the version of the class's own method, or of having none.
+%% The fourth field is the version of the class's own method, or of having none, or
+%% null when the class did not answer.
 -spec method_text_fields(atom(), pid(), boolean(), atom(), beamtalk_xref:source_status()) ->
-    {binary() | null, binary() | null, binary() | null, binary()}.
+    {binary() | null, binary() | null, binary() | null, binary() | null}.
 method_text_fields(_ClassName, _ClassPid, _ClassSide, _Selector, unindexed_runtime_fun) ->
     {null, null, null, ?NO_METHOD_VERSION};
 %% Synthetic methods (compiler-injected value-type
@@ -604,10 +605,13 @@ method_text_fields(ClassName, ClassPid, ClassSide, Selector, _SourceStatus) ->
                 method_field(MethodObj, '__signature__'),
                 version_of(ClassName, MethodObj)
             };
+        undefined ->
+            {null, null, null, null};
         _ ->
             {null, null, null, ?NO_METHOD_VERSION}
     end.
 
+%% `undefined` when the class did not answer, `nil` when it has no such method.
 -spec read_method(pid(), boolean(), atom()) -> term().
 read_method(ClassPid, ClassSide, Selector) ->
     Side =
@@ -621,7 +625,8 @@ read_method(ClassPid, ClassSide, Selector) ->
 -doc """
 The version of the source `ClassName` itself runs for `Selector` now, `<<"none">>`
 when it has no such method (an inherited one does not count), `unknown` when the
-class is not loaded, or `unreadable` when the compiler could not look the method up. It is the `version` that `browse-method-source` answers.
+class is not loaded, or `unreadable` when the compiler or the class did not answer.
+It is the `version` that `browse-method-source` answers.
 For a protocol it is the version of the method it provides.
 """.
 -spec method_version(binary(), instance | class, binary()) ->
@@ -646,7 +651,10 @@ method_version(ClassNameBin, Side, SelectorBin) ->
                         unreadable ->
                             unreadable;
                         none ->
-                            version_of(ClassName, read_method(ClassPid, Side =:= class, Selector))
+                            case read_method(ClassPid, Side =:= class, Selector) of
+                                undefined -> unreadable;
+                                Method -> version_of(ClassName, Method)
+                            end
                     end
             end;
         {error, _} ->

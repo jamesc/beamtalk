@@ -523,13 +523,14 @@ defmodule BtAttachWeb.Live.Next.Code do
 
   @doc """
   What runs now, as `%{lines, version}`, when it is no longer the code that the open
-  edit started from; `lines` is empty when the method is gone. Else nil.
+  edit started from; `lines` is empty when the method is gone, and `version` is nil
+  when it could not be read. Else nil.
   """
   def running_instead(%{method: method} = assigns) do
     if moved_on?(assigns),
       do: %{
         lines: if(method.source, do: method.lines, else: []),
-        version: method.version || @no_method
+        version: method.version
       }
   end
 

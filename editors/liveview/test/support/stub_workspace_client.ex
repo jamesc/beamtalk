@@ -25,6 +25,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               # `{class, selector}` of methods taken out of the image, so a test can
               # remove one that a page shows (`remove_method/2`).
               removed_methods: MapSet.new(),
+              fail_method_source: false,
               # BT-2655: an in-image class-definition skeleton override per class,
               # recorded so a test can make the image's `browse_class_definition`
               # body diverge from the hardcoded on-disk skeleton (modelling a `>>`
@@ -702,6 +703,9 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def remove_method(class, selector),
     do: update(:removed_methods, &MapSet.put(&1, {class, selector}))
 
+  @doc "Test helper: `browse_method_source/3` fails, as when the class does not answer."
+  def fail_method_source(fail?), do: update(:fail_method_source, fn _ -> fail? end)
+
   # `src/git_gate3.bt` -> "GitGate3": strip dir + extension, then CamelCase from the
   # snake_case basename the LiveView derives a path from (`Macro.underscore`).
   defp class_name_for_path(path) do
@@ -1044,7 +1048,13 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     {:value, %{"protocols" => [%{"name" => "all", "selectors" => selectors}]}}
   end
 
-  def browse_method_source(class, _side, selector) do
+  def browse_method_source(class, side, selector) do
+    if get(:fail_method_source),
+      do: {:error, :unreachable},
+      else: read_method_source(class, side, selector)
+  end
+
+  defp read_method_source(class, _side, selector) do
     {disk_source, doc, signature, status} =
       case selector do
         "increment" ->
