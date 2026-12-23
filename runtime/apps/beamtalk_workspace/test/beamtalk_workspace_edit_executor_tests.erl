@@ -27,6 +27,7 @@ executor_test_() ->
         fun edits_run_one_at_a_time_in_submission_order/1,
         fun a_raise_comes_back_unchanged/1,
         fun a_killed_job_is_reported_and_the_queue_goes_on/1,
+        fun a_killed_wrapper_is_reported_when_its_job_has_ended/1,
         fun a_dead_submitters_unstarted_edit_is_dropped/1,
         fun a_dead_submitters_started_edit_finishes/1,
         fun no_wait_is_refused_while_busy_and_runs_when_idle/1,
@@ -145,6 +146,32 @@ a_killed_job_is_reported_and_the_queue_goes_on(_) ->
         exit(JobPid, kill),
         ?assertMatch({raised, #beamtalk_error{kind = load_error}}, await_result(Doomed)),
         ?assertEqual({ok, next}, await_result(Next))
+    end.
+
+%% BT-6965: the job outlives its wrapper, so the queue still waits for it, and then
+%% the submitter is told. Nothing answered it before.
+a_killed_wrapper_is_reported_when_its_job_has_ended(_) ->
+    fun() ->
+        Test = self(),
+        Doomed = submit_async(Test, blocker(Test, doomed)),
+        JobPid = await_started(doomed),
+        Next = submit_async(Test, marker(Test, next)),
+        ok = wait_queued(1),
+        {monitored_by, Watchers} = process_info(JobPid, monitored_by),
+        [Wrapper] = [
+            P
+         || P <- Watchers,
+            {beamtalk_workspace_install_job, wrapper_main, _} <- [
+                proc_lib:translate_initial_call(P)
+            ]
+        ],
+        _ = beamtalk_test_proc:kill_and_wait(Wrapper),
+        %% The next edit is held back while the job runs.
+        ?assertEqual([Next], beamtalk_workspace_edit_executor:queued()),
+        JobPid ! release,
+        ?assertMatch({raised, #beamtalk_error{kind = load_error}}, await_result(Doomed)),
+        ?assertEqual({ok, next}, await_result(Next)),
+        ?assertEqual([{finished, doomed}, {started, next}], collect_events())
     end.
 
 a_dead_submitters_unstarted_edit_is_dropped(_) ->
