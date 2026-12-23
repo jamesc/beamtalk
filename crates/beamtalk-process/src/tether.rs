@@ -13,6 +13,10 @@
 //!   starts with the first program and serves them all.
 //! - Windows: the program runs in a kill-on-close job.
 //!
+//! An Erlang node goes through [`spawn_node`]: it is shut down rather than killed,
+//! and what it started is its own to end. That may be `epmd`, which other nodes use,
+//! or a workspace that is meant to run on (BT-7038).
+//!
 //! **DDD Context:** Shared Infrastructure
 
 use std::io;
@@ -37,12 +41,32 @@ pub struct Tether {
 /// `cmd` can't be started.
 #[cfg(not(windows))]
 pub fn spawn(cmd: &mut Command) -> io::Result<(Child, Tether)> {
+    spawn_with(cmd, crate::watchdog::Watchdog::register_tree)
+}
+
+/// Start the Erlang node `cmd` tied to this process. When this process is gone, the
+/// node is shut down (Unix, by SIGTERM; killed if that takes too long) or killed
+/// (Windows). See the module docs for what it started.
+///
+/// # Errors
+///
+/// As [`spawn`].
+#[cfg(not(windows))]
+pub fn spawn_node(cmd: &mut Command) -> io::Result<(Child, Tether)> {
+    spawn_with(cmd, crate::watchdog::Watchdog::register_node)
+}
+
+#[cfg(not(windows))]
+fn spawn_with(
+    cmd: &mut Command,
+    register: fn(&crate::watchdog::Watchdog, u32),
+) -> io::Result<(Child, Tether)> {
     // Before the program, so that it never runs without one.
     let watchdog = watchdog();
     let child = crate::spawn_gate::spawn(cmd)?;
     let pid = child.id();
     if let Some(watchdog) = watchdog {
-        watchdog.register_tree(pid);
+        register(watchdog, pid);
     }
     Ok((child, Tether { pid }))
 }
@@ -54,10 +78,29 @@ pub fn spawn(cmd: &mut Command) -> io::Result<(Child, Tether)> {
 /// `cmd` can't be started, or not in a job.
 #[cfg(windows)]
 pub fn spawn(cmd: &mut Command) -> io::Result<(Child, Tether)> {
+    spawn_with(cmd, crate::winjob::spawn_in_job)
+}
+
+/// Start the Erlang node `cmd` tied to this process, but nothing that it starts. It
+/// must not set creation flags of its own.
+///
+/// # Errors
+///
+/// As [`spawn`].
+#[cfg(windows)]
+pub fn spawn_node(cmd: &mut Command) -> io::Result<(Child, Tether)> {
+    spawn_with(cmd, crate::winjob::spawn_alone_in_job)
+}
+
+#[cfg(windows)]
+fn spawn_with(
+    cmd: &mut Command,
+    in_job: fn(&mut Command) -> io::Result<(Child, crate::winjob::JobHandle)>,
+) -> io::Result<(Child, Tether)> {
     use std::os::windows::process::CommandExt;
     let _permit = crate::spawn_gate::enter()?;
     cmd.creation_flags(crate::winjob::CREATE_SUSPENDED);
-    let (child, job) = crate::winjob::spawn_in_job(cmd)?;
+    let (child, job) = in_job(cmd)?;
     Ok((child, Tether { _job: job }))
 }
 
@@ -97,6 +140,17 @@ pub fn output(cmd: &mut Command) -> io::Result<Output> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let (child, _tether) = spawn(cmd)?;
+    child.wait_with_output()
+}
+
+/// Run an Erlang node tied to this process and collect its stdout; stdin and stderr
+/// stay as `cmd` has them.
+///
+/// # Errors
+///
+/// As [`output`].
+pub fn node_output(cmd: &mut Command) -> io::Result<Output> {
+    let (child, _tether) = spawn_node(cmd.stdout(Stdio::piped()))?;
     child.wait_with_output()
 }
 

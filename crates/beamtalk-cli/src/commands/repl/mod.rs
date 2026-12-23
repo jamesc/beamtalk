@@ -385,6 +385,7 @@ pub fn run(
         // scope ends; the node has removed it by then (BT-5185).
         let ForegroundNode {
             mut child,
+            tether,
             cookie: fg_cookie,
             cookie_home: _cookie_home,
         } = start_beam_node(
@@ -416,7 +417,10 @@ pub fn run(
         };
 
         (
-            Some(BeamChildGuard { child }),
+            Some(BeamChildGuard {
+                child,
+                _tether: tether,
+            }),
             true,
             None,
             fg_host,
@@ -1218,22 +1222,24 @@ mod tests {
         // Spawn a long-running process (cross-platform sleep using a simple program)
         // We'll use a BEAM process since that's what we actually manage
         #[cfg(windows)]
-        let child = std::process::Command::new("timeout")
-            .args(["/t", "60", "/nobreak"])
-            .spawn()
-            .expect("Failed to spawn timeout process");
+        let (child, tether) = beamtalk_process::tether::spawn_node(
+            std::process::Command::new("timeout").args(["/t", "60", "/nobreak"]),
+        )
+        .expect("Failed to spawn timeout process");
 
         #[cfg(not(windows))]
-        let child = std::process::Command::new("sleep")
-            .arg("60")
-            .spawn()
-            .expect("Failed to spawn sleep process");
+        let (child, tether) =
+            beamtalk_process::tether::spawn_node(std::process::Command::new("sleep").arg("60"))
+                .expect("Failed to spawn sleep process");
 
         let pid = child.id();
 
         // Wrap in guard and drop it
         {
-            let _guard = BeamChildGuard { child };
+            let _guard = BeamChildGuard {
+                child,
+                _tether: tether,
+            };
             // Guard is dropped here
         }
 

@@ -160,12 +160,12 @@ pub(crate) fn start_beam_node(
         cmd.env(name, binary);
     }
 
-    let child = cmd
-        .spawn()
+    let (child, tether) = beamtalk_process::tether::spawn_node(&mut cmd)
         .map_err(|e| miette!("{}", beamtalk_process::erl::spawn_failure(env, "erl", &e)))?;
 
     Ok(ForegroundNode {
         child,
+        tether,
         cookie,
         cookie_home,
     })
@@ -174,6 +174,8 @@ pub(crate) fn start_beam_node(
 /// A started foreground BEAM node plus the private cookie it was given.
 pub(crate) struct ForegroundNode {
     pub(crate) child: Child,
+    /// Goes with `child` into the [`BeamChildGuard`].
+    pub(crate) tether: beamtalk_process::tether::Tether,
     /// Per-process random cookie; never `nocookie`.
     pub(crate) cookie: String,
     /// The private directory the node boots its cookie from; it removes it
@@ -276,6 +278,8 @@ fn connect_with_retries_and_delay(
 pub(crate) struct BeamChildGuard {
     /// The managed BEAM child process.
     pub(crate) child: Child,
+    /// Ends it when no drop runs, because this process is killed.
+    pub(crate) _tether: beamtalk_process::tether::Tether,
 }
 
 impl Drop for BeamChildGuard {
@@ -645,6 +649,7 @@ mod tests {
         };
         let ForegroundNode {
             mut child,
+            tether: _tether,
             cookie,
             cookie_home: _cookie_home,
         } = start_beam_node(paths, env, None, &project, &[], &config).unwrap();

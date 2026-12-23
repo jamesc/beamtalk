@@ -579,7 +579,7 @@ fn run_connected_status_lines_go_to_stderr_not_stdout() {
 
 /// The library fixture turned into an OTP application: `run .` requires an
 /// `[application]` section naming a root supervisor.
-fn application_fixture_project() -> tempfile::TempDir {
+pub(crate) fn application_fixture_project() -> tempfile::TempDir {
     let project = cli_common::fixture_project();
     std::fs::write(
         project.path().join("beamtalk.toml"),

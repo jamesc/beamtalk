@@ -11,7 +11,8 @@
 //! everything it started. Those stay in the terminal's foreground group, where git
 //! can ask for a password, so they are named by pid: `*<pid>` when one starts and
 //! `/<pid>` when it is done. They are killed outright: a build tool that got time to
-//! end could still write.
+//! end could still write. An Erlang node (`%<pid>`) gets SIGTERM first, which shuts
+//! it down in order.
 //!
 //! In `beamtalk-exec` each child runs in its own session (`setsid`), so it is not in the port's
 //! process group and nothing kills it when the port dies abnormally (BT-5195).
@@ -38,6 +39,11 @@ use std::time::Duration;
 use crate::descendants::kill_tree;
 use crate::escalate::{Outcome, terminate_and_wait};
 use tracing::warn;
+
+/// How long a registered node gets to shut down after SIGTERM. As long as
+/// `beamtalk workspace stop` waits for one: applications may need it, and a node
+/// that was asked to stop together with its command must not be cut short.
+const NODE_GRACE: Duration = Duration::from_secs(30);
 
 /// Poll interval while waiting for the groups to go.
 const POLL: Duration = Duration::from_millis(50);
@@ -89,7 +95,13 @@ impl Watchdog {
         self.send(&format!("*{pid}\n"));
     }
 
-    /// Tell the watchdog that `pid` is done and must not be signalled.
+    /// Tell the watchdog that the Erlang node `pid` runs, to be shut down.
+    pub fn register_node(&self, pid: u32) {
+        self.send(&format!("%{pid}\n"));
+    }
+
+    /// Tell the watchdog that the tree or node `pid` is done and must not be
+    /// signalled.
     pub fn unregister_tree(&self, pid: u32) {
         self.send(&format!("/{pid}\n"));
     }
@@ -109,15 +121,21 @@ pub fn run(grace: Duration) -> ! {
         // SAFETY: signal(2) with SIG_IGN installs no handler code.
         unsafe { libc::signal(sig, libc::SIG_IGN) };
     }
-    watch(io::stdin().lock(), grace, std::thread::sleep);
+    watch(io::stdin().lock(), grace, NODE_GRACE, std::thread::sleep);
     std::process::exit(0);
 }
 
-/// Track the lines from `input`; at EOF (or a read error), stop every tree and
-/// group still registered.
-fn watch(input: impl BufRead, grace: Duration, sleep: impl FnMut(Duration)) {
+/// Track the lines from `input`; at EOF (or a read error), stop every tree, node
+/// and group still registered.
+fn watch(
+    input: impl BufRead,
+    grace: Duration,
+    node_grace: Duration,
+    mut sleep: impl FnMut(Duration),
+) {
     let mut groups = BTreeSet::new();
     let mut trees = BTreeSet::new();
+    let mut nodes = BTreeSet::new();
     for line in input.lines() {
         let Ok(line) = line else { break };
         let Some((op, id)) = line.split_at_checked(1) else {
@@ -137,8 +155,12 @@ fn watch(input: impl BufRead, grace: Duration, sleep: impl FnMut(Duration)) {
             "*" => {
                 trees.insert(id);
             }
+            "%" => {
+                nodes.insert(id);
+            }
             "/" => {
                 trees.remove(&id);
+                nodes.remove(&id);
             }
             _ => {}
         }
@@ -146,7 +168,34 @@ fn watch(input: impl BufRead, grace: Duration, sleep: impl FnMut(Duration)) {
     for pid in trees {
         kill_tree(pid.unsigned_abs());
     }
+    stop_nodes(&nodes, node_grace, &mut sleep);
     stop_groups(&groups, grace, sleep);
+}
+
+/// SIGTERM every node, wait up to `grace` for all of them to go, then kill the
+/// survivors with their descendants.
+fn stop_nodes(nodes: &BTreeSet<libc::pid_t>, grace: Duration, sleep: impl FnMut(Duration)) {
+    if nodes.is_empty() {
+        return;
+    }
+    // SAFETY: kill(2) to one process; pid > 1 is checked on input.
+    let signal = |pid: libc::pid_t, sig| unsafe { libc::kill(pid, sig) } == 0;
+    let outcome = terminate_and_wait(
+        grace,
+        POLL,
+        sleep,
+        || {
+            for &pid in nodes {
+                signal(pid, libc::SIGTERM);
+            }
+        },
+        || nodes.iter().all(|&pid| !signal(pid, 0)),
+    );
+    if outcome == Outcome::GraceExpired {
+        for pid in nodes {
+            kill_tree(pid.unsigned_abs());
+        }
+    }
 }
 
 /// SIGTERM every group, wait up to `grace` for all of them to go, then
@@ -200,13 +249,18 @@ mod tests {
         let mut child = session_leader();
         let pgid = libc::pid_t::try_from(child.id()).unwrap();
         let input = format!("+{pgid}\n");
-        watch(input.as_bytes(), Duration::from_hours(1), |d| {
-            // The child is ours, so it only goes once reaped: reap it here.
-            if matches!(child.try_wait(), Ok(Some(_))) {
-                return;
-            }
-            std::thread::sleep(d);
-        });
+        watch(
+            input.as_bytes(),
+            Duration::from_hours(1),
+            Duration::ZERO,
+            |d| {
+                // The child is ours, so it only goes once reaped: reap it here.
+                if matches!(child.try_wait(), Ok(Some(_))) {
+                    return;
+                }
+                std::thread::sleep(d);
+            },
+        );
         let status = child.wait().expect("wait");
         assert_eq!(status.signal(), Some(libc::SIGTERM));
     }
@@ -216,9 +270,14 @@ mod tests {
         let mut child = session_leader();
         let pgid = libc::pid_t::try_from(child.id()).unwrap();
         let input = format!("+{pgid}\n-{pgid}\n+1\n+0\n+-5\nnonsense\n");
-        watch(input.as_bytes(), Duration::from_hours(1), |_| {
-            panic!("nothing registered, so nothing to wait for");
-        });
+        watch(
+            input.as_bytes(),
+            Duration::from_hours(1),
+            Duration::ZERO,
+            |_| {
+                panic!("nothing registered, so nothing to wait for");
+            },
+        );
         assert!(child.try_wait().expect("try_wait").is_none());
         child.kill().expect("kill");
         child.wait().expect("wait");
@@ -243,7 +302,7 @@ mod tests {
         };
 
         let input = format!("*{}\n", child.id());
-        watch(input.as_bytes(), Duration::ZERO, |_| {});
+        watch(input.as_bytes(), Duration::ZERO, Duration::ZERO, |_| {});
 
         assert_eq!(child.wait().expect("wait").signal(), Some(libc::SIGKILL));
         let is_zombie = |pid: u32| {
@@ -263,11 +322,51 @@ mod tests {
         }
     }
 
+    /// `sh` that reports SIGTERM by its exit status, or ignores it.
+    fn stand_in_node(trap: &str) -> Child {
+        let mut child = Command::new("sh")
+            .args([
+                "-c",
+                &format!("trap '{trap}' TERM; echo ready; while :; do sleep 0.02; done"),
+            ])
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("spawn");
+        let mut ready = String::new();
+        io::BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut ready)
+            .expect("read ready");
+        child
+    }
+
+    #[test]
+    fn a_node_is_shut_down_before_it_is_killed() {
+        let mut node = stand_in_node("exit 7");
+        let input = format!("%{}\n", node.id());
+        // The node is ours, so it only goes once reaped: reap it here.
+        watch(
+            input.as_bytes(),
+            Duration::ZERO,
+            Duration::from_hours(1),
+            |d| {
+                if matches!(node.try_wait(), Ok(None)) {
+                    std::thread::sleep(d);
+                }
+            },
+        );
+        assert_eq!(node.wait().expect("wait").code(), Some(7));
+
+        let mut stuck = stand_in_node("");
+        let input = format!("%{}\n", stuck.id());
+        watch(input.as_bytes(), Duration::ZERO, Duration::ZERO, |_| {});
+        assert_eq!(stuck.wait().expect("wait").signal(), Some(libc::SIGKILL));
+    }
+
     #[test]
     fn a_tree_that_is_done_is_left_alone() {
         let mut child = session_leader();
         let input = format!("*{0}\n/{0}\n*1\n\n", child.id());
-        watch(input.as_bytes(), Duration::ZERO, |_| {});
+        watch(input.as_bytes(), Duration::ZERO, Duration::ZERO, |_| {});
         assert!(child.try_wait().expect("try_wait").is_none());
         child.kill().expect("kill");
         child.wait().expect("wait");
@@ -286,7 +385,12 @@ mod tests {
             .read_line(&mut ready)
             .expect("read ready");
         let pgid = libc::pid_t::try_from(child.id()).unwrap();
-        watch(format!("+{pgid}\n").as_bytes(), Duration::ZERO, |_| {});
+        watch(
+            format!("+{pgid}\n").as_bytes(),
+            Duration::ZERO,
+            Duration::ZERO,
+            |_| {},
+        );
         let status = child.wait().expect("wait");
         assert_eq!(status.signal(), Some(libc::SIGKILL));
     }

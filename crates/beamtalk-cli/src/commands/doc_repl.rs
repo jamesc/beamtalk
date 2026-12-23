@@ -78,7 +78,7 @@ impl DocNode {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        let (mut child, tether) = beamtalk_process::tether::spawn(&mut cmd)
+        let (mut child, tether) = beamtalk_process::tether::spawn_node(&mut cmd)
             .into_diagnostic()
             .wrap_err("Failed to start the BEAM node for doc examples")?;
 
