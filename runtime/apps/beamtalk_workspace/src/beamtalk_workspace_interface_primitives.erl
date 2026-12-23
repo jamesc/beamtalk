@@ -324,6 +324,7 @@ Called via `(Erlang beamtalk_workspace_interface_primitives) flush: filter`.
 -spec flush(term()) -> map().
 flush(Filter) ->
     ok = beamtalk_capability:require('flush:', 'Workspace', <<"Workspace flush:">>),
+    ok = check_flush_class(Filter),
     case beamtalk_workspace_flush:flush(Filter) of
         {ok, Summary} -> Summary;
         {error, Err} -> beamtalk_error:raise(Err)
@@ -344,10 +345,23 @@ flush(Filter, ConfirmDestructive) ->
     ok = beamtalk_capability:require(
         'flush:confirmDestructive:', 'Workspace', <<"Workspace flush:confirmDestructive:">>
     ),
+    ok = check_flush_class(Filter),
     case beamtalk_workspace_flush:flush(Filter, ConfirmDestructive) of
         {ok, Summary} -> Summary;
         {error, Err} -> beamtalk_error:raise(Err)
     end.
+
+%% A class given as the filter that is neither there nor in the ChangeLog raises
+%% `class_not_found`: the flush would match nothing.
+-spec check_flush_class(term()) -> ok.
+check_flush_class(Filter) when ?IS_CLASS_OBJECT(Filter) ->
+    Name = beamtalk_class_object:name(Filter),
+    case beamtalk_workspace_changelog_views:class_or_entries_exist(atom_to_binary(Name, utf8)) of
+        true -> ok;
+        false -> beamtalk_refactor_support:raise_class_not_found(Name)
+    end;
+check_flush_class(_Filter) ->
+    ok.
 
 -doc """
 Flush every pending durable+flushable ChangeEntry, Tier 1 *and* Tier 2

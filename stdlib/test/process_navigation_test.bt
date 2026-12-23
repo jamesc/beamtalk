@@ -128,6 +128,11 @@ TestCase subclass: ProcessNavigationTest
     // Both the supervisor and the actor carry behaviourClass Counter.
     self assert: (self sampleTree findClass: Counter) size equals: 2
 
+  testFindClassRaisesForAMissingClass =>
+    tree := self sampleTree
+    @expect unresolved_class
+    self should: [tree findClass: NoSuchNavigationClass] raise: #class_not_found
+
   testSelect =>
     self assert: (self sampleTree select: [:n | n isSupervisor]) size equals: 1
 

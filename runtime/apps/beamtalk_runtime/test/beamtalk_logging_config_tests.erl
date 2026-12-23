@@ -27,10 +27,13 @@ logging_config_test_() ->
         fun() ->
             OrigLevel = beamtalk_logging_config:logLevel(),
             beamtalk_logging_config:ensure_table(),
+            beamtalk_class_metadata:new(),
+            lists:foreach(fun insert_class_row/1, debug_target_classes()),
             OrigLevel
         end,
         fun(OrigLevel) ->
             beamtalk_logging_config:disableAllDebug(),
+            lists:foreach(fun beamtalk_test_class_row:delete/1, debug_target_classes()),
             beamtalk_logging_config:logLevel(OrigLevel)
         end,
         [
@@ -55,6 +58,7 @@ logging_config_test_() ->
             fun disableDebug_domain_target_removes/0,
             fun enableDebug_class_reference_succeeds/0,
             fun disableDebug_class_reference_removes/0,
+            fun enableDebug_missing_class_raises/0,
             fun enableDebug_actor_instance_succeeds/0,
             fun disableDebug_actor_instance_removes/0,
             fun activeDebugTargets_includes_class_and_actor/0,
@@ -237,6 +241,22 @@ disableDebug_class_reference_removes() ->
     ?assert(lists:member({class, 'TestClass'}, beamtalk_logging_config:activeDebugTargets())),
     beamtalk_logging_config:disableDebug(ClassRef),
     ?assertNot(lists:member({class, 'TestClass'}, beamtalk_logging_config:activeDebugTargets())).
+
+%% BT-6713: a class literal is a constant, so the check is here.
+enableDebug_missing_class_raises() ->
+    beamtalk_logging_config:disableAllDebug(),
+    ?assertBtError(
+        class_not_found,
+        beamtalk_logging_config:enableDebug({?BT_CLASS_OBJECT_TAG, 'BT6713NoSuchTarget'})
+    ),
+    ?assertEqual([], beamtalk_logging_config:activeDebugTargets()).
+
+%% The classes these tests turn on: a class target has to be there.
+debug_target_classes() ->
+    ['TestClass', 'MyClass', 'Foo', 'Widget'].
+
+insert_class_row(Name) ->
+    beamtalk_test_class_row:insert(Name, lists, undefined, undefined, undefined).
 
 %%====================================================================
 %% Actor debug tests

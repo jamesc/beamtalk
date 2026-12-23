@@ -241,22 +241,37 @@ pub fn class_definition_source(
     Ok(ClassDefinitionSource { definition, fields })
 }
 
-/// The name of the class `source` defines, when `source` is that definition and
-/// nothing else: one class with a header and fields but no method, no other
-/// definition or expression, and no syntax error (BT-6973).
-pub fn class_of_definition_only(source: &str) -> Option<String> {
+/// The class whose definition `source` begins with, and the byte offset where that
+/// definition ends, when it is one class with a header and fields but no method
+/// (BT-6973). Only expressions may follow it (BT-6981). `None` for any other text,
+/// also one with a syntax error.
+pub fn leading_class_definition(source: &str) -> Option<(String, u32)> {
     let (module, diagnostics) = parse(lex_with_eof(source));
     let [class_def] = module.classes.as_slice() else {
         return None;
     };
-    let nothing_else = module.expressions.is_empty()
-        && module.method_definitions.is_empty()
+    let no_other_definition = module.method_definitions.is_empty()
         && module.protocols.is_empty()
         && module.type_aliases.is_empty()
         && module.native_declarations.is_empty()
         && first_method_start(class_def).is_none()
         && !diagnostics.iter().any(|d| d.severity == Severity::Error);
-    nothing_else.then(|| class_def.name.name.to_string())
+    if !no_other_definition {
+        return None;
+    }
+    let end = match module
+        .expressions
+        .iter()
+        .map(|statement| statement.expression.span().start())
+        .min()
+    {
+        None => u32::try_from(source.len()).ok()?,
+        Some(start) if start < class_def.span.start() => return None,
+        Some(start) => class_header_and_state_span(source, class_def)
+            .end()
+            .min(start),
+    };
+    Some((class_def.name.name.to_string(), end))
 }
 
 /// A class's definition replaced in a source, see [`replace_class_definition`].
@@ -281,12 +296,12 @@ pub struct ClassDefinitionReplacement {
     /// How many methods the class keeps, both sides.
     pub methods: usize,
     /// The parts the old definition has and the new one has not, for a reader:
-    /// `internal`, `uses: Comparable`, `default value of x`.
+    /// `internal`, `uses: Comparable`, `default value of x`, `// a comment`.
     pub missing: Vec<String>,
 }
 
 /// Replace the header and fields of `class` in `source` with `definition`, a
-/// text [`class_of_definition_only`] accepts for that class. Its methods stay
+/// text [`leading_class_definition`] accepts for that class. Its methods stay
 /// (BT-6973). A `///` comment above the class is replaced only when `definition`
 /// has one.
 ///
@@ -352,6 +367,7 @@ pub fn replace_class_definition(
             })
         })
         .map(|part| part.what)
+        .chain(comments_left_out(&previous, &current))
         .collect();
     Ok(ClassDefinitionReplacement {
         merged,
@@ -398,6 +414,24 @@ fn indent_definition_body(definition: &str, class: &str) -> Result<String, Class
         indented.insert_str(start, "  ");
     }
     Ok(indented)
+}
+
+/// The `//` comments of `previous` that `current` has not. A `///` comment is a
+/// [`DefinitionPart`].
+fn comments_left_out(previous: &str, current: &str) -> Vec<String> {
+    let comments = |text: &str| -> Vec<String> {
+        lex_with_eof(text)
+            .iter()
+            .flat_map(|token| token.leading_trivia().iter().chain(token.trailing_trivia()))
+            .filter(|trivia| trivia.is_comment() && !trivia.is_doc_comment())
+            .map(|trivia| trivia.as_str().trim().to_string())
+            .collect()
+    };
+    let kept = comments(current);
+    comments(previous)
+        .into_iter()
+        .filter(|comment| !kept.contains(comment))
+        .collect()
 }
 
 /// One part of a class's definition that a new text of it can leave out.
@@ -795,22 +829,36 @@ mod tests {
 
     // --- replacing a definition (BT-6973) ---
 
+    fn rest_after_definition(source: &str) -> Option<&str> {
+        let (class, end) = leading_class_definition(source)?;
+        assert_eq!(class, "A");
+        Some(&source[end as usize..])
+    }
+
     #[test]
-    fn only_a_header_with_fields_is_a_definition_only() {
+    fn leading_class_definition_has_no_method_and_ends_before_the_expressions() {
         let yes = "/// Doc.\ninternal Value subclass: A\n  uses: P\n  field: x = 1 // one\n";
-        assert_eq!(class_of_definition_only(yes), Some("A".to_string()));
+        assert_eq!(rest_after_definition(yes), Some(""));
+        assert_eq!(
+            rest_after_definition("Value subclass: A\n  field: x\n\n// é\nA new.\nA new x\n"),
+            Some("\n// é\nA new.\nA new x\n")
+        );
+        assert_eq!(
+            rest_after_definition("Value subclass: A\n\nA new"),
+            Some("\nA new")
+        );
         for no in [
             "Value subclass: A\n  field: x = 1\n\n  x => 1\n",
             "Value subclass: A\n\n  class make => 1\n",
             "Value subclass: A\n  field: x\n\nA >> x => 1\n",
-            "Value subclass: A\n  field: x\n\nA new\n",
+            "1 + 1.\nValue subclass: A\n  field: x\n",
             "Value subclass: A\nValue subclass: B\n",
             "Value subclass: A\n  field: x = )\n",
             "type Id = Integer\nValue subclass: A\n",
             "1 + 1",
             "",
         ] {
-            assert_eq!(class_of_definition_only(no), None, "{no}");
+            assert_eq!(rest_after_definition(no), None, "{no}");
         }
     }
 
@@ -943,5 +991,17 @@ mod tests {
                 "field gone",
             ]
         );
+    }
+
+    #[test]
+    fn a_plain_comment_left_out_is_named() {
+        let source = "Value subclass: A // the header\n  // see the RFC\n  field: x = 1 // one\n  \
+                      field: y = \"// no comment\"\n\n  // of the method\n  m => 1\n";
+        let found = replaced(
+            source,
+            "Value subclass: A\n  field: x = 2 // one\n  field: y = 3",
+        );
+        assert_eq!(found.missing, ["// the header", "// see the RFC"]);
+        assert!(found.merged.contains("  // of the method\n  m => 1\n"));
     }
 }

@@ -37,7 +37,7 @@ debug_state_test_() ->
         {"registered filters are external funs", fun filters_are_external_funs/0},
         {"without a target the log's level decides", fun no_target_shows_nothing/0},
         {"a class target shows that class only", fun class_target/0},
-        {"a class target needs no loaded class", fun class_target_by_name/0},
+        {"a class target outlives the class", fun class_target_by_name/0},
         {"an actor target shows that process only", fun actor_target/0},
         {"#user shows user code, not the runtime", fun user_target/0},
         {"#runtime shows the runtime, not user code", fun runtime_target/0},
@@ -61,10 +61,17 @@ setup() ->
     _ = logger:remove_handler(beamtalk_file_log),
     ok = logger:add_handler(beamtalk_file_log, ?MODULE, #{level => info}),
     ok = logger:set_primary_config(level, notice),
+    beamtalk_class_metadata:new(),
+    lists:foreach(fun insert_class_row/1, ['A', 'B', 'Bt5022Class']),
     Primary.
+
+%% A class target has to be there when it is turned on.
+insert_class_row(Name) ->
+    beamtalk_test_class_row:insert(Name, lists, undefined, undefined, undefined).
 
 cleanup(Primary) ->
     beamtalk_logging_config:disableAllDebug(),
+    lists:foreach(fun beamtalk_test_class_row:delete/1, ['A', 'B', 'Bt5022Class']),
     ok = logger:set_primary_config(level, Primary),
     ok = logger:remove_handler(beamtalk_file_log).
 
@@ -136,8 +143,6 @@ class_target() ->
 %% A class that is reloaded has new module code and, once removed, no metadata.
 class_target_by_name() ->
     beamtalk_logging_config:disableAllDebug(),
-    beamtalk_class_metadata:new(),
-    beamtalk_test_class_row:insert('A', lists, undefined, undefined, undefined),
     nil = beamtalk_logging_config:enableDebug(class_ref('A')),
     beamtalk_test_class_row:insert('A', maps, undefined, undefined, undefined),
     ?assertEqual(['A'], logged(fun() -> user_debug('A') end)),
@@ -145,6 +150,7 @@ class_target_by_name() ->
     ?assertEqual([{class, 'A'}], beamtalk_logging_config:activeDebugTargets()),
     nil = beamtalk_logging_config:disableDebug(class_ref('A')),
     ?assertEqual([], beamtalk_logging_config:activeDebugTargets()),
+    insert_class_row('A'),
     ?assertEqual([], logger:get_module_level(lists)),
     ?assertNot(log_is_open()).
 

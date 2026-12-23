@@ -305,6 +305,12 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, "h1", "Counter")
     end
 
+    test "a definition whose default has no text says so", %{conn: conn} do
+      note = "The field probe has a default that is not shown"
+      assert conn |> open("/next/code/Sampled") |> has_element?("details.def p", note)
+      refute conn |> open("/next/code/Counter") |> has_element?("details.def p")
+    end
+
     test "the class filter looks in every group", %{conn: conn} do
       view = open(conn, "/next")
       view |> form("#class-filter", q: "obj") |> render_change()

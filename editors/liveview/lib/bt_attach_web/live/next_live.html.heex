@@ -199,6 +199,7 @@
           <details class="def">
             <summary>Definition</summary>
             <.code lines={@page.definition} label={"Definition of #{@page.name}"} />
+            <p :if={@page.definition_note} class="mute">{@page.definition_note}</p>
           </details>
 
           <div class="tools">

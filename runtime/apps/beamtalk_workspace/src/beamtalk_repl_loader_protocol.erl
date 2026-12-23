@@ -957,7 +957,7 @@ splice_provision(Source, ProtocolBin, SelectorBin, MethodSource) ->
                 {ok, beamtalk_workspace_span:splice(Source, Span, New)}
             end;
         {error, _, _} ->
-            Indent = ?ENTRIES:sibling_method_indent(Source),
+            Indent = ?ENTRIES:sibling_method_indent(Source, ProtocolBin),
             maybe
                 {ok, Offset} ?= beamtalk_compiler:resolve_method_insertion(Source, ProtocolBin),
                 {ok, Shaped} ?= beamtalk_compiler:reindent_method_source(MethodSource, Indent),
