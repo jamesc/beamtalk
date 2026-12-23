@@ -97,7 +97,7 @@ The `notify` actor must implement:
     executable := binary(),
     args => [binary()],
     env => #{binary() => binary()},
-    clean_env => #{binary() => binary()},
+    cleanEnv => #{binary() => binary()},
     dir => binary(),
     notify := #beamtalk_object{},
     %% Who waits for the child to be started (`start_subprocess/2`).
