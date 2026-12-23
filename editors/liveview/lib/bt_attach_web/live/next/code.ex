@@ -540,17 +540,30 @@ defmodule BtAttachWeb.Live.Next.Code do
     end
   end
 
-  @doc "What was typed for the methods of `class`, and not accepted, goes on under `name`."
+  @doc """
+  What was typed for the methods of `class`, and not accepted, goes on under `name`.
+  Where something was typed for an earlier class of that name, both stay as they are.
+  """
   def rename_drafts(socket, class, name) do
     socket
     |> assign(editing: nil, edit_error: nil)
     |> update(:drafts, fn drafts ->
-      Map.new(drafts, fn
-        {{^class, side, selector}, draft} -> {{name, side, selector}, draft}
-        other -> other
+      Enum.reduce(drafts, drafts, fn
+        {{^class, side, selector} = old, draft}, acc ->
+          new = {name, side, selector}
+
+          if typed?(draft) and not typed?(acc[new]),
+            do: acc |> Map.delete(old) |> Map.put(new, draft),
+            else: acc
+
+        _other, acc ->
+          acc
       end)
     end)
   end
+
+  defp typed?(%{base: base, text: text}), do: base != text
+  defp typed?(nil), do: false
 
   @doc "Throw away the text typed under `key`, one of `open_drafts/1`'s."
   def discard_draft(%{assigns: %{drafts: drafts, editing: editing}} = socket, key) do
@@ -564,12 +577,8 @@ defmodule BtAttachWeb.Live.Next.Code do
   defp draft_key({class, side, selector}), do: Enum.join([class, side, selector], " ")
 
   @doc "True when there is unaccepted text for the method shown."
-  def draft?(drafts, %{class: class, side: side, selector: selector}) do
-    case Map.get(drafts, {class, side, selector}) do
-      %{base: base, text: text} -> base != text
-      nil -> false
-    end
-  end
+  def draft?(drafts, %{class: class, side: side, selector: selector}),
+    do: typed?(drafts[{class, side, selector}])
 
   @doc """
   What runs now, as `%{lines, version}`, when it is no longer the code that the open

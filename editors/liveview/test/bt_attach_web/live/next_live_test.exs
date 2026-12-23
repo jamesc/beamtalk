@@ -859,6 +859,17 @@ defmodule BtAttachWeb.NextLiveTest do
       render_hook(view, "draft", %{"source" => "value => 43"})
       view |> element(".tab", "Changes") |> render_click()
       assert has_element?(view, ".draft", "Tally » value")
+
+      # Text for an earlier class of that name is not replaced, nor lost.
+      view |> element(".tab", "Code") |> render_click()
+      view |> element(".sel", "value") |> render_click()
+      view |> element("#open-method button", "Edit") |> render_click()
+      view |> form("#open-method form.edit") |> render_change(%{source: "value => 7"})
+      view |> element("button[phx-value-what=rename-class]") |> render_click()
+      view |> form("#structure-form", name: "Tally") |> render_submit()
+      view |> element(".tab", "Changes") |> render_click()
+      assert has_element?(view, ".draft", "value => 42")
+      assert has_element?(view, ".draft", "value => 7")
     end
 
     test "a rename says so when the senders cannot be read", %{conn: conn} do
