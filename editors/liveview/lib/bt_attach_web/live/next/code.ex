@@ -635,12 +635,27 @@ defmodule BtAttachWeb.Live.Next.Code do
   defp out_of_date(socket, {class, side, selector}, _target) do
     socket = socket |> assign(:edit_error, nil) |> show_class(class, {side, selector})
 
-    # A class that cannot be read has no method here, and the page says why. When the
-    # version the edit started from runs again, there is nothing to show beside it.
-    with %{error: nil} <- socket.assigns.method, nil <- running_instead(socket.assigns) do
-      assign(socket, :edit_error, "The method changed while you were accepting. Accept again.")
-    else
-      _ -> socket
+    case socket.assigns do
+      # The class could not be read, so there is no method and no editor on the page.
+      %{method: nil} ->
+        update(socket, :page, fn page ->
+          kept = "What you typed was not accepted. It is kept under Changes."
+          %{page | error: "#{page.error} #{kept}"}
+        end)
+
+      # The version the edit started from runs again: there is nothing to show beside it.
+      %{method: %{error: nil}} = assigns ->
+        if running_instead(assigns),
+          do: socket,
+          else:
+            assign(
+              socket,
+              :edit_error,
+              "The method changed while you were accepting. Accept again."
+            )
+
+      _unread ->
+        socket
     end
   end
 
