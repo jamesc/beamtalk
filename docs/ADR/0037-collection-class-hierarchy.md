@@ -475,8 +475,8 @@ order (whoever needs one sorts, or uses `SortedSet` from the `collections`
 package), and it has no declared field, so nothing shows the internal form. A
 balanced tree would make adding one element at a time faster on large sets, but two
 equal trees can differ in shape, and `=:=`, `hash` and Dictionary keys compare terms in
-the VM. A plain Erlang map has no such problem but needs more memory and is slower for the set
-algebra.
+the VM. A plain Erlang map has no such problem, but is slower to go through than
+a list or a tuple.
 
 ## References
 - Related issues: BT-443, BT-814, BT-815, BT-822 (Array + species pattern implementation)

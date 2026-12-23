@@ -74,6 +74,9 @@ from an older node, or from a process that lived through a hot upgrade.
 
 -define(SET(Elements), #{?BT_CLASS_TAG_KEY := 'Set', elements := Elements}).
 
+%% False for a map that only has the tag. `length/1` fails on an improper list.
+-define(IS_ELEMENTS(Term), length(Term) >= 0; is_tuple(Term)).
+
 -type elements() :: [term()] | tuple().
 -type t() :: map().
 -export_type([t/0]).
@@ -531,7 +534,7 @@ is_done({beamtalk_string, Bin}, _IsDone) when is_binary(Bin) ->
     true;
 is_done(Tuple, IsDone) when is_tuple(Tuple) ->
     is_done(tuple_to_list(Tuple), IsDone);
-is_done(?SET(Elements), IsDone) when is_list(Elements); is_tuple(Elements) ->
+is_done(?SET(Elements), IsDone) when ?IS_ELEMENTS(Elements) ->
     is_done(to_list(Elements), IsDone) andalso IsDone(Elements);
 is_done(Map, IsDone) when is_map(Map) ->
     is_done_map(maps:next(maps:iterator(Map)), IsDone);
@@ -553,7 +556,7 @@ rebuild({beamtalk_string, Bin} = String, _Build) when is_binary(Bin) ->
     String;
 rebuild(Tuple, Build) when is_tuple(Tuple) ->
     list_to_tuple(rebuild(tuple_to_list(Tuple), Build));
-rebuild(?SET(Elements), Build) when is_list(Elements); is_tuple(Elements) ->
+rebuild(?SET(Elements), Build) when ?IS_ELEMENTS(Elements) ->
     Build(rebuild(to_list(Elements), Build));
 rebuild(Map, Build) when is_map(Map) ->
     #{rebuild(K, Build) => rebuild(V, Build) || K := V <- Map};

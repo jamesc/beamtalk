@@ -154,7 +154,8 @@ upgrade_keeps_a_current_term_test() ->
 
 upgrade_leaves_a_map_that_only_has_the_tag_test() ->
     Forged = [#{?BT_CLASS_TAG_KEY => 'Set'}, #{?BT_CLASS_TAG_KEY => 'Set', elements => x}],
-    ?assertEqual(Forged, beamtalk_set:upgrade(Forged)),
+    Improper = #{?BT_CLASS_TAG_KEY => 'Set', elements => [1 | 2]},
+    ?assertEqual([Improper | Forged], beamtalk_set:upgrade([Improper | Forged])),
     ?assertEqual([[], []], [beamtalk_set:elements(F) || F <- Forged]).
 
 portable_is_the_old_form_test() ->

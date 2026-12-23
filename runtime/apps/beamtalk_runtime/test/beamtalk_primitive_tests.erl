@@ -1834,8 +1834,8 @@ print_display_prefix_table_test_() ->
             %% Without a dedicated clause a supervisor tuple nested in a collection fell into
             %% the generic is_tuple/1 clause and rendered as a raw Erlang tuple.
             {"print_string supervisor tuple", print_string, Sup, <<"Supervisor(MySup, ">>, none},
-            {"print_string Set map", print_string,
-                beamtalk_set:from_list([1, 2, 3]), <<"Set(">>, none},
+            {"print_string Set map", print_string, beamtalk_set:from_list([1, 2, 3]), <<"Set(">>,
+                none},
             {"print_string Array map", print_string,
                 #{'$beamtalk_class' => 'Array', data => #{0 => 1, 1 => 2}}, <<"#[">>, none},
             %% display_string/1 had no is_pid/1 clause, so a raw pid rendered as the bare

@@ -1725,7 +1725,7 @@ Common uses:
     - The whole body is one FFI call with only literals or the method's own parameters as arguments (`class new => (Erlang erlang) make_ref`), or `self delegate` on a `native:` class. For `new:`, `startLink` and `startLink:` it can also forward to one of the class's own class methods, whose body is such a call or its selector primitive (`class new: elements => self withAll: elements`).
     - The Erlang function is on the compiler's list of functions known to create nothing (`make_ref`, some of `lists` and `maps`, and the functions behind the stdlib constructors below). An Erlang function that is not on the list, one of your own included, keeps the constructor in the constructor owner.
 
-    In the stdlib these are `Reference new`, `Random new`, `Queue new`, `List new:`, `Set new:`, `Array new:`, `Tuple new:` and `AtomicCounter new:`. A constructor that the compiler cannot prove only costs a message to the constructor owner.
+    In the stdlib these are `Reference new`, `Random new`, `Queue new`, `List new:`, `Set new`, `Set new:`, `Array new:`, `Tuple new:` and `AtomicCounter new:`. A constructor that the compiler cannot prove only costs a message to the constructor owner.
 
     **The development check.** The proof rests on a list that can be wrong, and code that a proven constructor reaches (the `asList` of its argument, or a field default of a `Value`) can still create something. So a build without `--optimize`, and a class compiled in the REPL's workspace, checks each constructor that runs in the caller, and a `Value`'s generated `new` whose field defaults run code. When one leaves a link, a port, a monitor or an ETS table with the calling process, a warning is logged with the class, the selector and what was left; in a workspace it is in `workspace.log`. The fix is the same as for `class-method-process-resource` below: create the resource in an Actor. `beamtalk release`, an escript and `--optimize` builds contain no check. Timers are not checked, and because the ETS count is of the whole node, a table made by another process at the same moment can make the check name a table that the caller already owned.
 
@@ -9979,9 +9979,10 @@ element will do.
 **The order of a `Set`.** `do:`, `collect:`, `asList`, `printString` and
 `Json generate:` go through the elements of a Set in no promised order. Where
 the order matters, sort first: `aSet asList sort`, or `sort:` with a block for
-elements that have no `<`. An Exdura workflow has to do the same steps again on replay, so sort a Set there before
-you go through it, as you do with the keys of a Dictionary. For a set that keeps
-its elements in order, use `SortedSet` from the `collections` package.
+elements that have no `<`. An Exdura workflow has to do the same steps again on
+replay, so sort a Set there before you go through it, as you do with the keys of
+a Dictionary. For a set that keeps its elements in order, use `SortedSet` from
+the `collections` package.
 
 ```beamtalk
 (Set withAll: #(3, 1, 2)) asList sort  // => #(1, 2, 3)

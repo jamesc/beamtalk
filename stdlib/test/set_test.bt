@@ -154,7 +154,6 @@ TestCase subclass: SetTest
     self assert: (ints isSubsetOf: (ints union: floats))
 
   // ===== Large sets are kept in another form (BT-7010) =====
-
   testEqualWhateverTheOrderOfAdding =>
     #(3, 32, 33, 34, 200) do: [:count |
       up := (1 to: count) inject: Set new into: [:acc :i | acc add: i]
