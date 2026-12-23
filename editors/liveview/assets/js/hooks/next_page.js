@@ -1,0 +1,93 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+//
+// NextPage — the hook on the root of `/next` (ADR 0169). It paints the code on
+// the page again after every change to it, puts plain code on the clipboard, and
+// starts a newly opened place at its top.
+
+import { copied, paint } from "./code_paint"
+
+const LEAVING = ["click", "submit", "keydown"]
+
+export const NextPage = {
+  mounted() {
+    let queued = false
+    const repaint = () => {
+      if (queued) return
+      queued = true
+      requestAnimationFrame(() => {
+        queued = false
+        paint(this.el)
+        // After a step back or forward, this is the page it asked the server for.
+        if (this.back != null) scroller().scrollTo(0, this.back)
+        this.back = null
+      })
+    }
+    // Not `updated()`: that runs for this element only, and most patches change
+    // something inside it. Editors repaint themselves, so typing is left out.
+    this.observer = new MutationObserver((changes) => {
+      if (changes.some(({ target }) => !(target.parentElement ?? target).closest(".cm-host"))) {
+        repaint()
+      }
+    })
+    this.observer.observe(this.el, { childList: true, subtree: true, characterData: true })
+    paint(this.el)
+
+    this.onCopy = (event) => {
+      const text = copied(document.getSelection())
+      if (text == null) return
+      event.clipboardData.setData("text/plain", text)
+      event.preventDefault()
+    }
+    this.el.addEventListener("copy", this.onCopy)
+
+    // Opening a method on the class already shown keeps the place, so the list the
+    // reader clicked in does not jump away. Any other place starts at its top, or
+    // at the method its address names. Back and forward return to where the reader
+    // was: the page scrolls in an element of its own, which the browser does not
+    // remember.
+    this.at = location.href
+    this.seen = new Map()
+    // Kept at what may lead away, not on scrolling: a patch that shortens the page
+    // scrolls it too, before the address changes.
+    this.keep = () => {
+      this.seen.set(this.at, scroller().scrollTop)
+      this.back = null
+    }
+    for (const type of LEAVING) window.addEventListener(type, this.keep, true)
+    start()
+
+    this.onNavigate = ({ detail }) => {
+      if (!detail.patch) return
+      // A step back or forward: the page left is still the one shown.
+      if (detail.pop) this.keep()
+      const from = this.at
+      this.at = location.href
+      this.back = detail.pop ? (this.seen.get(this.at) ?? 0) : null
+      if (!detail.pop && pageOf(from) !== pageOf(this.at)) requestAnimationFrame(start)
+    }
+    window.addEventListener("phx:navigate", this.onNavigate)
+  },
+
+  destroyed() {
+    this.observer?.disconnect()
+    for (const type of LEAVING) window.removeEventListener(type, this.keep, true)
+    window.removeEventListener("phx:navigate", this.onNavigate)
+  },
+}
+
+function scroller() {
+  return document.getElementById("page")
+}
+
+function start() {
+  const open = document.getElementById("open-method")
+  if (open) open.closest(".sec").scrollIntoView({ block: "nearest" })
+  else scroller().scrollTo(0, 0)
+}
+
+// The part of an address that is one page: a class, whichever method is open.
+function pageOf(href) {
+  const path = new URL(href).pathname
+  return path.startsWith("/next/code/") ? path.split("/").slice(0, 4).join("/") : path
+}

@@ -1,0 +1,718 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule BtAttachWeb.NextLive do
+  @moduledoc """
+  The new cockpit screen, at `/next` (ADR 0169, Phase 1): three views (Code,
+  Objects and Changes) that work like pages in a browser. The cockpit at `/`
+  stays as it is until ADR 0169 Decision 8 holds.
+
+  Every place has an address (`BtAttachWeb.Live.Next.Paths`) and
+  `handle_params/3` is the one thing that decides what is on the page, so back,
+  forward, reload and a pasted link all work. The views themselves are in
+  `BtAttachWeb.Live.Next.*`; this module holds the session, the live updates and
+  the event names.
+
+  The workspace session is the same one the cockpit uses for this tab
+  (`BtAttachWeb.Live.WorkspaceSession`), and every read and write goes through
+  `BtAttach.Facade`, which refuses what the signed-in role may not do.
+  """
+
+  use BtAttachWeb, :live_view
+
+  require Logger
+
+  import BtAttachWeb.Live.Next.Components
+
+  alias BtAttach.Facade
+  alias BtAttach.Workspace
+  alias BtAttachWeb.Live.FacadeError
+  alias BtAttachWeb.Live.Next.Changes
+  alias BtAttachWeb.Live.Next.Code
+  alias BtAttachWeb.Live.Next.Find
+  alias BtAttachWeb.Live.Next.Objects
+  alias BtAttachWeb.Live.Next.Paths
+  alias BtAttachWeb.Live.Next.SourceLines
+  alias BtAttachWeb.Live.RequestContext
+  alias BtAttachWeb.Live.SystemBrowser
+  alias BtAttachWeb.Live.TestRunner
+  alias BtAttachWeb.Live.WorkspaceSession
+
+  # How long a burst of class loads is collected before the page is read again.
+  @code_refresh_ms 150
+
+  @view_of %{
+    home: :code,
+    class: :code,
+    method: :code,
+    uses: :code,
+    objects: :objects,
+    object: :objects,
+    processes: :objects,
+    transcript: :objects,
+    changes: :changes
+  }
+
+  # ── The session ─────────────────────────────────────────────────────────────
+
+  @impl true
+  def mount(_params, _session, socket) do
+    socket =
+      assign(socket,
+        page_title: "Beamtalk",
+        view: :code,
+        place: :home,
+        params: %{},
+        attached: false,
+        attach_error: nil,
+        lost: false,
+        token: nil,
+        session_id: nil,
+        session_pid: nil,
+        list_open: false,
+        code_stale: false,
+        loading: false,
+        running: nil,
+        run: nil
+      )
+      |> assign(Code.init_assigns())
+      |> assign(Objects.init_assigns())
+      |> assign(Changes.init_assigns())
+      |> assign(Find.init_assigns())
+      |> assign(tests())
+
+    if connected?(socket),
+      do: {:ok, socket |> assign(:token, WorkspaceSession.token(socket)) |> attach()},
+      else: {:ok, socket}
+  end
+
+  # What `TestRunner` reads and writes.
+  defp tests do
+    %{
+      test_classes: nil,
+      test_results: nil,
+      tests_error: nil,
+      tests_error_owner: nil,
+      tests_warning: nil,
+      tests_running: false,
+      tests_discover_keep_error: false,
+      test_op_run: nil
+    }
+  end
+
+  defp attach(socket) do
+    with {:ok, session_id, pid, _origin} <- WorkspaceSession.acquire(socket),
+         :ok <- subscribe(socket, pid) do
+      WorkspaceSession.attach_client(pid)
+
+      socket
+      |> assign(attached: true, attach_error: nil, lost: false)
+      |> assign(session_id: session_id, session_pid: pid, watched: nil)
+      |> WorkspaceSession.monitor(pid)
+      # A run that the lost session started must not report to this one.
+      |> TestRunner.stop_for_rebind()
+      |> Code.load_rows()
+      |> Changes.load()
+    else
+      {:error, message} -> assign(socket, attached: false, attach_error: message)
+    end
+  end
+
+  # The names and the transcript are half of the Objects view, so without them
+  # there is no page; a missed class-load push only leaves the page to be read
+  # again on the next visit.
+  defp subscribe(socket, pid) do
+    ctx = RequestContext.build(socket)
+
+    with :ok <- Facade.dispatch(:subscribe_transcript, %{pid: self()}, ctx),
+         :ok <- Facade.dispatch(:subscribe_bindings, %{pid: self()}, ctx) do
+      Facade.dispatch(:subscribe_classes, %{pid: self()}, ctx)
+      :ok
+    else
+      other ->
+        WorkspaceSession.abandon(socket.assigns.token, pid)
+        {:error, WorkspaceSession.subscribe_error(other)}
+    end
+  end
+
+  @impl true
+  def terminate(_reason, %{assigns: %{attached: true} = assigns}),
+    do: WorkspaceSession.leave(assigns.token, assigns.session_pid, assigns.watched)
+
+  def terminate(_reason, _socket), do: :ok
+
+  # ── Places ──────────────────────────────────────────────────────────────────
+
+  @impl true
+  def handle_params(params, _uri, socket) do
+    place = socket.assigns.live_action
+
+    socket =
+      assign(socket,
+        place: place,
+        view: Map.fetch!(@view_of, place),
+        params: params,
+        list_open: false
+      )
+
+    {:noreply, socket |> Find.close() |> clear_unread() |> leave_class(place) |> read()}
+  end
+
+  # Without a session nothing can be read, and what the last place showed must not
+  # stand under the address of this one.
+  defp clear_unread(%{assigns: %{attached: true}} = socket), do: socket
+
+  defp clear_unread(socket),
+    do: assign(socket, page: nil, method: nil, uses: nil, object: nil, processes: nil)
+
+  # Going to `/next` opens where the Code view opens, whatever was on the page; only
+  # reading the page again keeps its class.
+  defp leave_class(socket, :home), do: assign(socket, page: nil)
+  defp leave_class(socket, _place), do: socket
+
+  # Read what the current place shows. Called again whenever the image changed.
+  defp read(%{assigns: %{attached: false}} = socket), do: socket
+
+  defp read(%{assigns: %{place: place, params: params}} = socket) do
+    socket = if place == :object, do: socket, else: Objects.leave(socket)
+    socket = if @view_of[place] == :objects, do: Objects.load(socket), else: socket
+
+    socket |> read(place, params) |> Code.leave_editor()
+  end
+
+  # The class already on the page stays: another class being loaded is no reason to
+  # move the reader.
+  defp read(%{assigns: %{rows: rows, page: page}} = socket, :home, _params) do
+    shown = page && Enum.find(rows, &(&1["name"] == page.name))
+
+    class =
+      cond do
+        shown -> page.name
+        # While the project loads, its first class is not known yet.
+        socket.assigns.loading -> nil
+        Code.unloaded_project?(rows) -> nil
+        true -> Code.first_class(rows)
+      end
+
+    case class do
+      nil -> socket |> assign(page: nil, method: nil, uses: nil) |> title("Code")
+      class -> read(socket, :class, %{"class" => class})
+    end
+  end
+
+  defp read(socket, :class, %{"class" => class}),
+    do: socket |> Code.show_class(class) |> title(class)
+
+  defp read(socket, :method, %{"class" => class, "side" => side, "selector" => selector}) do
+    side = if side == "class", do: "class", else: "instance"
+    socket |> Code.show_class(class, {side, selector}) |> title("#{class} » #{selector}")
+  end
+
+  defp read(socket, :uses, %{"selector" => selector}),
+    do: socket |> Code.show_uses(selector) |> title(selector)
+
+  defp read(socket, :object, %{"path" => [_ | _] = path}),
+    do: socket |> Objects.show(path) |> title(List.last(path))
+
+  defp read(socket, :processes, _params),
+    do: socket |> Objects.load_processes() |> title("Processes")
+
+  defp read(socket, :transcript, _params), do: title(socket, "Transcript")
+
+  defp read(socket, :changes, _params),
+    do: socket |> Changes.load() |> Changes.load_git() |> title("Changes")
+
+  defp read(socket, _objects, _params), do: title(socket, "Objects")
+
+  defp title(socket, title), do: assign(socket, :page_title, title)
+
+  # ── Events ──────────────────────────────────────────────────────────────────
+
+  @impl true
+  def handle_event("reconnect", _params, socket), do: {:noreply, socket |> attach() |> read()}
+
+  def handle_event("toggle_list", _params, socket),
+    do: {:noreply, update(socket, :list_open, &(not &1))}
+
+  # Code
+
+  def handle_event("filter_classes", %{"q" => q}, socket) when is_binary(q),
+    do: {:noreply, assign(socket, :class_filter, q)}
+
+  def handle_event("class_order", %{"order" => order}, socket) when order in ["tree", "az"],
+    do: {:noreply, assign(socket, :class_order, order)}
+
+  def handle_event("toggle_group", %{"key" => key}, socket) when is_binary(key),
+    do: {:noreply, Code.toggle_group(socket, key)}
+
+  def handle_event("filter_methods", %{"q" => q}, socket) when is_binary(q),
+    do: {:noreply, assign(socket, :method_filter, q)}
+
+  def handle_event("inherited", %{"on" => on}, socket),
+    do: {:noreply, Code.toggle_inherited(socket, on == "true")}
+
+  def handle_event("filter_uses", %{"q" => q}, socket) when is_binary(q),
+    do: {:noreply, assign(socket, :uses_filter, q)}
+
+  def handle_event("edit", %{"what" => what}, %{assigns: %{role: :owner}} = socket),
+    do: {:noreply, Code.edit(socket, what)}
+
+  def handle_event("draft", %{"source" => source}, socket),
+    do: {:noreply, Code.keep_draft(socket, source)}
+
+  def handle_event("discard_draft", %{"key" => key}, socket) when is_binary(key),
+    do: {:noreply, Code.discard_draft(socket, key)}
+
+  def handle_event("cancel_edit", _params, socket), do: {:noreply, Code.cancel_edit(socket)}
+
+  def handle_event("accept", %{"source" => source}, socket) do
+    case Code.accept(socket, source) do
+      {:saved, class, side, selector, socket} ->
+        {:noreply,
+         socket
+         |> Code.load_rows()
+         |> Changes.load()
+         |> push_patch(to: Paths.method(class, side, selector))}
+
+      {:refused, socket} ->
+        {:noreply, socket}
+    end
+  end
+
+  # The code editor asks for completions, hovers and squiggles under these names.
+  # The handler finds the class that `self` means in `:tabs`, by the editor's tab
+  # id: here there is one editor, whose class the open edit names.
+  def handle_event(event, params, socket) when event in ["complete", "hover", "diagnostics"],
+    do:
+      SystemBrowser.handle_event(event, params, assign(socket, :tabs, edited_tab(socket.assigns)))
+
+  # ⌘-click in the editor: the class, or everything that has the selector.
+  def handle_event("goto_definition", %{"token" => token} = params, socket)
+      when is_binary(token) do
+    context =
+      for {key, name} <- [code: "code", before: "before", suffix: "suffix"], into: %{} do
+        {key, if(is_binary(params[name]), do: params[name], else: "")}
+      end
+
+    if Enum.any?(socket.assigns.rows, &(&1["name"] == token)) do
+      {:noreply, push_patch(socket, to: Paths.class(token))}
+    else
+      case SystemBrowser.goto_selector(socket, token, context) do
+        nil -> {:noreply, socket}
+        selector -> {:noreply, push_patch(socket, to: Paths.uses(selector))}
+      end
+    end
+  end
+
+  # Go to anything
+
+  def handle_event("find", _params, %{assigns: %{attached: true}} = socket),
+    do: {:noreply, Find.open(socket)}
+
+  def handle_event("find_close", _params, socket), do: {:noreply, Find.close(socket)}
+
+  def handle_event("find_search", %{"q" => q}, socket) when is_binary(q),
+    do: {:noreply, Find.search(socket, q)}
+
+  def handle_event("find_go", %{"q" => q}, socket) when is_binary(q) do
+    case Find.hits(socket.assigns.find_index, q) do
+      [%{to: to} | _] -> {:noreply, push_patch(socket, to: to)}
+      [] -> {:noreply, Find.search(socket, q)}
+    end
+  end
+
+  # Objects
+
+  def handle_event("load_project", _params, socket),
+    do:
+      {:noreply,
+       socket
+       |> run(:print, "Workspace sync")
+       |> then(&assign(&1, :loading, &1.assigns.running == :print))}
+
+  def handle_event("print", %{"code" => code}, socket) when is_binary(code),
+    do: {:noreply, run(socket, :print, code)}
+
+  def handle_event("send", %{"message" => message}, socket) when is_binary(message) do
+    case socket.assigns.object do
+      %{receiver: receiver, path: path} when is_binary(receiver) ->
+        if String.trim(message) == "",
+          do: {:noreply, socket},
+          else: {:noreply, run(socket, {:send, path, message}, "#{receiver} #{message}")}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("stop", _params, %{assigns: %{running: running, session_pid: pid}} = socket)
+      when running != nil and is_pid(pid) do
+    case Facade.dispatch(:interrupt, %{session_pid: pid}, RequestContext.build(socket)) do
+      :ok -> {:noreply, socket}
+      other -> {:noreply, assign(socket, :run, %{code: "", error: Code.error_text(other)})}
+    end
+  end
+
+  def handle_event("system_processes", _params, socket) do
+    {:noreply, socket |> update(:system_processes, &(not &1)) |> Objects.load_processes()}
+  end
+
+  def handle_event("refresh", _params, socket), do: {:noreply, read(socket)}
+
+  def handle_event("clear_transcript", _params, socket),
+    do: {:noreply, assign(socket, :transcript, [])}
+
+  # Changes
+
+  def handle_event("toggle_change", %{"key" => key}, socket) when is_binary(key),
+    do: {:noreply, Changes.toggle(socket, key)}
+
+  def handle_event("save", _params, socket), do: {:noreply, Changes.save(socket)}
+
+  def handle_event("save_confirmed", %{"key" => key}, socket),
+    do: {:noreply, Changes.save_confirmed(socket, key)}
+
+  def handle_event("toggle_file", %{"path" => path}, socket) when is_binary(path),
+    do: {:noreply, Changes.toggle_file(socket, path)}
+
+  def handle_event("commit", %{"message" => message}, socket) when is_binary(message),
+    do: {:noreply, Changes.commit(socket, message)}
+
+  def handle_event(event, params, socket) when event in ["run_tests", "load_tests", "tests_stop"],
+    do: TestRunner.handle_event(event, params, socket)
+
+  # A message with parts missing or of another kind: ignored, not a crash.
+  def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  # ── Running code ────────────────────────────────────────────────────────────
+  #
+  # One evaluation at a time, off this process, so the page stays usable while it
+  # runs and Stop can reach it.
+
+  defp run(%{assigns: %{running: nil, session_pid: pid}} = socket, kind, code) when is_pid(pid) do
+    if String.trim(code) == "" do
+      socket
+    else
+      ctx = RequestContext.build(socket)
+
+      socket
+      |> assign(:running, kind)
+      |> start_async(:run, fn ->
+        case Facade.dispatch(:eval, %{session_pid: pid, code: code}, ctx) do
+          {:ok, term, output, warnings} ->
+            {code, {:ok, Workspace.render_term(term)}, output, warnings}
+
+          {:error, _reason, output, warnings} = error ->
+            {code, {:error, FacadeError.render_eval_error(error)}, output, warnings}
+
+          other ->
+            {code, {:error, Code.error_text(other)}, nil, []}
+        end
+      end)
+    end
+  end
+
+  defp run(socket, _kind, _code), do: socket
+
+  @impl true
+  def handle_async(:run, {:ok, {code, result, output, warnings}}, socket) do
+    outcome = %{
+      code: code,
+      value: with({:ok, value} <- result, do: value, else: (_ -> nil)),
+      error: with({:error, error} <- result, do: error, else: (_ -> nil)),
+      output: if(is_binary(output) and output != "", do: output),
+      warnings: Enum.filter(List.wrap(warnings), &is_binary/1)
+    }
+
+    socket =
+      case socket.assigns.running do
+        {:send, path, message} ->
+          if match?(%{path: ^path}, socket.assigns.object),
+            do: assign(socket, :sent, %{outcome | code: message}),
+            else: socket
+
+        _print ->
+          assign(socket, :run, outcome)
+      end
+
+    socket = assign(socket, :running, nil)
+
+    cond do
+      socket.assigns.loading -> {:noreply, loaded(socket)}
+      socket.assigns.view == :objects -> {:noreply, Objects.refresh(socket)}
+      true -> {:noreply, socket}
+    end
+  end
+
+  def handle_async(:run, {:exit, reason}, socket) do
+    Logger.error("evaluation task crashed: #{inspect(reason)}", domain: [:beamtalk, :liveview])
+
+    {:noreply,
+     assign(socket,
+       running: nil,
+       loading: false,
+       run: %{code: "", error: "The evaluation ended unexpectedly."}
+     )}
+  end
+
+  def handle_async(name, result, socket) when name in [:test_op, :test_discover],
+    do: TestRunner.handle_async(name, result, socket)
+
+  defp loaded(socket), do: socket |> assign(:loading, false) |> Code.load_rows() |> read()
+
+  # ── Live updates ────────────────────────────────────────────────────────────
+
+  @impl true
+  def handle_info({:transcript_output, text}, socket),
+    do: {:noreply, Objects.transcript(socket, text)}
+
+  def handle_info({:beamtalk_announcement, _ref, :BindingChanged, _handler, event}, socket) do
+    ours? = Map.get(event, :sessionId) in [nil, socket.assigns.session_id]
+
+    {:noreply,
+     if(ours? and socket.assigns.view == :objects, do: Objects.refresh(socket), else: socket)}
+  end
+
+  # An edit is in the ChangeLog only after its `ClassLoaded`, and an undo or a save
+  # may load no class at all, so both kinds of news count (BT-6951).
+  def handle_info({:beamtalk_announcement, _ref, change, _handler, _event}, socket)
+      when change in [:ClassLoaded, :ClassRemoved, :ChangeLogChanged] do
+    if socket.assigns.code_stale do
+      {:noreply, socket}
+    else
+      Process.send_after(self(), :next_code, @code_refresh_ms)
+      {:noreply, assign(socket, :code_stale, true)}
+    end
+  end
+
+  def handle_info(:next_code, socket) do
+    socket = socket |> assign(:code_stale, false) |> Code.load_rows() |> Changes.load()
+    {:noreply, if(socket.assigns.view == :code, do: read(socket), else: socket)}
+  end
+
+  def handle_info({:object_changed, pid, _slots}, socket),
+    do: {:noreply, Objects.changed(socket, pid)}
+
+  def handle_info(:next_object, socket), do: {:noreply, Objects.refresh(socket)}
+
+  def handle_info({:test_runs_unstopped, _runs} = message, socket),
+    do: TestRunner.handle_info(message, socket)
+
+  def handle_info({:DOWN, ref, :process, _pid, _reason}, socket) do
+    if ref == socket.assigns[:session_monitor],
+      do:
+        {:noreply,
+         assign(socket,
+           attached: false,
+           lost: true,
+           session_pid: nil,
+           running: nil,
+           loading: false
+         )},
+      else: {:noreply, socket}
+  end
+
+  def handle_info(_message, socket), do: {:noreply, socket}
+
+  defp edited_tab(%{editing: %{key: {class, side, _}}}),
+    do: [%{id: "next", kind: :method, class: class, side: side}]
+
+  defp edited_tab(_assigns), do: []
+
+  # ── For the template ────────────────────────────────────────────────────────
+
+  attr :to, :string, required: true
+  attr :on, :boolean, required: true
+  slot :inner_block, required: true
+
+  defp tab(assigns) do
+    ~H"""
+    <.link patch={@to} class={["tab", @on && "on"]} aria-current={@on && "page"}>
+      {render_slot(@inner_block)}
+    </.link>
+    """
+  end
+
+  attr :method, :map, required: true
+  attr :editing, :any, required: true
+  attr :error, :string, required: true
+  attr :note, :string, required: true
+  attr :moved, :boolean, required: true
+  attr :draft, :boolean, required: true
+  attr :owner, :boolean, required: true
+
+  # One method, open in place: its comment, its code or the editor, and who has
+  # and sends the same name.
+  defp method(assigns) do
+    ~H"""
+    <div :if={@method.doc && !@editing} class="doc">{@method.doc}</div>
+    <.editor :if={@editing} editing={@editing} error={@error} moved={@moved} />
+    <.code
+      :if={@method.source && !@editing}
+      lines={@method.lines}
+      label={"Source of #{@method.class} #{@method.selector}"}
+    />
+    <p :if={@method.source == nil and @method.error == nil and @method.signature} class="mono">
+      {@method.signature}
+    </p>
+    <p :if={@method.source == nil and @method.error == nil} class="mute">
+      {if @method.derived,
+        do: "The compiler wrote this one, so there is no source to show.",
+        else: "The running system has no source for this one."}
+    </p>
+    <p :if={@method.native && !@editing} class="mute">
+      The work is done in Erlang. The old screen shows that code.
+    </p>
+    <.trouble :if={@method.error}>{@method.error}</.trouble>
+    <p :if={@note && !@editing} class="amber" role="status">Accepted. {@note}</p>
+    <div :if={@owner and @method.source != nil and !@editing} class="line">
+      <button type="button" class="btn" phx-click="edit" phx-value-what="method">
+        {if @draft, do: "Go on editing", else: "Edit"}
+      </button>
+      <span :if={@draft} class="amber small">You typed something here and did not accept it.</span>
+    </div>
+    <div class="refs">
+      <div>
+        <h3>{if @method.implementors.count < 2, do: "Only here", else: "Also in"}</h3>
+        <.site_links sites={
+          Enum.reject(
+            @method.implementors.shown,
+            &(&1.class == @method.class and &1.side == @method.side)
+          )
+        } />
+      </div>
+      <div>
+        <h3>{if @method.senders.count == 0, do: "Nothing sends it by name", else: "Sent by"}</h3>
+        <.site_links sites={@method.senders.shown} />
+      </div>
+      <.link patch={Paths.uses(@method.selector)} class="link all">
+        Everything named <span class="mono">{@method.selector}</span>
+      </.link>
+    </div>
+    """
+  end
+
+  attr :editing, :map, required: true
+  attr :error, :string, required: true
+  attr :moved, :boolean, required: true
+
+  defp editor(assigns) do
+    ~H"""
+    <form
+      id={"edit-#{@editing.rev}"}
+      class="edit"
+      phx-submit="accept"
+      phx-change="draft"
+      phx-hook="KeyboardShortcuts"
+      data-shortcuts={Jason.encode!(%{"mod+s" => "submit"})}
+    >
+      <p :if={@moved} class="amber" role="status">
+        The running code changed while you were typing. Accepting replaces it with yours.
+      </p>
+      <div
+        id={"edit-cm-#{@editing.rev}"}
+        class="cm-wrap"
+        phx-hook="CmEditor"
+        data-tab-id="next"
+        data-autocomplete="true"
+        data-lint-mode="method"
+        data-wrap="true"
+      >
+        <textarea
+          id={"edit-src-#{@editing.rev}"}
+          name="source"
+          class="cm-field"
+          aria-label="Source of the method"
+          phx-update="ignore"
+          phx-debounce="300"
+        >{Phoenix.HTML.Form.normalize_value("textarea", @editing.text)}</textarea>
+        <div id={"edit-host-#{@editing.rev}"} class="cm-host" phx-update="ignore"></div>
+      </div>
+      <.trouble :if={@error}>Not accepted, the old code is still running. {@error}</.trouble>
+      <div class="line">
+        <button type="submit" class="btn go" phx-disable-with="Accepting…">
+          Accept <kbd>⌘S</kbd>
+        </button>
+        <button type="button" class="btn" phx-click="cancel_edit">Cancel</button>
+        <span class="mute small">Live as soon as you accept it. On disk when you save.</span>
+      </div>
+    </form>
+    """
+  end
+
+  attr :drafts, :list, required: true, doc: "`Code.open_drafts/1`"
+
+  # What was typed and not accepted, in full: also when there is no page left to
+  # edit it on.
+  defp drafts(assigns) do
+    ~H"""
+    <div :if={@drafts != []} class="block">
+      <h2 class="part">Typed, not accepted</h2>
+      <div :for={draft <- @drafts} class="draft">
+        <div class="line">
+          <.link patch={draft.to} class="link mono">{draft.label}</.link>
+          <button
+            type="button"
+            class="link end"
+            aria-label={"Discard what you typed for #{draft.label}"}
+            phx-click="discard_draft"
+            phx-value-key={draft.key}
+          >
+            Discard
+          </button>
+        </div>
+        <.code
+          lines={SourceLines.split(draft.text)}
+          label={"What you typed for #{draft.label}"}
+        />
+      </div>
+    </div>
+    """
+  end
+
+  attr :outcome, :map, required: true
+
+  # What running a line of code gave.
+  defp outcome(assigns) do
+    ~H"""
+    <div class="outcome mono" role="status">
+      <span :if={@outcome.code != ""} class="mute">{@outcome.code}</span>
+      <span :if={@outcome[:output]} class="out">{@outcome.output}</span>
+      <span :if={@outcome[:value]} class="value">{@outcome.value}</span>
+      <span :if={@outcome[:error]} class="bad">{@outcome.error}</span>
+      <span :for={warning <- @outcome[:warnings] || []} class="amber">{warning}</span>
+    </div>
+    """
+  end
+
+  defp chevron(assigns) do
+    ~H"""
+    <svg class="chev" aria-hidden="true" width="10" height="10" viewBox="0 0 10 10">
+      <path d="M3 1l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" />
+    </svg>
+    """
+  end
+
+  defp same_method?(%{side: side, selector: selector}, %{side: side, selector: selector}),
+    do: true
+
+  defp same_method?(_shown, _listed), do: false
+
+  defp test_summary(%{"total" => 0}), do: "No tests are loaded."
+
+  defp test_summary(%{"failed" => 0} = results),
+    do: "All #{Changes.count(results["passed"], "test")} passed."
+
+  defp test_summary(results),
+    do: "#{results["failed"]} of #{Changes.count(results["total"], "test")} failed."
+
+  defp project(rows) do
+    Enum.find_value(rows, "Beamtalk", fn row ->
+      if row["source_origin"] == "project" and is_binary(row["package"]), do: row["package"]
+    end)
+  end
+
+  defp test_line(results), do: TestRunner.format_test_duration(results["duration"])
+
+  defp failed(results), do: Enum.filter(results["tests"] || [], &(&1["status"] == "fail"))
+end
