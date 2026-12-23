@@ -169,7 +169,8 @@ a_killed_wrapper_is_reported_when_its_job_has_ended(_) ->
         %% The next edit is held back while the job runs.
         ?assertEqual([Next], beamtalk_workspace_edit_executor:queued()),
         JobPid ! release,
-        ?assertMatch({raised, #beamtalk_error{kind = load_error}}, await_result(Doomed)),
+        {raised, #beamtalk_error{kind = load_error} = Error} = await_result(Doomed),
+        ?assertNotEqual(nomatch, string:find(message_text(Error), "not known whether")),
         ?assertEqual({ok, next}, await_result(Next)),
         ?assertEqual([{finished, doomed}, {started, next}], collect_events())
     end.

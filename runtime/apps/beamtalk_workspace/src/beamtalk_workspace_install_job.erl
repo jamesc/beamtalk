@@ -597,6 +597,15 @@ job_died_error(#{max_heap_mb := Mb} = Job, killed) when Mb > 0 ->
             ?CHECK_SOURCE_HINT
         ])
     );
+job_died_error(Job, {wrapper, _}) ->
+    %% Only the job's watcher is known to have died; the job itself may have finished.
+    error_with(
+        iolist_to_binary([
+            edit_of(Job),
+            <<" lost the process that reports its result, so it is not known whether it succeeded">>
+        ]),
+        ?CHECK_SOURCE_HINT
+    );
 job_died_error(Job, Reason) ->
     error_with(
         iolist_to_binary([
