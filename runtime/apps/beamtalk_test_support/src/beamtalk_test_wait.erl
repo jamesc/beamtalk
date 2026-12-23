@@ -220,4 +220,8 @@ caches, and they resume just after the load has returned (`beamtalk_code_switch`
 """.
 -spec caching() -> ok.
 caching() ->
-    until(fun() -> not beamtalk_class_derived_cache:is_paused() end).
+    %% The last resume lowers the count first, and puts the generation then.
+    until(fun() ->
+        not beamtalk_class_derived_cache:is_paused() andalso
+            beamtalk_class_derived_cache:generation() =/= undefined
+    end).
