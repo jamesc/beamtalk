@@ -339,7 +339,7 @@ fn warn_about_started_programs(
     warn(
         &format!(
             "these places use {}. Starting a program with it needs the helper `beamtalk-exec`, \
-             which is not in the escript: it only works on a machine with Beamtalk on its PATH.\n\
+             which is not in the escript: it only works on a machine with Beamtalk on its PATH. `OS run:` works in an escript.\n\
              {places}",
             CLASSES_NEEDING_THE_HELPER.join(" or ")
         ),

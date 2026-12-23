@@ -466,6 +466,7 @@ fn escript_that_starts_programs_says_what_it_needs_bt_6927() {
         .assert()
         .success()
         .stderr(contains("not in the escript"))
+        .stderr(contains("`OS run:` works in an escript"))
         .stderr(contains(
             "  app:\n    src/Cli.bt:6\n  runner:\n    src/Runner.bt:4\n",
         ));

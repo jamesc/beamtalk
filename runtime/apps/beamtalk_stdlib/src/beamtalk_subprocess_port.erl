@@ -287,7 +287,7 @@ open_exec(Class) ->
             {error,
                 beamtalk_error:with_hint(
                     Err,
-                    <<"An escript does not contain it. Install Beamtalk and put its bin directory on PATH.">>
+                    <<"An escript does not contain it: use `OS run:`, or install Beamtalk and put its bin directory on PATH.">>
                 )}
     end.
 
