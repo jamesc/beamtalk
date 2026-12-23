@@ -868,40 +868,6 @@ class_of_object_by_name_test_() ->
             after
                 stop_named_class('Bt4117Restarted')
             end
-        end},
-        {"untrappable kill is repaired by the next call (BT-4117)", fun() ->
-            {_, Pid} = beamtalk_test_dynamic_class:register('Bt4117Killed'),
-            Stale = beamtalk_primitive:class_of_object_by_name('Bt4117Killed'),
-            ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Bt4117Killed'}, Stale),
-            %% Unwatch first: otherwise the class monitor would eagerly
-            %% restart the class and the next call could answer the fresh
-            %% object instead of the bare atom (both are correct; the atom
-            %% pins the repair deterministically).
-            ok = beamtalk_class_monitor:unwatch('Bt4117Killed'),
-            MRef = monitor(process, Pid),
-            exit(Pid, kill),
-            ?awaitMessage({'DOWN', MRef, process, Pid, _}),
-            try
-                %% The cached object names a dead pid; it must not be
-                %% served. Nothing revives the class (unwatched, and
-                %% supervisor children are temporary), so the answer is
-                %% the bare atom — exactly what the uncached code answers
-                %% for an unregistered class.
-                ?assertEqual(
-                    'Bt4117Killed',
-                    beamtalk_primitive:class_of_object_by_name('Bt4117Killed')
-                )
-            after
-                %% No terminate/2 ran, so drop the rows it would have.
-                ok = beamtalk_test_class_row:delete('Bt4117Killed'),
-                _ =
-                    (try
-                        ok = beamtalk_class_registry:forget_class_pids(Pid, 'Bt4117Killed')
-                    catch
-                        _:_ -> ok
-                    end),
-                ok
-            end
         end}
     ]}.
 

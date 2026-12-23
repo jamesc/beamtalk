@@ -1050,69 +1050,39 @@ Class, Name}`, holds that verdict (`true`, `false` or `undecided`); every class
 write drops it, so a reloaded superclass is seen at once. An unregistered
 class is never cached.
 
-Strict (BT-4768): a dead process raises exactly as the send always did. The
-caller's probe covers `Name`'s class process; here the receiver's side is
-checked on every call: an actor whose process is dead, or an instance whose
-class process is dead or unregistered, answers `undecided`, and the send
-raises.
+An actor whose process is dead answers `undecided` too, and the send raises (BT-4768).
 """.
 -spec isKindOfNamed(term(), atom()) -> boolean() | undecided.
-isKindOfNamed(Receiver, Name) ->
-    isKindOfNamed(Receiver, Name, beamtalk_class_registry:whereis_class(Name)).
-
--doc """
-`isKindOfNamed/2` with the registered pid of `Name`'s class process already in
-hand (BT-4754): the compiled caller's liveness probe (`whereis`, BT-4768) is
-the one class lookup of the call. `NamePid` is that probe's answer; when the
-receiver's own class is `Name` (the common case) it is also the proof that the
-receiver's class process is alive, so nothing is looked up again. A receiver
-of another class still has its class process checked, and `undefined` (no
-registered process) answers `undecided` for a receiver of class `Name`.
-
-The hit path is this one function plus the cache fetch: a Value or primitive
-takes no `receiver_class_side/1` hop, and the liveness checks are inline.
-""".
--spec isKindOfNamed(term(), atom(), pid() | undefined) -> boolean() | undecided.
-isKindOfNamed({beamtalk_future, _}, _Name, _NamePid) ->
+isKindOfNamed({beamtalk_future, _}, _Name) ->
     %% An FFI-only future handle (BT-5909) is `undecided` here, so `isKindOf:`
     %% falls back to a real send, which sees a `Future` (BT-6887). A match arm
     %% (`valueIsKindOfClass/2`) answers `false` for it. The two paths differ
     %% only for this FFI-only value.
     undecided;
-isKindOfNamed(Receiver, _Name, _NamePid) when
-    ?IS_CLASS_OBJECT(Receiver); ?IS_METACLASS_OBJECT(Receiver)
-->
+isKindOfNamed(Receiver, _Name) when ?IS_CLASS_OBJECT(Receiver); ?IS_METACLASS_OBJECT(Receiver) ->
     %% A class or metaclass receiver's class is a metaclass: decided by a send.
     undecided;
-isKindOfNamed(#beamtalk_object{pid = Pid} = Receiver, Name, NamePid) ->
-    case receiver_class_side(Receiver) of
-        {instance, C} ->
-            Alive =
-                (not (is_pid(Pid) andalso node(Pid) =:= node()) orelse is_process_alive(Pid)) andalso
-                    class_alive(C, Name, NamePid),
-            kind_of_named_verdict(Alive, C, Name);
-        _ ->
-            undecided
+isKindOfNamed(#beamtalk_object{class = C, pid = Pid}, Name) ->
+    case not (is_pid(Pid) andalso node(Pid) =:= node()) orelse is_process_alive(Pid) of
+        true -> kind_of_named_verdict(C, Name);
+        false -> undecided
     end;
-isKindOfNamed(Receiver, Name, NamePid) ->
-    C = beamtalk_primitive:class_of(Receiver),
-    kind_of_named_verdict(class_alive(C, Name, NamePid), C, Name).
+isKindOfNamed(Receiver, Name) ->
+    kind_of_named_verdict(beamtalk_primitive:class_of(Receiver), Name).
 
--spec kind_of_named_verdict(boolean(), atom(), atom()) -> boolean() | undecided.
-kind_of_named_verdict(true, C, Name) ->
+-doc """
+`isKindOfNamed/2` for the compiled caller, which passes the class process its own check of `Name`
+found.
+""".
+-spec isKindOfNamed(term(), atom(), pid() | undefined) -> boolean() | undecided.
+isKindOfNamed(Receiver, Name, _NamePid) ->
+    isKindOfNamed(Receiver, Name).
+
+-spec kind_of_named_verdict(atom(), atom()) -> boolean() | undecided.
+kind_of_named_verdict(C, Name) ->
     beamtalk_class_derived_cache:fetch(
         {is_kind_of_named, C, Name}, fun() -> decide_kind_of_named(C, Name) end
-    );
-kind_of_named_verdict(false, _C, _Name) ->
-    undecided.
-
-%% `C`'s registered class process is alive. The caller's probe already looked
-%% `Name` up, so for `C =:= Name` its answer stands (BT-4754).
--spec class_alive(atom(), atom(), pid() | undefined) -> boolean().
-class_alive(Name, Name, NamePid) ->
-    is_pid(NamePid);
-class_alive(C, _Name, _NamePid) ->
-    beamtalk_class_registry:class_exists(C).
+    ).
 
 %% The cached verdict of `isKindOfNamed/2` for an instance of `C`, from the
 %% class table alone (the registry's own walk, so one cache entry answers the

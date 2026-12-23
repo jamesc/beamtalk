@@ -1706,7 +1706,7 @@ bt1982_class_name_for_pid_no_table_test() ->
     ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
     Heir = whereis(beamtalk_ets_heir),
     {ok, Pid} = beamtalk_object_class:start('BT7002Kept', #{superclass => none}),
-    beamtalk_test_class:with_class(Pid, fun() ->
+    beamtalk_test_class:with_class('BT7002Kept', fun() ->
         {_, Saved} = beamtalk_test_class_row:save_class_pids(),
         try
             %% White-box on purpose: drops the pid table to reach the no-table branch.

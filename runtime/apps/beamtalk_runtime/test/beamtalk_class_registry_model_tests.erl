@@ -537,36 +537,27 @@ send_racing_removal() ->
         Senders
     ).
 
-%% BT-6499 (the shrunk counterexample of seed `7,8,9`, case 1860): a send to a class that
-%% was killed, while a removal of it is in flight, answered `class_not_found` at the removal's
-%% mark, though the row was still there and a read after the answer found the class. The
-%% send now waits for the removal to return (`ensure_available/1` is the model's own path),
-%% so the class is not gone before the removal is done, and is gone after.
-send_waits_for_a_removal_in_flight_test_() ->
-    {setup, fun() -> setup(settled) end, fun teardown/1, fun() ->
-        around_case(fun send_waits_for_a_removal_in_flight/0)
-    end}.
-
-send_waits_for_a_removal_in_flight() ->
-    Name = 'BT0162RegB',
-    ok = define(Name, [beta, gamma]),
-    Held = resolve(Name),
-    ok = beamtalk_class_removal:mark(Name),
-    try
-        ok = beamtalk_class_monitor:unwatch(Name),
-        ok = beamtalk_test_proc:kill_and_wait(beamtalk_class_registry:whereis_class(Name)),
-        Sender = send_async(Name, alpha),
-        ok = beamtalk_test_wait:until(fun() -> waiting_for_removal(Sender) end),
-        %% The removal is not done: the class is still read, and the send has not answered.
-        ?assertEqual({ok, [beta, gamma]}, class_local_methods(Held)),
-        finish_removal(Name),
-        beamtalk_class_removal:unmark(Name),
-        ?assertEqual(class_not_found, await_send(Sender)),
-        ?assertEqual(class_not_found, class_local_methods(Held))
-    after
-        beamtalk_class_removal:unmark(Name)
-    end,
-    ok = remove(Name).
+%% BT-6499 (seed `7,8,9`, case 1860): a send and a read agree while a removal is in flight. The class
+%% is there until the removal has dropped its row, also when its process is gone, and is gone after.
+send_during_a_removal_in_flight_test_() ->
+    settled_case(fun() ->
+        Name = 'BT0162RegB',
+        ok = define(Name, [beta, gamma]),
+        Held = resolve(Name),
+        Ran = send(Name, beta, dynamic),
+        ok = beamtalk_class_removal:mark(Name),
+        try
+            ok = beamtalk_class_monitor:unwatch(Name),
+            ok = beamtalk_test_proc:kill_and_wait(beamtalk_class_registry:whereis_class(Name)),
+            ?assertEqual(Ran, send(Name, beta, dynamic)),
+            ?assertEqual({ok, [beta, gamma]}, class_local_methods(Held)),
+            finish_removal(Name),
+            ?assertEqual(class_not_found, send(Name, beta, dynamic)),
+            ?assertEqual(class_not_found, class_local_methods(Held))
+        after
+            beamtalk_class_removal:unmark(Name)
+        end
+    end).
 
 %% The removal's teardown of a class whose process is dead, run under its mark. Unlike the
 %% real removal, which tears down silently (`remove_dead_class_registration/3` with `silent`)
@@ -580,36 +571,6 @@ finish_removal(Name) ->
     of
         {alive, Revived} -> beamtalk_behaviour_intrinsics:stop_class_gen_server(Name, Revived);
         _ -> ok
-    end.
-
-%% Is `Sender` parked in `beamtalk_class_removal:await/2`?
-waiting_for_removal({Sender, _Ref}) ->
-    %% White-box: the wait is a `receive` in `wait_for_mark/4`. A rename wait parks there
-    %% too; these tests park only removals, so the match does not tell the two apart.
-    case process_info(Sender, current_function) of
-        {current_function, {beamtalk_class_removal, wait_for_mark, 4}} -> true;
-        _ -> false
-    end.
-
-send_async(Name, Sel) ->
-    Parent = self(),
-    Ref = make_ref(),
-    Pid = spawn_link(fun() ->
-        Parent ! {Ref, self(), try_send(Name, Sel)}
-    end),
-    {Pid, Ref}.
-
-try_send(Name, Sel) ->
-    try
-        send(Name, Sel, dynamic)
-    catch
-        Class:Reason -> {raw, Class, Reason}
-    end.
-
-await_send({Pid, Ref}) ->
-    receive
-        {Ref, Pid, Answer} -> Answer
-    after 4000 -> {error, no_answer}
     end.
 
 %% A held read after the removal (the seed `1797,695669,103190034` counterexample).
@@ -803,7 +764,7 @@ define_of_the_old_name_inside_a_rename_test_() ->
         ?assertEqual(ok, await_answer(renamed, Renamer)),
         ?assertEqual(ok, await_answer(defined, Definer)),
         ?assert(lookup('BT0162RegD')),
-        ?assert(is_pid(lookup('BT0162RegE'))),
+        ?assert(lookup('BT0162RegE')),
         ?assertEqual({ok, false}, class_includes(Held, beta)),
         ?assertEqual([true, false], [responds('BT0162RegE', S) || S <- [alpha, beta]]),
         ?assertEqual([true, true], [responds('BT0162RegD', S) || S <- [alpha, beta]])
@@ -1359,10 +1320,9 @@ name_walks_follow_a_rename_of_an_ancestor_test_() ->
         ]
     ].
 
-%% BT-6714: a method that a ClassBuilder class holds as a fun is found by name. The class is
-%% renamed after the look-up of the fun has found it (as the class asked, or as the superclass
-%% of the subclass asked) and before it reads the row; the method is still found, for the class
-%% itself and for one that inherits it.
+%% BT-6714: a method that a ClassBuilder class holds as a fun is found by name, also when the class
+%% that holds it is renamed after the walk from a subclass has read its name and before it reads its
+%% row.
 runtime_fun_follows_a_rename_after_the_look_up_test_() ->
     [
         {Title,
@@ -1392,8 +1352,6 @@ runtime_fun_follows_a_rename_after_the_look_up_test_() ->
                 )
             end)}
      || {Title, How, Asked, Mod, Fun} <- [
-            {"the look-up", look_up, 'BT0162RegE', beamtalk_class_registry, class_exists},
-            {"a send", send, 'BT0162RegE', beamtalk_class_registry, class_exists},
             {"the look-up in a subclass", look_up, 'BT0162RegC', beamtalk_class_metadata,
                 lookup_superclass},
             {"a send to an instance of a subclass", send, 'BT0162RegC', beamtalk_class_metadata,

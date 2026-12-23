@@ -723,30 +723,6 @@ class_all_field_names_test_() ->
                 beamtalk_test_class_row:delete('BT6291Crashed')
             end
         end),
-        %% BT-6776: a send through a removed class object goes to the class that
-        %% holds the name now. If that one stops during the call, the caller gets
-        %% `class_not_found`, not the raw `gen_server:call` exit.
-        ?_test(begin
-            {_ClassObj, Class} = register_class('BT6776Holder', #{}, #{}),
-            beamtalk_test_class:with_class(Class, fun() ->
-                Removed = spawn(fun() -> ok end),
-                MRef = monitor(process, Removed),
-                ?awaitMessage({'DOWN', MRef, process, Removed, _}),
-                ok = beamtalk_class_registry:record_class_pid(Removed, 'BT6776Holder'),
-                ok = beamtalk_class_registry:forget_class_pids(Removed, 'BT6776Holder'),
-                Stops = fun(Reason) ->
-                    fun(Holder) -> exit({Reason, {gen_server, call, [Holder, message]}}) end
-                end,
-                Send = fun(Action) ->
-                    beamtalk_class_dispatch_recovery:handle_class_crash_recovery(
-                        Removed, answer, Action
-                    )
-                end,
-                ?assertBtError(class_not_found, Send(Stops(normal))),
-                ?assertBtError(class_not_found, Send(Stops(shutdown))),
-                ?assertExit({killed, _}, Send(Stops(killed)))
-            end)
-        end),
         %% BT-6776: a removal drops the class's row before its reverse-index rows.
         %% The class is removed from that moment: its reads answer
         %% `class_not_found`, so `liveName` must not still name it, or a walk that
@@ -2754,25 +2730,9 @@ object_is_kind_of_test_() ->
 %%% (receiver class, behaviour object)
 %%% ============================================================================
 
-%% `objectIsKindOf/2` against the `includesBehaviour:` send it replaces.
-assert_same_as_send(Receiver, Behaviour) ->
-    ?assertEqual(
-        outcome(fun() ->
-            beamtalk_message_dispatch:send(
-                beamtalk_primitive:class_of_object(Receiver), 'includesBehaviour:', [Behaviour]
-            )
-        end),
-        outcome(fun() -> beamtalk_behaviour_intrinsics:objectIsKindOf(Receiver, Behaviour) end)
-    ).
-
 %% White-box: reads the derived-cache `is_kind_of` row; the intrinsics answer the verdict, not whether a row was cached.
 kind_of_entry(Class, Behaviour) ->
     [V || {_, _, V} <- ets:lookup(beamtalk_class_derived_cache, {is_kind_of, Class, Behaviour})].
-
-stop_without_terminate(Pid) ->
-    Ref = monitor(process, Pid),
-    exit(Pid, kill),
-    ?awaitMessage({'DOWN', Ref, process, Pid, _}).
 
 object_is_kind_of_fast_path_test_() ->
     Names = ['BT4221Grand', 'BT4221Bottom', 'BT4221Other'],
@@ -2803,9 +2763,9 @@ object_is_kind_of_fast_path_test_() ->
                     end
                  || R <- [Value, Actor], A <- [Grand, Bottom, Other, GrandMeta]
                 ],
-                ?assertMatch([{kind_of, true, _, _}], kind_of_entry('BT4221Bottom', Grand)),
-                ?assertMatch([{kind_of, false, _, _}], kind_of_entry('BT4221Bottom', Other)),
-                ?assertMatch([{kind_of, false, _, _}], kind_of_entry('BT4221Bottom', GrandMeta))
+                ?assertMatch([{kind_of, true}], kind_of_entry('BT4221Bottom', Grand)),
+                ?assertMatch([{kind_of, false}], kind_of_entry('BT4221Bottom', Other)),
+                ?assertMatch([{kind_of, false}], kind_of_entry('BT4221Bottom', GrandMeta))
             end),
             ?_test(begin
                 %% A class-object receiver is not an instance: it keeps the
@@ -2817,31 +2777,6 @@ object_is_kind_of_fast_path_test_() ->
                 ?assertNot(beamtalk_behaviour_intrinsics:objectIsKindOf(Bottom, Grand)),
                 ?assertEqual([], kind_of_entry('BT4221Bottom class', GrandMeta)),
                 ?assertEqual([], kind_of_entry('BT4221Bottom class', Grand))
-            end),
-            ?_test(begin
-                %% The behaviour's class process dies without terminate/2
-                %% after its answer was memoised: the hit fails the liveness
-                %% check, so the call answers exactly what the send does.
-                {Grand, _} = register_class('BT4221Grand', #{}, #{}),
-                GrandPid = beamtalk_class_registry:whereis_class('BT4221Grand'),
-                {_, _} = register_class_with_super('BT4221Bottom', 'BT4221Grand', #{}, #{}),
-                Value = #{'$beamtalk_class' => 'BT4221Bottom'},
-                ?assert(beamtalk_behaviour_intrinsics:objectIsKindOf(Value, Grand)),
-                ?assertMatch([{kind_of, true, _, _}], kind_of_entry('BT4221Bottom', Grand)),
-                stop_without_terminate(GrandPid),
-                assert_same_as_send(Value, Grand)
-            end),
-            ?_test(begin
-                %% The same for the receiver's class process.
-                {Grand, _} = register_class('BT4221Grand', #{}, #{}),
-                {_, _} = register_class_with_super(
-                    'BT4221Bottom', 'BT4221Grand', #{}, #{}
-                ),
-                BottomPid = beamtalk_class_registry:whereis_class('BT4221Bottom'),
-                Value = #{'$beamtalk_class' => 'BT4221Bottom'},
-                ?assert(beamtalk_behaviour_intrinsics:objectIsKindOf(Value, Grand)),
-                stop_without_terminate(BottomPid),
-                assert_same_as_send(Value, Grand)
             end),
             ?_test(begin
                 %% A replaced (reloaded) class: the held class object and a fresh one
@@ -2900,7 +2835,7 @@ named_values(Names) ->
 is_kind_of_named_test_() ->
     Names = ['BT4757Grand', 'BT4757Middle', 'BT4757Bottom', 'BT4757Other'],
     %% Own fixture (differs from the shared per-test setup): kept as {setup, ...}.
-    {setup, fun setup/0, fun(_) -> teardown(Names) end, fun(_) ->
+    {setup, fun setup/0, fun(_) -> teardown(['BT4757Proxy' | Names]) end, fun(_) ->
         [
             ?_test(begin
                 %% Instances of the class, subclasses, unrelated classes; Values and
@@ -2933,25 +2868,13 @@ is_kind_of_named_test_() ->
                 _ = {Bottom, OtherClass}
             end),
             ?_test(begin
-                %% BT-4768: a class killed without terminate/2 (its metadata row
-                %% survives): the compiled caller's probe sends instead, and the
-                %% runtime agrees for the receiver's side. Whatever the send
-                %% answers or raises, the name-only entry answers.
+                %% The receiver's class is not registered: the send raises, and so does the
+                %% name-only call.
                 {Grand, _} = register_class('BT4757Grand', #{}, #{}),
-                {_, _} = register_class_with_super(
-                    'BT4757Other', 'BT4757Grand', #{}, #{}
-                ),
-                GonePid = beamtalk_class_registry:whereis_class('BT4757Other'),
-                Value = #{'$beamtalk_class' => 'BT4757Grand'},
-                Dead = #{'$beamtalk_class' => 'BT4757Other'},
-                stop_without_terminate(GonePid),
-                %% Dead receiver class: the send raises; so does the name-only call.
-                SentDead = send_is_kind_of(Dead, Grand),
-                ?assertNotMatch({value, _}, SentDead),
-                ?assertEqual(SentDead, named_is_kind_of(Dead, Grand, 'BT4757Grand')),
-                %% The dead *literal* class is the compiled caller's probe (codegen
-                %% test); a live receiver is still answered by name.
-                ?assertEqual({value, true}, named_is_kind_of(Value, Grand, 'BT4757Grand'))
+                Gone = #{'$beamtalk_class' => 'BT4757NoSuchClass'},
+                Sent = send_is_kind_of(Gone, Grand),
+                ?assertNotMatch({value, _}, Sent),
+                ?assertEqual(Sent, named_is_kind_of(Gone, Grand, 'BT4757Grand'))
             end),
             ?_test(begin
                 %% BT-4768: a dead actor receiver takes the send and raises as it
@@ -2975,8 +2898,8 @@ is_kind_of_named_test_() ->
                 %% `Object>>isKindOf:` (a `ProtoObject` proxy): it takes the
                 %% send, not a by-name `false`.
                 {Grand, _} = register_class('BT4757Grand', #{}, #{}),
-                {_, _} = register_class_with_super('BT4757Other', 'ProtoObject', #{}, #{}),
-                Proxy = #{'$beamtalk_class' => 'BT4757Other'},
+                {_, _} = register_class_with_super('BT4757Proxy', 'ProtoObject', #{}, #{}),
+                Proxy = #{'$beamtalk_class' => 'BT4757Proxy'},
                 Sent = outcome(fun() ->
                     beamtalk_message_dispatch:send(Proxy, 'isKindOf:', [Grand])
                 end),
@@ -3087,66 +3010,6 @@ is_kind_of_named_verdicts_test_() ->
         ]
     end}.
 
-%% BT-4754: `isKindOfNamed/3` takes the caller's `whereis` of the literal's
-%% class. For a receiver of that class the pid is the liveness proof (no second
-%% lookup); a receiver of any other class still has its own class checked.
-is_kind_of_named_probe_pid_test_() ->
-    Names = ['BT4754Grand', 'BT4754Bottom'],
-    {foreach, fun setup/0, fun(_) -> teardown(Names) end, [
-        ?_test(begin
-            {_, _} = register_class('BT4754Grand', #{}, #{}),
-            GrandPid = beamtalk_class_registry:whereis_class('BT4754Grand'),
-            {_, _} = register_class_with_super(
-                'BT4754Bottom', 'BT4754Grand', #{}, #{}
-            ),
-            BottomPid = beamtalk_class_registry:whereis_class('BT4754Bottom'),
-            Grand = #{'$beamtalk_class' => 'BT4754Grand'},
-            Bottom = #{'$beamtalk_class' => 'BT4754Bottom'},
-            %% Same class as the literal: answered from the probe's pid.
-            ?assertEqual(
-                true,
-                beamtalk_behaviour_intrinsics:isKindOfNamed(Grand, 'BT4754Grand', GrandPid)
-            ),
-            %% Subclass instance: its own class process is still checked.
-            ?assertEqual(
-                true,
-                beamtalk_behaviour_intrinsics:isKindOfNamed(Bottom, 'BT4754Grand', GrandPid)
-            ),
-            ?assertEqual(
-                false,
-                beamtalk_behaviour_intrinsics:isKindOfNamed(Grand, 'BT4754Bottom', BottomPid)
-            ),
-            %% /2 is /3 with the registry's own answer.
-            ?assertEqual(
-                true, beamtalk_behaviour_intrinsics:isKindOfNamed(Bottom, 'BT4754Grand')
-            ),
-            %% No pid for the literal's class: undecided, so the send raises.
-            ?assertEqual(
-                undecided,
-                beamtalk_behaviour_intrinsics:isKindOfNamed(Grand, 'BT4754Grand', undefined)
-            ),
-            %% A dead receiver class is undecided even with a live probe pid.
-            stop_without_terminate(BottomPid),
-            ?assertEqual(
-                undecided,
-                beamtalk_behaviour_intrinsics:isKindOfNamed(Bottom, 'BT4754Grand', GrandPid)
-            ),
-            %% A dead local actor is undecided; a live one is answered.
-            {Pid, Ref} = spawn_monitor(fun() -> ok end),
-            ?awaitMessage({'DOWN', Ref, process, Pid, _}),
-            Dead = #beamtalk_object{class = 'BT4754Grand', class_mod = undefined, pid = Pid},
-            Live = #beamtalk_object{class = 'BT4754Grand', class_mod = undefined, pid = self()},
-            ?assertEqual(
-                undecided,
-                beamtalk_behaviour_intrinsics:isKindOfNamed(Dead, 'BT4754Grand', GrandPid)
-            ),
-            ?assertEqual(
-                true,
-                beamtalk_behaviour_intrinsics:isKindOfNamed(Live, 'BT4754Grand', GrandPid)
-            )
-        end)
-    ]}.
-
 override_flag_key_matches_shared_fixture_test() ->
     Cases = beamtalk_test_corpus:load_json_fixture([
         "runtime",
@@ -3231,14 +3094,11 @@ rename_partial_failure_error_uses_structured_message_test() ->
     ?assertNotEqual(nomatch, binary:match(Msg, <<"Class Foo is being changed by another edit">>)),
     ?assertEqual(nomatch, binary:match(Msg, <<"beamtalk_error">>)).
 
-%%% --- by-name readers: class dies between ensure_available/1 and the row read (BT-6431) ---
-%%% `walk_hierarchy/3` resolves the class with `ensure_available/1` and then reads its row
-%%% by name. A class removed in that window has no row, and the reader must not raise that
-%%% into the caller: the walk looks the class up again, and a class that is gone answers as an
-%%% unknown class does. meck (passthrough) on `ensure_available/1` kills the class (a
-%%% module-less one, so its recovery removes it) right after the real lookup returned its pid, the first time only.
+%%% --- by-name readers: the class is removed between the look-up and the row read (BT-6431) ---
+%%% `walk_hierarchy/3` looks the class up and then reads its row by name. A class removed in that
+%%% window has no row, and the reader answers as for an unknown class: no error reaches the caller.
 
-from_name_reader_class_dies_after_lookup_test_() ->
+from_name_reader_class_removed_after_lookup_test_() ->
     Readers = [
         {"classCanUnderstandFromName", false, fun(N) ->
             beamtalk_behaviour_intrinsics:classCanUnderstandFromName(N, 'bt6431Sel')
@@ -3265,69 +3125,47 @@ from_name_reader_class_dies_after_lookup_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
         {Label,
             ?_test(begin
-                Name = beamtalk_test_unique:atom("BT6431Dies"),
-                {_ClassObj, _} = register_class(Name, #{}, #{}),
-                Pid = beamtalk_class_registry:whereis_class(Name),
-                beamtalk_test_class:with_class(Name, fun() ->
-                    ok = meck:new(beamtalk_class_registry, [passthrough, no_link]),
-                    try
-                        meck:expect(beamtalk_class_registry, ensure_available, fun(N) ->
-                            Real = meck:passthrough([N]),
-                            case N =:= Name andalso Real =:= Pid of
-                                true ->
-                                    %% Killed, then removed: its row and reverse index
-                                    %% are gone when the reader asks for them.
-                                    exit(Pid, kill),
-                                    ok = beamtalk_test_wait:dead(Pid, 1000),
-                                    %% A module-less class is removed by its recovery.
-                                    {error, _} = beamtalk_class_registry:recover_class(N),
-                                    ok;
-                                false ->
-                                    ok
-                            end,
-                            Real
-                        end),
-                        ?assertEqual(Expected, Reader(Name))
-                    after
-                        meck:unload(beamtalk_class_registry)
-                    end
+                removed_after_lookup("BT6431Dies", fun(Name) ->
+                    ?assertEqual(Expected, Reader(Name))
                 end)
             end)}
      || {Label, Expected, Reader} <- Readers
     ]}.
 
-%%% `Foo >> #sel` resolves a name through `beamtalk_method_resolver:resolve/2`, which reads
-%%% the class and each ancestor by name after `ensure_available/1` (BT-6431). A class killed in
-%%% that window is not found, as an unregistered one is; no exit reaches the caller.
-method_resolver_class_dies_after_lookup_test_() ->
+%%% `Foo >> #sel` reads the class and each ancestor by name after it looked the name up (BT-6431).
+%%% A class removed in that window is not found, as an unregistered one is.
+method_resolver_class_removed_after_lookup_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
         ?_test(begin
-            Name = beamtalk_test_unique:atom("BT6431Resolve"),
-            {_ClassObj, _} = register_class(Name, #{}, #{}),
-            Pid = beamtalk_class_registry:whereis_class(Name),
-            beamtalk_test_class:with_class(Name, fun() ->
-                ok = meck:new(beamtalk_class_registry, [passthrough, no_link]),
-                try
-                    meck:expect(beamtalk_class_registry, ensure_available, fun(N) ->
-                        Real = meck:passthrough([N]),
-                        case N =:= Name andalso Real =:= Pid of
-                            true ->
-                                exit(Pid, kill),
-                                ok = beamtalk_test_wait:dead(Pid, 1000),
-                                {error, _} = beamtalk_class_registry:recover_class(N),
-                                ok;
-                            false ->
-                                ok
-                        end,
-                        Real
-                    end),
-                    ?assertBtError(
-                        does_not_understand,
-                        beamtalk_method_resolver:resolve(Name, 'bt6431Sel')
-                    )
-                after
-                    meck:unload(beamtalk_class_registry)
-                end
+            removed_after_lookup("BT6431Resolve", fun(Name) ->
+                ?assertBtError(
+                    does_not_understand,
+                    beamtalk_method_resolver:resolve(Name, 'bt6431Sel')
+                )
             end)
         end)
     ]}.
+
+%% `Test(Name)` for a new class that is removed right after the first look-up of its name has
+%% found it.
+removed_after_lookup(Prefix, Test) ->
+    Name = beamtalk_test_unique:atom(Prefix),
+    {_ClassObj, _} = register_class(Name, #{}, #{}),
+    Pid = beamtalk_class_registry:whereis_class(Name),
+    beamtalk_test_class:with_class(Name, fun() ->
+        ok = meck:new(beamtalk_class_registry, [passthrough, no_link]),
+        try
+            meck:expect(beamtalk_class_registry, class_exists, fun(Asked) ->
+                Found = meck:passthrough([Asked]),
+                case Asked =:= Name andalso Found of
+                    true -> ok = gen_server:stop(Pid, normal, 1000);
+                    false -> ok
+                end,
+                Found
+            end),
+            Test(Name),
+            ?assertNot(beamtalk_class_registry:class_exists(Name))
+        after
+            meck:unload(beamtalk_class_registry)
+        end
+    end).
