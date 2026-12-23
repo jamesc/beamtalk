@@ -37,7 +37,17 @@ flush_edits_test_() ->
             fun new_method_in_a_protocol/1,
             fun extension_stays_an_extension/1,
             fun extension_and_new_method_together/1,
-            fun undone_extension_patch/1
+            fun undone_extension_patch/1,
+            fun removed_before_it_was_flushed/1,
+            fun removed_from_the_file/1,
+            fun edits_of_an_unsaved_class_are_saved_with_it/1,
+            fun unsaved_class_with_a_relative_path/1,
+            fun unsaved_class_in_a_linked_project/1,
+            fun flush_that_leaves_out_an_unsaved_class/1,
+            fun undo_in_an_unsaved_class/1,
+            fun rename_in_an_unsaved_class/1,
+            fun flush_reports_what_it_cannot_write/1,
+            fun older_patch_is_not_written_for_one_that_cannot_be/1
         ]}}.
 
 suite_setup() ->
@@ -173,7 +183,9 @@ new_method_goes_to_the_end_of_the_class_body(Ctx) ->
                 "\ntype Sign = #plus | #minus\n"},
             {field_only, "  field: size :: Integer = 0\n", "\ntype Sign = #plus | #minus\n", "\n",
                 "\ntype Sign = #plus | #minus\n"},
-            {empty_class, "", "type Sign = #plus | #minus\n", "", "\ntype Sign = #plus | #minus\n"}
+            {empty_class, "", "type Sign = #plus | #minus\n", "", "\ntype Sign = #plus | #minus\n"},
+            {empty_class_and_long_extension, "", "CLASS >> three =>\n    a := 2\n    a + 1\n", "",
+                "\nCLASS >> three =>\n    a := 2\n    a + 1\n"}
         ]
     ].
 
@@ -274,6 +286,389 @@ undone_extension_patch(#{project := Project, unique := U}) ->
     ].
 
 %%====================================================================
+%% Methods that were removed, or never saved (BT-6901)
+%%====================================================================
+
+%% A method that never reached the file leaves nothing to write: neither the
+%% addition nor a later patch of it (BT-6901).
+removed_before_it_was_flushed(#{project := Project, unique := U} = Ctx) ->
+    Members = ["  one => 1\n"],
+    [
+        [
+            edit_case(
+                Ctx,
+                {removed, Door, Side, Form},
+                Members,
+                [
+                    {Door, Side, "extra", Form, "3"},
+                    {remove, Side, "extra"}
+                ],
+                Members
+            )
+         || {Door, Side, Form} <- doors()
+        ],
+        [
+            [
+                edit_case(
+                    Ctx,
+                    {patched_and_removed, Side},
+                    Members,
+                    [
+                        {compile_source, Side, "extra", bare, "3"},
+                        {save_op, Side, "extra", bare, "4"},
+                        {remove, Side, "extra"}
+                    ],
+                    Members
+                ),
+                edit_case(
+                    Ctx,
+                    {added_again, Side},
+                    Members,
+                    [
+                        {compile_source, Side, "extra", bare, "3"},
+                        {remove, Side, "extra"},
+                        {compile_source, Side, "extra", bare, "5"}
+                    ],
+                    Members ++ ["\n  ", side_prefix(Side), "extra => 5\n"]
+                ),
+                edit_case(
+                    Ctx,
+                    {other_side_stays, Side},
+                    Members,
+                    [
+                        {compile_source, instance, "extra", bare, "3"},
+                        {compile_source, class, "extra", bare, "3"},
+                        {remove, Side, "extra"}
+                    ],
+                    Members ++ ["\n  ", side_prefix(other(Side)), "extra => 3\n"]
+                )
+            ]
+         || Side <- [instance, class]
+        ],
+        begin
+            Class = "FlushAudit" ++ U,
+            load(filename:join(Project, Class ++ ".bt"), class_source(Class, Members)),
+            save(compile_source, Class, class, "extra", "3"),
+            save(compile_source, Class, class, "extra", "4"),
+            remove(Class, class, "extra"),
+            {"the audit log keeps the retired entries",
+                ?_assertEqual(
+                    [{class, true}, {class, true}],
+                    [
+                        {
+                            beamtalk_workspace_changelog:entry_kind(E),
+                            beamtalk_workspace_changelog:entry_cancelled(E)
+                        }
+                     || E <- beamtalk_workspace_changelog:entries(),
+                        beamtalk_workspace_changelog:entry_class(E) =:= list_to_binary(Class)
+                    ]
+                )}
+        end
+    ].
+
+%% A method that is in the file is taken out of it, whether or not it was
+%% patched first.
+removed_from_the_file(Ctx) ->
+    [
+        edit_case(
+            Ctx,
+            {Label, Side},
+            ["  one => 1\n", "\n", "  ", side_prefix(Side), "extra => 2\n"],
+            Edits ++ [{remove, Side, "extra"}],
+            ["  one => 1\n", "\n"]
+        )
+     || Side <- [instance, class],
+        {Label, Edits} <- [
+            {on_disk, []},
+            {on_disk_and_patched, [{compile_source, Side, "extra", bare, "3"}]}
+        ]
+    ].
+
+%%====================================================================
+%% Classes that are not on disk yet (ADR 0082, "New-class flush")
+%%====================================================================
+
+%% `newClass:at:`, then edits, then one flush: the file holds the class as it is
+%% live (BT-6912).
+edits_of_an_unsaved_class_are_saved_with_it(Ctx) ->
+    One = "  one => 1\n",
+    [
+        [
+            [
+                new_class_case(
+                    Ctx,
+                    {unsaved_modified, Door, Side, Form},
+                    ["  make => 1\n", "\n", "  class make => 2\n"],
+                    [{Door, Side, "make", Form, "3"}],
+                    case Side of
+                        instance -> ["  make => 3\n", "\n", "  class make => 2\n"];
+                        class -> ["  make => 1\n", "\n", "  class make => 3\n"]
+                    end
+                ),
+                new_class_case(
+                    Ctx,
+                    {unsaved_new, Door, Side, Form},
+                    [One],
+                    [{Door, Side, "build", Form, "4"}],
+                    [One, "\n  ", side_prefix(Side), "build => 4\n"]
+                )
+            ]
+         || {Door, Side, Form} <- doors()
+        ],
+        [
+            new_class_case(Ctx, {unsaved, Label, Side}, Members, Edits, Expected)
+         || Side <- [instance, class],
+            Extra <- [["  ", side_prefix(Side), "extra => 2\n"]],
+            {Label, Members, Edits, Expected} <- [
+                {removed, [One, "\n", Extra], [{remove, Side, "extra"}], [One, "\n"]},
+                {patched_and_removed, [One, "\n", Extra],
+                    [{compile_source, Side, "extra", bare, "3"}, {remove, Side, "extra"}], [
+                        One, "\n"
+                    ]},
+                {added_and_removed, [One],
+                    [{compile_source, Side, "more", bare, "3"}, {remove, Side, "more"}], [One]},
+                {patched_twice, [Extra, "\n", One],
+                    [
+                        {compile_source, Side, "extra", bare, "33333"},
+                        {compile_source, Side, "extra", bare, "4"}
+                    ],
+                    ["  ", side_prefix(Side), "extra => 4\n", "\n", One]},
+                {several, [Extra, "\n", One],
+                    [
+                        {compile_source, instance, "one", bare, "11111"},
+                        {compile_source, Side, "more", bare, "5"},
+                        {remove, Side, "extra"}
+                    ],
+                    ["\n", "  one => 11111\n", "\n  ", side_prefix(Side), "more => 5\n"]}
+            ]
+        ]
+    ].
+
+%% `newClass:at:` usually gets a path relative to the project. The class and its
+%% patches still go into one file.
+unsaved_class_with_a_relative_path(#{project := Project, unique := U}) ->
+    Class = "FlushRelative" ++ U,
+    Path = filename:join(Project, Class ++ ".bt"),
+    {ok, Cwd} = file:get_cwd(),
+    ok = file:set_cwd(Project),
+    try
+        new_class(Class ++ ".bt", class_source(Class, ["  one => 1\n"])),
+        save(compile_source, Class, instance, "one", "2"),
+        save(compile_source, Class, class, "two", "3")
+    after
+        ok = file:set_cwd(Cwd)
+    end,
+    Files = lists:usort([
+        beamtalk_workspace_changelog:entry_source_file(E)
+     || E <- beamtalk_workspace_changelog:active_entries()
+    ]),
+    [
+        ?_assertMatch([_], Files),
+        check(
+            "relative path",
+            Class,
+            Path,
+            class_source(Class, ["  one => 2\n", "\n", "  class two => 3\n"])
+        )
+    ].
+
+%% The project is reached through a link, as every project under the temporary directory
+%% of macOS is. A new class and its patches go into one file and one module, whichever
+%% name of the file `newClass:at:` gets.
+unsaved_class_in_a_linked_project(#{project := Real, unique := U}) ->
+    Link = Real ++ "-link",
+    case file:make_symlink(Real, Link) of
+        {error, Reason} ->
+            %% Windows without the privilege to make links.
+            {"no links here", ?_assertMatch({win32, _, _}, {element(1, os:type()), links, Reason})};
+        ok ->
+            try
+                ok = filelib:ensure_path(filename:join(Real, "src")),
+                ok = application:set_env(beamtalk_runtime, root_package, <<"linked">>),
+                ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
+                {ok, _} = beamtalk_workspace_meta:start_link(#{
+                    workspace_id => <<"linked">>,
+                    project_path => list_to_binary(Link),
+                    created_at => erlang:system_time(second)
+                }),
+                [
+                    linked_case(Label, Dir, Link, U)
+                 || {Label, Dir} <- [{"link", Link}, {"real", Real}, {"relative", ""}]
+                ]
+            after
+                ok = application:unset_env(beamtalk_runtime, root_package),
+                ok = file:delete(Link)
+            end
+    end.
+
+linked_case(Label, Dir, Link, U) ->
+    Class = "FlushLinked" ++ Label ++ U,
+    File = filename:join("src", Class ++ ".bt"),
+    {ok, Cwd} = file:get_cwd(),
+    %% The working directory answers the name without the link.
+    ok = file:set_cwd(Link),
+    try
+        new_class(
+            filename:join([Dir || Dir =/= ""] ++ [File]), class_source(Class, ["  one => 1\n"])
+        )
+    after
+        ok = file:set_cwd(Cwd)
+    end,
+    Module = beamtalk_object_class:module_name_safe(
+        beamtalk_class_registry:whereis_class(list_to_existing_atom(Class))
+    ),
+    save(compile_source, Class, instance, "one", "2"),
+    save(compile_source, Class, class, "two", "3"),
+    Files = [
+        beamtalk_workspace_changelog:entry_source_file(E)
+     || E <- beamtalk_workspace_changelog:active_entries()
+    ],
+    [
+        {
+            Label ++ " file",
+            ?_assertEqual([list_to_binary(filename:join(Link, File))], lists:usort(Files))
+        },
+        {Label ++ " module", ?_assertMatch("bt@linked@" ++ _, atom_to_list(Module))},
+        check(
+            Label,
+            Class,
+            filename:join(Link, File),
+            class_source(Class, ["  one => 2\n", "\n", "  class two => 3\n"])
+        )
+    ].
+
+%% A filter can select a patch and not the class it belongs to. There is no file
+%% to splice into, so the patch waits, and the next flush writes it.
+flush_that_leaves_out_an_unsaved_class(#{project := Project, unique := U}) ->
+    Class = "FlushWaits" ++ U,
+    Path = filename:join(Project, Class ++ ".bt"),
+    new_class(Path, class_source(Class, ["  one => 1\n"])),
+    save(compile_source, Class, instance, "one", "2"),
+    {ok, Partial} = beamtalk_workspace_flush:flush(#{file => list_to_binary(Path)}),
+    ClassName = list_to_binary(Class),
+    [
+        ?_assertMatch(#{flushed := 2, skipped := []}, Partial),
+        begin
+            Other = Class ++ "b",
+            OtherPath = filename:join(Project, Other ++ ".bt"),
+            new_class(OtherPath, class_source(Other, ["  one => 1\n"])),
+            save(compile_source, Other, instance, "one", "2"),
+            {ok, Waiting} = beamtalk_workspace_flush:flush_kinds([instance]),
+            Exists = filelib:is_file(OtherPath),
+            [
+                ?_assertMatch(
+                    #{flushed := 0, conflicts := [#{reason := <<"new_class_not_flushed">>}]},
+                    Waiting
+                ),
+                ?_assertNot(Exists),
+                begin
+                    %% The other way round: the class first, its patch after.
+                    {ok, First} = beamtalk_workspace_flush:flush('new-class'),
+                    [
+                        ?_assertMatch(#{flushed := 1, newClasses := 1}, First),
+                        check(
+                            "class first", Other, OtherPath, class_source(Other, ["  one => 2\n"])
+                        )
+                    ]
+                end
+            ]
+        end,
+        ?_assertEqual([], [
+            E
+         || E <- beamtalk_workspace_changelog:active_entries(),
+            beamtalk_workspace_changelog:entry_class(E) =:= ClassName
+        ])
+    ].
+
+%% Undoing an edit of an unsaved class goes back to the class as it was created.
+undo_in_an_unsaved_class(#{project := Project, unique := U}) ->
+    [
+        begin
+            Class = "FlushUndo" ++ atom_to_list(Side) ++ U,
+            Path = filename:join(Project, Class ++ ".bt"),
+            Source = class_source(Class, ["  ", side_prefix(Side), "one => 1\n"]),
+            new_class(Path, Source),
+            save(compile_source, Class, Side, "one", "2"),
+            save(compile_source, Class, Side, "extra", "3"),
+            [
+                {ok, _} = beamtalk_workspace_interface_primitives:revert_method(
+                    list_to_binary(Class), Selector, Side
+                )
+             || Selector <- [<<"one">>, <<"extra">>]
+            ],
+            check("undo " ++ atom_to_list(Side), Class, Path, Source)
+        end
+     || Side <- [instance, class]
+    ].
+
+%% A rename is applied only by a destructive flush, which needs the file.
+rename_in_an_unsaved_class(#{project := Project, unique := U}) ->
+    Class = "FlushRenameNew" ++ U,
+    Path = filename:join(Project, Class ++ ".bt"),
+    new_class(Path, class_source(Class, ["  one => 1\n"])),
+    _ = beamtalk_selector_refactor:classRenameSelector(class_object(Class, instance), one, uno),
+    flush(),
+    {ok, #{conflicts := Conflicts}} = beamtalk_workspace_flush:flush_including_destructive(),
+    [
+        ?_assertEqual([], Conflicts),
+        check("rename", Class, Path, class_source(Class, ["  uno => 1\n"]))
+    ].
+
+%% Nothing that stays pending is left out of the summary (ADR 0082, "`Workspace
+%% flush` selection rule").
+flush_reports_what_it_cannot_write(#{project := Project, unique := U}) ->
+    Class = "FlushReports" ++ U,
+    Path = filename:join(Project, Class ++ ".bt"),
+    Source = class_source(Class, ["  one => 1\n"]),
+    load(Path, Source),
+    %% A whole class body typed at the prompt, with a new field, then a method that
+    %% uses it. The class now comes from the prompt and not from the file, so
+    %% neither can be written to it.
+    eval(binary_to_list(class_source(Class, ["  field: size = 7\n", "\n", "  one => 1\n"]))),
+    save(compile_source, Class, instance, "one", "self.size"),
+    Answer = eval(Class ++ " new one"),
+    {ok, Summary} = beamtalk_workspace_flush:flush(),
+    Pending = [
+        beamtalk_workspace_changelog:entry_seq(E)
+     || E <- beamtalk_workspace_changelog:active_entries()
+    ],
+    Skipped = maps:get(skipped, Summary),
+    ok = beamtalk_workspace_changelog:clear(),
+    [
+        ?_assertEqual(7, Answer),
+        ?_assertEqual(Pending, [Seq || #{seq := Seq} <- Skipped]),
+        ?_assertEqual(
+            [<<"not flushable (dynamic)">>, <<"not flushable (dynamic)">>],
+            [Reason || #{reason := Reason} <- Skipped]
+        )
+    ].
+
+%% The newest entry of a method decides, also when it can't be written: writing an
+%% older one would save a body that is not the live one.
+older_patch_is_not_written_for_one_that_cannot_be(#{project := Project, unique := U}) ->
+    Class = "FlushOlder" ++ U,
+    Path = filename:join(Project, Class ++ ".bt"),
+    Source = class_source(Class, ["  one => 1\n"]),
+    load(Path, Source),
+    save(compile_source, Class, instance, "one", "2"),
+    %% The file is out of reach for one edit, as while an editor replaces it.
+    ok = file:delete(Path),
+    save(compile_source, Class, instance, "one", "3"),
+    ok = file:write_file(Path, Source),
+    {ok, Summary} = beamtalk_workspace_flush:flush(),
+    {ok, After} = file:read_file(Path),
+    %% The next edit can be written again, and settles all three.
+    save(compile_source, Class, instance, "one", "4"),
+    [
+        ?_assertMatch(
+            #{flushed := 0, skipped := [#{reason := <<"not flushable (disk_read_failed)">>}]},
+            Summary
+        ),
+        ?_assertEqual(Source, After),
+        check("written later", Class, Path, class_source(Class, ["  one => 4\n"]))
+    ].
+
+%%====================================================================
 %% The case driver
 %%====================================================================
 
@@ -316,6 +711,23 @@ file_case(#{project := Project, unique := U}, Label, Text, Edits, Expected) ->
     lists:foreach(fun(Edit) -> edit(Class, Edit) end, Edits),
     check(lists:flatten(io_lib:format("~0p", [Label])), Class, Path, Named(Expected)).
 
+%% As `edit_case/5` for a class made with `newClass:at:` and never saved.
+new_class_case(#{project := Project, unique := U}, Label, Members, Edits, Expected) ->
+    Class = "FlushNew" ++ U ++ "x" ++ integer_to_list(erlang:phash2(Label)),
+    Path = filename:join(Project, Class ++ ".bt"),
+    new_class(Path, class_source(Class, Members)),
+    lists:foreach(fun(Edit) -> edit(Class, Edit) end, Edits),
+    Name = lists:flatten(io_lib:format("~0p", [Label])),
+    Early = filelib:is_file(Path),
+    [
+        {Name ++ " not written early", ?_assertNot(Early)},
+        check(Name, Class, Path, class_source(Class, Expected))
+    ].
+
+new_class(Path, Source) ->
+    {ok, [_]} = beamtalk_repl_loader_newclass:new_class(Source, list_to_binary(Path)),
+    ok.
+
 %% Flush, then compare the file with `Expected`, and what reloading it gives
 %% with what was live before the flush.
 check(Name, Class, Path, Expected) ->
@@ -337,6 +749,8 @@ class_source(Class, Members) ->
 side_prefix(class) -> "class ";
 side_prefix(instance) -> "".
 
+edit(Class, {remove, Side, Selector}) ->
+    remove(Class, Side, Selector);
 edit(Class, {source, Side, Selector, Source}) ->
     save(compile_source, Class, Side, Selector, Source);
 edit(Class, {Door, Side, Selector, Form, Body}) ->
@@ -366,6 +780,15 @@ save(save_op, Class, Side, Selector, Source) ->
         undefined,
         self()
     ).
+
+%% `removeSelector:` is the one way to remove a method; every surface sends it.
+remove(Class, Side, Selector) ->
+    Self = class_object(Class, Side),
+    Self = beamtalk_class_refactor:classRemoveSelector(Self, list_to_atom(Selector)),
+    ok.
+
+other(instance) -> class;
+other(class) -> instance.
 
 receiver(Class, instance) -> Class;
 receiver(Class, class) -> Class ++ " class".
