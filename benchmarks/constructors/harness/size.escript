@@ -3,14 +3,17 @@
 %% SPDX-License-Identifier: Apache-2.0
 %%! +S 1
 
-%% usage: size.escript TODAY_DIR AFTER_DIR
-%% Compiles both sets of .core files in one scheduler, interleaved, three times.
-main([Today, After]) ->
+%% usage: size.escript TODAY_DIR THIN_DIR NONE_DIR
+%% Compiles the first two sets in one scheduler, interleaved, three times; the third once.
+main([Today, After, None]) ->
     Runs = [{compile_all(Today), compile_all(After)} || _ <- lists:seq(1, 3)],
     {{Sizes, _}, {AfterSizes, _}} = hd(Runs),
-    report("all modules", Sizes, AfterSizes),
+    {NoneSizes, _} = compile_all(None),
+    report("thin, all modules", Sizes, AfterSizes),
+    report("none, all modules", Sizes, NoneSizes),
     Actors = [M || {M, true, _, _} <- Sizes],
-    report("actor modules", pick(Actors, Sizes), pick(Actors, AfterSizes)),
+    report("thin, modules with spawn", pick(Actors, Sizes), pick(Actors, AfterSizes)),
+    report("none, modules with spawn", pick(Actors, Sizes), pick(Actors, NoneSizes)),
     T = lists:min([X || {{_, X}, _} <- Runs]),
     A = lists:min([X || {_, {_, X}} <- Runs]),
     io:format("Core Erlang -> BEAM, one core, best of 3: ~.2f s -> ~.2f s (~.1f%)~n", [T, A, 100 * (A - T) / T]).

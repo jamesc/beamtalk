@@ -12,6 +12,8 @@ import pathlib
 import re
 import sys
 
+from thin import thin_actor, thin_value
+
 src, out = map(pathlib.Path, sys.argv[1:])
 out.mkdir(parents=True, exist_ok=True)
 PRE = "bt@constructors@"
@@ -45,19 +47,28 @@ for fun, old, repl in [
     ("class_protoNewLiteral:", new, f"call {POINT}:'__allocate'()"),
     ("class_protoNewWithLiteral:", new,
      f"call 'ctor_proto':'new_with'('CbPoint', 'new:', call {POINT}:'__allocate'(), ~{{'x' => 1, 'y' => 2}}~)"),
+    ("class_protoSpawnThin:", spawn, f"call {COUNTER}:'spawn_thin'()"),
     ("class_protoSpawnByModule:", spawn, f"call 'ctor_proto':'spawn_instance'('CbCounter', {COUNTER}, ~{{}}~)"),
     ("class_protoSpawnByClass:", spawn, "call 'ctor_proto':'spawn_instance'('CbCounter', ~{}~)"),
 ]:
     # The site's guard names the function it calls, so a module without an allocator
     # (compiled before the change) never satisfies it.
-    bench = in_function(bench, fun, lambda body: sub(body, old, repl).replace(
-        f"{{{POINT}, 'new', 'CbPoint class'}}", f"{{{POINT}, '__allocate', 'CbPoint class'}}"))
+    if fun.startswith("class_protoNew"):
+        bench = in_function(bench, fun, lambda body: sub(
+            body, f"{{{POINT}, 'new', 'CbPoint class'}}", f"{{{POINT}, '__allocate', 'CbPoint class'}}", None))
+    bench = in_function(bench, fun, lambda body: sub(body, old, repl))
 write("cb_bench", bench)
 
 # A module with both names, so that today's and the proposed call sites run on one build.
 point = sub(read("cb_point"), f"module {POINT} [", f"module {POINT} ['__allocate'/0, ")
 alloc = re.search(r"^'new'/0 = (.*?)\n\n", point, re.S | re.M).group(1)
 write("cb_point", sub(point, "\n'new'/0 =", f"\n'__allocate'/0 = {alloc}\n\n'new'/0 ="))
+
+# The same for an actor: `spawn_thin/0` is the body the ADR gives `spawn/0`.
+counter = sub(read("cb_counter"), f"module {COUNTER} [", f"module {COUNTER} ['spawn_thin'/0, ")
+write("cb_counter", sub(
+    counter, "\n'spawn'/0 =",
+    f"\n'spawn_thin'/0 = fun () -> call 'ctor_proto':'spawn_instance'('CbCounter', {COUNTER}, ~{{}}~)\n\n'spawn'/0 ="))
 
 # `@intrinsic basicNew` compiles to a direct call, not to an FFI trampoline.
 base = read("cb_proto_base")
@@ -68,31 +79,12 @@ assert n == 2, n
 write("cb_proto_base", base)
 
 # The modules as the compiler would emit them after the change (`after/`), for
-# compat.sh: no generated `new`, `new:` or `spawn` function, and a constructor called
-# from Erlang goes through the `'$handle_undefined_function'/2` every module has today.
+# compat.sh: an allocator, and thin `new` and `spawn` functions for Erlang callers and
+# for modules compiled before the change.
 after = out.parent / "after"
 after.mkdir(exist_ok=True)
-
-
-def drop(text, name, arity):
-    text = re.sub(rf"'{name}'/{arity}(, |(?=\]))", "", text, count=1)
-    text, n = re.subn(rf"^'{name}'/{arity} = .*?(?=^'[^'\n]+'/\d+ =|^end\b)", "", text, count=1, flags=re.S | re.M)
-    assert n == 1, f"{name}/{arity}"
-    return text
-
-
-for name in ["cb_point", "cb_point3"]:
-    module = f"'{PRE}{name}'"
-    text = sub(read(name), "'new'/0 = fun", "'__allocate'/0 = fun")
-    text = sub(text, f"module {module} ['new'/0, ", f"module {module} ['__allocate'/0, ")
+for name, cls in [("cb_point", "CbPoint"), ("cb_point3", "CbPoint3")]:
+    text = thin_value(read(name), f"{PRE}{name}", cls)
     # A subclass builds on its parent's defaults.
-    text = text.replace(f"call {POINT}:'new'()", f"call {POINT}:'__allocate'()")
-    for fun, arity in [("new", 1), ("__new_unchecked", 1)]:
-        text = drop(text, fun, arity)
-    (after / f"{PRE}{name}.core").write_text(text)
-
-text = read("cb_counter")
-for name in ["spawn", "spawn_monitored", "spawn_monitored_async", "new"]:
-    for arity in (0, 1):
-        text = drop(text, name, arity)
-(after / f"{PRE}cb_counter.core").write_text(text)
+    (after / f"{PRE}{name}.core").write_text(text.replace(f"call {POINT}:'new'()", f"call {POINT}:'__allocate'()"))
+(after / f"{PRE}cb_counter.core").write_text(thin_actor(read("cb_counter"), f"{PRE}cb_counter", "CbCounter"))

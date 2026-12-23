@@ -29,6 +29,7 @@ rows() ->
         {"Foo x: 1 y: 2, literal class: today", 200000, 'class_keywordLiteral:', []},
         {"spawn + stop, literal class: today", 8000, 'class_spawnLiteral:', []},
         {"spawn + stop, literal class: today, again (noise)", 8000, 'class_spawnLiteral:', []},
+        {"spawn + stop, literal class: ADR, thin spawn/0", 8000, 'class_protoSpawnThin:', []},
         {"spawn + stop, literal class: ADR, module at the call site", 8000, 'class_protoSpawnByModule:', []},
         {"spawn + stop, literal class: ADR, class at the call site", 8000, 'class_protoSpawnByClass:', []},
         {"spawn + stop, class in a variable: today", 8000, 'class_spawnVariable:c:', [counter]},

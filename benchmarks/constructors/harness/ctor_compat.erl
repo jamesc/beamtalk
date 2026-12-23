@@ -15,7 +15,7 @@
 -define(P(X, Y), #{'$beamtalk_class' := 'CbPoint', x := X, y := Y}).
 
 %% Today: the ebin of today's modules. After: the ebin of the new ones. Runtime:
-%% `stock`, or `patched` when run.sh put the one-line runtime change in front.
+%% `stock`, or `patched` when run.sh put the runtime change in front.
 run([Today, After, Runtime]) ->
     ctor_bench:boot(),
     io:format("## runtime: ~s~n~n", [Runtime]),
@@ -73,7 +73,7 @@ check(Label, Fun, Ok) ->
         end,
     io:format("* ~ts: ~ts~n", [Label, Verdict]).
 
-%% What a direct Erlang call costs when the function is gone and the hook answers it.
+%% What a direct Erlang call costs with today's function and with the thin one.
 entry_cost(Today, After) ->
     N = 100000,
     Time = fun(F) ->
@@ -83,4 +83,4 @@ entry_cost(Today, After) ->
     A = Time(fun() -> ?POINT:new() end),
     load(?POINT, After),
     B = Time(fun() -> ?POINT:new() end),
-    io:format("Erlang `point:new()`: ~.1f ns generated, ~.1f ns through the undefined-function hook (best of 7)~n", [A, B]).
+    io:format("Erlang `point:new()`: ~.1f ns generated, ~.1f ns with the thin function (best of 7)~n", [A, B]).

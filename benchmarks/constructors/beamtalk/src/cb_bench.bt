@@ -91,6 +91,10 @@ sealed Object subclass: CbBench
     n timesRepeat: [(c spawnWith: #{#count => 1}) stop]
     nil
 
+  class protoSpawnThin: n :: Integer =>
+    n timesRepeat: [CbCounter spawn stop]
+    nil
+
   class protoSpawnByModule: n :: Integer =>
     n timesRepeat: [CbCounter spawn stop]
     nil
