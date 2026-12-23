@@ -367,6 +367,8 @@ defmodule BtAttachWeb.NextLive do
     end
   end
 
+  def handle_event("ask_stop_object", _params, socket), do: {:noreply, Objects.ask_stop(socket)}
+  def handle_event("keep_object", _params, socket), do: {:noreply, Objects.keep(socket)}
   def handle_event("stop_object", _params, socket), do: {:noreply, Objects.stop(socket)}
 
   def handle_event("system_processes", _params, socket) do
@@ -394,8 +396,11 @@ defmodule BtAttachWeb.NextLive do
   def handle_event("show_file", %{"path" => path}, socket) when is_binary(path),
     do: {:noreply, Files.toggle(socket, path)}
 
-  def handle_event("discard_file", %{"path" => path}, socket) when is_binary(path),
-    do: {:noreply, Files.discard(socket, path)}
+  def handle_event("ask_discard_file", %{"path" => path}, socket) when is_binary(path),
+    do: {:noreply, Files.ask_discard(socket, path)}
+
+  def handle_event("keep_file", _params, socket), do: {:noreply, Files.keep(socket)}
+  def handle_event("discard_file", _params, socket), do: {:noreply, Files.discard(socket)}
 
   def handle_event("commits", _params, socket), do: {:noreply, Files.toggle_commits(socket)}
 

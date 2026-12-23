@@ -17,16 +17,24 @@ defmodule BtAttachWeb.Live.Next.Files do
 
   @commits_shown 20
 
-  def init_assigns, do: %{file: nil, commits: nil}
+  def init_assigns, do: %{file: nil, commits: nil, discarding: nil}
 
   @doc "Show what changed in the file at `path`, or hide it again."
   def toggle(%{assigns: %{file: %{path: path}}} = socket, path), do: assign(socket, :file, nil)
   def toggle(socket, path), do: show(socket, path)
 
   @doc "Git was read again: the same for the file and the commits on the page."
-  def again(%{assigns: %{git: git, file: file, commits: commits}} = socket) do
-    listed? = match?(%{files: _}, git) and Enum.any?(git.files, &(&1.path == file[:path]))
-    socket = if listed?, do: show(socket, file.path), else: assign(socket, :file, nil)
+  def again(%{assigns: %{file: file, discarding: discarding, commits: commits}} = socket) do
+    socket =
+      if listed(socket, file[:path]),
+        do: show(socket, file.path),
+        else: assign(socket, :file, nil)
+
+    socket =
+      if listed(socket, discarding[:path])[:discard],
+        do: socket,
+        else: assign(socket, :discarding, nil)
+
     if commits, do: load_commits(socket), else: socket
   end
 
@@ -49,28 +57,81 @@ defmodule BtAttachWeb.Live.Next.Files do
     assign(socket, :file, file)
   end
 
+  defp listed(%{assigns: %{git: %{files: files}}}, path), do: Enum.find(files, &(&1.path == path))
+  defp listed(_socket, _path), do: nil
+
   @doc """
-  Throw away what changed in the file at `path` since the last commit, or since it
-  was put into the next one, and load the file again so that what runs is what is on
-  disk.
+  Ask whether to throw away what changed in the file at `path` since the last commit,
+  or since it was put into the next one. The question shows all of that; what cannot
+  be shown whole cannot be thrown away here.
   """
-  def discard(socket, path) do
-    socket = socket |> Changes.load() |> Code.load_rows()
-    %{changes: changes, changes_cut: cut, rows: rows} = socket.assigns
-    unread = socket.assigns.changes_error || socket.assigns.rows_error
+  def ask_discard(socket, path, note \\ nil) do
+    socket =
+      socket |> say(nil, nil) |> assign(:discarding, nil) |> Changes.load() |> Code.load_rows()
 
+    with nil <- in_the_way(socket, path),
+         {:ok, %{worktree: diff, version: version}} when is_binary(version) <-
+           Facade.dispatch(:git_diff, %{path: path}, RequestContext.build(socket)),
+         [_ | _] = lines <- Changes.diff_lines(diff, "") do
+      assign(socket, :discarding, %{path: path, lines: lines, version: version, note: note})
+    else
+      text when is_binary(text) ->
+        say(socket, nil, text)
+
+      {:error, _} = error ->
+        say(socket, nil, Code.error_text(error))
+
+      _ ->
+        say(
+          socket,
+          nil,
+          "What changed in #{path} cannot be shown whole here. Discard it with Git."
+        )
+    end
+  end
+
+  def keep(socket), do: assign(socket, :discarding, nil)
+
+  @doc """
+  Throw away what the question on the page shows, and load the file again so that what
+  runs is what is on disk. When the file has changed since, it asks again.
+  """
+  def discard(%{assigns: %{discarding: %{path: path, version: version}}} = socket) do
+    socket = socket |> assign(:discarding, nil) |> Changes.load() |> Code.load_rows()
+    params = %{path: path, shown: version}
+
+    with nil <- in_the_way(socket, path),
+         {:ok, _} <- Facade.dispatch(:git_revert_file, params, RequestContext.build(socket)) do
+      socket |> load_again(path) |> Changes.load() |> Changes.load_git()
+    else
+      text when is_binary(text) ->
+        say(socket, nil, text)
+
+      {:error, reason} when elem(reason, 1) == :stale_diff ->
+        ask_discard(
+          socket,
+          path,
+          "The file changed after you were asked. This is what it is now."
+        )
+
+      other ->
+        say(socket, nil, Code.error_text(other))
+    end
+  end
+
+  def discard(socket), do: socket
+
+  # Why the file cannot go back to what Git has: something in memory is made on it.
+  defp in_the_way(%{assigns: assigns}, path) do
     cond do
-      unread ->
-        say(socket, nil, unread)
+      unread = assigns.changes_error || assigns.rows_error ->
+        unread
 
-      cut or PendingFile.touched?(changes, rows, path) ->
-        say(socket, nil, "#{path} has changes that are not on disk. Save or undo them first.")
+      assigns.changes_cut or PendingFile.touched?(assigns.changes, assigns.rows, path) ->
+        "#{path} has changes that are not on disk. Save or undo them first."
 
       true ->
-        case Facade.dispatch(:git_revert_file, %{path: path}, RequestContext.build(socket)) do
-          {:ok, _} -> socket |> load_again(path) |> Changes.load() |> Changes.load_git()
-          other -> say(socket, nil, Code.error_text(other))
-        end
+        nil
     end
   end
 

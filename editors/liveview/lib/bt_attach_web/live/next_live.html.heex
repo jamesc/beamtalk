@@ -454,13 +454,22 @@
               :if={@object.actor and @role == :owner}
               type="button"
               class="link end"
-              phx-click="stop_object"
-              phx-disable-with="Stopping…"
-              data-confirm={"Stop #{@object.name}? What it holds is lost. If a supervisor watches it, a new one starts."}
+              phx-click="ask_stop_object"
             >
-              Stop it
+              Stop it…
             </button>
           </div>
+          <.ask
+            :if={@stopping}
+            id="ask-stop"
+            title={"Stop #{@object.name}?"}
+            yes="Stop it"
+            doing="Stopping…"
+            click="stop_object"
+            keep="keep_object"
+          >
+            <p>{@stopping}</p>
+          </.ask>
           <p :if={@object.printed} class="printed mono">{@object.printed}</p>
           <div :if={@object.rows != []} class="rows">
             <div :for={row <- @object.rows} class="slot">
@@ -668,14 +677,25 @@
                   :if={file.discard and @role == :owner}
                   type="button"
                   class="link"
-                  phx-click="discard_file"
+                  phx-click="ask_discard_file"
                   phx-value-path={file.path}
-                  phx-disable-with="Throwing away…"
-                  data-confirm={"Throw away what changed in #{file.path} since #{if file.more, do: "you ticked it", else: "the last commit"}? It cannot be brought back."}
                 >
-                  Discard<span class="sr"> what changed in {file.path}</span>
+                  Discard…<span class="sr"> what changed in {file.path}</span>
                 </button>
               </div>
+              <.ask
+                :if={@discarding[:path] == file.path}
+                id="ask-discard"
+                title={"Throw away what changed in #{file.path} since #{if file.more, do: "you ticked it", else: "the last commit"}?"}
+                yes="Throw it away"
+                doing="Throwing away…"
+                click="discard_file"
+                keep="keep_file"
+              >
+                <p :if={@discarding.note} class="amber">{@discarding.note}</p>
+                <.diff lines={@discarding.lines} label={"What would be lost in #{file.path}"} />
+                <p>It cannot be brought back. The file is then loaded again.</p>
+              </.ask>
               <div :if={@file[:path] == file.path} class="shown">
                 <.trouble :if={@file.error}>{@file.error}</.trouble>
                 <p :if={@file.parts == [] and @file.error == nil} class="mute small">

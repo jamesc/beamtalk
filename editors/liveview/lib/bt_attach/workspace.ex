@@ -377,6 +377,39 @@ defmodule BtAttach.Workspace do
   def kill_actor(_term), do: {:error, :not_inspectable}
 
   @doc """
+  What stopping the actor behind `term` would do: the `name` it is registered under,
+  the `supervisor` it is a child of, and whether that `starts_again` (`nil` when the
+  supervisor did not say).
+  """
+  def supervision({:beamtalk_object, _class, _module, pid}) when is_pid(pid) do
+    case dispatch_simple("process-info", %{"pid" => pid, "supervision" => true}) do
+      {:value, %{"supervisor" => supervisor, "startsAgain" => again} = info} ->
+        name = info["registeredName"]
+
+        {:ok,
+         %{
+           name: if(is_binary(name), do: name),
+           supervisor: if(is_binary(supervisor), do: supervisor),
+           starts_again: if(is_boolean(again), do: again)
+         }}
+
+      {:value, %{"alive" => false}} ->
+        {:error, :not_inspectable}
+
+      {:error, reason} ->
+        {:error, reason}
+
+      {:badrpc, reason} ->
+        {:error, {:unreachable, reason}}
+
+      other ->
+        {:error, {:unexpected_reply, other}}
+    end
+  end
+
+  def supervision(_term), do: {:error, :not_inspectable}
+
+  @doc """
   List the running actors through the `actors` operation (BT-5199): one map per
   actor (`pid`, `class`, `module`, `spawned_at`, and `system` for a
   runtime-started one), plus `pid_text`, the pid as the workspace node prints
@@ -2575,7 +2608,16 @@ defmodule BtAttach.Workspace do
     case dispatch_browse("git-diff", %{"path" => path}) do
       {:value, %{"worktree" => worktree, "staged" => staged} = diff}
       when is_binary(worktree) and is_binary(staged) ->
-        {:ok, %{worktree: worktree, staged: staged, truncated: Map.get(diff, "truncated", false)}}
+        # A string, or nothing when the working-tree side was cut.
+        version = if is_binary(diff["version"]), do: diff["version"]
+
+        {:ok,
+         %{
+           worktree: worktree,
+           staged: staged,
+           truncated: Map.get(diff, "truncated", false),
+           version: version
+         }}
 
       other ->
         git_result_error(other)
@@ -2631,6 +2673,15 @@ defmodule BtAttach.Workspace do
   """
   def git_revert_file(path) when is_binary(path),
     do: git_mutation_result(dispatch_browse("git-revert-file", %{"path" => path}))
+
+  @doc """
+  `git_revert_file/1`, but only what the diff with version `shown` showed. When the
+  file has changed since, nothing is discarded and the error is `stale_diff`.
+  """
+  def git_revert_file(path, shown) when is_binary(path) and is_binary(shown) do
+    params = %{"path" => path, "shown" => shown}
+    git_mutation_result(dispatch_browse("git-revert-file", params))
+  end
 
   # The mutating git ops all answer `{:value, _}`; callers get `{:ok, nil}`.
   defp git_mutation_result({:value, _}), do: {:ok, nil}

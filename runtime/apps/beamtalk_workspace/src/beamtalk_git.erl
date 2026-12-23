@@ -12,8 +12,8 @@ The cockpit's post-flush, human-facing VCS surface. Beamtalk's `.bt` files
 *are* the git working tree (ADR 0004), so this is a thin shell-out to the
 system `git` binary rather than a libgit2 NIF: a subprocess isolates failures
 to an OS process (preserving the BEAM fault-isolation thesis) and mutating ops
-honour the user's hooks, GPG signing, credential helpers and `git config` for
-free.
+honour the user's GPG signing, credential helpers and `git config`, and a commit
+the repository's hooks, for free.
 
 Runs on the workspace node (where the `.bt` working tree lives). The git
 working tree is resolved from `beamtalk_workspace_meta:get_metadata/0` →
@@ -52,15 +52,21 @@ Read ops parse machine formats into typed Erlang maps at this seam:
 
 * `git_status/0` → `#{branch, upstream, ahead, behind, files => [#{path, index, worktree}]}`
   (parsed from `git status --porcelain=v2 -b -z`).
-* `git_diff/1` (Path) → `#{worktree, staged}` unified-diff binaries (verbatim).
+* `git_diff/1` (Path) → `#{worktree, staged, version}`: unified-diff binaries
+  (verbatim), and what `git_revert_file/2` takes to discard just that.
 * `git_log/1` (Count) → `[#{sha, short_sha, subject, author, ts}]`
   (parsed from `git log -n <count> --format=...`).
 
-Mutating ops invoke system `git` so hooks/signing/credentials/config apply:
+Mutating ops invoke system `git` so signing/credentials/config apply:
 
 * `git_stage/1` (Path), `git_unstage/1` (Path), `git_commit/1` (Message),
-  `git_revert_file/1` (Path) — the human counterpart to the agent ChangeLog
-  `revert:`.
+  `git_revert_file/1,2` (Path, and the version of the diff that was shown) —
+  the human counterpart to the agent ChangeLog `revert:`.
+
+Only `git_commit/1` runs the repository's hooks. Every other command runs
+without them, without a file system monitor program and without external diff
+or text conversion programs, so that looking at a project or discarding a
+change starts no program that the project names.
 
 Every function returns `{ok, Term} | {error, #beamtalk_error{}}`. A missing
 project path, a directory that is not a git repository, or `git` absent from
@@ -81,7 +87,7 @@ never crashed.
 %% Read ops (Observer-visible)
 -export([git_status/0, git_diff/1, git_log/1]).
 %% Mutating ops (Owner-gated)
--export([git_stage/1, git_unstage/1, git_commit/1, git_revert_file/1]).
+-export([git_stage/1, git_unstage/1, git_commit/1, git_revert_file/1, git_revert_file/2]).
 
 -ifdef(TEST).
 -export([
@@ -110,6 +116,14 @@ never crashed.
 %% glob is a file name, so a path the op layer vetted cannot name anything else
 %% (BT-5205).
 -define(LITERAL_PATHSPECS, <<"--literal-pathspecs">>).
+
+%% `git commit` runs the repository's hooks; every other command runs with these.
+%% `git restore` would run `post-checkout`, and `core.fsmonitor` names a program.
+-define(NO_HOOKS, [<<"-c">>, <<"core.hooksPath=/dev/null">>, <<"-c">>, <<"core.fsmonitor=false">>]).
+
+%% The bytes of the file itself, compared by git itself: a conversion to text
+%% can hide a change, and what is shown is what a discard goes by.
+-define(PLAIN_DIFF, <<"--no-ext-diff">>, <<"--no-textconv">>).
 
 %% Upper bound on how long one public operation, every git invocation it makes
 %% included, may run before we give up and return a structured timeout error
@@ -265,10 +279,15 @@ project_pathspec(_Prefix) -> [<<"--">>, <<".">>].
 -doc """
 Unified diff for a single path: working-tree-vs-HEAD and staged-vs-HEAD.
 
-Returns `{ok, #{worktree => Binary, staged => Binary, truncated => boolean()}}`,
+Returns `{ok, #{worktree => Binary, staged => Binary, truncated => boolean(),
+version => Binary | undefined}}`,
 the diff text passed through verbatim. An empty binary means no change on that
 side. A side longer than 1 MiB is cut there (git is stopped, not read to the
 end) and `truncated` is `true`.
+
+`version` stands for the working-tree side: `git_revert_file/2` takes it and
+discards the change only while it is still the same one. It is `undefined` when
+that side was cut, since then not all of it was shown.
 """.
 -spec git_diff(binary()) -> {ok, map()} | {error, #beamtalk_error{}}.
 git_diff(Path) when is_binary(Path) ->
@@ -278,12 +297,12 @@ git_diff(_Path) ->
 
 -spec diff(project(), binary()) -> {ok, map()} | {error, #beamtalk_error{}}.
 diff(Project, Path) ->
-    case diff_side(Project, [<<"diff">>, <<"--">>, Path], <<"git diff failed">>) of
+    case worktree_side(Project, Path) of
         {ok, Worktree, WorktreeCut} ->
             case
                 diff_side(
                     Project,
-                    [<<"diff">>, <<"--staged">>, <<"--">>, Path],
+                    [<<"diff">>, <<"--staged">>, ?PLAIN_DIFF, <<"--">>, Path],
                     <<"git diff --staged failed">>
                 )
             of
@@ -291,7 +310,8 @@ diff(Project, Path) ->
                     {ok, #{
                         worktree => Worktree,
                         staged => Staged,
-                        truncated => WorktreeCut orelse StagedCut
+                        truncated => WorktreeCut orelse StagedCut,
+                        version => diff_version(Worktree, WorktreeCut)
                     }};
                 {error, _} = Err ->
                     Err
@@ -299,6 +319,15 @@ diff(Project, Path) ->
         {error, _} = Err ->
             Err
     end.
+
+-spec worktree_side(project(), binary()) ->
+    {ok, binary(), boolean()} | {error, #beamtalk_error{}}.
+worktree_side(Project, Path) ->
+    diff_side(Project, [<<"diff">>, ?PLAIN_DIFF, <<"--">>, Path], <<"git diff failed">>).
+
+-spec diff_version(binary(), boolean()) -> binary() | undefined.
+diff_version(_Diff, true) -> undefined;
+diff_version(Diff, false) -> binary:encode_hex(crypto:hash(sha256, Diff), lowercase).
 
 -spec diff_side(project(), [binary()], binary()) ->
     {ok, binary(), boolean()} | {error, #beamtalk_error{}}.
@@ -407,18 +436,23 @@ seen (best-effort).
 The human counterpart to the agent ChangeLog `revert:`. Returns `{ok, nil}`.
 """.
 -spec git_revert_file(binary()) -> {ok, nil} | {error, #beamtalk_error{}}.
-git_revert_file(Path) when is_binary(Path) ->
+git_revert_file(Path) ->
+    git_revert_file(Path, any).
+
+-doc """
+`git_revert_file/1`, but only while the change is still the one that was shown:
+`Shown` is the `version` that `git_diff/1` answered. When the file has changed
+since, nothing is discarded and the error is `stale_diff`. The comparison and
+the restore are two git invocations, so a write in between is not seen.
+""".
+-spec git_revert_file(binary(), binary() | any) -> {ok, nil} | {error, #beamtalk_error{}}.
+git_revert_file(Path, Shown) when is_binary(Path) ->
     %% `git restore -- <dir>` discards every change under the directory; this op
     %% reverts one file (BT-5205).
     with_reported_path(git_revert_file, Path, fun(Project) ->
         case is_one_tracked_file(git_revert_file, Path, Project) of
             {ok, true} ->
-                mutate(
-                    git_revert_file,
-                    [<<"restore">>, <<"--">>, Path],
-                    <<"git restore failed">>,
-                    Project
-                );
+                restore_shown(Path, Shown, Project);
             {ok, false} ->
                 {error,
                     arg_error(
@@ -429,8 +463,33 @@ git_revert_file(Path) when is_binary(Path) ->
                 Err
         end
     end);
-git_revert_file(_Path) ->
+git_revert_file(_Path, _Shown) ->
     {error, arg_error(git_revert_file, <<"path must be a String">>)}.
+
+-spec restore_shown(binary(), binary() | any, project()) ->
+    {ok, nil} | {error, #beamtalk_error{}}.
+restore_shown(Path, any, Project) ->
+    mutate(git_revert_file, [<<"restore">>, <<"--">>, Path], <<"git restore failed">>, Project);
+restore_shown(Path, Shown, Project) ->
+    case worktree_side(Project, Path) of
+        {ok, Diff, Cut} ->
+            case diff_version(Diff, Cut) of
+                Shown -> restore_shown(Path, any, Project);
+                _ -> {error, stale_diff_error(Path)}
+            end;
+        {error, _} = Err ->
+            Err
+    end.
+
+-spec stale_diff_error(binary()) -> #beamtalk_error{}.
+stale_diff_error(Path) ->
+    beamtalk_error:with_hint(
+        beamtalk_error:with_message(
+            beamtalk_error:new(stale_diff, 'Git', git_revert_file),
+            <<(printable(Path))/binary, " has changed since its diff was read">>
+        ),
+        <<"Nothing was discarded. Read the diff again and look at what would be lost.">>
+    ).
 
 %% Whether `Path` is exactly one tracked file. Git answers, not the file system:
 %% `git ls-files -z -- Path` lists the index entries under the path, which is
@@ -819,6 +878,10 @@ run_git_in(Selector, Args, Dir, #{deadline := Deadline} = Limits) ->
         false -> {error, timeout_error(Selector)}
     end.
 
+-spec git_args([binary()]) -> [binary()].
+git_args([<<"commit">> | _] = Args) -> [?LITERAL_PATHSPECS | Args];
+git_args(Args) -> [?LITERAL_PATHSPECS | ?NO_HOOKS ++ Args].
+
 -spec spawn_git(atom(), [binary()], binary(), limits()) ->
     {ok, binary(), non_neg_integer()} | {truncated, binary()} | {error, #beamtalk_error{}}.
 spawn_git(Selector, Args, Dir, Limits) ->
@@ -827,7 +890,7 @@ spawn_git(Selector, Args, Dir, Limits) ->
         Port ->
             try
                 beamtalk_exec_port:spawn_child(
-                    Port, ChildId, <<"git">>, [?LITERAL_PATHSPECS | Args], #{dir => Dir}
+                    Port, ChildId, <<"git">>, git_args(Args), #{dir => Dir}
                 ),
                 collect(Selector, Port, ChildId, Limits)
             after

@@ -209,6 +209,12 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   # BT-5199: the Inspector's "Kill actor" and the actor list. `kill` records the
   # call; `actors` answers whatever `put_actors/1` seeded.
   def kill_actor(term), do: record({:kill_actor, term}) && :ok
+
+  def supervision(_term),
+    do: get(:supervision) || {:ok, %{name: nil, supervisor: nil, starts_again: false}}
+
+  @doc "Test helper: seed what `supervision/1` answers."
+  def set_supervision(result), do: put(:supervision, result)
   def actors, do: {:ok, get(:actors) || []}
 
   # BT-5825: the Processes pane's supervision tree (per scope) and node list.
@@ -764,6 +770,20 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def git_unstage(path), do: record({:git_unstage, path}) && {:ok, nil}
   def git_commit(message), do: record({:git_commit, message}) && {:ok, nil}
   def git_revert_file(path), do: record({:git_revert_file, path}) && {:ok, nil}
+
+  def git_revert_file(path, shown) do
+    record({:git_revert_file, path, shown})
+
+    case get(:git_diff_result) do
+      {:ok, %{version: now}} when now != shown ->
+        {:error,
+         {:beamtalk_error, :stale_diff, :Git, :git_revert_file, "#{path} has changed", :undefined,
+          %{}}}
+
+      _ ->
+        {:ok, nil}
+    end
+  end
 
   @doc "Test helper: seed the simulated `git_status` result."
   def set_git_status(result), do: put(:git_status, result)

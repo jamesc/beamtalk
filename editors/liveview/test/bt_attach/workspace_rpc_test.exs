@@ -1599,7 +1599,7 @@ defmodule BtAttach.WorkspaceRpcTest do
       )
 
       assert Workspace.git_diff("src/foo.bt") ==
-               {:ok, %{worktree: "w", staged: "s", truncated: true}}
+               {:ok, %{worktree: "w", staged: "s", truncated: true, version: nil}}
     end
 
     test "git_diff/1 passes a refused path through, and degrades odd replies" do
@@ -1646,6 +1646,19 @@ defmodule BtAttach.WorkspaceRpcTest do
       assert Workspace.git_log(5) == {:error, {:unexpected_reply, :odd}}
     end
 
+    test "git_revert_file/2 sends the version of the diff that was shown" do
+      mock_rpc(
+        decode_asserting(
+          fn req ->
+            assert req == %{"op" => "git-revert-file", "path" => "a.bt", "shown" => "v1"}
+          end,
+          {:value, %{"path" => "a.bt"}}
+        )
+      )
+
+      assert Workspace.git_revert_file("a.bt", "v1") == {:ok, nil}
+    end
+
     # Each wrapper sends ITS OWN op and params: a copy/paste routing mistake
     # (unstage calling `git-stage`) fails the request assertion.
     for {fun, op, arg, param} <- [
@@ -1681,6 +1694,29 @@ defmodule BtAttach.WorkspaceRpcTest do
         assert apply(Workspace, unquote(fun), ["a.bt"]) ==
                  {:error, {:unreachable, :mock_scripted}}
       end
+    end
+  end
+
+  describe "supervision/1" do
+    test "says the name, the supervisor and whether it starts the object again" do
+      term = {:beamtalk_object, :Counter, :counter, self()}
+      info = %{"alive" => true, "registeredName" => "tally", "supervisor" => "Shop"}
+      none = %{info | "registeredName" => :null, "supervisor" => :null}
+
+      for {reply, expected} <- [
+            {{:value, Map.put(info, "startsAgain", true)},
+             {:ok, %{name: "tally", supervisor: "Shop", starts_again: true}}},
+            {{:value, Map.put(none, "startsAgain", :null)},
+             {:ok, %{name: nil, supervisor: nil, starts_again: nil}}},
+            {{:value, %{"alive" => false}}, {:error, :not_inspectable}},
+            {{:error, :no}, {:error, :no}},
+            {:odd, {:error, {:unexpected_reply, :odd}}}
+          ] do
+        mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, reply))
+        assert Workspace.supervision(term) == expected
+      end
+
+      assert Workspace.supervision(1) == {:error, :not_inspectable}
     end
   end
 
