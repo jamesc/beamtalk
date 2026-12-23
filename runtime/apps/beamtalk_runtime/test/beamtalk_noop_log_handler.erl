@@ -6,10 +6,9 @@
 -moduledoc """
 Minimal OTP logger handler for use in EUnit tests.
 
-Provides a logger handler whose module is not `logger_std_h`, so tests for
-`beamtalk_script_harness:flush_loggers/0` can exercise the catch-all arm that
-skips non-`logger_std_h` handlers without touching the filesystem or calling
-any real I/O.
+Provides a logger handler whose module exports no `filesync/1`, so tests for
+`beamtalk_script_harness:flush_loggers/0` can check that it is skipped, without
+touching the filesystem or calling any real I/O.
 """.
 
 -export([log/2]).

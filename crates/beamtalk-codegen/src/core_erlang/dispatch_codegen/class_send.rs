@@ -54,42 +54,6 @@ impl CoreErlangGenerator {
         Ok(doc)
     }
 
-    /// Generates a runtime method resolution via `>>` for non-class-literal receivers.
-    ///
-    /// `cls >> #increment` (where cls holds a class object) compiles to:
-    /// ```erlang
-    /// call 'beamtalk_method_resolver':'resolve'(cls, 'increment')
-    /// ```
-    ///
-    /// The `MethodResolver` domain service accepts pids, atoms, and class object tuples.
-    pub(super) fn generate_runtime_method_lookup(
-        &mut self,
-        receiver: &Expression,
-        arguments: &[Expression],
-    ) -> Result<Document<'static>> {
-        if arguments.len() != 1 {
-            return Err(CodeGenError::Internal(format!(
-                ">> operator requires exactly one argument, got {}",
-                arguments.len()
-            )));
-        }
-        // Capture receiver + arg as one ordered sequence so
-        // left-to-right evaluation order is preserved.
-        let exprs: [&Expression; 2] = [receiver, &arguments[0]];
-        let (preamble, mut docs) = self.thread_subexprs(&exprs, "Lookup")?;
-        let arg_doc = docs.pop().expect("arg");
-        let actual_receiver = docs.pop().expect("receiver");
-
-        let call_doc = docvec![
-            "call 'beamtalk_method_resolver':'resolve'(",
-            actual_receiver,
-            ", ",
-            arg_doc,
-            ")"
-        ];
-        Ok(self.close_prelude(&preamble, call_doc, "MethodLookup"))
-    }
-
     /// Generates a class-side send at REPL top level, where the receiver name may
     /// be a session binding (`Workspace bind:as:`) rather than a class
     /// (ADR 0129 §7: session locals, then `bind:as:` entries, then the class

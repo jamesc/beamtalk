@@ -1,0 +1,4 @@
+# BT-6858: the actors that runtime/perf/bench_hibernate.escript measures.
+[package]
+name = "hb"
+version = "0.1.0"

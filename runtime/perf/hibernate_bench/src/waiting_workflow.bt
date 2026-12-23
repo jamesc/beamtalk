@@ -1,0 +1,16 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6858: a workflow that does some work, then waits. `step` leaves garbage
+// on the heap, as real work does; the live state is small.
+
+Server subclass: WaitingWorkflow
+  state: history = #()
+  state: total = 0
+
+  step =>
+    doubled := (1 to: 300) asList collect: [:n | n * 2]
+    self.history := self.history add: doubled size
+    self.total := self.total + (doubled inject: 0 into: [:sum :n | sum + n])
+
+  total => self.total

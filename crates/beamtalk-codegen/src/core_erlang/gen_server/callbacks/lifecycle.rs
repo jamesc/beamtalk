@@ -92,6 +92,54 @@ impl CoreErlangGenerator {
         ]
     }
 
+    /// BT-6858: generates `'__beamtalk_hibernate_after'/0`, the idle time after
+    /// which this class's actors hibernate.
+    ///
+    /// The class's own `class hibernateAfter` literal (read at compile time by
+    /// `beamtalk_core::semantic_analysis::actor_hibernation`), else what its
+    /// superclass module answers, else `infinity`. The superclass is asked at
+    /// run time through `beamtalk_actor:hibernate_after/1`, so reloading it
+    /// with another value reaches subclasses that were not recompiled. Every
+    /// start path reads the value through the same function.
+    ///
+    /// ```erlang
+    /// '__beamtalk_hibernate_after'/0 = fun () -> 5000
+    ///
+    /// '__beamtalk_hibernate_after'/0 = fun () ->
+    ///     call 'beamtalk_actor':'hibernate_after'('bt@base')
+    /// ```
+    pub(in crate::core_erlang) fn generate_hibernate_after(
+        &self,
+        module: &Module,
+    ) -> Document<'static> {
+        use beamtalk_core::semantic_analysis::actor_hibernation::{
+            HibernateAfter, declared_hibernate_after,
+        };
+
+        let current_class = self.current_class(module);
+        let declared = current_class
+            .map(|c| declared_hibernate_after(module, c))
+            .unwrap_or_default();
+        let parent = current_class.filter(|c| Self::has_parent_actor_module(c));
+        let body = match (declared, parent) {
+            (HibernateAfter::Milliseconds(ms), _) => leaf::int_lit(i64::from(ms)),
+            (HibernateAfter::Undeclared, Some(class)) => form::call(
+                "beamtalk_actor",
+                "hibernate_after",
+                [leaf::atom(
+                    self.compiled_module_name(class.superclass_name()),
+                )],
+            ),
+            // `Invalid` is a compile error, so its module is never loaded.
+            (HibernateAfter::Undeclared, None)
+            | (HibernateAfter::Infinity | HibernateAfter::Invalid(_), _) => leaf::atom("infinity"),
+        };
+        docvec![
+            form::fun_def("__beamtalk_hibernate_after", [], body, Layout::Block),
+            "\n",
+        ]
+    }
+
     /// Generates the `code_change/3` callback for hot code reload.
     ///
     /// Delegates to `beamtalk_hot_reload:code_change/3` for state migration.

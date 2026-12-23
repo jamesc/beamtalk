@@ -434,7 +434,10 @@ resolved(Value) ->
             resolved(Value);
         {add_callback, resolved, Callback} ->
             %% Execute callback immediately
-            execute_callback(Callback, Value),
+            execute_callback(first, Callback, Value),
+            resolved(Value);
+        {run_callback, Callback, Value} ->
+            execute_callback(again, Callback, Value),
             resolved(Value);
         {add_callback, rejected, _Callback} ->
             %% Ignore rejected callback
@@ -475,7 +478,10 @@ rejected(Reason) ->
             rejected(Reason);
         {add_callback, rejected, Callback} ->
             %% Execute callback immediately
-            execute_callback(Callback, Reason),
+            execute_callback(first, Callback, Reason),
+            rejected(Reason);
+        {run_callback, Callback, Reason} ->
+            execute_callback(again, Callback, Reason),
             rejected(Reason);
         {add_callback, resolved, _Callback} ->
             %% Ignore resolved callback
@@ -501,7 +507,7 @@ notify_waiters(Waiters, State, ValueOrReason) ->
                     rejected -> Pid ! {future_rejected, self(), ValueOrReason}
                 end;
             ({callback, CallbackState, Callback}) when CallbackState =:= State ->
-                execute_callback(Callback, ValueOrReason);
+                execute_callback(first, Callback, ValueOrReason);
             ({callback, _OtherState, _Callback}) ->
                 %% Don't execute callbacks for wrong state
                 ok
@@ -509,9 +515,14 @@ notify_waiters(Waiters, State, ValueOrReason) ->
         Waiters
     ).
 
--doc "Execute a callback in a separate process to avoid blocking".
-execute_callback(Callback, Value) ->
-    spawn(fun() ->
+-doc """
+Execute a callback in a separate process to avoid blocking. With no room for
+one (BT-6917) the settled future gets `{run_callback, Callback, Value}` later
+and tries again; the other waiters are notified meanwhile.
+""".
+-spec execute_callback(beamtalk_late_spawn:turn(), fun((term()) -> term()), term()) -> ok.
+execute_callback(Try, Callback, Value) ->
+    Run = fun() ->
         try
             Callback(Value)
         catch
@@ -523,7 +534,11 @@ execute_callback(Callback, Value) ->
                     domain => [beamtalk, runtime]
                 })
         end
-    end).
+    end,
+    _ = beamtalk_late_spawn:attempt_or_later(
+        Try, fun() -> spawn(Run) end, {run_callback, Callback, Value}
+    ),
+    ok.
 
 -doc "Error for a future whose process has exited before it could answer.".
 make_expired_error() ->
