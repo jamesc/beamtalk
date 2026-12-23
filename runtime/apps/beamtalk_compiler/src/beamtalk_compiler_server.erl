@@ -72,6 +72,7 @@ to avoid temp files on disk.
     complete_method_source/2,
     find_selector_send_spans/3,
     find_class_reference_spans/2,
+    find_declaration_uses/4,
     find_definition_selector_spans/5,
     build_class_module_index_in_source/3,
     module_name_for_path/3,
@@ -114,6 +115,7 @@ to avoid temp files on disk.
     {class_definition_source, 3},
     {find_selector_send_spans, 4},
     {find_class_reference_spans, 3},
+    {find_declaration_uses, 5},
     {find_definition_selector_spans, 6},
     {categorize_methods, 3},
     {leading_class_definition, 2},
@@ -668,6 +670,24 @@ Returns `{ok, Spans}'; transport failures return
 find_class_reference_spans(MethodSource, ClassName) ->
     safe_call(
         {port_call, find_class_reference_spans, [MethodSource, ClassName]},
+        ?CALL_TIMEOUT_MS,
+        ?SPAN_DOWN,
+        ?SPAN_TIMEOUT
+    ).
+
+-doc """
+The uses of `Name' in the declaration of `ClassName', outside its methods (BT-6990).
+See `beamtalk_compiler_port:find_declaration_uses/5'.
+""".
+-spec find_declaration_uses(binary(), binary(), binary(), class | selector) ->
+    {ok, #{
+        start := non_neg_integer(),
+        spans := [#{start := non_neg_integer(), 'end' := non_neg_integer()}]
+    }}
+    | {error, atom(), binary()}.
+find_declaration_uses(Source, ClassName, Name, Kind) ->
+    safe_call(
+        {port_call, find_declaration_uses, [Source, ClassName, Name, Kind]},
         ?CALL_TIMEOUT_MS,
         ?SPAN_DOWN,
         ?SPAN_TIMEOUT

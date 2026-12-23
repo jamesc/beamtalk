@@ -127,7 +127,7 @@ pub fn resolve_class_span(
 ) -> (Result<Span, ClassSpanResolveError>, Vec<Diagnostic>) {
     let tokens = lex_with_eof(source);
     let (module, diagnostics) = parse(tokens);
-    let result = find_class_def(&module, class)
+    let result = find_class_definition(&module, class)
         .map(|class_def| class_header_and_state_span(source, class_def));
     (result, diagnostics)
 }
@@ -152,7 +152,7 @@ pub fn resolve_method_insertion(
         .find(|protocol| protocol.name.name.as_str() == class);
     let body = match protocol {
         Some(protocol) => Ok(protocol.span),
-        None => find_class_def(&module, class).map(|class_def| class_def.span),
+        None => find_class_definition(&module, class).map(|class_def| class_def.span),
     };
     let insertion = body.map(|span| {
         let mut end = extend_to_line_end(source, span.end());
@@ -173,7 +173,12 @@ fn is_indented_comment(line: &str) -> bool {
     line.starts_with([' ', '\t']) && text.starts_with("//") && !text.starts_with("///")
 }
 
-fn find_class_def<'a>(
+/// The one definition of `class` in `module`.
+///
+/// # Errors
+///
+/// [`ClassSpanResolveError`] when there is none, or more than one.
+pub fn find_class_definition<'a>(
     module: &'a crate::ast::Module,
     class: &str,
 ) -> Result<&'a ClassDefinition, ClassSpanResolveError> {
@@ -193,6 +198,13 @@ fn find_class_def<'a>(
             count,
         }),
     }
+}
+
+/// Where the declaration of a class starts, without its `///` comment: the start of the
+/// span that [`resolve_class_span`] answers.
+#[must_use]
+pub fn class_declaration_start(source: &str, class_def: &ClassDefinition) -> u32 {
+    line_start(source, class_def.span.start())
 }
 
 /// The class's definition as written in `source`: its header (modifiers,
@@ -219,7 +231,7 @@ pub fn class_definition_source(
     class: &str,
 ) -> Result<ClassDefinitionSource, ClassSpanResolveError> {
     let (module, _diagnostics) = parse(lex_with_eof(source));
-    let class_def = find_class_def(&module, class)?;
+    let class_def = find_class_definition(&module, class)?;
     let mut definition = slice(source, class_header_and_state_span(source, class_def))
         .trim_end()
         .to_string();
@@ -315,10 +327,10 @@ pub fn replace_class_definition(
     definition: &str,
 ) -> Result<ClassDefinitionReplacement, ClassSpanResolveError> {
     let (module, _diagnostics) = parse(lex_with_eof(source));
-    let old = find_class_def(&module, class)?;
+    let old = find_class_definition(&module, class)?;
     let definition = &indent_definition_body(definition, class)?;
     let (new_module, _diagnostics) = parse(lex_with_eof(definition));
-    let new = find_class_def(&new_module, class)?;
+    let new = find_class_definition(&new_module, class)?;
 
     let doc_start = |text: &str, class_def: &ClassDefinition| {
         let header = Span::new(class_def.span.start(), class_def.span.start());
@@ -385,7 +397,7 @@ pub fn replace_class_definition(
 /// typed lines without their leading blanks. Lines inside a string are left alone.
 fn indent_definition_body(definition: &str, class: &str) -> Result<String, ClassSpanResolveError> {
     let (module, _diagnostics) = parse(lex_with_eof(definition));
-    let class_start = find_class_def(&module, class)?.span.start() as usize;
+    let class_start = find_class_definition(&module, class)?.span.start() as usize;
     let Some(body_start) = definition[class_start..].find('\n') else {
         return Ok(definition.to_string());
     };
@@ -580,7 +592,7 @@ fn state_spans_below_a_method(source: &str, class_def: &ClassDefinition) -> Vec<
 /// first method (instance or class-side) count, and the end never passes that
 /// method's start, which matters only when both share a line.
 fn class_header_and_state_span(source: &str, class_def: &ClassDefinition) -> Span {
-    let header_line_start = line_start(source, class_def.span.start());
+    let header_line_start = class_declaration_start(source, class_def);
     let method_start = first_method_start(class_def).unwrap_or(u32::MAX);
 
     // The header's clauses may stand on lines of their own.

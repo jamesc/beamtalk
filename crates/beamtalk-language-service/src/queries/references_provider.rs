@@ -120,7 +120,10 @@ pub(crate) fn whole_word_offset(text: &str, name: &str) -> Option<usize> {
 /// Every byte offset of `name` in `text` where it is a whole word. The one
 /// word-boundary rule behind [`whole_word_offset`] and the parse-error check
 /// in [`find_class_reference_spans`].
-fn whole_word_offsets<'a>(text: &'a str, name: &'a str) -> impl Iterator<Item = usize> + 'a {
+pub(crate) fn whole_word_offsets<'a>(
+    text: &'a str,
+    name: &'a str,
+) -> impl Iterator<Item = usize> + 'a {
     let is_word = |c: char| c.is_alphanumeric() || c == '_';
     text.match_indices(name)
         .map(|(idx, _)| idx)
@@ -210,9 +213,7 @@ pub fn find_class_reference_spans(
 /// bounds, state type annotations, method signature type annotations).
 ///
 /// Walks every site at which a class or protocol name can appear *textually* as
-/// part of a class declaration. Keeps parity with `find_identifier_in_class` in
-/// `language_service::mod.rs` so goto-definition and find-references see the
-/// same set of sites.
+/// part of a class declaration.
 fn collect_class_definition_refs(
     class: &ClassDefinition,
     name: &str,
@@ -222,10 +223,32 @@ fn collect_class_definition_refs(
     if class.name.name == name {
         results.push(Location::new(file_path.clone(), class.name.span));
     }
+    collect_class_declaration_refs(class, name, file_path, results);
+
+    // Method signature type annotations (parameters and return type). The
+    // method bodies themselves are walked separately by the caller.
+    for method in class.methods.iter().chain(class.class_methods.iter()) {
+        collect_method_signature_refs(method, name, file_path, results);
+    }
+}
+
+/// The references in a class's declaration, without its own name, its methods and
+/// the default values of its fields: superclass and its type arguments, `uses:`
+/// lines and field types.
+pub(crate) fn collect_class_declaration_refs(
+    class: &ClassDefinition,
+    name: &str,
+    file_path: &Utf8PathBuf,
+    results: &mut Vec<Location>,
+) {
     if let Some(ref superclass) = class.superclass
         && superclass.name == name
     {
         results.push(Location::new(file_path.clone(), superclass.span));
+    }
+    // `Collection(Printable) subclass: Labels`.
+    for arg in &class.superclass_type_args {
+        collect_type_annotation_refs(arg, name, file_path, results);
     }
 
     // State type annotations — e.g. `state: x :: Printable = nil`.
@@ -243,12 +266,6 @@ fn collect_class_definition_refs(
         for arg in &used.type_args {
             collect_type_annotation_refs(arg, name, file_path, results);
         }
-    }
-
-    // Method signature type annotations (parameters and return type). The
-    // method bodies themselves are walked separately by the caller.
-    for method in class.methods.iter().chain(class.class_methods.iter()) {
-        collect_method_signature_refs(method, name, file_path, results);
     }
 }
 
@@ -458,7 +475,7 @@ fn collect_type_annotation_refs(
 /// pattern naming it (`Result` in `Result ok: v`) are the leaf cases. Mirrors
 /// `find_identifier_in_pattern` in `crate` so goto-definition and
 /// find-references see the same set of sites.
-fn collect_class_refs(
+pub(crate) fn collect_class_refs(
     expr: &Expression,
     class_name: &str,
     file_path: &Utf8PathBuf,
