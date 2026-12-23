@@ -555,8 +555,8 @@ prepare_rename_move(Entry, MoveUnits) ->
                     case check_rename_target_safe(NewPath, NewFileBody, Entry) of
                         ok ->
                             case
-                                beamtalk_workspace_flush_support:write_tmp(
-                                    beamtalk_native_text:to_native(NewPath), NewFileBody
+                                beamtalk_workspace_flush_support:stage(
+                                    NewPath, OldBody, NewFileBody, [Entry]
                                 )
                             of
                                 {ok, Tmp} ->
@@ -568,8 +568,8 @@ prepare_rename_move(Entry, MoveUnits) ->
                                         pre_existing = true,
                                         op = move
                                     }};
-                                {error, _} = Err ->
-                                    beamtalk_workspace_flush_support:wrap_io_error(Err, NewPath)
+                                NotStaged ->
+                                    NotStaged
                             end;
                         {conflict, _} = C ->
                             C
@@ -710,28 +710,29 @@ entry's own top-level fields.
 -spec prepare_rename_site_group(binary(), [{beamtalk_workspace_changelog:site(), term()}]) ->
     {ok, #prepared{}} | {conflict, map()} | {error, #beamtalk_error{}}.
 prepare_rename_site_group(File, Units) ->
-    AbsPath = beamtalk_native_text:to_native(File),
-    case file:read_file(AbsPath) of
+    case file:read_file(beamtalk_native_text:to_native(File)) of
         {ok, Disk} ->
             case beamtalk_workspace_flush_sites:apply_site_units(Disk, Units) of
                 {ok, NewBody} ->
-                    case beamtalk_workspace_flush_support:write_tmp(AbsPath, NewBody) of
+                    OwnerEntries = lists:usort(
+                        fun(A, B) ->
+                            beamtalk_workspace_changelog:entry_seq(A) =<
+                                beamtalk_workspace_changelog:entry_seq(B)
+                        end,
+                        [E || {_S, E} <- Units]
+                    ),
+                    case
+                        beamtalk_workspace_flush_support:stage(File, Disk, NewBody, OwnerEntries)
+                    of
                         {ok, Tmp} ->
-                            OwnerEntries = lists:usort(
-                                fun(A, B) ->
-                                    beamtalk_workspace_changelog:entry_seq(A) =<
-                                        beamtalk_workspace_changelog:entry_seq(B)
-                                end,
-                                [E || {_S, E} <- Units]
-                            ),
                             {ok, #prepared{
                                 file = File,
                                 tmp = Tmp,
                                 entries = OwnerEntries,
                                 pre_existing = true
                             }};
-                        {error, _} = Err ->
-                            beamtalk_workspace_flush_support:wrap_io_error(Err, File)
+                        NotStaged ->
+                            NotStaged
                     end;
                 {conflict, _} = C ->
                     C;

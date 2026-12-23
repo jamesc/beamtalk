@@ -48,6 +48,60 @@ pub(crate) fn handle_resolve_class_span(request: &Map) -> Term {
     }
 }
 
+/// Handle a `resolve_method_insertion` request (BT-6940): the byte offset at which
+/// a new method of the class or protocol `class_name` goes into `source`.
+///
+/// Response on success: `#{status => ok, offset => N}`. Failures (class not
+/// found, ambiguous) have the shape `resolve_class_span` gives them.
+pub(crate) fn handle_resolve_method_insertion(request: &Map) -> Term {
+    use beamtalk_core::source_analysis::resolve_method_insertion;
+
+    let Some(source) = map_get(request, "source").and_then(term_to_string) else {
+        return error_response(&["Missing or invalid 'source' field".to_string()]);
+    };
+    let Some(class_name) = map_get(request, "class_name").and_then(term_to_string) else {
+        return error_response(&["Missing or invalid 'class_name' field".to_string()]);
+    };
+    let (result, _diagnostics) = resolve_method_insertion(&source, &class_name);
+    match result {
+        Ok(offset) => Term::from(Map::from([
+            (atom("status"), atom("ok")),
+            (
+                atom("offset"),
+                int_term(i32::try_from(offset).unwrap_or(i32::MAX)),
+            ),
+        ])),
+        Err(err) => class_span_error_response(&err),
+    }
+}
+
+/// Handle a `parse_errors` request (BT-6940): the syntax errors in `source`, for a
+/// caller that is about to write it to a file.
+///
+/// Response: `#{status => ok, errors => [<<"Line N: ...">>, ...]}`. Only the
+/// parser runs, so an unknown class or a type error is not reported.
+pub(crate) fn handle_parse_errors(request: &Map) -> Term {
+    let Some(source) = map_get(request, "source").and_then(term_to_string) else {
+        return error_response(&["Missing or invalid 'source' field".to_string()]);
+    };
+    let tokens = beamtalk_core::source_analysis::lex_with_eof(&source);
+    let (_module, diagnostics) = beamtalk_core::source_analysis::parse(tokens);
+    let errors: Vec<Term> = crate::diagnostics::filter_error_diagnostics(&diagnostics)
+        .iter()
+        .map(|d| {
+            binary(&format!(
+                "Line {}: {}",
+                d.span.line_number(&source),
+                d.message
+            ))
+        })
+        .collect();
+    Term::from(Map::from([
+        (atom("status"), atom("ok")),
+        (atom("errors"), Term::from(List::from(errors))),
+    ]))
+}
+
 /// Handle a `class_state_field_defaults` request (ADR 0082 extension).
 ///
 /// Backs `beamtalk_repl_loader:class_def_source_is_skeleton_shaped/2`'s
