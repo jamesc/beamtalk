@@ -77,6 +77,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
       lines: lines,
       confirm: Map.get(@confirmed, row.kind),
       undo: Workspace.revert_selector(row),
+      kind: row.kind,
       undoes: undoes(row.kind, lines),
       side: Map.get(row, :side),
       savable: row.flushable,
@@ -235,6 +236,32 @@ defmodule BtAttachWeb.Live.Next.Changes do
   """
   def agent_seqs(_changes, true), do: []
   def agent_seqs(changes, _cut), do: changes |> Enum.flat_map(& &1.agent_seqs) |> Enum.uniq()
+
+  @doc """
+  The question before `undo_agent/1`: what stays, and what becomes of the objects.
+  """
+  def agent_question(changes) do
+    named = fn kind ->
+      for %{kind: ^kind, class: class, agent_seqs: [_ | _]} <- changes, do: class
+    end
+
+    objects =
+      case {named.("new-class"), named.("class-def")} do
+        {[], []} ->
+          [@objects_keep]
+
+        {new, redefined} ->
+          [
+            new != [] && "Running objects of #{Enum.join(new, ", ")} are stopped.",
+            redefined != [] &&
+              "Objects of #{Enum.join(redefined, ", ")} lose the fields the earlier code does not have."
+          ]
+      end
+
+    ["Undo everything the agent changed that is not on disk? What you edited after it stays."]
+    |> Enum.concat(Enum.filter(objects, & &1))
+    |> Enum.join(" ")
+  end
 
   @doc """
   Take back everything an agent changed and nobody saved, in one step. The workspace

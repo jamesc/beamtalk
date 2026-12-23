@@ -862,7 +862,7 @@ defmodule BtAttachWeb.NextLiveTest do
       Stub.put_left([%{class: "Counter", selector: "value", reason: "it was edited after that"}])
       view = open(conn, "/next/changes")
       undo = element(view, "button", "Undo the agent's changes")
-      assert render(undo) =~ "What you edited after it stays."
+      assert render(undo) =~ "What you edited after it stays. Objects keep what is in them."
       render_click(undo)
 
       assert {:revert_entries, [4, 7]} in Stub.calls()
@@ -870,6 +870,17 @@ defmodule BtAttachWeb.NextLiveTest do
       assert render(view) =~ "Counter » value: it was edited after that"
       refute has_element?(view, ".change", "Counter » reset")
       assert has_element?(view, ".change", "Counter » increment")
+    end
+
+    test "the question names the classes whose objects do not stay as they are", %{conn: conn} do
+      agents = [author_kind: "agent", agent_seqs: [4], selector: "(class)", side: nil]
+      Stub.seed_change_row(row([class: "Ledger", kind: "new-class"] ++ agents))
+      Stub.seed_change_row(row([class: "Account", kind: "class-def"] ++ agents))
+      undo = conn |> open("/next/changes") |> element("button", "Undo the agent's changes")
+
+      assert render(undo) =~ "Running objects of Ledger are stopped."
+      assert render(undo) =~ "Objects of Account lose the fields"
+      refute render(undo) =~ "Objects keep"
     end
 
     test "a cut list offers no undo of the agent's changes", %{conn: conn} do

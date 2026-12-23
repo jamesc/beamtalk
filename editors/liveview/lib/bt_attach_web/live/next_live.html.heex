@@ -501,7 +501,7 @@
               class="link"
               phx-click="undo_agent"
               phx-disable-with="Undoing…"
-              data-confirm="Undo everything the agent changed that is not on disk? What you edited after it stays. Objects keep what is in them."
+              data-confirm={Changes.agent_question(@changes)}
             >
               Undo the agent's changes
             </button>
