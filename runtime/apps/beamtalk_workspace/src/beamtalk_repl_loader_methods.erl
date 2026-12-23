@@ -577,13 +577,17 @@ remove_method(ClassNameBin, Selector, Side) ->
 
 -doc """
 Give a class an earlier source back, without a ChangeLog entry (undoing a
-`'class-def'` one). `Choose` answers the source to load, the file it belongs to
-and what the caller gets back. It runs inside the edit, so nothing else can edit
-a class between its answer and the load.
+`'class-def'` one). `Choose` answers the source to load, the module and file it
+belongs to, and what the caller gets back. It runs inside the edit, so nothing
+else can edit a class between its answer and the load.
 """.
 -spec restore_class_source(
     binary(),
-    fun(() -> {ok, binary(), binary() | undefined, Found} | {error, #beamtalk_error{}})
+    fun(
+        () ->
+            {ok, binary(), {binary() | undefined, binary() | undefined}, Found}
+            | {error, #beamtalk_error{}}
+    )
 ) -> {ok, Found} | {error, term()} when Found :: term().
 restore_class_source(ClassNameBin, Choose) ->
     beamtalk_repl_loader_support:edit_module_classes(
@@ -594,8 +598,8 @@ restore_class_source(ClassNameBin, Choose) ->
                     {error, beamtalk_repl_errors:class_not_found(ClassNameBin, repl)};
                 _Live ->
                     maybe
-                        {ok, Source, File, Found} ?= Choose(),
-                        {ok, Target} ?= module_target_of_file(ClassNameBin, File),
+                        {ok, Source, Home, Found} ?= Choose(),
+                        Target = module_target(ClassNameBin, Home),
                         {ok, _} ?= reload_class_source(ClassNameBin, Source, Target),
                         {ok, Found}
                     end
@@ -604,17 +608,13 @@ restore_class_source(ClassNameBin, Choose) ->
         fun(Busy) -> {error, Busy} end
     ).
 
-%% The module and path a class has in `File`, or those it has now.
--spec module_target_of_file(binary(), binary() | undefined) ->
-    {ok, {binary() | undefined, string() | undefined}} | {error, term()}.
-module_target_of_file(ClassNameBin, undefined) ->
-    {ok, beamtalk_repl_loader_support:patch_module_target(ClassNameBin)};
-module_target_of_file(_ClassNameBin, File) ->
-    Path = beamtalk_native_text:to_native(File),
-    maybe
-        {ok, Module} ?= beamtalk_repl_loader_reload:compute_package_module_name(Path),
-        {ok, {Module, Path}}
-    end.
+%% The recorded module and file of a class, or those it has now when it had no file.
+-spec module_target(binary(), {binary() | undefined, binary() | undefined}) ->
+    {binary() | undefined, string() | undefined}.
+module_target(ClassNameBin, {_Module, undefined}) ->
+    beamtalk_repl_loader_support:patch_module_target(ClassNameBin);
+module_target(_ClassNameBin, {Module, File}) ->
+    {Module, beamtalk_native_text:to_native(File)}.
 
 -spec remove_class_method(binary(), binary(), instance | class) ->
     {ok, binary()} | {error, term()}.

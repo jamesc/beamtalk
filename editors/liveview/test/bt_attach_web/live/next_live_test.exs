@@ -729,6 +729,14 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".change", "Counter » increment")
     end
 
+    test "undoing an added method says that it is removed", %{conn: conn} do
+      Stub.seed_change_row(row(diff: "+ increment => 2\n+   \n"))
+      view = open(conn, "/next/changes")
+
+      assert view |> element(".change button", "Undo") |> render() =~
+               "The method is removed from the running system."
+    end
+
     test "a class both new and redefined has an undo for each", %{conn: conn} do
       for kind <- ["new-class", "class-def"],
           do: Stub.seed_change_row(row(selector: "(class)", side: nil, kind: kind))

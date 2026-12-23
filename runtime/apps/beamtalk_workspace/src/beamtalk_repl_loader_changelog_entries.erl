@@ -315,12 +315,17 @@ change_entry(MethodInfo) ->
 %% (the class is already live), mirroring emit_change_entry/1's contract.
 %% The author is the caller's, resolved where the edit entered (ADR 0157): this
 %% runs in an install job, which carries none of the caller's process state.
-%% `PrevFile` is the file the class had before.
+%% `PrevFile` and `PrevModule` are the file and module the class had before.
 -spec emit_class_def_entry(
-    binary(), string(), {string(), binary() | nil}, beamtalk_refactor_support:author()
+    binary(),
+    string(),
+    {string(), binary() | nil, binary() | undefined},
+    beamtalk_refactor_support:author()
 ) ->
     emit_result().
-emit_class_def_entry(ClassNameBin, NewSource, {PrevSource, PrevFile}, {Author, AuthorKind}) ->
+emit_class_def_entry(
+    ClassNameBin, NewSource, {PrevSource, PrevFile, PrevModule}, {Author, AuthorKind}
+) ->
     append_entry(
         "Failed to emit ChangeLog entry for class redefinition (class still installed)",
         #{class_name => ClassNameBin},
@@ -342,7 +347,8 @@ emit_class_def_entry(ClassNameBin, NewSource, {PrevSource, PrevFile}, {Author, A
                     case PrevFile of
                         nil -> undefined;
                         _ -> PrevFile
-                    end
+                    end,
+                undo_module => PrevModule
             },
             add_class_def_flushability(Base, ClassNameBin)
         end
@@ -746,9 +752,14 @@ classify_installed_site(#{source_file := SourceFile}) ->
 site_append_input(undefined) ->
     undefined;
 site_append_input(#{
-    source_file := SourceFile, span := Span, prev_source := PrevSource, source := Source
+    class := Class,
+    source_file := SourceFile,
+    span := Span,
+    prev_source := PrevSource,
+    source := Source
 }) ->
     #{
+        class => Class,
         source_file => SourceFile,
         span => Span,
         source_ref => store_body(Source),

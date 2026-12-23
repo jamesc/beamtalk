@@ -53,12 +53,14 @@ Each `changes.jsonl` line is a JSON object with these fields (ADR 0082,
 | `prev_source_ref`      | string \| null                                              | null for `new-class`; the removed class's full prior source for `"remove-class"`; null for `"rename-class"`/`"rename-method"` (superseded by `sites`) |
 | `undo_source_ref`      | string, or absent                                           | `"class-def"`-only: the class's whole live source before it was redefined, for `revert:` |
 | `undo_source_file`     | string, or absent                                           | `"class-def"`-only: the class's file before it was redefined, for `revert:` |
+| `undo_module`          | string, or absent                                           | `"class-def"`-only: the class's module before it was redefined, for `revert:` |
+| `cancelled_at`         | integer, or absent                                          | the `seq` the next entry was to get when this one was undone or dropped (`cancelled`) |
 | `sourceFile`           | string \| null                                              | null for stdlib/dynamic; also null for `"rename-class"`/`"rename-method"` (ambiguous for a multi-file entry — see `sites`) |
 | `span`                 | `{start,end}` \| null                                       | null for `new-class` and `"remove-class"` (no byte range within a whole-file removal); the excised span for `"remove-method"` (a future flush-excise step); null for `"rename-class"`/`"rename-method"` (see `sites`) |
 | `old_class`            | string \| null                                              | ADR 0114: `"rename-class"`-only — the pre-rename class name |
 | `old_selector`         | string \| null                                              | ADR 0114: `"rename-method"`-only — the pre-rename selector (`selector` holds the new one) |
 | `old_path`/`new_path`  | string \| null                                              | ADR 0114: `"rename-class"`-only — the file path before/after a rename that also moves the backing file; null for a dynamic class |
-| `sites`                | `[{sourceFile,span,source_ref,prev_source_ref}\|null,...] \| null` | ADR 0114: `"rename-class"`/`"rename-method"`-only — `sites[0]` is the definition/declaration site (`null` only for a dynamic class with no backing file), `sites[1..]` are every other rewritten reference |
+| `sites`                | `[{class,sourceFile,span,source_ref,prev_source_ref}\|null,...] \| null` | ADR 0114: `"rename-class"`/`"rename-method"`-only — `sites[0]` is the definition/declaration site (`null` only for a dynamic class with no backing file), `sites[1..]` are every other rewritten reference |
 | `candidate_sites`      | `[{sourceFile,span},...] \| null`                           | ADR 0114: `"rename-method"`-only — reported, never auto-rewritten senders; no `source_ref`/`prev_source_ref` since nothing here is ever spliced |
 | `intent`               | `"durable"`\|`"ephemeral"`                                  | |
 | `flushable`            | boolean                                                      | true iff in-project source; for `"rename-class"`/`"rename-method"`, true iff every entry in `sites` (never `candidate_sites`) resolves to a flushable file |
@@ -143,6 +145,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     entry_flushable/1,
     entry_flushed/1,
     entry_cancelled/1,
+    changed_code_since/2,
     entry_not_flushable_reason/1,
     read_source_body/1,
     read_prev_source_body/1,
@@ -217,6 +220,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     %% A ref from `store_site_body/1`, not a body.
     undo_source_ref => binary() | undefined,
     undo_source_file => binary() | undefined,
+    undo_module => binary() | undefined,
     source_file => binary() | undefined,
     span => span() | undefined,
     not_flushable_reason => binary() | undefined,
@@ -1079,6 +1083,19 @@ entry_is_prior_epoch(#entry{prior_epoch = V}) -> V.
 -spec entry_cancelled(entry()) -> boolean().
 entry_cancelled(#entry{cancelled = V}) -> V.
 
+-doc """
+Whether `Entry` changed the running code since the entry numbered `Seq` was made:
+it was made after that and stands, or it was made before and undone after. What was
+both made and undone since then changed nothing.
+""".
+-spec changed_code_since(entry(), non_neg_integer()) -> boolean().
+changed_code_since(#entry{seq = Made, cancelled = Cancelled}, Seq) when Made > Seq ->
+    not Cancelled;
+changed_code_since(#entry{seq = Made, cancelled_at = Undone}, Seq) when is_integer(Undone) ->
+    Made < Seq andalso Undone > Seq;
+changed_code_since(_Entry, _Seq) ->
+    false.
+
 -spec entry_flushed(entry()) -> boolean().
 entry_flushed(#entry{flushed = V}) -> V.
 
@@ -1176,13 +1193,14 @@ read_source_file(Ref) ->
 
 -doc """
 Read the whole class source a `'class-def'` entry's redefinition replaced, and
-the file the class had (`undefined` for a class without one). `{error, _}` for
-every other kind, and for an entry of an older build.
+the module and file the class had then (`undefined` for a class without a file).
+`{error, _}` for every other kind, and for an entry of an older build.
 """.
--spec read_undo_source(entry()) -> {ok, binary(), binary() | undefined} | {error, term()}.
-read_undo_source(#entry{undo_source_ref = Ref, undo_source_file = File}) ->
+-spec read_undo_source(entry()) ->
+    {ok, binary(), {binary() | undefined, binary() | undefined}} | {error, term()}.
+read_undo_source(#entry{undo_source_ref = Ref, undo_source_file = File, undo_module = Module}) ->
     case read_site_body(Ref) of
-        {ok, Body} -> {ok, Body, File};
+        {ok, Body} -> {ok, Body, {Module, File}};
         {error, _} = Error -> Error
     end.
 
@@ -1373,6 +1391,7 @@ do_append(RawInput, State) ->
         prev_source_ref = PrevSourceRef,
         undo_source_ref = maps:get(undo_source_ref, Input, undefined),
         undo_source_file = maps:get(undo_source_file, Input, undefined),
+        undo_module = maps:get(undo_module, Input, undefined),
         source_file = maps:get(source_file, Input, undefined),
         span = maps:get(span, Input, undefined),
         old_class = maps:get(old_class, Input, undefined),
@@ -1488,8 +1507,14 @@ do_mark_flushed(Seqs, Cancelled, State) ->
     Updated = lists:map(
         fun(E) ->
             case sets:is_element(E#entry.seq, SeqSet) of
-                true -> E#entry{flushed = true, cancelled = Cancelled orelse E#entry.cancelled};
-                false -> E
+                true when Cancelled, not E#entry.cancelled ->
+                    E#entry{
+                        flushed = true, cancelled = true, cancelled_at = State#state.next_seq
+                    };
+                true ->
+                    E#entry{flushed = true};
+                false ->
+                    E
             end
         end,
         All
