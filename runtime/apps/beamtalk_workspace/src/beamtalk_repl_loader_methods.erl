@@ -485,7 +485,9 @@ drain_shape_recheck_worker() ->
 precheck_class_shape_against(ClassNameBin, PrevGen, PendingSource) ->
     try
         SourceBin = unicode:characters_to_binary(PendingSource),
-        Options = beamtalk_repl_compiler:build_class_indexes(),
+        Options = beamtalk_repl_compiler:with_image_context(
+            beamtalk_repl_compiler:build_class_indexes()
+        ),
         case beamtalk_compiler:compile(SourceBin, Options) of
             {ok, #{core_erlang := CoreErlang}} ->
                 case beamtalk_compiler:class_meta_from_core_erlang(CoreErlang) of

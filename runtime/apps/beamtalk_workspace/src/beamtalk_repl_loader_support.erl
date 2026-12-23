@@ -36,7 +36,6 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     track_protocol_source/3,
     track_module_protocols/2,
     with_ambient_protocol_sources/1,
-    ambient_protocol_sources/0,
     class_name_atoms/1,
     is_stdlib_path/1,
     load_binary_scoped/4,
@@ -795,31 +794,23 @@ ambient_protocol_sources() ->
     ).
 
 -doc """
-Merge the ambient `protocol_sources` context (ADR 0127 §10a / BT-3593) into
-`Indexes` — every protocol source `beamtalk_workspace_meta` has tracked so
-far this session (`all_protocol_sources/0`), keeping any entry `Indexes`
-already carries (a caller's own value always wins over the ambient default,
-same convention `class_hierarchy`/`protocol_registry` follow elsewhere in
-this file).
-
-Without this, a class in one file `uses:`ing a protocol defined in a
-DIFFERENT file only resolves within the compile-time-known
-`class_superclass_index`/`class_module_index` indexes above — never the
-protocol's own full AST, which `trait_expansion::expand_module` needs to
-flatten provided methods. `protocol_registry` (injected unconditionally by
-`beamtalk_compiler_server` itself, see its own doc) is signature-only and
-cannot substitute for this.
+`Options` with the text and path of every protocol the workspace has tracked
+(ADR 0127 §10a / BT-3593), except for a key `Options` has already. Called through
+`beamtalk_repl_compiler:with_image_context/1`, which says who needs it and why.
 """.
 -spec with_ambient_protocol_sources(map()) -> map().
-with_ambient_protocol_sources(Indexes) ->
+with_ambient_protocol_sources(Options) ->
     maps:merge(
         #{
             protocol_sources => ambient_protocol_sources(),
             %% BT-4828: the paths ride beside the texts, so codegen can
             %% attribute a cross-file protocol's methods to its own file.
-            protocol_source_paths => beamtalk_workspace_meta:all_protocol_source_paths()
+            protocol_source_paths => maps:map(
+                fun(_Name, Path) -> beamtalk_native_text:from_native(Path) end,
+                beamtalk_workspace_meta:all_protocol_source_paths()
+            )
         },
-        Indexes
+        Options
     ).
 
 %% Record this file's protocol source(s) (ADR 0127 §10a / BT-3593) so a
@@ -837,6 +828,10 @@ track_protocol_source(ProtocolInfo, Source) ->
 Track the source of the protocols `Module` defines, for a module that was loaded
 from its compiled file: a class that `uses:` one compiles against that source,
 whoever loaded the protocol. A module without protocols is left alone.
+
+The text is the file's as it is now. When it was edited after the build, it is newer
+than the loaded code until the next sync, as is the class source that the workspace
+stores at startup.
 """.
 -spec track_module_protocols(module(), file:filename() | undefined) -> ok.
 track_module_protocols(_Module, undefined) ->
