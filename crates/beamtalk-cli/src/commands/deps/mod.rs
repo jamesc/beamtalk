@@ -37,9 +37,11 @@ use beamtalk_cli::env::Env;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{IntoDiagnostic, Result, WrapErr};
 use std::collections::BTreeMap;
+use std::time::SystemTime;
 use tracing::{debug, info};
 
 use beamtalk_core::build_layout::BuildLayout;
+use beamtalk_core::file_walker::collect_project_source_files;
 use beamtalk_package::manifest;
 use beamtalk_project::dependency_inputs;
 
@@ -626,24 +628,17 @@ fn deps_are_fresh(
             return false;
         }
 
-        // Check that ebin dir actually has .beam files
-        let has_beam = std::fs::read_dir(&ebin_dir).is_ok_and(|entries| {
-            entries
-                .filter_map(std::result::Result::ok)
-                .any(|e| e.path().extension().is_some_and(|ext| ext == "beam"))
-        });
-
-        if !has_beam {
-            debug!(dep = %dep.name, "Dependency ebin directory has no .beam files — deps are stale");
+        let stamp_path = layout.dep_stamp_path(&dep.name);
+        let Some(built_at) = last_built(&dep.root, &ebin_dir, &stamp_path) else {
+            debug!(dep = %dep.name, "Dependency has no compiled output — deps are stale");
             return false;
-        }
+        };
 
         // ADR 0098 Phase 2: provenance gate. A dependency compiled by a different
         // toolchain (a missing/corrupt/version-mismatched stamp) must be rebuilt,
         // not reused — this is the beamtalk-http stale-`_build` fix, and it also
         // treats pre-stamp deps as stale exactly once on the first build after
         // this ships. mtime cannot detect a toolchain change.
-        let stamp_path = layout.dep_stamp_path(&dep.name);
         if let crate::commands::build_stamp::StampStatus::Stale(reason) =
             crate::commands::build_stamp::read_stamp_status_with_flags(
                 &stamp_path,
@@ -659,14 +654,14 @@ fn deps_are_fresh(
         // This catches transitive manifest changes (e.g., a dep changing its
         // own git dep to a new tag) that wouldn't be caught by root mtime checks.
         let dep_manifest = dep.root.join("beamtalk.toml");
-        if manifest_newer_than_ebin(&dep_manifest, &ebin_dir) {
+        if modified(&dep_manifest).is_some_and(|edited| edited > built_at) {
             debug!(dep = %dep.name, manifest = %dep_manifest, "Dependency manifest is newer than compiled output — deps are stale");
             return false;
         }
 
         // For path deps, check if source files are newer than compiled output.
         // Git deps don't need mtime checking — the lockfile handles freshness.
-        if dep.is_path_dep && path_dep_source_newer_than_ebin(&dep.root, &ebin_dir) {
+        if dep.is_path_dep && source_newer_than(&dep.root, built_at) {
             debug!(dep = %dep.name, "Path dependency source is newer than compiled output — deps are stale");
             return false;
         }
@@ -699,84 +694,37 @@ fn record_dep_graph_snapshot(project_root: &Utf8Path, manifest: &manifest::Parse
     }
 }
 
-/// Check if any `.bt` source file in a path dependency is newer than the
-/// oldest `.beam` file in its ebin directory.
-///
-/// Returns `true` if recompilation is needed.
-fn manifest_newer_than_ebin(manifest_path: &Utf8Path, ebin_dir: &Utf8Path) -> bool {
-    let Ok(manifest_meta) = std::fs::metadata(manifest_path.as_std_path()) else {
-        return false; // No manifest → can't determine, not stale on this check
-    };
-    let Ok(manifest_mtime) = manifest_meta.modified() else {
-        return false;
-    };
-
-    let oldest_beam = std::fs::read_dir(ebin_dir.as_std_path())
+/// When the dependency at `dep_root` was last compiled: the time of its oldest
+/// `.beam` file (conservative: a source newer than any of them is a reason to
+/// compile again). One without sources has no `.beam` file, so for that it is
+/// the time of the stamp that every compile writes (BT-7027). `None` if it was
+/// not compiled, or if it has sources but no `.beam` file.
+fn last_built(dep_root: &Utf8Path, ebin_dir: &Utf8Path, stamp: &Utf8Path) -> Option<SystemTime> {
+    let oldest_beam = std::fs::read_dir(ebin_dir)
         .into_iter()
         .flatten()
         .filter_map(std::result::Result::ok)
         .filter(|e| e.path().extension().is_some_and(|ext| ext == "beam"))
         .filter_map(|e| e.metadata().ok()?.modified().ok())
         .min();
-
-    let Some(oldest_beam_mtime) = oldest_beam else {
-        return true; // No beam files → stale
-    };
-
-    manifest_mtime > oldest_beam_mtime
+    oldest_beam.or_else(|| {
+        let sources = collect_project_source_files(dep_root).ok()?;
+        sources.is_empty().then(|| modified(stamp)).flatten()
+    })
 }
 
-/// Check if any `.bt` source file in a path dependency is newer than the
-/// oldest `.beam` file in its ebin directory.
-///
-/// Returns `true` if recompilation is needed.
-fn path_dep_source_newer_than_ebin(dep_root: &Utf8Path, ebin_dir: &Utf8Path) -> bool {
-    // Find the oldest .beam mtime (conservative: if ANY beam is older than ANY source, recompile)
-    let oldest_beam = std::fs::read_dir(ebin_dir.as_std_path())
-        .into_iter()
-        .flatten()
-        .filter_map(std::result::Result::ok)
-        .filter(|e| e.path().extension().is_some_and(|ext| ext == "beam"))
-        .filter_map(|e| e.metadata().ok()?.modified().ok())
-        .min();
-
-    let Some(oldest_beam_mtime) = oldest_beam else {
-        return true; // No beam files → stale
-    };
-
-    // Find the newest .bt source mtime
-    let src_dir = dep_root.join("src");
-    let search_dir = if src_dir.exists() {
-        src_dir.as_std_path()
-    } else {
-        dep_root.as_std_path()
-    };
-
-    newest_bt_mtime(search_dir).is_some_and(|src_mtime| src_mtime > oldest_beam_mtime)
+/// Whether a `.bt` source of the package at `dep_root` was modified after
+/// `built_at`.
+fn source_newer_than(dep_root: &Utf8Path, built_at: SystemTime) -> bool {
+    collect_project_source_files(dep_root)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|source| modified(source))
+        .any(|edited| edited > built_at)
 }
 
-/// Find the newest modification time of any `.bt` file under a directory (recursive).
-fn newest_bt_mtime(dir: &std::path::Path) -> Option<std::time::SystemTime> {
-    fn walk(dir: &std::path::Path, newest: &mut Option<std::time::SystemTime>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(&path, newest);
-            } else if path.extension().is_some_and(|ext| ext == "bt")
-                && let Ok(meta) = path.metadata()
-                && let Ok(mtime) = meta.modified()
-            {
-                *newest = Some(newest.map_or(mtime, |n| n.max(mtime)));
-            }
-        }
-    }
-
-    let mut newest = None;
-    walk(dir, &mut newest);
-    newest
+fn modified(path: &Utf8Path) -> Option<SystemTime> {
+    std::fs::metadata(path).ok()?.modified().ok()
 }
 
 /// Shared test fixture helpers for all `deps` sub-module tests.
@@ -1981,7 +1929,7 @@ mod tests {
     // git/registry dependency whose version actually matters declared
     // several levels down. Each helper below writes its dep's manifest,
     // then sleeps and writes that dep's compiled ebin, so its own
-    // `manifest_newer_than_ebin` check never fires — isolating these tests
+    // manifest time check never fires — isolating these tests
     // to the new transitive-lockfile comparison rather than the pre-existing
     // per-dep mtime fallback.
 
@@ -2217,7 +2165,7 @@ mod tests {
 
     /// Rewrite a compiled dependency's ebin so its `.beam` files are newer than
     /// any manifest the test has just edited — neutralising the
-    /// `manifest_newer_than_ebin` mtime fallback so the assertion isolates the
+    /// manifest time check so the assertion isolates the
     /// structural check.
     fn recompile_dep(temp: &TempDir, dep_name: &str) {
         std::thread::sleep(std::time::Duration::from_millis(50));

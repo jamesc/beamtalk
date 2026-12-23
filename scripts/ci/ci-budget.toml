@@ -17,12 +17,12 @@ runner_minutes = 78.0
 # 20 code runs: median 19.4 to 20.6 min. It is stepped down, never up:
 #   20 min  2026-12-15 (BT-6158)
 #   16 min  now: BT-6084 (EUnit in node groups) shortened `test-runtime`, the long chain
-#   14 min  when BT-6158's `test-runtime-order` change and the `build` follow-up (filed from BT-6158's
-#           report of where `build` spends its time) are both done: DELETE these two keys then.
-# The follow-up that deletes the keys is the one that lands the last of those; the check
+#   14 min  when the `build` follow-up (from BT-6158's report of where `build` spends its time) is
+#           done: DELETE these two keys then (`test-runtime-order` left the pull request on 2026-12-23).
+# The follow-up deletes the keys; the check
 # (test_ci_budget.py) fails if the interim value is below the real target.
 interim_wall_clock_minutes = 16.0
-interim_ends = "BT-6158 (test-runtime-order) and the `build` follow-up lower it to 14 and remove it"
+interim_ends = "the `build` follow-up (BT-6158) lowers it to 14 and removes it"
 # The check fails (exit 1) when either median is more than this far over target.
 tolerance_pct = 10
 
@@ -42,10 +42,7 @@ tolerance_pct = 10
 # BT-6158: the budgets BT-6090 (step B, the consumers of `build`) and BT-6272 (core-diff) marked
 # PROVISIONAL are re-derived with that formula from the last 20 successful first-attempt PR runs
 # that touched code on 2026-12-15 (`just ci-budget`; a matrix job's legs are pooled, so
-# `test-rust` is 80 legs). `core-diff-*` have 5 runs (path-gated), and `test-runtime-order` has none
-# of its new layout (two shards over the `build` download, BT-6158): its budget is ceil(1.5 x 6.5), an
-# estimate of the slowest leg (unpack 0.5, test-profile compile 1, the larger shard 4.4, noise),
-# and is still PROVISIONAL: re-measure it after a sample of runs exists.
+# `test-rust` is 80 legs). `core-diff-*` have 5 runs (path-gated).
 # The 1.25 keeps the budget above the busiest day seen, not above the median.
 [jobs.test-rust]          # p90 5.5 over 80 legs, max 7.2
 budget = 7
@@ -54,10 +51,6 @@ timeout = "2x"
 # PROVISIONAL (BT-6084): EUnit in node groups. An estimate: set-up 0.5, test-profile compile 1.2, the
 # slowest group 5.7 (the nightly shadow run of 2026-12-23) and noise. Re-measure it after ten runs.
 [jobs.test-runtime]
-budget = 10
-timeout = "2x"
-
-[jobs.test-runtime-order]  # PROVISIONAL (BT-6158): the old layout's p90 was 14.6; the two-shard layout over the build is unmeasured
 budget = 10
 timeout = "2x"
 

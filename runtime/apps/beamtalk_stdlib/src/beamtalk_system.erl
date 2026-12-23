@@ -27,6 +27,7 @@ detecting the operating system and architecture, and querying process info.
 | `pid`               | OS process ID                            |
 | `uniqueId`          | Unique positive monotonic integer         |
 | `uptime`            | How long the node has been up             |
+| `maxOpenFiles`      | How many files the node may have open     |
 """.
 
 %% `halt/0,1` shadow the auto-imported `erlang:halt/0,1` BIFs; we always call the
@@ -36,13 +37,13 @@ detecting the operating system and architecture, and querying process info.
 -export([getEnv/1, getEnv/2]).
 -export([setEnv/2, unsetEnv/1]).
 -export([osPlatform/0, osFamily/0, architecture/0, hostname/0]).
--export([erlangVersion/0, pid/0, uniqueId/0, uptime/0]).
+-export([erlangVersion/0, pid/0, uniqueId/0, uptime/0, maxOpenFiles/0]).
 -export([halt/0, halt/1]).
 %% Shared with beamtalk_program (`Program exit:` has the same range check).
 -export([raise_exit_status_range/3]).
 
 -ifdef(TEST).
--export([platform_name/1]).
+-export([platform_name/1, max_open_files/2]).
 -endif.
 
 -include_lib("kernel/include/logger.hrl").
@@ -56,6 +57,26 @@ detecting the operating system and architecture, and querying process info.
 uptime() ->
     Native = erlang:monotonic_time() - erlang:system_info(start_time),
     beamtalk_duration:milliseconds(erlang:convert_time_unit(Native, native, millisecond)).
+
+-doc """
+How many files, sockets and other descriptors the node's OS process may have
+open, or nil where the platform has no such limit to tell (Windows).
+""".
+-spec maxOpenFiles() -> pos_integer() | nil.
+maxOpenFiles() ->
+    max_open_files(os:type(), erlang:system_info(check_io)).
+
+%% `check_io` is a list of properties for each poll set, and OTP doesn't promise its
+%% shape. On Unix each has the limit the node read when it started; on Windows the
+%% number is one of the poll implementation, not a limit of open files.
+-spec max_open_files({atom(), atom()}, term()) -> pos_integer() | nil.
+max_open_files({unix, _}, [Properties | _]) when is_list(Properties) ->
+    case lists:keyfind(max_fds, 1, Properties) of
+        {max_fds, Limit} when is_integer(Limit), Limit > 0 -> Limit;
+        _ -> nil
+    end;
+max_open_files(_OsType, _CheckIo) ->
+    nil.
 
 -doc "Read an environment variable. Returns nil if not set.".
 -spec getEnv(beamtalk_string:t() | binary()) -> beamtalk_string:t() | 'nil'.

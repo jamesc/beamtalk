@@ -630,7 +630,7 @@ Format tagged maps for display, under the contract of `print_string/2`.
 print_string_map(X, Max) ->
     case beamtalk_tagged_map:class_of(X) of
         'Set' ->
-            print_enclosed(<<"Set(">>, maps:get(elements, X, []), <<")">>, Max);
+            print_enclosed(<<"Set(">>, beamtalk_set:elements(X), <<")">>, Max);
         'Array' ->
             print_enclosed(<<"#[">>, beamtalk_tagged_map:array_to_list(X), <<"]">>, Max);
         'Stream' ->

@@ -551,26 +551,26 @@ if errorlevel 1 exit /b !errorlevel!
 call :export_cookie
 if errorlevel 1 exit /b 1
 call :node_sname
-rem -noshell -noinput: see launcher.sh's foreground comment — no
-rem interactive shell attaches stdin, so a supervisor with no tty
-rem (a Windows service, a container) does not make the node see EOF
-rem and terminate right after boot. Console output is unaffected.
+rem -noshell and an empty stdin, not -noinput: see launcher.sh's foreground
+rem comment. The node ends the input itself, as Erlang on Windows fails to
+rem read the null device (beamtalk_null_stdin, BT-7004, BT-7008).
+set "BEAMTALK_STDIN_REDIRECTED=1"
 rem BT-5381: erl starts epmd from outside the release directory (:epmd_args).
 call :epmd_args
 if /I "%DIST_MODE%"=="tls" goto :foreground_tls
-"%ERL%" -noshell -noinput -boot "%CONFIG_DIR%\start" -boot_var RELEASE_DIR "%ROOT%" ^
+"%ERL%" -noshell -boot "%CONFIG_DIR%\start" -boot_var RELEASE_DIR "%ROOT%" ^
     -sname "%THIS_NODE%"!EPMD_ARGS! ^
-    -config "%CONFIG_DIR%\sys" -args_file "%CONFIG_DIR%\vm.args"
+    -config "%CONFIG_DIR%\sys" -args_file "%CONFIG_DIR%\vm.args" <nul
 set "RC=!errorlevel!"
 call :cleanup_cookie
 exit /b !RC!
 :foreground_tls
 rem -kernel flags are first-wins, so this interface, ahead of -args_file,
 rem replaces vm.args's loopback one.
-"%ERL%" -noshell -noinput -boot "%CONFIG_DIR%\start" -boot_var RELEASE_DIR "%ROOT%" ^
+"%ERL%" -noshell -boot "%CONFIG_DIR%\start" -boot_var RELEASE_DIR "%ROOT%" ^
     -name "%THIS_NODE%" -proto_dist !TLS_PROTO! -ssl_dist_optfile "!TLS_OPTFILE!"!EPMD_ARGS! ^
     -kernel inet_dist_use_interface "!TLS_INTERFACE!" ^
-    -config "%CONFIG_DIR%\sys" -args_file "%CONFIG_DIR%\vm.args"
+    -config "%CONFIG_DIR%\sys" -args_file "%CONFIG_DIR%\vm.args" <nul
 set "RC=!errorlevel!"
 call :cleanup_cookie
 exit /b !RC!

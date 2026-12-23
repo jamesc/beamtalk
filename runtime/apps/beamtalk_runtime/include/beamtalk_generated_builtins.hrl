@@ -63,6 +63,7 @@
     'FileInfo',
     'Float',
     'FlushCompleted',
+    'FlushResult',
     'Inspector',
     'InspectorField',
     'InstantiationError',
