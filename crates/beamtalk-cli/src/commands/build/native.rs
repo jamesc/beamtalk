@@ -17,7 +17,7 @@ use tracing::{debug, info, instrument, warn};
 
 use crate::commands::deps::lockfile::{NativeLockSource, NativePackageLock};
 use crate::commands::git_exec;
-use crate::commands::native_beams::compile_native_beams;
+use crate::commands::native_beams;
 use crate::commands::util::write_atomic_if_changed;
 use beamtalk_core::build_layout::BuildLayout;
 use beamtalk_core::compilation::GitReference;
@@ -26,6 +26,16 @@ use beamtalk_package::manifest::{
 };
 
 use super::environment::{BuildEnvironment, DependencyContext};
+
+/// Whose `native/*.erl` a native step compiles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NativeSources {
+    /// The project's own and its dependencies'.
+    All,
+    /// The dependencies' only (`beamtalk deps build`). The project's own beams
+    /// stay as they are.
+    Dependencies,
+}
 
 /// Compile native Erlang sources (native/*.erl and hex dependencies).
 ///
@@ -37,6 +47,7 @@ pub(crate) fn compile_native_sources(
     build_env: &BuildEnvironment,
     dep_ctx: &DependencyContext,
     class_module_index: &HashMap<String, String>,
+    sources: NativeSources,
 ) -> Result<Option<Rebar3Result>> {
     let pkg_manifest = build_env.pkg_manifest();
 
@@ -73,6 +84,7 @@ pub(crate) fn compile_native_sources(
             &aggregated.overrides,
             false,
             &dep_ctx.resolved_deps,
+            sources,
         )?;
         eprintln!(
             "Compiled native deps via rebar3 ({} package(s), {} ebin dir(s))",
@@ -99,8 +111,11 @@ pub(crate) fn compile_native_sources(
         // Path A: compile native/*.erl directly via erlc (no hex deps).
         // Uses compile_native_erlang_with_deps to also compile transitive
         // BT dependency native sources (same as Path B's post-rebar3 step).
-        let native_ebin =
-            compile_native_erlang_with_deps(&build_env.project_root, &dep_ctx.resolved_deps)?;
+        let native_ebin = compile_native_erlang_with_deps(
+            &build_env.project_root,
+            &dep_ctx.resolved_deps,
+            sources,
+        )?;
         let module_names = {
             use crate::beam_compiler::discover_native_modules;
             discover_native_modules(&build_env.project_root)?
@@ -148,7 +163,11 @@ pub(crate) fn compile_own_native_for_check(
         if build_env.pkg_manifest().is_some() {
             generate_class_header(&build_env.layout.native_include_dir(), class_module_index)?;
         }
-        compile_native_erlang_with_deps(&build_env.project_root, &dep_ctx.resolved_deps)?;
+        compile_native_erlang_with_deps(
+            &build_env.project_root,
+            &dep_ctx.resolved_deps,
+            NativeSources::All,
+        )?;
         Ok(())
     })();
     if let Err(e) = result {
@@ -1165,6 +1184,7 @@ fn compile_with_rebar3(
     overrides: &NativeOverrideMap,
     force_resolve: bool,
     resolved_bt_deps: &[crate::commands::deps::path::ResolvedDependency],
+    sources: NativeSources,
 ) -> Result<Rebar3Result> {
     use crate::commands::deps::lockfile::{self, Lockfile};
 
@@ -1287,7 +1307,7 @@ fn compile_with_rebar3(
     // rebar3 only handles hex deps; native Erlang sources need separate
     // compilation because rebar3 won't compile src_dirs without a top-level
     // .app.src, and generating one conflicts with the package's own .app.
-    let native_ebin = compile_native_erlang_with_deps(project_root, resolved_bt_deps)?;
+    let native_ebin = compile_native_erlang_with_deps(project_root, resolved_bt_deps, sources)?;
     let mut all_ebin_paths = ebin_paths;
     if let Some(ebin) = native_ebin {
         all_ebin_paths.push(ebin);
@@ -1325,62 +1345,73 @@ pub(crate) fn own_native_step_writes_build(project_root: &Utf8Path) -> bool {
 ///
 /// Outputs `.beam` files to `_build/dev/native/ebin/`. A module whose inputs did not
 /// change keeps its file, and a new one replaces the old by a rename (BT-6808).
+/// Each package is one `erlc` run, dependencies first, so a failure names the
+/// dependency it is in (BT-6888).
 /// Returns the ebin path if there are any native sources.
 pub(crate) fn compile_native_erlang_with_deps(
     project_root: &Utf8Path,
     resolved_bt_deps: &[crate::commands::deps::path::ResolvedDependency],
+    sources: NativeSources,
 ) -> Result<Option<Utf8PathBuf>> {
-    // Collect all native/*.erl files from root + transitive deps
-    let mut erl_files: Vec<Utf8PathBuf> = Vec::new();
     let mut include_dirs: Vec<Utf8PathBuf> = Vec::new();
-
-    // Root package
-    if let Some(native_dir) = own_native_dir(project_root) {
-        erl_files.extend(beamtalk_cli::path_util::erl_files_in(&native_dir)?);
+    let mut native_files = |native_dir: &Utf8Path| -> Result<Vec<Utf8PathBuf>> {
         let include_dir = native_dir.join("include");
-        if include_dir.exists() && include_dir.is_dir() {
+        if include_dir.is_dir() {
             include_dirs.push(include_dir);
         }
-    }
+        // Sorted for a deterministic compilation order across platforms.
+        beamtalk_cli::path_util::erl_files_in(native_dir)
+    };
 
-    // Transitive BT dependencies
+    let own_files = match own_native_dir(project_root) {
+        Some(native_dir) => native_files(&native_dir)?,
+        None => Vec::new(),
+    };
+    let mut packages: Vec<(Option<&str>, Vec<Utf8PathBuf>)> = Vec::new();
     for dep in resolved_bt_deps {
-        let dep_native = dep.root.join("native");
-        if dep_native.exists() && dep_native.is_dir() {
-            erl_files.extend(beamtalk_cli::path_util::erl_files_in(&dep_native)?);
-            let dep_include = dep_native.join("include");
-            if dep_include.exists() && dep_include.is_dir() {
-                include_dirs.push(dep_include);
-            }
+        let native_dir = dep.root.join("native");
+        if native_dir.is_dir() {
+            packages.push((Some(&dep.name), native_files(&native_dir)?));
         }
     }
+    packages.push((None, own_files));
 
     let build_layout = BuildLayout::new(project_root);
     let ebin_dir = build_layout.native_ebin_dir();
+    let mut header_dirs = include_dirs.clone();
+    header_dirs.push(build_layout.native_include_dir());
 
-    // Sort for deterministic compilation order across platforms.
-    erl_files.sort();
-
-    let mut invocation = beamtalk_cli::erlc::ErlcInvocation::new(&ebin_dir)
-        .debug_info()
-        .docs()
-        .erl_libs(&build_layout.rebar_lib_dir())
-        .runtime_include()
-        // Generated include dir for beamtalk_classes.hrl
-        .include_dir(build_layout.native_include_dir());
-
-    for inc in &include_dirs {
-        invocation = invocation.include_dir(inc);
+    let mut count = 0;
+    for (dependency, files) in &packages {
+        if dependency.is_none() && sources == NativeSources::Dependencies {
+            continue;
+        }
+        let mut invocation = beamtalk_cli::erlc::ErlcInvocation::new(&ebin_dir)
+            .debug_info()
+            .docs()
+            .erl_libs(&build_layout.rebar_lib_dir())
+            .runtime_include()
+            // Generated include dir for beamtalk_classes.hrl
+            .include_dir(build_layout.native_include_dir());
+        for inc in &include_dirs {
+            invocation = invocation.include_dir(inc);
+        }
+        let compiled = native_beams::compile_changed(
+            &ebin_dir,
+            files,
+            &header_dirs,
+            invocation,
+            "Native Erlang compilation",
+        );
+        count += match dependency {
+            Some(name) => {
+                compiled.wrap_err_with(|| format!("Failed to compile dependency '{name}'"))?
+            }
+            None => compiled?,
+        };
     }
-
-    include_dirs.push(build_layout.native_include_dir());
-    let count = compile_native_beams(
-        &ebin_dir,
-        &erl_files,
-        &include_dirs,
-        invocation,
-        "Native Erlang compilation",
-    )?;
+    let erl_files: Vec<Utf8PathBuf> = packages.into_iter().flat_map(|(_, files)| files).collect();
+    native_beams::remove_orphans(&ebin_dir, &erl_files)?;
 
     // User-visible output confirming native Erlang compilation.
     if count > 0 {

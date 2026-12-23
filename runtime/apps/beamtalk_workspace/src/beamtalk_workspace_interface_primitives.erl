@@ -868,6 +868,7 @@ Returns a Dictionary with keys:
   - `#changedCount` — number of files reloaded
   - `#unchangedCount` — number of unchanged files
   - `#deletedCount` — number of deleted files
+  - `#dependencies` — List of names of the dependencies that were reloaded
 """.
 -spec sync() -> map().
 sync() ->
@@ -880,7 +881,8 @@ sync() ->
                 errors => maps:get(errors, Result),
                 changedCount => maps:get(changed_count, Result),
                 unchangedCount => maps:get(unchanged_count, Result),
-                deletedCount => maps:get(deleted_count, Result)
+                deletedCount => maps:get(deleted_count, Result),
+                dependencies => maps:get(dependencies, Result)
             };
         {error, Err} ->
             beamtalk_error:raise(Err)

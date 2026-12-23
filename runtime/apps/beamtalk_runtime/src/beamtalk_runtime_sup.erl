@@ -80,6 +80,16 @@ init([]) ->
             type => worker,
             modules => [beamtalk_class_monitor]
         },
+        %% The one writer of class metadata (ADR 0167 §1). After the class supervisor and the
+        %% monitor, which it uses, and before anything that registers a class.
+        #{
+            id => beamtalk_class_registrar,
+            start => {beamtalk_class_registrar, start_link, []},
+            restart => permanent,
+            shutdown => 5000,
+            type => worker,
+            modules => [beamtalk_class_registrar]
+        },
         %% Bootstrap the class hierarchy first
         #{
             id => beamtalk_bootstrap,

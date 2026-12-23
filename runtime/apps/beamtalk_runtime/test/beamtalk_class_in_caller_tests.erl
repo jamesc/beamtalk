@@ -227,6 +227,31 @@ runtime_fun_test_() ->
                 end
             )
         end},
+        {"a fun that replaces a proven constructor runs in the constructor owner", fun() ->
+            %% The compiled class's list leaves `new:` out because its method is proven to
+            %% create nothing (ADR 0167 §4). The class the builder puts in its place has no
+            %% list of its own and takes its ancestors', which name every constructor.
+            Class = 'CheckedConstructor',
+            Module = 'bt@checked_constructor',
+            ok = beamtalk_test_class:ensure_fixture_loaded(Class, Module),
+            Pid = beamtalk_class_registry:whereis_class(Class),
+            ?assertEqual([1], send(Pid, 'new:', [[1]])),
+            ?assertMatch({owner, Class, _, Module, Class, Module, _}, memo(Pid, 'new:')),
+            try
+                {ok, Pid} = beamtalk_class_builder:register(#{
+                    className => Class,
+                    superclassRef => 'Object',
+                    fieldSpecs => #{},
+                    methodSpecs => #{},
+                    classMethods => #{'new:' => fun(_Self, _Items) -> self() end}
+                }),
+                Owner = send(Pid, 'new:', [[]]),
+                ?assertNotEqual(self(), Owner),
+                ?assertEqual({ok, Owner}, beamtalk_constructor_owner:lookup(Class))
+            after
+                ok = beamtalk_test_class:stop(Class)
+            end
+        end},
         {"self new in a ClassBuilder fun builds with the class's field defaults", fun() ->
             %% The fun runs in the caller, which has none of the class
             %% process's dictionary: the class's own defaults come from its

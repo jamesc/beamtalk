@@ -37,14 +37,3 @@ not part of PR CI. It sits outside `runtime/test/` on purpose: rebar3 compiles t
   running (`maybe_set_heir/1` is not reached). The restart is told of the death by a monitor set
   at spawn, as a supervisor's link is: ERTS hands a dead owner's tables to the heir before it
   sends that signal, and a monitor taken after the exit can race the handover.
-- `build_class.sh`, `cc_class_tests.erl`, `stubs/beamtalk_object_class.erl`,
-  `stubs/beamtalk_class_registry.erl`: the real `beamtalk_class_builder:start_or_update/2`
-  (BT-6440; a copy that also exports it, which the module does only under `TEST`) against a
-  **model** of `beamtalk_object_class:start/2` / `update_class/2` and of a removal. The real
-  class modules are an ETS-heavy gen_server stack (class supervisor, monitor, metadata and
-  index tables), which testing-strategy.md rules out; so these tests check the builder's retry
-  logic against the contract the real calls document, not the real calls. Three tests: a
-  define racing `removeFromSystem` of the loaded class (BT-6430, 13 schedules), a define
-  racing a kill at any point of its own start (BT-6433, 7), and a define racing a kill of the
-  loaded class (13). `build_class.sh DIR noretry` builds the builder with the retries off,
-  the pre-fix code; all three tests fail on it (run it by hand to check a change to the model).

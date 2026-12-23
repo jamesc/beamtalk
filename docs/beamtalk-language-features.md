@@ -6670,10 +6670,16 @@ audit trail is exhaustive on purpose.
 `Workspace flush` returns a `FlushResult` summary with `#flushed`, `#files`,
 `#newClasses`, `#removedClasses`, `#skipped`, and `#conflicts`. A non-empty
 `#conflicts` list means the listed entries remain pending and require manual
-reconciliation; a non-empty `#skipped` list means a pending destructive
-(Tier 2) entry was withheld — see
+reconciliation. A non-empty `#skipped` list names durable work that is still only
+in memory, each entry with its `#reason`: `"destructive"` for a pending
+destructive (Tier 2) entry — see
 [Destructive flush](#destructive-flush--flushincludingdestructive-and-confirmdestructive-adr-0113)
-below.
+below — `"not flushable (…)"` for an edit that has no file to go to (see
+[Flushability](#flushability--what-flush-writes)), or `"new class not flushed"`
+for an edit of a new class that a filter picked without the class itself.
+
+Edits made to a class from `newClass:at:` before its first flush are written with
+it: the file gets the class as you last left it.
 
 #### Targeted flush
 
@@ -6808,7 +6814,7 @@ name is resolved in this order:
    `ClassBuilder` class) reads the same way: the kill removes the class and the rename
    record that led to it (BT-6559).
 
-**Known gap (BT-6561).** A `ClassBuilder` subclass define waits for a rename of its superclass that is in progress and then names the renamed class. A define that read the old superclass name in the instant before the rename began, and finishes just after the rename, can still name the old superclass; if another class later takes that name, the subclass inherits from it. Define the subclass again after the rename to fix it.
+A subclass that is defined while its superclass is being renamed becomes a subclass of the renamed class.
 
 Because dispatch always walks the class chain live (ADR 0032 — no flattened
 method-table cache), removing an overriding method instantly re-exposes
@@ -6918,8 +6924,10 @@ Ephemeral patches via `tryCompile:source:` are never autoflushed.
 
 A class is **flushable** iff its `sourceFile` is non-nil **and** lies inside the
 current project's source tree. `Workspace flush` writes only entries where
-`intent = durable AND flushable = true`. Other entries are reported under
-`#conflicts` (for external-edit / target-exists errors) or simply skipped:
+`intent = durable AND flushable = true`. Other entries are reported: under
+`#conflicts` for external-edit / target-exists errors, or, for a durable edit
+that cannot be written, under `#skipped` with the reason in brackets
+(`"not flushable (dynamic)"`):
 
 - **Stdlib classes** (`Integer`, `String`, ...) — read-only in the workspace.
   `compile:source:`, `tryCompile:source:` and `>>` on a stdlib class raise
@@ -6943,7 +6951,7 @@ current project's source tree. `Workspace flush` writes only entries where
 | `do: block` | `Nil` | Iterate active entries |
 | `select: block` | `List` | Filter **all** entries (reaches orphans, prior-epoch, and shadowed entries too) |
 | `dirtyMethods` | `Dictionary` | `#{Class => Set(selectors)}` for the active set |
-| `revert: anEntry` | class, or `nil` for a new class | Undo the most recent active change to that entry's method or class: re-install the prior body (itself a durable patch), remove what was added, or restore what was removed or renamed |
+| `revert: anEntry` | class, or `nil` for a new class | Undo the most recent active change to that entry's method or class: re-install the prior body (itself a durable patch), remove what was added, or restore what was removed, renamed or redefined |
 | `clear` | `ChangeLog` | Discard every pending entry without writing to disk (memory keeps the patches until restart) |
 | `flushKinds: kinds` | `FlushResult` | Flush only entries matching a Set of `#instance` / `#class` / `#'new-class'` / `#'remove-method'` / `#'remove-class'` / `#'rename-class'` / `#'rename-method'` / `#'class-def'` / `#human` / `#agent` symbols (both dimensions AND together) |
 | `allEntries` | `List(ChangeEntry)` | Every logged entry, including prior-epoch, orphan, shadowed, and clean entries |

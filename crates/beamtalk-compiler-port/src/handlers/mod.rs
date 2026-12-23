@@ -14,6 +14,7 @@ mod class_span;
 mod compile;
 mod compile_method;
 pub(crate) mod completion;
+mod dependency_state;
 mod diagnostics_and_version;
 pub(crate) mod expression;
 pub(crate) mod inline_definitions;
@@ -31,6 +32,7 @@ pub(crate) use class_span::{
 pub(crate) use compile::handle_compile;
 pub(crate) use compile_method::{handle_compile_method, handle_complete_method_source};
 pub(crate) use completion::handle_resolve_completion_type;
+pub(crate) use dependency_state::handle_dependency_state;
 pub(crate) use diagnostics_and_version::{handle_diagnostics, handle_version};
 pub(crate) use expression::{handle_compile_expression, handle_compile_expression_trace};
 pub(crate) use method_span::{

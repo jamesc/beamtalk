@@ -121,7 +121,24 @@ c1 increment
 // STEP 2 — RESET FOR THE FLUSH ROUND TRIP
 // ===========================================================================
 
-// The compile:source: entry above is non-flushable (no project context). Clear
+// The compile:source: entry above is non-flushable (no project context), so a
+// flush writes nothing and says which class it left out, and why.
+_unwritten := Workspace flush
+// => _
+
+Erlang maps get: #flushed with: _unwritten
+// => 0
+
+_leftOut := (Erlang maps get: #skipped with: _unwritten) first
+// => _
+
+Erlang maps get: #class with: _leftOut
+// => "Counter"
+
+(Erlang maps get: #reason with: _leftOut) includesSubstring: "not flushable ("
+// => true
+
+// It is still pending. Clear
 // it so the flushable entry we inject next is the *only* candidate `Workspace
 // flush` considers — that makes the FlushResult.flushed count deterministic.
 Workspace changes clear
@@ -411,6 +428,27 @@ _emptyKindsFlush := Workspace changes flushKinds: #( #instance )
 
 Erlang maps get: #flushed with: _emptyKindsFlush
 // => 0
+
+// ===========================================================================
+// STEP 10 — REDEFINING A WHOLE CLASS CAN BE UNDONE (BT-6905)
+// ===========================================================================
+
+Actor subclass: FlushRedefined
+  answer => 41
+// => "FlushRedefined"
+
+Actor subclass: FlushRedefined
+  state: n = 0
+// => "FlushRedefined"
+
+FlushRedefined spawn answer
+// => ERROR: does not understand 'answer'
+
+Workspace changes revert: ((Workspace changes activeEntries) detect: [:e | e isClassDef])
+// => FlushRedefined
+
+FlushRedefined spawn answer
+// => 41
 
 // ===========================================================================
 // CLEANUP — delete the temp files / directory we created.

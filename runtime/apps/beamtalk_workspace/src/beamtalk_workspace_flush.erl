@@ -55,7 +55,7 @@ file with multiple entries, splices are applied in *descending* span order so
 each splice leaves earlier byte offsets untouched.
 
 For `kind: #'new-class'` entries: the `targetPath` must not exist on disk; the
-full source is written.
+full source is written, with the edits made to the class since spliced in.
 
 ## Atomicity (single-file)
 
@@ -365,7 +365,13 @@ A success path returns `flushed > 0` (or `0` when there is nothing to flush),
 zero conflicts, an empty `skipped` list, and `files` reflecting the touched
 set. A pending `'remove-class'` entry left out of the applied set because
 `ConfirmDestructive` was not given contributes an entry to `skipped` instead
-(`reason => <<"destructive">>`) rather than being silently dropped.
+(`reason => <<"destructive">>`) rather than being silently dropped. So does a
+durable edit that cannot be written at all: `reason => <<"not flushable (Why)">>`,
+where `Why` is the entry's `not_flushable_reason` (`stdlib`, `dynamic`, …). Only
+the newest edit of each method or class is listed, and only those the filter picks.
+An edit of a new class whose creation the filter leaves out is listed as
+`<<"new class not flushed">>` when the filter picks other work as well; alone it is
+a `new_class_not_flushed` conflict.
 """.
 
 -include_lib("kernel/include/logger.hrl").
@@ -687,19 +693,36 @@ is_class_name_atom(Atom) ->
 -spec do_flush(filter(), boolean()) -> {ok, map()} | {error, #beamtalk_error{}}.
 do_flush(Filter, ConfirmDestructive) ->
     Pending = filter_entries(beamtalk_workspace_changelog:flushable_pending(), Filter),
-    %% `flushable_pending` already excludes non-flushable entries — the
-    %% `skipped` field of the response is documentation of what would be
-    %% skipped if non-flushable durable entries were in scope, which only
-    %% happens when the caller passes a filter that selects them explicitly.
-    %% Non-flushable entries are simply not in `flushable_pending`, so they
-    %% never populate `skipped`; the field's other populated reason (ADR
-    %% 0113) is `"destructive"` — see `run_flush/2`.
+    %% Durable work that no flush can write is reported, not passed over.
+    Unwritable = [
+        skipped_entry(E, not_flushable_reason(E))
+     || E <- filter_entries(beamtalk_workspace_changelog:unflushable_pending(), Filter)
+    ],
     case Pending of
         [] ->
-            {ok, empty_summary()};
+            {ok, base_summary(0, [], 0, 0, Unwritable, [])};
         _ ->
-            run_flush(Pending, ConfirmDestructive)
+            {Held, Ready} = lists:partition(edits_of_unflushed_class(Pending), Pending),
+            case Ready of
+                %% Nothing else to write: the conflict says what to flush first.
+                [] ->
+                    run_flush(Held, Unwritable, ConfirmDestructive);
+                _ ->
+                    Skipped = [skipped_entry(E, <<"new class not flushed">>) || E <- Held],
+                    run_flush(Ready, Skipped ++ Unwritable, ConfirmDestructive)
+            end
     end.
+
+%% Whether an entry edits a new class that has no file yet and whose creation the
+%% filter left out of `Pending`. Such an edit must not hold up the other files.
+-spec edits_of_unflushed_class([term()]) -> fun((term()) -> boolean()).
+edits_of_unflushed_class(Pending) ->
+    LeftOut = [
+        beamtalk_workspace_changelog:entry_source_file(E)
+     || E <- beamtalk_workspace_changelog:flushable_pending() -- Pending,
+        is_new_class_entry(E)
+    ],
+    fun(E) -> lists:member(beamtalk_workspace_changelog:entry_source_file(E), LeftOut) end.
 
 -spec filter_entries([term()], filter()) -> [term()].
 -doc """
@@ -769,8 +792,8 @@ entry_matches_kinds(E, EntryKinds, AuthorKinds) ->
 matches_set([], _Value) -> true;
 matches_set(Set, Value) -> lists:member(Value, Set).
 
--spec run_flush([term()], boolean()) -> {ok, map()} | {error, #beamtalk_error{}}.
-run_flush(Pending, ConfirmDestructive) ->
+-spec run_flush([term()], [map()], boolean()) -> {ok, map()} | {error, #beamtalk_error{}}.
+run_flush(Pending, Unwritable, ConfirmDestructive) ->
     %% Shadow duplicates: for each (class, selector, side) keep only the
     %% highest-seq entry as the "applied" one. Shadowed entries are also
     %% marked flushed afterwards (their target was reached by a later entry).
@@ -791,7 +814,7 @@ run_flush(Pending, ConfirmDestructive) ->
             true -> {Applied0, []};
             false -> {Tier1, Tier2}
         end,
-    Skipped = [skipped_entry(E) || E <- SkippedTier2],
+    Skipped = [skipped_entry(E, <<"destructive">>) || E <- SkippedTier2] ++ Unwritable,
     %% ADR 0114: a `'rename-class'`/`'rename-method'`
     %% entry's top-level `sourceFile` is always null (schema: ambiguous for a
     %% multi-file entry) so neither can ever land in `group_by_file/1`'s
@@ -883,17 +906,22 @@ only applies when the caller passes `ConfirmDestructive = true`.
 entry_tier(E) ->
     beamtalk_workspace_kinds:tier(beamtalk_workspace_changelog:entry_kind(E)).
 
-%% The `skipped` entry shape for a Tier 2 entry left pending because
-%% `ConfirmDestructive` was not given — distinct from the (currently unused,
-%% forward-compat) `"ephemeral"` / `"not flushable (...)"` reasons the module
-%% doc's `Return value` section documents.
--spec skipped_entry(term()) -> map().
-skipped_entry(E) ->
+%% The `skipped` shape of an entry this flush leaves pending: `destructive` for a
+%% Tier 2 entry without `ConfirmDestructive`, else why it cannot be written.
+-spec skipped_entry(term(), binary()) -> map().
+skipped_entry(E, Reason) ->
     #{
         seq => beamtalk_workspace_changelog:entry_seq(E),
         class => beamtalk_workspace_changelog:entry_class(E),
-        reason => <<"destructive">>
+        reason => Reason
     }.
+
+-spec not_flushable_reason(term()) -> binary().
+not_flushable_reason(E) ->
+    case beamtalk_workspace_changelog:entry_not_flushable_reason(E) of
+        undefined -> <<"not flushable">>;
+        Why -> <<"not flushable (", Why/binary, ")">>
+    end.
 
 %%% ----------------------------------------------------------------------------
 %%% Shadowing
@@ -1002,72 +1030,60 @@ phase_a_loop([{File, Entries} | Rest], Prepared, Conflicts) ->
             Err
     end.
 
-%% Decide between a new-class write (single entry, span=undefined) and a
-%% method-splice write (one or more entries with spans). Both end with a
-%% <file>.tmp ready to be renamed in Phase B.
+%% One file's entries become one `<file>.tmp`, ready to be renamed in Phase B:
+%% a removal, a new class, or splices into the file that is there.
 %%
-%% Additional `compile:source:` patches against a not-yet-flushed new class
-%% surface as non-flushable in the loader (the targetPath does not exist on
-%% disk yet, so the install hook cannot resolve a span and downgrades the
-%% entry). They are therefore not in `flushable_pending` and never reach this
-%% function. After a successful flush of the new-class entry, the file exists
-%% on disk and subsequent patches resolve cleanly. We still handle a stray
-%% mixed group defensively below.
+%% Edits made to a new class before its first flush come along with it. They
+%% were recorded against its source (`beamtalk_workspace_changelog:
+%% current_source/1`), so they splice into that text as they would into a file.
 -spec prepare_file(binary(), [term()]) ->
     {ok, #prepared{}} | {conflict, map()} | {error, #beamtalk_error{}}.
-prepare_file(File, [Entry] = Entries) ->
-    case beamtalk_workspace_changelog:entry_kind(Entry) of
-        'new-class' -> prepare_new_class(File, Entries, Entry);
-        'remove-class' -> prepare_remove_class(File, Entries, Entry);
-        _ -> beamtalk_workspace_flush_sites:prepare_splice(File, Entries)
-    end;
 prepare_file(File, Entries) ->
-    case lists:any(fun is_new_class_entry/1, Entries) of
-        true ->
-            %% Defensive: a new-class entry mixed with siblings should not occur
-            %% because subsequent patches against a not-yet-flushed new class
-            %% are non-flushable (see comment on prepare_file/2). Surface as a
-            %% conflict rather than silently producing an inconsistent file.
+    case {lists:partition(fun is_new_class_entry/1, Entries), remove_class_entries(Entries)} of
+        {_, [Removal]} when length(Entries) =:= 1 ->
+            prepare_remove_class(File, Entries, Removal);
+        {_, [_ | _]} ->
+            %% Defensive, ADR 0113: a `'remove-class'` entry shares no
+            %% target_key with a method-level entry (its own key is
+            %% `(class, undefined, undefined)`), so an un-shadowed
+            %% patch against the same class can survive shadowing
+            %% alongside it and land in the same file group (e.g. an
+            %% unflushed method patch, then `removeFromSystem`).
+            %% Applying the patch is pointless (the file is about to
+            %% be deleted) and reordering write-then-delete within one
+            %% Phase A/B pass is undesigned — surface as a conflict.
             {conflict,
                 beamtalk_workspace_flush_support:conflict_map(
                     File,
-                    <<"mixed_new_class_and_splice">>,
+                    <<"mixed_remove_class_and_splice">>,
                     Entries,
                     <<
-                        "Cannot flush a new-class entry alongside other patches in the "
-                        "same operation; flush the new-class entry first, then re-flush "
-                        "to apply method patches against the newly created file"
+                        "Cannot flush a remove-class entry alongside other pending "
+                        "patches against the same class in the same operation; flush "
+                        "or discard the other pending entries first, then re-flush "
+                        "the removal"
                     >>
                 )};
-        false ->
-            case lists:any(fun is_remove_class_entry/1, Entries) of
-                true ->
-                    %% Defensive, ADR 0113: a `'remove-class'` entry shares no
-                    %% target_key with a method-level entry (its own key is
-                    %% `(class, undefined, undefined)`), so an un-shadowed
-                    %% patch against the same class can survive shadowing
-                    %% alongside it and land in the same file group (e.g. an
-                    %% unflushed method patch, then `removeFromSystem`).
-                    %% Applying the patch is pointless (the file is about to
-                    %% be deleted) and reordering write-then-delete within one
-                    %% Phase A/B pass is undesigned — surface as a conflict,
-                    %% same defensive shape as the new-class case above.
-                    {conflict,
-                        beamtalk_workspace_flush_support:conflict_map(
-                            File,
-                            <<"mixed_remove_class_and_splice">>,
-                            Entries,
-                            <<
-                                "Cannot flush a remove-class entry alongside other pending "
-                                "patches against the same class in the same operation; flush "
-                                "or discard the other pending entries first, then re-flush "
-                                "the removal"
-                            >>
-                        )};
-                false ->
-                    beamtalk_workspace_flush_sites:prepare_splice(File, Entries)
-            end
+        {{[], _}, []} ->
+            beamtalk_workspace_flush_sites:prepare_splice(File, Entries);
+        {{[New], Edits}, []} ->
+            prepare_new_class(File, Entries, New, Edits);
+        {{[_, _ | _], _}, []} ->
+            {conflict,
+                beamtalk_workspace_flush_support:conflict_map(
+                    File,
+                    <<"several_new_classes">>,
+                    Entries,
+                    <<
+                        "Two new classes are waiting to be written to this file; "
+                        "remove or undo one of them"
+                    >>
+                )}
     end.
+
+-spec remove_class_entries([term()]) -> [term()].
+remove_class_entries(Entries) ->
+    lists:filter(fun is_remove_class_entry/1, Entries).
 
 -spec is_new_class_entry(term()) -> boolean().
 is_new_class_entry(E) ->
@@ -1081,7 +1097,9 @@ is_remove_class_entry(E) ->
 %%% New-class write
 %%% ----------------------------------------------------------------------------
 
-prepare_new_class(File, Entries, Entry) ->
+-spec prepare_new_class(binary(), [term()], term(), [term()]) ->
+    {ok, #prepared{}} | {conflict, map()} | {error, #beamtalk_error{}}.
+prepare_new_class(File, Entries, New, Edits) ->
     AbsPath = beamtalk_native_text:to_native(File),
     %% Use file:read_file_info/1 (not filelib:is_regular/1) so any existing
     %% filesystem entry — directory, symlink, unreadable path — is caught
@@ -1090,19 +1108,14 @@ prepare_new_class(File, Entries, Entry) ->
     %% Mirrors the same validation in beamtalk_repl_loader_newclass:validate_target_path/1.
     case file:read_file_info(AbsPath) of
         {error, enoent} ->
-            case beamtalk_workspace_changelog:read_source_body(Entry) of
+            case beamtalk_workspace_changelog:read_source_body(New) of
                 {ok, Body} ->
-                    case beamtalk_workspace_flush_support:write_tmp(AbsPath, Body) of
-                        {ok, Tmp} ->
-                            {ok, #prepared{
-                                file = File,
-                                tmp = Tmp,
-                                entries = Entries,
-                                pre_existing = false
-                            }};
-                        {error, _} = Err ->
-                            beamtalk_workspace_flush_support:wrap_io_error(Err, File)
-                    end;
+                    stage_new_class(
+                        File,
+                        AbsPath,
+                        Entries,
+                        beamtalk_workspace_flush_sites:apply_splices(Body, Edits)
+                    );
                 {error, Reason} ->
                     {error, beamtalk_workspace_flush_support:source_body_error(File, Reason)}
             end;
@@ -1120,6 +1133,16 @@ prepare_new_class(File, Entries, Entry) ->
                     >>
                 )}
     end.
+
+stage_new_class(File, AbsPath, Entries, {ok, Body}) ->
+    case beamtalk_workspace_flush_support:write_tmp(AbsPath, Body) of
+        {ok, Tmp} ->
+            {ok, #prepared{file = File, tmp = Tmp, entries = Entries, pre_existing = false}};
+        {error, _} = Err ->
+            beamtalk_workspace_flush_support:wrap_io_error(Err, File)
+    end;
+stage_new_class(_File, _AbsPath, _Entries, NotSpliced) ->
+    NotSpliced.
 
 %%% ----------------------------------------------------------------------------
 %%% Class removal (Tier 2) — staged delete (ADR 0113)
@@ -1618,14 +1641,11 @@ announce_flush_completed(Files, FileKinds) ->
     }).
 
 %% The `#{file => Path, kind => Kind}` wire entry for one committed
-%% `#prepared{}` record. A `'new-class'`/`'remove-class'` file
-%% group is always single-entry (`prepare_file/2`'s mixing guards forbid
-%% combining either with sibling patches); a splice group may hold several
-%% entries but they are always `instance`/`class`/`'remove-method'` — never
-%% mixed with `'new-class'`/`'remove-class'` — so any entry in the group
-%% yields the same LSP-relevant bucket ("an ordinary patch"). Taking the
-%% first entry's `entry_kind/1` is therefore always representative, not just
-%% a convenient default.
+%% `#prepared{}` record, by its first entry. That entry speaks for the group:
+%% entries are in seq order, so a `'new-class'` comes before the edits made to
+%% the class since, and the LSP must see that kind to create the file. A
+%% `'remove-class'` is alone in its group (`prepare_file/2`), and a group with
+%% neither holds only ordinary patches.
 %%
 %% ADR 0114 LSP follow-up: `op = move`'s `old_file` is also
 %% forwarded as `oldFile` — the ONLY signal on the wire that distinguishes
@@ -1648,10 +1668,6 @@ file_kind_map(#prepared{file = File, entries = [Entry | _], old_file = OldFile})
 %%% ----------------------------------------------------------------------------
 %%% Summary
 %%% ----------------------------------------------------------------------------
-
--spec empty_summary() -> map().
-empty_summary() ->
-    base_summary(0, [], 0, 0, [], []).
 
 -doc """
 `Flushed`/`newClasses`/`removedClasses` are counted over `Seqs` — the seqs

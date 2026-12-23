@@ -46,6 +46,7 @@ beamtalk_sup_child_capacity
 beamtalk_supervisor_init_gates
 beamtalk_trace_events
 beamtalk_wi_user_bindings
+beamtalk_workspace_dependency_code
 beamtalk_workspace_install_journal
 beamtalk_workspace_registry
 beamtalk_workspace_staging

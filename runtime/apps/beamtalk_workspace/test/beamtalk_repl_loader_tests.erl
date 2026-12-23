@@ -361,6 +361,22 @@ handle_load_not_found_test() ->
         )
     ).
 
+%% A source that is not UTF-8 has no text to hold (BT-6888).
+load_of_a_file_that_is_not_utf8_test() ->
+    Dir = beamtalk_test_fs:tmp_dir("bt6888_latin1"),
+    File = filename:join(Dir, "latin1.bt"),
+    ok = file:write_file(File, <<"\"caf", 16#E9, "\"">>),
+    try
+        Refused = {read_error, <<"it is not valid UTF-8">>},
+        State = beamtalk_repl_state:new(),
+        ?assertMatch(
+            {error, Refused, _}, beamtalk_repl_loader:handle_load(File, State, #{})
+        ),
+        ?assertEqual({error, Refused}, beamtalk_repl_loader_reload:reload_class_file(File))
+    after
+        beamtalk_test_fs:rm_rf(Dir)
+    end.
+
 handle_load_directory_test() ->
     State = beamtalk_repl_state:new(),
     ?assertMatch(

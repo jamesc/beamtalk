@@ -59,6 +59,10 @@ const MCP_RENAME_METHOD_AUTHOR: Author<'static> = Author {
 /// Default timeout for REPL I/O operations.
 const REPL_IO_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Timeout for `load-project`, which fetches and compiles the dependencies that
+/// changed. The workspace gives up on that build after 10 minutes and says so.
+const LOAD_PROJECT_IO_TIMEOUT: Duration = Duration::from_mins(11);
+
 /// Timeout for `eval` operations.
 ///
 /// Defaults to [`REPL_IO_TIMEOUT`] (30 s); `BEAMTALK_MCP_EVAL_TIMEOUT`
@@ -992,7 +996,7 @@ impl ReplClient {
 
     /// Send a load-project operation.
     ///
-    /// Uses [`send`](Self::send) (never resent: not a read-only op) because `load-project` loads multiple files
+    /// Never resent (not a read-only op), because `load-project` loads multiple files
     /// sequentially on the server side. A retry after a partial success would
     /// re-execute already-completed file loads, causing class redefinitions and
     /// duplicate errors in the response.
@@ -1002,10 +1006,13 @@ impl ReplClient {
         include_tests: bool,
         force: bool,
     ) -> Result<ReplResponse, String> {
-        self.send(&RequestBuilder::with_package_name(
-            RequestBuilder::load_project_with_force(path, include_tests, force),
-            beamtalk_package::manifest::package_name_for_project(path).as_deref(),
-        ))
+        self.send_with_timeout(
+            &RequestBuilder::with_package_name(
+                RequestBuilder::load_project_with_force(path, include_tests, force),
+                beamtalk_package::manifest::package_name_for_project(path).as_deref(),
+            ),
+            LOAD_PROJECT_IO_TIMEOUT,
+        )
         .await
     }
 

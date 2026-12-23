@@ -31,6 +31,8 @@ miette.workspace = true
 camino.workspace = true
 serde.workspace = true
 toml.workspace = true
+# why: BT-6888 — the record of the dependencies' build inputs.
+serde_json.workspace = true
 # why: BT-4611 — the dependency-graph walk warns on a skipped dependency.
 tracing.workspace = true
 
