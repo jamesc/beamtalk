@@ -26,7 +26,7 @@ use ecow::EcoString;
 use miette::{Context, IntoDiagnostic, Result};
 use std::collections::HashMap;
 use std::fs;
-use tracing::info;
+use tracing::{debug, info};
 
 use super::canonical_path;
 use crate::beam_compiler::{BeamProfile, CompileContext};
@@ -40,7 +40,7 @@ use crate::commands::build_cache::protocol_uses_of;
 use crate::commands::build_stamp::{
     StampStatus, current_otp_version, read_stamp_status_with_flags, write_stamp_with_flags,
 };
-use crate::commands::dir_lock::{ProjectBuildLock, lock_project_build};
+use crate::commands::dir_lock::{ProjectBuildLock, lock_project_build, locking_disabled};
 use crate::commands::fixture::FixtureCompiler;
 use crate::commands::util::{content_hash_of, protocol_hashes};
 
@@ -160,12 +160,31 @@ pub(super) fn provide_fixtures(
 /// The fixtures' directory in `root`'s `_build/`, and the lock to use it under.
 /// `None`, with a warning, where nothing can be written: a run without a
 /// package needs no `_build/`, so tests in a read-only directory still run.
+/// `None` too where there are no locks, as another run could then replace a
+/// fixture while this one copies it.
 fn open_cache(env: &Env, root: &Utf8Path) -> Option<(Utf8PathBuf, ProjectBuildLock)> {
+    if locking_disabled(env) {
+        debug!("compiling all fixtures: without locks none are kept");
+        return None;
+    }
     let dir = BuildLayout::new(root).test_fixtures_ebin_dir();
-    let opened = lock_project_build(env, root).and_then(|lock| {
+    // The path of the current directory relative to itself is empty.
+    let lock_root = if root.as_str().is_empty() {
+        Utf8Path::new(".")
+    } else {
+        root
+    };
+    let opened = lock_project_build(env, lock_root).and_then(|lock| {
         fs::create_dir_all(&dir)
             .into_diagnostic()
             .wrap_err_with(|| format!("Failed to create '{dir}'"))?;
+        // An existing directory need not be writable: the stamp's, then the
+        // compiled fixtures'.
+        for written in dir.parent().into_iter().chain([dir.as_path()]) {
+            tempfile::tempfile_in(written)
+                .into_diagnostic()
+                .wrap_err_with(|| format!("Failed to write in '{written}'"))?;
+        }
         Ok(lock)
     });
     match opened {

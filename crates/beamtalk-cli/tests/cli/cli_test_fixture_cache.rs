@@ -4,12 +4,14 @@
 //! `beamtalk test` keeps compiled fixtures between runs (BT-6869): a run
 //! compiles what changed, and never tests an old fixture.
 
-use crate::cli_common::{beamtalk, manifest, write_files};
+use crate::cli_common::{beamtalk, beamtalk_std, manifest, write_files};
 
 use predicates::prelude::*;
 use predicates::str::contains;
 use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader};
 use std::path::Path;
+use std::process::Stdio;
 use std::time::SystemTime;
 
 /// `test/fixtures`: a base, a class that extends it, and two that stand alone.
@@ -296,4 +298,64 @@ fn tests_run_where_no_build_directory_can_be_made() {
         .success()
         .stdout(contains("1 passed"))
         .stderr(contains("cannot keep the compiled fixtures"));
+}
+
+/// Without locks another run could replace a fixture while this one copies it,
+/// so nothing is kept.
+#[test]
+fn nothing_is_kept_without_the_build_lock() {
+    let project = loose_project();
+    let root = project.path();
+    beamtalk()
+        .current_dir(root)
+        .env("BEAMTALK_NO_BUILD_LOCK", "1")
+        .args(["test", "test/by_name_test.bt"])
+        .assert()
+        .success()
+        .stdout(contains("1 passed, 0 failed"));
+    assert!(!root.join("test/_build").exists());
+}
+
+/// A directory that exists but cannot be written, for any user: `/proc`.
+#[cfg(target_os = "linux")]
+#[test]
+fn tests_run_where_the_existing_directory_cannot_be_written() {
+    let project = loose_project();
+    let root = project.path();
+    let kept = root.join("test/_build/dev/test_fixtures");
+    std::fs::create_dir_all(&kept).unwrap();
+    std::os::unix::fs::symlink("/proc", kept.join("ebin")).unwrap();
+    run(root)
+        .success()
+        .stdout(contains("1 passed"))
+        .stderr(contains("cannot keep the compiled fixtures"));
+}
+
+/// The message names the directory, also when it is the current one.
+#[test]
+fn a_run_that_waits_for_another_says_where() {
+    let project = loose_project();
+    let test_dir = project.path().canonicalize().unwrap().join("test");
+    std::fs::create_dir_all(test_dir.join("_build")).unwrap();
+    let held = std::fs::File::create(test_dir.join("_build/.build.lock")).unwrap();
+    held.lock().unwrap();
+    let mut child = beamtalk_std()
+        .current_dir(&test_dir)
+        .args(["test", "by_name_test.bt"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
+    // Ends with the process at the latest, if it does not wait.
+    let waiting = lines
+        .by_ref()
+        .map_while(Result::ok)
+        .find(|line| line.contains("waiting for another beamtalk process"));
+    held.unlock().unwrap();
+    lines.for_each(drop);
+    assert!(child.wait().unwrap().success());
+    let waiting = waiting.expect("the run waits for the lock");
+    let name = project.path().file_name().unwrap().to_str().unwrap();
+    assert!(waiting.contains(name), "{waiting}");
 }
