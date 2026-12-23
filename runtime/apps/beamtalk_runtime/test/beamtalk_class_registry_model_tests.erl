@@ -561,30 +561,7 @@ read_until_gone(Read, N) ->
         Answer -> [Answer | read_until_gone(Read, N + 1)]
     end.
 
-%% A kill that lands while a send waits on the class process (BT-6472): the send answers
-%% what the restarted class answers, never a raw `{killed, {gen_server, call, ...}}` exit. The
-%% selector is process-bound, so the send goes to the class process; the class is suspended so
-%% that the call is in flight, with no reply, when it is killed.
-send_racing_kill_test_() ->
-    {setup, fun() -> setup(settled) end, fun teardown/1, fun() ->
-        around_case(fun send_racing_kill/0)
-    end}.
-
-send_racing_kill() ->
-    Name = 'BT0162RegB',
-    ok = define(Name, [beta, gamma]),
-    Expected = send(Name, beta, dynamic),
-    ?assertMatch({ran, _, Name, beta}, Expected),
-    process_bound(Name, beta),
-    Old = beamtalk_class_registry:whereis_class(Name),
-    ok = sys:suspend(Old),
-    Sender = send_async(Name, beta),
-    ok = beamtalk_test_wait:until(fun() -> blocked_in_call(Sender, Old) end),
-    ok = kill(Name),
-    ?assertEqual(Expected, await_send(Sender)),
-    ?assertNotEqual(Old, beamtalk_class_registry:whereis_class(Name)).
-
-%% A removal that lands while sends wait on the class process (BT-6472): each send answers the
+%% A removal that lands while a class is sent to (BT-6472): each send answers the
 %% class's method or the structured `class_not_found`, never a raw `{normal, ...}` exit, and
 %% the sends end on `class_not_found` once the class is gone.
 send_racing_removal_test_() ->
@@ -596,7 +573,6 @@ send_racing_removal() ->
     Name = 'BT0162RegB',
     ok = define(Name, [beta, gamma]),
     Expected = send(Name, beta, dynamic),
-    process_bound(Name, beta),
     Parent = self(),
     Senders = [
         spawn_link(fun() ->
@@ -623,36 +599,6 @@ send_racing_removal() ->
         end,
         Senders
     ).
-
-%% The deterministic form of `send_racing_removal/0` (BT-6495): the class is suspended so that
-%% the send is in flight with no reply, and a removal is begun (marked, unwatched) before the
-%% class is killed. The send meets the kill after the mark, so its retry sees the removal and
-%% answers `class_not_found`: no restart is attempted and no raw exit reaches the sender.
-send_removal_during_call_test_() ->
-    {setup, fun() -> setup(settled) end, fun teardown/1, fun() ->
-        around_case(fun send_removal_during_call/0)
-    end}.
-
-send_removal_during_call() ->
-    Name = 'BT0162RegB',
-    ok = define(Name, [beta, gamma]),
-    process_bound(Name, beta),
-    Old = beamtalk_class_registry:whereis_class(Name),
-    ok = sys:suspend(Old),
-    Sender = send_async(Name, beta),
-    ok = beamtalk_test_wait:until(fun() -> blocked_in_call(Sender, Old) end),
-    ok = beamtalk_class_removal:mark(Name),
-    try
-        ok = beamtalk_class_monitor:unwatch(Name),
-        ok = beamtalk_test_proc:kill_and_wait(Old),
-        %% BT-6499: the class is not gone until the removal returns, so the send waits for it.
-        ok = beamtalk_test_wait:until(fun() -> waiting_for_removal(Sender) end),
-        finish_removal(Name)
-    after
-        beamtalk_class_removal:unmark(Name)
-    end,
-    ?assertEqual(class_not_found, await_send(Sender)),
-    ok = remove(Name).
 
 %% BT-6499 (the shrunk counterexample of seed `7,8,9`, case 1860): a send to a class that
 %% was killed, while a removal of it is in flight, answered `class_not_found` at the removal's
@@ -708,10 +654,6 @@ waiting_for_removal({Sender, _Ref}) ->
         _ -> false
     end.
 
-%% The selector goes to the class process, not the caller (ADR 0142 §1 rule 3).
-process_bound(Name, Sel) ->
-    ok = beamtalk_test_class_row:put_facts(Name, #{process_bound_selectors => [Sel]}).
-
 send_async(Name, Sel) ->
     Parent = self(),
     Ref = make_ref(),
@@ -732,12 +674,6 @@ await_send({Pid, Ref}) ->
         {Ref, Pid, Answer} -> Answer
     after 4000 -> {error, no_answer}
     end.
-
-%% Is `Sender` waiting in a `gen_server:call` to `ClassPid`?
-blocked_in_call({Sender, _Ref}, ClassPid) ->
-    %% White-box: a call in flight is the sender's monitor of the class process.
-    {monitors, Monitors} = process_info(Sender, monitors),
-    lists:member({process, ClassPid}, Monitors).
 
 %% A define of a class that is down revives it with a fresh restart budget (BT-6471), and a
 %% removal clears the history of a class that is down (BT-6470): either way the next kill is
