@@ -476,23 +476,24 @@ browse_method_source(ClassName, ClassSide, Selector) ->
             beamtalk_repl_ops_browse_support:not_found_error(<<"browse-method-source">>, ClassName);
         ClassPid ->
             Info = beamtalk_xref:method_info(ClassName, ClassSide, Selector),
-            {Line, InfoStatus, Provenance} = info_fields(Info),
-            {SourceStatus, {Source, Doc, Signature, Version}} =
+            {Line, InfoStatus, InfoProvenance} = info_fields(Info),
+            {SourceStatus, Provenance, {Source, Doc, Signature, Version}} =
                 case provision_source(ClassName, ClassSide, Selector) of
                     {ok, Provision} ->
-                        {indexed, {Provision, null, null, version_of_source(Provision)}};
+                        %% The xref index has no row for it (BT-6993).
+                        {indexed, protocol, {Provision, null, null, version_of_source(Provision)}};
                     unreadable ->
-                        {indexed, {null, null, null, null}};
+                        {indexed, protocol, {null, null, null, null}};
                     none ->
-                        {InfoStatus,
+                        {InfoStatus, InfoProvenance,
                             method_text_fields(
                                 ClassName, ClassPid, ClassSide, Selector, InfoStatus
                             )}
                 end,
-            SourceFile = source_file_for_class(ClassName),
             ModName = beamtalk_repl_ops_browse_origin:origin_module(
                 ClassName, beamtalk_runtime_api:module_name(ClassPid)
             ),
+            SourceFile = source_file_for_class(ClassName),
             SourceOrigin = beamtalk_repl_row:source_origin_of(ClassName),
             {value, #{
                 <<"class">> => atom_to_binary(ClassName, utf8),
@@ -1325,11 +1326,14 @@ resolve_class(Cls) ->
 %%% Shared reflection helpers (all field-reflection only, no user code)
 %%% ====================================================================
 
+%% Also of a protocol, whose file only the workspace knows.
 -spec source_file_for_class(atom()) -> binary() | null.
 source_file_for_class(ClassName) ->
-    case beamtalk_runtime_api:ensure_class(ClassName) of
-        undefined -> null;
-        Pid -> beamtalk_repl_row:source_file_of(beamtalk_runtime_api:module_name(Pid))
+    case
+        beamtalk_repl_loader_changelog_entries:class_source_file(atom_to_binary(ClassName, utf8))
+    of
+        nil -> null;
+        File -> File
     end.
 
 -spec mod_name_for_class(atom()) -> atom().
