@@ -33,6 +33,7 @@ a conflict as everywhere else in a flush.
     last_rename/4,
     moves/2,
     pending_text/1,
+    renames_after/2,
     renames_before/2,
     renames_in/2,
     text_after/3
@@ -134,6 +135,23 @@ pending_text(File) ->
         {ok, Disk} ?= ?LOG:current_source(File),
         apply_entries(File, Disk, renames_in(File, Pending) ++ Edits)
     end.
+
+-doc """
+The renames among `Entries` made after `Edit`, an edit of a method, that took that
+method away or rewrote something in it, oldest first.
+""".
+-spec renames_after(entry(), [entry()]) -> [entry()].
+renames_after(Edit, Entries) ->
+    Class = ?LOG:entry_class(Edit),
+    Selector = ?LOG:entry_selector(Edit),
+    Side = ?LOG:entry_side(Edit),
+    by_seq([
+        E
+     || E <- Entries,
+        kind(E) =/= none,
+        ?LOG:entry_seq(E) > ?LOG:entry_seq(Edit),
+        changes(E, Class, Selector, Side)
+    ]).
 
 %% Whether `Rename` took the method away, made it, or rewrote something in it (or in
 %% the class header).
