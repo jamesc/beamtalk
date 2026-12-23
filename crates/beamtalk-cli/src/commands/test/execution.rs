@@ -444,7 +444,7 @@ fn run_bunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<BunitResult> {
          {class_list_cmd}\
          Result = {run_expr}, \
          JSON = beamtalk_test_runner:result_to_json(Result), \
-         io:format(\"~s~n\", [JSON]), \
+         io:format(\"~ts~n\", [JSON]), \
          {profile_text_cmd}\
          {cover_epilogue}\
          init:stop(case beamtalk_test_runner:hasPassed(Result) of true -> 0; _ -> 1 end).",
