@@ -1801,21 +1801,21 @@ bt3218_protocol_fixture_setup() ->
         instance_methods => #{'bt3218ProtoMethod' => #{arity => 0}},
         class_methods => #{}
     },
-    {ok, RootPid} = beamtalk_object_class:start_link('Bt3218ProtoRoot', RootInfo),
+    RootClass = beamtalk_test_class:start('Bt3218ProtoRoot', RootInfo),
     ConformsInfo = #{
         superclass => 'Bt3218ProtoRoot',
         module => bt3218_xref_test_nonexistent_module,
         instance_methods => #{},
         class_methods => #{}
     },
-    {ok, ConformsPid} = beamtalk_object_class:start_link('Bt3218ProtoInherits', ConformsInfo),
+    ConformsClass = beamtalk_test_class:start('Bt3218ProtoInherits', ConformsInfo),
     NonConformsInfo = #{
         superclass => none,
         module => bt3218_xref_test_nonexistent_module,
         instance_methods => #{},
         class_methods => #{}
     },
-    {ok, NonConformsPid} = beamtalk_object_class:start_link(
+    NonConformsClass = beamtalk_test_class:start(
         'Bt3218ProtoNonConforming', NonConformsInfo
     ),
     ok = beamtalk_protocol_registry:register_protocol(#{
@@ -1825,15 +1825,10 @@ bt3218_protocol_fixture_setup() ->
         required_class_methods => [],
         type_params => []
     }),
-    [RootPid, ConformsPid, NonConformsPid].
+    [RootClass, ConformsClass, NonConformsClass].
 
-bt3218_protocol_fixture_cleanup(Pids) ->
-    lists:foreach(
-        fun(Pid) ->
-            beamtalk_test_proc:stop(Pid)
-        end,
-        Pids
-    ),
+bt3218_protocol_fixture_cleanup(Classes) ->
+    lists:foreach(fun beamtalk_test_class:stop_graceful/1, Classes),
     ok.
 
 %% EUnit: protocol-conformance predicate against a fixture — a conforming
