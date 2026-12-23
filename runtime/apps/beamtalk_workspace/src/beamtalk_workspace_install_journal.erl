@@ -27,7 +27,7 @@ This module is the one place that knows the journal format and the rule:
   so it outlives a restart of the job supervisor; the wrapper that monitors a
   job (`beamtalk_workspace_install_job`) outlives the job and calls
   `recover/1` when the job is gone. If the wrapper is gone too, the edit executor has
-  the entries of `abandoned/0` recovered (BT-6965).
+  another process `adopt/0` the entries and recover them (BT-6965).
 * `recover/1` applies the rule from what is live, not from what was
   intended (see `rule/1`).
 
@@ -49,7 +49,9 @@ step that carries its own post-load work (`sources`, `track`, `log`).
     mark/2,
     close/1,
     recover/1,
-    abandoned/0,
+    keepers/0,
+    adopt/0,
+    drop/1,
     entries/0,
     has_entries/1,
     note/3,
@@ -100,6 +102,9 @@ step that carries its own post-load work (`sources`, `track`, `log`).
         class := binary(),
         kind := atom()
     },
+    %% The process that recovers the entry if the job dies: the job's wrapper, or the one
+    %% that took its place (`adopt/0`).
+    wrapper => pid(),
     %% ChangeLog entries for the class and selector when the step was opened:
     %% a job killed between writing its entry and marking `logged` must not
     %% have it written twice.
@@ -148,7 +153,8 @@ with no wrapper there is nothing to recover it.
 open(Step0) ->
     case beamtalk_workspace_install_job:in_job() andalso ets:whereis(?TABLE) =/= undefined of
         true ->
-            Step = with_logged_before(with_md5(Step0)),
+            Step1 = with_logged_before(with_md5(Step0)),
+            Step = Step1#{wrapper => beamtalk_workspace_install_job:wrapper()},
             Id = make_ref(),
             true = ets:insert(?TABLE, {Id, self(), journaled, Step}),
             Id;
@@ -186,11 +192,40 @@ has_entries(Owner) ->
     ets:whereis(?TABLE) =/= undefined andalso
         ets:match_object(?TABLE, {'_', Owner, '_', '_'}, 1) =/= '$end_of_table'.
 
--doc "The jobs that are gone but left an entry behind.".
--spec abandoned() -> [pid()].
-abandoned() ->
-    Owners = lists:usort([Owner || {_Id, Owner, _Marker, _Step} <- entries()]),
-    [Owner || Owner <- Owners, not is_process_alive(Owner)].
+-doc """
+The live processes that still see to an entry: a job, or the process that recovers what
+a dead one left. An entry without either has nobody.
+""".
+-spec keepers() -> [pid()].
+keepers() ->
+    Pids = lists:append([
+        [Owner | [Wrapper || #{wrapper := Wrapper} <- [Step]]]
+     || {_Id, Owner, _Marker, Step} <- entries()
+    ]),
+    [Pid || Pid <- lists:usort(Pids), is_process_alive(Pid)].
+
+-doc """
+Make the calling process the one that recovers every entry, and answer the entries' (dead)
+owners. Only for when there are no `keepers/0`.
+""".
+-spec adopt() -> [pid()].
+adopt() ->
+    lists:usort([
+        begin
+            ok = note(Id, wrapper, self()),
+            Owner
+        end
+     || {Id, Owner, _Marker, _Step} <- entries()
+    ]).
+
+-doc "Give up an entry (as `entries/0` answers it) that cannot be recovered.".
+-spec drop({id(), pid(), marker(), step()}) -> ok.
+drop({Id, _Owner, Marker, #{module := Module}}) ->
+    ?LOG_ERROR(
+        "Install recovery given up: the class may be loaded without its source stored",
+        #{module => Module, marker => Marker, domain => [beamtalk, runtime]}
+    ),
+    close(Id).
 
 -doc "Add `Key` to a journaled step (a value only known once the load has started).".
 -spec note(id(), atom(), term()) -> ok.

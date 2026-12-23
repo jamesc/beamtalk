@@ -32,13 +32,15 @@ The executor adds the queue:
   registration runs inside a 5 s call and must not wait behind a long edit,
   BT-5844).
 * **A restarted executor does not overlap a surviving install job.** `init/1`
-  waits for the install jobs still running under the job supervisor before it
-  admits an edit. A class process's edit (below) is not a job and is not
-  waited for; its slot is released when it dies.
+  waits for the install jobs still running under the job supervisor, and for the
+  wrappers that recover dead ones, and has what is then left in the journal
+  recovered (ADR 0157, "Recovery rule") before it admits an edit. A class process's
+  edit (below) is not a job and is not waited for; its slot is released when it dies.
 * **A killed wrapper is noticed (BT-6965).** Its job may still run, and can answer
   nobody. The queue waits for the job to end. Then a process that takes the
   wrapper's place completes what the job left in the journal, if it died too, and
-  tells the submitter.
+  tells the submitter. After three such processes were killed as well, the executor
+  drops the entry, logs it, and answers the submitter itself.
 
 **Re-entrant edits (ADR 0157, "Re-entrant edits").** An edit submitted from a
 process that is in an edit already (an install job, or the wrapper finishing a
@@ -101,16 +103,30 @@ process-dictionary queue, as with `beamtalk_workspace_install_job`. The ADR's
     timer :: reference() | undefined
 }).
 
+%% Journal entries may have nobody to recover them: the wrapper of `entry` was killed
+%% (`reason`), or, without an `entry`, this executor is a restarted one.
+-record(lost, {
+    entry = undefined :: #entry{} | undefined,
+    reason = undefined :: term(),
+    %% The recovery processes killed so far.
+    killed = 0 :: non_neg_integer(),
+    turn = first :: beamtalk_late_spawn:turn()
+}).
+
+%% How many recovery processes may be killed before their entries are given up.
+-define(MAX_RECOVERIES, 3).
+
 -record(state, {
     queue = queue:new() :: queue:queue(#entry{}),
     %% The edit running: its wrapper, the wrapper's monitor, and the entry to answer
     %% if the wrapper is killed. For a slot: the class process, without an entry.
-    running = undefined :: undefined | {pid(), reference(), #entry{} | undefined},
+    %% `#lost{}`: the process that recovers.
+    running = undefined :: undefined | {pid(), reference(), #entry{} | #lost{} | undefined},
     %% Monitors of jobs left by a previous executor or a killed wrapper; nothing
     %% starts until gone. `room`: waiting for `recover_lost`, to try again.
     draining = [] :: [reference() | room],
-    %% The edit whose wrapper was killed, and why; finished once `draining` is empty.
-    lost = undefined :: undefined | {#entry{}, term(), beamtalk_late_spawn:turn()}
+    %% What to recover once `draining` is empty, before the next edit.
+    lost = undefined :: undefined | #lost{}
 }).
 
 %%% Public API
@@ -306,7 +322,7 @@ run_in_slot(Executor, Ctx, Fun) ->
 -spec init([]) -> {ok, #state{}}.
 init([]) ->
     logger:set_process_metadata(#{domain => [beamtalk, runtime]}),
-    {ok, #state{draining = orphan_monitors()}}.
+    {ok, start_next(#state{draining = orphan_monitors(), lost = #lost{}})}.
 
 -spec handle_call(term(), gen_server:from(), #state{}) ->
     {reply, term(), #state{}}.
@@ -360,8 +376,15 @@ handle_info(
 ) when Reason =/= normal ->
     {noreply,
         start_next(State#state{
-            running = undefined, draining = orphan_monitors(), lost = {Entry, Reason, first}
+            running = undefined,
+            draining = orphan_monitors(),
+            lost = #lost{entry = Entry, reason = Reason}
         })};
+handle_info(
+    {'DOWN', Mon, process, _Pid, Reason},
+    #state{running = {_, Mon, #lost{killed = N} = Lost}} = State
+) when Reason =/= normal ->
+    {noreply, start_next(State#state{running = undefined, lost = Lost#lost{killed = N + 1}})};
 handle_info({'DOWN', Mon, process, _Pid, _}, #state{running = {_, Mon, _}} = State) ->
     %% The wrapper is gone: the edit, recovery included, is over.
     {noreply, start_next(State#state{running = undefined})};
@@ -393,13 +416,13 @@ start_next(#state{running = Running} = State) when Running =/= undefined ->
     State;
 start_next(#state{draining = [_ | _]} = State) ->
     State;
-start_next(#state{lost = {#entry{job = Job} = Entry, Reason, Turn}} = State) ->
-    Start = fun() -> beamtalk_workspace_install_job:start_recovery(Job, Reason) end,
-    case beamtalk_late_spawn:attempt_or_later(Turn, Start, recover_lost) of
-        {ok, {Pid, Mon}} ->
-            State#state{running = {Pid, Mon, Entry}, lost = undefined};
-        later ->
-            State#state{draining = [room], lost = {Entry, Reason, again}}
+start_next(#state{lost = #lost{} = Lost} = State) ->
+    case beamtalk_workspace_install_journal:keepers() of
+        [_ | _] = Keepers ->
+            %% A wrapper started by a previous executor is still recovering.
+            State#state{draining = [erlang:monitor(process, Pid) || Pid <- Keepers]};
+        [] ->
+            recover_lost(Lost, State#state{lost = undefined})
     end;
 start_next(#state{queue = Queue} = State) ->
     case queue:out(Queue) of
@@ -430,6 +453,34 @@ start_next(#state{queue = Queue} = State) ->
                             gen_server:reply(From, granted),
                             State#state{queue = Rest, running = {Submitter, SMon, undefined}}
                     end
+            end
+    end.
+
+-spec recover_lost(#lost{}, #state{}) -> #state{}.
+recover_lost(#lost{killed = N} = Lost, State) when N >= ?MAX_RECOVERIES ->
+    Entries = beamtalk_workspace_install_journal:entries(),
+    lists:foreach(fun beamtalk_workspace_install_journal:drop/1, Entries),
+    case Lost of
+        #lost{entry = #entry{job = Job}, reason = Reason} ->
+            ok = beamtalk_workspace_install_job:answer_lost(Job, Reason, []);
+        #lost{} ->
+            ok
+    end,
+    start_next(State);
+recover_lost(#lost{entry = Entry, reason = Reason, turn = Turn} = Lost, State) ->
+    Job =
+        case Entry of
+            #entry{job = J} -> J;
+            undefined -> undefined
+        end,
+    case Job =:= undefined andalso beamtalk_workspace_install_journal:entries() =:= [] of
+        true ->
+            start_next(State);
+        false ->
+            Start = fun() -> beamtalk_workspace_install_job:start_recovery(Job, Reason) end,
+            case beamtalk_late_spawn:attempt_or_later(Turn, Start, recover_lost) of
+                {ok, {Pid, Mon}} -> State#state{running = {Pid, Mon, Lost}};
+                later -> State#state{draining = [room], lost = Lost#lost{turn = again}}
             end
     end.
 
