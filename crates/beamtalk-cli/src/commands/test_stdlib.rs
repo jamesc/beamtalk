@@ -914,7 +914,8 @@ pub(crate) fn run_all_eunit_tests(
     let eunit_opts = if verbose { "[verbose]" } else { "[]" };
 
     let eval_cmd = format!(
-        "{cover_preamble}\
+        "{end_null_stdin}\
+         {cover_preamble}\
          {{ok, _}} = application:ensure_all_started(beamtalk_stdlib), \
          {fixture_load_cmd}\
          Modules = [{module_list}], \
@@ -932,7 +933,8 @@ pub(crate) fn run_all_eunit_tests(
                io:format(\"FAILED_MODULE:~ts~n\", [M]) \
              end, Failed), \
              init:stop(1) \
-         end."
+         end.",
+        end_null_stdin = beamtalk_process::erl::END_NULL_STDIN_FRAGMENT,
     );
 
     let mut cmd = beamtalk_process::erl::ErlCommand::program(env);
@@ -944,6 +946,8 @@ pub(crate) fn run_all_eunit_tests(
     }
 
     cmd.arg("-eval").arg(&eval_cmd);
+    let mut cmd = cmd.into_command();
+    beamtalk_process::erl::null_stdin(&mut cmd);
 
     let output = cmd
         .output()
