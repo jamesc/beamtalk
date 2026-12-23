@@ -952,9 +952,8 @@ fn extract_specs_from_child(
         .write_all(input.as_bytes())
         .into_diagnostic()
         .wrap_err("Failed to write to spec extraction stdin")?;
-    drop(stdin);
 
-    read_specs_protocol(stdout, stderr)
+    read_specs_protocol(stdin, stdout, stderr)
 }
 
 /// Spawns a `beamtalk_build_worker` BEAM node with the given `-pa` path arguments.
@@ -1060,8 +1059,11 @@ fn spawn_build_worker_for_specs(beam_files: &[Utf8PathBuf]) -> Result<std::proce
 
 /// Reads the `beamtalk-specs-module:` protocol lines from the build worker's stdout.
 ///
-/// Returns `(module_name, raw_protocol_line)` pairs for each module.
+/// Returns `(module_name, raw_protocol_line)` pairs for each module. Closes
+/// `stdin` on the result line, not before: until then the worker takes a closed
+/// stdin for a dead parent and halts (BT-7019).
 fn read_specs_protocol(
+    stdin: std::process::ChildStdin,
     stdout: std::process::ChildStdout,
     stderr: std::process::ChildStderr,
 ) -> Result<Vec<(String, String)>> {
@@ -1078,6 +1080,7 @@ fn read_specs_protocol(
     let reader = BufReader::new(stdout);
     let mut results = Vec::new();
     let mut success = false;
+    let mut stdin = Some(stdin);
 
     for line in reader.lines() {
         let line = line.into_diagnostic()?;
@@ -1090,9 +1093,11 @@ fn read_specs_protocol(
             }
         } else if is_specs_result_ok(&line) {
             success = true;
+            drop(stdin.take());
         } else if is_specs_result_error(&line) {
             warn!("Spec extraction reported errors (some modules may lack type info)");
             success = true;
+            drop(stdin.take());
         }
     }
 

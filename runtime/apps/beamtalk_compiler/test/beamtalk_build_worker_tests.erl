@@ -270,13 +270,13 @@ compile_modules_extra_opts_test_() ->
 %%% handle_read_specs/1 — {read_specs, BeamFiles} command
 %%% ---------------------------------------------------------------
 
-%% Empty file list still emits a result-ok line.
+%% An empty file list succeeds.
 handle_read_specs_empty_test() ->
     ?assertEqual(ok, beamtalk_build_worker:handle_read_specs([])).
 
 %% A readable .beam exercises the {ok, Specs} branch and a missing .beam
 %% exercises the per-module {error, Reason} warning branch. The batch still
-%% completes with result-ok (per-module errors are warnings, not fatal).
+%% succeeds (per-module errors are warnings, not fatal).
 %% We compile a real .beam to a temp dir rather than using code:which/1, which
 %% returns the atom `cover_compiled` for cover-instrumented modules.
 handle_read_specs_mixed_test_() ->
@@ -298,9 +298,9 @@ handle_read_specs_mixed_test_() ->
     end}.
 
 %% A non-list argument makes read_specs_batch/1 raise inside lists:map, which
-%% the handler's try/catch turns into a result-error line.
+%% the handler's try/catch turns into an error result.
 handle_read_specs_crash_caught_test() ->
-    ?assertEqual(ok, beamtalk_build_worker:handle_read_specs(not_a_list)).
+    ?assertEqual(error, beamtalk_build_worker:handle_read_specs(not_a_list)).
 
 %%% ---------------------------------------------------------------
 %%% main/0 — run in a node of its own, as the CLI does

@@ -238,6 +238,9 @@ impl BeamCompiler {
     ///   INPUT:  Erlang term: `{OutputDir, [CoreFile1, CoreFile2, ...]}`
     ///   OUTPUT: `beamtalk-compile-module:<name>` per module, then
     ///           `beamtalk-compile-result-ok` or `beamtalk-compile-result-error`
+    ///
+    /// stdin stays open until the result line: a worker whose stdin closes
+    /// before that takes its parent for dead and halts (BT-7019).
     fn drive_compilation_protocol(
         &self,
         child: &mut std::process::Child,
@@ -256,13 +259,12 @@ impl BeamCompiler {
             .take()
             .ok_or_else(|| miette::miette!("Failed to capture compiler stderr"))?;
 
-        // Send formatted input to compiler and close stdin
+        // Send formatted input to compiler
         let input = format_compilation_input(&self.output_dir, core_files, self.profile)?;
         stdin
             .write_all(input.as_bytes())
             .into_diagnostic()
             .wrap_err("Failed to write to compiler stdin")?;
-        drop(stdin); // Close stdin to signal end of input
 
         // Read stderr concurrently to avoid deadlock
         let (stderr_tx, stderr_rx) = mpsc::channel();
@@ -279,7 +281,7 @@ impl BeamCompiler {
 
         // Read stdout for compilation results
         let (compiled_modules, compilation_ok) =
-            self.read_compilation_output(BufReader::new(stdout))?;
+            self.read_compilation_output(BufReader::new(stdout), stdin)?;
 
         // Wait for stderr thread to complete and collect error messages
         let error_messages = stderr_rx.recv().unwrap_or_else(|_| Vec::new());
@@ -313,13 +315,15 @@ impl BeamCompiler {
     ///
     /// Parses `beamtalk-compile-module:<name>` lines to collect compiled module
     /// paths and the final `beamtalk-compile-result-ok` / `beamtalk-compile-result-error`
-    /// status line.
+    /// status line, on which it closes the compiler's `stdin` so that it exits.
     fn read_compilation_output(
         &self,
         reader: BufReader<std::process::ChildStdout>,
+        stdin: std::process::ChildStdin,
     ) -> Result<(Vec<Utf8PathBuf>, bool)> {
         let mut compiled_modules = Vec::new();
         let mut compilation_ok = false;
+        let mut stdin = Some(stdin);
 
         for line in reader.lines() {
             let line = line.into_diagnostic()?;
@@ -341,8 +345,10 @@ impl BeamCompiler {
                 compiled_modules.push(beam_file);
             } else if line == "beamtalk-compile-result-ok" {
                 compilation_ok = true;
+                drop(stdin.take());
             } else if line == "beamtalk-compile-result-error" {
                 compilation_ok = false;
+                drop(stdin.take());
             }
         }
 
@@ -638,6 +644,39 @@ mod tests {
     }
 
     // Tests for is_valid_module_name
+    /// BT-7019: a killed `beamtalk build` closes the worker's stdin. The worker
+    /// must then stop, not finish its modules: the next build may have written
+    /// newer ones by then. The request is seconds of work, so its end cannot
+    /// come before the worker sees the closed stdin.
+    #[test]
+    fn the_worker_stops_when_its_parent_is_gone() {
+        use beamtalk_cli::repl_startup;
+        let temp = TempDir::new().unwrap();
+        let dir = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+        let core = dir.join("unfinished.core");
+        let source = "module 'unfinished' ['f'/0] attributes []\n'f'/0 = fun () -> 'ok'\nend\n";
+        std::fs::write(&core, source).unwrap();
+
+        let (runtime, layout) = repl_startup::find_runtime_dir_with_layout().unwrap();
+        let ebin = repl_startup::beam_paths_for_layout(&runtime, layout).compiler_ebin;
+        let ebin = beamtalk_core::paths::canonicalize(&ebin).unwrap();
+        let pa = [
+            "-pa".to_string(),
+            to_forward_slash(&ebin.display().to_string()),
+        ];
+        let mut child = beamtalk_package::native_type_specs::spawn_build_worker_node(&pa).unwrap();
+        let input = format_compilation_input(&dir, &vec![core; 20_000], BeamProfile::Dev).unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(input.as_bytes()).unwrap();
+        // What the operating system does when the parent is killed.
+        drop(stdin);
+
+        let output = child.wait_with_output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(!stdout.contains("beamtalk-compile-result"), "it went on");
+        assert_eq!(output.status.code(), Some(1));
+    }
+
     #[test]
     fn test_is_valid_module_name_valid() {
         assert!(is_valid_module_name("hello"));
