@@ -1603,7 +1603,8 @@ too, with `nil` remote fields, because that is the rolling-upgrade case this is
 for. A read that **times out** is different (amended by BT-5240): it is logged
 as a warning and not announced. A slow peer is not evidence of skew, so only a
 real version mismatch, or a peer that answers with an error, is announced. The
-same holds for a peer that drops during the read. The check is tagged with the
+same holds for a peer that drops during the read, and for one at its process
+limit (amended by BT-6962): it refuses the read whatever its version. The check is tagged with the
 connection it was started for, so a read that outlives a reconnect does not
 announce a second event for the same peer:
 

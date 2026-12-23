@@ -9176,8 +9176,8 @@ SystemAnnouncer current when: NodeVersionSkew do: [:e |
   guard: when a node connects, and again whenever a class reloads while
   peers stay connected, this node compares its own `Beamtalk shapeManifest`
   against each connected peer's and announces one event per class whose
-  version differs. A peer too slow to answer is asked again a few times
-  while it stays connected. Only handlers already subscribed get an event,
+  version differs. A peer too slow to answer, or at its process limit, is
+  asked again a few times while it stays connected. Only handlers already subscribed get an event,
   so subscribe before connecting; `aNode shapeSkew` answers the count at any
   time. A skew is announced once per connection: again only if
   the class matches and then skews again, its versions change, or the peer
@@ -9203,9 +9203,9 @@ SystemAnnouncer current when: NodeVersionSkew do: [:e |
   the peer runs a different wire-format version (`localWireVersion` /
   `remoteWireVersion`) or Beamtalk version (`localBeamtalkVersion` /
   `remoteBeamtalkVersion`). A peer too old to report its versions is
-  announced too, with `nil` remote fields. A peer too slow to answer is
-  not: the timeout is logged as a warning, because a slow peer is not
-  evidence of skew.
+  announced too, with `nil` remote fields. A peer too slow to answer, or at
+  its process limit, is not: the failure is logged as a warning, because
+  neither is evidence of skew.
   Like `NodeShapeSkew`, it **never refuses the connection**: a Beamtalk
   version mismatch is the normal state of a rolling upgrade. The
   per-message `wire_version_unsupported` check stays the safety net.
