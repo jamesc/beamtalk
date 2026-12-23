@@ -542,7 +542,7 @@ defmodule BtAttachWeb.WorkspaceLivePanesTest do
       assert html
              |> Floki.parse_document!()
              |> Floki.attribute(~s(button[phx-click="revert"]), "phx-value-selector")
-             |> Enum.sort() == ["bump", "class-def", "new-class", "new-class", "tick"]
+             |> Enum.sort() == ["bump", "class-def", "remove-class", "rename-class", "tick"]
 
       assert html =~ "remove class"
       assert html =~ "rename class"

@@ -103,6 +103,15 @@ revert_e2e_test_() ->
             fun revert_added_then_patched_class_side_method_retires_every_entry/1,
             fun revert_added_method_keeps_other_pending_entries/1,
             fun revert_patch_of_a_renamed_selector_keeps_the_rename_entry/1,
+            fun revert_patch_made_before_a_rename_is_refused_until_that_is_undone/1,
+            fun revert_patch_of_a_method_that_a_later_rename_rewrote_is_refused/1,
+            fun revert_patch_of_a_class_renamed_or_removed_since_is_refused/1,
+            fun revert_is_refused_when_another_class_has_the_name_now/1,
+            fun revert_of_a_new_class_leaves_another_one_with_its_name/1,
+            fun revert_of_an_edit_made_after_a_class_rename_works/1,
+            fun revert_of_a_rename_leaves_another_class_with_the_name/1,
+            fun revert_of_an_edit_of_a_moved_class_works/1,
+            fun revert_of_a_trial_edit_works_after_its_class_got_another_file/1,
             fun revert_added_method_that_is_already_gone_retires_its_entry/1,
             fun revert_of_a_trial_edit_goes_back_to_the_disk_state/1,
             fun revert_modified_class_side_method_restores_prior_body/1,
@@ -138,7 +147,10 @@ revert_e2e_test_() ->
             fun undoing_a_redefinition_after_a_method_was_undone_before_it/1,
             fun undoing_a_redefinition_leaves_an_earlier_rename_to_undo/1,
             fun undoing_a_redefinition_keeps_a_rename_made_before_the_last_one/1,
+            fun undoing_a_redefinition_is_refused_when_the_name_was_another_class_s/1,
             fun undoing_a_rename_does_not_undo_a_later_redefinition/1,
+            fun undoing_a_removal_leaves_a_later_class_of_that_name/1,
+            fun undoing_a_new_class_leaves_the_removal_before_it/1,
             %% BT-5942: an edit issued from inside a class process.
             fun class_process_removing_its_own_class_fails_at_once/1,
             fun class_process_removing_another_class_completes/1,
@@ -468,6 +480,292 @@ revert_patch_of_a_renamed_selector_keeps_the_rename_entry(#{tmp := Tmp, unique :
             ?_assertEqual(nomatch, binary:match(LiveSource, <<"^ 3">>))
         ]
     end).
+
+%% Going back would bring the old name back next to the new one.
+revert_patch_made_before_a_rename_is_refused_until_that_is_undone(Ctx) ->
+    #{tmp := Tmp, unique := U} = Ctx,
+    with_edit_servers(fun() ->
+        ClassName = list_to_binary("RevRetEdited" ++ U),
+        {ok, _Pid} = define_project_class(Tmp, ClassName, ["  greet => 2\n"]),
+        patch_method(ClassName, <<"greet">>, <<"3">>, instance),
+        patch_method(ClassName, <<"added">>, <<"4">>, instance),
+        [
+            beamtalk_selector_refactor:classRenameSelector(instance_self(ClassName), Old, New)
+         || {Old, New} <- [{greet, renamedGreet}, {added, renamedAdded}]
+        ],
+        Renamed = tracked_source(ClassName),
+        Undo = fun(Selector) ->
+            beamtalk_workspace_interface_primitives:revert_method(ClassName, Selector, instance)
+        end,
+        Refused = [Undo(S) || S <- [<<"greet">>, <<"added">>]],
+        Kept = tracked_source(ClassName),
+        Then = [
+            Undo(S)
+         || S <- [<<"renamedAdded">>, <<"renamedGreet">>, <<"greet">>, <<"added">>]
+        ],
+        [
+            ?_assertMatch([{error, #beamtalk_error{}}, {error, #beamtalk_error{}}], Refused),
+            ?_assertEqual(Renamed, Kept),
+            ?_assertMatch([{ok, _}, {ok, _}, {ok, _}, {ok, _}], Then),
+            ?_assertMatch({_, _}, binary:match(tracked_source(ClassName), <<"greet => 2">>)),
+            ?_assertEqual([greet], live_methods(ClassName))
+        ]
+    end).
+
+%% The earlier text sends the old name.
+revert_patch_of_a_method_that_a_later_rename_rewrote_is_refused(#{tmp := Tmp, unique := U}) ->
+    with_edit_servers(fun() ->
+        {Base, Name, _Path, _Source} = class_that_sends_old(Tmp, "RevRetSender" ++ U),
+        ok = edit(Name, <<"go">>, <<"go => self old + 1">>),
+        _ = beamtalk_selector_refactor:classRenameSelector(instance_self(Base), old, newer),
+        Renamed = tracked_source(Name),
+        Refused = beamtalk_workspace_interface_primitives:revert_method(Name, <<"go">>),
+        {error, #beamtalk_error{message = {beamtalk_string, Message}}} = Refused,
+        [
+            ?_assertMatch({_, _}, binary:match(Renamed, <<"self newer + 1">>)),
+            ?_assertMatch({_, _}, binary:match(Message, <<"rename to newer">>)),
+            ?_assertEqual(Renamed, tracked_source(Name))
+        ]
+    end).
+
+%% The method is not gone: it is in the class with the new name, or comes back with it.
+revert_patch_of_a_class_renamed_or_removed_since_is_refused(#{tmp := Tmp, unique := U}) ->
+    Rename = fun(Name) ->
+        beamtalk_class_refactor:classRenameTo(
+            instance_self(Name), binary_to_atom(<<Name/binary, "New">>, utf8)
+        )
+    end,
+    Remove = fun(Name) ->
+        beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(binary_to_atom(Name, utf8))
+    end,
+    with_edit_servers(fun() ->
+        [
+            begin
+                {Name, _Path, _Source} = saved_class(Tmp, Tag ++ U),
+                ok = edit(Name, <<"f">>, <<"f => 3">>),
+                ok = edit(Name, <<"added">>, <<"added => 4">>),
+                _ = Change(Name),
+                Before = pending_kinds(Name),
+                Refused = [
+                    beamtalk_workspace_interface_primitives:revert_method(Name, S, instance)
+                 || S <- [<<"f">>, <<"added">>]
+                ],
+                [
+                    ?_assertMatch(
+                        [{error, #beamtalk_error{}}, {error, #beamtalk_error{}}], Refused
+                    ),
+                    ?_assertEqual(Before, pending_kinds(Name)),
+                    ?_assert(length(Before) >= 2)
+                ]
+            end
+         || {Tag, Change} <- [{"RevRetClassRenamed", Rename}, {"RevRetClassRemoved", Remove}]
+        ]
+    end).
+
+%% Undoing it would change the class that has the name now, and an added method would
+%% lose its entry while it is still in the class it was added to.
+revert_is_refused_when_another_class_has_the_name_now(#{tmp := Tmp, unique := U}) ->
+    Rename = fun(Name) ->
+        beamtalk_class_refactor:classRenameTo(
+            instance_self(Name), binary_to_atom(<<Name/binary, "New">>, utf8)
+        )
+    end,
+    Remove = fun(Name) ->
+        beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(binary_to_atom(Name, utf8))
+    end,
+    Nothing = fun(_Name) -> ok end,
+    with_edit_servers(fun() ->
+        [
+            begin
+                {Name, _Path, _Source} = saved_class(Tmp, Tag ++ U),
+                ok = edit(Name, <<"f">>, <<"f => 3">>),
+                ok = edit(Name, <<"added">>, <<"added => 4">>),
+                _ = Change(Name),
+                ok = load_another_class(Tmp, Name, <<"  f => 7\n">>),
+                Live = tracked_source(Name),
+                Before = pending_kinds(Name),
+                Refused = [
+                    beamtalk_workspace_interface_primitives:revert_method(Name, S, instance)
+                 || S <- [<<"f">>, <<"added">>]
+                ],
+                [
+                    ?_assertMatch(
+                        {Tag, [{error, #beamtalk_error{}}, {error, #beamtalk_error{}}]},
+                        {Tag, Refused}
+                    ),
+                    ?_assertEqual({Tag, Live}, {Tag, tracked_source(Name)}),
+                    ?_assertEqual({Tag, Before}, {Tag, pending_kinds(Name)}),
+                    ?_assert(length(Before) >= 2)
+                ]
+            end
+         || {Tag, Change} <- [
+                {"RevRetNameRenamed", Rename},
+                {"RevRetNameRemoved", Remove},
+                {"RevRetNameLoaded", Nothing},
+                {"RevRetNameMoved", fun(Name) -> move_class(Tmp, Name) end}
+            ]
+        ]
+    end).
+
+revert_of_a_new_class_leaves_another_one_with_its_name(#{tmp := Tmp, unique := U}) ->
+    with_edit_servers(fun() ->
+        {Name, _Path} = new_class(Tmp, "RevRetNewTaken" ++ U, <<"  f => 1\n">>),
+        _ = beamtalk_class_refactor:classRenameTo(
+            instance_self(Name), binary_to_atom(<<Name/binary, "New">>, utf8)
+        ),
+        ok = load_another_class(Tmp, Name, <<"  other => 7\n">>),
+        Refused = beamtalk_workspace_interface_primitives:revert_method(Name, <<"new-class">>),
+        [
+            ?_assertMatch({error, #beamtalk_error{}}, Refused),
+            ?_assertEqual([other], live_methods(Name))
+        ]
+    end).
+
+%% The class keeps its file until the rename is saved, and has a new one after that.
+revert_of_an_edit_made_after_a_class_rename_works(#{tmp := Tmp, unique := U}) ->
+    with_edit_servers(fun() ->
+        [
+            begin
+                {Old, _Path, _Source} = saved_class(Tmp, Tag ++ U),
+                Name = <<Old/binary, "New">>,
+                _ = beamtalk_class_refactor:classRenameTo(
+                    instance_self(Old), binary_to_atom(Name, utf8)
+                ),
+                ok = BeforeEdit(),
+                ok = edit(Name, <<"f">>, <<"f => 3">>),
+                ok = edit(Name, <<"added">>, <<"added => 4">>),
+                Results = [
+                    beamtalk_workspace_interface_primitives:revert_method(Name, S, instance)
+                 || S <- [<<"f">>, <<"added">>]
+                ],
+                [
+                    ?_assertMatch({Tag, [{ok, _}, {ok, _}]}, {Tag, Results}),
+                    ?_assertEqual({Tag, [f]}, {Tag, live_methods(Name)})
+                ]
+            end
+         || {Tag, BeforeEdit} <- [
+                {"RevRetAfterRename", fun() -> ok end},
+                {"RevRetAfterSaved", fun() ->
+                    {ok, _} = beamtalk_workspace_flush:flush_including_destructive(),
+                    ok
+                end}
+            ]
+        ]
+    end).
+
+%% A move leaves the name with its class.
+revert_of_an_edit_of_a_moved_class_works(#{tmp := Tmp, unique := U}) ->
+    with_edit_servers(fun() ->
+        Move = fun(Name) -> move_class(Tmp, Name) end,
+        Edit = fun(Name) ->
+            ok = edit(Name, <<"f">>, <<"f => 3">>),
+            ok = edit(Name, <<"added">>, <<"added => 4">>)
+        end,
+        [
+            begin
+                {Name, _Path, _Source} = saved_class(Tmp, Tag ++ U),
+                [Step(Name) || Step <- Steps],
+                Results = [
+                    beamtalk_workspace_interface_primitives:revert_method(Name, S, instance)
+                 || S <- [<<"f">>, <<"added">>]
+                ],
+                [
+                    ?_assertMatch({Tag, [{ok, _}, {ok, _}]}, {Tag, Results}),
+                    ?_assertEqual({Tag, [f]}, {Tag, live_methods(Name)})
+                ]
+            end
+         || {Tag, Steps} <- [
+                {"RevRetMovedAfter", [Edit, Move]}, {"RevRetMovedBefore", [Move, Edit]}
+            ]
+        ]
+    end).
+
+%% Saving a rename or a move does not write a trial edit, which stays pending with the
+%% file that the class had when it was made.
+revert_of_a_trial_edit_works_after_its_class_got_another_file(#{tmp := Tmp, unique := U}) ->
+    Rename = fun(Name) ->
+        New = <<Name/binary, "New">>,
+        _ = beamtalk_class_refactor:classRenameTo(
+            instance_self(Name), binary_to_atom(New, utf8)
+        ),
+        New
+    end,
+    Move = fun(Name) ->
+        ok = move_class(Tmp, Name),
+        Name
+    end,
+    with_edit_servers(fun() ->
+        [
+            begin
+                {Old, _Path, _Source} = saved_class(Tmp, Tag ++ U),
+                Name = Change(Old),
+                {ok, _} = patch_method(Name, <<"f">>, <<"3">>, instance, ephemeral),
+                {ok, _} = beamtalk_workspace_flush:flush_including_destructive(),
+                Pending = pending_kinds(Name),
+                Result = beamtalk_workspace_interface_primitives:revert_method(
+                    Name, <<"f">>, instance
+                ),
+                [
+                    ?_assertEqual({Tag, [instance]}, {Tag, Pending}),
+                    ?_assertMatch({Tag, {ok, _}}, {Tag, Result}),
+                    ?_assertMatch(
+                        {_, _}, binary:match(tracked_source(Name), <<"f => 1">>)
+                    )
+                ]
+            end
+         || {Tag, Change} <- [{"RevRetTrialRenamed", Rename}, {"RevRetTrialMoved", Move}]
+        ]
+    end).
+
+revert_of_a_rename_leaves_another_class_with_the_name(#{tmp := Tmp, unique := U}) ->
+    RenameMethod = fun(Name) ->
+        _ = beamtalk_selector_refactor:classRenameSelector(instance_self(Name), f, newF),
+        {Name, <<"newF">>}
+    end,
+    RenameClass = fun(Name) ->
+        New = <<Name/binary, "New">>,
+        _ = beamtalk_class_refactor:classRenameTo(
+            instance_self(Name), binary_to_atom(New, utf8)
+        ),
+        {New, <<"rename-class">>}
+    end,
+    Move = fun(Name) ->
+        ok = move_class(Tmp, Name),
+        {Name, <<"rename-class">>}
+    end,
+    with_edit_servers(fun() ->
+        [
+            begin
+                {Old, _Path, _Source} = saved_class(Tmp, Tag ++ U),
+                {Name, Target} = Change(Old),
+                ok = load_another_class(Tmp, Name, <<"  newF => 7\n">>),
+                Live = {tracked_source(Name), pending_kinds(Name)},
+                Result = beamtalk_workspace_interface_primitives:revert_method(Name, Target),
+                After = {tracked_source(Name), pending_kinds(Name)},
+                [
+                    ?_assertMatch({Tag, {error, #beamtalk_error{}}}, {Tag, Result}),
+                    ?_assertEqual({Tag, Live}, {Tag, After})
+                ]
+            end
+         || {Tag, Change} <- [
+                {"RevRetRenMethod", RenameMethod},
+                {"RevRetRenClass", RenameClass},
+                {"RevRetRenMove", Move}
+            ]
+        ]
+    end).
+
+move_class(Tmp, Name) ->
+    Target = filename:join(Tmp, "moved_" ++ binary_to_list(Name) ++ ".bt"),
+    ok = beamtalk_repl_loader_rewrite:move_class(
+        binary_to_atom(Name, utf8), list_to_binary(Target)
+    ).
+
+load_another_class(Tmp, Name, Body) ->
+    Path = filename:join(Tmp, "another_" ++ binary_to_list(Name) ++ ".bt"),
+    ok = file:write_file(Path, <<"Actor subclass: ", Name/binary, "\n", Body/binary>>),
+    {ok, _} = beamtalk_repl_loader_reload:reload_class_file(Path),
+    ok.
 
 %% The state after an undo whose retire step failed: the method is gone and its
 %% entry is still pending. Undoing again must finish the job.
@@ -866,7 +1164,7 @@ undoing_a_redefinition_is_refused_when_the_file_was_loaded_since(#{tmp := Tmp, u
     Refused = beamtalk_workspace_interface_primitives:revert_method(Name, <<"class-def">>),
     {error, #beamtalk_error{message = {beamtalk_string, Message}}} = Refused,
     [
-        ?_assertNotEqual(nomatch, binary:match(Message, <<"was loaded from ">>)),
+        ?_assertNotEqual(nomatch, binary:match(Message, <<"Load that file">>)),
         ?_assertEqual(
             Loaded, tracked_source(Name)
         ),
@@ -1133,7 +1431,31 @@ undoing_a_redefinition_keeps_a_rename_made_before_the_last_one(#{tmp := Tmp, uni
         ]
     end).
 
-%% A rename row names its target `new-class`, which is not the redefinition.
+%% Replaced, loaded from its file, renamed; then a new class took the old name and was
+%% replaced too. The first replacement is not one of the class that has the name now.
+undoing_a_redefinition_is_refused_when_the_name_was_another_class_s(Ctx) ->
+    #{tmp := Tmp, unique := U} = Ctx,
+    with_edit_servers(fun() ->
+        {Name, Path, _Source} = saved_class(Tmp, "RedefTaken" ++ U),
+        ok = redefine(Name, <<"  state: a = 1\n">>),
+        {ok, _} = beamtalk_repl_loader_reload:reload_class_file(Path),
+        _ = beamtalk_class_refactor:classRenameTo(
+            instance_self(Name), list_to_atom("RedefTakenAway" ++ U)
+        ),
+        Other = filename:join(Tmp, "redef_taken_other_" ++ U ++ ".bt"),
+        ok = file:write_file(Other, <<"Actor subclass: ", Name/binary, "\n  g => 1\n">>),
+        {ok, _} = beamtalk_repl_loader_reload:reload_class_file(Other),
+        ok = redefine(Name, <<"  state: b = 2\n">>),
+        Pending = pending_kinds(Name),
+        Refused = beamtalk_workspace_interface_primitives:revert_method(Name, <<"class-def">>),
+        [
+            ?_assertEqual(['class-def', 'class-def'], Pending),
+            ?_assertMatch({error, #beamtalk_error{}}, Refused),
+            ?_assertEqual(Pending, pending_kinds(Name))
+        ]
+    end).
+
+%% A rename row names its target `rename-class`, which is not the redefinition.
 undoing_a_rename_does_not_undo_a_later_redefinition(#{tmp := Tmp, unique := U}) ->
     with_edit_servers(fun() ->
         OldName = list_to_binary("RedefOldName" ++ U),
@@ -1144,7 +1466,7 @@ undoing_a_rename_does_not_undo_a_later_redefinition(#{tmp := Tmp, unique := U}) 
         ),
         ok = redefine(New, <<"  state: a = 1\n">>),
         Redefined = tracked_source(New),
-        _ = beamtalk_workspace_interface_primitives:revert_method(New, <<"new-class">>),
+        _ = beamtalk_workspace_interface_primitives:revert_method(New, <<"rename-class">>),
         Kinds = [
             beamtalk_workspace_changelog:entry_kind(E)
          || E <- beamtalk_workspace_changelog:active_entries()
@@ -1154,6 +1476,53 @@ undoing_a_rename_does_not_undo_a_later_redefinition(#{tmp := Tmp, unique := U}) 
             ?_assert(lists:member('class-def', Kinds))
         ]
     end).
+
+%% A class is removed, and another is created with its name elsewhere: both rows are
+%% pending. Undo of the removal must not take the new class instead.
+undoing_a_removal_leaves_a_later_class_of_that_name(#{tmp := Tmp, unique := U}) ->
+    with_edit_servers(fun() ->
+        Name = replaced_class(Tmp, "ReplacedKept" ++ U),
+        Refused = beamtalk_workspace_interface_primitives:revert_method(
+            Name, <<"remove-class">>
+        ),
+        [
+            ?_assertMatch({error, #beamtalk_error{}}, Refused),
+            ?_assertEqual([newer], live_methods(Name)),
+            ?_assertEqual(['new-class', 'remove-class'], pending_kinds(Name))
+        ]
+    end).
+
+undoing_a_new_class_leaves_the_removal_before_it(#{tmp := Tmp, unique := U}) ->
+    with_edit_servers(fun() ->
+        Name = replaced_class(Tmp, "ReplacedBack" ++ U),
+        _ = revert_row(Name, 'new-class'),
+        Gone = beamtalk_runtime_api:whereis_class(binary_to_atom(Name, utf8)),
+        Pending = pending_kinds(Name),
+        _ = revert_row(Name, 'remove-class'),
+        [
+            ?_assertEqual(undefined, Gone),
+            ?_assertEqual(['remove-class'], Pending),
+            ?_assertEqual([older], live_methods(Name)),
+            ?_assertEqual([], pending_kinds(Name))
+        ]
+    end).
+
+%% A saved class that was removed, and a new one of the same name in another folder.
+replaced_class(Tmp, NameStr) ->
+    Name = list_to_binary(NameStr),
+    {ok, _} = define_project_class(Tmp, Name, <<"  older => 1\n">>),
+    _ = beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(binary_to_atom(Name, utf8)),
+    Folder = filename:join(Tmp, "elsewhere"),
+    ok = filelib:ensure_path(Folder),
+    {Name, _Path} = new_class(Folder, NameStr, <<"  newer => 1\n">>),
+    Name.
+
+pending_kinds(Name) ->
+    lists:sort([
+        beamtalk_workspace_changelog:entry_kind(E)
+     || E <- beamtalk_workspace_changelog:active_entries(),
+        beamtalk_workspace_changelog:entry_class(E) =:= Name
+    ]).
 
 queue_edit(Fun) ->
     {Pid, Ref} = spawn_monitor(Fun),
@@ -1913,9 +2282,8 @@ recover_prev_from_disk_resolves_remove_method_entry_via_entry_side(#{
 
 %% Reverting a pending "remove-class" ChangeEntry recompiles and reinstalls
 %% the whole class from its recorded `prev_source_ref`, reusing the
-%% `newClass:at:` install path (same `new-class` placeholder selector
-%% `revert_new_class_removes_the_class/1` above reaches a `'new-class'` entry
-%% with, since a `'remove-class'` entry is equally selector-less/sideless).
+%% `newClass:at:` install path. An entry of a whole class has no selector, so its
+%% kind names it.
 %% The class comes back with both its methods intact and is live (dispatch-
 %% capable) again — not just present in the ChangeLog.
 revert_remove_class_entry_reinstalls_the_class(#{tmp := Tmp, unique := U}) ->
@@ -1927,7 +2295,7 @@ revert_remove_class_entry_reinstalls_the_class(#{tmp := Tmp, unique := U}) ->
     _ = beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(ClassAtom),
     LoadedAfterRemove = beamtalk_class_registry:whereis_class(ClassAtom),
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(
-        ClassName, <<"new-class">>
+        ClassName, <<"remove-class">>
     ),
     LoadedAfterRevert = beamtalk_class_registry:whereis_class(ClassAtom),
     AfterRevertMethods =
@@ -1959,7 +2327,7 @@ revert_remove_class_entry_leaves_no_phantom_pending_entry(#{tmp := Tmp, unique :
     ClassAtom = binary_to_atom(ClassName, utf8),
     _ = beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(ClassAtom),
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(
-        ClassName, <<"new-class">>
+        ClassName, <<"remove-class">>
     ),
     ?assertMatch({ok, _}, RevertResult),
     ActiveForClass = [
@@ -1992,7 +2360,7 @@ revert_remove_class_entry_dynamic_class_has_no_source_to_reinstall_from(_Ctx) ->
     {ClassName, ClassNameBin} = define_dynamic_class("Bt3208RmDynamic"),
     _ = beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(ClassName),
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(
-        ClassNameBin, <<"new-class">>
+        ClassNameBin, <<"remove-class">>
     ),
     [
         ?_assertMatch({error, #beamtalk_error{}}, RevertResult)
@@ -2075,9 +2443,9 @@ revert_remove_class_entry_recovers_prev_source_from_disk_when_changelog_copy_mis
     ),
     PrevBodyPath = filename:join(SourcesDir, binary_to_list(PrevRef)),
     ok = file:delete(PrevBodyPath),
-    Result = beamtalk_workspace_changelog:find_revert_target(ClassName, <<"new-class">>),
+    Result = beamtalk_workspace_changelog:find_revert_target(ClassName, <<"remove-class">>),
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(
-        ClassName, <<"new-class">>
+        ClassName, <<"remove-class">>
     ),
     LoadedAfterRevert = beamtalk_class_registry:whereis_class(ClassAtom),
     [
@@ -2111,7 +2479,7 @@ revert_remove_class_entry_no_drift_reverts_as_before(#{tmp := Tmp, unique := U})
     _ = beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(ClassAtom),
     LoadedAfterRemove = beamtalk_class_registry:whereis_class(ClassAtom),
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(
-        ClassName, <<"new-class">>
+        ClassName, <<"remove-class">>
     ),
     LoadedAfterRevert = beamtalk_class_registry:whereis_class(ClassAtom),
     AfterRevertMethods =
@@ -2159,7 +2527,7 @@ revert_remove_class_entry_detects_external_drift_and_refuses_to_reinstall(#{
     ]),
     ok = file:write_file(Path, ExternalEdit),
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(
-        ClassName, <<"new-class">>
+        ClassName, <<"remove-class">>
     ),
     LoadedAfterRevert = beamtalk_class_registry:whereis_class(ClassAtom),
     OnDiskAfterRevert = file:read_file(Path),
@@ -2211,7 +2579,7 @@ revert_remove_class_entry_detects_drift_from_unflushed_patch_too(#{tmp := Tmp, u
     ClassAtom = binary_to_atom(ClassName, utf8),
     _ = beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(ClassAtom),
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(
-        ClassName, <<"new-class">>
+        ClassName, <<"remove-class">>
     ),
     LoadedAfterRevert = beamtalk_class_registry:whereis_class(ClassAtom),
     ActiveForClass = [
@@ -2246,7 +2614,7 @@ revert_remove_class_entry_detects_file_deleted_externally(#{tmp := Tmp, unique :
     %% `flushIncludingDestructive` — the removal never reached that step).
     ok = file:delete(Path),
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(
-        ClassName, <<"new-class">>
+        ClassName, <<"remove-class">>
     ),
     LoadedAfterRevert = beamtalk_class_registry:whereis_class(ClassAtom),
     ActiveForClass = [
@@ -2295,7 +2663,7 @@ revert_remove_class_entry_after_flush_is_unsupported(#{tmp := Tmp, unique := U})
     _ = beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(ClassAtom),
     {ok, _Summary} = beamtalk_workspace_flush:flush_including_destructive(),
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(
-        ClassName, <<"new-class">>
+        ClassName, <<"remove-class">>
     ),
     [
         ?_assertMatch({error, #beamtalk_error{}}, RevertResult)
