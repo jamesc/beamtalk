@@ -382,6 +382,7 @@ fn run_script(
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());
+    beamtalk_process::erl::mark_redirected_stdin(&mut cmd);
 
     for (name, binary) in beamtalk_cli::compiler_port::node_binaries(env) {
         cmd.env(name, binary);

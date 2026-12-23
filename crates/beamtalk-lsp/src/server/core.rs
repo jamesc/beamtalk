@@ -714,7 +714,7 @@ impl Backend {
     /// until its next edit.
     pub(in crate::server) async fn load_root_packages(&self, roots: &[PathBuf]) {
         let roots_owned: Vec<PathBuf> = roots.to_vec();
-        let (root_packages, qualifier_packages): (Vec<_>, Vec<_>) =
+        let (root_packages, qualifier_packages, package_roots): (Vec<_>, Vec<_>, Vec<_>) =
             tokio::task::spawn_blocking(move || {
                 // Each root's dependency checkouts too (BT-4611): a path
                 // dependency lives outside `_build/deps/<name>/`, so the path
@@ -744,16 +744,26 @@ impl Backend {
                 // unreadable manifest yields no set, so its files are not checked.
                 let qualifiers: Vec<(Utf8PathBuf, std::collections::HashSet<String>)> =
                     with_dependencies
-                        .into_iter()
+                        .iter()
                         .filter_map(|root| {
-                            let utf8_root = Utf8PathBuf::from_path_buf(root).ok()?;
+                            let utf8_root = Utf8PathBuf::from_path_buf(root.clone()).ok()?;
                             let known =
                                 beamtalk_package::manifest::package_checker_scope(Some(&utf8_root))
                                     .known_packages?;
                             Some((utf8_root, known))
                         })
                         .collect();
-                (names, qualifiers)
+                // Each of those packages, with whether all its dependencies are
+                // there to be indexed.
+                let package_roots: Vec<(Utf8PathBuf, bool)> = qualifiers
+                    .iter()
+                    .map(|(root, _)| {
+                        let all_found =
+                            beamtalk_package::dependency_classes::dependency_layout(root).all_found;
+                        (root.clone(), all_found)
+                    })
+                    .collect();
+                (names, qualifiers, package_roots)
             })
             .await
             .unwrap_or_default();
@@ -767,6 +777,7 @@ impl Backend {
         let mut svc = self.service.write_recover();
         svc.set_root_packages(root_packages);
         svc.set_root_qualifier_packages(qualifier_packages);
+        svc.set_package_roots(package_roots);
     }
 
     /// Startup source-file preload over `config.roots` and the stdlib dirs.

@@ -726,6 +726,29 @@ fn a_refused_start_does_not_repeat_arguments() {
     assert_eq!(reason, "args element 0 is not a UTF-8 string");
 }
 
+/// `cmd.exe` would cut the command line of a batch file at a line break and run
+/// the rest, so such an argument is refused. The refusal is a failed start that
+/// does not repeat the argument, and the batch file never runs (BT-7000).
+#[test]
+#[cfg(windows)]
+fn a_start_of_a_batch_file_with_a_line_break_in_an_argument_is_refused() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let script = dir.path().join("args.bat");
+    std::fs::write(
+        &script,
+        "@echo off\r\necho started>\"%~dp0started.txt\"\r\n",
+    )
+    .expect("write args.bat");
+    let script = script.to_str().expect("UTF-8 path");
+    for arg in ["a\r\necho INJECTED", "a\necho INJECTED", "a\recho INJECTED"] {
+        let mut port = PortProcess::start();
+        let (why, reason) = start_failure(&mut port, &start(1, script, &[arg], Vec::new()));
+        assert_eq!(why, atom("failed"), "{arg:?}");
+        assert_eq!(reason, "batch file arguments are invalid", "{arg:?}");
+    }
+    assert!(!dir.path().join("started.txt").exists());
+}
+
 /// The `ENOENT` of a missing `#!` interpreter is not the program's: by path,
 /// and by a name found in the `PATH` given.
 #[test]
