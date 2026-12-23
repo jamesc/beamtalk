@@ -7,7 +7,8 @@
 -moduledoc """
 The class registry model (ADR 0162, decision 2; BT-6425): a state-machine model
 of what the class registry and the class row answer while a class is defined,
-redefined, removed and killed.
+redefined, renamed, removed and sent to, and while its process, the registrar and
+its constructor owner are killed (ADR 0167 stage 2, BT-6711).
 
 It is a `proper_statem` callback module that builds every generator through
 `beamtalk_test_model` and so includes no PropEr header.
@@ -17,7 +18,7 @@ It is a `proper_statem` callback module that builds every generator through
 A map from class name to the class's own instance selectors, for every class that
 exists, plus bookkeeping the postconditions need (`kills`, `stale`, and `handles`: the
 class objects a `resolve` returned, each with the status of the pid it holds).
-The pool is small on purpose: three names (two with a backing stub module, one
+The pool is small on purpose: five names (two with a backing stub module, three
 without) and three selectors. Collisions are where the bugs are.
 
 ## Commands
@@ -33,6 +34,62 @@ without) and three selectors. Collisions are where the bugs are.
 | `lookup/1`, `responds/2`, `method_at/2` | readers that take the class **name** and resolve it themselves (`ensure_class/1`, `classCanUnderstandFromName/2`, `>>`): one command each |
 | `rename/2` | `beamtalk_object_class:rename/2`: the class at one name takes another; the old name then answers `undefined`, and a held class object follows the move (BT-6486) |
 | `resolve/1`, then `class_methods/1`, `class_local_methods/1`, `class_includes/2` | readers that take a class **object**, which stands for its name: resolve, then use, with a kill or removal allowed between the two (BT-6432) |
+| `send/3` | a message sent to the class by the normal dispatch path, `dynamic` (`beamtalk_message_dispatch:send/3`) or `static` (a compiled class-literal send: the static-call map, else `static_call_target/4`, else dynamic); BT-6441 |
+| `patch/2` | an ADR 0084 live patch: a runtime fun shadows a compiled class-side method of a backed class (`beamtalk_test_class_row:install_class_fun/3`) |
+| `row/1` | reads of the class's row, 50 in a row (`beamtalk_class_metadata:snapshot/1`), with nothing resolved or restarted: `{row, Sels, Doc}`, or `torn` when its columns do not come from one write |
+| `set_doc/1` | `beamtalk_class_registrar:set_doc/2`, an edit of the row that is not a definition |
+| `kill_registrar/0` | kills the registrar, whatever it is doing; its supervisor starts the next one |
+| `define_interrupted/3`, `rename_interrupted/3` | the write, with the registrar killed right before or right after the new row is there |
+| `construct/1`, then `read_made/1` | a constructor that makes an ETS table, sent by the normal dispatch path, so it runs in the class's constructor owner; then a read of that table |
+| `kill_owner/1` | kills the constructor owner of the class |
+
+## The registrar (ADR 0167 §1, BT-6711)
+
+Every write of a class is one request to `beamtalk_class_registrar`. The model checks:
+
+* **No torn row.** The pool's definitions say the same thing in several columns of the row
+  (selectors of both sides, fields, doc, `info/2`), and `row/1` compares them. One insert per
+  write means that no reader sees two definitions mixed.
+* **A write in flight when the registrar dies completes or answers a structured error.** A command
+  whose write answered `registrar_down` looks at whether the write has taken effect (`has_effect/1`)
+  and makes it again if not, as the registrar's module doc tells a caller to. Any other answer
+  or exit fails the case.
+* **The next registrar repairs what the last one left.** `define_interrupted/3` and
+  `rename_interrupted/3` leave a class without its monitor watch, or a rename half done. The
+  commands that follow must see the finished state, and `nothing_left/0` fails a case that leaves
+  a process, a rename record, an owner or a table behind once every class is removed. It
+  runs at the start of the **next** case, so a `left_behind` failure is about the case before
+  the one that is reported.
+
+## The constructor owner (ADR 0167 §4, BT-6711)
+
+`construct/1` answers `{made, Table, Key}` (or that the owner was killed under it), never a value made
+outside an owner. `read_made/1` must find the table with its key for as long as the class it was made
+by exists, under whatever name, **also after `kill_owner/1`**: the owner has given it the ETS heir.
+Once the class is removed the table is gone.
+
+## What is not checked, or read again (BT-6711)
+
+Races that ordinary use reaches were fixed in the runtime. Windows that need a process killed at an
+exact moment are noted at the code that steps around them (search for `BT-6711`):
+
+* a class and the registrar that crash together: until the next registrar has restarted the class,
+  a look-up finds nothing (`asked/1`);
+* a registrar killed between starting the process of a crash restart and writing its row
+  (`stop_class/1`);
+* a class that crashes while it is being removed (`after_removal/2`);
+* a held class object of a class that was renamed, has no module and crashed (`await_crash_removal/1`).
+
+Not modelled: a registrar killed after the row of a define or a removal leaves the compiler server,
+the xref index and the `ClassAdded` / `ClassRemoved` announcement untold until the write is made
+again (the module doc of `beamtalk_class_registrar`).
+
+The model catches these mutations (each run to a failing property): a new registrar that repairs
+nothing and a constructor's table without the heir (both properties, within 250 cases); two row
+inserts instead of one and a doc edit made outside the registrar (the parallel property, within some
+thousand cases). A delete of the row that ignores the owner's pid is **not** caught: no command
+removes a class on behalf of a process that lost it. `late_removal` in
+`beamtalk_class_registrar_tests` fails on it.
 
 ## Superclass edges (BT-6437)
 
@@ -44,9 +101,6 @@ step, not a snapshot (ADR 0162, BT-6426): while a parallel run is judged
 (`beamtalk_test_model:concurrent/0`) a `true` also passes when some class on the chain held
 the selector at any point of the case, and a `false` when every class on the chain lacked it
 at some point (`hist` in the state). A walk that skips an ancestor fails the exact check.
-
-| `send/3` | a message sent to the class by the normal dispatch path, `dynamic` (`beamtalk_message_dispatch:send/3`) or `static` (a compiled class-literal send: the static-call map, else `static_call_target/4`, else dynamic); BT-6441 |
-| `patch/2` | an ADR 0084 live patch: a runtime fun shadows a compiled class-side method of a backed class (`beamtalk_test_class_row:install_class_fun/3`) |
 
 ## Dispatch is a reader (BT-6441)
 
@@ -168,8 +222,18 @@ contract change: it must fail `held_object_follows_name_test_/0` and the postcon
     resolve/1,
     class_methods/1,
     class_local_methods/1,
-    class_includes/2
+    class_includes/2,
+    row/1,
+    set_doc/1,
+    kill_registrar/0,
+    define_interrupted/3,
+    rename_interrupted/3,
+    construct/1,
+    kill_owner/1,
+    read_made/1
 ]).
+%% The constructor of the stub modules, and the supervisor of the fixture's registrar.
+-export([make/0, init/1]).
 
 -define(M, beamtalk_test_model).
 -define(NAMES, ['BT0162RegA', 'BT0162RegB', 'BT0162RegC', 'BT0162RegD', 'BT0162RegE']).
@@ -185,6 +249,14 @@ contract change: it must fail `held_object_follows_name_test_/0` and the postcon
 %% selectors and a removal takes them out.
 -define(EDGES, #{'BT0162RegB' => 'BT0162RegC', 'BT0162RegC' => 'BT0162RegA'}).
 -define(FORM_KEY, {?MODULE, form}).
+%% How often one `row/1` reads the row.
+-define(ROW_READS, 50).
+%% The constructor every pool class has. It is process-bound, so it runs in the class's
+%% constructor owner (ADR 0167 §4), and makes a table of this name.
+-define(CONSTRUCTOR, 'startLink:').
+-define(MADE, bt0162_made).
+%% What the hooks in `setup/1` have seen, and the registrar kills that are armed.
+-define(EFFECTS, bt0162_effects).
 %% A static call site's key names the class's module and the compiled class function.
 -define(STATIC_NO_MODULE, bt0162_reg_none).
 %% Decision 2: at most two kills of one class per case, under the restart limit of three.
@@ -1869,12 +1941,14 @@ pull_request_enabled() -> true.
 setup(Form) ->
     ok = persistent_term:put(?FORM_KEY, Form),
     lists:foreach(
-        fun(N) -> persistent_term:put({?MODULE, gate_count, N}, counters:new(1, [])) end, ?NAMES
+        fun(N) -> persistent_term:put({?MODULE, gate_count, N}, counters:new(2, [])) end, ?NAMES
     ),
     beamtalk_test_boot:registry(),
+    ?EFFECTS = ets:new(?EFFECTS, [named_table, public, set]),
+    StopOwners = beamtalk_test_boot:constructor_owners(),
     Sup = beamtalk_test_boot:ensure_server(beamtalk_class_sup),
     Mon = beamtalk_test_boot:ensure_server(beamtalk_class_monitor),
-    Registrar = beamtalk_test_boot:ensure_server(beamtalk_class_registrar),
+    Registrar = supervise_registrar(),
     maps:foreach(
         fun(Name, Mod) ->
             stub_module(Name, Mod)
@@ -1894,14 +1968,76 @@ setup(Form) ->
     end),
     ok = meck:expect(beamtalk_class_publish, publish_class, fun(Mode, View, Meta, C, X) ->
         ok = take_park(publish_class, maps:get(name, View)),
-        meck:passthrough([Mode, View, Meta, C, X])
+        Write = write_of(View),
+        ok = take_registrar_kill(Write, before_row),
+        ok = meck:passthrough([Mode, View, Meta, C, X]),
+        ok = note_effect(Write),
+        take_registrar_kill(Write, after_row)
+    end),
+    ok = meck:expect(beamtalk_class_publish, publish_reflection, fun(View) ->
+        ok = meck:passthrough([View]),
+        note_effect({doc, maps:get(doc, View)})
     end),
     %% A static send installs a call target only once the runtime is ready (BT-3676); a node
     %% that has not started the runtime is not, so the fixture marks it and puts it back.
     Ready = beamtalk_class_shadow_flags:is_ready(),
     ok = beamtalk_class_shadow_flags:mark_ready(),
     reset(),
-    #{sup => Sup, mon => Mon, registrar => Registrar, ready => Ready}.
+    #{
+        sup => Sup,
+        mon => Mon,
+        registrar => Registrar,
+        ready => Ready,
+        stop_owners => StopOwners
+    }.
+
+%% The registrar runs under a supervisor of the fixture's own, which restarts it however often
+%% it is killed: `beamtalk_runtime_sup` allows five restarts in ten seconds, and would take the
+%% runtime down with it. As in a running system, `beamtalk_runtime_sup` is a registered name
+%% while the registrar is missing, so a request made then is refused, and is not run by its
+%% caller beside the next registrar.
+supervise_registrar() ->
+    Was =
+        case {whereis(beamtalk_runtime_sup), whereis(beamtalk_class_registrar)} of
+            {undefined, undefined} ->
+                none;
+            {undefined, Bare} ->
+                ok = beamtalk_test_proc:stop(Bare),
+                bare;
+            {_Runtime, _} ->
+                ok = supervisor:terminate_child(beamtalk_runtime_sup, beamtalk_class_registrar),
+                child
+        end,
+    {ok, Sup} =
+        case Was of
+            child -> supervisor:start_link(?MODULE, registrar);
+            _ -> supervisor:start_link({local, beamtalk_runtime_sup}, ?MODULE, registrar)
+        end,
+    ok = persistent_term:put({?MODULE, registrar_supervisor}, Sup),
+    {Was, Sup}.
+
+init(registrar) ->
+    {ok,
+        {#{strategy => one_for_one, intensity => 1000000, period => 1}, [
+            #{
+                id => beamtalk_class_registrar,
+                start => {beamtalk_class_registrar, start_link, []}
+            }
+        ]}}.
+
+%% The registrar that was there before is there again.
+release_registrar({Was, Sup}) ->
+    ok = beamtalk_test_proc:stop(Sup),
+    case Was of
+        none ->
+            ok;
+        bare ->
+            _ = beamtalk_test_boot:ensure_server(beamtalk_class_registrar, [], #{unlink => true}),
+            ok;
+        child ->
+            {ok, _} = supervisor:restart_child(beamtalk_runtime_sup, beamtalk_class_registrar),
+            ok
+    end.
 
 %% A backed class's module: its meta, and a compiled `class_<sel>/1` per selector.
 stub_module(Name, Mod) ->
@@ -1911,12 +2047,17 @@ stub_module(Name, Mod) ->
         superclass => maps:get(Name, ?EDGES, nil),
         fields => [],
         method_info => maps:from_list([{S, #{arity => 0}} || S <- Sels]),
-        class_method_info => maps:from_list([{S, #{arity => 0}} || S <- Sels]),
-        process_bound_class_selectors => [new, spawn]
+        class_method_info => maps:from_list([
+            {?CONSTRUCTOR, #{arity => 1}} | [{S, #{arity => 0}} || S <- Sels]
+        ]),
+        process_bound_class_selectors => [new, spawn, ?CONSTRUCTOR]
     },
     Source = [
         io_lib:format("-module(~p).~n-export(['__beamtalk_meta'/0~s]).~n", [
             Mod, [io_lib:format(", 'class_~s'/1", [S]) || S <- Sels]
+        ]),
+        io_lib:format("-export(['class_~s'/2]).~n'class_~s'(_ClassSelf, _) -> ~p:make().~n", [
+            ?CONSTRUCTOR, ?CONSTRUCTOR, ?MODULE
         ]),
         io_lib:format("'__beamtalk_meta'() -> ~0p.~n", [Meta]),
         [
@@ -1927,7 +2068,9 @@ stub_module(Name, Mod) ->
     ok = beamtalk_test_module:load(Mod, Source).
 
 %% Teardown order (decision 2): unwatch, deliberate stop, sync on the monitor, unload.
-teardown(#{sup := Sup, mon := Mon, registrar := Registrar, ready := Ready}) ->
+teardown(#{
+    sup := Sup, mon := Mon, registrar := Registrar, ready := Ready, stop_owners := StopOwners
+}) ->
     reset(),
     case Ready of
         true -> ok;
@@ -1935,9 +2078,11 @@ teardown(#{sup := Sup, mon := Mon, registrar := Registrar, ready := Ready}) ->
     end,
     ok = meck:unload(beamtalk_class_publish),
     maps:foreach(fun(_, Mod) -> beamtalk_test_module:unload(Mod) end, ?MODS),
-    beamtalk_test_boot:stop_server(Registrar),
+    ok = release_registrar(Registrar),
     beamtalk_test_boot:stop_server(Mon),
     beamtalk_test_boot:stop_server(Sup),
+    ok = StopOwners(),
+    true = ets:delete(?EFFECTS),
     persistent_term:erase(?FORM_KEY),
     ok.
 
@@ -1951,10 +2096,31 @@ form() -> persistent_term:get(?FORM_KEY, settled).
 reset() ->
     %% A case killed at its deadline (BT-6489) may have left a `define_killed` armed.
     lists:foreach(fun disarm_kills/1, ?NAMES),
+    true = ets:delete_all_objects(?EFFECTS),
+    ok = await_registrar(),
     lists:foreach(fun reset_class/1, ?NAMES),
     beamtalk_test_wait:sync(beamtalk_class_monitor),
     lists:foreach(fun reset_class/1, ?NAMES),
-    ok.
+    nothing_left().
+
+%% With every class of the pool gone, so is what they left behind: a constructor owner, a table
+%% one of its constructors made, the mark of a rename, or a process that holds a name.
+nothing_left() ->
+    Left = fun() ->
+        #{
+            owners => [N || N <- ?NAMES, beamtalk_constructor_owner:owners(N) =/= []],
+            tables => [T || T <- ets:all(), ets:info(T, name) =:= ?MADE],
+            renames => beamtalk_class_registry:unfinished_renames(),
+            processes => [N || N <- ?NAMES, beamtalk_class_registry:whereis_class(N) =/= undefined]
+        }
+    end,
+    None = #{owners => [], tables => [], renames => [], processes => []},
+    try
+        %% A class that crashed for good tells its owner to stop and does not wait for it.
+        beamtalk_test_wait:until(fun() -> Left() =:= None end)
+    catch
+        error:{wait_timeout, _} -> erlang:error({left_behind, Left()})
+    end.
 
 reset_class(Name) ->
     reset_class(Name, 20).
@@ -2022,19 +2188,28 @@ initial_state() ->
         down => #{},
         hist => #{},
         renames => #{},
-        patched => #{}
+        patched => #{},
+        docs => #{},
+        made => []
     }.
 
-command(#{handles := Handles}) ->
+command(S = #{handles := Handles, made := Made}) ->
+    There = there(S),
     Readers = [
-        {3, ?M:call(?MODULE, lookup, [name()])},
-        {2, ?M:call(?MODULE, responds, [name(), sel()])},
-        {2, ?M:call(?MODULE, method_at, [name(), sel()])},
-        {2, ?M:call(?MODULE, resolve, [name()])},
-        {2, ?M:call(?MODULE, recover, [name()])},
-        {3, ?M:call(?MODULE, send, [name(), sel(), via()])},
-        {2, ?M:call(?MODULE, patch, [name(), sel()])}
+        {3, ?M:call(?MODULE, lookup, [There])},
+        {2, ?M:call(?MODULE, responds, [There, sel()])},
+        {2, ?M:call(?MODULE, method_at, [There, sel()])},
+        {3, ?M:call(?MODULE, resolve, [There])},
+        {2, ?M:call(?MODULE, recover, [There])},
+        {3, ?M:call(?MODULE, send, [There, sel(), via()])},
+        {2, ?M:call(?MODULE, patch, [There, sel()])},
+        {3, ?M:call(?MODULE, row, [There])}
     ],
+    MadeReaders =
+        case Made of
+            [] -> [];
+            _ -> [{6, ?M:call(?MODULE, read_made, [?M:elements([T || {T, _} <- Made])])}]
+        end,
     HeldReaders =
         case Handles of
             [] ->
@@ -2042,22 +2217,48 @@ command(#{handles := Handles}) ->
             _ ->
                 H = ?M:elements([Handle || {Handle, _, _} <- Handles]),
                 [
-                    {2, ?M:call(?MODULE, class_methods, [H])},
-                    {2, ?M:call(?MODULE, class_local_methods, [H])},
-                    {2, ?M:call(?MODULE, class_includes, [H, sel()])}
+                    {3, ?M:call(?MODULE, class_methods, [H])},
+                    {3, ?M:call(?MODULE, class_local_methods, [H])},
+                    {3, ?M:call(?MODULE, class_includes, [H, sel()])}
                 ]
         end,
+    %% Only what the precondition allows: drawn from any two names, one rename in a hundred
+    %% cases would pass it.
+    Renames = [
+        Command
+     || O <- ?FREE,
+        N <- ?FREE,
+        precondition(S, {call, ?MODULE, rename, [O, N]}),
+        Command <- [
+            {3, ?M:call(?MODULE, rename, [O, N])},
+            {3, ?M:call(?MODULE, rename_interrupted, [O, N, point()])}
+        ]
+    ],
     ?M:frequency(
         [
             {4, ?M:call(?MODULE, define, [name(), sels()])},
             {2, ?M:call(?MODULE, define_killed, [name(), sels()])},
-            {2, ?M:call(?MODULE, redefine, [name(), sels()])},
-            {2, ?M:call(?MODULE, rename, [free_name(), free_name()])},
-            {2, ?M:call(?MODULE, remove, [name()])},
-            {2, ?M:call(?MODULE, kill, [name()])},
-            {1, ?M:call(?MODULE, exhaust, [name()])}
-        ] ++ Readers ++ HeldReaders
+            {2, ?M:call(?MODULE, define_interrupted, [name(), sels(), point()])},
+            {2, ?M:call(?MODULE, redefine, [There, sels()])},
+            {2, ?M:call(?MODULE, remove, [There])},
+            {2, ?M:call(?MODULE, kill, [There])},
+            {1, ?M:call(?MODULE, exhaust, [There])},
+            {1, ?M:call(?MODULE, set_doc, [There])},
+            {1, ?M:call(?MODULE, kill_registrar, [])},
+            {3, ?M:call(?MODULE, construct, [There])},
+            {1, ?M:call(?MODULE, kill_owner, [There])}
+        ] ++ Renames ++ Readers ++ HeldReaders ++ MadeReaders
     ).
+
+%% A name to use, more often than not one that has a class.
+there(#{classes := C}) ->
+    case maps:keys(C) of
+        [] -> name();
+        Names -> ?M:frequency([{2, ?M:elements(Names)}, {1, name()}])
+    end.
+
+%% Where the registrar is killed: right before the write of the row, or right after it.
+point() -> ?M:elements([before_row, after_row]).
 
 precondition(#{kills := Kills}, {call, _, F, [N | _]}) when F =:= kill; F =:= define_killed ->
     maps:get(N, Kills, 0) < ?MAX_KILLS;
@@ -2068,6 +2269,10 @@ precondition(#{classes := C, kills := Kills, down := Down}, {call, _, exhaust, [
         not maps:is_key(N, Down);
 %% A rename of a class that has been killed would meet its restart: only a class and a target
 %% that have used no budget, and are not the same name.
+precondition(S, {call, M, rename_interrupted, [O, N, _Point]}) ->
+    precondition(S, {call, M, rename, [O, N]});
+precondition(#{made := Made}, {call, _, read_made, [T]}) ->
+    lists:keymember(T, 1, Made);
 precondition(#{classes := C, kills := Kills}, {call, _, rename, [O, N]}) ->
     O =/= N andalso maps:is_key(O, C) andalso not maps:is_key(N, C) andalso
         maps:get(O, Kills, 0) =:= 0 andalso maps:get(N, Kills, 0) =:= 0;
@@ -2079,7 +2284,94 @@ precondition(_, _) ->
     true.
 
 next_state(S, R, Call) ->
-    note_history(S, next_state_live(S, R, Call)).
+    Step = effect_of(S, Call),
+    note_history(S, note_made(S, Step, note_docs(S, Step, next_state_live(S, R, Step)))).
+
+%% What an interrupted write does. The row is one insert, so a definition whose registrar is
+%% killed before it has done nothing, and one whose registrar is killed after it is a
+%% definition. A rename that has begun is finished by the next registrar.
+effect_of(#{down := Down}, {call, M, define_interrupted, [N, Sels, Point]}) ->
+    case Point of
+        after_row when not is_map_key(N, Down) -> {call, M, define, [N, Sels]};
+        _ -> {call, M, no_effect, []}
+    end;
+effect_of(_S, {call, M, rename_interrupted, [O, N, _Point]}) ->
+    {call, M, rename, [O, N]};
+effect_of(_S, Call) ->
+    Call.
+
+%% The class doc: the one of the last definition, or the last edit. It is in the class's row
+%% beside the selectors, so the two are read together (`row/1`).
+note_docs(Old, Step, S = #{docs := Docs, classes := C, down := Down}) ->
+    New =
+        case Step of
+            {call, _, define, [N, Sels]} ->
+                Docs#{N => {defined, Sels}};
+            {call, _, Redefine, [N, Sels]} when
+                Redefine =:= redefine orelse Redefine =:= define_killed,
+                is_map_key(N, C),
+                not is_map_key(N, Down)
+            ->
+                case is_there(Old, N) of
+                    true -> Docs#{N => {defined, Sels}};
+                    false -> Docs#{N => none}
+                end;
+            {call, _, set_doc, [N]} when is_map_key(N, C) ->
+                Docs#{N => edited};
+            %% A restart reads the module, which has none of a definition's own facts.
+            {call, _, Kill, [N]} when
+                Kill =:= kill orelse Kill =:= exhaust, not is_map_key(N, Down)
+            ->
+                Docs#{N => none};
+            {call, _, rename, [O, N]} when is_map_key(N, C), is_map_key(O, Docs) ->
+                case moves(Old, O, N) of
+                    true -> Docs#{N => maps:get(O, Docs)};
+                    false -> Docs
+                end;
+            _ ->
+                Docs
+        end,
+    S#{docs := maps:with(maps:keys(C), New)}.
+
+%% The tables the constructors of each class made: `{Made, Class}`, `gone` once the class was
+%% removed, and `going` once it crashed for good, because its owner is then told to stop and
+%% not waited for. Neither a kill of the owner nor a crash of the class takes them.
+note_made(Old, Step, S = #{made := Made}) ->
+    Relabel = fun(From, To) ->
+        S#{
+            made := [
+                {T,
+                    case N of
+                        From -> To;
+                        _ -> N
+                    end}
+             || {T, N} <- Made
+            ]
+        }
+    end,
+    case Step of
+        {call, _, remove, [N]} ->
+            Relabel(N, gone);
+        {call, _, kill, [N]} ->
+            case is_there(S, N) of
+                true -> S;
+                false -> Relabel(N, going)
+            end;
+        {call, _, rename, [O, N]} ->
+            case moves(Old, O, N) of
+                true -> Relabel(O, N);
+                false -> S
+            end;
+        _ ->
+            S
+    end.
+
+is_there(#{classes := C}, N) -> is_map_key(N, C).
+
+%% Whether a rename of `O` to `N` takes effect. Not in a parallel run where the class or the
+%% target is not as it was generated.
+moves(#{classes := C, down := Down}, O, N) ->
+    is_map_key(O, C) andalso not is_map_key(N, C) andalso not is_map_key(O, Down).
 
 %% What each class has held so far in the case (`hist`), absent as `[]`: a read that
 %% spans several classes may answer from different instants, so the parallel form checks
@@ -2129,9 +2421,8 @@ next_state_up(
         patched := maps:remove(N, P),
         renames := maps:remove(N, Rn)
     };
-next_state_up(S = #{classes := C, down := Down, renames := Rn}, _R, {call, _, rename, [O, N]}) ->
-    %% Not in a parallel run where the class or the target is not as it was generated.
-    case maps:is_key(O, C) andalso not maps:is_key(N, C) andalso not maps:is_key(O, Down) of
+next_state_up(S = #{classes := C, renames := Rn}, _R, {call, _, rename, [O, N]}) ->
+    case moves(S, O, N) of
         true ->
             %% The registrar's order: the new name registers (dropping the record that
             %% leaves it), then the records that lead to the old name move on, and the
@@ -2168,6 +2459,10 @@ next_state_up(S = #{classes := C, stale := St, patched := P}, _R, {call, _, rede
         _ ->
             S
     end;
+%% The patch is not among the methods that the registrar keeps with the row
+%% (`beamtalk_test_class_row:install_class_fun/3`), and an edit writes the row with those.
+next_state_up(S = #{patched := P}, _R, {call, _, set_doc, [N]}) ->
+    S#{patched := maps:remove(N, P)};
 next_state_up(S = #{classes := C, patched := P}, _R, {call, _, patch, [N, Sel]}) ->
     case patchable(S, N, Sel) of
         true -> S#{patched := P#{N => lists:usort([Sel | maps:get(N, P, [])])}};
@@ -2241,6 +2536,11 @@ next_state_up(S = #{classes := C, handles := Hs}, R, {call, _, resolve, [N]}) ->
         #{N := _} -> S#{handles := [{R, N, live} | Hs]};
         _ -> S
     end;
+next_state_up(S = #{made := Made}, R, {call, _, construct, [N]}) ->
+    case is_map_key(N, live(S)) of
+        true -> S#{made := [{R, N} | Made]};
+        false -> S
+    end;
 next_state_up(S, _R, _Call) ->
     S.
 
@@ -2253,10 +2553,48 @@ postcondition(#{classes := C}, {call, _, redefine, [N, _]}, R) ->
         #{N := _} -> R =:= ok;
         _ -> R =:= not_found
     end;
-postcondition(#{classes := C, down := Down}, {call, _, rename, [O, N]}, R) ->
-    case maps:is_key(O, C) andalso not maps:is_key(N, C) andalso not maps:is_key(O, Down) of
+postcondition(S, {call, _, rename, [O, N]}, R) ->
+    case moves(S, O, N) of
         true -> R =:= ok;
         false -> R =:= not_renamed
+    end;
+%% A write that was running when the registrar died answers a structured error, whether or not
+%% it took effect.
+postcondition(S, {call, _, rename_interrupted, [O, N, _Point]}, R) ->
+    case moves(S, O, N) of
+        true -> R =:= registrar_down;
+        false -> R =:= not_renamed
+    end;
+postcondition(#{down := Down}, {call, _, define_interrupted, [N, _, _]}, R) ->
+    case Down of
+        #{N := _} -> R =:= skipped;
+        _ -> R =:= registrar_down
+    end;
+postcondition(_S, {call, _, kill_registrar, []}, R) ->
+    R =:= ok;
+postcondition(#{classes := C, stale := St}, {call, _, set_doc, [N]}, R) ->
+    case C of
+        #{N := _} -> R =:= ok;
+        %% The row of a class that crashed for good, until it is removed (the nightly form).
+        _ when is_map_key(N, St) -> R =:= ok orelse R =:= not_found;
+        _ -> R =:= not_found
+    end;
+postcondition(S, {call, _, row, [N]}, R) ->
+    row_is(S, N, R);
+postcondition(S, {call, _, construct, [N]}, R) ->
+    case view(S) of
+        #{N := down} -> R =:= down;
+        #{N := _} -> is_made(R) orelse (R =:= owner_killed andalso ?M:concurrent());
+        _ -> R =:= class_not_found
+    end;
+postcondition(_S, {call, _, kill_owner, _}, R) ->
+    R =:= ok;
+postcondition(#{made := Made}, {call, _, read_made, [T]}, R) ->
+    case lists:keyfind(T, 1, Made) of
+        _ when R =:= unresolved -> not is_made(T);
+        {_, gone} -> R =:= gone;
+        {_, going} -> R =:= gone orelse R =:= kept;
+        {_, _Class} -> R =:= kept
     end;
 postcondition(_S, {call, _, remove, _}, R) ->
     R =:= ok;
@@ -2310,6 +2648,24 @@ postcondition(S, {call, _, class_local_methods, [H]}, R) ->
     held(S, H, fun(Sels) -> {ok, Sels} end, R, row);
 postcondition(S, {call, _, class_includes, [H, Sel]}, R) ->
     held(S, H, fun(Sels) -> {ok, lists:member(Sel, Sels)} end, R, row).
+
+%% One read of the row: the selectors and the doc of one definition, or of the edit after it
+%% (`row/1` answers `torn` for a row whose own facts disagree). In the nightly form the killed
+%% incarnation's row may still be there, with the doc it had.
+row_is(#{classes := C, docs := Docs, stale := St}, N, R) ->
+    Now =
+        case C of
+            #{N := Sels} -> {row, Sels, maps:get(N, Docs)};
+            _ -> not_found
+        end,
+    R =:= Now orelse
+        case {St, R} of
+            {#{N := Killed}, {row, Seen, _Doc}} -> lists:member(Seen, Killed);
+            _ -> false
+        end.
+
+is_made({made, _Table, _Key}) -> true;
+is_made(_) -> false.
 
 %% The classes that have a process. A class that is down is in `classes` but has none: the
 %% name resolvers (`lookup/1`, `resolve/1`) answer `undefined` for it.
@@ -2609,14 +2965,25 @@ info(Name, Sels) ->
         %% selector set they were defined with, so a replaced one is told apart. A backed
         %% class takes its class-side methods from its module's meta, which wins.
         class_methods => maps:from_list([
-            {S, #{block => class_fun(Name, Sels), arity => 1}}
-         || S <- Sels, not backed(Name)
-        ])
+            {S, #{block => Block, arity => Arity}}
+         || {S, Block, Arity} <- [
+                {?CONSTRUCTOR, fun(_ClassSelf, _) -> make() end, 2}
+                | [{S, class_fun(Name, Sels), 1} || S <- Sels]
+            ],
+            not backed(Name)
+        ]),
+        %% The same definition once more, in other columns of the row (`row/1`). The number
+        %% tells one write from another (`write_of/1`).
+        fields => Sels,
+        doc => doc(lists:join($,, [atom_to_binary(S) || S <- Sels]))
     },
     case maps:find(Name, ?MODS) of
         {ok, Mod} -> Base#{module => Mod};
         error -> Base
     end.
+
+doc(Text) ->
+    iolist_to_binary([Text, $#, beamtalk_test_unique:id()]).
 
 class_fun(Name, Sels) ->
     fun(_ClassSelf) -> {ran, fun_, fun_tag(Name), Sels} end.
@@ -2678,8 +3045,8 @@ class_fun(Name, Sels) ->
 %% answers `{error, killed}`) and `ensure_available/1` (`{error, killed}` from
 %% `recover_class/1`) answer `class_not_found`, though the class still exists. Only kills that
 %% land back to back inside a restart reach it; ordinary use does not, and one `kill` during a
-%% send is still overlapped (BT-6472). Lock `exhaust_send`: `send` and `exhaust`, on the
-%% receiver's name.
+%% send is still overlapped (BT-6472). Lock `exhaust_send`: `send`, `construct`,
+%% `row` and `exhaust`, on the receiver's name.
 -define(LOCK_ORDER, [patch_write, define_down, remove_down, rename_kill, exhaust_send]).
 
 excluding(Name, Locks, Fun) ->
@@ -2704,8 +3071,24 @@ exclusive(Name, Fun) ->
         Fun()
     end).
 
+%% The commands that are running on the name, and the kills of it that have finished.
 gate_count(Name) ->
     persistent_term:get({?MODULE, gate_count, Name}).
+
+kills_done(Name) ->
+    counters:get(gate_count(Name), 2).
+
+%% EXCLUDED, kill-timing (BT-6505): a send that meets two crashes of its class. A send makes
+%% itself again once and then answers a typed error (`docs/development/testing-strategy.md`,
+%% the class registry contract), here `class_not_found`, though the class still exists. So that
+%% answer is asked again when two kills of the class have finished during the send, and only then.
+unless_killed_twice(Name, Send) ->
+    Before = kills_done(Name),
+    Answer = Send(),
+    case Answer =:= class_not_found andalso kills_done(Name) - Before >= 2 of
+        true -> unless_killed_twice(Name, Send);
+        false -> Answer
+    end.
 
 locked(Name, Locks, Fun) ->
     Ordered = [L || L <- ?LOCK_ORDER, lists:member(L, Locks)],
@@ -2764,12 +3147,189 @@ harness_lock_waiter_is_queued_test() ->
 
 %% What the class builder and a module's load do.
 define(Name, Sels) ->
+    excluding(Name, [patch_write, define_down], fun() -> define_class(Name, info(Name, Sels)) end).
+
+define_class(Name, Info) ->
+    case write(doc_of(Info), fun() -> beamtalk_class_registrar:register(Name, Info) end) of
+        {ok, _Pid} -> ok;
+        took_effect -> ok;
+        Other -> {register, Other}
+    end.
+
+doc_of(#{doc := Doc}) -> {doc, Doc}.
+
+%%% ---------------------------------------------------------------------------
+%%% A registrar that is killed
+%%%
+%%% A write that was waiting for the registrar, or running in it, answers
+%%% `{error, {registrar_down, _}}` and may have taken effect. The commands ask the hooks in
+%%% `setup/1` whether it did. If so the write is done, and what the next commands see is what
+%%% the interrupted write and the next registrar have left. If not, it is made again, which is
+%%% then the first time: a write that took effect twice would not be one step.
+%%% ---------------------------------------------------------------------------
+
+write(Write, Make) ->
+    write(Write, Make, 100).
+
+write(Write, Make, Left) when Left > 0 ->
+    Answer = Make(),
+    case is_registrar_down(Answer) of
+        false ->
+            Answer;
+        true ->
+            ok = await_registrar(),
+            case has_effect(Write) of
+                true -> took_effect;
+                false -> write(Write, Make, Left - 1)
+            end
+    end.
+
+%% NOT FIXED, kill-timing (BT-6711): a class and the registrar that crash together. The class is
+%% restarted by a request to the registrar, so a read that needs the class meanwhile answers
+%% as if there were no such class. The next registrar has the class restarted, and a read made
+%% then finds it. The same goes for a registrar that dies in the middle of a rename: until the
+%% next one has finished it, the class answers to neither name. So a read that found nothing,
+%% and that met either of the two, is made again. Any other answer is judged as it is, and so
+%% is every read of the row alone (`row/1`).
+asked(Read) ->
+    asked(Read, 100).
+
+asked(Read, Left) when Left > 0 ->
+    Before = registrar_state(),
+    Answer = Read(),
+    case found_nothing(Answer) andalso not is_steady(Before, registrar_state()) of
+        true ->
+            ok = await_registrar(),
+            asked(Read, Left - 1);
+        false ->
+            Answer
+    end.
+
+registrar_state() ->
+    {whereis(beamtalk_class_registrar), beamtalk_class_registry:unfinished_renames()}.
+
+is_steady({Registrar, []}, {Registrar, []}) -> is_pid(Registrar);
+is_steady(_Before, _After) -> false.
+
+found_nothing(Answer) ->
+    lists:member(Answer, [
+        undefined,
+        not_found,
+        class_not_found,
+        not_registered,
+        does_not_understand,
+        false,
+        registrar_down,
+        {recover, {error, unregistered_alive}},
+        {ok, false},
+        {ok, []}
+    ]).
+
+is_registrar_down({error, {registrar_down, _}}) -> true;
+is_registrar_down({error, {class_unavailable, _, Why}}) -> is_registrar_down({error, Why});
+%% A class whose rename a killed registrar left: the next one gives it a name again.
+is_registrar_down({error, unregistered_alive}) -> true;
+is_registrar_down(_) -> false.
+
+%% The write that publishes `View`: the rename that is running, or the definition with its doc.
+write_of(#{name := New, doc := Doc}) ->
+    Olds = [
+        Old
+     || Old <- ?FREE,
+        lists:member(New, ?FREE),
+        Old =/= New,
+        beamtalk_class_registry:rename_in_flight(Old) orelse
+            lists:keymember(Old, 1, beamtalk_class_registry:unfinished_renames())
+    ],
+    case Olds of
+        [Old] -> {rename, Old, New};
+        [] -> {doc, Doc}
+    end.
+
+note_effect(Write) ->
+    true = ets:insert(?EFFECTS, {Write, done}),
+    ok.
+
+has_effect(Write) -> ets:member(?EFFECTS, Write).
+
+arm_registrar_kill(Write, Point) ->
+    true = ets:insert(?EFFECTS, {{kill, Write, Point}, armed}),
+    ok.
+
+disarm_registrar_kill(Write, Point) ->
+    true = ets:delete(?EFFECTS, {kill, Write, Point}),
+    ok.
+
+%% Runs in the registrar, and kills it.
+take_registrar_kill(Write, Point) ->
+    case ets:take(?EFFECTS, {kill, Write, Point}) of
+        [] -> ok;
+        [_] -> exit(self(), kill)
+    end.
+
+%% The registrar answers again. Its supervisor is asked first: it has then handled the death.
+await_registrar() ->
+    case beamtalk_class_registrar:sync(1000) of
+        ok ->
+            ok;
+        {error, _} ->
+            _ = supervisor:which_children(registrar_supervisor()),
+            beamtalk_test_wait:until(fun() -> beamtalk_class_registrar:sync(1000) =:= ok end)
+    end.
+
+registrar_supervisor() -> persistent_term:get({?MODULE, registrar_supervisor}).
+
+kill_registrar() ->
+    case whereis(beamtalk_class_registrar) of
+        Pid when is_pid(Pid) -> ok = beamtalk_test_proc:kill_and_wait(Pid);
+        undefined -> ok
+    end,
+    await_registrar().
+
+%% A definition whose registrar is killed right before, or right after, it writes the row. A
+%% class that is down is skipped, as by `define_killed/2`: the restart history that the
+%% definition clears after the row would stay.
+define_interrupted(Name, Sels, Point) ->
     excluding(Name, [patch_write, define_down], fun() ->
-        case beamtalk_class_registrar:register(Name, info(Name, Sels)) of
-            {ok, _Pid} -> ok;
-            Other -> {register, Other}
+        Info = info(Name, Sels),
+        case is_down(Name) of
+            true ->
+                skipped;
+            false ->
+                interrupted(doc_of(Info), Point, fun() ->
+                    beamtalk_class_registrar:register(Name, Info)
+                end)
         end
     end).
+
+%% The registrar can be killed by another command first, so the write is made until it has been
+%% killed at `Point`.
+interrupted(Write, Point, Make) ->
+    ok = arm_registrar_kill(Write, Point),
+    interrupted(Write, Point, Make, 100).
+
+interrupted(Write, Point, Make, Left) when Left > 0 ->
+    Answer = Make(),
+    IsArmed = ets:member(?EFFECTS, {kill, Write, Point}),
+    case is_registrar_down(Answer) of
+        true when IsArmed ->
+            %% Another command killed the registrar first. When the row is there all the same (the
+            %% next registrar finishes a rename), the write was interrupted after it.
+            ok = await_registrar(),
+            case has_effect(Write) of
+                true ->
+                    ok = disarm_registrar_kill(Write, Point),
+                    registrar_down;
+                false ->
+                    interrupted(Write, Point, Make, Left - 1)
+            end;
+        true ->
+            ok = await_registrar(),
+            registrar_down;
+        false ->
+            ok = disarm_registrar_kill(Write, Point),
+            Answer
+    end.
 
 %% `define_killed`: a define whose class process is killed after the row is published and
 %% before the define has answered (the hook in `setup/1`). The definition is complete, so the
@@ -2790,9 +3350,13 @@ define_killed_armed(Name, Sels) ->
     quiesce(Name),
     IsThere = beamtalk_class_registry:whereis_class(Name) =/= undefined,
     IsThere orelse arm_kill(Name),
-    try beamtalk_class_registrar:register(Name, info(Name, Sels)) of
+    Info = info(Name, Sels),
+    try write(doc_of(Info), fun() -> beamtalk_class_registrar:register(Name, Info) end) of
         {ok, _Pid} when IsThere -> ok;
         {ok, Pid} -> killed(Name, Pid);
+        took_effect when IsThere -> ok;
+        %% Another command killed the registrar between the row and the hook that kills the class.
+        took_effect -> kill_class(Name);
         Other -> {register, Other}
     after
         disarm_kills(Name)
@@ -2865,8 +3429,10 @@ redefine(Name, Sels) ->
     excluding(Name, [patch_write], fun() -> redefine_class(Name, Sels) end).
 
 redefine_class(Name, Sels) ->
-    case update(Name, info(Name, Sels)) of
+    Info = info(Name, Sels),
+    case write(doc_of(Info), fun() -> update(Name, Info) end) of
         {ok, _} -> ok;
+        took_effect -> ok;
         not_found -> not_found;
         down -> down;
         Other -> {update_class, Other}
@@ -2882,7 +3448,9 @@ redefine_class(Name, Sels) ->
 %% This is a contract gap, not a runtime bug (decision 6): the function's own
 %% documentation lists this answer.
 update(Name, Info) ->
-    unavailable(Name, beamtalk_object_class:update_class(Name, maps:remove(module, Info))).
+    after_removal(Name, fun() ->
+        unavailable(Name, beamtalk_object_class:update_class(Name, maps:remove(module, Info)))
+    end).
 
 %% The answer of a by-name write (`update_class/2`, `rename/2`) for a class that is not there.
 unavailable(Name, Answer) ->
@@ -2908,21 +3476,47 @@ unavailable(Name, Answer) ->
 %% names are shared for the command, so an armed `define_killed` waits for it. An answer that
 %% says the rename found no class, or no free target, has had no effect.
 rename(Old, New) ->
+    renaming(Old, New, fun() -> rename_class(Old, New) end).
+
+renaming(Old, New, Fun) ->
     [Low, High] = lists:sort([Old, New]),
     shared(Old, fun() ->
         shared(New, fun() ->
-            locked(Low, [rename_kill], fun() ->
-                locked(High, [rename_kill], fun() -> rename_class(Old, New) end)
-            end)
+            locked(Low, [rename_kill], fun() -> locked(High, [rename_kill], Fun) end)
         end)
     end).
 
 rename_class(Old, New) ->
-    case beamtalk_object_class:rename(Old, New) of
+    ok = forget_effect({rename, Old, New}),
+    rename_answer(
+        Old, New, write({rename, Old, New}, fun() -> beamtalk_object_class:rename(Old, New) end)
+    ).
+
+rename_answer(Old, New, Answer) ->
+    case Answer of
         {ok, _Pid} -> ok;
+        took_effect -> ok;
+        registrar_down -> registrar_down;
         {error, {already_registered, New}} -> not_renamed;
         Other -> rename_answer(unavailable(Old, Other))
     end.
+
+%% A rename whose registrar is killed right before, or right after, it writes the new row.
+rename_interrupted(Old, New, Point) ->
+    renaming(Old, New, fun() ->
+        ok = forget_effect({rename, Old, New}),
+        rename_answer(
+            Old,
+            New,
+            interrupted({rename, Old, New}, Point, fun() ->
+                beamtalk_object_class:rename(Old, New)
+            end)
+        )
+    end).
+
+forget_effect(Write) ->
+    true = ets:delete(?EFFECTS, Write),
+    ok.
 
 %% An answer that says the rename found no class has had no effect; a class that is down
 %% likewise (`rename/2` restarts nothing past the limit).
@@ -2942,27 +3536,59 @@ remove_class(Name) ->
     ok = beamtalk_class_removal:mark(Name),
     try
         ok = beamtalk_class_monitor:unwatch(Name),
-        case beamtalk_class_registry:whereis_class(Name) of
-            Pid when is_pid(Pid) ->
-                beamtalk_behaviour_intrinsics:stop_class_gen_server(Name, Pid);
-            undefined ->
-                %% A restart can register the name between the look-up and the teardown:
-                %% stop the replacement, as the runtime's own removal does.
-                case
-                    beamtalk_object_class_teardown:remove_dead_class_registration(
-                        Name, maps:get(Name, ?MODS, undefined)
-                    )
-                of
-                    {alive, Revived} ->
-                        beamtalk_behaviour_intrinsics:stop_class_gen_server(Name, Revived);
-                    _ ->
-                        ok
-                end
-        end,
+        ok = beamtalk_constructor_owner:stop_all(Name),
+        ok = stop_class(Name),
         %% The row is gone: record that this removal took effect (BT-6518).
         beamtalk_class_removal:row_dropped(Name)
     after
         beamtalk_class_removal:unmark(Name)
+    end.
+
+%% NOT FIXED, kill-timing (BT-6711): a registrar killed after it has started the process of a
+%% crash restart, and before it has written its row. A removal then stops that process, and the
+%% row, which is still the crashed process's, stays. In the runtime the removal unloads the
+%% class's module next, and the next look at the class drops a row that has no module. The
+%% pool's modules stay loaded, so here the removal is made again.
+stop_class(Name) ->
+    Before = registrar_state(),
+    case beamtalk_class_registry:whereis_class(Name) of
+        Pid when is_pid(Pid) ->
+            beamtalk_behaviour_intrinsics:stop_class_gen_server(Name, Pid);
+        undefined ->
+            %% A restart can register the name between the look-up and the teardown:
+            %% stop the replacement, as the runtime's own removal does.
+            case remove_dead(Name) of
+                {alive, Revived} ->
+                    beamtalk_behaviour_intrinsics:stop_class_gen_server(Name, Revived);
+                _ ->
+                    ok
+            end
+    end,
+    case
+        beamtalk_class_metadata:is_published(Name) andalso
+            not is_steady(Before, registrar_state())
+    of
+        true ->
+            ok = await_registrar(),
+            stop_class(Name);
+        false ->
+            ok
+    end.
+
+%% Made again when the registrar died and there is a row.
+remove_dead(Name) ->
+    Answer = beamtalk_object_class_teardown:remove_dead_class_registration(
+        Name, maps:get(Name, ?MODS, undefined)
+    ),
+    case is_registrar_down(Answer) of
+        false ->
+            Answer;
+        true ->
+            ok = await_registrar(),
+            case beamtalk_class_metadata:is_published(Name) of
+                true -> remove_dead(Name);
+                false -> ok
+            end
     end.
 
 kill(Name) ->
@@ -2972,6 +3598,7 @@ kill_class(Name) ->
     case beamtalk_class_registry:whereis_class(Name) of
         Pid when is_pid(Pid) ->
             ok = beamtalk_test_proc:kill_and_wait(Pid),
+            ok = counters:add(gate_count(Name), 2, 1),
             killed(Name, Pid);
         undefined ->
             ok
@@ -3025,16 +3652,20 @@ exhaust_class(Name, Left) ->
 %% reasons are the ones `update/2` folds into "not found".
 recover(Name) ->
     shared(Name, fun() ->
-        case beamtalk_class_registry:recover_class(Name) of
-            {ok, _Pid} -> ok;
-            {error, not_registered} -> not_registered;
-            {error, {restart_limit, Name, _, _}} -> down;
-            {error, {no_module_for_class, Name}} -> not_registered;
-            {error, {module_less_class_removed, Name}} -> not_registered;
-            {error, {class_being_removed, Name}} -> not_registered;
-            Other -> {recover, Other}
-        end
+        after_removal(Name, fun() -> asked(fun() -> recover_class(Name) end) end)
     end).
+
+recover_class(Name) ->
+    case beamtalk_class_registry:recover_class(Name) of
+        {ok, _Pid} -> ok;
+        {error, not_registered} -> not_registered;
+        {error, {restart_limit, Name, _, _}} -> down;
+        {error, {no_module_for_class, Name}} -> not_registered;
+        {error, {module_less_class_removed, Name}} -> not_registered;
+        {error, {class_being_removed, Name}} -> not_registered;
+        {error, {registrar_down, _}} -> registrar_down;
+        Other -> {recover, Other}
+    end.
 
 %% The pull-request form: return once the class is a live (new) process again, or its
 %% row is gone. Nothing here resolves the class, so only the monitor restarts it.
@@ -3098,7 +3729,32 @@ is_down(Name) ->
         beamtalk_class_restart_limit:check(Name) =/= ok.
 
 lookup(Name) ->
-    shared(Name, fun() -> beamtalk_class_registry:ensure_class(Name) end).
+    shared(Name, fun() -> ensure_class(Name) end).
+
+ensure_class(Name) ->
+    after_removal(Name, fun() ->
+        asked(fun() -> beamtalk_class_registry:ensure_class(Name) end)
+    end).
+
+%% NOT FIXED, kill-timing (BT-6711): a class that crashes while it is being removed. The
+%% removal's mark refuses the restart, so a look-up answers "no such class" from the mark on,
+%% though a restart that was already running can still bring the class back until the removal
+%% has dropped the row. A send waits for the removal (`ensure_available/1`, BT-6499); a look-up
+%% does not. So a "not there" given while the row is there and its removal runs is asked again
+%% once the removal is over.
+after_removal(Name, Ask) ->
+    Answer = Ask(),
+    case
+        found_nothing(Answer) andalso
+            beamtalk_class_removal:in_progress(Name) andalso
+            beamtalk_class_metadata:is_published(Name)
+    of
+        true ->
+            ok = beamtalk_class_removal:await(Name),
+            after_removal(Name, Ask);
+        false ->
+            Answer
+    end.
 
 %% A message sent to the class by the normal dispatch path (BT-6441). `dynamic` is
 %% `beamtalk_message_dispatch:send/3`. `static` is what a compiled class-literal send does
@@ -3106,7 +3762,11 @@ lookup(Name) ->
 %% (`static_call_target/4`), else the dynamic send. A hit calls the compiled function
 %% itself, so a stale map shows as an answer the class does not give.
 send(Name, Sel, Via) ->
-    excluding(Name, [exhaust_send], fun() -> send_class(Name, Sel, Via) end).
+    excluding(Name, [exhaust_send], fun() ->
+        unless_killed_twice(Name, fun() ->
+            asked(fun() -> send_class(Name, Sel, Via) end)
+        end)
+    end).
 
 send_class(Name, Sel, Via) ->
     try beamtalk_class_registry:ensure_available(Name) of
@@ -3131,9 +3791,18 @@ send_dynamic(Obj, Sel) ->
 
 %% The two raises a send to a class makes that the model knows. Anything else is not an
 %% answer, so it re-raises.
-raised_send(#{error := #beamtalk_error{kind = does_not_understand}}) -> does_not_understand;
-raised_send(#{error := #beamtalk_error{kind = class_not_found} = E}) -> not_found_or_down(E);
-raised_send(Other) -> erlang:error(Other).
+raised_send(#{error := #beamtalk_error{kind = does_not_understand}}) ->
+    does_not_understand;
+raised_send(#{error := #beamtalk_error{kind = class_not_found} = E}) ->
+    not_found_or_down(E);
+raised_send(#{
+    error := #beamtalk_error{
+        kind = class_unavailable, details = #{reason := {registrar_down, _}}
+    }
+}) ->
+    registrar_down;
+raised_send(Other) ->
+    erlang:error(Other).
 
 send_static(Name, Obj, Sel) ->
     try
@@ -3159,8 +3828,8 @@ send_static_1(Name, Obj, Sel) ->
 
 %% An ADR 0084 live patch: a runtime fun shadows a compiled class-side method of a backed
 %% class (`beamtalk_test_class_row:install_class_fun/3`: the class-method funs table and a
-%% republished row, the shadow flag raised first). A later definition, a removal or a restart
-%% drops it. Skipped (`skipped`) when no backed class holds the name or the module does not
+%% republished row, the shadow flag raised first). A later definition, an edit of the doc, a
+%% removal or a restart drops it. Skipped (`skipped`) when no backed class holds the name or the module does not
 %% compile the selector.
 patch(Name, Sel) ->
     excluding(Name, [patch_write], fun() -> patch_class(Name, Sel) end).
@@ -3170,41 +3839,58 @@ patch_class(Name, Sel) ->
         false ->
             skipped;
         true ->
-            case beamtalk_class_registry:ensure_class(Name) of
+            case published_class(Name) of
                 undefined ->
                     skipped;
                 Pid ->
-                    %% A restart that has started the process has still to publish its row, which
-                    %% this second writer would then overwrite with the dead incarnation's.
-                    ok = beamtalk_class_registrar:sync(infinity),
                     Fun = fun(_ClassSelf) -> {ran, patched, Name, Sel} end,
                     beamtalk_test_class_row:install_class_fun(Pid, Sel, Fun)
+            end
+    end.
+
+%% The class's process once its row is there. A restart that has started the process has still
+%% to publish the row, which this second writer would then overwrite with the dead
+%% incarnation's; and when the registrar is killed before that, the next one drops the process.
+published_class(Name) ->
+    case ensure_class(Name) of
+        undefined ->
+            undefined;
+        Pid ->
+            ok = await_registrar(),
+            case beamtalk_class_metadata:lookup_owner(Name) of
+                {ok, Pid} -> Pid;
+                _ -> published_class(Name)
             end
     end.
 
 %% `Foo respondsTo:`: the runtime resolves the name itself.
 responds(Name, Sel) ->
     shared(Name, fun() ->
-        try
-            beamtalk_behaviour_intrinsics:classCanUnderstandFromName(Name, Sel)
-        catch
-            error:Reason:Stack ->
-                case beamtalk_error:extract_beamtalk_error(Reason, 3) of
-                    #beamtalk_error{kind = class_not_found} = E -> not_found_or_down(E);
-                    _ -> erlang:raise(error, Reason, Stack)
-                end
-        end
+        asked(fun() -> can_understand(Name, Sel) end)
     end).
+
+can_understand(Name, Sel) ->
+    try
+        beamtalk_behaviour_intrinsics:classCanUnderstandFromName(Name, Sel)
+    catch
+        error:Reason:Stack ->
+            case beamtalk_error:extract_beamtalk_error(Reason, 3) of
+                #beamtalk_error{kind = class_not_found} = E -> not_found_or_down(E);
+                _ -> erlang:raise(error, Reason, Stack)
+            end
+    end.
 
 %% `Foo >> #sel`: the runtime resolves the name itself; an unknown class raises.
 method_at(Name, Sel) ->
     shared(Name, fun() ->
-        try beamtalk_method_resolver:resolve(Name, Sel) of
-            nil -> {ok, false};
-            _Method -> {ok, true}
-        catch
-            error:Raised -> raised_not_found(Raised)
-        end
+        asked(fun() ->
+            try beamtalk_method_resolver:resolve(Name, Sel) of
+                nil -> {ok, false};
+                _Method -> {ok, true}
+            catch
+                error:Raised -> raised_not_found(Raised)
+            end
+        end)
     end).
 
 %% A class that is down raises the restart-limit error, a `class_not_found` that carries it
@@ -3224,7 +3910,7 @@ raised_not_found(Other) -> erlang:error(Other).
 %% Resolve: the class object (a pid in a tuple) a caller would hold.
 resolve(Name) ->
     shared(Name, fun() ->
-        case beamtalk_class_registry:ensure_class(Name) of
+        case ensure_class(Name) of
             undefined -> undefined;
             Pid -> beamtalk_class_object:new(Name, Pid)
         end
@@ -3238,6 +3924,7 @@ class_methods(undefined) ->
     unresolved;
 class_methods(Obj) ->
     shared(element(2, Obj), fun() ->
+        await_crash_removal(Obj),
         held_read(fun() -> lists:usort(beamtalk_behaviour_intrinsics:classMethods(Obj)) end)
     end).
 
@@ -3245,6 +3932,7 @@ class_local_methods(undefined) ->
     unresolved;
 class_local_methods(Obj) ->
     shared(element(2, Obj), fun() ->
+        await_crash_removal(Obj),
         held_read(fun() -> lists:usort(beamtalk_behaviour_intrinsics:classLocalMethods(Obj)) end)
     end).
 
@@ -3252,11 +3940,32 @@ class_includes(undefined, _Sel) ->
     unresolved;
 class_includes(Obj, Sel) ->
     shared(element(2, Obj), fun() ->
+        await_crash_removal(Obj),
         held_read(fun() -> beamtalk_behaviour_intrinsics:classIncludesSelector(Obj, Sel) end)
     end).
 
 %% `{ok, Answer}` or `class_not_found`; any other exit or error fails the case.
 held_read(Read) ->
+    asked(fun() -> held_read_once(Read) end).
+
+%% NOT FIXED, kill-timing (BT-6711): a held class object of a class that was renamed, that then
+%% crashed, and that has no module. Until the crashed class is removed the object leads to its
+%% name, and a read that started then can answer from a class that another process defines
+%% under that name (`beamtalk_class_removal:removed_since/2` counts `removeFromSystem` only).
+%% It ends with the class process (BT-6714). So the read starts once the crashed class is gone.
+await_crash_removal({_, Held, _}) ->
+    beamtalk_test_wait:until(fun() ->
+        case beamtalk_class_registry:current_name(Held) of
+            {ok, Now} when Now =/= Held ->
+                IsCrashed = beamtalk_class_registry:is_gone_without_module(Now) =/= false,
+                IsCrashed andalso ensure_class(Now),
+                not IsCrashed;
+            _ ->
+                true
+        end
+    end).
+
+held_read_once(Read) ->
     try
         {ok, Read()}
     catch
@@ -3266,3 +3975,161 @@ held_read(Read) ->
                 _ -> erlang:raise(error, Reason, Stack)
             end
     end.
+
+%%% ---------------------------------------------------------------------------
+%%% The row, and what constructors make (ADR 0167)
+%%% ---------------------------------------------------------------------------
+
+%% Reads of the class's row, as every reader makes them, with nothing resolved or restarted.
+%% The definition of a pool class says the same thing in several columns (`info/2`), so a row
+%% that mixes two definitions disagrees with itself: `torn`.
+%% `exhaust` kills several times, and its first restart already drops the doc of a definition.
+%%
+%% BY DESIGN (BT-6544): a rename writes the new row before it drops the old one, so for a moment
+%% both names have a row, and two reads could see the class under the new name and then under the
+%% old one. A row read while a rename runs is checked for being whole, and read again after it.
+row(Name) ->
+    excluding(Name, [exhaust_send], fun() -> read_row(Name, 100) end).
+
+read_row(Name, Left) when Left > 0 ->
+    Row = read_whole(Name, ?ROW_READS),
+    Renaming = [Old || Old <- ?FREE, beamtalk_class_registry:rename_in_flight(Old)],
+    IsLeft = beamtalk_class_registry:unfinished_renames() =/= [],
+    case Row of
+        {torn, _} ->
+            Row;
+        _ when Renaming =:= [], not IsLeft ->
+            Row;
+        _ ->
+            lists:foreach(fun beamtalk_class_registry:await_rename/1, Renaming),
+            ok = await_registrar(),
+            read_row(Name, Left - 1)
+    end.
+
+%% Many reads in a row, because a row that is torn is so for a moment only: the first torn one,
+%% else the last.
+read_whole(Name, Left) ->
+    Row =
+        case beamtalk_class_metadata:snapshot(Name) of
+            not_found -> not_found;
+            {ok, Found} -> row_facts(Name, Found)
+        end,
+    case Row of
+        {torn, _} -> Row;
+        _ when Left > 1 -> read_whole(Name, Left - 1);
+        _ -> Row
+    end.
+
+row_facts(Name, Row) ->
+    #{instance_methods := Methods, selectors := ClassSide, instance_variables := Fields} = Row,
+    Sels = lists:sort(Methods),
+    Read = read_doc(maps:get(doc, Row)),
+    Agrees =
+        case backed(Name) of
+            true -> Fields =:= [] andalso Sels =:= maps:get(Name, ?COMPILED);
+            false -> Fields =:= Sels andalso (Read =:= edited orelse Read =:= {defined, Sels})
+        end,
+    case Agrees andalso lists:sort(ClassSide) =:= lists:sort([?CONSTRUCTOR | Sels]) of
+        true -> {row, Sels, Read};
+        false -> {torn, Row}
+    end.
+
+read_doc(Doc) when is_binary(Doc) ->
+    case binary:split(Doc, <<"#">>) of
+        [<<"edited">>, _] ->
+            edited;
+        [Sels, _] ->
+            {defined, [binary_to_atom(S) || S <- binary:split(Sels, <<",">>, [global, trim])]}
+    end;
+read_doc(_) ->
+    none.
+
+%% `Foo classDoc:` reads the class's whole row and writes it back with another doc, in the
+%% registrar. An edit that ran beside a definition would put the old definition back. For a
+%% backed class it is kept apart from `patch`, which writes the row too.
+set_doc(Name) ->
+    Locks = [patch_write || backed(Name)],
+    excluding(Name, Locks, fun() ->
+        Doc = doc(<<"edited">>),
+        case write({doc, Doc}, fun() -> beamtalk_class_registrar:set_doc(Name, Doc) end) of
+            ok -> ok;
+            took_effect -> ok;
+            {error, class_not_found} -> not_found;
+            Other -> {set_doc, Other}
+        end
+    end).
+
+%% A constructor sent to the class by the normal dispatch path. It runs in the class's
+%% constructor owner and makes a table there: `{made, Table, Key}`.
+construct(Name) ->
+    excluding(Name, [exhaust_send], fun() ->
+        unless_killed_twice(Name, fun() -> asked(fun() -> construct_once(Name) end) end)
+    end).
+
+construct_once(Name) ->
+    try
+        case beamtalk_class_registry:ensure_available(Name) of
+            undefined ->
+                class_not_found;
+            Pid ->
+                Obj = beamtalk_class_object:new(Name, Pid),
+                beamtalk_message_dispatch:send(Obj, ?CONSTRUCTOR, [Name])
+        end
+    catch
+        error:#{
+            error := #beamtalk_error{
+                kind = class_unavailable, details = #{reason := {constructor_owner, killed}}
+            }
+        } ->
+            owner_killed;
+        error:Raised ->
+            raised_send(Raised)
+    end.
+
+%% The body of every pool class's constructor.
+make() ->
+    case beamtalk_constructor_owner:is_owner() of
+        true ->
+            Key = beamtalk_test_unique:id(),
+            Table = ets:new(?MADE, [public]),
+            true = ets:insert(Table, {key, Key}),
+            {made, Table, Key};
+        false ->
+            {not_in_an_owner, self()}
+    end.
+
+%% Kill the constructor owner of the class, if it has one. A table that the owner has not given
+%% its heir yet dies with it (`beamtalk_constructor_owner`: a table that was hidden by the
+%% deletion of another is found once the owner is idle), so that is waited for.
+kill_owner(Name) ->
+    shared(Name, fun() ->
+        case beamtalk_constructor_owner:lookup(Name) of
+            {ok, Owner} ->
+                ok = beamtalk_test_wait:until(fun() ->
+                    [
+                        T
+                     || T <- ets:all(),
+                        ets:info(T, owner) =:= Owner,
+                        ets:info(T, heir) =:= none
+                    ] =:= []
+                end),
+                beamtalk_test_proc:kill_and_wait(Owner);
+            not_found ->
+                ok
+        end
+    end).
+
+read_made({made, Table, Key}) ->
+    try ets:lookup(Table, key) of
+        [{key, Key}] -> kept;
+        Other -> {not_kept, Other}
+    catch
+        error:badarg ->
+            %% BY DESIGN: a removal stops the owner before it drops the row, because what a
+            %% constructor linked may still run the class's code. So the tables go first, and
+            %% `gone` is the answer once the removal is done.
+            lists:foreach(fun beamtalk_class_removal:await/1, ?NAMES),
+            gone
+    end;
+read_made(_) ->
+    unresolved.

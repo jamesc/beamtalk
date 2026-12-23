@@ -31,7 +31,7 @@ A class process starts without calling anybody (`beamtalk_object_class:init/1`),
 start here is short, and the registrar, the one caller, can wait for it.
 """.
 
--export([start_link/0, start_child/1]).
+-export([start_link/0, start_child/1, class_processes/0]).
 -export([init/1]).
 
 %%% ============================================================================
@@ -50,6 +50,14 @@ Start the supervised class process of `ClassName` (`beamtalk_class_registrar`), 
 -spec start_child(atom()) -> {ok, pid()} | {error, term()}.
 start_child(ClassName) ->
     supervisor:start_child(?MODULE, [ClassName]).
+
+-doc "The class processes under this supervisor; none when it is not running.".
+-spec class_processes() -> [pid()].
+class_processes() ->
+    Children = beamtalk_call_failure:tolerate_gone(
+        fun() -> supervisor:which_children(?MODULE) end, [], #{stopping => true}
+    ),
+    [Pid || {_Id, Pid, _Type, _Modules} <- Children, is_pid(Pid)].
 
 %%% ============================================================================
 %%% supervisor callback

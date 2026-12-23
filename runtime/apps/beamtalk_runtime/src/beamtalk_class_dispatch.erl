@@ -1868,21 +1868,54 @@ and answer the reply of the class process: `{ok, Result}`, `{error, _}`, or
 -spec run_class_method(selector(), list(), beamtalk_class_object:class_object()) ->
     {ok, term()} | {error, term()}.
 run_class_method(Selector, Args, {?BT_CLASS_OBJECT_TAG, ClassName, _Pid} = ClassSelf) ->
-    case
-        beamtalk_class_restart_limit:catch_down(fun() ->
-            find_class_side_method_from_class(Selector, ClassName)
-        end)
-    of
-        {ok, {method, DefiningClass, DefiningModule}} ->
-            {reply, Reply} = invoke_class_method(
-                Selector, Args, ClassSelf, DefiningClass, DefiningModule
-            ),
-            Reply;
+    case find_class_side_body(Selector, length(Args), ClassName, not_found) of
+        {ok, {{method, DefiningClass, DefiningModule}, Body}} ->
+            outcome_reply(
+                apply_class_method_body(
+                    Body,
+                    ClassSelf,
+                    Args,
+                    ClassName,
+                    DefiningClass,
+                    DefiningModule,
+                    Selector,
+                    class_method_fun_name(Selector)
+                )
+            );
         {ok, not_found} ->
             {error, not_found};
         {down, LimitError} ->
             {error, LimitError}
     end.
+
+%% The method `run_class_method/3` runs, with its body. The two are read one after the other,
+%% and a rename of the defining class, or a removal of the method, can come between them: the
+%% body is gone then, and the method is looked up again. `Missing` is the method of the last
+%% lookup, which had no body: found again, it is a broken class, and running it says so.
+-spec find_class_side_body(selector(), arity(), class_name(), class_side_found()) ->
+    {ok, not_found | {class_side_found(), {runtime_fun, fun()} | compiled}}
+    | {down, #beamtalk_error{}}.
+find_class_side_body(Selector, Arity, ClassName, Missing) ->
+    case
+        beamtalk_class_restart_limit:catch_down(fun() ->
+            find_class_side_method_from_class(Selector, ClassName)
+        end)
+    of
+        {ok, {method, DefiningClass, DefiningModule} = Found} ->
+            Body = class_method_body(DefiningClass, Selector),
+            case Found =:= Missing orelse has_body(Body, DefiningModule, Selector, Arity) of
+                true -> {ok, {Found, Body}};
+                false -> find_class_side_body(Selector, Arity, ClassName, Found)
+            end;
+        NotFoundOrDown ->
+            NotFoundOrDown
+    end.
+
+-spec has_body({runtime_fun, fun()} | compiled, module(), selector(), arity()) -> boolean().
+has_body({runtime_fun, _}, _DefiningModule, _Selector, _Arity) ->
+    true;
+has_body(compiled, DefiningModule, Selector, Arity) ->
+    erlang:function_exported(DefiningModule, class_method_fun_name(Selector), Arity + 1).
 
 -doc """
 Invoke a class method (local or inherited), handling test execution specially.

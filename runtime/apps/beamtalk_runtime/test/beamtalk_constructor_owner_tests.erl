@@ -626,6 +626,53 @@ killed_test_() ->
             ok = remove(Class),
             ?assertEqual(undefined, ets:info(Table))
         end},
+        %% BT-6711: found by the class-registry model. Nobody knew of the table, for good.
+        {"killed as soon as its table has the heir, the table still goes with the class", fun(
+            Class
+        ) ->
+            Test = self(),
+            ok = meck:new(beamtalk_ets_heir, [passthrough]),
+            ok = meck:expect(beamtalk_ets_heir, maybe_set_heir, fun(Table) ->
+                ok = meck:passthrough([Table]),
+                Test ! {has_heir, Table},
+                exit(self(), kill),
+                hold()
+            end),
+            ?assertBtError(
+                class_unavailable, Class, 'new:', new(Class, fun() -> ets:new(bt6711, [public]) end)
+            ),
+            ok = meck:unload(beamtalk_ets_heir),
+            Table =
+                receive
+                    {has_heir, Made} -> Made
+                after 0 -> erlang:error(no_table)
+                end,
+            ?assertEqual(whereis(beamtalk_ets_heir), ets:info(Table, owner)),
+            ok = remove(Class),
+            ?assertEqual(undefined, ets:info(Table))
+        end},
+        %% BT-6711: found by the class-registry model. The removal raised `{killed, _}`.
+        {"one that is killed while a removal waits for it does not stop the removal", fun(Class) ->
+            Test = self(),
+            Sender = run(fun() ->
+                new(Class, fun() ->
+                    Test ! {running, self()},
+                    ets:new(bt6711, [public, named_table]),
+                    hold()
+                end)
+            end),
+            Owner = running(),
+            Remover = run(fun() -> remove(Class) end),
+            ok = beamtalk_test_wait:until(fun() ->
+                beamtalk_class_removal:in_progress(Class) andalso
+                    process_info(Owner, message_queue_len) =:= {message_queue_len, 1}
+            end),
+            ok = beamtalk_test_proc:kill_and_wait(Owner),
+            ?assertEqual({value, ok}, answer(Remover)),
+            ?assertMatch({raised, _}, answer(Sender)),
+            ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Class)),
+            ?assertEqual(undefined, ets:info(bt6711))
+        end},
         {"the constructor it ran raises, and is not run again", fun(Class) ->
             Ran = counters:new(1, []),
             Kill = fun() ->
