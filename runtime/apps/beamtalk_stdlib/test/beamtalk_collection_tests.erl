@@ -384,6 +384,54 @@ guard_non_map_collections_pass() ->
     ).
 
 %%% ============================================================================
+%%% refuse_writing_keyed/2: a writing keyed iteration or lookup on a receiver
+%%% that is not a Dictionary (BT-6741)
+%%% ============================================================================
+
+refuse_writing_keyed_test_() ->
+    {setup,
+        fun() ->
+            stdlib_setup(),
+            [beamtalk_test_boot:wait_for_class(C, 50) || C <- ['Ets', 'List', 'Integer']],
+            ok
+        end,
+        fun stdlib_teardown/1, [
+            {"a stdlib method of the receiver's own is refused", fun() ->
+                %% An `Ets` handle is a map tagged with its class.
+                Ets = #{'$beamtalk_class' => 'Ets', table => some_table},
+                [
+                    ?assertBtError(
+                        stateful_block_dispatch,
+                        'Ets',
+                        Selector,
+                        beamtalk_map:pairs_for_threading(Ets, Selector)
+                    )
+                 || Selector <- ['keysAndValuesDo:', 'doWithKey:']
+                ],
+                ?assertBtError(
+                    stateful_block_dispatch,
+                    'Ets',
+                    'at:ifAbsent:',
+                    beamtalk_map:lookup_for_threading(Ets, 'at:ifAbsent:', a)
+                )
+            end},
+            {"a receiver without the method does not understand it", fun() ->
+                ?assertBtError(
+                    does_not_understand,
+                    'Integer',
+                    'doWithKey:',
+                    beamtalk_map:pairs_for_threading(42, 'doWithKey:')
+                ),
+                ?assertBtError(
+                    does_not_understand,
+                    'List',
+                    'at:ifAbsent:',
+                    beamtalk_map:lookup_for_threading([], 'at:ifAbsent:', a)
+                )
+            end}
+        ]}.
+
+%%% ============================================================================
 %%% keyed_foldl/5 and from_list_like/2 over a Dictionary (BT-5097)
 %%% ============================================================================
 
