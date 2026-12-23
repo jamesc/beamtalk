@@ -343,7 +343,8 @@ fn collect_matches<'a>(
     }
 }
 
-/// Computes the definition span for a method whose AST span is `method_span`.
+/// Computes the definition span for a method (or a field declaration) whose AST
+/// span is `method_span`.
 ///
 /// The start backs up to the beginning of the method's own line (including its
 /// indentation) and then across any contiguous preceding `///` doc-comment lines
@@ -352,7 +353,7 @@ fn collect_matches<'a>(
 /// span, so it is located here from the source text rather than the AST. The end
 /// extends past the trailing newline of the last body line (ADR 0082). The result
 /// is a verbatim, full-line slice: splicing it back is an exact no-op.
-fn definition_span(source: &str, method_span: Span) -> Span {
+pub(crate) fn definition_span(source: &str, method_span: Span) -> Span {
     let method_line_start = line_start(source, method_span.start());
     let start = doc_block_start(source, method_line_start);
     let end = extend_to_line_end(source, method_span.end());

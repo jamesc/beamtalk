@@ -67,9 +67,10 @@ compiler_test_() ->
             fun categorize_methods_no_dividers/0},
         {"categorize_methods groups by divider", fun categorize_methods_groups_by_divider/0},
         {"categorize_methods class not found", fun categorize_methods_not_found/0},
-        {"class_state_field_defaults reports presence per field",
-            fun class_state_field_defaults_reports_presence/0},
-        {"class_state_field_defaults class not found", fun class_state_field_defaults_not_found/0},
+        {"class_of_definition_only names a bare definition",
+            fun class_of_definition_only_names_a_bare_definition/0},
+        {"replace_class_definition keeps the methods",
+            fun replace_class_definition_keeps_the_methods/0},
         {"build_class_module_index_in_source root file",
             fun build_class_module_index_in_source_root_file/0},
         {"build_class_module_index_in_source subdirectory with multiple classes",
@@ -408,19 +409,35 @@ categorize_methods_not_found() ->
     Result = beamtalk_compiler:categorize_methods(Source, <<"NoSuchClass">>),
     ?assertMatch({error, class_not_found, _}, Result).
 
-class_state_field_defaults_reports_presence() ->
-    Source =
-        <<"Actor subclass: FieldDefaultsFixture\n  state: count = 0\n  state: label :: String\n">>,
-    {ok, Defaults} = beamtalk_compiler:class_state_field_defaults(
-        Source, <<"FieldDefaultsFixture">>
+class_of_definition_only_names_a_bare_definition() ->
+    ?assertEqual(
+        {ok, <<"Bt6973">>},
+        beamtalk_compiler:class_of_definition_only(<<"Value subclass: Bt6973\n  field: x\n">>)
     ),
-    ?assertEqual(true, maps:get(<<"count">>, Defaults)),
-    ?assertEqual(false, maps:get(<<"label">>, Defaults)).
+    ?assertEqual({ok, none}, beamtalk_compiler:class_of_definition_only(span_fixture())).
 
-class_state_field_defaults_not_found() ->
-    Source = span_fixture(),
-    Result = beamtalk_compiler:class_state_field_defaults(Source, <<"NoSuchClass">>),
-    ?assertMatch({error, class_not_found, _}, Result).
+replace_class_definition_keeps_the_methods() ->
+    Source = <<"sealed Value subclass: Bt6973\n  field: x = 7\n\n  one => 1\n">>,
+    ?assertMatch(
+        {ok, #{
+            merged := <<"Value subclass: Bt6973\n  field: y = 8\n\n  one => 1\n">>,
+            span := #{start := 0, 'end' := 45},
+            prev_source := <<"sealed Value subclass: Bt6973\n  field: x = 7\n">>,
+            replacement := <<"Value subclass: Bt6973\n  field: y = 8\n">>,
+            state_below_a_method := false,
+            methods := 1,
+            missing := [<<"sealed">>, <<"field x">>]
+        }},
+        beamtalk_compiler:replace_class_definition(
+            Source, 'Bt6973', <<"Value subclass: Bt6973\n  field: y = 8">>
+        )
+    ),
+    ?assertMatch(
+        {error, class_not_found, _},
+        beamtalk_compiler:replace_class_definition(
+            Source, 'Other', <<"Value subclass: Other">>
+        )
+    ).
 
 %% --- build_class_module_index_in_source ---
 
@@ -579,10 +596,23 @@ assert_command_recognized(<<"is_method_of_source">>) ->
             <<"one => 1">>
         )
     );
-assert_command_recognized(<<"class_state_field_defaults">>) ->
+assert_command_recognized(<<"class_definition_source">>) ->
+    ?assertEqual(
+        {ok, <<"Value subclass: Bt6973\n  field: x = 7\n  field: y">>, [
+            {<<"x">>, <<"7">>}, {<<"y">>, none}
+        ]},
+        beamtalk_compiler:class_definition_source(
+            <<"Value subclass: Bt6973\n  field: x = 7\n  field: y\n\n  one => 1\n">>, 'Bt6973'
+        )
+    );
+assert_command_recognized(<<"class_of_definition_only">>) ->
+    ?assertEqual({ok, none}, beamtalk_compiler:class_of_definition_only(span_fixture()));
+assert_command_recognized(<<"replace_class_definition">>) ->
     ?assertMatch(
         {ok, _},
-        beamtalk_compiler:class_state_field_defaults(span_fixture(), <<"SpanCounter">>)
+        beamtalk_compiler:replace_class_definition(
+            span_fixture(), <<"SpanCounter">>, <<"Actor subclass: SpanCounter">>
+        )
     );
 assert_command_recognized(<<"find_selector_send_spans">>) ->
     %% `self basicNew` (SpanCounter's `class new` body, span_fixture/0) is a

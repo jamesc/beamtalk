@@ -596,10 +596,8 @@ flush_writes_a_new_class_with_its_edits(#{tmp := Tmp, unique := U}) ->
 
 flush_writes_a_new_class_with_its_new_definition(#{tmp := Tmp, unique := U}) ->
     {Name, Path} = new_class(Tmp, "FreshDef" ++ U, <<"  f => 1\n">>),
-    Definition = <<"Object subclass: ", Name/binary, "\n  field: a = 1\n">>,
-    ok = beamtalk_repl_loader_changelog_entries:emit_class_def_entry(
-        Name, binary_to_list(Definition), "", {<<"sess">>, human}
-    ),
+    Definition = <<"Value subclass: ", Name/binary, "\n  field: a = 1\n">>,
+    {ok, _} = beamtalk_repl_loader_redefine:redefine(Name, Definition),
     ok = edit(Name, <<"f">>, <<"f => 2">>),
     {ok, Summary} = beamtalk_workspace_flush:flush(),
     [

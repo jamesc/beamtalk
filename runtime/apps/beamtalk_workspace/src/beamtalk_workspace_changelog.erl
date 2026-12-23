@@ -628,6 +628,7 @@ whichever has the higher `seq` — would be selected.
     {ok, binary(), entry()}
     | {remove, entry()}
     | {reinstall_class, binary(), entry()}
+    | {redefine_class, binary(), entry()}
     | {revert_rename, entry()}
     | {error, no_entry | no_prev_source}.
 find_revert_target(Class, Selector) ->
@@ -646,6 +647,7 @@ side-agnostic behavior (used by callers, such as `revert_method/2`'s
     {ok, binary(), entry()}
     | {remove, entry()}
     | {reinstall_class, binary(), entry()}
+    | {redefine_class, binary(), entry()}
     | {revert_rename, entry()}
     | {error, no_entry | no_prev_source}.
 find_revert_target(Class, Selector, Side) when is_binary(Class) ->
@@ -695,6 +697,13 @@ find_revert_target(Class, Selector, Side) when is_binary(Class) ->
             %% function to resolve the way the modify/reinstall-class arms
             %% above do.
             {revert_rename, Entry};
+        [#entry{kind = 'class-def', source_file = File} = Entry | _] when is_binary(File) ->
+            %% The header and fields of a class that kept its methods and its file
+            %% (BT-6973): the caller puts the recorded definition back.
+            case read_prev_source_body(Entry) of
+                {ok, Body} -> {redefine_class, Body, Entry};
+                {error, _} -> {error, no_prev_source}
+            end;
         [#entry{prev_source_ref = undefined} = Entry | _] ->
             %% No recorded prior body. Either the method existed on disk before
             %% the patch (a modify, whose unflushed disk body IS its pre-patch
