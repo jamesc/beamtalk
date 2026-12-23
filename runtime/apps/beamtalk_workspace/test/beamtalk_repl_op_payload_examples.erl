@@ -451,7 +451,8 @@ examples() ->
                 <<"path">> => <<"src/counter.bt">>,
                 <<"worktree">> => <<"@@ -1 +1 @@\n-value => 0\n+value => 1\n">>,
                 <<"staged">> => <<>>,
-                <<"truncated">> => false
+                <<"truncated">> => false,
+                <<"version">> => <<"5f2c9a0d1e4b7c8f">>
             }}},
         {<<"git-log">>, <<"git-log">>,
             {value, #{
