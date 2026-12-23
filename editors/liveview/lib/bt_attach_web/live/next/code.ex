@@ -338,6 +338,7 @@ defmodule BtAttachWeb.Live.Next.Code do
 
   defp method(class, side, selector, info) do
     source = text(info, "source")
+    lines = SourceLines.split(source || "", info["links"] || [])
 
     %{
       class: class,
@@ -345,7 +346,9 @@ defmodule BtAttachWeb.Live.Next.Code do
       selector: selector,
       source: source,
       version: text(info, "version"),
-      lines: (source || "") |> SourceLines.split(info["links"] || []) |> SourceLines.drop_doc(),
+      # With the comment, which the page shows above the code.
+      all_lines: lines,
+      lines: SourceLines.drop_doc(lines),
       signature: text(info, "signature"),
       doc: info |> text("doc") |> DocFormat.to_html(),
       native: Map.get(info, "native_delegate") == true,
@@ -552,7 +555,7 @@ defmodule BtAttachWeb.Live.Next.Code do
   def running_instead(%{method: method} = assigns) do
     if moved_on?(assigns),
       do: %{
-        lines: if(method.source, do: method.lines, else: []),
+        lines: if(method.source, do: method.all_lines, else: []),
         version: method.version
       }
   end
@@ -632,11 +635,13 @@ defmodule BtAttachWeb.Live.Next.Code do
   defp out_of_date(socket, {class, side, selector}, _target) do
     socket = socket |> assign(:edit_error, nil) |> show_class(class, {side, selector})
 
-    # The version the edit started from runs again: there is nothing to show beside it.
-    if socket.assigns.method.error || running_instead(socket.assigns),
-      do: socket,
-      else:
-        assign(socket, :edit_error, "The method changed while you were accepting. Accept again.")
+    # A class that cannot be read has no method here, and the page says why. When the
+    # version the edit started from runs again, there is nothing to show beside it.
+    with %{error: nil} <- socket.assigns.method, nil <- running_instead(socket.assigns) do
+      assign(socket, :edit_error, "The method changed while you were accepting. Accept again.")
+    else
+      _ -> socket
+    end
   end
 
   defp accepted(socket, key) do

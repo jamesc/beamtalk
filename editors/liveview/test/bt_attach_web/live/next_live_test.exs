@@ -598,6 +598,36 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, "#open-method .bt-code", "increment => 42")
     end
 
+    test "a refused edit is kept when the class cannot be read again", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+
+      Stub.put_save_result(
+        {:error,
+         {:beamtalk_error, :stale_edit, :Workspace, :undefined, "It has changed since",
+          "Nothing was saved.", %{}}}
+      )
+
+      Stub.fail_class_definition(true)
+      view |> form("#open-method form.edit") |> render_submit(%{source: "increment => 42"})
+      assert has_element?(view, ".trouble")
+
+      Stub.fail_class_definition(false)
+      view |> element(".tab", "Changes") |> render_click()
+      assert has_element?(view, ".block", "Typed, not accepted")
+      view |> element(".block a", "Counter » increment") |> render_click()
+      assert has_element?(view, "textarea[name=source]", "increment => 42")
+    end
+
+    test "a comment that someone else changed is shown before it is replaced", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      Stub.update_compiled_source("Counter", "increment", "/// Counts.\nincrement => 7")
+
+      view |> form("#open-method form.edit") |> render_submit(%{source: "increment => 42"})
+      assert has_element?(view, "form.edit .running", "/// Counts.")
+    end
+
     test "a new method does not replace one with the same name", %{conn: conn} do
       view = open(conn, "/next/code/Counter")
       view |> element("button", "New method") |> render_click()
