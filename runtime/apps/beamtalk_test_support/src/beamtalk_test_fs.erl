@@ -18,6 +18,7 @@ hardcoded `/tmp`) and named with `beamtalk_test_unique:id/0`, so separate
     with_tmp_home/1,
     tmp_dir/1,
     rm_rf/1,
+    mklink/3,
     base_dir/0,
     restore_home/1,
     changelog_workspace/0,
@@ -116,6 +117,22 @@ the old value to a separate teardown; prefer `with_tmp_home/1` otherwise.
 -spec restore_home(string() | false) -> true | ok.
 restore_home(false) -> os:unsetenv("HOME");
 restore_home(Old) -> os:putenv("HOME", Old).
+
+-doc """
+Make a link on Windows with its own tool: `Kind` is `/J` for a junction, which needs no
+privilege, or `/D` for a link to a directory that stores `Target` as given.
+""".
+-spec mklink(string(), file:filename(), file:filename()) -> ok | {error, term()}.
+mklink(Kind, Path, Target) ->
+    Output = os:cmd(
+        lists:flatten([
+            "mklink ", Kind, [[" \"", filename:nativename(P), "\""] || P <- [Path, Target]]
+        ])
+    ),
+    case file:read_link_info(Path) of
+        {ok, _} -> ok;
+        {error, Reason} -> {error, {Reason, Output}}
+    end.
 
 -doc "Recursively delete a file or directory tree. Missing paths are ignored.".
 -spec rm_rf(file:filename_all()) -> ok.

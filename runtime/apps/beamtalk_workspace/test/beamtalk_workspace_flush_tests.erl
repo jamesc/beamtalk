@@ -3896,41 +3896,60 @@ rename_class_input(NewClass, OldClass, OldPath, NewPath, Sites) ->
     }.
 
 %% A move whose two paths name one file, as 0.9.0 could record it for a project that is
-%% reached through a link, keeps the file.
+%% reached through a link, keeps the file. So does one by a junction, or in another case on
+%% a disk that ignores case (BT-7024). A name that this platform doesn't have is left out.
 move_onto_the_same_file_keeps_it_test_() ->
-    {setup, fun beamtalk_test_fs:start_changelog_workspace/0,
-        fun beamtalk_test_fs:stop_changelog_workspace/1, fun(_) ->
-            beamtalk_test_boot:compiler(),
-            Dir = beamtalk_test_fs:tmp_dir("flush_same_file"),
-            Link = Dir ++ "-link",
-            Linked = file:make_symlink(Dir, Link),
-            Source = <<"Value subclass: MovedOntoItself\n\n  one => 1\n">>,
-            [Path, SamePath] = [
-                list_to_binary(filename:join(D, "moved_onto_itself.bt"))
-             || D <- [Dir, Link]
-            ],
-            ok = file:write_file(Path, Source),
-            Header = <<"Value subclass: MovedOntoItself">>,
-            Site = rename_site(Path, 0, byte_size(Header), Header, Header),
-            {ok, _} = beamtalk_workspace_changelog:append(
-                rename_class_input(
-                    <<"MovedOntoItself">>, <<"MovedOntoItself">>, Path, SamePath, [Site]
-                )
-            ),
-            Result = [
-                beamtalk_workspace_flush:flush_including_destructive()
-             || Linked =:= ok
-            ],
-            After = file:read_file(Path),
-            _ = file:delete(Link),
-            beamtalk_test_fs:rm_rf(Dir),
-            [
-                %% Windows may not give the privilege to make links.
-                ?_assert(Linked =:= ok orelse element(1, os:type()) =:= win32),
-                ?_assert(lists:all(fun({ok, #{flushed := N}}) -> N =:= 1 end, Result)),
-                ?_assertEqual({ok, Source}, After)
-            ]
-        end}.
+    [
+        {setup, fun beamtalk_test_fs:start_changelog_workspace/0,
+            fun beamtalk_test_fs:stop_changelog_workspace/1, fun(_) ->
+                move_onto_the_same_file(Name)
+            end}
+     || Name <- [link, junction, directory_case, file_case]
+    ].
+
+move_onto_the_same_file(Name) ->
+    beamtalk_test_boot:compiler(),
+    Dir = beamtalk_test_fs:tmp_dir("flush_same_file"),
+    Link = Dir ++ "-link",
+    File = "moved_onto_itself.bt",
+    {Made, SamePath} =
+        case Name of
+            link ->
+                {file:make_symlink(Dir, Link), filename:join(Link, File)};
+            junction ->
+                {
+                    element(1, os:type()) =:= win32 andalso beamtalk_test_fs:mklink("/J", Link, Dir),
+                    filename:join(Link, File)
+                };
+            directory_case ->
+                Upper = string:uppercase(filename:basename(Dir)),
+                {ok, filename:join([filename:dirname(Dir), Upper, File])};
+            file_case ->
+                {ok, filename:join(Dir, string:uppercase(File))}
+        end,
+    Source = <<"Value subclass: MovedOntoItself\n\n  one => 1\n">>,
+    Path = list_to_binary(filename:join(Dir, File)),
+    ok = file:write_file(Path, Source),
+    Header = <<"Value subclass: MovedOntoItself">>,
+    Site = rename_site(Path, 0, byte_size(Header), Header, Header),
+    {ok, _} = beamtalk_workspace_changelog:append(
+        rename_class_input(
+            <<"MovedOntoItself">>, <<"MovedOntoItself">>, Path, list_to_binary(SamePath), [Site]
+        )
+    ),
+    Same = filelib:is_file(SamePath),
+    Result = [beamtalk_workspace_flush:flush_including_destructive() || Same],
+    After = file:read_file(Path),
+    Files = filelib:wildcard("*", Dir),
+    beamtalk_test_fs:rm_rf(Link),
+    beamtalk_test_fs:rm_rf(Dir),
+    {atom_to_list(Name), [
+        %% Windows may not give the privilege to make links.
+        ?_assert(Made =:= ok orelse Name =:= junction orelse element(1, os:type()) =:= win32),
+        ?_assert(lists:all(fun({ok, #{flushed := N}}) -> N =:= 1 end, Result)),
+        ?_assertEqual({ok, Source}, After),
+        ?_assertMatch([_], Files)
+    ]}.
 
 %% One `site()` map for a `'rename-class'`/`'rename-method'` entry, with its
 %% `source_ref`/`prev_source_ref` bodies actually persisted to the ChangeLog's

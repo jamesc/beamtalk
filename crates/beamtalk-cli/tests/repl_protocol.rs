@@ -2977,6 +2977,17 @@ fn e2e_protocols_follow_their_files() {
 fn e2e_sync_reaches_the_users_of_a_changed_protocol() {
     for with_session in [true, false] {
         let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+        // The project has two names, as under the temporary directory of macOS: the
+        // workspace gets the one through the link, its working directory answers the other
+        // (BT-7025).
+        #[cfg(unix)]
+        let app = {
+            fs::create_dir(tmp_dir.path().join("real")).expect("create the directory");
+            std::os::unix::fs::symlink(tmp_dir.path().join("real"), tmp_dir.path().join("link"))
+                .expect("link to it");
+            tmp_dir.path().join("link/app")
+        };
+        #[cfg(not(unix))]
         let app = tmp_dir.path().join("app");
         let protocol = |name: &str, word: &str| {
             format!("Protocol define: {name}\n  greeting -> String => \"{word}\"\n")
@@ -3090,15 +3101,19 @@ fn e2e_sync_reaches_the_users_of_a_changed_protocol() {
         let report = run_sync(&mut client);
         assert_eq!(greetings(&mut client), all("back"), "{report}");
 
-        // A load of the one file.
-        write("src/greets.bt", &protocol("E2eHello", "load"));
-        client
-            .eval(&format!(
-                "Workspace load: \"{}\"",
-                app.join("src/greets.bt").display()
-            ))
-            .expect("load the protocol's file");
-        assert_eq!(greetings(&mut client), all("load"));
+        // A load of the one file, by either name.
+        let file = app.join("src/greets.bt");
+        #[cfg(unix)]
+        let real = file.canonicalize().expect("the name without the link");
+        #[cfg(not(unix))]
+        let real = file.clone();
+        for (word, file) in [("load", file), ("real", real)] {
+            write("src/greets.bt", &protocol("E2eHello", word));
+            client
+                .eval(&format!("Workspace load: \"{}\"", file.display()))
+                .expect("load the protocol's file");
+            assert_eq!(greetings(&mut client), all(word));
+        }
 
         // By a relative path, and the protocol is gone from it.
         write("src/greets.bt", &protocol("E2eOther", "other"));

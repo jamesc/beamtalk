@@ -199,7 +199,7 @@ move_class_same_link(#{proj_dir := ProjDir, gadget_path := GadgetPath}) ->
             ),
             Entries = beamtalk_workspace_changelog:entries(),
             Moved = beamtalk_repl_loader_rewrite:move_class('Bt3272Gadget', Through("moved.bt")),
-            ok = file:delete(Link),
+            ok = beamtalk_test_fs:rm_rf(Link),
             [Entry] = beamtalk_workspace_changelog:entries(),
             [
                 ?_assertMatch({error, #beamtalk_error{kind = same_path}}, Same),

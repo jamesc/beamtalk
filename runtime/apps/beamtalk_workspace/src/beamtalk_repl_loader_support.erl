@@ -975,9 +975,12 @@ track_declared(Module, Registered, Source, Path) ->
 
 -spec has_tracked_protocols(module(), string()) -> boolean().
 has_tracked_protocols(Module, Path) ->
+    File = beamtalk_repl_paths:project_file(Path),
     lists:any(
-        fun(#{module := M} = Tracked) ->
-            M =:= Module orelse maps:get(path, Tracked, undefined) =:= Path
+        fun
+            (#{module := M}) when M =:= Module -> true;
+            (#{path := P}) -> beamtalk_repl_paths:project_file(P) =:= File;
+            (_) -> false
         end,
         beamtalk_workspace_meta:all_protocol_sources()
     ).
@@ -1150,8 +1153,7 @@ protocol_package(Module, Path) ->
         Dir = beamtalk_source_path:find_package_root(Path),
         true ?= Dir =/= undefined,
         false ?=
-            beamtalk_workspace_file:path_inside(ProjectRoot, Dir) andalso
-            beamtalk_workspace_file:path_inside(Dir, ProjectRoot),
+            beamtalk_workspace_file:same_dir(ProjectRoot, Dir),
         %% A dependency's module says whose it is. A live edit's does not, but the text
         %% it edits is one of that directory that is tracked.
         undefined ?= beamtalk_module_name:package_of(Module),

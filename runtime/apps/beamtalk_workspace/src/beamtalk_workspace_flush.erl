@@ -1486,10 +1486,12 @@ commit(#prepared{op = move, tmp = Tmp, file = NewPath, old_file = OldPath}) ->
     of
         ok ->
             %% One file can have two names: through a link, or in another case on a disk
-            %% that ignores case. Then the text just written is all there is.
-            case beamtalk_workspace_file:path_inside(NewPath, OldPath) of
+            %% that ignores case. Then the text just written is all there is, so the old
+            %% name is deleted only when it is known to be another file (BT-7024).
+            case beamtalk_workspace_file:same_file(NewPath, OldPath) of
                 true -> ok;
-                false -> file:delete(beamtalk_native_text:to_native(OldPath))
+                false -> file:delete(beamtalk_native_text:to_native(OldPath));
+                unknown -> {error, old_file_may_be_the_new_one}
             end;
         {error, _} = Err ->
             Err
