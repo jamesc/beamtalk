@@ -86,7 +86,7 @@ wrappers() ->
         {improper_list, fun(Value) -> Copies(Value) ++ Value end},
         {tuple, fun(Value) -> list_to_tuple(Copies(Value)) end},
         {array, fun(Value) -> beamtalk_array:from_list(Copies(Value)) end},
-        {set, fun(Value) -> set(Copies(Value)) end},
+        {set, fun(Value) -> set([{I, Value} || I <- lists:seq(1, 50)]) end},
         {dictionary, fun(Value) -> maps:from_keys(lists:seq(1, 50), Value) end},
         {list_of_lists, fun(Value) -> [Copies(Value)] end}
     ].

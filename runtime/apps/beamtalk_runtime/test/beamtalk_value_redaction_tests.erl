@@ -84,6 +84,8 @@ a_value_is_redacted_anywhere_in_a_term_test_() ->
             {"in a collection", fun(V) ->
                 beamtalk_set:from_list([V])
             end},
+            %% Numbers sort before maps, so the order stays the same.
+            {"in a large Set", fun(V) -> beamtalk_set:from_list([V | lists:seq(1, 40)]) end},
             {"in an exception", fun(V) ->
                 #{
                     ?BT_CLASS_TAG_KEY => 'RuntimeError',

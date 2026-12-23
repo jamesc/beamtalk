@@ -162,7 +162,7 @@ TestCase subclass: SetTest
       self assert: up equals: down
       self assert: up equals: (1 to: count) asSet
       self assert: up hash equals: down hash
-      self assert: (#{up => #found} at: down) equals: #found
+      self assert: ((#{} at: up put: #found) at: down) equals: #found
     ]
 
   testGrowsAndShrinksAcrossTheTwoForms =>
@@ -190,12 +190,13 @@ TestCase subclass: SetTest
 
   testDeserializedLargeSetEqualsTheOriginal =>
     large := (1 to: 40) asSet
-    self assert: (Binary deserialize: large serialize) equals: large
+    self assert: (Binary deserialize: (Binary serialize: large)) equals: large
 
   testJsonIsAnArray =>
     large := (1 to: 40) asSet
-    self assert: (Json parse: (Json generate: large)) unwrap asSet equals: large
-    self assert: (Json generate: #{"tags" => (Set withAll: #("a"))}) equals: "{""tags"":[""a""]}"
+    parsed :: List := (Json parse: (Json generate: large)) unwrap
+    self assert: parsed asSet equals: large
+    self assert: (Json generate: #{"tags" => (Set withAll: #("a"))}) equals: "\{""tags"":[""a""]}"
     self assert: (Json generate: Set new) equals: "[]"
 
   testWithAllIsTheConstructorAndFromListIsAnAlias =>

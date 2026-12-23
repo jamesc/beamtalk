@@ -978,6 +978,15 @@ supervisor_crash_report_keeps_its_own_keys_test() ->
         ?assertNotEqual(nomatch, string:find(io_lib:format(Format, FormatArgs), "terminating"))
     end).
 
+a_start_argument_in_a_large_set_is_redacted_test() ->
+    with_secrets_override({[token], []}, fun() ->
+        Held = beamtalk_set:from_list([#{token => ?START_ARG} | lists:seq(1, 40)]),
+        Child = {beamtalk_supervisor, start_actor_child, [?MODULE, #{held => Held}]},
+        Out = beamtalk_actor_redaction:redact_supervisor_state({state, s, [Child]}),
+        assert_no_start_arg(Out),
+        ?assertMatch({state, s, [{_, _, [_, #{held := #{?BT_CLASS_TAG_KEY := 'Set'}}]}]}, Out)
+    end).
+
 supervisor_crash_report_fails_closed_test() ->
     with_secrets_override({raise, boom}, fun() ->
         Args = #{token => ?START_ARG},
