@@ -171,10 +171,7 @@ origin_for_provenance(_Provenance, _SourceFile) -> <<"both">>.
 %% existed.
 -spec origin_module(atom(), atom()) -> atom().
 origin_module(ClassName, ModName) ->
-    case beamtalk_runtime_api:protocol_info(ClassName) of
-        #{module := M} when is_atom(M) -> M;
-        _ -> ModName
-    end.
+    beamtalk_protocol_registry:defining_module(ClassName, ModName).
 
 %% Decide a selector's browser protocol bucket (ADR 0096 §"Protocol of a
 %% selector": *the xref row's provenance plus the method's declared protocol

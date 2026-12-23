@@ -1094,7 +1094,7 @@ stop_class(ClassName) ->
     end.
 
 %%====================================================================
-%% ADR 0114 Phase 4: `revert_rename_sites/1`
+%% ADR 0114 Phase 4: `revert_rename_sites/2`
 %% has the SAME dynamic-class ordering hazard `do_rename_and_rewrite/5` was
 %% fixed for on PR #3523 (see that function's own doc, mirrored above) —
 %% except in reverse. A dynamic class's identity restore
