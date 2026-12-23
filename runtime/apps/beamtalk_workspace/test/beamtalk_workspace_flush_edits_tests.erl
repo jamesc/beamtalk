@@ -32,7 +32,12 @@ flush_edits_test_() ->
             fun new_method_keeps_its_side/1,
             fun one_selector_on_both_sides/1,
             fun modifiers_and_comments_stay_with_a_class_side_method/1,
-            fun method_defined_after_the_class_body/1
+            fun new_method_goes_to_the_end_of_the_class_body/1,
+            fun new_methods_keep_their_order/1,
+            fun new_method_in_a_protocol/1,
+            fun extension_stays_an_extension/1,
+            fun extension_and_new_method_together/1,
+            fun undone_extension_patch/1
         ]}}.
 
 suite_setup() ->
@@ -109,7 +114,7 @@ one_selector_on_both_sides(Ctx) ->
             {compile_source, class, "build", bare, "4"},
             {compile_source, instance, "build", bare, "5"}
         ],
-        ["  one => 1\n", "\n", "  build => 5\n", "\n", "  class build => 4\n"]
+        ["  one => 1\n", "\n", "  class build => 4\n", "\n", "  build => 5\n"]
     ).
 
 %% `class` goes after the doc comment and before `sealed`.
@@ -130,17 +135,143 @@ modifiers_and_comments_stay_with_a_class_side_method(Ctx) ->
         ]
     ).
 
-%% A method written as `Thing class >> make => ...` after the class body is part
-%% of the class. Its whole definition is replaced, and the replacement still
-%% says which side it is on. (The compiler allows one class per file, so this is
-%% the only other place a class's method can stand.)
-method_defined_after_the_class_body(#{project := Project, unique := U}) ->
-    Class = "FlushAfter" ++ U,
-    Path = filename:join(Project, Class ++ ".bt"),
-    Before = [class_source(Class, ["  one => 1\n"]), "\n"],
-    load(Path, iolist_to_binary([Before, Class, " class >> make => 2\n"])),
-    save(compile_source, Class, class, "make", "3"),
-    check("after the class body", Class, Path, iolist_to_binary([Before, "class make => 3\n"])).
+%%====================================================================
+%% Files with something after the class body
+%%====================================================================
+
+%% Whatever follows the class body stays behind the new method, byte for byte.
+new_method_goes_to_the_end_of_the_class_body(Ctx) ->
+    [
+        file_case(
+            Ctx,
+            {Label, Side},
+            Members ++ Tail,
+            [{compile_source, Side, "build", bare, "4"}],
+            [Members, Separator, "  ", side_prefix(Side), "build => 4\n", Expected]
+        )
+     || Side <- [instance, class],
+        {Label, Members, Tail, Separator, Expected} <- [
+            {nothing, "  one => 1\n", "", "\n", ""},
+            {no_newline, "  one => 1", "", "\n\n", ""},
+            {blank_lines, "  one => 1\n", "\n\n", "\n", "\n\n"},
+            {comment, "  one => 1\n", "\n// The end\n", "\n", "\n// The end\n"},
+            {alias, "  one => 1\n", "\ntype Sign = #plus | #minus\n", "\n",
+                "\ntype Sign = #plus | #minus\n"},
+            {alias_with_comments, "  one => 1\n",
+                "\n// Signs\n/// A sign.\ntype Sign = #plus | #minus\n", "\n",
+                "\n// Signs\n/// A sign.\ntype Sign = #plus | #minus\n"},
+            {alias_without_blank_line, "  one => 1\n", "type Sign = #plus | #minus\n", "\n",
+                "\ntype Sign = #plus | #minus\n"},
+            {extension, "  one => 1\n", "\nCLASS >> three => 3\n", "\n", "\nCLASS >> three => 3\n"},
+            {class_extension, "  one => 1\n", "\nCLASS class >> three => 3\n", "\n",
+                "\nCLASS class >> three => 3\n"},
+            {comment_on_the_last_method, "  one => 1\n  // It is one.\n",
+                "\ntype Sign = #plus | #minus\n", "\n", "\ntype Sign = #plus | #minus\n"},
+            {long_last_method, "  one =>\n    a := 0\n    a + 1\n",
+                "\ntype Sign = #plus | #minus\n", "\n", "\ntype Sign = #plus | #minus\n"},
+            {class_method_last, "  class make => 1\n", "\ntype Sign = #plus | #minus\n", "\n",
+                "\ntype Sign = #plus | #minus\n"},
+            {field_only, "  field: size :: Integer = 0\n", "\ntype Sign = #plus | #minus\n", "\n",
+                "\ntype Sign = #plus | #minus\n"},
+            {empty_class, "", "type Sign = #plus | #minus\n", "", "\ntype Sign = #plus | #minus\n"}
+        ]
+    ].
+
+new_methods_keep_their_order(Ctx) ->
+    file_case(
+        Ctx,
+        order,
+        "  one => 1\n\ntype Sign = #plus | #minus\n",
+        [
+            {compile_source, instance, "two", bare, "2"},
+            {compile_source, class, "three", bare, "3"},
+            {compile_source, instance, "one", bare, "11"},
+            {compile_source, instance, "four", bare, "4"}
+        ],
+        "  one => 11\n\n  two => 2\n\n  class three => 3\n\n  four => 4\n"
+        "\ntype Sign = #plus | #minus\n"
+    ).
+
+%% A protocol's provided methods are written the same way (ADR 0127).
+new_method_in_a_protocol(#{project := Project, unique := U}) ->
+    Protocol = "FlushProtocol" ++ U,
+    Path = filename:join(Project, Protocol ++ ".bt"),
+    Body = iolist_to_binary(["Protocol define: ", Protocol, "\n\n  one => 1\n"]),
+    Alias = <<"\ntype Sign = #plus | #minus\n">>,
+    load(Path, <<Body/binary, Alias/binary>>),
+    _ = eval(Protocol ++ " >> two => 2"),
+    flush(),
+    {ok, After} = file:read_file(Path),
+    [
+        ?_assertEqual(<<Body/binary, "\n  two => 2\n", Alias/binary>>, After),
+        ?_assertEqual(ok, reload(Path))
+    ].
+
+%% A method written as `Thing >> two => 2` after the class body is part of the
+%% class. A patch replaces it where it stands, with its header. (The compiler
+%% allows one class per file, so this is the only other place a class's method can
+%% stand.)
+extension_stays_an_extension(Ctx) ->
+    [
+        file_case(
+            Ctx,
+            {extension, Door, Side, Form, length(Between)},
+            ["  one => 1\n\n", Between, Header, " >> make => 2\n"],
+            [{Door, Side, "make", Form, "3"}],
+            ["  one => 1\n\n", Between, Header, " >> make => 3\n"]
+        )
+     || {Door, Side, Form} <- doors(),
+        Header <- [string:trim("CLASS " ++ side_prefix(Side))],
+        Between <- ["", "CLASS >> two => 2\n\n", "type Sign = #plus | #minus\n\n"]
+    ] ++
+        [
+            file_case(
+                Ctx,
+                {documented, Side},
+                ["  one => 1\n\n/// Old.\n", Header, " >> make: n => n\n"],
+                [{source, Side, "make:", "/// New.\nmake: n :: Integer -> Integer => n + 1"}],
+                [
+                    "  one => 1\n\n/// New.\n",
+                    Header,
+                    " >> make: n :: Integer -> Integer => n + 1\n"
+                ]
+            )
+         || Side <- [instance, class],
+            Header <- [string:trim("CLASS " ++ side_prefix(Side))]
+        ].
+
+extension_and_new_method_together(Ctx) ->
+    file_case(
+        Ctx,
+        together,
+        "  one => 1\nCLASS >> two => 2\n\nCLASS class >> make => 3\n",
+        [
+            {compile_source, instance, "extra", bare, "4"},
+            {compile_source, instance, "two", bare, "22"},
+            {compile_source, class, "make", bare, "33"},
+            {compile_source, instance, "one", bare, "11"}
+        ],
+        "  one => 11\n\n  extra => 4\n\nCLASS >> two => 22\n\nCLASS class >> make => 33\n"
+    ).
+
+%% `ChangeLog revert:` re-installs the text that stood in the file.
+undone_extension_patch(#{project := Project, unique := U}) ->
+    [
+        begin
+            Class = "FlushUndo" ++ atom_to_list(Side) ++ U,
+            Path = filename:join(Project, Class ++ ".bt"),
+            Source = class_source(Class, [
+                "  one => 1\n\n", Class, " ", side_prefix(Side), ">> make => 2\n"
+            ]),
+            load(Path, Source),
+            save(compile_source, Class, Side, "make", "3"),
+            {ok, _} = beamtalk_workspace_revert:revert_method(
+                list_to_binary(Class), <<"make">>, Side
+            ),
+            check("undone extension patch", Class, Path, Source)
+        end
+     || Side <- [instance, class]
+    ].
 
 %%====================================================================
 %% The case driver
@@ -172,6 +303,18 @@ edit_case(#{project := Project, unique := U}, Label, Members, Edits, Expected) -
     lists:foreach(fun(Edit) -> edit(Class, Edit) end, Edits),
     Name = lists:flatten(io_lib:format("~0p", [Label])),
     check(Name, Class, Path, class_source(Class, Expected)).
+
+%% `edit_case/5` for text that is not all members of the class: `CLASS` stands for
+%% the class's name.
+file_case(#{project := Project, unique := U}, Label, Text, Edits, Expected) ->
+    Class = "FlushFile" ++ U ++ "x" ++ integer_to_list(erlang:phash2(Label)),
+    Path = filename:join(Project, Class ++ ".bt"),
+    Named = fun(T) ->
+        class_source(Class, string:replace(lists:flatten(T), "CLASS", Class, all))
+    end,
+    load(Path, Named(Text)),
+    lists:foreach(fun(Edit) -> edit(Class, Edit) end, Edits),
+    check(lists:flatten(io_lib:format("~0p", [Label])), Class, Path, Named(Expected)).
 
 %% Flush, then compare the file with `Expected`, and what reloading it gives
 %% with what was live before the flush.

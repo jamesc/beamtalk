@@ -339,6 +339,10 @@ the diff. The ChangeEntries for that file remain pending.
 New-class conflict: `targetPath` already exists on disk. Surfaced as
 `reason: "target_exists"` in `conflicts` with the same recoverable semantics.
 
+Parse conflict: the edits would give a file that compiled a syntax error.
+Surfaced as `reason: "result_does_not_parse"`, with the file and the parser's
+message (BT-6940).
+
 A whole-flush Phase A failure (any single file's preparation produced a
 conflict) aborts *all* file writes: no tmp file is renamed, no entry is
 marked flushed. A Phase B failure leaves a mixed state — files renamed before
@@ -1090,7 +1094,6 @@ prepare_new_class(File, Entries, New, Edits) ->
                 {ok, Body} ->
                     stage_new_class(
                         File,
-                        AbsPath,
                         Entries,
                         beamtalk_workspace_flush_sites:apply_splices(Body, Edits)
                     );
@@ -1112,14 +1115,14 @@ prepare_new_class(File, Entries, New, Edits) ->
                 )}
     end.
 
-stage_new_class(File, AbsPath, Entries, {ok, Body}) ->
-    case beamtalk_workspace_flush_support:write_tmp(AbsPath, Body) of
+stage_new_class(File, Entries, {ok, Body}) ->
+    case beamtalk_workspace_flush_support:stage(File, none, Body, Entries) of
         {ok, Tmp} ->
             {ok, #prepared{file = File, tmp = Tmp, entries = Entries, pre_existing = false}};
-        {error, _} = Err ->
-            beamtalk_workspace_flush_support:wrap_io_error(Err, File)
+        NotStaged ->
+            NotStaged
     end;
-stage_new_class(_File, _AbsPath, _Entries, NotSpliced) ->
+stage_new_class(_File, _Entries, NotSpliced) ->
     NotSpliced.
 
 %%% ----------------------------------------------------------------------------
@@ -1146,7 +1149,7 @@ conflicts* tables:
     wanted (the file is gone) already holds.
 
 An I/O error at any step (rename failure, unreadable path) is a hard error,
-mirroring `write_tmp/2`'s failures for the write path.
+mirroring `stage/4`'s failures for the write path.
 """.
 -spec prepare_remove_class(binary(), [term()], term()) ->
     {ok, #prepared{}} | {error, #beamtalk_error{}}.
