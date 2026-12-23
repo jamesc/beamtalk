@@ -53,6 +53,8 @@ verbatim.
     refuse_in_own_class_process/2,
     refuse_in_own_constructor/2,
     raise_class_not_found/1,
+    class_not_found_error/1,
+    current_name_and_module/1,
     current_class/1,
     current_class_pid/1,
     require_class_responsive/3,
@@ -121,12 +123,25 @@ refuse_in_own_constructor(ClassName, Selector) ->
 %% an edit to a class that is not there fails loudly. The one raise for every such edit.
 -spec raise_class_not_found(atom()) -> no_return().
 raise_class_not_found(ClassName) ->
-    Error0 = beamtalk_error:new(class_not_found, ClassName),
-    Error1 = beamtalk_error:with_message(
-        Error0,
+    beamtalk_error:raise(class_not_found_error(ClassName)).
+
+-spec class_not_found_error(atom()) -> #beamtalk_error{}.
+class_not_found_error(ClassName) ->
+    beamtalk_error:with_message(
+        beamtalk_error:new(class_not_found, ClassName),
         iolist_to_binary([<<"Class not found: '">>, atom_to_binary(ClassName, utf8), <<"'">>])
-    ),
-    beamtalk_error:raise(Error1).
+    ).
+
+%% The name and the module of the class a class object stands for now, from its row: what an
+%% FFI shim that takes a class as an argument works on. `class_not_found` when none holds
+%% the name.
+-spec current_name_and_module(beamtalk_class_object:t()) -> {atom(), module()}.
+current_name_and_module(Self) ->
+    ClassName = beamtalk_class_object:current_name(Self),
+    case beamtalk_class_metadata:lookup_module(ClassName) of
+        {ok, Module} -> {ClassName, Module};
+        not_found -> raise_class_not_found(ClassName)
+    end.
 
 %% The pid of the class a class object stands for now (BT-6443, BT-6479): its name resolved
 %% through a rename (`beamtalk_class_object:current_name/1`), then `ensure_class/1`.

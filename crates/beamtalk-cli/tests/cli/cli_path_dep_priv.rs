@@ -3,7 +3,8 @@
 
 //! Links in a path dependency's `priv/` (BT-6932). Building the dependency
 //! copies its `priv/` into `_build/`, by the rule `beamtalk release` has: a
-//! link within the package is resolved, one that leaves it is an error.
+//! link within the package is resolved, one that leaves it is an error. A
+//! change in `priv/` is copied by the next build (BT-6957).
 //!
 //! Unix-only: creating a symbolic link on Windows needs a privilege.
 
@@ -211,4 +212,104 @@ fn links_within_a_path_dependency_resolve_bt_6932() {
     assert!(stderr.contains("assets/in.txt"), "not listed: {stderr}");
     let escript = run_escript(&app, &["real.txt"]);
     assert!(escript.status.success(), "{escript:?}");
+}
+
+/// A project that is built once with `args`, and then the files in `lib`'s
+/// `priv/` change.
+fn built_project_with_changed_priv(args: &[&str]) -> tempfile::TempDir {
+    let root = tempfile::tempdir().expect("tempdir");
+    write_project(root.path());
+    write_files(root.path(), &[("lib/priv/gone.txt", "gone")]);
+    let out = beamtalk(&root.path().join("app"), args);
+    assert!(out.status.success(), "{out:?}");
+    write_files(
+        root.path(),
+        &[
+            ("lib/priv/real.txt", "new"),
+            ("lib/priv/added.txt", "added"),
+        ],
+    );
+    std::fs::remove_file(root.path().join("lib/priv/gone.txt")).expect("remove");
+    root
+}
+
+/// `build` copies a path dependency's changed `priv/`, and so does the command
+/// a workspace runs on `:sync`. The next one is up to date.
+#[test]
+fn build_notices_a_changed_priv_bt_6957() {
+    for args in [&["build"][..], &["deps", "build"]] {
+        let root = built_project_with_changed_priv(args);
+        let app = root.path().join("app");
+        let copy = app.join("_build/deps/lib/priv");
+        let read = |name: &str| std::fs::read_to_string(copy.join(name)).ok();
+        assert!(beamtalk(&app, args).status.success());
+        assert_eq!(read("real.txt").as_deref(), Some("new"), "{args:?}");
+        assert_eq!(read("added.txt").as_deref(), Some("added"), "{args:?}");
+        assert_eq!(read("gone.txt"), None, "{args:?}");
+
+        let copied = || {
+            let meta = std::fs::metadata(copy.join("real.txt")).expect("copy");
+            meta.modified().expect("time")
+        };
+        let before = copied();
+        assert!(beamtalk(&app, args).status.success());
+        assert_eq!(copied(), before, "{args:?}: copied again, nothing changed");
+    }
+}
+
+/// The first build stops at an error in the project's own `native/`, when the
+/// dependency is compiled already. A change after that counts too.
+#[test]
+fn build_notices_a_changed_priv_after_a_failed_build_bt_6957() {
+    let root = tempfile::tempdir().expect("tempdir");
+    write_project(root.path());
+    let native = ("app/native/app_native.erl", "-module(app_native).\nv( ->\n");
+    write_files(root.path(), &[native]);
+    let app = root.path().join("app");
+    assert!(!beamtalk(&app, &["build"]).status.success());
+    let copy = app.join("_build/deps/lib/priv/real.txt");
+    assert_eq!(std::fs::read_to_string(&copy).expect("copy"), "real");
+
+    write_files(root.path(), &[("lib/priv/real.txt", "new")]);
+    std::fs::remove_file(root.path().join(native.0)).expect("remove");
+    let out = beamtalk(&app, &["build"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(std::fs::read_to_string(&copy).expect("copy"), "new");
+}
+
+#[test]
+fn release_ships_a_changed_priv_bt_6957() {
+    // Both releases: after a `build`, which has other options, a release
+    // compiles the dependency anyway.
+    let release = |dist| ["release", "--no-include-erts", "--output", dist];
+    let root = built_project_with_changed_priv(&release("first"));
+    let app = root.path().join("app");
+    let out = beamtalk(&app, &release("dist"));
+    assert!(out.status.success(), "{out:?}");
+    let mut eval = Command::new(app.join("dist/bin/app"));
+    eval.args(["eval", "Cli main: real.txt added.txt gone.txt"]);
+    let eval = output(eval);
+    assert_eq!(
+        String::from_utf8_lossy(&eval.stdout),
+        "new\nadded\nenoent\n",
+        "{eval:?}"
+    );
+}
+
+/// An escript has no `priv/`. Its build lists the files that are missing there,
+/// and refuses a native library.
+#[test]
+fn escript_build_checks_a_changed_priv_bt_6957() {
+    let args = ["build", "--escript", "--entry", "Cli main:", "-o", "out"];
+    let root = built_project_with_changed_priv(&args);
+    let app = root.path().join("app");
+    let out = beamtalk(&app, &args);
+    assert!(out.status.success(), "{out:?}");
+    assert!(report(&out).contains("added.txt"), "{out:?}");
+    assert!(!report(&out).contains("gone.txt"), "{out:?}");
+
+    write_files(root.path(), &[("lib/priv/nif.so", "")]);
+    let out = beamtalk(&app, &args);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(report(&out).contains("nif.so"), "{out:?}");
 }

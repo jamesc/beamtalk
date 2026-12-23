@@ -663,9 +663,7 @@ startSupervisor(ClassArg) ->
         true ->
             ok
     end,
-    ClassPid = beamtalk_class_object:pid(ClassArg),
-    ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
-    Module = beamtalk_object_class:module_name_safe(ClassPid),
+    {ClassName, Module} = beamtalk_refactor_support:current_name_and_module(ClassArg),
     case beamtalk_supervisor:is_supervisor(ClassName) of
         false ->
             NameBin = atom_to_binary(ClassName, utf8),
@@ -776,8 +774,7 @@ stopSupervisor(ClassArg) ->
         true ->
             ok
     end,
-    ClassPid = beamtalk_class_object:pid(ClassArg),
-    ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
+    {ClassName, _Module} = beamtalk_refactor_support:current_name_and_module(ClassArg),
     case beamtalk_supervisor:is_supervisor(ClassName) of
         false ->
             raise_stop_supervisor_type_error(
@@ -989,7 +986,7 @@ lookup_user_binding(Name) ->
     end.
 
 %% Tier 3: class registry → a class object tuple, mirroring REPL codegen for a
-%% capitalised name (`{beamtalk_object, '<Name> class', Module, ClassPid}`).
+%% capitalised name (`{'$beamtalk_class', Name}`).
 %%
 %% Caveat: reachable from inside an ADR 0109 foreign-process block (directly,
 %% or via the unrestricted `Erlang <module>` FFI gateway), so the module is
@@ -1007,7 +1004,7 @@ lookup_class_object(Name) ->
         ClassPid ->
             try beamtalk_runtime_api:module_name(ClassPid) of
                 _Module ->
-                    {ok, beamtalk_class_object:new(Name, ClassPid)}
+                    {ok, beamtalk_class_object:new(Name)}
             catch
                 %% Class died between whereis and module_name — treat as unknown.
                 _:_ -> error
@@ -1239,8 +1236,8 @@ handle_bindings(UserBindings) ->
     Classes = handle_classes(),
     lists:foldl(
         fun
-            ({?BT_CLASS_OBJECT_TAG, ClassName, _Pid} = ClassObj, Acc) ->
-                Acc#{ClassName => ClassObj};
+            (ClassObj, Acc) when ?IS_CLASS_OBJECT(ClassObj) ->
+                Acc#{beamtalk_class_object:name(ClassObj) => ClassObj};
             (_, Acc) ->
                 Acc
         end,
@@ -1319,8 +1316,8 @@ loaded_class_objects(ClassNames) ->
                                     #{domain => [beamtalk, runtime]}
                                 ),
                                 false;
-                            ClassPid ->
-                                {true, beamtalk_class_object:new(Atom, ClassPid)}
+                            _ClassPid ->
+                                {true, beamtalk_class_object:new(Atom)}
                         end
                 catch
                     error:badarg ->

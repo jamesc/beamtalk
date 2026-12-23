@@ -130,15 +130,6 @@ init([]) ->
             type => worker,
             modules => [beamtalk_stdlib]
         },
-        %% Supervisor for Subprocess gen_servers (simple_one_for_one, temporary)
-        #{
-            id => beamtalk_subprocess_sup,
-            start => {beamtalk_subprocess_sup, start_link, []},
-            restart => permanent,
-            shutdown => 5000,
-            type => supervisor,
-            modules => [beamtalk_subprocess_sup]
-        },
         %% Supervisor for ReactiveSubprocess gen_servers (simple_one_for_one, temporary)
         #{
             id => beamtalk_reactive_subprocess_sup,

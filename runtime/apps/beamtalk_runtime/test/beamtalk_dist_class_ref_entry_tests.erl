@@ -11,7 +11,10 @@ the wire codec (BT-5274, ADR 0126 §5.1/§5.5).
 
 `beamtalk_wire:decode/1` resolves a class object from another node to the
 receiving node's class of the same name. A raw FFI result, an `rpc`/`erpc`
-result or a raw message skips that walk and can carry the peer's class pid.
+result or a raw message skips that walk. A class object is its name (ADR 0167 §2), so it
+is this node's class of that name wherever it came from. A peer that runs an earlier
+release still sends the older `{Tag, Name, Pid}` shape, with its own class pid: every peer
+object here is of that shape (`older_class_object/2`), so the tests cover both.
 
 1. **FFI:** an Erlang function that hands back a class object it got from the
    peer in a raw message answers, through the FFI boundary
@@ -19,7 +22,8 @@ result or a raw message skips that walk and can carry the peer's class pid.
 2. **rpc:** `rpc:call/4` and `erpc:call/4` into the peer, through the same
    boundary, answer this node's class.
 3. An `{ok, ClassObj}` answer becomes a `Result` holding this node's class.
-4. Either answers `class_not_found` when the class is not registered here.
+4. For a class that is not registered here, either answers the name-only object, and a send
+   to it raises `class_not_found`.
 5. **Send:** a peer class object that was not normalised (nested in an FFI
    result) is resolved by name when it is sent a message, so the send runs
    against this node's class and never calls the peer's class process. A bare
@@ -45,6 +49,7 @@ nothing was sent to it.
     peer_class_by_raw_message/2,
     send_class_object/2,
     ok_class_object/1,
+    older_class_object/2,
     peer_metaclass_by_raw_message/2,
     send_metaclass_object/2,
     ok_metaclass_object/1
@@ -155,10 +160,15 @@ with_peer_only_class(PeerNode, Test) ->
     end.
 
 peer_class_object(Name, PeerPid) ->
-    beamtalk_class_object:new(Name, PeerPid).
+    {?BT_CLASS_OBJECT_TAG, Name, PeerPid}.
 
 peer_metaclass_object(Name, PeerPid) ->
-    beamtalk_class_object:new_meta(Name, PeerPid).
+    {?BT_METACLASS_OBJECT_TAG, Name, PeerPid}.
+
+-doc "Runs on the peer: the class object an earlier release built there for `Name`.".
+-spec older_class_object(atom(), atom()) -> tuple().
+older_class_object(Tag, Name) ->
+    {Tag, Name, beamtalk_class_registry:whereis_class(Name)}.
 
 %% Run `Fun` with the peer's class process suspended, then check that nothing
 %% was sent to it.
@@ -190,29 +200,26 @@ peer_class_by_raw_message(PeerNode, Name) ->
 -doc "Runs on the peer: send that node's class object for `Name` to `To`.".
 -spec send_class_object(pid(), atom()) -> term().
 send_class_object(To, Name) ->
-    To ! {class_object, self(), beamtalk_class_registry:resolve_class_object(Name)}.
+    To ! {class_object, self(), older_class_object(?BT_CLASS_OBJECT_TAG, Name)}.
 
 -doc "Runs on the peer: `{ok, ClassObj}` for that node's class `Name`.".
 -spec ok_class_object(atom()) -> {ok, term()}.
 ok_class_object(Name) ->
-    {ok, beamtalk_class_registry:resolve_class_object(Name)}.
+    {ok, older_class_object(?BT_CLASS_OBJECT_TAG, Name)}.
 
 %% What an inline `(Erlang Module) fn: …` FFI send runs (stock-mode module).
 ffi(Module, Fun, Args) ->
     beamtalk_erlang_proxy:direct_call(Module, Fun, Args, stock).
 
 assert_local_class(Name, LocalPid, Obj) ->
-    ?assert(beamtalk_class_object:is_class(Obj)),
-    ?assertEqual(node(), node(beamtalk_class_object:pid(Obj))),
-    ?assertEqual(LocalPid, beamtalk_class_object:pid(Obj)),
+    ?assertEqual({?BT_CLASS_OBJECT_TAG, Name}, Obj),
+    ?assertEqual(LocalPid, beamtalk_class_registry:whereis_class(Name)),
     ?assertEqual(beamtalk_class_registry:resolve_class_object(Name), Obj).
 
 %% `Obj` is this node's metaclass of `Name` (BT-5939).
 assert_local_metaclass(Name, LocalPid, Obj) ->
-    ?assert(beamtalk_class_object:is_metaclass(Obj)),
-    ?assertEqual(node(), node(beamtalk_class_object:pid(Obj))),
-    ?assertEqual(LocalPid, beamtalk_class_object:pid(Obj)),
-    ?assertEqual(beamtalk_class_object:new_meta(Name, LocalPid), Obj).
+    ?assertEqual({?BT_METACLASS_OBJECT_TAG, Name}, Obj),
+    ?assertEqual(LocalPid, beamtalk_class_registry:whereis_class(Name)).
 
 %%====================================================================
 %% 1-3. FFI and rpc results
@@ -221,38 +228,47 @@ assert_local_metaclass(Name, LocalPid, Obj) ->
 ffi_raw_message_is_local(Name, LocalPid, PeerPid) ->
     %% The raw message really carries the peer's pid.
     Raw = peer_class_by_raw_message(node(PeerPid), Name),
-    ?assertEqual(PeerPid, beamtalk_class_object:pid(Raw)),
+    ?assertEqual(PeerPid, element(3, Raw)),
     assert_local_class(
         Name, LocalPid, ffi(?MODULE, peer_class_by_raw_message, [node(PeerPid), Name])
     ).
 
 rpc_call_is_local(Name, LocalPid, PeerPid) ->
-    Args = [node(PeerPid), beamtalk_class_registry, resolve_class_object, [Name]],
-    ?assertEqual(PeerPid, beamtalk_class_object:pid(apply(rpc, call, Args))),
+    Args = [node(PeerPid), ?MODULE, older_class_object, [?BT_CLASS_OBJECT_TAG, Name]],
+    ?assertEqual(PeerPid, element(3, apply(rpc, call, Args))),
     assert_local_class(Name, LocalPid, ffi(rpc, call, Args)).
 
 erpc_call_is_local(Name, LocalPid, PeerPid) ->
-    Args = [node(PeerPid), beamtalk_class_registry, resolve_class_object, [Name]],
-    ?assertEqual(PeerPid, beamtalk_class_object:pid(apply(erpc, call, Args))),
+    Args = [node(PeerPid), ?MODULE, older_class_object, [?BT_CLASS_OBJECT_TAG, Name]],
+    ?assertEqual(PeerPid, element(3, apply(erpc, call, Args))),
     assert_local_class(Name, LocalPid, ffi(erpc, call, Args)).
 
 erpc_ok_result_is_local(Name, LocalPid, PeerPid) ->
     Args = [node(PeerPid), ?MODULE, ok_class_object, [Name]],
     {ok, Raw} = apply(erpc, call, Args),
-    ?assertEqual(PeerPid, beamtalk_class_object:pid(Raw)),
+    ?assertEqual(PeerPid, element(3, Raw)),
     Result = ffi(erpc, call, Args),
     ?assertMatch(#{'isOk' := true}, Result),
     assert_local_class(Name, LocalPid, maps:get('okValue', Result)).
 
 peer_only_class_is_class_not_found(PeerNode) ->
     with_peer_only_class(PeerNode, fun(Name, PeerPid) ->
-        ?assertBtError(
-            class_not_found, Name, ffi(?MODULE, peer_class_by_raw_message, [PeerNode, Name])
-        ),
-        ?assertBtError(
-            class_not_found,
-            Name,
-            ffi(erpc, call, [PeerNode, beamtalk_class_registry, resolve_class_object, [Name]])
+        lists:foreach(
+            fun(Obj) ->
+                ?assertEqual({?BT_CLASS_OBJECT_TAG, Name}, Obj),
+                ?assertBtError(
+                    class_not_found,
+                    Name,
+                    testClassSelf,
+                    beamtalk_message_dispatch:send(Obj, testClassSelf, [])
+                )
+            end,
+            [
+                ffi(?MODULE, peer_class_by_raw_message, [PeerNode, Name]),
+                ffi(erpc, call, [
+                    PeerNode, ?MODULE, older_class_object, [?BT_CLASS_OBJECT_TAG, Name]
+                ])
+            ]
         ),
         %% A supervisor child: the error names the `supervisionSpec` send.
         ?assertBtError(
@@ -286,7 +302,7 @@ nested_peer_ref_send_is_local(Name, LocalPid, PeerPid) ->
     %% Nested in a returned list, the FFI boundary (shallow) leaves the peer's
     %% pid in place; the send resolves it.
     [PeerRef] = ffi(lists, reverse, [[peer_class_object(Name, PeerPid)]]),
-    ?assertEqual(PeerPid, beamtalk_class_object:pid(PeerRef)),
+    ?assertEqual(PeerPid, element(3, PeerRef)),
     with_peer_suspended(PeerPid, fun() ->
         %% `testClassSelf` answers the receiver the class method ran with.
         assert_local_class(
@@ -382,12 +398,11 @@ peer_metaclass_by_raw_message(PeerNode, Name) ->
 -spec send_metaclass_object(pid(), atom()) -> term().
 send_metaclass_object(To, Name) ->
     To !
-        {metaclass_object, self(),
-            beamtalk_class_object:to_meta(beamtalk_class_registry:resolve_class_object(Name))}.
+        {metaclass_object, self(), older_class_object(?BT_METACLASS_OBJECT_TAG, Name)}.
 
 -spec ok_metaclass_object(atom()) -> {ok, term()}.
 ok_metaclass_object(Name) ->
-    {ok, beamtalk_class_object:to_meta(beamtalk_class_registry:resolve_class_object(Name))}.
+    {ok, older_class_object(?BT_METACLASS_OBJECT_TAG, Name)}.
 
 metaclass_wire_is_local(Name, LocalPid, PeerPid) ->
     PeerNode = node(PeerPid),
@@ -410,7 +425,7 @@ metaclass_wire_is_local(Name, LocalPid, PeerPid) ->
 
 metaclass_ffi_raw_message_is_local(Name, LocalPid, PeerPid) ->
     Raw = peer_metaclass_by_raw_message(node(PeerPid), Name),
-    ?assertEqual(PeerPid, beamtalk_class_object:pid(Raw)),
+    ?assertEqual(PeerPid, element(3, Raw)),
     assert_local_metaclass(
         Name, LocalPid, ffi(?MODULE, peer_metaclass_by_raw_message, [node(PeerPid), Name])
     ).
@@ -418,7 +433,7 @@ metaclass_ffi_raw_message_is_local(Name, LocalPid, PeerPid) ->
 metaclass_erpc_is_local(Name, LocalPid, PeerPid) ->
     Args = [node(PeerPid), ?MODULE, ok_metaclass_object, [Name]],
     {ok, Raw} = apply(erpc, call, Args),
-    ?assertEqual(PeerPid, beamtalk_class_object:pid(Raw)),
+    ?assertEqual(PeerPid, element(3, Raw)),
     Result = ffi(erpc, call, Args),
     ?assertMatch(#{'isOk' := true}, Result),
     assert_local_metaclass(Name, LocalPid, maps:get('okValue', Result)).
@@ -432,20 +447,20 @@ peer_only_metaclass_is_class_not_found(PeerNode) ->
                 Other -> Other
             end
         ),
+        Meta = ffi(?MODULE, peer_metaclass_by_raw_message, [PeerNode, Name]),
+        ?assertEqual({?BT_METACLASS_OBJECT_TAG, Name}, Meta),
         ?assertBtError(
-            class_not_found,
-            Name,
-            ffi(?MODULE, peer_metaclass_by_raw_message, [PeerNode, Name])
+            class_not_found, Name, name, beamtalk_message_dispatch:send(Meta, name, [])
         ),
         _ = PeerPid,
         ok
     end).
 
-nested_peer_metaclass_send_is_local(Name, LocalPid, PeerPid) ->
+nested_peer_metaclass_send_is_local(Name, _LocalPid, PeerPid) ->
     %% Nested in a returned list the FFI boundary (shallow) leaves the peer's pid
     %% in place; the send resolves the metaclass by name first.
     [PeerRef] = ffi(lists, reverse, [[peer_metaclass_object(Name, PeerPid)]]),
-    ?assertEqual(PeerPid, beamtalk_class_object:pid(PeerRef)),
+    ?assertEqual(PeerPid, element(3, PeerRef)),
     with_peer_suspended(PeerPid, fun() ->
         %% `name` of a metaclass is the class-side name (`'Foo class'`).
         ?assertEqual(
@@ -454,7 +469,7 @@ nested_peer_metaclass_send_is_local(Name, LocalPid, PeerPid) ->
         ),
         %% The answer is what this node's own metaclass answers, so the send
         %% never reached the (suspended) peer.
-        LocalMeta = beamtalk_class_object:new_meta(Name, LocalPid),
+        LocalMeta = beamtalk_class_object:new_meta(Name),
         ?assertEqual(
             beamtalk_message_dispatch:send(LocalMeta, class, []),
             beamtalk_message_dispatch:send(PeerRef, class, [])

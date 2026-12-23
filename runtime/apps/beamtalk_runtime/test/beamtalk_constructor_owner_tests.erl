@@ -51,12 +51,9 @@ routing_test_() ->
                 ?assertEqual(Owner, send(Class, new, [])),
                 ?assertEqual(Owner, send(Class, 'startLink:', [fun self/0])),
                 ?assertEqual({ok, Owner}, beamtalk_object_class:new(ClassPid, [fun self/0])),
-                Metaclass = beamtalk_class_object:new_meta(Class, ClassPid),
                 ?assertEqual(
                     Owner,
-                    beamtalk_class_dispatch:metaclass_send(
-                        ClassPid, 'new:', [fun self/0], Metaclass
-                    )
+                    beamtalk_class_dispatch:metaclass_object_send(Class, 'new:', [fun self/0])
                 )
             after
                 ok = sys:resume(ClassPid)
@@ -65,7 +62,7 @@ routing_test_() ->
         {"the constructor's self is the class object", fun(Class) ->
             ok = define(Class, #{'new:' => fun(Self, _) -> Self end}),
             ?assertEqual(
-                beamtalk_class_object:new(Class, beamtalk_class_registry:whereis_class(Class)),
+                beamtalk_class_object:new(Class),
                 new(Class, any)
             )
         end},

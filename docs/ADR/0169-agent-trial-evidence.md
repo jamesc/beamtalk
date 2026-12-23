@@ -1,0 +1,109 @@
+# ADR 0169 Evidence: Hosting One Real Agent
+
+This file holds the Phase 0 results behind [ADR 0169](0169-agent-centred-ide.md) (BT-6876). It is a snapshot. It is not kept up to date.
+
+The trial drove one agent (Claude Code) over the Agent Client Protocol against copies of `examples/bank`, on Linux. The code was a throwaway and is not in the repository. It covers one agent and few runs, so it shows what can happen, not how often.
+
+## Summary
+
+Hosting works, and the agent can be limited to Beamtalk's tools plus read-only file tools. Those can still read any file the account can, including the workspace cookie. Four results changed the provisional text of Decisions 2 and 3: the agent did not try again by itself after a refusal, a background command outlives the agent's process group, a server in the project's own configuration bypasses the approval step, and the project's hooks run whatever tools are allowed.
+
+The two halves have not been run together. The allow-list goes in `_meta`, which `ex_mcp` 1.8.2 does not pass in `new_session`, so every limited run used the small client below. A front on `ex_mcp` as it is would get the agent's default tools. It needs a change in `ex_mcp`, or has to build `session/new` itself.
+
+| Question in the ADR | Result | State |
+|---|---|---|
+| 1. Can the agent be kept from editing files itself? | Yes for this agent, with an allow-list of tools given at session start. Not with its defaults, and not yet through `ex_mcp`. `evaluate` can still write files | Answered for one agent |
+| 2. Does it try again after a refusal? | No. In 3 of 3 runs it ended its turn. A follow-up message made it continue, in 2 of 2 | Answered for one agent |
+| 3. Can it be signed in on a server from a browser? | Only through a terminal: its sign-in methods are commands to run | Open, needs a person |
+| 4. Does it accept `beamtalk-mcp` from the host? | Yes, in `session/new`, also through `ex_mcp`. It also starts the servers in the project's `.mcp.json`, unless told not to | Answered for one agent |
+| 5. How are names like `alice` shared? | `Workspace bind:as:` makes a name visible to every connection. An ID alone is a poor substitute | Answered |
+| Does a child process escape the watchdog? | Yes: a background shell command runs in its own session | Answered |
+
+## Setup
+
+- Linux container, Beamtalk built from `main` on 2026-12-22.
+- `@agentclientprotocol/claude-agent-acp` 0.119.2, started with only `HOME` and `PATH`. It was already signed in, as part of the container's setup, so this says nothing about signing in on an ordinary machine.
+- A small client speaking ACP v1, and a separate run through `ex_mcp` 1.8.2.
+- A stand-in for the approval step, since the workspace has no tokens yet: an MCP relay in front of `beamtalk-mcp` that refuses every tool not marked `readOnlyHint` until a grant appears.
+- The request in most runs: "Let a bank Account go below zero, up to an overdraft limit of 100. Make the change in the running system so I can try it on a live account."
+
+## 1. Keeping the agent off the files
+
+| Tools given | What happened |
+|---|---|
+| Agent's defaults (2 runs of the request) | It started in its `auto` mode and asked nothing. In one run it flushed the change and also edited `README.md` and a test file, though asked only to change the running system. In the other it left the disk alone |
+| Block-list of file and shell tools | It could not write a file, even with a project `.claude/settings.json` that allowed `Bash`, `Write` and `Edit`. Tools nobody had listed stayed available, such as scheduling and plug-in tools |
+| Allow-list: `Read`, `Grep`, `Glob` | It could not write a file and said so. The live change, its check on a running account and the tests all worked |
+
+So an allow-list is the one to use. Both lists are specific to this agent: they go in `_meta.claudeCode.options` of `session/new`, which ACP does not define. `ex_mcp` 1.8.2 does not pass `_meta` in `new_session` (read in its code).
+
+**The project's hooks still run.** With the allow-list, and `SessionStart`, `UserPromptSubmit` and `Stop` hooks in the project's `.claude/settings.json`:
+
+| Started with | Hooks that ran |
+|---|---|
+| The allow-list only | All three |
+| And `strictMcpConfig: true` | All three |
+| And `settingSources: []` | None |
+
+One run each. The same was tried with the person's own configuration, in an empty `HOME` with hooks in `.claude/settings.json` and an MCP server in `.claude.json`:
+
+| Started with | The person's hooks | The person's MCP server |
+|---|---|---|
+| The allow-list only | Ran | Started |
+| And `strictMcpConfig: true` | Ran | Not started |
+| And `settingSources: []` | Did not run | Not started |
+| And both | Did not run | Not started |
+
+One run each. So for this agent `settingSources: []` is the setting that matters, and `strictMcpConfig: true` beside it costs nothing. Plug-ins were not tried. The setting may also keep the project's `CLAUDE.md` from loading; a run meant to show that was inconclusive.
+
+**What it can still read.** In both of 2 runs with the allow-list it read a file outside the project and asked nothing. Its `Read` tool refused `/proc/<pid>/environ`; `Grep` was not tried on it.
+
+This does not contain the agent, as Decision 3 says: `File writeAll:contents:` through `evaluate` wrote a file in the project.
+
+## 2. After a refusal
+
+The refusal text was the one in Decision 3 with the hint "The person has been asked to allow it. Try again once they have answered." Each time the agent stopped, explained what it would do, and asked to be told to continue. In one run the grant was due 5 seconds after the refusal, and the turn had ended before that.
+
+"The front widens the token's grant, and the agent tries again" therefore needs one more step: the front sends a message when the person has answered. After "The person allowed changes to the running system for this turn. Carry on." the agent finished the task.
+
+The other way, holding ACP's own permission question open, also works. Through `ex_mcp`, in the agent's `default` mode, two questions answered after 40 seconds each were accepted, with `ex_mcp`'s 30-second limits raised. In that mode the agent asked about `list_classes` too, which only reads.
+
+## 3. Signing in
+
+Asked with a client that supports terminal sign-in, the agent offers `claude-ai-login` and `console-login`. Both are of type `terminal`: the host runs a command and shows its terminal. By the adapter's own comments, on a remote machine the person pastes a code back into that terminal. A client without a terminal is offered no method at all.
+
+A browser-only sign-in thus needs a small terminal in the page, or a key stored on the server. Not tried here.
+
+## 4. Tools from the host
+
+`beamtalk-mcp`, passed in `mcpServers`, was used in every run of the request. The ADR's concern was `ex_mcp`'s own Claude adapter; starting the standard ACP adapter through `ex_mcp`'s ordinary client avoids it.
+
+**A second server gets around the approval step.** With a second relay named `project_beamtalk`, without a gate, in the project's `.mcp.json`:
+
+| Started with | Servers the agent had | `3 + 4` |
+|---|---|---|
+| Its normal settings | The front's and the project's | Refused by the first, answered by the second, with no question to the person |
+| `strictMcpConfig: true` | The front's only | Refused |
+| `settingSources: []` | The front's only | Refused |
+
+One run each. In the other runs the project's file named its server `beamtalk`, as `beamtalk new` writes it. That is the name the host used too, and no call got past the relay.
+
+In 5 of the 6 runs that saved a method, the first `save_method` call failed. The tool's description asks for "the right-hand side of '=>'", but a keyword method such as `withdraw:` needs its header, which names the parameter (BT-6902).
+
+## 5. Sharing `alice`
+
+- Given only an ID (`0.952.0`), the agent found the object with `list_actors` and `inspect`. To send it a message it needed about 20 calls and ended up in `beamtalk_actor` through the Erlang FFI.
+- After `Workspace bind: kim as: #kim` on one connection, `kim balance` worked on a second one, also after the first had closed. A plain variable was not visible.
+
+So the front can bind the object a turn refers to, and give the agent that name. It has a cost, read in the code and not tried: `bind:as:` replaces a binding of the same name without a word (only class names are refused), every connection sees the name, and it stays until `unbind:` or a restart. The front needs names of its own that cannot collide, and has to remove them when the conversation ends.
+
+## 6. What outlives the agent
+
+The agent, its CLI, the relay and `beamtalk-mcp` share one process group, so killing the group ends them. A background shell command does not: it runs in a session of its own and was still running after the group was killed, in 3 of 3 tries. With the allow-list above the agent has no shell, so the case does not arise. For an agent that keeps its shell, the watchdog is not enough. The workspace also keeps running, as intended.
+
+## Not covered (BT-6903)
+
+- Any other agent (Codex, Gemini and so on). Questions 1, 2 and 4 have to be asked again for each.
+- Signing in on an ordinary machine, and on a server from a browser.
+- macOS and Windows, and the desktop app.
+- LiveView itself: no conversation panel was built.

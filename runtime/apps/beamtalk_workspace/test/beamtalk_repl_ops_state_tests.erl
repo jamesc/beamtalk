@@ -81,6 +81,8 @@ state_ops_test_() ->
     ]}.
 
 setup() ->
+    %% A flush compiles the new text of a file before it writes it.
+    ok = beamtalk_test_boot:compiler(),
     {WorkspaceId, Tmp, OldHome} = beamtalk_test_fs:changelog_workspace(),
     {ok, ClogPid} = beamtalk_workspace_changelog:start_link(#{workspace_id => WorkspaceId}),
     ProjDir = filename:join(Tmp, "proj"),
