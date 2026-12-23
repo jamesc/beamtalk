@@ -7,6 +7,8 @@ Implemented (2026-03-17)
 
 **Pointer update (2026-11-21, BT-5089):** implementation moved after this ADR was written; the decision text is unchanged. Core Erlang codegen is in `crates/beamtalk-codegen/src/core_erlang/` (Logger recognition: `intrinsics/logger.rs`) rather than `beamtalk-core`; `stdlib/src/beamtalk_interface.bt` is now `stdlib/src/beamtalk.bt` and the Logger class is `stdlib/src/logger.bt`; `beamtalk_logger.erl` no longer exists; the runtime half is `runtime/apps/beamtalk_runtime/src/beamtalk_logging_config.erl`.
 
+**Update (2026-12-22, BT-6934):** the workspace's log file is not the only log. A program that runs in the foreground and ends with its node (`beamtalk run Class selector`, `beamtalk test`, an escript, a release's `eval`) has no workspace and no file, so its log is stderr, from `warning` up. `logLevel:` and `logFormat:` act on it as they do on the file.
+
 ## Context
 
 ### Problem

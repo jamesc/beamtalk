@@ -337,6 +337,7 @@ current_returns_nil_when_not_running_test() ->
         Result = beamtalk_supervisor:current(Self),
         ?assertEqual(nil, Result)
     after
+        restore_class_args(),
         retire_fake_class('BT1960NotRunning', FakeClassPid)
     end.
 
@@ -356,6 +357,7 @@ current_returns_supervisor_tuple_when_running_test() ->
         ?assertMatch({beamtalk_supervisor, 'BT1960Current', bt1960_current_mod, _}, Result),
         ?assertEqual(SupPid, element(4, Result))
     after
+        restore_class_args(),
         retire_fake_class('BT1960Current', FakeClassPid),
         gen_server:stop(SupPid)
     end.
@@ -825,6 +827,7 @@ which_child_returns_nil_when_not_found_test() ->
         ?assertEqual({ok, nil}, Result),
         FakeClassPid ! stop
     after
+        restore_class_args(),
         gen_server:stop(SupPid)
     end.
 
@@ -851,6 +854,7 @@ which_child_stale_handle_test() ->
         Result = beamtalk_supervisor:whichChild(Self, ClassArg),
         ?assertMatch({error, #beamtalk_error{kind = stale_handle}}, Result)
     after
+        restore_class_args(),
         FakeClassPid ! stop
     end.
 
@@ -2405,6 +2409,7 @@ spec_to_otp_class_method_child_with_a_long_selector_test() ->
             Start
         )
     after
+        restore_class_args(),
         retire_fake_class('BT6797LongFactory', FakePid)
     end.
 
@@ -2596,6 +2601,7 @@ terminate_child_by_class_test() ->
         ?assertEqual(false, is_process_alive(W)),
         ?assertEqual({ok, 0}, beamtalk_supervisor:countChildren(Self))
     after
+        restore_class_args(),
         FakeClassPid ! stop,
         (try
             gen_server:stop(SupPid)
@@ -2630,6 +2636,7 @@ terminate_child_by_class_not_found_test() ->
             beamtalk_supervisor:terminateChild(Self, ClassArg)
         )
     after
+        restore_class_args(),
         FakeClassPid ! stop,
         gen_server:stop(SupPid)
     end.
@@ -2914,6 +2921,7 @@ wrap_child_actor_returns_beamtalk_object_test() ->
         Result = beamtalk_supervisor:whichChild(Self, ClassArg),
         ?assertMatch({ok, {beamtalk_object, 'BT1980NonSupChild', ?MODULE, _}}, Result)
     after
+        restore_class_args(),
         FakeClassPid ! stop,
         gen_server:stop(SupPid)
     end.
@@ -3016,6 +3024,7 @@ terminateChild_class_alias_delegates_test() ->
         Result = beamtalk_supervisor:'terminateChild:class:'(Self, ClassArg),
         ?assertEqual({ok, nil}, Result)
     after
+        restore_class_args(),
         FakeClassPid ! stop,
         (try
             gen_server:stop(SupPid)
@@ -3076,6 +3085,7 @@ terminate_child_static_idempotent_double_call_test() ->
             beamtalk_supervisor:terminateChild(Self, ClassArg)
         )
     after
+        restore_class_args(),
         FakeClassPid ! stop,
         (try
             gen_server:stop(SupPid)
@@ -3143,6 +3153,7 @@ terminate_child_static_alias_idempotent_test() ->
             beamtalk_supervisor:'terminateChild:class:'(Self, ClassArg)
         )
     after
+        restore_class_args(),
         FakeClassPid ! stop,
         gen_server:stop(SupPid)
     end.
@@ -4465,13 +4476,20 @@ supervisor_restart_survival_via_named_proxy_from_outside_tree_test() ->
                 ?assertNotEqual(Pid1, Pid2),
                 ?assertEqual(5, beamtalk_message_dispatch:send(Proxy, getValue, []))
             after
+                restore_class_args(),
                 gen_server:stop(SupPid),
                 bt1990_cleanup_name(Name)
             end
     end.
 
-%% BT-6132: `class_arg/3` publishes a row for `Counter` and takes it away when
-%% the test exits. When a live `Counter` already has a row (an earlier module
+class_args_without_a_row_leave_none_test() ->
+    _ = class_arg('BT6923NoClass', bt6923_no_mod, self()),
+    ?assertEqual({ok, bt6923_no_mod}, beamtalk_class_metadata:lookup_module('BT6923NoClass')),
+    ok = restore_class_args(),
+    ?assertEqual(not_found, beamtalk_class_metadata:lookup_module('BT6923NoClass')).
+
+%% BT-6132: `class_arg/3` publishes a row for `Counter` and `restore_class_args/0`
+%% takes it away. When a live `Counter` already has a row (an earlier module
 %% left the class running), taking it away must put that row back instead:
 %% with no row, `restart_class/1` finds no module for the class, so a later
 %% module that kills `Counter` never sees it restart
@@ -4494,21 +4512,9 @@ class_arg_restores_existing_class_row_test() ->
     end,
     try
         {ok, Row0} = beamtalk_class_metadata:snapshot(Class),
-        {Tester, Ref} = spawn_monitor(fun() ->
-            _ = class_arg(Class, bt6132_fake_mod, self()),
-            Parent ! {swapped, self(), beamtalk_class_metadata:lookup_module(Class)}
-        end),
-        receive
-            {swapped, Tester, Swapped} ->
-                ?assertEqual({ok, bt6132_fake_mod}, Swapped)
-        end,
-        receive
-            {'DOWN', Ref, process, Tester, _} -> ok
-        end,
-        %% The watcher restores the row once the test process is gone.
-        ok = beamtalk_test_wait:until(fun() ->
-            beamtalk_class_metadata:lookup_module(Class) =/= {ok, bt6132_fake_mod}
-        end),
+        _ = class_arg(Class, bt6132_fake_mod, self()),
+        ?assertEqual({ok, bt6132_fake_mod}, beamtalk_class_metadata:lookup_module(Class)),
+        ok = restore_class_args(),
         ?assertEqual({ok, Row0}, beamtalk_class_metadata:snapshot(Class))
     after
         Owner ! stop,
@@ -4957,8 +4963,9 @@ wait_until_count(Self, N) ->
 %% A class object for `Name` whose published class row names `Module`: a class
 %% object carries no module (ADR 0158 D2), so a test that needs one publishes
 %% the row. The row lives in a table shared by every test in the node, so it is
-%% put back when the calling test process exits (BT-6109): a row left behind
-%% ('X' -> x_mod) made a later `class_name_to_module('X')` answer `x_mod`.
+%% the test's to put back with `restore_class_args/0` (BT-6109): a row left behind
+%% ('X' -> x_mod) makes a later `class_name_to_module('X')` answer `x_mod`. Not when
+%% the process exits: EUnit runs the modules of one call in the same process.
 %% Put back means what was there before (BT-6132): when `Name` is a live class
 %% with a row of its own, that row is repointed and then restored, never
 %% replaced or deleted, or a later module that kills the class cannot restart it.
@@ -4966,15 +4973,20 @@ class_arg(Name, Module, Pid) ->
     beamtalk_class_metadata:new(),
     Saved = save_class_row(Name),
     swap_class_row(Name, Module, [], 'Object', false),
-    Owner = self(),
-    _ = spawn(fun() ->
-        OwnerRef = erlang:monitor(process, Owner),
-        receive
-            {'DOWN', OwnerRef, process, Owner, _} ->
-                restore_class_row(Name, Saved, Owner)
-        end
-    end),
+    _ = put(class_arg_rows, [{Name, Saved} | class_arg_rows()]),
     beamtalk_class_object:new(Name, Pid).
+
+%% Put back the rows `class_arg/3` changed in this process, last one first.
+restore_class_args() ->
+    Rows = class_arg_rows(),
+    _ = erase(class_arg_rows),
+    lists:foreach(fun({Name, Saved}) -> restore_class_row(Name, Saved, self()) end, Rows).
+
+class_arg_rows() ->
+    case get(class_arg_rows) of
+        undefined -> [];
+        Rows -> Rows
+    end.
 
 %% The identity fields of `Name`'s published row, or `none` without a row.
 save_class_row(Name) ->
