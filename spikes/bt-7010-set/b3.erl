@@ -19,4 +19,4 @@ one(Run,K,N)->rand:seed(exsss,{1,2,3}),All=bench:shuffle(el(K,N+N div 2)),E=list
    {add,t(fun()->M:add(A,Ad) end)},{remove,t(fun()->M:remove(A,Rm) end)},{withAll,t(fun()->M:from_list(E) end)},{withAllSorted,t(fun()->M:from_list(Srt) end)},
    {union,t(fun()->M:union(A,B) end)},{inter,t(fun()->M:intersection(A,B) end)},{diff,t(fun()->M:difference(A,B) end)},{subset,t(fun()->M:is_subset_of(A,C) end)},{asList,t(fun()->M:as_list(A) end)},
    {eq,t(fun()->A=:=C end)},{size,t(fun()->M:size(A) end)},{words,erts_debug:flat_size(A)-erts_debug:flat_size(E)+2*N}],
-  [io:format("~w ~w ~w ~w ~w ~.1f~n",[Run,K,N,M,O,float(V)])||{O,V}<-R] end||M<-[beamtalk_set,hyb_0,hyb_32,hyb_128,treap_s,treap_r,lt32]],H.
+  [io:format("~w ~w ~w ~w ~w ~.1f~n",[Run,K,N,M,O,float(V)])||{O,V}<-R] end||M<-[beamtalk_set,hyb_0,hyb_32,hyb_128,treap_s,treap_r,lt32,tup32]],H.

@@ -5,24 +5,27 @@ Nothing here is built into the runtime. "Today" is `beamtalk_set` at c0261c0, a
 sorted list in a tagged map.
 
 **State of the decision:** open. The owner asked whether a `Set` needs an order
-at all, and for a review of one `Set` against several set types. Both reports
-below were written before that question, on the rule that iterating stays in
-term order. Without that rule, option 2 is back in play.
+at all. An independent review (comments on BT-7010) recommends one `Set` in term
+order, a list up to 32 elements and another form above. The first two reports
+were written before that review. The third compares the two candidates for the
+large form and recommends the sorted tuple.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `run.sh` | Builds everything in a temporary directory; `check`, `time`, `worst` or `all` |
+| `run.sh` | Builds everything in a temporary directory; `check`, `time`, `grow`, `worst` or `all` |
 | `exact.hrl` | Exact total order: term order, and `1` before `1.0` |
 | `hyb.src` | List up to a threshold, map above (options 1 and 3; threshold 0 is option 1) |
 | `treap.src` | Treap, priority stored or recomputed (option 4) |
 | `lt32.erl` | List up to 32, treap above (option 5) |
+| `tup32.erl` | List up to 32, sorted tuple with binary search above (option 6) |
+| `grow.erl` | Builds sets by adding one element after the other (third report) |
 | `check.erl` | Compares every prototype with a model, 1,500 random cases each |
 | `b3.erl`, `tab.py` | Timings and their table (second report) |
 | `w.erl` | Worst cases: equal hashes, 100,000 elements, hashes on another node, raw printing |
 | `proto.erl`, `bench.erl`, `bench2.erl` | First report: map prototype and its measurements |
-| `results/` | Raw output. `timings-table.txt` has all operations for atoms, strings and tuples |
+| `results/` | `timings-table.txt` is the third report's run: all options and operations, atoms, strings and tuples. `timings-raw.txt` and `first-run-while-building.txt` belong to the second and first report, `grow.txt` to the third |
 
 All figures: OTP 28, 4 cores, functions called directly from Erlang, not through
 compiled Beamtalk. The same cell of the second report varied by up to 1.5 to 2
@@ -37,6 +40,7 @@ times between runs, and `add:` at 10,000 elements by up to 3 times.
    are the same term. Priority is a hash of the element, stored (4a) or
    recomputed (4b).
 5. Sorted list up to 32 elements, treap above.
+6. Sorted list up to 32 elements, sorted tuple with binary search above.
 
 ## First report: a map, and whether to sort
 
@@ -82,7 +86,7 @@ Strings, µs, median of 3 runs, at 10 / 100 / 1,000 / 10,000 elements.
 
 Option 2 has the same figures as option 1 except for `do:`, which is in the first
 report. Options 4a (priority stored) and 3 with a threshold of 128 are in
-`results/timings-table.txt`. Storing the priority saves up to about half on
+`results/timings-table.txt`, from a later run. Storing the priority saves up to about half on
 `add:` and costs 25% more memory. The threshold of 128 makes set operations at
 100 elements 7 to 9 times slower than today.
 
@@ -94,6 +98,61 @@ If iterating must stay in term order, I recommended option 5. Its costs:
   `intersection:` and `difference:` 1.2 to 5 times, `isSubsetOf:` about 4 to 6
   times, and `asList` walks the set.
 - Two to three times the code of the map.
+
+## Third report: treap or sorted tuple above 32 elements
+
+Strings, µs, median of 3 runs, at 100 / 1,000 / 10,000 elements. This run was
+quieter than the second report's: most cells varied by less than 1.3 times.
+
+| | Today | 5: treap above 32 | 6: tuple above 32 |
+|---|---|---|---|
+| `do:`, empty block | 0.82 / 10 / 111 | 0.63 / 6.6 / 103 | 1.1 / 11 / 102 |
+| `asList` | 0.02 at any size | 0.66 / 6.9 / 84 | 0.13 / 1.4 / 14 |
+| `includes:` | 1.1 / 9.8 / 112 | 0.16 / 0.27 / 0.45 | 0.16 / 0.24 / 0.33 |
+| `add:` | 0.22 / 1.7 / 263 | 0.56 / 0.67 / 1.3 | 0.21 / 0.55 / 4.3 |
+| `remove:` | 0.40 / 25 / 53 | 0.28 / 0.32 / 0.59 | 0.19 / 0.54 / 4.4 |
+| `withAll:`, shuffled | 15 / 220 / 3,270 | 17 / 248 / 3,530 | 12 / 200 / 2,840 |
+| `withAll:`, sorted | 6.1 / 58 / 650 | 8.2 / 89 / 936 | 3.8 / 35 / 362 |
+| `union:` | 12 / 134 / 1,660 | 11 / 155 / 1,890 | 4.5 / 57 / 685 |
+| `intersection:` | 4.2 / 46 / 563 | 6.9 / 109 / 1,240 | 3.6 / 44 / 547 |
+| `difference:` | 4.2 / 46 / 546 | 7.4 / 105 / 1,260 | 3.5 / 42 / 512 |
+| `isSubsetOf:` | 0.33 / 4.7 / 50 | 1.7 / 19 / 201 | 0.60 / 5.9 / 73 |
+| equality | 0.14 / 3.6 / 32 | 0.40 / 3.5 / 84 | 0.04 / 0.28 / 3.6 |
+| memory, words | 208 / 2,008 / 20,008 | 411 / 4,011 / 40,011 | 109 / 1,009 / 10,009 |
+
+With atoms, `intersection:` and `difference:` take 1.4 to 1.7 times today with the
+tuple and 3.4 to 5 times with the treap.
+
+Building a set of strings by adding one element after the other, in ms, added in
+shuffled / ascending order (`results/grow.txt`):
+
+| Elements | Today | 3: map above 32 | 5: treap above 32 | 6: tuple above 32 |
+|---|---|---|---|---|
+| 1,000 | 11 / 21 | 0.3 / 0.2 | 1.0 / 0.6 | 0.6 / 0.6 |
+| 10,000 | 1,026 / not measured | 3.4 / 3.2 | 14 / 6.6 | 38 / 36 |
+| 100,000 (one run) | not measured | 49 / 50 | 237 / 98 | 7,626 / 6,350 |
+
+**I'd take the tuple as the only large form.**
+
+- It is as fast as today or faster at nearly everything, and takes half of
+  today's memory. The exceptions: `isSubsetOf:` 1.2 to 2.1 times, `asList` a copy
+  instead of free, `intersection:` and `difference:` of atoms as above, and `add:`
+  and `do:` at 100 elements up to 1.4 times.
+- Its shape is only its elements in order. There is no hash, so crafted elements
+  can't slow it down, and no balance to get wrong. Equal sets are equal terms as
+  long as the order is right.
+- It needs about 50 dense prototype lines, where the treap version needs about 90
+  plus helpers from `hyb.src`. Raw Erlang output stays readable: `{a,b,c}`.
+
+**What it costs:** each `add:` and `remove:` copies the tuple, so building a large
+set one element at a time is quadratic. That is 27 times faster than today at
+10,000 elements, but takes 6 to 8 s at 100,000, where the treap takes 0.1 to
+0.2 s. `withAll:`, `asSet` and `union:` don't have the problem; the class comment
+should point to them. Erlang also limits a tuple to 16,777,215 elements, so a
+larger set needs a structured error.
+
+I'd choose the treap instead if sets of more than some 30,000 elements that grow
+one element at a time are a real use.
 
 ## Findings
 

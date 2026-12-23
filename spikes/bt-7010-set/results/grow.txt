@@ -1,0 +1,50 @@
+  1000 atom shuffled  beamtalk_set        4.7 ms
+  1000 atom shuffled  hyb_32              0.3 ms
+  1000 atom shuffled  lt32                0.6 ms
+  1000 atom shuffled  tup32               0.7 ms
+  1000 atom ascending beamtalk_set        9.8 ms
+  1000 atom ascending hyb_32              0.2 ms
+  1000 atom ascending lt32                0.3 ms
+  1000 atom ascending tup32               0.5 ms
+  1000  str shuffled  beamtalk_set       11.0 ms
+  1000  str shuffled  hyb_32              0.2 ms
+  1000  str shuffled  lt32                1.0 ms
+  1000  str shuffled  tup32               0.6 ms
+  1000  str ascending beamtalk_set       21.1 ms
+  1000  str ascending hyb_32              0.2 ms
+  1000  str ascending lt32                0.6 ms
+  1000  str ascending tup32               0.7 ms
+  1000  tup shuffled  beamtalk_set       11.0 ms
+  1000  tup shuffled  hyb_32              0.3 ms
+  1000  tup shuffled  lt32                0.8 ms
+  1000  tup shuffled  tup32               0.6 ms
+  1000  tup ascending beamtalk_set       21.2 ms
+  1000  tup ascending hyb_32              0.2 ms
+  1000  tup ascending lt32                0.5 ms
+  1000  tup ascending tup32               0.6 ms
+ 10000 atom shuffled  hyb_32              3.1 ms
+ 10000 atom shuffled  lt32                9.1 ms
+ 10000 atom shuffled  tup32              38.4 ms
+ 10000 atom ascending hyb_32              2.8 ms
+ 10000 atom ascending lt32                3.7 ms
+ 10000 atom ascending tup32              35.7 ms
+ 10000  str shuffled  hyb_32              3.5 ms
+ 10000  str shuffled  lt32               15.0 ms
+ 10000  str shuffled  tup32              39.5 ms
+ 10000  str ascending hyb_32              3.4 ms
+ 10000  str ascending lt32                7.4 ms
+ 10000  str ascending tup32              38.3 ms
+ 10000  tup shuffled  hyb_32              3.2 ms
+ 10000  tup shuffled  lt32               12.7 ms
+ 10000  tup shuffled  tup32              42.7 ms
+ 10000  tup ascending hyb_32              3.4 ms
+ 10000  tup ascending lt32                6.2 ms
+ 10000  tup ascending tup32              42.7 ms
+ 10000  str shuffled  beamtalk_set     1047.2 ms (one run)
+ 10000  str ascending beamtalk_set     2077.0 ms (one run)
+100000  str shuffled  hyb_32             73.8 ms (one run)
+100000  str shuffled  lt32              250.4 ms (one run)
+100000  str shuffled  tup32            8323.0 ms (one run)
+100000  str ascending hyb_32             49.2 ms (one run)
+100000  str ascending lt32              100.6 ms (one run)
+100000  str ascending tup32            6841.9 ms (one run)
