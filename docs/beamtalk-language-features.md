@@ -6750,10 +6750,10 @@ audit trail is exhaustive on purpose.
 ```
 
 `Workspace changes` returns a [`ChangeLog`](#changelog) object (see below).
-`Workspace flush` returns a `FlushResult` summary with `#flushed`, `#files`,
-`#newClasses`, `#removedClasses`, `#skipped`, and `#conflicts`. A non-empty
-`#conflicts` list means the listed entries remain pending and require manual
-reconciliation. A non-empty `#skipped` list names durable work that is still only
+`Workspace flush` returns a `FlushResult`, a value that answers `flushed`, `files`,
+`newClasses`, `removedClasses`, `skipped` and `conflicts`. A non-empty
+`conflicts` list means the listed entries remain pending and require manual
+reconciliation. A non-empty `skipped` list names durable work that is still only
 in memory, each entry with its `#reason`: `"destructive"` for a pending
 destructive (Tier 2) entry — see
 [Destructive flush](#destructive-flush--flushincludingdestructive-and-confirmdestructive-adr-0113)
@@ -6783,7 +6783,7 @@ Workspace changes flushKinds: #(#agent, #'new-class')  // both filters AND toget
 // ... another editor (or `git pull`) modifies examples/getting-started/src/counter.bt on disk ...
 > Workspace flush
 => _   // FlushResult with #conflicts: [#{#file => "examples/getting-started/src/counter.bt",
-       //                                  #reason => #external_edit, ...}]
+       //                                  #reason => "external_edit", ...}]
        // The patch stays pending; memory is still ahead of disk.
 ```
 
@@ -7685,7 +7685,7 @@ and the root supervisor on `Program rootSupervisor`.
 | `test` | `TestResult` | Run all loaded test classes |
 | `test: AClass` | `TestResult` | Run a specific test class |
 | `changes` | `ChangeLog` | Pending in-memory changes (ADR 0082) — see [Saving live edits back to disk](#saving-live-edits-back-to-disk--compilesource-changelog-and-flush-adr-0082) |
-| `flush` | `Dictionary` | Write every durable + flushable ChangeEntry back to its source file (ADR 0082) |
+| `flush` | `FlushResult` | Write every durable + flushable ChangeEntry back to its source file (ADR 0082) |
 | `flush: filter` | `Dictionary` | Flush a subset (Class / Symbol kind / `#{#file => path}`) |
 | `flush: filter confirmDestructive: bool` | `Dictionary` | Flush a subset, confirming destructive entries (ADR 0113) |
 | `flushIncludingDestructive` | `Dictionary` | Flush including destructive entries (ADR 0113) |
@@ -8048,7 +8048,7 @@ left pending and reported in the summary's `#skipped` field
 ```beamtalk
 Counter removeFromSystem                          // memory step: unconditional, as above
 Workspace flush
-=> _   // FlushResult with #skipped: [#{#reason => #destructive, ...}]
+=> _   // FlushResult with skipped: #(#{#reason => "destructive", ...})
        // Counter.bt is untouched; the removal stays pending.
 ```
 
