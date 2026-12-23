@@ -6894,6 +6894,9 @@ and a message that takes it as an argument and works on it, such as `x isKindOf:
 (checked before the block runs). A name typed at the REPL prompt is looked up first, so `Foo`
 alone still raises `class_not_found` there.
 
+A comparison sends nothing to `Foo`: `x class == Foo` answers `false` when no class `Foo` exists,
+also when `Foo` has been renamed. The compiler warns ``Unresolved class `Foo` `` about such a name.
+
 A subclass that is defined while its superclass is being renamed becomes a subclass of the renamed class.
 
 Because dispatch always walks the class chain live (ADR 0032 — no flattened

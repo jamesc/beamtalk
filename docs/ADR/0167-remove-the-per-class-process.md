@@ -137,6 +137,7 @@ Row 3e does not get its 25 reductions back here, as this ADR first expected: the
 - Dispatch reads the module from the row by `Name`, as the static call keys already do. Every cache keyed on the class pid (static call keys, the class-method owner memo, the pg group `beamtalk_classes`, `class_name_for_pid`) re-keys on the name.
 - **The flat class namespace stays** (ADR 0031, ADR 0070). If classes become package-qualified later, the name slot carries the qualified name; that is a change to the name, not to this shape.
 - The codegen tuple emission and its conformance fixture (`util.rs`) change in the same PR as the runtime, as D2 did. Mixed versions follow D2's rule: accept old, send new, no `?BT_WIRE_VERSION` bump; the wire terms are already by name, so only raw-term paths see the new shape.
+  *Note (BT-6713, 2026-12-23):* the runtime accepts only `{Tag, Name}`. The old tuple with a pid is rewritten in one place, where the result of a raw FFI or `rpc`/`erpc` call enters (`beamtalk_erlang_proxy:coerce_ffi_result/3`, and `beamtalk_result:from_tagged_tuple/1` for a result inside `{ok, _}`). That rewrite goes in the first release that no longer supports a 0.9.0 peer.
 
 ### 3. `spawn`, `spawnWith:` and the `TestCase` run selectors run in the caller
 
