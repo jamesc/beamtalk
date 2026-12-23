@@ -207,6 +207,9 @@ keepers() ->
 -doc """
 Make the calling process the one that recovers every entry, and answer the entries' (dead)
 owners. Only for when there are no `keepers/0`.
+
+Limit: until the new process has called this, it is no keeper. If the executor is killed
+in that moment, the next executor starts a second recovery, and both replay the entries.
 """.
 -spec adopt() -> [pid()].
 adopt() ->
