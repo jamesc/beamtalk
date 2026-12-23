@@ -228,7 +228,14 @@ new_class_validate_and_install_locked(
         {error, _} = NameErr ->
             NameErr;
         {ok, DeclaredName} ->
-            case validate_new_class(DeclaredName, TargetPath, class_loaded(DeclaredName)) of
+            %% A removed class comes back to the file it had. That file can still have
+            %% the name from before a pending class rename (BT-6963).
+            NamedPath =
+                case Mode of
+                    no_log -> binary_to_list(<<DeclaredName/binary, ".bt">>);
+                    {log, _} -> TargetPath
+                end,
+            case validate_new_class(DeclaredName, NamedPath, class_loaded(DeclaredName)) of
                 ok ->
                     new_class_install(
                         Source,
