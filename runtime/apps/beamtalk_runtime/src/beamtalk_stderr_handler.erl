@@ -23,6 +23,7 @@ configuration.
 -behaviour(logger_handler).
 
 -export([log/2, adding_handler/1, changing_config/3, removing_handler/1, filter_config/1]).
+-export([filesync/1]).
 
 -spec log(logger:log_event(), logger:handler_config()) -> ok.
 log(Event, #{id := Id} = Config) ->
@@ -35,6 +36,11 @@ log(Event, #{id := Id} = Config) ->
             _ = logger:remove_handler(Id),
             ok
     end.
+
+-doc "Write what is still queued: `beamtalk_script_harness:flush_loggers/0`.".
+-spec filesync(logger:handler_id()) -> ok | {error, term()}.
+filesync(Id) ->
+    logger_std_h:filesync(Id).
 
 -spec adding_handler(logger:handler_config()) -> {ok, logger:handler_config()} | {error, term()}.
 adding_handler(Config) ->
