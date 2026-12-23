@@ -3101,13 +3101,14 @@ fn e2e_sync_reaches_the_users_of_a_changed_protocol() {
         let report = run_sync(&mut client);
         assert_eq!(greetings(&mut client), all("back"), "{report}");
 
-        // A load of the one file, by either name.
+        // A load of the one file, by either name. The last is the one that the relative path
+        // below does not resolve to.
         let file = app.join("src/greets.bt");
         #[cfg(unix)]
         let real = file.canonicalize().expect("the name without the link");
         #[cfg(not(unix))]
         let real = file.clone();
-        for (word, file) in [("load", file), ("real", real)] {
+        for (word, file) in [("real", real), ("load", file)] {
             write("src/greets.bt", &protocol("E2eHello", word));
             client
                 .eval(&format!("Workspace load: \"{}\"", file.display()))
