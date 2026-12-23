@@ -139,6 +139,9 @@ init(Config) ->
     %% but never silent (ADR 0125 §1.6).
     maybe_warn_non_loopback_console(Mode, Console, BindAddr),
 
+    %% Owned here, so a restarted child finds what the node has loaded.
+    ok = beamtalk_workspace_dependency_sync:ensure_table(),
+
     %% Set up file logging before children start (they may log during init).
     %% Workspace mode only — run and release modes create no workspace
     %% artifacts on disk.

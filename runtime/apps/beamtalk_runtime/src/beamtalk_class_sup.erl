@@ -10,7 +10,7 @@
 simple_one_for_one supervisor for class gen_server processes.
 
 Every `beamtalk_object_class` process is started through this supervisor via
-`start_child/2`, placing class processes in the standard OTP supervision
+`start_child/1`, placing class processes in the standard OTP supervision
 tree (visible in `observer` / `SystemNavigation supervisionTree`) instead of
 the previous unlinked `gen_server:start/4`.
 
@@ -27,20 +27,11 @@ This supervisor is started by `beamtalk_runtime_sup` (before
 `beamtalk_bootstrap`, so the bootstrap stub classes register through it)
 and registered locally as `beamtalk_class_sup`.
 
-## Constraint: no class starts from within class init
-
-`start_child/2` serializes through this single supervisor process with an
-infinity timeout, and it blocks for the whole of
-`beamtalk_object_class:init/1`. Nothing reachable from that `init/1` may —
-directly or transitively — start another class (i.e. re-enter
-`beamtalk_object_class:start/2`): the nested `start_child` would deadlock
-the supervisor against itself with no timeout to break the cycle. Today
-`init/1`'s outward calls (xref registration, `beamtalk_protocol_registry`
-cache invalidation, compiler-server cast) are ETS-backed or async; keep it
-that way.
+A class process starts without calling anybody (`beamtalk_object_class:init/1`), so a
+start here is short, and the registrar, the one caller, can wait for it.
 """.
 
--export([start_link/0, start_child/2]).
+-export([start_link/0, start_child/1, class_processes/0]).
 -export([init/1]).
 
 %%% ============================================================================
@@ -53,15 +44,20 @@ start_link() ->
     supervisor:start_link({local, ?MODULE}, ?MODULE, []).
 
 -doc """
-Start a supervised class gen_server for `ClassName`.
-
-Returns `{ok, Pid}`, or `{error, {already_started, Pid}}` when the class's
-registered name is already taken — the same contract as
-`beamtalk_object_class:start/2`, whose callers all handle that tuple.
+Start the supervised class process of `ClassName` (`beamtalk_class_registrar`), or answer
+`{error, {already_started, Pid}}` when the class's registered name is taken.
 """.
--spec start_child(atom(), map()) -> {ok, pid()} | {error, term()}.
-start_child(ClassName, ClassInfo) ->
-    supervisor:start_child(?MODULE, [ClassName, ClassInfo]).
+-spec start_child(atom()) -> {ok, pid()} | {error, term()}.
+start_child(ClassName) ->
+    supervisor:start_child(?MODULE, [ClassName]).
+
+-doc "The class processes under this supervisor; none when it is not running.".
+-spec class_processes() -> [pid()].
+class_processes() ->
+    Children = beamtalk_call_failure:tolerate_gone(
+        fun() -> supervisor:which_children(?MODULE) end, [], #{stopping => true}
+    ),
+    [Pid || {_Id, Pid, _Type, _Modules} <- Children, is_pid(Pid)].
 
 %%% ============================================================================
 %%% supervisor callback
@@ -75,7 +71,7 @@ init([]) ->
     },
     ChildSpec = #{
         id => beamtalk_object_class,
-        start => {beamtalk_object_class, start_link, []},
+        start => {beamtalk_object_class, start_process, [link]},
         restart => temporary,
         shutdown => 5000,
         type => worker,

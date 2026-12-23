@@ -789,7 +789,7 @@ helper_dies_before_starting(Mod, How) ->
     {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
     Flag = filename:join(beamtalk_test_fs:tmp_dir("bt6883"), "deaf"),
     Nobody = #beamtalk_object{class = 'Nobody', class_mod = nobody, pid = self()},
-    Config = #{executable => <<"/bin/cat">>, args => [], notify => Nobody},
+    Config = base_config(Mod, <<"/bin/cat">>, Nobody),
     {Body, Ready} =
         case How of
             gone ->
@@ -861,9 +861,7 @@ helper_dies_before_a_write(Mod) ->
     ),
     try
         beamtalk_subprocess_test_helpers:with_exec_binary(Helper, fun() ->
-            {ok, Pid} = Mod:start(#{
-                executable => <<"/bin/cat">>, args => [], notify => Nobody
-            }),
+            {ok, Pid} = Mod:start(base_config(Mod, <<"/bin/cat">>, Nobody)),
             beamtalk_test_wait:until(fun() -> filelib:is_regular(Flag) end),
             ?assertMatch(
                 {error, #beamtalk_error{kind = port_closed}},
@@ -892,23 +890,19 @@ spawn_with_config_is_validated(Mod) ->
     {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
     Nobody = #beamtalk_object{class = 'Nobody', class_mod = nobody, pid = self()},
     String = beamtalk_primitive:string_from_binary(<<"/bin/cat">>),
-    {ok, Pid} = Mod:start(#{executable => String, notify => Nobody}),
+    Base = base_config(Mod, String, Nobody),
+    {ok, Pid} = Mod:start(Base),
     beamtalk_test_proc:stop(Pid),
-    CleanKey =
-        case Mod of
-            beamtalk_subprocess -> cleanEnv;
-            beamtalk_reactive_subprocess -> clean_env
-        end,
-    Base = #{executable => String, notify => Nobody},
     [
         ?assertMatch({error, #beamtalk_error{kind = type_error}}, Mod:start(Config))
      || Config <- [
-            #{notify => Nobody},
-            #{executable => 42, notify => Nobody},
+            maps:remove(executable, Base),
+            Base#{executable => 42},
+            Base#{args => 42},
             Base#{dir => 42},
             Base#{env => 42},
-            Base#{CleanKey => 42},
-            Base#{env => #{}, CleanKey => #{}}
+            Base#{cleanEnv => 42},
+            Base#{env => #{}, cleanEnv => #{}}
         ]
     ].
 
@@ -918,11 +912,64 @@ clean_env_with_env_is_refused_test() ->
         {error, #beamtalk_error{kind = type_error}}, beamtalk_subprocess:start(Config)
     ).
 
-reactive_spawn_with_clean_env_is_refused_test() ->
+base_config(beamtalk_subprocess, Executable, _Notify) ->
+    #{executable => Executable};
+base_config(beamtalk_reactive_subprocess, Executable, Notify) ->
+    #{executable => Executable, notify => Notify}.
+
+%% BT-6933: an ignored key leaves its option off, and `clean_env` ignored is a
+%% child with the whole environment.
+spawn_with_unknown_key_is_refused_test_() ->
+    [
+        {atom_to_list(Mod) ++ ", " ++ Name, fun() -> unknown_key_refused(Mod, Extra, Key, Near) end}
+     || Mod <- [beamtalk_subprocess, beamtalk_reactive_subprocess],
+        {Name, Extra, Key, Near} <- [
+            {"clean_env", #{clean_env => #{}}, "#clean_env", "#cleanEnv"},
+            {"misspelt cleanEnv", #{cleanEnvv => #{}}, "#cleanEnvv", "#cleanEnv"},
+            {"misspelt dir", #{dri => <<"/">>}, "#dri", "#dir"},
+            {"String key", #{<<"cleanEnv">> => #{}}, "\"cleanEnv\"", "#cleanEnv"}
+        ]
+    ].
+
+unknown_key_refused(Mod, Extra, Key, Near) ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    Nobody = #beamtalk_object{class = 'Nobody', class_mod = nobody, pid = self()},
+    Config = maps:merge(base_config(Mod, <<"/bin/cat">>, Nobody), Extra),
+    {error, Err} = Mod:start(Config),
+    ?assertMatch(#beamtalk_error{kind = argument_error, selector = 'spawnWith:'}, Err),
+    {beamtalk_string, Message} = Err#beamtalk_error.message,
+    ?assertNotEqual(nomatch, string:find(Message, Key)),
+    ?assertNotEqual(nomatch, string:find(Message, "mean " ++ Near)).
+
+%% `notify` is `ReactiveSubprocess`'s alone, and a misspelt `executable` is
+%% named rather than reported as missing.
+spawn_with_key_of_neither_class_is_named_test() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    Nobody = #beamtalk_object{class = 'Nobody', class_mod = nobody, pid = self()},
     ?assertMatch(
-        {error, #beamtalk_error{kind = type_error}},
-        beamtalk_reactive_subprocess:start(#{executable => <<"env">>, cleanEnv => #{}})
-    ).
+        {error, #beamtalk_error{kind = argument_error}},
+        beamtalk_subprocess:start(#{executable => <<"/bin/cat">>, notify => Nobody})
+    ),
+    {error, #beamtalk_error{message = {beamtalk_string, Message}}} =
+        beamtalk_subprocess:start(#{executble => <<"/bin/cat">>}),
+    ?assertNotEqual(nomatch, string:find(Message, "mean #executable")).
+
+%% BT-6933: a server that crashes while starting names why in the message.
+open_names_why_the_server_did_not_start_test() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    %% `with_exec_binary/2` removes the directory.
+    Missing = filename:join(beamtalk_test_fs:tmp_dir("bt6933"), "beamtalk-exec"),
+    %% No execute bit: `open_port/2` raises `eacces` in `init/1`.
+    ok = file:write_file(Missing, <<>>),
+    #{'isOk' := false, 'errReason' := Error} =
+        beamtalk_subprocess_test_helpers:with_exec_binary(Missing, fun() ->
+            beamtalk_subprocess:open(<<"cat">>, [])
+        end),
+    #{error := #beamtalk_error{kind = runtime_error, message = {beamtalk_string, Message}}} =
+        Error,
+    ?assertNotEqual(nomatch, string:find(Message, "Failed to start subprocess: eacces")),
+    %% The reason is the error alone, without the stack trace (BT-6835).
+    ?assertEqual(eacces, beamtalk_exception_handler:dispatch('reason', [], Error)).
 
 %%% ============================================================================
 %%% BT-6770: what `writeLine:` writes is not in the caller's failure
@@ -946,7 +993,7 @@ failed_write(Class, Mod, How) ->
     {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
     {Exe, Args} = cat_cmd(),
     Nobody = #beamtalk_object{class = 'Nobody', class_mod = nobody, pid = spawn(fun() -> ok end)},
-    {ok, Pid} = Mod:start(#{executable => Exe, args => Args, notify => Nobody}),
+    {ok, Pid} = Mod:start((base_config(Mod, Exe, Nobody))#{args => Args}),
     ok = beamtalk_test_wait:sync(Pid),
     case How of
         dead -> gen_server:stop(Pid);

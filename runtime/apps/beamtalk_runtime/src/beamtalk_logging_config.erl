@@ -17,14 +17,20 @@ Debug targets are tracked in an ETS table so that
 `activeDebugTargets/0` can report what is currently enabled.
 
 `enableDebug/1` is polymorphic on argument type:
-- **Symbol** (atom) — enables debug for a named subsystem
-- **Class reference** (`#beamtalk_object{}` with class tag) —
-  installs a primary logger filter for `beamtalk_class` metadata
-- **Actor instance** (`#beamtalk_object{}` with PID) —
-  adds the actor's pid to a single shared primary filter. The setting is
-  tied to that pid: it is dropped when the actor process exits (so it is
-  also gone after an actor restart, which gets a new pid), and the shared
-  filter is removed with the last actor.
+- **Symbol** (atom): a named subsystem of the runtime, or all user code
+- **Class reference** (`#beamtalk_object{}` with class tag): the `Logger`
+  sends in the methods of that class, by name, so a reload keeps it
+- **Actor instance** (`#beamtalk_object{}` with PID): the events of that
+  process. The setting is dropped when the process exits, so it is also gone
+  after an actor restart, which gets a new pid.
+
+A debug event of a target passes two gates (BT-6954):
+1. Where it is made. A `Logger` send asks `is_target_send/1` when its level is
+   below the primary level; a runtime module gets OTP's module level. The
+   primary level stays as it is, so nothing else is built.
+2. At the node's log, whose handler has a level too. While a target is active
+   that level is `debug` and `scope_filter/2` keeps the configured one for
+   every event that is not a target's (`sync_scope/0`).
 
 The debug-target table is created at runtime app start and names the
 runtime's ETS heir, so it outlives whichever process first enabled debug.
@@ -39,6 +45,10 @@ Every filter fun registered with `logger` is an external fun
     log/3,
     set_domain/1,
     transcript_domain/0,
+    log_to_stderr/0,
+    admit_beamtalk_events/0,
+    ignore_forwarded_events/0,
+    not_forwarded/2,
     install_transcript_handler/0,
     flush_transcript/0,
     logLevel/0,
@@ -57,21 +67,31 @@ Every filter fun registered with `logger` is an external fun
 -export([ensure_table/0, actor_down/1]).
 
 %% Logger filter callbacks (external funs, so they survive code reloads).
--export([class_filter/2, domain_filter/2, actor_filter/2]).
+-export([scope_filter/2]).
 
 %% Exported for testing
 -export([mcp_signal_path/0]).
 
 -define(DEBUG_TABLE, beamtalk_debug_targets).
 
-%% The one primary filter shared by every actor debug target (BT-5022): a
-%% per-pid filter id would mint one atom per actor and grow the filter list.
--define(ACTOR_FILTER, beamtalk_debug_actors).
+%% `true` while a target is active whose events go to the node's log: what a
+%% `Logger` send below the primary level reads first. A copy of
+%% `has_log_targets/0`, kept by `sync_scope/0`; an atom, so that changing it
+%% does not make the node collect garbage.
+-define(TARGETS_FLAG, beamtalk_debug_targets_active).
+
+%% The one filter on the node's log while a debug target is active.
+-define(SCOPE_FILTER, beamtalk_debug_scope).
 
 %% ADR 0129 §5: the `Transcript` Logger route.
 -define(TRANSCRIPT_HANDLER, beamtalk_transcript_log).
 -define(TRANSCRIPT_DEFAULT_FILTER, beamtalk_transcript_domain).
 -define(TRANSCRIPT_DOMAIN, [beamtalk, user, transcript]).
+
+%% The ids of the filters OTP gives its stock `default` handler.
+-define(STOCK_FILTERS, [remote_gl, domain, no_domain]).
+%% Lets Beamtalk's events through OTP's stock default handler.
+-define(BEAMTALK_DEFAULT_FILTER, beamtalk_domain).
 
 -define(VALID_LEVELS, [
     emergency, alert, critical, error, warning, notice, info, debug, all, none
@@ -83,12 +103,18 @@ Every filter fun registered with `logger` is an external fun
 %% Subsystem registry
 %%====================================================================
 
+%% The targets whose events are those of a few runtime modules.
+-define(MODULE_TARGETS, [
+    actor, supervisor, dispatch, compiler, workspace, stdlib, hotreload
+]).
+
 -spec subsystem_modules(atom()) ->
     {module_level, [module()]} | {domain, [atom()]} | {mcp_signal, []} | unknown.
 subsystem_modules(actor) ->
     {module_level, [beamtalk_actor]};
 subsystem_modules(supervisor) ->
-    {module_level, [beamtalk_supervisor, beamtalk_runtime_sup]};
+    %% `supervisor` is OTP's: its progress reports.
+    {module_level, [beamtalk_supervisor, beamtalk_runtime_sup, supervisor]};
 subsystem_modules(dispatch) ->
     {module_level, [beamtalk_dispatch, beamtalk_message_dispatch, beamtalk_class_dispatch]};
 subsystem_modules(compiler) ->
@@ -108,6 +134,21 @@ subsystem_modules(user) ->
 subsystem_modules(_) ->
     unknown.
 
+%% The modules that must make their debug events for a target. User code needs
+%% none: `log/3` asks for each send.
+-spec traced_modules(atom()) -> [module()].
+traced_modules(runtime) ->
+    lists:append([
+        Modules
+     || App <- [beamtalk_runtime, beamtalk_compiler, beamtalk_stdlib, beamtalk_workspace],
+        {ok, Modules} <- [application:get_key(App, modules)]
+    ]);
+traced_modules(Target) ->
+    case subsystem_modules(Target) of
+        {module_level, Modules} -> Modules;
+        _ -> []
+    end.
+
 %%====================================================================
 %% Public API
 %%====================================================================
@@ -126,16 +167,18 @@ to bare binaries via `beamtalk_primitive:deep_unwrap_strings/1` first. A
 message that is still not text after unwrapping (e.g. an Integer sent
 through `perform:`) is printed with `~tp` instead of failing the format.
 
-The unwrap is skipped when `Level` is below the primary level. The gate
-checks the primary level only, never `logger:allow(Level, ?MODULE)`: every
-user `Logger` send funnels through this module, so a module-level override
-on it must not silence or unlock user logging. The event carries no `mfa`,
-so `logger:log/4` also applies only the primary level, matching the previous
-inline `logger:log/3` call.
+The unwrap is skipped when `Level` is below the primary level and the send is
+not one of a debug target (`enableDebug/1`). The gate checks the primary level
+only, never `logger:allow(Level, ?MODULE)`: every user `Logger` send funnels
+through this module, so a module-level override on it must not silence or
+unlock user logging. `logger:macro_log/5`, what the `?LOG_*` macros expand to,
+files the event without a second look at the primary level; the primary filters
+(redaction) run as for any event.
 """.
 -spec log(logger:level(), term(), map()) -> nil.
 log(Level, Message, Meta) ->
-    case logger:compare_levels(Level, maps:get(level, logger:get_primary_config())) =/= lt of
+    #{level := Primary} = logger:get_primary_config(),
+    case logger:compare_levels(Level, Primary) =/= lt orelse is_target_send(Meta) of
         true ->
             Msg = beamtalk_primitive:deep_unwrap_strings(Message),
             Format =
@@ -143,11 +186,19 @@ log(Level, Message, Meta) ->
                     true -> "~ts";
                     false -> "~tp"
                 end,
-            logger:log(Level, Format, [Msg], beamtalk_primitive:deep_unwrap_strings(Meta));
+            log_allowed(Level, Format, [Msg], beamtalk_primitive:deep_unwrap_strings(Meta));
         false ->
             ok
     end,
     nil.
+
+%% Log without a second look at the primary level. OTP's contract asks for the
+%% call's Erlang location, which a `Logger` send does not have; the code merges
+%% it into the metadata, and an invented one would show in the log as `mfa`.
+-dialyzer({nowarn_function, log_allowed/4}).
+-spec log_allowed(logger:level(), io:format(), [term()], logger:metadata()) -> ok.
+log_allowed(Level, Format, Args, Meta) ->
+    logger:macro_log(#{}, Level, Format, Args, Meta).
 
 -doc """
 Set the OTP logger process-metadata domain for the calling process.
@@ -167,6 +218,135 @@ workspace (ADR 0129 §5): `[beamtalk, user, transcript]`.
 -spec transcript_domain() -> [atom()].
 transcript_domain() ->
     ?TRANSCRIPT_DOMAIN.
+
+-doc """
+Make `standard_error` the log of a program that runs in the foreground and
+ends with it: `beamtalk run Class method`, `beamtalk test`, an escript and a
+release's `eval` (BT-6934). Such a node has no log file, so an event that is
+not written here is lost.
+
+Every event of level `warning` and above is written, whatever its domain;
+`Logger logLevel:` moves that level. Stdout is the program's own output and
+never gets a log line. The launchers call this first, before any application
+starts, so a failing start is reported too.
+
+This replaces OTP's `default` handler under the same id. OTP does not allow
+changing the device of an existing handler, and its stock filters drop every
+event that carries a domain other than its own, which all of Beamtalk's do.
+
+A configuration someone chose wins (a release's `sys.config`, `ERL_FLAGS`): its
+level, filters and formatter are kept, and a `default` handler that is absent
+or writes to neither stdout nor stderr is left alone.
+
+When the reader of stderr goes away (`2>&1 | head -1`), the handler is removed
+at the next event, and the program runs on (`beamtalk_stderr_handler`).
+""".
+-spec log_to_stderr() -> ok.
+log_to_stderr() ->
+    case logger:get_handler_config(default) of
+        {ok, #{module := logger_std_h, config := #{type := standard_io}} = Config} ->
+            ok = logger:remove_handler(default),
+            ok = logger:add_handler(
+                default,
+                beamtalk_stderr_handler,
+                (program_log_config(program_log_level(Config)))#{
+                    config := #{type => standard_error}
+                }
+            );
+        {ok, #{module := logger_std_h, config := #{type := standard_error}} = Config} ->
+            %% Chosen (`ERL_FLAGS`): only the module changes.
+            ok = logger:remove_handler(default),
+            ok = logger:add_handler(default, beamtalk_stderr_handler, Config);
+        _ ->
+            ok
+    end.
+
+%% The level of a program's log: `warning`, unless `ERL_FLAGS` chose one, for the
+%% handler or for the node. The primary level stays, because `Transcript` output
+%% is a `notice` event on its way to stdout.
+-spec program_log_level(logger:handler_config()) -> logger:handler_config().
+program_log_level(#{level := all} = Config) ->
+    case logger:get_primary_config() of
+        #{level := notice} -> Config#{level := warning};
+        _ -> Config
+    end;
+program_log_level(Config) ->
+    Config.
+
+%% `Config` with OTP's stock filters and formatter, whichever it still
+%% has, replaced by those of a program's log.
+-spec program_log_config(logger:handler_config()) -> logger:handler_config().
+program_log_config(#{formatter := {logger_formatter, #{legacy_header := true}}} = Config) ->
+    program_log_config(Config#{formatter := stderr_text_formatter()});
+program_log_config(#{filters := Filters} = Config) ->
+    case has_stock_filters(Config) of
+        true ->
+            Kept = [F || {Id, _} = F <- Filters, not lists:member(Id, ?STOCK_FILTERS)],
+            Config#{filter_default := log, filters := Kept};
+        false ->
+            Config
+    end.
+
+%% Whether a handler has the filters OTP gives `default`: they pass only events
+%% without a domain or with OTP's own.
+-spec has_stock_filters(logger:handler_config()) -> boolean().
+has_stock_filters(#{filter_default := stop, filters := Filters}) ->
+    case lists:keyfind(domain, 1, Filters) of
+        {domain, {_, {log, super, [otp, sasl]}}} -> true;
+        _ -> false
+    end;
+has_stock_filters(_) ->
+    false.
+
+-doc """
+Let Beamtalk's events through OTP's stock `default` handler (BT-6934), for a
+node whose log is that handler, such as a release in the foreground.
+
+The stock filters pass only events without a domain or with OTP's own, so
+`Logger error:` and the runtime's warnings were dropped. They also stop an
+event of a process that a caller on another node started (`bin/<name> rpc`),
+which OTP sends to that caller's node instead; a node's log must hold what
+happens on the node, as the workspace's log file does, so that filter goes. A
+handler with other filters (a `sys.config` that chose its own) is left as it is.
+""".
+-spec admit_beamtalk_events() -> ok.
+admit_beamtalk_events() ->
+    case logger:get_handler_config(default) of
+        {ok, Config} ->
+            case has_stock_filters(Config) of
+                true ->
+                    _ = logger:remove_handler_filter(default, remote_gl),
+                    _ = logger:add_handler_filter(
+                        default,
+                        ?BEAMTALK_DEFAULT_FILTER,
+                        {fun logger_filters:domain/2, {log, sub, [beamtalk]}}
+                    ),
+                    ok;
+                false ->
+                    ok
+            end;
+        {error, _} ->
+            ok
+    end.
+
+-doc """
+Keep the events of another node off this node's `default` handler, for a thin
+client such as `bin/<name> rpc` (BT-6934).
+
+OTP also sends an event to the node of the process's group leader, and does so
+before the primary filters of the node it happened on have redacted it. The
+client's stdout is the entry's output, and the node it calls has the redacted
+event in its own log (`admit_beamtalk_events/0`).
+""".
+-spec ignore_forwarded_events() -> ok.
+ignore_forwarded_events() ->
+    _ = logger:add_handler_filter(default, forwarded, {fun ?MODULE:not_forwarded/2, []}),
+    ok.
+
+-doc "The filter of `ignore_forwarded_events/0`.".
+-spec not_forwarded(logger:log_event(), term()) -> logger:filter_return().
+not_forwarded(#{meta := #{pid := Pid}}, _) when node(Pid) =/= node() -> stop;
+not_forwarded(_, _) -> ignore.
 
 -doc """
 Install the `beamtalk_transcript_log` handler and the default-handler filter
@@ -223,7 +403,14 @@ flush_transcript() ->
         end,
     ok.
 
--doc "Return the current OTP primary log level as an atom.".
+-doc """
+Return the current OTP primary log level as an atom.
+
+A program's log starts at `warning`, above the primary level
+(`program_log_level/1`), until `logLevel/1` sets both. That start is not
+reported here: `Logger logLevel: Logger logLevel` would then raise the primary
+level and silence `Transcript`.
+""".
 %% Narrow return: the primary log level is one of the eight standard
 %% OTP levels, or the special `all`/`none` sentinels that disable filtering.
 %% Naming this union (rather than bare `atom()`) documents the real return set
@@ -250,12 +437,12 @@ logLevel(Level) when is_atom(Level) ->
     case lists:member(Level, ?VALID_LEVELS) of
         true ->
             ok = logger:set_primary_config(level, Level),
-            %% Also update the file handler level if it exists, so that
+            %% The node's log has a level of its own: move it too, so that
             %% `Logger logLevel: #debug` makes debug messages visible.
-            case logger:get_handler_config(beamtalk_file_log) of
-                {ok, _} -> logger:update_handler_config(beamtalk_file_log, level, Level);
-                _ -> ok
-            end,
+            lists:foreach(
+                fun({Id, Config}) -> set_log_level(Id, Config, Level) end,
+                log_handlers()
+            ),
             nil;
         false ->
             beamtalk_error:with_message(
@@ -278,38 +465,36 @@ logLevel(Level) ->
 -doc """
 Return the current log format as an atom (`text` or `json`).
 
-Inspects the formatter configured on the `beamtalk_file_log` handler.
-Returns `text` if the handler uses `logger_formatter` (the OTP default),
-`json` if it uses `beamtalk_json_formatter`, or `text` if no file
-handler is installed.
+Inspects the formatter of the node's log: the workspace's log file, or the
+stderr of a foreground program (`log_to_stderr/0`). Returns `json` if it uses
+`beamtalk_json_formatter`, and `text` otherwise or if the node has neither.
 """.
 -spec logFormat() -> text | json.
 logFormat() ->
-    case logger:get_handler_config(beamtalk_file_log) of
-        {ok, #{formatter := {beamtalk_json_formatter, _}}} ->
+    case log_handlers() of
+        [{_, #{formatter := {beamtalk_json_formatter, _}}} | _] ->
             json;
         _ ->
             text
     end.
 
 -doc """
-Switch the log format on the `beamtalk_file_log` handler.
+Switch the format of the node's log: the workspace's log file, or the stderr
+of a foreground program (`log_to_stderr/0`).
 
-`text` configures `logger_formatter` with the default template.
+`text` configures `logger_formatter`.
 `json` configures `beamtalk_json_formatter` for structured JSON output.
 Returns `nil` on success or a `#beamtalk_error{}` for an invalid format.
 """.
 -spec logFormat(atom()) -> nil | #beamtalk_error{}.
-logFormat(text) ->
-    Formatter =
-        {logger_formatter, #{
-            template => [time, " [", level, "] ", mfa, " ", msg, "\n"],
-            single_line => true
-        }},
-    apply_format(Formatter);
-logFormat(json) ->
-    Formatter = {beamtalk_json_formatter, #{}},
-    apply_format(Formatter);
+logFormat(Format) when Format =:= text; Format =:= json ->
+    lists:foreach(
+        fun({Id, _}) ->
+            ok = logger:update_handler_config(Id, formatter, formatter(Id, Format))
+        end,
+        log_handlers()
+    ),
+    nil;
 logFormat(Format) when is_atom(Format) ->
     beamtalk_error:with_message(
         beamtalk_error:new(type_error, 'Logger', logFormat),
@@ -337,25 +522,17 @@ Enable debug logging for a subsystem, class, or actor instance.
 
 Accepts three argument types:
 - Atom (symbol): enables debug for a named subsystem
-- Class reference (#beamtalk_object with class tag): installs a primary
-  logger filter matching #{beamtalk_class => ClassName} metadata and sets
-  module level on the compiled class module
-- Actor instance (#beamtalk_object with PID): enables debug for that pid via
-  the shared actor filter (dropped when the actor process exits)
+- Class reference (#beamtalk_object with class tag): the `Logger` sends in
+  that class's methods
+- Actor instance (#beamtalk_object with PID): the events of that process
+  (dropped when it exits)
+
+The events go to the node's log, whatever its level. Enabling a target twice
+is the same as once.
 """.
 -spec enableDebug(term()) -> nil | #beamtalk_error{}.
 enableDebug(Target) when is_atom(Target) ->
     case subsystem_modules(Target) of
-        {module_level, Modules} ->
-            ensure_table(),
-            lists:foreach(fun(M) -> logger:set_module_level(M, debug) end, Modules),
-            FilterIds =
-                case Target of
-                    supervisor -> enable_supervisor_progress();
-                    _ -> []
-                end,
-            ets:insert(?DEBUG_TABLE, {Target, subsystem, FilterIds}),
-            nil;
         {mcp_signal, _} ->
             ensure_table(),
             case write_mcp_signal_file() of
@@ -371,20 +548,6 @@ enableDebug(Target) when is_atom(Target) ->
                         )
                     )
             end;
-        {domain, Domain} ->
-            ensure_table(),
-            % elp:fixme W0023 intentional atom creation
-            FilterId = list_to_atom("beamtalk_debug_domain_" ++ atom_to_list(Target)),
-            %% Add a handler with a domain filter so debug-level messages
-            %% from this domain reach the default handler.
-            logger:add_handler(FilterId, logger_std_h, #{
-                level => debug,
-                filter_default => stop,
-                filters => [{FilterId, {fun ?MODULE:domain_filter/2, Domain}}],
-                config => #{type => standard_io}
-            }),
-            ets:insert(?DEBUG_TABLE, {Target, subsystem, [FilterId]}),
-            nil;
         unknown ->
             beamtalk_error:with_message(
                 beamtalk_error:new(type_error, 'Logger', enableDebug),
@@ -392,7 +555,14 @@ enableDebug(Target) when is_atom(Target) ->
                     "Unknown debug target: ~tp. Available: ~tp",
                     [Target, debugTargets()]
                 )
-            )
+            );
+        _ ->
+            ensure_table(),
+            %% A second enable keeps what the first one has to restore.
+            _ = ets:insert_new(?DEBUG_TABLE, {Target, subsystem, enable_progress(Target)}),
+            sync_modules(traced_modules(Target)),
+            sync_scope(),
+            nil
     end;
 enableDebug(Target) ->
     case detect_target_type(Target) of
@@ -414,30 +584,11 @@ enableDebug(Target) ->
 -spec disableDebug(term()) -> nil | #beamtalk_error{}.
 disableDebug(Target) when is_atom(Target) ->
     case subsystem_modules(Target) of
-        {module_level, Modules} ->
-            ensure_table(),
-            lists:foreach(fun logger:unset_module_level/1, Modules),
-            case Target of
-                supervisor -> disable_supervisor_progress();
-                _ -> ok
-            end,
-            ets:delete(?DEBUG_TABLE, Target),
-            nil;
         {mcp_signal, _} ->
             ensure_table(),
             remove_mcp_signal_file(),
             ets:delete(?DEBUG_TABLE, Target),
             nil;
-        {domain, _Domain} ->
-            ensure_table(),
-            case ets:lookup(?DEBUG_TABLE, Target) of
-                [{Target, subsystem, FilterIds}] ->
-                    lists:foreach(fun logger:remove_handler/1, FilterIds),
-                    ets:delete(?DEBUG_TABLE, Target),
-                    nil;
-                [] ->
-                    nil
-            end;
         unknown ->
             beamtalk_error:with_message(
                 beamtalk_error:new(type_error, 'Logger', disableDebug),
@@ -445,7 +596,11 @@ disableDebug(Target) when is_atom(Target) ->
                     "Unknown debug target: ~tp. Available: ~tp",
                     [Target, debugTargets()]
                 )
-            )
+            );
+        _ ->
+            ensure_table(),
+            forget_subsystems(ets:take(?DEBUG_TABLE, Target)),
+            nil
     end;
 disableDebug(Target) ->
     case detect_target_type(Target) of
@@ -495,35 +650,9 @@ disableAllDebug() ->
     %% Draining row by row means a row enabled meanwhile is either cleaned up
     %% here or left for its own disable, never deleted uncleaned.
     Targets = drain_table(),
-    lists:foreach(
-        fun
-            ({Target, subsystem, FilterIds}) ->
-                case subsystem_modules(Target) of
-                    {module_level, Modules} ->
-                        lists:foreach(fun logger:unset_module_level/1, Modules),
-                        case Target of
-                            supervisor -> disable_supervisor_progress();
-                            _ -> ok
-                        end;
-                    {mcp_signal, _} ->
-                        remove_mcp_signal_file();
-                    {domain, _Domain} ->
-                        lists:foreach(fun logger:remove_handler/1, FilterIds);
-                    unknown ->
-                        ok
-                end;
-            ({ClassName, user_class, FilterIds}) ->
-                lists:foreach(fun logger:remove_primary_filter/1, FilterIds),
-                case beamtalk_class_metadata:lookup_module(ClassName) of
-                    {ok, Module} -> logger:unset_module_level(Module);
-                    not_found -> ok
-                end;
-            ({Pid, actor_instance, _ClassName}) ->
-                beamtalk_debug_actor_watcher:unwatch(Pid)
-        end,
-        Targets
-    ),
-    sync_actor_filter(),
+    forget_subsystems(Targets),
+    _ = [remove_mcp_signal_file() || {mcp, subsystem, _} <- Targets],
+    _ = [beamtalk_debug_actor_watcher:unwatch(Pid) || {Pid, actor_instance, _} <- Targets],
     nil.
 
 -doc "Remove and return every row of the debug table, one `ets:take/2` at a time.".
@@ -570,17 +699,41 @@ logger_info_bin() ->
 %% Internal helpers — format switching
 %%====================================================================
 
--doc "Apply a formatter config to the beamtalk_file_log handler.".
--spec apply_format({module(), map()}) -> nil | #beamtalk_error{}.
-apply_format(Formatter) ->
-    case logger:get_handler_config(beamtalk_file_log) of
-        {ok, _} ->
-            ok = logger:update_handler_config(beamtalk_file_log, formatter, Formatter),
-            nil;
-        {error, _} ->
-            %% No file handler installed — nothing to switch, succeed silently.
-            nil
+-doc """
+The handlers that are this node's log, with their configuration: the
+workspace's log file and the `default` handler once it writes to stderr
+(`log_to_stderr/0`, or a release's `sys.config`). Empty when there is neither.
+""".
+-spec log_handlers() -> [{logger:handler_id(), logger:handler_config()}].
+log_handlers() ->
+    File =
+        case logger:get_handler_config(beamtalk_file_log) of
+            {ok, FileConfig} -> [{beamtalk_file_log, FileConfig}];
+            {error, _} -> []
+        end,
+    case logger:get_handler_config(default) of
+        {ok, #{config := #{type := standard_error}} = Config} -> File ++ [{default, Config}];
+        _ -> File
     end.
+
+-spec formatter(logger:handler_id(), text | json) -> {module(), map()}.
+formatter(_Id, json) ->
+    {beamtalk_json_formatter, #{}};
+formatter(default, text) ->
+    stderr_text_formatter();
+formatter(_Id, text) ->
+    {logger_formatter, #{
+        template => [time, " [", level, "] ", mfa, " ", msg, "\n"],
+        single_line => true
+    }}.
+
+%% For a person at a terminal: a crash report keeps its lines.
+-spec stderr_text_formatter() -> {module(), map()}.
+stderr_text_formatter() ->
+    {logger_formatter, #{
+        template => [time, " [", level, "] ", msg, "\n"],
+        single_line => false
+    }}.
 
 %%====================================================================
 %% Internal helpers — target type detection
@@ -603,42 +756,24 @@ detect_target_type(_) ->
 -doc """
 Enable debug logging for a user class.
 
-Installs a primary logger filter that allows debug events where
-`#{beamtalk_class => ClassName}` metadata matches. Also sets module
-level on the compiled class module for direct `?LOG_*` calls.
+The compiler puts the class name in the metadata of each `Logger` send, so the
+name is all there is to record: it holds for a class that is reloaded, and for
+one that is removed and defined again.
 """.
--spec enable_class_debug(atom()) -> nil | #beamtalk_error{}.
+-spec enable_class_debug(atom()) -> nil.
 enable_class_debug(ClassName) ->
     ensure_table(),
-    % elp:fixme W0023 intentional atom creation
-    FilterId = list_to_atom("beamtalk_debug_class_" ++ atom_to_list(ClassName)),
-    logger:add_primary_filter(FilterId, {fun ?MODULE:class_filter/2, ClassName}),
-    %% Also set module level on the compiled class module
-    case beamtalk_class_metadata:lookup_module(ClassName) of
-        {ok, Module} ->
-            logger:set_module_level(Module, debug);
-        not_found ->
-            ok
-    end,
-    ets:insert(?DEBUG_TABLE, {ClassName, user_class, [FilterId]}),
+    ets:insert(?DEBUG_TABLE, {ClassName, user_class, []}),
+    sync_scope(),
     nil.
 
 -doc "Disable debug logging for a user class.".
 -spec disable_class_debug(atom()) -> nil.
 disable_class_debug(ClassName) ->
     ensure_table(),
-    case ets:lookup(?DEBUG_TABLE, ClassName) of
-        [{ClassName, user_class, FilterIds}] ->
-            lists:foreach(fun logger:remove_primary_filter/1, FilterIds),
-            case beamtalk_class_metadata:lookup_module(ClassName) of
-                {ok, Module} -> logger:unset_module_level(Module);
-                not_found -> ok
-            end,
-            ets:delete(?DEBUG_TABLE, ClassName),
-            nil;
-        [] ->
-            nil
-    end.
+    ets:delete(?DEBUG_TABLE, ClassName),
+    sync_scope(),
+    nil.
 
 %%====================================================================
 %% Internal helpers — actor debug
@@ -647,9 +782,7 @@ disable_class_debug(ClassName) ->
 -doc """
 Enable debug logging for a specific actor process.
 
-Records the pid in the debug table and makes sure the one shared primary
-filter (`actor_filter/2`) is installed; the filter passes events whose `pid`
-metadata has a row in the table. The pid is monitored by
+Records the pid in the debug table. The pid is monitored by
 `beamtalk_debug_actor_watcher`, which calls `actor_down/1` when the actor
 exits, so the setting does not outlive the process.
 """.
@@ -659,7 +792,7 @@ enable_actor_debug(Pid, ClassName) ->
     ets:insert(?DEBUG_TABLE, {Pid, actor_instance, ClassName}),
     %% Sync before watch: if the watcher call exits (timeout), the enable is
     %% still complete -- the row and the filter agree.
-    sync_actor_filter(),
+    sync_scope(),
     ok = beamtalk_debug_actor_watcher:watch(Pid),
     nil.
 
@@ -671,7 +804,7 @@ disable_actor_debug(Pid) ->
         [{Pid, actor_instance, _ClassName}] ->
             ets:delete(?DEBUG_TABLE, Pid),
             beamtalk_debug_actor_watcher:unwatch(Pid),
-            sync_actor_filter(),
+            sync_scope(),
             nil;
         [] ->
             nil
@@ -686,64 +819,162 @@ Called by `beamtalk_debug_actor_watcher` on the actor's `'DOWN'`.
 actor_down(Pid) ->
     ensure_table(),
     ets:delete(?DEBUG_TABLE, Pid),
-    sync_actor_filter().
+    sync_scope().
 
--doc """
-Make the shared actor filter present exactly while some actor row exists.
+%%====================================================================
+%% Internal helpers — the two gates of a debug event
+%%====================================================================
 
-Idempotent, and re-checks after acting so a concurrent enable/disable that
-changed the table in between cannot leave the filter missing or orphaned.
-""".
--spec sync_actor_filter() -> ok.
-sync_actor_filter() ->
-    Want = has_actor_rows(),
-    _ =
-        case Want of
-            true -> logger:add_primary_filter(?ACTOR_FILTER, {fun ?MODULE:actor_filter/2, []});
-            false -> logger:remove_primary_filter(?ACTOR_FILTER)
+%% Clean up after subsystem rows that are no longer in the table.
+-spec forget_subsystems([tuple()]) -> ok.
+forget_subsystems(Rows) ->
+    Subsystems = [{Target, Restore} || {Target, subsystem, Restore} <- Rows],
+    lists:foreach(
+        fun({Target, Restore}) ->
+            restore_progress(Restore),
+            sync_modules(traced_modules(Target))
         end,
-    case has_actor_rows() =:= Want of
-        true -> ok;
-        false -> sync_actor_filter()
+        Subsystems
+    ),
+    sync_scope().
+
+%% Give each module OTP's module level while a target still in the table needs
+%% it, so that disabling one target leaves the modules of the others alone.
+%% Re-checks after acting, as `sync_scope/0` does.
+-spec sync_modules([module()]) -> ok.
+sync_modules(Modules) ->
+    Targets = module_targets(),
+    Traced = lists:usort(lists:append([traced_modules(T) || T <- Targets])),
+    {On, Off} = lists:partition(fun(M) -> ordsets:is_element(M, Traced) end, Modules),
+    ok = logger:set_module_level(On, debug),
+    ok = logger:unset_module_level(Off),
+    case module_targets() of
+        Targets -> ok;
+        _ -> sync_modules(Modules)
     end.
 
--spec has_actor_rows() -> boolean().
-has_actor_rows() ->
-    ets:select_count(?DEBUG_TABLE, [{{'_', actor_instance, '_'}, [], [true]}]) > 0.
+%% The active targets that need module levels.
+-spec module_targets() -> [atom()].
+module_targets() ->
+    [T || T <- [runtime | ?MODULE_TARGETS], ets:member(?DEBUG_TABLE, T)].
 
-%%====================================================================
-%% Logger filter callbacks
-%%====================================================================
+-doc """
+Open the node's log to debug events exactly while a target is active.
 
--doc "Primary filter for a class target: pass events tagged with `ClassName`.".
--spec class_filter(logger:log_event(), atom()) -> logger:filter_return().
-class_filter(#{meta := #{beamtalk_class := C}} = LogEvent, ClassName) when C =:= ClassName ->
-    LogEvent;
-class_filter(_LogEvent, _ClassName) ->
-    ignore.
+While one is, the handler's level is `debug` and `scope_filter/2` holds the
+configured level; afterwards the handler has that level back. Idempotent, and
+re-checks after acting, so a concurrent enable/disable that changed the table
+in between cannot leave the log open or closed by mistake.
+""".
+-spec sync_scope() -> ok.
+sync_scope() ->
+    Want = has_log_targets(),
+    ok = persistent_term:put(?TARGETS_FLAG, Want),
+    lists:foreach(fun(Id) -> sync_scope(Id, Want) end, [beamtalk_file_log, default]),
+    case has_log_targets() =:= Want of
+        true -> ok;
+        false -> sync_scope()
+    end.
 
--doc "Handler filter for a domain target: pass events whose domain starts with `Domain`.".
--spec domain_filter(logger:log_event(), [atom()]) -> logger:filter_return().
-domain_filter(#{meta := #{domain := D}} = LogEvent, Domain) when is_list(D) ->
-    case lists:prefix(Domain, D) of
-        true -> LogEvent;
-        false -> ignore
-    end;
-domain_filter(_LogEvent, _Domain) ->
-    ignore.
+%% Level and filter change in one call, so that no interleaving of two callers
+%% leaves the one without the other.
+-spec sync_scope(logger:handler_id(), boolean()) -> ok.
+sync_scope(Id, Want) ->
+    case logger:get_handler_config(Id) of
+        {ok, #{level := Level, filters := Filters} = Config} ->
+            _ =
+                case {Want, configured_level(Config)} of
+                    {true, none} ->
+                        logger:update_handler_config(Id, #{
+                            level => debug, filters => Filters ++ [scope(Level)]
+                        });
+                    {false, {ok, Configured}} ->
+                        logger:update_handler_config(Id, #{
+                            level => Configured,
+                            filters => lists:keydelete(?SCOPE_FILTER, 1, Filters)
+                        });
+                    _ ->
+                        ok
+                end,
+            ok;
+        {error, _} ->
+            ok
+    end.
 
--doc "Primary filter for actor targets: pass events from a pid with a debug row.".
--spec actor_filter(logger:log_event(), term()) -> logger:filter_return().
-actor_filter(#{meta := #{pid := P}} = LogEvent, _Extra) when is_pid(P) ->
-    try ets:member(?DEBUG_TABLE, P) of
-        true -> LogEvent;
-        false -> ignore
+-spec scope(logger:level() | all | none) -> {logger:filter_id(), logger:filter()}.
+scope(Configured) ->
+    {?SCOPE_FILTER, {fun ?MODULE:scope_filter/2, Configured}}.
+
+%% The level a handler has when no target is active, if one is now.
+-spec configured_level(logger:handler_config()) -> {ok, logger:level() | all | none} | none.
+configured_level(#{filters := Filters}) ->
+    case lists:keyfind(?SCOPE_FILTER, 1, Filters) of
+        {_, {_, Level}} -> {ok, Level};
+        false -> none
+    end.
+
+%% `Logger logLevel:` for one handler of the node's log.
+-spec set_log_level(logger:handler_id(), logger:handler_config(), logger:level() | all | none) ->
+    ok.
+set_log_level(Id, #{filters := Filters} = Config, Level) ->
+    _ =
+        case configured_level(Config) of
+            none ->
+                logger:update_handler_config(Id, level, Level);
+            {ok, _} ->
+                logger:update_handler_config(
+                    Id, filters, lists:keystore(?SCOPE_FILTER, 1, Filters, scope(Level))
+                )
+        end,
+    ok.
+
+%% Whether a target is active whose events go to the node's log.
+-spec has_log_targets() -> boolean().
+has_log_targets() ->
+    ets:select_count(?DEBUG_TABLE, [{{'$1', '_', '_'}, [{'=/=', '$1', mcp}], [true]}]) > 0.
+
+-doc """
+The filter of the node's log while a target is active: what the configured
+level passes, and the events of a target.
+""".
+-spec scope_filter(logger:log_event(), logger:level() | all | none) -> logger:filter_return().
+scope_filter(#{level := Level, meta := Meta}, Configured) ->
+    case logger:compare_levels(Level, Configured) =/= lt orelse is_target_event(Meta) of
+        true -> ignore;
+        false -> stop
+    end.
+
+-doc "Whether a `Logger` send in this process belongs to an active debug target.".
+-spec is_target_send(logger:metadata()) -> boolean().
+is_target_send(Meta) ->
+    persistent_term:get(?TARGETS_FLAG, false) andalso is_target_event(Meta#{pid => self()}).
+
+-doc "Whether an event with this metadata belongs to an active debug target.".
+-spec is_target_event(logger:metadata()) -> boolean().
+is_target_event(Meta) ->
+    IsActive = fun(Key) -> ets:member(?DEBUG_TABLE, Key) end,
+    try
+        IsActive(maps:get(beamtalk_class, Meta, undefined)) orelse
+            IsActive(maps:get(pid, Meta, undefined)) orelse
+            case Meta of
+                #{domain := [beamtalk, user | _]} -> IsActive(user);
+                %% The compiler, the stdlib and the workspace have their own.
+                #{domain := [beamtalk | _]} -> IsActive(runtime);
+                _ -> false
+            end orelse
+            case Meta of
+                #{mfa := {Module, _, _}} ->
+                    lists:any(
+                        fun(T) -> IsActive(T) andalso lists:member(Module, traced_modules(T)) end,
+                        ?MODULE_TARGETS
+                    );
+                _ ->
+                    false
+            end
     catch
-        %% Table gone (runtime stopping): behave as if nothing is enabled.
-        error:badarg -> ignore
-    end;
-actor_filter(_LogEvent, _Extra) ->
-    ignore.
+        %% No table: the runtime is stopping.
+        error:badarg -> false
+    end.
 
 %%====================================================================
 %% Internal helpers — formatting
@@ -752,7 +983,7 @@ actor_filter(_LogEvent, _Extra) ->
 -doc "Format a debug target entry for loggerInfo output.".
 -spec format_debug_target(term()) -> iodata().
 format_debug_target({class, ClassName}) ->
-    [<<"  ">>, atom_to_binary(ClassName, utf8), <<" (class) -> metadata filter\n">>];
+    [<<"  ">>, atom_to_binary(ClassName, utf8), <<" (class) -> its Logger sends\n">>];
 format_debug_target({actor, Pid, ClassName}) ->
     PidBin = list_to_binary(pid_to_list(Pid)),
     [
@@ -760,7 +991,7 @@ format_debug_target({actor, Pid, ClassName}) ->
         atom_to_binary(ClassName, utf8),
         <<" actor (">>,
         PidBin,
-        <<") -> process filter\n">>
+        <<") -> Logger sends in its process\n">>
     ];
 format_debug_target(T) when is_atom(T) ->
     ModulesStr =
@@ -798,11 +1029,12 @@ ensure_table() ->
     beamtalk_ets_heir:ensure_shared_table(?DEBUG_TABLE, [set, named_table, public]).
 
 -doc """
-Enable OTP progress reports for the supervisor subsystem by removing
-the default progress-report filter.
+Let OTP's progress reports through the default handler for the supervisor
+subsystem, if a filter stops them there. Answers what `restore_progress/1` has
+to put back.
 """.
--spec enable_supervisor_progress() -> [atom()].
-enable_supervisor_progress() ->
+-spec enable_progress(atom()) -> [atom()].
+enable_progress(supervisor) ->
     case logger:get_handler_config(default) of
         {ok, #{filters := Filters}} ->
             case lists:keyfind(otp_progress, 1, Filters) of
@@ -814,12 +1046,16 @@ enable_supervisor_progress() ->
             end;
         _ ->
             []
-    end.
+    end;
+enable_progress(_) ->
+    [].
 
 -doc "Re-install the OTP progress report filter on the default handler.".
--spec disable_supervisor_progress() -> ok.
-disable_supervisor_progress() ->
-    logger:add_handler_filter(
+-spec restore_progress([atom()]) -> ok.
+restore_progress([]) ->
+    ok;
+restore_progress([otp_progress]) ->
+    _ = logger:add_handler_filter(
         default,
         otp_progress,
         {fun logger_filters:progress/2, stop}
@@ -836,6 +1072,8 @@ find_log_file() ->
             case logger:get_handler_config(default) of
                 {ok, #{config := #{file := File}}} ->
                     beamtalk_native_text:from_native(File);
+                {ok, #{config := #{type := standard_error}}} ->
+                    <<"(standard_error)">>;
                 _ ->
                     <<"(standard_io)">>
             end

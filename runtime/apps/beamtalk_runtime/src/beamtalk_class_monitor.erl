@@ -11,7 +11,7 @@ Eager crash recovery for class gen_server processes.
 
 `beamtalk_class_sup` starts class processes as `temporary` children, so OTP
 never auto-restarts them (see that module's doc for why). This monitor owns
-the restart policy instead: `beamtalk_object_class:start/2` registers every
+the restart policy instead: `beamtalk_class_registrar` registers every
 started class here via `watch/2`, and on an abnormal `'DOWN'` the monitor
 eagerly rebuilds the class through
 `beamtalk_class_registry:restart_class/1` — fresh from ETS metadata and the
@@ -34,14 +34,12 @@ failure-isolation property a shared supervisor restart-intensity counter cannot
 provide.
 
 A crash is restarted until a restart succeeds or the limit is spent (BT-6481). A
-restart whose new process dies before `start/2` returns (its `init/1` crashed or
-was killed) was never watched, so no `'DOWN'` would ever bring the monitor back
+restart that failed has started no process that is watched, so no `'DOWN'` would ever bring the monitor back
 to it: the monitor tries again at once. A restart that another caller won (a lazy
-recovery) answers that caller's process, which may still be starting and may
-yet fail, and that caller does not retry: the monitor watches whatever process
+recovery) answers that caller's process: the monitor watches whatever process
 the restart answers, so its death is restarted like any crash. Only a start that
 ran and failed is tried again. Each such attempt spends a slot of the limit, so a
-class whose `init/1` always crashes ends down after `max` attempts, as an OTP
+class that always crashes ends down after `max` attempts, as an OTP
 supervisor gives up at its restart intensity. So once a watched class
 dies abnormally it ends up either live again or down, never dead with restarts
 left.
@@ -60,7 +58,7 @@ sends no `'DOWN'`, so `init/1` erases every class's static call keys
 -include_lib("kernel/include/logger.hrl").
 
 %% API
--export([start_link/0, watch/2, unwatch/1]).
+-export([start_link/0, watch/2, unwatch/1, renamed/3]).
 %% gen_server callbacks
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
 
@@ -85,42 +83,26 @@ start_link() ->
     gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
 
 -doc """
-Register a class process for crash monitoring.
+Register a class process for crash monitoring. `beamtalk_class_registrar` does, for every
+class it starts.
 
-Called by `beamtalk_object_class:start/2` after every successful start
-(including restarts). Synchronous on purpose: `start/2` must not return
-until the monitor has *requested* its monitor, otherwise a kill delivered
-before the watch is processed surfaces as a `noproc` 'DOWN' — indistinguishable
-from the deliberate-stop race `is_deliberate_stop/2` exists for. A no-op when the monitor is not
-running (EUnit suites without the runtime supervision tree).
+A cast: the monitor's own eager restart is a request to the registrar, so the registrar
+must never wait for the monitor. It loses nothing. A process that dies before the monitor
+has asked to monitor it answers a `noproc` 'DOWN', which the monitor treats as a crash while
+the class has a row (BT-5110), and a later `unwatch/1` by a process that has the registrar's
+answer is handled after the watch. A test that kills a watched process and expects an eager
+restart waits until the process lists this monitor in `process_info(Pid, monitored_by)`.
 
-The call narrows that window; it does not close it. The monitor request
-reaches `Pid` as a signal, and the BEAM orders signals only between one sender
-and one receiver, so a kill sent by a third process right after `watch/2`
-returns can overtake it (BT-5102: about 2 in 100000 watch-then-kill rounds
-on OTP 28). `Pid` is then already gone when the request arrives, the 'DOWN'
-reason is `noproc`. While the class's metadata is still present the monitor
-treats that as a crash and restarts eagerly (BT-5110); a removed class has no
-metadata and is left alone. A test
-that kills a watched process and expects a restart must first wait until the
-process lists this monitor in `process_info(Pid, monitored_by)`.
+A no-op when the monitor is not running (EUnit suites without the runtime supervision tree).
 """.
 -spec watch(atom(), pid()) -> ok.
 watch(ClassName, Pid) ->
-    case whereis(?MODULE) of
-        undefined ->
-            ok;
-        Monitor when Monitor =:= self() ->
-            %% The monitor's own eager restart re-enters start/2 → watch/2
-            %% from inside handle_info; a call-to-self would deadlock. The
-            %% self-queued cast is processed before any later message, so the
-            %% monitor is requested before the monitor handles anything else,
-            %% as on the call path (with the same signal-ordering caveat as
-            %% the docstring).
-            gen_server:cast(?MODULE, {watch, ClassName, Pid});
-        _ ->
-            gen_server:call(?MODULE, {watch, ClassName, Pid})
-    end.
+    gen_server:cast(?MODULE, {watch, ClassName, Pid}).
+
+-doc "The class process `Pid` was renamed in place. A cast, as `watch/2`.".
+-spec renamed(atom(), atom(), pid()) -> ok.
+renamed(OldName, NewName, Pid) ->
+    gen_server:cast(?MODULE, {renamed, OldName, NewName, Pid}).
 
 -doc """
 Stop monitoring `ClassName` ahead of deliberate removal.
@@ -187,8 +169,6 @@ init([]) ->
     ok = beamtalk_class_shadow_flags:erase_all_static_call_keys(),
     {ok, State1}.
 
-handle_call({watch, ClassName, Pid}, _From, State) ->
-    {reply, ok, do_watch(ClassName, Pid, State)};
 handle_call({unwatch, ClassName}, _From, State) ->
     {reply, ok, do_unwatch(ClassName, State)};
 handle_call(_Request, _From, State) ->
@@ -196,6 +176,8 @@ handle_call(_Request, _From, State) ->
 
 handle_cast({watch, ClassName, Pid}, State) ->
     {noreply, do_watch(ClassName, Pid, State)};
+handle_cast({renamed, OldName, NewName, Pid}, State) ->
+    {noreply, do_watch(NewName, Pid, do_unwatch(OldName, State))};
 handle_cast({unwatch, ClassName}, State) ->
     {noreply, do_unwatch(ClassName, State)};
 handle_cast(_Msg, State) ->
@@ -233,10 +215,12 @@ handle_info(_Info, State) ->
 %%% ============================================================================
 
 do_watch(ClassName, Pid, #state{watched = Watched, refs = Refs} = State) ->
-    case maps:is_key(Pid, Watched) of
-        true ->
-            State;
-        false ->
+    case Watched of
+        %% The registrar that renamed the class can have been killed before `renamed/3`: the
+        %% next one names the process again.
+        #{Pid := Ref} ->
+            State#state{refs = Refs#{Ref := ClassName}};
+        _ ->
             Ref = erlang:monitor(process, Pid),
             State#state{
                 watched = Watched#{Pid => Ref},
@@ -262,8 +246,7 @@ is_deliberate_stop(_ClassName, Reason) ->
 
 %% BT-6481: watch the process `restart_class/1` answers, whoever started it. A
 %% restart that lost the race to another caller (a lazy recovery) answers that
-%% caller's process, which can still be in `init/1`: its start may yet fail, and
-%% that caller does not retry. Watched, its death sends a 'DOWN' and is restarted
+%% caller's process. Watched, its death sends a 'DOWN' and is restarted
 %% like any crash. A process this monitor started is watched once (`do_watch/3`
 %% keeps one ref per pid), and the `watch/2` its start queued is then a no-op.
 -spec watch_restarted(atom(), {ok, pid()} | done, #state{}) -> #state{}.
@@ -272,7 +255,7 @@ watch_restarted(_ClassName, done, State) -> State.
 
 %% Restart a class that died abnormally, until a restart succeeds or the restart limit
 %% is spent (BT-6481). `restart_class/1` checks the limit and the start it makes records
-%% the attempt (`beamtalk_object_class:within_restart_limit/3`), so this keeps no count
+%% the attempt (`beamtalk_class_registrar:restart/2`), so this keeps no count
 %% of its own. A failed attempt spent a slot (`record/1` runs after every start that
 %% ran), so the retries end at the limit; `Attempts` is the same limit
 %% again, a guard against an answer that spent nothing.
@@ -313,18 +296,6 @@ restart(ClassName, Reason, Attempts) ->
                 "the window passes)",
                 [beamtalk_class_restart_limit:describe(Limit)],
                 #{class => ClassName, reason => Reason}
-            ),
-            done;
-        {error, {remove_lock_unavailable, _, _} = Unavailable} ->
-            %% A module-less class's removal lock was not granted in time (5 s). No
-            %% start ran and no slot was spent, so trying again would only stall
-            %% the monitor (every `watch/2` waits on it); a later send or lookup
-            %% recovers the class.
-            beamtalk_class_metadata:flush_derived(),
-            ?LOG_ERROR(
-                "Eager restart of crashed class '~p' failed: ~p",
-                [ClassName, Unavailable],
-                #{class => ClassName, reason => Unavailable}
             ),
             done;
         {error, _RestartReason} when Attempts > 1 ->

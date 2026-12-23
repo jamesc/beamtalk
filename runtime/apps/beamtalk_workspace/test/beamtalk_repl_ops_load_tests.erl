@@ -2731,6 +2731,11 @@ provenance_stale_stamp_flips_attach_decision_test() ->
 %% error without needing the compiler port.
 provenance_stale_dep_fails_attach_test() ->
     Dir = filename:absname(make_temp_dir()),
+    %% The sources did not change, so no build replaces the stale artifacts.
+    meck:new(beamtalk_compiler, [passthrough]),
+    meck:expect(beamtalk_compiler, dependency_state, fun(_) ->
+        {ok, #{current => true, dependencies => [], packages => []}}
+    end),
     try
         write_temp_file(Dir, "beamtalk.toml", <<"[package]\nname = \"depfail\"\n">>),
         ok = file:make_dir(filename:join(Dir, "src")),
@@ -2744,8 +2749,12 @@ provenance_stale_dep_fails_attach_test() ->
             <<"otp_release">> => <<"1-0.0">>
         },
         ok = file:write_file(DepStamp, iolist_to_binary(json:encode(Stamp))),
-        ?assertMatch({error, _}, beamtalk_workspace_project_sync:sync_project(Dir, #{}))
+        ?assertMatch(
+            {error, #beamtalk_error{kind = stale_dependency}},
+            beamtalk_workspace_project_sync:sync_project(Dir, #{})
+        )
     after
+        meck:unload(beamtalk_compiler),
         rm_temp_dir(Dir)
     end.
 
@@ -3035,35 +3044,43 @@ collect_load_warnings_skips_unknown_atom_class_name_test() ->
     ).
 
 %%====================================================================
-%% build_incremental_summary/5 — the four unchanged/deleted-count
+%% build_incremental_summary/6 — the four unchanged/deleted-count
 %% shape branches (all pure).
 %%====================================================================
 
 build_incremental_summary_no_extras_test() ->
-    Summary = beamtalk_workspace_project_sync:build_incremental_summary(2, 5, 0, 0, 0),
+    Summary = beamtalk_workspace_project_sync:build_incremental_summary(2, 5, 0, 0, 0, []),
     ?assertEqual(<<"Reloaded 2 of 5 files">>, Summary).
 
 build_incremental_summary_unchanged_only_test() ->
-    Summary = beamtalk_workspace_project_sync:build_incremental_summary(2, 5, 3, 0, 0),
+    Summary = beamtalk_workspace_project_sync:build_incremental_summary(2, 5, 3, 0, 0, []),
     ?assertEqual(<<"Reloaded 2 of 5 files (3 unchanged)">>, Summary).
 
 build_incremental_summary_deleted_only_test() ->
-    Summary = beamtalk_workspace_project_sync:build_incremental_summary(2, 3, 0, 1, 0),
+    Summary = beamtalk_workspace_project_sync:build_incremental_summary(2, 3, 0, 1, 0, []),
     ?assertEqual(<<"Reloaded 2 of 3 files (1 deleted)">>, Summary).
 
 build_incremental_summary_unchanged_and_deleted_test() ->
-    Summary = beamtalk_workspace_project_sync:build_incremental_summary(2, 6, 3, 1, 0),
+    Summary = beamtalk_workspace_project_sync:build_incremental_summary(2, 6, 3, 1, 0, []),
     ?assertEqual(<<"Reloaded 2 of 6 files (3 unchanged, 1 deleted)">>, Summary).
+
+build_incremental_summary_dependencies_test() ->
+    ?assertEqual(
+        <<"Reloaded 2 of 2 files; dependencies reloaded: json, http">>,
+        beamtalk_workspace_project_sync:build_incremental_summary(2, 2, 0, 0, 0, [
+            <<"json">>, <<"http">>
+        ])
+    ).
 
 build_incremental_summary_failed_test() ->
     %% BT-6528: a failed file is not "reloaded".
     ?assertEqual(
         <<"Reloaded 1 of 2 files (1 failed)">>,
-        beamtalk_workspace_project_sync:build_incremental_summary(2, 2, 0, 0, 1)
+        beamtalk_workspace_project_sync:build_incremental_summary(2, 2, 0, 0, 1, [])
     ),
     ?assertEqual(
         <<"Reloaded 0 of 4 files (2 unchanged, 1 deleted, 1 failed)">>,
-        beamtalk_workspace_project_sync:build_incremental_summary(1, 4, 2, 1, 1)
+        beamtalk_workspace_project_sync:build_incremental_summary(1, 4, 2, 1, 1, [])
     ).
 
 %%====================================================================
@@ -3232,6 +3249,11 @@ sync_project_checks_min_beamtalk_test() ->
 %% lists:join/2 multi-name message path also runs.
 sync_project_fails_attach_with_multiple_stale_deps_test() ->
     Dir = filename:absname(make_temp_dir()),
+    %% The sources did not change, so no build replaces the stale artifacts.
+    meck:new(beamtalk_compiler, [passthrough]),
+    meck:expect(beamtalk_compiler, dependency_state, fun(_) ->
+        {ok, #{current => true, dependencies => [], packages => []}}
+    end),
     try
         write_temp_file(Dir, "beamtalk.toml", <<"[package]\nname = \"multidepfail\"\n">>),
         ok = file:make_dir(filename:join(Dir, "src")),
@@ -3258,5 +3280,6 @@ sync_project_fails_attach_with_multiple_stale_deps_test() ->
         ?assert(binary:match(element(2, Message), <<"dep_one">>) =/= nomatch),
         ?assert(binary:match(element(2, Message), <<"dep_two">>) =/= nomatch)
     after
+        meck:unload(beamtalk_compiler),
         rm_temp_dir(Dir)
     end.

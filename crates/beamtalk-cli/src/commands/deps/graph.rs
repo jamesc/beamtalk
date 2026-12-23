@@ -2152,6 +2152,42 @@ middle = {{ path = "{middle_str}" }}"#
         assert!(lock_content.contains(&sha), "{lock_content}");
     }
 
+    /// BT-6932: a registry package whose `priv/` links out of its checkout is
+    /// refused when it is fetched, like a git one.
+    #[cfg(unix)]
+    #[test]
+    fn test_registry_dep_with_a_priv_link_out_of_the_package_is_rejected() {
+        let env = &beamtalk_cli::env::Env::from_process();
+        let (git_dir, url, _sha) = create_git_dep_repo("my_pkg", "1.0.0", "");
+        let outside = TempDir::new().unwrap();
+        fs::create_dir_all(git_dir.path().join("priv")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), git_dir.path().join("priv/data")).unwrap();
+        for args in [
+            &["add", "."][..],
+            &["commit", "-m", "link"],
+            &["tag", "-f", "v1.0.0"],
+        ] {
+            run_git(git_dir.path(), args);
+        }
+        let (_index_dir, index_root) = create_registry_index(
+            "my_pkg",
+            &format!("[[versions]]\nversion = \"1.0.0\"\ngit = \"{url}\"\n"),
+        );
+        let root_dir = TempDir::new().unwrap();
+        let root = root_dir.path().join("root");
+        write_registry_project(&root, &index_root, "my_pkg", "1.0.0");
+        let root_path = Utf8PathBuf::from_path_buf(root).unwrap();
+
+        let err =
+            resolve_dependency_graph(env, &root_path, &beamtalk_core::CompilerOptions::default())
+                .unwrap_err();
+        let chain: Vec<String> = err.chain().map(ToString::to_string).collect();
+        assert!(
+            chain.concat().contains("symbolic link 'priv/data'"),
+            "{err:?}"
+        );
+    }
+
     #[test]
     fn test_registry_dep_lockfile_round_trip() {
         let env = &beamtalk_cli::env::Env::from_process();

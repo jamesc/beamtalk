@@ -1,0 +1,31 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6858 fixture: a Server that hibernates as soon as it is idle, and records
+// what reaches it. See stdlib/test/actor_hibernate_after_test.bt.
+
+Server subclass: HibernatingServer
+  state: log = #()
+  state: call = nil
+
+  class hibernateAfter -> Timeout => 0
+
+  initialize =>
+    self.log := self.log add: #initialize
+    self continueWith: #afterInit
+
+  afterInit => self.log := self.log add: #afterInit
+
+  /// Queue a continuation from an ordinary message.
+  continue: step => self continueWith: #record: withArguments: #(step)
+
+  record: step => self.log := self.log add: step
+
+  /// Send `sel` to `actor`; the answer arrives in `handleInfo:`.
+  ask: actor send: sel => self.call := PendingCall send: sel to: actor
+
+  log => self.log
+
+  handleInfo: msg =>
+    answer := self.call isNil ifTrue: [nil] ifFalse: [self.call answerIn: msg]
+    self.log := self.log add: (answer isNil ifTrue: [msg] ifFalse: [answer unwrap])

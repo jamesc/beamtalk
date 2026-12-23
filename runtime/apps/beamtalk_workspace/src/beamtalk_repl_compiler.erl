@@ -34,7 +34,8 @@ Uses the beamtalk_compiler OTP application (ADR 0022) exclusively.
     known_vars/1,
     build_class_superclass_index/0,
     build_class_module_index/0,
-    build_class_indexes/0
+    build_class_indexes/0,
+    with_image_context/1
 ]).
 
 %% Exported for testing (only in test builds)
@@ -130,7 +131,7 @@ compile_expression_no_registration(Expression, ModuleName, Bindings) ->
     SourceBin = list_to_binary(Expression),
     ModNameBin = atom_to_binary(ModuleName, utf8),
     KnownVars = known_vars(Bindings),
-    CompileOpts = add_class_indexes(#{}),
+    CompileOpts = with_image_context(add_class_indexes(#{})),
     wrap_compiler_errors(
         fun() ->
             case
@@ -222,7 +223,8 @@ Does NOT compile to bytecode.
 compile_for_codegen(SourceBin, ModNameBin, KnownVars) ->
     wrap_compiler_errors(
         fun() ->
-            case beamtalk_compiler:compile_expression(SourceBin, ModNameBin, KnownVars) of
+            Options = with_image_context(#{}),
+            case beamtalk_compiler:compile_expression(SourceBin, ModNameBin, KnownVars, Options) of
                 {ok, class_definition, ClassInfo} ->
                     #{core_erlang := CoreErlang, warnings := Warnings} = ClassInfo,
                     {ok, CoreErlang, Warnings};
@@ -252,7 +254,7 @@ Does NOT compile to bytecode. Used when inspecting codegen for a loaded class.
 compile_file_for_codegen(SourceBin, Path) ->
     Options0 = #{},
     Options1 = apply_source_path(Options0, Path),
-    Options = add_class_indexes(Options1),
+    Options = with_image_context(add_class_indexes(Options1)),
     wrap_compiler_errors(
         fun() ->
             case beamtalk_compiler:compile(SourceBin, Options) of
@@ -396,6 +398,25 @@ build_class_indexes() ->
     add_class_indexes(#{}).
 
 -doc """
+Compile options with what the live image knows and the compiler does not: the text
+and path of each protocol, for a class that `uses:` one of another file.
+
+The one place this is put together (BT-6924). Each compile and check in this
+module calls it at the time of the compile, as does whoever calls
+`beamtalk_compiler` directly; so a batch load, which builds its class indexes
+once, sees a protocol that an earlier file of the batch loaded. A key that
+`Options` has already wins: a protocol reload passes the text it is about to
+install.
+
+The compiler server adds the classes, protocol signatures and session aliases
+itself, and the compiler port the aliases, FFI specs and diagnostics settings of
+the file's project (from `source_path`).
+""".
+-spec with_image_context(map()) -> map().
+with_image_context(Options) ->
+    beamtalk_repl_loader_support:with_ambient_protocol_sources(Options).
+
+-doc """
 Structured single-method compile + Core Erlang for the live-image write-surface.
 
 The one install path for a live method (REPL `Class >> sel => ...`, `compile:source:`,
@@ -410,9 +431,10 @@ compiler crash becomes `{error, {compile_error, Msg}}'.
 """.
 -spec compile_method_reload(binary(), binary(), map()) -> {ok, map()} | {error, term()}.
 compile_method_reload(ClassSource, MethodSource, Options) ->
+    FullOptions = with_image_context(Options),
     wrap_compiler_errors(
         fun() ->
-            case beamtalk_compiler:compile_method(ClassSource, MethodSource, Options) of
+            case beamtalk_compiler:compile_method(ClassSource, MethodSource, FullOptions) of
                 {ok, #{core_erlang := CoreErlang, module_name := ModNameBin} = CR} ->
                     % elp:fixme W0023 intentional atom creation
                     ModName = binary_to_atom(ModNameBin, utf8),
@@ -493,7 +515,7 @@ compile_expression_via_port(Mode, Expression, ModuleName, Bindings, KnownTypeAli
     SourceBin = list_to_binary(Expression),
     ModNameBin = atom_to_binary(ModuleName, utf8),
     KnownVars = known_vars(Bindings),
-    CompileOpts0 = add_class_indexes(#{}),
+    CompileOpts0 = with_image_context(add_class_indexes(#{})),
     CompileOpts =
         case KnownTypeAliasSources of
             [] -> CompileOpts0;
@@ -752,15 +774,16 @@ compile_file_via_port(Source, Path, StdlibMode, ModuleNameOverride) ->
 %% Compile file via beamtalk_compiler with pre-built class indexes.
 %% Pass `use_runtime_indexes` to derive indexes from the runtime registry.
 compile_file_via_port(Source, Path, StdlibMode, ModuleNameOverride, PrebuiltIndexes) ->
-    SourceBin = list_to_binary(Source),
+    SourceBin = beamtalk_repl_loader_support:encode_source(Source),
     Options0 = #{stdlib_mode => StdlibMode},
     Options1 = apply_module_name_override(Options0, ModuleNameOverride),
     Options2 = apply_source_path(Options1, Path),
-    Options =
+    Options3 =
         case PrebuiltIndexes of
             use_runtime_indexes -> add_class_indexes(Options2);
             _ -> maps:merge(Options2, PrebuiltIndexes)
         end,
+    Options = with_image_context(Options3),
     wrap_compiler_errors(
         fun() ->
             case beamtalk_compiler:compile(SourceBin, Options) of

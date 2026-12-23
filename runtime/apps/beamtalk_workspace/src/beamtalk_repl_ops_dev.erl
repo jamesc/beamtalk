@@ -814,7 +814,7 @@ compile_class_source(ClassBin, ClassAtom, ClassPid) ->
             undefined ->
                 file:read_file(SourcePath);
             SrcStr when is_list(SrcStr) ->
-                {ok, list_to_binary(SrcStr)}
+                {ok, beamtalk_repl_loader_support:encode_source(SrcStr)}
         end,
     case SourceResult of
         {error, no_source} ->
@@ -1072,7 +1072,8 @@ surface an error to the editor.
 diagnostics_for(<<>>, _Mode, _Options) ->
     [];
 diagnostics_for(Code, Mode, Options) when is_binary(Code), is_binary(Mode) ->
-    case beamtalk_compiler:diagnostics(Code, Mode, Options) of
+    FullOptions = beamtalk_repl_compiler:with_image_context(Options),
+    case beamtalk_compiler:diagnostics(Code, Mode, FullOptions) of
         {ok, Diagnostics} when is_list(Diagnostics) -> Diagnostics;
         {error, _Reason} -> []
     end;

@@ -1,0 +1,12 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// HibernatingActor - BT-6858: hibernates as soon as it is idle, so
+// beamtalk_actor_hibernate_tests can check every start path without waiting.
+
+Actor subclass: HibernatingActor
+  state: count = 0
+
+  class hibernateAfter -> Timeout => 0
+
+  increment => self.count := self.count + 1

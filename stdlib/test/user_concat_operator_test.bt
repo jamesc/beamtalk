@@ -1,0 +1,97 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6919: `++` is a message like `+`. A List or a String receiver appends in
+// place; any other receiver answers with its own `++`.
+
+TestCase subclass: UserConcatOperatorTest
+
+  // --- the sends under test: every receiver below is untyped ---
+  join: a with: b => a ++ b
+
+  join: a with: b with: c => a ++ b ++ c
+
+  join: a with: b with: c with: d => a ++ b ++ c ++ d
+
+  joinPath: p :: Bt6919Path with: b => p ++ b
+
+  // The third operand is a send, so this chain is not lowered as one.
+  join: a with: b printing: c => a ++ b ++ c printString
+
+  // --- a class with its own `++` ---
+  testUntypedReceiverRunsItsOwnMethod =>
+    p := self join: Bt6919Path new with: 1
+    self assert: p parts equals: #(1)
+
+  testTypedReceiverRunsItsOwnMethod =>
+    p := Bt6919Path new
+    self assert: (p ++ 1) parts equals: #(1)
+    self assert: (p ++ 1 ++ "b") parts equals: #(1, "b")
+    self assert: (self joinPath: p with: 1) parts equals: #(1)
+
+  testChainSendsEachStep =>
+    p := self join: Bt6919Path new with: 1 with: "b"
+    self assert: p parts equals: #(1, "b")
+    q := self join: Bt6919Path new with: 1 with: "b" with: #c
+    self assert: q parts equals: #(1, "b", #c)
+    r := self join: Bt6919Path new with: 1 printing: 2
+    self assert: r parts equals: #(1, "2")
+
+  // The answer of each step decides what the next one does.
+  testChainFollowsTheClassOfEachAnswer =>
+    j := Bt6919Joiner new
+    self assert: (self join: j with: "a" with: "b") equals: "joined ab"
+    self assert: (self join: j with: 1 with: #(2)) equals: #(1, 2)
+    self assert: (self join: j with: "again" with: 1 with: #(2)) equals: #(1, 2)
+
+  testSelfSendInAValue =>
+    self assert: (Bt6919Path new twice: 1) parts equals: #(1, 1)
+
+  testClassSide =>
+    self assert: (Bt6919Path ++ 1) parts equals: #(1)
+    self assert: (self join: Bt6919Path with: 1 with: 2) parts equals: #(1, 2)
+    self assert: (Bt6919Path viaSelf: 1) parts equals: #(1)
+    self assert: (Bt6919Path viaOwnName: 1) parts equals: #(1)
+
+  // --- an actor ---
+  testActorRunsItsOwnMethod =>
+    log := Bt6919Log spawn
+    self assert: (self join: log with: "a") equals: 1
+    self assert: log ++ "b" equals: 2
+    self assert: log entries equals: #("a", "b")
+
+  testActorSelfSend =>
+    log := Bt6919Log spawn
+    self assert: (log viaSelf: "a") equals: 1
+    self assert: (log viaSelfTwice: "b") equals: #("a", "b", "b", 3)
+    self assert: (log viaBlock: #(1, 2)) equals: #("a", "b", "b", 1, 2)
+    self assert: (log viaStoredBlock: #(3, 4)) equals: #(6, 7)
+    self assert: log entries equals: #("a", "b", "b", 1, 2, 3, 4)
+
+  testSendFromAnActorKeepsItsState =>
+    log := Bt6919Log spawn
+    self assert: (log around: Bt6919Joiner new with: "x") equals: #(#before, "joined x")
+
+  // --- a class without `++` ---
+  testReceiverWithoutTheMethod =>
+    self should: [self join: Bt6640Router new with: "a"] raise: #does_not_understand
+    self should: [self join: Bt6640Router new with: "a" with: "b"] raise: #does_not_understand
+    self should: [self join: nil with: "a"] raise: #does_not_understand
+    self should: [self join: 3 with: "a"] raise: #does_not_understand
+    self should: [self join: #sym with: "a"] raise: #does_not_understand
+    self should: [self join: (Binary fromBytes: #(97)) with: "b"] raise: #does_not_understand
+    self should: [self join: Bt6919Joiner new with: 1 with: "b"] raise: #type_error
+
+  // --- List and String receivers ---
+  testListAndStringReceivers =>
+    self assert: (self join: "a" with: "b" with: "c") equals: "abc"
+    self assert: (self join: "" with: "") equals: ""
+    self assert: (self join: #(1) with: #(2) with: #(3)) equals: #(1, 2, 3)
+    self assert: (self join: #() with: #()) equals: #()
+    self assert: (self join: "n" with: "=" printing: 2) equals: "n=2"
+
+  testStringAndListOperandsAreStillChecked =>
+    self should: [self join: "a" with: 1] raise: #type_error
+    self should: [self join: "a" with: (Binary fromBytes: #(98))] raise: #type_error
+    self should: [self join: "a" with: "b" with: Bt6919Path new] raise: #type_error
+    self should: [self join: #(1) with: "b"] raise: #type_error

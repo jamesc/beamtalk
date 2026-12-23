@@ -60,19 +60,17 @@ handle_load(Path, State, Indexes) ->
         false ->
             {error, {file_not_found, Path}, State};
         true ->
-            case file:read_file(Path) of
+            case read_source(Path) of
                 {error, Reason} ->
                     {error, {read_error, Reason}, State};
-                {ok, SourceBin} ->
-                    Source = binary_to_list(SourceBin),
+                {ok, Source} ->
                     StdlibMode = beamtalk_repl_loader_support:is_stdlib_path(Path),
                     beamtalk_repl_loader_support:run_edit_of(
                         unicode:characters_to_binary(Path),
                         fun() ->
-                            FullIndexes = beamtalk_repl_loader_support:with_ambient_protocol_sources(
-                                PrebuiltIndexes
+                            Compiled = compile_file_named(
+                                Source, Path, StdlibMode, PrebuiltIndexes
                             ),
-                            Compiled = compile_file_named(Source, Path, StdlibMode, FullIndexes),
                             beamtalk_repl_loader_support:with_load_wait(LoadWait, fun() ->
                                 install_compiled(Compiled, Source, Path, State)
                             end)
@@ -82,6 +80,13 @@ handle_load(Path, State, Indexes) ->
             end
     end.
 
+-spec read_source(string()) -> {ok, string()} | {error, term()}.
+read_source(Path) ->
+    case file:read_file(Path) of
+        {ok, Binary} -> beamtalk_repl_loader_support:decode_source(Binary);
+        {error, _} = Error -> Error
+    end.
+
 -doc """
 Load Beamtalk source from an inline binary string (no file path). One edit of
 the single writer, compile included, as `handle_load/3`.
@@ -89,13 +94,11 @@ the single writer, compile included, as `handle_load/3`.
 -spec handle_load_source(binary(), string(), beamtalk_repl_state:state()) ->
     {ok, [map()], beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
 handle_load_source(SourceBin, Label, State) ->
-    Source = binary_to_list(SourceBin),
+    Source = beamtalk_repl_loader_support:source_text(SourceBin),
     beamtalk_repl_loader_support:run_edit_of(
         unicode:characters_to_binary(Label),
         fun() ->
-            PrebuiltIndexes = beamtalk_repl_loader_support:with_ambient_protocol_sources(
-                beamtalk_repl_compiler:build_class_indexes()
-            ),
+            PrebuiltIndexes = beamtalk_repl_compiler:build_class_indexes(),
             install_compiled(
                 beamtalk_repl_compiler:compile_file(
                     Source, Label, false, undefined, PrebuiltIndexes
@@ -138,13 +141,14 @@ Returns:
     {ok, term(), no_trailing | {trailing, atom(), binary()}, beamtalk_repl_state:state()}
     | {error, term(), beamtalk_repl_state:state()}.
 load_class_module(ClassInfo, Expression, State) ->
+    Source = typed_source(Expression),
     %% BT-5724: snapshot, install and source write are one edit. BT-5953: it
     %% runs on the edit executor (ADR 0157 A2).
     %% The author is the caller's: resolved here, outside the job the edit runs in.
     Author = beamtalk_refactor_support:current_author_context(),
     beamtalk_repl_loader_support:run_edit(
         beamtalk_repl_loader_support:class_keys(maps:get(classes, ClassInfo)),
-        fun() -> load_class_module_locked(ClassInfo, Expression, State, Author) end,
+        fun() -> load_class_module_locked(ClassInfo, Source, State, Author) end,
         fun(Refusal) -> {error, Refusal, State} end
     ).
 
@@ -394,25 +398,30 @@ reloads as a file reload does: its users are recompiled against the new
 provisions and installed with it, all or nothing
 (`beamtalk_repl_loader_protocol:reload_protocol_fanout/3`, the same path the
 stateless reload takes). One without users loads alone, as the first load of a
-file does. `Source` is the text the REPL evaluated; it is tracked as the
+file does. `Expression` is the text the REPL evaluated; it is tracked as the
 protocol's source when users are reloaded.
 """.
 -spec define_protocol_inline(map(), string(), beamtalk_repl_state:state()) ->
     {ok, [map()], beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
-define_protocol_inline(ProtocolInfo, Source, State) ->
+define_protocol_inline(ProtocolInfo, Expression, State) ->
     case beamtalk_repl_loader_protocol:has_users(ProtocolInfo) of
         false ->
             load_protocol_module(ProtocolInfo, undefined, State);
         true ->
             case
                 beamtalk_repl_loader_protocol:reload_protocol_fanout(
-                    {ok, protocol_definition, ProtocolInfo}, "", Source
+                    {ok, protocol_definition, ProtocolInfo}, "", typed_source(Expression)
                 )
             of
                 {ok, ClassNames} -> {ok, ClassNames, State};
                 {error, Reason} -> {error, Reason, State}
             end
     end.
+
+%% The text of an expression typed in a session, which holds it as UTF-8 bytes.
+-spec typed_source(string()) -> string().
+typed_source(Expression) ->
+    beamtalk_repl_loader_support:source_text(list_to_binary(Expression)).
 
 %% The sources a file load stores for later method patching. The install journal
 %% stores them (`beamtalk_workspace_install_journal:store_sources/1`); recovery

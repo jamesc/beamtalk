@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6858 fixture: a supervisor whose child hibernates, before and after a restart.
+
+Supervisor subclass: HibernatingSup
+
+  childSpecs => #((HibernatingServer supervisionSpec withRestart: #permanent))

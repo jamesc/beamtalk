@@ -107,7 +107,9 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   ///
   /// Scans the current working directory for a `beamtalk.toml` project
   /// manifest, then finds `.bt` and `.erl` files, compiles changed files
-  /// in dependency order, and returns a result Dictionary.
+  /// in dependency order, and returns a result Dictionary. A dependency that
+  /// changed is built and loaded first; if that fails, nothing is loaded and
+  /// an error that names it is raised.
   ///
   /// The result Dictionary contains:
   ///   - `#summary` — human-readable summary String
@@ -116,6 +118,7 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   ///   - `#changedCount` — number of files reloaded
   ///   - `#unchangedCount` — number of unchanged files
   ///   - `#deletedCount` — number of deleted files
+  ///   - `#dependencies` — List of the names of the reloaded dependencies
   ///
   /// ## Examples
   /// <!-- btskip: needs a project on disk -->
@@ -230,8 +233,9 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   ///   - `skipped` (List) — pending entries left out of this flush, e.g.
   ///     `#{#seq => ..., #class => ..., #reason => #destructive}`
   ///   - `conflicts` (List) — per-file conflict descriptors (`#external_edit`,
-  ///     `#target_exists`, `#span_out_of_range`, ...). A non-empty list means the
-  ///     listed entries remain pending and require manual reconciliation.
+  ///     `#target_exists`, `#span_out_of_range`, `#result_does_not_parse`, ...). A
+  ///     non-empty list means the listed entries remain pending and require manual
+  ///     reconciliation.
   ///
   /// Quiet on success; loud only on conflicts and structured errors.
   ///

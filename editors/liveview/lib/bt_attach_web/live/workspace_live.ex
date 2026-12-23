@@ -596,6 +596,14 @@ defmodule BtAttachWeb.WorkspaceLive do
      |> schedule_source_refresh()}
   end
 
+  # The workspace wrote to its ChangeLog (BT-6951). An edit announces `ClassLoaded` before
+  # its entry is written, so the refresh above can come too early for the Changes pane. One
+  # read answers all the announcements that wait: a rename or a flush can make many.
+  def handle_info({:beamtalk_announcement, _, :ChangeLogChanged, _, _}, socket) do
+    :ok = drop_waiting_changelog_announcements()
+    {:noreply, assign_changes(socket)}
+  end
+
   # ADR 0105 Phase 1 (BT-2779): a reload-induced re-check outcome. Unlike the
   # `bindings`/`classes` streams (refresh triggers only — the LiveView
   # re-pulls the data on the signal), this announcement already carries the
@@ -1192,6 +1200,15 @@ defmodule BtAttachWeb.WorkspaceLive do
           end)
       end
     end)
+  end
+
+  defp drop_waiting_changelog_announcements do
+    receive do
+      {:beamtalk_announcement, _, :ChangeLogChanged, _, _} ->
+        drop_waiting_changelog_announcements()
+    after
+      0 -> :ok
+    end
   end
 
   # BT-2600: schedule a single coalesced `refresh_after_source_change` for a burst

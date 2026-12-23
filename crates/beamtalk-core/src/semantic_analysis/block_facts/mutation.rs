@@ -640,7 +640,7 @@ fn record_send_target(
 ///
 /// It is not a superset of what codegen brackets: it leaves two classes to
 /// codegen, which knows static operand types and which loops it lowers in
-/// place. A binary operator never counts here, and neither does a loop or
+/// place. A binary operator with an in-place arm never counts here, and neither does a loop or
 /// evaluated literal block (`SendUserCode::LoopOrClosureCall`). Codegen's
 /// loop mode selection therefore also asks its own classifier before it
 /// lets a loop drop its `State` (BT-4255, `expr_holds_bracketed_call`).
@@ -656,16 +656,19 @@ fn send_may_run_user_code(
         // that brackets (ADR 0137 §3, BT-4009).
         return true;
     }
-    if matches!(selector, MessageSelector::Binary(_)) {
-        // A binary operator is a guarded BIF: the message send is its rare
-        // slow path (a receiver that is not a number). It is bracketed where
+    if let MessageSelector::Binary(op) = selector {
+        // An operator the compiler has no in-place arm for (`->`, `>>` on
+        // anything but a class name) is a send like any other (BT-6946).
+        // Every other binary operator is a guarded BIF: the message send is its
+        // rare slow path (a receiver that is not a number, or for `++` neither a
+        // List nor a String). It is bracketed where
         // the body threads `State`, but never makes a body thread: an
         // arithmetic loop over untyped locals (`sum := sum + i`) must keep its
         // direct parameters, and the slow path reaching a user-defined
         // operator that touches this actor's fields is the narrow case a
         // loop with no whole `State` accepts (ADR 0137 Negative consequences,
         // BT-4121).
-        return false;
+        return crate::state_threading_selectors::binary_is_always_sent(receiver, op);
     }
     match send_user_code(receiver, selector, arguments) {
         SendUserCode::MayRun | SendUserCode::ClosureOperand => true,

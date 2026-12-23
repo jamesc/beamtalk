@@ -1,0 +1,11 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// HibernatingNativeRefused - BT-6858: a `native:` actor that asks to hibernate,
+// whose backing module has no start_link/2 to pass the option with.
+
+Actor subclass: HibernatingNativeRefused native: beamtalk_test_native_counter
+
+  class hibernateAfter -> Timeout => 0
+
+  getValue -> Integer => self delegate

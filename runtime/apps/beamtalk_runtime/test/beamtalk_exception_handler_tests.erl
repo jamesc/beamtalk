@@ -1905,9 +1905,7 @@ match_cleanup(_) ->
     ok.
 
 add_class(Name, Superclass) ->
-    ok = beamtalk_test_class_row:insert(Name, undefined, [], Superclass, false),
-    _ = beamtalk_class_metadata:acknowledge(Name, self()),
-    ok.
+    ok = beamtalk_test_class_row:insert(Name, undefined, [], Superclass, false).
 
 put_superclass(Name, Superclass) ->
     ok = beamtalk_test_class_row:put_facts(Name, #{superclass => Superclass}).

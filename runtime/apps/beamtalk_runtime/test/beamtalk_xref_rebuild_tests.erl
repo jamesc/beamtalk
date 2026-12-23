@@ -65,7 +65,14 @@ answers_survive_a_kill() ->
     kill_and_wait(),
     ?assertEqual([], beamtalk_xref:loaded_unindexed_classes()),
     After = answers(),
-    assert_same(Before, After).
+    assert_same(Before, After),
+    %% Neither the publish path nor the rebuild may store a repeated site.
+    ?assertMatch([_], proplists:get_value(helper, maps:get(senders, Before))),
+    [
+        ?assertEqual({Table, []}, {Table, Rows -- lists:usort(Rows)})
+     || Table <- [beamtalk_xref_senders, beamtalk_xref_references],
+        Rows <- [ets:tab2list(Table)]
+    ].
 
 %% The rebuild is what answers: no query hands the BT side a class to
 %% source-scan, and no `xref_miss` is logged.
@@ -214,6 +221,7 @@ user_class_info() ->
                 line => 12,
                 sends => [
                     #{selector => helper, line => 13, recv_kind => self_recv},
+                    #{selector => helper, line => 13, recv_kind => self_recv},
                     #{
                         selector => reverse,
                         line => 14,
@@ -221,7 +229,11 @@ user_class_info() ->
                         target_module => lists
                     }
                 ],
-                references => [#{class => 'Counter', line => 15}],
+                %% Listed twice: `x foo + x foo` on one line is one site (BT-6922).
+                references => [
+                    #{class => 'Counter', line => 15},
+                    #{class => 'Counter', line => 15}
+                ],
                 source_status => indexed,
                 provenance => class_body
             },
