@@ -82,7 +82,7 @@ a_value_is_redacted_anywhere_in_a_term_test_() ->
             {"map key", fun(V) -> #{V => a} end},
             {"in a value", fun(V) -> (key())#{owner := V, key := ?R} end},
             {"in a collection", fun(V) ->
-                #{?BT_CLASS_TAG_KEY => 'Set', elements => [V]}
+                beamtalk_set:from_list([V])
             end},
             {"in an exception", fun(V) ->
                 #{

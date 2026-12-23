@@ -27,7 +27,7 @@ string(Text) ->
     {beamtalk_string, unicode:characters_to_binary(Text)}.
 
 set(Elements) ->
-    #{?BT_CLASS_TAG_KEY => 'Set', elements => Elements}.
+    beamtalk_set:from_list(Elements).
 
 start_class(Name, Methods) ->
     beamtalk_test_class:start(Name, #{

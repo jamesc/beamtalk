@@ -117,7 +117,7 @@ value_print_test_() ->
                     <<"#(#[<<<<<1>>>>>], Set(<<<<<1>>>>>))">>,
                     beamtalk_primitive:display_string([
                         beamtalk_array:from_list([Five]),
-                        #{?BT_CLASS_TAG_KEY => 'Set', elements => [Five]}
+                        beamtalk_set:from_list([Five])
                     ])
                 )
             end},

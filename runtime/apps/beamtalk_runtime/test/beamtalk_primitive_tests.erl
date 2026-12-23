@@ -1167,7 +1167,7 @@ value_type_field_at_read_allowed_test() ->
 %%% ============================================================================
 
 tagged_map_set_responds_to_test() ->
-    Set = #{'$beamtalk_class' => 'Set', elements => [1, 2]},
+    Set = beamtalk_set:from_list([1, 2]),
     ?assertEqual(true, beamtalk_primitive:responds_to(Set, 'size')).
 
 tagged_map_dictionary_dispatch_test() ->
@@ -1763,10 +1763,8 @@ print_string_table_test_() ->
             {"nested list", <<"#(#(1, 2), #(3))">>, [[1, 2], [3]]},
             {"list of strings", <<"#(\"a\", \"b\")">>, [<<"a">>, <<"b">>]},
             {"nested tuple", <<"{{1, 2}, {3, 4}}">>, {{1, 2}, {3, 4}}},
-            {"empty set", <<"Set()">>, #{'$beamtalk_class' => 'Set', elements => []}},
-            {"set with elements", <<"Set(1, 2, 3)">>, #{
-                '$beamtalk_class' => 'Set', elements => [1, 2, 3]
-            }},
+            {"empty set", <<"Set()">>, beamtalk_set:from_list([])},
+            {"set with elements", <<"Set(1, 2, 3)">>, beamtalk_set:from_list([1, 2, 3])},
             %% A Block reached via direct recursion (e.g. nested inside a collection)
             %% previously fell into the ~p catch-all as a raw `#Fun<...>`.
             {"block/0", <<"Block/0">>, fun() -> ok end},
@@ -1837,7 +1835,7 @@ print_display_prefix_table_test_() ->
             %% the generic is_tuple/1 clause and rendered as a raw Erlang tuple.
             {"print_string supervisor tuple", print_string, Sup, <<"Supervisor(MySup, ">>, none},
             {"print_string Set map", print_string,
-                #{'$beamtalk_class' => 'Set', elements => [1, 2, 3]}, <<"Set(">>, none},
+                beamtalk_set:from_list([1, 2, 3]), <<"Set(">>, none},
             {"print_string Array map", print_string,
                 #{'$beamtalk_class' => 'Array', data => #{0 => 1, 1 => 2}}, <<"#[">>, none},
             %% display_string/1 had no is_pid/1 clause, so a raw pid rendered as the bare

@@ -122,6 +122,27 @@ hint[ffi-nested-string]: Strings nested in this argument reach lists:member/2 as
 
 A `self delegate` method on a `native:` `Object` gets the same hint at each such declared parameter, since its arguments cross the same boundary. The hint is silent for a top-level `String` (the boundary unwraps it), for `Dynamic` or unknown element types (no warning without evidence, ADR 0100), and for Beamtalk-owned modules. A call that only stores or reshuffles its data (`lists:reverse/1`) is harmless; suppress the hint there with `@expect ffi_nested_string`, or package-wide with `ffi-nested-string = "off"` under `[diagnostics]` in `beamtalk.toml`.
 
+### Sets in native code
+
+A `Set` is a tagged map whose content is private to the runtime module
+`beamtalk_set`. Do not read or build that map yourself; use
+`beamtalk_set:from_list/1`, `as_list/1`, `includes/2`, `add/2` and the others.
+
+Beamtalk 0.10.0 changed how a Set is kept. A Set that an earlier version wrote
+with `term_to_binary` still answers every message correctly, but it may not be
+`=:=` to a new Set with the same elements, so it may not be found as a Dictionary
+key or as an element of another Set. That concerns Sets of more than 32 elements,
+and Sets that hold equal numbers of both kinds, such as `1` and `1.0`. Native code
+that reads stored terms brings them up to date once, right after decoding:
+
+```erlang
+beamtalk_set:upgrade(binary_to_term(Bin, [safe]))
+```
+
+`upgrade/1` goes through the whole term, nested Sets included, and answers the
+same term if there is nothing to change. `Binary deserialize:` and messages from
+other nodes do this already.
+
 ### Calls compiled without the proxy
 
 Most FFI calls run through `beamtalk_erlang_proxy`, which unwraps `String` arguments, coerces the result (charlists, `ok`/`error` → `Result`) and turns Erlang errors into structured ones. When the function's `-spec` in the FFI type table proves none of that changes anything, the compiler emits a plain remote call instead (BT-4485). That needs both of these:

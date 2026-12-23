@@ -5046,7 +5046,7 @@
       {
         "selector": "generate:",
         "signature": "generate: value",
-        "doc": "Generate a JSON string from a Beamtalk value (class method).\n\nDictionaries become JSON objects, Lists become arrays, Strings\nbecome JSON strings, Integer/Float become numbers, true/false\nbecome JSON booleans, nil becomes null. Custom objects that\nimplement `asJson` are converted via that hook (see the class\ncomment for the convention).\n\n## Examples\n```beamtalk\nJson generate: #(1, 2, 3)          // => \"[1,2,3]\"\nJson generate: nil                 // => \"null\"\nJson generate: 42                  // => \"42\"\n```",
+        "doc": "Generate a JSON string from a Beamtalk value (class method).\n\nDictionaries become JSON objects, Lists and Sets become arrays\n(a Set in no particular order), Strings become JSON strings, Integer/Float become numbers, true/false\nbecome JSON booleans, nil becomes null. Custom objects that\nimplement `asJson` are converted via that hook (see the class\ncomment for the convention).\n\n## Examples\n```beamtalk\nJson generate: #(1, 2, 3)          // => \"[1,2,3]\"\nJson generate: nil                 // => \"null\"\nJson generate: 42                  // => \"42\"\n```",
         "class_side": true
       },
       {
@@ -7268,7 +7268,7 @@
   {
     "name": "Set",
     "superclass": "Collection",
-    "doc": "Set — Unordered collection of unique elements.\n\nSets are immutable collections. The elements are kept as a term-order-sorted\nlist of distinct values inside a tagged map, so `asList` answers them in that\norder. Element identity is strict (`=:=`), as for `Dictionary` keys: `1` and\n`1.0` are two elements. Operations that \"modify\" a set return a new set.\n\nDeliberately has no `first`/`last` — a Set promises no ordering, so\neither name would misleadingly suggest one. Use `anyOne` to grab a\nsingle element (no ordering guarantee, may differ between calls), or\n`asList first` / `asList last` if you specifically want the sorted order\n`asList` answers in.\n\n## Examples\n```beamtalk\nSet new class                    // => Set\n(Set new add: 1) includes: 1    // => true\n(Set new add: 1) size           // => 1\n(Set withAll: #(1, 2, 2, 3)) size   // => 3\n```",
+    "doc": "Set — Unordered collection of unique elements.\n\nSets are immutable collections: operations that \"modify\" a set return a new\nset. Element identity is strict (`=:=`), as for `Dictionary` keys: `1` and\n`1.0` are two elements. Two sets with the same elements are `=:=`.\n\n## Order\nA Set is unordered. `do:`, `asList`, `printString` and everything else that\ngoes through the elements may do so in any order, and the order may change in\na later version. Where the order matters, for example in an Exdura workflow,\nwhich must do the same steps again on replay, sort first (`aSet asList sort`),\nas for the keys of a `Dictionary`. The `collections` package has a `SortedSet`\nthat keeps its elements in order. For the same reason a Set has no\n`first`/`last`; `anyOne` answers one element, no matter which.\n\n## Large sets\n`includes:` stays fast however large the set is. `add:` and `remove:` copy the\nelements, so build a large set in one go, with `Set withAll: aList` or\n`aList asSet`, not by adding one element at a time. A set holds at most\n16,777,215 elements; making a larger one raises a `resource_error`.\n\n## Examples\n```beamtalk\nSet new class                    // => Set\n(Set new add: 1) includes: 1    // => true\n(Set new add: 1) size           // => 1\n(Set withAll: #(1, 2, 2, 3)) size   // => 3\n```",
     "methods": [
       "size",
       "isEmpty",
@@ -7285,6 +7285,7 @@
       "do:",
       "printString",
       "stream",
+      "new",
       "withAll:",
       "new:"
     ],
@@ -7337,7 +7338,7 @@
       {
         "selector": "asList",
         "signature": "asList",
-        "doc": "Convert the set to a list of elements.\n\nPerf override of `Collection>>asList`: returns the stored sorted element\nlist directly, faster than the generic `do:`-fold.\n\n## Examples\n```beamtalk\n(Set new add: 1) asList        // => #(1)\n```"
+        "doc": "Convert the set to a list of elements.\n\nThe order is not defined; send `sort` to the list if you need one.\n\nPerf override of `Collection>>asList`: faster than the generic `do:`-fold.\n\n## Examples\n```beamtalk\n(Set new add: 1) asList        // => #(1)\n```"
       },
       {
         "selector": "asSet",
@@ -7363,6 +7364,12 @@
         "selector": "stream",
         "signature": "stream",
         "doc": "Return a lazy Stream over the set elements.\n\n## Examples\n```beamtalk\n((Set new add: 1) stream) asList   // => #(1)\n```"
+      },
+      {
+        "selector": "new",
+        "signature": "new",
+        "doc": "Create an empty set.\n\n## Examples\n```beamtalk\nSet new size                     // => 0\n```",
+        "class_side": true
       },
       {
         "selector": "withAll:",

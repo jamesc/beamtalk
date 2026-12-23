@@ -429,7 +429,7 @@ contract.
   `crates/beamtalk-core/src/codegen/core_erlang/operators.rs:61`;
   `crates/beamtalk-core/src/codegen/core_erlang/primitives/array.rs`;
   `runtime/apps/beamtalk_stdlib/src/beamtalk_map.erl`;
-  `runtime/apps/beamtalk_stdlib/src/beamtalk_set.erl`
+  `runtime/apps/beamtalk_runtime/src/beamtalk_set.erl` (moved in BT-7010)
 - Prior art: Clojure persistent vectors; Scala RRB-Vector; Erlang `array` module
   internals (copy-on-write cache)
 - Surveyed BEAM persistent-vector libraries (all *relaxed* RRB, non-canonical, so
