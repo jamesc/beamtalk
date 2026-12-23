@@ -227,12 +227,12 @@ sealed typed Object subclass: File native: beamtalk_file
   /// Return a lazy Stream of lines from a file (class method).
   ///
   /// Opens the file and returns `Result ok: stream` on success, or
-  /// `Result error: err` on failure. The Stream reads one line at a time
-  /// and closes the handle automatically when exhausted. Constant memory —
-  /// safe for large files.
+  /// `Result error: err` on failure. The Stream answers one line at a time
+  /// and closes the handle automatically when exhausted. It holds at most a
+  /// megabyte of the file and the current line, so it is safe for large files.
   ///
-  /// Cross-process constraint: file-backed Streams must be consumed
-  /// by the same process that created them.
+  /// Another process may consume the Stream while the one that created it is
+  /// alive, but only one process at a time.
   ///
   /// An I/O error part-way through ends the Stream as if the file were
   /// exhausted and logs a warning; it is not raised (a line that is not
