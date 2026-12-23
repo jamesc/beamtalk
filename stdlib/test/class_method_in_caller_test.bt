@@ -30,6 +30,17 @@ TestCase subclass: ClassMethodInCallerTest
   testRunSelectorRunsInCaller =>
     self assert: (InCallerProbe run: [Erlang erlang self]) equals: Erlang erlang self
 
+  // A timeout given with the send bounds what the send waits for, never the
+  // class method: it answers, although it takes longer than the timeout.
+  testTimeoutDoesNotCutAClassMethodOff =>
+    slow := [
+      Timer sleep: 50
+      #done
+    ]
+    cls := InCallerProbe
+    self assert: (cls perform: #call: withArguments: #(slow) timeout: 10) equals: #done
+    self assert: (cls class perform: #call: withArguments: #(slow) timeout: 10) equals: #done
+
   testInheritedStatelessClassMethodRunsInCaller =>
     self assert: (self pidThrough: InCallerProbeSub) equals: Erlang erlang self
 

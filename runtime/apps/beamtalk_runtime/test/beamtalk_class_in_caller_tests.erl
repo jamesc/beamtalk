@@ -130,11 +130,10 @@ in_caller_test_() ->
                 end
             end)
         end},
-        {"a process-bound selector keeps the class process", fun() ->
+        {"a listed selector has no owner in the memo", fun() ->
             with_class('Bt4300Bound', none, fun(Pid) ->
                 Fun = fun() -> self() end,
-                %% `run:` reaches 'class_run:' in the class process, which the
-                %% helper does not export: the structured DNU proves the hop.
+                %% The helper does not export 'class_run:'.
                 ?assertMatch({error, _}, outcome_with(Pid, 'run:', [Fun])),
                 ?assertEqual(
                     decline,
@@ -146,8 +145,8 @@ in_caller_test_() ->
             with_class('Bt4300Reflect', none, fun(Pid) ->
                 %% ADR 0153 decision 7 (BT-5155): a class has no fields; no
                 %% class method answers it, so the owner memo's verdict is the
-                %% `Class` chain (BT-6237: not `decline`, which is for a selector
-                %% bound to the class process) and the `Class` protocol
+                %% `Class` chain (BT-6237: not `decline`, which is for a listed
+                %% selector) and the `Class` protocol
                 %% fallthrough refuses it.
                 ?assertBtError(does_not_understand, send(Pid, 'hasField:', [count])),
                 ?assertEqual(
@@ -156,7 +155,7 @@ in_caller_test_() ->
                 )
             end)
         end},
-        {"every error has the value it has through the class process", fun() ->
+        {"every error has the value it has without a memoised owner", fun() ->
             %% Both paths log the failing method; keep the test output quiet.
             #{level := Level} = logger:get_primary_config(),
             ok = logger:set_primary_config(level, none),
@@ -174,19 +173,19 @@ errors_match() ->
             testRaise, testSignal, testDnu, testInternalUndef, testScriptExit, testNlrThrow
         ],
         InCaller = [outcome(Pid, S) || S <- Selectors],
-        %% Listing the selectors as process-bound sends the same sends
-        %% through the class process (a runtime-fun shadow no longer does:
-        %% ADR 0153 §5, BT-5161).
+        %% Listed as process-bound the selectors have no owner in the memo, so the same
+        %% sends take the other route to the method, in the caller too (BT-6714).
         ok = beamtalk_test_class_row:put_facts('Bt4300Errors', #{
             process_bound_selectors => [testSelf | Selectors]
         }),
-        ?assertEqual(Pid, send(Pid, testSelf, [])),
+        ?assertEqual(self(), send(Pid, testSelf, [])),
+        ?assertEqual(decline, memo(Pid, testSelf)),
         ?assertEqual(InCaller, [outcome(Pid, S) || S <- Selectors])
     end).
 
 %% ADR 0153 §5 (BT-5161): a class method that is an ADR 0084 runtime fun runs
 %% in the caller, like any other class method, unless its selector is
-%% process-bound. Installing the fun still goes through the class process.
+%% process-bound.
 runtime_fun_test_() ->
     {setup, fun setup/0, fun(_) -> ok end, [
         {"a ClassBuilder class's own fun, shadowing nothing, runs in the caller", fun() ->
@@ -610,8 +609,8 @@ static_guard_test_() ->
             %% Before BT-4301 a dynamic send consulted the baked
             %% `direct_class_methods` table and called the method in the
             %% caller with a `nil` class self, bypassing any shadow. A class
-            %% the in-caller path declines (no process-bound list here) now
-            %% goes through the class process, whatever the meta carries.
+            %% without a process-bound list takes the same route as any other,
+            %% whatever the meta carries.
             ClassInfo = #{
                 superclass => none,
                 module => ?HELPER,
@@ -621,7 +620,10 @@ static_guard_test_() ->
             {ok, Pid} = beamtalk_object_class:start_link('Bt4301Legacy', ClassInfo),
             unlink(Pid),
             try
-                ?assertEqual(Pid, send(Pid, testSelf, []))
+                ?assertEqual(self(), send(Pid, testSelf, [])),
+                ?assertEqual(
+                    {?BT_CLASS_OBJECT_TAG, 'Bt4301Legacy'}, send(Pid, testClassSelf, [])
+                )
             after
                 beamtalk_test_proc:stop(Pid)
             end

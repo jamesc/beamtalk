@@ -72,3 +72,9 @@ TestCase subclass: Bt4295ClassReferenceTest
     self should: [Integer inheritsFrom: BT4295NoSuchClass] raise: #class_not_found
     @expect unresolved_class
     self should: [Integer includesBehaviour: BT4295NoSuchClass class] raise: #class_not_found
+    @expect unresolved_class
+    self should: [Logger enableDebug: BT4295NoSuchClass] raise: #class_not_found
+
+  testTheDebugTargetOfAMissingClassCanBeTurnedOff =>
+    @expect unresolved_class
+    self assert: (Logger disableDebug: BT4295NoSuchClass) equals: nil

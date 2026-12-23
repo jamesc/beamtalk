@@ -20,6 +20,8 @@ off, as a plain `erl -remsh` has none.
 -export([log/2]).
 %% Called on the peer.
 -export([logger_proxy_idle/0]).
+%% `logger_proxy` with a held start, see `held_start/1`.
+-export([start_held/1, init/1, handle_load/2]).
 
 -define(SECRET, "zqxv-forwarded-secret-marker").
 
@@ -41,7 +43,8 @@ console_test_() ->
             end},
             {"after a kill nothing is sent", fun() -> killed(Node) end},
             {"after a restart", fun() -> logged_value(Node) end},
-            {"while it stops for overload", fun() -> overload(Node) end}
+            {"while it stops for overload", fun() -> overload(Node) end},
+            {"while the next one starts", fun() -> held_start(Node) end}
         ]
     end}.
 
@@ -231,11 +234,54 @@ log_past_restart(Value, First) ->
     ?LOG_ERROR("a value ~tp", [Value]),
     case whereis(logger_proxy) of
         Pid when is_pid(Pid), Pid =/= First ->
+            %% OTP registers the name, then stores the reference that the log
+            %% calls use. The process answers only after both (BT-6987).
+            ok = logger_proxy_idle(),
             [?LOG_ERROR("a value ~tp", [Value]) || _ <- lists:seq(1, 10)],
             ok;
         _ ->
             log_past_restart(Value, First)
     end.
+
+%% The next process has its name, but the log calls do not know it yet: it starts
+%% only when the logger waits for it, or has logged everything too early.
+held_start(Node) ->
+    Value = secret_value(),
+    First = whereis(logger_proxy),
+    ok = supervisor:terminate_child(logger_sup, logger_proxy),
+    try
+        on_console(Node, fun() ->
+            {Logger, Ref} = spawn_monitor(fun() -> log_past_restart(Value, First) end),
+            {ok, _, _} = supervisor:start_child(logger_sup, #{
+                id => logger_proxy,
+                start => {?MODULE, start_held, [Logger]},
+                restart => temporary
+            }),
+            receive
+                {'DOWN', Ref, process, _, Reason} -> ?assertEqual(normal, Reason)
+            end,
+            ok = logger_proxy_idle(),
+            ok = erpc:call(Node, ?MODULE, logger_proxy_idle, []),
+            ?assertEqual(10, no_secret_forwarded(0))
+        end)
+    after
+        _ = supervisor:terminate_child(logger_sup, logger_proxy),
+        {ok, _} = beamtalk_log_forwarder:restart()
+    end.
+
+start_held(Logger) ->
+    logger_olp:start_link(logger_proxy, ?MODULE, Logger, logger:get_proxy_config()).
+
+init(Logger) ->
+    Ref = monitor(process, Logger),
+    receive
+        {system, _, _} = Request -> self() ! Request;
+        {'DOWN', Ref, process, _, _} -> ok
+    end,
+    true = demonitor(Ref, [flush]),
+    beamtalk_log_forwarder:init([]).
+
+handle_load(Request, State) -> beamtalk_log_forwarder:handle_load(Request, State).
 
 no_secret_forwarded(N) ->
     receive

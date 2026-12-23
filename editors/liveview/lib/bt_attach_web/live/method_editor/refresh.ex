@@ -47,19 +47,26 @@ defmodule BtAttachWeb.Live.MethodEditor.Refresh do
   # Re-read one reverted `:def` tab's editable definition skeleton (header +
   # state) from the now-reverted live image. Only overwrite the editable
   # buffer when the re-fetch actually returned a skeleton —
-  # `class_definition_info/2` yields `""` on a transient fetch failure, and
+  # `class_definition_info/2` yields none on a transient fetch failure, and
   # blanking a tab the user is looking at would be worse than leaving the
   # prior (about-to-be-correct) body until the next refresh.
   defp reread_reverted_def_buffer(socket, tab) do
     case MethodEditor.class_definition_info(socket, tab.class) do
-      {"", _comment, _native_module, _class_modifiers, _is_protocol} ->
+      %{definition: ""} ->
         tab
 
-      {definition, _comment, _native_module, _class_modifiers, _is_protocol} ->
+      %{definition: definition, note: note} ->
         # Only the editable definition buffer is touched here; the doc
         # block + badges are refreshed by `refresh_source_tab/2` in the
         # follow-up push refresh.
-        %{tab | source: definition, base: definition, dirty: false, disk_differs: false}
+        %{
+          tab
+          | source: definition,
+            base: definition,
+            definition_note: note,
+            dirty: false,
+            disk_differs: false
+        }
     end
   end
 
@@ -134,19 +141,17 @@ defmodule BtAttachWeb.Live.MethodEditor.Refresh do
     # (sealed/abstract/native) are refreshed from the same fetch so a
     # recompile-into/out-of a modifier shows on push refresh; a transient
     # failure (native_module nil) keeps the prior native flag.
-    {_definition, comment, native_module, class_modifiers, is_protocol} =
-      MethodEditor.class_definition_info(socket, tab.class)
-
-    resolved_native = native_module || tab.native_module
+    info = MethodEditor.class_definition_info(socket, tab.class)
+    resolved_native = info.native_module || tab.native_module
 
     %{
       tab
-      | doc: comment,
-        is_protocol: is_protocol,
+      | doc: info.comment,
+        is_protocol: info.is_protocol,
         native_module: resolved_native,
         # `nil` modifiers signal a transient fetch failure — keep the
         # prior list rather than clearing the badges (BT-2605 review).
-        class_modifiers: class_modifiers || tab.class_modifiers,
+        class_modifiers: info.modifiers || tab.class_modifiers,
         class_native: is_binary(resolved_native) and resolved_native != ""
     }
   end

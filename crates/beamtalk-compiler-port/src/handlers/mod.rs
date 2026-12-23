@@ -27,7 +27,7 @@ mod source_queries;
 pub(crate) use categorize::handle_categorize_methods;
 pub(crate) use class_span::{
     handle_build_class_module_index_in_source, handle_class_definition_source,
-    handle_class_of_definition_only, handle_parse_errors, handle_replace_class_definition,
+    handle_leading_class_definition, handle_parse_errors, handle_replace_class_definition,
     handle_resolve_class_span, handle_resolve_method_insertion, handle_scan_source_dependencies,
 };
 pub(crate) use compile::handle_compile;

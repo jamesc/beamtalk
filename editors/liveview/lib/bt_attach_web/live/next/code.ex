@@ -16,6 +16,7 @@ defmodule BtAttachWeb.Live.Next.Code do
 
   import Phoenix.Component, only: [assign: 2, assign: 3, update: 3]
 
+  alias BtAttach.ClassDefinition
   alias BtAttach.DocFormat
   alias BtAttach.Facade
   alias BtAttachWeb.ClassTree
@@ -200,6 +201,7 @@ defmodule BtAttachWeb.Live.Next.Code do
         |> Enum.sort(),
       doc: definition |> text("comment") |> DocFormat.to_html(),
       definition: SourceLines.split(text(definition, "definition") || ""),
+      definition_note: ClassDefinition.note(definition),
       origin: origin(row),
       package: text(row, "package"),
       sections: sections,

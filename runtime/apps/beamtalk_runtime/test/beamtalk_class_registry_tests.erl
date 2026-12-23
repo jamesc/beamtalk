@@ -639,7 +639,7 @@ live_class_entries_skips_class_dying_mid_call_test() ->
 
 %% BT-3820 regression: two class processes whose class-side handlers each run
 %% `live_class_entries/0` concurrently must not deadlock. Both handlers are held
-%% at a barrier until both are inside their `class_method_call`, so each is
+%% at a barrier until both are inside their method, so each is
 %% occupied serving a call when it asks the registry for the other's name. If
 %% `live_class_entries/0` reads names with `gen_server:call(Pid, class_name)`,
 %% each handler waits on the other's (busy) mailbox until the 5s call timeout

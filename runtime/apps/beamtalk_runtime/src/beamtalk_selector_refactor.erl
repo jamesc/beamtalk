@@ -891,8 +891,9 @@ definition_selector_sites(ClassNameBin, Side, OldSelectorBin, NewSelectorBin) ->
                     );
                 {ok, Spans} ->
                     SourceFile = beamtalk_class_refactor:class_source_file_for(ClassNameBin),
+                    Method = definition_method(Source, ClassNameBin, OldSelectorBin, Side),
                     {ok, [
-                        #{
+                        Method#{
                             class => ClassNameBin,
                             source_file => SourceFile,
                             span => #{start => S, 'end' => E},
@@ -1002,6 +1003,22 @@ lexes_as_one_binary_selector(<<"=/=", Rest/binary>>) -> Rest =:= <<>>;
 lexes_as_one_binary_selector(<<"->", Rest/binary>>) -> Rest =:= <<>>;
 lexes_as_one_binary_selector(<<">>", Rest/binary>>) -> Rest =:= <<>>;
 lexes_as_one_binary_selector(_) -> true.
+
+%% The `method` key of a definition's rewrite sites (BT-6910): which method holds
+%% them and where it starts in `Source`. Left out when the compiler does not name
+%% one; the sites then have only their offsets in the file.
+-spec definition_method(binary(), binary(), binary(), instance | class) -> map().
+definition_method(Source, ClassNameBin, SelectorBin, Side) ->
+    case compiler_call(resolve_method_span, [Source, ClassNameBin, SelectorBin, Side]) of
+        {ok, #{start := Start}, _Text} ->
+            #{method => site_method(ClassNameBin, SelectorBin, Side, Start)};
+        _ ->
+            #{}
+    end.
+
+-spec site_method(binary(), binary(), instance | class, non_neg_integer()) -> map().
+site_method(ClassNameBin, SelectorBin, Side, Start) ->
+    #{class => ClassNameBin, selector => SelectorBin, side => Side, start => Start}.
 
 -spec invalid_selector_error(atom(), atom(), binary()) -> #beamtalk_error{}.
 invalid_selector_error(ClassName, Sent, Message) ->
@@ -1156,7 +1173,8 @@ owner_method_rewrite_sites(
                             class => OwnerBin,
                             source_file => SourceFile,
                             span => #{start => MStart + S, 'end' => MStart + E},
-                            new_text => NewText
+                            new_text => NewText,
+                            method => site_method(OwnerBin, MethodBin, OwnerSide, MStart)
                         }
                      || SpansForOneOccurrence <- Occurrences,
                         #{start := S, 'end' := E, new_text := NewText} <- SpansForOneOccurrence

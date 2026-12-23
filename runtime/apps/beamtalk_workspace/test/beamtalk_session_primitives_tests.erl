@@ -139,7 +139,7 @@ session_primitives_test_() ->
         fun dead_session_raises_session_not_found/0,
         fun session_id_type_error/0,
         fun class_current_sees_caller_session_context/0,
-        fun class_current_explicit_context_no_leak/0,
+        fun class_current_mirrored_context_no_leak/0,
         fun class_current_malformed_context_degrades/0,
         fun live_sessions_no_supervisor_returns_empty/0
     ]}.
@@ -505,71 +505,47 @@ remove_key_workspace_unknown_binary_key_returns_nil_test() ->
     ).
 
 %%====================================================================
-%% Class-method dispatch propagates the caller's session context
-%% (ADR 0081): `Session current` is a class method, so dispatch
-%% hops from the eval worker to the Session class gen_server. The worker's
-%% seeded session context must be mirrored there for the duration of the call.
+%% A class method sees its caller's session context (ADR 0081): `Session current` is a
+%% class method that runs in the caller, and a constructor owner mirrors the context of
+%% the caller it runs for (`beamtalk_class_session:with_caller/3`).
 %%====================================================================
 
 class_current_sees_caller_session_context() ->
     Pid = start_session(<<"prim-class-current">>),
     ok = beamtalk_test_wait:class('Session', 1000),
     ClassPid = beamtalk_class_registry:whereis_class('Session'),
-    %% A caller with seeded context, dispatching `current` through the
-    %% real class gen_server, gets a Session value back.
+    %% A caller with seeded context gets a Session value back.
     Session = dispatch_class_method_with_context(
         ClassPid, current, [], Pid, <<"prim-class-current">>
     ),
     ?assertMatch(#{'$beamtalk_class' := 'Session'}, Session),
     ?assertEqual(<<"prim-class-current">>, maps:get(id, Session)),
-    %% The class process dict must NOT leak the mirrored context to a
-    %% subsequent unseeded caller — it returns nil, not the prior id.
+    %% A caller without one gets nil, not the prior id.
     NilSession = dispatch_class_method_no_context(ClassPid, current, []),
     ?assertEqual(nil, NilSession),
     beamtalk_repl_shell:stop(Pid).
 
-%% The explicit 4-tuple message shape carries the caller's session
-%% context in the message itself (no `process_info` dictionary copy). The class
-%% gen_server must seed from the tuple, resolve `current` correctly, and still
-%% not leak the mirrored context to a later call that carries no context.
-class_current_explicit_context_no_leak() ->
+%% A mirrored context answers for its session, and does not leak to a later send of the
+%% same process.
+class_current_mirrored_context_no_leak() ->
     Pid = start_session(<<"prim-explicit-ctx">>),
     ok = beamtalk_test_wait:class('Session', 1000),
-    ClassPid = beamtalk_class_registry:whereis_class('Session'),
-    %% Explicit context tuple in the message → resolves to that session.
-    Session = unwrap_class_reply(
-        gen_server:call(
-            ClassPid,
-            {class_method_call, current, [], {Pid, <<"prim-explicit-ctx">>}}
-        )
-    ),
+    Session = current_with_context({Pid, <<"prim-explicit-ctx">>}),
     ?assertMatch(#{'$beamtalk_class' := 'Session'}, Session),
     ?assertEqual(<<"prim-explicit-ctx">>, maps:get(id, Session)),
-    %% A subsequent call carrying an empty explicit context must see
-    %% nil — the prior call's context must not have leaked.
-    NilSession = unwrap_class_reply(
-        gen_server:call(
-            ClassPid, {class_method_call, current, [], {undefined, undefined}}
-        )
-    ),
-    ?assertEqual(nil, NilSession),
+    ?assertEqual(nil, current_with_context({undefined, undefined})),
     beamtalk_repl_shell:stop(Pid).
 
-%% A malformed explicit context (a non-pair 4th element) must degrade
-%% to "no context" (nil), not crash the class gen_server. The 4-tuple clause has
-%% no `is_tuple` guard; `beamtalk_class_session:seed_session_context_from/1` no-ops on unrecognised
-%% shapes. We assert the gen_server survives and still serves a later call.
+%% A context that is no context counts as none.
 class_current_malformed_context_degrades() ->
     ok = beamtalk_test_wait:class('Session', 1000),
+    ?assertEqual(nil, current_with_context(not_a_pair)).
+
+current_with_context(Context) ->
     ClassPid = beamtalk_class_registry:whereis_class('Session'),
-    %% A bare atom (not a {Pid, Id} pair) as the context: no crash,
-    %% resolves to nil because no session context is seeded.
-    NilSession = unwrap_class_reply(
-        gen_server:call(ClassPid, {class_method_call, current, [], not_a_pair})
-    ),
-    ?assertEqual(nil, NilSession),
-    %% The gen_server is still alive and serving after the malformed call.
-    ?assert(is_process_alive(ClassPid)).
+    beamtalk_class_session:with_caller(self(), Context, fun() ->
+        beamtalk_object_class:class_send(ClassPid, current, [])
+    end).
 
 %%====================================================================
 %% Key type and edge-case paths
@@ -735,37 +711,21 @@ set_locals(Pid, Locals) ->
         Locals
     ).
 
-%% Dispatch a class method through the real class gen_server FROM a worker
-%% process that has the session context seeded — exactly the eval-worker path.
-%% Runs in a spawned process so the gen_server `From` carries that process's
-%% (seeded) dictionary.
+%% Send a class method from a worker process that has the session context seeded, as an
+%% eval worker does.
 dispatch_class_method_with_context(ClassPid, Selector, Args, SessionPid, SessionId) ->
     run_in_worker(fun() ->
         seed_context(SessionPid, SessionId),
-        unwrap_class_reply(
-            gen_server:call(
-                ClassPid,
-                {class_method_call, Selector, Args, beamtalk_class_dispatch:local_session_context()}
-            )
-        )
+        beamtalk_object_class:class_send(ClassPid, Selector, Args)
     end).
 
-%% Same dispatch but from a worker with NO seeded session context.
+%% The same from a worker with no session context.
 dispatch_class_method_no_context(ClassPid, Selector, Args) ->
     run_in_worker(fun() ->
-        unwrap_class_reply(
-            gen_server:call(
-                ClassPid,
-                {class_method_call, Selector, Args, beamtalk_class_dispatch:local_session_context()}
-            )
-        )
+        beamtalk_object_class:class_send(ClassPid, Selector, Args)
     end).
 
-unwrap_class_reply({ok, Result}) -> Result;
-unwrap_class_reply(Other) -> Other.
-
-%% Run Fun in a fresh process and return its result (so the gen_server `From`
-%% is that process, carrying its own process dictionary).
+%% Run Fun in a fresh process, with a process dictionary of its own, and return its result.
 run_in_worker(Fun) ->
     Parent = self(),
     Ref = make_ref(),

@@ -78,6 +78,7 @@ changelog_test_() ->
         %% ADR 0114: rename-class / rename-method schema
         fun rename_class_json_round_trip/1,
         fun rename_method_json_round_trip/1,
+        fun written_sites_survive_a_restart/1,
         fun rename_method_decode_drops_malformed_candidate_site/1,
         fun rename_class_entry_accessors_expose_fields/1,
         fun rename_method_entry_accessors_expose_fields/1,
@@ -964,6 +965,23 @@ rename_method_json_round_trip(_Ctx) ->
         ?_assertEqual(1, length(beamtalk_workspace_changelog:entry_candidate_sites(Decoded)))
     ].
 
+%% BT-6910: a flush wrote one file of the rename and failed on the other. The entry
+%% stays pending with only the other site left, also in the log on disk.
+written_sites_survive_a_restart(_Ctx) ->
+    {ok, Seq} = beamtalk_workspace_changelog:append(rename_method_input()),
+    [Entry] = beamtalk_workspace_changelog:entries(),
+    [#{source_file := File}, Other] = beamtalk_workspace_changelog:entry_open_sites(Entry),
+    ok = beamtalk_workspace_changelog:mark_flushed([], #{Seq => [File]}),
+    [Pending] = beamtalk_workspace_changelog:active_entries(),
+    Decoded = beamtalk_workspace_changelog_codec:entry_from_json(
+        beamtalk_workspace_changelog_codec:entry_to_json(Pending)
+    ),
+    [
+        ?_assertEqual([Other], beamtalk_workspace_changelog:entry_open_sites(Pending)),
+        ?_assertEqual([Other], beamtalk_workspace_changelog:entry_open_sites(Decoded)),
+        ?_assertEqual(2, length(beamtalk_workspace_changelog:entry_sites(Decoded)))
+    ].
+
 %% Three distinct malformed `candidate_sites` shapes (missing `span`,
 %% present-but-`null` `span`, and a `span` object missing `end`) must not
 %% cost the whole ChangeLog line: `entry_from_json/1` should drop each
@@ -1597,6 +1615,29 @@ rotation_edit_rotate_flush_sequence() ->
              || E <- beamtalk_workspace_changelog:flushable_pending()
             ])
         ),
+        beamtalk_test_proc:shutdown(Pid)
+    after
+        beamtalk_test_fs:restore_home(OldHome),
+        beamtalk_test_fs:rm_rf(TmpHome)
+    end.
+
+%% A `tryCompile:source:` never reaches a file, so it does not hide the durable edit
+%% that no flush can write, nor bring back the older one behind it.
+an_ephemeral_try_does_not_uncover_an_older_edit_test() ->
+    {WsId, TmpHome, OldHome} = beamtalk_test_fs:changelog_workspace(),
+    try
+        {ok, Pid} = beamtalk_workspace_changelog:start_link(#{workspace_id => WsId}),
+        Edit = durable_input(<<"Counter">>, <<"one">>),
+        {ok, _} = beamtalk_workspace_changelog:append(Edit),
+        {ok, Newer} = beamtalk_workspace_changelog:append(Edit#{
+            flushable => false, not_flushable_reason => <<"disk_read_failed">>
+        }),
+        {ok, _} = beamtalk_workspace_changelog:append(Edit#{intent => ephemeral}),
+        ?assertEqual([], beamtalk_workspace_changelog:flushable_pending()),
+        ?assertEqual([Newer], [
+            beamtalk_workspace_changelog:entry_seq(E)
+         || E <- beamtalk_workspace_changelog:unflushable_pending()
+        ]),
         beamtalk_test_proc:shutdown(Pid)
     after
         beamtalk_test_fs:restore_home(OldHome),

@@ -227,21 +227,21 @@ now correctly on disk); the per-file `files`/`conflicts` summary still
 reports exactly which files committed, and the idempotent check above means
 re-flushing the same entry only re-writes the files that did not.
 
-**A `'rename-class'` entry sharing a target file with an ordinary pending
-patch, or with another rename-class entry's own target files** in the same
-flush batch surfaces as a `mixed_rename_and_ordinary_edit` (respectively
-`mixed_rename_and_rename_edit`) conflict, aborting the whole batch — the
-same defensive posture `remove-class`'s `mixed_remove_class_and_splice`
-guard already takes for the identical reason (reordering "write" and "move
-away" within one Phase A/B pass is undesigned). Today only the ordinary-vs-
-rename shape is reachable (`classRenameTo/2`'s own collision refusal
-prevents two co-pending entries from targeting the same class name), but
-`resolve_new_path/1` documents a future `new_path`-supplying producer that
-would not have that same guard, and `derive_new_path/3`'s two derivation
-styles could coincide for two unrelated class names — so
-`check_no_rename_file_collisions/2` guards the rename-vs-rename shape too
-(`rename_entry_rename_collisions/1`), rather than leaving it to the day a
-`.tmp` write silently clobbers another rename's in-flight one.
+**Edits made after the rename (BT-6963).** The rename moves the file, so every edit
+made in that file while the rename is pending, and every edit elsewhere of a method or
+class header the rename rewrote, applies to the text as the rename leaves it. It has
+the rename's seq in `after_rename`; its `sourceFile` is the path the file has until the
+flush. A flush without the rename skips it with a reason; a flush with the rename
+writes both, in the order they were made, and method renames too
+(`beamtalk_workspace_flush_rename:phase_a_renames/2`).
+
+**What cannot be written with the rename** stops the flush before anything is staged
+(`beamtalk_workspace_flush_rename:check_renames/3`): work from before the rename in a
+file it touches (`mixed_rename_and_ordinary_edit`,
+`mixed_rename_method_and_pending_edit`), work from after it in the moved file that a
+filter left out (`rename_without_later_edits`), and a second class rename that touches
+the same file (`mixed_rename_and_rename_edit`). Entries left out by a filter count too.
+Each conflict names the entries and says what to flush first.
 
 **Renaming the SAME class twice before ever flushing.**
 `classRenameTo/2` computes a rename entry's `old_path` from the class's
@@ -275,15 +275,11 @@ could never resolve it (`reason => <<"source_missing">>`) even though the
 file's real, current content sits at `new_path` the entire time — an
 entirely ordinary "rename, flush, rename again" sequence, not a race. Once
 a `move`/`move_noop` commits successfully, `maybe_reload_renamed_class_
-source/1` best-effort reloads the class from `new_path`
-(`beamtalk_repl_loader_reload:reload_class_file/2` — the same tested machinery
-`Counter reload`/`:reload` already uses) purely to refresh this bookkeeping
-attribute for a possible future rename; the class's in-memory identity and
-behaviour are already correct at this point (`classRenameTo/2`'s own job).
-A reload failure (no compiler available, a bare runtime, or any
-other error) is logged via `?LOG_WARNING` and never fails the
-already-successful flush — see that function's own doc for the full
-rationale.
+source/1` compiles the class again with the new path. It compiles the source the
+class runs, never the file: a live edit that this flush did not write stays live, and
+the summary names it (BT-6963). A failure (no compiler available, a bare runtime, or
+any other error) is logged via `?LOG_WARNING` and never fails the already-successful
+flush.
 
 ## Atomicity (method rename — ADR 0114)
 
@@ -296,15 +292,11 @@ method's class lives in, so every one of its sites — including the
 definition — is an ordinary in-place splice against the file it already sits
 in. This means method rename needs none of class rename's move-specific
 machinery (`old_path`/`new_path`, staged-rename crash recovery, the
-`already gone` disambiguation) — it reuses the exact same generic
-`{site(), OwnerEntry}` splice/grouping machinery class rename's own
-*other*-site references already go through (`group_units_by_file/1`,
-`prepare_rename_site_group/2`, `apply_site_units/2`), just seeded from
-*every* site instead of only the non-declaration ones.
+`already gone` disambiguation).
 
 | Phase A (stage) | Phase B (commit) |
 |---|---|
-| For every confirmed site across every pending `'rename-method'` entry, group by `sourceFile` (sites from different entries landing in the same file merge into one splice, exactly like `group_by_file/1` already does for ordinary Tier-1 entries), read each file, splice every site's `span` against its recorded `source_ref`/`prev_source_ref`, write `<file>.tmp` | Rename each `<file>.tmp` → `<file>`, in sequence — same sequential-commit, partial-failure-is-recoverable-via-re-flush shape ordinary multi-file flush already documents above |
+| For every confirmed site across every pending `'rename-method'` entry, group by `sourceFile`, read each file, apply the entries in the order they were made (`beamtalk_workspace_renamed_text`), splicing every site against its recorded `source_ref`/`prev_source_ref`, write `<file>.tmp` | Rename each `<file>.tmp` → `<file>`, in sequence — same sequential-commit, partial-failure-is-recoverable-via-re-flush shape ordinary multi-file flush already documents above |
 
 A Phase A failure on any one file (a confirmed site's recorded span no
 longer resolves against current disk content) aborts the whole batch before
@@ -317,15 +309,23 @@ Phase B pass (`multi_site_entry_fully_committed/3`) — a Phase B failure
 partway through leaves the whole entry pending even though some of its files
 already landed correctly; re-flushing retries only what didn't.
 
-A `'rename-method'` entry sharing a target file with a pending ordinary
-patch, or with a pending `'rename-class'` entry's own touched files, aborts
-the whole flush (`mixed_rename_method_and_pending_edit`) — the same
-defensive posture `'rename-class'`'s own collision guards take, for the
-identical reason (reordering two different splice mechanisms against one
-file within a single Phase A/B pass is undesigned). Two `'rename-method'`
-entries sharing a file are *not* a collision: their sites simply merge into
-one splice via `group_units_by_file/1`, the same way multiple ordinary
-patches against one file already merge via `group_by_file/1`.
+A `'rename-method'` entry sharing a target file with a pending edit that it does not
+concern, or that was made before it, aborts the whole flush
+(`mixed_rename_method_and_pending_edit`), also when a filter left the edit out: the
+edit's recorded place in the file would be gone. Flush the edit first. Two
+`'rename-method'` entries sharing a file are *not* a collision: they are applied one
+after the other, each to what the one before it left.
+
+An edit made *after* a pending rename, to a method that the rename changed, is
+not a collision either (BT-6910). It carries the rename's seq (`after_rename`)
+and applies to the renamed file. While the rename is pending and not part of the
+flush, the edit is skipped with a reason that names `flushIncludingDestructive`;
+otherwise the two are written together. A rename never shadows an edit and is
+never shadowed by one, so neither can be marked flushed for the other.
+
+An entry is marked flushed only when it was written, or when a newer entry of the
+same `shadow_key/1` was. Everything else chosen for a flush is named in `skipped`
+or `conflicts` (`report_unwritten/3`).
 
 ## Conflict detection
 
@@ -342,6 +342,9 @@ New-class conflict: `targetPath` already exists on disk. Surfaced as
 Parse conflict: the edits would give a file that compiled a syntax error.
 Surfaced as `reason: "result_does_not_parse"`, with the file and the parser's
 message (BT-6940).
+
+Rename conflict: the file has both the old and the new name of a renamed method.
+Surfaced as `reason: "renamed_method_exists"` (BT-6910).
 
 A whole-flush Phase A failure (any single file's preparation produced a
 conflict) aborts *all* file writes: no tmp file is renamed, no entry is
@@ -402,7 +405,7 @@ a `new_class_not_flushed` conflict.
 -ifdef(TEST).
 -export([
     announce_flush_completed/2,
-    complete_flush/5,
+    complete_flush/6,
     delete_staging_path/3,
     entry_tier/1,
     filter_shadowed_by_survivor/2,
@@ -696,35 +699,42 @@ is_class_name_atom(Atom) ->
 
 -spec do_flush(filter(), boolean()) -> {ok, map()} | {error, #beamtalk_error{}}.
 do_flush(Filter, ConfirmDestructive) ->
-    Pending = filter_entries(beamtalk_workspace_changelog:flushable_pending(), Filter),
+    %% Shadow duplicates before the filter: only the newest entry of a target may
+    %% be written, also when the filter would pick an older one and leave the
+    %% newest out (BT-6910). Shadowed entries are marked flushed with the newer one.
+    %% An older entry that cannot be written is done too once a newer one is.
+    {Newest, Shadowed} = shadow_duplicates(beamtalk_workspace_changelog:durable_pending()),
+    {Writable, Unwritables} = lists:partition(
+        fun beamtalk_workspace_changelog:entry_flushable/1, Newest
+    ),
+    Pending = filter_entries(Writable, Filter),
     %% Durable work that no flush can write is reported, not passed over.
     Unwritable = [
         skipped_entry(E, not_flushable_reason(E))
-     || E <- filter_entries(beamtalk_workspace_changelog:unflushable_pending(), Filter)
+     || E <- filter_entries(Unwritables, Filter)
     ],
     case Pending of
         [] ->
             {ok, base_summary(0, [], 0, 0, Unwritable, [])};
         _ ->
-            {Held, Ready} = lists:partition(edits_of_unflushed_class(Pending), Pending),
+            {Held, Ready} = lists:partition(edits_of_unflushed_class(Writable -- Pending), Pending),
             case Ready of
                 %% Nothing else to write: the conflict says what to flush first.
                 [] ->
-                    run_flush(Held, Unwritable, ConfirmDestructive);
+                    run_flush(Held, Newest, Shadowed, Unwritable, ConfirmDestructive);
                 _ ->
                     Skipped = [skipped_entry(E, <<"new class not flushed">>) || E <- Held],
-                    run_flush(Ready, Skipped ++ Unwritable, ConfirmDestructive)
+                    run_flush(Ready, Newest, Shadowed, Skipped ++ Unwritable, ConfirmDestructive)
             end
     end.
 
-%% Whether an entry edits a new class that has no file yet and whose creation the
-%% filter left out of `Pending`. Such an edit must not hold up the other files.
+%% Whether an entry edits a new class that has no file yet and whose creation is among
+%% `Others`, which the filter left out. Such an edit must not hold up the other files.
 -spec edits_of_unflushed_class([term()]) -> fun((term()) -> boolean()).
-edits_of_unflushed_class(Pending) ->
+edits_of_unflushed_class(Others) ->
     LeftOut = [
         beamtalk_workspace_changelog:entry_source_file(E)
-     || E <- beamtalk_workspace_changelog:flushable_pending() -- Pending,
-        is_new_class_entry(E)
+     || E <- Others, is_new_class_entry(E)
     ],
     fun(E) -> lists:member(beamtalk_workspace_changelog:entry_source_file(E), LeftOut) end.
 
@@ -796,13 +806,12 @@ entry_matches_kinds(E, EntryKinds, AuthorKinds) ->
 matches_set([], _Value) -> true;
 matches_set(Set, Value) -> lists:member(Value, Set).
 
--spec run_flush([term()], [map()], boolean()) -> {ok, map()} | {error, #beamtalk_error{}}.
-run_flush(Pending, Unwritable, ConfirmDestructive) ->
-    %% Shadow duplicates: for each (class, selector, side) keep only the
-    %% highest-seq entry as the "applied" one. Shadowed entries are also
-    %% marked flushed afterwards (their target was reached by a later entry).
-    %%
-    %% `Pending` here includes every kind — `'remove-method'` and
+%% `Applied0` are the entries the filter chose, `Newest` all pending ones that are not
+%% shadowed.
+-spec run_flush([term()], [term()], [term()], [map()], boolean()) ->
+    {ok, map()} | {error, #beamtalk_error{}}.
+run_flush(Applied0, Newest, Shadowed, Unwritable0, ConfirmDestructive) ->
+    %% Shadowing was decided over every kind — `'remove-method'` and
     %% `'remove-class'` entries on purpose — so a removal correctly shadows
     %% any older, now-stale patch (or creation) targeting the same key.
     %% Tiering (ADR 0113) is applied *after* shadowing has decided
@@ -811,86 +820,79 @@ run_flush(Pending, Unwritable, ConfirmDestructive) ->
     %% target's survivor is whichever entry has the highest seq regardless of
     %% tier, so a stale, older patch never gets spliced back to disk just
     %% because its newer survivor (a removal) was withheld this round.
-    {Applied0, Shadowed} = shadow_duplicates(Pending),
     {Tier1, Tier2} = lists:partition(fun(E) -> entry_tier(E) =:= tier1 end, Applied0),
     {ToApply, SkippedTier2} =
         case ConfirmDestructive of
             true -> {Applied0, []};
             false -> {Tier1, Tier2}
         end,
-    Skipped = [skipped_entry(E, <<"destructive">>) || E <- SkippedTier2] ++ Unwritable,
-    %% ADR 0114: a `'rename-class'`/`'rename-method'`
-    %% entry's top-level `sourceFile` is always null (schema: ambiguous for a
-    %% multi-file entry) so neither can ever land in `group_by_file/1`'s
-    %% grouping — both are pulled out up front and staged through their own
-    %% multi-file pipelines instead, then merged back into one Phase A /
-    %% Phase B pass with the ordinary entries.
-    {RenameClassEntries, Rest1} = lists:partition(fun is_rename_class_entry/1, ToApply),
-    {RenameMethodEntries, OrdinaryEntries} = lists:partition(fun is_rename_method_entry/1, Rest1),
-    OrdinaryGroups = group_by_file(OrdinaryEntries),
-    case
-        beamtalk_workspace_flush_rename:check_no_rename_file_collisions(
-            RenameClassEntries, OrdinaryGroups
-        )
-    of
+    %% ADR 0114: a rename entry's top-level `sourceFile` is always null (schema:
+    %% ambiguous for a multi-file entry) so it can never land in `group_by_file/1`'s
+    %% grouping: renames are staged through a multi-file pipeline of their own, then
+    %% merged into one Phase A / Phase B pass with the ordinary entries.
+    {Renames0, Edits} = lists:partition(
+        fun beamtalk_workspace_flush_rename:is_rename/1, ToApply
+    ),
+    %% BT-6910, BT-6963: work made after a rename is written with that rename, or left
+    %% pending when the rename is not written now.
+    {Renames, WaitingRenames} =
+        beamtalk_workspace_flush_rename:split_waiting_renames(Renames0, Newest),
+    {OrdinaryEntries, AfterRename, WaitingEdits} =
+        beamtalk_workspace_flush_rename:split_edits_after_renames(Edits, Renames, Newest),
+    Unwritable = Unwritable0 ++ unwritable_in_renamed_classes(Renames, Newest, Unwritable0),
+    Skipped =
+        [skipped_entry(E, <<"destructive">>) || E <- SkippedTier2] ++
+            [skipped_entry(E, Why) || {E, Why} <- WaitingRenames ++ WaitingEdits] ++ Unwritable,
+    LeftOut = [
+        E
+     || E <- Newest -- Applied0, beamtalk_workspace_changelog:entry_flushable(E)
+    ],
+    case beamtalk_workspace_flush_rename:check_renames(Renames, OrdinaryEntries, LeftOut) of
         {conflict, Conflicts0} ->
             {ok, conflict_summary(Conflicts0, Skipped)};
         ok ->
-            %% A `'rename-method'` entry must not race a pending
-            %% ordinary patch OR a pending `'rename-class'` entry over the
-            %% same file — see the moduledoc's "Atomicity (method rename)"
-            %% section.
-            OtherFiles = sets:union(
-                sets:from_list([F || {F, _} <- OrdinaryGroups], [{version, 2}]),
-                sets:from_list(
-                    lists:flatmap(
-                        fun beamtalk_workspace_flush_rename:rename_entry_all_files/1,
-                        RenameClassEntries
-                    ),
-                    [{version, 2}]
-                )
+            Combined = combine_phase_a(
+                phase_a(group_by_file(OrdinaryEntries)),
+                beamtalk_workspace_flush_rename:phase_a_renames(Renames, AfterRename)
             ),
-            case
-                beamtalk_workspace_flush_rename:check_no_rename_method_file_collisions(
-                    RenameMethodEntries, OtherFiles, OrdinaryGroups
-                )
-            of
-                {conflict, Conflicts1} ->
-                    {ok, conflict_summary(Conflicts1, Skipped)};
-                ok ->
-                    Combined = combine_phase_a(
-                        combine_phase_a(
-                            phase_a(OrdinaryGroups),
-                            beamtalk_workspace_flush_rename:phase_a_renames(RenameClassEntries)
-                        ),
-                        beamtalk_workspace_flush_rename:phase_a_rename_methods(RenameMethodEntries)
-                    ),
-                    case Combined of
-                        {ok, Prepared} ->
-                            RenameExpectedFiles = maps:merge(
-                                beamtalk_workspace_flush_rename:rename_expected_files_map(
-                                    RenameClassEntries
-                                ),
-                                beamtalk_workspace_flush_rename:rename_method_expected_files_map(
-                                    RenameMethodEntries
-                                )
-                            ),
-                            phase_b(Prepared, Shadowed, Skipped, RenameExpectedFiles);
-                        {error, _} = Err ->
-                            Err;
-                        {conflict, Conflicts} ->
-                            {ok, conflict_summary(Conflicts, Skipped)}
-                    end
+            case Combined of
+                {ok, Prepared} ->
+                    phase_b(
+                        Prepared,
+                        Shadowed,
+                        Skipped,
+                        beamtalk_workspace_flush_rename:rename_expected_files_map(Renames)
+                    );
+                {error, _} = Err ->
+                    Err;
+                {conflict, Conflicts} ->
+                    {ok, conflict_summary(Conflicts, Skipped)}
             end
     end.
 
--spec is_rename_class_entry(term()) -> boolean().
-is_rename_class_entry(E) ->
-    beamtalk_workspace_kinds:rename(beamtalk_workspace_changelog:entry_kind(E)) =:= class.
-
--spec is_rename_method_entry(term()) -> boolean().
-is_rename_method_entry(E) ->
-    beamtalk_workspace_kinds:rename(beamtalk_workspace_changelog:entry_kind(E)) =:= method.
+%% The edits of a class whose rename is written now that no flush can write, when a
+%% filter left them out: they stay live and are in no file, so the flush names them
+%% (BT-6963). One made before the rename has the old name of the class.
+-spec unwritable_in_renamed_classes([term()], [term()], [map()]) -> [map()].
+unwritable_in_renamed_classes(Renames, Newest, Named) ->
+    Classes = [
+        Class
+     || R <- Renames,
+        beamtalk_workspace_changelog:entry_kind(R) =:= 'rename-class',
+        Class <- [
+            beamtalk_workspace_changelog:entry_old_class(R),
+            beamtalk_workspace_changelog:entry_class(R)
+        ]
+    ],
+    [
+        skipped_entry(E, not_flushable_reason(E))
+     || E <- Newest,
+        not beamtalk_workspace_changelog:entry_flushable(E),
+        lists:member(beamtalk_workspace_changelog:entry_class(E), Classes),
+        not lists:any(
+            fun(#{seq := Seq}) -> Seq =:= beamtalk_workspace_changelog:entry_seq(E) end, Named
+        )
+    ].
 
 %%% ----------------------------------------------------------------------------
 %%% Tiering (ADR 0113 Phase 2)
@@ -1302,7 +1304,11 @@ phase_b(Prepared, Shadowed, Skipped, RenameExpectedFiles) ->
     Staged = [T || #prepared{op = Op, tmp = T} <- Prepared, Op =:= write orelse Op =:= move],
     case beamtalk_workspace_staging:begin_commit(Staged) of
         ok ->
-            phase_b_loop(Prepared, Shadowed, [], [], Skipped, RenameExpectedFiles);
+            Selected = lists:append([P#prepared.entries || P <- Prepared]),
+            {ok, Summary, Marked} = phase_b_loop(
+                Prepared, Shadowed, [], [], Skipped, RenameExpectedFiles
+            ),
+            {ok, report_unwritten(Selected, Marked, Summary)};
         {error, workspace_stopping} ->
             beamtalk_workspace_flush_support:cleanup_tmps(Prepared),
             Failed = [
@@ -1314,8 +1320,23 @@ phase_b(Prepared, Shadowed, Skipped, RenameExpectedFiles) ->
                 }
              || P <- Prepared
             ],
-            phase_b_loop([], Shadowed, [], Failed, Skipped, RenameExpectedFiles)
+            {ok, Summary, _} = phase_b_loop([], Shadowed, [], Failed, Skipped, RenameExpectedFiles),
+            {ok, Summary}
     end.
+
+%% Every entry chosen for this flush is either marked, or named in the summary: one
+%% that is neither in a conflict nor marked was not reached, because writing an
+%% earlier file failed (BT-6910).
+-spec report_unwritten([term()], [non_neg_integer()], map()) -> map().
+report_unwritten(Selected, Marked, #{skipped := Skipped, conflicts := Conflicts} = Summary) ->
+    Named = Marked ++ lists:append([maps:get(seqs, C, []) || C <- Conflicts]),
+    Unwritten = maps:from_list([
+        {Seq, skipped_entry(E, <<"not written: writing another file failed first">>)}
+     || E <- Selected,
+        Seq <- [beamtalk_workspace_changelog:entry_seq(E)],
+        not lists:member(Seq, Named)
+    ]),
+    Summary#{skipped := Skipped ++ [S || {_Seq, S} <- lists:sort(maps:to_list(Unwritten))]}.
 
 phase_b_loop([], Shadowed, Committed, Failed, Skipped, RenameExpectedFiles) ->
     Files = lists:reverse([P#prepared.file || P <- Committed]),
@@ -1344,7 +1365,11 @@ phase_b_loop([], Shadowed, Committed, Failed, Skipped, RenameExpectedFiles) ->
     AppliedShadowed = filter_shadowed_by_survivor(Shadowed, SurvivorKeys),
     EntriesToMark = FullyCommitted ++ AppliedShadowed,
     Seqs = lists:usort([beamtalk_workspace_changelog:entry_seq(E) || E <- EntriesToMark]),
-    complete_flush(Files, lists:reverse(Committed), Failed, Seqs, Skipped);
+    Written = beamtalk_workspace_flush_rename:written_files(CommittedEntries, Files),
+    {ok, Summary} = complete_flush(
+        Files, lists:reverse(Committed), Failed, Seqs, Written, Skipped
+    ),
+    {ok, Summary, Seqs};
 phase_b_loop([P | Rest], Shadowed, Committed, Failed, Skipped, RenameExpectedFiles) ->
     case commit(P) of
         ok ->
@@ -1408,8 +1433,15 @@ commit(#prepared{op = move, tmp = Tmp, file = NewPath, old_file = OldPath}) ->
             beamtalk_workspace_staging:commit(Tmp, beamtalk_native_text:to_native(NewPath)), NewPath
         )
     of
-        ok -> file:delete(beamtalk_native_text:to_native(OldPath));
-        {error, _} = Err -> Err
+        ok ->
+            %% One file can have two names: through a link, or in another case on a disk
+            %% that ignores case. Then the text just written is all there is.
+            case beamtalk_workspace_file:path_inside(NewPath, OldPath) of
+                true -> ok;
+                false -> file:delete(beamtalk_native_text:to_native(OldPath))
+            end;
+        {error, _} = Err ->
+            Err
     end;
 commit(#prepared{op = move_noop}) ->
     ok.
@@ -1434,64 +1466,34 @@ commit (a plain `file:rename/2` + `file:delete/1`, no compile step) never
 does. Left unrefreshed, a second `renameTo:` + flush on the same class would
 compute a stale, now-deleted `old_path` and could never resolve it.
 
-Gated on `op =:= move orelse op =:= move_noop` (design point 3: only a
-committed rename-class move needs this — every other `op` either isn't a
-rename at all, or (a rename's OTHER-site splices, `prepare_rename_site_group/2`)
-targets a file that was never the renamed class's own declaration file) AND
-`entry_kind(Entry) =:= 'rename-class'` (defensive — today every `move`/
-`move_noop` `#prepared{}` is always produced by `prepare_rename_move/2` for
-exactly one `'rename-class'` entry, but this function's contract should not
-silently misfire if that ever changes).
-
-Deliberately best-effort (design point 1): the class's in-memory identity
-and behaviour are ALREADY correct at this point — `classRenameTo/2`
-is what made the rename real; this reload only refreshes a
-bookkeeping attribute for a POSSIBLE FUTURE rename. A failure here (no
-compiler available, a bare runtime, a transient error) must never fail the
-already-successful flush that files are durably written under — surfaced
-via `?LOG_WARNING` instead (never silently swallowed, per design point 1's
-"clear signal in the logs" requirement) so it is diagnosable without
-threatening what already succeeded.
-
-`reload_class_file/2` (`beamtalk_repl_loader`, exported and already used by
-`Counter reload`/`:reload Counter`) is reused rather than any new machinery
-(the ADR 0114 review's own recommended direction): it reads `new_path` from
-disk, compiles it through the ordinary pipeline, and installs the result —
-which is precisely what embeds the correct (new) `beamtalk_source` module
-attribute, closing the staleness gap at its root. It deliberately does NOT
-emit a `'class-def'` ChangeLog entry (see its own doc) so this never creates
-a fresh pending entry for a subsequent flush to trip over, and it does not
-touch the ChangeLog at all — this call runs inside `phase_b_loop/6`'s
-per-item recursion, right after each successful `commit/1` (so BEFORE
-`complete_flush/5`, which only runs once every `#prepared{}` has been
-processed), but since it never touches the ChangeLog either way, nothing
-here can race `mark_flushed/1` regardless of that ordering.
+Only a committed move needs this. Best-effort: the class's in-memory identity and
+behaviour are already correct at this point, and a failure must never fail the
+already-successful flush, so it is logged as a warning. It adds no ChangeLog entry and
+does not touch the ChangeLog.
 """.
 -spec maybe_reload_renamed_class_source(#prepared{}) -> ok.
-maybe_reload_renamed_class_source(#prepared{op = Op, file = NewPath, entries = [Entry | _]}) when
+maybe_reload_renamed_class_source(#prepared{op = Op, file = NewPath, entries = Entries}) when
     Op =:= move; Op =:= move_noop
 ->
-    case beamtalk_workspace_changelog:entry_kind(Entry) of
-        'rename-class' ->
-            reload_renamed_class_source(NewPath, beamtalk_workspace_changelog:entry_class(Entry));
-        _ ->
-            ok
-    end;
+    lists:foreach(
+        fun(Entry) ->
+            case beamtalk_workspace_changelog:entry_kind(Entry) of
+                'rename-class' ->
+                    reload_renamed_class_source(
+                        NewPath, beamtalk_workspace_changelog:entry_class(Entry)
+                    );
+                _ ->
+                    ok
+            end
+        end,
+        Entries
+    );
 maybe_reload_renamed_class_source(_Prepared) ->
     ok.
 
 -spec reload_renamed_class_source(binary(), binary()) -> ok.
 reload_renamed_class_source(NewPath, NewClassBin) ->
-    ExpectedClassName =
-        case beamtalk_repl_errors:safe_to_existing_atom(NewClassBin) of
-            {ok, Atom} -> Atom;
-            {error, _} -> undefined
-        end,
-    try
-        beamtalk_repl_loader_reload:reload_class_file(
-            beamtalk_native_text:to_native(NewPath), ExpectedClassName
-        )
-    of
+    try reload_live_source(beamtalk_native_text:to_native(NewPath), NewClassBin) of
         {ok, _ClassNames} ->
             ok;
         {error, Reason} ->
@@ -1516,7 +1518,7 @@ reload_renamed_class_source(NewPath, NewClassBin) ->
             ?LOG_WARNING(
                 "Workspace flush: best-effort reload of a just-renamed class's source "
                 "attribute crashed. The rename itself already succeeded; see "
-                "reload_class_file/2's own failure mode above for what this leaves stale",
+                "the failure above for what this leaves stale",
                 #{
                     path => NewPath,
                     class => NewClassBin,
@@ -1528,6 +1530,23 @@ reload_renamed_class_source(NewPath, NewClassBin) ->
             ),
             ok
     end.
+
+%% Compile the class again from the source it runs, now with its new path. Never from
+%% the file: the class can have edits that this flush did not write, and those stay
+%% live (BT-6963). Reading the source and installing it are one edit: a save between the
+%% two would be replaced by the older text.
+-spec reload_live_source(string(), binary()) -> {ok, [map()]} | {error, term()}.
+reload_live_source(NewPath, NewClassBin) ->
+    beamtalk_repl_loader_support:run_edit_of(
+        NewClassBin,
+        fun() ->
+            case beamtalk_workspace_meta:get_class_source(NewClassBin) of
+                undefined -> {error, no_live_source};
+                Source -> beamtalk_repl_loader_reload:reload_class_source(Source, NewPath, #{})
+            end
+        end,
+        fun(Refusal) -> {error, Refusal} end
+    ).
 
 %% Build a set of {Class, Selector} target keys from the entries whose file
 %% was renamed in Phase B. Used to gate which shadowed entries can be marked
@@ -1551,9 +1570,15 @@ filter_shadowed_by_survivor(Shadowed, SurvivorKeys) ->
 %% already been renamed at this point — we never return a hard `{error, _}`
 %% here because on-disk state has moved forward and the caller still needs
 %% to see which files were written.
--spec complete_flush([binary()], [#prepared{}], [map()], [non_neg_integer()], [map()]) ->
-    {ok, map()}.
-complete_flush(Files, Renamed, Failed, Seqs, Skipped) ->
+-spec complete_flush(
+    [binary()],
+    [#prepared{}],
+    [map()],
+    [non_neg_integer()],
+    #{non_neg_integer() => [binary()]},
+    [map()]
+) -> {ok, map()}.
+complete_flush(Files, Renamed, Failed, Seqs, Written, Skipped) ->
     %% ADR 0082 Phase 3: broadcast flush completion so LSP clients
     %% can emit `workspace/applyEdit` for each touched file. Fire BEFORE
     %% `mark_flushed/1` so editor refresh fires reliably in the mixed-success
@@ -1579,7 +1604,7 @@ complete_flush(Files, Renamed, Failed, Seqs, Skipped) ->
     %% the failure as a conflict-shaped entry on the summary instead.
     MarkResult =
         try
-            beamtalk_workspace_changelog:mark_flushed(Seqs)
+            beamtalk_workspace_changelog:mark_flushed(Seqs, Written)
         catch
             exit:ExitReason -> {error, {changelog_unreachable, ExitReason}}
         end,
@@ -1674,7 +1699,7 @@ file_kind_map(#prepared{file = File, entries = [Entry | _], old_file = OldFile})
 
 -doc """
 `Flushed`/`newClasses`/`removedClasses` are counted over `Seqs` — the seqs
-`complete_flush/5` actually asked `mark_flushed/1` to mark, i.e. exactly
+`complete_flush/6` actually asked `mark_flushed/1` to mark, i.e. exactly
 the entries `phase_b_loop/6` decided are fully committed — rather than
 naively flattening `Committed`'s `.entries` fields. For every existing
 single-file kind these two sets always coincide (each entry belongs to

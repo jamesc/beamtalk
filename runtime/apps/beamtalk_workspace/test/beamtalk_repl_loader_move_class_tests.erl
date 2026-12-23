@@ -181,6 +181,54 @@ move_class_same_path(#{gadget_path := GadgetPath}) ->
         ?_assertEqual({ok, gadget_source()}, file:read_file(GadgetPath))
     ].
 
+%% The same file under another name: its directory is reached through a link. The flush
+%% would write the file and then delete it.
+move_class_same_path_through_a_link_test_() ->
+    {setup, fun setup_with_changelog/0, fun teardown_with_changelog/1, fun move_class_same_link/1}.
+
+move_class_same_link(#{proj_dir := ProjDir, gadget_path := GadgetPath}) ->
+    Link = ProjDir ++ "-link",
+    case file:make_symlink(ProjDir, Link) of
+        {error, _} ->
+            %% Windows without the privilege to make links.
+            ?_assertMatch({win32, _}, os:type());
+        ok ->
+            Through = fun(Name) -> list_to_binary(filename:join(Link, Name)) end,
+            Same = beamtalk_repl_loader_rewrite:move_class(
+                'Bt3272Gadget', Through(filename:basename(GadgetPath))
+            ),
+            Entries = beamtalk_workspace_changelog:entries(),
+            Moved = beamtalk_repl_loader_rewrite:move_class('Bt3272Gadget', Through("moved.bt")),
+            ok = file:delete(Link),
+            [Entry] = beamtalk_workspace_changelog:entries(),
+            [
+                ?_assertMatch({error, #beamtalk_error{kind = same_path}}, Same),
+                ?_assertEqual([], Entries),
+                ?_assertEqual(ok, Moved),
+                ?_assertEqual(
+                    list_to_binary(filename:join(ProjDir, "moved.bt")),
+                    beamtalk_workspace_changelog:entry_new_path(Entry)
+                )
+            ]
+    end.
+
+%% A move that changes only the case of the file name. On a disk that ignores case (the
+%% default on macOS and Windows, where this module runs too) both names are one file, and
+%% the flush must not delete it after writing it.
+move_class_case_only_test_() ->
+    {setup, fun setup_with_changelog/0, fun teardown_with_changelog/1, fun move_class_case_only/1}.
+
+move_class_case_only(#{proj_dir := ProjDir}) ->
+    Target = filename:join(ProjDir, "BT3272_GADGET.bt"),
+    ok = beamtalk_repl_loader_rewrite:move_class('Bt3272Gadget', list_to_binary(Target)),
+    {ok, Summary} = beamtalk_workspace_flush:flush_including_destructive(),
+    [
+        ?_assertMatch(#{flushed := 1, conflicts := []}, Summary),
+        ?_assertEqual({ok, gadget_source()}, file:read_file(Target)),
+        %% One file, under either name.
+        ?_assertMatch([_], filelib:wildcard("*", ProjDir))
+    ].
+
 %%====================================================================
 %% Refusal: a dynamic (ClassBuilder) class has no backing file to move at
 %% all — `no_source_file`, deliberately stricter than `classRenameTo/2`'s

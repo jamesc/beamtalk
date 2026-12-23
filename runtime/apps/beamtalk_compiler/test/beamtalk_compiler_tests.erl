@@ -67,8 +67,8 @@ compiler_test_() ->
             fun categorize_methods_no_dividers/0},
         {"categorize_methods groups by divider", fun categorize_methods_groups_by_divider/0},
         {"categorize_methods class not found", fun categorize_methods_not_found/0},
-        {"class_of_definition_only names a bare definition",
-            fun class_of_definition_only_names_a_bare_definition/0},
+        {"leading_class_definition names a bare definition",
+            fun leading_class_definition_names_a_bare_definition/0},
         {"replace_class_definition keeps the methods",
             fun replace_class_definition_keeps_the_methods/0},
         {"build_class_module_index_in_source root file",
@@ -409,12 +409,18 @@ categorize_methods_not_found() ->
     Result = beamtalk_compiler:categorize_methods(Source, <<"NoSuchClass">>),
     ?assertMatch({error, class_not_found, _}, Result).
 
-class_of_definition_only_names_a_bare_definition() ->
+leading_class_definition_names_a_bare_definition() ->
     ?assertEqual(
-        {ok, <<"Bt6973">>},
-        beamtalk_compiler:class_of_definition_only(<<"Value subclass: Bt6973\n  field: x\n">>)
+        {ok, {<<"Bt6973">>, 34}},
+        beamtalk_compiler:leading_class_definition(<<"Value subclass: Bt6973\n  field: x\n">>)
     ),
-    ?assertEqual({ok, none}, beamtalk_compiler:class_of_definition_only(span_fixture())).
+    ?assertEqual(
+        {ok, {<<"Bt6973">>, 34}},
+        beamtalk_compiler:leading_class_definition(
+            <<"Value subclass: Bt6973\n  field: x\n\n1 + 1">>
+        )
+    ),
+    ?assertEqual({ok, none}, beamtalk_compiler:leading_class_definition(span_fixture())).
 
 replace_class_definition_keeps_the_methods() ->
     Source = <<"sealed Value subclass: Bt6973\n  field: x = 7\n\n  one => 1\n">>,
@@ -607,8 +613,8 @@ assert_command_recognized(<<"class_definition_source">>) ->
             <<"Value subclass: Bt6973\n  field: x = 7\n  field: y\n\n  one => 1\n">>, 'Bt6973'
         )
     );
-assert_command_recognized(<<"class_of_definition_only">>) ->
-    ?assertEqual({ok, none}, beamtalk_compiler:class_of_definition_only(span_fixture()));
+assert_command_recognized(<<"leading_class_definition">>) ->
+    ?assertEqual({ok, none}, beamtalk_compiler:leading_class_definition(span_fixture()));
 assert_command_recognized(<<"replace_class_definition">>) ->
     ?assertMatch(
         {ok, _},

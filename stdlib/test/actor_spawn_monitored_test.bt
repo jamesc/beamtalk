@@ -98,8 +98,6 @@ TestCase subclass: ActorSpawnMonitoredTest
     (pair at: 1) stop
 
   testDynamicSendAnswersActorAndRefTuple =>
-    // A dynamic send runs in the class process, which owns this monitor —
-    // only the answer's shape is checked here.
     cls := QuickExitActor
     pair := cls spawnMonitoredWith: #{#exitReason => #normal}
     self assert: pair class equals: Tuple
