@@ -1653,7 +1653,11 @@ fn run_ends_although_a_child_does_not_read_bt_6929() {
         let ended = run.wait().expect("wait");
         let first = output.iter().position(|b| *b == b'\n').expect("a line");
         let child = String::from_utf8_lossy(&output[..first]).into_owned();
-        let _ = std::process::Command::new("kill").arg(&child).status();
+        let killed = std::process::Command::new("kill").arg(&child).status();
+        assert!(
+            killed.is_ok_and(|status| status.success()),
+            "{selector} ended only after its child did"
+        );
         assert_eq!(ended.code(), Some(status), "{selector}");
         assert_eq!(output.len() - first - 1, printed, "{selector}");
     }
