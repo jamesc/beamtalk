@@ -369,7 +369,8 @@ busy(#state{running = Running, draining = Draining, queue = Queue}) ->
     Running =/= undefined orelse Draining =/= [] orelse not queue:is_empty(Queue).
 
 %% Start the oldest queued edit when nothing runs. An entry whose submitter died
-%% is normally already gone (its monitor fired); skip one that raced.
+%% is normally already gone (its monitor fired); skip one that raced. An edit whose
+%% process has no room on the node (BT-6917) is refused, and the queue goes on.
 -spec start_next(#state{}) -> #state{}.
 start_next(#state{running = Running} = State) when Running =/= undefined ->
     State;
@@ -389,9 +390,17 @@ start_next(#state{queue = Queue} = State) ->
                 true ->
                     case Kind of
                         job ->
-                            Wrapper = beamtalk_workspace_install_job:start_wrapper(Entry#entry.job),
-                            WMon = erlang:monitor(process, Wrapper),
-                            State#state{queue = Rest, running = {Wrapper, WMon}};
+                            #{ref := Ref} = Job = Entry#entry.job,
+                            Start = fun() -> beamtalk_workspace_install_job:start_wrapper(Job) end,
+                            case beamtalk_late_spawn:attempt(Start) of
+                                {ok, Wrapper} ->
+                                    WMon = erlang:monitor(process, Wrapper),
+                                    State#state{queue = Rest, running = {Wrapper, WMon}};
+                                system_limit ->
+                                    Submitter ! {Ref, beamtalk_workspace_install_job:no_room(), []},
+                                    untrack(Entry),
+                                    start_next(State#state{queue = Rest})
+                            end;
                         {slot, From} ->
                             SMon = erlang:monitor(process, Submitter),
                             gen_server:reply(From, granted),

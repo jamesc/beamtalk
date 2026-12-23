@@ -32,25 +32,34 @@ failed there is no switch, and the old code goes on answering.
 -doc """
 Call this before publishing a class whose module is `Module`. In the module's `-on_load`
 it pauses the caches until the new code is current; anywhere else it does nothing.
+`system_limit` when the node has no room for the watcher: do not publish the class then. A
+retry here would block the code server.
 """.
--spec registering(module()) -> ok.
+-spec registering(module()) -> ok | system_limit.
 registering(Module) ->
     case is_on_load(Module) andalso get({?MODULE, Module}) =/= paused of
         true ->
             Before = code_state(Module),
             OnLoad = self(),
-            {Watcher, Ref} = spawn_monitor(fun() -> watch(OnLoad, Module, Before) end),
-            receive
-                {Watcher, paused} ->
-                    erlang:demonitor(Ref, [flush]),
-                    %% One module can define several classes.
-                    put({?MODULE, Module}, paused),
-                    ok;
-                {'DOWN', Ref, process, Watcher, Reason} ->
-                    error({caches_not_paused, Reason})
+            Watch = fun() -> watch(OnLoad, Module, Before) end,
+            case beamtalk_late_spawn:attempt(fun() -> spawn_monitor(Watch) end) of
+                {ok, Watcher} -> await_pause(Module, Watcher);
+                system_limit -> system_limit
             end;
         false ->
             ok
+    end.
+
+-spec await_pause(module(), {pid(), reference()}) -> ok.
+await_pause(Module, {Watcher, Ref}) ->
+    receive
+        {Watcher, paused} ->
+            erlang:demonitor(Ref, [flush]),
+            %% One module can define several classes.
+            put({?MODULE, Module}, paused),
+            ok;
+        {'DOWN', Ref, process, Watcher, Reason} ->
+            error({caches_not_paused, Reason})
     end.
 
 %% Whether this process runs the `-on_load` of `Module`. The code server spawns a process for

@@ -498,7 +498,7 @@ fn generate_boot_module(
          \x20       [] -> ok;\n\
          \x20       _ ->\n\
          \x20           io:format(standard_error,\n\
-         \x20               \"warning: ~b class(es) failed to activate: ~p~n\",\n\
+         \x20               \"warning: ~b class(es) failed to activate: ~tp~n\",\n\
          \x20               [length(ActivationErrors), ActivationErrors])\n\
          \x20   end,\n\
          {arg_binding}\

@@ -200,18 +200,27 @@ define(Operation, ClassName, ClassInfo) ->
     %% anything is changed.
     case beamtalk_module_abi:check_class_info_abi(ClassName, ClassInfo) of
         ok ->
-            ok = forget_crashed(ClassName),
-            #{module := Module} = Facts = beamtalk_class_facts:new(ClassName, ClassInfo),
-            ok = beamtalk_code_switch:registering(Module),
-            Answer = call({Operation, Facts}),
-            case Answer of
-                {ok, _} -> beamtalk_class_publish:warn_if_unindexed(ClassName, ClassInfo);
-                {error, _} -> ok
-            end,
-            Answer;
+            Module = maps:get(module, ClassInfo, ClassName),
+            case beamtalk_code_switch:registering(Module) of
+                ok ->
+                    define_accepted(Operation, ClassName, ClassInfo);
+                system_limit ->
+                    {error, beamtalk_late_spawn:no_room_error(ClassName, register)}
+            end;
         {error, _} = Refused ->
             Refused
     end.
+
+-spec define_accepted(register | create | restart | update, class_name(), map()) ->
+    {ok, pid() | [atom()]} | {error, term()}.
+define_accepted(Operation, ClassName, ClassInfo) ->
+    ok = forget_crashed(ClassName),
+    Answer = call({Operation, beamtalk_class_facts:new(ClassName, ClassInfo)}),
+    case Answer of
+        {ok, _} -> beamtalk_class_publish:warn_if_unindexed(ClassName, ClassInfo);
+        {error, _} -> ok
+    end,
+    Answer.
 
 -doc """
 Move the running class `OldName` to `NewName`, same process. See
