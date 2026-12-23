@@ -7023,7 +7023,8 @@ methods. The answer is `Counter redefined, 3 methods kept`, and it names what th
 definition leaves out, such as `internal` or the default value of a field. Expressions
 may follow the definition in the same text; the answer then comes as a warning. A text
 with an expression before a definition is an error, and nothing of it runs. So is one
-with an expression after a protocol or a `Foo >> bar` method definition. The change
+without a class definition that has an expression after a protocol or a `Foo >> bar`
+method definition. The change
 is logged like a method patch: `flush` writes the header and fields into the file and
 nothing else, and `revert:` brings the old definition back. If the class does not
 compile with the new definition, nothing changes; methods that no longer fit the new
@@ -7920,6 +7921,10 @@ Counter renameTo: #Accumulator
 Counter renameSelector: #increment to: #incrementBy
 Counter class renameSelector: #ofSize: to: #withCapacity:
 ```
+
+Classes and protocols of the standard library can't be removed, renamed or moved.
+`renameTo:` and `moveClass:to:` take only a class: for a protocol of your own, change its
+source file and load it again.
 
 A collision with an existing name is refused, loudly, the same way
 `removeFromSystem` refuses a name it can't act on:

@@ -69,6 +69,8 @@ verbatim.
     has_runtime_class_fun/2,
     capture_class_removal_snapshot/1,
     classify_class/1,
+    require_not_a_protocol/2,
+    protocol_refusal/2,
     log_class_removal/3,
     current_author_context/0,
     raise_in_context/4,
@@ -359,6 +361,36 @@ classify_class(ClassNameBin) ->
                 }
             ),
             {error, {classify_failed, {Class, Reason}}}
+    end.
+
+-doc """
+Raise when `Name` is a protocol: `Selector` (`renameTo:`, `moveClass:to:`) rewrites a
+class, and would leave a protocol registered under its old name or file (BT-6993).
+""".
+-spec require_not_a_protocol(atom(), atom()) -> ok.
+require_not_a_protocol(Name, Selector) ->
+    case protocol_refusal(Name, Selector) of
+        none -> ok;
+        {error, Error} -> beamtalk_error:raise(Error)
+    end.
+
+-doc "`require_not_a_protocol/2` for a caller that answers the error.".
+-spec protocol_refusal(atom(), atom()) -> none | {error, #beamtalk_error{}}.
+protocol_refusal(Name, Selector) ->
+    case beamtalk_protocol_registry:is_protocol(Name) of
+        false ->
+            none;
+        true ->
+            Error = beamtalk_error:with_message(
+                beamtalk_error:new(runtime_error, Name, Selector),
+                beamtalk_error:format_text("~ts is a protocol, and ~ts only takes a class", [
+                    Name, Selector
+                ])
+            ),
+            {error,
+                beamtalk_error:with_hint(
+                    Error, <<"Change the protocol in its source file and load the file again.">>
+                )}
     end.
 
 %% Best-effort ChangeLog append after a successful class removal,
