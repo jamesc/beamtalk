@@ -427,6 +427,61 @@ fn escript_build_warns_about_priv_data_files_bt_6911() {
     assert_prints(&run_escript(&app, &[]), "3\n");
 }
 
+/// BT-6927: `beamtalk-exec` is not in the archive. The build names the places that
+/// need it, in the project and in a dependency, and the program says what is missing.
+/// `OS run:` works without it and is not named.
+#[test]
+fn escript_that_starts_programs_says_what_it_needs_bt_6927() {
+    let root = tempfile::tempdir().expect("tempdir");
+    write_files(
+        root.path(),
+        &[
+            ("lib/beamtalk.toml", &manifest("runner", "")),
+            (
+                "lib/src/Runner.bt",
+                "Object subclass: Runner\n\n  class go =>\n    \
+                 Subprocess open: \"echo\" args: #(\"x\")\n",
+            ),
+            (
+                "app/beamtalk.toml",
+                &manifest("app", "[dependencies]\nrunner = { path = \"../lib\" }\n"),
+            ),
+            (
+                "app/src/Sink.bt",
+                "Actor subclass: Sink\n\n  stdoutLine: _line => nil\n",
+            ),
+            (
+                "app/src/Cli.bt",
+                "Object subclass: Cli\n\n  class main: _args :: List(String) -> Nil =>\n    \
+                 Console printLine: (OS run: \"echo shell\")\n    \
+                 Console printLine: Runner go printString\n    \
+                 opened := ReactiveSubprocess open: \"echo\" args: #(\"x\") notify: Sink spawn\n    \
+                 Console printLine: opened printString\n",
+            ),
+        ],
+    );
+    let app = root.path().join("app");
+
+    build_command(&app)
+        .assert()
+        .success()
+        .stderr(contains("not in the escript"))
+        .stderr(contains(
+            "  app:\n    src/Cli.bt:6\n  runner:\n    src/Runner.bt:4\n",
+        ));
+
+    let output = run_escript(&app, &[]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines[0], "shell", "{stdout}{stderr}");
+    assert_eq!(lines.len(), 3, "{stdout}{stderr}");
+    for line in &lines[1..] {
+        assert!(line.contains("needs Beamtalk on this machine"), "{stdout}");
+    }
+    assert!(!stderr.contains("exec_not_found"), "{stderr}");
+}
+
 /// Accept one HTTP request on a free loopback port and answer it with `body`.
 /// Returns the port.
 fn serve_once(body: &'static str) -> u16 {

@@ -329,9 +329,14 @@ validated_config(Config) ->
             )
     end.
 
-open_port_and_start(#{executable := Executable, args := Args} = Valid, Notify, Config) ->
+open_port_and_start(Valid, Notify, Config) ->
+    case beamtalk_subprocess_port:open_exec('ReactiveSubprocess') of
+        {ok, Port} -> start_on_port(Port, Valid, Notify, Config);
+        {error, Missing} -> {stop, Missing}
+    end.
+
+start_on_port(Port, #{executable := Executable, args := Args} = Valid, Notify, Config) ->
     Options = maps:with([env, clean_env, dir], Valid),
-    Port = beamtalk_exec_port:open(),
     ChildId = 0,
     beamtalk_exec_port:start_child(Port, ChildId, Executable, Args, Options),
     SelfRef = #beamtalk_object{

@@ -21,6 +21,7 @@ other while keeping both DRY.
 * `validate_config/3` — validate a `spawnWith:` config (both classes)
 * `normalize_args/4`, `normalize_env/4` — validate text args/env and unwrap to bytes
   (the raising form both classes use; `Hint` is the error hint, or `undefined`)
+* `open_exec/1` — the port to `beamtalk-exec`, or an error that says it is missing
 * `start_crashed/4` — the error of a server that did not start, naming why
 * `enter_call/1` — the `handle_call` prelude (clear the author, restore the context)
 * `unknown_call_meta/1` — the log metadata of a call the server does not know
@@ -57,6 +58,7 @@ other while keeping both DRY.
     normalize_args/4,
     normalize_env/4,
     start_crashed/4,
+    open_exec/1,
     confirm_start/4,
     confirm_start/5,
     confirm_start_unless_down/5,
@@ -267,6 +269,27 @@ start_crashed(Class, Selector, Prefix, Reason) ->
 %%% ============================================================================
 %%% Shared gen_server steps
 %%% ============================================================================
+
+-doc """
+Open the port to `beamtalk-exec`. A machine without it, where an escript may run
+(BT-6927), is a `runtime_error` that says what is missing.
+""".
+-spec open_exec(atom()) -> {ok, port()} | {error, #beamtalk_error{}}.
+open_exec(Class) ->
+    try
+        {ok, beamtalk_exec_port:open()}
+    catch
+        error:{exec_not_found, _} ->
+            {error, Err} = start_refused(
+                Class,
+                <<"starting a program needs Beamtalk on this machine: its helper 'beamtalk-exec' was not found">>
+            ),
+            {error,
+                beamtalk_error:with_hint(
+                    Err,
+                    <<"An escript does not contain it. Install Beamtalk and put its bin directory on PATH.">>
+                )}
+    end.
 
 -doc """
 After `beamtalk_exec_port:start_child/5`, wait for the binary to say whether
