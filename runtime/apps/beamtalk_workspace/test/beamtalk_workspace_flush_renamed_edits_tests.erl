@@ -899,7 +899,9 @@ flush_after_a_running_save(Ctx) ->
     end,
     ?assertEqual([{aa, 6}, {sum, 7}], methods(New, instance)),
     ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
-    ?assertEqual(text(New, instance, [{"aa", "6"}, {"sum", caller(instance, "aa")}]), read(NewPath)),
+    ?assertEqual(
+        text(New, instance, [{"aa", "6"}, {"sum", caller(instance, "aa")}]), read(NewPath)
+    ),
     %% The next save applies to the moved file.
     step(New, instance, {save, aa}, 7),
     #{flushed := 1, conflicts := []} = accounted(fun beamtalk_workspace_flush:flush/0),
