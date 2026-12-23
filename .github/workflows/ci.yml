@@ -98,6 +98,11 @@ env:
   # GitHub sets CI=true as well; this makes the contract explicit and keeps it
   # if a job ever clears CI.
   BEAMTALK_REQUIRE_ERLANG: "1"
+  # The build scripts watch `.git/index` (for the version's dirty marker), and `git status` and
+  # `git diff` rewrite it when file times changed, as after a checkout. The next cargo command then
+  # recompiled every crate above them: twice, about 30 s each, in the `build` job. With this
+  # git still reads the index but doesn't write it for a query.
+  GIT_OPTIONAL_LOCKS: "0"
 
 jobs:
   # ─── Path decisions, computed once (BT-4209) ───────────────────────────
@@ -473,13 +478,6 @@ jobs:
       # test binaries from the archive, which skips them.
       - name: Doctests
         run: just test-doctests
-
-      # Generated -spec attributes are OTP-independent, but the Dialyzer that judges them is not.
-      # A PR validates them once, here, on the .tool-versions OTP, as the lint job used to (BT-4379);
-      # a push to main / workflow_dispatch validates them in test-dialyzer on its matrix's OTP.
-      - name: Dialyzer spec validation (generated -spec attributes)
-        if: github.event_name == 'pull_request'
-        run: just dialyzer-specs
 
       - name: Pack the build
         run: just pack-build
@@ -1113,6 +1111,14 @@ jobs:
       - name: Test parity (REPL / MCP / CLI / LSP)
         if: ${{ !cancelled() }}
         run: just run-test-parity
+
+      # Generated -spec attributes are OTP-independent, but the Dialyzer that judges them is not.
+      # A PR validates them once, here, on the .tool-versions OTP (BT-4379); a push to main /
+      # workflow_dispatch validates them in test-dialyzer on its matrix's OTP. Not in `build`, which
+      # every test job waits for: this compiles the stdlib itself, with the downloaded `beamtalk`.
+      - name: Dialyzer spec validation (generated -spec attributes)
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        run: just run-dialyzer-specs
 
       # On any failure, surface epmd state + the most recent workspace startup
       # logs. The recurring "REPL did not report port" flake (BT-1599 and its

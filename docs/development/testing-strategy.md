@@ -1839,8 +1839,12 @@ runs `cargo build` or `just build`.
 - **Checks that moved into `build`**, because in a job that only downloads they would pass without
   checking anything: `verify-generated-builtins` (`just build` rewrites those files in place; downloaded, they
   equal `HEAD`), `check-cli-reference`, `test-doctests` (every package; nextest and a bare test binary cannot
-  run them) and, on a pull request, `dialyzer-specs` (it left `lint`). On a push to `main` the -spec check
-  stays in `test-dialyzer`, on that leg's OTP, as `just run-dialyzer-specs` (the `beamtalk` from `bins`).
+  run them). The generated -spec check compiles the stdlib itself, so it runs over the download as `just
+  run-dialyzer-specs` (the `beamtalk` from `bins`): in `test-integration-b` on a pull request, in
+  `test-dialyzer`, on that leg's OTP, on a push to `main`.
+- **`GIT_OPTIONAL_LOCKS=0` for the whole of `ci.yml`.** The build scripts watch `.git/index`, which `git
+  status` and `git diff` rewrite after a checkout. Each rewrite made the next cargo command recompile the CLI
+  and everything above it, about 30 s, twice in `build`.
 - **Keep their own build, on purpose:** `lint` (clippy is a different cargo invocation),
   `check-release-build` (the release profile), `test-install` and `test-cluster` (`full-env.yml`; a clean
   checkout is their point, BT-4119) and
@@ -1860,10 +1864,10 @@ runs `cargo build` or `just build`.
   artifacts: that works until they expire (2 days), then the download fails and the run needs "Re-run all jobs".
 - **What to do when `build` fails.** `ci-ok` is red on `build` and the consumers are skipped (a skipped consumer
   is red in `ci-ok` as well; the verdict lists it, but the cause is `build`). Read `build`'s log: it is a compile
-  error, one of the moved checks (the generated-artifact diff, the CLI reference, a doctest, the -spec check) or
+  error, one of the moved checks (the generated-artifact diff, the CLI reference, a doctest) or
   an upload problem. Fix that, not the consumers. Reproduce locally with `just build` followed by the failing
   recipe (`just verify-generated-builtins`, `just check-cli-reference`, `just test-doctests`,
-  `just dialyzer-specs`). A consumer failing at the download step means the artifacts expired: re-run all jobs.
+  `just pack-build`). A consumer failing at the download step means the artifacts expired: re-run all jobs.
 - **macOS and Windows** (ci-platforms.yml, opt-in): see "macOS and Windows checks".
 
 ### Test timeouts (BT-6079, ADR 0159 decision 4)
