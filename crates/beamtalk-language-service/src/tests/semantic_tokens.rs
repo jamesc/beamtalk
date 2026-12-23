@@ -141,6 +141,7 @@ Object subclass: Foo
   a: x :: Integer | Nil -> Nil => nil
   b: x :: Dynamic -> Never => x
   c: x :: Integer | nil => x
+  d: x => x match: [n :: Nil -> n; s :: String -> s]
 ";
     assert_eq!(
         tokens(source),
@@ -156,6 +157,14 @@ Object subclass: Foo
             "3:x parameter!",
             "3:Integer class*",
             "3:x parameter",
+            "4:x parameter!",
+            "4:x parameter",
+            "4:n variable!",
+            "4:Nil class*",
+            "4:n variable",
+            "4:s variable!",
+            "4:String class*",
+            "4:s variable",
         ]
     );
 }

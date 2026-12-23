@@ -187,7 +187,19 @@ impl Collector<'_> {
 
     /// A reference to a class, protocol or alias.
     fn type_reference(&mut self, name: &Identifier) {
-        if let Some((kind, default_library)) = self.names.resolve(&name.name) {
+        let resolved = self.names.resolve(&name.name);
+        self.push_reference(name, resolved);
+    }
+
+    /// [`Self::type_reference`] for a name in type position: in an annotation
+    /// or a type pattern.
+    fn type_position_reference(&mut self, name: &Identifier) {
+        let resolved = self.names.resolve_type(&name.name);
+        self.push_reference(name, resolved);
+    }
+
+    fn push_reference(&mut self, name: &Identifier, resolved: Option<(SemanticTokenKind, bool)>) {
+        if let Some((kind, default_library)) = resolved {
             let flags = Flags {
                 declaration: false,
                 default_library,
@@ -351,9 +363,8 @@ impl Collector<'_> {
                     self.type_annotation(annotation, type_params);
                 });
             }
-            WalkNode::Pattern(Pattern::Constructor { class, .. } | Pattern::Type { class, .. }) => {
-                self.type_reference(class);
-            }
+            WalkNode::Pattern(Pattern::Constructor { class, .. }) => self.type_reference(class),
+            WalkNode::Pattern(Pattern::Type { class, .. }) => self.type_position_reference(class),
             WalkNode::Pattern(_) => {}
         });
     }
@@ -383,12 +394,8 @@ impl Collector<'_> {
                     SemanticTokenKind::TypeParameter,
                     Flags::default(),
                 );
-            } else if let Some((kind, default_library)) = self.names.resolve_type(&name.name) {
-                let flags = Flags {
-                    declaration: false,
-                    default_library,
-                };
-                self.push(&name.name, name.span, kind, flags);
+            } else {
+                self.type_position_reference(name);
             }
         }
         for_each_type_child(annotation, &mut |child| {
