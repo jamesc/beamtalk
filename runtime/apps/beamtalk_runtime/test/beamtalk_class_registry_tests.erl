@@ -666,14 +666,14 @@ live_class_entries_no_cross_class_deadlock_test_() ->
                 class_methods => #{bt3820Probe => #{block => Probe, arity => 1}}
             }
         end,
-        {ok, PidA} = beamtalk_object_class:start_link(NameA, Info()),
-        {ok, PidB} = beamtalk_object_class:start_link(NameB, Info()),
+        ClassA = beamtalk_test_class:start(NameA, Info()),
+        ClassB = beamtalk_test_class:start(NameB, Info()),
         try
             Callers = [
                 spawn_link(fun() ->
                     Coord ! {result, P, beamtalk_class_dispatch:class_send(P, bt3820Probe, [])}
                 end)
-             || P <- [PidA, PidB]
+             || P <- [ClassA, ClassB]
             ],
             %% Wait until both class processes are inside their handlers, then release.
             InHandler = [
@@ -690,7 +690,7 @@ live_class_entries_no_cross_class_deadlock_test_() ->
                     ?awaitMessage({result, P, Names}, 15000),
                     {P, Names}
                 end
-             || P <- [PidA, PidB]
+             || P <- [ClassA, ClassB]
             ],
             Elapsed = erlang:monotonic_time(millisecond) - Start,
             lists:foreach(
@@ -709,7 +709,7 @@ live_class_entries_no_cross_class_deadlock_test_() ->
                 catch
                     _:_ -> ok
                 end
-             || P <- [PidA, PidB]
+             || P <- [ClassA, ClassB]
             ]
         end
     end}.
@@ -779,13 +779,14 @@ class_identity_skips_unregistered_dead_and_remote_pids_test() ->
     ?assertEqual(skip, beamtalk_class_registry:class_identity(Remote)),
     %% A genuinely registered class resolves.
     ClassInfo = #{superclass => none, methods => #{}, class_methods => #{}},
-    {ok, Pid} = beamtalk_object_class:start_link('BT3820IdentityClass', ClassInfo),
+    Class = beamtalk_test_class:start('BT3820IdentityClass', ClassInfo),
     try
         ?assertMatch(
-            {ok, 'BT3820IdentityClass', _}, beamtalk_class_registry:class_identity(Pid)
+            {ok, 'BT3820IdentityClass', _},
+            beamtalk_class_registry:class_identity(beamtalk_class_registry:whereis_class(Class))
         )
     after
-        gen_server:stop(Pid)
+        beamtalk_test_class:stop_graceful(Class)
     end.
 
 %%% ============================================================================
@@ -805,20 +806,21 @@ loaded_class_index_lifecycle_test_() ->
                 Class = 'LoadedIndexLifecycle2384',
                 ?assertNot(sets:is_element(Class, beamtalk_class_registry:loaded_class_names())),
                 ClassInfo = #{superclass => none, methods => #{}, class_methods => #{}},
-                {ok, Pid} = beamtalk_object_class:start_link(Class, ClassInfo),
+                ClassRef = beamtalk_test_class:start(Class, ClassInfo),
                 ?assert(sets:is_element(Class, beamtalk_class_registry:loaded_class_names())),
-                ok = gen_server:stop(Pid),
+                ok = beamtalk_test_class:stop_graceful(ClassRef),
                 ?assertNot(sets:is_element(Class, beamtalk_class_registry:loaded_class_names()))
             end},
             {"loaded_class_entries carries the live pid", fun() ->
                 Class = 'LoadedIndexEntries2384',
                 ClassInfo = #{superclass => none, methods => #{}, class_methods => #{}},
-                {ok, Pid} = beamtalk_object_class:start_link(Class, ClassInfo),
+                _ = beamtalk_test_class:start(Class, ClassInfo),
                 try
+                    Pid = beamtalk_class_registry:whereis_class(Class),
                     Entries = beamtalk_class_registry:loaded_class_entries(),
                     ?assert(lists:member({Class, Pid}, Entries))
                 after
-                    gen_server:stop(Pid)
+                    beamtalk_test_class:stop_graceful(Class)
                 end
             end}
         ]}.
@@ -899,11 +901,11 @@ backing_module_index_lifecycle_test_() ->
                     class_methods => #{},
                     meta => #{backing_module => Backing}
                 },
-                {ok, Pid} = beamtalk_object_class:start_link(Class, ClassInfo),
+                ClassRef = beamtalk_test_class:start(Class, ClassInfo),
                 ?assert(
                     lists:member(Class, beamtalk_class_metadata:classes_backing_module(Backing))
                 ),
-                ok = gen_server:stop(Pid),
+                ok = beamtalk_test_class:stop_graceful(ClassRef),
                 ?assertNot(
                     lists:member(Class, beamtalk_class_metadata:classes_backing_module(Backing))
                 )
@@ -911,7 +913,7 @@ backing_module_index_lifecycle_test_() ->
             {"a class with no backing module is never indexed", fun() ->
                 Class = 'BackingIndexNoNative2736',
                 ClassInfo = #{superclass => none, methods => #{}, class_methods => #{}},
-                {ok, Pid} = beamtalk_object_class:start_link(Class, ClassInfo),
+                ClassRef = beamtalk_test_class:start(Class, ClassInfo),
                 try
                     %% There is no module-less "none" bucket to check membership
                     %% against directly; instead confirm the class never appears
@@ -925,7 +927,7 @@ backing_module_index_lifecycle_test_() ->
                         )
                     )
                 after
-                    gen_server:stop(Pid)
+                    beamtalk_test_class:stop_graceful(ClassRef)
                 end
             end},
             {"reload to a new backing module moves the class, not duplicates it", fun() ->
@@ -938,7 +940,7 @@ backing_module_index_lifecycle_test_() ->
                     class_methods => #{},
                     meta => #{backing_module => OldBacking}
                 },
-                {ok, Pid} = beamtalk_object_class:start_link(Class, ClassInfo),
+                ClassName = beamtalk_test_class:start(Class, ClassInfo),
                 try
                     ?assert(
                         lists:member(
@@ -965,7 +967,7 @@ backing_module_index_lifecycle_test_() ->
                         )
                     )
                 after
-                    gen_server:stop(Pid)
+                    beamtalk_test_class:stop_graceful(ClassName)
                 end
             end}
         ]}.
@@ -1008,14 +1010,14 @@ get_method_return_type_test_() ->
             Saved = beamtalk_test_class_row:snapshot_tables(),
             ets:delete_all_objects(beamtalk_class_metadata),
             %% Create a simple hierarchy: Child -> Parent -> Object
-            {ok, ObjPid} = beamtalk_object_class:start('TestObject1002', #{
+            ObjClass = beamtalk_test_class:start('TestObject1002', #{
                 superclass => none,
                 method_return_types => #{getValue => 'Integer'}
             }),
             beamtalk_test_class_row:merge_identity(
                 'TestObject1002', undefined, undefined, none, undefined
             ),
-            {ok, ParentPid} = beamtalk_object_class:start('TestParent1002', #{
+            ParentClass = beamtalk_test_class:start('TestParent1002', #{
                 superclass => 'TestObject1002',
                 method_return_types => #{name => 'String'},
                 class_method_return_types => #{'from:' => 'TestParent1002'}
@@ -1023,14 +1025,14 @@ get_method_return_type_test_() ->
             beamtalk_test_class_row:merge_identity(
                 'TestParent1002', undefined, undefined, 'TestObject1002', undefined
             ),
-            {ok, ChildPid} = beamtalk_object_class:start('TestChild1002', #{
+            ChildClass = beamtalk_test_class:start('TestChild1002', #{
                 superclass => 'TestParent1002',
                 method_return_types => #{size => 'Integer'}
             }),
             beamtalk_test_class_row:merge_identity(
                 'TestChild1002', undefined, undefined, 'TestParent1002', undefined
             ),
-            {Saved, [ObjPid, ParentPid, ChildPid]}
+            {Saved, [ObjClass, ParentClass, ChildClass]}
         end,
         fun({Saved, Pids}) ->
             lists:foreach(
@@ -1105,12 +1107,12 @@ user_classes_test_() ->
         fun() ->
             beamtalk_class_registry:ensure_pg_started(),
             ClassInfo = #{superclass => none, methods => #{}, class_methods => #{}},
-            {ok, Pid} = beamtalk_object_class:start_link('UserClassesTestClass1092', ClassInfo),
-            Pid
+            Class = beamtalk_test_class:start('UserClassesTestClass1092', ClassInfo),
+            Class
         end,
-        fun(Pid) ->
+        fun(Class) ->
             (try
-                gen_server:stop(Pid)
+                beamtalk_test_class:stop_graceful(Class)
             catch
                 _:_ -> ok
             end)
@@ -1727,21 +1729,21 @@ bt1982_get_method_return_type_walks_on_process_exit_test_() ->
             beamtalk_class_metadata:new(),
             %% Set up a parent class with a known return type, then register a
             %% child with none.
-            {ok, ParentPid} = beamtalk_object_class:start('BT1982RTParent', #{
+            ParentClass = beamtalk_test_class:start('BT1982RTParent', #{
                 superclass => none,
                 method_return_types => #{answer => 'Integer'}
             }),
             beamtalk_test_class_row:merge_identity(
                 'BT1982RTParent', undefined, undefined, none, undefined
             ),
-            {ok, ChildPid} = beamtalk_object_class:start('BT1982RTChild', #{
+            ChildClass = beamtalk_test_class:start('BT1982RTChild', #{
                 superclass => 'BT1982RTParent',
                 method_return_types => #{}
             }),
             beamtalk_test_class_row:merge_identity(
                 'BT1982RTChild', undefined, undefined, 'BT1982RTParent', undefined
             ),
-            [ParentPid, ChildPid]
+            [ParentClass, ChildClass]
         end,
         fun(Pids) ->
             lists:foreach(
@@ -1838,10 +1840,10 @@ bt3826_two_busy_classes(Tag, Extra, Site) ->
             maps:remove(class_methods, Extra)
         )
     end,
-    {ok, PidA} = beamtalk_object_class:start_link(NameA, Info(NameB)),
-    {ok, PidB} = beamtalk_object_class:start_link(NameB, Info(NameA)),
+    ClassA = beamtalk_test_class:start(NameA, Info(NameB)),
+    ClassB = beamtalk_test_class:start(NameB, Info(NameA)),
     try
-        Named = [{NameA, PidA}, {NameB, PidB}],
+        Named = [{NameA, ClassA}, {NameB, ClassB}],
         _Callers = [
             spawn_link(fun() ->
                 Outcome =
@@ -1881,7 +1883,7 @@ bt3826_two_busy_classes(Tag, Extra, Site) ->
             catch
                 _:_ -> ok
             end
-         || P <- [PidA, PidB]
+         || P <- [ClassA, ClassB]
         ]
     end.
 
@@ -2023,27 +2025,27 @@ bt3826_reflection_follows_class_mutation_test() ->
         fields => [bt3826X],
         method_return_types => #{bt3826Foo => 'Integer'}
     },
-    {ok, Pid} = beamtalk_object_class:start_link(Name, Info),
+    Class = beamtalk_test_class:start(Name, Info),
     try
-        ?assertEqual([bt3826Foo], beamtalk_object_class_read:instance_methods_safe(Pid)),
-        ?assertEqual([bt3826X], beamtalk_object_class_read:instance_variables_safe(Pid)),
+        ?assertEqual([bt3826Foo], beamtalk_object_class_read:instance_methods_safe(Class)),
+        ?assertEqual([bt3826X], beamtalk_object_class_read:instance_variables_safe(Class)),
         ?assertEqual(
             {ok, 'Integer'}, beamtalk_class_registry:get_method_return_type(Name, bt3826Foo)
         ),
         %% installing a fun adds a selector and clears that selector's return type.
-        ok = beamtalk_test_class_row:install_instance_fun(Pid, bt3826Foo, fun(_Self) -> ok end),
-        ok = beamtalk_test_class_row:install_instance_fun(Pid, bt3826Bar, fun(_Self) -> ok end),
+        ok = beamtalk_test_class_row:install_instance_fun(Class, bt3826Foo, fun(_Self) -> ok end),
+        ok = beamtalk_test_class_row:install_instance_fun(Class, bt3826Bar, fun(_Self) -> ok end),
         ?assertEqual(
             lists:sort([bt3826Foo, bt3826Bar]),
-            lists:sort(beamtalk_object_class_read:instance_methods_safe(Pid))
+            lists:sort(beamtalk_object_class_read:instance_methods_safe(Class))
         ),
         ?assertEqual(
             {error, not_found}, beamtalk_class_registry:get_method_return_type(Name, bt3826Foo)
         ),
         %% installing a class-side fun refreshes the class-side selectors.
-        ok = beamtalk_test_class_row:install_class_fun(Pid, bt3826Make, fun(_ClassSelf) -> ok end),
+        ok = beamtalk_test_class_row:install_class_fun(Class, bt3826Make, fun(_ClassSelf) -> ok end),
         ?assertEqual(
-            [bt3826Make], beamtalk_object_class_read:local_class_method_selectors_safe(Pid)
+            [bt3826Make], beamtalk_object_class_read:local_class_method_selectors_safe(Class)
         ),
         %% update_class (hot reload) replaces fields and methods.
         {ok, _} = beamtalk_object_class:update_class(Name, #{
@@ -2051,15 +2053,15 @@ bt3826_reflection_follows_class_mutation_test() ->
             fields => [bt3826Z],
             method_return_types => #{bt3826Baz => 'String'}
         }),
-        ?assertEqual([bt3826Baz], beamtalk_object_class_read:instance_methods_safe(Pid)),
-        ?assertEqual([bt3826Z], beamtalk_object_class_read:instance_variables_safe(Pid)),
+        ?assertEqual([bt3826Baz], beamtalk_object_class_read:instance_methods_safe(Class)),
+        ?assertEqual([bt3826Z], beamtalk_object_class_read:instance_variables_safe(Class)),
         ?assertEqual(
             {ok, 'String'}, beamtalk_class_registry:get_method_return_type(Name, bt3826Baz)
         ),
-        ?assert(beamtalk_object_class:has_method(Pid, bt3826Baz)),
-        ?assertNot(beamtalk_object_class:has_method(Pid, bt3826Foo))
+        ?assert(beamtalk_object_class:has_method(Class, bt3826Baz)),
+        ?assertNot(beamtalk_object_class:has_method(Class, bt3826Foo))
     after
-        gen_server:stop(Pid, normal, 5000)
+        beamtalk_test_class:stop_graceful(Class)
     end.
 
 %%% ============================================================================
@@ -2113,33 +2115,33 @@ bt3832_compiled_method_records_track_class_state_test() ->
     beamtalk_class_registry:ensure_pg_started(),
     SuperName = 'BT3832RecSuper',
     SubName = 'BT3832RecSub',
-    {ok, SuperPid} = beamtalk_object_class:start_link(SuperName, #{
+    SuperClass = beamtalk_test_class:start(SuperName, #{
         superclass => none,
         module => bt3832_no_module,
         class_methods => #{bt3832Make => #{block => fun(_) -> ok end, arity => 1}},
         class_method_source => #{bt3832Make => <<"class make => 1">>}
     }),
-    {ok, SubPid} = beamtalk_object_class:start_link(SubName, #{
+    SubClass = beamtalk_test_class:start(SubName, #{
         superclass => SuperName,
         module => bt3832_no_module
     }),
     try
         %% Inherited class-side method: ETS walk == the class process's own walk.
-        Inherited = beamtalk_object_class_read:compiled_method_safe(SubPid, class, bt3832Make),
+        Inherited = beamtalk_object_class_read:compiled_method_safe(SubClass, class, bt3832Make),
         ?assertMatch(
             #{'__selector__' := bt3832Make, '__source__' := <<"class make => 1">>}, Inherited
         ),
         ?assertEqual(
-            nil, beamtalk_object_class_read:compiled_method_safe(SubPid, class, bt3832Nope)
+            nil, beamtalk_object_class_read:compiled_method_safe(SubClass, class, bt3832Nope)
         ),
         %% A fun-backed method and a doc update are visible immediately.
         ok = beamtalk_test_class_row:install_instance_fun(
-            SuperPid, bt3832Patched, fun(_Self) -> 1 end, <<"p">>
+            SuperClass, bt3832Patched, fun(_Self) -> 1 end, <<"p">>
         ),
         ok = beamtalk_class_registrar:set_method_doc(
             SuperName, bt3832Patched, <<"Patched doc.">>
         ),
-        Patched = beamtalk_method_resolver:resolve(SubPid, bt3832Patched),
+        Patched = beamtalk_method_resolver:resolve(SubClass, bt3832Patched),
         ?assertMatch(
             #{
                 '__selector__' := bt3832Patched,
@@ -2149,7 +2151,7 @@ bt3832_compiled_method_records_track_class_state_test() ->
             Patched
         ),
         %% Stopping the class drops its records.
-        gen_server:stop(SuperPid, normal, 5000),
+        beamtalk_test_class:stop_graceful(SuperClass),
         ?assertEqual(
             not_found,
             beamtalk_class_metadata:lookup_method_record(SuperName, instance, bt3832Patched)
@@ -2162,7 +2164,7 @@ bt3832_compiled_method_records_track_class_state_test() ->
             catch
                 _:_ -> ok
             end
-         || P <- [SubPid, SuperPid]
+         || P <- [SubClass, SuperClass]
         ]
     end.
 
@@ -2200,22 +2202,22 @@ bt3832_class_flags_no_cross_class_deadlock_test_() ->
 bt3832_class_flags_follow_update_class_test() ->
     beamtalk_class_registry:ensure_pg_started(),
     Name = 'BT3832FlagReload',
-    {ok, Pid} = beamtalk_object_class:start_link(Name, #{
+    Class = beamtalk_test_class:start(Name, #{
         superclass => none, module => bt3832_no_module
     }),
     try
-        ?assertNot(beamtalk_object_class:is_sealed(Pid)),
-        ?assertEqual(1, beamtalk_object_class:shape_version(Pid)),
+        ?assertNot(beamtalk_object_class:is_sealed(Class)),
+        ?assertEqual(1, beamtalk_object_class:shape_version(Class)),
         {ok, _} = beamtalk_object_class:update_class(Name, #{
             superclass => none,
             module => bt3832_no_module,
             is_sealed => true,
             shape_version => 2
         }),
-        ?assert(beamtalk_object_class:is_sealed(Pid)),
-        ?assertEqual(2, beamtalk_object_class:shape_version(Pid))
+        ?assert(beamtalk_object_class:is_sealed(Class)),
+        ?assertEqual(2, beamtalk_object_class:shape_version(Class))
     after
-        gen_server:stop(Pid, normal, 5000)
+        beamtalk_test_class:stop_graceful(Class)
     end.
 
 %% `beamtalk_hierarchy_docs` (`Beamtalk help:`, REPL `:help`) walks another

@@ -35,15 +35,15 @@ setup() ->
     {ProtocolPid, Created} =
         case beamtalk_class_registry:whereis_class('Protocol') of
             undefined ->
-                {ok, Pid} = beamtalk_object_class:start('Protocol', #{
+                Class = beamtalk_test_class:start('Protocol', #{
                     superclass => 'Object',
                     is_sealed => true,
                     is_abstract => true,
                     meta => #{is_sealed => true, is_abstract => true}
                 }),
-                {Pid, true};
-            Pid ->
-                {Pid, false}
+                {Class, true};
+            Class ->
+                {Class, false}
         end,
     {ProtocolPid, Created}.
 

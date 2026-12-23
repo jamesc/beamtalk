@@ -935,7 +935,7 @@ killed_runner_kills_workers() ->
         instance_methods => #{testHang => #{arity => 0}},
         instance_variables => []
     },
-    {ok, _} = beamtalk_object_class:start_link(Hang, Info),
+    _ = beamtalk_test_class:start(Hang, Info),
     true = register(bt_test_runner_hang_probe, self()),
     try
         Runner = spawn(fun() -> beamtalk_test_runner:run_classes([Hang, ?SYNTH_CLASS], 2) end),

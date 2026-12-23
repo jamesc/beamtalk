@@ -78,26 +78,26 @@ metaclass_method_doc_empty_binary_test() ->
 
 hierarchy_docs_test_() ->
     {setup, fun setup/0, fun teardown/1, fun(
-        {PidA, PidB, PidC, PidD, _PidE, _PidF, _PidG, _PidH, PidX, _PidY}
+        {ClassA, ClassB, ClassC, ClassD, _ClassE, _ClassF, _ClassG, _ClassH, ClassX, _ClassY}
     ) ->
         [
             {"find_defining_class: root class (no superclass) returns own name", fun() ->
                 ?assertEqual(
                     ?ROOT_A,
-                    beamtalk_hierarchy_docs:find_defining_class(PidA, undefinedSel)
+                    beamtalk_hierarchy_docs:find_defining_class(ClassA, undefinedSel)
                 )
             end},
             {"find_defining_class: unregistered superclass terminates with own name", fun() ->
                 ?assertEqual(
                     ?GHOST_B,
-                    beamtalk_hierarchy_docs:find_defining_class(PidB, undefinedSel)
+                    beamtalk_hierarchy_docs:find_defining_class(ClassB, undefinedSel)
                 )
             end},
             {"find_defining_class_method: root class returns own name", fun() ->
                 ?assertEqual(
                     ?ROOT_C,
                     beamtalk_hierarchy_docs:find_defining_class_method(
-                        PidC, undefinedClassSel
+                        ClassC, undefinedClassSel
                     )
                 )
             end},
@@ -106,7 +106,7 @@ hierarchy_docs_test_() ->
                     ?assertEqual(
                         ?GHOST_D,
                         beamtalk_hierarchy_docs:find_defining_class_method(
-                            PidD, undefinedClassSel
+                            ClassD, undefinedClassSel
                         )
                     )
                 end},
@@ -139,14 +139,14 @@ hierarchy_docs_test_() ->
             {"find_defining_class: cycle detection returns receiver class name", fun() ->
                 ?assertEqual(
                     ?CYCLE_X,
-                    beamtalk_hierarchy_docs:find_defining_class(PidX, undefinedSel)
+                    beamtalk_hierarchy_docs:find_defining_class(ClassX, undefinedSel)
                 )
             end},
             {"find_defining_class_method: cycle detection returns receiver class name", fun() ->
                 ?assertEqual(
                     ?CYCLE_X,
                     beamtalk_hierarchy_docs:find_defining_class_method(
-                        PidX, undefinedClassSel
+                        ClassX, undefinedClassSel
                     )
                 )
             end},
@@ -194,9 +194,9 @@ setup() ->
     ClassY = beamtalk_test_class:start_or_get(?CYCLE_Y, class_info(?CYCLE_Y, ?CYCLE_X, #{}, #{})),
     {ClassA, ClassB, ClassC, ClassD, ClassE, ClassF, ClassG, ClassH, ClassX, ClassY}.
 
-teardown({PidA, PidB, PidC, PidD, PidE, PidF, PidG, PidH, PidX, PidY}) ->
+teardown({ClassA, ClassB, ClassC, ClassD, ClassE, ClassF, ClassG, ClassH, ClassX, ClassY}) ->
     lists:foreach(fun beamtalk_test_class:stop_graceful/1, [
-        PidA, PidB, PidC, PidD, PidE, PidF, PidG, PidH, PidX, PidY
+        ClassA, ClassB, ClassC, ClassD, ClassE, ClassF, ClassG, ClassH, ClassX, ClassY
     ]).
 
 class_info(Name, Superclass, InstanceMethods, ClassMethods) ->
