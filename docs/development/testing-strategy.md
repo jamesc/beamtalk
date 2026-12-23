@@ -1446,7 +1446,7 @@ doc-comment rendering regresses, check those three suites in that order.
 `beamtalk-tooling.md`, `beamtalk-agent-native-development.md`, `beamtalk-native-erlang.md`,
 `beamtalk-syntax-rationale.md`, `known-limitations.md`, `beamtalk-packages.md` and the
 repository `README.md` (BT-6175). It is `beamtalk test-docs` over those pages, and CI's
-`test-integration-a` runs it as `just run-test-learn` when the `learn` path gate matches: a change
+`test-integration-b` runs it as `just run-test-learn` when the `learn` path gate matches: a change
 to one of those pages, `docs/learning/`, the compiler crates, the runtime or `stdlib/`.
 
 **An unmarked block is run.** Each page gets a fresh workspace node and one REPL session, so
@@ -1502,7 +1502,7 @@ text, the REPL's display and the raw reply with its `value_type`.
 ` ```beamtalk ` blocks in `///` comments with `// =>` expected values. `just test-stdlib-docs` (BT-6176)
 runs them: it is `beamtalk test-docs --doc-comments --fixtures stdlib/doc-fixtures stdlib/src`, the same
 runner, display form, `ERROR:` and `_` rules, `// =>`-annotation and not-run marker as the docs recipe above.
-CI's `test-integration-a` runs it as `just run-test-stdlib-docs` under the same `learn` path gate as
+CI's `test-integration-b` runs it as `just run-test-stdlib-docs` under the same `learn` path gate as
 `test-learn` (a change to `stdlib/`, `crates/`, `runtime/`, ...).
 
 What differs from a Markdown page:
@@ -1564,9 +1564,9 @@ The [CI workflow](../../.github/workflows/ci.yml) runs on every PR:
   move to four shards waits for the merge queue, which is not on.
 - **More jobs than the table's rows.** `docs-checks`, the desktop, macOS and release checks and
   `core-diff-modes` have rows in `ci-table.toml` too.
-- **Three budgets are still provisional.** BT-6158 re-derived the per-job budgets that build-once left provisional
-  from 20 runs; `test-runtime`, in node groups since BT-6084, and `test-beam` and `core-diff-modes`, which took in other
-  jobs on 2026-12-24, are estimates until they have a sample (see
+- **Five budgets are still provisional.** BT-6158 re-derived the per-job budgets that build-once left provisional
+  from 20 runs; `test-runtime`, in node groups since BT-6084, `test-beam` and `core-diff-modes`, which took in other
+  jobs on 2026-12-24, and the two integration jobs, which exchanged two steps that day, are estimates until they have a sample (see
   Pull-request time below).
 
 ### Few entries in the list of checks
@@ -1764,8 +1764,8 @@ even if an earlier one failed, and dumps epmd state and workspace startup logs o
 
 | Job | Suites (recipes) |
 |---|---|
-| `test-integration-a` | REPL protocol (`just run-test-repl-protocol`), learning guide and reference pages (`just run-test-learn`) and the stdlib `///` examples (`just run-test-stdlib-docs`), both only when the `learn` path gate is true; see Documentation Examples |
-| `test-integration-b` | MCP (`just run-test-mcp`), workspace integration (`just run-test-integration`), parity (`just run-test-parity`) |
+| `test-integration-a` | REPL protocol (`just run-test-repl-protocol`) |
+| `test-integration-b` | MCP (`just run-test-mcp`), workspace integration (`just run-test-integration`), parity (`just run-test-parity`), learning guide and reference pages (`just run-test-learn`) and the stdlib `///` examples (`just run-test-stdlib-docs`), these two only when the `learn` path gate is true (see Documentation Examples); on a pull request also the generated -spec attributes (`just run-dialyzer-specs`) |
 
 Both are `needs` of `ci-ok` and carry the `changes.outputs.code` gate of the
 single job they replaced; `scripts/ci/ci_tool/tests/test_ci_ok.py` checks both. The grouping is by measured suite time (REPL protocol 294 s, MCP 130 s,
@@ -2038,8 +2038,8 @@ is the source of truth.
 | `test-rust` (per shard) | 7 | 14 | p90 5.5, 80 legs; was 10 / 20 (BT-6090, provisional) and 16 / 32 with a build per shard (p90 12.8) |
 | `test-runtime` | 10 | 20 | provisional (BT-6084: EUnit in node groups, an estimate); was 15 / 30 in one node |
 | `test-beam` | 8 | 35 (`generous`: steps of 12 and, for a cold PLT, 20) | provisional: p90 3.5 for the suites and 2.6 for Dialyzer, two jobs until 2026-12-24 |
-| `test-integration-a` | 10 | 20 | p90 7.6; was 8 / 16 (BT-6090, provisional: under its own p90) and 15 / 30 (p90 11.4) |
-| `test-integration-b` | 5 | 10 | p90 2.8, the floor of 5; was 16 / 32 (p90 12.6) before BT-6090 |
+| `test-integration-a` | 10 | 20 | p90 9.6 until 2026-12-24; provisional: an estimated 7.4 without the learning guide and stdlib examples, which moved to `-b` (BT-6158) |
+| `test-integration-b` | 8 | 16 | provisional: an estimated p90 of 5.7 with them; 3.5 without |
 | `test-desktop` | 5 | 30, kept (`generous`: a cold Tauri build) | p90 4.3 |
 | `core-diff-modes` | 13 | 30, kept (`generous`: a cold build) | provisional: an estimate, four jobs until 2026-12-24 |
 | `test-corpus` | 15 | 30 | not measured (a PR runs it only with `ci:corpus`): half the timeout |

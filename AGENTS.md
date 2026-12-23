@@ -48,10 +48,10 @@ just test-runtime # EUnit as N fresh nodes at once (N = cores; one node on Windo
 just test-corpus # Rust slow tier: state-threading agreement/corpus proofs (~10 min); run when touching compiler crates (CI: a push to `main`, or a PR with `ci:corpus`; the merge queue is not on yet)
 just test-stdlib # Compiled language feature tests (~14s)
 just test-learn  # Run every unmarked ```beamtalk block of the learning guide and published reference pages (~75s)
-just test-stdlib-docs  # Run every `///` example with a `// =>` in stdlib/src (~2 min; CI: test-integration-a)
+just test-stdlib-docs  # Run every `///` example with a `// =>` in stdlib/src (~2 min; CI: test-integration-b)
 just test-bunit  # BUnit TestCase tests
 just verify-threaded-ir  # ThreadedIr verify() over full stdlib + bootstrap-test corpus
-just test-repl-protocol  # REPL TCP-protocol tests (~50s); CI runs the integration suites as test-integration-a (REPL protocol, learning guide) and test-integration-b (MCP, workspace integration, parity), both required via ci-ok
+just test-repl-protocol  # REPL TCP-protocol tests (~50s); CI runs the integration suites as test-integration-a (REPL protocol) and test-integration-b (MCP, workspace integration, parity, learning guide, stdlib examples), both required via ci-ok
 just fmt         # Format all code
 just clippy      # Lints (warnings = errors)
 just dialyzer    # Erlang type checking

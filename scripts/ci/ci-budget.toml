@@ -61,12 +61,14 @@ budget = 8
 timeout = "generous"  # 35
 reason = "its two steps keep the limits they had as jobs, 12 minutes for the suites and 20 for Dialyzer (a cold PLT after an OTP bump)"
 
-[jobs.test-integration-a]  # p90 7.6, max 8.1: the old 8 was under its own p90
+# PROVISIONAL, both: the learning guide and the stdlib examples (2.2 minutes) moved from -a to -b on
+# 2026-12-24 (BT-6158). The formula over that day's 25 runs, with the two steps counted where they are now.
+[jobs.test-integration-a]  # p90 7.4 (9.6 before)
 budget = 10
 timeout = "2x"
 
-[jobs.test-integration-b]  # p90 2.8, max 2.9: the floor of 5
-budget = 5
+[jobs.test-integration-b]  # p90 5.7 (3.5 before)
+budget = 8
 timeout = "2x"
 
 [jobs.test-macos-os]     # PROVISIONAL (BT-6871): a macOS runner, path-gated; two warm samples of 6.2.
