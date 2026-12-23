@@ -5,7 +5,7 @@
 //!
 //! **DDD Context:** Build System
 //!
-//! Provides `beamtalk deps {add, list, update}` subcommands for managing
+//! Provides `beamtalk deps {add, build, list, update, outdated}` subcommands for managing
 //! package dependencies declared in `beamtalk.toml`.
 
 use beamtalk_cli::env::Env;
@@ -67,6 +67,13 @@ pub enum DepsCommand {
         rev: Option<String>,
     },
 
+    /// Resolve and compile the dependencies, but not the project itself
+    ///
+    /// Does nothing when they are up to date. A running workspace does the same
+    /// on `:sync` when a dependency has changed, and then loads the result.
+    /// `beamtalk build` includes this step.
+    Build,
+
     /// List resolved dependencies with sources and pinned versions
     ///
     /// `--format json` prints one JSON array on stdout (`[]` when there are no
@@ -114,7 +121,7 @@ pub enum DepsCommand {
 /// Run the given deps subcommand.
 pub fn run(env: &Env, command: DepsCommand) -> Result<()> {
     let project_root = find_project_root()?;
-    // `add` and `update` read-modify-write `beamtalk.toml`/`beamtalk.lock` and
+    // `build` writes `_build/`. `add` and `update` read-modify-write `beamtalk.toml`/`beamtalk.lock` and
     // clone into `_build/deps/` (BT-5075); `list` only reads, and every write
     // is an atomic rename, so it needs no lock. `outdated` only reads the index
     // and the manifest.
@@ -148,6 +155,11 @@ pub fn run(env: &Env, command: DepsCommand) -> Result<()> {
             tag,
             branch,
             rev,
+        ),
+        DepsCommand::Build => crate::commands::build::build_dependencies(
+            env,
+            &project_root,
+            &beamtalk_core::CompilerOptions::default(),
         ),
         DepsCommand::List { format } => run_list(&project_root, format),
         DepsCommand::Update { name } => run_update(env, &project_root, name.as_deref()),

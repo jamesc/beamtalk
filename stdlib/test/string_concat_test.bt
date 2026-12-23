@@ -117,7 +117,7 @@ TestCase subclass: StringConcatTest
     self assert: four equals: "abcf"
 
   // =========================================================================
-  // Errors (the same class and message as before)
+  // Errors
   // =========================================================================
   testNonStringArgumentRaisesTypeError =>
     self should: [self cat: "a" with: 3] raise: #type_error
@@ -140,17 +140,34 @@ TestCase subclass: StringConcatTest
       assert: (self errorOf: [self litCat: bin])
       equals: "TypeError Argument 1 of '++' on String expects String, got Binary"
 
-  testNonStringReceiverRaisesTypeError =>
+  testReceiverWithoutConcatRaisesDoesNotUnderstand =>
+    // BT-6919: `++` is a message to a receiver that is neither a List nor a String.
     bin := Binary fromIolist: #("b")
     self
       assert: (self errorOf: [self cat: 3 with: "a"])
-      equals: "TypeError Type error in 'string_to_binary' on String"
+      equals: "RuntimeError Integer does not understand '++'"
     self
       assert: (self errorOf: [self cat: nil with: "a"])
-      equals: "TypeError Type error in 'string_to_binary' on String"
+      equals: "RuntimeError UndefinedObject does not understand '++'"
     self
       assert: (self errorOf: [self cat: bin with: "a"])
-      equals: "TypeError Type error in 'string_to_binary' on String"
+      equals: "RuntimeError Binary does not understand '++'"
+
+  testDoesNotUnderstandHintSaysHowToMakeAString =>
+    // BT-6919: the same help from `a ++ b` and from `perform:`.
+    bin := Binary fromIolist: #("b")
+    #(3, #sym, nil) do: [:each |
+      self assertHintOf: each includes: "send it 'displayString' or use string interpolation"
+    ]
+    self assertHintOf: bin includes: "convert it first with 'asString'"
+
+  assertHintOf: receiver includes: help =>
+    inline := [self cat: receiver with: "a"] on: RuntimeError do: [:e | e printString]
+    performed := [receiver perform: #'++' withArguments: #("a")]
+      on: RuntimeError
+      do: [:e | e printString]
+    self assert: (inline includesSubstring: help)
+    self assert: performed equals: inline
 
   testListReceiverWithStringArgumentRaisesTypeError =>
     self
@@ -169,7 +186,7 @@ TestCase subclass: StringConcatTest
       equals: "TypeError Argument 1 of '++' on String expects String, got Integer"
     self
       assert: (self errorOf: [self cat: 3 with: "a" with: "b"])
-      equals: "TypeError Type error in 'string_to_binary' on String"
+      equals: "RuntimeError Integer does not understand '++'"
     self
       assert: (self errorOf: [self litCat: 3 with: "b"])
       equals: "TypeError Argument 1 of '++' on String expects String, got Integer"

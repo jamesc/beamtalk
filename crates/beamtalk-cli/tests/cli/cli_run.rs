@@ -42,6 +42,229 @@ fn run_script_mode_invokes_class_method() {
         .stderr(contains("Building..."));
 }
 
+fn log_main_project() -> tempfile::TempDir {
+    let project = cli_common::fixture_project();
+    cli_common::add_log_main_class(project.path());
+    project
+}
+
+/// BT-6934: a script node has no log file, so its log is stderr. OTP's default
+/// handler dropped every event with Beamtalk's domain, and wrote to stdout.
+#[test]
+fn run_script_mode_logs_warnings_and_errors_to_stderr_bt_6934() {
+    let project = log_main_project();
+    let run = |entry: &str| {
+        cli_common::beamtalk_run_std()
+            .current_dir(project.path())
+            .args(["LogMain", entry])
+            .output()
+            .expect("run")
+    };
+
+    cli_common::assert_log_main_output(&run("go"));
+    cli_common::assert_log_main_traced(&run("goTraced"));
+
+    let at_info = run("goAtInfo");
+    let stderr = String::from_utf8_lossy(&at_info.stderr);
+    assert!(stderr.contains("[info] an info"), "stderr:\n{stderr}");
+    assert_eq!(String::from_utf8_lossy(&at_info.stdout).trim_end(), "done");
+}
+
+/// BT-6954: a debug target shows its events in a program's log, once and not
+/// on stdout, whatever the level is; a secret in one is redacted. `logLevel`
+/// answers the level in force, so that a program can restore it.
+#[test]
+fn run_script_mode_shows_the_events_of_debug_targets_bt_6954() {
+    let project = log_main_project();
+    std::fs::write(
+        project.path().join("src/Traced.bt"),
+        "// Copyright 2026 James Casey\n\
+         // SPDX-License-Identifier: Apache-2.0\n\
+         \n\
+         Actor subclass: Traced\n\
+         \n\
+         \x20\x20step: text :: String -> Nil =>\n\
+         \x20\x20\x20\x20Logger debug: text\n\
+         \x20\x20\x20\x20nil\n",
+    )
+    .expect("write src/Traced.bt");
+    std::fs::write(
+        project.path().join("src/Key.bt"),
+        "// Copyright 2026 James Casey\n\
+         // SPDX-License-Identifier: Apache-2.0\n\
+         \n\
+         Value subclass: Key\n\
+         \n\
+         \x20\x20field: pin :: String = \"hunter2\"\n\
+         \n\
+         \x20\x20class secretFields -> List(Symbol) => #(#pin)\n",
+    )
+    .expect("write src/Key.bt");
+    std::fs::write(
+        project.path().join("src/DebugMain.bt"),
+        "// Copyright 2026 James Casey\n\
+         // SPDX-License-Identifier: Apache-2.0\n\
+         \n\
+         Object subclass: DebugMain\n\
+         \n\
+         \x20\x20class go -> Nil =>\n\
+         \x20\x20\x20\x20Console printLine: Logger logLevel\n\
+         \x20\x20\x20\x20one := Traced spawn\n\
+         \x20\x20\x20\x20two := Traced spawn\n\
+         \x20\x20\x20\x20one step: \"no target\"\n\
+         \x20\x20\x20\x20Logger enableDebug: one\n\
+         \x20\x20\x20\x20one step: \"actor one\"\n\
+         \x20\x20\x20\x20two step: \"actor two\"\n\
+         \x20\x20\x20\x20Logger enableDebug: Traced\n\
+         \x20\x20\x20\x20two step: \"class\"\n\
+         \x20\x20\x20\x20Logger debug: \"another class\"\n\
+         \x20\x20\x20\x20Logger disableAllDebug\n\
+         \x20\x20\x20\x20one step: \"disabled\"\n\
+         \x20\x20\x20\x20Logger enableDebug: #user\n\
+         \x20\x20\x20\x20Logger warning: \"user\"\n\
+         \x20\x20\x20\x20Logger logFormat: #json\n\
+         \x20\x20\x20\x20Logger debug: \"secret\" metadata: #{#key => Key new}\n\
+         \x20\x20\x20\x20Console printLine: Logger logLevel\n",
+    )
+    .expect("write src/DebugMain.bt");
+
+    let output = cli_common::beamtalk_run_std()
+        .current_dir(project.path())
+        .args(["DebugMain", "go"])
+        .output()
+        .expect("run");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let (text, json): (Vec<&str>, Vec<&str>) = stderr
+        .lines()
+        .filter(|line| line.starts_with("20") || line.starts_with('{'))
+        .partition(|line| line.starts_with("20"));
+    let events: Vec<&str> = text
+        .iter()
+        .filter_map(|line| line.split_once(' '))
+        .map(|(_, event)| event)
+        .collect();
+    assert_eq!(
+        events,
+        ["[debug] actor one", "[debug] class", "[warning] user"],
+        "stderr:\n{stderr}"
+    );
+    assert_eq!(json.len(), 1, "stderr:\n{stderr}");
+    assert!(json[0].contains("[redacted]"), "stderr:\n{stderr}");
+    assert!(!stderr.contains("hunter2"), "stderr:\n{stderr}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .collect::<Vec<_>>(),
+        ["notice", "notice"]
+    );
+}
+
+/// BT-6954: in a workspace a debug target's events go to its log file, at the
+/// workspace's default level.
+#[test]
+fn a_workspace_logs_the_events_of_a_debug_target_bt_6954() {
+    let project = log_main_project();
+    let _guard = WorkspaceStopGuard {
+        project_dir: project.path().to_path_buf(),
+        name: None,
+    };
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .arg("repl")
+        .write_stdin("LogMain goTraced\nLogger logLevel\nexit\n")
+        .timeout(std::time::Duration::from_mins(2))
+        .assert()
+        .success()
+        .stdout(contains("#info"))
+        .stdout(contains("a trace").not());
+
+    let shown = cli_common::beamtalk()
+        .current_dir(project.path())
+        .args(["workspace", "logs", "--path"])
+        .output()
+        .expect("beamtalk workspace logs --path");
+    // The log file is written with a delay; a node that has stopped wrote it all.
+    let path = String::from_utf8_lossy(&shown.stdout);
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .args(["workspace", "stop"])
+        .assert()
+        .success();
+    let log = std::fs::read_to_string(path.trim()).expect("the workspace's log");
+    let debug: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("\"level\":\"debug\""))
+        .collect();
+    assert_eq!(debug.len(), 1, "{debug:#?}");
+    assert!(debug[0].contains("a trace"), "{debug:#?}");
+}
+
+/// BT-6934: a crash report on stderr is redacted like one in the log file.
+#[test]
+fn run_script_mode_redacts_secrets_in_a_crash_report_bt_6934() {
+    let project = log_main_project();
+    let mut child = spawn_log_main(project.path(), "crash");
+    let stdin = child.stdin.take().expect("stdin");
+
+    // The program waits for a line, so the report is complete before it ends.
+    let mut seen = String::new();
+    let mut stderr = std::io::BufReader::new(child.stderr.take().expect("stderr"));
+    while !seen.contains("vault broke") {
+        let read = std::io::BufRead::read_line(&mut stderr, &mut seen).expect("read stderr");
+        assert!(read > 0, "no crash report on stderr:\n{seen}");
+    }
+    drop(stdin);
+    std::io::Read::read_to_string(&mut stderr, &mut seen).expect("read stderr");
+    let output = child.wait_with_output().expect("wait");
+
+    assert!(seen.contains("[redacted]"), "stderr:\n{seen}");
+    assert!(!seen.contains("hunter2"), "stderr:\n{seen}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+}
+
+/// BT-6934: `beamtalk run … 2>&1 | head -1`. The reader of stderr is gone when
+/// the program logs: it runs to its end, with its own output and exit status.
+/// A warning that met the dying log handler used to raise in the program (1 run
+/// in 10); `log_to_stderr_survives_the_death_of_its_handler_test` forces that.
+#[test]
+fn run_script_mode_survives_a_closed_stderr_bt_6934() {
+    let project = log_main_project();
+    let mut child = spawn_log_main(project.path(), "goAfterALine");
+
+    // Hang up once the CLI has written its last status line, then let the
+    // program, which waits for a line, start to log.
+    let mut stderr = std::io::BufReader::new(child.stderr.take().expect("stderr"));
+    let mut line = String::new();
+    while !line.contains("Running LogMain>>goAfterALine") {
+        line.clear();
+        let read = std::io::BufRead::read_line(&mut stderr, &mut line).expect("read stderr");
+        assert!(read > 0, "the program did not start");
+    }
+    drop(stderr);
+    drop(child.stdin.take());
+
+    let output = child.wait_with_output().expect("wait");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .collect::<Vec<_>>(),
+        ["done"; 20]
+    );
+    assert_eq!(output.status.code(), Some(3));
+}
+
+fn spawn_log_main(project: &std::path::Path, entry: &str) -> std::process::Child {
+    use std::process::Stdio;
+    cli_common::beamtalk_run_std()
+        .current_dir(project)
+        .args(["LogMain", entry])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn beamtalk run")
+}
+
 /// BT-3634: in run mode the program owns the node, so `Program exit: 3` (from
 /// the entry's own call chain and from an actor) stops it gracefully with
 /// status 3, and `System halt: 4` halts it with status 4.
@@ -417,6 +640,25 @@ fn run_service_mode_returns_to_a_caller_that_reads_its_output_bt_5376() {
     assert!(
         stderr.contains("Started cli_subprocess_fixture v0.1.0"),
         "unexpected output: {stderr}"
+    );
+
+    // BT-6934: the service logs to a file; the command shown works anywhere.
+    let logs = stderr
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("Logs       : beamtalk "))
+        .unwrap_or_else(|| panic!("no Logs line: {stderr}"));
+    let elsewhere = tempfile::tempdir().unwrap();
+    let shown = cli_common::beamtalk()
+        .current_dir(elsewhere.path())
+        .args(logs.split(' '))
+        .arg("--path")
+        .output()
+        .expect("run the Logs command");
+    let path = String::from_utf8_lossy(&shown.stdout);
+    assert!(shown.status.success(), "`beamtalk {logs}`: {shown:?}");
+    assert!(
+        std::path::Path::new(path.trim()).is_file(),
+        "no log file at {path}"
     );
 }
 

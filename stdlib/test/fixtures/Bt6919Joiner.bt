@@ -1,0 +1,12 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6919: fixture for user_concat_operator_test.bt: `++` answers whatever its
+// argument's type asks for, so a chain changes class at its first step.
+
+Value subclass: Bt6919Joiner
+
+  ++ other =>
+    other class =:= Integer ifTrue: [^#(other)]
+    other =:= "again" ifTrue: [^self]
+    "joined " ++ other

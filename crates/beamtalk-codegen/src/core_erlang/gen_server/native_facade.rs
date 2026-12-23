@@ -124,7 +124,8 @@ impl CoreErlangGenerator {
         // has_method_local_export.
         let base_exports: Document<'static> = docvec![
             "'spawn'/0, 'spawn'/1, 'spawn_monitored'/0, 'spawn_monitored'/1, \
-             'new'/0, 'new'/1, 'has_method'/1, 'method_table'/0, 'class_name'/0, 'superclass'/0",
+             'new'/0, 'new'/1, 'has_method'/1, 'method_table'/0, 'class_name'/0, 'superclass'/0, \
+             '__beamtalk_hibernate_after'/0",
             dispatch_exports,
             if has_classes {
                 Document::Str(", '__beamtalk_meta'/0, 'has_method_local'/1")
@@ -191,6 +192,9 @@ impl CoreErlangGenerator {
         // superclass/0 and class_name/0
         push_fn(self.generate_superclass_function(module));
         push_fn(self.generate_class_name_function(module));
+
+        // BT-6858: read when the runtime starts the backing module.
+        push_fn(self.generate_hibernate_after(module));
 
         // method_table/0
         push_fn(self.generate_method_table(module));
@@ -296,6 +300,7 @@ impl CoreErlangGenerator {
             docvec![
                 BeamtalkErrorChain::new("instantiation_error", leaf::atom(class.to_string()))
                     .selector(leaf::atom("spawnWith:"))
+                    .hint(leaf::var("Reason"))
                     .details(form::map_literal([(
                         leaf::atom("reason"),
                         leaf::var("Reason"),
@@ -305,10 +310,11 @@ impl CoreErlangGenerator {
                             ErrorBinding::plain("SpawnErr0"),
                             ErrorBinding::plain("SpawnErr1"),
                             ErrorBinding::plain("SpawnErr2"),
+                            ErrorBinding::plain("SpawnErr3"),
                         ],
                         line(),
                     ),
-                super::spawn::raise_start_failure_doc(),
+                super::spawn::raise_start_failure_doc("SpawnErr3"),
             ]
         };
 
@@ -386,7 +392,39 @@ impl CoreErlangGenerator {
                                                 INDENT,
                                                 docvec![
                                                     line(),
-                                                    spawn_error_with_reason(&class_name),
+                                                    // The backing's rejection of the
+                                                    // options is raised as itself
+                                                    // (BT-6933), as a compiled actor
+                                                    // raises `unknown_field`.
+                                                    docvec![
+                                                        "case ",
+                                                        form::call(
+                                                            "beamtalk_error",
+                                                            "is_config_rejection",
+                                                            [leaf::var("Reason")],
+                                                        ),
+                                                        " of",
+                                                    ],
+                                                    nest(
+                                                        INDENT,
+                                                        docvec![
+                                                            line(),
+                                                            "<'true'> when 'true' -> call 'beamtalk_error':'raise'(Reason)",
+                                                            line(),
+                                                            "<'false'> when 'true' ->",
+                                                            nest(
+                                                                INDENT,
+                                                                docvec![
+                                                                    line(),
+                                                                    spawn_error_with_reason(
+                                                                        &class_name
+                                                                    ),
+                                                                ]
+                                                            ),
+                                                        ]
+                                                    ),
+                                                    line(),
+                                                    "end",
                                                 ]
                                             ),
                                         ]

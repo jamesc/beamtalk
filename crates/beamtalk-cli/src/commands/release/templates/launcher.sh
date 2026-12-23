@@ -141,8 +141,11 @@ check_otp_window() {
 # `start_clean.boot` alongside the bundled ERTS for exactly this — point at
 # it explicitly when it is present; a host ERTS already has its own
 # `$ROOTDIR/bin/start.boot` (a real OTP install always ships one), so no
-# flag is needed there.
+# flag is needed there. Also the flags that make the node take its arguments
+# as UTF-8 and write UTF-8, whatever the locale (BT-6926): these verbs do not
+# load `vm.args`, which has them for `foreground`.
 minimal_boot_args() {
+    printf -- '__UTF8_FLAGS__ '
     if [ "$INCLUDE_ERTS" = "true" ] && [ -f "$ROOT/erts-$ERTS_VSN/bin/start_clean.boot" ]; then
         printf -- '-boot '
         sq "$ROOT/erts-$ERTS_VSN/bin/start_clean"

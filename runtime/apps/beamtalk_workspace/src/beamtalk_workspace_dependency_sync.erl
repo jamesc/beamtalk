@@ -1,0 +1,1129 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
+-module(beamtalk_workspace_dependency_sync).
+
+%%% **DDD Context:** Workspace Context
+
+-moduledoc """
+The dependency half of a project sync (BT-6888): notice that a dependency of the
+project changed, have it built, and load what differs from the running code before
+any of the project's own classes.
+
+The project's own files are compiled in memory. Dependencies are not: their code
+is what `_build/` holds, which `beamtalk build` or `beamtalk deps build` wrote. So
+there are two steps, and `beamtalk_workspace_project_sync` calls them in turn:
+
+1. `build_if_changed/1` asks the compiler port whether `_build/` was built from
+   what is on disk. If not, it runs `beamtalk deps build`. An unchanged project
+   costs one question to the port: no process, no network.
+2. `load_changed/3` compares the compiled modules with the ones this node loaded
+   and loads those that differ: `native/` modules first, then classes, each
+   dependency after the ones it depends on. A process that runs a class's old code
+   and an actor's state are treated as in any other reload
+   (`beamtalk_repl_loader_support:install_step/2`).
+
+Either all of it is loaded or none: a failed build loads nothing, and when a module
+fails to load, those loaded before it get their previous code back.
+
+What this node loaded is kept in a table (`ensure_table/0`), one row per module, not
+read back from the running modules: a method the user changed live makes a class
+differ from its file without the file having changed, and must stay. The row also
+holds the file's bytes, since after a build the previous code is nowhere else.
+
+The changed modules of rebar3 packages (`[native.dependencies]`) are loaded last, in
+one step. A process that still runs their code from two versions ago is not ended:
+the whole sync is refused instead, before anything is loaded.
+""".
+
+-include_lib("kernel/include/logger.hrl").
+-include_lib("kernel/include/file.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
+
+-export_type([loaded/0]).
+
+-export([
+    ensure_table/0,
+    record_activated/2,
+    build_if_changed/1,
+    load_changed/3,
+    project_compiled/1
+]).
+
+-define(TABLE, beamtalk_workspace_dependency_code).
+%% How often a build that is overtaken by another change is tried again.
+-define(BUILD_ATTEMPTS, 3).
+-define(NOTHING_LOADED, ", so nothing was loaded and the previous code goes on: ").
+-define(RESTART_HINT, <<"Restart the workspace to use the new version">>).
+
+%% `recent`: written too short a time ago to tell from a file written after it.
+-type stamp() :: {non_neg_integer(), integer(), integer(), non_neg_integer()} | recent.
+
+%% What this node loaded, or would load when it is first used, from one file.
+-record(code, {
+    module :: module(),
+    %% The `_build` directory the file is in: a workspace can hold several projects.
+    build_dir :: file:filename(),
+    %% `undefined` for a `native/` module until a sync has learned whose it is.
+    dependency :: binary() | undefined,
+    kind :: class | native | package,
+    file :: file:filename(),
+    stamp :: stamp() | undefined,
+    md5 :: binary() | undefined,
+    %% The previous code, to go back to. Not kept for a rebar3 package.
+    binary :: binary() | undefined,
+    %% Why the module could not be loaded.
+    error :: term()
+}).
+
+-type loaded() :: #{
+    reloaded := [binary()],
+    %% Whether the project's files are still to be compiled against dependency code
+    %% that this sync, or an earlier one that was stopped, has loaded.
+    recompile := boolean(),
+    errors := [{atom(), term()}],
+    warnings := [binary()]
+}.
+%% Of `code:prepare_loading/1`; `none` for no modules.
+-type prepared() :: none | term().
+-type dependency() :: #{name := binary(), native_modules := [binary()]}.
+
+-doc """
+Create the table of loaded dependency code if it is not there. Its owner is the
+caller: `beamtalk_workspace_sup`, so it lives as long as the workspace.
+""".
+-spec ensure_table() -> ok.
+ensure_table() ->
+    case has_table() of
+        false ->
+            _ = ets:new(?TABLE, [named_table, public, set, {keypos, #code.module}]),
+            ok;
+        true ->
+            ok
+    end.
+
+-spec has_table() -> boolean().
+has_table() ->
+    ets:whereis(?TABLE) =/= undefined.
+
+%%% ============================================================================
+%%% Building
+%%% ============================================================================
+
+-doc """
+Bring the compiled dependencies of the project at `ProjectPath` up to date, and
+answer the dependencies, each after those it depends on.
+
+If the build fails, the running code is whole: all of the previous code is in
+memory by then, also what had not been used yet.
+""".
+-spec build_if_changed(file:filename()) ->
+    {ok, beamtalk_compiler:dependency_state()} | {error, #beamtalk_error{}}.
+build_if_changed(ProjectPath) ->
+    build_if_changed(ProjectPath, ?BUILD_ATTEMPTS).
+
+-spec build_if_changed(file:filename(), non_neg_integer()) ->
+    {ok, beamtalk_compiler:dependency_state()} | {error, #beamtalk_error{}}.
+build_if_changed(ProjectPath, Attempts) ->
+    case beamtalk_compiler:dependency_state(beamtalk_native_text:from_native(ProjectPath)) of
+        {ok, #{current := true} = State} ->
+            {ok, State};
+        {ok, #{current := false}} when Attempts =:= 0 ->
+            {error,
+                build_error(
+                    ProjectPath,
+                    <<"the dependencies changed again during each build">>,
+                    <<"Sync again when their files have stopped changing">>
+                )};
+        {ok, #{current := false}} ->
+            ok = load_all_previous(ProjectPath),
+            case build(ProjectPath) of
+                ok -> build_if_changed(ProjectPath, Attempts - 1);
+                {error, _} = Error -> Error
+            end;
+        {error, Reason, Detail} ->
+            %% As for `min-beamtalk`: a port that cannot answer is reported by the
+            %% compiles that follow. What `_build/` holds is still compared.
+            ?LOG_WARNING(
+                "Dependencies not checked for changes: ~p ~ts", [Reason, Detail], #{
+                    domain => [beamtalk, runtime]
+                }
+            ),
+            {ok, #{
+                current => true,
+                dependencies => built_dependencies(ProjectPath),
+                packages => []
+            }}
+    end.
+
+%% The dependencies by the directories under `_build/deps`, in no known order.
+-spec built_dependencies(file:filename()) -> [dependency()].
+built_dependencies(ProjectPath) ->
+    Dir = filename:join(build_dir(ProjectPath), "deps"),
+    Names =
+        case file:list_dir(Dir) of
+            {ok, Found} -> [N || N <- Found, filelib:is_dir(filename:join(Dir, N))];
+            {error, _} -> []
+        end,
+    [
+        #{name => beamtalk_native_text:from_native(N), native_modules => []}
+     || N <- lists:sort(Names)
+    ].
+
+%% Load what this node would otherwise load on first use, from files that a build is
+%% about to replace or has replaced.
+-spec load_all_previous(file:filename()) -> ok.
+load_all_previous(ProjectPath) ->
+    BuildDir = build_dir(ProjectPath),
+    ok = load_previous_natives(BuildDir),
+    InUse = lists:usort([Ebin || {_, Ebin} <- loaded_package_modules(BuildDir)]),
+    lists:foreach(
+        fun(Ebin) ->
+            %% One that does not load now would not have later either.
+            [code:ensure_loaded(M) || M <- beam_modules(Ebin)]
+        end,
+        InUse
+    ).
+
+%% Classes are loaded when they are activated; a `native/` module is not.
+-spec load_previous_natives(file:filename()) -> ok.
+load_previous_natives(BuildDir) ->
+    lists:foreach(
+        fun(#code{module = Module, file = File, binary = Binary}) ->
+            code:is_loaded(Module) =:= false andalso
+                beamtalk_repl_loader_support:load_module_binary(Module, File, Binary)
+        end,
+        [Row || #code{kind = native} = Row <- rows(BuildDir)]
+    ).
+
+-spec build(file:filename()) -> ok | {error, #beamtalk_error{}}.
+build(ProjectPath) ->
+    case beamtalk_compiler_port:cli_binary() of
+        error ->
+            {error,
+                build_error(
+                    ProjectPath,
+                    <<"the `beamtalk` command was not found">>,
+                    <<"Run `beamtalk build` in the project directory, then sync again">>
+                )};
+        {ok, Cli} ->
+            ?LOG_INFO("A dependency of ~ts changed; building", [ProjectPath], #{
+                domain => [beamtalk, runtime]
+            }),
+            case beamtalk_workspace_dependency_build:run(Cli, ProjectPath) of
+                ok ->
+                    ok;
+                {error, Output} ->
+                    {error,
+                        build_error(
+                            ProjectPath,
+                            Output,
+                            <<
+                                "Fix it and sync again. If it needs your terminal's settings (an SSH "
+                                "agent), run `beamtalk deps build` in the project directory first"
+                            >>
+                        )}
+            end
+    end.
+
+-spec build_error(file:filename(), binary(), binary()) -> #beamtalk_error{}.
+build_error(ProjectPath, Reason, Hint) ->
+    beamtalk_repl_errors:make(
+        dependency_build_failed,
+        'Workspace',
+        iolist_to_binary([
+            "The changed dependencies of ",
+            beamtalk_native_text:from_native(filename:dirname(build_dir(ProjectPath))),
+            " could not be built, so nothing was loaded and the previous code goes on: ",
+            Reason
+        ]),
+        Hint
+    ).
+
+%%% ============================================================================
+%%% Loading
+%%% ============================================================================
+
+-doc """
+Load the dependency code of the project at `ProjectPath` that differs from what
+this node has loaded, and remove the classes and `native/` modules that no
+dependency has any more. `State` is the answer of `build_if_changed/1`.
+
+Answers the names of the dependencies that changed, the modules that could not be
+loaded when they were first tried, and warnings. An `{error, _}` means that all of
+the previous code goes on.
+""".
+-spec load_changed(
+    file:filename(),
+    beamtalk_compiler:dependency_state(),
+    beamtalk_repl_loader_support:load_wait()
+) ->
+    {ok, loaded()}
+    | {error, #beamtalk_error{}}.
+load_changed(ProjectPath, #{dependencies := Dependencies, packages := Names}, LoadWait) ->
+    BuildDir = build_dir(ProjectPath),
+    case has_table() andalso ets:member(?TABLE, BuildDir) of
+        false ->
+            %% Nothing of this project is loaded yet, so there is nothing to replace.
+            Errors = beamtalk_workspace_bootstrap:activate_dependency_modules(ProjectPath),
+            {ok, #{reloaded => [], recompile => false, errors => Errors, warnings => []}};
+        true ->
+            ok = add_code_paths(BuildDir, Dependencies),
+            Changed = changed_packages(BuildDir),
+            maybe
+                {ok, Prepared} ?= prepare_packages(Changed, LoadWait),
+                {ok, Started} ?= start_added_packages(Names),
+                case load_changed_code(BuildDir, Dependencies, {Changed, Prepared}, LoadWait) of
+                    {ok, _} = Loaded ->
+                        Loaded;
+                    {error, _} = Failed ->
+                        ok = stop_packages(Started),
+                        Failed
+                end
+            else
+                {error, _} = Error ->
+                    ok = load_previous_natives(BuildDir),
+                    Error
+            end
+    end.
+
+-spec load_changed_code(
+    file:filename(),
+    [dependency()],
+    {[#code{}], prepared()},
+    beamtalk_repl_loader_support:load_wait()
+) ->
+    {ok, loaded()}
+    | {error, #beamtalk_error{}}.
+load_changed_code(BuildDir, Dependencies, {Packages, Prepared}, LoadWait) ->
+    New = changed_files(BuildDir, Dependencies),
+    New =/= [] andalso load_previous_natives(BuildDir),
+    Pending = project_pending(BuildDir),
+    Edits = live_edits(New),
+    maybe
+        ok ?= install_all(New, LoadWait, []),
+        %% Before the table or the node has the new code for good: this process can be
+        %% stopped at any point, and the project's files must be compiled then too.
+        true = ets:insert(?TABLE, {project_pending, {project_pending, BuildDir}}),
+        ok ?= load_packages(Packages, Prepared, New, LoadWait),
+        Gone = [
+            Row
+         || #code{file = File} = Row <- rows(BuildDir), not filelib:is_regular(File)
+        ],
+        lists:foreach(fun({Code, _Previous}) -> loaded(Code) end, New),
+        {Removed, Warnings} = remove_all(Gone),
+        Changed = lists:usort([D || {#code{dependency = D}, _} <- New] ++ owners(Removed)),
+        Reloaded =
+            %% In build order; one that is no longer a dependency comes after them.
+            [N || #{name := N} <- Dependencies, lists:member(N, Changed)] ++
+                (Changed -- [N || #{name := N} <- Dependencies]) ++
+                lists:usort([N || #code{dependency = N} <- Packages]),
+        Reloaded =:= [] andalso not Pending andalso project_loaded(BuildDir),
+        ok = refresh_metadata(BuildDir, Changed),
+        Errors = [
+            {Module, Reason}
+         || #code{module = Module, error = Reason} <- rows(BuildDir), Reason =/= undefined
+        ],
+        {ok, #{
+            reloaded => Reloaded,
+            recompile => project_pending(BuildDir),
+            errors => Errors,
+            warnings => retire(Edits) ++ Warnings
+        }}
+    else
+        {error, _} = Error ->
+            Pending orelse project_loaded(BuildDir),
+            ok = bring_back(Edits),
+            Error
+    end.
+
+%% The live edits of these files' classes and protocols: which other module than one of
+%% a dependency defines each name. An edit of a dependency's protocol, or a definition
+%% of a class of the same name, is loaded beside the dependency's module.
+-spec live_edits([{#code{}, #code{} | undefined}]) -> [{atom(), module()}].
+live_edits(New) ->
+    Names =
+        beamtalk_protocol_registry:all_protocol_names() ++
+            [
+                % elp:fixme W0023 the class module's own attribute has the atom
+                list_to_atom(Name)
+             || {#code{kind = class, binary = Binary}, _} <- New,
+                #{name := Name} <- classes_of(Binary)
+            ],
+    [
+        {Name, Module}
+     || Name <- lists:usort(Names),
+        Module <- defining_module(Name),
+        not ets:member(?TABLE, Module)
+    ].
+
+%% A protocol also has a class, which keeps its module when the protocol is edited.
+-spec defining_module(atom()) -> [module()].
+defining_module(Name) ->
+    case beamtalk_protocol_registry:protocol_info(Name) of
+        #{module := Module} ->
+            [Module];
+        _ ->
+            case beamtalk_repl_loader_changelog_entries:class_module(atom_to_binary(Name)) of
+                {ok, Module} when is_atom(Module), Module =/= undefined -> [Module];
+                _ -> []
+            end
+    end.
+
+%% Those of `Edits` that a load has replaced.
+-spec replaced([{atom(), module()}]) -> [{atom(), module()}].
+replaced(Edits) ->
+    [Edit || {Name, Module} = Edit <- Edits, defining_module(Name) =/= [Module]].
+
+%% After a load that was undone: the edits' modules are still loaded.
+-spec bring_back([{atom(), module()}]) -> ok.
+bring_back(Edits) ->
+    lists:foreach(
+        fun({_Name, Module}) ->
+            %% It logs a failure; the sync's own error is what the user gets.
+            _ = beamtalk_module_activation:activate_module(Module, #{})
+        end,
+        replaced(Edits)
+    ).
+
+%% The edits a new version replaced are no pending changes any more. Answers a warning
+%% for each class or protocol, with the files that hold the text of its edits.
+-spec retire([{atom(), module()}]) -> [binary()].
+retire(Edits) ->
+    Active = beamtalk_workspace_changelog:active_entries(),
+    [
+        begin
+            Class = atom_to_binary(Name),
+            Entries = [E || E <- Active, beamtalk_workspace_changelog:entry_class(E) =:= Class],
+            Seqs = [beamtalk_workspace_changelog:entry_seq(E) || E <- Entries],
+            case beamtalk_workspace_changelog:retire_entries(Seqs) of
+                ok ->
+                    ok;
+                {error, Reason} ->
+                    ?LOG_WARNING(
+                        "Replaced edits of ~ts still count as changes: ~tp",
+                        [Class, Reason],
+                        #{domain => [beamtalk, runtime]}
+                    )
+            end,
+            replaced_warning(Class, Entries)
+        end
+     || {Name, _Module} <- replaced(Edits)
+    ].
+
+-spec replaced_warning(binary(), [beamtalk_workspace_changelog:entry()]) -> binary().
+replaced_warning(Class, []) ->
+    %% A definition that was flushed, or came from a file.
+    <<"A new version of a dependency replaced the ", Class/binary,
+        " that was loaded in this workspace">>;
+replaced_warning(Class, Entries) ->
+    Files = [
+        beamtalk_native_text:from_native(File)
+     || E <- Entries, {ok, File} <- [beamtalk_workspace_changelog:source_body_path(E)]
+    ],
+    iolist_to_binary([
+        "A new version of a dependency replaced your edits of ",
+        Class,
+        " in this workspace",
+        [[". Their text is in ", lists:join(", ", Files)] || Files =/= []]
+    ]).
+
+-spec project_pending(file:filename()) -> boolean().
+project_pending(BuildDir) ->
+    ets:member(?TABLE, {project_pending, BuildDir}).
+
+-doc """
+Say that all files of the project at `ProjectPath` were compiled again, after a
+`load_changed/3` that answered `recompile => true`.
+""".
+-spec project_compiled(file:filename()) -> ok.
+project_compiled(ProjectPath) ->
+    project_loaded(build_dir(ProjectPath)).
+
+-spec project_loaded(file:filename()) -> ok.
+project_loaded(BuildDir) ->
+    true = ets:delete(?TABLE, {project_pending, BuildDir}),
+    ok.
+
+%% Once nothing can be undone any more: `Code` is what the node runs.
+-spec loaded(#code{}) -> ok.
+loaded(#code{kind = Kind, module = Module, file = File} = Code) ->
+    true = ets:insert(?TABLE, Code),
+    case Kind of
+        native ->
+            ok;
+        class ->
+            beamtalk_repl_loader_support:track_module_protocols(Module, source_path(Module, File))
+    end.
+
+%% The files whose code this node has not loaded, in load order, with the row of
+%% the code each one replaces (`undefined` for a new module).
+-spec changed_files(file:filename(), [dependency()]) -> [{#code{}, #code{} | undefined}].
+changed_files(BuildDir, Dependencies) ->
+    NativeEbin = native_ebin(BuildDir),
+    Natives = lists:flatmap(
+        fun(#{name := Name, native_modules := Modules}) ->
+            % elp:fixme W0023 intentional atom creation
+            Atoms = [binary_to_atom(M) || M <- Modules],
+            changed_in(BuildDir, NativeEbin, Name, native, Atoms)
+        end,
+        Dependencies
+    ),
+    Classes = lists:flatmap(
+        fun(#{name := Name}) ->
+            Ebin = dependency_ebin(BuildDir, Name),
+            Modules = beamtalk_module_activation:find_bt_modules_in_dir(Ebin),
+            Changed = changed_in(BuildDir, Ebin, Name, class, Modules),
+            ByModule = #{M => Entry || {#code{module = M}, _} = Entry <- Changed},
+            %% Superclasses first.
+            [
+                maps:get(M, ByModule)
+             || M <- beamtalk_module_activation:sort_modules_by_dependency(
+                    Ebin, [M || {#code{module = M}, _} <- Changed]
+                )
+            ]
+        end,
+        Dependencies
+    ),
+    Natives ++ Classes.
+
+-spec changed_in(file:filename(), file:filename(), binary(), class | native, [module()]) ->
+    [{#code{}, #code{} | undefined}].
+changed_in(BuildDir, Ebin, Name, Kind, Modules) ->
+    lists:filtermap(
+        fun(Module) ->
+            File = filename:join(Ebin, atom_to_list(Module) ++ ".beam"),
+            Previous =
+                case ets:lookup(?TABLE, Module) of
+                    [Row] -> Row;
+                    [] -> undefined
+                end,
+            changed_file(Previous, #code{
+                module = Module,
+                build_dir = BuildDir,
+                dependency = Name,
+                kind = Kind,
+                file = File,
+                stamp = stamp(File)
+            })
+        end,
+        Modules
+    ).
+
+-spec changed_file(#code{} | undefined, #code{}) -> {true, {#code{}, #code{} | undefined}} | false.
+changed_file(_Previous, #code{stamp = undefined}) ->
+    %% Not there: a module that is gone, or a directory that was never built.
+    false;
+changed_file(#code{build_dir = Other}, #code{build_dir = BuildDir}) when Other =/= BuildDir ->
+    %% Another project of this workspace brought the module; it stays.
+    false;
+changed_file(#code{stamp = Stamp} = Previous, #code{stamp = Stamp, dependency = Name}) when
+    Stamp =/= recent
+->
+    ets:insert(?TABLE, Previous#code{dependency = Name}),
+    false;
+changed_file(Previous, #code{module = Module, file = File} = Code) ->
+    {ok, Binary} = file:read_file(File),
+    {ok, {Module, Md5}} = beam_lib:md5(Binary),
+    New = Code#code{binary = Binary, md5 = Md5},
+    case Previous of
+        #code{md5 = Md5, error = undefined} ->
+            %% Written again with the same code.
+            ets:insert(?TABLE, New),
+            false;
+        undefined ->
+            case code:is_loaded(Module) of
+                false -> {true, {New, undefined}};
+                %% Loaded from elsewhere, before this project had such a module.
+                {file, _} -> false
+            end;
+        _ ->
+            {true, {New, Previous}}
+    end.
+
+%% Load every file, or on the first failure go back to the previous code.
+-spec install_all(
+    [{#code{}, #code{} | undefined}],
+    beamtalk_repl_loader_support:load_wait(),
+    [{#code{}, #code{} | undefined}]
+) -> ok | {error, #beamtalk_error{}}.
+install_all([], _LoadWait, _Installed) ->
+    ok;
+install_all([{Code, _} = Entry | Rest], LoadWait, Installed) ->
+    case install(Code, LoadWait) of
+        ok ->
+            install_all(Rest, LoadWait, [Entry | Installed]);
+        {error, Reason} ->
+            %% The failed module too: it can fail after it was loaded.
+            Lost = restore_all([Entry | Installed], LoadWait),
+            {error, load_error(Code, Reason, Lost)}
+    end.
+
+%% Undo these installs, the last one first. Answers the modules whose previous code
+%% did not come back.
+-spec restore_all(
+    [{#code{}, #code{} | undefined}], beamtalk_repl_loader_support:load_wait()
+) -> [module()].
+restore_all(Installed, LoadWait) ->
+    lists:flatmap(fun({New, Previous}) -> restore(New, Previous, LoadWait) end, Installed).
+
+-spec install(#code{}, beamtalk_repl_loader_support:load_wait()) -> ok | {error, term()}.
+install(#code{kind = native, module = Module, file = File, binary = Binary}, LoadWait) ->
+    beamtalk_repl_loader_support:with_load_wait(LoadWait, fun() ->
+        case beamtalk_repl_loader_support:load_module_binary(Module, File, Binary) of
+            {module, Module} -> ok;
+            {error, Reason} -> {error, {load_error, Reason}}
+        end
+    end);
+install(#code{kind = class, module = Module, file = File, binary = Binary}, LoadWait) ->
+    Classes = classes_of(Binary),
+    Step = #{
+        module => Module,
+        classes => Classes,
+        binary => Binary,
+        source_path => source_path(Module, File),
+        sources => []
+    },
+    %% The `.beam` is the module's file, as when it was first activated: its
+    %% classes find their source and documentation through it.
+    Opts = #{load => load_kind(Classes), load_path => File},
+    beamtalk_repl_loader_support:run_edit(
+        beamtalk_repl_loader_support:class_keys(Classes),
+        fun() ->
+            beamtalk_repl_loader_support:with_load_wait(LoadWait, fun() ->
+                beamtalk_repl_loader_recheck:prime_shape_capture(Classes),
+                case beamtalk_repl_loader_support:install_step(Step, Opts) of
+                    {ok, _Warnings} -> ok;
+                    {error, _} = Error -> Error
+                end
+            end)
+        end,
+        fun(Refusal) -> {error, Refusal} end
+    ).
+
+%% A module without a class defines a protocol or a type alias.
+-spec load_kind([map()]) -> class | scoped.
+load_kind([]) -> scoped;
+load_kind([_ | _]) -> class.
+
+%% Undo one install. Answers the module if its previous code did not come back.
+-spec restore(#code{}, #code{} | undefined, beamtalk_repl_loader_support:load_wait()) ->
+    [module()].
+restore(#code{module = Module, md5 = New} = Code, Previous, LoadWait) ->
+    case {loaded_md5(Module), Previous} of
+        {Live, _} when Live =/= New ->
+            %% The load failed before it replaced anything.
+            [];
+        {_, #code{binary = Binary} = Row} when is_binary(Binary) ->
+            case install(Row, LoadWait) of
+                ok ->
+                    [];
+                {error, Reason} ->
+                    ?LOG_ERROR(
+                        "Previous code of dependency module ~p not restored: ~tp",
+                        [Module, Reason],
+                        #{domain => [beamtalk, runtime]}
+                    ),
+                    [Module]
+            end;
+        {_, undefined} ->
+            {Removed, _Warnings} = remove_all([Code]),
+            [Module || Removed =:= []];
+        _ ->
+            [Module]
+    end.
+
+-spec load_error(#code{}, term(), [module()]) -> #beamtalk_error{}.
+load_error(#code{module = Module, dependency = Name}, Reason, Lost) ->
+    #beamtalk_error{message = Message} = beamtalk_repl_errors:ensure_structured_error(Reason),
+    #{message := Text} = beamtalk_repl_errors:normalize_diagnostic(#{message => Message}),
+    {Outcome, Hint} =
+        case Lost of
+            [] ->
+                {<<"Nothing was loaded and the previous code goes on">>,
+                    <<"Fix the dependency and sync again">>};
+            _ ->
+                {not_restored(Lost), <<"Restart the workspace">>}
+        end,
+    beamtalk_repl_errors:make(
+        dependency_load_failed,
+        'Workspace',
+        iolist_to_binary([
+            "Dependency '",
+            Name,
+            "' could not be loaded (module ",
+            atom_to_binary(Module),
+            "): ",
+            Text,
+            ". ",
+            Outcome
+        ]),
+        Hint
+    ).
+
+-spec not_restored([module(), ...]) -> binary().
+not_restored(Lost) ->
+    iolist_to_binary([
+        "The previous code of ",
+        lists:join(", ", [atom_to_binary(M) || M <- lists:usort(Lost)]),
+        " could not be restored"
+    ]).
+
+%%% ============================================================================
+%%% Modules that are gone
+%%% ============================================================================
+
+%% Remove modules no dependency has any more, as for a deleted file of the project
+%% itself. Answers those removed and a warning for each class that refused, which the
+%% next sync tries again.
+-spec remove_all([#code{}]) -> {[#code{}], [binary()]}.
+remove_all([]) ->
+    {[], []};
+remove_all(Gone) ->
+    ModToClass = beamtalk_workspace_module_removal:module_to_class_name_map(),
+    Results = [{Row, remove(Row, ModToClass)} || Row <- Gone],
+    {
+        [Row || {Row, ok} <- Results],
+        [
+            refusal_warning(Class, Name, Reason)
+         || {#code{dependency = Name}, {refused, Class, Reason}} <- Results
+        ]
+    }.
+
+-spec remove(#code{}, #{atom() => binary()}) -> ok | {refused, binary(), #beamtalk_error{}}.
+remove(#code{module = Module, kind = Kind}, ModToClass) ->
+    Result =
+        case Kind of
+            native -> beamtalk_workspace_module_removal:remove_native(Module);
+            class -> beamtalk_workspace_module_removal:remove_class(Module, ModToClass)
+        end,
+    case Result of
+        ok ->
+            true = ets:delete(?TABLE, Module),
+            ok;
+        {refused, _, _} ->
+            Result
+    end.
+
+-spec refusal_warning(binary(), binary() | undefined, #beamtalk_error{}) -> binary().
+refusal_warning(Class, Name, #beamtalk_error{message = Message}) ->
+    #{message := Text} = beamtalk_repl_errors:normalize_diagnostic(#{message => Message}),
+    iolist_to_binary([
+        "Class ", Class, " is no longer part of dependency '", Name, "' but stays loaded: ", Text
+    ]).
+
+%% The dependencies `Rows` belonged to. A `native/` module that went before any sync
+%% had asked whose it is has none.
+-spec owners([#code{}]) -> [binary()].
+owners(Rows) ->
+    [Name || #code{dependency = Name} <- Rows, is_binary(Name)].
+
+%%% ============================================================================
+%%% rebar3 packages
+%%% ============================================================================
+
+%% The loaded modules of rebar3 packages whose code on disk is another. A module is
+%% compared once; after that its file's stamp tells.
+-spec changed_packages(file:filename()) -> [#code{}].
+changed_packages(BuildDir) ->
+    lists:flatmap(
+        fun({Module, Ebin}) -> changed_package_module(BuildDir, Module, Ebin) end,
+        lists:sort(loaded_package_modules(BuildDir))
+    ).
+
+-spec changed_package_module(file:filename(), module(), file:filename()) -> [#code{}].
+changed_package_module(BuildDir, Module, Ebin) ->
+    File = filename:join(Ebin, atom_to_list(Module) ++ ".beam"),
+    case {stamp(File), ets:lookup(?TABLE, Module)} of
+        {undefined, _} ->
+            %% The new version has no such module; it is never called from there.
+            [];
+        {Stamp, [#code{stamp = Stamp}]} when Stamp =/= recent ->
+            [];
+        {Stamp, _} ->
+            {ok, Binary} = file:read_file(File),
+            {ok, {Module, Md5}} = beam_lib:md5(Binary),
+            Code = #code{
+                module = Module,
+                build_dir = BuildDir,
+                dependency = package_name(Ebin),
+                kind = package,
+                file = File,
+                stamp = Stamp,
+                md5 = Md5
+            },
+            case loaded_md5(Module) of
+                Md5 ->
+                    true = ets:insert(?TABLE, Code),
+                    [];
+                _ ->
+                    [Code#code{binary = Binary}]
+            end
+    end.
+
+%% Everything that can refuse these modules, before anything is loaded or purged: a
+%% process that still runs the code before the current one (which the next load would
+%% end), or a module that cannot be loaded together with others.
+-spec prepare_packages([#code{}], beamtalk_repl_loader_support:load_wait()) ->
+    {ok, prepared()} | {error, #beamtalk_error{}}.
+prepare_packages([], _LoadWait) ->
+    {ok, none};
+prepare_packages(Packages, LoadWait) ->
+    Unused = beamtalk_repl_loader_support:with_load_wait(LoadWait, fun() ->
+        beamtalk_repl_loader_support:await_old_code_unused([M || #code{module = M} <- Packages])
+    end),
+    case Unused of
+        ok ->
+            case
+                code:prepare_loading([
+                    {M, F, B}
+                 || #code{module = M, file = F, binary = B} <- Packages
+                ])
+            of
+                {ok, Prepared} ->
+                    {ok, Prepared};
+                {error, Reasons} ->
+                    {error,
+                        package_error(
+                            Packages, [{M, reason_text(R)} || {M, R} <- Reasons], ?RESTART_HINT
+                        )}
+            end;
+        {in_use, Holders} ->
+            {error,
+                package_error(
+                    Packages,
+                    [
+                        {M, ["its code from before the last load is still run by ", Text]}
+                     || {M, Text} <- Holders
+                    ],
+                    <<"Sync again when it has finished, or restart the workspace">>
+                )}
+    end.
+
+%% Start the applications of packages that were added since the workspace started,
+%% which started those it had then. They are not used yet, so this comes before the
+%% code that will. One that was stopped stays stopped: it is still loaded. Answers the
+%% applications it started, the last one first.
+-spec start_added_packages([binary()]) -> {ok, [atom()]} | {error, #beamtalk_error{}}.
+start_added_packages(Names) ->
+    % elp:fixme W0023 intentional atom creation
+    Added = [App || App <- [binary_to_atom(N) || N <- Names], is_added(App)],
+    start_packages(Added, []).
+
+-spec is_added(atom()) -> boolean().
+is_added(App) ->
+    application:get_key(App, vsn) =:= undefined.
+
+%% After a sync that failed, so that the next one starts them again.
+-spec stop_packages([atom()]) -> ok.
+stop_packages(Started) ->
+    lists:foreach(
+        fun(App) ->
+            _ = application:stop(App),
+            _ = application:unload(App)
+        end,
+        Started
+    ).
+
+-spec start_packages([atom()], [atom()]) -> {ok, [atom()]} | {error, #beamtalk_error{}}.
+start_packages([], Started) ->
+    {ok, Started};
+start_packages([App | Rest], Started) ->
+    case application:ensure_all_started(App) of
+        {ok, New} ->
+            start_packages(Rest, lists:reverse(New) ++ Started);
+        {error, Reason} ->
+            ok = stop_packages(Started),
+            _ = application:unload(App),
+            {error,
+                load_failed(
+                    [
+                        "The new native package ",
+                        atom_to_binary(App),
+                        " could not be started",
+                        ?NOTHING_LOADED,
+                        beamtalk_error:format_text("~tp", [Reason])
+                    ],
+                    <<
+                        "Fix its configuration, or restart the workspace: "
+                        "it may need the new version of a package that is in use"
+                    >>
+                )}
+    end.
+
+%% Load all changed modules of rebar3 packages in one step, or none. Last of a sync's
+%% dependency code, so there is never a need to go back to their previous code; if
+%% they do not load, `Installed` is undone.
+-spec load_packages(
+    [#code{}],
+    prepared(),
+    [{#code{}, #code{} | undefined}],
+    beamtalk_repl_loader_support:load_wait()
+) -> ok | {error, #beamtalk_error{}}.
+load_packages([], none, _Installed, _LoadWait) ->
+    ok;
+load_packages(Packages, Prepared, Installed, LoadWait) ->
+    %% Free since `prepare_packages/2`: syncs run one at a time.
+    _ = [code:soft_purge(M) || #code{module = M} <- Packages],
+    case code:finish_loading(Prepared) of
+        ok ->
+            beamtalk_repl_loader_support:with_load_wait(LoadWait, fun() ->
+                lists:foreach(
+                    fun(#code{module = Module} = Code) ->
+                        ok = beamtalk_repl_loader_support:note_loaded(Module),
+                        true = ets:insert(?TABLE, Code#code{binary = undefined})
+                    end,
+                    Packages
+                )
+            end);
+        {error, Reasons} ->
+            Lost = restore_all(lists:reverse(Installed), LoadWait),
+            Refused = [{M, reason_text(R)} || {M, R} <- Reasons],
+            {error, package_error(Packages, Refused, Lost, ?RESTART_HINT)}
+    end.
+
+-spec reason_text(term()) -> binary().
+reason_text(on_load_not_allowed) ->
+    <<"it runs code of its own when it is loaded, as a module with native C code does">>;
+reason_text(Reason) ->
+    beamtalk_error:format_text("~tp", [Reason]).
+
+%% The loaded modules of this project's rebar3 packages, with their `ebin`.
+-spec loaded_package_modules(file:filename()) -> [{module(), file:filename()}].
+loaded_package_modules(BuildDir) ->
+    Lib = filename:join([BuildDir, "dev", "native", "default", "lib"]) ++ "/",
+    [
+        {Module, filename:dirname(filename:join([File]))}
+     || {Module, File} <- code:all_loaded(),
+        is_list(File),
+        lists:prefix(Lib, filename:join([File]))
+    ].
+
+-spec package_name(file:filename()) -> binary().
+package_name(Ebin) ->
+    beamtalk_native_text:from_native(filename:basename(filename:dirname(Ebin))).
+
+-spec package_error([#code{}], [{module(), iodata()}], binary()) -> #beamtalk_error{}.
+package_error(Packages, Refused, Hint) ->
+    package_error(Packages, Refused, [], Hint).
+
+%% `Lost` are the modules of other dependency code that could not be restored.
+-spec package_error([#code{}], [{module(), iodata()}], [module()], binary()) ->
+    #beamtalk_error{}.
+package_error(Packages, Refused, Lost, Hint) ->
+    Names = #{M => Name || #code{module = M, dependency = Name} <- Packages},
+    load_failed(
+        [
+            "A changed native package could not be loaded",
+            case Lost of
+                [] -> ?NOTHING_LOADED;
+                _ -> ": "
+            end,
+            lists:join("; ", [
+                [maps:get(M, Names), " (module ", atom_to_binary(M), "): ", Reason]
+             || {M, Reason} <- Refused
+            ]),
+            [[". ", not_restored(Lost)] || Lost =/= []]
+        ],
+        Hint
+    ).
+
+-spec load_failed(iodata(), binary()) -> #beamtalk_error{}.
+load_failed(Message, Hint) ->
+    beamtalk_repl_errors:make(
+        dependency_load_failed, 'Workspace', iolist_to_binary(Message), Hint
+    ).
+
+%%% ============================================================================
+%%% The record of loaded code
+%%% ============================================================================
+
+-doc """
+Record the dependency code of the project at `ProjectPath` that was just activated
+(`beamtalk_workspace_bootstrap:activate_dependency_modules/1`), with `Errors` the
+modules that could not be. Without a workspace nothing is recorded: a table made here
+would belong to the calling process and outlive the project (BT-6888).
+""".
+-spec record_activated(file:filename(), [{atom(), term()}]) -> ok.
+record_activated(ProjectPath, Errors) ->
+    case has_table() of
+        true -> record_activated(ProjectPath, build_dir(ProjectPath), Errors);
+        false -> ok
+    end.
+
+-spec record_activated(file:filename(), file:filename(), [{atom(), term()}]) -> ok.
+record_activated(ProjectPath, BuildDir, Errors) ->
+    lists:foreach(
+        fun(#{name := Name}) ->
+            Ebin = dependency_ebin(BuildDir, Name),
+            lists:foreach(
+                fun(Module) -> record_module(BuildDir, Ebin, Name, class, Module, Errors) end,
+                beamtalk_module_activation:find_bt_modules_in_dir(Ebin)
+            )
+        end,
+        built_dependencies(ProjectPath)
+    ),
+    %% One directory for the dependencies' `native/` modules and the project's own,
+    %% which the project sync compiles itself.
+    Own = [
+        filename:basename(File, ".erl")
+     || File <- beamtalk_workspace_project_files:find_erl_files(
+            filename:join(filename:dirname(BuildDir), "native"), true
+        )
+    ],
+    Ebin = native_ebin(BuildDir),
+    lists:foreach(
+        fun(Module) -> record_module(BuildDir, Ebin, undefined, native, Module, []) end,
+        [M || M <- beam_modules(Ebin), not lists:member(atom_to_list(M), Own)]
+    ),
+    %% From here on, a sync loads what changed.
+    true = ets:insert(?TABLE, {activated, BuildDir}),
+    ok.
+
+-spec record_module(
+    file:filename(), file:filename(), binary() | undefined, class | native, module(), [
+        {atom(), term()}
+    ]
+) -> ok.
+record_module(BuildDir, Ebin, Name, Kind, Module, Errors) ->
+    File = filename:join(Ebin, atom_to_list(Module) ++ ".beam"),
+    %% The stamp first: a file replaced after it counts as changed.
+    Code = #code{
+        module = Module,
+        build_dir = BuildDir,
+        dependency = Name,
+        kind = Kind,
+        file = File,
+        stamp = stamp(File)
+    },
+    case {ets:lookup(?TABLE, Module), lists:keyfind(Module, 1, Errors), code:is_loaded(Module)} of
+        {[_], _, _} ->
+            %% Another project of this workspace brought the module.
+            ok;
+        {[], {Module, Reason}, _} ->
+            true = ets:insert(?TABLE, Code#code{error = Reason}),
+            ok;
+        {[], false, false} when Kind =:= class ->
+            ok;
+        {[], false, Loaded} ->
+            SameFile =
+                case Loaded of
+                    false -> true;
+                    {file, Path} when is_list(Path) -> filename:join([Path]) =:= File;
+                    {file, _} -> false
+                end,
+            case SameFile andalso file:read_file(File) of
+                {ok, Binary} ->
+                    {ok, {Module, Md5}} = beam_lib:md5(Binary),
+                    true = ets:insert(?TABLE, Code#code{binary = Binary, md5 = Md5}),
+                    ok;
+                _ ->
+                    ok
+            end
+    end.
+
+%% The rows of a project's dependencies, without its rebar3 packages.
+-spec rows(file:filename()) -> [#code{}].
+rows(BuildDir) ->
+    case has_table() of
+        false ->
+            [];
+        true ->
+            [
+                Row
+             || #code{build_dir = Dir, kind = Kind} = Row <- ets:tab2list(?TABLE),
+                Dir =:= BuildDir,
+                Kind =/= package
+            ]
+    end.
+
+%%% ============================================================================
+%%% Files
+%%% ============================================================================
+
+%% The project's `_build`, in one spelling whether the path ends in `/.` or not.
+-spec build_dir(file:filename()) -> file:filename().
+build_dir(ProjectPath) ->
+    filename:join([filename:absname(ProjectPath), "_build"]).
+
+-spec native_ebin(file:filename()) -> file:filename().
+native_ebin(BuildDir) ->
+    filename:join([BuildDir, "dev", "native", "ebin"]).
+
+-spec dependency_ebin(file:filename(), binary()) -> file:filename().
+dependency_ebin(BuildDir, Name) ->
+    filename:join([BuildDir, "deps", beamtalk_native_text:to_native(Name), "ebin"]).
+
+-spec beam_modules(file:filename()) -> [module()].
+beam_modules(Ebin) ->
+    [
+        % elp:fixme W0023 intentional atom creation
+        list_to_atom(filename:basename(File, ".beam"))
+     || File <- filelib:wildcard(filename:join(Ebin, "*.beam"))
+    ].
+
+%% What changes when a file is written or replaced. The times are whole seconds, and
+%% a new file can get the inode of the one before it.
+-spec stamp(file:filename()) -> stamp() | undefined.
+stamp(File) ->
+    Now = os:system_time(second),
+    case file:read_file_info(File, [raw, {time, posix}]) of
+        {ok, #file_info{type = regular, ctime = C}} when C >= Now - 1 ->
+            recent;
+        {ok, #file_info{type = regular, size = Size, mtime = M, ctime = C, inode = I}} ->
+            {Size, M, C, I};
+        _ ->
+            undefined
+    end.
+
+-spec loaded_md5(module()) -> binary() | undefined.
+loaded_md5(Module) ->
+    try
+        erlang:get_module_info(Module, md5)
+    catch
+        error:badarg -> undefined
+    end.
+
+-spec classes_of(binary()) -> [#{name := string(), superclass := string()}].
+classes_of(Binary) ->
+    {ok, {_, [{attributes, Attributes}]}} = beam_lib:chunks(Binary, [attributes]),
+    [
+        #{name => atom_to_list(Name), superclass => atom_to_list(Superclass)}
+     || {Name, Superclass} <- proplists:get_value(beamtalk_class, Attributes, [])
+    ].
+
+%% The `.bt` file a class module says it is from. A new one is not loaded yet, so
+%% its attribute is read from the file, against the root the build noted beside it.
+-spec source_path(module(), file:filename()) -> file:filename() | undefined.
+source_path(Module, File) ->
+    case beamtalk_reflection:source_file_bytes_from_beam(Module, File) of
+        nil -> undefined;
+        Path -> beamtalk_native_text:to_native(Path)
+    end.
+
+%% New dependencies are not on the code path yet.
+-spec add_code_paths(file:filename(), [dependency()]) -> ok.
+add_code_paths(BuildDir, Dependencies) ->
+    Dirs =
+        [dependency_ebin(BuildDir, Name) || #{name := Name} <- Dependencies] ++
+            [native_ebin(BuildDir)] ++
+            filelib:wildcard(filename:join([BuildDir, "dev/native/default/lib/*/ebin"])),
+    ok = code:add_pathsz([Dir || Dir <- Dirs, filelib:is_dir(Dir)]).
+
+%% `Package named:` and friends read a dependency's `.app` as it was loaded.
+-spec refresh_metadata(file:filename(), [binary()]) -> ok.
+refresh_metadata(BuildDir, Changed) ->
+    lists:foreach(
+        fun(Name) ->
+            Ebin = dependency_ebin(BuildDir, Name),
+            lists:foreach(
+                fun(File) ->
+                    % elp:fixme W0023 intentional atom creation
+                    _ = application:unload(list_to_atom(filename:basename(File, ".app")))
+                end,
+                filelib:wildcard(filename:join(Ebin, "*.app"))
+            ),
+            {ok, _} = beamtalk_module_activation:load_app_from_ebin(Ebin)
+        end,
+        Changed
+    ).

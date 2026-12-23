@@ -191,7 +191,8 @@ pub(super) fn block_holds_return(block: &Block) -> bool {
 /// parameter, a field, a call result, a collection element, ...), or a
 /// non-literal value (a local that is not a constant, a parameter, a field)
 /// passed as an argument of a keyword send, which may hand a block over to be
-/// evaluated. Binary operands are not block hand-overs. `None` when nothing
+/// evaluated. The operands of a binary operator compiled in place are not block
+/// hand-overs. `None` when nothing
 /// does.
 fn nlr_cause(protected: &Block, sources: &NlrSources) -> Option<String> {
     if block_holds_return(protected) {
@@ -224,8 +225,12 @@ fn nlr_cause(protected: &Block, sources: &NlrSources) -> Option<String> {
             }
             return Some("may return non-locally (it evaluates a block with `value`)".to_string());
         }
-        // Binary operands are not block hand-overs.
-        if matches!(selector, MessageSelector::Binary(_)) {
+        // The operands of an operator compiled in place are not block
+        // hand-overs; one that is always sent hands them over like a keyword
+        // send does (BT-6946).
+        if let MessageSelector::Binary(op) = selector
+            && !crate::state_threading_selectors::binary_is_always_sent(receiver, op)
+        {
             return None;
         }
         std::iter::once(receiver)

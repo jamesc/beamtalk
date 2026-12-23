@@ -14,6 +14,9 @@
   "find_announce_sites_in_source",
   "resolve_method_span",
   "reindent_method_source",
+  "reshape_method_source",
+  "resolve_method_insertion",
+  "parse_errors",
   "resolve_class_span",
   "categorize_methods",
   "class_state_field_defaults",
@@ -23,5 +26,6 @@
   "module_name_for_path",
   "scan_source_dependencies",
   "project_alias_declarations",
-  "check_min_beamtalk"
+  "check_min_beamtalk",
+  "dependency_state"
 ]

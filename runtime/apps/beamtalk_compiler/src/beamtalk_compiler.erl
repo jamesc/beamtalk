@@ -43,10 +43,13 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     find_announce_sites_in_source/1,
     resolve_method_span/4,
     resolve_class_span/2,
+    resolve_method_insertion/2,
+    parse_errors/1,
     categorize_methods/2,
     class_state_field_defaults/2,
     reindent_method_source/2,
     reindent_method_source/3,
+    reshape_method_source/3,
     complete_method_source/2,
     find_selector_send_spans/3,
     find_class_reference_spans/2,
@@ -55,8 +58,19 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     module_name_for_path/3,
     scan_source_dependencies/1,
     project_alias_declarations/1,
-    check_min_beamtalk/1
+    check_min_beamtalk/1,
+    dependency_state/1
 ]).
+
+-export_type([dependency_state/0]).
+
+-doc "The dependencies of a project in build order, and whether `_build/` is current.".
+-type dependency_state() :: #{
+    current := boolean(),
+    dependencies := [#{name := binary(), native_modules := [binary()]}],
+    %% The rebar3 packages of the lockfile.
+    packages := [binary()]
+}.
 
 -doc """
 Compile a REPL expression.
@@ -637,6 +651,15 @@ check_min_beamtalk(ProjectRoot) ->
     beamtalk_compiler_server:check_min_beamtalk(ProjectRoot).
 
 -doc """
+Whether the compiled dependencies of the project at `ProjectRoot` were built from
+what is on disk now, and which they are, in build order (BT-6888) — see
+`beamtalk_compiler_port:dependency_state/2'.
+""".
+-spec dependency_state(binary()) -> {ok, dependency_state()} | {error, atom(), binary()}.
+dependency_state(ProjectRoot) ->
+    beamtalk_compiler_server:dependency_state(ProjectRoot).
+
+-doc """
 Field-level default-value presence for `ClassName''s `state:'/`field:'
 declarations in `Source' (ADR 0082 extension).
 
@@ -690,6 +713,31 @@ fmt' wrote the file at, so `source_ref == disk[span]' holds at any width.
     {ok, binary()} | {error, atom(), binary()}.
 reindent_method_source(Source, BaseIndent, SourceFile) ->
     beamtalk_compiler_server:reindent_method_source(Source, BaseIndent, SourceFile).
+
+-doc """
+Lay out the method in `Source' as a drop-in for `Replaced', the text it replaces in
+`SourceFile' (BT-6940). See `beamtalk_compiler_port:reshape_method_source/4'.
+""".
+-spec reshape_method_source(binary(), binary(), binary() | undefined) ->
+    {ok, binary()} | {error, atom(), binary()}.
+reshape_method_source(Source, Replaced, SourceFile) ->
+    beamtalk_compiler_server:reshape_method_source(Source, Replaced, SourceFile).
+
+-doc """
+The byte offset in `Source' at which a new method of the class or protocol
+`ClassName' goes (BT-6940). See `beamtalk_compiler_port:resolve_method_insertion/3'.
+""".
+-spec resolve_method_insertion(binary(), atom() | binary()) ->
+    {ok, non_neg_integer()} | {error, atom(), binary()}.
+resolve_method_insertion(Source, ClassName) ->
+    beamtalk_compiler_server:resolve_method_insertion(Source, ClassName).
+
+-doc """
+The syntax errors in `Source' (BT-6940). See `beamtalk_compiler_port:parse_errors/2'.
+""".
+-spec parse_errors(binary()) -> {ok, [binary()]} | {error, atom(), binary()}.
+parse_errors(Source) ->
+    beamtalk_compiler_server:parse_errors(Source).
 
 -doc """
 The complete method definition for `Source' patching `Selector' (BT-4911).

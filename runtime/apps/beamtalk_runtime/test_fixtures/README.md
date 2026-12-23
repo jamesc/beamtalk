@@ -31,6 +31,10 @@ runtime/apps/beamtalk_runtime/test_fixtures/
 ├── secret_native_actor.bt # `native:` actor whose backing module declares a secret start argument (BT-6768)
 ├── secret_api_key.bt   # Value declaring secretFields, for logs, views and error texts (BT-6812)
 ├── secret_key_holder.bt # Actor without secrets that holds and fails on a SecretApiKey (BT-6812)
+├── hibernating_actor.bt # Actor with `class hibernateAfter`, for every start path (BT-6858)
+├── hibernating_native_actor.bt # `native:` actor whose backing module takes the option (BT-6858)
+├── hibernating_native_refused.bt # `native:` actor whose backing module does not (BT-6858)
+├── hibernating_native_heir.bt # The same, but it only inherits the option (BT-6858)
 └── README.md           # This file
 ```
 

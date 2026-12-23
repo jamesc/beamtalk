@@ -8,7 +8,7 @@ just bench-boot 5          # 5 runs
 BOOT_BENCH_LOAD=examples/conduit/_build/dev/ebin:examples/conduit/_build/deps/catalina/ebin just bench-boot
 ```
 
-Each run prints `start_ms` (wall time of `application:ensure_all_started(beamtalk_runtime)`, which registers every stdlib class), `classes`, `processes`, `init_sum_ms` (time inside the per-class `beamtalk_object_class:init/1`, `-1` once that process is gone), `load_ms` and `loaded_modules` (activating the `bt@*.beam` modules in `BOOT_BENCH_LOAD` with `beamtalk_module_activation:activate_modules/2`, as a release and an escript do). The last line gives the medians.
+Each run prints `start_ms` (wall time of `application:ensure_all_started(beamtalk_runtime)`, which registers every stdlib class), `classes`, `processes`, `registrar_ms` (the part of `start_ms` that `beamtalk_class_registrar` spent on requests; `-1` for a build from before it), `load_ms` and `loaded_modules` (activating the `bt@*.beam` modules in `BOOT_BENCH_LOAD` with `beamtalk_module_activation:activate_modules/2`, as a release and an escript do). The last line gives the medians.
 
 `BEAMTALK` selects the build, as for `bench-vs-elixir`.
 
@@ -45,7 +45,15 @@ What is left, from a call trace (`erlang:trace/3` with return times; one run; tr
 
 The runtime start column's code-loading rows cover all 186 modules loaded, 137 of them class and protocol modules. Loading code costs more than registering classes. It runs one module at a time, because `code:atomic_load/1` refuses a module that has an `on_load`.
 
-The cross-reference index costs Conduit more because its `senders` and `references` tables are `bag`s keyed by selector and class name. An insert compares the row with every row under the same key, and `Integer` alone has 1,403. Replaying the rows of the stdlib and Conduit into fresh tables (best of 5) takes 67 ms with `bag`, and 15 ms with `duplicate_bag` when each class's rows are made unique first.
+The cross-reference index cost Conduit more because its `senders` and `references` tables were `bag`s keyed by selector and class name. An insert compared the row with every row under the same key, and `Integer` alone has 1,403. They are now `duplicate_bag`s, and the writer drops a class's repeated rows (BT-6922). Best / median, with the two builds alternating on the same machine:
+
+| | `bag` | `duplicate_bag` |
+|---|--:|--:|
+| Runtime start (15 boots) | 268 / 369 ms | 273 / 330 ms |
+| Activate Conduit and its dependencies (15 boots) | 490 / 593 ms | 371 / 471 ms |
+| Index every class of the stdlib and Conduit (5 runs) | 91 / 99 ms | 22 / 24 ms |
+
+The profile above was taken before this change.
 
 ### What a batch could save
 
@@ -65,7 +73,7 @@ Main at `ad7388a88`, `dist/` build, OTP 28, Apple Silicon, 5 runs each:
 | Measure | Median |
 |---|--:|
 | `start_ms` (136 stdlib classes, 217 processes) | 190 ms |
-| `init_sum_ms` (136 class-process inits) | 24 ms |
+| time in the 136 class-process inits (ADR 0167 §1 replaced them by the registrar) | 24 ms |
 | `load_ms`, Conduit and its five dependencies (132 class modules), loading each module only | 279 ms |
 
 The class-process inits are about 13% of boot: most of the start time is elsewhere, as the profile above shows. `load_ms` here loaded each module without activating it, so it is not comparable with later runs: it missed the second registration.

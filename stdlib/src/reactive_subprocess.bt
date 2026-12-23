@@ -42,6 +42,12 @@
 ///   notify: delegate
 /// ```
 ///
+/// ## Options of `spawnWith:`
+///
+/// `spawnWith:` takes a Dictionary with the Symbol keys `executable` and
+/// `notify` (both required), `args`, `env` or `cleanEnv`, and `dir`. Any other
+/// key is an `argument_error`.
+///
 /// A program that cannot be started is an error `Result` naming it and the
 /// reason, as for `Subprocess`, which also says how the program is looked up.
 ///

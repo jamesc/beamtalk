@@ -330,6 +330,98 @@ pub fn fixture_project() -> TempDir {
     dir
 }
 
+/// Add a `LogMain` class whose entries write to `Logger` and to stdout
+/// (BT-6934), and a `Vault` actor that crashes while it holds a secret.
+#[allow(dead_code)]
+pub fn add_log_main_class(root: &Path) {
+    std::fs::write(
+        root.join("src/LogMain.bt"),
+        "// Copyright 2026 James Casey\n\
+         // SPDX-License-Identifier: Apache-2.0\n\
+         \n\
+         Object subclass: LogMain\n\
+         \n\
+         \x20\x20class go -> Nil =>\n\
+         \x20\x20\x20\x20Logger warning: \"a wärning\"\n\
+         \x20\x20\x20\x20Logger error: \"an error\"\n\
+         \x20\x20\x20\x20Logger info: \"an info\"\n\
+         \x20\x20\x20\x20Console printLine: \"done\"\n\
+         \n\
+         \x20\x20class goAtInfo -> Nil =>\n\
+         \x20\x20\x20\x20Logger logLevel: #info\n\
+         \x20\x20\x20\x20self go\n\
+         \n\
+         \x20\x20class goTraced -> Nil =>\n\
+         \x20\x20\x20\x20Logger debug: \"before\"\n\
+         \x20\x20\x20\x20Logger enableDebug: LogMain\n\
+         \x20\x20\x20\x20Logger debug: \"a trace\"\n\
+         \x20\x20\x20\x20Logger disableDebug: LogMain\n\
+         \x20\x20\x20\x20Logger debug: \"after\"\n\
+         \x20\x20\x20\x20Transcript showCr: \"done\"\n\
+         \n\
+         \x20\x20class goAfterALine -> Nil =>\n\
+         \x20\x20\x20\x20Console readLine\n\
+         \x20\x20\x20\x201 to: 20 do: [:_i | self go]\n\
+         \x20\x20\x20\x20Program exit: 3\n\
+         \n\
+         \x20\x20class crash -> Nil =>\n\
+         \x20\x20\x20\x20Vault spawn boom!\n\
+         \x20\x20\x20\x20Console readLine\n\
+         \x20\x20\x20\x20nil\n",
+    )
+    .expect("write src/LogMain.bt");
+    std::fs::write(
+        root.join("src/Vault.bt"),
+        "// Copyright 2026 James Casey\n\
+         // SPDX-License-Identifier: Apache-2.0\n\
+         \n\
+         Actor subclass: Vault\n\
+         \n\
+         \x20\x20state: pin = \"hunter2\"\n\
+         \n\
+         \x20\x20class secretState -> List(Symbol) => #(#pin)\n\
+         \n\
+         \x20\x20boom => self error: \"vault broke\"\n",
+    )
+    .expect("write src/Vault.bt");
+}
+
+/// Assert what one `LogMain go` shows: its warning and error on stderr, no
+/// info there, no warning of the runtime's own, and only `done` on stdout.
+#[allow(dead_code)]
+pub fn assert_log_main_output(output: &std::process::Output) {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let shown = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(output.status.success(), "{shown}");
+    assert_eq!(stdout.trim_end(), "done", "{shown}");
+    let logged: Vec<&str> = stderr
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .filter(|(time, _)| time.starts_with("20") && time.contains('T'))
+        .map(|(_, event)| event)
+        .collect();
+    assert_eq!(
+        logged,
+        ["[warning] a wärning", "[error] an error"],
+        "{shown}"
+    );
+}
+
+/// Assert what one `LogMain goTraced` shows (BT-6954): on stderr the one debug
+/// event sent while `LogMain` was a debug target, and only the `Transcript`'s
+/// `done` on stdout.
+#[allow(dead_code)]
+pub fn assert_log_main_traced(output: &std::process::Output) {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let shown = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(output.status.success(), "{shown}");
+    assert_eq!(stdout.trim_end(), "done", "{shown}");
+    assert!(stderr.contains("[debug] a trace"), "{shown}");
+    assert_eq!(stderr.matches("[debug]").count(), 1, "{shown}");
+}
+
 /// Add an actor and a test that sends it three messages, for `beamtalk test
 /// --profile` (BT-6061): the profile has a `Pinger>>ping` row with 3 calls.
 #[allow(dead_code)]

@@ -228,6 +228,12 @@ pub fn project_eval_limits_fragment(project_path: &std::path::Path) -> String {
 /// (`beamtalk test` over several packages, BT-3651).
 pub const AMBIGUOUS_ROOT_PACKAGE_FRAGMENT: &str = "beamtalk_package:set_ambiguous_root_package(), ";
 
+/// The Erlang fragment that makes stderr the node's log (BT-6934), for a node
+/// that runs one program in the foreground and ends with it: `beamtalk run
+/// Class method`, `beamtalk test` and an escript. It goes first, before any
+/// application starts, so a failing start is logged too.
+pub const LOG_TO_STDERR_FRAGMENT: &str = "ok = beamtalk_logging_config:log_to_stderr(), ";
+
 /// Build the Erlang fragment that starts hex dep OTP applications.
 ///
 /// ADR 0072: When a package has `[native.dependencies]`, the corresponding
@@ -292,7 +298,7 @@ pub fn startup_prelude(port: u16, bind_addr: Option<Ipv4Addr>, log_level: &str) 
          application:set_env(beamtalk_runtime, log_level, {log_level}), \
          {{ok, _}} = application:ensure_all_started(beamtalk_workspace), \
          {{ok, Cwd}} = file:get_cwd(), \
-         ProjectPath = case os:getenv(\"BEAMTALK_WORKSPACE_PROJECT_PATH\") of false -> list_to_binary(Cwd); Pp -> list_to_binary(Pp) end, \
+         ProjectPath = beamtalk_native_text:from_native(os:getenv(\"BEAMTALK_WORKSPACE_PROJECT_PATH\", Cwd)), \
          {{ok, _}} = beamtalk_workspace_sup:start_link(#{{ \
              mode => workspace, \
              workspace_id => beamtalk_workspace_meta:new_foreground_id(), \

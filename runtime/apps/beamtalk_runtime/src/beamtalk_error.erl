@@ -33,6 +33,8 @@ See docs/internal/design-self-as-object.md Section 3.8 for error taxonomy.
     with_hint/2,
     with_details/2,
     with_start_cause/2,
+    as_config_rejection/1,
+    is_config_rejection/1,
     format/1,
     format_safe/1,
     format_safe/2,
@@ -209,6 +211,31 @@ Every way to start a process that can fail in `initialize` uses this: the genera
 with_start_cause(#beamtalk_error{details = Details} = Error, StartReason) ->
     Cause = beamtalk_exception_handler:start_cause(StartReason),
     Error#beamtalk_error{details = Details#{?BT_START_CAUSE_KEY => Cause}}.
+
+-doc """
+Mark `Error` as a `native:` actor backing's rejection of the options the caller
+passed to `spawnWith:` (BT-6933). The backing stops with it from `init/1`:
+
+```erlang
+{stop, beamtalk_error:as_config_rejection(Error)}
+```
+
+The class's `spawn`/`spawnWith:` then raises `Error` itself, as a compiled actor
+does for an unknown field. Any other stop of `init/1`, whatever error it holds, is
+a failed start and raises `instantiation_error`.
+""".
+-spec as_config_rejection(#beamtalk_error{}) -> #beamtalk_error{}.
+as_config_rejection(#beamtalk_error{details = Details} = Error) ->
+    Error#beamtalk_error{details = Details#{?BT_CONFIG_REJECTION_KEY => true}}.
+
+-doc """
+Is the `Reason` of a start's `{error, Reason}` a rejection made by
+`as_config_rejection/1`? Only the reason itself counts: an error inside a crash
+report or a larger term was raised by other code.
+""".
+-spec is_config_rejection(term()) -> boolean().
+is_config_rejection(#beamtalk_error{details = #{?BT_CONFIG_REJECTION_KEY := true}}) -> true;
+is_config_rejection(_) -> false.
 
 -doc """
 Format an error for user-facing display.
@@ -845,6 +872,25 @@ maybe_enrich_dnu_hint(#beamtalk_error{class = Class, selector = Selector} = Erro
         <<"' (to wait on an FFI future, use (Erlang beamtalk_future) await: f)">>
     ]),
     Error#beamtalk_error{hint = beamtalk_primitive:string_from_binary(Hint)};
+maybe_enrich_dnu_hint(#beamtalk_error{class = 'Binary', selector = '++'} = Error) ->
+    %% BT-6919: text read from Erlang is often a raw binary, which is not a String.
+    Error#beamtalk_error{
+        hint = beamtalk_primitive:string_from_binary(
+            <<
+                "a Binary is raw bytes, not a String; convert it first with 'asString' "
+                "(answers a Result) or 'asStringUnchecked'"
+            >>
+        )
+    };
+maybe_enrich_dnu_hint(#beamtalk_error{selector = '++'} = Error) ->
+    Error#beamtalk_error{
+        hint = beamtalk_primitive:string_from_binary(
+            <<
+                "'++' joins two Strings or two Lists; to build text from another object, "
+                "send it 'displayString' or use string interpolation (\"{x}\")"
+            >>
+        )
+    };
 maybe_enrich_dnu_hint(#beamtalk_error{class = Class, selector = Selector} = Error) when
     is_atom(Class), is_atom(Selector), Selector =/= undefined
 ->

@@ -825,7 +825,7 @@ fn release_strip_beams_removes_debug_info_but_keeps_meta_test() {
 /// Kills and reaps a spawned `bin/<name> foreground` child on drop, so a
 /// test's early `panic!`/`assert!` before its explicit `stop` sequence
 /// cannot leave a zombie process behind (`clippy::zombie_processes`).
-struct ForegroundGuard(std::process::Child);
+pub(crate) struct ForegroundGuard(std::process::Child);
 impl Drop for ForegroundGuard {
     fn drop(&mut self) {
         let _ = self.0.kill();
@@ -888,6 +888,7 @@ fn release_launcher_eval_adopts_program_exit_code_test() {
     let output_dir = project.path().join("dist");
     make_releasable(project.path());
     add_exiter_class(project.path());
+    cli_common::add_log_main_class(project.path());
     cli_common::beamtalk()
         .current_dir(project.path())
         .args(["release", "--output"])
@@ -908,6 +909,20 @@ fn release_launcher_eval_adopts_program_exit_code_test() {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
+
+    // BT-6934: the throwaway VM's log is stderr, as under `beamtalk run`.
+    let logged = isolated_launcher(&output_dir, "cli_subprocess_fixture", "l1log")
+        .args(["eval", "LogMain go"])
+        .output()
+        .expect("spawn bin/<name> eval");
+    cli_common::assert_log_main_output(&logged);
+
+    // BT-6954: and so do a debug target's events.
+    let traced = isolated_launcher(&output_dir, "cli_subprocess_fixture", "l1trace")
+        .args(["eval", "LogMain goTraced"])
+        .output()
+        .expect("spawn bin/<name> eval");
+    cli_common::assert_log_main_traced(&traced);
 }
 
 /// BT-5783: the tarball is the same release as the directory. An operator
@@ -1121,6 +1136,7 @@ fn isolated_launcher(release_dir: &std::path::Path, name: &str, tag: &str) -> Co
 fn build_release_fixture(project: &std::path::Path, output_dir: &std::path::Path) {
     make_releasable(project);
     add_smoke_class(project);
+    cli_common::add_log_main_class(project);
     cli_common::beamtalk()
         .current_dir(project)
         .args(["release", "--output"])
@@ -1156,7 +1172,7 @@ fn spawn_foreground_and_wait_for_ping(
 /// [`spawn_foreground_and_wait_for_ping`] with `env` added to the
 /// `foreground` and every `ping` (the `RELEASE_DISTRIBUTION=tls` settings,
 /// BT-5233).
-fn spawn_foreground_and_wait_for_ping_with_env(
+pub(crate) fn spawn_foreground_and_wait_for_ping_with_env(
     output_dir: &std::path::Path,
     name: &str,
     node: &str,
@@ -1307,7 +1323,7 @@ fn spawn_foreground_and_wait_for_ping_in(
 /// the shared graceful-shutdown sequence every launcher lifecycle test ends
 /// with. `node` must be the same `RELEASE_NODE` the foreground instance was
 /// started with (see `spawn_foreground_and_wait_for_ping`'s doc comment).
-fn stop_and_wait_for_exit(
+pub(crate) fn stop_and_wait_for_exit(
     foreground: &mut ForegroundGuard,
     output_dir: &std::path::Path,
     name: &str,
@@ -1501,6 +1517,12 @@ fn release_launcher_foreground_ping_eval_rpc_stop_lifecycle_test() {
         "an actor prints as its print string, not {{beamtalk_object,…}}: {ticker}"
     );
 
+    // BT-6934: what the entry logs is in the node's log, redacted, and not
+    // among the entry's output (`crash` ends when it reads the end of stdin).
+    assert_eq!(rpc_out("LogMain go"), "done\nnil");
+    assert_eq!(rpc_out("LogMain crash"), "nil");
+    assert_eq!(rpc_out("LogMain goTraced"), "nil");
+
     // BT-5126 / BT-5185: `remote_console` boots with the cookie from its
     // private cookie home and restores `HOME` before the shell connects. Feed
     // it one expression, then EOF, and expect the *remote* node's name back.
@@ -1592,6 +1614,19 @@ fn release_launcher_foreground_ping_eval_rpc_stop_lifecycle_test() {
     // `stop` — graceful `init:stop()` over distribution; the foreground
     // process must exit on its own shortly after.
     stop_and_wait_for_exit(&mut foreground, &output_dir, name, &node, &cookie);
+    let mut log = String::new();
+    let mut stdout = foreground.0.stdout.take().expect("foreground stdout");
+    std::io::Read::read_to_string(&mut stdout, &mut log).expect("read foreground stdout");
+    for expected in ["a wärning", "an error", "vault broke", "[redacted]"] {
+        assert!(log.contains(expected), "no {expected:?} in the log:\n{log}");
+    }
+    assert!(!log.contains("hunter2"), "a secret in the log:\n{log}");
+    // BT-6954: `goTraced`, once.
+    assert_eq!(log.matches("a trace").count(), 1, "log:\n{log}");
+    assert!(
+        !log.contains("before") && !log.contains("after"),
+        "log:\n{log}"
+    );
 }
 
 /// BT-5406 / BT-5408: `ping` answers only once the release has booted, so an
@@ -2842,7 +2877,7 @@ fn hostile_args(marks: &std::path::Path) -> Vec<(&'static str, String)> {
     );
     let sh = |tag: &str| format!("mkdir${{IFS}}{posix}/{tag}");
     let cmd = |tag: &str| format!("md;{native}\\{tag}");
-    let mut args = vec![
+    vec![
         ("command substitution", format!("$({})", sh("subst"))),
         ("backticks", format!("`{}`", sh("backtick"))),
         (
@@ -2862,14 +2897,10 @@ fn hostile_args(marks: &std::path::Path) -> Vec<(&'static str, String)> {
         // cmd.exe substitutes active FOR variables inside expanded text.
         ("percent sequences", "%Y-%m-%d_%Z%~dpY".to_string()),
         ("trailing percent", "x%".to_string()),
-    ];
-    // launcher.cmd round-trips the entry through a file in UTF-8, whatever
-    // the console code page. (On POSIX, erl decodes argv by the locale, which
-    // the test environment does not set to UTF-8.)
-    if cfg!(windows) {
-        args.push(("non-ASCII", "日本語-é-€".to_string()));
-    }
-    args
+        // UTF-8 whatever the locale (BT-6926); launcher.cmd round-trips the
+        // entry through a file in UTF-8, whatever the console code page.
+        ("non-ASCII", "日本語-é-€".to_string()),
+    ]
 }
 
 /// What a payload left under `marks`, if anything ran.

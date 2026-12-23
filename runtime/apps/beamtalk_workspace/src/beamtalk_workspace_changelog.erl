@@ -101,9 +101,14 @@ release nodes do not start a workspace, so this code is a no-op there.
     entries/0,
     active_entries/0,
     flushable_pending/0,
+    unflushable_pending/0,
+    current_source/1,
+    pending_new_class_source/1,
     mark_flushed/1,
     retire_entries/1,
     retire_new_class_or_append/2,
+    retire_added_method_or_append/1,
+    pending_target_seqs/1,
     clear/0,
     find_revert_target/2,
     find_revert_target/3,
@@ -134,7 +139,9 @@ release nodes do not start a workspace, so this code is a no-op there.
     entry_span/1,
     %% The `remove-class` op reports whether its entry can be flushed (BT-5728).
     entry_flushable/1,
+    entry_not_flushable_reason/1,
     read_source_body/1,
+    source_body_path/1,
     read_prev_source_body/1,
     %% ADR 0114: reads a `site()`'s own ref directly, for
     %% `beamtalk_workspace_flush`'s multi-site rename-class splice — see this
@@ -175,7 +182,6 @@ release nodes do not start a workspace, so this code is a no-op there.
     epoch/0,
     entry_intent/1,
     entry_author/1,
-    entry_not_flushable_reason/1,
     entry_flushed/1,
     entry_is_orphan/1,
     entry_is_prior_epoch/1,
@@ -260,22 +266,7 @@ interleave sequence numbers or partial writes.
 """.
 -spec append(append_input()) -> {ok, non_neg_integer()} | {error, #beamtalk_error{}}.
 append(Input) when is_map(Input) ->
-    %% A large finite timeout (BT-5084): the server completes every append it
-    %% receives (rotation can run inside the call), so a caller timeout can report
-    %% a failure for an entry that is then recorded anyway. That is accepted over
-    %% hanging an eval or load forever on a stalled disk; the caller shows the
-    %% "could not be recorded" warning and the cause is logged.
-    Timeout = call_timeout(),
-    try
-        gen_server:call(?MODULE, {append, Input}, Timeout)
-    catch
-        exit:{timeout, _} ->
-            ?LOG_ERROR(
-                "ChangeLog append timed out; the entry may still be recorded",
-                #{timeout_ms => Timeout, domain => [beamtalk, runtime]}
-            ),
-            {error, append_error(timeout)}
-    end.
+    record({append, Input}).
 
 -doc """
 Return all entries (including prior-epoch and orphan), oldest first.
@@ -327,6 +318,66 @@ flushable_pending() ->
         E#entry.intent =:= durable,
         E#entry.flushable
     ].
+
+-doc """
+The durable entries that no flush can write: live edits of a class without a
+file of its own in this project, or edits whose place in the file could not be
+found. Active entries only, and only the newest one per target. `Workspace
+flush` reports them as skipped, so work that stays in memory is never silent.
+""".
+-spec unflushable_pending() -> [entry()].
+unflushable_pending() ->
+    Active = active_entries(),
+    Survivors = survivor_seqs(Active),
+    [
+        E
+     || E <- Active,
+        E#entry.intent =:= durable,
+        not E#entry.flushable,
+        maps:get(shadow_key(E), Survivors) =:= E#entry.seq
+    ].
+
+-doc """
+The text that a pending edit of `File` applies to: the file, or, while the
+class it will hold is new and not flushed yet, the source of that class.
+
+A flush writes a new class's source first and splices the later edits into it,
+so byte spans taken from this text hold in both cases, also when the class is
+flushed before the edits are.
+""".
+-spec current_source(binary()) -> {ok, binary()} | {error, term()}.
+current_source(File) ->
+    case file:read_file(beamtalk_native_text:to_native(File)) of
+        {error, enoent} ->
+            case pending_new_class_source(File) of
+                {ok, _} = Ok -> Ok;
+                error -> {error, enoent}
+            end;
+        Result ->
+            Result
+    end.
+
+-doc """
+The source of the new class that is waiting to be written to `File`, or `error`
+if there is none.
+""".
+-spec pending_new_class_source(binary()) -> {ok, binary()} | error.
+pending_new_class_source(File) ->
+    New = [
+        E
+     || E <- flushable_pending(),
+        E#entry.kind =:= 'new-class',
+        E#entry.source_file =:= File
+    ],
+    case New of
+        [E] ->
+            case read_source_body(E) of
+                {ok, Body} -> {ok, Body};
+                {error, _} -> error
+            end;
+        _ ->
+            error
+    end.
 
 -doc """
 Mark the entries with the given sequence numbers as flushed.
@@ -382,6 +433,55 @@ retire cannot leave a `'new-class'` pending without a `'remove-class'`.
     {ok, cancelled | {appended, non_neg_integer()}} | {error, #beamtalk_error{}}.
 retire_new_class_or_append(ClassNameBin, Input) when is_binary(ClassNameBin), is_map(Input) ->
     gen_server:call(?MODULE, {retire_new_class_or_append, ClassNameBin, Input}, call_timeout()).
+
+-doc """
+Record the removal of a method that is not in its file. When the method was
+added live and never flushed, its pending entries are retired instead
+(`{ok, cancelled}`): there is nothing to take out of the file, and left pending
+they would bring the method back at the next flush. Without such entries the
+removal itself is appended. One server call decides and acts, as in
+`retire_new_class_or_append/2`.
+""".
+-spec retire_added_method_or_append(append_input()) ->
+    {ok, cancelled} | {ok, {appended, non_neg_integer()}} | {error, term()}.
+retire_added_method_or_append(#{class := _, selector := _, side := _} = Input) ->
+    record({retire_added_method_or_append, Input}).
+
+%% Ask the server to record one change, answering a timeout as an error.
+-spec record(term()) -> term().
+record(Request) ->
+    %% A large finite timeout (BT-5084): the server completes every append it
+    %% receives (rotation can run inside the call), so a caller timeout can report
+    %% a failure for an entry that is then recorded anyway. That is accepted over
+    %% hanging an eval or load forever on a stalled disk; the caller shows the
+    %% "could not be recorded" warning and the cause is logged.
+    Timeout = call_timeout(),
+    try
+        gen_server:call(?MODULE, Request, Timeout)
+    catch
+        exit:{timeout, _} ->
+            ?LOG_ERROR(
+                "ChangeLog append timed out; the entry may still be recorded",
+                #{timeout_ms => Timeout, domain => [beamtalk, runtime]}
+            ),
+            {error, append_error(timeout)}
+    end.
+
+-doc """
+The seqs of every active entry with the `shadow_key/1` `Target`, not only the
+newest: a method that was added and then patched again has one entry per patch,
+and none of them is on disk. Retiring only the newest would leave an older one
+for the next flush to write. A rename to this target is left alone, as in
+`retire_new_class_or_append/2`: it also records rewrites at other sites.
+""".
+-spec pending_target_seqs(shadow_key()) -> [non_neg_integer()].
+pending_target_seqs(Target) ->
+    [
+        E#entry.seq
+     || E <- active_entries(),
+        shadow_key(E) =:= Target,
+        beamtalk_workspace_kinds:rename(E#entry.kind) =:= none
+    ].
 
 %% The caller's wait for a ChangeLog call that can queue behind a rotation.
 -spec call_timeout() -> timeout().
@@ -619,7 +719,7 @@ recover_prev_from_disk(
     %% both the legacy `instance`/`class`-kind shape and the explicit `side`
     %% field a `'remove-method'` entry carries.
     Side = entry_side(Entry),
-    case file:read_file(File) of
+    case current_source(File) of
         {ok, DiskSource} ->
             case beamtalk_compiler:resolve_method_span(DiskSource, Class, Selector, Side) of
                 {ok, _Span, PrevBody} ->
@@ -946,10 +1046,8 @@ entry_intent(#entry{intent = V}) -> V.
 -spec entry_flushable(entry()) -> boolean().
 entry_flushable(#entry{flushable = V}) -> V.
 
--ifdef(TEST).
 -spec entry_not_flushable_reason(entry()) -> binary() | undefined.
 entry_not_flushable_reason(#entry{not_flushable_reason = V}) -> V.
--endif.
 
 -ifdef(TEST).
 -spec entry_author(entry()) -> binary().
@@ -1058,12 +1156,23 @@ read_prev_source_body(#entry{prev_source_ref = Ref}) ->
 
 -spec read_source_file(binary()) -> {ok, binary()} | {error, term()}.
 read_source_file(Ref) ->
+    maybe
+        {ok, Path} ?= source_file_path(Ref),
+        file:read_file(Path)
+    end.
+
+-doc "The file `read_source_body/1` reads, for a message to the user.".
+-spec source_body_path(entry()) -> {ok, file:filename()} | {error, term()}.
+source_body_path(#entry{source_ref = undefined}) ->
+    {error, no_source};
+source_body_path(#entry{source_ref = Ref}) ->
+    source_file_path(Ref).
+
+-spec source_file_path(binary()) -> {ok, file:filename()} | {error, term()}.
+source_file_path(Ref) ->
     case gen_server:call(?MODULE, get_sources_dir) of
-        {ok, SourcesDir} ->
-            Path = filename:join(SourcesDir, binary_to_list(Ref)),
-            file:read_file(Path);
-        undefined ->
-            {error, no_workspace}
+        {ok, SourcesDir} -> {ok, filename:join(SourcesDir, binary_to_list(Ref))};
+        undefined -> {error, no_workspace}
     end.
 
 -doc """
@@ -1176,37 +1285,10 @@ handle_call({append, Input}, _From, State) ->
             {reply, Err, State}
     end;
 handle_call({retire_new_class_or_append, ClassNameBin, Input}, _From, State) ->
-    Retired =
-        case pending_new_class_seqs(ClassNameBin) of
-            [] ->
-                not_retired;
-            Seqs ->
-                case do_mark_flushed(Seqs, true, State) of
-                    ok ->
-                        retired;
-                    {error, Reason} ->
-                        ?LOG_ERROR(
-                            "Failed to retire pending entries of a removed new class",
-                            #{
-                                class => ClassNameBin,
-                                reason => Reason,
-                                domain => [beamtalk, runtime]
-                            }
-                        ),
-                        not_retired
-                end
-        end,
-    case Retired of
-        retired ->
-            {reply, {ok, cancelled}, State#state{rotation_stuck = false}};
-        not_retired ->
-            case do_append(Input, State) of
-                {ok, Seq, State1} ->
-                    {reply, {ok, {appended, Seq}}, State1};
-                {error, _Reason} = Err ->
-                    {reply, Err, State}
-            end
-    end;
+    retire_or_append(pending_new_class_seqs(ClassNameBin), Input, State);
+handle_call({retire_added_method_or_append, Input}, _From, State) ->
+    #{class := Class, selector := Selector, side := Side} = Input,
+    retire_or_append(pending_target_seqs({Class, Selector, Side}), Input, State);
 handle_call(epoch, _From, State) ->
     {reply, State#state.epoch, State};
 handle_call({mark_flushed, Seqs}, _From, State) ->
@@ -1225,6 +1307,7 @@ handle_call(get_sources_dir, _From, State) ->
 handle_call(clear, _From, State) ->
     ets:delete_all_objects(?ETS_TABLE),
     beamtalk_workspace_changelog_log:truncate_log(State),
+    ok = announce_changed(),
     {reply, ok, State#state{rotation_stuck = false}};
 handle_call(_Request, _From, State) ->
     {reply, {error, unknown_request}, State}.
@@ -1297,6 +1380,7 @@ do_append(RawInput, State) ->
             ets:insert(?ETS_TABLE, {Seq, Entry}),
             State1 = State#state{next_seq = Seq + 1},
             State2 = maybe_rotate(State1),
+            ok = announce_changed(),
             {ok, Seq, State2};
         {error, Reason} ->
             {error, append_error(Reason)}
@@ -1329,6 +1413,38 @@ normalize_append_input(Input) ->
         Input,
         Fields
     ).
+
+%% Reply for a removal of something that may never have been on disk: retire its
+%% pending entries, or, with none to retire or if that fails, append `Input`.
+-spec retire_or_append([non_neg_integer()], append_input(), #state{}) ->
+    {reply, {ok, cancelled | {appended, non_neg_integer()}} | {error, term()}, #state{}}.
+retire_or_append([], Input, State) ->
+    append_removal(Input, State);
+retire_or_append(Seqs, Input, State) ->
+    case do_mark_flushed(Seqs, true, State) of
+        ok ->
+            {reply, {ok, cancelled}, State#state{rotation_stuck = false}};
+        {error, Reason} ->
+            ?LOG_ERROR(
+                "Failed to retire the pending entries of a removed class or method",
+                #{
+                    class => maps:get(class, Input),
+                    reason => Reason,
+                    domain => [beamtalk, runtime]
+                }
+            ),
+            append_removal(Input, State)
+    end.
+
+-spec append_removal(append_input(), #state{}) ->
+    {reply, {ok, {appended, non_neg_integer()}} | {error, term()}, #state{}}.
+append_removal(Input, State) ->
+    case do_append(Input, State) of
+        {ok, Seq, State1} ->
+            {reply, {ok, {appended, Seq}}, State1};
+        {error, _Reason} = Err ->
+            {reply, Err, State}
+    end.
 
 %% The seqs of a class's active entries that a removal retires: all of them
 %% (the `'new-class'`, later `'class-def'` and method patches) when the class
@@ -1370,10 +1486,16 @@ do_mark_flushed(Seqs, Cancelled, State) ->
     case beamtalk_workspace_changelog_log:rewrite_log(Updated, State) of
         ok ->
             lists:foreach(fun(E) -> ets:insert(?ETS_TABLE, {E#entry.seq, E}) end, Updated),
-            ok;
+            announce_changed();
         {error, _} = Err ->
             Err
     end.
+
+%% Tell whoever shows the ChangeLog that it changed, once a reader can see the change (BT-6951).
+%% The `ClassLoaded` of the same edit is no such sign: it comes before the entry is written.
+-spec announce_changed() -> ok.
+announce_changed() ->
+    beamtalk_announcements:system_announce_safe('ChangeLogChanged', #{}).
 
 %%% ----------------------------------------------------------------------------
 %%% Bounded ring + archive rotation

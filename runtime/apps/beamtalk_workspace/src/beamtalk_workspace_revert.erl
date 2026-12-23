@@ -654,7 +654,9 @@ retire_reverted_rename_entry(RevertedClassBin, Entry) ->
     binary(), atom(), instance | class, beamtalk_workspace_changelog:entry()
 ) -> term().
 remove_reverted_method(ClassNameBin, SelectorAtom, Side, Entry) ->
-    Seqs = pending_target_seqs(Entry),
+    Seqs = beamtalk_workspace_changelog:pending_target_seqs(
+        beamtalk_workspace_changelog:shadow_key(Entry)
+    ),
     case beamtalk_repl_eval:remove_method(ClassNameBin, SelectorAtom, Side) of
         {ok, _ClassName} ->
             retire_undone_add(ClassNameBin, SelectorAtom, Seqs);
@@ -680,23 +682,6 @@ retire_undone_add(ClassNameBin, SelectorAtom, Seqs) ->
         ])
     ).
 
-%% The seqs of every active entry for the `(class, selector, side)` target of
-%% `Entry`, not only its own: a method that was added and then patched again has
-%% one entry per patch, and since none of them is on disk, undoing the newest
-%% removes the method. An older one left active would no longer be shadowed, and
-%% a flush would write it. A rename to this selector is left alone, as in
-%% `beamtalk_workspace_changelog:retire_new_class_or_append/2`: it also records
-%% rewrites at other sites.
--spec pending_target_seqs(beamtalk_workspace_changelog:entry()) -> [non_neg_integer()].
-pending_target_seqs(Entry) ->
-    Target = beamtalk_workspace_changelog:shadow_key(Entry),
-    [
-        beamtalk_workspace_changelog:entry_seq(E)
-     || E <- beamtalk_workspace_changelog:active_entries(),
-        beamtalk_workspace_changelog:shadow_key(E) =:= Target,
-        beamtalk_workspace_kinds:rename(beamtalk_workspace_changelog:entry_kind(E)) =:= none
-    ].
-
 %% Wrap a removal failure as a structured revert error. An already-structured
 %% `#beamtalk_error{}` (e.g. from `remove_class/1`) passes through; a raw reason
 %% becomes a `revert_install_error` so the caller always sees a clean error.
@@ -714,13 +699,33 @@ install_revert_patch(ClassNameBin, SelectorAtom, PrevBody, Side) ->
     %% "Undo": revert is itself a patch, not a log mutation).
     case
         beamtalk_repl_eval:compile_method(
-            ClassNameBin, SelectorAtom, PrevBody, durable, <<"repl/revert">>, human, Side
+            ClassNameBin,
+            SelectorAtom,
+            bare_method(ClassNameBin, SelectorAtom, PrevBody),
+            durable,
+            <<"repl/revert">>,
+            human,
+            Side
         )
     of
         {ok, _ClassName} ->
             class_object_for(ClassNameBin);
         {error, Reason} ->
             beamtalk_error:raise(revert_install_error(ClassNameBin, SelectorAtom, Reason))
+    end.
+
+%% The recorded prior body is the text of the file, which for a method defined
+%% outside its class starts with `Thing >>' (BT-6940). An install takes the method
+%% alone; the class and the side are its other arguments.
+-spec bare_method(binary(), atom(), binary()) -> binary().
+bare_method(ClassNameBin, SelectorAtom, PrevBody) ->
+    case beamtalk_compiler:reshape_method_source(PrevBody, <<>>, undefined) of
+        {ok, Method} ->
+            Method;
+        {error, _Reason, Message} ->
+            beamtalk_error:raise(
+                revert_install_error(ClassNameBin, SelectorAtom, {compile_error, Message})
+            )
     end.
 
 -spec class_object_for(binary()) -> term().

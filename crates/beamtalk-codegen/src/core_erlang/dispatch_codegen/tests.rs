@@ -1631,9 +1631,13 @@ fn binary_send_dispatches_to_self_admits_an_own_class_reference() {
     let class_side = ctx(CodeGenContext::ValueType, true);
     assert!(binary_send_dispatches_to_self(&class_side, &own, "+"));
     assert!(binary_send_dispatches_to_self(&class_side, &own, "<"));
+    // BT-6919: `++` is a message to anything but a List or a String.
+    assert!(binary_send_dispatches_to_self(&class_side, &own, "++"));
     assert!(binary_send_dispatches_to_self(&class_side, &self_id, "+"));
     assert!(!binary_send_dispatches_to_self(&class_side, &own, "=="));
+    // `C >> #x` is a direct lookup; `self >> #x` is a message (BT-6946).
     assert!(!binary_send_dispatches_to_self(&class_side, &own, ">>"));
+    assert!(binary_send_dispatches_to_self(&class_side, &self_id, ">>"));
     assert!(!binary_send_dispatches_to_self(
         &class_side,
         &class_ref("D", None),

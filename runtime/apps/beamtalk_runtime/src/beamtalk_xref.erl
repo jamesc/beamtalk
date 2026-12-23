@@ -39,8 +39,11 @@ Storage layout (all `protected, named_table, {read_concurrency, true}`):
   for a method flattened from a trait's provision — `CompiledMethod origin`
   and the `removeSelector:`/`renameSelector:to:` refusals on a
   protocol-provided selector read it via `method_origin/3`.
-- `beamtalk_xref_senders` (bag): selector → call sites
-- `beamtalk_xref_references` (bag): class → reference sites
+- `beamtalk_xref_senders` (duplicate_bag): selector → call sites
+- `beamtalk_xref_references` (duplicate_bag): class → reference sites. Both are
+  a `duplicate_bag` because a `bag` compares each new row with every row of its
+  key, and a common key (`ifTrue:`, `Integer`) has hundreds. The writer drops
+  repeated rows instead (`insert_method_xref_rows/3`).
 - `xref_class_gen` (set): class → current generation
 - `xref_gen_epoch` (set): one `{epoch, N}` row, bumped before every write
   to `xref_class_gen` (see `read_stable/2`)
@@ -356,7 +359,7 @@ re-registers; the sweep handles stale rows.
 """.
 -spec register_class(class_name(), [method_xref_entry()]) -> ok.
 register_class(Class, MethodXref) when is_atom(Class), is_list(MethodXref) ->
-    gen_server:call(?MODULE, {register_class, Class, MethodXref}).
+    write({register_class, Class, MethodXref}).
 
 -doc """
 Replace all state-var (instance-variable) declaration-line rows for a class
@@ -382,7 +385,7 @@ in `beamtalk_object_class`, which skips the call entirely for `[]`).
 """.
 -spec register_state_vars(class_name(), [state_var_xref_entry()]) -> ok.
 register_state_vars(Class, StateVarXref) when is_atom(Class), is_list(StateVarXref) ->
-    gen_server:call(?MODULE, {register_state_vars, Class, StateVarXref}).
+    write({register_state_vars, Class, StateVarXref}).
 
 -doc """
 Remove all rows belonging to a class from every xref table.
@@ -390,7 +393,7 @@ Synchronous. Idempotent — purging an unknown class is a no-op.
 """.
 -spec purge_class(class_name()) -> ok.
 purge_class(Class) when is_atom(Class) ->
-    gen_server:call(?MODULE, {purge_class, Class}).
+    write({purge_class, Class}).
 
 -doc """
 Remove the xref rows for a single method without touching siblings.
@@ -408,7 +411,13 @@ and the surviving siblings keep their existing generation.
 purge_method(Class, ClassSide, Selector) when
     is_atom(Class), is_boolean(ClassSide), is_atom(Selector)
 ->
-    gen_server:call(?MODULE, {purge_method, Class, ClassSide, Selector}).
+    write({purge_method, Class, ClassSide, Selector}).
+
+%% A write waits without a bound: this process calls nobody, so it answers or dies. A caller
+%% that gave up would not take the write back, and might leave out the ones that follow it.
+-spec write(tuple()) -> ok.
+write(Request) ->
+    gen_server:call(?MODULE, Request, infinity).
 
 -doc """
 Run a `beamtalk_xref` gen_server call best-effort.
@@ -1585,10 +1594,11 @@ init([]) ->
     %% Writers (`register_class/2` and the rest) are `gen_server:call`s, so they
     %% queue behind `init/1` and cannot interleave with the rebuild.
     BagOpts = [bag, protected, named_table, {read_concurrency, true}],
+    SiteOpts = [duplicate_bag, protected, named_table, {read_concurrency, true}],
     SetOpts = [set, protected, named_table, {read_concurrency, true}],
     ?METHODS_TABLE = ets:new(?METHODS_TABLE, BagOpts),
-    ?SENDERS_TABLE = ets:new(?SENDERS_TABLE, BagOpts),
-    ?REFERENCES_TABLE = ets:new(?REFERENCES_TABLE, BagOpts),
+    ?SENDERS_TABLE = ets:new(?SENDERS_TABLE, SiteOpts),
+    ?REFERENCES_TABLE = ets:new(?REFERENCES_TABLE, SiteOpts),
     %% `set`, not `bag` — `register_state_vars/2` replaces a class's
     %% rows outright rather than versioning them, so at most one row per
     %% {Class, Name} ever exists.
@@ -1833,78 +1843,72 @@ sweep_stale_gens(Class, KeepGen) ->
 
 -doc """
 Insert all rows for a class's method_xref list under the given generation.
-Each entry contributes one row to `methods`, plus one row per send to
-`senders`, plus one row per reference to `references`.
+Each entry contributes one row to `methods`, plus one row per distinct send to
+`senders`, plus one row per distinct reference to `references`.
+
+`senders` and `references` keep equal rows, so the repeats are dropped here: a
+method that sends a selector twice on one line is one site. A row names its
+class and generation, and each generation is inserted once, so two calls never
+insert equal rows. `lists:uniq/1` keeps the source order that readers return.
 """.
 -spec insert_method_xref_rows(class_name(), [method_xref_entry()], gen()) -> ok.
 insert_method_xref_rows(Class, MethodXref, Gen) ->
-    lists:foreach(
-        fun(Entry) -> insert_one_method(Class, Entry, Gen) end,
-        MethodXref
-    ),
+    true = ets:insert(?METHODS_TABLE, [method_row(Class, Entry, Gen) || Entry <- MethodXref]),
+    SenderRows = [Row || Entry <- MethodXref, Row <- sender_rows(Class, Entry, Gen)],
+    true = ets:insert(?SENDERS_TABLE, lists:uniq(SenderRows)),
+    ReferenceRows = [Row || Entry <- MethodXref, Row <- reference_rows(Class, Entry, Gen)],
+    true = ets:insert(?REFERENCES_TABLE, lists:uniq(ReferenceRows)),
     ok.
 
--spec insert_one_method(class_name(), method_xref_entry(), gen()) -> ok.
-insert_one_method(Class, Entry, Gen) ->
-    ClassSide = maps:get(class_side, Entry, false),
-    Selector = maps:get(selector, Entry),
-    Line = maps:get(line, Entry),
-    SourceStatus = maps:get(source_status, Entry, indexed),
-    Provenance = maps:get(provenance, Entry, class_body),
-    Origin = maps:get(origin, Entry, undefined),
-
-    MethodInfo = #{
+-spec method_row(class_name(), method_xref_entry(), gen()) ->
+    {{class_name(), class_side(), selector()}, map()}.
+method_row(Class, #{selector := Selector, line := Line} = Entry, Gen) ->
+    {{Class, maps:get(class_side, Entry, false), Selector}, #{
         owner => Class,
         line => Line,
-        source_status => SourceStatus,
-        provenance => Provenance,
-        origin => Origin,
+        source_status => maps:get(source_status, Entry, indexed),
+        provenance => maps:get(provenance, Entry, class_body),
+        origin => maps:get(origin, Entry, undefined),
         gen => Gen
-    },
-    true = ets:insert(?METHODS_TABLE, {{Class, ClassSide, Selector}, MethodInfo}),
+    }}.
 
-    Sends = maps:get(sends, Entry, []),
-    lists:foreach(
-        fun(Send) ->
-            SendSelector = maps:get(selector, Send),
-            Site = #{
-                owner => Class,
-                class_side => ClassSide,
-                method => Selector,
-                line => maps:get(line, Send, Line),
-                recv_kind => maps:get(recv_kind, Send, other),
-                target_module => maps:get(target_module, Send, undefined),
-                %% A `Send` map from a pre-ADR-0115 compiled module
-                %% (or the runtime live-patch path) carries no `recv_type`
-                %% key at all — defaulting to `dynamic` here, exactly like
-                %% `recv_kind`/`target_module` already default for legacy
-                %% rows, resolves identically to `senders_of/2`'s (ADR 0115
-                %% Phase 3) "always relevant" read-time default for a
-                %% genuinely absent key — both routes agree.
-                recv_type => maps:get(recv_type, Send, dynamic),
-                gen => Gen
-            },
-            true = ets:insert(?SENDERS_TABLE, {SendSelector, Site})
-        end,
-        Sends
-    ),
+-spec sender_rows(class_name(), method_xref_entry(), gen()) -> [{selector(), map()}].
+sender_rows(Class, #{selector := Selector, line := Line} = Entry, Gen) ->
+    ClassSide = maps:get(class_side, Entry, false),
+    [
+        {maps:get(selector, Send), #{
+            owner => Class,
+            class_side => ClassSide,
+            method => Selector,
+            line => maps:get(line, Send, Line),
+            recv_kind => maps:get(recv_kind, Send, other),
+            target_module => maps:get(target_module, Send, undefined),
+            %% A `Send` map from a pre-ADR-0115 compiled module
+            %% (or the runtime live-patch path) carries no `recv_type`
+            %% key at all — defaulting to `dynamic` here, exactly like
+            %% `recv_kind`/`target_module` already default for legacy
+            %% rows, resolves identically to `senders_of/2`'s (ADR 0115
+            %% Phase 3) "always relevant" read-time default for a
+            %% genuinely absent key — both routes agree.
+            recv_type => maps:get(recv_type, Send, dynamic),
+            gen => Gen
+        }}
+     || Send <- maps:get(sends, Entry, [])
+    ].
 
-    References = maps:get(references, Entry, []),
-    lists:foreach(
-        fun(Ref) ->
-            RefClass = maps:get(class, Ref),
-            Site = #{
-                owner => Class,
-                class_side => ClassSide,
-                method => Selector,
-                line => maps:get(line, Ref, Line),
-                gen => Gen
-            },
-            true = ets:insert(?REFERENCES_TABLE, {RefClass, Site})
-        end,
-        References
-    ),
-    ok.
+-spec reference_rows(class_name(), method_xref_entry(), gen()) -> [{class_name(), map()}].
+reference_rows(Class, #{selector := Selector, line := Line} = Entry, Gen) ->
+    ClassSide = maps:get(class_side, Entry, false),
+    [
+        {maps:get(class, Ref), #{
+            owner => Class,
+            class_side => ClassSide,
+            method => Selector,
+            line => maps:get(line, Ref, Line),
+            gen => Gen
+        }}
+     || Ref <- maps:get(references, Entry, [])
+    ].
 
 -doc """
 Delete all rows belonging to a class from every table, including the

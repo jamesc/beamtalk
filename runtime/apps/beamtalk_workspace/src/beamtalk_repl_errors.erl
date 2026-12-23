@@ -38,7 +38,6 @@ Used by protocol handlers and op modules.
     {file_not_found, 2},
     {read_error, 2},
     {load_error, 2},
-    {registration_error, 2},
     {invalid_request, 2},
     {class_not_found, 2},
     {class_not_found, 4},
@@ -308,27 +307,12 @@ ensure_structured_error({load_error, Reason}) ->
         'File',
         iolist_to_binary([<<"Failed to load bytecode: ">>, format_name(Reason)])
     );
-ensure_structured_error({registration_error, {ModuleName, Reason}}) ->
-    make(
-        registration_error,
-        'Runtime',
-        beamtalk_error:format_text("Class registration failed for ~ts: ~tp", [
-            ModuleName, Reason
-        ])
-    );
-ensure_structured_error({registration_error, Reason}) ->
-    make(
-        registration_error,
-        'Runtime',
-        iolist_to_binary([<<"Class registration failed: ">>, format_name(Reason)])
-    );
 ensure_structured_error({invalid_request, Reason}) ->
     make(internal_error, 'REPL', iolist_to_binary([<<"Invalid request: ">>, format_name(Reason)]));
 %% the remaining clauses below were previously only handled by
 %% beamtalk_repl_json:format_error_message/1's separate dispatch table —
 %% absent here, they fell through to the generic `~p` wrapper just below
-%% (silently dropping the vocabulary, e.g. `{registration_error, ...}` was
-%% the reverse case: handled here but absent from the JSON table). Folding
+%% (silently dropping the vocabulary). Folding
 %% them into this one canonical table closes both gaps.
 ensure_structured_error({class_not_found, ClassName}) ->
     class_not_found(ClassName, repl);

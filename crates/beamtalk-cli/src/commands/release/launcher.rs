@@ -100,7 +100,8 @@ fn render_template(
     // spell another placeholder verbatim (e.g. `[release] name =
     // "__RELEASE_VSN__"`) would otherwise have its own already-substituted
     // occurrence corrupted by a later `.replace()` in the chain.
-    let placeholders: [(&str, &str); 9] = [
+    let utf8_flags = beamtalk_process::erl::utf8_boot_flags();
+    let placeholders: [(&str, &str); 10] = [
         // A literal TAB for `launcher.cmd`'s `RELEASE_COOKIE` check (BT-5107).
         ("__TAB__", "\t"),
         // The cookie handoff names come from `cookie_env`, the one source
@@ -109,6 +110,9 @@ fn render_template(
         ("__ORIG_PREFIX__", cookie_env::ORIG_PREFIX),
         ("__RESTORE_HOME_EVAL__", cookie_env::RESTORE_HOME_EVAL),
         ("__COOKIE_DIR_PREFIX__", cookie_env::COOKIE_DIR_PREFIX),
+        // UTF-8 arguments, names and output for the client verbs, which do
+        // not load `vm.args` (BT-6926).
+        ("__UTF8_FLAGS__", &utf8_flags),
         ("__RELEASE_NAME__", release_name),
         ("__RELEASE_VSN__", release_vsn),
         ("__ERTS_VERSION__", erts_version),

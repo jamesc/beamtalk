@@ -11,6 +11,7 @@ use beamtalk_etf::{
 };
 use eetf::{List, Map, Term};
 
+use super::class_span::{span_term, span_with_prev_source_response};
 use crate::respond::error_response;
 
 /// Handle a `resolve_method_span` request (ADR 0082, Phase 1).
@@ -60,44 +61,7 @@ pub(crate) fn handle_resolve_method_span(request: &Map) -> Term {
     // hooking), so a clean span resolution against the disk file is what matters.
     let (result, _diagnostics) = resolve_method_span(&source, &class_name, &selector, side);
     match result {
-        Ok(span) => {
-            let start = span.start();
-            let end = span.end();
-            // The resolved span must address real bytes of `source`. If slicing
-            // fails (out-of-bounds / non-char-boundary), surface a structured
-            // error rather than recording an empty `prev_source` under
-            // `status => ok` — a bogus span/source would corrupt later flush and
-            // drift checks.
-            let Some(prev_source) = source.get(start as usize..end as usize) else {
-                return Term::from(Map::from([
-                    (atom("status"), atom("error")),
-                    (atom("reason"), atom("invalid_span")),
-                    (
-                        atom("message"),
-                        binary(&format!(
-                            "Resolved method span {start}..{end} is out of bounds \
-                             for source of length {}",
-                            source.len()
-                        )),
-                    ),
-                ]));
-            };
-            let span_map = Term::from(Map::from([
-                (
-                    atom("start"),
-                    int_term(i32::try_from(start).unwrap_or(i32::MAX)),
-                ),
-                (
-                    atom("end"),
-                    int_term(i32::try_from(end).unwrap_or(i32::MAX)),
-                ),
-            ]));
-            Term::from(Map::from([
-                (atom("status"), atom("ok")),
-                (atom("span"), span_map),
-                (atom("prev_source"), binary(prev_source)),
-            ]))
-        }
+        Ok(span) => span_with_prev_source_response(&source, span, "method"),
         Err(err) => method_span_error_response(&err),
     }
 }
@@ -133,6 +97,31 @@ pub(crate) fn handle_reindent_method_source(request: &Map) -> Term {
     Term::from(Map::from([
         (atom("status"), atom("ok")),
         (atom("source"), binary(&reindented)),
+    ]))
+}
+
+/// Handle a `reshape_method_source` request (BT-6940).
+///
+/// Lays out the method in `source` as a drop-in for `replaced`, the text of the
+/// definition it replaces: at its indentation, and with its `Class >>` header
+/// when it stands outside the class body. An empty `replaced` gives the bare
+/// method.
+///
+/// Response: `#{status => ok, source => <<...>>}`, or an error when a header is
+/// needed and `source` does not parse.
+pub(crate) fn handle_reshape_method_source(request: &Map) -> Term {
+    let Some(source) = map_get(request, "source").and_then(term_to_string) else {
+        return error_response(&["Missing or invalid 'source' field".to_string()]);
+    };
+    let Some(replaced) = map_get(request, "replaced").and_then(term_to_string) else {
+        return error_response(&["Missing or invalid 'replaced' field".to_string()]);
+    };
+    let Some(reshaped) = beamtalk_core::unparse::reshape_method_source(&replaced, &source) else {
+        return error_response(&["'source' is not a single method definition".to_string()]);
+    };
+    Term::from(Map::from([
+        (atom("status"), atom("ok")),
+        (atom("source"), binary(&reshaped)),
     ]))
 }
 
@@ -244,21 +233,7 @@ pub(crate) fn handle_find_class_reference_spans(request: &Map) -> Term {
                 ]));
             }
         };
-    let span_terms: Vec<Term> = spans
-        .iter()
-        .map(|span| {
-            Term::from(Map::from([
-                (
-                    atom("start"),
-                    int_term(i32::try_from(span.start()).unwrap_or(i32::MAX)),
-                ),
-                (
-                    atom("end"),
-                    int_term(i32::try_from(span.end()).unwrap_or(i32::MAX)),
-                ),
-            ]))
-        })
-        .collect();
+    let span_terms: Vec<Term> = spans.iter().map(|span| span_term(*span)).collect();
 
     Term::from(Map::from([
         (atom("status"), atom("ok")),

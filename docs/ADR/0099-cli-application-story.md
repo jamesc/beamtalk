@@ -371,9 +371,8 @@ Hello, Alice!
   `--warnings-as-errors`): the program cannot read or run it, but many packages
   never do at run time. The same goes for the project's own `priv/`. A link in
   `priv/` to a directory outside its package is an error, as in a release: a
-  native library could be behind it. (A path dependency's `priv/` is the
-  exception: it is checked as its build copied it, with links already
-  followed.) An application that a bundled one needs and that is neither built
+  native library could be behind it. (For a path dependency, the build that
+  copies its `priv/` makes this check.) An application that a bundled one needs and that is neither built
   nor part of the building machine's Erlang/OTP is an error. Unpacking `priv/` when the
   program starts was rejected: it needs a writable directory that outlives the
   run, or a clean-up after every exit. Use `beamtalk release` for a program
