@@ -455,7 +455,8 @@ defmodule BtAttachWeb.Live.MethodEditorTest do
 
     test "a changed definition shows what the workspace kept and left out, and its warnings" do
       StubWorkspaceClient.put_eval_result(
-        {:ok, "Counter redefined, 12 methods kept; left out: field probe", "", ["check `show`"]}
+        {:ok, "Counter redefined, 12 methods kept; left out: field probe", "",
+         [%{message: "check `show`", hint: "it reads probe"}, %{message: "no file", hint: nil}]}
       )
 
       tab = Map.put(def_tab("def:Counter", "Counter"), :definition_note, "The field probe …")
@@ -474,9 +475,28 @@ defmodule BtAttachWeb.Live.MethodEditorTest do
         )
 
       assert socket.assigns.save_result ==
-               "Counter redefined, 12 methods kept; left out: field probe — check `show`"
+               "Counter redefined, 12 methods kept; left out: field probe — check `show` (it reads probe); no file"
 
       assert [%{definition_note: nil}] = socket.assigns.tabs
+    end
+
+    test "a definition of another class names that class" do
+      tabs = [def_tab("def:Counter", "Counter")]
+      socket = base_socket(%{tabs: tabs, active_tab: "def:Counter"})
+
+      {:noreply, socket} =
+        MethodEditor.handle_event(
+          "save_method",
+          %{
+            "class" => "Counter",
+            "selector" => "",
+            "source" => "Object subclass: Counter2",
+            "tab" => "def:Counter"
+          },
+          socket
+        )
+
+      assert socket.assigns.save_result == "Compiled Counter2"
     end
 
     test "the historical no-tab-field payload takes the method path unchanged" do

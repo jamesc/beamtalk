@@ -648,7 +648,7 @@ defmodule BtAttachWeb.WorkspaceLivePanesTest do
 
       html = render_click(view, "browser_open_definition", %{"class" => "Sampled"})
       assert html =~ "The field probe has a default that is not shown"
-      assert html =~ "Compiling the definition as shown drops it"
+      assert html =~ "Compiling this definition loses what is not shown"
 
       refute render_click(view, "browser_open_definition", %{"class" => "Counter"}) =~
                "has a default that is not shown"

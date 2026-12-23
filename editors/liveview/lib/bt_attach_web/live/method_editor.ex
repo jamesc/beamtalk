@@ -86,6 +86,7 @@ defmodule BtAttachWeb.Live.MethodEditor do
   alias BtAttachWeb.Live.MethodEditor.Refresh
   alias BtAttachWeb.Live.MethodEditor.Signature
   alias BtAttachWeb.Live.MethodEditor.TabHeader
+  alias BtAttachWeb.Live.Warnings
   alias BtAttachWeb.WorkspaceLive
 
   # Moved out in BT-5112; kept here so every caller keeps its call site.
@@ -403,7 +404,7 @@ defmodule BtAttachWeb.Live.MethodEditor do
   defp method_saved(socket, tab_id, source, selector, saved_class, warnings) do
     socket
     |> assign(
-      save_result: with_warnings("Saved #{selector} on #{saved_class}", warnings || []),
+      save_result: Warnings.append("Saved #{selector} on #{saved_class}", warnings),
       save_error: nil,
       flush_result: nil,
       flush_error: nil,
@@ -413,9 +414,6 @@ defmodule BtAttachWeb.Live.MethodEditor do
     |> promote_new_method_tab(tab_id, saved_class, selector)
     |> WorkspaceLive.assign_changes()
   end
-
-  defp with_warnings(text, []), do: text
-  defp with_warnings(text, warnings), do: text <> " — " <> Enum.join(warnings, "; ")
 
   # Compile a class-definition tab (BT-2494) by evaluating its definition
   # source against the workspace — exactly the path the e2e tests use to
@@ -451,7 +449,7 @@ defmodule BtAttachWeb.Live.MethodEditor do
           {:ok, answer, _output, warnings} ->
             socket
             |> assign(
-              save_result: answer |> compiled(tab.class) |> with_warnings(warnings),
+              save_result: answer |> compiled(tab.class) |> Warnings.append(warnings),
               save_error: nil,
               flush_result: nil,
               flush_error: nil,
@@ -483,10 +481,17 @@ defmodule BtAttachWeb.Live.MethodEditor do
     )
   end
 
-  # A changed definition answers a text, which says what was kept and left out
-  # (BT-6973); a class that is new or replaced answers itself.
-  defp compiled(answer, class) when is_binary(answer) and answer != class, do: answer
-  defp compiled(_class_object, class), do: "Compiled #{class}"
+  # A changed definition answers a sentence, which says what was kept and left out
+  # (BT-6973); a class that is new or replaced answers its name.
+  defp compiled(answer, class) when is_binary(answer) do
+    cond do
+      String.contains?(answer, " ") -> answer
+      answer != "" -> "Compiled #{answer}"
+      true -> "Compiled #{class}"
+    end
+  end
+
+  defp compiled(_answer, class), do: "Compiled #{class}"
 
   defp definition_not_saved(socket, error),
     do: assign(socket, save_result: nil, save_error: error, save_echo_pending: false)

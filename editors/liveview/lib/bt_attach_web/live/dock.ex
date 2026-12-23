@@ -86,6 +86,7 @@ defmodule BtAttachWeb.Live.Dock do
   alias BtAttachWeb.Live.RequestContext
   alias BtAttachWeb.Live.SystemBrowser
   alias BtAttachWeb.Live.TestRunner
+  alias BtAttachWeb.Live.Warnings
   alias BtAttachWeb.WorkspaceLive
 
   defdelegate assign_git(socket), to: GitChanges
@@ -842,13 +843,13 @@ defmodule BtAttachWeb.Live.Dock do
         # eval returns the live term; rendering is display-only and reuses the
         # workspace's own formatter for surface-consistency with the browser.
         socket = eval_success(socket, action, term, output, expr)
-        assign(socket, eval_warnings: format_warnings(warnings))
+        assign(socket, eval_warnings: Warnings.block(warnings))
 
       {:error, reason, output, warnings} ->
         assign(socket,
           result: nil,
           output: present(output),
-          eval_warnings: format_warnings(warnings),
+          eval_warnings: Warnings.block(warnings),
           error: Workspace.render_error(reason),
           expr: expr
         )
@@ -1008,26 +1009,6 @@ defmodule BtAttachWeb.Live.Dock do
       expr: expr,
       eval_seq: socket.assigns.eval_seq + 1
     )
-  end
-
-  # BT-4471: render an eval's compile warnings the way the CLI REPL and MCP
-  # `evaluate` do — one block per warning, its hint (when the diagnostic has
-  # one) on its own `Hint:` line. `Workspace.eval/2` already normalises each
-  # warning to `%{message, hint}`; `nil` when there is nothing to show.
-  defp format_warnings([]), do: nil
-  defp format_warnings(nil), do: nil
-
-  defp format_warnings(warnings) when is_list(warnings) do
-    Enum.map_join(warnings, "\n", fn
-      %{message: message, hint: hint} when is_binary(hint) and hint != "" ->
-        "Warning: #{message}\nHint: #{hint}"
-
-      %{message: message} ->
-        "Warning: #{message}"
-
-      message when is_binary(message) ->
-        "Warning: #{message}"
-    end)
   end
 
   # Blank captured output is not worth rendering a pane for.
