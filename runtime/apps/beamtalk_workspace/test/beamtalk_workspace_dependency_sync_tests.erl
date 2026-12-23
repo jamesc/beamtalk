@@ -449,7 +449,16 @@ modules_that_are_gone_are_removed(Dir) ->
     ok = file:delete(
         filename:join([Dir, "_build/dev/native/ebin", atom_to_list(?NATIVE) ++ ".beam"])
     ),
-    ?assertMatch({ok, #{dependencies := [<<"bt6888_b">>]}}, sync(Dir)),
+    %% The user removed nothing, so nothing is recorded (BT-6970).
+    ChangeLog = beamtalk_test_fs:start_changelog_workspace(),
+    ok = beamtalk_workspace_callback:register(beamtalk_workspace_callback_impl),
+    try
+        ?assertMatch({ok, #{dependencies := [<<"bt6888_b">>]}}, sync(Dir)),
+        ?assertEqual([], beamtalk_workspace_changelog:entries())
+    after
+        ok = beamtalk_workspace_callback:unregister(),
+        beamtalk_test_fs:stop_changelog_workspace(ChangeLog)
+    end,
     ?assertEqual(undefined, beamtalk_class_registry:whereis_class('Bt6888Child')),
     ?assertEqual(false, code:is_loaded(?NATIVE)),
     ?assertEqual(1, ?BASE:version()),

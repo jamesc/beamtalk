@@ -98,7 +98,7 @@ revert_in_edit(Seqs) ->
         [] when Set =:= [] ->
             {error, ?REVERT:revert_state_error(<<"revertAll: nothing to undo">>)};
         [] ->
-            {Undone, Left} = undo_units(units(Set), {[], []}),
+            {Undone, Left} = undo_units(units(Set)),
             {ok, #{reverted => length(Undone), left => left(Left)}};
         Saved ->
             {error, saved_error(Saved)}
@@ -152,16 +152,42 @@ split_at(Renames, Edits) ->
     end,
     maps:values(maps:groups_from_list(Piece, Edits)).
 
--spec undo_units([[entry()]], outcome()) -> outcome().
-undo_units(Units, Outcome) ->
-    lists:foldl(
-        fun(Unit, {Undone, Left}) ->
-            {MoreUndone, MoreLeft} = undo_unit(Unit),
-            {MoreUndone ++ Undone, MoreLeft ++ Left}
+-spec undo_units([[entry()]]) -> outcome().
+undo_units(Units) ->
+    Step = fun(Unit, {Undone, Left}) ->
+        case undo_unit(Unit) of
+            {[], UnitLeft} -> {refused, UnitLeft};
+            {UnitUndone, UnitLeft} -> {done, {UnitUndone ++ Undone, UnitLeft ++ Left}}
+        end
+    end,
+    {{Undone, Left}, Refused} = in_rounds(Step, Units, {[], []}),
+    {Undone, Refused ++ Left}.
+
+%% Take `Step` with each of `Items`, and again with those it refused, for as long as a
+%% round gets one done: what is undone can make room for what was refused before it, such
+%% as a superclass once its subclass has the old one back. Answers what is left of it.
+-spec in_rounds(
+    fun(([entry()], State) -> {done, State} | {refused, [{entry(), binary()}]}),
+    [[entry()]],
+    State
+) -> {State, [{entry(), binary()}]}.
+in_rounds(Step, Items, State) ->
+    {NewState, Refused} = lists:foldl(
+        fun(Item, {Acc, AccRefused}) ->
+            case Step(Item, Acc) of
+                {done, Next} -> {Next, AccRefused};
+                {refused, Left} -> {Acc, [{Item, Left} | AccRefused]}
+            end
         end,
-        Outcome,
-        Units
-    ).
+        {State, []},
+        Items
+    ),
+    case length(Refused) of
+        N when N =:= 0; N =:= length(Items) ->
+            {NewState, lists:append([Left || {_Item, Left} <- Refused])};
+        _ ->
+            in_rounds(Step, lists:reverse([Item || {Item, _Left} <- Refused]), NewState)
+    end.
 
 %% A unit that cannot be undone leaves the others to go on.
 -spec undo_unit([entry()]) -> outcome().
@@ -252,7 +278,16 @@ replacements([First | Later]) ->
 %% `Covered`, which `Source` undoes already.
 -spec undo_parts(binary(), [entry()], binary(), home(), [entry()]) -> outcome().
 undo_parts(ClassNameBin, Edits, Source, Home, Covered) ->
-    {Target, UndoneEdits, Left} = take_back(ClassNameBin, Edits, Source, Covered),
+    CompileHome =
+        case removal(Covered) of
+            none -> Home;
+            {ok, Removed} -> {undefined, removed_file(Removed, Home)}
+        end,
+    Compiles = fun(Text) ->
+        beamtalk_repl_loader_methods:check_class_source(ClassNameBin, Text, CompileHome)
+    end,
+    {Target, UndoneEdits, Left} =
+        take_back_compiling(ClassNameBin, Edits, Source, Covered, Compiles),
     case UndoneEdits ++ Covered of
         [] ->
             {[], Left};
@@ -282,14 +317,45 @@ undo_parts(ClassNameBin, Edits, Source, Home, Covered) ->
             end
     end.
 
+%% `take_back/4' with a result that compiles, going by `Compiles'. A step on the way to it
+%% need not: two methods that use a field the set added go back together with it. When
+%% the whole does not compile, the parts go back one by one, as many as can.
+-spec take_back_compiling(
+    binary(), [entry()], binary(), [entry()], fun((binary()) -> ok | {error, term()})
+) -> {binary(), [entry()], [{entry(), binary()}]}.
+take_back_compiling(ClassNameBin, Edits, Source, Covered, Compiles) ->
+    {Target, Undone, _Left} = All = take_back(ClassNameBin, Edits, Source, Covered),
+    case Undone =:= [] orelse Compiles(Target) of
+        {error, _} ->
+            Step = fun(Part, {Text, PartsUndone}) ->
+                case take_back(ClassNameBin, Part, Text, Covered) of
+                    {_, [], PartLeft} ->
+                        {refused, PartLeft};
+                    {Next, Part1, []} ->
+                        case Compiles(Next) of
+                            ok ->
+                                {done, {Next, Part1 ++ PartsUndone}};
+                            {error, Reason} ->
+                                Error = ?REVERT:ensure_revert_error(
+                                    Reason, ClassNameBin, undefined
+                                ),
+                                {_, PartLeft} = leave(Part, message(Error)),
+                                {refused, PartLeft}
+                        end
+                end
+            end,
+            {{Text, PartsUndone}, Left} =
+                in_rounds(Step, maps:values(per_part(Edits)), {Source, []}),
+            {Text, PartsUndone, Left};
+        _ ->
+            All
+    end.
+
 %% `Source` without the edits `Edits` of single parts, those taken back, and those that
 %% could not be, with the reason. The class's definition is one part, without a selector.
 -spec take_back(binary(), [entry()], binary(), [entry()]) ->
     {binary(), [entry()], [{entry(), binary()}]}.
 take_back(ClassNameBin, Edits, Source, Covered) ->
-    PerPart = maps:groups_from_list(
-        fun(E) -> {?LOG:entry_selector(E), ?LOG:entry_side(E)} end, Edits
-    ),
     maps:fold(
         fun(_Part, Group, {Acc, AccUndone, AccLeft}) ->
             Es = by_seq(Group),
@@ -299,8 +365,12 @@ take_back(ClassNameBin, Edits, Source, Covered) ->
             end
         end,
         {Source, [], []},
-        PerPart
+        per_part(Edits)
     ).
+
+-spec per_part([entry()]) -> #{{binary() | undefined, atom()} => [entry()]}.
+per_part(Edits) ->
+    maps:groups_from_list(fun(E) -> {?LOG:entry_selector(E), ?LOG:entry_side(E)} end, Edits).
 
 %% The entry that removed the class, if the set's last change of the whole class did.
 -spec removal([entry()]) -> {ok, entry()} | none.

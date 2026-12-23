@@ -109,7 +109,11 @@ revert_e2e_test_() ->
             fun revert_is_refused_when_another_class_has_the_name_now/1,
             fun revert_of_a_new_class_leaves_another_one_with_its_name/1,
             fun revert_of_an_edit_made_after_a_class_rename_works/1,
+            fun revert_of_a_rename_leaves_another_class_with_the_name/1,
+            fun revert_waits_for_a_rename_before_it_looks/1,
+            fun revert_of_a_definition_after_its_superclass_was_renamed_is_refused/1,
             fun revert_of_an_edit_of_a_moved_class_works/1,
+            fun revert_of_a_trial_edit_works_after_its_class_got_another_file/1,
             fun revert_added_method_that_is_already_gone_retires_its_entry/1,
             fun revert_of_a_trial_edit_goes_back_to_the_disk_state/1,
             fun revert_modified_class_side_method_restores_prior_body/1,
@@ -630,7 +634,8 @@ revert_is_refused_when_another_class_has_the_name_now(#{tmp := Tmp, unique := U}
          || {Tag, Change} <- [
                 {"RevRetNameRenamed", Rename},
                 {"RevRetNameRemoved", Remove},
-                {"RevRetNameLoaded", Nothing}
+                {"RevRetNameLoaded", Nothing},
+                {"RevRetNameMoved", fun(Name) -> move_class(Tmp, Name) end}
             ]
         ]
     end).
@@ -684,15 +689,10 @@ revert_of_an_edit_made_after_a_class_rename_works(#{tmp := Tmp, unique := U}) ->
 %% A move leaves the name with its class.
 revert_of_an_edit_of_a_moved_class_works(#{tmp := Tmp, unique := U}) ->
     with_edit_servers(fun() ->
+        Move = fun(Name) -> move_class(Tmp, Name) end,
         Edit = fun(Name) ->
             ok = edit(Name, <<"f">>, <<"f => 3">>),
             ok = edit(Name, <<"added">>, <<"added => 4">>)
-        end,
-        Move = fun(Name) ->
-            Target = filename:join(Tmp, "moved_" ++ binary_to_list(Name) ++ ".bt"),
-            ok = beamtalk_repl_loader_rewrite:move_class(
-                binary_to_atom(Name, utf8), list_to_binary(Target)
-            )
         end,
         [
             begin
@@ -712,6 +712,177 @@ revert_of_an_edit_of_a_moved_class_works(#{tmp := Tmp, unique := U}) ->
             ]
         ]
     end).
+
+%% Saving a rename or a move does not write a trial edit, which stays pending with the
+%% file that the class had when it was made.
+revert_of_a_trial_edit_works_after_its_class_got_another_file(#{tmp := Tmp, unique := U}) ->
+    Rename = fun(Name) ->
+        New = <<Name/binary, "New">>,
+        _ = beamtalk_class_refactor:classRenameTo(
+            instance_self(Name), binary_to_atom(New, utf8)
+        ),
+        New
+    end,
+    Move = fun(Name) ->
+        ok = move_class(Tmp, Name),
+        Name
+    end,
+    with_edit_servers(fun() ->
+        [
+            begin
+                {Old, _Path, _Source} = saved_class(Tmp, Tag ++ U),
+                Name = Change(Old),
+                {ok, _} = patch_method(Name, <<"f">>, <<"3">>, instance, ephemeral),
+                {ok, _} = beamtalk_workspace_flush:flush_including_destructive(),
+                Pending = pending_kinds(Name),
+                Result = beamtalk_workspace_interface_primitives:revert_method(
+                    Name, <<"f">>, instance
+                ),
+                [
+                    ?_assertEqual({Tag, [instance]}, {Tag, Pending}),
+                    ?_assertMatch({Tag, {ok, _}}, {Tag, Result}),
+                    ?_assertMatch(
+                        {_, _}, binary:match(tracked_source(Name), <<"f => 1">>)
+                    )
+                ]
+            end
+         || {Tag, Change} <- [{"RevRetTrialRenamed", Rename}, {"RevRetTrialMoved", Move}]
+        ]
+    end).
+
+revert_of_a_rename_leaves_another_class_with_the_name(#{tmp := Tmp, unique := U}) ->
+    RenameMethod = fun(Name) ->
+        _ = beamtalk_selector_refactor:classRenameSelector(instance_self(Name), f, newF),
+        {Name, <<"newF">>}
+    end,
+    RenameClass = fun(Name) ->
+        New = <<Name/binary, "New">>,
+        _ = beamtalk_class_refactor:classRenameTo(
+            instance_self(Name), binary_to_atom(New, utf8)
+        ),
+        {New, <<"rename-class">>}
+    end,
+    Move = fun(Name) ->
+        ok = move_class(Tmp, Name),
+        {Name, <<"rename-class">>}
+    end,
+    with_edit_servers(fun() ->
+        [
+            begin
+                {Old, _Path, _Source} = saved_class(Tmp, Tag ++ U),
+                {Name, Target} = Change(Old),
+                ok = load_another_class(Tmp, Name, <<"  newF => 7\n">>),
+                Live = {tracked_source(Name), pending_kinds(Name)},
+                Result = beamtalk_workspace_interface_primitives:revert_method(Name, Target),
+                After = {tracked_source(Name), pending_kinds(Name)},
+                [
+                    ?_assertMatch({Tag, {error, #beamtalk_error{}}}, {Tag, Result}),
+                    ?_assertEqual({Tag, Live}, {Tag, After})
+                ]
+            end
+         || {Tag, Change} <- [
+                {"RevRetRenMethod", RenameMethod},
+                {"RevRetRenClass", RenameClass},
+                {"RevRetRenMove", Move}
+            ]
+        ]
+    end).
+
+%% The rename is queued ahead of the undo, and says what it did at its end.
+revert_waits_for_a_rename_before_it_looks(#{tmp := Tmp, unique := U}) ->
+    with_edit_servers(fun() ->
+        [
+            begin
+                {Name, _Path, _Source} = saved_class(Tmp, Tag ++ U),
+                ok = edit(Name, atom_to_binary(Selector), Source),
+                Holder = hold_edits(Name),
+                Rename = queue_edit(fun() ->
+                    _ = beamtalk_selector_refactor:classRenameSelector(
+                        instance_self(Name), Selector, other
+                    )
+                end),
+                Self = self(),
+                Undo = queue_edit(fun() ->
+                    Self !
+                        {undo, Tag,
+                            beamtalk_workspace_interface_primitives:revert_method(
+                                Name, atom_to_binary(Selector), instance
+                            )}
+                end),
+                Holder ! release,
+                ok = await_edit(Rename),
+                ok = await_edit(Undo),
+                Result =
+                    receive
+                        {undo, Tag, R} -> R
+                    after 5000 -> error(no_result)
+                    end,
+                Kinds = pending_kinds(Name),
+                [
+                    ?_assertMatch({Tag, {error, #beamtalk_error{}}}, {Tag, Result}),
+                    ?_assertEqual({Tag, [instance, 'rename-method']}, {Tag, Kinds}),
+                    ?_assertNot(lists:member(Selector, live_methods(Name))),
+                    ?_assert(lists:member(other, live_methods(Name)))
+                ]
+            end
+         || {Tag, Selector, Source} <- [
+                {"RevRetQueuedAdd", added, <<"added => 4">>},
+                {"RevRetQueuedEdit", f, <<"f => 3">>}
+            ]
+        ]
+    end).
+
+%% Keep the edits that come next waiting until the answered process gets `release'.
+hold_edits(Name) ->
+    Self = self(),
+    _ = spawn_link(fun() ->
+        beamtalk_workspace_edit_executor:run(#{keys => [Name]}, fun() ->
+            Self ! {holding, self()},
+            receive
+                release -> ok
+            end
+        end)
+    end),
+    receive
+        {holding, Job} -> Job
+    after 5000 -> error(hold_timeout)
+    end.
+
+%% The earlier definition names the superclass as it was called then.
+revert_of_a_definition_after_its_superclass_was_renamed_is_refused(Ctx) ->
+    #{tmp := Tmp, unique := U} = Ctx,
+    with_edit_servers(fun() ->
+        {Base, Name, _Path, _Source} = class_that_sends_old(Tmp, "RevRetHeader" ++ U),
+        {ok, _} = beamtalk_repl_loader_redefine:redefine(
+            Name, <<Base/binary, " subclass: ", Name/binary, "\n  state: a = 1">>
+        ),
+        NewBase = <<Base/binary, "New">>,
+        _ = beamtalk_class_refactor:classRenameTo(
+            instance_self(Base), binary_to_atom(NewBase, utf8)
+        ),
+        Undo = fun(Class, Kind) ->
+            beamtalk_workspace_interface_primitives:revert_method(Class, Kind)
+        end,
+        Renamed = tracked_source(Name),
+        Refused = Undo(Name, <<"class-def">>),
+        Kept = {tracked_source(Name), pending_kinds(Name)},
+        Then = [Undo(NewBase, <<"rename-class">>), Undo(Name, <<"class-def">>)],
+        {error, #beamtalk_error{message = {beamtalk_string, Message}}} = Refused,
+        [
+            ?_assertMatch({0, _}, binary:match(Renamed, NewBase)),
+            ?_assertMatch({_, _}, binary:match(Message, <<"rename to ", NewBase/binary>>)),
+            ?_assertEqual({Renamed, ['class-def']}, Kept),
+            ?_assertMatch([{ok, _}, {ok, _}], Then),
+            ?_assertEqual(nomatch, binary:match(tracked_source(Name), <<"state: a">>)),
+            ?_assertEqual([], pending_kinds(Name))
+        ]
+    end).
+
+move_class(Tmp, Name) ->
+    Target = filename:join(Tmp, "moved_" ++ binary_to_list(Name) ++ ".bt"),
+    ok = beamtalk_repl_loader_rewrite:move_class(
+        binary_to_atom(Name, utf8), list_to_binary(Target)
+    ).
 
 load_another_class(Tmp, Name, Body) ->
     Path = filename:join(Tmp, "another_" ++ binary_to_list(Name) ++ ".bt"),
@@ -1221,20 +1392,7 @@ undoing_a_redefinition_keeps_the_entry_of_an_edit_queued_behind_it(#{tmp := Tmp,
     with_edit_servers(fun() ->
         {Name, _Path, _Source} = saved_class(Tmp, "RedefQueued" ++ U),
         ok = redefine(Name, <<"  state: a = 1\n">>),
-        Self = self(),
-        _ = spawn_link(fun() ->
-            beamtalk_workspace_edit_executor:run(#{keys => [Name]}, fun() ->
-                Self ! {holding, self()},
-                receive
-                    release -> ok
-                end
-            end)
-        end),
-        Holder =
-            receive
-                {holding, Job} -> Job
-            after 5000 -> error(hold_timeout)
-            end,
+        Holder = hold_edits(Name),
         Undo = queue_edit(fun() ->
             {ok, _} = beamtalk_workspace_interface_primitives:revert_method(Name, <<"class-def">>)
         end),
