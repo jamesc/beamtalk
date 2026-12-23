@@ -180,11 +180,13 @@ undo_unit([First | _] = Unit) ->
 -spec undo_rename(entry()) -> outcome().
 undo_rename(Rename) ->
     ClassNameBin = ?LOG:entry_class(Rename),
-    case later_than(Rename, ClassNameBin, [Rename]) of
-        [] ->
+    case {later_than(Rename, ClassNameBin, [Rename]), ?REVERT:check_name_not_taken(Rename, [])} of
+        {[], ok} ->
             _ = ?REVERT:revert_rename_entry(ClassNameBin, Rename),
             {[Rename], []};
-        [_ | _] ->
+        {[], {error, Error}} ->
+            leave([Rename], message(Error));
+        {[_ | _], _} ->
             leave([Rename], <<"the class was edited after it">>)
     end.
 
@@ -219,11 +221,14 @@ undo_whole('class-def', ClassNameBin, Before, Covered) ->
         {error, Error} -> leave(Before ++ Covered, message(Error))
     end;
 undo_whole('new-class', ClassNameBin, [], [New | _] = Covered) ->
-    case [E || E <- pending(ClassNameBin), ?LOG:entry_seq(E) < ?LOG:entry_seq(New)] of
-        [] ->
+    Earlier = [E || E <- pending(ClassNameBin), ?LOG:entry_seq(E) < ?LOG:entry_seq(New)],
+    case {Earlier, ?REVERT:check_name_not_taken(New, Covered)} of
+        {[], ok} ->
             _ = ?REVERT:remove_reverted_class(ClassNameBin),
             {Covered, []};
-        [_ | _] ->
+        {[], {error, Error}} ->
+            leave(Covered, message(Error));
+        {[_ | _], _} ->
             leave(Covered, <<"the class has unsaved changes from before it was created">>)
     end;
 undo_whole('remove-class', ClassNameBin, Before, [Removal]) ->
@@ -393,10 +398,16 @@ undo_part(ClassNameBin, [First | _] = Edits, Source, Covered) ->
         not is_part_edit(E) orelse is_edit_of(E, Selector, Side)
     ],
     Result =
-        case {Later, is_definition_edit(First)} of
-            {[_ | _], _} -> {left, <<"it was edited after that">>};
-            {[], true} -> undo_definition(ClassNameBin, Edits, Source);
-            {[], false} -> undo_method(ClassNameBin, First, Source)
+        case {Later, ?REVERT:check_name_not_taken(First, Edits ++ Covered)} of
+            {[_ | _], _} ->
+                {left, <<"it was edited after that">>};
+            {[], {error, _} = Taken} ->
+                Taken;
+            {[], ok} ->
+                case is_definition_edit(First) of
+                    true -> undo_definition(ClassNameBin, Edits, Source);
+                    false -> undo_method(ClassNameBin, First, Source)
+                end
         end,
     case Result of
         {error, Reason} ->

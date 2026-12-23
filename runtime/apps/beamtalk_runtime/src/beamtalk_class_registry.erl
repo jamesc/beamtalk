@@ -46,6 +46,7 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     validate_class_update/3,
     is_stdlib_module/1,
     is_bootstrap_stub_module/1,
+    is_builtin_module/1,
     class_name_for_module/1,
     module_to_class_map/0,
     inherits_from/2,
@@ -1025,6 +1026,15 @@ is_bootstrap_stub_module(beamtalk_metaclass_bt) -> true;
 is_bootstrap_stub_module(beamtalk_class_builder_bt) -> true;
 is_bootstrap_stub_module(beamtalk_future_class_bt) -> true;
 is_bootstrap_stub_module(_) -> false.
+
+-doc """
+Whether `Module` is that of a class that comes with Beamtalk: a stdlib module, or a
+bootstrap stub. A stub's module is not named like a stdlib module, and `Future`
+stays one: no compiled module replaces it (BT-6975).
+""".
+-spec is_builtin_module(atom()) -> boolean().
+is_builtin_module(Module) ->
+    is_stdlib_module(Module) orelse is_bootstrap_stub_module(Module).
 
 -doc """
 Ensure the pending load errors ETS table exists.

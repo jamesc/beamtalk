@@ -30,6 +30,7 @@ external-drift check and the structured revert errors.
     undo_source/1,
     replacement_to_undo_from/1,
     check_not_loaded_since/3,
+    check_name_not_taken/2,
     live_source/1,
     method_text/4,
     rewrote/3,
@@ -313,11 +314,13 @@ do_revert(ClassNameBin, SelectorAtom, TargetSide) ->
             %% reach this branch: new-class yields `{remove, _}`, and any
             %% future sideless kind fails loudly via `revert_side/1`.
             Side = revert_side(Entry),
+            ok = refuse_when_name_was_taken(Entry),
             ok = refuse_edit_with_later_rename(Entry),
             install_revert_patch(ClassNameBin, SelectorAtom, PrevBody, Side);
         {remove, Entry} ->
             %% An *add* revert: the pre-patch state was "absent", so undo the add
             %% by removing the method or the new class. The kind tells us which.
+            ok = refuse_when_name_was_taken(Entry),
             revert_removal(ClassNameBin, SelectorAtom, Entry);
         {reinstall_class, PrevBody, Entry} ->
             %% A `'remove-class'` revert (ADR 0113): the pre-removal
@@ -327,13 +330,15 @@ do_revert(ClassNameBin, SelectorAtom, TargetSide) ->
             reinstall_reverted_class(ClassNameBin, PrevBody, Entry);
         restore_class ->
             restore_replaced_class(ClassNameBin);
-        {redefine_class, _PrevDefinition, _Entry} ->
+        {redefine_class, _PrevDefinition, Entry} ->
+            ok = refuse_when_name_was_taken(Entry),
             revert_class_def(ClassNameBin, SelectorAtom, TargetSide);
         {revert_rename, Entry} ->
             %% A `'rename-class'`/`'rename-method'` revert (ADR 0114): a
             %% multi-site target, not a single prior body — undo
             %% by rewriting every one of `Entry`'s own `sites` back to its own
             %% recorded `prev_source_ref`.
+            ok = refuse_when_name_was_taken(Entry),
             revert_rename_entry(ClassNameBin, Entry);
         {error, no_entry} ->
             beamtalk_error:raise(
@@ -415,6 +420,74 @@ revert_removal(ClassNameBin, SelectorAtom, Entry) ->
             ok = refuse_edit_with_later_rename(Entry),
             remove_reverted_method(ClassNameBin, SelectorAtom, revert_side(Entry), Entry)
     end.
+
+%% A change is found by the name of its class. When the class was renamed or removed
+%% since, or another file with a class of that name was loaded, the name can mean another
+%% class, which an undo must not touch. Not asked for a removal: a class that has the
+%% name again stands in its way already, and it can be undone once the name is free.
+-spec refuse_when_name_was_taken(beamtalk_workspace_changelog:entry()) -> ok.
+refuse_when_name_was_taken(Entry) ->
+    case check_name_not_taken(Entry, []) of
+        ok -> ok;
+        {error, Error} -> beamtalk_error:raise(Error)
+    end.
+
+%% `Together` are entries that are undone together with `Entry`.
+-spec check_name_not_taken(
+    beamtalk_workspace_changelog:entry(), [beamtalk_workspace_changelog:entry()]
+) -> ok | {error, #beamtalk_error{}}.
+check_name_not_taken(Entry, Together) ->
+    ClassNameBin = beamtalk_workspace_changelog:entry_class(Entry),
+    Seq = beamtalk_workspace_changelog:entry_seq(Entry),
+    Known = [beamtalk_workspace_changelog:entry_seq(E) || E <- Together],
+    Since = [
+        E
+     || E <- beamtalk_workspace_changelog:entries(),
+        beamtalk_workspace_changelog:changed_code_since(E, Seq),
+        is_other_class(E, ClassNameBin),
+        not lists:member(beamtalk_workspace_changelog:entry_seq(E), Known)
+    ],
+    case lists:partition(fun is_move/1, Since) of
+        {[], []} -> check_not_in_another_file(Entry);
+        {[_ | _], []} -> ok;
+        {_, [_ | _]} -> {error, name_was_taken_error(Entry)}
+    end.
+
+%% Whether a rename left the name as it was and only moved the file.
+-spec is_move(beamtalk_workspace_changelog:entry()) -> boolean().
+is_move(Entry) ->
+    beamtalk_workspace_changelog:entry_kind(Entry) =:= 'rename-class' andalso
+        beamtalk_workspace_changelog:entry_old_class(Entry) =:=
+            beamtalk_workspace_changelog:entry_class(Entry).
+
+%% A load is not in the ChangeLog. A class that has no file now was redefined.
+-spec check_not_in_another_file(beamtalk_workspace_changelog:entry()) ->
+    ok | {error, #beamtalk_error{}}.
+check_not_in_another_file(Entry) ->
+    ClassNameBin = beamtalk_workspace_changelog:entry_class(Entry),
+    Recorded = beamtalk_workspace_changelog:entry_source_file(Entry),
+    Now = beamtalk_repl_loader_changelog_entries:class_source_file(ClassNameBin),
+    case is_binary(Recorded) andalso is_binary(Now) andalso Recorded =/= Now of
+        true -> {error, name_was_taken_error(Entry)};
+        false -> ok
+    end.
+
+-spec name_was_taken_error(beamtalk_workspace_changelog:entry()) -> #beamtalk_error{}.
+name_was_taken_error(Entry) ->
+    ClassNameBin = beamtalk_workspace_changelog:entry_class(Entry),
+    revert_state_error(
+        iolist_to_binary([
+            <<"revert: cannot undo the change of ">>,
+            edit_name(Entry),
+            <<": since then ">>,
+            ClassNameBin,
+            <<
+                " was renamed, removed or loaded from another file, so the name can mean "
+                "another class now. Undo the rename or the removal first, or load the "
+                "file that the class was in"
+            >>
+        ])
+    ).
 
 %% The text from before the edit has the old names. Going back to it would bring a
 %% renamed method back next to the new one, or send a name that is gone. The rename
@@ -549,8 +622,9 @@ replacement_to_undo_from([First | _] = Replacements) ->
     end.
 
 %% A replaced class has no file. When it has one, that was loaded since, or a flush of
-%% its rename gave it one, and going back to `Source` would not be going back to that file. A class that has `Source`
-%% and `File` already is not behind: an undo that could not retire its entries left it so.
+%% its rename gave it one, and going back to `Source` would not be going back to that
+%% file. A class that has `Source` and `File` already is not behind: an undo that could
+%% not retire its entries left it so.
 -spec check_not_loaded_since(binary(), binary(), binary() | undefined) ->
     ok | {error, #beamtalk_error{}}.
 check_not_loaded_since(ClassNameBin, Source, File) ->
