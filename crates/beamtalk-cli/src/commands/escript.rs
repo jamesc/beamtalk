@@ -45,7 +45,8 @@ use beamtalk_package::manifest::{self, ParsedManifest, ReleaseConfig};
 use crate::beam_compiler::escape_erlang_string;
 
 use super::beam_environment::BeamEnvironment;
-use super::release::assembly::{PrivBudget, ebin_files, priv_dirs, resolve_priv_dir};
+use super::priv_dir::{PrivBudget, resolve_priv_dir};
+use super::release::assembly::{ebin_files, priv_dirs};
 use super::release::closure::{
     AppClosure, StagedApp, compute_app_closure, is_runtime_app, stage_native_apps,
 };
@@ -450,6 +451,7 @@ fn generate_boot_module(
     // `Program package` answers the same as under every other launcher.
     let root_package = repl_startup::root_package_fragment(Some(&bootstrap.root_package));
     let root_package_line = fragment_line(&root_package);
+    let log_line = fragment_line(repl_startup::LOG_TO_STDERR_FRAGMENT);
     let native_apps_line = fragment_line(&repl_startup::hex_deps_start_fragment(
         &bootstrap.native_apps,
     ));
@@ -472,6 +474,7 @@ fn generate_boot_module(
          -export([main/1]).\n\
          \n\
          main(Args) ->\n\
+         {log_line}\
          {native_apps_line}\
          \x20   lists:foreach(\n\
          \x20       fun(App) ->\n\

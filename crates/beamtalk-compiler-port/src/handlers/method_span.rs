@@ -11,6 +11,7 @@ use beamtalk_etf::{
 };
 use eetf::{List, Map, Term};
 
+use super::class_span::{span_term, span_with_prev_source_response};
 use crate::respond::error_response;
 
 /// Handle a `resolve_method_span` request (ADR 0082, Phase 1).
@@ -60,44 +61,7 @@ pub(crate) fn handle_resolve_method_span(request: &Map) -> Term {
     // hooking), so a clean span resolution against the disk file is what matters.
     let (result, _diagnostics) = resolve_method_span(&source, &class_name, &selector, side);
     match result {
-        Ok(span) => {
-            let start = span.start();
-            let end = span.end();
-            // The resolved span must address real bytes of `source`. If slicing
-            // fails (out-of-bounds / non-char-boundary), surface a structured
-            // error rather than recording an empty `prev_source` under
-            // `status => ok` — a bogus span/source would corrupt later flush and
-            // drift checks.
-            let Some(prev_source) = source.get(start as usize..end as usize) else {
-                return Term::from(Map::from([
-                    (atom("status"), atom("error")),
-                    (atom("reason"), atom("invalid_span")),
-                    (
-                        atom("message"),
-                        binary(&format!(
-                            "Resolved method span {start}..{end} is out of bounds \
-                             for source of length {}",
-                            source.len()
-                        )),
-                    ),
-                ]));
-            };
-            let span_map = Term::from(Map::from([
-                (
-                    atom("start"),
-                    int_term(i32::try_from(start).unwrap_or(i32::MAX)),
-                ),
-                (
-                    atom("end"),
-                    int_term(i32::try_from(end).unwrap_or(i32::MAX)),
-                ),
-            ]));
-            Term::from(Map::from([
-                (atom("status"), atom("ok")),
-                (atom("span"), span_map),
-                (atom("prev_source"), binary(prev_source)),
-            ]))
-        }
+        Ok(span) => span_with_prev_source_response(&source, span, "method"),
         Err(err) => method_span_error_response(&err),
     }
 }
@@ -244,21 +208,7 @@ pub(crate) fn handle_find_class_reference_spans(request: &Map) -> Term {
                 ]));
             }
         };
-    let span_terms: Vec<Term> = spans
-        .iter()
-        .map(|span| {
-            Term::from(Map::from([
-                (
-                    atom("start"),
-                    int_term(i32::try_from(span.start()).unwrap_or(i32::MAX)),
-                ),
-                (
-                    atom("end"),
-                    int_term(i32::try_from(span.end()).unwrap_or(i32::MAX)),
-                ),
-            ]))
-        })
-        .collect();
+    let span_terms: Vec<Term> = spans.iter().map(|span| span_term(*span)).collect();
 
     Term::from(Map::from([
         (atom("status"), atom("ok")),
