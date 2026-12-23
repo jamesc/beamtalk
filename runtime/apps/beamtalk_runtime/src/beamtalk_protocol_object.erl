@@ -63,11 +63,11 @@ class_conformingClasses(ClassSelf) ->
 -doc """
 Extract the protocol name from a class self object.
 
-A class self object is `{'$beamtalk_class', ProtocolName, Pid}`
+A class self object is `{'$beamtalk_class', ProtocolName}`
 (`beamtalk_class_object`), so the protocol name is its name slot.
 """.
 -spec protocol_name_from_class_self(term()) -> atom().
-protocol_name_from_class_self({?BT_CLASS_OBJECT_TAG, ProtocolName, _Pid}) ->
-    ProtocolName;
+protocol_name_from_class_self(ClassSelf) when ?IS_CLASS_OBJECT(ClassSelf) ->
+    beamtalk_class_object:name(ClassSelf);
 protocol_name_from_class_self(Other) ->
     erlang:error({invalid_protocol_class_self, Other}).

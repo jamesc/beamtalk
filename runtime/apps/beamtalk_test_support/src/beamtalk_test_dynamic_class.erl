@@ -39,5 +39,5 @@ register(ClassName) ->
         methodSpecs => #{}
     },
     {ok, Pid} = beamtalk_class_builder:register(State),
-    ClassObj = beamtalk_class_object:new(ClassName, Pid),
+    ClassObj = beamtalk_class_object:new(ClassName),
     {ClassObj, Pid}.

@@ -333,7 +333,7 @@ current_returns_nil_when_not_running_test() ->
     end),
     publish_fake_class('BT1960NotRunning', bt1960_not_running_mod, FakeClassPid),
     try
-        Self = class_arg('BT1960NotRunning', bt1960_not_running_mod, FakeClassPid),
+        Self = class_arg('BT1960NotRunning', bt1960_not_running_mod),
         Result = beamtalk_supervisor:current(Self),
         ?assertEqual(nil, Result)
     after
@@ -352,7 +352,7 @@ current_returns_supervisor_tuple_when_running_test() ->
     end),
     publish_fake_class('BT1960Current', ModName, FakeClassPid),
     try
-        Self = class_arg('BT1960Current', ModName, FakeClassPid),
+        Self = class_arg('BT1960Current', ModName),
         Result = beamtalk_supervisor:current(Self),
         ?assertMatch({beamtalk_supervisor, 'BT1960Current', bt1960_current_mod, _}, Result),
         ?assertEqual(SupPid, element(4, Result))
@@ -565,7 +565,7 @@ by_id_stale_handle_test() ->
 unreachable_node_handle_calls_are_node_down_test() ->
     Pid = unreachable_remote_pid(),
     Self = make_supervisor_tuple('BT3984RemoteSup', bt3984_remote_mod, Pid),
-    ClassArg = {?BT_CLASS_OBJECT_TAG, 'X', self()},
+    ClassArg = {?BT_CLASS_OBJECT_TAG, 'X'},
     Child = {beamtalk_object, 'X', x_mod, self()},
     Calls = [
         {children, fun() -> beamtalk_supervisor:whichChildren(Self) end},
@@ -711,7 +711,7 @@ which_and_terminate_by_class_ambiguous_test() ->
         Self = make_supervisor_tuple('BT3966Amb', bt3966_amb_sup_mod, SupPid),
         beamtalk_class_metadata:new(),
         beamtalk_test_class_row:insert('Amb', bt3966_amb_mod, [], 'Object', false),
-        ClassArg = {?BT_CLASS_OBJECT_TAG, 'Amb', self()},
+        ClassArg = {?BT_CLASS_OBJECT_TAG, 'Amb'},
         {error, E} = beamtalk_supervisor:whichChild(Self, ClassArg),
         ?assertEqual(ambiguous_child, E#beamtalk_error.kind),
         ?assertEqual(#{ids => [a1, a2]}, E#beamtalk_error.details),
@@ -822,7 +822,7 @@ which_child_returns_nil_when_not_found_test() ->
                 end
             end)()
         end),
-        ClassArg = class_arg('MissingClass', missing_mod, FakeClassPid),
+        ClassArg = class_arg('MissingClass', missing_mod),
         Result = beamtalk_supervisor:whichChild(Self, ClassArg),
         ?assertEqual({ok, nil}, Result),
         FakeClassPid ! stop
@@ -850,7 +850,7 @@ which_child_stale_handle_test() ->
         end)()
     end),
     try
-        ClassArg = class_arg('X', x_mod, FakeClassPid),
+        ClassArg = class_arg('X', x_mod),
         Result = beamtalk_supervisor:whichChild(Self, ClassArg),
         ?assertMatch({error, #beamtalk_error{kind = stale_handle}}, Result)
     after
@@ -1376,7 +1376,9 @@ fake_supervisor_class(Name, Module) ->
     Parent = self(),
     Ref = make_ref(),
     ClassPid = spawn(fun() ->
-        ClassObj = beamtalk_class_object:new(Name, self()),
+        %% A class object reaches its class by name.
+        true = register(beamtalk_class_registry:registry_name(Name), self()),
+        ClassObj = beamtalk_class_object:new(Name),
         Parent ! {Ref, ClassObj},
         (fun Loop() ->
             receive
@@ -2394,7 +2396,7 @@ spec_to_otp_class_method_child_with_a_long_selector_test() ->
             stop -> ok
         end
     end),
-    ClassObj = class_arg('BT6797LongFactory', bt6797_long_factory_mod, FakePid),
+    ClassObj = class_arg('BT6797LongFactory', bt6797_long_factory_mod),
     try
         #{start := Start} = beamtalk_supervisor:spec_to_otp(
             bt3962_bt_spec(ClassObj, 1, classMethod, [Selector, [1]])
@@ -2595,7 +2597,7 @@ terminate_child_by_class_test() ->
     end),
     try
         ClassArg =
-            class_arg('BT1980ClassChild', bt1980_class_child_mod, FakeClassPid),
+            class_arg('BT1980ClassChild', bt1980_class_child_mod),
         Result = beamtalk_supervisor:terminateChild(Self, ClassArg),
         ?assertEqual({ok, nil}, Result),
         ?assertEqual(false, is_process_alive(W)),
@@ -2630,7 +2632,7 @@ terminate_child_by_class_not_found_test() ->
         end)()
     end),
     try
-        ClassArg = class_arg('BT1980MissingChild', bt1980_missing_mod, FakeClassPid),
+        ClassArg = class_arg('BT1980MissingChild', bt1980_missing_mod),
         ?assertEqual(
             {ok, nil},
             beamtalk_supervisor:terminateChild(Self, ClassArg)
@@ -2664,7 +2666,7 @@ make_child_class_for_startchild(ChildClassName) ->
             end
         end)()
     end),
-    {ChildClassPid, beamtalk_class_object:new(ChildClassName, ChildClassPid)}.
+    {ChildClassPid, beamtalk_class_object:new(ChildClassName)}.
 
 %% A DynamicSupervisor for startChild tests; the test records its child class
 %% with set_child_class/2.
@@ -2917,7 +2919,7 @@ wrap_child_actor_returns_beamtalk_object_test() ->
     end),
     try
         Self = make_supervisor_tuple('BT1980WrapSup', bt1980_wrap_sup_mod, SupPid),
-        ClassArg = class_arg('BT1980NonSupChild', ?MODULE, FakeClassPid),
+        ClassArg = class_arg('BT1980NonSupChild', ?MODULE),
         Result = beamtalk_supervisor:whichChild(Self, ClassArg),
         ?assertMatch({ok, {beamtalk_object, 'BT1980NonSupChild', ?MODULE, _}}, Result)
     after
@@ -2960,7 +2962,7 @@ wrap_child_supervisor_returns_beamtalk_supervisor_test() ->
     end),
     try
         Self = make_supervisor_tuple('BT1980WrapSup2', sup2_mod, SupPid),
-        ClassArg = {?BT_CLASS_OBJECT_TAG, 'BT1980WrapSupChildCls', FakeClassPid},
+        ClassArg = {?BT_CLASS_OBJECT_TAG, 'BT1980WrapSupChildCls'},
         Result = beamtalk_supervisor:whichChild(Self, ClassArg),
         ?assertMatch({ok, {beamtalk_supervisor, 'BT1980WrapSupChildCls', ?MODULE, _}}, Result)
     after
@@ -3020,7 +3022,7 @@ terminateChild_class_alias_delegates_test() ->
     end),
     try
         ClassArg =
-            class_arg('BT1980AliasClsChild', bt1980_alias_cls_child_mod, FakeClassPid),
+            class_arg('BT1980AliasClsChild', bt1980_alias_cls_child_mod),
         Result = beamtalk_supervisor:'terminateChild:class:'(Self, ClassArg),
         ?assertEqual({ok, nil}, Result)
     after
@@ -3072,7 +3074,7 @@ terminate_child_static_idempotent_double_call_test() ->
     end),
     try
         ClassArg =
-            class_arg('BT1998IdempChild', bt1998_idemp_child_mod, FakeClassPid),
+            class_arg('BT1998IdempChild', bt1998_idemp_child_mod),
         %% First call — child is running, should return {ok, nil}.
         ?assertEqual(
             {ok, nil},
@@ -3122,7 +3124,7 @@ terminate_child_static_terminate_failed_test() ->
         {error, BtError} = Result,
         ?assertEqual('BT1998StaticFail', BtError#beamtalk_error.class),
         ?assertEqual('terminateChild:', BtError#beamtalk_error.selector),
-        ClassArg = {?BT_CLASS_OBJECT_TAG, 'BT1998StaticFailChild', self()},
+        ClassArg = {?BT_CLASS_OBJECT_TAG, 'BT1998StaticFailChild'},
         ?assertEqual({ok, nil}, beamtalk_supervisor:terminateChild(Self, ClassArg)),
         ?assert(is_process_alive(Child))
     after
@@ -3147,7 +3149,7 @@ terminate_child_static_alias_idempotent_test() ->
     end),
     try
         ClassArg =
-            class_arg('BT1998AliasMissing', bt1998_alias_missing_mod, FakeClassPid),
+            class_arg('BT1998AliasMissing', bt1998_alias_missing_mod),
         ?assertEqual(
             {ok, nil},
             beamtalk_supervisor:'terminateChild:class:'(Self, ClassArg)
@@ -4464,7 +4466,7 @@ supervisor_restart_survival_via_named_proxy_from_outside_tree_test() ->
             try
                 Pid1 = erlang:whereis(Name),
                 %% Look up the proxy from outside the supervisor tree.
-                Self = class_arg('Counter', test_counter, ClassPid),
+                Self = class_arg('Counter', test_counter),
                 {ok, Proxy} = beamtalk_actor_ffi:named(Self, Name),
                 ?assertMatch(
                     #beamtalk_object{pid = {registered, Name}}, Proxy
@@ -4483,12 +4485,12 @@ supervisor_restart_survival_via_named_proxy_from_outside_tree_test() ->
     end.
 
 class_args_without_a_row_leave_none_test() ->
-    _ = class_arg('BT6923NoClass', bt6923_no_mod, self()),
+    _ = class_arg('BT6923NoClass', bt6923_no_mod),
     ?assertEqual({ok, bt6923_no_mod}, beamtalk_class_metadata:lookup_module('BT6923NoClass')),
     ok = restore_class_args(),
     ?assertEqual(not_found, beamtalk_class_metadata:lookup_module('BT6923NoClass')).
 
-%% BT-6132: `class_arg/3` publishes a row for `Counter` and `restore_class_args/0`
+%% BT-6132: `class_arg/2` publishes a row for `Counter` and `restore_class_args/0`
 %% takes it away. When a live `Counter` already has a row (an earlier module
 %% left the class running), taking it away must put that row back instead:
 %% with no row, `restart_class/1` finds no module for the class, so a later
@@ -4512,7 +4514,7 @@ class_arg_restores_existing_class_row_test() ->
     end,
     try
         {ok, Row0} = beamtalk_class_metadata:snapshot(Class),
-        _ = class_arg(Class, bt6132_fake_mod, self()),
+        _ = class_arg(Class, bt6132_fake_mod),
         ?assertEqual({ok, bt6132_fake_mod}, beamtalk_class_metadata:lookup_module(Class)),
         ok = restore_class_args(),
         ?assertEqual({ok, Row0}, beamtalk_class_metadata:snapshot(Class))
@@ -4535,30 +4537,15 @@ bt1990_make_counter_class_obj() ->
     Saved = save_class_row('Counter'),
     put(bt1990_saved_counter_row, Saved),
     swap_class_row('Counter', test_counter, [], 'Object', false),
-    FakeClassPid = spawn(fun() ->
-        (fun Loop() ->
-            receive
-                {'$gen_call', From, class_name} ->
-                    gen_server:reply(From, 'Counter'),
-                    Loop();
-                {'$gen_call', From, module_name} ->
-                    gen_server:reply(From, test_counter),
-                    Loop();
-                stop ->
-                    ok
-            end
-        end)()
-    end),
-    {?BT_CLASS_OBJECT_TAG, 'Counter', FakeClassPid}.
+    {?BT_CLASS_OBJECT_TAG, 'Counter'}.
 
-bt1990_cleanup_class_obj({?BT_CLASS_OBJECT_TAG, _Class, FakeClassPid}) ->
+bt1990_cleanup_class_obj({?BT_CLASS_OBJECT_TAG, _Class}) ->
     Saved =
         case erase(bt1990_saved_counter_row) of
             undefined -> none;
             Row -> Row
         end,
     restore_class_row('Counter', Saved, self()),
-    FakeClassPid ! stop,
     ok.
 
 %% Exercise the spec_to_otp/1 translation directly. The full build_child_spec
@@ -4969,14 +4956,14 @@ wait_until_count(Self, N) ->
 %% Put back means what was there before (BT-6132): when `Name` is a live class
 %% with a row of its own, that row is repointed and then restored, never
 %% replaced or deleted, or a later module that kills the class cannot restart it.
-class_arg(Name, Module, Pid) ->
+class_arg(Name, Module) ->
     beamtalk_class_metadata:new(),
     Saved = save_class_row(Name),
     swap_class_row(Name, Module, [], 'Object', false),
     _ = put(class_arg_rows, [{Name, Saved} | class_arg_rows()]),
-    beamtalk_class_object:new(Name, Pid).
+    beamtalk_class_object:new(Name).
 
-%% Put back the rows `class_arg/3` changed in this process, last one first.
+%% Put back the rows `class_arg/2` changed in this process, last one first.
 restore_class_args() ->
     Rows = class_arg_rows(),
     _ = erase(class_arg_rows),

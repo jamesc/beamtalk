@@ -5689,7 +5689,7 @@
       {
         "selector": "shapeManifest",
         "signature": "shapeManifest",
-        "doc": "This node's shape manifest (ADR 0125 §3.4), fetched via `erpc`: the\nsame `className -> #{#version, #fields, #migrations}` projection\n`Beamtalk shapeManifest` exposes locally, never re-derived. Applies\nthe same §9 host policy as `connect`: an off-host node without TLS\ndistribution answers `kind = insecure_distribution` without an erpc\nattempt. An unreachable node answers `kind = node_down`.\n\n## Examples\n```beamtalk\nNode current shapeManifest isOk            // => true\n```"
+        "doc": "This node's shape manifest (ADR 0125 §3.4), fetched via `erpc`: the\nsame `className -> #{#version, #fields, #migrations}` projection\n`Beamtalk shapeManifest` exposes locally, never re-derived. Applies\nthe same §9 host policy as `connect`: an off-host node without TLS\ndistribution answers `kind = insecure_distribution` without an erpc\nattempt. An unreachable node answers `kind = node_down`, and a node at its\nprocess limit `kind = resource_error`.\n\n## Examples\n```beamtalk\nNode current shapeManifest isOk            // => true\n```"
       },
       {
         "selector": "actors",
@@ -6517,7 +6517,7 @@
       {
         "selector": "on:",
         "signature": "on: aNode",
-        "doc": "A `default`-scope navigation over `aNode`'s supervision tree, snapshotted\n**on that node** via `erpc` — the same `supervisor:which_children` walk\n`default` runs locally, never re-derived. Each returned `SupervisionNode`\ncarries `node => aNode` for free (the walk executes there, so `node()`\nthere already is `aNode`).\n\nApplies the same ADR 0126 §9 host policy as `Node>>connect`: an off-host\n`aNode` without TLS distribution answers `Result error:` with\n`kind = insecure_distribution`, without attempting the network. An\nunreachable node answers `kind = node_down`; a node that does not\nrespond in time answers `kind = timeout`.\n\n## Examples\n```beamtalk\n(ProcessNavigation on: peer) unwrap tree\n(ProcessNavigation on: peer) ifOk: [:nav | nav tree] ifError: [:e | nil]\n```",
+        "doc": "A `default`-scope navigation over `aNode`'s supervision tree, snapshotted\n**on that node** via `erpc` — the same `supervisor:which_children` walk\n`default` runs locally, never re-derived. Each returned `SupervisionNode`\ncarries `node => aNode` for free (the walk executes there, so `node()`\nthere already is `aNode`).\n\nApplies the same ADR 0126 §9 host policy as `Node>>connect`: an off-host\n`aNode` without TLS distribution answers `Result error:` with\n`kind = insecure_distribution`, without attempting the network. An\nunreachable node answers `kind = node_down`; a node that does not\nrespond in time answers `kind = timeout`, and one at its process limit\n`kind = resource_error`.\n\n## Examples\n```beamtalk\n(ProcessNavigation on: peer) unwrap tree\n(ProcessNavigation on: peer) ifOk: [:nav | nav tree] ifError: [:e | nil]\n```",
         "class_side": true
       }
     ],

@@ -232,7 +232,7 @@ supervised(Result) ->
 
 -doc """
 Run the constructor `Selector` of the class at `ClassPid` and answer its reply, `{ok, Result}`
-or `{error, _}` (`beamtalk_class_constructor:run/4`). A constructor that needs a process that
+or `{error, _}` (`beamtalk_class_constructor:run/5`). A constructor that needs a process that
 outlives the caller runs in the class's constructor owner, which is started when the class
 has none (`beamtalk_constructor_owner`); any other, and one that a constructor of the same
 class makes, runs here.
@@ -312,15 +312,14 @@ construct_resolved(Kind, #send{class_pid = ClassPid0, selector = Selector} = Sen
 ) -> {ok, term()} | {error, term()}.
 construct_loaded(ClassName, IsAbstract, Kind, Send, Attempts) ->
     #send{class_pid = ClassPid, selector = Selector, args = Args} = Send,
-    %% `run/4` refuses to instantiate an abstract class, but runs its class methods.
+    %% `run/5` refuses to instantiate an abstract class, but runs its class methods.
     case
         (Kind =:= class_method orelse not IsAbstract) andalso
             beamtalk_class_constructor:needs_owner(Kind, ClassName, Selector)
     of
         false ->
-            ClassSelf = beamtalk_class_object:new(ClassName, ClassPid),
             unless_moved(
-                beamtalk_class_constructor:run(Kind, Selector, Args, ClassSelf),
+                beamtalk_class_constructor:run(Kind, Selector, Args, ClassName, ClassPid),
                 ClassName,
                 Kind,
                 Send,
@@ -341,9 +340,8 @@ construct_in(Owner, ClassName, Kind, Send, Attempts) ->
     #send{class_pid = ClassPid, selector = Selector, args = Args, deadline = Deadline} = Send,
     case beamtalk_constructor_owner:is_owner_of(ClassName) of
         true ->
-            ClassSelf = beamtalk_class_object:new(ClassName, ClassPid),
             unless_moved(
-                beamtalk_class_constructor:run(Kind, Selector, Args, ClassSelf),
+                beamtalk_class_constructor:run(Kind, Selector, Args, ClassName, ClassPid),
                 ClassName,
                 Kind,
                 Send,
@@ -433,9 +431,13 @@ run_tests(ClassPid, ClassName, Selector, Args, Timeout) ->
             default -> beamtalk_class_dispatch:class_method_call_timeout(Selector);
             _ -> Timeout
         end,
-    Send = new_send(ClassPid, Selector, Args, Timeout, Wait),
+    run_tests(ClassName, new_send(ClassPid, Selector, Args, Timeout, Wait)).
+
+%% One wait for the whole run, however often the class is renamed meanwhile.
+-spec run_tests(atom(), #send{}) -> {ok, term()} | {error, term()}.
+run_tests(ClassName, Send) ->
     case loaded_class(ClassName, Send) of
-        {renamed, NewName} -> run_tests(ClassPid, NewName, Selector, Args, Timeout);
+        {renamed, NewName} -> run_tests(NewName, Send);
         {Module, _IsAbstract} -> run_loaded_tests(ClassName, Module, Send)
     end.
 

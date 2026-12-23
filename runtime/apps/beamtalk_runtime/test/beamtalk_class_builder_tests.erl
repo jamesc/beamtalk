@@ -538,9 +538,8 @@ register_missing_classname_key_test_() ->
             gen_server:stop(ClassPid, normal, 5000)
         end),
 
-        %% Register passing a #beamtalk_object{} record as
-        %% superclassRef — exercises the object-clause of
-        %% resolve_superclass_name/1 and validate_superclass_not_sealed/1.
+        %% Register passing a class object as superclassRef: it names its class
+        %% (`superclass_after_rename/2`).
         ?_test(begin
             %% First register a parent class.
             ParentState = #{
@@ -550,8 +549,7 @@ register_missing_classname_key_test_() ->
                 methodSpecs => #{}
             },
             {ok, ParentPid} = beamtalk_class_builder:register(ParentState),
-            ParentModule = beamtalk_object_class:module_name(ParentPid),
-            ParentObj = {?BT_CLASS_OBJECT_TAG, 'BT1982ObjSuperParent', ParentPid},
+            ParentObj = {?BT_CLASS_OBJECT_TAG, 'BT1982ObjSuperParent'},
             ChildState = #{
                 className => 'BT1982ObjSuperChild',
                 superclassRef => ParentObj,
@@ -1184,7 +1182,7 @@ eunit_wrapper_(Tests) -> beamtalk_test_class_teardown:leak_free(Tests).
 %% What class-method codegen emits for `self new` / `self new:` (the
 %% instantiation intrinsic): `class_self_new/3` with the class name taken from
 %% `ClassSelf`'s name slot and the module looked up by that name.
-self_instantiate({?BT_CLASS_OBJECT_TAG, ClassName, _Pid}, Args) ->
+self_instantiate({?BT_CLASS_OBJECT_TAG, ClassName}, Args) ->
     Module = beamtalk_class_instantiation:resolve_module_or_raise(ClassName, 'new'),
     beamtalk_class_instantiation:class_self_new(ClassName, Module, Args).
 
