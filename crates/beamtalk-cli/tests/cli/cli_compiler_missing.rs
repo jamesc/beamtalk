@@ -83,11 +83,14 @@ fn project_with_service() -> (tempfile::TempDir, WorkspaceStopGuard) {
 fn every_way_to_start_a_workspace_names_the_missing_compiler_bt_6928() {
     let (project, _guard) = project_with_service();
     let missing = project.path().join("no-such-compiler");
+    let page = "```beamtalk\n1 + 1 // => 2\n```\n";
+    std::fs::write(project.path().join("page.md"), page).expect("write page");
     for args in [
         &["workspace", "start", "--format", "json"][..],
         &["run", "."],
         &["repl"],
         &["repl", "--foreground"],
+        &["test-docs", "page.md"],
     ] {
         assert_start_fails(project.path(), &missing, args, "was not found");
     }

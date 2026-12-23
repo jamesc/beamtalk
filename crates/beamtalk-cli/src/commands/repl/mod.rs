@@ -95,8 +95,8 @@ use display::format_value;
 use display::{format_error, history_path, output_mode};
 use helper::ReplHelper;
 use process::{
-    BeamChildGuard, ForegroundNode, connect_with_retries, drain_child_stderr, read_port_from_child,
-    resolve_node_name, resolve_port, start_beam_node,
+    BeamChildGuard, ForegroundNode, connect_with_retries, read_port_from_child, resolve_node_name,
+    resolve_port, start_beam_node,
 };
 
 // Response types re-exported from beamtalk-repl-protocol above.
@@ -384,8 +384,7 @@ pub fn run(
         // `_cookie_home` holds the node's private cookie directory until this
         // scope ends; the node has removed it by then (BT-5185).
         let ForegroundNode {
-            mut child,
-            tether,
+            mut guard,
             cookie: fg_cookie,
             cookie_home: _cookie_home,
         } = start_beam_node(
@@ -399,11 +398,7 @@ pub fn run(
 
         // The node prints "BEAMTALK_PORT:<port>" once it has started, also for a
         // port that was asked for.
-        let actual_port = read_port_from_child(&mut child)?;
-
-        // Drain stderr in a background thread to prevent pipe buffer fill-up
-        // and capture OTP logger/VM diagnostic output.
-        let _stderr_drain = drain_child_stderr(&mut child);
+        let actual_port = read_port_from_child(&mut guard.child)?;
 
         // Foreground: compute connect host from bind_addr
         let fg_host = if bind_addr == std::net::Ipv4Addr::UNSPECIFIED {
@@ -412,17 +407,7 @@ pub fn run(
             bind_addr.to_string()
         };
 
-        (
-            Some(BeamChildGuard {
-                child,
-                _tether: tether,
-            }),
-            true,
-            None,
-            fg_host,
-            actual_port,
-            fg_cookie,
-        )
+        (Some(guard), true, None, fg_host, actual_port, fg_cookie)
     } else {
         // Workspace mode: start or connect to detached node
 
