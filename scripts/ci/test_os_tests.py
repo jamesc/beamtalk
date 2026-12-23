@@ -39,6 +39,8 @@ NOT_RUN = {
     "stdlib/test/json_test_suite_test.bt": "JSON conformance; files only supply the input",
     "stdlib/test/printable_protocol_test.bt": "protocol conformance of the class, no port is opened",
     "stdlib/test/string_print_string_escape_test.bt": "string escapes; a file only supplies the corpus",
+    "runtime/apps/beamtalk_compiler/test/beamtalk_build_worker_tests.erl":
+        "a port only to see the worker's node end: nightly",
     "runtime/apps/beamtalk_compiler/test/beamtalk_compiler_port_tests.erl": "the compiler port: nightly",
     "runtime/apps/beamtalk_runtime/test/beamtalk_actor_tests.erl": "a port only as a term to send",
     "runtime/apps/beamtalk_runtime/test/beamtalk_constructor_owner_tests.erl": "a port only as a resource with an owner",

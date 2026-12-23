@@ -2545,6 +2545,11 @@ fn e2e_sync_reloads_changed_dependency() {
         ["1", "1", "1", "\"one\"", "\"1\"", word, "\"disk\""]
     );
     assert_eq!(client.eval("BaseGone here").unwrap(), "1");
+    // BT-6925: the prompt knows a dependency's `native/` module.
+    client
+        .eval("(Erlang e2e_base_native) version")
+        .expect("call a dependency's native module");
+    assert_eq!(format!("{:?}", client.last_warnings), "[]");
     let summary = sync(&mut client, &app).expect("sync without a change");
     assert_eq!(summary, "Reloaded 0 of 5 files (5 unchanged)");
 
