@@ -34,6 +34,7 @@ changelog_test_() ->
         fun append_no_tmp_leftovers/1,
         fun append_new_class_has_no_prev_or_span/1,
         fun json_round_trip/1,
+        fun changed_code_since_an_entry/1,
         fun active_excludes_nothing_in_fresh_session/1,
         fun change_entries_builds_tagged_maps/1,
         fun change_log_wraps_all_entries/1,
@@ -280,6 +281,33 @@ json_round_trip(_Ctx) ->
     Decoded = beamtalk_workspace_changelog_codec:entry_from_json(Json),
     Reencoded = beamtalk_workspace_changelog_codec:entry_to_json(Decoded),
     [?_assertEqual(Json, Reencoded)].
+
+%% Also when read back from the log.
+changed_code_since_an_entry(_Ctx) ->
+    [Undone, Kept, Middle, LaterUndone, Later] = [
+        begin
+            {ok, Seq} = beamtalk_workspace_changelog:append(durable_input(<<"Counter">>, Selector)),
+            Seq
+        end
+     || Selector <- [<<"a">>, <<"b">>, <<"c">>, <<"d">>, <<"e">>]
+    ],
+    ok = beamtalk_workspace_changelog:retire_entries([Undone, LaterUndone]),
+    %% Only the first time counts.
+    ok = beamtalk_workspace_changelog:retire_entries([Undone]),
+    Changed = [
+        beamtalk_workspace_changelog:entry_seq(E)
+     || Entry <- beamtalk_workspace_changelog:entries(),
+        E <- [
+            beamtalk_workspace_changelog_codec:entry_from_json(
+                beamtalk_workspace_changelog_codec:entry_to_json(Entry)
+            )
+        ],
+        beamtalk_workspace_changelog:changed_code_since(E, Middle)
+    ],
+    [
+        ?_assertNot(lists:member(Kept, Changed)),
+        ?_assertEqual([Undone, Later], lists:sort(Changed))
+    ].
 
 %%====================================================================
 %% active vs all
@@ -1905,6 +1933,7 @@ durable_input(Class, Selector) ->
 %% no site-discovery/rewrite mechanism exists yet.
 site_map(SourceFile, Span) ->
     #{
+        class => <<"Counter">>,
         source_file => SourceFile,
         span => Span,
         source_ref => undefined,

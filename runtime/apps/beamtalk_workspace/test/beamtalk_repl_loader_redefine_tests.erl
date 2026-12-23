@@ -35,6 +35,10 @@ redefine_test_() ->
             with_case("undo brings the definition back", fun undo/1),
             with_case("undo takes back all pending ones", fun undo_all_pending/1),
             with_case("undo of one that is not flushable", fun undo_not_flushable/1),
+            with_case(
+                "undo of a replacement keeps an earlier change",
+                fun undo_a_replacement_after_a_definition/1
+            ),
             with_case("undo undoes a definition that came first", fun undo_after_another/1),
             with_case("undo leaves a definition that comes after", fun undo_before_another/1),
             with_case("no difference shown for a doc comment", fun changes_view/1),
@@ -318,6 +322,23 @@ undo_all_pending(#{name := N} = Ctx) ->
     ?assertMatch({42, _}, eval([N, " new double"])),
     ?assertEqual([], pending(N)).
 
+%% A text with methods replaces the class, so its undo gives the whole class back; the
+%% change of the definition before it is a change of its own.
+undo_a_replacement_after_a_definition(#{name := N} = Ctx) ->
+    Path = load(Ctx, ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 1"]),
+    [First] = pending(N),
+    Changed = beamtalk_workspace_meta:get_class_source(N),
+    {_, _} = eval(["Value subclass: ", N, "\n  only => 7"]),
+    ?assertMatch({7, _}, eval([N, " new only"])),
+    ?assertMatch([_, _], pending(N)),
+    {ok, _} = revert(N),
+    ?assertMatch({2, _}, eval([N, " new double"])),
+    ?assertEqual(bin(Changed), bin(beamtalk_workspace_meta:get_class_source(N))),
+    ?assertEqual([First], pending(N)),
+    ?assertEqual(1, flushed()),
+    ?assertEqual(bin(["Value subclass: ", N, "\n  field: x = 1\n" ?METHODS]), read(Path)).
+
 undo_not_flushable(#{name := N} = Ctx) ->
     _ = load(Ctx, ["Value subclass: ", N, "\n  one => 1\n\n  field: b = 2\n\n  b => self.b\n"]),
     {_, [_]} = eval(["Value subclass: ", N, "\n  field: b = 3"]),
@@ -491,7 +512,7 @@ browse(Name) ->
     Value.
 
 revert(Name) ->
-    beamtalk_workspace_interface_primitives:revert_method(Name, <<"new-class">>).
+    beamtalk_workspace_interface_primitives:revert_method(Name, <<"class-def">>).
 
 pending(Name) ->
     [

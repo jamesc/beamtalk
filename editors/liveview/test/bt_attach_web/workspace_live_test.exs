@@ -814,9 +814,8 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     # a tinted border + a CSS `::after` badge on the Kind cell, deliberately
     # kept off the `<td>`s themselves so `workspace_changes_side_test.exs`'s
     # exact-match Kind-cell assertions for every other row stay unaffected)
-    # and a scoped "delete file" action instead of "revert" — remove-class
-    # is deliberately absent from the revert button's kind list (BT-3208
-    # owns that follow-up).
+    # and a scoped "delete file" action beside "revert", which brings the
+    # class back (BT-3208).
     assert changes_html =~ ~s(class="destructive-row")
     assert changes_html =~ "remove class"
 
@@ -825,7 +824,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
              ~s(button[phx-click="flush_destructive"][phx-value-class="#{class}"])
            )
 
-    refute has_element?(
+    assert has_element?(
              view,
              ~s(button[phx-click="revert"][phx-value-class="#{class}"])
            )
@@ -1120,8 +1119,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
 
     # The row renders the `destructive-row` marker — reused verbatim from
     # ADR 0113's remove-class row (BT-3210) — and a scoped "apply rename"
-    # action alongside "revert" (unlike remove-class, a rename IS revertable
-    # — BT-3274).
+    # action alongside "revert" (a rename is revertable — BT-3274).
     assert changes_html =~ ~s(class="destructive-row")
     assert changes_html =~ "rename class"
 
