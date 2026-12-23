@@ -470,6 +470,9 @@ historical; they are not comparable.
 
 ### BEAM compile breakdown (BT-5993)
 
+**Superseded by BT-7052: no build uses `no_ssa_opt` any more, and none may.** The option computes
+wrong results (see the end of this section). The measurements below show where BEAM compile time goes.
+
 Release compiler, main `7412750`, 4 vCPU, exdura with its tests (89 modules, 26.1 MB of `.core`
 for 2.3 MB of `.beam`). `beamtalk build` already runs one warm `beamtalk_build_worker` BEAM node
 that compiles in memory (`core_scan`, `core_parse`, `compile:forms`) on one worker per scheduler,
@@ -520,32 +523,16 @@ Only `no_ssa_opt` matters; the other flags are inside the run-to-run spread or m
 (`no_bsm_opt`, `no_share_opt` leave work for later passes), and adding them to `no_ssa_opt`
 saves nothing.
 
-**Benchmarks and profiling need the optimised profile (BT-6099).** The dev profile is not
-representative of run-time speed: on `benchmarks/vs-elixir` row 11f (`[a > i] whileTrue:` in
-`timesRepeat:`) it measured 191 ns, 20 reductions, 27 words against 60 ns, 19 reductions, 7 words
-with the same `.core` and full `erlc` passes, because the loop-exit map, tuple and `maps:get` are no
-longer optimised away. Build with `beamtalk build --optimize` (or `run`/`test --optimize`) before
-measuring. `benchmarks/vs-elixir/run.sh`, `benchee.sh`, `benchmarks/dispatch-overhead/run.sh` and
-the `runtime/perf/real_programs` and `runtime/perf/actor_real_bench` build scripts do this, and
-the first three print the profile in their header. Results from before BT-5993 landed, or taken
-without `--optimize`, are not comparable. `toolchain.py` deliberately keeps the dev profile: it
-measures build time.
+**Benchmarks and profiling need `--optimize` (BT-6099).** A default build adds development checks
+(ADR 0167 §4). While it also used `no_ssa_opt`, `benchmarks/vs-elixir` row 11f (`[a > i] whileTrue:`
+in `timesRepeat:`) measured 191 ns, 20 reductions, 27 words against 60 ns, 19 reductions, 7 words
+with the same `.core` and full `erlc` passes. `benchmarks/vs-elixir/run.sh`, `benchee.sh`,
+`benchmarks/dispatch-overhead/run.sh` and the `runtime/perf/real_programs` and
+`runtime/perf/actor_real_bench` build scripts pass `--optimize`, and the first three print it in
+their header. Default builds made between BT-5993 and BT-7052 are not comparable with either.
 
-**Corrected in BT-7052: `no_ssa_opt` is not safe.** It keeps phi nodes that nothing reads, and OTP
-28 and 29 then give such a phi the register of a live one in the same block: valid Core Erlang
-computes a wrong result (optional map keys and `#(a | r) := l` whose variable is unused). The dev
-profile now switches the passes off one by one and keeps `ssa_opt_live` with the two passes that
-convert the code for it (`profile_opts/1` in `beamtalk_build_worker.erl`). Cost, 192 modules,
-4 schedulers, OTP 28.5, `compile:forms` wall ms, median of 3: `no_ssa_opt` 7623, dev profile now
-8426, every pass 14063. `build --force`, alternating, median of 9 (min–max): bank 737 (717–795) to
-760 ms (724–810), gof-patterns 864 (830–924) to 883 ms (843–956). A 20-million-iteration loop runs
-in 243 ms with either, 151 ms with every pass.
-
-**Decision: the default (dev) build passes `no_ssa_opt`; `beamtalk release` and
-`beamtalk build --escript` do not.** Behaviour was taken to be the same (the stdlib, BUnit,
-test-corpus, exdura and symphony suites passed; see the correction above, `beamtalk test` compiles
-test files with every pass), the generated code is slower, and
-the stamp records the profile so the two never share beams. Measured with the CLI, same machine,
+**What BT-5993 did, until BT-7052:** the default build passed `no_ssa_opt`; `beamtalk release` and
+`beamtalk build --escript` did not. Measured with the CLI, same machine,
 each binary run back to back after a warm-up build, median of 5 (min–max):
 
 | package | `build --force` before | `build --force` after | 1-file `build` before | 1-file `build` after |
@@ -560,7 +547,31 @@ caveat on method: the two binaries have different build identities, so the first
 switching rebuilds every dependency (about 25 s on exdura) and was discarded; alternating the
 binaries run by run measures that rebuild, not the compile.
 
-**What is left, and what this did not try.** After `no_ssa_opt` the remaining BEAM time is mostly
+**Reverted in BT-7052: `no_ssa_opt` is not safe.** It keeps phi nodes that nothing reads, and OTP
+28 and 29 can then give such a phi the register of a live one in the same block, so valid Core
+Erlang computes a wrong result (optional map keys and `#(a | r) := l` with a variable that nothing
+reads). Switching the passes off one by one and keeping dead-code removal crashed OTP 29 on ordinary
+loops. OTP tests its passes together, so every build now runs all of them (`compile_core_forms/1` in
+`beamtalk_build_worker.erl`). The suites had passed with `no_ssa_opt` because `beamtalk test` always
+compiled test files with every pass.
+
+What that costs, release CLI, 4 schedulers, OTP 28.5, two toolchains that differ only in this
+option, alternating, median (min–max) of 7 for bank and gof-patterns and of 3 for exdura:
+
+| package | `--force`, `no_ssa_opt` | `--force`, every pass | 1 file, `no_ssa_opt` | 1 file, every pass |
+|---|---|---|---|---|
+| bank | 538 ms (518–559) | 619 ms (607–725) | 505 ms (473–552) | 604 ms (574–626) |
+| gof-patterns | 643 ms (624–676) | 776 ms (758–793) | 468 ms (452–487) | 496 ms (483–515) |
+| exdura (60 files) | 4204 ms (4170–4214) | 10293 ms (10082–10428) | 3314 ms (3308–3348) | 8564 ms (8279–8833) |
+
+The one-file rows change the package's largest file. For exdura that is `execution_process` (1.9 MB of
+`.core`), which takes 6.7 s of `compile:forms` alone against 1.4 s and so sets the time of the whole
+build; the cost is spread over the passes (`ssa_opt_type_continue` 23%, `ssa_opt_dead` 20%,
+`ssa_opt_sink` 17%, `ssa_opt_live` 14%). A one-file change of `activity_pool` (213 KB) goes from
+1052 to 1439 ms. A class reloaded in the REPL was always compiled with every pass. A loop of 20
+million iterations runs in 151 ms instead of 243 ms.
+
+**What is left, and what this did not try.** With `no_ssa_opt` the remaining BEAM time was mostly
 the metadata text itself: scanning and parsing 20 MB of per-byte segments costs about 1.4 s of
 the 2.8 s (table above). Emitting the metadata as `call 'erlang':'list_to_binary'("...")` instead
 compiles to the same literal (checked on a small module: `erlc` folds it to a `{literal, <<...>>}`)
@@ -616,7 +627,7 @@ Filed in Linear as children of BT-3695 (team BT, labels: area, size, `Improvemen
 | BT-5988 | `beamtalk_primitive:send/3` probes `function_exported/3` on every send | M | `beamtalk_primitive` 20.4% gof-patterns, 9.1% sicp; 1.0M `function_exported` calls | resolve the dispatch module per class, not per send |
 | BT-5989 | BUnit runner and exception frames: file-system and code-server traffic | S | `prim_file` 33–58% and `erl_prim_loader` 31% of in-process test time | cache cwd per exception render, memoise `is_class_module/1`, find the per-round module reload |
 | BT-5990 | `beamtalk check`/`build`/`test` boot `erl` twice (~450 ms) | S | 93% of `check` on a small package | read the OTP version from `releases/<N>/OTP_VERSION` and the `erts-` directory |
-| BT-5993 | erlc is most of a package `build --force` | M | exdura: 15.9 s single-process erlc against 8.3 s parallel build and 1.0 s `check` | done: dev profile passes `no_ssa_opt`, exdura `build --force` 8.6 s to 6.2 s (see BEAM compile breakdown) |
+| BT-5993 | erlc is most of a package `build --force` | M | exdura: 15.9 s single-process erlc against 8.3 s parallel build and 1.0 s `check` | reverted in BT-7052: `no_ssa_opt` computes wrong results (see BEAM compile breakdown) |
 
 Below the threshold but worth knowing: `beamtalk_announcements:subscribed_classes_from/2` is a
 3.3% ETS scan in bank on every actor spawn or stop; `beamtalk_class_dispatch:class_send` costs

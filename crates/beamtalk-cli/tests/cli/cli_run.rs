@@ -782,11 +782,11 @@ fn warm_rebuild_with_a_git_dependency_compiles_nothing_bt_6201() {
     assert!(warm.contains("nothing to compile"), "warm rebuild: {warm}");
 }
 
-/// BT-6201: `run .` builds with the same BEAM profile as `build` (the profile
-/// is part of the provenance stamp), so the `build` after a `run .` of the same
+/// BT-6201: `run .` builds with the same flags as `build` (they are
+/// part of the provenance stamp), so the `build` after a `run .` of the same
 /// project, with its git dependency, recompiles nothing. uat's J3 sequence:
-/// build, run, stop, build. `run --optimize` is the opt-in that switches the
-/// profile, and rebuilds once, as `build --optimize` does.
+/// build, run, stop, build. `run --optimize` is the opt-in that changes
+/// them, and rebuilds once, as `build --optimize` does.
 #[test]
 #[ignore = "requires beamtalk binary and erlang runtime (boots a live workspace, slow)"]
 fn build_after_run_service_mode_compiles_nothing_bt_6201() {

@@ -544,13 +544,7 @@ fn execute_build_passes(
         .provision_sink
         .flush(compile_ctx.hierarchy.package.protocol_sources(), options);
 
-    let diagnostic_summary = finish_pass2(
-        build_env,
-        options,
-        &mut compiled,
-        &changes,
-        &file_module_pairs,
-    )?;
+    let diagnostic_summary = finish_pass2(build_env, &mut compiled, &changes, &file_module_pairs)?;
 
     Ok(BuildPassesResult {
         module_names: compiled.module_names,
@@ -814,7 +808,6 @@ impl<'a> UnitSink<'a> for BuildSink<'_, 'a, '_> {
 /// Compile the batch to BEAM, persist the sidecars and summarise diagnostics.
 fn finish_pass2(
     build_env: &BuildEnvironment,
-    options: &beamtalk_core::CompilerOptions,
     compiled: &mut Pass2Compiled<'_>,
     changes: &changes::ChangeDetectionResult,
     file_module_pairs: &[(Utf8PathBuf, String, Utf8PathBuf)],
@@ -842,7 +835,6 @@ fn finish_pass2(
     compile_to_beam(
         &build_env.build_dir,
         &compiled.core_files,
-        options.optimize_beam,
         compiled_count,
         unchanged_count,
         total_files,

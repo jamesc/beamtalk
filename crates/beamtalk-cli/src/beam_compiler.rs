@@ -76,35 +76,6 @@ fn write_core_erlang_bytes(bytes: impl AsRef<[u8]>, output_path: &Utf8Path) -> R
         .wrap_err_with(|| format!("Failed to write Core Erlang to '{output_path}'"))
 }
 
-/// How much of `erlc`'s optimiser a package build runs (BT-5993).
-///
-/// The BEAM compile is most of a package build, and `beam_ssa_opt` is about
-/// half of it. [`Dev`](Self::Dev) runs only the part of the SSA optimiser that
-/// correct code needs (`profile_opts/1` in `beamtalk_build_worker.erl`,
-/// BT-7052), so behaviour is unchanged; [`Optimized`](Self::Optimized) is what
-/// `beamtalk release` and `beamtalk escript` ship. `Optimized` is the default
-/// of [`BeamCompiler::new`], so a caller that does not choose gets full
-/// optimisation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum BeamProfile {
-    /// Every `erlc` optimisation pass.
-    #[default]
-    Optimized,
-    /// Skip most of the SSA optimiser: much faster to compile, slower code.
-    Dev,
-}
-
-impl BeamProfile {
-    /// The profile's name in a build worker request, or `None` for the
-    /// worker's default. The worker owns the `compile` options it stands for.
-    const fn worker_name(self) -> Option<&'static str> {
-        match self {
-            Self::Optimized => None,
-            Self::Dev => Some("dev"),
-        }
-    }
-}
-
 /// BEAM bytecode compiler.
 ///
 /// Handles compilation of Core Erlang to BEAM bytecode through the
@@ -113,8 +84,6 @@ impl BeamProfile {
 pub struct BeamCompiler {
     /// Output directory for BEAM files.
     output_dir: Utf8PathBuf,
-    /// Optimisation level of the BEAM compile.
-    profile: BeamProfile,
 }
 
 impl BeamCompiler {
@@ -133,17 +102,7 @@ impl BeamCompiler {
     /// let compiler = BeamCompiler::new(Utf8PathBuf::from("build"));
     /// ```
     pub fn new(output_dir: Utf8PathBuf) -> Self {
-        Self {
-            output_dir,
-            profile: BeamProfile::default(),
-        }
-    }
-
-    /// Sets the optimisation level (default: [`BeamProfile::Optimized`]).
-    #[must_use]
-    pub fn with_beam_profile(mut self, profile: BeamProfile) -> Self {
-        self.profile = profile;
-        self
+        Self { output_dir }
     }
 
     /// Compiles Core Erlang files to BEAM bytecode.
@@ -261,7 +220,7 @@ impl BeamCompiler {
             .ok_or_else(|| miette::miette!("Failed to capture compiler stderr"))?;
 
         // Send formatted input to compiler
-        let input = format_compilation_input(&self.output_dir, core_files, self.profile)?;
+        let input = format_compilation_input(&self.output_dir, core_files)?;
         stdin
             .write_all(input.as_bytes())
             .into_diagnostic()
@@ -409,7 +368,6 @@ fn require_build_worker(compiler_ebin: &std::path::Path) -> Result<&std::path::P
 fn format_compilation_input(
     output_dir: &Utf8PathBuf,
     core_files: &[Utf8PathBuf],
-    profile: BeamProfile,
 ) -> Result<String> {
     let abs_output_dir = beamtalk_core::paths::canonicalize(output_dir)
         .into_diagnostic()
@@ -432,12 +390,8 @@ fn format_compilation_input(
         })
         .collect();
 
-    // `{OutDir, Files}` for full optimisation, `{OutDir, Files, [Opts]}` otherwise.
-    let extra = profile
-        .worker_name()
-        .map_or_else(String::new, |name| format!(",{name}"));
     Ok(format!(
-        "{{\"{}\",[{}]{extra}}}.\n",
+        "{{\"{}\",[{}]}}.\n",
         escape_erlang_string(&abs_output_dir_str),
         core_files_str.join(",")
     ))
@@ -661,22 +615,6 @@ mod tests {
         assert!(msg.contains("just build"), "{msg}");
     }
 
-    #[test]
-    fn compilation_input_names_the_profile() {
-        let temp = TempDir::new().unwrap();
-        let dir = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
-        let files = [dir.join("a.core")];
-        let full = format_compilation_input(&dir, &files, BeamProfile::Optimized).unwrap();
-        assert!(full.ends_with("a.core\"]}.\n"), "{full}");
-        let dev = format_compilation_input(&dir, &files, BeamProfile::Dev).unwrap();
-        assert!(dev.ends_with("a.core\"],dev}.\n"), "{dev}");
-    }
-
-    #[test]
-    fn default_profile_is_fully_optimized() {
-        assert_eq!(BeamProfile::default(), BeamProfile::Optimized);
-    }
-
     // Tests for is_valid_module_name
     /// BT-7019: a killed `beamtalk build` closes the worker's stdin. The worker
     /// must then stop, not finish its modules: the next build may have written
@@ -699,7 +637,7 @@ mod tests {
             to_forward_slash(&ebin.display().to_string()),
         ];
         let mut child = beamtalk_package::native_type_specs::spawn_build_worker_node(&pa).unwrap();
-        let input = format_compilation_input(&dir, &vec![core; 20_000], BeamProfile::Dev).unwrap();
+        let input = format_compilation_input(&dir, &vec![core; 20_000]).unwrap();
         let mut stdin = child.stdin.take().unwrap();
         stdin.write_all(input.as_bytes()).unwrap();
         // What the operating system does when the parent is killed.

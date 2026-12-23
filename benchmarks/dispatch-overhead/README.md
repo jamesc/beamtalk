@@ -18,7 +18,7 @@ just bench-dispatch count p3 c1      # any mode takes row ids
 
 or `benchmarks/dispatch-overhead/run.sh <mode> ...`. `BEAMTALK=/path/to/beamtalk`
 picks the compiler (its sysroot supplies the runtime and stdlib), as in
-`benchmarks/vs-elixir/run.sh`. The package is rebuilt with `--force --optimize` on every run: dispatch numbers need the optimised BEAM profile, not the dev build (BT-6099), and the script prints which profile it used.
+`benchmarks/vs-elixir/run.sh`. The package is rebuilt with `--force --optimize` on every run: dispatch numbers need the code a release ships, not a development build (BT-6099), and the script prints which profile it used.
 
 **Code layouts.** A time can move by tens of percent with no change to the code,
 from where the JIT places it, and rounds of one run all share one layout.

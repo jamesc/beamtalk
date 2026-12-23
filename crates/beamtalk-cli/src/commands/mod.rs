@@ -56,17 +56,17 @@ pub struct WarningFlags {
     pub warnings_as_errors: bool,
 }
 
-/// Opt in to full BEAM optimisation (BT-6099).
+/// Opt in to the code that a release ships (BT-6099).
 ///
-/// The default package build skips most of `erlc`'s SSA optimiser (BT-5993) to keep
-/// the edit-compile loop fast. `--optimize` sets
-/// `CompilerOptions::optimize_beam`, giving release-speed code; use it for
-/// benchmarks, profiling and timing. Flattened into `build`, `run` and `test`
-/// so the spelling and help text cannot drift. Switching profile rebuilds once
+/// Every build runs all of `erlc`'s optimisation passes (BT-7052). `--optimize`
+/// sets `CompilerOptions::optimize_beam`, which leaves out the development
+/// check of constructors (ADR 0167 §4); use it for benchmarks, profiling and
+/// timing. Flattened into `build`, `run` and `test` so the spelling and help
+/// text cannot drift. Switching it on or off rebuilds once
 /// (the provenance stamp records `optimize-beam`).
 #[derive(Debug, Clone, Copy, Default, clap::Args)]
 pub struct OptimizeFlag {
-    /// Compile BEAM with full optimisation (release-speed code, slower build)
+    /// Leave out the checks of a development build, as a release does
     #[arg(long)]
     pub optimize: bool,
 }

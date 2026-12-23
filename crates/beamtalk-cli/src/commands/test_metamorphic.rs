@@ -40,7 +40,7 @@
 //! property test) -- a transform that doesn't round-trip cleanly is
 //! skipped for that unit rather than fed into the compiler.
 
-use crate::beam_compiler::{BeamCompiler, BeamProfile};
+use crate::beam_compiler::BeamCompiler;
 use crate::commands::fixture::FixtureCompiler;
 use crate::commands::test_stdlib::{
     self, AssertionCase, CompiledTestFile, EunitBatchResult, TestRunOptions, compile_erl_files,
@@ -1007,10 +1007,7 @@ pub fn run_tests(env: &Env, path: &str, opts: &TestRunOptions) -> Result<()> {
     all_fixture_modules.dedup();
 
     if !all_core_files.is_empty() {
-        // `test_stdlib` compiles the originals fully optimised. The variants use
-        // the profile of a default build, with the same expected results, so a
-        // difference between the two profiles shows here (BT-7052).
-        let compiler = BeamCompiler::new(build_dir.clone()).with_beam_profile(BeamProfile::Dev);
+        let compiler = BeamCompiler::new(build_dir.clone());
         compiler
             .compile_batch(&all_core_files)
             .wrap_err("Failed to batch-compile metamorphic expression modules to BEAM")?;
