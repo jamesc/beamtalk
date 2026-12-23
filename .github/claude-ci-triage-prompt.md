@@ -46,8 +46,9 @@ reading it as plain text; quote excerpts in code blocks.
      concluded `success`.
    - Only the newest waiting merge on main is tested: a `cancelled` entry was replaced by a newer
      merge before it started, so its commit was never tested on its own. Skip those entries. Always name
-     the range since the last tested commit, `<last tested sha>..@SHA@`, with its PRs, in the issue or
-     comment, also when one PR is the likely culprit.
+     the range `<green_sha>..@SHA@`, with its PRs, in the issue or comment, also when one PR is the likely
+     culprit. `<green_sha>` is the last commit where the failing job was green, not the last one tested: that
+     one may already have been red for the same reason, and the culprit then lies before it.
    - Run `git log --oneline <green_sha>..@SHA@`. Squash-merged commits end in `(#<PR>)`; that is the PR
      number. If the green run is not in the list (older than 100 runs, or none), say so and use the last 15
      commits instead.
