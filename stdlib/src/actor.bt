@@ -568,6 +568,32 @@ Object subclass: Actor
   /// ```
   class secretSelectors -> List(Symbol) => #()
 
+  /// How long an actor of this class may be idle before it hibernates.
+  ///
+  /// Override with a literal: a whole number of milliseconds (at most
+  /// 4294967295) or `#infinity`. The compiler reads it at compile time, and
+  /// anything else is a compile error. Defaults to `#infinity`, which is never.
+  /// A subclass inherits its superclass's value.
+  ///
+  /// A hibernating actor has had a full garbage collection, and its heap holds
+  /// only its live data. The next message wakes it, and it answers as before.
+  /// Use it for a class with many actors that wait for a long time. Don't use
+  /// it for a busy actor, or with a time shorter than the usual gap between
+  /// two messages: each hibernation costs a full collection, and the first
+  /// message after it has to grow the heap again.
+  ///
+  /// The value is taken when an actor starts. A reload that changes it applies
+  /// to the actors started after the reload. A `native:` class needs a
+  /// backing module that exports `start_link/2`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Actor hibernateAfter               // => #infinity
+  /// // In a subclass:
+  /// // class hibernateAfter -> Timeout => 5000
+  /// ```
+  class hibernateAfter -> Timeout => #infinity
+
   /// Return a SupervisionSpec for this actor class with default settings.
   ///
   /// Creates a SupervisionSpec with `actorClass` set to the receiver and

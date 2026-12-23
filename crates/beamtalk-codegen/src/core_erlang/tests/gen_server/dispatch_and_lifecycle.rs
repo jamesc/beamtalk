@@ -607,3 +607,56 @@ fn test_secrets_metadata_chains_to_superclass_module() {
         "A subclass must append its own secrets to its superclass's. Got:\n{code}"
     );
 }
+
+// ── '__beamtalk_hibernate_after' (BT-6858) ──────────────────────────────────
+
+#[test]
+fn test_hibernate_after_defaults_to_infinity() {
+    let code = codegen("Actor subclass: TestActor\n  state: x = 0\n");
+    assert!(
+        code.contains("'__beamtalk_hibernate_after'/0 = fun () ->\n    'infinity'"),
+        "An actor declaring nothing never hibernates. Got:\n{code}"
+    );
+}
+
+#[test]
+fn test_hibernate_after_bakes_the_declared_literal() {
+    let code = codegen(
+        "Base subclass: Waiter\n  class hibernateAfter -> Timeout => 5000\n  go => nil\n",
+    );
+    assert!(
+        code.contains("'__beamtalk_hibernate_after'/0 = fun () ->\n    5000"),
+        "The declared literal wins over the superclass's. Got:\n{code}"
+    );
+    let code = codegen(
+        "Base subclass: Waiter\n  class hibernateAfter -> Timeout => #infinity\n  go => nil\n",
+    );
+    assert!(
+        code.contains("'__beamtalk_hibernate_after'/0 = fun () ->\n    'infinity'"),
+        "`#infinity` turns an inherited value off. Got:\n{code}"
+    );
+}
+
+#[test]
+fn test_hibernate_after_asks_the_superclass_module() {
+    let code = codegen("Base subclass: Waiter\n  go => nil\n");
+    assert!(
+        code.contains("call 'beamtalk_actor':'hibernate_after'('bt@base')"),
+        "A class without its own value inherits. Got:\n{code}"
+    );
+}
+
+#[test]
+fn test_generated_start_links_pass_the_hibernate_options() {
+    let code = codegen("Actor subclass: TestActor\n  state: x = 0\n");
+    let options = "call 'beamtalk_actor':'hibernate_options'('test'))";
+    for start in [
+        "call 'gen_server':'start_link'('test', InitArgs, ",
+        "call 'gen_server':'start_link'(ServerName, 'test', InitArgs, ",
+    ] {
+        assert!(
+            code.contains(&format!("{start}{options}")),
+            "missing `{start}{options}`. Got:\n{code}"
+        );
+    }
+}

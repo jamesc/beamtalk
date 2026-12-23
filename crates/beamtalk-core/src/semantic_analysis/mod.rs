@@ -21,6 +21,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use trait_expansion::ProtocolDefMap;
 
+pub mod actor_hibernation;
 pub mod actor_secrets;
 pub mod actor_spawn;
 pub mod alias_expansion;
@@ -1785,6 +1786,12 @@ fn run_class_aware_validators(
     );
     // BT-4567: `class secretState` / `class secretSelectors` declarations
     actor_secrets::check_actor_secret_declarations(
+        module,
+        &result.class_hierarchy,
+        &mut result.diagnostics,
+    );
+    // BT-6858: `class hibernateAfter` declarations
+    actor_hibernation::check_actor_hibernation(
         module,
         &result.class_hierarchy,
         &mut result.diagnostics,

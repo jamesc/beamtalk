@@ -355,7 +355,19 @@ terminate(_Reason, #{conn := Conn}) ->
 
 **Refusing options.** An `init/1` that refuses the Config (a key it does not read, a value of the wrong type) stops with `{stop, beamtalk_error:as_config_rejection(Error)}`. `spawn` and `spawnWith:` then raise `Error` itself. Any other failed start, whatever `init/1` raised, is an `InstantiationError` whose `reason` is the original error. `beamtalk_option_keys:check/4` raises the `argument_error` for an unknown key.
 
-**`start_link/1` is required.** The facade always calls `BackingModule:start_link(Config)` where Config is the map passed to `spawnWith:`. When `spawn` is called without arguments, Config is `#{}` (empty map).
+**`start_link/1` is required.** The facade calls `BackingModule:start_link(Config)` where Config is the map passed to `spawnWith:`. When `spawn` is called without arguments, Config is `#{}` (empty map).
+
+**Export `start_link/2` to support `hibernateAfter`.** Only the backing module calls `gen_server:start_link`, so only it can pass start options. When the class (or a superclass) declares [`class hibernateAfter`](beamtalk-language-features.md#hibernating-idle-actors-bt-6858) with a number, the runtime calls `BackingModule:start_link(Config, Options)` instead of `start_link/1`. `Options` is a `gen_server` start option list, `[{hibernate_after, Milliseconds}]`:
+
+```erlang
+start_link(Config) ->
+    start_link(Config, []).
+
+start_link(Config, Options) ->
+    gen_server:start_link(?MODULE, Config, Options).
+```
+
+Without a `start_link/2`, starting such a class raises an `unsupported_operation` error that names the backing module. Every other class is started with `start_link/1`.
 
 **Use `{ok, Result}` reply wrapping.** Replies must be `{ok, Value}` or `{error, Reason}`. The `DirectValue` fallback exists for legacy modules but new native actors must use wrapped replies to avoid ambiguity with error tuples.
 

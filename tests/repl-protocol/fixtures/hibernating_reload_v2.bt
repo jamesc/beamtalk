@@ -1,0 +1,19 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Version 2 of hibernating_reload.bt: never hibernates, and has a new state shape.
+
+Actor subclass: HibernatingReload
+  shapeVersion: 2
+  state: count = 0
+  state: migrated = false
+
+  class hibernateAfter -> Timeout => #infinity
+
+  class migrateFromV1: old :: Dictionary -> Dictionary => old at: #migrated put: true
+
+  increment => self.count := self.count + 1
+
+  migrated => self.migrated
+
+  version => 2

@@ -157,6 +157,11 @@ main([]) ->
         %% secrets of its own that holds one.
         "secret_api_key",
         "secret_key_holder",
+        %% BT-6858 - actors with `class hibernateAfter`: a compiled one, and two
+        %% `native:` ones, with and without a start_link/2 in the backing module.
+        "hibernating_actor",
+        "hibernating_native_actor",
+        "hibernating_native_refused",
         %% ADR 0167 §4 - constructors that a development build checks for resources
         %% left with the caller.
         "checked_default_value",
