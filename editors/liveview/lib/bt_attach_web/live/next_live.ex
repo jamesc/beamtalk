@@ -174,7 +174,7 @@ defmodule BtAttachWeb.NextLive do
     socket = if place == :object, do: socket, else: Objects.leave(socket)
     socket = if @view_of[place] == :objects, do: Objects.load(socket), else: socket
 
-    socket |> read(place, params) |> Code.leave_editor()
+    socket |> read(place, params) |> Code.leave_editor() |> Structure.leave()
   end
 
   # `/next` keeps the class it opened on: another class being loaded is no reason
@@ -274,11 +274,14 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_event("structure_close", _params, socket), do: {:noreply, Structure.close(socket)}
 
+  def handle_event("structure_typed", params, socket),
+    do: {:noreply, Structure.typed(socket, params)}
+
   def handle_event("structure_submit", params, socket),
     do: socket |> Structure.submit(params) |> go()
 
-  def handle_event("remove", %{"what" => what}, socket),
-    do: socket |> Structure.remove(what) |> go()
+  def handle_event("remove", %{"what" => _} = params, socket),
+    do: socket |> Structure.remove(params) |> go()
 
   # The code editor asks for completions, hovers and squiggles under these names.
   # The handler finds the class that `self` means in `:tabs`, by the editor's tab
@@ -539,7 +542,7 @@ defmodule BtAttachWeb.NextLive do
   attr :owner, :boolean, required: true
   # The open form when it renames this method, and whether the method can be renamed.
   attr :form, :any, required: true
-  attr :form_error, :any, required: true
+  attr :structure_error, :any, required: true
   attr :ours, :boolean, required: true
 
   # One method, open in place: its comment, its code or the editor, and who has
@@ -566,8 +569,8 @@ defmodule BtAttachWeb.NextLive do
     </p>
     <.trouble :if={@method.error}>{@method.error}</.trouble>
     <p :if={@note && !@editing} class="amber" role="status">{@note}</p>
-    <.structure_form :if={@form} form={@form} error={@form_error} />
-    <.trouble :if={@form_error && !@form}>{@form_error}</.trouble>
+    <.structure_form :if={@form} form={@form} error={Structure.error(@structure_error, :form)} />
+    <.trouble :if={why = Structure.error(@structure_error, :method)}>{why}</.trouble>
     <div :if={@owner and @method.source != nil and !@editing and !@form} class="line">
       <button type="button" class="btn" phx-click="edit" phx-value-what="method">
         {if @draft, do: "Go on editing", else: "Edit"}
@@ -582,6 +585,9 @@ defmodule BtAttachWeb.NextLive do
           class="link"
           phx-click="remove"
           phx-value-what="method"
+          phx-value-class={@method.class}
+          phx-value-side={@method.side}
+          phx-value-selector={@method.selector}
           phx-disable-with="Removing…"
           data-confirm={"Remove #{@method.selector} from #{@method.class}? It is gone from the running system at once, and from the file when you save."}
         >
@@ -681,7 +687,12 @@ defmodule BtAttachWeb.NextLive do
   # A new class, or another name for the class or method shown (`Structure`).
   defp structure_form(assigns) do
     ~H"""
-    <form id="structure-form" class="edit" phx-submit="structure_submit">
+    <form
+      id="structure-form"
+      class="edit"
+      phx-change="structure_typed"
+      phx-submit="structure_submit"
+    >
       <div class="line">
         <label class="named">
           <span>{if @form.kind == :new_class, do: "Name", else: "New name"}</span>

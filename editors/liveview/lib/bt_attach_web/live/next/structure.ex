@@ -6,7 +6,8 @@ defmodule BtAttachWeb.Live.Next.Structure do
   Creating a class, and renaming and removing classes and methods, in the Code view
   of `/next`.
 
-  `form` is the one open form, or nil. Each action goes to its facade operation with
+  `form` is the one open form, or nil, and `structure_error` the last refusal: where
+  it belongs (`:form`, `:class` or `:method`) and why (`error/2`). Each action goes to its facade operation with
   the names as parameters, and the workspace decides whether it is possible. What it
   did is a change like an edit: it runs at once, and is on disk when it is saved
   under Changes.
@@ -49,28 +50,59 @@ defmodule BtAttachWeb.Live.Next.Structure do
 
   defp open_form(socket, form), do: assign(socket, form: form, structure_error: nil)
 
-  @doc "Do what the open form says, with what was typed in it."
-  def submit(%{assigns: %{form: form}} = socket, params) when form != nil do
+  @doc "Why the last action was refused, if the refusal belongs `at` this place."
+  def error({at, why}, at), do: why
+  def error(_error, _at), do: nil
+
+  @doc """
+  Close a form for a class or method that the page no longer shows: `/next` goes to
+  another class when the one it opened on is gone.
+  """
+  def leave(%{assigns: %{form: %{class: class} = form, page: page, method: method}} = socket) do
+    shown =
+      match?(%{name: ^class}, page) and
+        (form.kind == :rename_class or same_method?(method, form))
+
+    if shown, do: socket, else: close(socket)
+  end
+
+  def leave(socket), do: socket
+
+  defp same_method?(%{} = method, form),
+    do: Map.take(method, [:class, :side, :selector]) == Map.take(form, [:class, :side, :selector])
+
+  defp same_method?(nil, _form), do: false
+
+  @doc "Keep what was typed, so that drawing the page again does not take it back."
+  def typed(%{assigns: %{form: %{} = form}} = socket, params) do
     typed =
       for key <- [:name, :superclass],
-          Map.has_key?(form, key),
+          text = params[to_string(key)],
+          Map.has_key?(form, key) and is_binary(text),
           into: %{},
-          do: {key, field(params, key)}
+          do: {key, text}
 
-    form = Map.merge(form, typed)
+    assign(socket, :form, Map.merge(form, typed))
+  end
+
+  def typed(socket, _params), do: socket
+
+  @doc "Do what the open form says, with what was typed in it."
+  def submit(%{assigns: %{form: %{}}} = socket, params) do
+    socket = typed(socket, params)
+
+    form =
+      Map.new(socket.assigns.form, fn
+        {key, text} when key in [:name, :superclass] -> {key, String.trim(text)}
+        other -> other
+      end)
+
     socket = assign(socket, :form, form)
 
     if form.name == "", do: refused(socket, "Type a name."), else: apply_form(socket, form)
   end
 
   def submit(socket, _params), do: {:refused, socket}
-
-  defp field(params, key) do
-    case params[to_string(key)] do
-      text when is_binary(text) -> String.trim(text)
-      _ -> ""
-    end
-  end
 
   # The only one whose names become source, so they must be names and nothing else.
   defp apply_form(socket, %{kind: :new_class, name: name, superclass: superclass}) do
@@ -141,8 +173,14 @@ defmodule BtAttachWeb.Live.Next.Structure do
     end
   end
 
-  @doc "Remove the class or the method shown from the running system."
-  def remove(%{assigns: %{page: %{name: class, sections: _}}} = socket, "class") do
+  @doc """
+  Remove the class or the method shown from the running system. `params` name what the
+  question was about; when the page shows another by now, nothing is removed.
+  """
+  def remove(
+        %{assigns: %{page: %{name: class, sections: _}}} = socket,
+        %{"what" => "class", "class" => class}
+      ) do
     case Facade.dispatch(:remove_class, %{class: class}, RequestContext.build(socket)) do
       {:ok, warnings} ->
         text =
@@ -151,13 +189,13 @@ defmodule BtAttachWeb.Live.Next.Structure do
         {:ok, Paths.changes(), socket |> reload() |> Changes.say(text)}
 
       other ->
-        refused(socket, Code.error_text(other))
+        refused(socket, :class, Code.error_text(other))
     end
   end
 
   def remove(
         %{assigns: %{method: %{class: class, side: side, selector: selector}}} = socket,
-        "method"
+        %{"what" => "method", "class" => class, "side" => side, "selector" => selector}
       ) do
     case Facade.dispatch(
            :remove_method,
@@ -169,11 +207,12 @@ defmodule BtAttachWeb.Live.Next.Structure do
         done(socket, {class, nil, nil}, text)
 
       other ->
-        refused(socket, Code.error_text(other))
+        refused(socket, :method, Code.error_text(other))
     end
   end
 
-  def remove(socket, _what), do: {:refused, socket}
+  def remove(socket, _params),
+    do: refused(socket, :class, "Nothing was removed: the page has changed since you clicked.")
 
   defp created(socket, name, path, warnings),
     do: done(socket, {name, nil, nil}, ["Created. It goes in #{path} when you save." | warnings])
@@ -187,5 +226,6 @@ defmodule BtAttachWeb.Live.Next.Structure do
 
   defp sentence(parts), do: parts |> Enum.reject(&is_nil/1) |> Enum.join(" ")
 
-  defp refused(socket, why), do: {:refused, assign(socket, :structure_error, why)}
+  defp refused(socket, at \\ :form, why),
+    do: {:refused, assign(socket, :structure_error, {at, why})}
 end
