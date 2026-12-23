@@ -313,6 +313,7 @@ do_revert(ClassNameBin, SelectorAtom, TargetSide) ->
             %% reach this branch: new-class yields `{remove, _}`, and any
             %% future sideless kind fails loudly via `revert_side/1`.
             Side = revert_side(Entry),
+            ok = refuse_edit_with_later_rename(Entry),
             install_revert_patch(ClassNameBin, SelectorAtom, PrevBody, Side);
         {remove, Entry} ->
             %% An *add* revert: the pre-patch state was "absent", so undo the add
@@ -411,7 +412,39 @@ revert_removal(ClassNameBin, SelectorAtom, Entry) ->
             %% `revert_side/1` resolves instance/class (and raises a loud
             %% structured error for any other, sideless kind) via
             %% `entry_side/1` — see its doc.
+            ok = refuse_edit_with_later_rename(Entry),
             remove_reverted_method(ClassNameBin, SelectorAtom, revert_side(Entry), Entry)
+    end.
+
+%% The text from before the edit has the old names. Going back to it would bring a
+%% renamed method back next to the new one, or send a name that is gone. The rename
+%% has to be undone first; it can be, since it was made after the edit.
+-spec refuse_edit_with_later_rename(beamtalk_workspace_changelog:entry()) -> ok.
+refuse_edit_with_later_rename(Entry) ->
+    Active = beamtalk_workspace_changelog:active_entries(),
+    case beamtalk_workspace_renamed_text:renames_after(Entry, Active) of
+        [] ->
+            ok;
+        Renames ->
+            beamtalk_error:raise(
+                revert_state_error(
+                    iolist_to_binary([
+                        <<"revert: cannot undo the change of ">>,
+                        edit_name(Entry),
+                        <<" after a later rename changed that method; undo that first: ">>,
+                        <<"the rename to ">>,
+                        rename_target(lists:last(Renames))
+                    ])
+                )
+            )
+    end.
+
+%% The new name that a rename gave.
+-spec rename_target(beamtalk_workspace_changelog:entry()) -> binary().
+rename_target(Rename) ->
+    case beamtalk_workspace_changelog:entry_selector(Rename) of
+        undefined -> beamtalk_workspace_changelog:entry_class(Rename);
+        NewSelector -> NewSelector
     end.
 
 -doc """
@@ -1091,10 +1124,7 @@ refuse_rename_with_later_edits(Rename, Edits) ->
         revert_state_error(
             iolist_to_binary([
                 <<"revert: cannot undo the rename to ">>,
-                case beamtalk_workspace_changelog:entry_selector(Rename) of
-                    undefined -> beamtalk_workspace_changelog:entry_class(Rename);
-                    NewSelector -> NewSelector
-                end,
+                rename_target(Rename),
                 <<" while a later edit depends on it; undo that first: ">>,
                 lists:join(<<", ">>, Names)
             ])
