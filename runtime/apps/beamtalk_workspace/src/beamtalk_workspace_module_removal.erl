@@ -68,7 +68,7 @@ remove_class(Module, ModToClass) ->
             _ -> ok
         end,
     case Removed of
-        ok -> beamtalk_workspace_meta:unregister_module(Module);
+        ok -> beamtalk_repl_loader_support:forget_module_protocols(Module);
         {refused, _, _} -> ok
     end,
     Removed.

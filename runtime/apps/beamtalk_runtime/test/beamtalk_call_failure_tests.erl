@@ -110,8 +110,55 @@ erpc_other_erpc_failure_test() ->
         beamtalk_call_failure:erpc(node(), erlang, "bad", [], 1000)
     ).
 
+erpc_no_room_in_the_called_function_test() ->
+    ?assertEqual(
+        {error, {no_room, node()}},
+        beamtalk_call_failure:erpc(node(), erlang, error, [system_limit], 1000)
+    ).
+
 erpc_throw_propagates_test() ->
     ?assertThrow(oops, beamtalk_call_failure:erpc(node(), erlang, throw, [oops], 1000)).
+
+%%% when_room/2 (BT-6962) --------------------------------------------------
+
+%% A call that fails with each of `Errors` in turn and then answers.
+failing_call(Errors) ->
+    Left = atomics:new(1, []),
+    Call = fun() ->
+        case atomics:add_get(Left, 1, 1) of
+            N when N =< length(Errors) -> {error, lists:nth(N, Errors)};
+            N -> {ok, N}
+        end
+    end,
+    {Call, fun() -> atomics:get(Left, 1) end}.
+
+a_full_peer_is_asked_again_test() ->
+    {Call, _} = failing_call([{no_room, 'p@h'}, {no_room, 'p@h'}]),
+    ?assertEqual({ok, 3}, beamtalk_call_failure:when_room(node(), Call)).
+
+an_error_that_cannot_pass_is_not_asked_again_test() ->
+    [
+        begin
+            {Call, Calls} = failing_call([Error]),
+            ?assertEqual({error, Error}, beamtalk_call_failure:when_room(node(), Call)),
+            ?assertEqual(1, Calls())
+        end
+     || Error <- [{other, undef}, {other, {erpc, badarg}}, {node_down, 'p@h'}, timeout]
+    ].
+
+a_peer_that_stays_full_is_given_up_test() ->
+    beamtalk_test_boot:with_app_env(beamtalk_runtime, remote_call_timeout_ms, 250, fun() ->
+        Full = {no_room, 'p@h'},
+        {Call, Calls} = failing_call(lists:duplicate(100, Full)),
+        ?assertEqual({error, Full}, beamtalk_call_failure:when_room(node(), Call)),
+        ?assert(Calls() =< 3)
+    end).
+
+a_full_peer_that_has_gone_is_not_asked_again_test() ->
+    Full = {no_room, 'p@h'},
+    {Call, Calls} = failing_call([Full]),
+    ?assertEqual({error, Full}, beamtalk_call_failure:when_room('gone@nowhere.invalid', Call)),
+    ?assertEqual(1, Calls()).
 
 %%% tolerate_gone ----------------------------------------------------------
 

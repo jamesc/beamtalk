@@ -223,7 +223,7 @@ reach: `stale_handle` (`stale_handle_error/3`) for `dead`, and for
 `{exited, Why}` (it exited while the call was under way, BT-6778); for
 `{unreachable, Why}`, `node_down` (the kind a remote actor send reports for
 the same condition, ADR 0126 §7.1) with `details => #{node => Node, reason =>
-Why}`.
+Why}`; for `no_room`, the `resource_error` of a node at its process limit.
 """.
 -spec supervisor_unavailable_error(tuple(), atom(), beamtalk_supervisor:supervisor_unavailable()) ->
     {error, #beamtalk_error{}}.
@@ -238,6 +238,9 @@ supervisor_unavailable_error(Self, Selector, {exited, Why}) ->
         beamtalk_error:with_message_fmt(
             Stale, "Supervisor ~ts exited during the call: ~tp", [ClassName, Why]
         )};
+supervisor_unavailable_error(Self, Selector, no_room) ->
+    Node = node(element(4, Self)),
+    {error, beamtalk_call_failure:no_room_error(element(2, Self), Selector, Node)};
 supervisor_unavailable_error(Self, Selector, {unreachable, Why}) ->
     ClassName = element(2, Self),
     Node = node(element(4, Self)),

@@ -8,6 +8,7 @@
 //! **DDD Context:** Build System
 
 use beamtalk_cli::env::Env;
+use beamtalk_process::errln;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -226,7 +227,7 @@ pub(crate) fn lock_project_build(env: &Env, project_root: &Utf8Path) -> Result<P
     let shown = std::path::absolute(project_root.as_std_path())
         .unwrap_or_else(|_| project_root.as_std_path().to_path_buf());
     let file = open_and_lock(lock_path.as_std_path(), "build", || {
-        eprintln!(
+        errln!(
             "waiting for another beamtalk process in {}…",
             shown.display()
         );

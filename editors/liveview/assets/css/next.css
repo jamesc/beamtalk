@@ -74,6 +74,7 @@ code, .mono { font-family: var(--mono); font-size: 13px; font-variant-ligatures:
 .btn:hover { background: var(--pick); }
 .btn.go { background: var(--amber); border-color: var(--amber); color: var(--onamber); font-weight: 600; }
 .btn.go:hover { filter: brightness(.95); }
+.empty .btn { margin-top: 12px; }
 kbd { font: inherit; font-size: 12px; opacity: .8; }
 .link { color: var(--amberink); min-height: 32px; display: inline-flex; align-items: center; overflow-wrap: anywhere; }
 .link:hover { text-decoration: underline; text-underline-offset: 3px; }

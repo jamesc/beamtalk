@@ -195,6 +195,7 @@ Each ADR follows the structure in [TEMPLATE.md](TEMPLATE.md). Key sections:
 | [0166](0166-type-guided-guarded-sends.md) | Type-Guided Guarded Sends: Widen Coverage, Keep the Shape, Collapse the Class-Side Guard ([evidence](0166-guarded-sends-evidence.md)) | Accepted (2026-12-21) | 2026-12-21 |
 | [0167](0167-remove-the-per-class-process.md) | Remove the Per-Class Process (reopens ADR 0158 D3-D5) | Accepted (2026-12-21) | 2026-12-21 |
 | [0168](0168-pending-calls.md) | Pending Calls: a Send Whose Answer Arrives as a Message | Implemented (2026-12-22) | 2026-12-22 |
+| [0169](0169-agent-centred-ide.md) | An Agent-Centred LiveView IDE That Hosts the User's Own Agent ([evidence](0169-agent-trial-evidence.md)) | Accepted (2026-12-23) | 2026-12-22 |
 
 > ADR 0086 was originally numbered 0069 (a collision with *Actor Observability and Tracing*) and was renumbered on 2026-05-25.
 

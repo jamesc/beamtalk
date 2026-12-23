@@ -116,17 +116,8 @@ verify_metaclass_self_grounding() ->
         undefined ->
             %% Metaclass not registered — bootstrap may not have run yet.
             ok;
-        MetaclassPid ->
-            %% Deliberately module_name/1, not module_name_safe/1 —
-            %% this runs during application startup, verifying an invariant
-            %% right after bootstrap. beamtalk_class_metadata's ETS table may
-            %% not be populated yet at this exact point (the `undefined ->
-            %% bootstrap may not have run yet` clause above exists for the
-            %% same reason), so the metadata-first lookup could spuriously
-            %% miss here in a way it never would once the system is live —
-            %% the plain gen_server call is the safe choice specifically at
-            %% this one-time, pre-user-code call site.
-            MetaclassRef = beamtalk_class_object:new('Metaclass', MetaclassPid),
+        _MetaclassPid ->
+            MetaclassRef = beamtalk_class_object:new('Metaclass'),
             %% MetaclassClass is "Metaclass class" (tag='Metaclass')
             MetaclassClass = beamtalk_primitive:class_of_object(MetaclassRef),
             %% MetaclassClassClass is "Metaclass class class" (must equal MetaclassClass)

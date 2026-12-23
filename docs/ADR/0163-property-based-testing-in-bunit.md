@@ -4,6 +4,12 @@
 
 The first draft had two stdlib classes: `Gen`, a sealed class-side factory (`Gen integer`, `Gen listOf:`), and `Generator`, the value it returns. The maintainer replaced both with one class, `Arbitrary`, the term QuickCheck and fast-check use. Within a package every class sees every other by its short name, so `Generator` would clash with a user class of that name (code generators, ID generators) and is the word other languages use for `yield`-based producers, which Beamtalk may want later; `Gen` was cryptic in a stdlib that spells names out. Neither name had been released. The constructors keep their selectors (`Arbitrary integer`, `Arbitrary integerFrom:to:`, `Arbitrary listOf:`); an instance is an `Arbitrary(T)` with `map:`, `bind:` and `filter:`. The engine module `beamtalk_property` keeps its name. The examples and the class table below use the new name. The "Facade name" question and the phase issue titles keep the old names as history.
 
+## Amendment 2026-12-23 (BT-6930): `spawnAs:` actors are not linked, and the runner stops the named ones
+
+"Cleanup of linked resources" (decision 2) listed `spawnAs:` and a `Supervisor` among what goes away with the worker. Neither does: `spawnAs:`, `spawnWith:as:` and a top-level supervisor drop the link to the caller (ADR 0079, ADR 0135). A named actor from one case was therefore still there in the next, whose `spawnAs:` failed with `name_registered`.
+
+Each case's worker now has a group leader of its own, which forwards I/O and which every process the case starts inherits, however it is spawned (`Parallel`, `fork`, `spawn`). After each evaluation, and after its `ensure:`, the runner stops every Beamtalk actor and supervisor with that group leader that holds a registered name (local or `global`, on this node). A process that was already running keeps its own group leader, so it never matches. (OTP `$ancestors` would not do: a plain spawn does not record them.) A supervisor the case started is stopped in place of its named children, which it would otherwise restart. Unnamed actors are still left to `ensure:`.
+
 ## Status
 Accepted (2026-12-19). Amended 2026-12-19 after phase 0 (BT-6449, [evidence](0163-property-tests-evidence.md)), by the maintainer's decisions recorded on BT-6450:
 
@@ -187,13 +193,13 @@ Any other answer passes. That lets a block end on an assertion or on a plain Boo
 - A case's own resources are cleaned up by the engine and by `ensure:`, described next.
 
 **Each evaluation runs in its own process.** The engine runs every evaluation of the block, generation and shrinking alike, in a fresh worker process. It monitors the worker and kills it when the evaluation ends, however it ends. This gives three things:
-- **Cleanup of linked resources.** A process the case linked to the worker gets the exit signal (`spawnAs:`, `startLink`, ports, a `Supervisor`), and so does anything the case left in the worker's process dictionary.
+- **Cleanup of linked resources.** A process the case linked to the worker gets the exit signal (`startLink`, ports), and anything the case left in the worker's process dictionary goes with it. (`spawnAs:` and a `Supervisor` are not linked; see the 2026-12-23 amendment.)
 - **The per-case deadline** below.
 - **No leak from a raising case** into later cases or into shrinking.
 
 The worker copies the test instance, as a test process does today. The block still runs in a process of the test, never in a class process (ADR 0153).
 
-**`forAll:check:ensure:`** handles what a kill does not reach: an unlinked actor (`spawn`, `spawnWith:`), a registered name, a file, a row in a shared table. Its third block is the teardown of one case. It runs after every evaluation, in the test process, after the worker is gone, whether the case passed, failed, timed out or was discarded, and during shrinking too. It receives the generated value, so it can find what the case made:
+**`forAll:check:ensure:`** handles what a kill does not reach: an unlinked actor (`spawn`, `spawnWith:`), a registered name on a process the case did not start, a file, a row in a shared table. Its third block is the teardown of one case. It runs after every evaluation, in the test process, after the worker is gone, whether the case passed, failed, timed out or was discarded, and during shrinking too. It receives the generated value, so it can find what the case made:
 
 ```beamtalk
 self forAll: Arbitrary string

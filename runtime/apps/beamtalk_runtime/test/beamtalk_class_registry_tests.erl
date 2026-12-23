@@ -140,7 +140,7 @@ class_side_key_parse_boundaries_test() ->
 %%% ============================================================================
 
 class_object_predicate_true_test() ->
-    Obj = {?BT_CLASS_OBJECT_TAG, 'Counter', self()},
+    Obj = {?BT_CLASS_OBJECT_TAG, 'Counter'},
     ?assertEqual(true, beamtalk_class_object:is_class(Obj)).
 
 class_object_predicate_false_instance_test() ->
@@ -1113,12 +1113,12 @@ user_classes_test_() ->
                 Tags = [Tag || {beamtalk_object, Tag, _Mod, _Pid} <- Result],
                 ?assertNot(lists:member('UserClassesTestClass1092 class', Tags))
             end},
-            {"entries are {'$beamtalk_class', Name, Pid} class objects", fun() ->
+            {"entries are {'$beamtalk_class', Name} class objects", fun() ->
                 Result = beamtalk_class_registry:user_classes(),
                 lists:foreach(
-                    fun({?BT_CLASS_OBJECT_TAG, Name, Pid}) ->
+                    fun({?BT_CLASS_OBJECT_TAG, Name}) ->
                         ?assert(is_atom(Name)),
-                        ?assert(is_pid(Pid))
+                        ?assert(is_pid(beamtalk_class_registry:whereis_class(Name)))
                     end,
                     Result
                 )
@@ -2056,7 +2056,7 @@ bt3832_method_resolver_no_cross_class_deadlock_test_() ->
         },
         Site = fun(Other) ->
             Pid = beamtalk_class_registry:whereis_class(Other),
-            Meta = beamtalk_class_object:new_meta(Other, Pid),
+            Meta = beamtalk_class_object:new_meta(Other),
             {
                 beamtalk_method_resolver:resolve(Other, bt3832Foo),
                 beamtalk_method_resolver:resolve(Pid, bt3832Missing),
@@ -2993,7 +2993,7 @@ bt6501_reflection_readers_do_not_wait_for_rename_test() ->
         classDoc => <<"Reflect doc">>
     }),
     ok = beamtalk_class_monitor:unwatch(Old),
-    Self = beamtalk_class_object:new(Old, Pid),
+    Self = beamtalk_class_object:new(Old),
     Before = {
         beamtalk_behaviour_intrinsics:classDoc(Self),
         beamtalk_behaviour_intrinsics:classFieldKinds(Self),

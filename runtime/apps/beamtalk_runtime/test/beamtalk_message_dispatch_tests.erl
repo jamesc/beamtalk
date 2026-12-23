@@ -57,11 +57,8 @@ actor_dead_raises_error() ->
     ?assertBtError(actor_dead, beamtalk_message_dispatch:send(Obj, 'getValue', [])).
 
 class_object_returns_value() ->
-    ClassPid = beamtalk_class_registry:whereis_class('Object'),
-    ?assert(is_pid(ClassPid)),
-    ClassTag = beamtalk_class_registry:class_object_tag('Object'),
-    ClassMod = beamtalk_object_class:module_name(ClassPid),
-    ClassObj = beamtalk_class_object:new('Object', ClassPid),
+    ?assert(is_pid(beamtalk_class_registry:whereis_class('Object'))),
+    ClassObj = beamtalk_class_object:new('Object'),
     Result = beamtalk_message_dispatch:send(ClassObj, name, []),
     ?assertEqual('Object', Result).
 
@@ -221,16 +218,13 @@ cast_actor_sends_message() ->
 
 cast_metaclass_returns_ok() ->
     %% Cast to a Metaclass object is silently ignored
-    MetaObj = beamtalk_class_object:new_meta('Object', self()),
+    MetaObj = beamtalk_class_object:new_meta('Object'),
     ?assertEqual(ok, beamtalk_message_dispatch:cast(MetaObj, anySelector, [])).
 
 cast_class_object_returns_ok() ->
     %% Cast to a class object is silently ignored
-    ClassPid = beamtalk_class_registry:whereis_class('Object'),
-    ?assert(is_pid(ClassPid)),
-    ClassTag = beamtalk_class_registry:class_object_tag('Object'),
-    ClassMod = beamtalk_object_class:module_name(ClassPid),
-    ClassObj = beamtalk_class_object:new('Object', ClassPid),
+    ?assert(is_pid(beamtalk_class_registry:whereis_class('Object'))),
+    ClassObj = beamtalk_class_object:new('Object'),
     ?assertEqual(ok, beamtalk_message_dispatch:cast(ClassObj, name, [])).
 
 cast_dead_actor_returns_ok() ->
@@ -321,7 +315,7 @@ metaclass_dispatch_via_primitive() ->
     ClassPid = beamtalk_class_registry:whereis_class('Object'),
     ?assert(is_pid(ClassPid)),
     MetaObj = beamtalk_class_object:new_meta(
-        beamtalk_object_class_read:class_name_safe(ClassPid), ClassPid
+        beamtalk_object_class_read:class_name_safe(ClassPid)
     ),
     %% Sending 'name' to a Metaclass-tagged object goes through primitive dispatch
     %% which calls metaclass_send_dispatch and returns the metaclass name.
@@ -335,7 +329,7 @@ send4_metaclass_ignores_timeout() ->
     ClassPid = beamtalk_class_registry:whereis_class('Object'),
     ?assert(is_pid(ClassPid)),
     MetaObj = beamtalk_class_object:new_meta(
-        beamtalk_object_class_read:class_name_safe(ClassPid), ClassPid
+        beamtalk_object_class_read:class_name_safe(ClassPid)
     ),
     Result = beamtalk_message_dispatch:send(MetaObj, name, [], 5000),
     ?assertEqual('Object class', Result).
@@ -354,11 +348,8 @@ send4_class_object_delegates() ->
     %% send/4 on a class object delegates to beamtalk_object_class:class_send/4
     %% (`name` answers from the Class chain in the caller, so the timeout,
     %% which bounds only a class-process wait, never applies; BT-4556).
-    ClassPid = beamtalk_class_registry:whereis_class('Object'),
-    ?assert(is_pid(ClassPid)),
-    ClassTag = beamtalk_class_registry:class_object_tag('Object'),
-    ClassMod = beamtalk_object_class:module_name(ClassPid),
-    ClassObj = beamtalk_class_object:new('Object', ClassPid),
+    ?assert(is_pid(beamtalk_class_registry:whereis_class('Object'))),
+    ClassObj = beamtalk_class_object:new('Object'),
     Result = beamtalk_message_dispatch:send(ClassObj, name, [], 5000),
     ?assertEqual('Object', Result).
 

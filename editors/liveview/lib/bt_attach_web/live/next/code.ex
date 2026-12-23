@@ -123,11 +123,27 @@ defmodule BtAttachWeb.Live.Next.Code do
   defp origin(%{"source_origin" => origin}) when origin in ["project", "dependency"], do: origin
   defp origin(_row), do: "stdlib"
 
-  @doc "The project's first class, or the first class there is: where the Code view opens."
+  @doc """
+  The workspace has a project, but none of the project's files are loaded: a workspace
+  started by name loads them only when it is synced. A class without a file, such as
+  one typed in, does not count.
+  """
+  def unloaded_project?(rows) do
+    project = Enum.filter(rows, &(origin(&1) == "project"))
+
+    Enum.any?(project, &is_binary(Map.get(&1, "package"))) and
+      not Enum.any?(project, &is_binary(Map.get(&1, "source_file")))
+  end
+
+  @doc """
+  Where the Code view opens: the project's first class, one that has a file if there is
+  one, or else the first class there is.
+  """
   def first_class(rows) do
     project = Enum.filter(rows, &(origin(&1) == "project" and Map.get(&1, "is_test") != true))
+    filed = Enum.filter(project, &is_binary(Map.get(&1, "source_file")))
 
-    case Enum.sort_by(if(project == [], do: rows, else: project), &name/1) do
+    case Enum.sort_by(Enum.find([filed, project], rows, &(&1 != [])), &name/1) do
       [row | _] -> name(row)
       [] -> nil
     end

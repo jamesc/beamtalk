@@ -183,6 +183,7 @@ GATE_CASES = {
         "os-bunit": (["stdlib/test/file_links_test.bt"], {"learn": "true", "os_dependent": "true"}),
         "os-job": (["scripts/ci/os_tests.py"], {"os_dependent": "true", "rust": "true"}),
         "os-path": (["runtime/apps/beamtalk_workspace/src/beamtalk_repl_paths.erl"], {"erlang_order": "runtime", "learn": "true", "os_dependent": "true", "runtime": "true"}),
+        "os-rust": (["crates/beamtalk-workspace/src/pid_liveness.rs"], {"desktop": "true", "learn": "true", "os_dependent": "true", "rust": "true"}),
         "os-stdlib": (["runtime/apps/beamtalk_stdlib/src/beamtalk_file.erl"], {"erlang_order": "stdlib", "learn": "true", "os_dependent": "true", "runtime": "true"}),
         "rebar": (["runtime/rebar.config.script"], {"erlang_order": "both", "learn": "true", "otp_window": "true", "runtime": "true"}),
         "repl": (["crates/beamtalk-repl/src/a.rs"], {"fixture_readers": "true", "learn": "true", "rust": "true"}),

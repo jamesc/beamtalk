@@ -48,6 +48,113 @@ abstract TestCase subclass: Bt6452PropertyFixture
         true
       ]
 
+  // BT-6930: a named actor a case starts and leaves behind is stopped after
+  // the case, so the next case can take the name.
+  testNamedActorPerCase =>
+    self
+      forAll: Arbitrary byte
+      check: [:n |
+        (Bt6452Tally spawnAs: #bt6930_named) unwrap
+        true
+      ]
+
+  // As above, and failing from 10 upward: shrinking runs many more cases.
+  testNamedActorShrinks =>
+    self
+      forAll: Arbitrary integer
+      check: [:n |
+        (Bt6452Tally spawnAs: #bt6930_named) unwrap
+        n < 10
+      ]
+
+  // A `scope: #global` name is released too.
+  testGlobalNamedActorPerCase =>
+    self
+      forAll: Arbitrary byte
+      check: [:n |
+        (Bt6452Tally spawnAs: #bt6930_global scope: #global) unwrap
+        true
+      ]
+
+  // A named supervisor, and the named child it would restart if only the child
+  // were stopped.
+  testNamedSupervisorPerCase =>
+    self
+      forAll: Arbitrary byte
+      check: [:n |
+        (Bt6930Supervisor spawnAs: #bt6930_sup) unwrap
+        true
+      ]
+
+  // An unnamed supervisor with a named child.
+  testUnnamedSupervisorWithNamedChildPerCase =>
+    self
+      forAll: Arbitrary byte
+      check: [:n |
+        Bt6930Supervisor spawn
+        true
+      ]
+
+  // `ensure:` runs before the leftovers are stopped, so a block that stops the
+  // actor itself still finds it.
+  testEnsureStillSeesTheNamedActor =>
+    self
+      forAll: Arbitrary byte
+      check: [:n |
+        (Bt6452Tally spawnAs: #bt6930_named) unwrap
+        true
+      ]
+      ensure: [:n | (Bt6452Tally named: #bt6930_named) unwrap stop]
+
+  // A name that the test took before the property, and one a case gives to an
+  // actor the test made, are not the case's to stop.
+  testActorsMadeOutsideTheCaseSurvive =>
+    outside := (Bt6452Tally spawnAs: #bt6930_outside) unwrap
+    late := Bt6452Tally spawn
+    self
+      forAll: Arbitrary byte
+      check: [:n |
+        late registerAs: #bt6930_late
+        true
+      ]
+    self assert: (Bt6452Tally named: #bt6930_outside) isOk
+    self assert: (Bt6452Tally named: #bt6930_late) isOk
+    outside stop
+    late stop
+
+  // An actor that a longer-lived process starts for the case is not the case's.
+  testActorStartedOnBehalfSurvives =>
+    starter := Bt6452Tally spawn
+    self
+      forAll: (Arbitrary constant: 1)
+      check: [:n |
+        (Bt6452Tally named: #bt6930_behalf) isOk ifFalse: [starter spawnOnBehalf]
+        true
+      ]
+    self assert: (Bt6452Tally named: #bt6930_behalf) isOk
+    (Bt6452Tally named: #bt6930_behalf) unwrap stop
+    starter stop
+
+  // The case starts the actor from a process it spawned: `Parallel` and `fork`
+  // are plain spawns, with no OTP `$ancestors`.
+  testNamedActorFromParallelPerCase =>
+    self
+      forAll: Arbitrary byte
+      check: [:n | (Parallel all: #([(Bt6452Tally spawnAs: #bt6930_parallel) unwrap])) first isOk]
+
+  testNamedActorFromForkPerCase =>
+    self
+      forAll: Arbitrary byte
+      check: [:n |
+        done := Bt6452Tally spawn
+        [
+          Bt6452Tally spawnAs: #bt6930_fork
+          done bump
+        ] fork
+        [done count =:= 0] whileTrue: []
+        (Bt6452Tally named: #bt6930_fork) isOk
+      ]
+
   testFewCases =>
     tally := Bt6452Tally spawn
     self

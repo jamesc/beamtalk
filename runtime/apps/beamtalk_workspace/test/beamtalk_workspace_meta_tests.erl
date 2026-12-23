@@ -922,6 +922,79 @@ remove_class_source_when_not_started_test() ->
     %% Should not crash when server is not running.
     ?assertEqual(ok, beamtalk_workspace_meta:remove_class_source(<<"Foo">>)).
 
+%%% Protocol sources
+
+%% BT-6949: two packages can have a protocol of one name. A new text replaces the one
+%% of its package, and a module that goes takes only its own text along.
+protocol_sources_are_per_package_test() ->
+    stop_if_running(),
+    {ok, Pid} = beamtalk_workspace_meta:start_link(test_metadata()),
+    Greets = fun(Package, Module, Source) ->
+        tracked_protocol(<<"Greets">>, Package, Module, Source, "src")
+    end,
+    One = Greets(<<"one">>, 'bt@one@greets', "one"),
+    Two = Greets(<<"two">>, 'bt@two@greets', "two"),
+    [[] = replace_protocols([P]) || P <- [One, Two]],
+    ?assertEqual([One, Two], lists:sort(beamtalk_workspace_meta:protocol_sources(<<"Greets">>))),
+    ?assertEqual([], beamtalk_workspace_meta:protocol_sources(<<"Other">>)),
+
+    %% An edit is another module of the same package.
+    Edited = Greets(<<"two">>, 'bt@greets', "edited"),
+    [] = replace_protocols([Edited]),
+    ok = beamtalk_workspace_meta:unregister_module('bt@two@greets'),
+    ?assertEqual([Edited, One], lists:sort(beamtalk_workspace_meta:all_protocol_sources())),
+    ok = beamtalk_workspace_meta:unregister_module('bt@one@greets'),
+    ?assertEqual([Edited], beamtalk_workspace_meta:all_protocol_sources()),
+
+    gen_server:stop(Pid).
+
+%% A new version of a file replaces all that the old one had: what it declares no more
+%% goes, wherever the package is now, and whichever module a live edit had.
+a_file_replaces_all_its_protocol_sources_test() ->
+    stop_if_running(),
+    {ok, Pid} = beamtalk_workspace_meta:start_link(test_metadata()),
+    Tracked = fun() -> lists:sort(beamtalk_workspace_meta:all_protocol_sources()) end,
+    Old = [
+        tracked_protocol(Name, <<"one">>, 'bt@one@greets', "old", "old")
+     || Name <- [<<"Greets">>, <<"Waves">>]
+    ],
+    %% The same module name as a live edit of the other package's file has.
+    Other = tracked_protocol(<<"Greets">>, <<"two">>, 'bt@greets', "other", "two"),
+    [] = replace_protocols(Old),
+    [] = replace_protocols([Other]),
+
+    %% The package has moved.
+    [_, Waves] = Old,
+    Moved = tracked_protocol(<<"Greets">>, <<"one">>, 'bt@one@greets', "moved", "new"),
+    ?assertEqual([Waves], replace_protocols([Moved])),
+    ?assertEqual(lists:sort([Moved, Other]), Tracked()),
+
+    %% A live edit, and then a file without any protocol.
+    Edited = Moved#{module := 'bt@greets', source := "edited"},
+    ?assertEqual([], replace_protocols([Edited])),
+    File = maps:with([package, path], Moved),
+    ?assertEqual(
+        [Edited],
+        beamtalk_workspace_meta:replace_protocol_sources(File#{module => 'bt@one@greets'}, [])
+    ),
+    ?assertEqual([Other], Tracked()),
+
+    gen_server:stop(Pid).
+
+tracked_protocol(Name, Package, Module, Source, Dir) ->
+    #{
+        name => Name,
+        package => Package,
+        module => Module,
+        source => Source,
+        path => filename:join(Dir, "greets.bt")
+    }.
+
+%% Track these protocols, all of one file.
+replace_protocols([First | _] = Protocols) ->
+    File = maps:with([package, module, path], First),
+    beamtalk_workspace_meta:replace_protocol_sources(File, Protocols).
+
 %%% Debounce coalescing test
 
 debounce_coalesces_rapid_changes_test() ->

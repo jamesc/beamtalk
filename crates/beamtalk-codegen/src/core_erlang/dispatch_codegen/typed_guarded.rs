@@ -1232,7 +1232,7 @@ impl CoreErlangGenerator {
     ///                     <'undefined'> when 'true' ->
     ///                         call 'beamtalk_primitive':'class_of_object'(R)
     ///                     <Pid> when 'true' ->
-    ///                         {'$beamtalk_class', 'Pt', Pid}
+    ///                         {'$beamtalk_class', 'Pt'}
     ///                 end
     ///             <NoMatch> when 'true' -> call 'beamtalk_primitive':'class_of_object'(R)
     ///         end
@@ -1242,9 +1242,9 @@ impl CoreErlangGenerator {
     /// ```
     ///
     /// On a tag match this is the tuple `class_of_object_by_name/1` derives
-    /// (`resolve_class_object/1`): `{'$beamtalk_class', Name, Pid}` (ADR 0158
-    /// D2, no module slot), the pid looked up live on every evaluation (a
-    /// restarted class process is found). A removed class (`whereis` answers
+    /// (`resolve_class_object/1`): `{'$beamtalk_class', Name}` (ADR 0158
+    /// D2, ADR 0167 §2). The name is looked up live on every evaluation: a removed
+    /// class (`whereis` answers
     /// `'undefined'`) and every guard miss take the dynamic call, so a lying
     /// annotation, a subclass instance or a future changes nothing.
     pub(in crate::core_erlang) fn generate_typed_class_of(
@@ -1263,9 +1263,9 @@ impl CoreErlangGenerator {
             " of <'undefined'> when 'true' -> ",
             fallback_doc.clone(),
             " <",
-            leaf::var(pid_var.clone()),
+            leaf::var(pid_var),
             "> when 'true' -> ",
-            Self::class_object_tuple_doc(&target.class_name, leaf::var(pid_var)),
+            Self::class_object_tuple_doc(&target.class_name),
             " end",
         ];
         let case_doc = self.class_tag_guarded_doc(

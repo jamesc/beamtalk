@@ -98,7 +98,7 @@ getOrPut_refuses_actor_and_class_test() ->
     with_key(fun(Key) ->
         Obj = #beamtalk_object{class = 'Counter', class_mod = counter, pid = self()},
         ?assertBtError(type_error, beamtalk_persistent_term:getOrPut(Key, fun() -> Obj end)),
-        ClassObj = {?BT_CLASS_OBJECT_TAG, 'Counter', self()},
+        ClassObj = {?BT_CLASS_OBJECT_TAG, 'Counter'},
         ?assertBtError(
             type_error, beamtalk_persistent_term:getOrPut(Key, fun() -> ClassObj end)
         ),

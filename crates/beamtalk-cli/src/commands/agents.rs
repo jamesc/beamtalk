@@ -16,6 +16,7 @@
 //!
 //! **DDD Context:** CLI (project scaffolding).
 
+use beamtalk_process::outln;
 use std::fs;
 
 use camino::Utf8Path;
@@ -114,14 +115,14 @@ fn process(root: &Utf8Path, name: &str, refresh: bool) -> Result<usize> {
     for target in &TARGETS {
         let path = root.join(target.rel);
         if !path.exists() {
-            println!("{}: missing (skipped)", target.rel);
+            outln!("{}: missing (skipped)", target.rel);
             continue;
         }
         let existing = fs::read_to_string(&path)
             .into_diagnostic()
             .wrap_err_with(|| format!("Failed to read {path}"))?;
         match compare(&existing, &(target.render)(name)) {
-            Status::Current => println!("{}: current", target.rel),
+            Status::Current => outln!("{}: current", target.rel),
             Status::NoMarkers => bail!(
                 "{} has no `{BEGIN_MARKER}` / `{END_MARKER}` markers. Move any project-specific \
                  notes aside, delete the file and run `beamtalk new` in a scratch directory to \
@@ -136,9 +137,9 @@ fn process(root: &Utf8Path, name: &str, refresh: bool) -> Result<usize> {
             fs::write(path, updated)
                 .into_diagnostic()
                 .wrap_err_with(|| format!("Failed to write {path}"))?;
-            println!("{rel}: refreshed");
+            outln!("{rel}: refreshed");
         } else {
-            println!("{rel}: stale");
+            outln!("{rel}: stale");
         }
     }
     Ok(pending.len())
