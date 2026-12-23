@@ -887,13 +887,11 @@ Split the ordinary entries of a flush by the method renames they were made after
 """.
 -spec split_edits_after_renames([term()], [term()]) -> {[term()], [term()], [{term(), binary()}]}.
 split_edits_after_renames(Entries, RenameMethodEntries) ->
-    Pending =
-        beamtalk_workspace_changelog:flushable_pending() ++
-            beamtalk_workspace_changelog:unflushable_pending(),
+    Pending = beamtalk_workspace_changelog:durable_pending(),
     Now = [beamtalk_workspace_changelog:entry_seq(R) || R <- RenameMethodEntries],
     {Ordinary, WithRenames, Waiting} = lists:foldl(
         fun(E, {Ord, With, Wait}) ->
-            Renames = renames_before(E, Pending),
+            Renames = beamtalk_workspace_renamed_text:renames_before(E, Pending),
             NotNow = [
                 R
              || R <- Renames, not lists:member(beamtalk_workspace_changelog:entry_seq(R), Now)
@@ -908,21 +906,6 @@ split_edits_after_renames(Entries, RenameMethodEntries) ->
         Entries
     ),
     {lists:reverse(Ordinary), lists:reverse(WithRenames), lists:reverse(Waiting)}.
-
-%% The pending renames in the edit's file that were there when it was made.
--spec renames_before(term(), [term()]) -> [term()].
-renames_before(Edit, Pending) ->
-    case beamtalk_workspace_changelog:entry_after_rename(Edit) of
-        undefined ->
-            [];
-        Newest ->
-            File = beamtalk_workspace_changelog:entry_source_file(Edit),
-            [
-                R
-             || R <- beamtalk_workspace_renamed_text:renames_in(File, Pending),
-                beamtalk_workspace_changelog:entry_seq(R) =< Newest
-            ]
-    end.
 
 -spec waiting_reason(term()) -> binary().
 waiting_reason(Rename) ->

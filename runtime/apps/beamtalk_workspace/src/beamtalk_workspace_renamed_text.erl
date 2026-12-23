@@ -26,7 +26,7 @@ a conflict as everywhere else in a flush.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
--export([apply_entries/3, edit_base/4, renames_in/2]).
+-export([apply_entries/3, edit_base/4, renames_before/2, renames_in/2]).
 
 -define(LOG, beamtalk_workspace_changelog).
 -define(SUPPORT, beamtalk_workspace_flush_support).
@@ -56,14 +56,13 @@ of `a` or `b` written first would get in the way of both renames.
     file | {after_rename, binary(), non_neg_integer()} | unknown.
 edit_base(File, Class, Selector, Side) ->
     Pending = newest(?LOG:flushable_pending()),
-    Renames = renames_in(File, Pending ++ ?LOG:unflushable_pending()),
-    case [R || R <- Renames, changes_method(R, Class, Selector, Side)] of
+    case renames_up_to_change(File, Class, Selector, Side, ?LOG:durable_pending()) of
         [] ->
             file;
-        Changing ->
-            Seq = ?LOG:entry_seq(lists:last(Changing)),
+        Renames ->
+            Seq = ?LOG:entry_seq(lists:last(Renames)),
             Made =
-                [R || R <- Renames, ?LOG:entry_seq(R) =< Seq] ++
+                Renames ++
                     [
                         E
                      || E <- Pending,
@@ -79,6 +78,40 @@ edit_base(File, Class, Selector, Side) ->
                 _ -> unknown
             end
     end.
+
+-doc """
+The renames among `Entries` that have to be written before `Edit`, oldest first: those
+it was made after, up to the newest that changed its method and is not written in its
+file yet. Without any, the edit applies to the file like one made after no rename.
+
+This is the rule of `edit_base/4` for an edit made earlier. Everything that asks whether
+a rename is still in front of an edit has to use it: the edit's target
+(`shadow_key/1`), the flush and the undo of a rename.
+""".
+-spec renames_before(entry(), [entry()]) -> [entry()].
+renames_before(Edit, Entries) ->
+    case {?LOG:entry_after_rename(Edit), ?LOG:entry_source_file(Edit)} of
+        {Newest, File} when is_integer(Newest), is_binary(File) ->
+            renames_up_to_change(
+                File,
+                ?LOG:entry_class(Edit),
+                ?LOG:entry_selector(Edit),
+                ?LOG:entry_side(Edit),
+                [E || E <- Entries, ?LOG:entry_seq(E) =< Newest]
+            );
+        _ ->
+            []
+    end.
+
+%% The renames in `File` up to the newest one that changed the method, oldest first.
+-spec renames_up_to_change(binary(), binary(), binary(), side(), [entry()]) -> [entry()].
+renames_up_to_change(File, Class, Selector, Side, Entries) ->
+    lists:reverse(
+        lists:dropwhile(
+            fun(R) -> not changes_method(R, Class, Selector, Side) end,
+            lists:reverse(renames_in(File, Entries))
+        )
+    ).
 
 %% Whether `Rename` took the method away, made it, or rewrote a send in it.
 -spec changes_method(entry(), binary(), binary(), side()) -> boolean().

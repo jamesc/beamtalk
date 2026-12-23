@@ -623,15 +623,14 @@ the reverted state IS the pre-rename state, nothing new needs recording.
 -spec revert_rename_entry(binary(), beamtalk_workspace_changelog:entry()) -> term().
 revert_rename_entry(ClassNameBin, Entry) ->
     Seq = beamtalk_workspace_changelog:entry_seq(Entry),
+    Pending = beamtalk_workspace_changelog:durable_pending(),
     MadeAfter = [
         E
      || E <- beamtalk_workspace_changelog:active_entries(),
-        After <- [beamtalk_workspace_changelog:entry_after_rename(E)],
-        After =/= undefined,
-        After >= Seq,
-        beamtalk_workspace_renamed_text:renames_in(
-            beamtalk_workspace_changelog:entry_source_file(E), [Entry]
-        ) =/= []
+        lists:any(
+            fun(R) -> beamtalk_workspace_changelog:entry_seq(R) =:= Seq end,
+            beamtalk_workspace_renamed_text:renames_before(E, Pending)
+        )
     ],
     ok = refuse_rename_with_later_edits(
         Entry, beamtalk_workspace_changelog:without_undone(MadeAfter)

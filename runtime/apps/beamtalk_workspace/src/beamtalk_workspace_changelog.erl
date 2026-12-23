@@ -957,32 +957,16 @@ shadow_key(#entry{} = E) ->
             {rename, E#entry.seq}
     end.
 
-%% The newest rename still pending that the edit was made after. Once the renames are
-%% written, the edit applies to the file like any other, and a later edit of the same
-%% method replaces it.
+%% The newest rename that still has to be written before the edit. Once there is none, the
+%% edit applies to the file like any other, and a later edit of the same method replaces it.
 -spec pending_rename_before(entry()) -> non_neg_integer() | undefined.
 pending_rename_before(#entry{after_rename = undefined}) ->
     undefined;
-pending_rename_before(#entry{after_rename = Seq, source_file = File}) ->
-    case is_pending(Seq) of
-        true ->
-            Seq;
-        false ->
-            Older = [
-                R
-             || is_binary(File),
-                R <- beamtalk_workspace_renamed_text:renames_in(File, active_entries()),
-                R#entry.seq < Seq
-            ],
-            case Older of
-                [] -> undefined;
-                _ -> (lists:last(Older))#entry.seq
-            end
+pending_rename_before(Entry) ->
+    case beamtalk_workspace_renamed_text:renames_before(Entry, durable_pending()) of
+        [] -> undefined;
+        Renames -> (lists:last(Renames))#entry.seq
     end.
-
--spec is_pending(non_neg_integer()) -> boolean().
-is_pending(Seq) ->
-    lists:any(fun(#entry{seq = S}) -> S =:= Seq end, active_entries()).
 
 -spec method_shadow_key(
     binary(), binary(), side() | undefined, non_neg_integer() | undefined
