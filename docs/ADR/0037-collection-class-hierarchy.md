@@ -465,6 +465,19 @@ This ADR introduces three breaking changes to `String`:
 
 Since Beamtalk is pre-v0.1, no deprecation period or codemod is provided. The renames were applied to all existing stdlib tests and examples as part of this ADR.
 
+## Note (2026-12-23, BT-7010): how a Set is kept
+
+Where this ADR says "Erlang ordsets", a `Set` is now a sorted list up to 32
+elements and a sorted tuple above, private to the runtime module `beamtalk_set`.
+`includes:` on a large Set is a binary search; before, it walked the list. The class
+hierarchy and the protocol are unchanged, with two clarifications: a Set promises no
+order (whoever needs one sorts, or uses `SortedSet` from the `collections`
+package), and it has no declared field, so nothing shows the internal form. A
+balanced tree would make adding one element at a time faster on large sets, but two
+equal trees can differ in shape, and `=:=`, `hash` and Dictionary keys compare terms in
+the VM. A plain Erlang map has no such problem, but is slower to go through than
+a list or a tuple.
+
 ## References
 - Related issues: BT-443, BT-814, BT-815, BT-822 (Array + species pattern implementation)
 - Related ADRs: ADR-0005 (Object Model), ADR-0006 (Dispatch), ADR-0007 (Compilable Stdlib), ADR-0013 (Class Protocol), ADR-0025 (Gradual Typing and Protocols — note: ADR-0025 Phase 3 uses `Collection` as a protocol name; if implemented, rename to `Enumerable` to avoid collision with this abstract class), ADR-0032 (Early Class Protocol), ADR-0034 (Stdlib Self-Hosting — note: ADR-0034 describes `inject:into:` becoming pure BT; the compiler limitation documented here means it remains `@primitive` on the abstract class, though concrete classes still use `@primitive` overrides directly), ADR-0036 (Full Metaclass Tower — enables `self class` as dispatchable first-class object, required for species pattern)
