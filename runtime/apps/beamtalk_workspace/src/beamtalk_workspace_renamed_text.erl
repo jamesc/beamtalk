@@ -137,8 +137,8 @@ pending_text(File) ->
     end.
 
 -doc """
-The renames among `Entries` made after `Edit`, an edit of a method, that took that
-method away or rewrote something in it, oldest first.
+The renames among `Entries` made after `Edit`, an edit of a method or of the header of a
+class, that took that method away or rewrote something in it, oldest first.
 """.
 -spec renames_after(entry(), [entry()]) -> [entry()].
 renames_after(Edit, Entries) ->
