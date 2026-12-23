@@ -84,7 +84,7 @@ class RustDoctests(unittest.TestCase):
 
 
 class EunitRun(unittest.TestCase):
-    """`test-runtime` behaves the same on every platform (BT-6048)."""
+    """The suite in one node: `test-runtime-one-node`, and `test-runtime` on Windows."""
 
     def run_runtime(self, rc, env_extra=None, text="a\nb\nc\n"):
         seen = []
@@ -93,7 +93,7 @@ class EunitRun(unittest.TestCase):
             seen.append((cmd, env))
             return rc, text
 
-        args = j.argparse.Namespace(epmd_port="4373", run_only=False)
+        args = j.argparse.Namespace(epmd_port="4373", run_only=False, one_node=True, check_groups=False)
         patched = {k: v for k, v in (env_extra or {}).items()}
         with mock.patch.dict(j.os.environ, patched, clear=False), \
                 mock.patch.object(j, "capture", side_effect=fake_capture), \
@@ -137,6 +137,64 @@ class EunitRun(unittest.TestCase):
         popen.assert_called_once()
         cap.assert_not_called()
         self.assertEqual([c.args[0] for c in out.call_args_list], ["one", "two"])
+
+
+class EunitNodeGroups(unittest.TestCase):
+    """`test-runtime` on Linux and macOS: node groups (BT-6084)."""
+
+    def run_runtime(self, rc=0, windows=False, one_node=False, check_groups=False, env=None):
+        """Returns (exit code, the commands with their environments, the reports copied out)."""
+        seen = []
+        with tempfile.TemporaryDirectory() as tmp:
+            groups = Path(tmp, "_build/isolation")
+            (groups / "group_7").mkdir(parents=True)
+            (groups / "group_7/TEST-stale.xml").write_text("")
+            surefire = Path(tmp, "surefire")
+            surefire.mkdir()
+
+            def fake(cmd, env=None, cwd=None):
+                seen.append((cmd, env))
+                if "groups" in cmd:
+                    (groups / "group_0").mkdir()
+                    (groups / "group_0/TEST-a_tests.xml").write_text("")
+                return rc, "a\nb\nc\nd\n"
+
+            args = j.argparse.Namespace(epmd_port="4373", run_only=False, one_node=one_node, check_groups=check_groups)
+            environ = {"BEAMTALK_EUNIT_SUREFIRE_DIR": str(surefire), "GITHUB_ACTIONS": "", **(env or {})}
+            with mock.patch.dict(j.os.environ, environ), mock.patch.object(j, "RUNTIME", Path(tmp)), \
+                    mock.patch.object(j, "IS_WINDOWS", windows), mock.patch.object(j, "eunit_summary"), \
+                    mock.patch.object(j, "capture", side_effect=fake), \
+                    mock.patch.object(j, "run", side_effect=lambda *a, **k: fake(*a, **k)[0]), \
+                    mock.patch.object(j, "out"):
+                code = j.cmd_runtime(args)
+            return code, seen, sorted(p.name for p in surefire.iterdir())
+
+    def programs(self, seen):
+        return [cmd[0] for cmd, _ in seen]
+
+    def test_the_groups_run_and_their_reports_go_where_rebar3s_would(self):
+        for actions in ("", "true"):
+            code, seen, reports = self.run_runtime(env={"GITHUB_ACTIONS": actions})
+            self.assertEqual((code, self.programs(seen)), (0, ["escript"]))
+            self.assertEqual(reports, ["TEST-a_tests.xml"])  # not the stale group's
+            self.assertNotIn("BEAMTALK_EUNIT_SUREFIRE_DIR", seen[0][1])
+            self.assertEqual(seen[0][1]["ERL_EPMD_PORT"], "4373")
+
+    def test_a_failure_is_the_exit_code(self):
+        self.assertEqual(self.run_runtime(rc=1)[0], 1)
+
+    def test_windows_and_one_node_run_rebar3_twice(self):
+        for how in ({"windows": True}, {"one_node": True}):
+            _, seen, _ = self.run_runtime(**how)
+            self.assertEqual([Path(p).stem for p in self.programs(seen)], ["rebar3", "rebar3"])
+
+    def test_check_groups_runs_both_and_fails_with_either(self):
+        code, seen, _ = self.run_runtime(one_node=True, check_groups=True)
+        self.assertEqual((code, len(seen)), (0, 3))
+        reference = seen[0][1]["BEAMTALK_EUNIT_SUREFIRE_DIR"]
+        self.assertEqual(seen[2][0][-2:], ["--check-cases", reference])
+        code, seen, _ = self.run_runtime(rc=1, one_node=True, check_groups=True)
+        self.assertEqual((code, len(seen)), (1, 2))  # the stdlib half does not run, the groups do
 
 
 class ProgressSwitch(unittest.TestCase):
@@ -686,7 +744,8 @@ class RunOnly(unittest.TestCase):
 
         with mock.patch.object(j, "require_build", return_value=True), \
                 mock.patch.object(j, "capture", side_effect=fake_capture), mock.patch.object(j, "out"):
-            self.assertEqual(j.cmd_runtime(j.argparse.Namespace(epmd_port="1", run_only=True)), 0)
+            self.assertEqual(j.cmd_runtime(j.argparse.Namespace(
+                epmd_port="1", run_only=True, one_node=True, check_groups=False)), 0)
         self.assertTrue(seen and all(e["BEAMTALK_RUN_ONLY"] == "1" for e in seen))
 
     def test_isolation_run_only_sets_the_switch_and_passes_the_args_through(self):

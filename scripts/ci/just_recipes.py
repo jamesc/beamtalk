@@ -163,8 +163,51 @@ def eunit(label, args, env):
     return rc
 
 
+def eunit_one_node(env):
+    """The suite as `rebar3 eunit` runs it: one node, then a second one for the stdlib suites.
+
+    The stdlib half runs only if the first one passes.
+    """
+    for label, extra in (("EUnit runtime+workspace+compiler", []),
+                         ("EUnit stdlib", ["--dir=apps/beamtalk_stdlib/test"])):
+        rc = eunit(label, extra, env)
+        if rc != 0:
+            return rc
+    return 0
+
+
+def eunit_node_groups(env, *extra):
+    """The same modules as one fresh node per core, all at once (ADR 0159 decision 3, BT-6084).
+
+    In CI the output is streamed, so a cancelled job shows how far it got; locally a pass
+    prints only the totals. The XML reports go to BEAMTALK_EUNIT_SUREFIRE_DIR as in a
+    `rebar3 eunit` run; that variable is kept from the escript, whose own `rebar3` start
+    (it compiles the test build) would write a report there too.
+    """
+    env = dict(env)
+    surefire = env.pop("BEAMTALK_EUNIT_SUREFIRE_DIR", None)
+    reports = RUNTIME / "_build" / "isolation"
+    for old in reports.glob("group_*"):  # of a run with more groups
+        shutil.rmtree(old)
+    cmd = ["escript", str(ROOT / "scripts/ci/eunit-isolation.escript"), "groups", *extra]
+    if env.get("GITHUB_ACTIONS"):
+        rc = run(cmd, env=env)
+    else:
+        rc, text = capture(cmd, env=env)
+        lines = text.rstrip("\n").split("\n")
+        out("\n".join(lines[-3:] if rc == 0 else lines))
+    if surefire:
+        for report in reports.glob("group_*/TEST-*.xml"):
+            shutil.copy(report, surefire)
+    return rc
+
+
 def cmd_runtime(args):
-    """`test-runtime`: both EUnit halves; run from `runtime/` (the recipe's working dir).
+    """`test-runtime`: the whole EUnit suite; run from `runtime/` (the recipe's working dir).
+
+    Node groups on Linux and macOS. One node on Windows, where the escript does not run, and
+    with `--one-node` (`test-runtime-one-node`, which the nightly runs). To put
+    `just test-runtime` back on one node, make `one_node` below always true.
 
     `--run-only` (`run-test-runtime`, BT-6089) tests the build in the tree: it checks the
     build is there and sets BEAMTALK_RUN_ONLY=1, which the `rebar3 eunit` pre-hook
@@ -178,13 +221,20 @@ def cmd_runtime(args):
         env["BEAMTALK_RUN_ONLY"] = "1"
     env["ERL_EPMD_PORT"] = os.environ.get("ERL_EPMD_PORT") or args.epmd_port
     out("🧪 Running Erlang runtime unit tests...")
-    for label, extra in (("EUnit runtime+workspace+compiler", []),
-                         ("EUnit stdlib", ["--dir=apps/beamtalk_stdlib/test"])):
-        rc = eunit(label, extra, env)
-        if rc != 0:
-            return rc
-    out("✅ Runtime tests complete")
-    return 0
+    one_node = args.one_node or IS_WINDOWS
+    if args.check_groups:
+        reference = RUNTIME / "_build" / "isolation" / "reference"
+        shutil.rmtree(reference, ignore_errors=True)
+        reference.mkdir(parents=True)
+        start = time.monotonic()
+        rc = eunit_one_node({**env, "BEAMTALK_EUNIT_SUREFIRE_DIR": str(reference)})
+        out(f"one node: {time.monotonic() - start:.0f}s, exit {rc}")
+        rc = eunit_node_groups(env, "--check-cases", str(reference)) or rc
+    else:
+        rc = eunit_one_node(env) if one_node else eunit_node_groups(env)
+    if rc == 0:
+        out("✅ Runtime tests complete")
+    return rc
 
 
 def cmd_isolation(args):
@@ -1363,6 +1413,9 @@ def main(argv=None):
     s = sub.add_parser("runtime")
     s.add_argument("--epmd-port", required=True)
     s.add_argument("--run-only", action="store_true")
+    s.add_argument("--one-node", action="store_true", help="`rebar3 eunit` in one node, as on Windows")
+    s.add_argument("--check-groups", action="store_true",
+                   help="run one node, then the node groups, and compare the test cases of both")
     s.set_defaults(fn=cmd_runtime)
     s = sub.add_parser("isolation")
     s.add_argument("--epmd-port", required=True)
