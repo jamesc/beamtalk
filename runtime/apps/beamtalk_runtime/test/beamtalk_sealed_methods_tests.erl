@@ -140,7 +140,6 @@ builder_refuses_what_the_compiler_answers() ->
         ]),
     Listed = [binary_to_atom(Name) || #{<<"selector">> := Name} <- Answered ++ NotAnswered],
     ?assertEqual(lists:sort(Listed), lists:sort(beamtalk_sealed_methods:compiler_answered())),
-    Method = fun(_Self) -> 1 end,
     [
         ?assertMatch(
             {error, #beamtalk_error{
@@ -149,6 +148,14 @@ builder_refuses_what_the_compiler_answers() ->
             beamtalk_class_builder:register(builder('ProtoObject', Methods, ClassMethods))
         )
      || Selector <- Listed,
+        %% The builder checks the parameter count first.
+        Method <- [
+            case beamtalk_class_builder:selector_arity(Selector) of
+                0 -> fun(_Self) -> 1 end;
+                1 -> fun(_Self, _) -> 1 end;
+                2 -> fun(_Self, _, _) -> 1 end
+            end
+        ],
         {Methods, ClassMethods} <- [{#{Selector => Method}, #{}}, {#{}, #{Selector => Method}}]
     ].
 
