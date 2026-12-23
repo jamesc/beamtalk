@@ -110,6 +110,8 @@ revert_e2e_test_() ->
             fun revert_of_a_new_class_leaves_another_one_with_its_name/1,
             fun revert_of_an_edit_made_after_a_class_rename_works/1,
             fun revert_of_a_rename_leaves_another_class_with_the_name/1,
+            fun revert_waits_for_a_rename_before_it_looks/1,
+            fun revert_of_a_definition_after_its_superclass_was_renamed_is_refused/1,
             fun revert_of_an_edit_of_a_moved_class_works/1,
             fun revert_of_a_trial_edit_works_after_its_class_got_another_file/1,
             fun revert_added_method_that_is_already_gone_retires_its_entry/1,
@@ -755,6 +757,96 @@ revert_of_a_rename_leaves_another_class_with_the_name(#{tmp := Tmp, unique := U}
         ]
     end).
 
+%% The rename is queued ahead of the undo, and says what it did at its end.
+revert_waits_for_a_rename_before_it_looks(#{tmp := Tmp, unique := U}) ->
+    with_edit_servers(fun() ->
+        [
+            begin
+                {Name, _Path, _Source} = saved_class(Tmp, Tag ++ U),
+                ok = edit(Name, atom_to_binary(Selector), Source),
+                Holder = hold_edits(Name),
+                Rename = queue_edit(fun() ->
+                    _ = beamtalk_selector_refactor:classRenameSelector(
+                        instance_self(Name), Selector, other
+                    )
+                end),
+                Self = self(),
+                Undo = queue_edit(fun() ->
+                    Self !
+                        {undo, Tag,
+                            beamtalk_workspace_interface_primitives:revert_method(
+                                Name, atom_to_binary(Selector), instance
+                            )}
+                end),
+                Holder ! release,
+                ok = await_edit(Rename),
+                ok = await_edit(Undo),
+                Result =
+                    receive
+                        {undo, Tag, R} -> R
+                    after 5000 -> error(no_result)
+                    end,
+                Kinds = pending_kinds(Name),
+                [
+                    ?_assertMatch({Tag, {error, #beamtalk_error{}}}, {Tag, Result}),
+                    ?_assertEqual({Tag, [instance, 'rename-method']}, {Tag, Kinds}),
+                    ?_assertNot(lists:member(Selector, live_methods(Name))),
+                    ?_assert(lists:member(other, live_methods(Name)))
+                ]
+            end
+         || {Tag, Selector, Source} <- [
+                {"RevRetQueuedAdd", added, <<"added => 4">>},
+                {"RevRetQueuedEdit", f, <<"f => 3">>}
+            ]
+        ]
+    end).
+
+%% Keep the edits that come next waiting until the answered process gets `release'.
+hold_edits(Name) ->
+    Self = self(),
+    _ = spawn_link(fun() ->
+        beamtalk_workspace_edit_executor:run(#{keys => [Name]}, fun() ->
+            Self ! {holding, self()},
+            receive
+                release -> ok
+            end
+        end)
+    end),
+    receive
+        {holding, Job} -> Job
+    after 5000 -> error(hold_timeout)
+    end.
+
+%% The earlier definition names the superclass as it was called then.
+revert_of_a_definition_after_its_superclass_was_renamed_is_refused(Ctx) ->
+    #{tmp := Tmp, unique := U} = Ctx,
+    with_edit_servers(fun() ->
+        {Base, Name, _Path, _Source} = class_that_sends_old(Tmp, "RevRetHeader" ++ U),
+        {ok, _} = beamtalk_repl_loader_redefine:redefine(
+            Name, <<Base/binary, " subclass: ", Name/binary, "\n  state: a = 1">>
+        ),
+        NewBase = <<Base/binary, "New">>,
+        _ = beamtalk_class_refactor:classRenameTo(
+            instance_self(Base), binary_to_atom(NewBase, utf8)
+        ),
+        Undo = fun(Class, Kind) ->
+            beamtalk_workspace_interface_primitives:revert_method(Class, Kind)
+        end,
+        Renamed = tracked_source(Name),
+        Refused = Undo(Name, <<"class-def">>),
+        Kept = {tracked_source(Name), pending_kinds(Name)},
+        Then = [Undo(NewBase, <<"rename-class">>), Undo(Name, <<"class-def">>)],
+        {error, #beamtalk_error{message = {beamtalk_string, Message}}} = Refused,
+        [
+            ?_assertMatch({0, _}, binary:match(Renamed, NewBase)),
+            ?_assertMatch({_, _}, binary:match(Message, <<"rename to ", NewBase/binary>>)),
+            ?_assertEqual({Renamed, ['class-def']}, Kept),
+            ?_assertMatch([{ok, _}, {ok, _}], Then),
+            ?_assertEqual(nomatch, binary:match(tracked_source(Name), <<"state: a">>)),
+            ?_assertEqual([], pending_kinds(Name))
+        ]
+    end).
+
 move_class(Tmp, Name) ->
     Target = filename:join(Tmp, "moved_" ++ binary_to_list(Name) ++ ".bt"),
     ok = beamtalk_repl_loader_rewrite:move_class(
@@ -1276,20 +1368,7 @@ undoing_a_redefinition_keeps_the_entry_of_an_edit_queued_behind_it(#{tmp := Tmp,
     with_edit_servers(fun() ->
         {Name, _Path, _Source} = saved_class(Tmp, "RedefQueued" ++ U),
         ok = redefine(Name, <<"  state: a = 1\n">>),
-        Self = self(),
-        _ = spawn_link(fun() ->
-            beamtalk_workspace_edit_executor:run(#{keys => [Name]}, fun() ->
-                Self ! {holding, self()},
-                receive
-                    release -> ok
-                end
-            end)
-        end),
-        Holder =
-            receive
-                {holding, Job} -> Job
-            after 5000 -> error(hold_timeout)
-            end,
+        Holder = hold_edits(Name),
         Undo = queue_edit(fun() ->
             {ok, _} = beamtalk_workspace_interface_primitives:revert_method(Name, <<"class-def">>)
         end),
