@@ -4467,6 +4467,53 @@
     "is_abstract": false
   },
   {
+    "name": "FlushResult",
+    "superclass": "Value",
+    "doc": "FlushResult — What one `Workspace flush` wrote, left out and could not write\n(ADR 0082).\n\nAnswered by `Workspace flush` and the other flush messages. A flush was\nclean when `conflicts` is empty.\n\n## Examples\n```beamtalk\n(FlushResult new: #{#files => #(\"src/counter.bt\")}) files   // => #(\"src/counter.bt\")\nFlushResult new conflicts isEmpty   // => true\n```",
+    "methods": [
+      "flushed",
+      "files",
+      "newClasses",
+      "removedClasses",
+      "skipped",
+      "conflicts"
+    ],
+    "method_details": [
+      {
+        "selector": "flushed",
+        "signature": "flushed",
+        "doc": "The number of changes written to disk.\n\n## Examples\n```beamtalk\nFlushResult new flushed   // => 0\n```"
+      },
+      {
+        "selector": "files",
+        "signature": "files",
+        "doc": "The paths of the files written or removed.\n\n## Examples\n```beamtalk\nFlushResult new files   // => #()\n```"
+      },
+      {
+        "selector": "newClasses",
+        "signature": "newClasses",
+        "doc": "How many of the `flushed` changes are new classes.\n\n## Examples\n```beamtalk\nFlushResult new newClasses   // => 0\n```"
+      },
+      {
+        "selector": "removedClasses",
+        "signature": "removedClasses",
+        "doc": "How many of the `flushed` changes are removed classes.\n\n## Examples\n```beamtalk\nFlushResult new removedClasses   // => 0\n```"
+      },
+      {
+        "selector": "skipped",
+        "signature": "skipped",
+        "doc": "The changes this flush left out, which are still only in memory. Each is a\nDictionary with `#seq`, `#class` and `#reason`, a String such as\n`\"destructive\"`.\n\n## Examples\n```beamtalk\nFlushResult new skipped   // => #()\n```"
+      },
+      {
+        "selector": "conflicts",
+        "signature": "conflicts",
+        "doc": "The conflicts, one Dictionary for each file, with `#file`, `#seqs` (the\nchanges that stay pending), `#reason`, a String such as `\"external_edit\"`,\nand `#detail`, what to do about it.\n\n## Examples\n```beamtalk\nFlushResult new conflicts   // => #()\n```"
+      }
+    ],
+    "is_sealed": true,
+    "is_abstract": false
+  },
+  {
     "name": "Inspector",
     "superclass": "Object",
     "doc": "Inspector — a live, immutable cursor for navigating into a single object\n(ADR 0095).\n\nWhere the three navigators (`SystemNavigation`, `ProcessNavigation`,\n`AnnouncementNavigation`) each enumerate a *system-wide collection*, an\n`Inspector` is a **cursor over one object** that drills *into* it — the\nBeamtalk equivalent of a Pharo Inspector. `Inspector on: anObject` returns a\ncursor; `fields` lists its drillable `InspectorField` records; `at:` drills\ninto one field, returning a new child cursor; `parent`/`root`/`path` walk the\ndrill chain; `refresh` re-captures a fresh snapshot of the same subject.\n\n`Inspector on: anObject` is the explicit entry point; `anObject inspect` is\nthe shorthand (ADR 0095 Phase 3, BT-2504, repurposed `inspect` from `String`\nto `Inspector`). The MCP/browser surfaces render `asDictionaries` /\n`asDictionary` (the typed wire form); the REPL renders `printString`.\n\n**The cursor is immutable.** Every navigation message returns a *new*\n`Inspector` — `at:` returns a child cursor (with `parent` set), `refresh`\nreturns a cursor on a freshly-captured snapshot. Nothing mutates in place, so\na UI can hold several cursors at once.\n\n**`kind`-polymorphic, one class.** A single `Inspector` carries a `kind` tag\nrather than a subclass per kind — the same fork ADR 0092's `SupervisionNode`\nsettled. The kinds are `#value` (pure structural traversal of a `Value`'s\n`field:` slots, ADR 0094 sort order), `#actor` (a lazy, timeout-guarded\n`sys:get_state` snapshot of an `Actor`'s state), `#collection` (a paged\nwindow of elements or associations, ADR 0095 §6) and `#foreign` (best-effort\ndata about a non-Beamtalk process). A wedged, dead, or non-`sys` actor\ndegrades to a single `InspectorField name: #status value: #unavailable` —\nnever a crash. `evaluate:` runs against `#value` and `#collection` cursors\nonly (ADR 0095 §7).\n\n`Inspector` is a `sealed typed Object subclass`: a live cursor handle, like\nthe navigators. Its carried state (subject, kind, snapshot, parent, path)\nlives in a runtime-minted handle — not in declarable `field:` slots (an\nObject subclass has none, ADR 0067) — and is read back through the\n`beamtalk_inspector` shim. The *records* it returns (`InspectorField`) are\nthe `Value`s.\n\n## Examples\n```beamtalk\ni := Inspector on: (Point x: 3 y: 4)\ni kind            // => #value\ni fields size     // => 2\n(i at: #x) unwrap subject   // => 3\ni path            // => #()\n```",
@@ -10287,7 +10334,7 @@
       {
         "selector": "flush",
         "signature": "flush",
-        "doc": "Flush every pending durable Tier 1 change to disk (ADR 0082 Phase 2;\ndestructive tiering ADR 0113 Phase 2).\n\nWrites each pending Tier 1 ChangeLog entry's patched body back to its\nsource file via byte-span splice (trivia-preserving — no AST reprint),\natomically (`<file>.tmp` + atomic rename), with external-edit conflict\ndetection. Tier 1 covers every entry that edits a still-existing file:\npatches, `newClass:at:` creations, and `removeSelector:` removals (ADR\n0112) — excising a recorded span leaves the file in place, the same\nmechanical shape as a patch.\n\nA pending Tier 2 entry (`removeFromSystem`'s `#'remove-class'`, ADR\n0113) is **not** applied here — it deletes a file, and reaching that\ntier always requires an explicit `confirmDestructive` gesture (see\n`flushIncludingDestructive` / `flush:confirmDestructive:` below). It is\ninstead reported in `skipped` with `#reason => #destructive`.\n\nReturns a `FlushResult` summary recording what was written, what was\nskipped, and what conflicted:\n  - `flushed` (Integer) — number of durable entries written\n  - `files` (List of String) — files touched (written or removed)\n  - `newClasses` (Integer) — subset of `flushed` for new-class entries\n  - `removedClasses` (Integer) — subset of `flushed` for remove-class entries\n  - `skipped` (List) — pending entries left out of this flush, e.g.\n    `#{#seq => ..., #class => ..., #reason => #destructive}`\n  - `conflicts` (List) — per-file conflict descriptors (`#external_edit`,\n    `#target_exists`, `#span_out_of_range`, `#result_does_not_parse`, ...). A\n    non-empty list means the listed entries remain pending and require manual\n    reconciliation.\n\nQuiet on success; loud only on conflicts and structured errors.\n\n## Examples\n```beamtalk\nWorkspace flush          // => _  // a flush summary\n```",
+        "doc": "Flush every pending durable Tier 1 change to disk (ADR 0082 Phase 2;\ndestructive tiering ADR 0113 Phase 2).\n\nWrites each pending Tier 1 ChangeLog entry's patched body back to its\nsource file via byte-span splice (trivia-preserving — no AST reprint),\natomically (`<file>.tmp` + atomic rename), with external-edit conflict\ndetection. Tier 1 covers every entry that edits a still-existing file:\npatches, `newClass:at:` creations, and `removeSelector:` removals (ADR\n0112) — excising a recorded span leaves the file in place, the same\nmechanical shape as a patch.\n\nA pending Tier 2 entry (`removeFromSystem`'s `#'remove-class'`, ADR\n0113) is **not** applied here — it deletes a file, and reaching that\ntier always requires an explicit `confirmDestructive` gesture (see\n`flushIncludingDestructive` / `flush:confirmDestructive:` below). It is\ninstead reported in `skipped` with `#reason => \"destructive\"`.\n\nReturns a `FlushResult` summary recording what was written, what was\nskipped, and what conflicted:\n  - `flushed` (Integer) — number of durable entries written\n  - `files` (List of String) — files touched (written or removed)\n  - `newClasses` (Integer) — subset of `flushed` for new-class entries\n  - `removedClasses` (Integer) — subset of `flushed` for remove-class entries\n  - `skipped` (List) — pending entries left out of this flush, e.g.\n    `#{#seq => ..., #class => ..., #reason => \"destructive\"}`\n  - `conflicts` (List) — per-file conflict descriptors, with a `#reason` such as\n    `\"external_edit\"`, `\"target_exists\"` or `\"span_out_of_range\"`. A\n    non-empty list means the listed entries remain pending and require manual\n    reconciliation.\n\nQuiet on success; loud only on conflicts and structured errors.\n\n## Examples\n```beamtalk\nWorkspace flush          // => _  // a flush summary\n```",
         "class_side": true
       },
       {
