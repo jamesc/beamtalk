@@ -48,7 +48,7 @@ methods_op_known_class_returns_instance_and_class_methods_test() ->
             new => #{block => ClassFun, arity => 1}
         }
     },
-    {ok, Pid} = beamtalk_object_class:start(ClassName, ClassInfo),
+    Class = beamtalk_test_class:start(ClassName, ClassInfo),
     try
         Result = beamtalk_repl_ops_dev:list_class_methods_for_ws(<<"BT1026TestClass">>),
         %% Check total count: 2 instance + 1 class
@@ -75,7 +75,7 @@ methods_op_known_class_returns_instance_and_class_methods_test() ->
         ?assertEqual(1, length(ClassEntries)),
         ?assertEqual(<<"new">>, maps:get(<<"selector">>, hd(ClassEntries)))
     after
-        gen_server:stop(Pid)
+        beamtalk_test_class:stop_graceful(Class)
     end.
 
 methods_op_protocol_json_shape_test() ->
@@ -96,7 +96,7 @@ methods_op_protocol_json_shape_test() ->
             new => #{block => Fun, arity => 1}
         }
     },
-    {ok, Pid} = beamtalk_object_class:start(ClassName, ClassInfo),
+    Class = beamtalk_test_class:start(ClassName, ClassInfo),
     try
         %% Build a protocol message via decode, then call handle/4
         Json = iolist_to_binary(
@@ -119,7 +119,7 @@ methods_op_protocol_json_shape_test() ->
         Methods = maps:get(<<"methods">>, Decoded),
         ?assertEqual(2, length(Methods))
     after
-        gen_server:stop(Pid)
+        beamtalk_test_class:stop_graceful(Class)
     end.
 
 methods_op_name_equals_selector_test() ->
@@ -137,13 +137,13 @@ methods_op_name_equals_selector_test() ->
         },
         class_methods => #{}
     },
-    {ok, Pid} = beamtalk_object_class:start(ClassName, ClassInfo),
+    Class = beamtalk_test_class:start(ClassName, ClassInfo),
     try
         [Entry] = beamtalk_repl_ops_dev:list_class_methods_for_ws(<<"BT1026NameSelectorClass">>),
         ?assertEqual(maps:get(<<"name">>, Entry), maps:get(<<"selector">>, Entry)),
         ?assertEqual(<<"printString">>, maps:get(<<"selector">>, Entry))
     after
-        gen_server:stop(Pid)
+        beamtalk_test_class:stop_graceful(Class)
     end.
 
 %%% ===========================================================================

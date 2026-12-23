@@ -39,10 +39,12 @@ sealed typed Object subclass: FileHandle native: beamtalk_file_handle
 
   /// Return a lazy Stream of lines from this file handle.
   ///
-  /// The Stream reads lines one at a time, starting from the handle's current
-  /// position, and is bounded by the handle's lifetime: from a `open:do:` or
-  /// `open:mode:do:` block it must be consumed inside that block, and from a
-  /// caller-owned `open:mode:` handle it must not outlive your `close`.
+  /// The Stream answers lines one at a time, starting from the handle's current
+  /// position and moving it past each one, so `read:`, `position` or another
+  /// `lines` goes on after the last line answered. It is bounded by the
+  /// handle's lifetime: from a `open:do:` or `open:mode:do:` block it must be
+  /// consumed inside that block, and from a caller-owned `open:mode:` handle it
+  /// must not outlive your `close`.
   ///
   /// Unlike the rest of the handle protocol this answers a Stream rather than
   /// a `Result`, so there is nowhere to put an error — a closed or write-only

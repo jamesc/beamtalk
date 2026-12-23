@@ -83,8 +83,8 @@ routing_test_() ->
         end},
         {"a subclass has an owner of its own", fun(Class) ->
             Sub = beamtalk_test_unique:atom("Bt6709Sub"),
-            Pid = beamtalk_test_class:start(Sub, #{superclass => Class, class_methods => #{}}),
-            beamtalk_test_class:with_class(Pid, fun() ->
+            ClassName = beamtalk_test_class:start(Sub, #{superclass => Class, class_methods => #{}}),
+            beamtalk_test_class:with_class(ClassName, fun() ->
                 Owner = send(Sub, 'startLink:', [fun self/0]),
                 ?assertEqual({ok, Owner}, beamtalk_constructor_owner:lookup(Sub)),
                 ?assertEqual(not_found, beamtalk_constructor_owner:lookup(Class))

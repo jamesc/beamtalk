@@ -1255,7 +1255,7 @@ Derived from `binary.bt`'s own instance methods that `string.bt` does *not*
 redefine — per ADR 0086's method override table, these are the byte-level
 primitives String inherits unchanged (`byteAt:`, `part:size:`, `concat:`,
 `toBytes`, `asStringUnchecked`, `asStringLossy`, `asBase64`, `asBase64Url`, `asBase64UrlUnpadded`,
-`asHex`, `bitSize`).
+`asHex`, `asJson`, `bitSize`).
 Every other Binary-defined selector (`size`, `at:`, `do:`,
 `printString`, `asString`) is overridden by `String` with grapheme-aware
 behaviour, and every String-only selector (`uppercase`, `split:`, …) simply
@@ -1295,6 +1295,7 @@ is_string_binary_shared_selector(asBase64) -> true;
 is_string_binary_shared_selector(asBase64Url) -> true;
 is_string_binary_shared_selector(asBase64UrlUnpadded) -> true;
 is_string_binary_shared_selector(asHex) -> true;
+is_string_binary_shared_selector(asJson) -> true;
 is_string_binary_shared_selector(bitSize) -> true;
 is_string_binary_shared_selector(_) -> false.
 

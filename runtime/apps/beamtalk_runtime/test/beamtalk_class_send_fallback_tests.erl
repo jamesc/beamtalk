@@ -152,13 +152,13 @@ reload() ->
 removed_class() ->
     Name = 'BtFallbackRemoved',
     Test = self(),
-    Pid = beamtalk_test_class:start(Name, info(none, #{})),
+    Class = beamtalk_test_class:start(Name, info(none, #{})),
     ok = beamtalk_test_class_row:shadow_class_method(Name, tell, fun(_Self) -> Test ! ran end),
-    ?assertEqual(ran, send(Pid, tell)),
+    ?assertEqual(ran, send(Class, tell)),
     ?awaitMessage(ran),
     %% A deliberate stop removes the class.
-    beamtalk_test_proc:stop(Pid),
-    ?assertBtError(class_not_found, send(Pid, tell)),
+    beamtalk_test_class:stop_graceful(Class),
+    ?assertBtError(class_not_found, send(Class, tell)),
     ?assertBtError(class_not_found, send(Name, tell)),
     receive
         ran -> ?assert(false)
@@ -190,9 +190,9 @@ with_class(Name, Superclass, Methods, Fun) ->
     with_class(Name, info(Superclass, Methods), Fun).
 
 with_class(Name, Info, Fun) ->
-    Pid = beamtalk_test_class:start(Name, Info),
+    Name = beamtalk_test_class:start(Name, Info),
     try
-        Fun(Name, Pid)
+        Fun(Name, beamtalk_class_registry:whereis_class(Name))
     after
         beamtalk_test_class:stop(Name)
     end.

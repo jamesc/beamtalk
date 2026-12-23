@@ -914,6 +914,29 @@ raise_subclass_responsibility_class_side_test() ->
         Error#beamtalk_error.message
     ).
 
+%% Marking the receiver's class abstract is suggested only when it is not the
+%% class that declares the method.
+raise_subclass_responsibility_hint_for_a_subclass_test() ->
+    MyBag = {?BT_CLASS_OBJECT_TAG, 'MyBag'},
+    Error = raised_subclass_responsibility(MyBag, 'Collection', true, 'withAll:'),
+    ?assertEqual(
+        {beamtalk_string,
+            <<"Define the method in the receiver's class, or mark that class `abstract`">>},
+        Error#beamtalk_error.hint
+    ).
+
+raise_subclass_responsibility_hint_for_the_declaring_class_test() ->
+    Collection = {?BT_CLASS_OBJECT_TAG, 'Collection'},
+    ClassSide = raised_subclass_responsibility(Collection, 'Collection', true, 'withAll:'),
+    InstanceSide = raised_subclass_responsibility(42, 'Integer', false, '+'),
+    [
+        ?assertEqual(
+            {beamtalk_string, <<"Define the method in the receiver's class">>},
+            Error#beamtalk_error.hint
+        )
+     || Error <- [ClassSide, InstanceSide]
+    ].
+
 %%% BT-6835: with_start_cause/2
 
 %% Only `Exception>>reason` answers the original error: message, hint and details

@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// x2 (BT-6850): a class method that only calls its superclass's.
+VdOpenMath subclass: VdSuperMath
+
+  class double: x :: Integer -> Integer => super double: x
