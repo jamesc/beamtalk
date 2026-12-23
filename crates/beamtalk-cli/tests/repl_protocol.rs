@@ -2975,7 +2975,7 @@ fn e2e_sync_reaches_the_users_of_a_changed_protocol() {
             }
         };
         // One modification time for every version: a sync has to look at the content.
-        let modified = SystemTime::now() + Duration::from_secs(600);
+        let modified = SystemTime::now() + Duration::from_mins(10);
         let write = |file: &str, text: &str| {
             let path = app.join(file);
             fs::write(&path, text).expect("write source");

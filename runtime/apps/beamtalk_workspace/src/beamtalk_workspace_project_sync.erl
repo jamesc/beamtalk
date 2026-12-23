@@ -347,7 +347,11 @@ do_sync_project_clean(
         end,
     ok = settle_stamps(UnchangedErl ++ UnchangedBt, ProjectMtimes),
     %% Before a deleted or changed file takes its protocols along.
-    Tracked = tracked_protocols(),
+    Tracked =
+        case ChangedBt =:= [] andalso DeletedBt =:= [] andalso not RecompileAll of
+            true -> #{};
+            false -> tracked_protocols()
+        end,
     DeletedBtCount = handle_deleted_files(DeletedBt),
     ChangedInfos = [bt_file_info(P, Tracked) || P <- ChangedBt],
     Protocols = lists:usort(
