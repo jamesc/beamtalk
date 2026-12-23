@@ -20,9 +20,9 @@ Debug targets are tracked in an ETS table so that
 - **Symbol** (atom): a named subsystem of the runtime, or all user code
 - **Class reference** (`#beamtalk_object{}` with class tag): the `Logger`
   sends in the methods of that class, by name, so a reload keeps it
-- **Actor instance** (`#beamtalk_object{}` with PID): the events of that
-  process. The setting is dropped when the process exits, so it is also gone
-  after an actor restart, which gets a new pid.
+- **Actor instance** (`#beamtalk_object{}` with PID): the `Logger` sends in
+  that process. The setting is dropped when the process exits, so it is also
+  gone after an actor restart, which gets a new pid.
 
 A debug event of a target passes two gates (BT-6954):
 1. Where it is made. A `Logger` send asks `is_target_send/1` when its level is
@@ -440,9 +440,11 @@ logLevel(Level) when is_atom(Level) ->
             %% The node's log has a level of its own: move it too, so that
             %% `Logger logLevel: #debug` makes debug messages visible.
             lists:foreach(
-                fun({Id, Config}) -> set_log_level(Id, Config, Level) end,
+                fun({Id, _}) -> set_log_level(Id, Level) end,
                 log_handlers()
             ),
+            ensure_table(),
+            ok = sync_scope(),
             nil;
         false ->
             beamtalk_error:with_message(
@@ -524,8 +526,8 @@ Accepts three argument types:
 - Atom (symbol): enables debug for a named subsystem
 - Class reference (#beamtalk_object with class tag): the `Logger` sends in
   that class's methods
-- Actor instance (#beamtalk_object with PID): the events of that process
-  (dropped when it exits)
+- Actor instance (#beamtalk_object with PID): the `Logger` sends in that
+  process (dropped when it exits)
 
 The events go to the node's log, whatever its level. Enabling a target twice
 is the same as once.
@@ -913,20 +915,36 @@ configured_level(#{filters := Filters}) ->
         false -> none
     end.
 
-%% `Logger logLevel:` for one handler of the node's log.
--spec set_log_level(logger:handler_id(), logger:handler_config(), logger:level() | all | none) ->
-    ok.
-set_log_level(Id, #{filters := Filters} = Config, Level) ->
-    _ =
-        case configured_level(Config) of
-            none ->
-                logger:update_handler_config(Id, level, Level);
-            {ok, _} ->
-                logger:update_handler_config(
-                    Id, filters, lists:keystore(?SCOPE_FILTER, 1, Filters, scope(Level))
-                )
-        end,
-    ok.
+%% `Logger logLevel:` for one handler of the node's log. Again if a target came
+%% or went between the read and the write, which then used the wrong form.
+-spec set_log_level(logger:handler_id(), logger:level() | all | none) -> ok.
+set_log_level(Id, Level) ->
+    case logger:get_handler_config(Id) of
+        {ok, #{filters := Filters} = Config} ->
+            Scoped = configured_level(Config) =/= none,
+            Change =
+                case Scoped of
+                    false ->
+                        #{level => Level};
+                    true ->
+                        #{
+                            level => debug,
+                            filters => lists:keystore(?SCOPE_FILTER, 1, Filters, scope(Level))
+                        }
+                end,
+            _ = logger:update_handler_config(Id, Change),
+            case logger:get_handler_config(Id) of
+                {ok, Now} ->
+                    case (configured_level(Now) =/= none) =:= Scoped of
+                        true -> ok;
+                        false -> set_log_level(Id, Level)
+                    end;
+                {error, _} ->
+                    ok
+            end;
+        {error, _} ->
+            ok
+    end.
 
 %% Whether a target is active whose events go to the node's log.
 -spec has_log_targets() -> boolean().

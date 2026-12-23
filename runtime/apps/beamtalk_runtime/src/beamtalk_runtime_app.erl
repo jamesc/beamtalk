@@ -81,6 +81,9 @@ start(_StartType, _StartArgs) ->
     %% which do not go through an actor's format_status/1.
     ok = beamtalk_actor_redaction:install_crash_report_filter(),
 
+    %% BT-6958: the same for events OTP sends to another node before that filter.
+    ok = beamtalk_log_forwarder:install(),
+
     %% BT-4820: show Beamtalk names (Class>>selector) in crash reports.
     ok = beamtalk_crash_report_filter:install(),
 

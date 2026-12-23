@@ -5493,7 +5493,7 @@
       {
         "selector": "logLevel:",
         "signature": "logLevel: level",
-        "doc": "Set the OTP primary log level. Accepts every value `logLevel` can return\n(including `#all`/`#none`), so `Logger logLevel: Logger logLevel` is a no-op.\n\n## Examples\n```beamtalk\nLogger logLevel: #debug\n```",
+        "doc": "Set the OTP primary log level and that of the node's log. Accepts every\nvalue `logLevel` can return (including `#all`/`#none`).\n\nA program's log on stderr starts at `#warning`, above the `#notice` that\n`logLevel` answers. After `Logger logLevel: Logger logLevel` it shows\nnotices too.\n\n## Examples\n```beamtalk\nLogger logLevel: #debug\n```",
         "class_side": true
       },
       {
