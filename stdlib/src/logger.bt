@@ -143,8 +143,12 @@ sealed typed Object subclass: Logger
   class logLevel -> LogLevel | #all | #none =>
     (Erlang beamtalk_logging_config) logLevel
 
-  /// Set the OTP primary log level. Accepts every value `logLevel` can return
-  /// (including `#all`/`#none`), so `Logger logLevel: Logger logLevel` is a no-op.
+  /// Set the OTP primary log level and that of the node's log. Accepts every
+  /// value `logLevel` can return (including `#all`/`#none`).
+  ///
+  /// A program's log on stderr starts at `#warning`, above the `#notice` that
+  /// `logLevel` answers. After `Logger logLevel: Logger logLevel` it shows
+  /// notices too.
   ///
   /// ## Examples
   /// ```beamtalk

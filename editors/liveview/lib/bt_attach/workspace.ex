@@ -1033,7 +1033,7 @@ defmodule BtAttach.Workspace do
 
   `class` is `nil` to run every loaded `TestCase` subclass (`test-all`), or a
   binary class name to run a single class (`test`). Tests compile + **evaluate**
-  user code (mutating the image), so the facade gates this op as `:execute`
+  user code (mutating the image), so the facade gates this op as `:change`
   (Owner-only) — the same gate the eval form uses. Runs through the attached
   session/facade, never a shelled-out `beamtalk test`.
 
@@ -1078,7 +1078,7 @@ defmodule BtAttach.Workspace do
   image holds only `src/` classes and the runner catalogue is empty. This op
   delegates to the shared `sync_project/2` with `include_tests=true`, compiling
   and loading the `test/` `.bt` files (mutating the image), so the facade gates
-  it `:execute` (Owner-only) — the same gate `run_tests` uses.
+  it `:change` (Owner-only) — the same gate `run_tests` uses.
 
   Returns `{:ok, %{"classes" => [binary], "errors" => [map], "summary" =>
   binary}}` (plus `"warnings" => [binary]` when the load has any, BT-5839) on
@@ -2222,6 +2222,18 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
+  The workspace's project, by name. `nil` without one, or when the workspace does not
+  say.
+  """
+  @spec project() :: %{name: String.t()} | nil
+  def project do
+    case info() do
+      {:ok, %{project: project}} -> project
+      _other -> nil
+    end
+  end
+
+  @doc """
   Snapshot the live supervision tree (ADR 0092) for the dock's Processes pane
   (BT-5825).
 
@@ -2269,10 +2281,12 @@ defmodule BtAttach.Workspace do
 
   @doc """
   The workspace's identity and settings, through the `info` operation: its
-  version report, node name, workspace id and the settings a client needs.
+  version report, node name, workspace id, the settings a client needs and its
+  project (`nil` without one).
 
   Returns `{:ok, %{version: map, node: binary, workspace_id: binary,
-  settings: %{autoflush: boolean}}}` or `{:error, reason}`. `version` has the
+  settings: %{autoflush: boolean}, project: %{name: binary} | nil}}`
+  or `{:error, reason}`. `version` has the
   `beamtalk_version:get/0` keys (`:runtime_version`, `:protocol_version`,
   `:otp_release`, `:erts_version`).
   """
@@ -2306,9 +2320,15 @@ defmodule BtAttach.Workspace do
       version: version,
       node: Map.get(info, "node"),
       workspace_id: Map.get(info, "workspace_id"),
-      settings: %{autoflush: Map.get(settings, "autoflush") == true}
+      settings: %{autoflush: Map.get(settings, "autoflush") == true},
+      project: normalize_project(Map.get(info, "project"))
     }
   end
+
+  defp normalize_project(%{"name" => name}) when is_binary(name), do: %{name: name}
+
+  # No project, or a workspace too old to say.
+  defp normalize_project(_none), do: nil
 
   defp version_key(key), do: Map.get(@version_keys, key, key)
 
@@ -2326,20 +2346,16 @@ defmodule BtAttach.Workspace do
   exact `Workspace changes` predicate) and render display rows newest-first.
 
   Returns `{:ok, rows, truncated}`: the list of row maps, and whether the
-  pending view itself may be cut (BT-5791), so the Changes pane can say so.
-  The workspace keeps pending (`active`) entries before any other when it cuts
-  the history, so a cut loses a pending change only when every entry it kept is
-  pending; a cut that kept any flushed or prior-epoch entry kept every pending
-  one, and `truncated` is then false. Returns
+  pending view itself may be cut (BT-5791), so the Changes pane can say so: the
+  reply's `pending_truncated`. Returns
   `{:error, reason}` if the workspace is unreachable or returns an unexpected
   shape.
   """
   def change_history do
     case dispatch_browse("changes", %{}) do
       {:value, %{"entries" => entries} = reply} when is_list(entries) ->
-        parsed = Enum.map(entries, &entry_from_wire/1)
-        cut = Map.get(reply, "truncated", false) == true
-        {:ok, pending_rows(parsed), cut and pending_cut?(parsed)}
+        rows = entries |> Enum.map(&entry_from_wire/1) |> pending_rows()
+        {:ok, rows, Map.get(reply, "pending_truncated") == true}
 
       {:error, _reason} = error ->
         error
@@ -2363,11 +2379,6 @@ defmodule BtAttach.Workspace do
       {atom, null_to_nil(value)}
     end
   end
-
-  # Only meaningful for a cut reply: the workspace kept pending entries first, so
-  # the pending view lost something only when no non-pending entry was kept.
-  defp pending_cut?([]), do: false
-  defp pending_cut?(entries), do: Enum.all?(entries, &(Map.get(&1, :active) == true))
 
   defp null_to_nil(:null), do: nil
   defp null_to_nil(value), do: value

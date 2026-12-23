@@ -44,20 +44,26 @@ entries are in the summary, which is `{value, Summary}`:
 
 ## `changes`
 
-`{value, #{<<"entries">> => [Entry], <<"truncated">> => boolean()}}`: at
+`{value, #{<<"entries">> => [Entry], <<"truncated">> => boolean(),
+<<"pending_truncated">> => boolean(), <<"dirty">> => #{Class => [Selector]}}}`. `dirty` is `Workspace changes dirtyMethods`, never
+cut. `entries` is at
 most 500 ChangeLog entries, oldest first, with the `active` / `shadowed` /
 `clean` flags a client uses to pick the pending view. Past 500, pending
 (active) entries are kept first, then the newest others; `truncated` says
-whether any were left out, and only the kept entries are built. Entry keys are `seq`, `className`, `selector`, `kind`, `side`,
+whether any were left out, and only the kept entries are built.
+`pending_truncated` says whether a pending one may be among those left out: when
+an entry that is not pending was kept, every pending one was (BT-5791). Entry keys are `seq`, `className`, `selector`, `kind`, `side`,
 `intent`, `flushable`, `authorKind`, `sourceFile`, `orphan`, `priorEpoch`,
 `flushed`, `active`, `shadowed`, `clean`, `diff`, `oldClass`, `oldSelector`.
 
 ## `info`
 
 `{value, #{<<"version">> => VersionReport, <<"node">> => _,
-<<"workspace_id">> => _, <<"settings">> => #{<<"autoflush">> => Bool}}}`.
+<<"workspace_id">> => _, <<"settings">> => #{<<"autoflush">> => Bool},
+<<"project">> => #{<<"name">> => _} | null}}`.
 `VersionReport` is `beamtalk_version:get/0` (`runtime_version`,
-`protocol_version`, `otp_release`, `erts_version`) with binary keys.
+`protocol_version`, `otp_release`, `erts_version`) with binary keys. `project` is
+`null` in a workspace without a package.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
@@ -84,9 +90,13 @@ handle_term(<<"flush">>, Params, _Msg, _SessionPid) ->
     handle_flush(Params);
 handle_term(<<"changes">>, _Params, _Msg, _SessionPid) ->
     {Entries, Truncated} = beamtalk_workspace_changelog_views:change_entries(?MAX_CHANGES),
+    Wire = [wire(E) || E <- Entries],
     {value, #{
-        <<"entries">> => [wire(E) || E <- Entries],
-        <<"truncated">> => Truncated
+        <<"entries">> => Wire,
+        <<"truncated">> => Truncated,
+        <<"pending_truncated">> =>
+            Truncated andalso lists:all(fun(#{<<"active">> := Active}) -> Active end, Wire),
+        <<"dirty">> => dirty_methods()
     }};
 handle_term(<<"info">>, _Params, _Msg, _SessionPid) ->
     {value, #{
@@ -95,8 +105,17 @@ handle_term(<<"info">>, _Params, _Msg, _SessionPid) ->
         <<"workspace_id">> => workspace_id(),
         <<"settings">> => #{
             <<"autoflush">> => autoflush_setting()
-        }
+        },
+        <<"project">> => project()
     }}.
+
+-spec dirty_methods() -> #{binary() => [binary()]}.
+dirty_methods() ->
+    #{
+        atom_to_binary(Class, utf8) =>
+            lists:sort([atom_to_binary(S, utf8) || S <- beamtalk_set:as_list(Selectors)])
+     || Class := Selectors <- beamtalk_workspace_changelog_views:dirtyMethods()
+    }.
 
 %%====================================================================
 %% flush
@@ -300,6 +319,13 @@ workspace_id() ->
     case beamtalk_workspace_meta:get_metadata() of
         {ok, Meta} -> maps:get(workspace_id, Meta, <<>>);
         {error, _} -> <<>>
+    end.
+
+-spec project() -> map() | null.
+project() ->
+    case beamtalk_workspace_meta:get_package_name() of
+        undefined -> null;
+        Name -> #{<<"name">> => Name}
     end.
 
 %% A workspace without the meta server (run mode) has no setting: `false`,

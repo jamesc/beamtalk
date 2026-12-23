@@ -22,6 +22,12 @@ TestCase subclass: AnnouncementsTest
     self assert: sub isActive equals: true
     sub unsubscribe
 
+  // A subscription to a class that is not there could never fire (BT-6713).
+  testSubscribingToAMissingClassRaises =>
+    @expect unresolved_class
+    self should: [self.announcer when: Bt6713NoSuchEvent do: [:e | nil]] raise: #class_not_found
+    self assert: self.announcer subscriptionCount equals: 0
+
   testAnnounceFiresHandler =>
     received := AtomicCounter new: #announcementsTestReceived
     self.announcer when: TestEvent do: [:e | received incrementBy: e payload]

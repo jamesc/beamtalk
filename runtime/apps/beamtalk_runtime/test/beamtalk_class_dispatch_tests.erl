@@ -19,13 +19,12 @@ Test groups:
    6. class_send/3 — undefined class, unknown selector, new/spawn
    7. self_class_name/0 — via dictionary/unregistered processes
    8. find_class_method_in_ancestors — chain traversal, depth limits
-   9. metaclass_object_send — local and not_found paths
   10. undef classification extended — local vs inherited hint variants
   11. invoke_class_method error paths — internal undef, raises, multi-arg dispatch
   12. class_send instantiation variants — new:, spawnWith:
   13. handle_self_instantiation — error paths (new:, spawnWith:)
   14. class_send_with_recovery — noproc crash recovery
-  15. metaclass_object_send extended — not_found, no such class
+  15. metaclass_object_send — no such class
   16. try_class_chain_fallthrough — Class chain dispatch
   18. class_self_send/3 — self-send
   19. Class-chain sends skip the class process (BT-4073)
@@ -898,33 +897,6 @@ test_chain_none_termination() ->
     ?assertEqual({error, not_found}, Result).
 
 %%% ============================================================================
-%%% 9. metaclass_object_send via gen_server path (minimal)
-%%% ============================================================================
-
-metaclass_send_test_() ->
-    {foreach, fun setup_minimal/0, fun teardown_pids/1, [
-        {"metaclass_method_call found locally returns result", fun test_metaclass_method_found/0}
-    ]}.
-
-test_metaclass_method_found() ->
-    ClassName = 'BT1085MetaTest',
-    ClassInfo = #{
-        superclass => none,
-        module => beamtalk_class_dispatch_test_helper,
-        class_methods => #{testSuccess => <<>>}
-    },
-    {ok, Pid} = beamtalk_object_class:start_link(ClassName, ClassInfo),
-    beamtalk_test_class:with_class(Pid, fun() ->
-        %% metaclass_method_call uses the same handler as class_method_call
-        Result = gen_server:call(
-            Pid,
-            {metaclass_method_call, testSuccess, [],
-                beamtalk_class_dispatch:local_session_context()}
-        ),
-        ?assertMatch({ok, test_success_result}, Result)
-    end).
-
-%%% ============================================================================
 %%% 10. undef classification — indirect tests via handle_class_method_call
 %%% ============================================================================
 
@@ -1216,29 +1188,9 @@ test_send_dead_pid_structured_error() ->
 
 metaclass_send_extended_test_() ->
     {foreach, fun setup_minimal/0, fun teardown_pids/1, [
-        {"metaclass_method_call not found returns {error, not_found}",
-            fun test_metaclass_method_not_found/0},
         {"a send to the metaclass of no class raises class_not_found",
             fun test_metaclass_of_no_class/0}
     ]}.
-
-%% metaclass_method_call for absent selector returns {error, not_found}.
-test_metaclass_method_not_found() ->
-    ClassName = 'BT1963MetaDNU',
-    ClassInfo = #{
-        superclass => none,
-        module => beamtalk_class_dispatch_test_helper,
-        class_methods => #{}
-    },
-    {ok, Pid} = beamtalk_object_class:start_link(ClassName, ClassInfo),
-    beamtalk_test_class:with_class(Pid, fun() ->
-        Result = gen_server:call(
-            Pid,
-            {metaclass_method_call, absentSelector, [],
-                beamtalk_class_dispatch:local_session_context()}
-        ),
-        ?assertEqual({error, not_found}, Result)
-    end).
 
 %% A name that no class holds, was renamed from or can be restarted as.
 test_metaclass_of_no_class() ->
@@ -1369,49 +1321,6 @@ clear_self_class_setup(Setup) ->
         Setup
     ).
 
-%% `self class <selector>` inside a class method routes through `metaclass_object_send/3`, whose
-%% name's process is then self(). The previous implementation issued a
-%% `gen_server:call(self(), {metaclass_method_call, ...})` and deadlocked with
-%% `{calling_self, ...}`. The self-call branch now short-circuits spawn/new selectors to the
-%% row-backed helpers and raises a structured dispatch_error for anything
-%% else.
-%% BT-4679: the former metaclass_send_self_call_* tests.
-%% {Label, ExpectedKind, Selector, Args, Setup}, Setup as for the table above.
-metaclass_send_self_call_test_() ->
-    [
-        {Label, fun() -> metaclass_send_self_call_case(Kind, Selector, Args, Setup) end}
-     || {Label, Kind, Selector, Args, Setup} <- [
-            {"spawnWith: with missing metadata", instantiation_error, 'spawnWith:', [#{}], []},
-            {"spawnWith:as: with missing metadata", instantiation_error, 'spawnWith:as:',
-                [#{}, anyName], []},
-            {"unknown selector raises dispatch_error", dispatch_error, someUserSelector, [], []},
-            %% Guard in handle_metaclass_self_named_spawn/3 must reject `Module = undefined`
-            %% explicitly: `is_atom(undefined)` returns true, so a row with the
-            %% name/is_abstract facts set but no module would otherwise
-            %% slip through into `class_self_spawn_*` and crash.
-            {"named spawn with missing module metadata", instantiation_error, 'spawnWith:as:',
-                [#{}, anyName], [
-                    {identity, 'BT2005GuardTestClass'},
-                    {row, 'BT2005GuardTestClass', undefined, false}
-                ]}
-        ]
-    ].
-
-metaclass_send_self_call_case(Kind, Selector, Args, Setup) ->
-    %% The class whose process this is, as its name's holder.
-    Name = 'BT2005GuardTestClass',
-    RegName = beamtalk_class_registry:registry_name(Name),
-    ok = apply_self_class_setup(Setup),
-    true = erlang:register(RegName, self()),
-    try
-        ?assertBtError(
-            Kind, beamtalk_class_dispatch:metaclass_object_send(Name, Selector, Args)
-        )
-    after
-        true = erlang:unregister(RegName),
-        clear_self_class_setup(Setup)
-    end.
-
 %% is_test_execution_selector branches — exhaustively cover each test selector.
 is_test_execution_selector_exhaustive_test() ->
     ?assert(beamtalk_class_dispatch:is_test_execution_selector(runAll)),
@@ -1487,8 +1396,7 @@ class_send_recovery_unregistered_pid_test() ->
     ?assertNot(is_process_alive(Pid)),
     ?assertBtError(class_not_found, beamtalk_class_dispatch:class_send(Pid, anySelector, [])).
 
-%% metaclass_send_dispatch fallthrough: when metaclass_method_call returns
-%% not_found, dispatch falls through to beamtalk_dispatch:lookup on 'Metaclass'.
+%% A metaclass send that no class method answers goes to beamtalk_dispatch:lookup on 'Metaclass'.
 %% If 'Metaclass' is not registered, class_not_found gracefully raises DNU.
 metaclass_send_fallthrough_class_not_found_test_() ->
     {foreach, fun setup_minimal/0, fun teardown_pids/1, [
@@ -1505,7 +1413,7 @@ test_metaclass_fallthrough_dnu() ->
     },
     {ok, Pid} = beamtalk_object_class:start_link(ClassName, ClassInfo),
     beamtalk_test_class:with_class(Pid, fun() ->
-        %% Unknown selector → metaclass_method_call returns {error, not_found}
+        %% Unknown selector → no class method
         %% → falls through to beamtalk_dispatch:lookup(Sel, [], Self, #{}, 'Metaclass')
         %% → 'Metaclass' not registered → class_not_found → graceful DNU raise.
         ?assertBtError(
@@ -2502,7 +2410,7 @@ test_class_chain_send_without_gen_call_unknown_selector() ->
         stop_quietly(Pid)
     end.
 
-%% What a send did, comparable across the two tags: the value, a throw, or the
+%% What a send did, comparable across the two receivers: the value, a throw, or the
 %% kind of the error raised.
 send_outcome(Fun) ->
     try
@@ -2513,9 +2421,7 @@ send_outcome(Fun) ->
         error:#beamtalk_error{kind = Kind} -> {error, Kind}
     end.
 
-%% `Target sel` (`class_method_call`) and `Target class sel`
-%% (`metaclass_method_call`) reach the same handler and now the same reply
-%% interpretation: a value, a connected `Program exit:`, a `^` unwinding out of
+%% `Target sel` and `Target class sel` run the same class method: a value, a connected `Program exit:`, a `^` unwinding out of
 %% the method and each failure give the same outcome on either route.
 test_class_and_metaclass_replies_agree() ->
     ClassName = 'BT6237Replies',

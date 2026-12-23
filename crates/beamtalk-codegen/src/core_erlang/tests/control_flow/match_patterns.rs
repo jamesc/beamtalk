@@ -1214,11 +1214,6 @@ fn test_tuple_arm_guard_is_limited_to_reserved_tags_of_its_size() {
     };
     let three = codegen_named(&src("{a, b, c}"), "foo");
     assert_compiles_through_erlc("foo", &three);
-    assert_has(
-        "3-tuple",
-        &three,
-        &["'$beamtalk_class', 3)", "'$beamtalk_metaclass', 3)"],
-    );
     assert_lacks(
         "3-tuple",
         &three,
@@ -1227,19 +1222,25 @@ fn test_tuple_arm_guard_is_limited_to_reserved_tags_of_its_size() {
             "'beamtalk_future'",
             "'beamtalk_object'",
             "'beamtalk_supervisor'",
+            "'$beamtalk_class', ",
+            "'$beamtalk_metaclass', ",
         ],
     );
     let two = codegen_named(&src("{a, b}"), "foo");
     assert_compiles_through_erlc("foo", &two);
-    assert_has("2-tuple", &two, &["'beamtalk_string'", "'beamtalk_future'"]);
-    assert_lacks(
+    assert_has(
         "2-tuple",
         &two,
         &[
-            "'beamtalk_object'",
-            "'beamtalk_supervisor'",
-            "'$beamtalk_class', 3)",
-            "'$beamtalk_metaclass', 3)",
+            "'beamtalk_string'",
+            "'beamtalk_future'",
+            "'$beamtalk_class', 2)",
+            "'$beamtalk_metaclass', 2)",
         ],
+    );
+    assert_lacks(
+        "2-tuple",
+        &two,
+        &["'beamtalk_object'", "'beamtalk_supervisor'"],
     );
 }

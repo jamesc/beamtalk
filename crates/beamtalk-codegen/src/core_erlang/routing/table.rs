@@ -45,8 +45,6 @@ pub(super) static RESERVED_TUPLE_TAGS: &[ReservedTupleTag] = &[
     ReservedTupleTag { tag: "beamtalk_object", size: 4 },
     ReservedTupleTag { tag: "$beamtalk_class", size: 2 },
     ReservedTupleTag { tag: "$beamtalk_metaclass", size: 2 },
-    ReservedTupleTag { tag: "$beamtalk_class", size: 3 },
-    ReservedTupleTag { tag: "$beamtalk_metaclass", size: 3 },
     ReservedTupleTag { tag: "beamtalk_supervisor", size: 4 },
 ];
 

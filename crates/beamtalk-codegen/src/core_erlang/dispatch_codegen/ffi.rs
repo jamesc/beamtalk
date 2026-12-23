@@ -501,7 +501,7 @@ impl CoreErlangGenerator {
 
     /// The `try` of a direct FFI call (see [`Self::proved_direct_ffi_call`]):
     /// the remote call, and on any exception the hand-off to
-    /// `beamtalk_erlang_proxy:ffi_call_raised/8` (`/10` with a delegate's
+    /// `beamtalk_erlang_proxy:ffi_call_raised/8` (`/9` with a delegate's
     /// context) with the built stacktrace and the call site's frame.
     #[allow(clippy::too_many_arguments)] // the call's atoms and arguments plus its optional shapes
     fn ffi_try_direct_doc(
@@ -535,15 +535,9 @@ impl CoreErlangGenerator {
             mode_atom.clone(),
             leaf::var(site_var.clone()),
         ];
-        // `/8` without a context; `/10` adds the `{Class, Selector}` context of
-        // a delegate (BT-4765) after a `'none'` in the former class-variable
-        // snapshot slot (ADR 0153). The runtime accepts only `'none'` there;
-        // dropping the slot changes the call shape, so it waits for the next
-        // `MODULE_ABI` bump (BT-5770).
-        if let Some(context) = context {
-            raised_args.push(leaf::atom("none"));
-            raised_args.push(context.clone());
-        }
+        // `/8` without a context; `/9` adds the `{Class, Selector}` context of
+        // a delegate (BT-4765).
+        raised_args.extend(context.cloned());
         // BT-6410: an error raised below `ffi_call_raised` (the badarg retry
         // fails inside it) names the method's frame by this call's location, so
         // the call carries the send's line itself (BT-4356), as the proxy

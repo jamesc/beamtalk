@@ -184,7 +184,8 @@ abstract Object subclass: Behaviour
 
   /// Test whether the receiver strictly inherits from aClass (self not included).
   ///
-  /// Pure Beamtalk — delegates to allSuperclasses.
+  /// Raises `class_not_found` when aClass names a class that was removed or
+  /// renamed.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -192,7 +193,9 @@ abstract Object subclass: Behaviour
   /// Counter inheritsFrom: Counter  // => false
   /// ```
   sealed inheritsFrom: aClass :: Behaviour -> Boolean =>
-    self allSuperclasses includes: aClass
+    (self allSuperclasses includes: aClass)
+      ifTrue: [true]
+      ifFalse: [(Erlang beamtalk_behaviour_intrinsics) notInherited: aClass]
 
   /// Test whether aBehaviour is the receiver or one of its ancestors.
   ///

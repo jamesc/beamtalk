@@ -97,9 +97,11 @@ beamtalk_result:from_tagged_tuple({error, enoent})
 ```
 """.
 -spec from_tagged_tuple({ok, term()} | {error, term()}) -> t().
-from_tagged_tuple({ok, Value}) when ?IS_CLASS_OBJECT(Value); ?IS_METACLASS_OBJECT(Value) ->
-    %% Both the FFI proxy and codegen's inline Result build go through here, so a class object
-    %% of the older shape in the payload is normalised as a bare result is
+from_tagged_tuple({ok, {Tag, _, _} = Value}) when
+    Tag =:= ?BT_CLASS_OBJECT_TAG; Tag =:= ?BT_METACLASS_OBJECT_TAG
+->
+    %% Both the FFI proxy and codegen's inline Result build go through here, so the class
+    %% object of a peer on an earlier release is rewritten in the payload as a bare result is
     %% (`beamtalk_erlang_proxy:coerce_ffi_result/3`).
     ok_result(beamtalk_class_object:normalise(Value));
 from_tagged_tuple({ok, Value}) ->

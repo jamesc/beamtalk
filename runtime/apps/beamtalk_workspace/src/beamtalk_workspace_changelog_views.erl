@@ -249,7 +249,7 @@ method_delta(#entry{kind = 'class-def', source_file = File} = E) when is_binary(
             }
         of
             {{ok, MemBody}, {ok, DiskSource}} ->
-                body_delta(disk_class_body(DiskSource, E#entry.class), MemBody);
+                body_delta(disk_class_body(DiskSource, E#entry.class, MemBody), MemBody);
             _ ->
                 {false, undefined}
         end
@@ -277,10 +277,11 @@ disk_method_body(DiskSource, Class, Selector, Kind) ->
 %% `beamtalk_repl_loader:emit_class_def_entries/4`'s doc), so the class is
 %% expected to resolve on disk; any resolution failure throws so the caller
 %% degrades to "no diff" rather than reporting a misleading verdict.
--spec disk_class_body(binary(), binary()) -> binary().
-disk_class_body(DiskSource, Class) ->
-    case beamtalk_compiler:resolve_class_span(DiskSource, Class) of
-        {ok, _Span, Body} -> Body;
+%% `MemBody` has the class's `///` comment when that is part of the change.
+-spec disk_class_body(binary(), binary(), binary()) -> binary().
+disk_class_body(DiskSource, Class, MemBody) ->
+    case beamtalk_compiler:replace_class_definition(DiskSource, Class, MemBody) of
+        {ok, #{prev_source := Body}} -> Body;
         {error, _Reason, _Msg} -> throw(span_unresolved)
     end.
 

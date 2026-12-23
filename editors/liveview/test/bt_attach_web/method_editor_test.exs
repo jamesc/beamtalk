@@ -966,7 +966,7 @@ defmodule BtAttachWeb.Live.MethodEditorTest do
   # ── save_method / save_definition / save_native_source error branches ──
   #
   # BT-3310: `role: :observer` genuinely drives `BtAttach.Facade.dispatch/3`'s
-  # own RBAC gate (`BtAttach.Rbac.authorize/2` denies `:execute`-class ops —
+  # own RBAC gate (`BtAttach.Rbac.authorize/2` denies `:change`-class ops —
   # `:save`/`:eval`/`:save_native_source` — to the Observer role) — a real
   # unauthorized-role denial, not a params catch-all. `MethodEditor` itself
   # never inspects `socket.assigns.role`; it only renders whatever

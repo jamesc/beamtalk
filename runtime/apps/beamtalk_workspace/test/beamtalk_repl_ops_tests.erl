@@ -38,17 +38,17 @@ check_access_test_() ->
         ),
         ?_assertMatch(
             {error, #beamtalk_error{kind = permission_denied}},
-            beamtalk_repl_ops:check_access(<<"kill">>, [read, execute])
+            beamtalk_repl_ops:check_access(<<"kill">>, [read, change, save])
         ),
         ?_assertEqual(ok, beamtalk_repl_ops:check_access(<<"kill">>, [admin])),
         ?_assertMatch(
             {error, #beamtalk_error{kind = unknown_op}},
-            beamtalk_repl_ops:check_access(<<"no-such-op">>, [read, execute, admin])
+            beamtalk_repl_ops:check_access(<<"no-such-op">>, [read, change, save, admin])
         )
     ].
 
 %% `request/4` refuses an op outside the caller's grant before it runs.
-request_with_read_grant_refuses_execute_op_test() ->
+request_with_read_grant_refuses_change_op_test() ->
     ?assertMatch(
         {error, #beamtalk_error{kind = permission_denied}},
         beamtalk_repl_ops:request(<<"eval">>, #{<<"code">> => <<"1 + 1">>}, self(), [read])
@@ -56,7 +56,7 @@ request_with_read_grant_refuses_execute_op_test() ->
 
 parse_grant_test_() ->
     [
-        ?_assertEqual({ok, [read, execute, admin]}, beamtalk_repl_ops:parse_grant(undefined)),
+        ?_assertEqual({ok, [read, change, save, admin]}, beamtalk_repl_ops:parse_grant(undefined)),
         ?_assertEqual({ok, [read]}, beamtalk_repl_ops:parse_grant([<<"read">>, <<"read">>])),
         ?_assertEqual(error, beamtalk_repl_ops:parse_grant([])),
         ?_assertEqual(error, beamtalk_repl_ops:parse_grant([<<"write">>])),

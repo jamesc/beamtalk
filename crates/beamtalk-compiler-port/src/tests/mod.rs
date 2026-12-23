@@ -18,8 +18,7 @@
 //!   and `load_native_type_registry_from`
 //! - [`span_resolution`] — ADR 0082 Phase 1 source-span commands
 //! - [`class_module_index_and_categorization`] —
-//!   `build_class_module_index_in_source`, `categorize_methods`,
-//!   `class_state_field_defaults`
+//!   `build_class_module_index_in_source`, `categorize_methods`
 //! - [`module_naming_and_misc`] — `reindent_method_source`,
 //!   `compile_expression_trace`, module-naming overrides, and standalone
 //!   method-definition signature reporting

@@ -55,7 +55,12 @@ every_emitter_warns_when_append_fails_test_() ->
     Cases = [
         {"new-class", fun() -> E:emit_new_class_entry(<<"C5084">>, <<"src">>, <<"/p/c.bt">>) end},
         {"class-def", fun() ->
-            E:emit_class_def_entry(<<"C5084">>, "new", {"old", nil, undefined}, {<<"repl">>, human})
+            E:emit_class_def_entry(#{class => <<"C5084">>, kind => 'class-def'})
+        end},
+        {"class-def of a replaced class", fun() ->
+            E:emit_replaced_class_entry(
+                <<"C5084">>, <<"src">>, {"prev", nil, undefined}, {<<"a">>, human}
+            )
         end},
         {"rewrite", fun() ->
             E:emit_rewrite_change_entry(

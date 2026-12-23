@@ -11,8 +11,7 @@ owned by Rust (`ClassInfo::process_bound_class_selectors`) and reaches the
 runtime as `process_bound_class_selectors` in every compiled class's
 `__beamtalk_meta/0`. The runtime keeps no copy of the list, but
 `beamtalk_class_dispatch` routes part of it with hard-coded clauses (the
-`spawn`/`new` clauses of `class_send_plain/4` and
-`handle_metaclass_self_call/2`, and the Supervisor guard of `class_send/4`).
+`spawn`/`new` clauses of `class_send_plain/5` and the Supervisor guard of `class_send_to/5`).
 This conformance test pins every selector those clauses name to the generated
 list, by reading the clauses' own abstract code, so a clause added in Erlang
 without the Rust list (or the reverse removal) fails here
@@ -23,8 +22,7 @@ selectors are not in the list (ADR 0167 §3).
 
 -include_lib("eunit/include/eunit.hrl").
 
-%% BT-5047: `handle_metaclass_self_call/2` moved to `_recovery`, and the class-self
-%% dispatch to `_self`; the hard-coded clauses are read from all three modules.
+%% BT-5047: the hard-coded clauses are read from the three modules dispatch is split over.
 -define(DISPATCH_MODULES, [
     beamtalk_class_dispatch, beamtalk_class_dispatch_self, beamtalk_class_dispatch_recovery
 ]).
@@ -112,9 +110,6 @@ process_bound_selectors_test_() ->
         end},
         {"class_send_plain/5's dedicated selector clauses are in the generated list", fun() ->
             assert_pinned(class_send_plain, head_atoms(class_send_plain, 5, 3))
-        end},
-        {"handle_metaclass_self_call/2's clauses are in the generated list", fun() ->
-            assert_pinned(handle_metaclass_self_call, head_atoms(handle_metaclass_self_call, 2, 1))
         end},
         {"class_send_to/5's Supervisor routing selectors start in the caller", fun() ->
             Routed = guard_atoms(class_send_to, 5, 'Selector'),

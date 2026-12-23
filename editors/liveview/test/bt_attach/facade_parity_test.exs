@@ -20,7 +20,7 @@ defmodule BtAttach.FacadeParityTest do
       drift from what `Workspace` sends.
     * Every op name `Workspace` passes to `request_op/4` is a literal in the
       runtime's op table: an unknown or misspelt op fails here, not at runtime.
-    * Each facade op's capability class (`:read | :execute | :admin`) equals the
+    * Each facade op's capability class (`:read | :change | :save | :admin`) equals the
       `access` class of each wire operation it sends, read from the runtime's one
       op table (`beamtalk_repl_op_table`) through its pinned JSON snapshot.
   """
@@ -218,7 +218,7 @@ defmodule BtAttach.FacadeParityTest do
 
   # ── Op table ─────────────────────────────────────────────────────────────
 
-  # `%{"eval" => :execute, ...}`: the runtime's access class of each operation.
+  # `%{"eval" => :change, ...}`: the runtime's access class of each operation.
   defp table_access do
     @op_table
     |> File.read!()
@@ -404,7 +404,7 @@ defmodule BtAttach.FacadeParityTest do
     end
 
     # BT-5728: these used to evaluate Beamtalk source the editor built from the
-    # names (remove / rename), through `eval` — an `execute` op. Each is now a
+    # names (remove / rename), through `eval` — a `change` op. Each is now a
     # wire op of its own, checked against the table.
     test "only eval dispatches eval: refactors have wire ops of their own" do
       assert for(op <- Facade.ops(), Facade.wire_ops(op) == ["eval"], do: op) == [:eval]
@@ -415,15 +415,15 @@ defmodule BtAttach.FacadeParityTest do
       assert Facade.wire_ops(:rename_method) == ["rename-method"]
     end
 
-    test "the refactors and the test-run Stop are execute" do
+    test "the refactors and the test-run Stop are change" do
       for op <- ~w(remove_method remove_class rename_class rename_method cancel_tests)a do
-        assert Facade.capability(op) == :execute
+        assert Facade.capability(op) == :change
       end
     end
 
     test "every runtime operation has an access class" do
       for {op, access} <- table_access() do
-        assert access in [:read, :execute, :admin], "#{op} has no valid access class"
+        assert access in [:read, :change, :save, :admin], "#{op} has no valid access class"
       end
     end
 
@@ -431,8 +431,9 @@ defmodule BtAttach.FacadeParityTest do
       # A class the table disagrees with would fail the per-op check above; prove
       # the comparison is not vacuous by checking a known-different pair.
       table = table_access()
-      assert table["eval"] == :execute
+      assert table["eval"] == :change
       assert table["browse-classes"] == :read
+      assert table["flush"] == :save
       assert table["kill"] == :admin
       refute Facade.capability(:browse_classes) == table["eval"]
     end

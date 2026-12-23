@@ -442,9 +442,6 @@ is_string_tag(_) -> false.
 reserved_heads() ->
     atoms([T || #{<<"tag">> := T} <- reserved_tuples()]).
 
-reserved_sample(Tag, 3) when Tag =:= ?BT_CLASS_OBJECT_TAG; Tag =:= ?BT_METACLASS_OBJECT_TAG ->
-    %% The older shape of a class object, with its class process.
-    {Tag, 'Integer', beamtalk_class_registry:whereis_class('Integer')};
 reserved_sample(Tag, _Size) ->
     reserved_sample(Tag).
 

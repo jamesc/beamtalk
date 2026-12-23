@@ -32,7 +32,7 @@
     %% BT-5727: the access classes this connection may use (ADR 0091). The
     %% cookie grants every class unless the `auth` message asks for fewer
     %% (`access`); `handle_protocol/3` checks each op against it.
-    grant = [read, execute, admin] :: [beamtalk_repl_op_table:access_class()],
+    grant = [read, change, save, admin] :: [beamtalk_repl_op_table:access_class()],
     %% BT-5185: monitor on the connection-cap table's owner; when it goes the
     %% table is recreated empty, so this connection closes rather than live on
     %% uncounted (`beamtalk_ws_conn_cap`).
