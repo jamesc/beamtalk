@@ -1163,7 +1163,7 @@ undo_of_a_class_rename_in_declarations(Ctx) ->
     {"undo, uses in declarations", fun() ->
         #{maker := Maker, new := New} = Names = load_makers(Ctx),
         eval([Maker, " renameTo: #", New]),
-        undo(New, 'new-class', undefined),
+        undo(New, 'rename-class', undefined),
         makers_answer(Names, Maker),
         ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
         ?assertEqual(maker_texts(Names, Maker), read_makers(Names, Maker))
