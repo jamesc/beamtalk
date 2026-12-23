@@ -163,11 +163,8 @@ required_methods_dispatch() ->
     },
     ok = beamtalk_protocol_registry:register_protocol(Proto),
     Pid = beamtalk_class_registry:whereis_class('TestProto1'),
-    %% Dispatch class method via gen_server call (simulates Printable requiredMethods)
-    {ok, Result} = gen_server:call(
-        Pid,
-        {class_method_call, requiredMethods, [], beamtalk_class_dispatch:local_session_context()}
-    ),
+    %% As `Printable requiredMethods` does
+    Result = beamtalk_class_dispatch:class_send(Pid, requiredMethods, []),
     ?assert(lists:member('foo', Result)),
     ?assert(lists:member('bar:', Result)).
 
@@ -181,10 +178,7 @@ conforming_classes_dispatch() ->
     ok = beamtalk_protocol_registry:register_protocol(Proto),
     Pid = beamtalk_class_registry:whereis_class('TestProto1'),
     %% conformingClasses returns a list (possibly empty in test context)
-    {ok, Result} = gen_server:call(
-        Pid,
-        {class_method_call, conformingClasses, [], beamtalk_class_dispatch:local_session_context()}
-    ),
+    Result = beamtalk_class_dispatch:class_send(Pid, conformingClasses, []),
     ?assert(is_list(Result)).
 
 doc_propagation() ->

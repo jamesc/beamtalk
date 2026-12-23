@@ -822,12 +822,13 @@ definition_rewrite_site(OldNameBin, NewNameBin, #{source_file := SourceFile}) ->
         Source ->
             Pattern = <<"subclass:\\s*(", OldNameBin/binary, ")\\b">>,
             case header_token_span(Source, OldNameBin, Pattern) of
-                {ok, Span} ->
+                {ok, Start, Span} ->
                     #{
                         class => OldNameBin,
                         source_file => SourceFile,
                         span => Span,
-                        new_text => NewNameBin
+                        new_text => NewNameBin,
+                        method => header_site(OldNameBin, Start)
                     };
                 not_found ->
                     undefined
@@ -859,12 +860,13 @@ subclass_header_rewrite_site(Sub, OldNameBin, NewNameBin) ->
         Source ->
             Pattern = <<"(", OldNameBin/binary, ")\\s+subclass:">>,
             case header_token_span(Source, SubBin, Pattern) of
-                {ok, Span} ->
+                {ok, Start, Span} ->
                     {true, #{
                         class => SubBin,
                         source_file => class_source_file_for(SubBin),
                         span => Span,
-                        new_text => NewNameBin
+                        new_text => NewNameBin,
+                        method => header_site(SubBin, Start)
                     }};
                 not_found ->
                     false
@@ -876,23 +878,28 @@ subclass_header_rewrite_site(Sub, OldNameBin, NewNameBin) ->
 %% never a method body) and search `Pattern` WITHIN that slice only, not the
 %% whole file — a doc comment example mentioning the identical header text
 %% (common in stdlib doc comments) must never be mistaken for the real
-%% declaration. Returns the matched capture group's span translated back to
-%% absolute offsets into `Source`.
+%% declaration. Returns where the header starts and the matched capture group's span
+%% translated back to absolute offsets into `Source`.
 -spec header_token_span(binary(), binary(), binary()) ->
-    {ok, map()} | not_found.
+    {ok, non_neg_integer(), map()} | not_found.
 header_token_span(Source, ClassNameBin, Pattern) ->
     case class_header_span(Source, ClassNameBin) of
         {ok, {HStart, HEnd}} ->
             HeaderText = binary:part(Source, HStart, HEnd - HStart),
             case re:run(HeaderText, Pattern, [{capture, [1], index}]) of
                 {match, [{Start, Len}]} ->
-                    {ok, #{start => HStart + Start, 'end' => HStart + Start + Len}};
+                    {ok, HStart, #{start => HStart + Start, 'end' => HStart + Start + Len}};
                 nomatch ->
                     not_found
             end;
         not_found ->
             not_found
     end.
+
+%% The `method` key of a site in a class header (BT-6963): no selector and no side.
+-spec header_site(binary(), non_neg_integer()) -> map().
+header_site(ClassNameBin, Start) ->
+    #{class => ClassNameBin, selector => undefined, side => undefined, start => Start}.
 
 -spec class_header_span(binary(), binary()) ->
     {ok, {non_neg_integer(), non_neg_integer()}} | not_found.
@@ -957,7 +964,13 @@ method_body_rewrite_sites(Owner, IsClassSide, Method, OldNameBin, NewNameBin) ->
                             class => OwnerBin,
                             source_file => SourceFile,
                             span => #{start => MStart + LStart, 'end' => MStart + LEnd},
-                            new_text => NewNameBin
+                            new_text => NewNameBin,
+                            method => #{
+                                class => OwnerBin,
+                                selector => SelectorBin,
+                                side => Side,
+                                start => MStart
+                            }
                         }
                      || {LStart, LEnd} <- class_reference_spans(
                             MethodText, OldNameBin, {OwnerBin, Side, SelectorBin}

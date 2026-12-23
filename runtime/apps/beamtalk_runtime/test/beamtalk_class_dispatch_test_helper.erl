@@ -63,7 +63,7 @@ Exercises the keyword-selector arity path: erlang:apply receives
 
 -doc """
 One-argument keyword class method that sleeps `Ms` milliseconds and answers
-the pid it ran in (BT-4556: bounds a class-process `send/4` wait).
+the pid it ran in: longer than the timeout a test sends it with.
 """.
 -spec 'class_testSleep:'(term(), non_neg_integer()) -> pid().
 'class_testSleep:'(_ClassSelf, Ms) ->

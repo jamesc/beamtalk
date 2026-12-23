@@ -60,8 +60,9 @@ Each `changes.jsonl` line is a JSON object with these fields (ADR 0082,
 | `old_class`            | string \| null                                              | ADR 0114: `"rename-class"`-only — the pre-rename class name |
 | `old_selector`         | string \| null                                              | ADR 0114: `"rename-method"`-only — the pre-rename selector (`selector` holds the new one) |
 | `old_path`/`new_path`  | string \| null                                              | ADR 0114: `"rename-class"`-only — the file path before/after a rename that also moves the backing file; null for a dynamic class |
-| `sites`                | `[{class,sourceFile,span,source_ref,prev_source_ref}\|null,...] \| null` | ADR 0114: `"rename-class"`/`"rename-method"`-only — `sites[0]` is the definition/declaration site (`null` only for a dynamic class with no backing file), `sites[1..]` are every other rewritten reference |
+| `sites`                | `[{class,sourceFile,span,source_ref,prev_source_ref}\|null,...] \| null` | ADR 0114: `"rename-class"`/`"rename-method"`-only — `sites[0]` is the definition/declaration site (`null` only for a dynamic class with no backing file), `sites[1..]` are every other rewritten reference. A `"rename-method"` site also has `method` (`{class,selector,side,start}`): the method that holds it and where that method started; `written` is true once a flush that then failed on another file wrote it (BT-6910) |
 | `candidate_sites`      | `[{sourceFile,span},...] \| null`                           | ADR 0114: `"rename-method"`-only — reported, never auto-rewritten senders; no `source_ref`/`prev_source_ref` since nothing here is ever spliced |
+| `after_rename`         | integer \| null                                             | BT-6910: the `seq` of the `"rename-method"` entry this method edit was made after, when that rename was pending and had changed the method; `span`/`prev_source_ref` then refer to the renamed file |
 | `intent`               | `"durable"`\|`"ephemeral"`                                  | |
 | `flushable`            | boolean                                                      | true iff in-project source; for `"rename-class"`/`"rename-method"`, true iff every entry in `sites` (never `candidate_sites`) resolves to a flushable file |
 | `not_flushable_reason` | string \| null                                              | `"stdlib"`/`"dynamic"`/`"dependency:<path>"`; `"rename-class"` is `"dynamic"`\|null only (ADR 0114 refuses stdlib/dependency before any entry exists); `"rename-method"` is `"stdlib"`\|`"dynamic"`\|`"dependency:<path>"`\|null (ADR 0114 § ChangeLog schema) |
@@ -104,15 +105,20 @@ release nodes do not start a workspace, so this code is a no-op there.
     append/1,
     entries/0,
     active_entries/0,
+    durable_pending/0,
     flushable_pending/0,
     unflushable_pending/0,
     current_source/1,
     pending_new_class_source/1,
     mark_flushed/1,
+    mark_flushed/2,
+    entry_open_sites/1,
     retire_entries/1,
     retire_new_class_or_append/2,
     retire_added_method_or_append/1,
     pending_target_seqs/1,
+    edit_bodies/1,
+    without_undone/1,
     clear/0,
     find_revert_target/2,
     find_revert_target/3,
@@ -140,6 +146,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     entry_side/1,
     entry_author_kind/1,
     entry_source_file/1,
+    entry_undo_source_file/1,
     entry_span/1,
     %% The `remove-class` op reports whether its entry can be flushed (BT-5728).
     entry_flushable/1,
@@ -161,7 +168,8 @@ release nodes do not start a workspace, so this code is a no-op there.
     entry_old_selector/1,
     entry_old_path/1,
     entry_new_path/1,
-    entry_sites/1
+    entry_sites/1,
+    entry_after_rename/1
 ]).
 
 %% ADR 0114: shadow-detection and flushability helpers for the
@@ -231,7 +239,8 @@ release nodes do not start a workspace, so this code is a no-op there.
     old_path => binary() | undefined,
     new_path => binary() | undefined,
     sites => [site() | undefined] | undefined,
-    candidate_sites => [candidate_site()] | undefined
+    candidate_sites => [candidate_site()] | undefined,
+    after_rename => non_neg_integer() | undefined
 }.
 
 -export_type([
@@ -243,6 +252,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     author_kind/0,
     span/0,
     site/0,
+    site_method/0,
     candidate_site/0
 ]).
 
@@ -314,6 +324,11 @@ active_entries() ->
 is_active(#entry{prior_epoch = Prior, orphan = Orphan, flushed = Flushed}) ->
     (not Prior) andalso (not Orphan) andalso (not Flushed).
 
+-doc "The active entries that belong in a file, whether or not a flush can write them.".
+-spec durable_pending() -> [entry()].
+durable_pending() ->
+    [E || E <- active_entries(), E#entry.intent =:= durable].
+
 -doc """
 Return the entries that are candidates for `Workspace flush` (ADR 0082 Phase 2):
 durable intent, flushable, not yet flushed, and active (current epoch, not
@@ -322,11 +337,18 @@ in append order.
 """.
 -spec flushable_pending() -> [entry()].
 flushable_pending() ->
+    %% BT-6910: an older edit whose newer version cannot be written stays pending
+    %% behind it (`unflushable_pending/0` reports that one). Writing the older one
+    %% would put a version in the file that is not the live one.
+    Superseded = maps:from_list([
+        {shadow_key(E), E#entry.seq}
+     || E <- unflushable_pending()
+    ]),
     [
         E
-     || E <- active_entries(),
-        E#entry.intent =:= durable,
-        E#entry.flushable
+     || E <- durable_pending(),
+        E#entry.flushable,
+        E#entry.seq > maps:get(shadow_key(E), Superseded, -1)
     ].
 
 -doc """
@@ -338,7 +360,7 @@ flush` reports them as skipped, so work that stays in memory is never silent.
 -spec unflushable_pending() -> [entry()].
 unflushable_pending() ->
     %% A trial edit made since does not stand in for the durable one before it.
-    Durable = [E || E <- active_entries(), E#entry.intent =:= durable],
+    Durable = durable_pending(),
     Survivors = survivor_seqs(Durable),
     [
         E
@@ -407,10 +429,22 @@ the log is a successful no-op (defensive callers can pass the full pending set
 without checking emptiness first).
 """.
 -spec mark_flushed([non_neg_integer()]) -> ok | {error, term()}.
-mark_flushed([]) ->
+mark_flushed(Seqs) ->
+    mark_flushed(Seqs, #{}).
+
+-doc """
+`mark_flushed/1`, and record for each `'rename-method'` entry in `Written` the files
+that already hold the rename although writing another of its files failed
+(BT-6910). That entry stays pending, and `entry_open_sites/1` no longer has the
+sites in those files. Whether a file is done cannot be told from its text: a new
+method may have the old selector again.
+""".
+-spec mark_flushed([non_neg_integer()], #{non_neg_integer() => [binary()]}) ->
+    ok | {error, term()}.
+mark_flushed([], Written) when map_size(Written) =:= 0 ->
     ok;
-mark_flushed(Seqs) when is_list(Seqs) ->
-    gen_server:call(?MODULE, {mark_flushed, Seqs}).
+mark_flushed(Seqs, Written) when is_list(Seqs), is_map(Written) ->
+    gen_server:call(?MODULE, {mark_flushed, Seqs, Written}).
 
 -doc """
 Retire the entries with the given sequence numbers without writing anything to
@@ -484,16 +518,14 @@ record(Request) ->
 The seqs of every active entry with the `shadow_key/1` `Target`, not only the
 newest: a method that was added and then patched again has one entry per patch,
 and none of them is on disk. Retiring only the newest would leave an older one
-for the next flush to write. A rename to this target is left alone, as in
-`retire_new_class_or_append/2`: it also records rewrites at other sites.
+for the next flush to write.
 """.
 -spec pending_target_seqs(shadow_key()) -> [non_neg_integer()].
 pending_target_seqs(Target) ->
     [
         E#entry.seq
      || E <- active_entries(),
-        shadow_key(E) =:= Target,
-        beamtalk_workspace_kinds:rename(E#entry.kind) =:= none
+        shadow_key(E) =:= Target
     ].
 
 %% The caller's wait for a ChangeLog call that can queue behind a rotation.
@@ -643,7 +675,7 @@ find_revert_target(Class, Selector, Side) when is_binary(Class) ->
         end,
         entries()
     ),
-    case lists:reverse(lists:keysort(#entry.seq, Matching)) of
+    case lists:reverse(lists:keysort(#entry.seq, without_undone(Matching))) of
         [] ->
             {error, no_entry};
         [#entry{kind = 'new-class'} = Entry | _] ->
@@ -708,6 +740,48 @@ names_target(KindBin, #entry{kind = Kind, selector = undefined}) ->
 names_target(SelectorBin, #entry{selector = Selector}) ->
     Selector =:= SelectorBin.
 
+-doc """
+`Entries` without the edits made after a pending rename that were undone since
+(BT-6910): there is nothing left to undo in them, so an undo goes on to the rename.
+""".
+-spec without_undone([entry()]) -> [entry()].
+without_undone(Entries) ->
+    Undone = [{shadow_key(E), E#entry.seq} || E <- Entries, is_undone_after_rename(E)],
+    [
+        E
+     || E <- Entries,
+        not lists:any(
+            fun({Key, Seq}) -> Key =:= shadow_key(E) andalso Seq >= E#entry.seq end, Undone
+        )
+    ].
+
+%% Undoing an edit records one more, which leaves the method as the rename left it.
+-spec is_undone_after_rename(entry()) -> boolean().
+is_undone_after_rename(#entry{after_rename = undefined}) ->
+    false;
+is_undone_after_rename(#entry{kind = 'remove-method'}) ->
+    false;
+is_undone_after_rename(Entry) ->
+    case edit_bodies(Entry) of
+        {ok, Body, Body} -> true;
+        _ -> false
+    end.
+
+-doc """
+The text a method edit replaces (empty for a new method) and the text it puts there.
+""".
+-spec edit_bodies(entry()) -> {ok, binary(), binary()} | error.
+edit_bodies(#entry{prev_source_ref = PrevRef} = Entry) ->
+    Prev =
+        case PrevRef of
+            undefined -> {ok, <<>>};
+            _ -> read_prev_source_body(Entry)
+        end,
+    case {Prev, read_source_body(Entry)} of
+        {{ok, Old}, {ok, New}} -> {ok, Old, New};
+        _ -> error
+    end.
+
 %% Reconstruct a method's pre-patch state from its on-disk source file when no
 %% `prev_source' was recorded. Distinguishes a *modify* (the selector exists on
 %% disk → return its current body as the body to re-install) from an *add* (the
@@ -729,6 +803,14 @@ names_target(SelectorBin, #entry{selector = Selector}) ->
 %% conflict check before writing.
 -spec recover_prev_from_disk(entry()) ->
     {ok, binary(), entry()} | {remove, entry()} | {error, no_prev_source}.
+recover_prev_from_disk(#entry{after_rename = Seq} = Entry) when Seq =/= undefined ->
+    %% BT-6910: the file still has the text from before the rename, which says
+    %% nothing about this edit. Only a flushable entry was compared with the renamed
+    %% text: without a previous text it is a new method. For any other it is unknown.
+    case Entry of
+        #entry{flushable = true, prev_source_ref = undefined} -> {remove, Entry};
+        _ -> {error, no_prev_source}
+    end;
 recover_prev_from_disk(
     #entry{source_file = File, class = Class, selector = Selector} = Entry
 ) when
@@ -865,7 +947,7 @@ survivor_seqs(Entries) ->
 %% Whole-class-level entries (`'new-class'`, `'class-def'`, `'remove-class'`)
 %% carry no `selector`, so without a tie-breaker they would all collide on
 %% the same `(class, undefined, undefined)` key. Concretely: a `'class-def'`
-%% redefinition (always `flushable: false`) of a class whose
+%% redefinition that a flush does not write (`flushable: false`) of a class whose
 %% `'new-class'` creation (flushable, still pending) has not yet been
 %% flushed would win the shadow slot by seq and mark the `'new-class'` entry
 %% `shadowed`, hiding the entry `Workspace flush` actually acts on from the
@@ -874,13 +956,48 @@ survivor_seqs(Entries) ->
 %% `kind` too for selector-less entries keeps `'new-class'`/`'class-def'`/
 %% `'remove-class'` in separate shadow buckets so each stays independently
 %% visible.
+%%
+%% A rename is never shadowed and shadows nothing (BT-6910): it moves a method and
+%% rewrites its senders, so an edit of the method does not replace it, and it does
+%% not replace an edit. An edit made after a rename (`after_rename`) is a
+%% target of its own while that rename is pending: it applies to the renamed file, so it
+%% neither replaces nor is replaced by an edit of the same selector made before the rename.
 -type shadow_key() ::
-    {binary(), binary() | undefined, side() | undefined} | {binary(), undefined, kind()}.
+    {binary(), binary() | undefined, side() | undefined}
+    | {binary(), undefined, kind()}
+    | {binary(), undefined, kind(), {after_rename, non_neg_integer()}}
+    | {binary(), binary(), side() | undefined, {after_rename, non_neg_integer()}}
+    | {rename, non_neg_integer()}.
 -spec shadow_key(entry()) -> shadow_key().
-shadow_key(#entry{selector = undefined} = E) ->
-    {E#entry.class, undefined, E#entry.kind};
-shadow_key(E) ->
-    {E#entry.class, E#entry.selector, entry_side(E)}.
+shadow_key(#entry{} = E) ->
+    case {beamtalk_workspace_kinds:rename(E#entry.kind), E#entry.selector} of
+        {none, undefined} ->
+            case pending_rename_before(E) of
+                undefined -> {E#entry.class, undefined, E#entry.kind};
+                Seq -> {E#entry.class, undefined, E#entry.kind, {after_rename, Seq}}
+            end;
+        {none, Selector} ->
+            method_shadow_key(E#entry.class, Selector, entry_side(E), pending_rename_before(E));
+        {_Rename, _} ->
+            {rename, E#entry.seq}
+    end.
+
+%% The newest rename that still has to be written before the edit. Once there is none, the
+%% edit applies to the file like any other, and a later edit of the same method replaces it.
+-spec pending_rename_before(entry()) -> non_neg_integer() | undefined.
+pending_rename_before(#entry{after_rename = undefined}) ->
+    undefined;
+pending_rename_before(Entry) ->
+    case beamtalk_workspace_renamed_text:renames_before(Entry, durable_pending()) of
+        [] -> undefined;
+        Renames -> (lists:last(Renames))#entry.seq
+    end.
+
+-spec method_shadow_key(
+    binary(), binary(), side() | undefined, non_neg_integer() | undefined
+) -> shadow_key().
+method_shadow_key(Class, Selector, Side, undefined) -> {Class, Selector, Side};
+method_shadow_key(Class, Selector, Side, Seq) -> {Class, Selector, Side, {after_rename, Seq}}.
 
 %%% ----------------------------------------------------------------------------
 %%% Per-site shadow-detection key (ADR 0114)
@@ -1111,6 +1228,17 @@ entry_flushed(#entry{flushed = V}) -> V.
 -spec entry_source_file(entry()) -> binary() | undefined.
 entry_source_file(#entry{source_file = V}) -> V.
 
+%% The file the class had before a `'class-def'` entry's whole new text replaced it.
+-spec entry_undo_source_file(entry()) -> binary() | undefined.
+entry_undo_source_file(#entry{undo_source_file = V}) -> V.
+
+-doc """
+The seq of the pending method rename this edit was made after, or `undefined`
+(BT-6910).
+""".
+-spec entry_after_rename(entry()) -> non_neg_integer() | undefined.
+entry_after_rename(#entry{after_rename = V}) -> V.
+
 -spec entry_span(entry()) -> span() | undefined.
 entry_span(#entry{span = V}) -> V.
 
@@ -1148,6 +1276,13 @@ definition/declaration site; a bare `undefined` element (rather than a
 """.
 -spec entry_sites(entry()) -> [site() | undefined] | undefined.
 entry_sites(#entry{sites = V}) -> V.
+
+-doc "The sites of a rename that a flush still has to write (see `mark_flushed/2`).".
+-spec entry_open_sites(entry()) -> [site()].
+entry_open_sites(#entry{sites = undefined}) ->
+    [];
+entry_open_sites(#entry{sites = Sites}) ->
+    [S || S <- Sites, S =/= undefined, not is_map_key(written, S)].
 
 -ifdef(TEST).
 -doc """
@@ -1337,14 +1472,15 @@ handle_call({retire_new_class_or_append, ClassNameBin, Input}, _From, State) ->
     retire_or_append(pending_new_class_seqs(ClassNameBin), Input, State);
 handle_call({retire_added_method_or_append, Input}, _From, State) ->
     #{class := Class, selector := Selector, side := Side} = Input,
-    retire_or_append(pending_target_seqs({Class, Selector, Side}), Input, State);
+    Target = method_shadow_key(Class, Selector, Side, maps:get(after_rename, Input, undefined)),
+    retire_or_append(pending_target_seqs(Target), Input, State);
 handle_call(epoch, _From, State) ->
     {reply, State#state.epoch, State};
-handle_call({mark_flushed, Seqs}, _From, State) ->
-    Reply = do_mark_flushed(Seqs, false, State),
+handle_call({mark_flushed, Seqs, Written}, _From, State) ->
+    Reply = do_mark_flushed(Seqs, Written, false, State),
     {reply, Reply, State#state{rotation_stuck = false}};
 handle_call({retire_entries, Seqs}, _From, State) ->
-    Reply = do_mark_flushed(Seqs, true, State),
+    Reply = do_mark_flushed(Seqs, #{}, true, State),
     {reply, Reply, State#state{rotation_stuck = false}};
 handle_call(get_sources_dir, _From, State) ->
     case State#state.changes_dir of
@@ -1425,7 +1561,8 @@ do_append(RawInput, State) ->
         flushable = maps:get(flushable, Input),
         not_flushable_reason = maps:get(not_flushable_reason, Input, undefined),
         author = maps:get(author, Input),
-        author_kind = maps:get(author_kind, Input)
+        author_kind = maps:get(author_kind, Input),
+        after_rename = maps:get(after_rename, Input, undefined)
     },
     case beamtalk_workspace_changelog_log:persist_append(Entry, Source, PrevSource, State) of
         ok ->
@@ -1473,7 +1610,7 @@ normalize_append_input(Input) ->
 retire_or_append([], Input, State) ->
     append_removal(Input, State);
 retire_or_append(Seqs, Input, State) ->
-    case do_mark_flushed(Seqs, true, State) of
+    case do_mark_flushed(Seqs, #{}, true, State) of
         ok ->
             {reply, {ok, cancelled}, State#state{rotation_stuck = false}};
         {error, Reason} ->
@@ -1523,8 +1660,10 @@ pending_new_class_seqs(ClassNameBin) ->
 %% in-memory ETS still showing entries as flushed while disk does not. To avoid
 %% diverging the live view from disk, we only flip the ETS flag *after* the
 %% log rewrite returns ok.
--spec do_mark_flushed([non_neg_integer()], boolean(), #state{}) -> ok | {error, term()}.
-do_mark_flushed(Seqs, Cancelled, State) ->
+-spec do_mark_flushed(
+    [non_neg_integer()], #{non_neg_integer() => [binary()]}, boolean(), #state{}
+) -> ok | {error, term()}.
+do_mark_flushed(Seqs, Written, Cancelled, State) ->
     SeqSet = sets:from_list(Seqs, [{version, 2}]),
     All = entries(),
     Updated = lists:map(
@@ -1537,7 +1676,7 @@ do_mark_flushed(Seqs, Cancelled, State) ->
                 true ->
                     E#entry{flushed = true};
                 false ->
-                    E
+                    written_sites(E, maps:get(E#entry.seq, Written, []))
             end
         end,
         All
@@ -1549,6 +1688,25 @@ do_mark_flushed(Seqs, Cancelled, State) ->
         {error, _} = Err ->
             Err
     end.
+
+-spec written_sites(entry(), [binary()]) -> entry().
+written_sites(Entry, []) ->
+    Entry;
+written_sites(#entry{sites = Sites} = Entry, Files) ->
+    Entry#entry{
+        sites = [
+            case S of
+                #{source_file := F} ->
+                    case lists:member(F, Files) of
+                        true -> S#{written => true};
+                        false -> S
+                    end;
+                undefined ->
+                    undefined
+            end
+         || S <- Sites
+        ]
+    }.
 
 %% Tell whoever shows the ChangeLog that it changed, once a reader can see the change (BT-6951).
 %% The `ClassLoaded` of the same edit is no such sign: it comes before the entry is written.
