@@ -19,8 +19,6 @@
 //! - [`dispatch`]: `dispatch/3`, `dispatch/4`, reflection arms and `has_method`
 //! - [`slot_reads`]: field reads, and the fallback for a field an instance lacks
 
-use std::cell::RefCell;
-use std::collections::HashSet;
 use std::fmt::Write as FmtWrite;
 
 use super::module_shell::core_module;
@@ -558,7 +556,7 @@ impl CoreErlangGenerator {
         // actually reference, so `generate_alias_type_attrs` only emits
         // `-type` declarations for those (plus transitive deps) instead of
         // every pre-loaded alias in the compilation unit.
-        let referenced_aliases: RefCell<HashSet<_>> = RefCell::new(HashSet::new());
+        let referenced_aliases = spec_codegen::AliasUses::default();
         let spec_attrs = spec_codegen::generate_class_specs(
             class,
             true,
@@ -590,7 +588,7 @@ impl CoreErlangGenerator {
         // for a module with no `type_aliases`, so this is a no-op change for
         // the common case.
         let alias_type_attrs =
-            spec_codegen::generate_alias_type_attrs(&self.alias_registry, &referenced_aliases);
+            spec_codegen::generate_alias_type_attrs(&self.alias_registry, &referenced_aliases)?;
         let alias_type_suffix: Document<'static> =
             spec_codegen::format_alias_type_attributes(&alias_type_attrs)
                 .map_or(Document::Nil, |s| docvec![",\n     ", s]);

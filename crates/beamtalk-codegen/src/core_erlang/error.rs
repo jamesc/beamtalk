@@ -83,6 +83,25 @@ pub enum CodeGenError {
         span: Option<Span>,
     },
 
+    /// Two type aliases that this module uses generate one Erlang `-type`,
+    /// which a module may define only once (BT-6671). Two aliases of one file
+    /// are already rejected by semantic analysis; these come from several.
+    #[error(
+        "type aliases {first} and {second} are both used in this module and map to the same Erlang \
+         type name `{erlang_name}()`. {}",
+        beamtalk_core::semantic_analysis::alias_registry::ERLANG_TYPE_COLLISION_HINT
+    )]
+    AliasTypeNameCollision {
+        /// The alias used first, with its file.
+        first: String,
+        /// The other alias, with its file.
+        second: String,
+        /// The Erlang type name they share.
+        erlang_name: String,
+        /// The later of the two uses.
+        span: Option<Span>,
+    },
+
     /// Internal code generation error.
     #[error("code generation error: {0}")]
     Internal(String),
@@ -280,7 +299,8 @@ impl CodeGenError {
     pub fn span(&self) -> Option<Span> {
         match self {
             CodeGenError::UnsupportedFeature { span, .. }
-            | CodeGenError::UnmappedPrimitive { span, .. } => *span,
+            | CodeGenError::UnmappedPrimitive { span, .. }
+            | CodeGenError::AliasTypeNameCollision { span, .. } => *span,
             _ => None,
         }
     }
