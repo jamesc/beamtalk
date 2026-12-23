@@ -4,6 +4,9 @@
 //! A dependency whose last `.bt` file is removed (BT-6988): its old modules
 //! must not load, run or go into a release, and it still is an OTP application
 //! a release can stage. The build used to skip such a dependency altogether.
+//!
+//! A dependency without `src/` (BT-7027): its sources lie in the package root,
+//! and its tests stay out of the build and the release.
 
 use crate::cli_common::{self, git, manifest, write_files};
 
@@ -86,6 +89,82 @@ fn assert_lib_is_gone(root: &Path) {
         &["release", "--no-include-erts", "--output", "../dist"],
     );
     assert_eq!(files_in(&root.join("dist/lib/lib-0.1.0/ebin")), ["lib.app"]);
+    assert_build_reuses_lib(root);
+}
+
+/// BT-7027: a build without changes leaves the compiled dependency alone.
+fn assert_build_reuses_lib(root: &Path) {
+    let stamp = root.join("app/_build/deps/lib/.beamtalk-stamp.json");
+    beamtalk(root, &["build"]);
+    let before = std::fs::read(&stamp).expect("read stamp");
+    let written = std::fs::metadata(&stamp).unwrap().modified().unwrap();
+    beamtalk(root, &["build"]);
+    assert_eq!(std::fs::read(&stamp).expect("read stamp"), before);
+    assert_eq!(
+        std::fs::metadata(&stamp).unwrap().modified().unwrap(),
+        written,
+        "the dependency was compiled again"
+    );
+}
+
+#[test]
+fn a_dependency_without_src_keeps_its_tests_to_itself_bt_7027() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    write_project(root, "{ path = \"../lib\" }");
+    std::fs::rename(root.join("lib/src/lib.bt"), root.join("lib/lib.bt")).expect("move");
+    std::fs::remove_dir(root.join("lib/src")).expect("remove src/");
+    write_files(
+        root,
+        &[(
+            "lib/test/own_test.bt",
+            "TestCase subclass: OwnTest\n\n  testIt => self assert: true\n",
+        )],
+    );
+
+    beamtalk(root, &["build"]);
+    assert_eq!(
+        modules_in(&root.join("app/_build/deps/lib/ebin")),
+        ["bt@lib@lib.beam"]
+    );
+    beamtalk(
+        root,
+        &["release", "--no-include-erts", "--output", "../dist"],
+    );
+    assert_eq!(
+        modules_in(&root.join("dist/lib/lib-0.1.0/ebin")),
+        ["bt@lib@lib.beam"]
+    );
+    assert_build_reuses_lib(root);
+}
+
+#[test]
+fn a_package_with_only_tests_can_be_tested_bt_7027() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    write_files(
+        root,
+        &[
+            ("app/beamtalk.toml", &manifest("app", "")),
+            (
+                "app/test/own_test.bt",
+                "TestCase subclass: OwnTest\n\n  testIt => self assert: true\n",
+            ),
+        ],
+    );
+
+    let out = beamtalk(root, &["test"]);
+
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("1 passed"), "{text}");
+    let app = root.join("app/_build/dev/ebin");
+    assert_eq!(modules_in(&app), Vec::<String>::new());
+}
+
+fn modules_in(ebin: &Path) -> Vec<String> {
+    let mut files = files_in(ebin);
+    files.retain(|f| Path::new(f).extension().is_some_and(|ext| ext == "beam"));
+    files
 }
 
 #[test]
