@@ -22,7 +22,7 @@ use crate::ast_walker::{
 use crate::semantic_analysis::ClassHierarchy;
 use crate::semantic_analysis::block_facts::{outer_local_writes, while_body_block};
 use crate::semantic_analysis::facts::block_has_nlr;
-use crate::semantic_analysis::number_coercion::OperatorFamily;
+use crate::semantic_analysis::number_coercion::{OperatorFamily, may_run_argument_operator};
 use crate::semantic_analysis::type_checker::{DynamicReason, InferredType, TypeMap};
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, MethodSide, Span};
 use ecow::EcoString;
@@ -417,13 +417,13 @@ fn is_pure_operator(
     class.defines(op) && class_of(argument) == Some(class)
 }
 
-/// Whether `receiver op argument`, sent to a number, may run an operator of a
+/// Whether `selector`, sent to a number with `argument`, may run an operator of a
 /// user class, which can do anything: the receiver is a `Number` (a user class
 /// can extend it), or the argument may be of a class that a built-in number
 /// hands the operation over to (ADR 0116).
 pub(crate) fn number_may_run_user_operator(
     receiver: &Expression,
-    op: &str,
+    selector: &str,
     argument: &Expression,
     types: &TypeMap,
 ) -> bool {
@@ -431,7 +431,7 @@ pub(crate) fn number_may_run_user_operator(
     let Some(receiver_ty) = types.get(receiver.span()) else {
         return false;
     };
-    ComputingClass::Number.defines(op)
+    may_run_argument_operator(selector)
         && (receiver_ty.selector_class() == Some("Number")
             || (is_built_in(receiver_ty) && !types.get(argument.span()).is_some_and(is_built_in)))
 }
@@ -1450,14 +1450,27 @@ mod tests {
                 ("m", "u"),
                 ("2.5", "u"),
             ] {
-                // `%` is never handed over, so a number's unused result is one.
-                if op == "%" && matches!(left, "m" | "n" | "2.5") {
+                // `%` and `**` are never handed over, so a number's unused
+                // result is reported (below).
+                if matches!(op, "%" | "**") && matches!(left, "m" | "n" | "2.5") {
                     continue;
                 }
                 let statement = format!("{left} {op} {right}");
                 let lints = pure_expression_lints(&statement);
                 assert!(lints.is_empty(), "{statement}: {lints:?}");
             }
+        }
+    }
+
+    /// `min:` and `max:` run `<` and `>`; `%` and `**` stay with the number.
+    #[test]
+    fn discarded_number_result_is_reported_when_no_user_method_can_run() {
+        for statement in ["n max: u", "n min: t", "2.5 max: u", "m max: n"] {
+            let lints = pure_expression_lints(statement);
+            assert!(lints.is_empty(), "{statement}: {lints:?}");
+        }
+        for statement in ["n max: 1", "2.5 min: n", "2.5 ** u", "n % u"] {
+            assert_eq!(pure_expression_lints(statement), ["Warning"], "{statement}");
         }
     }
 
