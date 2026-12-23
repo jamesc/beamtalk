@@ -20,9 +20,9 @@ Debug targets are tracked in an ETS table so that
 - **Symbol** (atom): a named subsystem of the runtime, or all user code
 - **Class reference** (`#beamtalk_object{}` with class tag): the `Logger`
   sends in the methods of that class, by name, so a reload keeps it
-- **Actor instance** (`#beamtalk_object{}` with PID): the events of that
-  process. The setting is dropped when the process exits, so it is also gone
-  after an actor restart, which gets a new pid.
+- **Actor instance** (`#beamtalk_object{}` with PID): the `Logger` sends in
+  that process. The setting is dropped when the process exits, so it is also
+  gone after an actor restart, which gets a new pid.
 
 A debug event of a target passes two gates (BT-6954):
 1. Where it is made. A `Logger` send asks `is_target_send/1` when its level is
@@ -79,6 +79,9 @@ Every filter fun registered with `logger` is an external fun
 %% `has_log_targets/0`, kept by `sync_scope/0`; an atom, so that changing it
 %% does not make the node collect garbage.
 -define(TARGETS_FLAG, beamtalk_debug_targets_active).
+
+%% The name of the process that changes the log (`one_at_a_time/1`).
+-define(LOG_CHANGE, beamtalk_log_change).
 
 %% The one filter on the node's log while a debug target is active.
 -define(SCOPE_FILTER, beamtalk_debug_scope).
@@ -436,13 +439,12 @@ Set the OTP primary log level. Returns `nil` on success or a
 logLevel(Level) when is_atom(Level) ->
     case lists:member(Level, ?VALID_LEVELS) of
         true ->
-            ok = logger:set_primary_config(level, Level),
-            %% The node's log has a level of its own: move it too, so that
-            %% `Logger logLevel: #debug` makes debug messages visible.
-            lists:foreach(
-                fun({Id, Config}) -> set_log_level(Id, Config, Level) end,
-                log_handlers()
-            ),
+            ok = one_at_a_time(fun() ->
+                ok = logger:set_primary_config(level, Level),
+                %% The node's log has a level of its own: move it too, so that
+                %% `Logger logLevel: #debug` makes debug messages visible.
+                lists:foreach(fun({Id, _}) -> set_log_level(Id, Level) end, log_handlers())
+            end),
             nil;
         false ->
             beamtalk_error:with_message(
@@ -524,8 +526,8 @@ Accepts three argument types:
 - Atom (symbol): enables debug for a named subsystem
 - Class reference (#beamtalk_object with class tag): the `Logger` sends in
   that class's methods
-- Actor instance (#beamtalk_object with PID): the events of that process
-  (dropped when it exits)
+- Actor instance (#beamtalk_object with PID): the `Logger` sends in that
+  process (dropped when it exits)
 
 The events go to the node's log, whatever its level. Enabling a target twice
 is the same as once.
@@ -840,7 +842,7 @@ forget_subsystems(Rows) ->
 
 %% Give each module OTP's module level while a target still in the table needs
 %% it, so that disabling one target leaves the modules of the others alone.
-%% Re-checks after acting, as `sync_scope/0` does.
+%% Re-checks after acting, in case a target came or went meanwhile.
 -spec sync_modules([module()]) -> ok.
 sync_modules(Modules) ->
     Targets = module_targets(),
@@ -862,19 +864,17 @@ module_targets() ->
 Open the node's log to debug events exactly while a target is active.
 
 While one is, the handler's level is `debug` and `scope_filter/2` holds the
-configured level; afterwards the handler has that level back. Idempotent, and
-re-checks after acting, so a concurrent enable/disable that changed the table
-in between cannot leave the log open or closed by mistake.
+configured level; afterwards the handler has that level back. Idempotent. One
+change runs at a time and reads the table itself, so the last of several
+concurrent ones leaves the log as the table says.
 """.
 -spec sync_scope() -> ok.
 sync_scope() ->
-    Want = has_log_targets(),
-    ok = persistent_term:put(?TARGETS_FLAG, Want),
-    lists:foreach(fun(Id) -> sync_scope(Id, Want) end, [beamtalk_file_log, default]),
-    case has_log_targets() =:= Want of
-        true -> ok;
-        false -> sync_scope()
-    end.
+    one_at_a_time(fun() ->
+        Want = has_log_targets(),
+        ok = persistent_term:put(?TARGETS_FLAG, Want),
+        lists:foreach(fun(Id) -> sync_scope(Id, Want) end, [beamtalk_file_log, default])
+    end).
 
 %% Level and filter change in one call, so that no interleaving of two callers
 %% leaves the one without the other.
@@ -913,20 +913,48 @@ configured_level(#{filters := Filters}) ->
         false -> none
     end.
 
-%% `Logger logLevel:` for one handler of the node's log.
--spec set_log_level(logger:handler_id(), logger:handler_config(), logger:level() | all | none) ->
-    ok.
-set_log_level(Id, #{filters := Filters} = Config, Level) ->
-    _ =
-        case configured_level(Config) of
-            none ->
-                logger:update_handler_config(Id, level, Level);
-            {ok, _} ->
-                logger:update_handler_config(
-                    Id, filters, lists:keystore(?SCOPE_FILTER, 1, Filters, scope(Level))
-                )
-        end,
-    ok.
+%% `Logger logLevel:` for one handler of the node's log; call it with the lock.
+-spec set_log_level(logger:handler_id(), logger:level() | all | none) -> ok.
+set_log_level(Id, Level) ->
+    case logger:get_handler_config(Id) of
+        {ok, #{filters := Filters} = Config} ->
+            Change =
+                case configured_level(Config) of
+                    none -> #{level => Level};
+                    {ok, _} -> #{filters => lists:keystore(?SCOPE_FILTER, 1, Filters, scope(Level))}
+                end,
+            _ = logger:update_handler_config(Id, Change),
+            ok;
+        {error, _} ->
+            ok
+    end.
+
+%% A change of the log's level or of its scope filter reads the handler's
+%% configuration and writes it back, so only one runs at a time on this node: in
+%% a process with a fixed name, for whose end the next one waits. The caller's
+%% death does not leave a change half done.
+-spec one_at_a_time(fun(() -> ok)) -> ok.
+one_at_a_time(Change) ->
+    {Pid, Ref} = spawn_monitor(fun() ->
+        ok = take_turn(),
+        ok = Change()
+    end),
+    receive
+        {'DOWN', Ref, process, Pid, normal} -> ok;
+        {'DOWN', Ref, process, Pid, Reason} -> error({log_change_failed, Reason})
+    end.
+
+-spec take_turn() -> ok.
+take_turn() ->
+    try register(?LOG_CHANGE, self()) of
+        true -> ok
+    catch
+        error:badarg ->
+            Ref = monitor(process, ?LOG_CHANGE),
+            receive
+                {'DOWN', Ref, process, _, _} -> take_turn()
+            end
+    end.
 
 %% Whether a target is active whose events go to the node's log.
 -spec has_log_targets() -> boolean().
