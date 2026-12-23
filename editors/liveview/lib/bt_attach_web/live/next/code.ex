@@ -629,8 +629,15 @@ defmodule BtAttachWeb.Live.Next.Code do
   end
 
   # Show what runs now; the editor then offers to replace it (`running_instead/1`).
-  defp out_of_date(socket, {class, side, selector}, _target),
-    do: socket |> assign(:edit_error, nil) |> show_class(class, {side, selector})
+  defp out_of_date(socket, {class, side, selector}, _target) do
+    socket = socket |> assign(:edit_error, nil) |> show_class(class, {side, selector})
+
+    # The version the edit started from runs again: there is nothing to show beside it.
+    if socket.assigns.method.error || running_instead(socket.assigns),
+      do: socket,
+      else:
+        assign(socket, :edit_error, "The method changed while you were accepting. Accept again.")
+  end
 
   defp accepted(socket, key) do
     socket
