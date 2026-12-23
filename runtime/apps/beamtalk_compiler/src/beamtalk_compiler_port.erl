@@ -1356,6 +1356,7 @@ reply_atoms() ->
         occurrences,
         ok,
         other,
+        packages,
         param_types,
         params,
         pre_loaded_alias_collision,

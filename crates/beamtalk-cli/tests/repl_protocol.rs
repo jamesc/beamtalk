@@ -2667,6 +2667,88 @@ fn e2e_sync_fetches_changed_git_dependency() {
     assert_eq!(client.eval("c increment").unwrap(), "4");
 }
 
+/// BT-6888: a live edit of a dependency's protocol survives a sync that fails. A new
+/// version replaces it: a warning says where its text is, and it is no change any more.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+fn e2e_sync_reports_replaced_edits_of_a_dependency() {
+    let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+    let app = tmp_dir.path().join("app");
+    let write_lib = |word: &str, last: &str| {
+        write_package(
+            &tmp_dir.path().join("lib"),
+            "e2e_edited",
+            "",
+            &[
+                (
+                    "src/edited_greets.bt",
+                    format!(
+                        "Protocol define: EditedGreets\n  name -> String\n\n  \
+                         greeting -> String => \"{word}\"\n"
+                    ),
+                ),
+                (
+                    "src/edited_last.bt",
+                    format!("Object subclass: EditedLast\n{last}"),
+                ),
+            ],
+        );
+    };
+    write_lib("one", "");
+    write_package(
+        &app,
+        "e2e_edited_app",
+        "e2e_edited = { path = \"../lib\" }\n",
+        &[(
+            "src/edited_user.bt",
+            "Value subclass: EditedUser\n  uses: EditedGreets\n\n  name -> String => \"app\"\n"
+                .to_string(),
+        )],
+    );
+    build_project(&app);
+
+    let manager = ProcessManager::start_library_project(&app, "e2e_edited_app", &[]);
+    let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
+    let state = |client: &mut ReplClient| {
+        [
+            "(((Erlang beamtalk_protocol_registry) protocol_info: #EditedGreets) at: #module) printString",
+            "EditedUser new greeting",
+            "(Workspace changes) size",
+        ]
+        .map(|send| client.eval(send).expect(send))
+    };
+    client
+        .eval("EditedGreets >> greeting => \"live\"")
+        .expect("edit the protocol");
+    let edited = state(&mut client);
+    assert_eq!(edited[1..], ["\"live\"", "1"]);
+
+    write_lib("two", "  broken => ((\n");
+    sync(&mut client, &app).expect_err("sync a broken dependency");
+    assert_eq!(state(&mut client), edited);
+
+    write_lib("two", "");
+    let response = client
+        .send_op(&RequestBuilder::load_project(&app.to_string_lossy(), false))
+        .expect("sync the new version");
+    let warnings = format!("{:?}", response.warnings);
+    assert!(
+        warnings.contains("your edits of EditedGreets"),
+        "{warnings}"
+    );
+    let file = warnings
+        .split("Their text is in ")
+        .nth(1)
+        .and_then(|rest| rest.split_inclusive(".bt").next())
+        .expect("a file with the text");
+    let text = fs::read_to_string(file).expect("read the text");
+    assert!(text.contains("\"live\""), "{text}");
+    let replaced = state(&mut client);
+    assert_ne!(replaced[0], edited[0]);
+    assert_eq!(replaced[1..], ["\"two\"", "0"]);
+}
+
 /// BT-6888: a sync loads a changed rebar3 package that is in use. A process keeps its
 /// code of before, and while it runs code from two versions ago the sync is refused.
 #[test]
@@ -2708,7 +2790,11 @@ fn e2e_sync_loads_changed_native_package() {
                 .to_string();
         for (package, version) in packages {
             let url = file_url(&repo(package));
-            manifest += &format!("{package} = {{ git = \"{url}\", tag = \"v{version}\" }}\n");
+            writeln!(
+                manifest,
+                "{package} = {{ git = \"{url}\", tag = \"v{version}\" }}"
+            )
+            .expect("write to a string");
         }
         fs::write(app.join("beamtalk.toml"), manifest).expect("write manifest");
     };

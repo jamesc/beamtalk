@@ -149,7 +149,11 @@ build_if_changed(ProjectPath, Attempts) ->
                     domain => [beamtalk, runtime]
                 }
             ),
-            {ok, built_dependencies(ProjectPath)}
+            {ok, #{
+                current => true,
+                dependencies => built_dependencies(ProjectPath),
+                packages => []
+            }}
     end.
 
 %% The dependencies by the directories under `_build/deps`, in no known order.
@@ -289,6 +293,7 @@ load_changed_code(BuildDir, Dependencies, {Packages, Prepared}, LoadWait) ->
     New = changed_files(BuildDir, Dependencies),
     New =/= [] andalso load_previous_natives(BuildDir),
     Pending = project_pending(BuildDir),
+    Edits = live_edits(New),
     maybe
         ok ?= install_all(New, LoadWait, []),
         %% Before the table or the node has the new code for good: this process can be
@@ -317,13 +322,101 @@ load_changed_code(BuildDir, Dependencies, {Packages, Prepared}, LoadWait) ->
             reloaded => Reloaded,
             recompile => project_pending(BuildDir),
             errors => Errors,
-            warnings => Warnings
+            warnings => retire(Edits) ++ Warnings
         }}
     else
         {error, _} = Error ->
             Pending orelse project_loaded(BuildDir),
+            ok = bring_back(Edits),
             Error
     end.
+
+%% The live edits of these files' classes and protocols: which other module than one of
+%% a dependency defines each name. An edit of a dependency's protocol, or a definition
+%% of a class of the same name, is loaded beside the dependency's module.
+-spec live_edits([{#code{}, #code{} | undefined}]) -> [{atom(), module()}].
+live_edits(New) ->
+    Names =
+        beamtalk_protocol_registry:all_protocol_names() ++
+            [
+                % elp:fixme W0023 the class module's own attribute has the atom
+                list_to_atom(Name)
+             || {#code{kind = class, binary = Binary}, _} <- New,
+                #{name := Name} <- classes_of(Binary)
+            ],
+    [
+        {Name, Module}
+     || Name <- lists:usort(Names),
+        Module <- defining_module(Name),
+        not ets:member(?TABLE, Module)
+    ].
+
+%% A protocol also has a class, which keeps its module when the protocol is edited.
+-spec defining_module(atom()) -> [module()].
+defining_module(Name) ->
+    case beamtalk_protocol_registry:protocol_info(Name) of
+        #{module := Module} ->
+            [Module];
+        _ ->
+            case beamtalk_repl_loader_changelog_entries:class_module(atom_to_binary(Name)) of
+                {ok, Module} when is_atom(Module), Module =/= undefined -> [Module];
+                _ -> []
+            end
+    end.
+
+%% Those of `Edits` that a load has replaced.
+-spec replaced([{atom(), module()}]) -> [{atom(), module()}].
+replaced(Edits) ->
+    [Edit || {Name, Module} = Edit <- Edits, defining_module(Name) =/= [Module]].
+
+%% After a load that was undone: the edits' modules are still loaded.
+-spec bring_back([{atom(), module()}]) -> ok.
+bring_back(Edits) ->
+    lists:foreach(
+        fun({_Name, Module}) ->
+            %% It logs a failure; the sync's own error is what the user gets.
+            _ = beamtalk_module_activation:activate_module(Module, #{})
+        end,
+        replaced(Edits)
+    ).
+
+%% The edits a new version replaced are no pending changes any more. Answers a warning
+%% for each class or protocol, with the files that hold the text of its edits.
+-spec retire([{atom(), module()}]) -> [binary()].
+retire(Edits) ->
+    Active = beamtalk_workspace_changelog:active_entries(),
+    [
+        begin
+            Class = atom_to_binary(Name),
+            Entries = [E || E <- Active, beamtalk_workspace_changelog:entry_class(E) =:= Class],
+            Seqs = [beamtalk_workspace_changelog:entry_seq(E) || E <- Entries],
+            case beamtalk_workspace_changelog:retire_entries(Seqs) of
+                ok ->
+                    ok;
+                {error, Reason} ->
+                    ?LOG_WARNING(
+                        "Replaced edits of ~ts still count as changes: ~tp",
+                        [Class, Reason],
+                        #{domain => [beamtalk, runtime]}
+                    )
+            end,
+            replaced_warning(Class, Entries)
+        end
+     || {Name, _Module} <- replaced(Edits)
+    ].
+
+-spec replaced_warning(binary(), [beamtalk_workspace_changelog:entry()]) -> binary().
+replaced_warning(Class, Entries) ->
+    Files = [
+        beamtalk_native_text:from_native(File)
+     || E <- Entries, {ok, File} <- [beamtalk_workspace_changelog:source_body_path(E)]
+    ],
+    iolist_to_binary([
+        "A new version of a dependency replaced your edits of ",
+        Class,
+        " in this workspace",
+        [[". Their text is in ", lists:join(", ", Files)] || Files =/= []]
+    ]).
 
 -spec project_pending(file:filename()) -> boolean().
 project_pending(BuildDir) ->

@@ -19,6 +19,7 @@ from a changed `.bt` file is `repl_protocol.rs`'s
 
 -define(BASE, 'bt@bt6888_a@base').
 -define(CHILD, 'bt@bt6888_b@child').
+-define(EDIT, 'bt@base').
 -define(NATIVE, bt6888_native).
 -define(PACKAGE, bt6888_package).
 
@@ -34,6 +35,8 @@ dependency_sync_test_() ->
             with(fun a_rewritten_file_with_the_same_code_is_no_change/1),
             with(fun a_load_that_fails_halfway_restores_the_previous_code/1),
             with(fun a_new_module_is_removed_when_a_later_load_fails/1),
+            with(fun replaced_edits_are_reported/1),
+            with(fun edits_survive_a_failed_load/1),
             with(fun modules_that_are_gone_are_removed/1),
             with(fun a_dependency_added_later_is_loaded/1),
             with(fun an_unchanged_project_runs_no_build/1),
@@ -106,7 +109,7 @@ cleanup({Dir, Owner}) ->
     ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
     ModToClass = beamtalk_workspace_module_removal:module_to_class_name_map(),
     [beamtalk_workspace_module_removal:remove_class(M, ModToClass) || M <- [?CHILD, ?BASE]],
-    [beamtalk_test_module:unload(M) || M <- [?CHILD, ?BASE, ?NATIVE, ?PACKAGE]],
+    [beamtalk_test_module:unload(M) || M <- [?CHILD, ?BASE, ?EDIT, ?NATIVE, ?PACKAGE]],
     [application:stop(A) || A <- [bt6888_added, bt6888_hex]],
     [application:unload(A) || A <- [bt6888_added, bt6888_hex]],
     [code:del_path(P) || P <- code:get_path(), lists:prefix(Dir, P)],
@@ -281,6 +284,37 @@ a_new_module_is_removed_when_a_later_load_fails(Dir) ->
     ?assertMatch({error, #beamtalk_error{kind = dependency_load_failed}}, sync(Dir)),
     ?assertEqual(undefined, beamtalk_class_registry:whereis_class('Bt6888Added')),
     ?assertEqual({1, 1, 1}, versions()).
+
+replaced_edits_are_reported(Dir) ->
+    ok = edit(Dir),
+    write_class(Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 2),
+    ?assertMatch({ok, #{warnings := []}}, sync(Dir)),
+    ?assertEqual({ok, ?EDIT}, defined_by(<<"Bt6888Base">>)),
+    write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Object', 2),
+    {ok, #{warnings := Warnings}} = sync(Dir),
+    ?assertMatch([_], [W || W <- Warnings, string:find(W, "your edits of Bt6888Base") =/= nomatch]),
+    ?assertEqual({ok, ?BASE}, defined_by(<<"Bt6888Base">>)).
+
+edits_survive_a_failed_load(Dir) ->
+    ok = edit(Dir),
+    write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Object', 2),
+    write_class(
+        Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 2, "{ok, _} -> {error, broken}"
+    ),
+    ?assertMatch({error, #beamtalk_error{kind = dependency_load_failed}}, sync(Dir)),
+    ?assertEqual({ok, ?EDIT}, defined_by(<<"Bt6888Base">>)).
+
+%% A live definition of the base class: another module than the dependency's.
+edit(Dir) ->
+    Elsewhere = filename:join(Dir, "elsewhere"),
+    write_class(Elsewhere, "bt6888_a", ?EDIT, 'Bt6888Base', 'Object', 9),
+    true = code:add_pathz(filename:join(Elsewhere, "_build/deps/bt6888_a/ebin")),
+    {module, ?EDIT} = code:ensure_loaded(?EDIT),
+    ?assertEqual({ok, ?EDIT}, defined_by(<<"Bt6888Base">>)),
+    ok.
+
+defined_by(Class) ->
+    beamtalk_repl_loader_changelog_entries:class_module(Class).
 
 modules_that_are_gone_are_removed(Dir) ->
     ?assertEqual({1, 1, 1}, versions()),
