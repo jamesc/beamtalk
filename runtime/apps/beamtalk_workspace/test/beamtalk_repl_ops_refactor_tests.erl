@@ -36,6 +36,8 @@ sources() ->
             "  wave -> String => \"wave\"\n"
             "  hum -> String => \"hum\"\n"
             "  shout -> String => \"shout\"\n"
+            "  zap -> Integer => 1\n"
+            "  zip -> Integer => 1\n"
             "  class make -> Integer => 1"
         >>},
         {"bt5728_gizmo.bt", <<"Value subclass: Bt5728Gizmo\n  v => 1">>},
@@ -209,11 +211,6 @@ remove_method_explicit_author_beats_stamp() ->
     erlang:put('$beamtalk_author', <<"stale">>),
     erlang:put('$beamtalk_author_kind', human),
     try
-        {value, _} = request(<<"save-method">>, #{
-            <<"class">> => <<"Bt5728Gadget">>,
-            <<"selector">> => <<"zap">>,
-            <<"source">> => <<"zap -> Integer => 1">>
-        }),
         {value, _} = request(<<"remove-method">>, #{
             <<"class">> => <<"Bt5728Gadget">>,
             <<"selector">> => <<"zap">>,
@@ -243,11 +240,6 @@ primitive_takes_author_argument() ->
     erlang:put('$beamtalk_author', <<"stale">>),
     erlang:put('$beamtalk_author_kind', human),
     try
-        {value, _} = request(<<"save-method">>, #{
-            <<"class">> => <<"Bt5728Gadget">>,
-            <<"selector">> => <<"zip">>,
-            <<"source">> => <<"zip -> Integer => 1">>
-        }),
         {ok, ClassObject} = beamtalk_repl_ops_edit_test_class_object(<<"Bt5728Gadget">>),
         _ = beamtalk_class_refactor:classRemoveSelector(ClassObject, zip, {<<"explicit">>, agent}),
         [Entry | _] = lists:reverse([

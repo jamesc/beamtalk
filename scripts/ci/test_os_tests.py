@@ -62,6 +62,8 @@ NOT_RUN = {
         "the REPL server; HOME only redirects its port file",
     "runtime/apps/beamtalk_workspace/test/beamtalk_workspace_edit_interleaving_tests.erl":
         "edit ordering; a rename only swaps the file in",
+    "runtime/apps/beamtalk_workspace/test/beamtalk_workspace_dependency_sync_tests.erl":
+        "which code a sync loads; a file is only renamed to supply a module",
 }
 
 

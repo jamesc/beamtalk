@@ -1,0 +1,77 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6858: an actor that hibernates (`class hibernateAfter`) is reloaded and
+// migrated like any other. The option is read when an actor starts, so a reload
+// that changes it applies to the actors started after the reload.
+
+:load stdlib/test/fixtures/hibernate_probe.bt
+// => Loaded: HibernateProbe
+
+:load tests/repl-protocol/fixtures/hibernating_reload.bt
+// => Loaded: HibernatingReload
+
+hrOld := HibernatingReload spawn
+// => Actor(HibernatingReload, _)
+
+hrOld increment
+// => 1
+
+HibernateProbe isHibernating: hrOld
+// => true
+
+// ---------------------------------------------------------------------------
+// The class changes its methods, its state shape and the option.
+// ---------------------------------------------------------------------------
+
+:load tests/repl-protocol/fixtures/hibernating_reload_v2.bt
+// => Loaded: HibernatingReload
+
+HibernatingReload hibernateAfter
+// => #infinity
+
+// The running actor keeps the option it started with.
+HibernateProbe isHibernating: hrOld
+// => true
+
+hrOld version
+// => 2
+
+hrOld migrated
+// => true
+
+hrOld increment
+// => 2
+
+HibernateProbe isHibernating: hrOld
+// => true
+
+// A new actor has the new one.
+hrNew := HibernatingReload spawn
+// => Actor(HibernatingReload, _)
+
+HibernateProbe isHibernating: hrNew
+// => false
+
+// ---------------------------------------------------------------------------
+// A live edit of the class method applies to the next actor too.
+// ---------------------------------------------------------------------------
+
+HibernatingReload class >> hibernateAfter -> Timeout => 0
+// => _
+
+HibernateProbe isHibernating: hrNew
+// => false
+
+hrThird := HibernatingReload spawn
+// => Actor(HibernatingReload, _)
+
+HibernateProbe isHibernating: hrThird
+// => true
+
+// A value the compiler cannot read is refused, and the class keeps the last one.
+HibernatingReload class >> hibernateAfter -> Timeout => 60 * 1000
+// => ERROR: must answer a literal
+
+HibernatingReload hibernateAfter
+// => 0

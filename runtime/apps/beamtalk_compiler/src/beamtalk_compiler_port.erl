@@ -31,10 +31,13 @@ verification that BEAM can invoke the Rust compiler via a port.
     find_announce_sites_in_source/2,
     resolve_method_span/5,
     resolve_class_span/3,
+    resolve_method_insertion/3,
+    parse_errors/2,
     categorize_methods/3,
     class_state_field_defaults/3,
     reindent_method_source/3,
     reindent_method_source/4,
+    reshape_method_source/4,
     complete_method_source/3,
     find_selector_send_spans/4,
     find_class_reference_spans/3,
@@ -44,6 +47,8 @@ verification that BEAM can invoke the Rust compiler via a port.
     scan_source_dependencies/2,
     project_alias_declarations/2,
     check_min_beamtalk/2,
+    dependency_state/2,
+    cli_binary/0,
     close/1,
     port_roundtrip/6,
     add_compile_options/2
@@ -292,6 +297,8 @@ expression_roundtrip(Command, Port, Source, ModuleName, KnownVars, Options) ->
 %%     cross-directory module names;
 %%   class_hierarchy (ADR 0050 Phase 4) / protocol_registry — the ambient
 %%     caches (see `beamtalk_compiler_server:inject_ambient/2');
+%%   protocol_sources / protocol_source_paths (ADR 0127 §10a) — the text and the
+%%     `.bt` path of each protocol, for the `uses:` of a class in another file;
 %%   known_type_aliases (ADR 0108 Phase 8) — aliases declared in earlier turns.
 %% `constructor_check' (ADR 0167 §4) comes from the application environment, not from
 %% `Options': a development workspace sets it for all its compiles
@@ -316,6 +323,8 @@ add_compile_options(Request0, Options) ->
             {class_module_index, #{}},
             {class_hierarchy, #{}},
             {protocol_registry, #{}},
+            {protocol_sources, #{}},
+            {protocol_source_paths, #{}},
             {known_type_aliases, []}
         ]
     ).
@@ -671,6 +680,65 @@ resolve_class_span(Port, Source, ClassName) when
     );
 resolve_class_span(_Port, _Source, _ClassName) ->
     {error, bad_argument, <<"resolve_class_span: source/class must be binary or atom">>}.
+
+-doc """
+The byte offset in `Source' at which a new method of the class or protocol
+`ClassName' goes (BT-6940): the end of its body, before whatever follows it.
+Errors as for `resolve_class_span/3'.
+""".
+-spec resolve_method_insertion(port(), binary(), atom() | binary()) ->
+    {ok, non_neg_integer()} | {error, atom(), binary()}.
+resolve_method_insertion(Port, Source, ClassName) when
+    is_binary(Source), (is_atom(ClassName) orelse is_binary(ClassName))
+->
+    Request = #{
+        command => resolve_method_insertion,
+        source => Source,
+        class_name => to_binary(ClassName)
+    },
+    port_roundtrip(
+        Port,
+        Request,
+        method_insertion,
+        ?PORT_TIMEOUT_MS,
+        fun handle_method_insertion_response/1,
+        port
+    );
+resolve_method_insertion(_Port, _Source, _ClassName) ->
+    {error, bad_argument, <<"resolve_method_insertion: source/class must be binary or atom">>}.
+
+-spec handle_method_insertion_response(term()) ->
+    {ok, non_neg_integer()} | {error, atom(), binary()}.
+handle_method_insertion_response(#{status := ok, offset := Offset}) when is_integer(Offset) ->
+    {ok, Offset};
+handle_method_insertion_response(#{status := error, reason := Reason} = Resp) ->
+    {error, Reason, maps:get(message, Resp, atom_to_binary(Reason, utf8))};
+handle_method_insertion_response(Other) ->
+    unexpected_port_response("Unexpected method-insertion response", Other).
+
+-doc """
+The syntax errors in `Source', each as `Line N: ...' (BT-6940), for a caller that
+is about to write it to a file. Only the parser runs: an unknown class or a type
+error is not reported.
+""".
+-spec parse_errors(port(), binary()) -> {ok, [binary()]} | {error, atom(), binary()}.
+parse_errors(Port, Source) when is_binary(Source) ->
+    port_roundtrip(
+        Port,
+        #{command => parse_errors, source => Source},
+        parse_errors,
+        ?PORT_TIMEOUT_MS,
+        fun handle_parse_errors_response/1,
+        port
+    );
+parse_errors(_Port, _Source) ->
+    {error, bad_argument, <<"parse_errors: source must be a binary">>}.
+
+-spec handle_parse_errors_response(term()) -> {ok, [binary()]} | {error, atom(), binary()}.
+handle_parse_errors_response(#{status := ok, errors := Errors}) when is_list(Errors) ->
+    {ok, Errors};
+handle_parse_errors_response(Other) ->
+    unexpected_port_response("Unexpected parse-errors response", Other).
 
 -doc """
 Resolve the exact byte span(s) of every self/super-directed send of
@@ -1162,6 +1230,37 @@ handle_check_min_beamtalk_response(Other) ->
     unexpected_port_response("Unexpected check-min-beamtalk response", Other).
 
 -doc """
+Whether the compiled dependencies of the project at `ProjectRoot` were built from
+what is on disk now (BT-6888), and those dependencies, each after the ones it
+depends on, with the Erlang modules of its `native/` directory. Compares file
+sizes and times; builds nothing.
+""".
+-spec dependency_state(port(), binary()) ->
+    {ok, beamtalk_compiler:dependency_state()} | {error, atom(), binary()}.
+dependency_state(Port, ProjectRoot) when is_binary(ProjectRoot) ->
+    port_roundtrip(
+        Port,
+        #{command => dependency_state, project_root => ProjectRoot},
+        dependency_state,
+        ?PORT_TIMEOUT_MS,
+        fun handle_dependency_state_response/1,
+        port
+    );
+dependency_state(_Port, _ProjectRoot) ->
+    {error, bad_argument, <<"dependency_state: project root must be a binary">>}.
+
+-spec handle_dependency_state_response(term()) ->
+    {ok, beamtalk_compiler:dependency_state()} | {error, atom(), binary()}.
+handle_dependency_state_response(#{
+    status := ok, current := Current, dependencies := Dependencies, packages := Packages
+}) when is_boolean(Current), is_list(Dependencies), is_list(Packages) ->
+    {ok, #{current => Current, dependencies => Dependencies, packages => Packages}};
+handle_dependency_state_response(#{status := error, reason := _} = Resp) ->
+    reason_error(Resp);
+handle_dependency_state_response(Other) ->
+    unexpected_port_response("Unexpected dependency-state response", Other).
+
+-doc """
 Build the class→module-name index for a single `src/**/*.bt` file.
 
 Backs the REPL/workspace cold-load fallback for `class_module_index' (ADR
@@ -1308,6 +1407,8 @@ reply_atoms() ->
         class_not_found,
         classes,
         core_erlang,
+        current,
+        dependencies,
         diagnostics,
         divider_span,
         doc,
@@ -1315,6 +1416,7 @@ reply_atoms() ->
         'end',
         erlang_ffi,
         error,
+        errors,
         expansion,
         'false',
         field_defaults,
@@ -1340,13 +1442,16 @@ reply_atoms() ->
         module_name,
         name,
         names,
+        native_modules,
         native_refs,
         new_text,
         none,
         not_found,
         occurrences,
+        offset,
         ok,
         other,
+        packages,
         param_types,
         params,
         pre_loaded_alias_collision,
@@ -1435,6 +1540,34 @@ reindent_method_source(Port, Source, BaseIndent, SourceFile) when
     );
 reindent_method_source(_Port, _Source, _BaseIndent, _SourceFile) ->
     {error, bad_argument, <<"reindent_method_source: source and base_indent must be binary">>}.
+
+-doc """
+Lay out the method in `Source' as a drop-in for `Replaced', the text of the
+definition it replaces in `SourceFile' (BT-6940).
+
+The result has the indentation of `Replaced'. If that is written outside the class
+body, as `Thing >> size => ...', the result has the same header; without it the
+method would no longer belong to the class. `Source' can have such a header too,
+so an empty `Replaced' gives the method alone.
+""".
+-spec reshape_method_source(port(), binary(), binary(), binary() | undefined) ->
+    {ok, binary()} | {error, port_error | bad_argument, binary()}.
+reshape_method_source(Port, Source, Replaced, SourceFile) when
+    is_binary(Source),
+    is_binary(Replaced),
+    (is_binary(SourceFile) orelse SourceFile =:= undefined)
+->
+    Request0 = #{command => reshape_method_source, source => Source, replaced => Replaced},
+    Request =
+        case SourceFile of
+            undefined -> Request0;
+            _ -> Request0#{source_path => SourceFile}
+        end,
+    port_roundtrip(
+        Port, Request, reshape, ?REINDENT_TIMEOUT_MS, fun handle_reindent_response/1, port
+    );
+reshape_method_source(_Port, _Source, _Replaced, _SourceFile) ->
+    {error, bad_argument, <<"reshape_method_source: source and replaced must be binary">>}.
 
 -doc """
 The complete method definition for `Source' patching `Selector' (BT-4911).
@@ -1789,48 +1922,41 @@ Looks for the binary in the cargo target directory first (development),
 then falls back to PATH.
 """.
 find_compiler_binary() ->
-    %% 1. Check explicit env var (set by CLI for installed mode)
-    case os:getenv("BEAMTALK_COMPILER_PORT_BIN") of
-        false ->
-            find_compiler_binary_dev();
-        "" ->
-            find_compiler_binary_dev();
-        EnvPath ->
-            case filelib:is_regular(EnvPath) of
-                true -> EnvPath;
-                false -> find_compiler_binary_dev()
-            end
+    case find_binary("BEAMTALK_COMPILER_PORT_BIN", "beamtalk-compiler-port") of
+        {ok, Path} -> Path;
+        error -> error({compiler_not_found, "beamtalk-compiler-port binary not found"})
     end.
 
-find_compiler_binary_dev() ->
-    %% Try cargo target directory (development mode)
-    ProjectRoot = find_project_root(),
+-doc """
+The `beamtalk` command of this toolchain, found as the compiler binary is: the
+command that started the workspace names itself in `BEAMTALK_CLI_BIN`.
+""".
+-spec cli_binary() -> {ok, file:filename()} | error.
+cli_binary() ->
+    find_binary("BEAMTALK_CLI_BIN", "beamtalk").
 
-    %% On Windows, executables have .exe extension
+-spec find_binary(string(), string()) -> {ok, file:filename()} | error.
+find_binary(EnvVar, Name) ->
+    %% The environment (set by the CLI for installed mode), then the cargo target
+    %% directory (development mode), then PATH.
     ExeName =
         case os:type() of
-            {win32, _} -> "beamtalk-compiler-port.exe";
-            _ -> "beamtalk-compiler-port"
+            {win32, _} -> Name ++ ".exe";
+            _ -> Name
         end,
-
-    DevPath = filename:join([ProjectRoot, "target", "debug", ExeName]),
-    case filelib:is_regular(DevPath) of
-        true ->
-            DevPath;
+    Target = filename:join(find_project_root(), "target"),
+    Candidates = [
+        os:getenv(EnvVar, ""),
+        filename:join([Target, "debug", ExeName]),
+        filename:join([Target, "release", ExeName])
+    ],
+    case lists:search(fun filelib:is_regular/1, Candidates) of
+        {value, Path} ->
+            {ok, Path};
         false ->
-            %% Try release build
-            ReleasePath = filename:join([ProjectRoot, "target", "release", ExeName]),
-            case filelib:is_regular(ReleasePath) of
-                true ->
-                    ReleasePath;
-                false ->
-                    %% Fall back to PATH
-                    case os:find_executable("beamtalk-compiler-port") of
-                        false ->
-                            error({compiler_not_found, "beamtalk-compiler-port binary not found"});
-                        Path ->
-                            Path
-                    end
+            case os:find_executable(Name) of
+                false -> error;
+                Path -> {ok, Path}
             end
     end.
 

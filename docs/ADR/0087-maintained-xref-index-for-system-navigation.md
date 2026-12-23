@@ -167,7 +167,7 @@ beamtalk_xref_methods :: bag of
     }.
 
 %% Reverse index: selector -> sites that send it. Drives sendersOf:.
-beamtalk_xref_senders :: bag of
+beamtalk_xref_senders :: duplicate_bag of      %% BT-6922: the writer drops repeated rows
     { Selector :: atom(),
       Site :: #{
         owner          := atom(),
@@ -186,7 +186,7 @@ beamtalk_xref_senders :: bag of
     }.
 
 %% Reverse index: class -> sites that reference it. Drives referencesTo:.
-beamtalk_xref_references :: bag of
+beamtalk_xref_references :: duplicate_bag of   %% BT-6922: the writer drops repeated rows
     { ReferencedClass :: atom(),
       Site :: #{
         owner          := atom(),

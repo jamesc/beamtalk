@@ -204,6 +204,55 @@ register_and_read_test_() ->
         end)
     ]}.
 
+%% BT-6922: `senders` and `references` are `duplicate_bag`s, which keep equal rows, so the
+%% writer drops a site that a method's xref lists twice (`x foo + x foo` on one line).
+repeated_sites_are_one_row_test_() ->
+    {foreach, fun setup/0, fun cleanup/1, [
+        ?_test(begin
+            ?assertEqual(duplicate_bag, ets:info(beamtalk_xref_senders, type)),
+            ?assertEqual(duplicate_bag, ets:info(beamtalk_xref_references, type)),
+            assert_repeats_answered_once(1),
+            %% A second registration leaves the older rows until its sweep has run.
+            assert_repeats_answered_once(2)
+        end)
+    ]}.
+
+assert_repeats_answered_once(Gen) ->
+    Entry = #{
+        class_side => false,
+        selector => 'twice',
+        line => 1,
+        sends => [
+            #{selector => 'foo', line => 3, recv_kind => other},
+            #{selector => 'bar', line => 3, recv_kind => other},
+            #{selector => 'foo', line => 3, recv_kind => other},
+            %% Not repeats: another line, and another receiver on the first line.
+            #{selector => 'foo', line => 2, recv_kind => other},
+            #{selector => 'foo', line => 3, recv_kind => self_recv}
+        ],
+        references => [
+            #{class => 'Integer', line => 3},
+            #{class => 'Integer', line => 3},
+            #{class => 'Integer', line => 2}
+        ]
+    },
+    %% The same method listed twice adds no site either.
+    ok = beamtalk_xref:register_class('Repeats', [Entry, Entry]),
+    Sites = beamtalk_xref:senders_of('foo'),
+    %% Source order, as before.
+    ?assertEqual(
+        [{3, other}, {2, other}, {3, self_recv}],
+        [{Line, Recv} || #{line := Line, recv_kind := Recv} <- Sites]
+    ),
+    ?assertEqual([Gen], lists:usort([G || #{gen := G} <- Sites])),
+    ?assertEqual(4, length(beamtalk_xref:allSends())),
+    ?assertEqual([3, 2], [Line || #{line := Line} <- beamtalk_xref:references_to('Integer')]),
+    ?assertEqual(1, length(beamtalk_xref:implementors_of('twice'))),
+    %% After the sweep the tables hold this generation's rows and no others.
+    ok = beamtalk_test_wait:sync(beamtalk_xref),
+    ?assertEqual(4, ets:info(beamtalk_xref_senders, size)),
+    ?assertEqual(2, ets:info(beamtalk_xref_references, size)).
+
 %% BT-6701: a first registration has no older rows, so it must not queue the sweep, which
 %% scans the whole index and holds up the next call; loading N classes was quadratic.
 %% A re-registration leaves the previous generation's rows, so it still sweeps them.

@@ -2113,7 +2113,9 @@ bt3832_compiled_method_records_track_class_state_test() ->
         ok = beamtalk_test_class_row:install_instance_fun(
             SuperPid, bt3832Patched, fun(_Self) -> 1 end, <<"p">>
         ),
-        ok = gen_server:call(SuperPid, {set_method_doc, bt3832Patched, <<"Patched doc.">>}),
+        ok = beamtalk_class_registrar:set_method_doc(
+            SuperName, bt3832Patched, <<"Patched doc.">>
+        ),
         Patched = beamtalk_method_resolver:resolve(SubPid, bt3832Patched),
         ?assertMatch(
             #{
@@ -2181,15 +2183,12 @@ bt3832_class_flags_follow_update_class_test() ->
     try
         ?assertNot(beamtalk_object_class:is_sealed(Pid)),
         ?assertEqual(1, beamtalk_object_class:shape_version(Pid)),
-        {ok, _} = gen_server:call(
-            Pid,
-            {update_class, #{
-                superclass => none,
-                module => bt3832_no_module,
-                is_sealed => true,
-                shape_version => 2
-            }}
-        ),
+        {ok, _} = beamtalk_object_class:update_class(Name, #{
+            superclass => none,
+            module => bt3832_no_module,
+            is_sealed => true,
+            shape_version => 2
+        }),
         ?assert(beamtalk_object_class:is_sealed(Pid)),
         ?assertEqual(2, beamtalk_object_class:shape_version(Pid))
     after
@@ -2558,166 +2557,62 @@ bt4646_removal_does_not_evict_caller_from_enumeration_test() ->
     beamtalk_class_registry:forget_class_pids(Helper, 'BT4646Caller'),
     beamtalk_test_class_row:delete('BT4646Caller').
 
-%% BT-4794: a class rebuilt under the same name between the removal's re-check
-%% and its deletes must stay registered. The rebuild is injected right after the
-%% removal reads the dead owner from the metadata row (the last step before the
-%% deletes), so it lands exactly in the window.
-bt4794_rebuild_during_removal_stays_registered_test() ->
-    bt4794_rebuild_at(beamtalk_class_metadata, lookup_owner, after_call).
+%% BT-4794, BT-4808: a class rebuilt under the same name while the dead one is being removed
+%% stays registered, with its own funs, method records, flags and subclass edge. The removal
+%% is held after it has claimed the row and before it drops the first thing that hangs off
+%% it; the rebuild waits for it.
+bt4794_rebuild_during_removal_keeps_the_new_class_test() ->
+    bt4794_rebuild_during_removal('BT4794Rebuilt', 'Object').
 
-%% The rebuild lands before the removal reads the owner: the name is registered
-%% before `init/1` writes the row, so the live pid is what the read returns.
-bt4794_rebuild_before_owner_read_stays_registered_test() ->
-    bt4794_rebuild_at(beamtalk_class_metadata, lookup_owner, before_call).
+%% Rebuilt under another superclass: the old edge goes, the new one stays.
+bt4794_rebuild_during_removal_under_another_superclass_test() ->
+    bt4794_rebuild_during_removal('BT4794RebuiltValue', 'Value').
 
-%% The rebuild lands after the claim was won, before any dependent is dropped
-%% (the flag step is the first one).
-bt4794_rebuild_after_claim_stays_registered_test() ->
-    bt4794_rebuild_at(beamtalk_class_shadow_flags, clear_if_owner, before_call).
-
-%% The rebuild uses another superclass: the claimed row's old subclass edge
-%% must not outlive the superseded teardown.
-bt4794_rebuild_after_claim_other_superclass_drops_old_edge_test() ->
-    bt4794_rebuild_at(beamtalk_class_shadow_flags, clear_if_owner, before_call, 'Value'),
-    ?assertNot(
-        lists:member(
-            'BT4794Rebuilt_clear_if_owner_before_call_Value',
-            beamtalk_class_metadata:match_subclasses('Object')
-        )
-    ).
-
-bt4794_rebuild_at(Mod, Fun, When) ->
-    bt4794_rebuild_at(Mod, Fun, When, 'Object').
-
-bt4794_rebuild_at(Mod, Fun, When, Super) ->
-    Name = list_to_atom(
-        "BT4794Rebuilt_" ++ atom_to_list(Fun) ++ "_" ++ atom_to_list(When) ++
-            case Super of
-                'Object' -> "";
-                _ -> "_" ++ atom_to_list(Super)
-            end
-    ),
-    bt4646_with_announce_spy(Name, fun() ->
-        OldPid = bt4646_builder_class(Name),
-        %% Keep the eager monitor out of the race so this process does the removal.
-        ok = beamtalk_class_monitor:unwatch(Name),
-        MRef = monitor(process, OldPid),
-        exit(OldPid, kill),
-        bt4646_await_down(OldPid, MRef),
-        Test = self(),
-        Rebuild = fun() ->
-            NewPid = bt4646_builder_class(Name, Super),
-            ok = beamtalk_class_monitor:unwatch(Name),
-            Test ! {bt4794_rebuilt, NewPid}
+bt4794_rebuild_during_removal(Name, Super) ->
+    Registrar = beamtalk_test_boot:ensure_server(beamtalk_class_registrar),
+    OldPid = bt4808_builder_class(Name, 'Object'),
+    ?assert(beamtalk_class_shadow_flags:is_set(runtime_fun, Name)),
+    %% Keep the eager monitor out of the race so this test does the removal.
+    ok = beamtalk_class_monitor:unwatch(Name),
+    MRef = monitor(process, OldPid),
+    exit(OldPid, kill),
+    bt4646_await_down(OldPid, MRef),
+    Test = self(),
+    Mod = beamtalk_class_shadow_flags,
+    ok = meck:new(Mod, [passthrough, no_link]),
+    ok = meck:expect(Mod, clear_if_owner, fun(Kind, N, Owner) ->
+        case {Kind, N, Owner} of
+            {runtime_fun, Name, OldPid} ->
+                Test ! {bt4794_held, self()},
+                ?awaitMessage(bt4794_go);
+            _ ->
+                ok
         end,
-        ok = meck:new(Mod, [passthrough, no_link]),
-        Hook = fun(Args) ->
-            Fire =
-                self() =:= Test andalso hd(Args) =/= undefined andalso
-                    (Mod =/= beamtalk_class_shadow_flags orelse
-                        (hd(Args) =:= runtime_fun andalso hd(tl(Args)) =:= Name)) andalso
-                    (Mod =/= beamtalk_class_metadata orelse Args =:= [Name]) andalso
-                    (get({bt4794_fired, Name}) =:= undefined),
-            case Fire andalso When =:= before_call of
-                true ->
-                    put({bt4794_fired, Name}, true),
-                    Rebuild();
-                false ->
-                    ok
-            end,
-            Result = meck:passthrough(Args),
-            case Fire andalso When =:= after_call of
-                true ->
-                    put({bt4794_fired, Name}, true),
-                    Rebuild();
-                false ->
-                    ok
-            end,
-            Result
-        end,
-        case Mod of
-            beamtalk_class_metadata ->
-                ok = meck:expect(Mod, Fun, fun(N) -> Hook([N]) end);
-            beamtalk_class_shadow_flags ->
-                ok = meck:expect(Mod, Fun, fun(T, N, O) -> Hook([T, N, O]) end)
-        end,
-        try
-            Result = beamtalk_class_registry:restart_class(Name),
-            NewPid =
-                begin
-                    ?awaitMessage({bt4794_rebuilt, P}, 0),
-                    P
-                end,
-            ?assertEqual({ok, NewPid}, Result),
-            ?assertEqual(NewPid, beamtalk_class_registry:whereis_class(Name)),
-            ?assertMatch({ok, _}, beamtalk_class_metadata:lookup_module(Name)),
-            ?assertEqual({ok, NewPid}, beamtalk_class_metadata:lookup_owner(Name)),
-            ?assertEqual({ok, Name}, beamtalk_class_registry:class_name_for_pid(NewPid)),
-            ?assert(sets:is_element(Name, beamtalk_class_registry:loaded_class_names())),
-            ?assertEqual(0, bt4646_count_removed(Name, 0)),
-            ok = gen_server:stop(NewPid)
-        after
-            meck:unload(Mod)
-        end
-    end).
-
-%%% BT-4808: the dependents of the claimed row carry the owner pid, so a class
-%%% rebuilt under the same name inside a cleanup step keeps its funs, method
-%%% records, flags and subclass edge.
-
-%% The rebuild is injected at the first dependent step of the teardown (the
-%% flag step runs first), i.e. after the row claim and before every delete of
-%% a fun, method record, flag and edge: each of those deletes then runs against
-%% the rebuilt class's entries and must leave them.
-bt4808_rebuild_inside_cleanup_keeps_dependents_test() ->
-    bt4808_rebuild_inside_cleanup('BT4808Inside', 'Object').
-
-%% Same, rebuilt under another superclass: the old edge goes, the new stays.
-bt4808_rebuild_inside_cleanup_other_superclass_test() ->
-    bt4808_rebuild_inside_cleanup('BT4808InsideValue', 'Value').
-
-bt4808_rebuild_inside_cleanup(Name, Super) ->
-    bt4646_with_announce_spy(Name, fun() ->
-        OldPid = bt4808_builder_class(Name, 'Object'),
-        ?assert(beamtalk_class_shadow_flags:is_set(runtime_fun, Name)),
-        ok = beamtalk_class_monitor:unwatch(Name),
-        MRef = monitor(process, OldPid),
-        exit(OldPid, kill),
-        bt4646_await_down(OldPid, MRef),
-        Test = self(),
-        Mod = beamtalk_class_shadow_flags,
-        ok = meck:new(Mod, [passthrough, no_link]),
-        ok = meck:expect(Mod, clear_if_owner, fun(Kind, N, Owner) ->
-            case self() =:= Test andalso Kind =:= runtime_fun andalso N =:= Name of
-                true ->
-                    case get({bt4808_fired, Name}) of
-                        undefined ->
-                            put({bt4808_fired, Name}, true),
-                            NewPid = bt4808_builder_class(Name, Super),
-                            ok = beamtalk_class_monitor:unwatch(Name),
-                            Test ! {bt4808_rebuilt, NewPid};
-                        _ ->
-                            ok
-                    end;
-                false ->
-                    ok
-            end,
-            meck:passthrough([Kind, N, Owner])
+        meck:passthrough([Kind, N, Owner])
+    end),
+    try
+        _Remover = spawn_link(fun() ->
+            Test ! {bt4794_removed, beamtalk_class_registry:restart_class(Name)}
         end),
-        try
-            Result = beamtalk_class_registry:restart_class(Name),
-            NewPid =
-                begin
-                    ?awaitMessage({bt4808_rebuilt, P}, 0),
-                    P
-                end,
-            ?assertEqual({ok, NewPid}, Result),
-            bt4808_assert_dependents_intact(Name, Super, NewPid),
-            ok = gen_server:stop(NewPid)
-        after
-            meck:unload(Mod)
-        end
-    end).
+        ?awaitMessage({bt4794_held, Held}),
+        Definer = spawn_link(fun() ->
+            Test ! {bt4794_rebuilt, bt4808_builder_class(Name, Super)}
+        end),
+        ok = beamtalk_test_wait:until(fun() -> beamtalk_test_class_row:awaits_registrar(Definer) end),
+        Held ! bt4794_go,
+        ?awaitMessage({bt4794_removed, Removed}),
+        ?assertEqual({error, {module_less_class_removed, Name}}, Removed),
+        ?awaitMessage({bt4794_rebuilt, NewPid}),
+        ok = beamtalk_class_monitor:unwatch(Name),
+        ?assertEqual(NewPid, beamtalk_class_registry:whereis_class(Name)),
+        ?assertEqual({ok, Name}, beamtalk_class_registry:class_name_for_pid(NewPid)),
+        ?assert(sets:is_element(Name, beamtalk_class_registry:loaded_class_names())),
+        bt4808_assert_dependents_intact(Name, Super, NewPid),
+        ok = gen_server:stop(NewPid)
+    after
+        meck:unload(Mod),
+        beamtalk_test_boot:stop_server(Registrar)
+    end.
 
 bt4808_assert_dependents_intact(Name, Super, NewPid) ->
     ?assertEqual({ok, NewPid}, beamtalk_class_metadata:lookup_owner(Name)),
@@ -2834,12 +2729,9 @@ bt4808_delete_if_owner_without_row_drops_own_dependents_test() ->
     ?assertNot(lists:member(Name, beamtalk_class_metadata:match_subclasses('Object'))),
     gen_server:stop(Pid).
 
-%% `call_rename_class` copies the process-bound selector list (and the rest)
-%% from the old name. A class defined under the old name between the unregister and
-%% the copy must not supply them. The interloper's define starts while the renaming
-%% class is parked at `publish_class` (just after the old name is released); since
-%% BT-6520 its first start waits for the rename before it publishes anything, so the
-%% facts come from the renaming class itself and the interloper's own fact stays its own.
+%% A rename copies the process-bound selector list (and the rest) from the old name. A class
+%% defined under the old name while the rename runs must not supply them. The rename is held
+%% at `publish_class`, just after it released the old name; the define waits for it.
 bt4808_rename_copies_its_own_facts_not_a_same_name_class_test() ->
     Old = 'BT4808RenameOld',
     New = 'BT4808RenameNew',
@@ -2849,7 +2741,7 @@ bt4808_rename_copies_its_own_facts_not_a_same_name_class_test() ->
     Test = self(),
     ok = meck:new(beamtalk_class_publish, [passthrough, no_link]),
     ok = meck:expect(beamtalk_class_publish, publish_class, fun(Mode, View, Meta, Explicit, Xref) ->
-        case maps:get(name, View) =:= New andalso self() =:= Pid of
+        case maps:get(name, View) =:= New of
             true ->
                 Test ! {bt4808_parked, self()},
                 ?awaitMessage(bt4808_go);
@@ -2867,11 +2759,11 @@ bt4808_rename_copies_its_own_facts_not_a_same_name_class_test() ->
                 ?awaitMessage({bt4808_parked, P}),
                 P
             end,
-        %% The old name is free now: a define of it waits for the rename (BT-6520).
+        %% The old name is free now: a define of it waits for the rename.
         Definer = spawn_link(fun() ->
             Test ! {bt4808_defined, bt4808_builder_class(Old, 'Object')}
         end),
-        ok = beamtalk_test_wait:until(fun() -> beamtalk_test_class_row:awaits_rename(Old) end),
+        ok = beamtalk_test_wait:until(fun() -> beamtalk_test_class_row:awaits_registrar(Definer) end),
         ?assert(is_process_alive(Definer)),
         Parked ! bt4808_go,
         ?awaitMessage({bt4808_renamed, Result}),
@@ -2890,113 +2782,28 @@ bt4808_rename_copies_its_own_facts_not_a_same_name_class_test() ->
         meck:unload(beamtalk_class_publish)
     end.
 
-%% BT-6486: two renames in flight. `Old -> New` is parked at `publish_class`, just after
-%% it released `Old`. A second class `Other` is renamed to the free `Old` meanwhile, which
-%% writes the record `Other -> Old`. The first rename must not move that record on to `New`:
-%% it moves only the records that led to `Old` when it started (`Earlier -> Old`), and only
-%% while they still do: a class that registers `Earlier` meanwhile ends that record, and the
-%% rename must not write it back.
-bt6486_two_renames_move_only_their_own_records_test() ->
+%% BT-6486: a rename moves on the records that lead to the old name, and only those: a record
+%% written for a class that takes the old name afterwards stays, and a class that registers a
+%% renamed name ends the record that leaves it, for good.
+bt6486_a_rename_moves_only_the_records_that_led_to_it_test() ->
     Old = 'BT6486RenameOld',
     New = 'BT6486RenameNew',
     Other = 'BT6486RenameOther',
     Earlier = 'BT6486RenameEarlier',
-    Pid = bt4808_builder_class(Old, 'Object'),
+    Pid = bt4808_builder_class(Earlier, 'Object'),
     OtherPid = bt4808_builder_class(Other, 'Object'),
-    ok = beamtalk_class_monitor:unwatch(Old),
-    ok = beamtalk_class_monitor:unwatch(Other),
-    ok = beamtalk_class_registry:record_rename(Earlier, Old),
-    Test = self(),
-    ok = meck:new(beamtalk_class_publish, [passthrough, no_link]),
-    ok = meck:expect(beamtalk_class_publish, publish_class, fun(Mode, View, Meta, Explicit, Xref) ->
-        case maps:get(name, View) =:= New andalso self() =:= Pid of
-            true ->
-                Test ! {bt6486_parked, self()},
-                ?awaitMessage(bt6486_go);
-            false ->
-                ok
-        end,
-        meck:passthrough([Mode, View, Meta, Explicit, Xref])
-    end),
-    try
-        Renamer = spawn_link(fun() ->
-            Test ! {bt6486_renamed, beamtalk_object_class:rename(Old, New)}
-        end),
-        Parked =
-            begin
-                ?awaitMessage({bt6486_parked, P}),
-                P
-            end,
-        %% `Old` is free: the second rename takes it, and writes its record.
-        ?assertEqual({ok, OtherPid}, beamtalk_object_class:rename(Other, Old)),
-        ?assertEqual({ok, Old}, beamtalk_class_registry:current_name(Other)),
-        %% A class registers `Earlier`, which ends the record `Earlier -> Old`.
-        EarlierPid = bt4808_builder_class(Earlier, 'Object'),
-        ok = beamtalk_class_monitor:unwatch(Earlier),
-        Parked ! bt6486_go,
-        ?awaitMessage({bt6486_renamed, Result}),
-        ?assertEqual({ok, Pid}, Result),
-        %% The record of the second rename still leads to the class that holds `Old`.
-        ?assertEqual({ok, Old}, beamtalk_class_registry:current_name(Other)),
-        %% The record the first rename started with stays dropped: it does not come back
-        %% once the class that took `Earlier` is removed.
-        ?assertEqual({ok, Earlier}, beamtalk_class_registry:current_name(Earlier)),
-        ok = gen_server:stop(EarlierPid),
-        ?assertEqual(not_found, beamtalk_class_registry:current_name(Earlier)),
-        _ = Renamer,
-        ok = gen_server:stop(OtherPid),
-        ok = gen_server:stop(Pid)
-    after
-        meck:unload(beamtalk_class_publish)
-    end.
-
-%% BT-6486: a rename moves the record it saw, not one written again for the same name. The
-%% rename `Old -> New` is parked after it released `Old` and took the record `Earlier -> Old`.
-%% A class registers `Earlier` (which ends that record), then is renamed to the free `Old`
-%% (which writes `Earlier -> Old` again). The parked rename must leave the new record alone.
-bt6486_a_rewritten_record_is_not_moved_test() ->
-    Old = 'BT6486AbaOld',
-    New = 'BT6486AbaNew',
-    Earlier = 'BT6486AbaEarlier',
-    Pid = bt4808_builder_class(Old, 'Object'),
-    ok = beamtalk_class_monitor:unwatch(Old),
-    ok = beamtalk_class_registry:record_rename(Earlier, Old),
-    Test = self(),
-    ok = meck:new(beamtalk_class_publish, [passthrough, no_link]),
-    ok = meck:expect(beamtalk_class_publish, publish_class, fun(Mode, View, Meta, Explicit, Xref) ->
-        case maps:get(name, View) =:= New andalso self() =:= Pid of
-            true ->
-                Test ! {bt6486_aba_parked, self()},
-                ?awaitMessage(bt6486_aba_go);
-            false ->
-                ok
-        end,
-        meck:passthrough([Mode, View, Meta, Explicit, Xref])
-    end),
-    try
-        Renamer = spawn_link(fun() ->
-            Test ! {bt6486_aba_renamed, beamtalk_object_class:rename(Old, New)}
-        end),
-        Parked =
-            begin
-                ?awaitMessage({bt6486_aba_parked, P}),
-                P
-            end,
-        EarlierPid = bt4808_builder_class(Earlier, 'Object'),
-        ok = beamtalk_class_monitor:unwatch(Earlier),
-        ?assertEqual({ok, EarlierPid}, beamtalk_object_class:rename(Earlier, Old)),
-        ?assertEqual({ok, Old}, beamtalk_class_registry:current_name(Earlier)),
-        Parked ! bt6486_aba_go,
-        ?awaitMessage({bt6486_aba_renamed, Result}),
-        ?assertEqual({ok, Pid}, Result),
-        %% `Earlier` still leads to the class that holds `Old`, not to the one moved to `New`.
-        ?assertEqual({ok, Old}, beamtalk_class_registry:current_name(Earlier)),
-        _ = Renamer,
-        ok = gen_server:stop(EarlierPid),
-        ok = gen_server:stop(Pid)
-    after
-        meck:unload(beamtalk_class_publish)
-    end.
+    {ok, Pid} = beamtalk_object_class:rename(Earlier, Old),
+    ?assertEqual({ok, Pid}, beamtalk_object_class:rename(Old, New)),
+    ?assertEqual({ok, New}, beamtalk_class_registry:current_name(Earlier)),
+    ?assertEqual({ok, OtherPid}, beamtalk_object_class:rename(Other, Old)),
+    ?assertEqual({ok, Old}, beamtalk_class_registry:current_name(Other)),
+    ?assertEqual({ok, New}, beamtalk_class_registry:current_name(Earlier)),
+    EarlierPid = bt4808_builder_class(Earlier, 'Object'),
+    ?assertEqual({ok, Earlier}, beamtalk_class_registry:current_name(Earlier)),
+    ok = gen_server:stop(EarlierPid),
+    ?assertEqual(not_found, beamtalk_class_registry:current_name(Earlier)),
+    ok = gen_server:stop(OtherPid),
+    ok = gen_server:stop(Pid).
 
 %% BT-6492: an `update_class/2` of the class a rename is moving. The rename `Old -> New` is
 %% parked at `publish_class`, after it released `Old` and before it holds `New`: the class
@@ -3012,7 +2819,7 @@ bt6492_update_class_waits_for_rename_test() ->
     Test = self(),
     ok = meck:new(beamtalk_class_publish, [passthrough, no_link]),
     ok = meck:expect(beamtalk_class_publish, publish_class, fun(Mode, View, Meta, Explicit, Xref) ->
-        case maps:get(name, View) =:= New andalso self() =:= Pid of
+        case maps:get(name, View) =:= New of
             true ->
                 Test ! {bt6492_parked, self()},
                 ?awaitMessage(bt6492_go);
@@ -3057,7 +2864,7 @@ bt6501_readers_wait_for_rename_test() ->
     Test = self(),
     ok = meck:new(beamtalk_class_publish, [passthrough, no_link]),
     ok = meck:expect(beamtalk_class_publish, publish_class, fun(Mode, View, Meta, Explicit, Xref) ->
-        case maps:get(name, View) =:= New andalso self() =:= Pid of
+        case maps:get(name, View) =:= New of
             true ->
                 Test ! {bt6501_parked, self()},
                 ?awaitMessage(bt6501_go);
@@ -3122,7 +2929,7 @@ bt6501_row_reads_do_not_wait_for_rename_test() ->
     Test = self(),
     ok = meck:new(beamtalk_class_publish, [passthrough, no_link]),
     ok = meck:expect(beamtalk_class_publish, publish_class, fun(Mode, View, Meta, Explicit, Xref) ->
-        case maps:get(name, View) =:= New andalso self() =:= Pid of
+        case maps:get(name, View) =:= New of
             true ->
                 Test ! {bt6501_row_parked, self()},
                 ?awaitMessage(bt6501_row_go);
@@ -3196,7 +3003,7 @@ bt6501_reflection_readers_do_not_wait_for_rename_test() ->
     Test = self(),
     ok = meck:new(beamtalk_class_publish, [passthrough, no_link]),
     ok = meck:expect(beamtalk_class_publish, publish_class, fun(Mode, View, Meta, Explicit, Xref) ->
-        case maps:get(name, View) =:= New andalso self() =:= Pid of
+        case maps:get(name, View) =:= New of
             true ->
                 Test ! {bt6501_reflect_parked, self()},
                 ?awaitMessage(bt6501_reflect_go);
@@ -3386,20 +3193,44 @@ bt6544_class(Name, Super, Methods) ->
     ok = beamtalk_class_monitor:unwatch(Name),
     Pid.
 
-%% BT-6544 (review on #6808): a subclass of `Old` whose row lands while the rename is moving
-%% the class (after the rename read `Old`'s subclasses, before it dropped `Old`'s row) is
-%% re-pointed too. The row is published while the renaming class is parked at `publish_class`,
-%% by a start that names its superclass directly (`start_or_update/2`): a ClassBuilder define
-%% would wait for the rename instead (BT-6558, below).
-bt6544_subclass_defined_inside_the_rename_is_reparented_test() ->
-    Old = 'BT6544InsideOld',
-    New = 'BT6544InsideNew',
-    Sub = 'BT6544InsideSub',
+%% BT-6544, BT-6558, BT-6561: a subclass that is defined while its superclass is being renamed,
+%% and names the superclass as it was, is the renamed class's subclass, and stays it when an
+%% unrelated class takes the old name. The rename is held at `publish_class`. The definition
+%% goes through a module's load (`register/2`) and through the class builder.
+subclass_defined_inside_a_rename_of_its_superclass_test_() ->
+    [
+        {"register/2",
+            ?_test(
+                subclass_defined_inside_a_rename('BT6544Inside', fun(Sub, Old) ->
+                    beamtalk_class_registrar:register(Sub, #{
+                        superclass => Old, instance_methods => #{}, class_methods => #{}
+                    })
+                end)
+            )},
+        {"ClassBuilder",
+            ?_test(
+                subclass_defined_inside_a_rename('BT6558Inside', fun(Sub, Old) ->
+                    beamtalk_class_builder:register(#{
+                        className => Sub,
+                        superclassRef => Old,
+                        fieldSpecs => #{},
+                        methodSpecs => #{}
+                    })
+                end)
+            )}
+    ].
+
+subclass_defined_inside_a_rename(Prefix, Define) ->
+    [Old, New, Sub] = [
+        list_to_atom(atom_to_list(Prefix) ++ Suffix)
+     || Suffix <- ["Old", "New", "Sub"]
+    ],
+    Registrar = beamtalk_test_boot:ensure_server(beamtalk_class_registrar),
     Pid = bt6544_class(Old, 'Object', #{ping => fun(_Self) -> pong end}),
     Test = self(),
     ok = meck:new(beamtalk_class_publish, [passthrough, no_link]),
     ok = meck:expect(beamtalk_class_publish, publish_class, fun(Mode, View, Meta, Explicit, Xref) ->
-        case maps:get(name, View) =:= New andalso self() =:= Pid of
+        case maps:get(name, View) =:= New of
             true ->
                 Test ! {bt6544_parked, self()},
                 ?awaitMessage(bt6544_go);
@@ -3413,91 +3244,21 @@ bt6544_subclass_defined_inside_the_rename_is_reparented_test() ->
             _Renamer = spawn_link(fun() ->
                 Test ! {bt6544_renamed, beamtalk_object_class:rename(Old, New)}
             end),
-            Parked =
-                begin
-                    ?awaitMessage({bt6544_parked, P}),
-                    P
-                end,
-            {ok, Defined} = beamtalk_class_builder:start_or_update(Sub, #{
-                superclass => Old, instance_methods => #{}, class_methods => #{}
-            }),
-            ok = beamtalk_class_monitor:unwatch(Sub),
+            ?awaitMessage({bt6544_parked, Parked}),
+            Definer = spawn_link(fun() -> Test ! {bt6544_defined, Define(Sub, Old)} end),
+            ok = beamtalk_test_wait:until(fun() ->
+                beamtalk_test_class_row:awaits_registrar(Definer) orelse
+                    bt6558_waits_for_rename(Old, Definer)
+            end),
             Parked ! bt6544_go,
-            ?awaitMessage({bt6544_renamed, Result}),
-            ?assertEqual({ok, Pid}, Result),
+            ?awaitMessage({bt6544_renamed, Renamed}),
+            ?assertEqual({ok, Pid}, Renamed),
+            ?awaitMessage({bt6544_defined, {ok, Defined}}),
             Defined
         after
             meck:unload(beamtalk_class_publish)
         end,
-    try
-        ok = beamtalk_test_wait:sync(SubPid),
-        ?assertEqual({ok, New}, beamtalk_class_metadata:lookup_superclass(Sub)),
-        ?assertEqual([Sub], beamtalk_class_registry:direct_subclasses(New)),
-        ?assertEqual([], beamtalk_class_registry:direct_subclasses(Old)),
-        ?assertEqual(New, beamtalk_object_class:superclass(SubPid)),
-        ?assertMatch({reply, pong, _}, beamtalk_dispatch:lookup(ping, [], bt6544_self, #{}, Sub))
-    after
-        lists:foreach(fun beamtalk_test_proc:stop/1, [SubPid, Pid])
-    end.
-
-%% BT-6558: a ClassBuilder define whose `superclassRef:` names a class being renamed waits for
-%% the rename, then names the renamed class. The rename is parked after its second re-point
-%% pass (at the class monitor's `unwatch/1` of the old name), and `Sub` is defined meanwhile.
-%% Before the fix the define did not wait: `Sub`'s row landed after both passes naming `Old`,
-%% and the unrelated `Old` defined next became its superclass.
-bt6558_subclass_define_waits_for_superclass_rename_test() ->
-    Old = 'BT6558Old',
-    New = 'BT6558New',
-    Sub = 'BT6558Sub',
-    Pid = bt6544_class(Old, 'Object', #{ping => fun(_Self) -> pong end}),
-    Test = self(),
-    ok = meck:new(beamtalk_class_monitor, [passthrough, no_link]),
-    ok = meck:expect(beamtalk_class_monitor, unwatch, fun(Name) ->
-        case Name =:= Old andalso self() =:= Pid of
-            true ->
-                Test ! {bt6558_parked, self()},
-                ?awaitMessage(bt6558_go);
-            false ->
-                ok
-        end,
-        meck:passthrough([Name])
-    end),
-    SubPid =
-        try
-            _Renamer = spawn_link(fun() ->
-                Test ! {bt6558_renamed, beamtalk_object_class:rename(Old, New)}
-            end),
-            Parked =
-                begin
-                    ?awaitMessage({bt6558_parked, P}),
-                    P
-                end,
-            Definer = spawn_link(fun() ->
-                Test !
-                    {bt6558_defined,
-                        beamtalk_class_builder:register(#{
-                            className => Sub,
-                            superclassRef => Old,
-                            fieldSpecs => #{},
-                            methodSpecs => #{}
-                        })}
-            end),
-            %% The define is waiting for the rename (it registered with the rename's waiters),
-            %% or, before the fix, it has already answered.
-            beamtalk_test_wait:until(fun() ->
-                not is_process_alive(Definer) orelse bt6558_waits_for_rename(Old, Definer)
-            end),
-            Parked ! bt6558_go,
-            ?awaitMessage({bt6558_renamed, Renamed}),
-            ?assertEqual({ok, Pid}, Renamed),
-            ?awaitMessage({bt6558_defined, Defined}),
-            {ok, Defined1} = Defined,
-            Defined1
-        after
-            meck:unload(beamtalk_class_monitor)
-        end,
     ok = beamtalk_class_monitor:unwatch(Sub),
-    %% An unrelated class takes the old name after the rename.
     Unrelated = bt6544_class(Old, 'Object', #{}),
     try
         ?assertEqual({ok, New}, beamtalk_class_metadata:lookup_superclass(Sub)),
@@ -3505,9 +3266,10 @@ bt6558_subclass_define_waits_for_superclass_rename_test() ->
         ?assertEqual([Sub], beamtalk_class_registry:direct_subclasses(New)),
         ?assertEqual([], beamtalk_class_registry:direct_subclasses(Old)),
         %% `ping` is defined only on the renamed class.
-        ?assertMatch({reply, pong, _}, beamtalk_dispatch:lookup(ping, [], bt6558_self, #{}, Sub))
+        ?assertMatch({reply, pong, _}, beamtalk_dispatch:lookup(ping, [], bt6544_self, #{}, Sub))
     after
-        lists:foreach(fun beamtalk_test_proc:stop/1, [SubPid, Unrelated, Pid])
+        lists:foreach(fun beamtalk_test_proc:stop/1, [SubPid, Unrelated, Pid]),
+        beamtalk_test_boot:stop_server(Registrar)
     end.
 
 %% Whether `Waiter` waits for a rename of `Name` (`beamtalk_class_removal:await_mark/3`).

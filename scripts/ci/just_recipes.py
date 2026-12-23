@@ -382,6 +382,13 @@ BEAM_PATHS = ["runtime/_build", "runtime/apps/beamtalk_stdlib/ebin", "runtime/.r
 # Written into `bins`: the workspace path the build was made at. Tests find binaries through
 # paths baked in at compile time (`env!("CARGO_BIN_EXE_...")`), so a build only runs at that path.
 WORKSPACE_MARK = "target/debug/.beamtalk-build-workspace"
+# Written by `pack-rust-tests` and archived (.config/nextest.toml): the version the archive's
+# test binaries carry (BT-6937).
+ARCHIVE_VERSION_MARK = "target/debug/.beamtalk-archive-version"
+RUNTIME_APP = "runtime/_build/default/lib/beamtalk_workspace/ebin/beamtalk_workspace.app"
+# The run-only recipes whose archived test binaries talk to a workspace node, which refuses
+# a client of another version. (The run-archived suites all do.)
+NODE_RECIPES = {"run-test-rust", "run-test-rust-shard", "run-test-cli-slow"}
 
 
 # The shipped binaries, kept apart from target/debug (BT-4749). A `cargo build --all-targets`
@@ -394,10 +401,24 @@ def plain_dir():
     return ROOT / "target" / "plain" / "debug"
 
 
-def install_plain_bins():
+def cargo_target_dir():
+    """Where cargo builds: `CARGO_TARGET_DIR` (relative to the checkout), else `target`."""
+    return ROOT / (os.environ.get("CARGO_TARGET_DIR") or "target")
+
+
+def install_plain_bins(debug):
+    """Copy the plain binaries from the debug directory DEBUG to `plain_dir()`.
+
+    Each file is replaced, never written into: `just ci` runs `lint` (which reaches this
+    through `coverage-build`) beside the suites executing the old copy, and writing into a
+    running binary fails with ETXTBSY. A running process keeps the old file.
+    """
     plain_dir().mkdir(parents=True, exist_ok=True)
     for b in BUNDLE_BINS:
-        shutil.copy2(ROOT / "target" / "debug" / f"{b}{EXE}", plain_dir() / f"{b}{EXE}")
+        name = f"{b}{EXE}"
+        staged = plain_dir() / f".{name}.{os.getpid()}.tmp"
+        shutil.copy2(debug / name, staged)
+        os.replace(staged, plain_dir() / name)
 
 
 def beamtalk_exe():
@@ -412,7 +433,7 @@ def cmd_build_bins(_args):
     """`build-bins`: the shipped binaries, plain (no dev-dependency test features), and their copy."""
     rc = run(["cargo", "build", "--bins", "--quiet"])
     if rc == 0:
-        install_plain_bins()
+        install_plain_bins(cargo_target_dir() / "debug")
     return rc
 
 
@@ -461,6 +482,15 @@ def cmd_pack_rust_tests(args):
     archive = Path(args.archive)
     archive.parent.mkdir(parents=True, exist_ok=True)
     out(f"📦 Packing the nextest archive {archive}...")
+    # The rule rebar3 stamps the runtime's `.app` files with, so the two compare exactly.
+    rc, version = capture(["escript", "scripts/version.escript"], cwd=ROOT)
+    if rc != 0:
+        out(version)
+        return rc
+    # nextest reads it relative to cargo's target directory.
+    mark = cargo_target_dir() / Path(ARCHIVE_VERSION_MARK).relative_to("target")
+    mark.parent.mkdir(parents=True, exist_ok=True)
+    mark.write_text(version.strip(), encoding="utf-8")
     return run(["cargo", "nextest", "archive", "--lib", "--bins", "--tests", "--examples",
                 "--archive-file", str(archive)])
 
@@ -519,7 +549,7 @@ def cmd_unpack_build(args):
     shutil.rmtree(ROOT / "runtime/_build", ignore_errors=True)
     tar_unpack(d / BEAM_TAR)
     tar_unpack(d / BINS_TAR)
-    install_plain_bins()
+    install_plain_bins(ROOT / "target" / "debug")  # where the tar puts them
     out(f"✅ Unpacked bins and beam from {d}")
     return 0
 
@@ -563,6 +593,33 @@ def extracted(archive):
                "--target-dir-remap", str(Path(into) / "target"), "--workspace-remap", str(ROOT)]
 
 
+def target_remap(archive_args):
+    """The private target directory `extracted` unpacked the archive into."""
+    return Path(archive_args[archive_args.index("--target-dir-remap") + 1])
+
+
+def archive_matches_runtime(recipe, archive_args):
+    """True when the archived test binaries and the runtime build carry one version (BT-6937).
+
+    A run-only recipe builds nothing, so after a commit and a `just build` the runtime is new
+    and the archive old: the node would refuse the tests' own client, and `just build` cannot
+    fix that. Say so before running anything.
+    """
+    mark = target_remap(archive_args) / "debug" / Path(ARCHIVE_VERSION_MARK).name
+    packed = mark.read_text(encoding="utf-8").strip() if mark.is_file() else None
+    app = ROOT / RUNTIME_APP
+    vsn = re.search(r'\{vsn,\s*"([^"]*)"\}', app.read_text(encoding="utf-8")) if app.is_file() else None
+    built = vsn.group(1) if vsn else None
+    if packed is not None and packed == built:
+        return True
+    out(f"❌ {recipe}: the nextest archive (beamtalk {packed or 'unrecorded'}) and the runtime "
+        f"build (beamtalk {built or 'unrecorded'}) are not from the same commit.")
+    plain = recipe.removeprefix("run-") + (" N" if recipe == "run-test-rust-shard" else "")
+    out("   Run `just build` and `just pack-rust-tests`, then this recipe again "
+        f"(`just {plain}` does both).")
+    return False
+
+
 NEXTEST_RUN = ["--no-fail-fast", "--status-level", "fail", "--final-status-level", "fail"]
 
 
@@ -575,6 +632,8 @@ def cmd_run_rust(args):
         return 1
     out(f"{args.title}...")
     with extracted(args.archive) as archive_args:
+        if args.recipe in NODE_RECIPES and not archive_matches_runtime(args.recipe, archive_args):
+            return 1
         cmd = ["cargo", "nextest", "run", *archive_args, *NEXTEST_RUN, "-E", args.filterset]
         if args.partition:
             cmd += ["--partition", args.partition]
@@ -591,7 +650,7 @@ def keep_nextest_reports(archive_args):
     nextest writes them under the target directory it was given, which is the temporary one
     `extracted` removes; the "Slowest tests" step of CI reads `target/nextest/<profile>/junit.xml`.
     """
-    src = Path(archive_args[archive_args.index("--target-dir-remap") + 1]) / "nextest"
+    src = target_remap(archive_args) / "nextest"
     for report in sorted(src.glob("*/junit.xml")) if src.is_dir() else []:
         dest = ROOT / "target" / "nextest" / report.parent.name
         dest.mkdir(parents=True, exist_ok=True)
@@ -617,7 +676,7 @@ def archived_suites(archive_args):
     # `binaries-only` leaves binary-path where the archive was built; the binaries are in the
     # extraction (`--target-dir-remap`), which a full list used to resolve.
     built_target = Path(meta["target_directory"])
-    extracted_target = Path(archive_args[archive_args.index("--target-dir-remap") + 1])
+    extracted_target = target_remap(archive_args)
     packages = {p["id"]: p for p in meta["packages"]}
     suites = {}
     for bid, b in json.loads(proc.stdout).get("rust-binaries", {}).items():
@@ -682,6 +741,8 @@ def cmd_run_archived(args):
     if not (require_build(recipe) and require_archive(recipe, args.archive)):
         return 1
     with extracted(args.archive) as archive_args:
+        if not archive_matches_runtime(recipe, archive_args):
+            return 1
         suites = archived_suites(archive_args)
         ids = pick(suites)
         if not ids:

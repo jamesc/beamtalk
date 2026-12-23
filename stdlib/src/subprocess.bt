@@ -43,6 +43,13 @@
 ///   dir: "/path/to/project"
 /// ```
 ///
+/// ## Options of `spawnWith:`
+///
+/// `spawnWith:` takes a Dictionary with the Symbol keys `executable`
+/// (required), `args`, `env` or `cleanEnv`, and `dir`. Any other key is an
+/// `argument_error`, so a misspelt `cleanEnv` does not start the program with
+/// the whole environment.
+///
 /// ## A clean environment
 ///
 /// `env:` adds variables to the ones this node was started with, so the child

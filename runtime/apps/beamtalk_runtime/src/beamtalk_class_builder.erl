@@ -11,18 +11,16 @@ ClassBuilder runtime backing for ADR 0038 (ClassBuilder Protocol).
 This module implements the `register/1` function that is the Erlang backing
 for the `@intrinsic classBuilderRegister` intrinsic. It accepts a builder
 state map accumulated by the ClassBuilder gen_server, validates it, and
-delegates to `beamtalk_object_class:start/2` for first registration or
-`beamtalk_object_class:update_class/2` for hot reload.
+hands it to `beamtalk_class_registrar:register/2`.
 
 All class registration requires a `moduleName` key (or defaults to className)
 and uses compiled BEAM module dispatch.
 
 ## Hot Reload
 
-When a class is already registered (module on_load runs twice or during
-interactive redefinition), `start/2` returns `{error, {already_started, _}}`.
-`register/1` detects this and falls back to `update_class/2`, keeping the
-existing gen_server process but refreshing its metadata.
+When the class is already registered (its module is loaded again, or it is redefined
+interactively), the registrar keeps its process and replaces its metadata. Whether there is
+a class to redefine is decided inside the registrar's one request.
 
 ## Builder Lifecycle
 
@@ -34,7 +32,7 @@ timeout. The builder is single-use: create, configure, register, done.
 
 * ADR 0038: `docs/ADR/0038-subclass-classbuilder-protocol.md`
 * Pattern: `beamtalk_class_bt.erl`, `beamtalk_metaclass_bt.erl`
-* Existing registration: `beamtalk_object_class:start/2`, `update_class/2`
+* Registration: `beamtalk_class_registrar:register/2`
 """.
 
 -include("beamtalk.hrl").
@@ -53,7 +51,7 @@ timeout. The builder is single-use: create, configure, register, done.
 -export([is_keyword_selector/1, selector_arity/1, is_binary_selector_char/1]).
 
 -ifdef(TEST).
--export([builder_method_xref/1, start_or_update/2]).
+-export([builder_method_xref/1]).
 -endif.
 
 %%% ============================================================================
@@ -251,8 +249,7 @@ superclass_after_rename(Ref, _Deadline) ->
 %% queued and is not checked against the superclass either. It does take one
 %% bounded wait, in `register/1`: for an in-place rename of its superclass that is
 %% in flight (BT-6558, at most one second). That wait cannot deadlock, because the
-%% rename's handler (`beamtalk_object_class` `rename_class`) runs in the class
-%% process, takes no workspace edit and waits on no code load.
+%% rename runs in the registrar, which takes no workspace edit and waits on no code load.
 %% With no workspace running there is no queue and the registration just runs.
 %%
 %% The superclass is checked too (BT-5850): `renameTo:` and
@@ -320,22 +317,27 @@ superclass_gone_error(SuperclassName) ->
         <<"the superclass was renamed or removed while the class was being registered; nothing changed, try again">>
     ).
 
--doc "Attempt to start or update the class gen_server.".
+-doc """
+Register the class: one request to `beamtalk_class_registrar`, which starts it or, when it
+is running, redefines it.
+""".
 -spec do_register(atom(), map()) -> {ok, pid()} | {error, #beamtalk_error{}}.
 do_register(ClassName, ClassInfo) ->
-    case start_or_update(ClassName, ClassInfo) of
+    case beamtalk_class_registrar:register(ClassName, ClassInfo) of
         {ok, Pid} ->
+            ?LOG_DEBUG("Registered class via ClassBuilder", #{
+                class => ClassName, module => ?MODULE, domain => [beamtalk, runtime]
+            }),
             notify_class_loaded(ClassName),
             {ok, Pid};
-        {error, _Phase, #beamtalk_error{kind = abi_mismatch} = Refused} ->
+        {error, #beamtalk_error{kind = abi_mismatch} = Refused} ->
             %% ADR 0130 `module_abi` gate (registration or hot reload):
             %% already structured (it names the module and says to recompile);
             %% do not bury it in an internal_error.
             {error, Refused};
-        {error, Phase, Reason} ->
+        {error, Reason} ->
             ?LOG_WARNING("ClassBuilder register failed", #{
                 class => ClassName,
-                phase => Phase,
                 reason => Reason,
                 module => ?MODULE,
                 domain => [beamtalk, runtime]
@@ -343,143 +345,9 @@ do_register(ClassName, ClassInfo) ->
             Error1 = beamtalk_error:new(internal_error, 'ClassBuilder', register),
             Error = beamtalk_error:with_hint(
                 Error1,
-                beamtalk_error:format_text("~ts failed: ~tp", [
-                    Phase, Reason
-                ])
+                beamtalk_error:format_text("registration failed: ~tp", [Reason])
             ),
             {error, Error}
-    end.
-
--doc """
-Start the class gen_server, or update it in place when it already exists
-(hot reload). A failure is tagged with the step that failed.
-
-A reload that races a removal or a kill answers what one of the two orders of
-the calls would have answered, so the define wins (BT-6430, BT-6433):
-
-* `start/2` answers `already_started`, then `update_class/2` answers
-  `class_not_found` because a removal finished in between: `start/2` is retried
-  once.
-* `update_class/2` answers that a module-less class is gone
-  (`{class_unavailable, Name, {no_module_for_class | module_less_class_removed, Name}}`)
-  because the class was killed or removed in between: the same retry.
-* `update_class/2` answers `{class_unavailable, Name, {class_being_removed, Name}}`
-  because a removal of the class is in flight (BT-6444): the call waits for that
-  removal to finish (`beamtalk_class_removal:await/2`, woken by the removal, no polling,
-  at most `class_removal_wait_ms` of the `beamtalk_runtime` application, 5000 by
-  default), then retries `start/2` once, so the race looks like remove-then-define.
-  If the removal is still running at the deadline, the answer is
-  `{error, update_class, {class_unavailable, Name, {removal_stuck, Name}}}` and
-  nothing was changed.
-* `update_class/2` restarts a crashed class and that restart is killed
-  (`{class_unavailable, Name, killed}`): the same retry.
-* `start/2` answers `{error, killed}` because the class was killed during its
-  `init/1`: `start/2` is retried once, so the kill behaves as kill-then-define.
-
-Kill-then-define holds for readers too (BT-6484). A first start registers the
-class's name before its `init/1` runs, but readers by name
-(`beamtalk_class_registry:ensure_class/1`, `classCanUnderstandFromName/2`, `>>`, the
-held class-object readers) treat the class as missing until its `init/1` has returned and
-the start is acknowledged (`beamtalk_class_metadata:is_acknowledged/1`): by `start/2`
-once it has `{ok, Pid}`, or by the class process itself, whichever comes first. So no
-reader sees the start that the kill hit: the retry is the define's only visible
-effect, and a reader that overlaps the define answers as if it ran before it. A
-restart of a class that exists stays visible while its `init/1` runs (BT-6467). A
-define that finds another define's first start (`already_started`) updates that
-class once its `init/1` returns.
-
-A class that is down (its restart limit is spent and it has no process) is
-revived by a define, with a fresh restart budget (BT-6471): a define is a
-deliberate act, like a fresh start, so its restart history is cleared and the
-next kill is restarted as for any new class. `update_class/2` of a down class
-is not a define: it keeps its `class_unavailable` answer with the restart-limit
-reason. Removing a class clears its history the same way (BT-6470), and so does
-`removeFromSystem` of a down class (BT-6480). The fresh budget is granted only
-after `start/2` has succeeded, so a refused define leaves the class down.
-
-The retry is not repeated. Its own answer is returned, as `{error, start, _}`
-or `{error, update_class, _}`. An `{error, start, _}` leaves no class behind
-(`beamtalk_object_class:start/2` removes what it published).
-""".
--spec start_or_update(atom(), map()) ->
-    {ok, pid()} | {error, start | update_class, term()}.
-start_or_update(ClassName, ClassInfo) ->
-    start_or_update(ClassName, ClassInfo, retry).
-
-%% Whether a define finds the class down: no process, and the restart limit spent (BT-6471).
-%% A class that is live, or only between a kill and its restart, is not down.
--spec is_down(atom()) -> boolean().
-is_down(ClassName) ->
-    beamtalk_class_registry:whereis_class(ClassName) =:= undefined andalso
-        beamtalk_class_restart_limit:check(ClassName) =/= ok.
-
-%% A define that succeeded on a class that was down gives it a fresh restart budget
-%% (BT-6471). Only once the define has answered `ok`: an error answer has had no effect
-%% (BT-6438), so a refused define leaves the class down. The budget is held once, in the
-%% shared history `check/1` reads: the class monitor keeps none of its own (BT-6481). Only
-%% that history is cleared, never the monitor's references (`unwatch/1`), so a restart that
-%% registers meanwhile stays watched.
--spec grant_fresh_budget(boolean()) -> fun((atom()) -> ok).
-grant_fresh_budget(true) ->
-    fun(ClassName) -> beamtalk_class_restart_limit:forget(ClassName) end;
-grant_fresh_budget(false) ->
-    fun(_ClassName) -> ok end.
-
-%% `update_class/2` answers that the class it was told exists is gone.
--spec class_gone(term()) -> boolean().
-class_gone({class_not_found, _}) -> true;
-class_gone({class_unavailable, _, {no_module_for_class, _}}) -> true;
-class_gone({class_unavailable, _, {module_less_class_removed, _}}) -> true;
-%% `update_class/2` restarted the crashed class itself and that restart was killed.
-class_gone({class_unavailable, _, killed}) -> true;
-class_gone(_) -> false.
-
-%% Whether the one retry is worth making: the class is gone, or a removal in flight
-%% finished (waited for, BT-6444). A removal that outlasts the deadline is not retried.
--spec retry_after(atom(), term()) -> boolean().
-retry_after(ClassName, {class_unavailable, ClassName, {class_being_removed, ClassName}}) ->
-    beamtalk_class_removal:await(ClassName, removal_wait_ms()) =:= ok;
-retry_after(_ClassName, Reason) ->
-    class_gone(Reason).
-
-%% The answer when the retry is not made: a removal still running at the deadline is
-%% named, anything else is `update_class/2`'s own answer.
--spec retry_refused(atom(), retry | no_retry, term()) -> term().
-retry_refused(ClassName, retry, {class_unavailable, ClassName, {class_being_removed, ClassName}}) ->
-    {class_unavailable, ClassName, {removal_stuck, ClassName}};
-retry_refused(_ClassName, _Retry, Reason) ->
-    Reason.
-
--spec removal_wait_ms() -> pos_integer().
-removal_wait_ms() ->
-    beamtalk_class_removal:wait_ms().
-
--spec start_or_update(atom(), map(), retry | no_retry) ->
-    {ok, pid()} | {error, start | update_class, term()}.
-start_or_update(ClassName, ClassInfo, Retry) ->
-    Grant = grant_fresh_budget(is_down(ClassName)),
-    case beamtalk_object_class:start(ClassName, ClassInfo) of
-        {ok, Pid} ->
-            ok = Grant(ClassName),
-            ?LOG_DEBUG("Registered class via ClassBuilder", #{
-                class => ClassName, module => ?MODULE, domain => [beamtalk, runtime]
-            }),
-            {ok, Pid};
-        {error, {already_started, _}} ->
-            case beamtalk_object_class:update_class(ClassName, ClassInfo) of
-                {ok, _IVars} ->
-                    ok = Grant(ClassName),
-                    {ok, beamtalk_class_registry:ensure_class(ClassName)};
-                {error, Reason} ->
-                    case Retry =:= retry andalso retry_after(ClassName, Reason) of
-                        true -> start_or_update(ClassName, ClassInfo, no_retry);
-                        false -> {error, update_class, retry_refused(ClassName, Retry, Reason)}
-                    end
-            end;
-        {error, killed} when Retry =:= retry ->
-            start_or_update(ClassName, ClassInfo, no_retry);
-        {error, Reason} ->
-            {error, start, Reason}
     end.
 
 -doc """
@@ -680,14 +548,14 @@ build_class_info(ClassName, SuperclassName, FieldSpecs, MethodSpecs, Modifiers, 
             {method_docs, maps:get(methodDocs, BuilderState, undefined)},
             {class_method_docs, maps:get(classMethodDocs, BuilderState, undefined)},
             %% ADR 0050 Phase 5: pass the meta map from BuilderState so
-            %% beamtalk_object_class:init/1 can use it during on_load
+            %% beamtalk_class_facts:new/2 can use it during on_load
             %% (erlang:function_exported/3 returns false at that time).
             {meta, maps:get(meta, BuilderState, undefined)},
             %% ADR 0087 Phase 2: per-method xref index baked by codegen, or, when
             %% codegen did not bake it (a runtime-built ClassBuilder with only
             %% methodSource: populated), derived from the method sources
             %% (Phase 4) so built methods are still discoverable in
-            %% beamtalk_xref. Defaults to [] so init/1 always gets a list.
+            %% beamtalk_xref. Defaults to [] so the registrar always gets a list.
             {method_xref, builder_method_xref(BuilderState)}
         ]
     ).
@@ -723,7 +591,7 @@ Instance methods are indexed with `ClassSide = false`, class-side methods with
 `source_status = indexed`. An installed selector with no source text gets an
 `unindexed_runtime_fun` row (BT-6292), so no built method is missing from the index.
 
-Returns the list (possibly empty) that `beamtalk_object_class:init/1` forwards
+Returns the list (possibly empty) that `beamtalk_class_registrar` forwards
 to `beamtalk_xref:register_class/2`.
 """.
 -spec builder_method_xref(map()) -> [map()].

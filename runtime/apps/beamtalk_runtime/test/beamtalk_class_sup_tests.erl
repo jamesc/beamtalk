@@ -286,21 +286,19 @@ deliberate_stop_test_() ->
         ]
     end}.
 
-%% BT-6481: the name of a restarting class is registered before its `init/1` runs, so a
-%% kill can land on the new process while the monitor's own restart is still starting it.
-%% That process was never watched, so no 'DOWN' brings the monitor back to it: the monitor
-%% must try again, not leave the class dead with restarts left (neither live nor down).
-%% Here the first restart's `init/1` is killed at the same point the registry model kills
-%% it (`register_xref/2`), every time.
-restart_killed_in_init_test_() ->
+%% BT-6481: a kill can land on the new process while the monitor's own restart is still
+%% publishing it. The monitor must see it, not leave the class dead with restarts left
+%% (neither live nor down). Here the first restarted process is killed right after its row
+%% is published.
+restart_killed_while_publishing_test_() ->
     {setup, fun setup/0, fun teardown/1, fun(_) ->
         [
-            {"a restart killed in init/1 is tried again, and the class comes back",
-                fun restart_killed_in_init/0}
+            {"a class killed while its restart publishes it comes back",
+                fun restart_killed_while_publishing/0}
         ]
     end}.
 
-restart_killed_in_init() ->
+restart_killed_while_publishing() ->
     Name = 'SupTest3236K',
     {ok, Pid} = beamtalk_object_class:start(Name, minimal_class_info()),
     Kills = counters:new(1, []),
@@ -310,19 +308,21 @@ restart_killed_in_init() ->
             case N =:= Name andalso counters:get(Kills, 1) =:= 0 of
                 true ->
                     counters:add(Kills, 1, 1),
-                    exit(self(), kill);
+                    beamtalk_test_proc:kill_and_wait(beamtalk_class_registry:whereis_class(N));
                 false ->
-                    meck:passthrough([N, X])
-            end
+                    ok
+            end,
+            meck:passthrough([N, X])
         end),
         arm_monitor(Pid),
         beamtalk_test_proc:kill_and_wait(Pid),
-        %% The monitor handles the 'DOWN' in one step, retries included.
-        ?assertEqual(
-            ok,
-            beamtalk_test_wait:until(fun() -> counters:get(Kills, 1) =:= 1 end, 3000)
+        ok = beamtalk_test_wait:until(
+            fun() ->
+                counters:get(Kills, 1) =:= 1 andalso
+                    is_pid(beamtalk_class_registry:whereis_class(Name))
+            end,
+            3000
         ),
-        ok = beamtalk_test_wait:sync(beamtalk_class_monitor),
         NewPid = beamtalk_class_registry:whereis_class(Name),
         ?assert(is_pid(NewPid)),
         ?assertNotEqual(Pid, NewPid),

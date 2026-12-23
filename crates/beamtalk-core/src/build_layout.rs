@@ -188,6 +188,15 @@ impl BuildLayout {
             .join(crate::compilation::dep_graph::DEP_GRAPH_SNAPSHOT_FILE)
     }
 
+    /// `_build/deps/.dep-inputs.json` — the files the compiled dependencies
+    /// were built from (`beamtalk_project::dependency_inputs`), which a running
+    /// workspace compares with what is on disk (BT-6888). A file like
+    /// [`dep_graph_path`](Self::dep_graph_path), and safe there for the same
+    /// reason.
+    pub fn dep_inputs_path(&self) -> Utf8PathBuf {
+        self.deps_dir().join(".dep-inputs.json")
+    }
+
     /// `_build/deps/<name>/` — checkout directory for a single dependency.
     pub fn dep_checkout_dir(&self, name: &str) -> Utf8PathBuf {
         self.deps_dir().join(name)

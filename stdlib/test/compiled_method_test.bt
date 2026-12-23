@@ -37,9 +37,9 @@ TestCase subclass: CompiledMethodTest
     self assert: (Counter >> #getValue) printString equals: "CompiledMethod(getValue)"
 
   testLookupOnNonClass =>
-    // >> on non-class value produces type_error
+    // `>>` is a class-side message: a number does not understand it
     @expect dnu
-    self should: [42 >> #foo] raise: #type_error
+    self should: [42 >> #foo] raise: #does_not_understand
 
   testAsString =>
     self assert: (Counter >> #getValue) asString equals: "CompiledMethod(getValue)"

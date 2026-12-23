@@ -31,6 +31,7 @@ See also: beamtalk_tagged_map
     inspect_string/1,
     source_file_from_module/1,
     source_file_bytes_from_module/1,
+    source_file_bytes_from_beam/2,
     embedded_source_from_module/1,
     path_to_utf8/1,
     is_predefined_function/1
@@ -244,17 +245,33 @@ not make a String of the path.
 -spec source_file_bytes_from_module(atom()) -> binary() | 'nil'.
 source_file_bytes_from_module(ModuleName) ->
     try erlang:get_module_info(ModuleName, attributes) of
-        Attrs ->
-            case lists:keyfind(beamtalk_source, 1, Attrs) of
-                %% Binary and list attributes take the same conversion, so a
-                %% binary that is not valid UTF-8 is `nil` here too (BT-4370).
-                {beamtalk_source, [Path]} when is_binary(Path); is_list(Path) ->
-                    absolute_bytes(ModuleName, Path);
-                _ ->
-                    nil
-            end
+        Attrs -> source_file_from_attributes(ModuleName, Attrs)
     catch
         error:badarg -> nil
+    end.
+
+-doc """
+`source_file_bytes_from_module/1` for a module that is not loaded yet, or not in
+this version: the attribute is read from `Beam`, which must be on the code path.
+""".
+-spec source_file_bytes_from_beam(atom(), file:filename()) -> binary() | 'nil'.
+source_file_bytes_from_beam(ModuleName, Beam) ->
+    case beam_lib:chunks(Beam, [attributes]) of
+        {ok, {ModuleName, [{attributes, Attrs}]}} ->
+            source_file_from_attributes(ModuleName, Attrs);
+        _ ->
+            nil
+    end.
+
+-spec source_file_from_attributes(atom(), [{atom(), term()}]) -> binary() | 'nil'.
+source_file_from_attributes(ModuleName, Attrs) ->
+    case lists:keyfind(beamtalk_source, 1, Attrs) of
+        %% Binary and list attributes take the same conversion, so a
+        %% binary that is not valid UTF-8 is `nil` here too (BT-4370).
+        {beamtalk_source, [Path]} when is_binary(Path); is_list(Path) ->
+            absolute_bytes(ModuleName, Path);
+        _ ->
+            nil
     end.
 
 -doc """

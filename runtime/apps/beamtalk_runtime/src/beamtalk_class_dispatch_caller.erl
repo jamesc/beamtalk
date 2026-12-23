@@ -37,7 +37,7 @@ used to guarantee is kept here:
 -export([spawn_actor/4, run_tests/5, construct/5]).
 
 %% The reply tag `[alias | Alias]` is OTP's own improper list.
--dialyzer({no_improper_lists, run_tests/5}).
+-dialyzer({no_improper_lists, run_loaded_tests/3}).
 
 %% The class send being answered, and when its wait for a loading class ends.
 -record(send, {
@@ -87,7 +87,7 @@ start_actor(#send{selector = Selector} = Send) ->
     ClassName = started_class(Send),
     {ClassName, start_actor(ClassName, settled_generation(ClassName, Selector), Send)}.
 
-%% The name of the class, once its first start has returned.
+%% The name of the class, once it is published.
 -spec started_class(#send{}) -> atom().
 started_class(#send{class_pid = ClassPid, selector = Selector, wait = Wait}) ->
     case beamtalk_class_dispatch:started_class_name(ClassPid, Selector, Wait) of
@@ -122,8 +122,18 @@ settled_generation(ClassName, Selector) ->
 %% `Generation` was read before the class's facts, so a removal that began since is seen.
 -spec start_actor(atom(), non_neg_integer(), #send{}) ->
     {ok, #beamtalk_object{}} | {error, term()}.
-start_actor(ClassName, Generation, #send{selector = Selector, args = Args} = Send) ->
-    {Module, IsAbstract} = loaded_class(ClassName, Send),
+start_actor(ClassName, Generation, #send{selector = Selector} = Send) ->
+    case loaded_class(ClassName, Send) of
+        {renamed, NewName} ->
+            start_actor(NewName, settled_generation(NewName, Selector), Send);
+        Facts ->
+            start_loaded_actor(ClassName, Facts, Generation, Send)
+    end.
+
+-spec start_loaded_actor(atom(), {module(), boolean()}, non_neg_integer(), #send{}) ->
+    {ok, #beamtalk_object{}} | {error, term()}.
+start_loaded_actor(ClassName, {Module, IsAbstract}, Generation, Send) ->
+    #send{selector = Selector, args = Args} = Send,
     Result = bounded(ClassName, Send, fun() ->
         case is_named(Selector) of
             true ->
@@ -287,10 +297,21 @@ owner_in_use(ClassName) ->
     {ok, term()} | {error, term()}.
 construct_resolved(Kind, #send{class_pid = ClassPid0, selector = Selector} = Send0, Attempts) ->
     ClassPid = live_class(ClassPid0, Selector),
-    #send{args = Args} = Send = Send0#send{class_pid = ClassPid},
+    Send = Send0#send{class_pid = ClassPid},
     ClassName = started_class(Send),
     _ = settled_generation(ClassName, Selector),
-    {_Module, IsAbstract} = loaded_class(ClassName, Send),
+    case loaded_class(ClassName, Send) of
+        {renamed, _NewName} ->
+            construct_again(ClassName, Kind, Send, Attempts);
+        {_Module, IsAbstract} ->
+            construct_loaded(ClassName, IsAbstract, Kind, Send, Attempts)
+    end.
+
+-spec construct_loaded(
+    atom(), boolean(), beamtalk_class_constructor:kind(), #send{}, non_neg_integer()
+) -> {ok, term()} | {error, term()}.
+construct_loaded(ClassName, IsAbstract, Kind, Send, Attempts) ->
+    #send{class_pid = ClassPid, selector = Selector, args = Args} = Send,
     %% `run/4` refuses to instantiate an abstract class, but runs its class methods.
     case
         (Kind =:= class_method orelse not IsAbstract) andalso
@@ -298,7 +319,13 @@ construct_resolved(Kind, #send{class_pid = ClassPid0, selector = Selector} = Sen
     of
         false ->
             ClassSelf = beamtalk_class_object:new(ClassName, ClassPid),
-            beamtalk_class_constructor:run(Kind, Selector, Args, ClassSelf);
+            unless_moved(
+                beamtalk_class_constructor:run(Kind, Selector, Args, ClassSelf),
+                ClassName,
+                Kind,
+                Send,
+                Attempts
+            );
         true ->
             case beamtalk_constructor_owner:ensure(ClassName) of
                 {ok, Owner} -> construct_in(Owner, ClassName, Kind, Send, Attempts);
@@ -315,12 +342,20 @@ construct_in(Owner, ClassName, Kind, Send, Attempts) ->
     case beamtalk_constructor_owner:is_owner_of(ClassName) of
         true ->
             ClassSelf = beamtalk_class_object:new(ClassName, ClassPid),
-            beamtalk_class_constructor:run(Kind, Selector, Args, ClassSelf);
+            unless_moved(
+                beamtalk_class_constructor:run(Kind, Selector, Args, ClassSelf),
+                ClassName,
+                Kind,
+                Send,
+                Attempts
+            );
         false ->
             try
                 beamtalk_constructor_owner:construct(
                     Owner, Kind, ClassPid, {Selector, Args}, remaining(Deadline)
                 )
+            of
+                Reply -> unless_moved(Reply, ClassName, Kind, Send, Attempts)
             catch
                 exit:{timeout, {gen_server, call, [Owner | _]}} ->
                     raise_timeout(ClassName, Send);
@@ -336,6 +371,19 @@ construct_in(Owner, ClassName, Kind, Send, Attempts) ->
                     end
             end
     end.
+
+%% The reply, unless nothing ran because the class had moved off `ClassName`.
+-spec unless_moved(
+    {ok, term()} | {error, term()} | moved,
+    atom(),
+    beamtalk_class_constructor:kind(),
+    #send{},
+    non_neg_integer()
+) -> {ok, term()} | {error, term()}.
+unless_moved(moved, ClassName, Kind, Send, Attempts) ->
+    construct_again(ClassName, Kind, Send, Attempts);
+unless_moved(Reply, _ClassName, _Kind, _Send, _Attempts) ->
+    Reply.
 
 -spec construct_again(atom(), beamtalk_class_constructor:kind(), #send{}, non_neg_integer()) ->
     {ok, term()} | {error, term()}.
@@ -385,8 +433,15 @@ run_tests(ClassPid, ClassName, Selector, Args, Timeout) ->
             default -> beamtalk_class_dispatch:class_method_call_timeout(Selector);
             _ -> Timeout
         end,
-    #send{deadline = Deadline} = Send = new_send(ClassPid, Selector, Args, Timeout, Wait),
-    {Module, _IsAbstract} = loaded_class(ClassName, Send),
+    Send = new_send(ClassPid, Selector, Args, Timeout, Wait),
+    case loaded_class(ClassName, Send) of
+        {renamed, NewName} -> run_tests(ClassPid, NewName, Selector, Args, Timeout);
+        {Module, _IsAbstract} -> run_loaded_tests(ClassName, Module, Send)
+    end.
+
+-spec run_loaded_tests(atom(), module(), #send{}) -> {ok, term()} | {error, term()}.
+run_loaded_tests(ClassName, Module, Send) ->
+    #send{selector = Selector, args = Args, deadline = Deadline} = Send,
     %% An alias, so a reply that comes after the wait has ended never reaches the mailbox.
     %% The tag is the one `gen_server:reply/2` sends through an alias.
     Alias = erlang:alias(),
@@ -461,8 +516,9 @@ live_class(ClassPid, Selector) ->
         end
     end).
 
-%% The class's module and abstract flag, once the module's code is loaded.
--spec loaded_class(atom(), #send{}) -> {module(), boolean()}.
+%% The class's module and abstract flag, once the module's code is loaded; `{renamed, NewName}`
+%% when the class has lost the row under `ClassName` to a rename.
+-spec loaded_class(atom(), #send{}) -> {module(), boolean()} | {renamed, atom()}.
 loaded_class(ClassName, #send{selector = Selector, deadline = Deadline} = Send) ->
     case class_facts(ClassName) of
         {Module, _} = Facts ->
@@ -486,7 +542,10 @@ loaded_class(ClassName, #send{selector = Selector, deadline = Deadline} = Send) 
                     end
             end;
         not_found ->
-            raise_gone(ClassName, Selector)
+            case beamtalk_class_registry:renamed_from(ClassName, Send#send.class_pid) of
+                {ok, NewName} -> {renamed, NewName};
+                no -> raise_gone(ClassName, Selector)
+            end
     end.
 
 -spec class_facts(atom()) -> {module(), boolean()} | not_found.

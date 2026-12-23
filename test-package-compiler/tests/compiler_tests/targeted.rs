@@ -402,7 +402,7 @@ fn check_shapes(case: &str, core: &Core) -> bool {
 }
 
 /// `>>` on a class literal resolves at compile time to an atom; on a variable
-/// receiver it resolves the evaluated receiver at run time.
+/// receiver it is a message send (BT-6946).
 fn method_lookup(case: &str, core: &Core) {
     let literal = core.function("'lookupLiteral'/1");
     assert_has(
@@ -413,13 +413,8 @@ fn method_lookup(case: &str, core: &Core) {
     let variable = core.function("'lookupVariable:'/2");
     assert_has(
         variable,
-        "call 'beamtalk_method_resolver':'resolve'(_cls@",
-        "`cls >> #getValue` passes the evaluated receiver variable",
-    );
-    assert_has(
-        variable,
-        ", 'getValue')",
-        "the selector is the second argument",
+        "call 'beamtalk_message_dispatch':'send'(_cls@1, '>>', ['getValue'])",
+        "`cls >> #getValue` is sent to the evaluated receiver variable",
     );
     assert_lacks(
         variable,

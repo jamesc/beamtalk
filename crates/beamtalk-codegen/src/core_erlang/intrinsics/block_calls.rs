@@ -105,8 +105,7 @@ impl CoreErlangGenerator {
 
         // `repeat` is well-known; dispatch via the enum.
         if matches!(selector.well_known(), Some(WellKnownSelector::Repeat)) {
-            let doc = self.generate_repeat(receiver)?;
-            return Ok(Some(doc.into()));
+            return self.try_generate_block_repeat(receiver, selector);
         }
 
         match selector {
@@ -122,6 +121,52 @@ impl CoreErlangGenerator {
 
             _ => Ok(None),
         }
+    }
+
+    /// Generates `repeat`: the loop for a block, and the message send for any
+    /// other receiver (BT-6946). A literal block or a receiver of trusted
+    /// static type `Block` needs no test; `self` outside `Block`, a class name,
+    /// an FFI proxy and a receiver with a typed route of its own are not
+    /// blocks; the rest are tested at run time, like `ensure:` and
+    /// `whileTrue:` (BT-6664).
+    fn try_generate_block_repeat(
+        &mut self,
+        receiver: &Expression,
+        selector: &MessageSelector,
+    ) -> Result<Option<Lowered>> {
+        if matches!(receiver, Expression::Block(_))
+            || self
+                .trusted_static_class(receiver)
+                .is_ok_and(|class| class.as_str() == "Block")
+        {
+            return Ok(Some(self.generate_repeat(receiver)?.into()));
+        }
+        // `self` is a block only in `Block` itself.
+        let self_is_no_block =
+            receiver.is_self() && self.self_instance_class().as_deref() != Some("Block");
+        if self_is_no_block
+            || matches!(receiver, Expression::ClassReference { .. })
+            || Self::is_erlang_ffi_receiver(receiver)
+            || self.block_value_yields_to_typed_send(receiver, selector)
+        {
+            return Ok(None);
+        }
+        self.report_block_value_fallback(receiver, selector);
+        let mut seq = self.sequence_call(&[receiver], "RepeatRecv")?;
+        let receiver_doc = seq.next();
+        let block_var = self.fresh_temp_var("RepeatBlock");
+        let repeat_loop = self.repeat_loop_doc(&block_var);
+        let send = self.dynamic_send_doc(
+            receiver,
+            leaf::var(block_var.clone()),
+            &selector.name(),
+            Vec::new(),
+        );
+        let doc = docvec![
+            form::let_prefix(leaf::var(block_var.clone()), receiver_doc),
+            zero_arg_block_case(&block_var, repeat_loop, send),
+        ];
+        Ok(Some(seq.close(self, doc, "RepeatRes").into()))
     }
 
     /// BT-4510: whether a `value`/`value:`… send leaves the block intrinsic to
