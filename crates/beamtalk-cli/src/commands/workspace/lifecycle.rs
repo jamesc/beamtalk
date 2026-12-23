@@ -6,6 +6,7 @@
 //! **DDD Context:** CLI
 
 use beamtalk_cli::env::{BeamtalkPaths, Env};
+use beamtalk_process::errln;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -116,7 +117,7 @@ fn create_workspace_impl(
                     Some(recorded) => current_fingerprint.as_ref() == Some(recorded),
                 };
                 if !identity_confirmed {
-                    eprintln!(
+                    errln!(
                         "Not updating workspace '{workspace_id}' project_path: the current \
                          directory's project identity ({current:?}) doesn't match the one \
                          recorded for it ({recorded:?}) — re-run from the workspace's actual \
@@ -140,7 +141,7 @@ fn create_workspace_impl(
                     // was already valid and usable — matches this function's
                     // no-error-on-`project_path` contract above.
                     if matches!(write_metadata_if_no_workspace(paths, &healed), Ok(true)) {
-                        eprintln!(
+                        errln!(
                             "Updated workspace '{workspace_id}' project_path: '{}' -> '{}' \
                              (run from the wrong directory? re-run from the workspace's \
                              actual project directory to correct it)",
@@ -308,7 +309,7 @@ pub fn get_or_start_workspace(
             return Err(err);
         }
         // Stale node.info file - orphaned workspace detected
-        eprintln!("Cleaning up orphaned workspace: {workspace_id}");
+        errln!("Cleaning up orphaned workspace: {workspace_id}");
         cleanup_stale_node_info(paths, &workspace_id)?;
     }
 
@@ -357,7 +358,7 @@ pub fn get_or_start_workspace(
                 if attempt < EPMD_CONFLICT_MAX_RETRIES
                     && is_epmd_name_conflict(paths, &workspace_id)
                 {
-                    eprintln!(
+                    errln!(
                         "epmd name conflict for workspace '{workspace_id}' \
                          (attempt {}/{EPMD_CONFLICT_MAX_RETRIES}), retrying...",
                         attempt + 1

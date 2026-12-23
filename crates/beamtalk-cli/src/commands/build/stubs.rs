@@ -8,6 +8,7 @@
 //! same registry (BT-4643); this module adapts resolved dependencies to it
 //! and renders its stub diagnostics in the caller's output format.
 
+use beamtalk_process::{errln, outln};
 use camino::Utf8Path;
 
 use crate::commands::OutputFormat;
@@ -133,9 +134,9 @@ pub(crate) fn render_stub_reports(reports: &[StubReport], echo: Option<OutputFor
                                     file.path.as_str(),
                                     &file.source,
                                 );
-                            eprintln!("{:?}", miette::Report::new(compile_diag));
+                            errln!("{:?}", miette::Report::new(compile_diag));
                         }
-                        OutputFormat::Json => println!(
+                        OutputFormat::Json => outln!(
                             "{}",
                             crate::diagnostic::diagnostic_to_json(file.path.as_str(), diagnostic)
                         ),
@@ -148,9 +149,9 @@ pub(crate) fn render_stub_reports(reports: &[StubReport], echo: Option<OutputFor
             } => match format {
                 OutputFormat::Text => {
                     crate::diagnostic::record_diagnostic(diagnostic, package, "");
-                    eprintln!("warning: {}", diagnostic.message);
+                    errln!("warning: {}", diagnostic.message);
                 }
-                OutputFormat::Json => println!(
+                OutputFormat::Json => outln!(
                     "{}",
                     crate::diagnostic::diagnostic_to_json(package, diagnostic)
                 ),
