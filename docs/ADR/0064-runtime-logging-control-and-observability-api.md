@@ -7,6 +7,8 @@ Implemented (2026-03-17)
 
 **Pointer update (2026-11-21, BT-5089):** implementation moved after this ADR was written; the decision text is unchanged. Core Erlang codegen is in `crates/beamtalk-codegen/src/core_erlang/` (Logger recognition: `intrinsics/logger.rs`) rather than `beamtalk-core`; `stdlib/src/beamtalk_interface.bt` is now `stdlib/src/beamtalk.bt` and the Logger class is `stdlib/src/logger.bt`; `beamtalk_logger.erl` no longer exists; the runtime half is `runtime/apps/beamtalk_runtime/src/beamtalk_logging_config.erl`.
 
+**Update (2026-12-22, BT-6934):** the workspace's log file is not the only log. A program that runs in the foreground and ends with its node (`beamtalk run Class selector`, `beamtalk test`, an escript, a release's `eval`) has no workspace and no file, so its log is stderr, from `warning` up. `logLevel:` and `logFormat:` act on it as they do on the file.
+
 ## Context
 
 ### Problem
@@ -264,6 +266,13 @@ In JSON format:
 ```
 
 ### 4. Subsystem Name Registry and Filtering Mechanism
+
+> **Update (2026-12-23, BT-6954):** the filters below never showed anything. A logger filter runs after the level check, so it can drop an event but not admit one that the primary level or the handler's level has stopped: `enableDebug:` with a class, an actor or `#user` wrote no debug event at the default level. The targets are the same; the mechanism is now:
+>
+> 1. **Where an event is made.** `Logger debug:` compiles to a call of `beamtalk_logging_config:log/3`, which knows the class and runs in the logging process. Below the primary level it looks the class, the process and `#user` up in the table of active targets, and logs only on a match. Runtime subsystems, `#runtime` included, use OTP's module level. The primary level is never lowered, so the node does not build the debug events of the code that is not a target. A module level per user class would not do instead: the `Logger` sends of all classes go through that one module, and an actor or `#user` is not a module.
+> 2. **At the log.** The handler that is the node's log (the workspace's file or a program's stderr) has a level too. While a target is active that level is `debug`, and one filter keeps the configured level for every event that is not a target's. There is no extra handler: `#user` and `#runtime` used to add one on stdout.
+>
+> The table row of a subsystem or class outlives the process that enabled it; `activeDebugTargets` shows it. An actor's row goes with the actor. The class target is its name, so a reload keeps it.
 
 Debug targets use a **dual filtering mechanism**: per-module level overrides for runtime subsystems, and metadata-based filters for user classes.
 

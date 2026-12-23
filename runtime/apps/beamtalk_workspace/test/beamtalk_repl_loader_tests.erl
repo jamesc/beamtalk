@@ -215,97 +215,6 @@ safe_atom_result_error_test() ->
     ?assertEqual(false, beamtalk_repl_loader_support:safe_atom_result({error, badarg})).
 
 %%====================================================================
-%% register_class_module/1
-%%====================================================================
-
-register_class_module_no_function_exported_test() ->
-    %% lists module has no register_class/0 → ok
-    ?assertEqual(ok, beamtalk_repl_loader_activate:register_class_module(lists)).
-
-register_class_module_empty_classes_test() ->
-    ?assertEqual(ok, beamtalk_repl_loader_activate:register_class_module(some_nonexistent_module)).
-
-%%====================================================================
-%% register_class/0 failure (BT-5015)
-%%====================================================================
-
-%% Compile and load a throwaway module (no `on_load`) whose `register_class/0`
-%% is `Body`, so `activate_module/2`'s own registration call is what fails.
-load_registering_module(Name, Body) ->
-    Src =
-        "-module(" ++ atom_to_list(Name) ++
-            ").\n-export([register_class/0]).\n"
-            "register_class() -> " ++ Body ++ ".\n",
-    {ok, Toks, _} = erl_scan:string(Src),
-    Forms = [
-        begin
-            {ok, F} = erl_parse:parse_form(T),
-            F
-        end
-     || T <- split_forms(Toks)
-    ],
-    {ok, Name, Bin} = compile:forms(Forms),
-    {module, Name} = code:load_binary(Name, atom_to_list(Name) ++ ".erl", Bin),
-    Name.
-
-split_forms(Toks) ->
-    {Form, Rest} = lists:splitwith(fun(T) -> element(1, T) =/= dot end, Toks),
-    case Rest of
-        [] -> [];
-        [Dot | More] -> [Form ++ [Dot] | split_forms(More)]
-    end.
-
-activate_module_register_class_raises_returns_error_test_() ->
-    {setup,
-        fun() ->
-            ok = meck:new(beamtalk_workspace_meta, [non_strict]),
-            ok = meck:expect(beamtalk_workspace_meta, register_module, fun(_, _) -> ok end),
-            ok = meck:expect(beamtalk_workspace_meta, update_activity, fun() -> ok end),
-            load_registering_module(bt5015_raises, "erlang:error(bad_superclass)")
-        end,
-        fun(Mod) ->
-            meck:unload(beamtalk_workspace_meta),
-            code:purge(Mod),
-            code:delete(Mod)
-        end,
-        fun(Mod) ->
-            fun() ->
-                {error, Err} = beamtalk_repl_loader_activate:activate_module(Mod, []),
-                ?assertMatch(#beamtalk_error{kind = registration_error}, Err),
-                %% The failed class must not go on to be registered as loaded.
-                ?assertNot(meck:called(beamtalk_workspace_meta, register_module, '_')),
-                ?assertNot(meck:called(beamtalk_workspace_meta, update_activity, '_'))
-            end
-        end}.
-
-register_class_module_error_return_is_registration_error_test_() ->
-    {setup, fun() -> load_registering_module(bt5015_errret, "{error, name_collision}") end,
-        fun(Mod) ->
-            code:purge(Mod),
-            code:delete(Mod)
-        end,
-        fun(Mod) ->
-            fun() ->
-                ?assertMatch(
-                    {error, #beamtalk_error{kind = registration_error}},
-                    beamtalk_repl_loader_activate:register_class_module(Mod)
-                )
-            end
-        end}.
-
-register_class_module_ok_test_() ->
-    {setup, fun() -> load_registering_module(bt5015_ok, "ok") end,
-        fun(Mod) ->
-            code:purge(Mod),
-            code:delete(Mod)
-        end,
-        fun(Mod) ->
-            fun() ->
-                ?assertEqual(ok, beamtalk_repl_loader_activate:register_class_module(Mod))
-            end
-        end}.
-
-%%====================================================================
 %% trigger_hot_reload/2
 %%====================================================================
 
@@ -880,6 +789,11 @@ current_module_of(ClassName) ->
     ?assert(is_pid(Pid)),
     beamtalk_object_class:module_name(Pid).
 
+%% The tracked source of protocol `Name`.
+protocol_source(Name) ->
+    #{source := Source} = beamtalk_repl_loader_support:live_protocol_source(Name),
+    Source.
+
 %% The live `__source__' of a method, as the IDE reads it back after a save
 %% (same channel `browse_method_source' uses: a `{method, Selector}' class call).
 stored_method_source(ClassName, Selector) ->
@@ -1302,7 +1216,7 @@ t_two_protocol_reloads(Proj) ->
     ),
     ?assertMatch({ok, _}, First),
     ?assertMatch({ok, _}, Second),
-    Tracked = maps:get(list_to_binary(ProtoName), beamtalk_workspace_meta:all_protocol_sources()),
+    Tracked = protocol_source(list_to_binary(ProtoName)),
     UserGreet = stored_method_source(list_to_atom(UserName), greet),
     [Version] = [V || V <- [<<"v1">>, <<"v2">>], binary:match(UserGreet, V) =/= nomatch],
     ?assertNotEqual(nomatch, binary:match(unicode:characters_to_binary(Tracked), Version)).
@@ -1574,7 +1488,7 @@ t_protocol_edit_entry_points_busy_are_structured(Proj) ->
     {ok, _, State1} = beamtalk_repl_loader:handle_load(
         PPath, State0, beamtalk_repl_compiler:build_class_indexes()
     ),
-    Source = maps:get(PBin, beamtalk_workspace_meta:all_protocol_sources()),
+    Source = protocol_source(PBin),
     with_refusing_executor(fun() ->
         ?assertMatch(
             {error, #beamtalk_error{kind = load_error}, <<>>, [], _},
@@ -1588,7 +1502,7 @@ t_protocol_edit_entry_points_busy_are_structured(Proj) ->
         )
     end),
     %% Nothing changed.
-    ?assertEqual(Source, maps:get(PBin, beamtalk_workspace_meta:all_protocol_sources())).
+    ?assertEqual(Source, protocol_source(PBin)).
 
 %% BT-5789: a protocol reload while the edit executor refuses the edit answers
 %% a structured error in its own result shape, and nothing is recorded.
@@ -1605,7 +1519,7 @@ t_protocol_reload_busy_is_structured(Proj) ->
     {ok, _, _State1} = beamtalk_repl_loader:handle_load(
         PPath, State0, beamtalk_repl_compiler:build_class_indexes()
     ),
-    Source = maps:get(PBin, beamtalk_workspace_meta:all_protocol_sources()),
+    Source = protocol_source(PBin),
     ok = file:write_file(
         PPath,
         list_to_binary("Protocol define: " ++ PName ++ "\n  greet -> String => \"v1\"\n")
@@ -1616,7 +1530,7 @@ t_protocol_reload_busy_is_structured(Proj) ->
             beamtalk_repl_loader_reload:reload_class_file(PPath)
         )
     end),
-    ?assertEqual(Source, maps:get(PBin, beamtalk_workspace_meta:all_protocol_sources())).
+    ?assertEqual(Source, protocol_source(PBin)).
 
 %% BT-5743: a save waits for an edit of a class of its module that is running
 %% (here a class the module "gains"), rather than running with it held
@@ -2237,6 +2151,9 @@ loader_integration_test_() ->
             {"new_class/2 author_kind only", fun() -> t_new_class_author_kind_only(Proj) end},
             {"handle_load_source/3 protocol", fun() -> t_handle_load_source_protocol() end},
             {"reload_class_file/1 protocol", fun() -> t_reload_class_file_protocol(Proj) end},
+            {"saves and checks know the protocols of other files (BT-6924)", fun() ->
+                t_saves_and_checks_know_image_protocols(Proj)
+            end},
             %% ADR 0127 §11 / BT-3593: atomic protocol reload fan-out.
             {"protocol reload fans out to a loaded user", fun() ->
                 t_protocol_reload_fanout_reaches_user(Proj)
@@ -2610,9 +2527,13 @@ kill_path_reload(Proj, Point) ->
     EntriesBefore = class_changelog_entries(NameBin),
     New = class_def(Name, "  v => 1\n  w => 2\n"),
     ok = file:write_file(Path, New),
-    kill_at(Point, job, NameBin, NameAtom, fun() ->
-        beamtalk_repl_loader_reload:reload_class_file(Path)
+    {_, Registrations} = beamtalk_test_registrations:count(NameAtom, fun() ->
+        kill_at(Point, job, NameBin, NameAtom, fun() ->
+            beamtalk_repl_loader_reload:reload_class_file(Path)
+        end)
     end),
+    %% BT-6923: the load's own. Recovery loads nothing, so it registers nothing.
+    ?assertEqual(1, Registrations),
     assert_recovered(NameBin, NameAtom, w, New),
     ?assertEqual(length(EntriesBefore), length(class_changelog_entries(NameBin))).
 
@@ -2654,7 +2575,7 @@ kill_path_protocol_load(Proj, Point) ->
     ?assertEqual([], beamtalk_workspace_install_journal:entries()),
     ?assert(is_pid(beamtalk_class_registry:whereis_class(NameAtom))),
     ?assertEqual(
-        Source, unicode:characters_to_binary(beamtalk_workspace_meta:get_protocol_source(NameBin))
+        Source, unicode:characters_to_binary(protocol_source(NameBin))
     ),
     ?assertEqual([], class_changelog_entries(NameBin)).
 
@@ -2679,7 +2600,7 @@ kill_path_protocol_reload(Proj, Point) ->
     ?assertEqual([], beamtalk_workspace_install_journal:entries()),
     ?assert(is_pid(beamtalk_class_registry:whereis_class(NameAtom))),
     ?assertEqual(
-        New, unicode:characters_to_binary(beamtalk_workspace_meta:get_protocol_source(NameBin))
+        New, unicode:characters_to_binary(protocol_source(NameBin))
     ).
 
 %% Rename a method through the multi-site rewrite. Its batch ChangeLog entry is
@@ -3835,6 +3756,73 @@ t_new_class_multiple_classes(_Proj) ->
     Src = "Object subclass: MultiClass\n  v => 1\nObject subclass: SecondClass\n  w => 2\n",
     Result = beamtalk_repl_loader_newclass:new_class(list_to_binary(Src), list_to_binary(Path)),
     ?assertMatch({error, _}, Result).
+
+%% BT-6924: a method save and the editor's check compile a class with the protocols
+%% the workspace has loaded, whose text can hold any character. A protocol that is
+%% not loaded is an error in both.
+t_saves_and_checks_know_image_protocols(Proj) ->
+    N = beamtalk_test_unique:id(),
+    PName = "Bt6924P" ++ N,
+    UName = "Bt6924User" ++ N,
+    PPath = write_bt(
+        Proj,
+        PName ++ ".bt",
+        unicode:characters_to_binary([
+            "Protocol define: ", PName, "\n  who -> String\n\n  arrow -> String => \"→é\"\n"
+        ])
+    ),
+    UserSource = fun(Protocol) ->
+        iolist_to_binary([
+            "Value subclass: ", UName, "\n  uses: ", Protocol, "\n\n  who -> String => \"u\"\n"
+        ])
+    end,
+    UPath = write_bt(Proj, UName ++ ".bt", UserSource(PName)),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        PPath, beamtalk_repl_state:new(), beamtalk_repl_compiler:build_class_indexes()
+    ),
+    {ok, _, State2} = beamtalk_repl_loader:handle_load(
+        UPath, State1, beamtalk_repl_compiler:build_class_indexes()
+    ),
+    MethodInfo = #{
+        class_name => list_to_binary(UName),
+        selector => <<"added">>,
+        method_source => <<"added => 1">>
+    },
+    ?assertMatch(
+        {ok, _, <<>>, _, _},
+        beamtalk_repl_loader:reload_method_definition(
+            MethodInfo, [], UName ++ " >> added => 1", State2
+        )
+    ),
+    Arrow = stored_method_source(list_to_atom(UName), arrow),
+    ?assertNotEqual(nomatch, binary:match(Arrow, <<"→é"/utf8>>)),
+
+    Check = fun(Protocol) ->
+        [
+            Message
+         || #{message := Message} <- beamtalk_repl_ops_dev:diagnostics_for(
+                UserSource(Protocol), <<"expression">>, #{}
+            ),
+            binary:match(Message, <<"unknown protocol">>) =/= nomatch
+        ]
+    end,
+    ?assertEqual([], Check(PName)),
+    ?assertMatch([_ | _], Check("Bt6924Missing")),
+    ?assertMatch(
+        {error, _},
+        beamtalk_repl_compiler:compile_method_reload(
+            UserSource("Bt6924Missing"), <<"added => 1">>, #{}
+        )
+    ).
+
+%% A tracked source is a list of code points, whatever it was read from.
+source_form_test() ->
+    Bytes = <<"→é"/utf8>>,
+    ?assertEqual({ok, "→é"}, beamtalk_repl_loader_support:decode_source(Bytes)),
+    ?assertEqual(Bytes, beamtalk_repl_loader_support:encode_source("→é")),
+    ?assertEqual("→é", beamtalk_repl_loader_support:source_text(Bytes)),
+    ?assertMatch({error, _}, beamtalk_repl_loader_support:decode_source(<<233>>)),
+    ?assertEqual("é", beamtalk_repl_loader_support:source_text(<<233>>)).
 
 t_reload_method_definition_existing(_Proj) ->
     Proj = live_project_dir(),

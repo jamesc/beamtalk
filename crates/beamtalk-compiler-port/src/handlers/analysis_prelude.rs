@@ -9,6 +9,9 @@
 //! class-producing handlers also read the same wire indexes and derive the same
 //! `(class, superclass)` list for the response. Those steps live here so a
 //! change to one (a new ambient input, a new validator) reaches every handler.
+//! The same goes for what the source is checked against: [`request_package`] is
+//! the one place a request's classes, protocols (with their sources) and aliases
+//! are read (BT-6924), for `handle_diagnostics` too.
 //!
 //! The stdlib-shadowing check is whole-file only (`AmbientContext::stdlib_shadowing`,
 //! set by `handle_compile`): a name that shadows a stdlib class is introduced by
@@ -17,27 +20,31 @@
 //! was first compiled, so repeating the check there would re-warn on every
 //! method edit.
 
-use std::collections::HashMap;
-
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use beamtalk_core::ast::Module;
-use beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo;
-use beamtalk_core::semantic_analysis::{AliasInfo, AnalysedModule, PackageContext};
+use beamtalk_core::ast::{Module, ProtocolDefinition};
+use beamtalk_core::semantic_analysis::protocol_source::{
+    ProtocolSource, ProtocolSourceMap, insert_protocol_source,
+};
+use beamtalk_core::semantic_analysis::{AnalysedModule, PackageContext};
 use beamtalk_core::source_analysis::Diagnostic;
 use beamtalk_etf::{map_get, term_to_bool};
 use eetf::{Map, Term};
 
-use crate::decode::extract_optional_string_map;
+use crate::decode::{
+    extract_class_hierarchy, extract_known_type_aliases, extract_optional_string_map,
+    extract_protocol_registry, protocol_source_entries,
+};
 use crate::project_context::RequestScope;
 
 /// The ambient (request-supplied) inputs semantic analysis needs.
 pub(super) struct AmbientContext<'a> {
     /// Variables already bound in the REPL session.
     pub(super) known_vars: &'a [&'a str],
-    /// What the request carries about the world outside the module: classes,
-    /// protocols, the full ASTs of cross-file protocols (for `uses:`
-    /// flattening) and aliases.
+    /// What the request carries about the world outside the module, from
+    /// [`request_package`].
     pub(super) package: &'a PackageContext,
     pub(super) scope: &'a RequestScope,
     /// Whether the module belongs to the stdlib (`@primitive` is allowed).
@@ -54,24 +61,133 @@ pub(super) struct AmbientContext<'a> {
     pub(super) source: Option<&'a str>,
 }
 
-/// The request's classes, wrapped once so analysis and codegen share them
-/// instead of each taking a copy.
-pub(super) fn share_classes(classes: Vec<ClassInfo>) -> Vec<Arc<ClassInfo>> {
-    classes.into_iter().map(Arc::new).collect()
+/// How much of its file a request's source is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum SourceExtent {
+    /// The whole file (or an editor buffer of it): it declares the file's own
+    /// aliases itself, so the ones of the copy on disk are not in scope.
+    WholeFile,
+    /// A part of the file (one class of it), or text that belongs to no file:
+    /// the aliases of the file on disk stay in scope.
+    Part,
 }
 
-/// The package view codegen takes for a request: the shared classes and the
-/// aliases, plus the protocol sources when the caller has them.
-pub(super) fn codegen_package(
-    classes: &[Arc<ClassInfo>],
-    aliases: Vec<AliasInfo>,
-    protocol_sources: beamtalk_core::semantic_analysis::ProtocolSourceMap,
-) -> Arc<PackageContext> {
-    PackageContext::new()
-        .with_shared_classes(classes.to_vec())
+/// Everything a request carries about the world outside its source, for both
+/// analysis and codegen:
+///
+/// - `class_hierarchy`: the classes of the live image.
+/// - `protocol_registry`: the names and signatures of its protocols, which a type
+///   annotation needs.
+/// - `protocol_sources`: the protocols with their method bodies, which `uses:`
+///   flattens (ADR 0127 §10a) and codegen maps lines through (BT-4828). A list of
+///   maps with `name`, `text` (of the `.bt` file) and `path` (absent for a protocol
+///   defined in the REPL); two packages can each have one of a name (BT-6949). The
+///   stdlib's protocols are baked into the compiler and need no entry.
+/// - `known_type_aliases`: the session's aliases, with those of the file's
+///   project (`scope`).
+///
+/// A protocol from another package than `scope`'s is stamped with its package, as
+/// `beamtalk build` does, so `uses: dep@Name` finds it and its bodies resolve
+/// their class names there. A plain `uses: Name` takes the first, in the build's
+/// order: the request's own package, then the dependencies.
+pub(super) fn request_package(
+    request: &Map,
+    scope: &RequestScope,
+    extent: SourceExtent,
+) -> Result<Arc<PackageContext>, Term> {
+    let mut defs = Vec::new();
+    let mut sources = ProtocolSourceMap::new();
+    for protocol in carried_protocols(request, scope)? {
+        let package = protocol.package.as_deref();
+        defs.extend(parse_protocol_def(&protocol.name, &protocol.text, package));
+        insert_protocol_source(
+            &mut sources,
+            &protocol.name.as_str().into(),
+            ProtocolSource {
+                path: protocol.path.map(Into::into),
+                text: protocol.text.into(),
+                package: protocol.package.map(Into::into),
+            },
+        );
+    }
+    let session_aliases = extract_known_type_aliases(request);
+    let aliases = match extent {
+        SourceExtent::WholeFile => scope.whole_file_aliases(session_aliases),
+        SourceExtent::Part => scope.aliases(session_aliases),
+    };
+    Ok(PackageContext::new()
+        .with_classes(extract_class_hierarchy(request))
+        .with_protocols(extract_protocol_registry(request))
+        .with_protocol_defs(defs)
+        .with_protocol_sources(sources)
         .with_aliases(aliases)
-        .with_protocol_sources(protocol_sources)
-        .into_shared()
+        .into_shared())
+}
+
+/// One entry of a request's `protocol_sources`.
+struct CarriedProtocol {
+    name: String,
+    text: String,
+    path: Option<String>,
+    /// The package that declares it, unless that is the request's own.
+    package: Option<String>,
+}
+
+/// The request's `protocol_sources`, with the first definition of a name before the
+/// others: the request's own package, then the dependencies in the build's order.
+fn carried_protocols(request: &Map, scope: &RequestScope) -> Result<Vec<CarriedProtocol>, Term> {
+    let own = scope.own_package();
+    let mut packages: HashMap<Option<PathBuf>, Option<String>> = HashMap::new();
+    let mut protocols = Vec::new();
+    for entry in protocol_source_entries(request)? {
+        // The protocols of a package are mostly in one directory: read its
+        // manifest once.
+        let declaring = entry.package.or_else(|| {
+            let path = entry.path.as_deref()?;
+            packages
+                .entry(Path::new(path).parent().map(Path::to_path_buf))
+                .or_insert_with(|| RequestScope::package_of_file(path))
+                .clone()
+        });
+        // Without any project nothing says which package is the request's own, and a
+        // protocol without a package answers any `uses:` qualifier.
+        let package = declaring.filter(|package| own.as_ref().is_some_and(|own| own != package));
+        protocols.push(CarriedProtocol {
+            name: entry.name,
+            text: entry.text,
+            path: entry.path,
+            package,
+        });
+    }
+    let names: HashSet<&str> = protocols.iter().map(|p| p.name.as_str()).collect();
+    if names.len() < protocols.len() {
+        // Only a name that is there twice needs the order, and so the manifests of
+        // the project's dependencies.
+        let order = scope.dependency_order();
+        protocols.sort_by_key(|protocol| {
+            let place = |package| order.iter().position(|name| name == package);
+            protocol
+                .package
+                .as_ref()
+                .map(|package| (place(package).unwrap_or(order.len()), package.clone()))
+        });
+    }
+    Ok(protocols)
+}
+
+/// The protocol `name` declared in `source`, a file's text. `None` when the text
+/// declares none by that name: a class that uses it then gets the "unknown
+/// protocol" error, and every other class still compiles.
+fn parse_protocol_def(
+    name: &str,
+    source: &str,
+    package: Option<&str>,
+) -> Option<ProtocolDefinition> {
+    let tokens = beamtalk_core::source_analysis::lex_with_eof(source);
+    let (module, _parse_diagnostics) = beamtalk_core::source_analysis::parse(tokens);
+    beamtalk_core::semantic_analysis::trait_expansion::carried_protocols(&module, package)
+        .into_iter()
+        .find(|protocol| protocol.name.name == name)
 }
 
 /// Run semantic analysis on `module` and finalize its diagnostics, with
@@ -94,21 +210,29 @@ pub(super) fn analyse_module(
         module, &options,
     );
     extra.extend(ctx.extra);
-    beamtalk_language_service::queries::diagnostic_provider::compute_diagnostics_and_analysis(
-        module,
-        parse_diagnostics,
-        ctx.known_vars,
-        ctx.package,
-        ctx.scope.diagnostics_table(),
-        ctx.scope.analysis_project(),
-        &options,
-        beamtalk_core::compilation::diagnostics_policy::PreChecks {
-            stdlib_shadowing: ctx.stdlib_shadowing,
-            extra,
-            ..Default::default()
-        },
-        ctx.source,
-    )
+    let (mut diagnostics, analysis) =
+        beamtalk_language_service::queries::diagnostic_provider::compute_diagnostics_and_analysis(
+            module,
+            parse_diagnostics,
+            ctx.known_vars,
+            ctx.package,
+            ctx.scope.diagnostics_table(),
+            ctx.scope.analysis_project(),
+            &options,
+            beamtalk_core::compilation::diagnostics_policy::PreChecks {
+                stdlib_shadowing: ctx.stdlib_shadowing,
+                extra,
+                ..Default::default()
+            },
+            ctx.source,
+        );
+    // An `@expect` in the body of a method that a protocol provides applies to
+    // that method in every class that uses it, as in `beamtalk build`.
+    beamtalk_core::compilation::diagnostics_policy::apply_protocol_expect_directives(
+        ctx.package.protocol_defs(),
+        &mut diagnostics,
+    );
+    (diagnostics, analysis)
 }
 
 /// `(class_module_index, class_superclass_index)` wire maps.
@@ -139,25 +263,4 @@ pub(super) fn class_name_pairs(module: &Module) -> Vec<(String, String)> {
         .iter()
         .map(|c| (c.name.name.to_string(), c.superclass_name().to_string()))
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A request's classes are wrapped once; the codegen package points at the
-    /// same allocations, so analysis and codegen never hold copies (BT-6044).
-    #[test]
-    fn codegen_package_shares_the_request_classes() {
-        let classes = share_classes(vec![ClassInfo::test("Wired", Some("Object"))]);
-        let package = codegen_package(
-            &classes,
-            Vec::new(),
-            beamtalk_core::semantic_analysis::ProtocolSourceMap::default(),
-        );
-        assert!(Arc::ptr_eq(&classes[0], &package.classes()[0]));
-        // And a second view of the same request shares them too.
-        let analysis = PackageContext::new().with_shared_classes(classes.clone());
-        assert!(Arc::ptr_eq(&classes[0], &analysis.classes()[0]));
-    }
 }

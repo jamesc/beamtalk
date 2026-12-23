@@ -480,6 +480,11 @@ check_class(Class, Selectors) ->
         Selectors
     ).
 
+%% The tracked source of protocol `Name`.
+protocol_source(Name) ->
+    #{source := Source} = beamtalk_repl_loader_support:live_protocol_source(Name),
+    Source.
+
 stored_source(Class) ->
     case beamtalk_workspace_meta:get_class_source(list_to_binary(Class)) of
         undefined -> error({no_stored_source, Class});
@@ -494,8 +499,7 @@ defines(Source, Selector) ->
 %% The user's live `greet` is the provision of the protocol version the
 %% protocol's stored source has (the fan-out recompiled it from that source).
 check_protocol(#{proto := P, user := U}) ->
-    Sources = beamtalk_workspace_meta:all_protocol_sources(),
-    ProtoSource = unicode:characters_to_binary(maps:get(list_to_binary(P), Sources)),
+    ProtoSource = unicode:characters_to_binary(protocol_source(list_to_binary(P))),
     {match, [Version]} = re:run(ProtoSource, "\"v([0-9]+)\"", [{capture, all_but_first, binary}]),
     Pid = beamtalk_class_registry:whereis_class(list_to_atom(U)),
     ?assert(is_pid(Pid)),

@@ -58,10 +58,13 @@ to avoid temp files on disk.
     find_announce_sites_in_source/1,
     resolve_method_span/4,
     resolve_class_span/2,
+    resolve_method_insertion/2,
+    parse_errors/1,
     categorize_methods/2,
     class_state_field_defaults/2,
     reindent_method_source/2,
     reindent_method_source/3,
+    reshape_method_source/3,
     complete_method_source/2,
     find_selector_send_spans/3,
     find_class_reference_spans/2,
@@ -115,6 +118,9 @@ to avoid temp files on disk.
     {dependency_state, 2},
     {reindent_method_source, 3},
     {reindent_method_source, 4},
+    {reshape_method_source, 4},
+    {resolve_method_insertion, 3},
+    {parse_errors, 2},
     {complete_method_source, 3}
 ]).
 
@@ -255,14 +261,16 @@ compile_expression_trace(Source, ModuleName, KnownVars, Options) ->
 -doc """
 Compile a file/class definition.
 Options: #{path => binary(), stdlib_mode => boolean(),
-protocol_sources => #{binary() => binary()},
-protocol_source_paths => #{binary() => binary()}} — the last two are explicit,
-opt-in map of protocol name to raw `.bt` source (ADR 0127 §10a / BT-3593),
-used by `beamtalk_repl_loader`'s protocol-reload fan-out to carry a
-just-edited protocol's full source into each of its users' own recompiles,
-so `uses:` flattening sees the new provisions rather than nothing (a
-cross-file protocol otherwise only resolves via the ambient, signature-only
-`protocol_registry` cache below, which cannot flatten method bodies).
+protocol_sources => [#{name := binary(), text := binary(), path => binary(),
+package => binary()}]} —
+the last is the `.bt` text, path and dependency of each protocol (ADR 0127 §10a / BT-3593), of
+which two packages can each have one of a name (BT-6949), so that a class which
+`uses:` a protocol of another file gets its method bodies (the
+`protocol_registry` cache below has signatures only). Every compile and
+`diagnostics/3` take them. The caller decides which text is meant: the workspace
+passes the protocols of the live image
+(`beamtalk_repl_compiler:with_image_context/1`), and a protocol reload the text
+that is about to be installed.
 `project_batch => binary()' (BT-4378) tags every compile of one
 `load_project' with the same token, so the port verifies the file's
 project scope (aliases, FFI registry) once per batch instead of re-statting
@@ -749,11 +757,11 @@ module_name_for_path(Path, PackageName, RootKind) ->
     ).
 
 -doc """
-Class declarations and native-module references in `Source', parsed with the
+Class and protocol declarations and native-module references in `Source', parsed with the
 real grammar (BT-4861) — see `beamtalk_compiler_port:scan_source_dependencies/2'.
 """.
 -spec scan_source_dependencies(binary()) ->
-    {ok, #{classes := [map()], native_refs := [binary()]}} | {error, atom(), binary()}.
+    {ok, beamtalk_compiler_port:source_scan()} | {error, atom(), binary()}.
 scan_source_dependencies(Source) ->
     safe_call(
         {port_call, scan_source_dependencies, [Source]}, ?CALL_TIMEOUT_MS, ?SPAN_DOWN, ?SPAN_TIMEOUT
@@ -848,6 +856,46 @@ laid out to that file's project's `[format] line-length'.
 reindent_method_source(Source, BaseIndent, SourceFile) ->
     safe_call(
         {port_call, reindent_method_source, [Source, BaseIndent, SourceFile]},
+        ?CALL_TIMEOUT_MS,
+        ?SPAN_DOWN,
+        ?SPAN_TIMEOUT
+    ).
+
+-doc """
+Lay out the method in `Source' as a drop-in for `Replaced', the text it replaces in
+`SourceFile' (BT-6940). See `beamtalk_compiler_port:reshape_method_source/4'.
+""".
+-spec reshape_method_source(binary(), binary(), binary() | undefined) ->
+    {ok, binary()} | {error, atom(), binary()}.
+reshape_method_source(Source, Replaced, SourceFile) ->
+    safe_call(
+        {port_call, reshape_method_source, [Source, Replaced, SourceFile]},
+        ?CALL_TIMEOUT_MS,
+        ?SPAN_DOWN,
+        ?SPAN_TIMEOUT
+    ).
+
+-doc """
+The byte offset in `Source' at which a new method of the class or protocol
+`ClassName' goes (BT-6940). See `beamtalk_compiler_port:resolve_method_insertion/3'.
+""".
+-spec resolve_method_insertion(binary(), atom() | binary()) ->
+    {ok, non_neg_integer()} | {error, atom(), binary()}.
+resolve_method_insertion(Source, ClassName) ->
+    safe_call(
+        {port_call, resolve_method_insertion, [Source, ClassName]},
+        ?CALL_TIMEOUT_MS,
+        ?SPAN_DOWN,
+        ?SPAN_TIMEOUT
+    ).
+
+-doc """
+The syntax errors in `Source' (BT-6940). See `beamtalk_compiler_port:parse_errors/2'.
+""".
+-spec parse_errors(binary()) -> {ok, [binary()]} | {error, atom(), binary()}.
+parse_errors(Source) ->
+    safe_call(
+        {port_call, parse_errors, [Source]},
         ?CALL_TIMEOUT_MS,
         ?SPAN_DOWN,
         ?SPAN_TIMEOUT
@@ -1254,7 +1302,9 @@ do_handle_call({diagnostics, Source, Mode, Options}, _From, State) ->
         maps:get(known_type_aliases, Options, Aliases),
         Protocols,
         maps:get(known_vars, Options, []),
-        maps:get(source_path, Options, undefined)
+        maps:with(
+            [source_path, protocol_sources, project_root], Options
+        )
     ),
     {reply, Result, State};
 do_handle_call({port_call, Fun, Args}, _From, #state{port = Port} = State) ->
@@ -1526,45 +1576,15 @@ do_compile(Port, Source, Options) ->
     },
     %% Optional module_name override (package-qualified naming) and source
     %% file path (`beamtalk_source' attribute).
-    Request7 = beamtalk_compiler_port:add_compile_options(
+    Request1 = beamtalk_compiler_port:add_compile_options(
         put_defined_opts(Request0, Options, [module_name, source_path]), Options
     ),
-    %% ADR 0127 §10a / BT-3593: an explicit, per-call, full-source carrier
-    %% for `uses:` flattening — unlike `Protocols` above (the ambient,
-    %% signature-only cache every compile gets unconditionally), this is
-    %% opt-in: only `beamtalk_repl_loader`'s two-stage protocol-reload
-    %% fan-out passes it (`beamtalk_repl_compiler:compile_file/5`'s
-    %% `PrebuiltIndexes` map merges straight into `Options` — see that
-    %% function's doc), carrying the just-edited protocol's raw source for
-    %% each of its users' own recompiles. Absent for every other caller, so
-    %% this is `maps:get(..., #{})`-defaulted like every other optional
-    %% index above, never unconditionally injected — a stale-but-nonempty
-    %% ambient copy would risk silently flattening against OLD provisions
-    %% instead of failing loudly the way `pre_loaded_protocol_defs` currently
-    %% does when it is simply absent.
-    ProtocolSources = maps:get(protocol_sources, Options, #{}),
-    Request8 =
-        case map_size(ProtocolSources) of
-            0 -> Request7;
-            _ -> Request7#{protocol_sources => ProtocolSources}
-        end,
-    %% BT-4828: protocol name -> `.bt` path, so codegen's method-lines table
-    %% covers methods provided by a protocol in another file.
-    ProtocolSourcePaths = maps:map(
-        fun(_Name, P) -> unicode:characters_to_binary(P) end,
-        maps:get(protocol_source_paths, Options, #{})
-    ),
-    Request8b =
-        case map_size(ProtocolSourcePaths) of
-            0 -> Request8;
-            _ -> Request8#{protocol_source_paths => ProtocolSourcePaths}
-        end,
     %% BT-4378: one token per `load_project' batch, so the port verifies the
     %% project scope once per batch rather than once per file.
     RequestFinal =
         case maps:get(project_batch, Options, undefined) of
-            ProjectBatch when is_binary(ProjectBatch) -> Request8b#{project_batch => ProjectBatch};
-            _ -> Request8b
+            ProjectBatch when is_binary(ProjectBatch) -> Request1#{project_batch => ProjectBatch};
+            _ -> Request1
         end,
     beamtalk_compiler_port:port_roundtrip(
         Port, RequestFinal, compile, ?CALL_TIMEOUT_MS, fun handle_compile_response/1, diag
@@ -1604,9 +1624,11 @@ do_compile_method(Port, ClassSource, MethodSource, Options) ->
 %% `Protocols' is the ambient protocol-registry cache, same opt-in
 %% and same `"method"'-mode exclusion as `Classes'/`Aliases'.
 %% `KnownVars' (BT-6877) are names the buffer may read as already bound.
-%% `SourcePath' (BT-4325), when a binary, scopes the check to that file's
-%% project — see `diagnostics/3'.
-do_diagnostics(Port, Source, Mode, Classes, Aliases, Protocols, KnownVars, SourcePath) ->
+%% `Options' goes along as it is: `source_path' (BT-4325), when a binary, scopes
+%% the check to that file's project, and `protocol_sources' (BT-6924) are the
+%% protocols of other files — see
+%% `diagnostics/3'. `project_root' (BT-6925) is the project the workspace runs.
+do_diagnostics(Port, Source, Mode, Classes, Aliases, Protocols, KnownVars, Options) ->
     Request0 = #{
         command => diagnostics,
         source => Source,
@@ -1617,9 +1639,11 @@ do_diagnostics(Port, Source, Mode, Classes, Aliases, Protocols, KnownVars, Sourc
         known_vars => KnownVars
     },
     Request =
-        case SourcePath of
-            Path when is_binary(Path) -> Request0#{source_path => Path};
-            _ -> Request0
+        case maps:merge(Request0, Options) of
+            #{source_path := Path} = WithPath when not is_binary(Path) ->
+                maps:remove(source_path, WithPath);
+            WithOptions ->
+                WithOptions
         end,
     beamtalk_compiler_port:port_roundtrip(
         Port, Request, diagnostics, ?CALL_TIMEOUT_MS, fun handle_diagnostics_response/1, diag

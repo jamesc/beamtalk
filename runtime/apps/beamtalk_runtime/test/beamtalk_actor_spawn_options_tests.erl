@@ -9,7 +9,7 @@
 BT-4997: the `{beamtalk_runtime, actor_min_heap_size}` setting.
 
 Unset (the default) leaves every spawn call as it was: no spawn options are
-added (`spawn_options/0` and `gen_start_options/0` answer `[]`, so the
+added (`spawn_options/0` and `gen_start_options/1` answer `[]`, so the
 `gen_server:start*` option list is `[]` and `proc_lib:spawn_opt/2` gets
 `[monitor]`), and an actor's heap is the VM default. Set to a positive number
 of words, a compiled actor started by each spawn path gets at least that heap.
@@ -48,7 +48,7 @@ spawn_options_test_() ->
 
 unset_adds_nothing() ->
     ?assertEqual([], beamtalk_actor:spawn_options()),
-    ?assertEqual([], beamtalk_actor:gen_start_options()).
+    ?assertEqual([], beamtalk_actor:gen_start_options(?CLASS_MOD)).
 
 unset_default_heap() ->
     Default = default_min_heap(),
@@ -68,7 +68,7 @@ set_gives_option() ->
     with_words(?WORDS, fun() ->
         ?assertEqual([{min_heap_size, ?WORDS}], beamtalk_actor:spawn_options()),
         ?assertEqual(
-            [{spawn_opt, [{min_heap_size, ?WORDS}]}], beamtalk_actor:gen_start_options()
+            [{spawn_opt, [{min_heap_size, ?WORDS}]}], beamtalk_actor:gen_start_options(?CLASS_MOD)
         )
     end).
 

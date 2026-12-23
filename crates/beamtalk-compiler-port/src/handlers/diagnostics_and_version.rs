@@ -7,13 +7,10 @@
 use beamtalk_etf::{atom, binary_from_str as binary, map_get, term_to_string, term_to_string_list};
 use eetf::{Map, Term};
 
-use crate::decode::{
-    extract_class_hierarchy, extract_known_type_aliases, extract_protocol_registry,
-};
+use super::analysis_prelude::{SourceExtent, request_package};
 use crate::diagnostics::{DiagInfo, diag_category};
 use crate::project_context::RequestScope;
 use crate::respond::{diagnostics_ok_response, error_response};
-use beamtalk_core::semantic_analysis::PackageContext;
 
 /// Handle a `diagnostics` request (syntax/semantic check only).
 ///
@@ -56,6 +53,10 @@ use beamtalk_core::semantic_analysis::PackageContext;
 /// filter in `analyse_full` drop the synthetic class entry
 /// the same way it already does for the LSP's `ProjectIndex` path.
 ///
+/// The optional `protocol_sources` field (BT-6924) carries the image's
+/// protocols with their method bodies, as for `compile`, so a class that `uses:`
+/// a protocol of another file is not reported for it.
+///
 /// The optional `source_path` field (BT-4325) names the file the buffer
 /// edits. Under a manifest, the check runs with that file's project scope —
 /// its `[diagnostics]` table, cross-file and dependency `type` aliases, and
@@ -76,16 +77,6 @@ pub(crate) fn handle_diagnostics(request: &Map) -> Term {
         (parse_diagnostics, Vec::new())
     } else {
         let (module, parse_diagnostics) = beamtalk_core::source_analysis::parse(tokens);
-        let pre_class_hierarchy = extract_class_hierarchy(request);
-        let pre_loaded_protocols = extract_protocol_registry(request);
-        // ADR 0108: `known_type_aliases` (the same channel
-        // `compile_expression`/`compile_method` accept) so a re-check
-        // round trip (`beamtalk_recheck.erl`) resolves `::` annotations
-        // against the *current* session alias table — without this, a
-        // candidate class referencing a live-redefined alias would resolve
-        // it as an unknown nominal class instead of picking up the
-        // redefinition, defeating the whole point of re-checking it.
-        let session_aliases = extract_known_type_aliases(request);
         // BT-6877: the names a REPL session has bound, as `compile_expression`
         // gets them, so reading one is not reported as undefined.
         let known_vars = map_get(request, "known_vars")
@@ -98,14 +89,12 @@ pub(crate) fn handle_diagnostics(request: &Map) -> Term {
         // only when a fingerprint changed. The buffer is its whole file, so
         // the saved copy's own aliases give way to the buffer's.
         let source_path = map_get(request, "source_path").and_then(term_to_string);
-        let scope = RequestScope::for_source(source_path.as_deref(), None);
-        // Diagnostics-only: no codegen follows, so no flattened output a
-        // missing cross-file protocol AST could corrupt; no protocol ASTs.
-        let package = PackageContext::new()
-            .with_classes(pre_class_hierarchy)
-            .with_protocols(pre_loaded_protocols)
-            .with_aliases(scope.whole_file_aliases(session_aliases));
-        let (diagnostics, analysis) =
+        let scope = RequestScope::for_source(source_path.as_deref(), None).in_workspace(request);
+        let package = match request_package(request, &scope, SourceExtent::WholeFile) {
+            Ok(package) => package,
+            Err(resp) => return resp,
+        };
+        let (mut diagnostics, analysis) =
             beamtalk_language_service::queries::diagnostic_provider::compute_diagnostics_and_analysis(
                 &module,
                 parse_diagnostics,
@@ -117,6 +106,16 @@ pub(crate) fn handle_diagnostics(request: &Map) -> Term {
                 beamtalk_core::compilation::diagnostics_policy::PreChecks::default(),
                 Some(&source),
             );
+        // A finding in a method that a protocol of another file provides has its
+        // position in that file, not in the buffer.
+        diagnostics.retain(|d| {
+            d.provision.as_ref().is_none_or(|origin| {
+                module
+                    .protocols
+                    .iter()
+                    .any(|p| p.name.name == origin.protocol)
+            })
+        });
         (diagnostics, analysis.result.referenced_aliases)
     };
 

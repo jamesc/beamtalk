@@ -64,7 +64,10 @@
 //! `compile` when its request carries the buffer's `source_path`
 //! ([`RequestScope`], BT-4325); without one — a scratch buffer or an
 //! expression typed at the REPL — it keeps the legacy scope, as does
-//! `compile_expression` (REPL input belongs to no file's project). On the
+//! `compile_expression` (REPL input belongs to no file's project). A request that
+//! names the workspace's project (`project_root`) also knows that project's Erlang
+//! modules ([`RequestScope::in_workspace`], BT-6925); those are read from disk for
+//! each request that does not belong to a file of the project itself. On the
 //! keystroke path the memo above means a keystroke re-stats the project but
 //! never re-parses it unless a fingerprint changed.
 
@@ -85,9 +88,11 @@ use beamtalk_core::compilation::load_diagnostics_table_for_root;
 use beamtalk_core::semantic_analysis::ProjectAnalysisContext;
 use beamtalk_core::semantic_analysis::alias_registry::{AliasInfo, AliasRegistry};
 use beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry;
+use beamtalk_etf::{map_get, term_to_string};
 use beamtalk_project::dependencies::parse_manifest_dependencies;
 use beamtalk_project::dependency_graph::discover_dependency_graph;
 use camino::{Utf8Path, Utf8PathBuf};
+use eetf::Map;
 
 use crate::registry::load_native_type_registry_from;
 
@@ -169,6 +174,8 @@ pub(crate) struct RequestScope {
     /// The request's own file, canonicalized — `None` without a path or
     /// when the file does not exist on disk (an unsaved new buffer).
     own_file: Option<PathBuf>,
+    /// The project the workspace runs (the request's `project_root`).
+    workspace_root: Option<Utf8PathBuf>,
 }
 
 impl RequestScope {
@@ -184,7 +191,33 @@ impl RequestScope {
                 ..ProjectAnalysisContext::default()
             },
             own_file: source_path.and_then(|path| beamtalk_core::paths::canonicalize(path).ok()),
+            workspace_root: None,
         }
+    }
+
+    /// This scope with the Erlang modules of the project the workspace runs, the
+    /// request's `project_root` (BT-6925): its own `native/`, its dependencies' and
+    /// its rebar3 packages. The workspace has them all on its code path, so an
+    /// `Erlang` send to one is no unknown module, wherever it is compiled: at the
+    /// prompt, which belongs to no file, or in a file of a dependency, whose own
+    /// project knows its dependencies only once it was built by itself.
+    pub(crate) fn in_workspace(mut self, request: &Map) -> Self {
+        if let Some(root) = map_get(request, "project_root").and_then(term_to_string) {
+            let root = self.workspace_root.insert(Utf8PathBuf::from(root)).clone();
+            // A file of that project has them from its own scope, which is memoized.
+            let is_own = beamtalk_core::paths::canonicalize(&root)
+                .is_ok_and(|root| self.own_root().is_some_and(|own| own == root));
+            if !is_own {
+                let analysis = match &mut self.project {
+                    Some(project) => &mut project.analysis_project,
+                    None => &mut self.legacy_project,
+                };
+                analysis.known_erlang_modules.extend_modules(
+                    beamtalk_core::ffi_type_specs::collect_project_known_erlang_modules(&root),
+                );
+            }
+        }
+        self
     }
 
     /// The `[diagnostics]` table: the project's own, else the port cwd's.
@@ -202,6 +235,43 @@ impl RequestScope {
             Some(project) => &project.analysis_project,
             None => &self.legacy_project,
         }
+    }
+
+    /// The package that the request's file is in. A request that belongs to no file,
+    /// such as one from the prompt, is in the package that the workspace runs. `None`
+    /// without any project.
+    pub(crate) fn own_package(&self) -> Option<String> {
+        match &self.project {
+            Some(project) => project.analysis_project.package_name.clone(),
+            None => beamtalk_project::package::read_package_name(
+                self.workspace_root.as_deref()?.as_std_path(),
+            ),
+        }
+    }
+
+    /// The package that declares the file at `path`.
+    pub(crate) fn package_of_file(path: &str) -> Option<String> {
+        beamtalk_project::package::read_package_name(&find_project_root(path)?)
+    }
+
+    /// The project directory of the request's own file.
+    fn own_root(&self) -> Option<PathBuf> {
+        find_project_root(self.own_file.as_deref()?.to_str()?)
+    }
+
+    /// The dependencies of the project the workspace runs, or else of the request's
+    /// file, in the order `beamtalk build` compiles them.
+    pub(crate) fn dependency_order(&self) -> Vec<String> {
+        let own_root = || Utf8PathBuf::from_path_buf(self.own_root()?).ok();
+        let Some(root) = self.workspace_root.clone().or_else(own_root) else {
+            return Vec::new();
+        };
+        let manifest =
+            std::fs::read_to_string(root.join("beamtalk.toml").as_std_path()).unwrap_or_default();
+        dependency_roots(&root, &manifest)
+            .into_iter()
+            .map(|(_, name)| name)
+            .collect()
     }
 
     /// The request's session aliases merged with every project alias

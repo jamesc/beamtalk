@@ -43,41 +43,63 @@ pub(crate) fn handle_resolve_class_span(request: &Map) -> Term {
     // rationale as `handle_resolve_method_span`: the hook only needs the span.
     let (result, _diagnostics) = resolve_class_span(&source, &class_name);
     match result {
-        Ok(span) => {
-            let start = span.start();
-            let end = span.end();
-            let Some(prev_source) = source.get(start as usize..end as usize) else {
-                return Term::from(Map::from([
-                    (atom("status"), atom("error")),
-                    (atom("reason"), atom("invalid_span")),
-                    (
-                        atom("message"),
-                        binary(&format!(
-                            "Resolved class span {start}..{end} is out of bounds \
-                             for source of length {}",
-                            source.len()
-                        )),
-                    ),
-                ]));
-            };
-            let span_map = Term::from(Map::from([
-                (
-                    atom("start"),
-                    int_term(i32::try_from(start).unwrap_or(i32::MAX)),
-                ),
-                (
-                    atom("end"),
-                    int_term(i32::try_from(end).unwrap_or(i32::MAX)),
-                ),
-            ]));
-            Term::from(Map::from([
-                (atom("status"), atom("ok")),
-                (atom("span"), span_map),
-                (atom("prev_source"), binary(prev_source)),
-            ]))
-        }
+        Ok(span) => span_with_prev_source_response(&source, span, "class"),
         Err(err) => class_span_error_response(&err),
     }
+}
+
+/// Handle a `resolve_method_insertion` request (BT-6940): the byte offset at which
+/// a new method of the class or protocol `class_name` goes into `source`.
+///
+/// Response on success: `#{status => ok, offset => N}`. Failures (class not
+/// found, ambiguous) have the shape `resolve_class_span` gives them.
+pub(crate) fn handle_resolve_method_insertion(request: &Map) -> Term {
+    use beamtalk_core::source_analysis::resolve_method_insertion;
+
+    let Some(source) = map_get(request, "source").and_then(term_to_string) else {
+        return error_response(&["Missing or invalid 'source' field".to_string()]);
+    };
+    let Some(class_name) = map_get(request, "class_name").and_then(term_to_string) else {
+        return error_response(&["Missing or invalid 'class_name' field".to_string()]);
+    };
+    let (result, _diagnostics) = resolve_method_insertion(&source, &class_name);
+    match result {
+        Ok(offset) => Term::from(Map::from([
+            (atom("status"), atom("ok")),
+            (
+                atom("offset"),
+                int_term(i32::try_from(offset).unwrap_or(i32::MAX)),
+            ),
+        ])),
+        Err(err) => class_span_error_response(&err),
+    }
+}
+
+/// Handle a `parse_errors` request (BT-6940): the syntax errors in `source`, for a
+/// caller that is about to write it to a file.
+///
+/// Response: `#{status => ok, errors => [<<"Line N: ...">>, ...]}`. Only the
+/// parser runs, so an unknown class or a type error is not reported.
+pub(crate) fn handle_parse_errors(request: &Map) -> Term {
+    let Some(source) = map_get(request, "source").and_then(term_to_string) else {
+        return error_response(&["Missing or invalid 'source' field".to_string()]);
+    };
+    let tokens = beamtalk_core::source_analysis::lex_with_eof(&source);
+    let (_module, diagnostics) = beamtalk_core::source_analysis::parse(tokens);
+    let errors: Vec<Term> = crate::diagnostics::filter_error_diagnostics(&diagnostics)
+        .iter()
+        .map(|d| {
+            binary(&format!(
+                "Line {}: {}",
+                d.span.line_number(&source),
+                d.message
+            ))
+        })
+        .collect();
+    Term::from(Map::from([
+        (atom("status"), atom("ok")),
+        (atom("errors"), Term::from(List::from(errors))),
+    ]))
 }
 
 /// Handle a `class_state_field_defaults` request (ADR 0082 extension).
@@ -223,10 +245,11 @@ pub(crate) fn handle_build_class_module_index_in_source(request: &Map) -> Term {
 /// - `source` (binary): the `.bt` file's source text
 ///
 /// Response: `#{status => ok, classes => [#{name => <<"C">>, superclass =>
-/// <<"S">>}, ...], native_refs => [<<"mod">>, ...]}`. Every declared class is
+/// <<"S">>}, ...], protocols => [<<"P">>, ...], native_refs => [<<"mod">>, ...]}`. Every declared class is
 /// listed in source order. `superclass` is absent for a root class and for a
 /// package-qualified superclass (`json@Parser subclass: X` names another
 /// package's class, which never orders against this project's files).
+/// `protocols` has the name of every declared protocol (BT-6949).
 /// `native_refs` is the sorted, deduplicated union of `native: module`
 /// class-header backing modules and `Erlang module` FFI receivers.
 /// Parse errors are tolerated: whatever parsed still contributes.
@@ -272,11 +295,17 @@ pub(crate) fn handle_scan_source_dependencies(request: &Map) -> Term {
             });
         }
     });
+    let protocols: Vec<Term> = module
+        .protocols
+        .iter()
+        .map(|protocol| binary(&protocol.name.name))
+        .collect();
     let native_refs: Vec<Term> = native_refs.iter().map(|m| binary(m)).collect();
 
     Term::from(Map::from([
         (atom("status"), atom("ok")),
         (atom("classes"), Term::from(List::from(classes))),
+        (atom("protocols"), Term::from(List::from(protocols))),
         (atom("native_refs"), Term::from(List::from(native_refs))),
     ]))
 }
@@ -310,4 +339,71 @@ pub(crate) fn span_term(span: beamtalk_core::source_analysis::Span) -> Term {
             int_term(i32::try_from(span.end()).unwrap_or(i32::MAX)),
         ),
     ]))
+}
+
+/// The `#{status => ok, span => #{start, end}, prev_source => <<...>>}` reply
+/// shared by `resolve_class_span` and `resolve_method_span`. The resolved
+/// span must address real bytes of `source`: if slicing fails (out-of-bounds
+/// or non-char-boundary) a structured `invalid_span` error is returned rather
+/// than an empty `prev_source` under `status => ok`, which would corrupt later
+/// flush and drift checks. `what` ("class" / "method") words the message.
+pub(crate) fn span_with_prev_source_response(
+    source: &str,
+    span: beamtalk_core::source_analysis::Span,
+    what: &str,
+) -> Term {
+    let (start, end) = (span.start(), span.end());
+    let Some(prev_source) = source.get(start as usize..end as usize) else {
+        return Term::from(Map::from([
+            (atom("status"), atom("error")),
+            (atom("reason"), atom("invalid_span")),
+            (
+                atom("message"),
+                binary(&format!(
+                    "Resolved {what} span {start}..{end} is out of bounds \
+                     for source of length {}",
+                    source.len()
+                )),
+            ),
+        ]));
+    };
+    Term::from(Map::from([
+        (atom("status"), atom("ok")),
+        (atom("span"), span_term(span)),
+        (atom("prev_source"), binary(prev_source)),
+    ]))
+}
+
+#[cfg(test)]
+mod span_response_tests {
+    use super::*;
+    use beamtalk_core::source_analysis::Span;
+
+    fn get(map: &Term, key: &str) -> Option<Term> {
+        match map {
+            Term::Map(m) => map_get(m, key).cloned(),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn in_range_span_returns_ok_with_prev_source() {
+        let reply = span_with_prev_source_response("abcdef", Span::new(1, 4), "class");
+        assert_eq!(get(&reply, "status"), Some(atom("ok")));
+        assert_eq!(get(&reply, "prev_source"), Some(binary("bcd")));
+        assert_eq!(get(&reply, "span"), Some(span_term(Span::new(1, 4))));
+    }
+
+    #[test]
+    fn out_of_bounds_span_returns_invalid_span_error() {
+        let reply = span_with_prev_source_response("abc", Span::new(2, 9), "method");
+        assert_eq!(get(&reply, "status"), Some(atom("error")));
+        assert_eq!(get(&reply, "reason"), Some(atom("invalid_span")));
+        assert_eq!(
+            get(&reply, "message"),
+            Some(binary(
+                "Resolved method span 2..9 is out of bounds for source of length 3"
+            ))
+        );
+    }
 }

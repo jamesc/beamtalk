@@ -607,7 +607,7 @@ property_overrides([{Option, Key, {ok, Value}, Valid, Expected} | Rest], Acc) ->
                 beamtalk_repl_errors:make(
                     invalid_argument,
                     'TestRunner',
-                    iolist_to_binary([
+                    beamtalk_error:chars_to_binary([
                         <<"'">>,
                         Key,
                         <<"' must be ">>,
@@ -639,7 +639,7 @@ profiled(Params, Run) ->
                 beamtalk_repl_errors:make(
                     invalid_argument,
                     'TestRunner',
-                    iolist_to_binary([
+                    beamtalk_error:chars_to_binary([
                         <<"'profile' must be true or false, got: ">>,
                         io_lib:format("~tp", [beamtalk_value_redaction:redact(Other)])
                     ])
@@ -922,7 +922,7 @@ run_test_op(ClassName) when is_binary(ClassName) ->
                 error:#{error := #beamtalk_error{} = Err} ->
                     {error, Err};
                 _Class:Reason ->
-                    ?LOG_ERROR("test op failed for ~s: ~p", [ClassName, Reason], #{
+                    ?LOG_ERROR("test op failed for ~ts: ~p", [ClassName, Reason], #{
                         domain => [beamtalk, runtime]
                     }),
                     {error,
@@ -1072,7 +1072,8 @@ surface an error to the editor.
 diagnostics_for(<<>>, _Mode, _Options) ->
     [];
 diagnostics_for(Code, Mode, Options) when is_binary(Code), is_binary(Mode) ->
-    case beamtalk_compiler:diagnostics(Code, Mode, Options) of
+    FullOptions = beamtalk_repl_compiler:with_image_context(Options),
+    case beamtalk_compiler:diagnostics(Code, Mode, FullOptions) of
         {ok, Diagnostics} when is_list(Diagnostics) -> Diagnostics;
         {error, _Reason} -> []
     end;

@@ -7,19 +7,17 @@ use beamtalk_etf::{map_get, term_to_string, term_to_string_list};
 use eetf::{Map, Term};
 
 use super::analysis_prelude::{
-    AmbientContext, analyse_module, codegen_package, constructor_check_requested, share_classes,
-};
-use crate::decode::{
-    extract_class_hierarchy, extract_known_type_aliases, extract_optional_string_map,
-    extract_protocol_registry,
+    AmbientContext, SourceExtent, analyse_module, constructor_check_requested,
+    extract_class_indexes, request_package,
 };
 use crate::diagnostics::{Warning, collect_warnings, filter_error_diagnostics};
+use crate::project_context::RequestScope;
 use crate::respond::{
     diagnostic_error_response, error_response, expression_ok_response, format_codegen_error,
     method_definition_ok_response, method_signature_terms, trace_expression_ok_response,
     with_verifier_warnings,
 };
-use beamtalk_core::semantic_analysis::{PackageContext, ProtocolSourceMap};
+use beamtalk_core::semantic_analysis::PackageContext;
 
 use super::inline_definitions::{
     handle_inline_class_definition, handle_inline_protocol_definition,
@@ -40,17 +38,8 @@ use super::inline_definitions::{
 /// (the ADR 0108 hot-reload re-check trigger) callers receive
 /// as this tuple's third element directly.
 ///
-/// `pre_loaded_aliases` (ADR 0108 Phase 8) carries type aliases
-/// declared in earlier turns of the same REPL session, re-parsed standalone
-/// by [`extract_known_type_aliases`] — see that function's doc for why
-/// aliases need their own re-parse path rather than `pre_class_hierarchy`'s
-/// recover-from-live-BEAM-state mechanism.
-///
-/// `pre_loaded_protocols` carries the live image's ambient
-/// protocol cache — see [`extract_protocol_registry`]'s doc. Without it, a
-/// cross-file protocol-typed receiver in a live `compile_expression` (the
-/// REPL's `eval`) hits the same nominal-mismatch/Dnu false positive already
-/// fixed for `diagnostics/3`.
+/// `scope` and `package` are the request's ([`request_package`]): the live
+/// image's classes and protocols, and the aliases of earlier turns.
 ///
 /// Uses `compute_diagnostics_and_analysis` (the same analysis as
 /// `compute_diagnostics_with_known_vars_classes_and_aliases`, additionally
@@ -62,11 +51,8 @@ use super::inline_definitions::{
 pub(crate) fn parse_and_check_expression(
     source: &str,
     known_vars: &[String],
-    pre_class_hierarchy: &[std::sync::Arc<
-        beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo,
-    >],
-    pre_loaded_protocols: Vec<beamtalk_core::semantic_analysis::protocol_registry::ProtocolInfo>,
-    pre_loaded_aliases: Vec<beamtalk_core::semantic_analysis::AliasInfo>,
+    scope: &RequestScope,
+    package: &PackageContext,
 ) -> Result<
     (
         beamtalk_core::ast::Module,
@@ -92,28 +78,13 @@ pub(crate) fn parse_and_check_expression(
     }
 
     let known_var_refs: Vec<&str> = known_vars.iter().map(String::as_str).collect();
-    // REPL input — a bare expression or an inline class/protocol typed at
-    // the prompt — belongs to no file's project, so it always analyses under
-    // the legacy scope, even if the request names a `source_path` (BT-4322,
-    // BT-4325). Only file-backed requests (`compile`, `compile_method`,
-    // `diagnostics` with a path) take a project scope.
-    let scope = crate::project_context::RequestScope::for_source(None, None);
-    // No wire representation for a full cross-file protocol AST on this entry
-    // point (ADR 0127 §10a, BT-3593): a bare expression or an inline
-    // class/protocol definition typed at the REPL cannot itself carry a
-    // `uses:` referencing a protocol outside its own module, so there is
-    // nothing to thread here yet.
-    let analysis_package = PackageContext::new()
-        .with_shared_classes(pre_class_hierarchy.to_vec())
-        .with_protocols(pre_loaded_protocols)
-        .with_aliases(scope.aliases(pre_loaded_aliases));
     let (all_diagnostics, analysis) = analyse_module(
         &module,
         parse_diagnostics,
         AmbientContext {
             known_vars: &known_var_refs,
-            package: &analysis_package,
-            scope: &scope,
+            package,
+            scope,
             stdlib_mode: false,
             stdlib_shadowing: false,
             extra: Vec::new(),
@@ -124,7 +95,11 @@ pub(crate) fn parse_and_check_expression(
     let warnings = collect_warnings(&all_diagnostics);
 
     if !error_diags.is_empty() {
-        return Err(diagnostic_error_response(&error_diags, source));
+        return Err(diagnostic_error_response(
+            &error_diags,
+            source,
+            package.protocol_sources(),
+        ));
     }
 
     Ok((module, warnings, analysis))
@@ -232,29 +207,26 @@ fn compile_expression_request(
         .and_then(term_to_string_list)
         .unwrap_or_default();
 
-    let class_superclass_index =
-        match extract_optional_string_map(request, "class_superclass_index") {
-            Ok(map) => map,
+    let (class_module_index, class_superclass_index) = match extract_class_indexes(request) {
+        Ok(indexes) => indexes,
+        Err(resp) => return resp,
+    };
+    // REPL input — a bare expression or an inline class/protocol typed at
+    // the prompt — belongs to no file's project, so it always analyses under
+    // the legacy scope, even if the request names a `source_path` (BT-4322,
+    // BT-4325). Only file-backed requests (`compile`, `compile_method`,
+    // `diagnostics` with a path) take a project scope.
+    let scope = RequestScope::for_source(None, None).in_workspace(request);
+    let package = match request_package(request, &scope, SourceExtent::Part) {
+        Ok(package) => package,
+        Err(resp) => return resp,
+    };
+
+    let (module, warnings, analysis) =
+        match parse_and_check_expression(&source, &known_vars, &scope, &package) {
+            Ok(r) => r,
             Err(resp) => return resp,
         };
-    let class_module_index = match extract_optional_string_map(request, "class_module_index") {
-        Ok(map) => map,
-        Err(resp) => return resp,
-    };
-    let pre_class_hierarchy = share_classes(extract_class_hierarchy(request));
-    let pre_loaded_protocols = extract_protocol_registry(request);
-    let pre_loaded_aliases = extract_known_type_aliases(request);
-
-    let (module, warnings, analysis) = match parse_and_check_expression(
-        &source,
-        &known_vars,
-        &pre_class_hierarchy,
-        pre_loaded_protocols,
-        pre_loaded_aliases.clone(),
-    ) {
-        Ok(r) => r,
-        Err(resp) => return resp,
-    };
 
     // Extract optional module_name override for inline class definitions
     // so they produce the same module name as file-based compilation in package mode.
@@ -270,7 +242,7 @@ fn compile_expression_request(
         );
         if !reservation.is_empty() {
             let refs: Vec<_> = reservation.iter().collect();
-            return diagnostic_error_response(&refs, &source);
+            return diagnostic_error_response(&refs, &source, package.protocol_sources());
         }
     }
 
@@ -289,11 +261,7 @@ fn compile_expression_request(
             &warnings,
             &class_superclass_index,
             class_module_index,
-            codegen_package(
-                &pre_class_hierarchy,
-                pre_loaded_aliases,
-                ProtocolSourceMap::new(),
-            ),
+            package,
             module_name_override.as_deref(),
             &referenced_aliases,
             analysis,
@@ -348,11 +316,7 @@ fn compile_expression_request(
             &warnings,
             &class_superclass_index,
             class_module_index,
-            codegen_package(
-                &pre_class_hierarchy,
-                pre_loaded_aliases,
-                ProtocolSourceMap::new(),
-            ),
+            package,
             module_name_override.as_deref(),
             false, // REPL expressions are never stdlib
             &referenced_aliases,

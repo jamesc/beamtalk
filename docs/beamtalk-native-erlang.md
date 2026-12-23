@@ -294,7 +294,7 @@ The two sides of a native actor follow different rules:
 
 - **Class methods compile normally.** A class method with a Beamtalk body (like `connect:` above) runs on the class side as for any other class, so put Beamtalk logic there.
 
-Every start path reaches the backing module's `start_link/1`. That covers `spawn`, `spawnWith:`, `spawnAs:`, `spawnWith:as:`, and supervisor children declared with `supervisionSpec` (plain, `withArgs:`, `withName:`, or a `DynamicSupervisor` pool). The runtime looks the backing module up from the facade's class metadata. A named start registers the process just after `start_link/1` returns, because the backing `start_link/1` takes no name. A name that is already taken is refused before `start_link/1` runs. The backing `start_link/1` must link the new process to its caller, as `gen_server:start_link/3` does: that link is what a supervisor restarts on.
+Every start path reaches the backing module's `start_link/1`, or its `start_link/2` for a class that asks to [hibernate](#key-rules). That covers `spawn`, `spawnWith:`, `spawnAs:`, `spawnWith:as:`, and supervisor children declared with `supervisionSpec` (plain, `withArgs:`, `withName:`, or a `DynamicSupervisor` pool). The runtime looks the backing module up from the facade's class metadata. A named start registers the process just after `start_link/1` returns, because the backing `start_link/1` takes no name. A name that is already taken is refused before `start_link/1` runs. The backing `start_link/1` must link the new process to its caller, as `gen_server:start_link/3` does: that link is what a supervisor restarts on.
 
 The result is that callers interact with `DatabasePool` using standard Beamtalk message sends — they never see the Erlang gen_server behind it:
 
@@ -353,7 +353,25 @@ terminate(_Reason, #{conn := Conn}) ->
 
 ### Key Rules
 
-**`start_link/1` is required.** The facade always calls `BackingModule:start_link(Config)` where Config is the map passed to `spawnWith:`. When `spawn` is called without arguments, Config is `#{}` (empty map).
+**Refusing options.** An `init/1` that refuses the Config (a key it does not read, a value of the wrong type) stops with `{stop, beamtalk_error:as_config_rejection(Error)}`. `spawn` and `spawnWith:` then raise `Error` itself. Any other failed start, whatever `init/1` raised, is an `InstantiationError` whose `reason` is the original error. `beamtalk_option_keys:check/4` raises the `argument_error` for an unknown key.
+
+**`start_link/1` is required.** The facade calls `BackingModule:start_link(Config)` where Config is the map passed to `spawnWith:`. When `spawn` is called without arguments, Config is `#{}` (empty map).
+
+**Export `start_link/2` to support `hibernateAfter`.** Only the backing module calls `gen_server:start_link`, so only it can pass start options. When the class (or a superclass) declares [`class hibernateAfter`](beamtalk-language-features.md#hibernating-idle-actors-bt-6858) with a number, the runtime calls `BackingModule:start_link(Config, Options)` instead of `start_link/1`. `Options` is a `gen_server` start option list, `[{hibernate_after, Milliseconds}]`:
+
+```erlang
+start_link(Config) ->
+    start_link(Config, []).
+
+start_link(Config, Options) ->
+    gen_server:start_link(?MODULE, Config, Options).
+```
+
+Without a `start_link/2`, starting such a class raises an `unsupported_operation` error that names the backing module and the class the option comes from, and the compiler warns when it knows the backing module. Either export `start_link/2`, or turn hibernation off in the class with `class hibernateAfter -> Timeout => #infinity`. Every other class is started with `start_link/1`.
+
+The runtime recognises `start_link/2` by its name and arity only. If your backing module already has a `start_link/2` that takes something else, it is called with the wrong arguments. With `start_link(Name, Config)`, for example, the start fails with an error that does not mention `hibernateAfter`. A function that accepts any second argument can instead start an actor that never hibernates and holds the option list in place of the value it expected, with no error. Rename that function, or set `#infinity` in the class.
+
+**A reload can add the option.** Running actors are not affected, but the next start is, a restart by a supervisor included: if the backing module has no `start_link/2`, each restart fails with the same error. The supervisor logs it and gives up once it reaches its restart limit. Before you add `hibernateAfter` to a class that has `native:` subclasses, export `start_link/2` from their backing modules.
 
 **Use `{ok, Result}` reply wrapping.** Replies must be `{ok, Value}` or `{error, Reason}`. The `DirectValue` fallback exists for legacy modules but new native actors must use wrapped replies to avoid ambiguity with error tuples.
 
@@ -513,13 +531,18 @@ This reads `database_pool.bt` in the current directory, or `src/database_pool.bt
 
 -moduledoc "Backing gen_server for the DatabasePool native Actor.".
 
--export([start_link/1]).
+-export([start_link/1, start_link/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
 -doc "Start and link the DatabasePool gen_server.".
 -spec start_link(map()) -> {ok, pid()} | {error, term()}.
 start_link(Config) ->
-    gen_server:start_link(?MODULE, Config, []).
+    start_link(Config, []).
+
+-doc "Start with gen_server start options; used when DatabasePool sets hibernateAfter.".
+-spec start_link(map(), [gen_server:start_opt()]) -> {ok, pid()} | {error, term()}.
+start_link(Config, Options) ->
+    gen_server:start_link(?MODULE, Config, Options).
 
 -doc "Initialise the server state from Config.".
 -spec init(map()) -> {ok, map()}.
@@ -782,11 +805,14 @@ Edit `native/kv_store.erl`:
 -module(kv_store).
 -behaviour(gen_server).
 
--export([start_link/1]).
+-export([start_link/1, start_link/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
 start_link(Config) ->
-    gen_server:start_link(?MODULE, Config, []).
+    start_link(Config, []).
+
+start_link(Config, Options) ->
+    gen_server:start_link(?MODULE, Config, Options).
 
 init(Config) ->
     Name = maps:get(name, Config, undefined),

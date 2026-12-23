@@ -18,6 +18,7 @@ Split out of `beamtalk_workspace_project_sync` (BT-5048) as the leaf below `beam
     find_bt_files/1,
     find_erl_files/2,
     scan_bt_file/1,
+    scan_bt_source/2,
     extract_bt_class_infos/1,
     get_file_mtime/1
 ]).
@@ -78,7 +79,7 @@ in_staging_dir(Dir, File) ->
 
 -doc """
 Parse a .bt source file with the compiler port's real grammar and report its
-class declarations and native-module references (BT-4861).
+class and protocol declarations and native-module references (BT-4861).
 
 Replaces whole-file regexes that matched inside `///` doc comments and string
 literals and saw only one class per file. Best-effort: an unreadable file or a
@@ -86,23 +87,25 @@ compiler-port failure is logged (the latter) and yields no information, so
 load-project falls back to original file order for that file rather than
 failing.
 """.
--spec scan_bt_file(string()) ->
-    {ok, #{classes := [map()], native_refs := [binary()]}} | error.
+-spec scan_bt_file(string()) -> {ok, beamtalk_compiler_port:source_scan()} | error.
 scan_bt_file(Path) ->
     case file:read_file(Path) of
-        {ok, Source} ->
-            case beamtalk_compiler:scan_source_dependencies(Source) of
-                {ok, _} = Ok ->
-                    Ok;
-                {error, Reason, Message} ->
-                    ?LOG_WARNING(
-                        "scan-source-dependencies: could not scan ~ts (~p): ~ts",
-                        [Path, Reason, Message],
-                        #{domain => [beamtalk, runtime]}
-                    ),
-                    error
-            end;
-        {error, _} ->
+        {ok, Source} -> scan_bt_source(Source, Path);
+        {error, _} -> error
+    end.
+
+-doc "`scan_bt_file/1` of `Source`, the text of the file at `Path`.".
+-spec scan_bt_source(binary(), string()) -> {ok, beamtalk_compiler_port:source_scan()} | error.
+scan_bt_source(Source, Path) ->
+    case beamtalk_compiler:scan_source_dependencies(Source) of
+        {ok, _} = Ok ->
+            Ok;
+        {error, Reason, Message} ->
+            ?LOG_WARNING(
+                "scan-source-dependencies: could not scan ~ts (~p): ~ts",
+                [Path, Reason, Message],
+                #{domain => [beamtalk, runtime]}
+            ),
             error
     end.
 

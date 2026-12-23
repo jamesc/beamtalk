@@ -7,8 +7,9 @@
 //!
 //! For `native:` classes, generates a thin facade module instead of a full
 //! `gen_server` module. The facade delegates spawn to `BackingModule:start_link/1`
-//! and provides `has_method/1`, `__beamtalk_meta/0`, `register_class/0`, and
-//! dispatch functions for `self delegate` methods.
+//! (`start_link/2` for a class with a finite `hibernateAfter`) and provides
+//! `has_method/1`, `__beamtalk_meta/0`, `register_class/0`, and dispatch
+//! functions for `self delegate` methods.
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -28,7 +29,8 @@ impl CoreErlangGenerator {
     ///
     /// Instead of a full `gen_server` module with `init`/`handle_cast`/`handle_call`/etc.,
     /// this generates a lightweight facade that:
-    /// - `spawn/1` starts `BackingModule:start_link(Config)` through
+    /// - `spawn/1` starts `BackingModule:start_link(Config)` (or `start_link(Config, Options)`
+    ///   for a class with a finite `hibernateAfter`) through
     ///   `beamtalk_actor:safe_spawn_linked/2` and wraps as `#beamtalk_object{}`
     /// - `spawn/0` calls `spawn/1` with an empty map
     /// - `has_method/1` returns true for all declared selectors
@@ -124,7 +126,8 @@ impl CoreErlangGenerator {
         // has_method_local_export.
         let base_exports: Document<'static> = docvec![
             "'spawn'/0, 'spawn'/1, 'spawn_monitored'/0, 'spawn_monitored'/1, \
-             'new'/0, 'new'/1, 'has_method'/1, 'method_table'/0, 'class_name'/0, 'superclass'/0",
+             'new'/0, 'new'/1, 'has_method'/1, 'method_table'/0, 'class_name'/0, 'superclass'/0, \
+             '__beamtalk_hibernate_after'/0",
             dispatch_exports,
             if has_classes {
                 Document::Str(", '__beamtalk_meta'/0, 'has_method_local'/1")
@@ -191,6 +194,9 @@ impl CoreErlangGenerator {
         // superclass/0 and class_name/0
         push_fn(self.generate_superclass_function(module));
         push_fn(self.generate_class_name_function(module));
+
+        // BT-6858: read when the runtime starts the backing module.
+        push_fn(self.generate_hibernate_after(module));
 
         // method_table/0
         push_fn(self.generate_method_table(module));
@@ -264,7 +270,8 @@ impl CoreErlangGenerator {
     /// through `beamtalk_actor:safe_spawn_linked/2`.
     ///
     /// That is the start a supervised `native:` child uses: exits are trapped
-    /// around `BackingModule:start_link/1`, so a failing backing `init/1` is
+    /// around `BackingModule:start_link/1` (`start_link/2` for a class with a
+    /// finite `hibernateAfter`), so a failing backing `init/1` is
     /// answered as `{error, Reason}` instead of its exit signal killing a
     /// caller that does not trap exits (BT-6743). The runtime also announces
     /// the start (BT-4970). The success link is the backing `start_link`'s own.
@@ -296,6 +303,7 @@ impl CoreErlangGenerator {
             docvec![
                 BeamtalkErrorChain::new("instantiation_error", leaf::atom(class.to_string()))
                     .selector(leaf::atom("spawnWith:"))
+                    .hint(leaf::var("Reason"))
                     .details(form::map_literal([(
                         leaf::atom("reason"),
                         leaf::var("Reason"),
@@ -305,10 +313,11 @@ impl CoreErlangGenerator {
                             ErrorBinding::plain("SpawnErr0"),
                             ErrorBinding::plain("SpawnErr1"),
                             ErrorBinding::plain("SpawnErr2"),
+                            ErrorBinding::plain("SpawnErr3"),
                         ],
                         line(),
                     ),
-                super::spawn::raise_start_failure_doc(),
+                super::spawn::raise_start_failure_doc("SpawnErr3"),
             ]
         };
 
@@ -386,7 +395,39 @@ impl CoreErlangGenerator {
                                                 INDENT,
                                                 docvec![
                                                     line(),
-                                                    spawn_error_with_reason(&class_name),
+                                                    // The backing's rejection of the
+                                                    // options is raised as itself
+                                                    // (BT-6933), as a compiled actor
+                                                    // raises `unknown_field`.
+                                                    docvec![
+                                                        "case ",
+                                                        form::call(
+                                                            "beamtalk_error",
+                                                            "is_config_rejection",
+                                                            [leaf::var("Reason")],
+                                                        ),
+                                                        " of",
+                                                    ],
+                                                    nest(
+                                                        INDENT,
+                                                        docvec![
+                                                            line(),
+                                                            "<'true'> when 'true' -> call 'beamtalk_error':'raise'(Reason)",
+                                                            line(),
+                                                            "<'false'> when 'true' ->",
+                                                            nest(
+                                                                INDENT,
+                                                                docvec![
+                                                                    line(),
+                                                                    spawn_error_with_reason(
+                                                                        &class_name
+                                                                    ),
+                                                                ]
+                                                            ),
+                                                        ]
+                                                    ),
+                                                    line(),
+                                                    "end",
                                                 ]
                                             ),
                                         ]

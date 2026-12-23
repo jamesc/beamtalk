@@ -6,7 +6,7 @@
 %%% **DDD Context:** Workspace Context
 
 -moduledoc """
-Module activation for the loader: loading a compiled class module into the class registry and driving the hot-reload cascade (`register_class_module/1`, `trigger_hot_reload/2`, descendant reload, suspended-actor findings). Moved verbatim out of `beamtalk_repl_loader` (BT-4907).
+Module activation for the loader: what follows the load of a compiled class module, and the hot-reload cascade (`trigger_hot_reload/2`, descendant reload, suspended-actor findings). Moved verbatim out of `beamtalk_repl_loader` (BT-4907).
 """.
 
 -include_lib("kernel/include/logger.hrl").
@@ -17,7 +17,6 @@ Module activation for the loader: loading a compiled class module into the class
     activate_module/2,
     activate_module/3,
     activate_module/4,
-    register_class_module/1,
     report_late_suspended/3
 ]).
 
@@ -31,28 +30,26 @@ Module activation for the loader: loading a compiled class module into the class
 -endif.
 
 -doc """
-Activate a loaded module: register classes, trigger hot reload,
-and update workspace metadata.
+Activate a module this caller has just loaded: announce its classes, trigger hot
+reload, and update workspace metadata.
 """.
--spec activate_module(atom(), [map()]) -> ok | {error, #beamtalk_error{}}.
+-spec activate_module(atom(), [map()]) -> ok.
 activate_module(ModuleName, Classes) ->
     activate_module(ModuleName, Classes, undefined).
 
 -doc """
 Activate a loaded module with an optional source path for workspace metadata.
 
-BT-5015: returns `{error, #beamtalk_error{kind = registration_error}}` when
-`register_class/0` fails, before hot reload, workspace bookkeeping and rechecks.
-The module is already loaded by then and is deliberately **not** purged here: on
-a reload the previous code is already replaced, so deleting the module would
-take down a live class. Callers report the error and skip their own
-bookkeeping (source tracking, ChangeLog); `beamtalk_repl_eval` purges a freshly
-defined protocol module itself.
+It does not register the classes: the load did, in the module's `on_load`
+(`register_class/0`), and a load whose registration failed is a failed load
+(BT-5015, BT-6923). So every caller, the crash recovery of
+`beamtalk_workspace_install_journal` included, must have seen `ModuleName` load.
+
 Passing SourcePath ensures the source file is recorded in workspace_meta so that
 new VS Code sessions (which have an empty session tracker) can still navigate to source.
 
 ADR 0105 Phase 2: `spawn_shape_recheck/1` fires last, after
-`register_class_module/1` has installed the new `register_class/0` (which is what
+the load has registered the classes (which is what
 refreshes the compiler port's ambient class-hierarchy cache — see
 `beamtalk_recheck:trigger_shape/2`'s moduledoc) — so a shape-change re-check
 always sees the *new* shape when it recompiles a candidate dependent. Runs
@@ -105,7 +102,7 @@ leaf-change detection `activate_module/4` (below) accepts — see that
 function's doc for why the detection has to happen in the *caller*, before
 `code:load_binary/3`, not here.
 """.
--spec activate_module(atom(), [map()], string() | undefined) -> ok | {error, #beamtalk_error{}}.
+-spec activate_module(atom(), [map()], string() | undefined) -> ok.
 activate_module(ModuleName, Classes, SourcePath) ->
     activate_module(ModuleName, Classes, SourcePath, []).
 
@@ -118,10 +115,8 @@ against `Classes` *before* its own `code:load_binary/3` call (not passed as
 carries `'on_load' = [{register_class, 0}]` (`actor_codegen.rs`),
 and `code:load_binary/3` runs a module's `on_load` function **synchronously,
 before returning** — so by the time *any* `activate_module/*` arity could
-inspect the hierarchy, the calling `register_class/0` (registering the new
-subclass link) has already run, even though `activate_module/3`'s own
-`register_class_module/1` call (a redundant, harmless second invocation of the
-same idempotent `register_class/0`) has not. This is exactly why
+inspect the hierarchy, `register_class/0` has already registered the new
+subclass link. This is exactly why
 `prime_shape_capture/1` (ADR 0105 Phase 2's shape-generation seed) already
 has to run before `code:load_binary/3` too — same ordering hazard, same
 fix shape. Only call sites that can introduce a genuinely new class
@@ -133,61 +128,33 @@ declared superclass) pass `[]` via the `activate_module/2,3` arities
 instead, which is correct, not a gap: neither path can ever produce a
 transition this mechanism needs to catch.
 """.
--spec activate_module(atom(), [map()], string() | undefined, [binary()]) ->
-    ok | {error, #beamtalk_error{}}.
+-spec activate_module(atom(), [map()], string() | undefined, [binary()]) -> ok.
 activate_module(ModuleName, Classes, SourcePath, NewlyNonLeafSuperclasses) ->
-    case register_class_module(ModuleName) of
-        ok ->
-            trigger_hot_reload(ModuleName, Classes),
-            beamtalk_workspace_meta:register_module(ModuleName, SourcePath),
-            beamtalk_workspace_meta:update_activity(),
-            beamtalk_repl_loader_recheck:spawn_shape_recheck(Classes),
-            beamtalk_repl_loader_recheck:spawn_leaf_change_recheck(NewlyNonLeafSuperclasses);
-        {error, _} = Error ->
-            %% BT-5015: no hot reload, module registration or recheck for a
-            %% class that did not register.
-            Error
-    end.
+    announce_loaded(ModuleName, Classes),
+    trigger_hot_reload(ModuleName, Classes),
+    beamtalk_workspace_meta:register_module(ModuleName, SourcePath),
+    beamtalk_workspace_meta:update_activity(),
+    beamtalk_repl_loader_recheck:spawn_shape_recheck(Classes),
+    beamtalk_repl_loader_recheck:spawn_leaf_change_recheck(NewlyNonLeafSuperclasses).
 
--doc """
-Register a loaded module's classes by calling its `register_class/0`.
-
-BT-5015: a module that exports no `register_class/0` registers nothing (`ok`).
-Any other failure — a raise, or an `{error, _}` return — is logged at ERROR and
-returned as a structured `registration_error`, so the load fails instead of
-reporting a class that never registered (bad superclass, name collision,
-registry error) as loaded. Nothing is tolerated: `code:load_binary/3` already ran
-this same function as the module's `on_load`, so a failure here is a real one.
-""".
--spec register_class_module(atom()) -> ok | {error, #beamtalk_error{}}.
-register_class_module(ModuleName) ->
-    case erlang:function_exported(ModuleName, register_class, 0) of
-        true ->
-            try ModuleName:register_class() of
-                {error, RegReason} ->
-                    registration_failed(ModuleName, RegReason, undefined);
-                _Ok ->
+%% The registration in the module's `on_load` announced `ClassLoaded` while the version it
+%% replaces was still current, so a subscriber that called the class then may have reached
+%% that one. This announcement comes when the new version is current (BT-6923). A
+%% protocol's class is not the module's (`beamtalk_protocol_object` answers for it).
+-spec announce_loaded(atom(), [map()]) -> ok.
+announce_loaded(ModuleName, Classes) ->
+    lists:foreach(
+        fun(ClassMap) ->
+            ClassName = resolve_class_name(ClassMap),
+            case beamtalk_class_metadata:lookup_module(ClassName) of
+                {ok, ModuleName} ->
+                    beamtalk_class_publish:announce_class_lifecycle('ClassLoaded', ClassName);
+                _ ->
                     ok
-            catch
-                Class:Reason:Stacktrace ->
-                    registration_failed(ModuleName, Reason, {Class, Stacktrace})
-            end;
-        false ->
-            ok
-    end.
-
--spec registration_failed(atom(), term(), undefined | {atom(), list()}) ->
-    {error, #beamtalk_error{}}.
-registration_failed(ModuleName, Reason, Raised) ->
-    ?LOG_ERROR(
-        "register_class/0 failed for ~p: ~p",
-        [ModuleName, Reason],
-        #{domain => [beamtalk, runtime], module => ModuleName, raised => Raised}
-    ),
-    {error,
-        beamtalk_repl_errors:ensure_structured_error(
-            {registration_error, {ModuleName, Reason}}
-        )}.
+            end
+        end,
+        Classes
+    ).
 
 -doc """
 Trigger hot reload for existing actors after module reload.
@@ -296,7 +263,8 @@ descendant_targets(ClassName, ReloadedNames) ->
 %% `skip_stray_warning` tells the per-instance path not to repeat it.
 %%
 %% BT-3538 (ADR 0123 §4 row 5): instances left suspended (`instances_suspended`)
-%% or still busy at the deadline (`instances_busy`, BT-6766) are published as
+%% or still busy at the deadline (`instances_busy`, BT-6766), or not upgraded for want
+%% of processes (`instances_not_upgraded`, BT-6961), are published as
 %% reload findings synchronously, right here — not deferred through
 %% `beamtalk_workspace_shape_recheck_worker`'s async queue like the
 %% field/version findings (`maybe_trigger_shape_recheck_for_class/1`) are,
@@ -325,7 +293,8 @@ hot_reload_instances(Targets) ->
             publish_instance_findings(Module, ClassName, #{
                 migrated => Upgraded,
                 suspended => beamtalk_runtime_api:failures_left_suspended(Failures),
-                busy => beamtalk_runtime_api:failures_still_busy(Failures)
+                busy => beamtalk_runtime_api:failures_still_busy(Failures),
+                not_upgraded => beamtalk_runtime_api:failures_not_upgraded(Failures)
             })
         end,
         lists:zip(Targets, Results)
@@ -344,12 +313,12 @@ report_late_suspended(ModuleName, Pid, {error, _} = Failure) ->
             ok;
         {ok, ClassName} ->
             publish_instance_findings(ModuleName, ClassName, #{
-                migrated => 0, suspended => [{Pid, Failure}], busy => []
+                migrated => 0, suspended => [{Pid, Failure}], busy => [], not_upgraded => []
             })
     end.
 
-%% Best-effort publish of the `instances_suspended` (ADR 0123 §4 row 5) and
-%% `instances_busy` (BT-6766) findings for `ClassName` through the existing
+%% Best-effort publish of the `instances_suspended` (ADR 0123 §4 row 5),
+%% `instances_busy` (BT-6766) and `instances_not_upgraded` (BT-6961) findings for `ClassName` through the existing
 %% reload-findings channel. Reads the just-installed `ToVersion` directly off `ModuleName`'s own meta
 %% (cheap, already-loaded local call) rather than the shape store, since
 %% this runs for descendants too, which the shape store never primes/captures
@@ -358,7 +327,9 @@ report_late_suspended(ModuleName, Pid, {error, _} = Failure) ->
 %% and swallowed — this is advisory plumbing on the reload's own response
 %% path, never a gate on the reload having already succeeded.
 -spec publish_instance_findings(atom(), atom(), beamtalk_shape_diff:migration_outcome()) -> ok.
-publish_instance_findings(_ModuleName, _ClassName, #{suspended := [], busy := []}) ->
+publish_instance_findings(_ModuleName, _ClassName, #{
+    suspended := [], busy := [], not_upgraded := []
+}) ->
     ok;
 publish_instance_findings(ModuleName, ClassName, Outcome) ->
     try

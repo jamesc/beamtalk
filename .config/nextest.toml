@@ -3,6 +3,12 @@
 # `cargo llvm-cov` owns the `--profile` flag) and writes a JUnit report whose
 # per-binary times the leg prints in its job summary (BT-5356).
 
+# BT-6937: the archive carries the version its test binaries were built at, which
+# `just_recipes.py` writes before `cargo nextest archive`. A run-only recipe whose tests talk
+# to a workspace node compares it with the runtime build's before running anything.
+[profile.default.archive]
+include = [{ path = "debug/.beamtalk-archive-version", relative-to = "target" }]
+
 [profile.coverage.junit]
 path = "junit.xml"
 

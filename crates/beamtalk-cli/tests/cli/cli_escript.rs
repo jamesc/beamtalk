@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 /// Write `files` (path, content) under `dir`.
-fn write_files(dir: &Path, files: &[(&str, &str)]) {
+pub(crate) fn write_files(dir: &Path, files: &[(&str, &str)]) {
     for (path, content) in files {
         let path = dir.join(path);
         std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
@@ -29,7 +29,7 @@ fn write_files(dir: &Path, files: &[(&str, &str)]) {
 }
 
 /// A `beamtalk.toml` for package `name`, followed by `rest`.
-fn manifest(name: &str, rest: &str) -> String {
+pub(crate) fn manifest(name: &str, rest: &str) -> String {
     format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n{rest}")
 }
 
@@ -87,6 +87,34 @@ pub(crate) fn assert_prints(output: &Output, expected: &str) {
         "status {:?}\nstdout:\n{stdout}\nstderr:\n{stderr}",
         output.status
     );
+}
+
+/// BT-6934: an escript's log is stderr, as under `beamtalk run`.
+#[test]
+fn escript_logs_warnings_and_errors_to_stderr_bt_6934() {
+    let project = cli_common::fixture_project();
+    cli_common::add_log_main_class(project.path());
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .args(["build", "--escript", "--entry", "LogMain go", "-o", "out"])
+        .assert()
+        .success();
+    cli_common::assert_log_main_output(&run_escript(project.path(), &[]));
+
+    // BT-6954
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .args([
+            "build",
+            "--escript",
+            "--entry",
+            "LogMain goTraced",
+            "-o",
+            "out",
+        ])
+        .assert()
+        .success();
+    cli_common::assert_log_main_traced(&run_escript(project.path(), &[]));
 }
 
 /// A path dependency, the one it depends on in turn, and the `native/*.erl`
@@ -408,10 +436,8 @@ fn escript_build_warns_about_priv_data_files_bt_6911() {
         .assert()
         .success()
         .stderr(contains("warning: these packages have files in priv/"))
-        .stderr(contains("  certs:\n"))
-        .stderr(contains("cacerts.pem"))
-        .stderr(contains("  app:\n"))
-        .stderr(contains("own.txt"));
+        .stderr(contains("  certs:\n    priv/cacerts.pem\n"))
+        .stderr(contains("  app:\n    priv/own.txt\n"));
     assert_prints(&run_escript(&app, &[]), "3\n");
 }
 

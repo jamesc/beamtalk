@@ -218,24 +218,32 @@ and 5, there is no window.)
 
 `invalidate/0` advances it, after the write has landed and before it flushes
 ETS: a reader that read the old value stores an entry that is stale on arrival,
-whether it lands before or after the flush. It counts *down* from -1, so a
-*newer* generation is the smaller one (compare with `=<`, never `>=`), and it
-can never equal a counter value (those are non-negative) still held by an entry
-or memo written by an older version of this module before a hot code upgrade.
+whether it lands before or after the flush.
 
-Unlike `atomics:add/3`, a read-then-put of a `persistent_term` is not atomic,
-and two writers interleaving it could leave the key at an *older* value after
-a later `invalidate/0` returned (a stale memo would then hit). So every advance
-runs under one lock: a registered name, held by a short-lived process
-(`advance_memo_generation/0`) that `invalidate/0` waits for. A name is
-released when its holder exits, so a writer killed mid-advance can never leave
-the lock held, and the advance completes even if the caller dies.
+Each advance puts a value the key never had before (`advance_memo_generation/0`),
+so writers need no lock: a value is visible over one stretch of time only, and an
+entry or memo tagged with the value that is visible now was derived after every
+write that has returned. The values are negative, so none equals a counter value
+(those are non-negative) still held by an entry or memo written by an older version
+of this module before a hot code upgrade. They say nothing about order: two
+concurrent writers can put theirs in either order, so compare with `=:=` only.
+
+The advance runs in a short-lived process that `invalidate/0` waits for, so it
+completes even if the caller dies. On a node at its process limit there is no room
+for one, and the caller puts the value itself (BT-6917): a class write whose
+metadata has landed must never leave the old generation behind. `pause/0` and
+`resume/0` always put it themselves.
 
 After a hot code upgrade from a version without the key, `generation/0`
 answers `undefined` until the next `invalidate/0` creates it: memoise nothing,
 every send takes the slow path, and `fetch/2,3` and `fetch_cold/2,3` compute on
 every call (BT-6629, they used to be unaffected). A class load or reload, which
 is what an upgrade is followed by, creates it.
+
+While a class module's `-on_load` runs, its class's row is published but its new code is not
+current yet, so an answer that asks the module comes from the code being replaced. The cache
+is paused then (`pause/0`, `beamtalk_code_switch`): there is no generation, as after the hot
+upgrade above, so nothing is stored and a hit still costs the same reads (BT-6956).
 
 Facts that also depend on code-loading state (whether a module is loaded)
 are not tracked by this invalidation; callers that cache such facts must
@@ -254,6 +262,9 @@ so they share an owner and heir and are lost together.
 -export([
     new/0,
     invalidate/0,
+    pause/0,
+    resume/0,
+    is_paused/0,
     delete_module_code/1,
     fetch/2,
     fetch/3,
@@ -292,9 +303,11 @@ so they share an owner and heir and are lost together.
 %% creates many short-lived classes can accumulate. Keys past it stay ETS-only.
 -define(MAX_PROMOTED, 4096).
 -define(PT_KEY(Key), ?DERIVED_CACHE_WARM_KEY(Key)).
-%% The lock `advance_memo_generation/0` holds while it advances the memo
-%% generation (see the moduledoc).
--define(MEMO_GEN_LOCK, beamtalk_class_derived_cache_memo_generation).
+%% How many pauses there are (`pause/0`): an `atomics` array, so that it depends on no process.
+-define(PAUSES_KEY, {beamtalk_class_derived_cache, pauses}).
+-define(PAUSED_SLOT, 1).
+%% Held while that array is made.
+-define(PAUSES_LOCK, beamtalk_class_derived_cache_pauses).
 
 -doc """
 Ensure the cache table and generation counter exist (idempotent).
@@ -310,8 +323,10 @@ new() ->
     %% invalidates (`beamtalk_class_metadata:new/0`), which advances it.
     ok =
         case ?DERIVED_CACHE_GENERATION of
-            undefined -> advance_memo_generation();
-            _ -> ok
+            undefined ->
+                advance_memo_generation();
+            _ ->
+                ok
         end,
     beamtalk_ets_heir:ensure_shared_table(?TABLE, [
         set, public, named_table, {read_concurrency, true}
@@ -343,6 +358,28 @@ invalidate() ->
     catch
         error:badarg -> ok
     end.
+
+-doc """
+Cache nothing until a matching `resume/0`. Pauses nest.
+
+There is no generation meanwhile, so `fetch` and every per-process memo compute each time. An
+answer whose computation began before the pause is stale on arrival afterwards. The caller
+makes sure that `resume/0` follows. See `beamtalk_code_switch`.
+
+Neither starts a process: at the node's process limit the pause would never end. A process can
+have only one name, and the first pause of a node takes one for a moment, so call this from a
+process that has none.
+""".
+-spec pause() -> ok.
+pause() ->
+    ok = atomics:add(pauses(), ?PAUSED_SLOT, 1),
+    put_generation().
+
+-doc "End one `pause/0`. After the last one the cache works again, with a new generation.".
+-spec resume() -> ok.
+resume() ->
+    ok = atomics:sub(pauses(), ?PAUSED_SLOT, 1),
+    put_generation().
 
 -doc """
 Return the cached value for `Key`, computing it with `Compute` on a miss.
@@ -572,19 +609,15 @@ start_promotion(Key, Gen, Ref, Value) ->
 
 %% The off-caller half of `promote/5`. The caller read `Gen` before it read
 %% `Value`, and the spawn made the write later still, so check again what the
-%% synchronous path checked: the entry must not already hold this generation
-%% (a rewrite is only another global GC), must not hold a newer one (an
-%% older-generation process must never overwrite a newer entry), and `Gen` must
-%% still be current (a class write since then makes the entry stale on arrival).
+%% synchronous path checked: `Gen` must still be current (a class write since then
+%% makes the entry stale on arrival), and the entry must not already hold it (a
+%% rewrite is only another global GC). An entry of any other generation is stale.
 -spec promote_current(term(), integer(), atomics:atomics_ref(), term()) -> ok.
 promote_current(Key, Gen, Ref, Value) ->
     case ?DERIVED_CACHE_GENERATION of
         Gen ->
             case persistent_term:get(?PT_KEY(Key), undefined) of
-                %% The generation counts down (BT-6629): a held entry of `Gen`
-                %% or a smaller one is as new or newer. An entry an older
-                %% version tagged with the non-negative counter is older.
-                {Held, _} when is_integer(Held), Held =< Gen -> ok;
+                {Gen, _} -> ok;
                 _ -> store_warm(Key, Gen, Ref, Value)
             end;
         _Newer ->
@@ -651,39 +684,83 @@ generation() ->
     ?DERIVED_CACHE_GENERATION.
 
 -doc """
-Move the memo generation on by one, creating it if it is missing (see the
-moduledoc). Runs in a short-lived process that holds `?MEMO_GEN_LOCK`, and
-returns once the new value is visible.
+Give the memo generation a value it never had, creating it if it is missing (see
+the moduledoc). Returns once the new value is visible.
 """.
 -spec advance_memo_generation() -> ok.
 advance_memo_generation() ->
-    {Pid, MRef} = spawn_monitor(fun advance_memo_generation_locked/0),
-    receive
-        {'DOWN', MRef, process, Pid, normal} ->
-            ok;
-        {'DOWN', MRef, process, Pid, Reason} ->
-            %% Never expected; a write that could not advance the generation
-            %% must not return as if it had.
-            erlang:error({memo_generation_not_advanced, Reason})
+    case beamtalk_late_spawn:attempt(fun() -> spawn_monitor(fun put_generation/0) end) of
+        {ok, {Pid, MRef}} ->
+            receive
+                {'DOWN', MRef, process, Pid, normal} ->
+                    ok;
+                {'DOWN', MRef, process, Pid, Reason} ->
+                    %% Never expected; a write that could not advance the generation
+                    %% must not return as if it had.
+                    erlang:error({memo_generation_not_advanced, Reason})
+            end;
+        system_limit ->
+            put_generation()
     end.
 
-%% Take the lock (spinning while another advance holds it), then read and
-%% put. Exiting releases the lock.
--spec advance_memo_generation_locked() -> ok.
-advance_memo_generation_locked() ->
-    try register(?MEMO_GEN_LOCK, self()) of
-        true ->
-            Next =
-                case ?DERIVED_CACHE_GENERATION of
-                    undefined -> -1;
-                    Gen -> Gen - 1
-                end,
-            persistent_term:put(?DERIVED_CACHE_GENERATION_KEY, Next)
-    catch
-        error:badarg ->
-            erlang:yield(),
-            advance_memo_generation_locked()
+%% Put a new generation, or `undefined` while the caches are paused. No lock is needed: each
+%% put is followed by a look at the pauses, and each change of their number by a put, so the
+%% last put agrees with them. A generation that shows for a moment during a pause is gone when
+%% the pause ends, and its value is never used again. A cache whose entries carry another
+%% generation must ask `is_paused/0`: such a moment would let it keep an old answer.
+-spec put_generation() -> ok.
+put_generation() ->
+    Paused = is_paused(),
+    Generation =
+        case Paused of
+            true -> undefined;
+            false -> unused_generation()
+        end,
+    ok = persistent_term:put(?DERIVED_CACHE_GENERATION_KEY, Generation),
+    case is_paused() of
+        Paused -> ok;
+        _ -> put_generation()
     end.
+
+%% A generation this node never had. Versions before BT-6917 took the current value
+%% minus one: the offset keeps clear of the ones they reached counting from -1, and
+%% the gaps (2^16) of the ones they reach after a downgrade. An immediate, so that
+%% replacing it costs no global GC, for the node's first 2^42 values.
+-spec unused_generation() -> neg_integer().
+unused_generation() ->
+    -((1 bsl 40) + (erlang:unique_integer([positive, monotonic]) bsl 16)).
+
+-doc "Whether a load has paused the caches (`pause/0`).".
+-spec is_paused() -> boolean().
+is_paused() ->
+    case persistent_term:get(?PAUSES_KEY, undefined) of
+        undefined -> false;
+        Ref -> atomics:get(Ref, ?PAUSED_SLOT) > 0
+    end.
+
+%% Made by the first pause, not by `new/0`: a node that has been upgraded to this version while
+%% it runs does not call that again. The name keeps two first pauses from making one each.
+-spec pauses() -> atomics:atomics_ref().
+pauses() ->
+    case persistent_term:get(?PAUSES_KEY, undefined) of
+        undefined ->
+            try register(?PAUSES_LOCK, self()) of
+                true -> make_pauses()
+            catch
+                error:badarg -> erlang:yield()
+            end,
+            pauses();
+        Ref ->
+            Ref
+    end.
+
+-spec make_pauses() -> true.
+make_pauses() ->
+    case persistent_term:get(?PAUSES_KEY, undefined) of
+        undefined -> persistent_term:put(?PAUSES_KEY, atomics:new(1, [{signed, true}]));
+        _ -> ok
+    end,
+    unregister(?PAUSES_LOCK).
 
 -doc """
 Cached `beamtalk_class_registry:inherits_from/2`: true if `Class` is

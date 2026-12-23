@@ -1,0 +1,11 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// HibernatingNativeActor - BT-6858: a `native:` actor that hibernates. Its
+// backing module (the test module itself) exports start_link/2.
+
+Actor subclass: HibernatingNativeActor native: beamtalk_actor_hibernate_tests
+
+  class hibernateAfter -> Timeout => 0
+
+  count -> Integer => self delegate

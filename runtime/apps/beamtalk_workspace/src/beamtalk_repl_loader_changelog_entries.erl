@@ -868,12 +868,12 @@ resolve_span_entry(Base, ClassNameBin, SelectorBin, Side, SourceFile, DiskSource
             store_disk_shaped_entry(Base, SourceFile, Span, PrevSource);
         {error, selector_not_found, _Message} ->
             %% Selector absent on disk (a brand-new method added live) is normal:
-            %% record a flushable entry with no prev span — a later flush appends
+            %% record a flushable entry with no prev span — a later flush inserts
             %% the method. The compiler's canonical body is column-0, but the
             %% class body on disk is indented, so reshape the body to the class's
             %% sibling-method indentation at store time — mirroring
-            %% `store_disk_shaped_entry`'s reshape — so flush's `append_method`
-            %% stays a verbatim append into an indented body.
+            %% `store_disk_shaped_entry`'s reshape — so flush's `insert_method`
+            %% stays a verbatim insertion into an indented body.
             new_method_entry(Base, SourceFile, DiskSource);
         {error, Reason, _Message} ->
             %% Any other resolution failure downgrades to memory-only.
@@ -881,14 +881,14 @@ resolve_span_entry(Base, ClassNameBin, SelectorBin, Side, SourceFile, DiskSource
     end.
 
 %% Reshape a brand-new method (no prior on-disk span) to the target class body's
-%% indentation at store time, so flush's `append_method' stays a verbatim append.
+%% indentation at store time, so flush's `insert_method' stays a verbatim insertion.
 %% The compiler's canonical `unparse_method' body is column-0, but the
-%% class body on disk is indented; an un-reshaped append would write the method
+%% class body on disk is indented; an un-reshaped insertion would write the method
 %% at column 0 into an indented class. The base indentation is derived from a
 %% sibling method already on disk (falling back to the project's 2-space step),
 %% mirroring `store_disk_shaped_entry''s store-time reshape. If the reshape FFI is
 %% unavailable, downgrade to memory-only rather than store a column-0 body that
-%% flush would append un-indented.
+%% flush would insert un-indented.
 -spec new_method_entry(map(), binary(), binary()) -> map().
 new_method_entry(#{source := Canonical} = Base, SourceFile, DiskSource) ->
     BaseIndent = sibling_method_indent(DiskSource),
@@ -897,7 +897,7 @@ new_method_entry(#{source := Canonical} = Base, SourceFile, DiskSource) ->
     %% shift cannot), so the stored body is byte-identical to what
     %% `bt fmt' produces on disk. The port is already up here (the method was just
     %% compiled through it); a transient failure downgrades to memory-only rather
-    %% than store a column-0 body flush would append un-indented.
+    %% than store a column-0 body flush would insert un-indented.
     case beamtalk_compiler:reindent_method_source(Canonical, BaseIndent, SourceFile) of
         {ok, Reindented} ->
             Base#{source => Reindented, flushable => true, source_file => SourceFile};
@@ -963,21 +963,20 @@ strip_leading_ws(Bin) ->
 %% `unparse_method' body) to the on-disk byte-span shape so the ChangeEntry's
 %% `source_ref' is a drop-in for `disk[span]' — `source_ref == disk[span]' by
 %% construction. A later `Workspace flush' then splices it verbatim
-%% with no reindent. The base indentation is the leading whitespace of the disk
-%% slice (`PrevSource') the patch replaces. If the reshape FFI is unavailable,
+%% with no reindent. The shape is that of the disk slice (`PrevSource') the patch
+%% replaces: its indentation, and its `Thing >>' header if it has one (BT-6940). If the reshape FFI is unavailable,
 %% downgrade to memory-only rather than store a column-0 body that flush would
 %% splice into an indented region and corrupt the file.
 -spec store_disk_shaped_entry(
     map(), binary(), #{start := non_neg_integer(), 'end' := non_neg_integer()}, binary()
 ) -> map().
 store_disk_shaped_entry(#{source := Canonical} = Base, SourceFile, Span, PrevSource) ->
-    BaseIndent = beamtalk_workspace_reshape:leading_ws(PrevSource),
-    %% Reshape via the compiler port (re-layout at the span's indent),
+    %% Reshape via the compiler port (re-layout in the shape of the replaced text),
     %% so `source_ref == disk[span]' even for width-sensitive methods a pure shift
     %% would reformat. The port is already up (the patch was just compiled through
     %% it); a transient failure downgrades to memory-only rather than store a
     %% column-0 body flush would splice into an indented region and corrupt it.
-    case beamtalk_compiler:reindent_method_source(Canonical, BaseIndent, SourceFile) of
+    case beamtalk_compiler:reshape_method_source(Canonical, PrevSource, SourceFile) of
         {ok, Reindented} ->
             %% The disk byte-span ends in a trailing newline unless the method is
             %% the last line of the file with no terminator (ADR 0082). Match that
@@ -1329,8 +1328,8 @@ dependency_reason(SourceFile) ->
 source_file_of(NameBin, Module) ->
     case beamtalk_reflection:source_file_from_module(Module) of
         nil ->
-            case beamtalk_workspace_meta:all_protocol_source_paths() of
-                #{NameBin := Path} -> beamtalk_native_text:from_native(Path);
+            case beamtalk_repl_loader_support:live_protocol_source(NameBin) of
+                #{path := Path} -> beamtalk_native_text:from_native(Path);
                 _ -> nil
             end;
         Path ->

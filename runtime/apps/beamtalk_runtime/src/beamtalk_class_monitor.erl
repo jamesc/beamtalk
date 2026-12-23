@@ -215,10 +215,12 @@ handle_info(_Info, State) ->
 %%% ============================================================================
 
 do_watch(ClassName, Pid, #state{watched = Watched, refs = Refs} = State) ->
-    case maps:is_key(Pid, Watched) of
-        true ->
-            State;
-        false ->
+    case Watched of
+        %% The registrar that renamed the class can have been killed before `renamed/3`: the
+        %% next one names the process again.
+        #{Pid := Ref} ->
+            State#state{refs = Refs#{Ref := ClassName}};
+        _ ->
             Ref = erlang:monitor(process, Pid),
             State#state{
                 watched = Watched#{Pid => Ref},

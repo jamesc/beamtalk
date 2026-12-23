@@ -207,7 +207,7 @@ do_sync_project(AbsPath, IncludeTests, Force0, SessionPid, PackageName) ->
     %% rather than activating stale dep `.beam`, which would re-open the
     %% beamtalk-http mojibake/stale-doc failure mode.
     maybe
-        {ok, Dependencies} ?= beamtalk_workspace_dependency_sync:build_if_changed(AbsPath),
+        {ok, State} ?= beamtalk_workspace_dependency_sync:build_if_changed(AbsPath),
         [] ?= beamtalk_workspace_build_provenance:collect_stale_dep_provenance(AbsPath),
         ProvenanceStale = beamtalk_workspace_build_provenance:project_provenance_stale(AbsPath),
         %% One wait for processes in old code, whatever this load loads (BT-6801).
@@ -216,7 +216,7 @@ do_sync_project(AbsPath, IncludeTests, Force0, SessionPid, PackageName) ->
             maybe
                 {ok, Loaded} ?=
                     beamtalk_workspace_dependency_sync:load_changed(
-                        AbsPath, Dependencies, LoadWait
+                        AbsPath, State, LoadWait
                     ),
                 do_sync_project_clean(
                     AbsPath,
@@ -359,7 +359,7 @@ do_sync_project_clean(
     lists:foreach(
         fun(P) ->
             ?LOG_INFO(
-                "sync-project: native .erl file deleted: ~s",
+                "sync-project: native .erl file deleted: ~ts",
                 [P],
                 #{domain => [beamtalk, runtime]}
             ),
@@ -738,11 +738,10 @@ load_live_source(Source, Path, Batch) ->
 unsaved_sources([]) ->
     #{};
 unsaved_sources(Paths) ->
-    ProtocolPaths = beamtalk_workspace_meta:all_protocol_source_paths(),
     ProtocolsOf = maps:groups_from_list(
-        fun({_, Path}) -> filename:absname(Path) end,
-        fun({Name, _}) -> Name end,
-        maps:to_list(ProtocolPaths)
+        fun(#{path := Path}) -> filename:absname(Path) end,
+        fun(#{source := Source}) -> Source end,
+        [P || #{path := _} = P <- beamtalk_workspace_meta:all_protocol_sources()]
     ),
     maps:from_list([
         {Path, Source}
@@ -755,13 +754,12 @@ unsaved_sources(Paths) ->
 %% The source the workspace holds for what the file at `Path` defines: a class, or else
 %% a protocol. The protocol recorded for a file that defines a class now is one that was
 %% there before it.
--spec tracked_sources(string(), #{string() => [binary()]}) -> [string()].
+-spec tracked_sources(string(), #{string() => [string()]}) -> [string()].
 tracked_sources(Path, ProtocolsOf) ->
     Tracked =
         case beamtalk_workspace_project_files:extract_bt_class_infos(Path) of
             [] ->
-                Protocols = maps:get(filename:absname(Path), ProtocolsOf, []),
-                [beamtalk_workspace_meta:get_protocol_source(P) || P <- Protocols];
+                maps:get(filename:absname(Path), ProtocolsOf, []);
             Classes ->
                 [beamtalk_workspace_meta:get_class_source(C) || {C, _} <- Classes]
         end,

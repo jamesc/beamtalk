@@ -249,3 +249,52 @@ fn unparse_literal_display_integral_float_keeps_decimal_point() {
     let lit = Literal::Float(1.0);
     assert_eq!(unparse_literal_display(&lit), "1.0");
 }
+
+// --- reshape_method_source (BT-6940) ---
+
+#[test]
+fn reshape_keeps_the_header_of_a_standalone_definition() {
+    for (replaced, source, expected) in [
+        ("Thing >> make => 2\n", "make => 3", "Thing >> make => 3"),
+        (
+            "/// Old.\nThing class >> make => 2\n",
+            "/// New.\nclass make -> Integer => 3\n",
+            "/// New.\nThing class >> make -> Integer => 3\n",
+        ),
+        ("  make => 2\n", "make => 3\n", "  make => 3\n"),
+        (
+            "  class make => 2\n",
+            "class make => 3\n",
+            "  class make => 3\n",
+        ),
+    ] {
+        assert_eq!(
+            reshape_method_source(replaced, source).as_deref(),
+            Some(expected)
+        );
+    }
+}
+
+/// An undo compiles the text a patch replaced, so it needs the method alone.
+#[test]
+fn reshape_to_nothing_gives_the_bare_method() {
+    for (source, expected) in [
+        ("Thing >> make => 2\n", "make => 2\n"),
+        (
+            "/// Doc.\nThing class >> at: n => n\n",
+            "/// Doc.\nclass at: n => n\n",
+        ),
+        ("  make => 2\n", "make => 2\n"),
+    ] {
+        assert_eq!(reshape_method_source("", source).as_deref(), Some(expected));
+    }
+}
+
+#[test]
+fn reshape_of_a_source_that_does_not_parse() {
+    assert_eq!(reshape_method_source("Thing >> make => 2\n", "3 +"), None);
+    assert_eq!(
+        reshape_method_source("  make => 2\n", "3 +").as_deref(),
+        Some("  3 +")
+    );
+}

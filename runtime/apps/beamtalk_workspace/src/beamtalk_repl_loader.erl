@@ -68,10 +68,9 @@ handle_load(Path, State, Indexes) ->
                     beamtalk_repl_loader_support:run_edit_of(
                         unicode:characters_to_binary(Path),
                         fun() ->
-                            FullIndexes = beamtalk_repl_loader_support:with_ambient_protocol_sources(
-                                PrebuiltIndexes
+                            Compiled = compile_file_named(
+                                Source, Path, StdlibMode, PrebuiltIndexes
                             ),
-                            Compiled = compile_file_named(Source, Path, StdlibMode, FullIndexes),
                             beamtalk_repl_loader_support:with_load_wait(LoadWait, fun() ->
                                 install_compiled(Compiled, Source, Path, State)
                             end)
@@ -99,9 +98,7 @@ handle_load_source(SourceBin, Label, State) ->
     beamtalk_repl_loader_support:run_edit_of(
         unicode:characters_to_binary(Label),
         fun() ->
-            PrebuiltIndexes = beamtalk_repl_loader_support:with_ambient_protocol_sources(
-                beamtalk_repl_compiler:build_class_indexes()
-            ),
+            PrebuiltIndexes = beamtalk_repl_compiler:build_class_indexes(),
             install_compiled(
                 beamtalk_repl_compiler:compile_file(
                     Source, Label, false, undefined, PrebuiltIndexes
@@ -363,6 +360,9 @@ load_compiled_module_locked(Binary, ClassNames, ModuleName, Source, SourcePath, 
     },
     case beamtalk_repl_loader_support:install_step(Step, #{}) of
         {ok, _Warnings} ->
+            ok = beamtalk_repl_loader_support:track_declared_protocols(
+                ModuleName, Source, SourcePath
+            ),
             {ok, ClassNames, State};
         {error, Reason} ->
             {error, Reason, State}
