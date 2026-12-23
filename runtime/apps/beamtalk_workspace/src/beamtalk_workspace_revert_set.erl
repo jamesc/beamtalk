@@ -495,7 +495,14 @@ undo_method(ClassNameBin, First, Source) ->
         absent ->
             beamtalk_repl_loader_methods:without_method(ClassNameBin, Source, Selector, Side);
         {ok, Body} ->
-            beamtalk_repl_loader_methods:with_method(ClassNameBin, Source, Selector, Side, Body);
+            case
+                beamtalk_repl_loader_methods:with_method(
+                    ClassNameBin, Source, Selector, Side, Body
+                )
+            of
+                {ok, _} = Ok -> Ok;
+                {error, _Reason, Message} -> {error, {compile_error, Message}}
+            end;
         unknown ->
             {left, ?UNKNOWN}
     end.

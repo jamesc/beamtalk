@@ -504,14 +504,18 @@ set_with_an_impossible_method(#{name := N} = Ctx) ->
     ?assertMatch({0, _}, eval([N, " new triple"])).
 
 %% The set changed the class before it made the superclass, and after.
-set_with_a_superclass(#{name := N} = Ctx) ->
+set_with_a_superclass(#{name := N, tmp := Tmp} = Ctx) ->
     Path = load(Ctx, ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
     Base = <<N/binary, "Base">>,
     {_, []} = eval(["Value subclass: ", N, "\n  field: x = 1"]),
-    {_, []} = eval(["Value subclass: ", Base, "\n  base => 1"]),
+    {ok, _} = beamtalk_repl_loader_newclass:new_class(
+        bin(["Value subclass: ", Base, "\n  base => 1\n"]),
+        bin(filename:join(Tmp, binary_to_list(Base) ++ ".bt"))
+    ),
     {_, []} = eval([Base, " subclass: ", N, "\n  field: x = 2"]),
     ?assertMatch({1, _}, eval([N, " new base"])),
     Set = seqs(N) ++ seqs(Base),
+    ?assertEqual(3, length(Set)),
     ?assertEqual({ok, #{reverted => length(Set), left => []}}, revert_set(Set)),
     ?assertEqual([], pending(N) ++ pending(Base)),
     ?assertEqual(read(Path), bin(beamtalk_workspace_meta:get_class_source(N))),
