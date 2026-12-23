@@ -74,7 +74,9 @@ only references the exported rewrite types (`rewrite_span()`, `rewrite_result()`
     class := binary(),
     source_file := binary() | undefined,
     span := rewrite_span(),
-    new_text := binary()
+    new_text := binary(),
+    %% BT-6910: the method that holds the site; carried through to the ChangeLog.
+    method => beamtalk_workspace_changelog:site_method()
 }.
 
 %% A `rewrite_site()` after a successful `rewrite_sites/2` call: `prev_source`
@@ -88,7 +90,8 @@ only references the exported rewrite types (`rewrite_span()`, `rewrite_result()`
     source_file := binary() | undefined,
     span := rewrite_span(),
     prev_source := binary(),
-    source := binary()
+    source := binary(),
+    method => beamtalk_workspace_changelog:site_method()
 }.
 
 %% `rewrite_sites/2`'s success result: `definition` is the installed
@@ -672,10 +675,13 @@ build_rewrite_result(DefinitionSite, InstalledGroups) ->
     end.
 
 -spec installed_site(binary(), rewrite_site()) -> installed_rewrite_site().
-installed_site(OriginalSource, #{
-    class := Class, source_file := SourceFile, span := Span, new_text := NewText
-}) ->
+installed_site(
+    OriginalSource,
     #{
+        class := Class, source_file := SourceFile, span := Span, new_text := NewText
+    } = Site
+) ->
+    (maps:with([method], Site))#{
         class => Class,
         source_file => SourceFile,
         span => Span,
@@ -702,7 +708,7 @@ the same "header + state, never a method" resolver a changed class definition
 uses) and rewrite it to ITSELF — a byte-identical splice — via
 `rewrite_sites/2`, purely so a `'rename-class'` ChangeLog entry with
 `old_class == class`, `old_path` = the class's current `source_file`, and
-`new_path = NewPathBin` gets recorded. `Workspace flush` already
+`new_path` = the target, spelled from the project path, gets recorded. `Workspace flush` already
 knows how to replay that entry as a pure file move (the declaration site,
 plus any same-file self-reference, folded into one splice against `old_path`,
 written to `new_path`, then `old_path` unlinked).
@@ -756,13 +762,13 @@ move_class(ClassName, NewPathBin) when is_atom(ClassName), is_binary(NewPathBin)
         {error, _} = Err ->
             Err;
         {ok, OldPathBin} ->
-            case move_class_validate_target(ClassName, OldPathBin, NewPathBin) of
+            case move_class_target(ClassName, OldPathBin, NewPathBin) of
                 {error, _} = Err ->
                     Err;
-                ok ->
+                {ok, Target} ->
                     Source = maps:get(prev_source, Classification, undefined),
                     move_class_rewrite(
-                        ClassName, ClassNameBin, OldPathBin, NewPathBin, Source, Author
+                        ClassName, ClassNameBin, OldPathBin, Target, Source, Author
                     )
             end
     end.
@@ -790,41 +796,40 @@ move_class_ensure_movable(ClassName, _Classification) ->
     %% unmatched map, per "never panic on user input".
     {error, move_class_no_source_file_error(ClassName)}.
 
--spec move_class_validate_target(atom(), binary(), binary()) -> ok | {error, #beamtalk_error{}}.
-move_class_validate_target(ClassName, OldPathBin, NewPathBin) ->
+%% The path to move the file to, as the project writes it.
+-spec move_class_target(atom(), binary(), binary()) ->
+    {ok, binary()} | {error, #beamtalk_error{}}.
+move_class_target(ClassName, OldPathBin, NewPathBin) ->
     %% A target equal to the class's current path is not a legitimate move: the
     %% flush commit path for `op = move` (`beamtalk_workspace_flush:commit/1`)
     %% renames the staged .tmp into NewPath and then deletes OldPath — when the
     %% two are the same file, that delete removes the file it just wrote,
     %% losing the class's source entirely. Refuse eagerly, mirroring
-    %% `newClass:at:`'s own eager `validate_target_path/1` check.
-    case
-        filename:absname(beamtalk_native_text:to_native(NewPathBin)) =:=
-            filename:absname(beamtalk_native_text:to_native(OldPathBin))
-    of
-        true ->
+    %% `newClass:at:`'s own eager `validate_target_path/1` check. Both paths are
+    %% compared as `classify_source_file/1` answers them, because the file may be
+    %% named through a link.
+    Old = ?ENTRIES:classify_source_file(OldPathBin),
+    case ?ENTRIES:classify_source_file(NewPathBin) of
+        Old ->
             {error,
                 move_class_error(
                     same_path,
                     ClassName,
                     <<"moveClass:to: target is the class's current path; nothing to move">>
                 )};
-        false ->
-            case beamtalk_repl_loader_changelog_entries:classify_source_file(NewPathBin) of
-                {flushable, _AbsPath} ->
-                    ok;
-                {not_flushable, _Reason} ->
-                    {error,
-                        move_class_error(
-                            target_outside_project,
-                            ClassName,
-                            iolist_to_binary([
-                                <<"moveClass:to: target is outside the project source tree: ">>,
-                                NewPathBin,
-                                <<"; a class can only be moved to a path inside the current project">>
-                            ])
-                        )}
-            end
+        {flushable, Target} ->
+            {ok, beamtalk_native_text:from_native(Target)};
+        {not_flushable, _Reason} ->
+            {error,
+                move_class_error(
+                    target_outside_project,
+                    ClassName,
+                    iolist_to_binary([
+                        <<"moveClass:to: target is outside the project source tree: ">>,
+                        NewPathBin,
+                        <<"; a class can only be moved to a path inside the current project">>
+                    ])
+                )}
     end.
 
 -spec move_class_rewrite(

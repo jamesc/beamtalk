@@ -54,7 +54,19 @@
     source_file := binary() | undefined,
     span := span() | undefined,
     source_ref := binary() | undefined,
-    prev_source_ref := binary() | undefined
+    prev_source_ref := binary() | undefined,
+    %% BT-6910: the method that holds the site, and where in the text `span` was
+    %% taken from that method started. A `'rename-method'` flush finds the site
+    %% through it, so an edit elsewhere in the file does not move the site away.
+    %% Absent for a `'rename-class'` site.
+    method => site_method(),
+    %% BT-6910: a flush wrote this site and then failed on another file of the same
+    %% `'rename-method'` entry. The next flush leaves it alone.
+    written => true
+}.
+
+-type site_method() :: #{
+    class := binary(), selector := binary(), side := side(), start := non_neg_integer()
 }.
 
 %% ADR 0114: one reported-but-never-rewritten sender in a
@@ -144,6 +156,11 @@
     %% was undone can be put in order with the entries. `undefined` when it was not
     %% cancelled, or an older build did it.
     cancelled_at :: non_neg_integer() | undefined,
+    %% BT-6910: the seq of the `'rename-method'` entry this method edit was made
+    %% after, when that rename was still pending and changed what the edit applies
+    %% to. `span` and `prev_source_ref` then refer to the file as the rename leaves
+    %% it, and a flush writes the edit with the rename or after it, never before.
+    after_rename = undefined :: non_neg_integer() | undefined,
     %% Derived, in-memory only — not persisted (recomputed on restart).
     prior_epoch = false :: boolean(),
     orphan = false :: boolean()

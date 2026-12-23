@@ -49,7 +49,8 @@ fails. Each entry kind passes its own span resolver as a fun.
     method_source_binary/1,
     patch_side/1,
     match_trailing_newline/2,
-    sibling_method_indent/1
+    sibling_method_indent/1,
+    sibling_method_indent/2
 ]).
 
 %% Exported for tests only (BT-4903): no production caller.
@@ -69,10 +70,10 @@ fails. Each entry kind passes its own span resolver as a fun.
 -type prev_class() :: {string(), binary() | nil, binary() | undefined}.
 -export_type([emit_result/0, prev_class/0]).
 
-%% An entry kind's span resolver for `resolve_flushability/4`: given the
-%% in-project `SourceFile` and its current on-disk contents, return the
+%% An entry kind's span resolver for `resolve_flushability/4`: given the entry so
+%% far, the in-project `SourceFile` and the text the edit applies to, return the
 %% finished entry (flushable with a span, or downgraded with a reason).
--type span_resolver() :: fun((SourceFile :: binary(), DiskSource :: binary()) -> map()).
+-type span_resolver() :: fun((Base :: map(), SourceFile :: binary(), Text :: binary()) -> map()).
 
 %%% ----------------------------------------------------------------------------
 %%% Shared skeletons
@@ -159,8 +160,14 @@ Owns the steps every span-carrying entry kind shares:
   3. An in-project file: read it from disk. A read failure logs
      `ReadFailedMsg` and downgrades to memory-only
      (`not_flushable_reason => <<"disk_read_failed">>`); a successful read
-     calls `ResolveFun(SourceFile, DiskSource)`, which resolves the entry
+     calls `ResolveFun(Base, SourceFile, Text)`, which resolves the entry
      kind's own span and returns the finished entry.
+
+`Text` is what the edit applies to: the file, or, when a pending rename changed the
+method, the file as the rename will leave it (BT-6910). The entry then says which
+rename it was made after (`after_rename`), and a flush does not write it before that
+one. That is part of the edit's target, so it is set before anything that can fail:
+an edit that cannot be flushed still replaces the older ones of its method.
 """.
 -spec resolve_flushability(map(), binary(), string(), span_resolver()) -> map().
 resolve_flushability(Base, ClassNameBin, ReadFailedMsg, ResolveFun) ->
@@ -170,10 +177,24 @@ resolve_flushability(Base, ClassNameBin, ReadFailedMsg, ResolveFun) ->
         SourceFile when is_binary(SourceFile) ->
             case classify_source_file(SourceFile) of
                 {flushable, _AbsPath} ->
-                    read_and_resolve(Base, SourceFile, ReadFailedMsg, ResolveFun);
+                    read_and_resolve(
+                        put_after_rename(Base, SourceFile), SourceFile, ReadFailedMsg, ResolveFun
+                    );
                 {not_flushable, Reason} ->
                     Base#{flushable => false, not_flushable_reason => Reason}
             end
+    end.
+
+%% Say which pending rename a method edit is made after, with the file, which is needed
+%% to tell whether the rename is still in front of it.
+-spec put_after_rename(map(), binary()) -> map().
+put_after_rename(#{kind := 'class-def'} = Base, _SourceFile) ->
+    Base;
+put_after_rename(#{class := Class, selector := Selector, kind := Kind} = Base, SourceFile) ->
+    Side = maps:get(side, Base, Kind),
+    case beamtalk_workspace_renamed_text:last_rename(SourceFile, Class, Selector, Side) of
+        undefined -> Base;
+        Seq -> Base#{after_rename => Seq, source_file => SourceFile}
     end.
 
 %% Read the current on-disk file and hand it to the entry kind's span
@@ -185,7 +206,15 @@ resolve_flushability(Base, ClassNameBin, ReadFailedMsg, ResolveFun) ->
 read_and_resolve(Base, SourceFile, ReadFailedMsg, ResolveFun) ->
     case beamtalk_workspace_changelog:current_source(SourceFile) of
         {ok, DiskSource} ->
-            ResolveFun(SourceFile, DiskSource);
+            case text_to_edit(Base, SourceFile, DiskSource) of
+                {ok, Text} ->
+                    ResolveFun(Base, SourceFile, Text);
+                _ ->
+                    Base#{
+                        flushable => false,
+                        not_flushable_reason => <<"renamed_method_unresolved">>
+                    }
+            end;
         {error, ReadReason} ->
             ?LOG_WARNING(
                 ReadFailedMsg,
@@ -197,6 +226,13 @@ read_and_resolve(Base, SourceFile, ReadFailedMsg, ResolveFun) ->
             ),
             Base#{flushable => false, not_flushable_reason => <<"disk_read_failed">>}
     end.
+
+-spec text_to_edit(map(), binary(), binary()) ->
+    beamtalk_workspace_renamed_text:outcome().
+text_to_edit(#{after_rename := Seq}, SourceFile, DiskSource) ->
+    beamtalk_workspace_renamed_text:text_after(SourceFile, DiskSource, Seq);
+text_to_edit(_Base, _SourceFile, DiskSource) ->
+    {ok, DiskSource}.
 
 %% Emit the durable `new-class` ChangeEntry for a freshly created class. Best
 %% effort: a ChangeLog write must never fail or undo the in-memory install (the
@@ -389,8 +425,8 @@ class_def_entry(ClassNameBin, LiveSource, #{previous := Previous, current := Cur
         Base,
         ClassNameBin,
         "ChangeLog: could not read sourceFile for class-def entry; recording memory-only",
-        fun(_SourceFile, DiskSource) ->
-            resolve_class_def_entry(Base, ClassNameBin, LiveSource, DiskSource)
+        fun(Placed, _SourceFile, Text) ->
+            resolve_class_def_entry(Placed, ClassNameBin, LiveSource, Text)
         end
     ).
 
@@ -579,15 +615,12 @@ classify_installed_site(#{source_file := SourceFile}) ->
     beamtalk_workspace_changelog:site() | undefined.
 site_append_input(undefined) ->
     undefined;
-site_append_input(#{
-    class := Class,
-    source_file := SourceFile,
-    span := Span,
-    prev_source := PrevSource,
-    source := Source
-}) ->
+site_append_input(
     #{
-        class => Class,
+        source_file := SourceFile, span := Span, prev_source := PrevSource, source := Source
+    } = Site
+) ->
+    (maps:with([class, method], Site))#{
         source_file => SourceFile,
         span => Span,
         source_ref => store_body(Source),
@@ -645,8 +678,8 @@ add_flushability(Base, ClassNameBin, SelectorBin, Side) ->
         Base,
         ClassNameBin,
         "ChangeLog: could not read sourceFile for live patch; recording memory-only",
-        fun(SourceFile, DiskSource) ->
-            resolve_span_entry(Base, ClassNameBin, SelectorBin, Side, SourceFile, DiskSource)
+        fun(Placed, SourceFile, Text) ->
+            resolve_span_entry(Placed, ClassNameBin, SelectorBin, Side, SourceFile, Text)
         end
     ).
 
@@ -718,8 +751,8 @@ resolve_span_entry(Base, ClassNameBin, SelectorBin, Side, SourceFile, DiskSource
 %% unavailable, downgrade to memory-only rather than store a column-0 body that
 %% flush would insert un-indented.
 -spec new_method_entry(map(), binary(), binary()) -> map().
-new_method_entry(#{source := Canonical} = Base, SourceFile, DiskSource) ->
-    BaseIndent = sibling_method_indent(DiskSource),
+new_method_entry(#{source := Canonical, class := Class} = Base, SourceFile, DiskSource) ->
+    BaseIndent = sibling_method_indent(DiskSource, Class),
     %% Reshape via the compiler port: it re-lays-out the canonical body at the
     %% target indent (re-breaking width-sensitive lines, which a pure whitespace
     %% shift cannot), so the stored body is byte-identical to what
@@ -756,6 +789,15 @@ new_method_entry(#{source := Canonical} = Base, SourceFile, DiskSource) ->
 sibling_method_indent(DiskSource) ->
     Lines = binary:split(DiskSource, <<"\n">>, [global]),
     sibling_method_indent_lines(Lines).
+
+%% As `sibling_method_indent/1`, without looking at what follows the body of `Class`:
+%% an extension or a type alias there has its own indentation (BT-6940).
+-spec sibling_method_indent(binary(), binary()) -> binary().
+sibling_method_indent(DiskSource, Class) ->
+    case beamtalk_compiler:resolve_method_insertion(DiskSource, Class) of
+        {ok, Offset} -> sibling_method_indent(binary:part(DiskSource, 0, Offset));
+        {error, _, _} -> sibling_method_indent(DiskSource)
+    end.
 
 -spec sibling_method_indent_lines([binary()]) -> binary().
 sibling_method_indent_lines([]) ->
@@ -930,9 +972,9 @@ add_removal_flushability(Base, ClassNameBin, SelectorBin, Side) ->
         Base,
         ClassNameBin,
         "ChangeLog: could not read sourceFile for method removal; recording memory-only",
-        fun(SourceFile, DiskSource) ->
+        fun(Placed, SourceFile, Text) ->
             resolve_removal_span_entry(
-                Base, ClassNameBin, SelectorBin, Side, SourceFile, DiskSource
+                Placed, ClassNameBin, SelectorBin, Side, SourceFile, Text
             )
         end
     ).
@@ -1127,7 +1169,8 @@ class_source_file(ClassNameBin) ->
 %% `flushable' requires the file to resolve to an absolute path inside the active
 %% project source tree (per workspace metadata `project_path'). Files outside it
 %% are a dependency; a workspace with no project path treats all paths as
-%% non-flushable (nothing to flush into).
+%% non-flushable (nothing to flush into). The path in the answer starts with the project
+%% path, as the paths of compiled classes do, whichever name of the file was asked for.
 -spec classify_source_file(binary()) ->
     {flushable, string()} | {not_flushable, binary()}.
 classify_source_file(SourceFile) ->
@@ -1136,8 +1179,8 @@ classify_source_file(SourceFile) ->
     case beamtalk_workspace_meta:get_metadata() of
         {ok, #{project_path := ProjectPath}} when is_binary(ProjectPath) ->
             ProjectRoot = filename:absname(beamtalk_native_text:to_native(ProjectPath)),
-            case beamtalk_workspace_file:path_inside(ProjectRoot, AbsPath) of
-                true -> {flushable, AbsPath};
+            case beamtalk_workspace_file:path_from(ProjectRoot, AbsPath) of
+                {ok, ProjectFile} -> {flushable, ProjectFile};
                 false -> {not_flushable, dependency_reason(SourceFile)}
             end;
         _ ->

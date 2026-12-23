@@ -208,6 +208,20 @@ A Phase A failure (a target span no longer resolves) aborts the whole batch befo
 
 **This table covers the *disk* half of atomicity only. The *in-memory* half — rewriting confirmed sites across N separate class gen_servers before any flush happens at all — is a real, separate correctness question this ADR does not fully design, and downstream implementation must not treat it as solved by analogy to the table above.** Each site's recompile-and-hot-reload goes through its own class gen_server, and OTP has no cross-process transaction primitive spanning them — if rewriting confirmed site 5 of 10 fails partway through the in-memory step, the rename is left half-applied *in memory*, before flush is even in the picture, and (per ADR 0082's existing "cannot roll back a hot-reloaded module once live actors may hold references to it" precedent) there is no clean rollback. Downstream implementation needs an explicit answer here — most plausibly, validate every confirmed site's compile-ahead-of-mutation so a failure aborts before any class is actually re-installed — but this ADR does not specify that mechanism. Flagged as a required design decision for Phase 2's implementer, not resolved here.
 
+> **Amendment (BT-6910, 2026-12-23): edits made after a pending method rename.** A method rename and a method edit used to share one shadow target, so patching a renamed method before the rename was flushed marked the rename as flushed without writing it. This now holds:
+>
+> - A rename has a shadow target of its own. It never replaces an edit and no edit replaces it.
+> - An edit of a method that a pending rename changed (the renamed method, a method whose send was rewritten, a new method under the old name) is recorded against the file *as the rename leaves it*. Its entry has the rename's `seq` in `after_rename`.
+> - A plain `Workspace flush` skips such an edit, with a reason that names `Workspace flushIncludingDestructive`. That flush writes the rename and the edit together, in the order they were made. The same goes for several renames in one file.
+> - Each rewritten site records the method that holds it (`method`), and flush finds the site through that method. Flushing another method of the file first no longer turns the rename into an `external_edit` conflict.
+> - A rename is not undone while a later edit depends on it. `revert:` names the edits to undo first. Nor is a rename that a flush wrote in only some of its files: write the rest first, then rename back.
+> - When writing stops halfway, the sites in the files that were written are recorded as done (`written`), and the next flush writes only the other files. If the files were written but the ChangeLog could not be updated, the next flush can report `external_edit` or `renamed_method_exists`; it changes nothing then.
+> - A file that has both the old and the new name of a renamed method gives a `renamed_method_exists` conflict: a flush never writes two methods with one name. A filter that leaves out the pending removal of the new name gets there.
+>
+> Unchanged: an edit made *before* the rename, or one the rename does not touch, still gives `mixed_rename_method_and_pending_edit` when both are flushed at once; flush the edit first.
+>
+> Not covered: edits made after a pending *class* rename (BT-6963).
+
 ### Undo
 
 Both kinds restore each recorded `sites` entry back to its own `prev_source_ref` directly, against those recorded locations — not a fresh call to the public `renameTo:`/`renameSelector:to:` primitives, which would re-run xref discovery against post-rename state and could compute a different site list than the original rename touched (if a referencing file was independently edited in between). The class's own identity/path (`old_class`/`old_path`) needs no `prev_source_ref` for the re-registration half, matching `new-class`'s "add-removal needs no prior body" precedent — but the per-site reference rewrites do.

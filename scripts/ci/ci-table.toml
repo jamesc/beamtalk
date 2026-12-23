@@ -402,6 +402,7 @@ patterns = [
   "runtime/apps/beamtalk_workspace/src/beamtalk_workspace_staging.erl",
   "runtime/apps/*/test/beamtalk_*path*",
   "runtime/apps/*/test/beamtalk_*git*",
+  "runtime/apps/beamtalk_workspace/test/beamtalk_repl_loader_move_class_tests.erl",
   "runtime/apps/beamtalk_workspace/test/beamtalk_workspace_dependency_build*",
   "runtime/apps/beamtalk_workspace/test/beamtalk_workspace_file*",
   "runtime/apps/beamtalk_workspace/test/beamtalk_workspace_staging*",
