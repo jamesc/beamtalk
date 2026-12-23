@@ -779,8 +779,19 @@ resolution, or rewrite failure — the FFI boundary raises it.
 """.
 -spec move_class(atom(), binary()) -> ok | {error, #beamtalk_error{}}.
 move_class(ClassName, NewPathBin) when is_atom(ClassName), is_binary(NewPathBin) ->
-    ClassNameBin = atom_to_binary(ClassName, utf8),
     Author = beamtalk_refactor_support:current_author_context(),
+    %% The class's file is read inside the edit: a flush or an edit that runs first may
+    %% move it (BT-6996).
+    beamtalk_repl_loader_support:run_edit(
+        [ClassName],
+        fun() -> move_class_locked(ClassName, NewPathBin, Author) end,
+        fun(Refusal) -> {error, Refusal} end
+    ).
+
+-spec move_class_locked(atom(), binary(), beamtalk_refactor_support:author()) ->
+    ok | {error, #beamtalk_error{}}.
+move_class_locked(ClassName, NewPathBin, Author) ->
+    ClassNameBin = atom_to_binary(ClassName, utf8),
     Classification = beamtalk_repl_loader_changelog_entries:capture_class_removal_snapshot(
         ClassNameBin
     ),
@@ -860,7 +871,7 @@ move_class_target(ClassName, OldPathBin, NewPathBin) ->
                     iolist_to_binary([
                         <<"moveClass:to: target is outside the project source tree: ">>,
                         NewPathBin,
-                        <<"; a class can only be moved to a path inside the current project">>
+                        <<"; a class can only be moved to a path inside the current project, not in its _build">>
                     ])
                 )}
     end.

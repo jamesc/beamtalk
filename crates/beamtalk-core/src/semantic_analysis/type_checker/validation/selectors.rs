@@ -108,16 +108,14 @@ impl TypeChecker {
             // ADR 0083: `basicNew` joins the constructor family so a metatype
             // receiver `Meta{C} basicNew` infers an instance of `C` (with the
             // abstract-class guard inside `infer_constructor_type`).
-            _ if ConstructorSelectors::Constructing.contains(selector) => {
-                Self::infer_constructor_type(
+            _ if ConstructorSelectors::Constructing.contains(selector) => self
+                .infer_constructor_type(
                     self_class,
                     hierarchy.find_class_method(class_name, selector),
                     hierarchy,
                     selector,
                     arg_types,
-                    &self.structural_cx(),
-                )
-            }
+                ),
             _ => {
                 if let Some(method) = hierarchy.find_class_method(class_name, selector)
                     && let Some(ref ret_ty) = method.return_type
@@ -126,13 +124,12 @@ impl TypeChecker {
                     // class; the sending class for a `super` send) —
                     // with constructor inference for generic classes (ADR 0068 Phase 1c)
                     if matches!(ret_ty, DeclaredType::SelfType) {
-                        return Self::infer_constructor_type(
+                        return self.infer_constructor_type(
                             self_class,
                             Some(method),
                             hierarchy,
                             selector,
                             arg_types,
-                            &self.structural_cx(),
                         );
                     }
                     // Parse parameterised return types like
@@ -174,13 +171,8 @@ impl TypeChecker {
                     // resolves to `Result(Box(Integer), Error)` rather
                     // than the erased `Result(Box, Error)`. CodeRabbit
                     // on PR #2065.
-                    let self_subst = Self::self_class_substitution(
-                        self_class,
-                        hierarchy,
-                        method,
-                        arg_types,
-                        &self.structural_cx(),
-                    );
+                    let self_subst =
+                        self.self_class_substitution(self_class, hierarchy, method, arg_types);
                     // An unbound parameter of a class that inherits `method`
                     // is unknown: the method's own names say nothing of it.
                     // The defining class's own stays named after itself, as
@@ -328,14 +320,19 @@ impl TypeChecker {
     /// method (a `super` send included) they are bound there and carried to
     /// `self_class` through its superclass type arguments, never by name alone.
     fn self_class_substitution(
+        &self,
         self_class: &EcoString,
         hierarchy: &ClassHierarchy,
         method: &crate::semantic_analysis::class_hierarchy::MethodInfo,
         arg_types: &[InferredType],
-        cx: &TypeCx<'_>,
     ) -> HashMap<EcoString, InferredType> {
-        let declared =
-            Self::class_method_substitution(&method.defined_in, hierarchy, method, arg_types, cx);
+        let declared = Self::class_method_substitution(
+            &method.defined_in,
+            hierarchy,
+            method,
+            arg_types,
+            &self.structural_cx(),
+        );
         if *self_class == method.defined_in {
             return declared;
         }
@@ -351,9 +348,13 @@ impl TypeChecker {
             })
             .collect();
         let mut subst = HashMap::new();
-        for (theirs, ty) in
-            Self::build_inherited_substitution_map(hierarchy, self_class, &own, &method.defined_in)
-        {
+        for (theirs, ty) in Self::build_inherited_substitution_map(
+            &self.resolution_context(hierarchy),
+            hierarchy,
+            self_class,
+            &own,
+            &method.defined_in,
+        ) {
             let InferredType::TypeVar { name, .. } = ty else {
                 continue;
             };
@@ -521,12 +522,12 @@ impl TypeChecker {
     /// constructor selectors we fall back to `Dynamic` so downstream sends are
     /// not checked against the abstract class's instance protocol.
     fn infer_constructor_type(
+        &self,
         class_name: &EcoString,
         method: Option<&crate::semantic_analysis::class_hierarchy::MethodInfo>,
         hierarchy: &ClassHierarchy,
         selector: &str,
         arg_types: &[InferredType],
-        cx: &TypeCx<'_>,
     ) -> InferredType {
         // ADR 0083: guard abstract-class instantiation. `new`/`new:`/`basicNew`
         // on an abstract class does not yield a concrete instance.
@@ -546,7 +547,7 @@ impl TypeChecker {
         // Build inference map from class method param types → argument types
         // (shared with non-`Self` returns via `class_method_substitution`).
         let mut inferred = if let Some(method) = method {
-            Self::self_class_substitution(class_name, hierarchy, method, arg_types, cx)
+            self.self_class_substitution(class_name, hierarchy, method, arg_types)
         } else {
             HashMap::new()
         };

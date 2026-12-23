@@ -4760,7 +4760,7 @@
       {
         "selector": "%",
         "signature": "% other",
-        "doc": "Remainder after integer division.\n\n## Examples\n```beamtalk\n17 % 5        // => 2\n10 % 3        // => 1\n```"
+        "doc": "Remainder after integer division, with the sign of the receiver.\n\nBoth sides must be Integers: a Float argument is a type warning, and a\n`TypeError` at run time.\n\n## Examples\n```beamtalk\n17 % 5        // => 2\n10 % 3        // => 1\n-7 % 2        // => -1\n```"
       },
       {
         "selector": "**",

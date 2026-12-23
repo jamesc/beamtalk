@@ -530,6 +530,27 @@ pub(crate) fn write_atomic_file(
     write_atomic_impl(path, contents, tmp_prefix, private, true)
 }
 
+/// Name of the staging file [`write_atomic_file`] renames into place.
+fn atomic_temp_name(tmp_prefix: &str, pid: u32, counter: u64) -> String {
+    format!("{tmp_prefix}{pid}.{counter}.tmp")
+}
+
+/// The pid in a name made by [`atomic_temp_name`] with a `.beamtalk-<what>.`
+/// prefix, the form every build output uses; `None` for any other name.
+pub(crate) fn atomic_temp_writer(name: &str) -> Option<u32> {
+    let (rest, counter) = name.strip_suffix(".tmp")?.rsplit_once('.')?;
+    let (prefix, pid) = rest.rsplit_once('.')?;
+    if !prefix.starts_with(".beamtalk-") || !is_decimal(counter) || !is_decimal(pid) {
+        return None;
+    }
+    pid.parse().ok()
+}
+
+/// Whether `text` is one or more ASCII digits (`parse` also takes a sign).
+pub(crate) fn is_decimal(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// [`write_atomic_file`] with `durable` choosing whether to `fsync` the file
 /// and its directory. Without it a reader still sees the whole old or new file,
 /// but a power loss may leave the old content or an empty file.
@@ -549,10 +570,10 @@ fn write_atomic_impl(
     } else {
         path.to_path_buf()
     };
-    let tmp = target.with_file_name(format!(
-        "{tmp_prefix}{}.{}.tmp",
+    let tmp = target.with_file_name(atomic_temp_name(
+        tmp_prefix,
         std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
+        COUNTER.fetch_add(1, Ordering::Relaxed),
     ));
 
     let staged = (|| {
@@ -879,6 +900,23 @@ pub(crate) mod tests {
         };
         assert!(beam_is_well_formed(&bytes), "{path}");
         assert!(!beam_is_well_formed(&bytes[..bytes.len() - 100]));
+    }
+
+    #[test]
+    fn atomic_temp_writer_reads_back_the_pid_of_a_staging_name() {
+        assert_eq!(
+            atomic_temp_writer(&atomic_temp_name(".beamtalk-dep-graph.", 4711, 12)),
+            Some(4711)
+        );
+        for other in [
+            ".beamtalk-stamp.json",
+            ".beamtalk-stamp.4711.tmp",
+            ".beamtalk-stamp.+4711.0.tmp",
+            ".beamtalk-stamp.4711.x.tmp",
+            "notes.4711.0.tmp",
+        ] {
+            assert_eq!(atomic_temp_writer(other), None, "{other}");
+        }
     }
 
     // --- write_atomic_file (BT-5017) ---

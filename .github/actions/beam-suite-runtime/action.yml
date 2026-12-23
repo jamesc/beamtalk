@@ -36,8 +36,8 @@ runs:
       shell: bash
       run: just build
 
-    # BT-6080 (ADR 0159 decision 4): rebar3 also writes one surefire XML per
-    # module there, for the slowest-test summary below. A test over its budget
+    # One fresh node per core, all at once (BT-6084). BT-6080 (ADR 0159 decision 4):
+    # the reports, one surefire XML per module, go there, for the slowest-test summary below. A test over its budget
     # never fails the run; only the 5 s EUnit timeout does.
     - name: Test Erlang runtime (unit tests)
       if: inputs.from-build != 'true'
@@ -67,13 +67,28 @@ runs:
           echo "no EUnit surefire reports to summarise"
         fi
 
+    - name: Node groups in the job summary
+      if: always()
+      continue-on-error: true
+      shell: bash
+      run: |
+        if [ -f runtime/_build/isolation/groups-summary.md ]; then
+          cat runtime/_build/isolation/groups-summary.md >> "$GITHUB_STEP_SUMMARY"
+        else
+          echo "no node group finished"
+        fi
+
+    # node.log is a node's whole output, cwd/ what it wrote by relative path.
     # BT-3937: test/sys.config writes warning-level logger output (e.g. the
     # ERTS `bad_dist_ext` warning behind a killed dist connection on OTP 27)
     # to beamtalk_test_warnings.log, below the console's error floor.
-    - name: Upload runtime test warning log
-      if: failure()
+    # `cancelled()`: a job that reaches its timeout.
+    - name: Upload the nodes' logs and files
+      if: failure() || cancelled()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:
-        name: runtime-test-warnings-otp${{ inputs.otp }}
-        path: runtime/**/beamtalk_test_warnings.log
+        name: runtime-test-nodes-otp${{ inputs.otp }}
+        path: |
+          runtime/_build/isolation/groups-summary.md
+          runtime/_build/isolation/group_*/
         if-no-files-found: warn

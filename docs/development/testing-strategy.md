@@ -663,8 +663,8 @@ test-isolation` set `ERL_EPMD_PORT` (default 4373, `BEAMTALK_TEST_EPMD_PORT`
 picks another); set it yourself when running one of those suites directly.
 
 **Every suite runs — the test set is generated (BT-3896).** `just test-runtime`,
-`just coverage-runtime` and CI run a bare `rebar3 eunit` (no `--app`), which
-uses the `eunit_tests` list that `runtime/rebar.config.script` builds at
+`just coverage-runtime` and CI (as node groups or in one node, see below) all
+use the `eunit_tests` list of a bare `rebar3 eunit` (no `--app`), that `runtime/rebar.config.script` builds at
 config-load time for `beamtalk_runtime`, `beamtalk_workspace` and
 `beamtalk_compiler`:
 
@@ -709,8 +709,8 @@ resolve_sets_value_test() ->
 
 #### Test-order isolation (BT-4934)
 
-`just test-runtime` runs the EUnit modules in one fixed order in one node, so a
-module that relies on state another module left behind (a registered class, a
+`just test-runtime` runs the EUnit modules in one fixed order in each of its
+nodes (and `just test-runtime-one-node` in a single one), so a module that relies on state another module left behind (a registered class, a
 running `beamtalk_announcements`, a started app, an atom another module already
 created) passes there and fails alone. `just test-isolation <mode>` runs the
 suites in the orders that expose this, prints a table (module, tests,
@@ -756,8 +756,8 @@ only). The check runs in two places, both through the composite action
   (7.8 min), so it is on a chain of its own: `build` then a leg, which is shorter than `build` then
   `test-runtime`.
 - **Nightly: `alone`, `reverse`, `random` on the whole suite** (`nightly.yml`, job
-  `eunit-isolation`, one leg per mode), plus the `groups` shadow run below (job
-  `eunit-node-groups`). `forward` and `culprit` are for local debugging.
+  `eunit-isolation`, one leg per mode), plus the whole suite in one node (job
+  `eunit-one-node`, below). `forward` and `culprit` are for local debugging.
 
 When a PR run fails, the log ends with `===== reproduce locally =====`: the command
 that reruns the same order (`just test-isolation reverse --part P`, or `random
@@ -766,7 +766,7 @@ that reruns the same order (`just test-isolation reverse --part P`, or `random
 `alone`, `reverse` and `random` are all blocking: a failure fails the Nightly run
 and is triaged like any other main-red. `random` uses a new seed every night. It
 became blocking in BT-4962, after 30 fresh seeds in a row were clean on `main`.
-`groups` is not blocking (below). None of the four gates `publish-nightly`.
+`eunit-one-node` is blocking too. None of the four gates `publish-nightly`.
 `alone` also fails a module that leaves a bare-started `beamtalk_*` server behind.
 Reproduce a failing seed with `just test-isolation random --seed S`, list its
 order with `--print-order`, and shrink it with `forward --order <modules>`
@@ -775,8 +775,9 @@ order with `--print-order`, and shrink it with `forward --order <modules>`
 
 ##### Node groups (BT-6078, ADR 0159 decision 3)
 
-`just test-isolation groups` runs the whole suite as N fresh `erl` nodes at once
-on one runner. `rebar3` starts once, to compile the test build. N is the number of
+`just test-runtime` runs the whole suite as N fresh `erl` nodes at once on one machine, on
+Linux and macOS and in the CI jobs `test-runtime` and `otp-window-runtime` (BT-6084).
+`just test-isolation groups` is the same run with options. `rebar3` starts once, to compile the test build. N is the number of
 cores (`--groups N` or `EUNIT_ISOLATION_GROUPS` overrides it). A module goes to
 group `erlang:phash2(ModuleName, N)`: there is no timing file, and adding a module
 does not move any other. `--group I` runs only group I of N.
@@ -789,25 +790,25 @@ does not move any other. `--group I` runs only group I of N.
   the same modules. `--only` takes a suite or its `M_tests` companion.
 - **Each node has its own working directory**, `runtime/_build/isolation/group_I/cwd`,
   for the files the test `sys.config` writes by relative path
-  (`beamtalk_test_warnings.log`). The nightly job uploads them all on failure.
+  (`beamtalk_test_warnings.log`). Its whole output is `group_I/node.log`. CI uploads both
+  on failure.
 - **A failure** prints the group, the module, `just test-isolation groups --groups N
-  --group I` to rerun the group and `just test-isolation alone --only M` for the module.
-- **Same cases as `rebar3 eunit`:** `just test-isolation-groups-shadow` runs `rebar3
-  eunit` (both halves of `test-runtime`) with `BEAMTALK_EUNIT_SUREFIRE_DIR` set, which
-  makes `rebar.config.script` add a surefire XML per module; then the node groups with
-  `--check-cases DIR`, which compares the multiset of `<testcase name>` of both. A
-  different count or name fails the run and lists the first 20 on each side.
-- **Shadow only.** `just test-runtime` still runs `rebar3 eunit` in one node (BT-6084
-  switches it over). The nightly `eunit-node-groups` job runs the
-  shadow recipe with `continue-on-error`, so it is the one leg that cannot fail the
-  night; its result,
-  wall time, per-group table and case check are in the job summary
-  (`runtime/_build/isolation/groups-summary.md`).
-- Windows, `coverage-runtime` and `test-runtime-paths` keep the one-node run.
+  --group I` to rerun the group, `just test-isolation alone --only M` for the module and
+  `just test-runtime-one-node` for the suite in one node.
+- **One node, nightly:** `just test-runtime-one-node` runs the suite as `rebar3 eunit` does
+  (the runtime, workspace and compiler suites in one node, then the stdlib ones in a second).
+  The nightly `eunit-one-node` job runs it with `--check-groups`: the node groups run after
+  it, and the multiset of `<testcase name>` of both must be the same. A different count or
+  name fails the run and lists the first 20 on each side, so a test's title must not hold a
+  unique name or a node name.
+- **What keeps one node:** Windows (the runner is Unix-only), `coverage-runtime` (cover
+  collects from the node it runs in) and `test-runtime-paths` (a few modules, on Windows too).
+  They read the same module set.
+- **Going back:** make `one_node` in `cmd_runtime` (`scripts/ci/just_recipes.py`) always true.
 
-First measurement (4 local cores, 2026-12-13): `rebar3 eunit` 605s; node groups 183s
-plus 22s for the one `rebar3` start; 14,374 cases, the same names in both. The CI
-runner time is recorded in the pull request for BT-6078.
+Measured on the same CI runner, in the nightly shadow runs before the switch: 647 s in one node
+and 211 s in node groups (2026-12-22), 1234 s and 341 s (2026-12-23). The first of each pair
+includes compiling the test build and both `rebar3` starts, the second neither.
 
 A test must set up and tear down what it needs and assert its own
 preconditions; never skip or quarantine a test to make this check pass. The
@@ -1580,8 +1581,6 @@ The [CI workflow](../../.github/workflows/ci.yml) runs on every PR:
 - **The corpus tier does not need `build`.** Decision 8 lists `corpus  build  2`; `corpus.yml` and the
   queue-only `test-corpus` job build for themselves (`.github/actions/corpus-tier`), two shards. Decision 10's
   move to four shards waits for the merge queue, which is not on.
-- **EUnit node groups are a shadow run.** Decision 3 runs EUnit as node groups; `test-runtime` still runs
-  `rebar3 eunit` in one node, and the groups run nightly as `eunit-node-groups` (BT-6084 switches over).
 - **More jobs than the table's rows.** `docs-checks`, `test-runtime-order`, `otp-matrix`, the desktop,
   VS Code and release checks and the four core-diff jobs have rows in `ci-table.toml` too.
 - **One budget is still provisional.** BT-6158 re-derived the per-job budgets that build-once left provisional
@@ -1783,7 +1782,7 @@ run-only form, since the plain recipe would build what the job downloaded):
 | `run-test-hermetic-home` | the archived `beamtalk-cli` lib and bin tests, run by nextest (profile `hermetic-home`: a stalled test is named and terminated after 300 s) with `HOME` at an empty directory; no recompile |
 | `run-test-repl-protocol`, `-parity`, `-integration`, `-mcp` | the archived test binary run directly with the libtest flags `cargo test` used (`--ignored`, plus `--test-threads=1` for parity, integration and MCP); one process, so one pooled workspace for parity |
 | `run-test-stdlib`, `-bunit`, `-metamorphic`, `-learn`, `-stdlib-docs`, `-examples`, `run-build-examples` | the plain `beamtalk` in `target/plain/debug` (from `bins`), never the one the nextest archive extracts |
-| `run-test-runtime` | `rebar3 eunit`; sets `BEAMTALK_RUN_ONLY=1`, which makes the pre-hook skip its `cargo build`. The test profile is still compiled |
+| `run-test-runtime`, `run-test-runtime-one-node` | EUnit in node groups, or `rebar3 eunit` in one node; sets `BEAMTALK_RUN_ONLY=1`, which makes the pre-hook skip its `cargo build`. The test profile is still compiled |
 
 **Doctests are a build step.** nextest and a directly run test binary do not run them, and `cargo test
 --doc` needs the full target directory. `just test-doctests` runs them for every package (so the
@@ -1955,8 +1954,8 @@ distance to the real one. The interim figure steps down and ends:
 
 | Interim | From |
 |---|---|
-| **20 min** | now (BT-6158) |
-| 16 min | when BT-6084 (EUnit in node groups) lands: it shortens `test-runtime`, the long chain `build` then `test-runtime` |
+| 20 min | 2026-12-15 (BT-6158) |
+| **16 min** | now: BT-6084 (EUnit in node groups) shortened `test-runtime`, the long chain `build` then `test-runtime` |
 | 14 min, and the two keys are deleted | when the `test-runtime-order` change (BT-6158) and the `build` follow-up are both done |
 
 The runner-minutes target has no interim. The chains that set the wall-clock (2026-12-15, 20 runs): `build`
@@ -1999,7 +1998,7 @@ is the source of truth.
 | Job | Budget | `timeout-minutes` | Basis |
 |---|---|---|---|
 | `test-rust` (per shard) | 7 | 14 | p90 5.5, 80 legs; was 10 / 20 (BT-6090, provisional) and 16 / 32 with a build per shard (p90 12.8) |
-| `test-runtime` | 15 | 30 | p90 11.3; was 17 / 34 (BT-6090, provisional) and 22 / 44 (p90 17.2) |
+| `test-runtime` | 10 | 20 | provisional (BT-6084: EUnit in node groups, an estimate); was 15 / 30 in one node |
 | `test-runtime-order` (per shard) | 10 | 20 | provisional (BT-6158: two shards over the build, an estimate); was 20 / 40, p90 14.6 (12 runs) |
 | `test-beam` | 6 | 12 | p90 4.5; was 7 / 14 (BT-6090, provisional) and 14 / 28 (p90 10.9) |
 | `test-dialyzer` | 9 | 20, kept (`generous`: a cold PLT) | p90 6.5 (path-gated, 5 runs) |
