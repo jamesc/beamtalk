@@ -5,12 +5,12 @@
 //
 // Tests codegen for:
 // - >> on class literal (compile-time optimized atom path)
-// - >> on variable receiver (runtime resolution path)
+// - >> on variable receiver (a message send)
 
 Object subclass: MethodLookupTest
 
   // Class literal: generates call with atom class name
   lookupLiteral => Counter >> #increment
 
-  // Variable receiver: generates call with evaluated receiver expression
+  // Variable receiver: sent `>>` like any other message
   lookupVariable: cls => cls >> #getValue

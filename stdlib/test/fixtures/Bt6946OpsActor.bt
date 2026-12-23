@@ -1,0 +1,149 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6946: fixture for user_defined_intrinsic_selector_test.bt: an actor whose
+// own methods have selectors the compiler lowers for the built-in classes. Each
+// writes a field, so a lost state shows in `calls`.
+
+Actor subclass: Bt6946OpsActor
+  state: calls :: List = #()
+
+  log: call =>
+    self.calls := self.calls add: call
+    self.calls size
+
+  calls -> List => self.calls
+
+  % other => self log: #(#rem, other)
+
+  ** other => self log: #(#power, other)
+
+  >> other => self log: #(#shift, other)
+
+  -> other => self log: #(#arrow, other)
+
+  repeat => self log: #repeated
+
+  inject: initial into: block => self log: (block value: #own value: initial)
+
+  viaSelf: other =>
+    self % other
+    self ** other
+    self >> other
+    self -> other
+    self repeat
+    self inject: other into: [:a :b | #(a, b)]
+    self.calls
+
+  viaSelfValues: other =>
+    #(
+      self % other,
+      self ** other,
+      self >> other,
+      self -> other,
+      self repeat,
+      self inject: other into: [:a :b | #(a, b)]
+    )
+
+  viaBlock: items =>
+    items do: [:each |
+      self % each
+      self repeat
+    ]
+    self.calls
+
+  viaStoredBlock: items =>
+    block := [:each |
+      self % each
+      self repeat
+    ]
+    items collect: block
+
+  // In loops, branches and handlers, between writes of the actor's own.
+  viaLoops =>
+    1
+      to: 2
+      do: [:i |
+        self % i
+        self.calls := self.calls add: i
+        self repeat
+      ]
+    n := 0
+    [n < 2] whileTrue: [
+      n := n + 1
+      self ** n
+    ]
+    [self repeat] on: Error do: [:e | 0]
+    n > 1 ifTrue: [self >> n]
+    self.calls
+
+  around: receiver with: other =>
+    self.calls := self.calls add: #before
+    answer := receiver % other
+    self.calls := self.calls add: answer
+    self.calls := self.calls add: (receiver repeat)
+    self.calls
+
+  // The cleanup's operator runs a block that writes this actor's state, and a
+  // `^` leaves the protected block: the write must survive. Each shape carries
+  // the state of the `^` another way: an inline cleanup, a cleanup closure, and
+  // both inside a closure.
+  leaveInlineThroughArrow: receiver =>
+    write := [self.calls := self.calls add: #cleaned]
+    [
+      self.calls := self.calls add: #body
+      ^#left
+    ] ensure: [receiver -> write]
+
+  leaveBlockThroughArrow: receiver =>
+    write := [self.calls := self.calls add: #cleaned]
+    body := [
+      self.calls := self.calls add: #body
+      ^#left
+    ]
+    body ensure: [receiver -> write]
+
+  leaveClosureThroughArrow: receiver =>
+    write := [self.calls := self.calls add: #cleaned]
+    run := [
+      [
+        self.calls := self.calls add: #body
+        ^#left
+      ] ensure: [receiver -> write]
+    ]
+    run value
+
+  leaveInlineThroughLookup: receiver =>
+    write := [self.calls := self.calls add: #cleaned]
+    [
+      self.calls := self.calls add: #body
+      ^#left
+    ] ensure: [receiver >> write]
+
+  leaveBlockThroughLookup: receiver =>
+    write := [self.calls := self.calls add: #cleaned]
+    body := [
+      self.calls := self.calls add: #body
+      ^#left
+    ]
+    body ensure: [receiver >> write]
+
+  leaveClosureThroughLookup: receiver =>
+    write := [self.calls := self.calls add: #cleaned]
+    run := [
+      [
+        self.calls := self.calls add: #body
+        ^#left
+      ] ensure: [receiver >> write]
+    ]
+    run value
+
+  loopThroughArrow: receiver =>
+    write := [self.calls := self.calls add: #turn]
+    n := 0
+    [n < 2] whileTrue: [
+      n := n + 1
+      receiver -> write
+    ]
+    self.calls := self.calls add: n
+    self.calls
