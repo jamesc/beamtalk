@@ -103,6 +103,9 @@ revert_e2e_test_() ->
             fun revert_added_then_patched_class_side_method_retires_every_entry/1,
             fun revert_added_method_keeps_other_pending_entries/1,
             fun revert_patch_of_a_renamed_selector_keeps_the_rename_entry/1,
+            fun revert_patch_made_before_a_rename_is_refused_until_that_is_undone/1,
+            fun revert_patch_of_a_method_that_a_later_rename_rewrote_is_refused/1,
+            fun revert_patch_of_a_class_renamed_or_removed_since_is_refused/1,
             fun revert_added_method_that_is_already_gone_retires_its_entry/1,
             fun revert_of_a_trial_edit_goes_back_to_the_disk_state/1,
             fun revert_modified_class_side_method_restores_prior_body/1,
@@ -469,6 +472,87 @@ revert_patch_of_a_renamed_selector_keeps_the_rename_entry(#{tmp := Tmp, unique :
             ?_assert(lists:member('rename-method', KindsAfter)),
             ?_assertMatch({_, _}, binary:match(LiveSource, <<"renamedGreet => 2">>)),
             ?_assertEqual(nomatch, binary:match(LiveSource, <<"^ 3">>))
+        ]
+    end).
+
+%% Going back would bring the old name back next to the new one.
+revert_patch_made_before_a_rename_is_refused_until_that_is_undone(Ctx) ->
+    #{tmp := Tmp, unique := U} = Ctx,
+    with_edit_servers(fun() ->
+        ClassName = list_to_binary("RevRetEdited" ++ U),
+        {ok, _Pid} = define_project_class(Tmp, ClassName, ["  greet => 2\n"]),
+        patch_method(ClassName, <<"greet">>, <<"3">>, instance),
+        patch_method(ClassName, <<"added">>, <<"4">>, instance),
+        [
+            beamtalk_selector_refactor:classRenameSelector(instance_self(ClassName), Old, New)
+         || {Old, New} <- [{greet, renamedGreet}, {added, renamedAdded}]
+        ],
+        Renamed = tracked_source(ClassName),
+        Undo = fun(Selector) ->
+            beamtalk_workspace_interface_primitives:revert_method(ClassName, Selector, instance)
+        end,
+        Refused = [Undo(S) || S <- [<<"greet">>, <<"added">>]],
+        Kept = tracked_source(ClassName),
+        Then = [
+            Undo(S)
+         || S <- [<<"renamedAdded">>, <<"renamedGreet">>, <<"greet">>, <<"added">>]
+        ],
+        [
+            ?_assertMatch([{error, #beamtalk_error{}}, {error, #beamtalk_error{}}], Refused),
+            ?_assertEqual(Renamed, Kept),
+            ?_assertMatch([{ok, _}, {ok, _}, {ok, _}, {ok, _}], Then),
+            ?_assertMatch({_, _}, binary:match(tracked_source(ClassName), <<"greet => 2">>)),
+            ?_assertEqual([greet], live_methods(ClassName))
+        ]
+    end).
+
+%% The earlier text sends the old name.
+revert_patch_of_a_method_that_a_later_rename_rewrote_is_refused(#{tmp := Tmp, unique := U}) ->
+    with_edit_servers(fun() ->
+        {Base, Name, _Path, _Source} = class_that_sends_old(Tmp, "RevRetSender" ++ U),
+        ok = edit(Name, <<"go">>, <<"go => self old + 1">>),
+        _ = beamtalk_selector_refactor:classRenameSelector(instance_self(Base), old, newer),
+        Renamed = tracked_source(Name),
+        Refused = beamtalk_workspace_interface_primitives:revert_method(Name, <<"go">>),
+        {error, #beamtalk_error{message = {beamtalk_string, Message}}} = Refused,
+        [
+            ?_assertMatch({_, _}, binary:match(Renamed, <<"self newer + 1">>)),
+            ?_assertMatch({_, _}, binary:match(Message, <<"rename to newer">>)),
+            ?_assertEqual(Renamed, tracked_source(Name))
+        ]
+    end).
+
+%% The method is not gone: it is in the class with the new name, or comes back with it.
+revert_patch_of_a_class_renamed_or_removed_since_is_refused(#{tmp := Tmp, unique := U}) ->
+    Rename = fun(Name) ->
+        beamtalk_class_refactor:classRenameTo(
+            instance_self(Name), binary_to_atom(<<Name/binary, "New">>, utf8)
+        )
+    end,
+    Remove = fun(Name) ->
+        beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(binary_to_atom(Name, utf8))
+    end,
+    with_edit_servers(fun() ->
+        [
+            begin
+                {Name, _Path, _Source} = saved_class(Tmp, Tag ++ U),
+                ok = edit(Name, <<"f">>, <<"f => 3">>),
+                ok = edit(Name, <<"added">>, <<"added => 4">>),
+                _ = Change(Name),
+                Before = pending_kinds(Name),
+                Refused = [
+                    beamtalk_workspace_interface_primitives:revert_method(Name, S, instance)
+                 || S <- [<<"f">>, <<"added">>]
+                ],
+                [
+                    ?_assertMatch(
+                        [{error, #beamtalk_error{}}, {error, #beamtalk_error{}}], Refused
+                    ),
+                    ?_assertEqual(Before, pending_kinds(Name)),
+                    ?_assert(length(Before) >= 2)
+                ]
+            end
+         || {Tag, Change} <- [{"RevRetClassRenamed", Rename}, {"RevRetClassRemoved", Remove}]
         ]
     end).
 
