@@ -651,12 +651,33 @@ print_string_map(X, Max) ->
             case beamtalk_value_print:override(Class) of
                 none ->
                     print_default(X, Class, Max);
+                stdlib when Max =/= infinity ->
+                    print_override(X, Class, Max);
                 _ ->
                     %% An override (e.g. Package>>printString, or an Error
                     %% subclass's, BT-6571) is honoured, bounded, and never
                     %% raises into the text around it (BT-6787).
                     beamtalk_value_print:render(X, Class)
             end
+    end.
+
+%% A stdlib override, with a limit to hand on. `Result` and `Bag` are given it,
+%% so that what they hold is not rendered past it (BT-6832). They are not sent
+%% the message, and not walked for user code first, which takes as long as
+%% printing all they hold: each value in them is judged when its turn comes.
+%% A failure still elides the whole, as `beamtalk_value_print:render/2` does.
+-spec print_override(map(), atom(), non_neg_integer() | neg_integer()) -> binary().
+print_override(X, Class, Max) ->
+    {ok, Owner, _Module} = beamtalk_dispatch:method_owner(Class, 'printString'),
+    case lists:member(Owner, beamtalk_container_print:containers()) of
+        true ->
+            try
+                beamtalk_container_print:text(Owner, X, Max)
+            catch
+                _:_ -> beamtalk_value_print:elided(Class)
+            end;
+        false ->
+            beamtalk_value_print:render(X, Class)
     end.
 
 %% `Value`'s own `printString` is the structural renderer, called here with what

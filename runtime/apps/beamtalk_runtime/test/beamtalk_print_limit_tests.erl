@@ -29,6 +29,19 @@ string(Text) ->
 set(Elements) ->
     #{?BT_CLASS_TAG_KEY => 'Set', elements => Elements}.
 
+result(IsOk, Value) ->
+    #{
+        ?BT_CLASS_TAG_KEY => 'Result',
+        'isOk' => IsOk,
+        'okValue' => Value,
+        'errReason' => Value
+    }.
+
+%% Each element once, but the first twice.
+bag([First | _] = Elements) ->
+    Counts = maps:from_keys(Elements, 1),
+    #{?BT_CLASS_TAG_KEY => 'Bag', counts => Counts#{First := 2}}.
+
 start_class(Name, Methods) ->
     beamtalk_test_class:start(Name, #{
         name => Name,
@@ -81,6 +94,9 @@ print_limit_test_() ->
 %% The places a collection holds one value at.
 wrappers() ->
     Copies = fun(Value) -> lists:duplicate(50, Value) end,
+    %% Ten a level for `Result` and `Bag`: without a limit handed through them
+    %% the work is 10^5 and more, which still ends, so the count can fail.
+    Few = fun(Value) -> lists:duplicate(10, Value) end,
     [
         {list, Copies},
         {improper_list, fun(Value) -> Copies(Value) ++ Value end},
@@ -88,7 +104,11 @@ wrappers() ->
         {array, fun(Value) -> beamtalk_array:from_list(Copies(Value)) end},
         {set, fun(Value) -> set(Copies(Value)) end},
         {dictionary, fun(Value) -> maps:from_keys(lists:seq(1, 50), Value) end},
-        {list_of_lists, fun(Value) -> [Copies(Value)] end}
+        {list_of_lists, fun(Value) -> [Copies(Value)] end},
+        {result_ok, fun(Value) -> result(true, Few(Value)) end},
+        {result_error, fun(Value) -> result(false, Few(Value)) end},
+        %% Fewer elements: making a Bag hashes each, which walks all of it.
+        {bag, fun(Value) -> bag([{N, Value} || N <- lists:seq(1, 10)]) end}
     ].
 
 %% 50 copies of one value, five levels deep.
@@ -154,6 +174,9 @@ terms() ->
         #{string("k") => string("éb"), <<"k">> => string("éa")},
         #{[1, 2] => x, [1] => y, holder(1) => z},
         holder(string("ééé")),
+        result(true, string("éé")),
+        result(false, [1, holder(2)]),
+        bag([string("é"), 1, {a, b}]),
         leaf()
     ],
     Flat ++

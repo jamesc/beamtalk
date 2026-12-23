@@ -147,9 +147,4 @@ typed Collection(E) subclass: Bag(E)
   /// (Bag withAll: #(1, 1)) printString        // => "Bag(1 x 2)"
   /// (Bag withAll: #(1)) printString           // => "Bag(1)"
   /// ```
-  printString -> String =>
-    parts := self.counts keys collect: [:e |
-      n := self.counts at: e
-      n > 1 ifTrue: [e printString ++ " x " ++ n printString] ifFalse: [e printString]
-    ]
-    "Bag(" ++ (parts join: ", ") ++ ")"
+  printString -> String => (Erlang beamtalk_container_print) bag: self
