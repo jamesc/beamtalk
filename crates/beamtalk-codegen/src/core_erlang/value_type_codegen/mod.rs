@@ -347,7 +347,7 @@ impl CoreErlangGenerator {
             has_explicit_new,
             has_explicit_new_with,
         );
-        let attributes = self.build_value_type_module_attributes(module, class);
+        let attributes = self.build_value_type_module_attributes(module, class)?;
         let mut docs: Vec<Document<'static>> = vec![Document::Str("\n")];
 
         // Generate new/0 - creates instance with default field values
@@ -543,7 +543,7 @@ impl CoreErlangGenerator {
         &mut self,
         module: &Module,
         class: &ClassDefinition,
-    ) -> Document<'static> {
+    ) -> Result<Document<'static>> {
         // Generate spec attributes from type annotations
         // use the generator's cross-module-aware alias
         // registry (this module's own `type_aliases` merged with any
@@ -599,7 +599,7 @@ impl CoreErlangGenerator {
         let source_path_attr = self.source_path_attr();
         let file_attr = self.file_attr();
 
-        docvec![
+        Ok(docvec![
             "'on_load' = [{'register_class', 0}]",
             beamtalk_class_attr,
             file_attr,
@@ -608,7 +608,7 @@ impl CoreErlangGenerator {
             type_alias_suffix,
             export_type_suffix,
             spec_suffix,
-        ]
+        ])
     }
 
     /// The module of the parent whose `new/0` supplies `class`'s inherited
