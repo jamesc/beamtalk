@@ -136,7 +136,7 @@ load_class_binary(ModuleName, LoadPath, Binary, Classes, Journal) ->
 -doc """
 The one journaled install of a loaded module: `Step`'s load, activation, source
 store and ChangeLog entry run under `beamtalk_workspace_install_journal:install/2`
-(ADR 0157 A1b), and the three-way outcome maps to `{ok, Warnings}` or
+(ADR 0157 A1b), and its outcome maps to `{ok, Warnings}` or
 `{error, Reason}`. Every loader install that does not carry its own tail between
 the journal's last marker and its close goes through here: file and inline
 class load, protocol load, reload, `newClass:at:`.
