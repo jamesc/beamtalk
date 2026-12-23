@@ -30,7 +30,7 @@ on:
 # gets its own group (and the job's `if:` skips it), so it can't cancel a
 # real run.
 concurrency:
-  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.sha }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci:corpus' && '-label-noop' || '' }}
+  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.run_attempt == 1)) && github.ref || github.sha }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci:corpus' && '-label-noop' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

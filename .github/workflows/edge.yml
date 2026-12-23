@@ -70,6 +70,10 @@ concurrency:
   # main within one extra build. main keeps the group `edge`; a branch run
   # (workflow_dispatch, never publishes) gets its own group, so it can neither
   # delay main's publish nor replace a pending one.
+  # Known limit: a re-run of an old main run joins `edge` too. It can replace the newest
+  # pending run, and a re-run that includes the publish job puts the older build back. A
+  # group of its own (ci.yml keys a re-run on its SHA) would let two publishes interleave,
+  # so don't re-run an old run: dispatch this workflow on main instead.
   group: ${{ github.ref == 'refs/heads/main' && 'edge' || format('edge-{0}', github.ref) }}
   cancel-in-progress: false
 

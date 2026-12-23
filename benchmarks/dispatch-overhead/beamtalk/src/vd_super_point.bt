@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// s5 (BT-6850): an override that only calls its superclass.
+VdOpenPoint subclass: VdSuperPoint
+
+  helper -> Integer => super helper
