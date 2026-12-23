@@ -1183,8 +1183,7 @@ export function expectedIdentityFromPortFileContent(
 
 /** Result of parsing a workspace `port` file: `PORT\nNONCE`, the nonce line optional. */
 export type PortFileParse =
-  | { ok: true; port: number; nonce: string | undefined }
-  | { ok: false; firstLine: string };
+  { ok: true; port: number; nonce: string | undefined } | { ok: false; firstLine: string };
 
 /**
  * Parse the contents of a workspace `port` file.
@@ -1294,9 +1293,7 @@ function rawStartTime(raw: string, parsed: unknown): bigint | undefined {
  *   failed, or the platform records none): liveness is trusted.
  */
 export type StartTimeObservation =
-  | { kind: "time"; value: bigint; resolution: bigint }
-  | { kind: "gone" }
-  | { kind: "unknown" };
+  { kind: "time"; value: bigint; resolution: bigint } | { kind: "gone" } | { kind: "unknown" };
 
 /**
  * Runs a probe command: resolves to its stdout, or rejects (a spawn error or

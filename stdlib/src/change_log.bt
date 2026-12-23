@@ -166,10 +166,10 @@ sealed typed Value subclass: ChangeLog
   /// change is undone with git), when the prior source cannot be recovered or no
   /// longer compiles, when a removed or renamed class's source has changed since,
   /// when methods edited after a class was replaced would be lost (it names
-  /// them; undo those first), when a later rename changed the edited method
-  /// (undo the rename first), when the name can mean another class now because
-  /// the class was renamed, removed or loaded from another file, and in a
-  /// release.
+  /// them; undo those first), when a method undone after a class was replaced
+  /// would come back, when a later rename changed the edited method (undo the
+  /// rename first), when the name can mean another class now because the class
+  /// was renamed, removed or loaded from another file, and in a release.
   ///
   /// Returns the class object, or `nil` when undoing a `#'new-class'` creation.
   ///
@@ -179,6 +179,39 @@ sealed typed Value subclass: ChangeLog
   /// ```
   revert: anEntry :: ChangeEntry -> Behaviour =>
     (Erlang beamtalk_workspace_interface_primitives) changeLogRevert: anEntry
+
+  /// Undo all the changes `entries` record in one step, such as every edit an
+  /// agent made.
+  ///
+  /// This is not one `revert:` after another:
+  ///   - A method goes back to what it was before the first of `entries` that
+  ///     edited it, however often they did. An unsaved edit that someone made
+  ///     before that comes back, and is still waiting to be saved.
+  ///   - What someone else edited after `entries` did is left alone.
+  ///   - A class that `entries` created, removed, renamed or redefined is
+  ///     restored too, unless someone has edited it since.
+  ///   - An edit of a method that mentions a name which was changed by an unsaved
+  ///     rename before it is left alone, and so is that rename.
+  ///   - The entries that were undone are retired: they stay in `allEntries`, and
+  ///     nothing new is recorded.
+  ///
+  /// Undo restores code, not state: objects keep the values they have.
+  ///
+  /// Returns a Dictionary: `#reverted` is how many entries were undone, and
+  /// `#left` lists what was left alone, each with `#className`, `#selector`
+  /// (nil for a whole class) and `#reason`.
+  ///
+  /// Raises a structured error, and undoes nothing, when any of `entries` is
+  /// saved already (undo that with git), when none is left to undo, and in a
+  /// release. Entries of before a restart are ignored: their edits are gone.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Workspace changes revertAll: (Workspace changes select: [:e | e isAgent])
+  /// // => ERROR: nothing to undo
+  /// ```
+  revertAll: entries :: List(ChangeEntry) -> Dictionary =>
+    (Erlang beamtalk_workspace_interface_primitives) changeLogRevertAll: entries
 
   /// Discard every pending ChangeLog entry without writing to disk
   /// (ADR 0082 Phase 4).
@@ -221,7 +254,7 @@ sealed typed Value subclass: ChangeLog
   /// Workspace changes flushKinds: #(#'new-class')        // => _
   /// Workspace changes flushKinds: #(#agent, #instance)   // => _
   /// ```
-  flushKinds: kinds :: Object -> Dictionary =>
+  flushKinds: kinds :: Object -> FlushResult =>
     (Erlang beamtalk_workspace_interface_primitives) changeLogFlushKinds: kinds
 
   /// Flush the ChangeEntries whose kind or author_kind is in `kinds`,
@@ -237,7 +270,7 @@ sealed typed Value subclass: ChangeLog
   /// ```beamtalk
   /// Workspace changes flushKinds: #( #'remove-class' ) confirmDestructive: true  // => _
   /// ```
-  flushKinds: kinds :: Object confirmDestructive: confirmDestructive :: Boolean -> Dictionary =>
+  flushKinds: kinds :: Object confirmDestructive: confirmDestructive :: Boolean -> FlushResult =>
     (Erlang beamtalk_workspace_interface_primitives)
       changeLogFlushKinds: kinds
       confirmDestructive: confirmDestructive

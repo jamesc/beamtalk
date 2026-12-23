@@ -94,6 +94,7 @@ timeout-guarded `sys:get_status/1` fetch — never called during snapshotting.
     enrich/1,
     child_handles/1,
     child_handles/2,
+    supervision/1,
     rootOf/1,
     children/1,
     parent/1,
@@ -1106,6 +1107,84 @@ child_handles(SupPidStr, Limit) ->
             {error, child_handles_bad_pid_error(SupPidStr)}
     end.
 
+-doc """
+What stopping the process `Pid` would do beyond ending it: the name others may
+reach it by, the supervisor it is a child of, and whether that supervisor starts
+it again after a kill.
+
+`supervisor` is the supervisor's class or registered name (`<<"process">>` when it
+has neither), or `null` for a process that no supervisor holds. `startsAgain` is
+`true` for a `permanent` or `transient` child, `false` for a `temporary` one or
+without a supervisor, and `null` when the supervisor did not say in time. A
+supervisor past its restart limit stops instead; that is not foreseen here.
+""".
+-spec supervision(pid()) -> #{binary() => binary() | boolean() | null}.
+supervision(Pid) when is_pid(Pid), node(Pid) =:= node() ->
+    Name = maybe_binary(registered_name(Pid)),
+    case holding_supervisor(Pid) of
+        {Sup, Id} ->
+            {_Kind, BClass} = classify(Sup, undefined, supervisor),
+            #{
+                <<"registeredName">> => Name,
+                <<"supervisor">> => child_label(BClass, registered_name(Sup)),
+                <<"startsAgain">> => starts_again(Sup, Id, Pid)
+            };
+        none ->
+            #{
+                <<"registeredName">> => Name,
+                <<"supervisor">> => null,
+                <<"startsAgain">> => false
+            }
+    end.
+
+%% The nearest supervisor among the ancestors `proc_lib` recorded that lists `Pid`
+%% as a child, and the id it has there. A supervisor that does not answer in time
+%% is not taken for one that does not hold it: its id is `undefined`.
+-spec holding_supervisor(pid()) -> {pid(), term()} | none.
+holding_supervisor(Pid) ->
+    Ancestors =
+        case beamtalk_process_dictionary:read(Pid, '$ancestors') of
+            {ok, List} when is_list(List) -> List;
+            _ -> []
+        end,
+    first_holding([S || S <- lists:map(fun ancestor_pid/1, Ancestors), S =/= Pid], Pid).
+
+-spec first_holding([pid() | undefined], pid()) -> {pid(), term()} | none.
+first_holding([], _Pid) ->
+    none;
+first_holding([Sup | Rest], Pid) when is_pid(Sup), node(Sup) =:= node() ->
+    case looks_like_supervisor(Sup) andalso ask_supervisor(Sup, which_children) of
+        false ->
+            first_holding(Rest, Pid);
+        {ok, Children} ->
+            case [Id || {Id, Child, _Type, _Mods} <- Children, Child =:= Pid] of
+                [Id | _] -> {Sup, Id};
+                [] -> first_holding(Rest, Pid)
+            end;
+        error ->
+            {Sup, undefined}
+    end;
+first_holding([_ | Rest], Pid) ->
+    first_holding(Rest, Pid).
+
+-spec ancestor_pid(term()) -> pid() | undefined.
+ancestor_pid(Pid) when is_pid(Pid) -> Pid;
+ancestor_pid(Name) when is_atom(Name) -> whereis(Name);
+ancestor_pid(_) -> undefined.
+
+%% A `simple_one_for_one` child has no id: it is asked about by its pid.
+-spec starts_again(pid(), term(), pid()) -> boolean() | null.
+starts_again(Sup, Id, Pid) ->
+    Key =
+        case Id of
+            undefined -> Pid;
+            _ -> Id
+        end,
+    case ask_supervisor(Sup, {get_childspec, Key}) of
+        {ok, {ok, #{restart := Restart}}} -> Restart =/= temporary;
+        _ -> null
+    end.
+
 %% Resolve a textual `<0.X.Y>` pid (binary or string) to a live pid, or `error`
 %% for a malformed string. `list_to_pid/1` raises `badarg` on a bad string, so
 %% it is guarded.
@@ -1436,18 +1515,28 @@ safe_which_children(Pid) ->
         false ->
             [];
         true ->
-            try
-                gen_server:call(Pid, which_children, ?WHICH_CHILDREN_TIMEOUT)
-            catch
-                Class:Reason ->
-                    ?LOG_DEBUG("process navigation: which_children failed", #{
-                        pid => Pid,
-                        error_class => Class,
-                        reason => Reason,
-                        domain => [beamtalk, runtime]
-                    }),
-                    []
+            case ask_supervisor(Pid, which_children) of
+                {ok, Children} -> Children;
+                error -> []
             end
+    end.
+
+%% One documented supervisor request with a bounded timeout, to a process known
+%% to be a supervisor.
+-spec ask_supervisor(pid(), which_children | {get_childspec, term()}) -> {ok, term()} | error.
+ask_supervisor(Sup, Request) ->
+    try
+        {ok, gen_server:call(Sup, Request, ?WHICH_CHILDREN_TIMEOUT)}
+    catch
+        Class:Reason ->
+            ?LOG_DEBUG("process navigation: a supervisor did not answer", #{
+                pid => Sup,
+                request => Request,
+                error_class => Class,
+                reason => Reason,
+                domain => [beamtalk, runtime]
+            }),
+            error
     end.
 
 %% The Beamtalk class object for a class name atom, or `nil` when the class is

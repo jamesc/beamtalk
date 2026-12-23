@@ -65,7 +65,11 @@ defmodule BtAttachWeb.Live.Next.Code do
 
     case Facade.dispatch(:browse_classes, %{}, ctx) do
       {:value, rows} when is_list(rows) ->
-        assign(socket, rows: rows, rows_error: nil)
+        # A class that was removed or renamed is not one to go back to.
+        recent =
+          Enum.filter(socket.assigns.recent, fn class -> Enum.any?(rows, &(name(&1) == class)) end)
+
+        assign(socket, rows: rows, rows_error: nil, recent: recent)
 
       other ->
         assign(socket, rows_error: error_text(other))
@@ -338,13 +342,17 @@ defmodule BtAttachWeb.Live.Next.Code do
 
   defp method(class, side, selector, info) do
     source = text(info, "source")
+    lines = SourceLines.split(source || "", info["links"] || [])
 
     %{
       class: class,
       side: side,
       selector: selector,
       source: source,
-      lines: (source || "") |> SourceLines.split(info["links"] || []) |> SourceLines.drop_doc(),
+      version: text(info, "version"),
+      # With the comment, which the page shows above the code.
+      all_lines: lines,
+      lines: SourceLines.drop_doc(lines),
       signature: text(info, "signature"),
       doc: info |> text("doc") |> DocFormat.to_html(),
       native: Map.get(info, "native_delegate") == true,
@@ -368,6 +376,14 @@ defmodule BtAttachWeb.Live.Next.Code do
 
   defp senders(selector, ctx),
     do: sites(Facade.dispatch(:senders, %{selector: selector}, ctx))
+
+  @doc "How many methods send `selector`, or `nil` when that could not be read."
+  def count_senders(socket, selector) do
+    case Facade.dispatch(:senders, %{selector: selector}, RequestContext.build(socket)) do
+      {:value, %{"sites" => sites}} = reply when is_list(sites) -> length(sites(reply))
+      _ -> nil
+    end
+  end
 
   defp implementors(selector, ctx),
     do: sites(Facade.dispatch(:implementors, %{selector: selector}, ctx))
@@ -425,6 +441,9 @@ defmodule BtAttachWeb.Live.Next.Code do
 
   @new_method "newMethod =>\n  self"
 
+  # The version the workspace gives a method that the class does not have.
+  @no_method "none"
+
   @doc "Open the editor on the method shown, or on a new one."
   def edit(%{assigns: %{method: %{source: source} = m}} = socket, "method") do
     key = {m.class, m.side, m.selector}
@@ -432,10 +451,10 @@ defmodule BtAttachWeb.Live.Next.Code do
     cond do
       # Gone from the running system: only what was typed for it can be edited.
       not listed?(socket.assigns.page, m) and draft?(socket.assigns.drafts, m) ->
-        open_editor(socket, key, socket.assigns.drafts[key].base)
+        open_editor(socket, key, socket.assigns.drafts[key].base, m.version)
 
       is_binary(source) ->
-        open_editor(socket, key, source)
+        open_editor(socket, key, source, m.version)
 
       true ->
         socket
@@ -444,16 +463,18 @@ defmodule BtAttachWeb.Live.Next.Code do
 
   def edit(%{assigns: %{page: %{name: class, sections: _}}} = socket, "new-" <> side)
       when side in ["instance", "class"],
-      do: open_editor(socket, {class, side, nil}, @new_method)
+      do: open_editor(socket, {class, side, nil}, @new_method, @no_method)
 
   def edit(socket, _what), do: socket
 
-  defp open_editor(socket, key, source) do
+  # `version` names the code the edit starts from. The workspace refuses to accept
+  # the edit when other code runs by then (ADR 0169 Decision 4).
+  defp open_editor(socket, key, source, version) do
     # A draft in which nothing was typed is only the code as it was then.
     draft =
       case Map.get(socket.assigns.drafts, key) do
         %{base: base, text: text} = typed when base != text -> typed
-        _ -> %{base: source, text: source}
+        _ -> %{base: source, version: version, text: source}
       end
 
     socket
@@ -519,6 +540,31 @@ defmodule BtAttachWeb.Live.Next.Code do
     end
   end
 
+  @doc """
+  What was typed for the methods of `class`, and not accepted, goes on under `name`.
+  Where something was typed for an earlier class of that name, both stay as they are.
+  """
+  def rename_drafts(socket, class, name) do
+    socket
+    |> assign(editing: nil, edit_error: nil)
+    |> update(:drafts, fn drafts ->
+      Enum.reduce(drafts, drafts, fn
+        {{^class, side, selector} = old, draft}, acc ->
+          new = {name, side, selector}
+
+          if typed?(draft) and not typed?(acc[new]),
+            do: acc |> Map.delete(old) |> Map.put(new, draft),
+            else: acc
+
+        _other, acc ->
+          acc
+      end)
+    end)
+  end
+
+  defp typed?(%{base: base, text: text}), do: base != text
+  defp typed?(nil), do: false
+
   @doc "Throw away the text typed under `key`, one of `open_drafts/1`'s."
   def discard_draft(%{assigns: %{drafts: drafts, editing: editing}} = socket, key) do
     kept = Map.reject(drafts, fn {edit, _draft} -> draft_key(edit) == key end)
@@ -531,29 +577,46 @@ defmodule BtAttachWeb.Live.Next.Code do
   defp draft_key({class, side, selector}), do: Enum.join([class, side, selector], " ")
 
   @doc "True when there is unaccepted text for the method shown."
-  def draft?(drafts, %{class: class, side: side, selector: selector}) do
-    case Map.get(drafts, {class, side, selector}) do
-      %{base: base, text: text} -> base != text
-      nil -> false
-    end
+  def draft?(drafts, %{class: class, side: side, selector: selector}),
+    do: typed?(drafts[{class, side, selector}])
+
+  @doc """
+  What runs now, as `%{lines, version}`, when it is no longer the code that the open
+  edit started from; `lines` is empty when the method is gone, and `version` is nil
+  when it could not be read. Else nil.
+  """
+  def running_instead(%{method: method} = assigns) do
+    if moved_on?(assigns),
+      do: %{
+        lines: if(method.source, do: method.all_lines, else: []),
+        version: method.version
+      }
   end
 
-  @doc "True when the method on the page is no longer the one the open edit started from."
-  def moved_on?(%{
-        editing: %{key: {_, _, selector} = key},
-        drafts: drafts,
-        method: %{source: source}
-      })
-      when is_binary(selector),
-      do: match?(%{base: base} when base != source, Map.get(drafts, key))
+  defp moved_on?(%{
+         editing: %{key: {_, _, selector} = key},
+         drafts: drafts,
+         method: %{version: running}
+       })
+       when is_binary(selector),
+       do: match?(%{version: version} when version != running, Map.get(drafts, key))
 
-  def moved_on?(_assigns), do: false
+  defp moved_on?(_assigns), do: false
 
   @doc """
   Accept the open edit: `{:saved, class, side, selector, socket}` when the image
   runs it, else `{:refused, socket}` with the reason on the page and the text kept.
+
+  `over` is the version of the code that the person has seen and wants to replace,
+  when it is not the one the edit started from (`running_instead/1`).
   """
-  def accept(%{assigns: %{editing: %{key: {class, side, selector} = key}}} = socket, source)
+  def accept(socket, source, over \\ nil)
+
+  def accept(
+        %{assigns: %{editing: %{key: {class, side, selector} = key}}} = socket,
+        source,
+        over
+      )
       when is_binary(source) do
     socket = keep_draft(socket, source)
     target = selector || Signature.selector(source)
@@ -562,15 +625,27 @@ defmodule BtAttachWeb.Live.Next.Code do
       {:refused,
        assign(socket, :edit_error, "Start with the method's name, then =>, then its body.")}
     else
-      params = %{class: class, side: side, selector: target, source: source}
+      base_version = over || socket.assigns.drafts[key].version
+
+      params = %{
+        class: class,
+        side: side,
+        selector: target,
+        source: source,
+        base_version: base_version
+      }
 
       case Facade.dispatch(:save, params, RequestContext.build(socket)) do
         {:ok, _class} ->
           {:saved, class, side, target, accepted(socket, key)}
 
         {:ok, _class, warnings} ->
-          note = %{key: {class, side, target}, text: Enum.join(warnings, " ")}
+          text = Enum.join(["Accepted." | warnings], " ")
+          note = %{key: {class, side, target}, text: text}
           {:saved, class, side, target, socket |> accepted(key) |> assign(:edit_note, note)}
+
+        {:error, reason} when elem(reason, 1) == :stale_edit ->
+          {:refused, out_of_date(socket, key, target)}
 
         other ->
           {:refused, assign(socket, :edit_error, error_text(other))}
@@ -578,7 +653,45 @@ defmodule BtAttachWeb.Live.Next.Code do
     end
   end
 
-  def accept(socket, _source), do: {:refused, socket}
+  def accept(socket, _source, _over), do: {:refused, socket}
+
+  # A new method whose name is taken. Its code may never have been on this screen,
+  # so there is no button to replace it.
+  defp out_of_date(socket, {class, _side, nil}, target) do
+    assign(
+      socket,
+      :edit_error,
+      "#{class} already has a method #{target}. To change it, open it and edit it there."
+    )
+  end
+
+  # Show what runs now; the editor then offers to replace it (`running_instead/1`).
+  defp out_of_date(socket, {class, side, selector}, _target) do
+    socket = socket |> assign(:edit_error, nil) |> show_class(class, {side, selector})
+
+    case socket.assigns do
+      # The class could not be read, so there is no method and no editor on the page.
+      %{method: nil} ->
+        update(socket, :page, fn page ->
+          kept = "What you typed was not accepted. It is kept under Changes."
+          %{page | error: "#{page.error} #{kept}"}
+        end)
+
+      # The version the edit started from runs again: there is nothing to show beside it.
+      %{method: %{error: nil}} = assigns ->
+        if running_instead(assigns),
+          do: socket,
+          else:
+            assign(
+              socket,
+              :edit_error,
+              "The method changed while you were accepting. Accept again."
+            )
+
+      _unread ->
+        socket
+    end
+  end
 
   defp accepted(socket, key) do
     socket
@@ -586,12 +699,22 @@ defmodule BtAttachWeb.Live.Next.Code do
     |> assign(editing: nil, edit_error: nil, edit_note: nil)
   end
 
-  @doc "What the compiler said when `method` was accepted, if that was the last thing done."
+  @doc "What came of the last thing done to the method or class shown, if there is more to say."
+  def note(%{key: {class, nil, nil}, text: text}, %{name: class}), do: text
+
   def note(%{key: {class, side, selector}, text: text}, method)
-      when method.class == class and method.side == side and method.selector == selector,
+      when is_map_key(method, :selector) and method.class == class and method.side == side and
+             method.selector == selector,
       do: text
 
   def note(_note, _method), do: nil
+
+  @doc "Drop the note once the page is about something else: it says what was just done."
+  def leave_note(%{assigns: %{view: view, edit_note: note, page: page, method: method}} = socket) do
+    if view == :code and (note(note, page) || note(note, method)),
+      do: socket,
+      else: assign(socket, :edit_note, nil)
+  end
 
   # ── Shared ──────────────────────────────────────────────────────────────────
 

@@ -16,7 +16,7 @@ Covers all four public functions:
   unregistered-superclass terminal paths, and the `max_depth_exceeded`
   cycle-detection path.
 - `find_defining_class_method/2` — same edge paths for the class-side walk.
-- `collect_flattened_methods/2` — the root-class path, multi-level
+- `collect_flattened_methods/1` — the root-class path, multi-level
   superclass inheritance chain, and the `max_depth_exceeded` cycle path.
 
 The `metaclass_method_doc/1` tests run without any runtime process.
@@ -78,26 +78,26 @@ metaclass_method_doc_empty_binary_test() ->
 
 hierarchy_docs_test_() ->
     {setup, fun setup/0, fun teardown/1, fun(
-        {PidA, PidB, PidC, PidD, PidE, PidF, PidG, _PidH, PidX, _PidY}
+        {ClassA, ClassB, ClassC, ClassD, _ClassE, _ClassF, _ClassG, _ClassH, ClassX, _ClassY}
     ) ->
         [
             {"find_defining_class: root class (no superclass) returns own name", fun() ->
                 ?assertEqual(
                     ?ROOT_A,
-                    beamtalk_hierarchy_docs:find_defining_class(PidA, undefinedSel)
+                    beamtalk_hierarchy_docs:find_defining_class(ClassA, undefinedSel)
                 )
             end},
             {"find_defining_class: unregistered superclass terminates with own name", fun() ->
                 ?assertEqual(
                     ?GHOST_B,
-                    beamtalk_hierarchy_docs:find_defining_class(PidB, undefinedSel)
+                    beamtalk_hierarchy_docs:find_defining_class(ClassB, undefinedSel)
                 )
             end},
             {"find_defining_class_method: root class returns own name", fun() ->
                 ?assertEqual(
                     ?ROOT_C,
                     beamtalk_hierarchy_docs:find_defining_class_method(
-                        PidC, undefinedClassSel
+                        ClassC, undefinedClassSel
                     )
                 )
             end},
@@ -106,18 +106,18 @@ hierarchy_docs_test_() ->
                     ?assertEqual(
                         ?GHOST_D,
                         beamtalk_hierarchy_docs:find_defining_class_method(
-                            PidD, undefinedClassSel
+                            ClassD, undefinedClassSel
                         )
                     )
                 end},
             {"collect_flattened_methods: root class with no methods returns empty map", fun() ->
                 ?assertEqual(
                     #{},
-                    beamtalk_hierarchy_docs:collect_flattened_methods(?ROOT_E, PidE)
+                    beamtalk_hierarchy_docs:collect_flattened_methods(?ROOT_E)
                 )
             end},
             {"collect_flattened_methods: root class methods tagged with defining class", fun() ->
-                Result = beamtalk_hierarchy_docs:collect_flattened_methods(?ROOT_F, PidF),
+                Result = beamtalk_hierarchy_docs:collect_flattened_methods(?ROOT_F),
                 ?assertMatch(#{fakeMethod := {?ROOT_F, _}}, Result)
             end},
             {
@@ -125,7 +125,7 @@ hierarchy_docs_test_() ->
                 "class",
                 fun() ->
                     Result = beamtalk_hierarchy_docs:collect_flattened_methods(
-                        ?SUBCLASS_G, PidG
+                        ?SUBCLASS_G
                     ),
                     ?assertMatch(
                         #{
@@ -139,14 +139,14 @@ hierarchy_docs_test_() ->
             {"find_defining_class: cycle detection returns receiver class name", fun() ->
                 ?assertEqual(
                     ?CYCLE_X,
-                    beamtalk_hierarchy_docs:find_defining_class(PidX, undefinedSel)
+                    beamtalk_hierarchy_docs:find_defining_class(ClassX, undefinedSel)
                 )
             end},
             {"find_defining_class_method: cycle detection returns receiver class name", fun() ->
                 ?assertEqual(
                     ?CYCLE_X,
                     beamtalk_hierarchy_docs:find_defining_class_method(
-                        PidX, undefinedClassSel
+                        ClassX, undefinedClassSel
                     )
                 )
             end},
@@ -154,7 +154,7 @@ hierarchy_docs_test_() ->
                 fun() ->
                     ?assertMatch(
                         #{cycleMethod := {?CYCLE_X, _}},
-                        beamtalk_hierarchy_docs:collect_flattened_methods(?CYCLE_X, PidX)
+                        beamtalk_hierarchy_docs:collect_flattened_methods(?CYCLE_X)
                     )
                 end}
         ]
@@ -166,37 +166,37 @@ hierarchy_docs_test_() ->
 
 setup() ->
     beamtalk_test_boot:registry(),
-    PidA = beamtalk_test_class:start_or_get(?ROOT_A, class_info(?ROOT_A, none, #{}, #{})),
-    PidB = beamtalk_test_class:start_or_get(
+    ClassA = beamtalk_test_class:start_or_get(?ROOT_A, class_info(?ROOT_A, none, #{}, #{})),
+    ClassB = beamtalk_test_class:start_or_get(
         ?GHOST_B, class_info(?GHOST_B, ?GHOST_SUPER_1, #{}, #{})
     ),
-    PidC = beamtalk_test_class:start_or_get(?ROOT_C, class_info(?ROOT_C, none, #{}, #{})),
-    PidD = beamtalk_test_class:start_or_get(
+    ClassC = beamtalk_test_class:start_or_get(?ROOT_C, class_info(?ROOT_C, none, #{}, #{})),
+    ClassD = beamtalk_test_class:start_or_get(
         ?GHOST_D, class_info(?GHOST_D, ?GHOST_SUPER_2, #{}, #{})
     ),
-    PidE = beamtalk_test_class:start_or_get(?ROOT_E, class_info(?ROOT_E, none, #{}, #{})),
-    PidF = beamtalk_test_class:start_or_get(
+    ClassE = beamtalk_test_class:start_or_get(?ROOT_E, class_info(?ROOT_E, none, #{}, #{})),
+    ClassF = beamtalk_test_class:start_or_get(
         ?ROOT_F, class_info(?ROOT_F, none, #{fakeMethod => #{arity => 0}}, #{})
     ),
     %% Inheritance chain: SubG has ownMethod; its superclass SuperH has inheritedMethod.
-    PidH = beamtalk_test_class:start_or_get(
+    ClassH = beamtalk_test_class:start_or_get(
         ?SUPERCLASS_H, class_info(?SUPERCLASS_H, none, #{inheritedMethod => #{arity => 0}}, #{})
     ),
-    PidG = beamtalk_test_class:start_or_get(
+    ClassG = beamtalk_test_class:start_or_get(
         ?SUBCLASS_G, class_info(?SUBCLASS_G, ?SUPERCLASS_H, #{ownMethod => #{arity => 0}}, #{})
     ),
     %% Circular chain: CycleX → CycleY → CycleX → … triggers max_depth_exceeded.
     %% CycleX carries a method so the partial accumulator on cycle is non-empty,
     %% making the collect_flattened_methods cycle-detection assertion non-trivial.
-    PidX = beamtalk_test_class:start_or_get(
+    ClassX = beamtalk_test_class:start_or_get(
         ?CYCLE_X, class_info(?CYCLE_X, ?CYCLE_Y, #{cycleMethod => #{arity => 0}}, #{})
     ),
-    PidY = beamtalk_test_class:start_or_get(?CYCLE_Y, class_info(?CYCLE_Y, ?CYCLE_X, #{}, #{})),
-    {PidA, PidB, PidC, PidD, PidE, PidF, PidG, PidH, PidX, PidY}.
+    ClassY = beamtalk_test_class:start_or_get(?CYCLE_Y, class_info(?CYCLE_Y, ?CYCLE_X, #{}, #{})),
+    {ClassA, ClassB, ClassC, ClassD, ClassE, ClassF, ClassG, ClassH, ClassX, ClassY}.
 
-teardown({PidA, PidB, PidC, PidD, PidE, PidF, PidG, PidH, PidX, PidY}) ->
-    lists:foreach(fun beamtalk_test_proc:stop/1, [
-        PidA, PidB, PidC, PidD, PidE, PidF, PidG, PidH, PidX, PidY
+teardown({ClassA, ClassB, ClassC, ClassD, ClassE, ClassF, ClassG, ClassH, ClassX, ClassY}) ->
+    lists:foreach(fun beamtalk_test_class:stop_graceful/1, [
+        ClassA, ClassB, ClassC, ClassD, ClassE, ClassF, ClassG, ClassH, ClassX, ClassY
     ]).
 
 class_info(Name, Superclass, InstanceMethods, ClassMethods) ->

@@ -969,7 +969,7 @@ handle_info(check_idle, #state{enabled = true, max_idle_seconds = Max} = State) 
 - `WsHandler` (`beamtalk_ws_handler`): `stdin`, `run-entry`, `subscribe-logs`, `unsubscribe-logs`
 - `OpsSession` (`beamtalk_repl_ops_session`): `sessions`, `close`, `health`, `shutdown`
 - `OpsLoad` (`beamtalk_repl_ops_load`): `load-source`, `load-project`, `unload`, `save-native-source`, `save-section`
-- `OpsEdit` (`beamtalk_repl_ops_edit`): `save-method`, `save-class`, `revert-method`, `reload-file`, `remove-method`, `remove-class`, `rename-class`, `rename-method` (edits go through the single owner of live-image edits, ADR 0157)
+- `OpsEdit` (`beamtalk_repl_ops_edit`): `save-method`, `save-class`, `revert-method`, `revert-entries`, `reload-file`, `remove-method`, `remove-class`, `rename-class`, `rename-method` (edits go through the single owner of live-image edits, ADR 0157)
 - `OpsState` (`beamtalk_repl_ops_state`): `flush`, `changes`, `info`
 - `OpsActors` (`beamtalk_repl_ops_actors`): `interrupt`, `actors`, `inspect`, `kill`
 - `OpsDev` (`beamtalk_repl_ops_dev`): `complete`, `hover`, `diagnostics`, `show-codegen`, `test`, `test-all`, `describe`, `methods`, `list-classes`, and others

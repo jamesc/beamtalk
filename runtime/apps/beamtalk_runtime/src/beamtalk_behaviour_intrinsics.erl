@@ -601,10 +601,10 @@ classAllFieldNames(Self) ->
     held_by_name(Self, fun all_named_field_names/1).
 
 %% `classAllFieldNamesByName/1` with the receiver's own level read by name: its row, then the
-%% walk from its superclass. The walk reads each level by pid, and a rename in flight has
-%% unregistered the old name while the row is still under it, so a walk from the receiver
-%% would find no class and answer `[]` for a live one (BT-6519). The row answers as before
-%% the rename.
+%% walk from its superclass. A walk ends without an error at a class that is gone, so a walk
+%% from the receiver would answer `[]` for a removed one. The read of its own row raises
+%% `class_not_found` instead, which `held_by_name/2` follows when the class was renamed
+%% (BT-6519).
 -spec all_named_field_names(atom()) -> [atom()].
 all_named_field_names(ClassName) ->
     Own = named_fields(ClassName),
@@ -1527,7 +1527,8 @@ does not unload the BEAM module, so a class built from a module (not a module-le
 """.
 -spec remove_class(atom(), atom(), {live, pid()} | down, remover()) ->
     non_neg_integer() | undefined.
-remove_class(ClassName, Module, Target, Author) ->
+remove_class(ClassName, RunsIn, Target, Author) ->
+    Module = beamtalk_protocol_registry:defining_module(ClassName, RunsIn),
     ok = require_removable(ClassName, Module),
     %% Snapshot the class's current full source and its on-disk flushability
     %% classification BEFORE any teardown step below runs:
@@ -1573,18 +1574,7 @@ remove_class(ClassName, Module, Target, Author) ->
                 %% so it is the removal of a class that is not there.
                 beamtalk_refactor_support:raise_class_not_found(ClassName);
             _Stopped ->
-                %% Fully unload the BEAM module: soft_purge removes old-slot code of
-                %% a prior reload, delete moves current code to the old slot, and a
-                %% second purge frees it. Actors are stopped, so no process runs old
-                %% code. BT-3895: a ClassBuilder class has no module behind it, so
-                %% `delete_module_code/2` accepts "no current code".
-                ok = ensure_code_step(
-                    ClassName, Module, soft_purge_before_delete, code:soft_purge(Module)
-                ),
-                ok = delete_module_code(ClassName, Module),
-                ok = ensure_code_step(
-                    ClassName, Module, soft_purge_after_delete, code:soft_purge(Module)
-                ),
+                ok = unload_module(ClassName, Module),
                 case beamtalk_class_registry:whereis_class(ClassName) of
                     Defined when is_pid(Defined) ->
                         %% BT-6493: a define registered the class after its rows were
@@ -1668,11 +1658,12 @@ announce_removal(down, ClassName, Module) ->
 
 -doc """
 The safety checks of a removal, for a live class and for a down one alike: refuse a
-stdlib class and a class with direct subclasses, raising a structured error.
+class or protocol of the standard library and a class with direct subclasses, raising a
+structured error. `Module` is the one that defines the class.
 """.
 -spec require_removable(atom(), atom()) -> ok.
 require_removable(ClassName, Module) ->
-    case is_stdlib_module_name(Module) of
+    case beamtalk_class_registry:is_builtin_module(Module) of
         true ->
             Error0 = beamtalk_error:new(runtime_error, ClassName),
             Error1 = beamtalk_error:with_message(
@@ -1756,40 +1747,14 @@ Delegates compilation to the registered workspace callback
 `beamtalk_workspace_callback_impl`), so beamtalk_runtime keeps no compile-time
 dep on beamtalk_workspace.
 """.
-%% ADR 0127 §11 / BT-3593: a protocol's class object is dispatched by the
-%% single shared `beamtalk_protocol_object` module for EVERY protocol
-%% (`beamtalk_protocol_registry:create_protocol_class/2`) — reflecting on
-%% that shared dispatch module's own (internal runtime) source would never
-%% find the protocol's `.bt` file, so `Greeter reload` always raised
-%% `no_source_file` before this, for every protocol regardless of whether it
-%% genuinely had a workspace source file. Resolve a protocol's OWN defining
-%% module instead — already recorded on its registry entry at registration
-%% time for exactly this purpose (see
-%% `beamtalk-codegen`'s `generate_protocol_registrations`'s `module` field
-%% doc, "so the runtime — and the System Browser — can resolve a protocol
-%% class object's origin/source"). Falls back to the ordinary
-%% `module_name_safe/1` path for a non-protocol class, or a protocol
-%% registered before that field existed.
--spec protocol_or_class_module(atom()) -> atom() | undefined.
-protocol_or_class_module(ClassName) ->
-    case beamtalk_protocol_registry:is_protocol(ClassName) of
-        true ->
-            case beamtalk_protocol_registry:protocol_info(ClassName) of
-                #{module := ModuleName} when is_atom(ModuleName) ->
-                    ModuleName;
-                _ ->
-                    beamtalk_object_class:module_name_safe(ClassName)
-            end;
-        false ->
-            beamtalk_object_class:module_name_safe(ClassName)
-    end.
-
 -spec classReload(beamtalk_class_object:t()) -> beamtalk_class_object:t().
 classReload(Self) ->
     {ClassName, ClassPid} = beamtalk_refactor_support:current_class(Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, reload),
     ok = beamtalk_refactor_support:require_class_capability(reload, ClassName, <<"reload">>),
-    ModuleName = protocol_or_class_module(ClassName),
+    ModuleName = beamtalk_protocol_registry:defining_module(
+        ClassName, beamtalk_object_class:module_name_safe(ClassName)
+    ),
     SourceFile = beamtalk_reflection:source_file_from_module(ModuleName),
     case SourceFile of
         nil ->
@@ -2328,9 +2293,8 @@ all_named_selectors(Kind, ClassName) ->
             gone;
         {ok, Own} ->
             %% The receiver's own level is its row, read above by name; the walk starts at its
-            %% superclass. A walk from the receiver reads its level by pid, and a rename in
-            %% flight has unregistered the name while the row is still under it, so the walk
-            %% would find no class and answer `[]` for a live one (BT-6519).
+            %% superclass. A walk ends without an error at a class that is gone, so a walk from
+            %% the receiver would answer `[]` where this answers `gone` (BT-6519).
             OwnSet = ordsets:from_list(Own),
             Acc = walk_superclasses(
                 ClassName,
@@ -2616,6 +2580,26 @@ atom_to_class_object(ClassName) ->
         ClassObj ->
             ClassObj
     end.
+
+-doc """
+Fully unload the module of a removed class: `soft_purge` removes the old-slot code of a
+prior reload, delete moves the current code to the old slot, and a second purge frees it.
+The actors are stopped, so no process runs old code. A `ClassBuilder` class has no module
+behind it, so `delete_module_code/2` accepts "no current code" (BT-3895).
+
+A protocol whose file is gone, or declares something else now, is no longer registered but
+still has its class object. That one runs in the module all protocols share, which is never
+unloaded (BT-6993).
+""".
+-spec unload_module(atom(), module()) -> ok.
+unload_module(_ClassName, beamtalk_protocol_object) ->
+    ok;
+unload_module(ClassName, Module) ->
+    ok = ensure_code_step(
+        ClassName, Module, soft_purge_before_delete, code:soft_purge(Module)
+    ),
+    ok = delete_module_code(ClassName, Module),
+    ensure_code_step(ClassName, Module, soft_purge_after_delete, code:soft_purge(Module)).
 
 -doc """
 Notify workspace layer that a class was successfully removed.

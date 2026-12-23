@@ -20,6 +20,7 @@ beamtalk_error records.
 | `exists:`                    | Check if file exists (returns Bool)    |
 | `readAll:`                   | Read entire file as String             |
 | `writeAll:contents:`         | Write string to file                   |
+| `appendAll:contents:`        | Append string to file                  |
 | `readBinary:`                | Read entire file as raw binary         |
 | `writeBinary:contents:`      | Write binary data to file              |
 | `appendBinary:contents:`     | Append binary data to file             |
@@ -35,6 +36,9 @@ beamtalk_error records.
 | `info:`                      | Type, size, mode, inode, device        |
 | `setMode:mode:`              | Set the permission bits                |
 | `syncDirectory:`             | Force a directory's entries to disk    |
+| `parentDirectory:`           | The path without its last part         |
+| `fileName:`                  | The last part of a path                |
+| `extension:`                 | The extension of a path's last part    |
 | `lines:`                     | Lazy Stream of lines (constant memory) |
 | `open:do:`                   | Block-scoped read handle, auto-closed  |
 | `open:mode:`                 | Open a FileHandle the caller closes    |
@@ -67,6 +71,7 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
     exists/1,
     readAll/1,
     writeAll/2,
+    appendAll/2,
     readBinary/1,
     writeBinary/2,
     appendBinary/2,
@@ -93,6 +98,9 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
     deleteAll/1,
     rename/2,
     absolutePath/1,
+    parentDirectory/1,
+    fileName/1,
+    extension/1,
     lastModified/1,
     'cwd'/0,
     'tempDirectory'/0,
@@ -103,6 +111,11 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
 -export([text_detail/1]).
 %% Shared with the workspace's project-root check (BT-6823).
 -export([stored_link_target/1]).
+
+%% Where a line Stream reads from next: `line_reader/2`.
+-type line_reader() ::
+    {chunks, file:io_device(), beamtalk_file_cursor:t(), beamtalk_file_cursor:buffer()}
+    | {lines, file:io_device()}.
 
 -type file_handle() :: beamtalk_file_handle:t().
 -export_type([file_handle/0]).
@@ -115,6 +128,7 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
 -export([file_error/5, 'open:do:'/2, 'open:mode:'/2]).
 %% The Windows clause, run on every platform (BT-6821).
 -export([link_target/2]).
+-export([split_path/2]).
 %% The Windows answers, on any platform.
 -export([create_with_mode/5, set_mode/4, sync_directory/2]).
 %% The answers of a file system without modes or hard links.
@@ -213,6 +227,24 @@ writeAll(Path, Contents) ->
 -spec write_all(binary(), binary()) -> beamtalk_result:t().
 write_all(Path, Contents) ->
     write_with_mode('writeAll:contents:', Path, Contents, []).
+
+-doc """
+Append string contents to a file, creating it if it doesn't exist.
+
+Returns a Result ok map on success, Result error map on failure.
+""".
+-spec appendAll(
+    beamtalk_string:t() | binary(), Contents :: beamtalk_string:t() | binary()
+) -> beamtalk_result:t().
+appendAll(Path, Contents) ->
+    write_with_mode(
+        'appendAll:contents:',
+        beamtalk_text:unwrap_or_raise(Path, 'File', 'appendAll:contents:', ?PATH_HINT),
+        beamtalk_text:unwrap_or_raise(
+            Contents, 'File', 'appendAll:contents:', <<"Contents must be a String">>
+        ),
+        [append]
+    ).
 
 %%% ============================================================================
 %%% Binary I/O
@@ -976,12 +1008,13 @@ open_and_sync(Path) ->
 Return a lazy Stream of lines from a file.
 
 Opens the file handle and returns a Result ok map with a Stream whose
-generator reads one line at a time via file:read_line/1. The handle closes
+generator answers one line at a time, read in large chunks from a regular file
+and line by line from a FIFO or a terminal (`line_reader/2`). The handle closes
 automatically when the stream is exhausted. If the stream is abandoned, the
 BEAM's process-linked file handle ensures cleanup when the owning process exits.
 
-Cross-process constraint: file-backed Streams must be consumed by the same
-process that created them (BEAM file handles are process-local).
+The descriptor is not `raw`, so another process can consume the Stream while the
+one that created it is alive. One consumer at a time: see `beamtalk_file_cursor`.
 """.
 -spec lines(beamtalk_string:t() | binary()) -> beamtalk_result:t().
 lines(Path0) ->
@@ -1952,6 +1985,98 @@ absolute_path_result(Path, AbsPath) ->
     end.
 
 -doc """
+The path without its last part: `<<".">>` for a bare name, the root for the root.
+Works on the text alone, as `fileName/1` and `extension/1` do.
+""".
+-spec parentDirectory(beamtalk_string:t() | binary()) -> beamtalk_string:t().
+parentDirectory(Path) ->
+    {Root, Directory, _Name} = path_parts(Path, 'parentDirectory:'),
+    beamtalk_primitive:string_from_binary(
+        case <<Root/binary, Directory/binary>> of
+            <<>> -> <<".">>;
+            Parent -> Parent
+        end
+    ).
+
+-doc "The last part of a path, empty for the root.".
+-spec fileName(beamtalk_string:t() | binary()) -> beamtalk_string:t().
+fileName(Path) ->
+    {_Root, _Directory, Name} = path_parts(Path, 'fileName:'),
+    beamtalk_primitive:string_from_binary(Name).
+
+-doc """
+The last part of a path from its last dot on, or empty without one. Dots at the start
+of the name (`.bashrc`, `..`) begin no extension.
+""".
+-spec extension(beamtalk_string:t() | binary()) -> beamtalk_string:t().
+extension(Path) ->
+    {_Root, _Directory, Name} = path_parts(Path, 'extension:'),
+    Stem = string:trim(Name, leading, "."),
+    beamtalk_primitive:string_from_binary(
+        case binary:matches(Stem, <<".">>) of
+            [] ->
+                <<>>;
+            Dots ->
+                {Last, 1} = lists:last(Dots),
+                binary:part(Stem, Last, byte_size(Stem) - Last)
+        end
+    ).
+
+-spec path_parts(beamtalk_string:t() | binary(), atom()) -> {binary(), binary(), binary()}.
+path_parts(Path, Selector) ->
+    {Family, _} = os:type(),
+    split_path(beamtalk_text:unwrap_or_raise(Path, 'File', Selector, ?PATH_HINT), Family).
+
+%% The root of a path, the directory below it and the name, without the separators
+%% around them. Not `filename:split/1`: that rewrites a Windows path (`\` to `/`, the
+%% drive in lower case), and `filename:dirname/1` takes a trailing separator for a part.
+-spec split_path(binary(), unix | win32) -> {binary(), binary(), binary()}.
+split_path(Path, Family) ->
+    {Root, Rest0} = split_root(Path, Family),
+    Rest = without_trailing_separators(Rest0, Family),
+    case binary:matches(Rest, separators(Family)) of
+        [] ->
+            {Root, <<>>, Rest};
+        Found ->
+            {Last, 1} = lists:last(Found),
+            <<Directory:Last/binary, _, Name/binary>> = Rest,
+            {Root, without_trailing_separators(Directory, Family), Name}
+    end.
+
+%% `/`; on Windows also a drive (`C:`, `C:\`) and a network share (`\\host\share\`).
+-spec split_root(binary(), unix | win32) -> {binary(), binary()}.
+split_root(Path, Family) ->
+    Pattern =
+        case Family of
+            unix ->
+                "^(/)/*";
+            win32 ->
+                "^([a-zA-Z]:[/\\\\]?|[/\\\\]{2}[^/\\\\]+[/\\\\]+[^/\\\\]+[/\\\\]?|[/\\\\])[/\\\\]*"
+        end,
+    case re:run(Path, Pattern) of
+        {match, [{0, Skip}, {0, Length}]} ->
+            <<_:Skip/binary, Rest/binary>> = Path,
+            {binary:part(Path, 0, Length), Rest};
+        nomatch ->
+            {<<>>, Path}
+    end.
+
+-spec separators(unix | win32) -> [binary(), ...].
+separators(unix) -> [<<"/">>];
+separators(win32) -> [<<"/">>, <<"\\">>].
+
+-spec without_trailing_separators(binary(), unix | win32) -> binary().
+without_trailing_separators(<<>>, _Family) ->
+    <<>>;
+without_trailing_separators(Path, Family) ->
+    Size = byte_size(Path) - 1,
+    <<Shorter:Size/binary, Last/binary>> = Path,
+    case lists:member(Last, separators(Family)) of
+        true -> without_trailing_separators(Shorter, Family);
+        false -> Path
+    end.
+
+-doc """
 Get the last modification time of a file.
 
 Returns a Result ok map with a DateTime on success, or a Result error map
@@ -2082,6 +2207,7 @@ is_drive_root(_) ->
 %%%   (Erlang beamtalk_file) exists: path          → exists/1
 %%%   (Erlang beamtalk_file) readAll: path         → readAll/1
 %%%   (Erlang beamtalk_file) writeAll: p contents: t → writeAll/2
+%%%   (Erlang beamtalk_file) appendAll: p contents: t → appendAll/2
 %%%   (Erlang beamtalk_file) readBinary: path      → readBinary/1
 %%%   (Erlang beamtalk_file) writeBinary: p contents: b → writeBinary/2
 %%%   (Erlang beamtalk_file) appendBinary: p contents: b → appendBinary/2
@@ -2105,6 +2231,9 @@ is_drive_root(_) ->
 %%%   (Erlang beamtalk_file) deleteAll: path       → deleteAll/1
 %%%   (Erlang beamtalk_file) rename: from to: to   → rename/2
 %%%   (Erlang beamtalk_file) absolutePath: path     → absolutePath/1
+%%%   (Erlang beamtalk_file) parentDirectory: path → parentDirectory/1
+%%%   (Erlang beamtalk_file) fileName: path        → fileName/1
+%%%   (Erlang beamtalk_file) extension: path       → extension/1
 %%%   (Erlang beamtalk_file) lastModified: path    → lastModified/1
 %%%   (Erlang beamtalk_file) handleLines: handle   → handleLines/1
 %%%   (Erlang beamtalk_file) cwd                   → 'cwd'/0 (direct)
@@ -2165,21 +2294,22 @@ that handle's lifetime — the enclosing block for `open:do:` / `open:mode:do:`,
 or the caller's `close` for a handle from `open:mode:`.
 """.
 -spec handleLines(file_handle()) -> beamtalk_stream:t().
-handleLines(#{?BT_CLASS_TAG_KEY := 'FileHandle', fd := Fd} = Handle) ->
+handleLines(#{?BT_CLASS_TAG_KEY := 'FileHandle'} = Handle) ->
     %% `lines` returns a Stream, not a Result, so a closed or
     %% write-only handle has to raise. Reading a write-only descriptor crashes
     %% the file_io_server, silently breaking every later write on the handle —
     %% and a closed one would surface only as a mysteriously empty stream.
     ok = beamtalk_file_handle:ensure_readable(Handle, 'lines'),
-    make_line_stream_from_fd(Fd).
+    make_line_stream_from_handle(Handle).
 
 %%% ============================================================================
 %%% Stream Generator Helpers
 %%% ============================================================================
 
 -doc "Create a Stream of lines from a file path, with finalizer-based cleanup.".
+-spec make_line_stream(pid(), binary()) -> beamtalk_stream:t().
 make_line_stream(Fd, Path) ->
-    Gen = make_line_gen_no_close(Fd),
+    Gen = make_line_gen_no_close(line_reader(Fd, beamtalk_file_cursor:new())),
     Desc = iolist_to_binary([<<"File.lines('">>, Path, <<"')">>]),
     Finalizer = fun() -> file:close(Fd) end,
     beamtalk_stream:make_stream(Gen, Desc, Finalizer).
@@ -2188,17 +2318,48 @@ make_line_stream(Fd, Path) ->
 Create a Stream of lines from an already-open file handle.
 Used by handle lines within open:do: blocks.
 """.
-make_line_stream_from_fd(Fd) ->
-    Gen = make_line_gen_no_close(Fd),
+-spec make_line_stream_from_handle(file_handle()) -> beamtalk_stream:t().
+make_line_stream_from_handle(#{fd := Fd} = Handle) ->
+    %% A handle opened before a code upgrade has no cursor.
+    Gen = make_line_gen_no_close(line_reader(Fd, maps:get(cursor, Handle, undefined))),
     beamtalk_stream:make_stream(Gen, <<"FileHandle.lines">>).
+
+-doc """
+How to read the next line of a descriptor: answers it and the next reader.
+
+A regular file is read a chunk at a time (`beamtalk_file_cursor`), which is
+several times faster than one request per line (BT-6631). A FIFO or a device is
+read with `file:read_line/1`: a chunk would hold its lines back until the writer
+has sent a whole one (BT-6643), and it has no position to go back to.
+""".
+-spec line_reader(file:io_device(), beamtalk_file_cursor:t() | undefined) -> line_reader().
+line_reader(Fd, Cursor) ->
+    case Cursor =/= undefined andalso file:read_file_info(Fd) of
+        {ok, #file_info{type = regular}} -> {chunks, Fd, Cursor, none};
+        _ -> {lines, Fd}
+    end.
+
+-spec read_line(line_reader()) -> {ok, binary(), line_reader()} | eof | {error, term()}.
+read_line({chunks, Fd, Cursor, Buffer}) ->
+    case beamtalk_file_cursor:next_line(Fd, Cursor, Buffer) of
+        {ok, Line, Buffer1} -> {ok, Line, {chunks, Fd, Cursor, Buffer1}};
+        Other -> Other
+    end;
+read_line({lines, Fd} = Reader) ->
+    case file:read_line(Fd) of
+        {ok, Line} -> {ok, Line, Reader};
+        Other -> Other
+    end.
 
 -doc """
 Generator that reads lines without closing (handle managed by finalizer or open:do:).
 """.
-make_line_gen_no_close(Fd) ->
+-spec make_line_gen_no_close(line_reader()) ->
+    fun(() -> {beamtalk_string:t(), fun()} | done).
+make_line_gen_no_close(Reader) ->
     fun() ->
-        case file:read_line(Fd) of
-            {ok, Line} ->
+        case read_line(Reader) of
+            {ok, Line, Reader1} ->
                 %% BT-4170: `File lines:` answers `Stream(String)` — each line
                 %% is only text when valid UTF-8. A stream has no per-element
                 %% error channel, so an invalid line raises `parse_error`
@@ -2219,7 +2380,7 @@ make_line_gen_no_close(Fd) ->
                                 beamtalk_error:with_details(Error0, #{offset => Offset})
                             )
                     end,
-                {Tagged, make_line_gen_no_close(Fd)};
+                {Tagged, make_line_gen_no_close(Reader1)};
             eof ->
                 done;
             {error, Reason} ->

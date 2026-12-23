@@ -124,7 +124,7 @@ class_side_info() ->
 %% Registration, hot reload, doc update for one class; returns the three traces.
 run(Name, Info, ReloadInfo) ->
     reset(),
-    {ok, _Pid} = beamtalk_object_class:start_link(Name, Info),
+    _ = beamtalk_test_class:start(Name, Info),
     Registered = trace(Name),
     reset(),
     {ok, _} = beamtalk_object_class:update_class(Name, ReloadInfo),

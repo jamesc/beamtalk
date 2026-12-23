@@ -1205,6 +1205,7 @@ impl TypeChecker {
         let class_subst = match protocol_signature.as_ref() {
             Some(signature) => signature.subst.clone(),
             None => Self::build_inherited_substitution_map(
+                &self.resolution_context(hierarchy),
                 hierarchy,
                 class_name,
                 type_args,
@@ -1430,6 +1431,7 @@ impl TypeChecker {
                 continue;
             };
             let class_subst = Self::build_inherited_substitution_map(
+                &self.resolution_context(hierarchy),
                 hierarchy,
                 resolve_name,
                 type_args,

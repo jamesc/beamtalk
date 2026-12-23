@@ -813,6 +813,7 @@ The following functions are exposed by `beamtalk_runtime_api`:
 | `get_method_return_type/2` | `beamtalk_class_registry:get_method_return_type/2` |
 | `get_class_method_return_type/2` | `beamtalk_class_registry:get_class_method_return_type/2` |
 | `remove_class_from_system/1` | `beamtalk_behaviour_intrinsics:classRemoveFromSystemByName/1` (resolving the module first) |
+| `remove_class_unrecorded/1` | `beamtalk_behaviour_intrinsics:remove_class_unrecorded/1` |
 | `class_name/1` | `beamtalk_object_class_read:class_name_safe/1` |
 | `module_name/1` | `beamtalk_object_class:module_name_safe/1` (preferred — resolves via ETS, no `gen_server:call`; avoids deadlocks in foreign-process blocks) |
 | `class_methods/1` | `beamtalk_object_class_read:instance_methods_safe/1` |

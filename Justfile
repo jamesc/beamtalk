@@ -96,7 +96,7 @@ fixture_reader_tests := "(" + corpus_tests + ") & test(/shared_corpus|match_the_
 # is in the fast tier until someone decides otherwise. `cli_escript`'s `HTTPClient`
 # and `hackney` tests are here because they fetch real packages from the network. See
 # `docs/development/testing-strategy.md` (What belongs in-repo and what belongs in uat).
-slow_cli_test_names := "cli_release::release_builds_staged_tree_and_boot_artifacts cli_release::release_default_build_has_erts_tarball_provenance_and_shapes_test cli_release::release_no_include_erts_skips_erts_and_still_boots_test cli_release::release_tarball_unpacks_to_the_whole_startable_release_test cli_release::release_writes_launcher_scripts_test cli_release::release_launcher_foreground_ping_eval_rpc_stop_lifecycle_test cli_release::release_launcher_rpc_resolves_own_class_straight_after_ping_test cli_release::release_output_in_place_after_stop_test cli_release::release_upgrade_reads_a_value_older_than_its_field_test cli_release::release_launcher_tls_distribution_opt_in_test cli_release::release_upgrade_from_reports_missing_migration_and_removed_class_verbatim cli_release::release_upgrade_from_accepts_a_tarball cli_release::release_stages_native_modules_and_dependency_priv_test cli_release::release_launcher_rpc_and_eval_pass_metacharacters_verbatim_test cli_ssh::repl_over_stub_ssh_evaluates_and_exits_cleanly cli_ssh::attach_over_stub_ssh_reaches_a_running_workspace cli_ssh::mcp_remote_over_stub_ssh_answers_a_tool_call cli_ssh::repl_over_a_real_sshd_on_localhost cli_escript::escript_http_client_request_bt_6911 cli_escript::escript_hackney_request_bt_6911"
+slow_cli_test_names := "cli_release::release_builds_staged_tree_and_boot_artifacts cli_release::release_default_build_has_erts_tarball_provenance_and_shapes_test cli_release::release_no_include_erts_skips_erts_and_still_boots_test cli_release::release_tarball_unpacks_to_the_whole_startable_release_test cli_release::release_writes_launcher_scripts_test cli_release::release_launcher_foreground_ping_eval_rpc_stop_lifecycle_test cli_release::release_launcher_rpc_resolves_own_class_straight_after_ping_test cli_release::release_stop_ends_a_node_with_a_full_port_test cli_release::release_output_in_place_after_stop_test cli_release::release_upgrade_reads_a_value_older_than_its_field_test cli_release::release_launcher_tls_distribution_opt_in_test cli_release::release_upgrade_from_reports_missing_migration_and_removed_class_verbatim cli_release::release_upgrade_from_accepts_a_tarball cli_release::release_stages_native_modules_and_dependency_priv_test cli_release::release_launcher_rpc_and_eval_pass_metacharacters_verbatim_test cli_ssh::repl_over_stub_ssh_evaluates_and_exits_cleanly cli_ssh::attach_over_stub_ssh_reaches_a_running_workspace cli_ssh::mcp_remote_over_stub_ssh_answers_a_tool_call cli_ssh::repl_over_a_real_sshd_on_localhost cli_escript::escript_http_client_request_bt_6911 cli_escript::escript_hackney_request_bt_6911"
 slow_cli_tests := "package(=beamtalk-cli) & (" + replace(replace_regex(slow_cli_test_names, '(\S+)', 'test(=${1})'), ") test(", ") | test(") + ")"
 
 # Run local CI checks (BT-6089, ADR 0159 decision 8): `build` once, `pack-build` the result
@@ -2534,13 +2534,16 @@ gen-op-table-fixture: build-erlang
 # runtime/rebar.config.script generates: every app's source modules + their
 # `_tests` companions, plus every standalone test-dir suite (BT-3896). Never
 # pass --app here: it silently skips test-dir suites with no src/ counterpart.
+# On Linux and macOS the suite runs as one fresh node per core, all at once
+# (scripts/ci/eunit-isolation.escript, BT-6084). On Windows, where the escript does not
+# run, and in `test-runtime-one-node` it is `rebar3 eunit` in one node. Both read the same modules.
 # Run Erlang runtime unit tests
 # Output: summary only on success, full output on failure followed by a
 # stderr summary naming every failed/cancelled test (scripts/ci/eunit-failure-summary.sh)
 [working-directory: 'runtime']
 test-runtime: build-stdlib run-test-runtime
 
-# Run-only form of `test-runtime`: EUnit over the build in the tree. The `rebar3 eunit`
+# Run-only form of `test-runtime`: EUnit over the build in the tree. rebar3's `eunit`
 # pre-hook skips its `cargo build` (BEAMTALK_RUN_ONLY=1); the test profile is still compiled.
 [working-directory: 'runtime']
 run-test-runtime:
@@ -2550,6 +2553,7 @@ run-test-runtime:
 # (BT-5727): canonical paths, case folding, symlinks and line endings are
 # platform-specific, so `ci-platforms.yml`'s platform-check runs these on macOS
 # and Windows, where the full `test-runtime` runs only nightly (BT-5746).
+# One node, not `test-runtime`'s node groups: a handful of modules, and it runs on Windows too.
 # Run the path-confinement and git EUnit modules
 [working-directory: 'runtime']
 test-runtime-paths: build-stdlib
@@ -2564,51 +2568,35 @@ test-runtime-paths: build-stdlib
 #   forward  the whole suite in sorted order (control for the other modes)
 #   groups   the whole suite as N fresh nodes at once (N = cores; ARGS:
 #            --groups N, --group I to rerun one group, --check-cases DIR);
-#            shadow only, `test-runtime` still runs `rebar3 eunit` (BT-6078)
+#            this is how `test-runtime` runs (BT-6084)
 # Prints a table (module, tests, failures, time); exits non-zero if any module
 # fails. Uses `test-runtime`'s environment (BEAMTALK_NO_FILE_LOG=1,
 # BEAMTALK_NO_FOREGROUND_PRUNE=1, cover off). ARGS: --jobs N, --seed S,
 # --only M1,M2 (e.g. `just test-isolation alone --only beamtalk_wire_tests`).
 # --part runtime|stdlib, --shard I/N (reverse, random, forward). Details:
-# scripts/ci/eunit-isolation.escript. Run nightly (nightly.yml); ci.yml's `test-runtime-order` runs `reverse` on the part a PR touches.
+# scripts/ci/eunit-isolation.escript. Run nightly on the whole suite (nightly.yml, `eunit-isolation`), not on a pull request.
 [unix]
 [working-directory: 'runtime']
 test-isolation MODE="alone" *ARGS: build-stdlib (run-test-isolation MODE ARGS)
 
 # Run-only form of `test-isolation` (BT-6158): the same escript over the build in the tree
-# (`just build`, or `just unpack-build`), never building. ci.yml's `test-runtime-order`
-# runs this over the `build` job's download.
+# (`just build`, or `just unpack-build`), never building.
 [unix]
 [working-directory: 'runtime']
 run-test-isolation MODE="alone" *ARGS:
     @{{py}} -I ../scripts/ci/just_recipes.py isolation '--epmd-port={{ test_epmd_port }}' {{MODE}} {{ARGS}}
 
-# Shadow run of the EUnit node-group runner (BT-6078): the `rebar3 eunit` run
-# `test-runtime` does, with a surefire XML per module, then the same suite as node
-# groups (`test-isolation groups`), then a check that both ran the same test cases
-# (same count, same names). Times of both land in
-# `_build/isolation/groups-summary.md` for the CI job summary. Exits non-zero if
-# either run fails or the case check does. Nightly (nightly.yml); not a PR check.
-[unix]
+# The suite of `test-runtime` in one node, as `rebar3 eunit` runs it (BT-6084): one fixed
+# module order, where a module meets what every earlier one left behind. `--check-groups`
+# then runs the node groups too and fails unless both ran the same test cases (same count,
+# same names). The nightly runs it with that flag (nightly.yml, `eunit-one-node`).
 [working-directory: 'runtime']
-test-isolation-groups-shadow *ARGS: build-stdlib
-    #!/usr/bin/env bash
-    set -uo pipefail
-    export ERL_EPMD_PORT="${ERL_EPMD_PORT:-{{test_epmd_port}}}"
-    export BEAMTALK_NO_FILE_LOG=1 BEAMTALK_NO_FOREGROUND_PRUNE=1
-    ref="$PWD/_build/isolation/reference"
-    rm -rf "$ref" && mkdir -p "$ref"
-    echo "== rebar3 eunit, one node (the reference run) =="
-    start=$SECONDS
-    BEAMTALK_EUNIT_SUREFIRE_DIR="$ref" rebar3 eunit --cover=false; rc_main=$?
-    BEAMTALK_EUNIT_SUREFIRE_DIR="$ref" rebar3 eunit --cover=false --dir=apps/beamtalk_stdlib/test; rc_stdlib=$?
-    serial=$((SECONDS - start))
-    echo "rebar3 eunit (runtime+workspace+compiler+test_support, then stdlib): ${serial}s, exit $rc_main/$rc_stdlib"
-    echo "== node groups =="
-    escript ../scripts/ci/eunit-isolation.escript groups --check-cases "$ref" {{ARGS}}; rc_groups=$?
-    printf '\nOne-node `rebar3 eunit` on the same runner: **%ss** (exit %s/%s). Reference XML: `runtime/_build/isolation/reference`.\n' \
-        "$serial" "$rc_main" "$rc_stdlib" >> _build/isolation/groups-summary.md
-    [ "$rc_main" -eq 0 ] && [ "$rc_stdlib" -eq 0 ] && [ "$rc_groups" -eq 0 ]
+test-runtime-one-node *ARGS: build-stdlib (run-test-runtime-one-node ARGS)
+
+# Run-only form of `test-runtime-one-node`: the build in the tree, never building.
+[working-directory: 'runtime']
+run-test-runtime-one-node *ARGS:
+    @{{py}} -I ../scripts/ci/just_recipes.py runtime '--epmd-port={{ test_epmd_port }}' --run-only --one-node {{ARGS}}
 
 # The nightly model soak (ADR 0162 decision 4, BT-6423): every `*_model_tests` EUnit module,
 # one per fresh node through `eunit-isolation.escript alone`, with BT_MODEL_CASES set
@@ -2838,6 +2826,7 @@ coverage-rust-cobertura: _coverage-rust-run-tests
 # _compiler plus every standalone test-dir suite, BT-3896; beamtalk_stdlib is not an
 # EUnit app there, so bt@*.beam files in apps/beamtalk_stdlib/ebin/ stay on the code
 # path). Run 2 covers beamtalk_stdlib Erlang modules via --dir. Both coverdata files are merged into eunit.coverdata before reporting.
+# One node, not `test-runtime`'s node groups: `rebar3 eunit --cover` collects from the node it runs in.
 # Generate Erlang runtime coverage
 [unix]
 coverage-runtime: coverage-build

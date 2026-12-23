@@ -636,14 +636,14 @@ run_killed() ->
 %%% ============================================================================
 
 with_actor_class(Class, Module, Fun) ->
-    Pid = beamtalk_test_class:start(Class, #{
+    ClassName = beamtalk_test_class:start(Class, #{
         superclass => 'Actor', module => Module, class_methods => #{}
     }),
     try
         Fun()
     after
         beamtalk_test_class:stop(Class),
-        beamtalk_test_class:stop(Pid)
+        beamtalk_test_class:stop(ClassName)
     end.
 
 class_object(Name) ->

@@ -34,8 +34,9 @@ on:
       - '.github/workflows/liveview.yml'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_attempt != 1 && github.sha || github.ref }}
+  # A running run on main finishes; only the newest waiting one is kept (as in ci.yml).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

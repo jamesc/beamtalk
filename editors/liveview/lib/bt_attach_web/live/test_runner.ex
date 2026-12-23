@@ -358,6 +358,17 @@ defmodule BtAttachWeb.Live.TestRunner do
     end)
   end
 
+  @doc """
+  A class was loaded or removed: read the catalogue again where it is shown or
+  was read before. Without this, a refresh clicked while an evaluation still
+  defines the class would leave it out until the next click.
+  """
+  def refresh_after_source_change(%{assigns: %{dock_tab: tab, test_classes: classes}} = socket) do
+    if tab == "tests" or classes != nil,
+      do: discover_test_classes(socket, socket.assigns[:tests_discover_keep_error] || false),
+      else: socket
+  end
+
   # Apply a completed `list_tests` dispatch to the socket. Pure (no dispatch);
   # shared by `handle_async(:test_discover, …)` so the async path and the
   # load-tests re-discovery agree (mirrors `apply_test_result/2` and

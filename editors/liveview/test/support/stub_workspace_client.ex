@@ -25,6 +25,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               # `{class, selector}` of methods taken out of the image, so a test can
               # remove one that a page shows (`remove_method/2`).
               removed_methods: MapSet.new(),
+              fail_method_source: false,
               # BT-2655: an in-image class-definition skeleton override per class,
               # recorded so a test can make the image's `browse_class_definition`
               # body diverge from the hardcoded on-disk skeleton (modelling a `>>`
@@ -208,6 +209,12 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   # BT-5199: the Inspector's "Kill actor" and the actor list. `kill` records the
   # call; `actors` answers whatever `put_actors/1` seeded.
   def kill_actor(term), do: record({:kill_actor, term}) && :ok
+
+  def supervision(_term),
+    do: get(:supervision) || {:ok, %{name: nil, supervisor: nil, starts_again: false}}
+
+  @doc "Test helper: seed what `supervision/1` answers."
+  def set_supervision(result), do: put(:supervision, result)
   def actors, do: {:ok, get(:actors) || []}
 
   # BT-5825: the Processes pane's supervision tree (per scope) and node list.
@@ -425,13 +432,30 @@ defmodule BtAttachWeb.StubWorkspaceClient do
         source,
         side \\ "instance",
         author \\ "liveview",
-        _base_version \\ nil
+        base_version \\ nil
       ) do
-    case get(:save_result) do
-      nil -> save_method_ok(class, selector, source, side, author)
-      refusal -> record({:save, class, selector, side}) && refusal
+    {:value, %{"version" => running}} = browse_method_source(class, side, selector)
+
+    cond do
+      refusal = get(:save_result) ->
+        record({:save, class, selector, side}) && refusal
+
+      base_version not in [nil, running] ->
+        {:error, stale_edit()}
+
+      true ->
+        save_method_ok(class, selector, source, side, author)
     end
   end
+
+  # As the workspace refuses an edit made from an out-of-date copy.
+  defp stale_edit do
+    {:beamtalk_error, :stale_edit, :Workspace, :undefined, "It has changed since",
+     "Nothing was saved.", %{}}
+  end
+
+  defp version(source) when source in [nil, "stub => nil"], do: "none"
+  defp version(source), do: "v#{:erlang.phash2(source)}"
 
   @doc "Test helper: the reply of every later `save_method/4` (nil = success)."
   def put_save_result(reply), do: put(:save_result, reply)
@@ -630,6 +654,22 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     {:ok, class}
   end
 
+  # Rows by an agent go, except the ones `put_left/1` says were left alone.
+  def revert_entries(seqs) do
+    record({:revert_entries, seqs})
+    left = get(:left) || []
+    stays = Enum.map(left, &{&1.class, &1.selector})
+
+    update(:extra_changes, fn rows ->
+      Enum.reject(rows, &(&1.author_kind == "agent" and {&1.class, &1.selector} not in stays))
+    end)
+
+    {:ok, length(seqs) - length(left), left}
+  end
+
+  @doc "Test helper: what `revert_entries/1` leaves alone."
+  def put_left(left), do: put(:left, left)
+
   # BT-2598: reload a reverted .bt file from disk into the image. Records the call
   # (so a test can assert the revert reloads) and returns the class name(s) the
   # path defines — derived from the path basename, mirroring the real reload's
@@ -697,6 +737,9 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def remove_method(class, selector),
     do: update(:removed_methods, &MapSet.put(&1, {class, selector}))
 
+  @doc "Test helper: `browse_method_source/3` fails, as when the class does not answer."
+  def fail_method_source(fail?), do: update(:fail_method_source, fn _ -> fail? end)
+
   # `src/git_gate3.bt` -> "GitGate3": strip dir + extension, then CamelCase from the
   # snake_case basename the LiveView derives a path from (`Macro.underscore`).
   defp class_name_for_path(path) do
@@ -731,6 +774,20 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def git_unstage(path), do: record({:git_unstage, path}) && {:ok, nil}
   def git_commit(message), do: record({:git_commit, message}) && {:ok, nil}
   def git_revert_file(path), do: record({:git_revert_file, path}) && {:ok, nil}
+
+  def git_revert_file(path, shown) do
+    record({:git_revert_file, path, shown})
+
+    case get(:git_diff_result) do
+      {:ok, %{version: now}} when now != shown ->
+        {:error,
+         {:beamtalk_error, :stale_diff, :Git, :git_revert_file, "#{path} has changed", :undefined,
+          %{}}}
+
+      _ ->
+        {:ok, nil}
+    end
+  end
 
   @doc "Test helper: seed the simulated `git_status` result."
   def set_git_status(result), do: put(:git_status, result)
@@ -1039,7 +1096,13 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     {:value, %{"protocols" => [%{"name" => "all", "selectors" => selectors}]}}
   end
 
-  def browse_method_source(class, _side, selector) do
+  def browse_method_source(class, side, selector) do
+    if get(:fail_method_source),
+      do: {:error, :unreachable},
+      else: read_method_source(class, side, selector)
+  end
+
+  defp read_method_source(class, _side, selector) do
     {disk_source, doc, signature, status} =
       case selector do
         "increment" ->
@@ -1085,6 +1148,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     {:value,
      %{
        "source" => source,
+       "version" => version(source),
        "doc" => doc,
        "signature" => signature,
        "source_status" => status,

@@ -5,9 +5,10 @@
 //
 // Covers the non-interactive write side: print:/printLine:/error:/errorLine:/
 // flush all return nil and accept any Printable. The interactive read side
-// (readLine / readLine:) is exercised by an examples smoke script under
-// `beamtalk run` (examples/getting-started/src/console_echo.bt), since reading
-// stdin is not meaningful under the test harness.
+// (readLine / readLine: / linesDo:) is exercised by the CLI tests and by an
+// examples smoke script under `beamtalk run`
+// (examples/getting-started/src/console_echo.bt), since reading stdin is not
+// meaningful under the test harness.
 //
 // These tests write a few short lines to the node's real stdout/stderr; the
 // assertions are on the returned value (nil), not the captured output.
@@ -55,3 +56,12 @@ TestCase subclass: ConsoleTest
     // A `Dynamic` local skips the compile-time `Binary` parameter check.
     notBytes :: Dynamic := 42
     self should: [Console writeBytes: notBytes] raise: #type_error
+
+  // === Lines of stdin (BT-6631) ===
+  // `beamtalk test` runs with a closed stdin, so there are no lines here.
+  testLinesDoOnClosedStdinRunsNoBlock =>
+    self assert: (Console linesDo: [:line | self fail: "unexpected line " ++ line]) equals: nil
+
+  testLinesDoRejectsNonBlock =>
+    notABlock :: Dynamic := 42
+    self should: [Console linesDo: notABlock] raise: #type_error

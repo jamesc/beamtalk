@@ -1745,7 +1745,7 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     msg := self messageOf: call
     self assert: (msg startsWith: "Argument ") equals: true
 
-  /// Integer `%`, parameter `other` :: `Number`, passed String "bad".
+  /// Integer `%`, parameter `other` :: `Integer`, passed String "bad".
   testIntegerOpModP1 =>
     recv := self id: 5
     x0 := self id: "bad"

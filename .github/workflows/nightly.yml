@@ -59,6 +59,8 @@ env:
   BEAMTALK_BUILD_CHANNEL: nightly
   # vs-elixir-bench and vs-elixir-confirm (BT-4844, BT-4853): both jobs must use the same rows, rounds, layouts and threshold.
   BENCH_ROWS: 7a,7b,7c,7d,16a,16b,16c,16d
+  # Timed in the same run and shown in the report, never compared or gated: super sends (BT-6850).
+  BENCH_REPORT_ROWS: 5d,5e
   BENCH_ROUNDS: '5'
   # Code layouts each measurement times the build under (BT-6669): a row is over only when
   # its best and its median over them both are (see benchmarks/vs-elixir/README.md).
@@ -450,17 +452,14 @@ jobs:
   # pollutes a failing one with `just test-isolation culprit <module>`. It does
   # not gate `publish-nightly` (the distribution builds are independent).
   #
-  # `eunit-isolation` calls the composite action ci.yml's `test-runtime-order`
-  # (reverse order, the part of the suite a PR touches) also calls, so a mode is
-  # defined once (BT-6051); a PR therefore meets `reverse` before merge, and the
-  # night still runs all three on the whole suite.
+  # This is the only run of these orders: a pull request no longer runs `reverse`
+  # (owner decision 2026-12-23), so an order dependency shows here first, in a red
+  # Nightly that ci-triage.yml files.
   #
-  # `eunit-node-groups` is the node-group runner in shadow (BT-6078, ADR 0159
-  # decision 3): the `rebar3 eunit` run with a surefire XML per module, then the
-  # same suite as N nodes at once, then a check that both ran the same test cases.
-  # `continue-on-error` keeps it from failing the night: its result, the time of
-  # both runs and the case check are in the job summary. It does not yet stand in
-  # for `just test-runtime` (BT-6084 switches that over).
+  # `eunit-one-node` runs the suite as `rebar3 eunit` does, in one node and one fixed
+  # order (BT-6084). `just test-runtime`, on a pull request and in the otp-window
+  # jobs, runs it as one fresh node per core. The job then runs those node groups too
+  # and checks that both ran the same test cases.
   eunit-isolation:
     needs: check-activity
     if: needs.check-activity.outputs.has_commits == 'true'
@@ -476,8 +475,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # The same action ci.yml's test-runtime-order runs on a PR (BT-6051), on the
-      # whole suite here.
       - uses: ./.github/actions/beam-suite-order
         with:
           mode: ${{ matrix.mode }}
@@ -556,18 +553,13 @@ jobs:
         with:
           otp: ${{ needs.models-soak-otp.outputs.otp }}
 
-  # The node-group shadow run (BT-6078); see above. Its own job so the order
-  # check's action stays one definition; `continue-on-error` keeps it from
-  # failing the night.
-  eunit-node-groups:
+  # The one-node run (BT-6084); see above. Its own job so the order check's action
+  # stays one definition.
+  eunit-one-node:
     needs: check-activity
     if: needs.check-activity.outputs.has_commits == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    # Temporary (BT-6339, 2026-12-15): remove this line when BT-6084 makes the
-    # node groups the `just test-runtime` run, so a red job fails the night. Not
-    # later than 2027-01-31; if BT-6084 has not landed by then, re-date it here.
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -580,8 +572,8 @@ jobs:
           rust-cache-save-if: 'false'
           erlang-cache: 'true'
 
-      - name: EUnit node groups, shadow (rebar3 eunit, then node groups, then the case check)
-        run: just test-isolation-groups-shadow
+      - name: EUnit in one node, then in node groups, then the case check
+        run: just test-runtime-one-node --check-groups
 
       - name: Node-group result and time in the job summary
         if: always()
@@ -589,22 +581,19 @@ jobs:
           if [ -f runtime/_build/isolation/groups-summary.md ]; then
             cat runtime/_build/isolation/groups-summary.md >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "### EUnit node groups (shadow)" >> "$GITHUB_STEP_SUMMARY"
-            echo "No summary was written: the run failed before the node groups started." >> "$GITHUB_STEP_SUMMARY"
+            echo "No node group finished." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      # Each node's own working directory holds the files the test sys.config
-      # writes by relative path (beamtalk_test_warnings.log); all of them, and
-      # the per-group reports, are kept when the shadow run fails.
-      - name: Upload node-group files
+      - name: Upload the nodes' logs and files
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: eunit-node-groups
+          name: eunit-one-node
           path: |
             runtime/_build/isolation/groups-summary.md
             runtime/_build/isolation/group_*/
-            runtime/_build/isolation/reference.log
+            runtime/_build/isolation/reference/
+            runtime/beamtalk_test_warnings.log
           if-no-files-found: warn
 
   # ─── vs-elixir actor rows: time compared with the previous night (BT-4844) ─
@@ -639,6 +628,7 @@ jobs:
         uses: ./.github/actions/vs-elixir-bench
         with:
           rows: ${{ env.BENCH_ROWS }}
+          report-rows: ${{ env.BENCH_REPORT_ROWS }}
           rounds: ${{ env.BENCH_ROUNDS }}
           layouts: ${{ env.BENCH_LAYOUTS }}
 
@@ -734,6 +724,7 @@ jobs:
         uses: ./.github/actions/vs-elixir-bench
         with:
           rows: ${{ env.BENCH_ROWS }}
+          report-rows: ${{ env.BENCH_REPORT_ROWS }}
           rounds: ${{ env.BENCH_ROUNDS }}
           layouts: ${{ env.BENCH_LAYOUTS }}
 

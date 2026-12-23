@@ -51,6 +51,7 @@ defmodule BtAttach.Facade do
     # ChangeLog mutation), so they are `:change` — Owner-only, like `save`.
     new_class: :change,
     revert: :change,
+    revert_entries: :change,
     # BT-5728: the editor's Remove Method / Remove Class / Rename actions, each
     # the structural-refactor wire op of the same name. They change the image
     # and append a ChangeLog entry, so they are `:change` — Owner-only, like
@@ -203,6 +204,9 @@ defmodule BtAttach.Facade do
     subscribe_object: :read,
     unsubscribe_object: :read,
     pid_stats: :read,
+    # What stopping the object would do: its name, its supervisor, and whether that
+    # starts it again.
+    supervision: :read,
     # BT-2557: the cockpit test-runner pane. `list_tests` discovers loaded
     # TestCase subclasses + their selectors — pure reflection over the class
     # registry, runs no test code — so it is `:read` (the Observer may list).
@@ -261,6 +265,7 @@ defmodule BtAttach.Facade do
     save: ["save-method"],
     new_class: ["save-class"],
     revert: ["revert-method"],
+    revert_entries: ["revert-entries"],
     remove_method: ["remove-method"],
     remove_class: ["remove-class"],
     rename_class: ["rename-class"],
@@ -306,6 +311,7 @@ defmodule BtAttach.Facade do
     unsubscribe_object: :local,
     reload_findings: ["reload-findings"],
     pid_stats: ["pid-stats"],
+    supervision: ["process-info"],
     list_tests: ["list-tests"],
     run_tests: ["test", "test-all"],
     cancel_tests: ["cancel-tests"],
@@ -733,6 +739,13 @@ defmodule BtAttach.Facade do
       else: {:error, :invalid_params}
   end
 
+  # ADR 0169 Decision 4: undo several unsaved changes in one step, by their `seq`.
+  defp invoke(:revert_entries, %{seqs: seqs}, _ctx) do
+    if match?([_ | _], seqs) and Enum.all?(seqs, &is_integer/1),
+      do: client().revert_entries(seqs),
+      else: {:error, :invalid_params}
+  end
+
   # BT-5728: the editor's Remove / Rename actions, recorded in the ChangeLog under
   # the signed-in user (`audit_author/1`), as saves are. The class and selector names
   # travel as params of the matching wire op; nothing is spliced into Beamtalk
@@ -814,6 +827,7 @@ defmodule BtAttach.Facade do
     do: client().unsubscribe_object_changes(term, pid)
 
   defp invoke(:pid_stats, %{term: term}, _ctx), do: client().pid_stats(term)
+  defp invoke(:supervision, %{term: term}, _ctx), do: client().supervision(term)
 
   # ADR 0082 Amendment 1 (BT-2586): the cockpit git panel. Read ops take no
   # session/receiver context — they inspect the on-disk working tree directly.
@@ -845,6 +859,13 @@ defmodule BtAttach.Facade do
 
   defp invoke(:git_commit, %{message: message}, _ctx) do
     if is_binary(message), do: client().git_commit(message), else: {:error, :invalid_params}
+  end
+
+  # `shown` is the version of the diff that the person was asked about.
+  defp invoke(:git_revert_file, %{path: path, shown: shown}, _ctx) do
+    if is_binary(path) and is_binary(shown),
+      do: client().git_revert_file(path, shown),
+      else: {:error, :invalid_params}
   end
 
   defp invoke(:git_revert_file, %{path: path}, _ctx) do

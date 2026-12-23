@@ -41,10 +41,23 @@ defmodule BtAttachWeb.Live.UnifiedDiff do
     # space-prefixed and untouched.
     |> String.trim_trailing("\n")
     |> String.split("\n")
-    |> Enum.map(&classify_diff_line/1)
+    |> Enum.map_reduce(false, fn line, in_hunk ->
+      line = if in_hunk, do: classify_hunk_line(line), else: classify_diff_line(line)
+      {line, in_hunk?(line, in_hunk)}
+    end)
+    |> elem(0)
   end
 
   def parse(_), do: []
+
+  defp in_hunk?(%{kind: :hunk}, _in_hunk), do: true
+  defp in_hunk?(%{content: "diff --git" <> _, kind: :meta}, _in_hunk), do: false
+  defp in_hunk?(_line, in_hunk), do: in_hunk
+
+  # Inside a hunk there are no file headers: `--- x` is the removed line `-- x`.
+  defp classify_hunk_line("+" <> rest), do: %{kind: :add, marker: "+", content: rest}
+  defp classify_hunk_line("-" <> rest), do: %{kind: :remove, marker: "-", content: rest}
+  defp classify_hunk_line(line), do: classify_diff_line(line)
 
   # `--- ` / `+++ ` file headers must be classified as :meta BEFORE the bare
   # `+`/`-` add/remove clauses, since they start with the same character.

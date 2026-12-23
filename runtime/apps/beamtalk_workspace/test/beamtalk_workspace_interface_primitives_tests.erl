@@ -393,8 +393,7 @@ sync_returns_map_with_expected_keys_test() ->
 %% value_type_name/1 coverage via load/1
 %%
 %% load/1 raises a type_error for non-binary, non-list arguments. The
-%% error message is built from value_type_name/1, so each of these tests
-%% exercises a distinct clause of that helper.
+%% error message names the class of the argument (value_type_name/1).
 %%====================================================================
 
 %% Float input → "Float" in error message
@@ -403,16 +402,20 @@ load_type_error_for_float_test() ->
         type_error, _, _, <<"Float">>, beamtalk_workspace_interface_primitives:load(3.14)
     ).
 
-%% Boolean input → "Boolean" in error message
+%% Boolean input → "True" in error message
 load_type_error_for_boolean_test() ->
     ?assertBtErrorMessageContains(
-        type_error, _, _, <<"Boolean">>, beamtalk_workspace_interface_primitives:load(true)
+        type_error, _, _, <<"True">>, beamtalk_workspace_interface_primitives:load(true)
     ).
 
-%% nil input → "nil" in error message
+%% nil input → "UndefinedObject" in error message
 load_type_error_for_nil_test() ->
     ?assertBtErrorMessageContains(
-        type_error, _, _, <<"nil">>, beamtalk_workspace_interface_primitives:load(nil)
+        type_error,
+        _,
+        _,
+        <<"UndefinedObject">>,
+        beamtalk_workspace_interface_primitives:load(nil)
     ).
 
 %% Atom (non-boolean, non-nil) → "Symbol" in error message
@@ -438,7 +441,7 @@ load_type_error_for_object_test() ->
         _,
         _,
         <<"Object">>,
-        beamtalk_workspace_interface_primitives:load(#beamtalk_object{})
+        beamtalk_workspace_interface_primitives:load(#beamtalk_object{class = 'Object'})
     ).
 
 %%====================================================================
@@ -446,8 +449,6 @@ load_type_error_for_object_test() ->
 %%
 %% bind/2 calls to_atom_name/1 on the name argument. Non-atom names
 %% produce a type_error with a message built from value_type_name/1.
-%% These tests exercise the non-atom clauses of to_atom_name/1 and
-%% the corresponding value_type_name/1 branches.
 %%====================================================================
 
 %% Float name → type_error with "Float" in message
@@ -465,7 +466,7 @@ bind_type_error_for_object_name_test() ->
         _,
         _,
         <<"Object">>,
-        beamtalk_workspace_interface_primitives:bind(42, #beamtalk_object{})
+        beamtalk_workspace_interface_primitives:bind(42, #beamtalk_object{class = 'Object'})
     ).
 
 %% List name → type_error with "List" in message
@@ -619,7 +620,7 @@ flush_kinds_rejects_non_set_non_list_test() ->
 flush_kinds_accepts_beamtalk_set_test() ->
     %% A Beamtalk Set tagged map flows through. An empty Set then surfaces
     %% the structured "use Workspace flush" error from the lower layer.
-    EmptySet = #{'$beamtalk_class' => 'Set', elements => []},
+    EmptySet = beamtalk_set:from_list([]),
     ?assertException(
         error,
         _,

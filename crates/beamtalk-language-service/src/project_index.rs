@@ -949,6 +949,21 @@ impl ProjectIndex {
             .map(|(p, _)| p)
     }
 
+    /// Whether the standard library declares the class or protocol `name`:
+    /// a built-in class, or a name that only stdlib files declare. With no
+    /// file declaring it, a protocol of the compiler's own stdlib copy counts.
+    #[must_use]
+    pub fn is_stdlib_class_or_protocol(&self, name: &str) -> bool {
+        if ClassHierarchy::is_builtin_class(name) {
+            return true;
+        }
+        let mut declaring = self.files_defining(name).peekable();
+        if declaring.peek().is_none() {
+            return beamtalk_core::semantic_analysis::stdlib_protocols::is_reserved_stdlib_protocol_name(name);
+        }
+        declaring.all(|file| self.is_stdlib_file(file))
+    }
+
     /// Classes defined by `file` that another (non-stdlib) indexed file also
     /// defines (BT-5080), as `(class name, other file, winning file)`.
     ///

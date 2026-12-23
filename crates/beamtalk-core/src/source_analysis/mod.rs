@@ -65,8 +65,9 @@ mod method_span_corpus_tests;
 
 pub use class_span::{
     ClassDefinitionReplacement, ClassDefinitionSource, ClassSpanResolveError,
-    class_definition_source, leading_class_definition, replace_class_definition,
-    resolve_class_span, resolve_method_insertion,
+    class_declaration_start, class_definition_source, find_class_definition,
+    leading_class_definition, replace_class_definition, resolve_class_span,
+    resolve_method_insertion,
 };
 pub use colour::{ColourClass, ColourSpan, colour_spans};
 pub(crate) use lexer::BYTE_ORDER_MARK;

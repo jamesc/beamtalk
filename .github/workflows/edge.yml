@@ -13,7 +13,8 @@
 #   * linux-x86_64 and macos-arm64 only. macOS is here so macOS-only regressions
 #     (BT-5264) surface within the hour, not the next night. macos-x86_64 and
 #     Windows stay in nightly.yml (daily) and release.yml (tags).
-#   * No extra test matrix — every push to `main` already passed ci.yml. That
+#   * No extra test matrix — ci.yml tests `main`, the newest merge at a time, so
+#     this commit's own run may have been replaced by a newer one. It
 #     means ONE OTP version (BT-6082, ADR 0159 decision 2): the BEAM suites ran
 #     on the newest OTP in the window, every other suite on the .tool-versions
 #     OTP. An edge build has NOT been tested on the older OTP; the nightly and a
@@ -69,6 +70,10 @@ concurrency:
   # main within one extra build. main keeps the group `edge`; a branch run
   # (workflow_dispatch, never publishes) gets its own group, so it can neither
   # delay main's publish nor replace a pending one.
+  # Known limit: a re-run of an old main run joins `edge` too. It can replace the newest
+  # pending run, and a re-run that includes the publish job puts the older build back. A
+  # group of its own (ci.yml keys a re-run on its SHA) would let two publishes interleave,
+  # so don't re-run an old run: dispatch this workflow on main instead.
   group: ${{ github.ref == 'refs/heads/main' && 'edge' || format('edge-{0}', github.ref) }}
   cancel-in-progress: false
 

@@ -38,6 +38,7 @@ iteration, slicing, and conversion (ADR 0086 Phase 1).
 | `fromBytes/1`        | Byte list → binary                             |
 | `as_string/1`         | Validate UTF-8, return Result ok:/error:        |
 | `as_string_unchecked/1` | Return binary as-is (no validation)           |
+| `asStringLossy/1`     | Decode UTF-8, U+FFFD for each invalid sequence  |
 | `print_string/1`      | Printable representation                       |
 | `deserializeWithUsed/1` | binary_to_term with byte count             |
 | `asBase64:/1`         | Standard base64 encode                         |
@@ -55,7 +56,7 @@ iteration, slicing, and conversion (ADR 0086 Phase 1).
 %% Instance methods (ADR 0086 Phase 1)
 -export([do/2, at/2, byte_at/2, part/3, concat/2]).
 -export([to_bytes/1]).
--export([as_string/1, as_string_unchecked/1, print_string/1]).
+-export([as_string/1, as_string_unchecked/1, asStringLossy/1, print_string/1]).
 
 %% Shared UTF-8 validator for native text boundaries (BT-4171)
 -export([check_utf8/1]).
@@ -102,7 +103,7 @@ deserialize(Arg) ->
         Arg, 'Binary', 'deserialize:', <<"Argument must be a Binary">>
     ),
     try
-        erlang:binary_to_term(Bin, [safe])
+        beamtalk_set:upgrade(erlang:binary_to_term(Bin, [safe]))
     catch
         error:badarg ->
             beamtalk_error:raise_type_error(
@@ -401,6 +402,21 @@ as_string_unchecked({beamtalk_string, _} = Str) ->
 as_string_unchecked(Bin) when is_binary(Bin) ->
     beamtalk_primitive:string_from_binary(Bin).
 
+-doc """
+Decode as UTF-8, replacing each maximal subpart of an ill-formed sequence
+with U+FFFD (Unicode §3.9, the WHATWG decoder's rule). A `String` receiver
+is decoded too: `asStringUnchecked` can put invalid bytes in one.
+""".
+-spec asStringLossy(binary_or_string()) -> beamtalk_string:t().
+asStringLossy(Arg) ->
+    Bin = receiver_bytes(Arg, 'asStringLossy'),
+    beamtalk_primitive:string_from_binary(
+        case check_utf8(Bin) of
+            {ok, Valid} -> Valid;
+            {error, _Offset} -> replace_invalid(Bin, <<>>)
+        end
+    ).
+
 -doc "Encode as a standard (RFC 4648 §4) base64 string, with `=` padding.".
 -spec asBase64(binary_or_string()) -> beamtalk_string:t().
 asBase64(Arg) ->
@@ -480,7 +496,7 @@ Returns {Value, BytesConsumed}.
 deserializeWithUsed(Arg) ->
     Bin = receiver_bytes(Arg, 'deserializeWithUsed:'),
     try
-        erlang:binary_to_term(Bin, [safe, used])
+        beamtalk_set:upgrade(erlang:binary_to_term(Bin, [safe, used]))
     catch
         error:badarg ->
             beamtalk_error:raise_type_error(
@@ -567,6 +583,45 @@ find_invalid_utf8_offset(Bin, Offset) ->
         _ ->
             Offset
     end.
+
+-spec replace_invalid(binary(), binary()) -> binary().
+replace_invalid(<<>>, Acc) ->
+    Acc;
+replace_invalid(<<Char/utf8, Rest/binary>>, Acc) ->
+    replace_invalid(Rest, <<Acc/binary, Char/utf8>>);
+replace_invalid(Bin, Acc) ->
+    Skip = ill_formed_length(Bin),
+    <<_:Skip/binary, Rest/binary>> = Bin,
+    replace_invalid(Rest, <<Acc/binary, 16#FFFD/utf8>>).
+
+%% The length of the maximal subpart at the head of `Bin`, which does not
+%% start with a well-formed character: the lead byte plus as many of the
+%% following bytes as could still continue a well-formed sequence.
+-spec ill_formed_length(<<_:8, _:_*8>>) -> 1..3.
+ill_formed_length(<<Lead, Second, Rest/binary>>) ->
+    case second_byte_range(Lead) of
+        {Low, High} when Second >= Low, Second =< High ->
+            case Rest of
+                <<2#10:2, _:6, _/binary>> when Lead >= 16#F0 -> 3;
+                _ -> 2
+            end;
+        _ ->
+            1
+    end;
+ill_formed_length(_) ->
+    1.
+
+%% The second bytes that may follow the lead byte of a 3- or 4-byte sequence
+%% (Unicode table 3-7). A 2-byte lead with a good second byte is a whole
+%% character, so it is never ill-formed here.
+-spec second_byte_range(byte()) -> {byte(), byte()} | none.
+second_byte_range(16#E0) -> {16#A0, 16#BF};
+second_byte_range(16#ED) -> {16#80, 16#9F};
+second_byte_range(Lead) when Lead >= 16#E1, Lead =< 16#EF -> {16#80, 16#BF};
+second_byte_range(16#F0) -> {16#90, 16#BF};
+second_byte_range(Lead) when Lead >= 16#F1, Lead =< 16#F3 -> {16#80, 16#BF};
+second_byte_range(16#F4) -> {16#80, 16#8F};
+second_byte_range(_) -> none.
 
 -doc "Convert binary to hex string representation.".
 bytes_to_hex(<<>>) ->

@@ -245,12 +245,12 @@ class_loaded_fires_on_start_test_() ->
                 instance_methods => #{},
                 instance_variables => []
             },
-            {ok, Pid} = beamtalk_object_class:start_link('SysAnnLoadedClass', ClassInfo),
+            Class = beamtalk_test_class:start('SysAnnLoadedClass', ClassInfo),
             Event = expect_event('ClassLoaded'),
             ?assertEqual('SysAnnLoadedClass', maps:get(className, Event)),
             %% Announce-after-commit: the metadata row exists by delivery time.
             ?assertMatch({ok, _}, beamtalk_class_metadata:lookup_module('SysAnnLoadedClass')),
-            gen_server:stop(Pid)
+            beamtalk_test_class:stop_graceful(Class)
         end)
     end}.
 
@@ -264,10 +264,10 @@ class_removed_fires_on_stop_test_() ->
                 instance_methods => #{},
                 instance_variables => []
             },
-            {ok, Pid} = beamtalk_object_class:start_link('SysAnnRemovedClass', ClassInfo),
+            Class = beamtalk_test_class:start('SysAnnRemovedClass', ClassInfo),
             %% Subscribe only now, so the start-time ClassLoaded is not in our mailbox.
             _SubRef = subscribe_self('ClassRemoved'),
-            gen_server:stop(Pid),
+            beamtalk_test_class:stop_graceful(Class),
             Event = expect_event('ClassRemoved'),
             ?assertEqual('SysAnnRemovedClass', maps:get(className, Event))
         end)

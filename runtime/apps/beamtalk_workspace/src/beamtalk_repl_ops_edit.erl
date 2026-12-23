@@ -7,8 +7,9 @@
 
 -moduledoc """
 Op handlers for the code-editing writes: `save-method`, `save-class`,
-`revert-method` and `reload-file` (BT-5203), and the structural refactors
-`remove-method`, `remove-class`, `rename-class` and `rename-method` (BT-5728).
+`revert-method` and `reload-file` (BT-5203), `revert-entries` (BT-6876), and the
+structural refactors `remove-method`, `remove-class`, `rename-class` and
+`rename-method` (BT-5728).
 
 Each is the one implementation of an edit that LiveView's System Browser,
 the MCP `save_method` / `save_class` tools and any wire client share. They
@@ -24,6 +25,7 @@ ChangeLog recording and diagnostics are exactly theirs:
 | `save-method` | `beamtalk_repl_eval:compile_method/6` |
 | `save-class` | `beamtalk_repl_loader_newclass:new_class/2` |
 | `revert-method` | `beamtalk_workspace_interface_primitives:revert_method/3` |
+| `revert-entries` | `beamtalk_workspace_revert_set:revert_entries/1` |
 | `reload-file` | `beamtalk_repl_eval:reload_file/1` |
 | `remove-method` | `beamtalk_class_refactor:classRemoveSelector/2` (`removeSelector:`) |
 | `remove-class` | `beamtalk_behaviour_intrinsics:classRemoveFromSystem/1` (`removeFromSystem`) |
@@ -73,6 +75,10 @@ Term-returning handler for the editing ops.
   ChangeLog entry could not be recorded.
 * `revert-method` (`class`, `selector`; optional `side` = `instance` | `class`)
   → `{value, #{<<"class">> => _, <<"selector">> => _}}`.
+* `revert-entries` (`seqs`, the `seq` of each ChangeLog entry to undo) →
+  `{value, #{<<"reverted">> => Count, <<"left">> => [Left]}}`, where each `Left`
+  is an entry that was left alone: `class`, `selector` (`null` for a whole class)
+  and `reason`. See `ChangeLog>>revertAll:`.
 * `reload-file` (`path`) → `{value, #{<<"classes">> => [Name]}}`.
 * `remove-method` (`class`, `selector`; optional `side` = `instance` (the
   default) | `class`, `author`, `author_kind`) → `{value, #{<<"class">> => _,
@@ -151,6 +157,16 @@ handle_term(<<"revert-method">>, Params, _Msg, _SessionPid) ->
             end;
         {blank, Key} ->
             blank_param(<<"revert-method">>, Key)
+    end;
+handle_term(<<"revert-entries">>, Params, _Msg, _SessionPid) ->
+    case maps:get(<<"seqs">>, Params, []) of
+        [_ | _] = Seqs ->
+            case lists:all(fun is_integer/1, Seqs) of
+                true -> revert_entries(Seqs);
+                false -> {error, bad_seqs_error()}
+            end;
+        _ ->
+            {error, bad_seqs_error()}
     end;
 handle_term(<<"reload-file">>, Params, _Msg, _SessionPid) ->
     case fields([{<<"path">>, beamtalk_repl_params:nonempty_binary(Params, <<"path">>)}]) of
@@ -519,6 +535,38 @@ project_bt_path(Path) ->
                 )}
     end.
 
+-spec revert_entries([integer()]) -> beamtalk_repl_ops:op_result().
+revert_entries(Seqs) ->
+    case beamtalk_workspace_revert_set:revert_entries(Seqs) of
+        {ok, #{reverted := Reverted, left := Left}} ->
+            {value, #{
+                <<"reverted">> => Reverted,
+                <<"left">> => [
+                    #{
+                        <<"class">> => atom_to_binary(Class, utf8),
+                        <<"selector">> => selector_or_null(Selector),
+                        <<"reason">> => Reason
+                    }
+                 || #{className := Class, selector := Selector, reason := Reason} <- Left
+                ]
+            }};
+        {error, Error} ->
+            {error, beamtalk_repl_errors:ensure_structured_error(Error)}
+    end.
+
+-spec selector_or_null(atom()) -> binary() | null.
+selector_or_null(nil) -> null;
+selector_or_null(Selector) -> atom_to_binary(Selector, utf8).
+
+-spec bad_seqs_error() -> #beamtalk_error{}.
+bad_seqs_error() ->
+    beamtalk_repl_errors:make(
+        invalid_argument,
+        'Workspace',
+        <<"revert-entries: seqs must be a list of ChangeLog sequence numbers">>,
+        <<"Pass the seq of each entry to undo, as the changes operation answers them.">>
+    ).
+
 -spec save_method(binary(), binary(), binary(), instance | class, map()) ->
     beamtalk_repl_ops:op_result().
 save_method(Class, Selector, Source, Side, Params) ->
@@ -540,7 +588,7 @@ save_method(Class, Selector, Source, Side, Params) ->
                     {value,
                         beamtalk_repl_ops:with_warnings(
                             case Version of
-                                unknown -> Saved;
+                                _ when is_atom(Version) -> Saved;
                                 _ -> Saved#{<<"version">> => Version}
                             end,
                             Warnings
@@ -560,7 +608,7 @@ save_method(Class, Selector, Source, Side, Params) ->
     binary() | any, binary(), binary(), instance | class, fun(
         () -> {ok, binary()} | {error, term()}
     )
-) -> {ok, binary(), binary() | unknown} | {error, term()}.
+) -> {ok, binary(), binary() | unknown | unreadable} | {error, term()}.
 save_from_version(BaseVersion, Class, Selector, Side, Save) ->
     beamtalk_repl_loader_support:edit_module_classes(
         [Class],
@@ -569,6 +617,8 @@ save_from_version(BaseVersion, Class, Selector, Side, Save) ->
                 %% The check that was asked for cannot be made.
                 unknown when BaseVersion =/= any ->
                     {error, beamtalk_repl_errors:class_not_found(Class, repl)};
+                unreadable when BaseVersion =/= any ->
+                    {error, version_unreadable_error(Class, Selector)};
                 Current when BaseVersion =:= any; Current =:= BaseVersion ->
                     case Save() of
                         {ok, ClassName} ->
@@ -582,6 +632,15 @@ save_from_version(BaseVersion, Class, Selector, Side, Save) ->
             end
         end,
         fun(Busy) -> {error, Busy} end
+    ).
+
+-spec version_unreadable_error(binary(), binary()) -> #beamtalk_error{}.
+version_unreadable_error(Class, Selector) ->
+    beamtalk_repl_errors:make(
+        version_unreadable,
+        'Workspace',
+        <<"Could not tell whether ", Class/binary, ">>", Selector/binary, " has changed">>,
+        <<"Nothing was saved. Try again.">>
     ).
 
 -spec stale_edit_error(binary(), binary()) -> #beamtalk_error{}.

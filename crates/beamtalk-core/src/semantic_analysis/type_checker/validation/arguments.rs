@@ -383,6 +383,7 @@ impl TypeChecker {
         // is needed at all.
         let class_subst: HashMap<EcoString, InferredType> =
             super::super::TypeChecker::build_inherited_substitution_map(
+                &self.resolution_context(hierarchy),
                 hierarchy,
                 class_name,
                 receiver_type_args,

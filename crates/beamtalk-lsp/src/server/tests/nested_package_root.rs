@@ -11,7 +11,12 @@ use super::*;
 /// Writes a package at `root` named `name`, with one `src/` class
 /// referencing a class that only exists in a fetched dependency's sources.
 /// Returns the path of the `src/` file.
-fn write_package_with_dep(root: &Path, name: &str, app_class: &str, dep_class: &str) -> PathBuf {
+pub(super) fn write_package_with_dep(
+    root: &Path,
+    name: &str,
+    app_class: &str,
+    dep_class: &str,
+) -> PathBuf {
     let src = root.join("src");
     let dep_src = root.join("_build").join("deps").join("dep").join("src");
     fs::create_dir_all(&src).expect("create src dir");

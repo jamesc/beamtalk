@@ -29,10 +29,12 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.FacadeError
   alias BtAttachWeb.Live.Next.Changes
   alias BtAttachWeb.Live.Next.Code
+  alias BtAttachWeb.Live.Next.Files
   alias BtAttachWeb.Live.Next.Find
   alias BtAttachWeb.Live.Next.Objects
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.SourceLines
+  alias BtAttachWeb.Live.Next.Structure
   alias BtAttachWeb.Live.RequestContext
   alias BtAttachWeb.Live.SystemBrowser
   alias BtAttachWeb.Live.TestRunner
@@ -80,7 +82,9 @@ defmodule BtAttachWeb.NextLive do
       |> assign(Code.init_assigns())
       |> assign(Objects.init_assigns())
       |> assign(Changes.init_assigns())
+      |> assign(Files.init_assigns())
       |> assign(Find.init_assigns())
+      |> assign(Structure.init_assigns())
       |> assign(tests())
 
     if connected?(socket),
@@ -157,7 +161,14 @@ defmodule BtAttachWeb.NextLive do
         list_open: false
       )
 
-    {:noreply, socket |> Find.close() |> clear_unread() |> read()}
+    {:noreply,
+     socket
+     |> Find.close()
+     |> Structure.close()
+     |> clear_unread()
+     |> read()
+     |> Code.leave_note()
+     |> Changes.leave()}
   end
 
   # Without a session nothing can be read, and what the last place showed must not
@@ -174,7 +185,7 @@ defmodule BtAttachWeb.NextLive do
     socket = if place == :object, do: socket, else: Objects.leave(socket)
     socket = if @view_of[place] == :objects, do: Objects.load(socket), else: socket
 
-    socket |> read(place, params) |> Code.leave_editor()
+    socket |> read(place, params) |> Code.leave_editor() |> Structure.leave()
   end
 
   # `/next` keeps the class it opened on: another class being loaded is no reason
@@ -259,8 +270,8 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_event("cancel_edit", _params, socket), do: {:noreply, Code.cancel_edit(socket)}
 
-  def handle_event("accept", %{"source" => source}, socket) do
-    case Code.accept(socket, source) do
+  def handle_event("accept", %{"source" => source} = params, socket) do
+    case Code.accept(socket, source, params["over"]) do
       {:saved, class, side, selector, socket} ->
         {:noreply,
          socket
@@ -272,6 +283,22 @@ defmodule BtAttachWeb.NextLive do
         {:noreply, socket}
     end
   end
+
+  # Classes and methods as such: a new class, another name, or gone.
+
+  def handle_event("structure", %{"what" => what}, %{assigns: %{role: :owner}} = socket),
+    do: {:noreply, socket |> assign(:list_open, false) |> Structure.open(what)}
+
+  def handle_event("structure_close", _params, socket), do: {:noreply, Structure.close(socket)}
+
+  def handle_event("structure_typed", params, socket),
+    do: {:noreply, Structure.typed(socket, params)}
+
+  def handle_event("structure_submit", params, socket),
+    do: socket |> Structure.submit(params) |> go()
+
+  def handle_event("remove", %{"what" => _} = params, socket),
+    do: socket |> Structure.remove(params) |> go()
 
   # The code editor asks for completions, hovers and squiggles under these names.
   # The handler finds the class that `self` means in `:tabs`, by the editor's tab
@@ -347,6 +374,10 @@ defmodule BtAttachWeb.NextLive do
     end
   end
 
+  def handle_event("ask_stop_object", _params, socket), do: {:noreply, Objects.ask_stop(socket)}
+  def handle_event("keep_object", _params, socket), do: {:noreply, Objects.keep(socket)}
+  def handle_event("stop_object", _params, socket), do: {:noreply, Objects.stop(socket)}
+
   def handle_event("system_processes", _params, socket) do
     {:noreply, socket |> update(:system_processes, &(not &1)) |> Objects.load_processes()}
   end
@@ -367,6 +398,18 @@ defmodule BtAttachWeb.NextLive do
     do: {:noreply, Changes.save_confirmed(socket, key)}
 
   def handle_event("undo", %{"key" => key}, socket), do: {:noreply, Changes.undo(socket, key)}
+  def handle_event("undo_agent", _params, socket), do: {:noreply, Changes.undo_agent(socket)}
+
+  def handle_event("show_file", %{"path" => path}, socket) when is_binary(path),
+    do: {:noreply, Files.toggle(socket, path)}
+
+  def handle_event("ask_discard_file", %{"path" => path}, socket) when is_binary(path),
+    do: {:noreply, Files.ask_discard(socket, path)}
+
+  def handle_event("keep_file", _params, socket), do: {:noreply, Files.keep(socket)}
+  def handle_event("discard_file", _params, socket), do: {:noreply, Files.discard(socket)}
+
+  def handle_event("commits", _params, socket), do: {:noreply, Files.toggle_commits(socket)}
 
   def handle_event("toggle_file", %{"path" => path}, socket) when is_binary(path),
     do: {:noreply, Changes.toggle_file(socket, path)}
@@ -379,6 +422,9 @@ defmodule BtAttachWeb.NextLive do
 
   # A message with parts missing or of another kind: ignored, not a crash.
   def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  defp go({:ok, to, socket}), do: {:noreply, push_patch(socket, to: to)}
+  defp go({:refused, socket}), do: {:noreply, socket}
 
   # ── Running code ────────────────────────────────────────────────────────────
   #
@@ -491,7 +537,13 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_info(:next_code, socket) do
     socket = socket |> assign(:code_stale, false) |> Code.load_rows() |> Changes.load()
-    {:noreply, if(socket.assigns.view == :code, do: read(socket), else: socket)}
+
+    case socket.assigns.view do
+      :code -> {:noreply, read(socket)}
+      # A save made elsewhere takes changes off the list and puts files under Git.
+      :changes -> {:noreply, Changes.load_git(socket)}
+      :objects -> {:noreply, socket}
+    end
   end
 
   def handle_info({:object_changed, pid, _slots}, socket),
@@ -541,16 +593,20 @@ defmodule BtAttachWeb.NextLive do
   attr :editing, :any, required: true
   attr :error, :string, required: true
   attr :note, :string, required: true
-  attr :moved, :boolean, required: true
+  attr :running, :any, required: true
   attr :draft, :boolean, required: true
   attr :owner, :boolean, required: true
+  # The open form when it renames this method, and whether the method can be renamed.
+  attr :form, :any, required: true
+  attr :structure_error, :any, required: true
+  attr :ours, :boolean, required: true
 
   # One method, open in place: its comment, its code or the editor, and who has
   # and sends the same name.
   defp method(assigns) do
     ~H"""
     <div :if={@method.doc && !@editing} class="doc">{@method.doc}</div>
-    <.editor :if={@editing} editing={@editing} error={@error} moved={@moved} />
+    <.editor :if={@editing} editing={@editing} error={@error} running={@running} />
     <.code
       :if={@method.source && !@editing}
       lines={@method.lines}
@@ -560,20 +616,38 @@ defmodule BtAttachWeb.NextLive do
       {@method.signature}
     </p>
     <p :if={@method.source == nil and @method.error == nil} class="mute">
-      {if @method.derived,
-        do: "The compiler wrote this one, so there is no source to show.",
-        else: "The running system has no source for this one."}
+      {no_source(@method)}
     </p>
     <p :if={@method.native && !@editing} class="mute">
       The work is done in Erlang. The old screen shows that code.
     </p>
     <.trouble :if={@method.error}>{@method.error}</.trouble>
-    <p :if={@note && !@editing} class="amber" role="status">Accepted. {@note}</p>
-    <div :if={@owner and @method.source != nil and !@editing} class="line">
+    <p :if={@note && !@editing} class="amber" role="status">{@note}</p>
+    <.structure_form :if={@form} form={@form} error={Structure.error(@structure_error, :form)} />
+    <.trouble :if={why = Structure.error(@structure_error, :method)}>{why}</.trouble>
+    <div :if={@owner and @method.source != nil and !@editing and !@form} class="line">
       <button type="button" class="btn" phx-click="edit" phx-value-what="method">
         {if @draft, do: "Go on editing", else: "Edit"}
       </button>
       <span :if={@draft} class="amber small">You typed something here and did not accept it.</span>
+      <span :if={@ours} class="end">
+        <button type="button" class="link" phx-click="structure" phx-value-what="rename-method">
+          Rename
+        </button>
+        <button
+          type="button"
+          class="link"
+          phx-click="remove"
+          phx-value-what="method"
+          phx-value-class={@method.class}
+          phx-value-side={@method.side}
+          phx-value-selector={@method.selector}
+          phx-disable-with="Removing…"
+          data-confirm={"Remove #{@method.selector} from #{@method.class}? It is gone from the running system at once, and from the file when you save."}
+        >
+          Remove
+        </button>
+      </span>
     </div>
     <div class="refs">
       <div>
@@ -598,7 +672,8 @@ defmodule BtAttachWeb.NextLive do
 
   attr :editing, :map, required: true
   attr :error, :string, required: true
-  attr :moved, :boolean, required: true
+  # What runs now, when that is not what the edit started from; else nil.
+  attr :running, :any, default: nil
 
   defp editor(assigns) do
     ~H"""
@@ -610,9 +685,6 @@ defmodule BtAttachWeb.NextLive do
       phx-hook="KeyboardShortcuts"
       data-shortcuts={Jason.encode!(%{"mod+s" => "submit"})}
     >
-      <p :if={@moved} class="amber" role="status">
-        The running code changed while you were typing. Accepting replaces it with yours.
-      </p>
       <div
         id={"edit-cm-#{@editing.rev}"}
         class="cm-wrap"
@@ -633,8 +705,27 @@ defmodule BtAttachWeb.NextLive do
         <div id={"edit-host-#{@editing.rev}"} class="cm-host" phx-update="ignore"></div>
       </div>
       <.trouble :if={@error}>Not accepted, the old code is still running. {@error}</.trouble>
+      <div :if={@running} class="running" role="status">
+        <p class="amber">{moved_on_text(@running)}</p>
+        <.code :if={@running.lines != []} lines={@running.lines} label="The code that runs now" />
+      </div>
       <div class="line">
-        <button type="submit" class="btn go" phx-disable-with="Accepting…">
+        <button
+          :if={@running && @running.version}
+          type="submit"
+          class="btn go"
+          name="over"
+          value={@running.version}
+          phx-disable-with="Accepting…"
+        >
+          {if @running.lines == [], do: "Put it back with mine", else: "Replace it with mine"}
+        </button>
+        <button
+          :if={!@running || !@running.version}
+          type="submit"
+          class="btn go"
+          phx-disable-with="Accepting…"
+        >
           Accept <kbd>⌘S</kbd>
         </button>
         <button type="button" class="btn" phx-click="cancel_edit">Cancel</button>
@@ -643,6 +734,80 @@ defmodule BtAttachWeb.NextLive do
     </form>
     """
   end
+
+  attr :form, :map, required: true
+  attr :error, :any, required: true
+
+  # A new class, or another name for the class or method shown (`Structure`).
+  defp structure_form(assigns) do
+    ~H"""
+    <form
+      id="structure-form"
+      class="edit"
+      phx-change="structure_typed"
+      phx-submit="structure_submit"
+    >
+      <div class="line">
+        <label class="named">
+          <span>{if @form.kind == :new_class, do: "Name", else: "New name"}</span>
+          <input
+            id="structure-name"
+            class="field mono"
+            name="name"
+            value={@form.name}
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            phx-mounted={JS.focus()}
+          />
+        </label>
+        <label :if={@form.kind == :new_class} class="named">
+          <span>Extends</span>
+          <input
+            id="structure-superclass"
+            class="field mono"
+            name="superclass"
+            value={@form.superclass}
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+          />
+        </label>
+      </div>
+      <.trouble :if={@error}>{@error}</.trouble>
+      <div class="line">
+        <button type="submit" class="btn go" phx-disable-with="Working…">
+          {if @form.kind == :new_class, do: "Create", else: "Rename"}
+        </button>
+        <button type="button" class="btn" phx-click="structure_close">Cancel</button>
+        <span class="mute small">{structure_hint(@form.kind)}</span>
+      </div>
+    </form>
+    """
+  end
+
+  defp structure_hint(:new_class), do: "Running at once. On disk when you save."
+
+  defp structure_hint(:rename_class),
+    do: "Other classes that use the name are changed too. On disk when you save it."
+
+  defp structure_hint(:rename_method),
+    do: "Sends to self and super are changed too, others are not. On disk when you save it."
+
+  defp no_source(%{derived: true}),
+    do: "The compiler wrote this one, so there is no source to show."
+
+  defp no_source(%{version: nil}), do: "Its source could not be read. Try again."
+  defp no_source(_method), do: "The running system has no source for this one."
+
+  defp moved_on_text(%{version: nil}),
+    do: "Could not read the code that runs now, so it may differ from what you started from."
+
+  defp moved_on_text(%{lines: []}),
+    do: "The method was removed while you were typing. Yours is not accepted."
+
+  defp moved_on_text(_running),
+    do: "The method changed while you were typing. Yours is not accepted. Running now:"
 
   attr :drafts, :list, required: true, doc: "`Code.open_drafts/1`"
 

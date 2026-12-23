@@ -158,11 +158,6 @@ class CiWorkflow(unittest.TestCase):
                 self.assertEqual(out.get(gate), "true", f"{event}: {gate}")
             self.assertEqual(out.get("desktop"), "false", event)
 
-    def test_erlang_order_is_none_on_a_push_and_both_on_a_queue_entry_or_dispatch(self):
-        for event, want in (("push", "none"), ("merge_group", "both"), ("workflow_dispatch", "both")):
-            _, out = self.run_gates(event)
-            self.assertEqual(out.get("erlang_order"), want, event)
-
     def test_a_push_takes_no_macos_runner(self):
         # BT-6879: the pull request ran those tests; a dispatch or a queue entry runs them.
         for event, want in (("push", "false"), ("merge_group", "true"), ("workflow_dispatch", "true")):
@@ -187,6 +182,50 @@ class CiWorkflow(unittest.TestCase):
         self.assertTrue(evaluate(str(conc["cancel-in-progress"]), **pr))
         self.assertNotEqual(render(conc["group"], q1), render(conc["group"], q2))
         self.assertNotEqual(render(conc["group"], q1), render(conc["group"], pr))
+
+
+class NewestMergeOnMain(unittest.TestCase):
+    """Pushes to main: a running run finishes, only the newest waiting one is kept (2026-12-23)."""
+
+    # Every workflow a push to main starts that builds or tests (docs.yml deploys the site).
+    TESTED = ("ci.yml", "corpus.yml", "full-env.yml", "ci-platforms.yml", "liveview.yml", "liveview-e2e.yml", "edge.yml")
+
+    def test_every_workflow_a_push_to_main_starts_is_listed(self):
+        started = {
+            p.name for p in WORKFLOWS.glob("*.yml")
+            if "main" in ((triggers(yaml.safe_load(p.read_text())).get("push") or {}).get("branches") or [])
+        }
+        self.assertEqual(started - {"docs.yml", "docs-checks.yml"}, set(self.TESTED))
+
+    def test_pushes_share_a_group_that_never_cancels_and_nothing_else_is_in_it(self):
+        def ctx(event, ref, sha, attempt=1):
+            return {"github": {"event_name": event, "ref": ref, "sha": sha, "run_id": sha, "workflow": "W",
+                               "run_attempt": attempt,
+                               "event": {"action": "", "label": {"name": ""}}}}
+
+        edge = yaml.safe_load((WORKFLOWS / "edge.yml").read_text())["concurrency"]
+        self.assertIn("github.ref == 'refs/heads/main' && 'edge'", edge["group"])
+        self.assertIs(edge["cancel-in-progress"], False)
+        # Not edge.yml: its publishes stay in one queue, re-runs too (testing-strategy.md, What `main` tests).
+        for name in sorted(set(self.TESTED) - {"edge.yml"}):
+            conc = yaml.safe_load((WORKFLOWS / name).read_text())["concurrency"]
+            first, second = ctx("push", "refs/heads/main", "s1"), ctx("push", "refs/heads/main", "s2")
+            with self.subTest(name):
+                self.assertEqual(render(conc["group"], first), render(conc["group"], second))
+                cancel = conc["cancel-in-progress"]
+                self.assertFalse(cancel if isinstance(cancel, bool) else evaluate(str(cancel), **first))
+                pr = ctx("pull_request", "refs/pull/1/merge", "s1")
+                self.assertNotEqual(render(conc["group"], first), render(conc["group"], pr))
+                # A re-run of an old push must not take the place of the newest waiting merge.
+                rerun = ctx("push", "refs/heads/main", "s1", attempt=2)
+                self.assertNotEqual(render(conc["group"], first), render(conc["group"], rerun))
+                # A re-run of a pull request's run still gives way to a new push to it.
+                self.assertEqual(render(conc["group"], pr),
+                                 render(conc["group"], ctx("pull_request", "refs/pull/1/merge", "s2", attempt=2)))
+                if name in ("ci.yml", "corpus.yml", "full-env.yml"):
+                    # A dispatch tests a replaced commit: no push may replace it.
+                    dispatch = ctx("workflow_dispatch", "refs/heads/main", "s1")
+                    self.assertNotEqual(render(conc["group"], first), render(conc["group"], dispatch))
 
 
 class CorpusGate(unittest.TestCase):
@@ -365,31 +404,6 @@ class PullRequestBase(unittest.TestCase):
         _, out, _, _, _ = self.run_pr(["editors/vscode/src/x.ts"], ["runtime/apps/a/src/a.erl"])
         self.assertEqual(out.get("vscode"), "true")
         self.assertEqual(out.get("runtime"), "false")
-
-    def test_erlang_order_names_the_node_a_pr_touches(self):
-        # BT-6051: test-runtime-order runs reverse order in the node the diff reaches.
-        cases = [
-            (["docs/x.md"], "none"),
-            (["crates/beamtalk-core/src/y.rs"], "none"),
-            (["runtime/apps/beamtalk_runtime/src/beamtalk_a.erl"], "runtime"),
-            (["runtime/apps/beamtalk_workspace/test/beamtalk_b_tests.erl"], "runtime"),
-            (["runtime/apps/beamtalk_compiler/src/c.erl"], "runtime"),
-            (["runtime/apps/beamtalk_stdlib/test/beamtalk_d_tests.erl"], "stdlib"),
-            (["runtime/apps/beamtalk_runtime/src/a.erl", "runtime/apps/beamtalk_stdlib/src/d.erl"], "both"),
-            (["runtime/apps/beamtalk_test_support/src/beamtalk_test_wait.erl"], "both"),
-            (["scripts/ci/eunit-isolation.escript"], "both"),
-            (["runtime/rebar.config"], "both"),
-        ]
-        for files, want in cases:
-            code, out, _, _, err = self.run_pr(files, [])
-            self.assertEqual(code, 0, err)
-            self.assertEqual(out.get("erlang_order"), want, files)
-
-    def test_the_order_job_is_gated_on_erlang_order_and_ci_ok_needs_it(self):
-        jobs = self.doc["jobs"]
-        self.assertIn("needs.changes.outputs.erlang_order != 'none'", jobs["test-runtime-order"]["if"])
-        self.assertIn("test-runtime-order", jobs["ci-ok"]["needs"])
-        self.assertIn("erlang_order", jobs["changes"]["outputs"])
 
     def test_the_changes_job_and_core_diff_no_longer_read_the_event_base_sha(self):
         # The expression, not the prose: comments explain why it is gone.
