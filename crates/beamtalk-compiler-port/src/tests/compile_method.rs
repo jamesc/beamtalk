@@ -543,3 +543,29 @@ fn compile_method_accepts_a_bare_body_that_opens_with_expect() {
         "{response:?}"
     );
 }
+
+#[test]
+fn compile_method_records_the_side_the_caller_named() {
+    // The recorded `method_source` is what a flush writes, so it says `class`
+    // for a class-side save whether or not the submitted text did.
+    for source in ["3", "make => 3", "class make => 3"] {
+        let request = Term::from(Map::from([
+            (atom("command"), atom("compile_method")),
+            (atom("class_source"), binary(COMPILE_METHOD_CLASS)),
+            (atom("method_source"), binary(source)),
+            (atom("selector"), binary("make")),
+            (atom("is_class_method"), atom("true")),
+        ]));
+        let response = handle_request(&request);
+        assert_eq!(
+            response_status(&response).as_deref(),
+            Some("ok"),
+            "resp: {response:?}"
+        );
+        assert_eq!(
+            response_field_str(&response, "method_source").as_deref(),
+            Some("class make => 3"),
+            "submitted as {source:?}"
+        );
+    }
+}
