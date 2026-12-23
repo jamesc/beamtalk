@@ -127,6 +127,33 @@ defmodule BtAttachWeb.NextLiveTest do
       refute html =~ "/assets/app.css"
     end
 
+    test "a project whose files are not loaded is said so, and can be loaded", %{conn: conn} do
+      row = %{"name" => "Future", "source_origin" => "project", "package" => "bank"}
+      Stub.set_browse_classes([Map.put(row, "source_file", nil)])
+      view = open(conn, "/next")
+      assert has_element?(view, ".empty", "The files of bank are not loaded yet")
+
+      # The stub evaluates nothing, so the loaded classes come from here.
+      loaded =
+        for n <- ["Account", "Zebra"], do: Map.merge(row, %{"name" => n, "source_file" => n})
+
+      Stub.set_browse_classes([Map.put(row, "source_file", nil) | loaded])
+      view |> element(".empty button", "Load the project") |> render_click()
+      render_async(view)
+      assert has_element?(view, ".run", "Workspace sync")
+      assert has_element?(view, "h1", "Account")
+    end
+
+    test "an Observer is told that nothing is loaded, without a button", %{observer: conn} do
+      Stub.set_browse_classes([
+        %{"name" => "Future", "source_origin" => "project", "package" => "bank"}
+      ])
+
+      view = open(conn, "/next")
+      assert has_element?(view, ".empty", "not loaded yet")
+      refute has_element?(view, ".empty button")
+    end
+
     test "a workspace that is not there is said so, and Connect again gets in", %{conn: conn} do
       Application.put_env(:bt_attach, :workspace_client, Unreachable)
       view = open(conn, "/next")
