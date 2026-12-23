@@ -227,9 +227,7 @@ same_entry(A, B) ->
             _ = file:delete(Marker),
             case Seen of
                 {ok, _} ->
-                    same_listed_name(
-                        filename:dirname(A), filename:basename(A), filename:basename(B)
-                    );
+                    same_listed_name(filename:dirname(A), long_basename(A), long_basename(B));
                 {error, enoent} ->
                     false;
                 {error, _} ->
@@ -238,6 +236,12 @@ same_entry(A, B) ->
         {error, _} ->
             unknown
     end.
+
+-spec long_basename(file:filename()) -> string().
+long_basename(Path) ->
+    filename:basename(
+        expand_short_name(os:type(), filename:dirname(Path), filename:basename(Path), Path)
+    ).
 
 %% Two names of existing files in `Dir`: two files when the directory lists both.
 -spec same_listed_name(file:filename(), string(), string()) -> boolean() | unknown.

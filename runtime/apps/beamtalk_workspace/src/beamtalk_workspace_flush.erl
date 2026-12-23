@@ -350,7 +350,8 @@ A whole-flush Phase A failure (any single file's preparation produced a
 conflict) aborts *all* file writes: no tmp file is renamed, no entry is
 marked flushed. A Phase B failure leaves a mixed state — files renamed before
 the failure are flushed; the failing file and any later ones report
-`reason: "rename_failed"` and stay pending for retry.
+`reason: "rename_failed"` and stay pending for retry. A move whose old file may be the new
+one under another name gives `reason: "old_file_kept"`: nothing is deleted then (BT-7024).
 
 One conflict does not stop the others: a file that cannot be read
 (`reason: "source_file_unreadable"`). It may never come back, and its edits need none of
@@ -1437,11 +1438,12 @@ phase_b_loop([P | Rest], Shadowed, Committed, Failed, Skipped, RenameExpectedFil
                 }
             ),
             %% A Phase B failure: stop, but keep the already-committed files.
+            {ReasonBin, Detail} = commit_failure(Reason),
             FailedHere = #{
                 file => P#prepared.file,
-                reason => <<"rename_failed">>,
+                reason => ReasonBin,
                 seqs => [beamtalk_workspace_flush_support:seq(E) || E <- P#prepared.entries],
-                detail => atom_to_binary(Reason, utf8)
+                detail => Detail
             },
             %% Clean up any unattempted tmps so we do not leave stale files
             %% behind for the next flush to trip over.
@@ -1469,7 +1471,7 @@ phase_b_loop([P | Rest], Shadowed, Committed, Failed, Skipped, RenameExpectedFil
 %%     the unlink — see the moduledoc's "Atomicity (class rename)" section.
 %%   - `move_noop` — the move already completed in an earlier, crashed or
 %%     marker-failed attempt; no I/O.
--spec commit(#prepared{}) -> ok | {error, term()}.
+-spec commit(#prepared{}) -> ok | {error, atom() | {old_file_kept, binary()}}.
 commit(#prepared{op = write, tmp = Tmp, file = File}) ->
     after_rename(
         beamtalk_workspace_staging:commit(Tmp, beamtalk_native_text:to_native(File)), File
@@ -1491,7 +1493,7 @@ commit(#prepared{op = move, tmp = Tmp, file = NewPath, old_file = OldPath}) ->
             case beamtalk_workspace_file:same_file(NewPath, OldPath) of
                 true -> ok;
                 false -> file:delete(beamtalk_native_text:to_native(OldPath));
-                unknown -> {error, old_file_may_be_the_new_one}
+                unknown -> {error, {old_file_kept, OldPath}}
             end;
         {error, _} = Err ->
             Err
@@ -1499,10 +1501,22 @@ commit(#prepared{op = move, tmp = Tmp, file = NewPath, old_file = OldPath}) ->
 commit(#prepared{op = move_noop}) ->
     ok.
 
+-spec commit_failure(atom() | {old_file_kept, binary()}) -> {binary(), binary()}.
+commit_failure({old_file_kept, OldPath}) ->
+    {<<"old_file_kept">>,
+        iolist_to_binary([
+            <<"the class was written, but ">>,
+            OldPath,
+            <<" was not deleted, because it can't be told whether it is another file. ">>,
+            <<"If it is, delete it and flush again">>
+        ])};
+commit_failure(Reason) ->
+    {<<"rename_failed">>, atom_to_binary(Reason, utf8)}.
+
 %% After a successful staging rename into `File`, sweep stale staging files a
 %% crashed earlier attempt left next to it (see the moduledoc's "Atomicity
 %% (single-file)" section). Best effort: never turns a commit into a failure.
--spec after_rename(ok | {error, term()}, binary()) -> ok | {error, term()}.
+-spec after_rename(ok | {error, atom()}, binary()) -> ok | {error, atom()}.
 after_rename(ok, File) ->
     _ = beamtalk_workspace_file:sweep_stale_temps(beamtalk_native_text:to_native(File)),
     ok;

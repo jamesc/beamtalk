@@ -212,6 +212,39 @@ move_class_same_link(#{proj_dir := ProjDir, gadget_path := GadgetPath}) ->
             ]
     end.
 
+%% When it can't be told whether the old name is another file, the flush keeps it and says
+%% so (BT-7024). Once it is deleted by hand, the next flush is done.
+move_class_old_file_unknown_test_() ->
+    {setup, fun setup_with_changelog/0, fun teardown_with_changelog/1,
+        fun move_class_old_file_unknown/1}.
+
+move_class_old_file_unknown(#{proj_dir := ProjDir, gadget_path := GadgetPath}) ->
+    Target = filename:join(ProjDir, "elsewhere.bt"),
+    ok = beamtalk_repl_loader_rewrite:move_class('Bt3272Gadget', list_to_binary(Target)),
+    ok = meck:new(beamtalk_workspace_file, [passthrough]),
+    ok = meck:expect(beamtalk_workspace_file, same_file, fun(_, _) -> unknown end),
+    First =
+        try
+            beamtalk_workspace_flush:flush_including_destructive()
+        after
+            meck:unload(beamtalk_workspace_file)
+        end,
+    Texts = [file:read_file(File) || File <- [GadgetPath, Target]],
+    ok = file:delete(GadgetPath),
+    Second = beamtalk_workspace_flush:flush_including_destructive(),
+    {ok, #{conflicts := [Conflict]}} = First,
+    [
+        ?_assertMatch({ok, #{flushed := 0}}, First),
+        ?_assertMatch(#{reason := <<"old_file_kept">>}, Conflict),
+        ?_assertNotEqual(
+            nomatch, binary:match(maps:get(detail, Conflict), list_to_binary(GadgetPath))
+        ),
+        ?_assertEqual([{ok, gadget_source()}, {ok, gadget_source()}], Texts),
+        ?_assertMatch({ok, #{flushed := 1, conflicts := []}}, Second),
+        ?_assertEqual({ok, gadget_source()}, file:read_file(Target)),
+        ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
+    ].
+
 %% A move that changes only the case of the file name. On a disk that ignores case (the
 %% default on macOS and Windows, where this module runs too) both names are one file, and
 %% the flush must not delete it after writing it.
