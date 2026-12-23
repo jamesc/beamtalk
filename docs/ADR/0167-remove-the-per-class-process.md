@@ -145,6 +145,11 @@ As ADR 0158 §3 proposed: they need only the name, module and abstract flag from
 
 **Correction (2026-12-22).** The last sentence holds for supervisor classes only. On an actor class, `spawnAs:` and `spawnWith:as:` ran in the class process, so a send while that process was busy waited for it. They now start the actor in the caller as `spawn` does, with the same handling of a class that is loading, reloaded or removed. `spawnAs:scope:` and `spawnWith:as:scope:` were never process-bound. All three entries have left `PROCESS_BOUND_CLASS_SELECTORS`; `new`, `new:`, `startLink` and `startLink:` remain for §4.
 
+**Note (BT-6714, 2026-12-23): every other class method runs in the caller too, on every route.** ADR 0153 §5 had already put class methods there, but a send whose owner the runtime could not look up (a class without a published list of process-bound selectors, a runtime that is still starting, a class that is still loading) was a call to the class process, and so was a send to the metaclass. Now the sender waits for the class and its module and runs the method itself. Users can notice two effects on those routes:
+
+- **A class method has no time limit.** The call to the class process gave up after 60 s with a `timeout` error. A class method that never ends now never answers, like any other method. A timeout given with the send (`perform:withArguments:timeout:`, `class_send/4`) bounds the wait for a class that is loading, not the method.
+- **A class method runs once.** A send that met a killed class process was made again on the restarted one, so a method could run twice, the first time in part. Killing the class process no longer interrupts a class method.
+
 ### 4. `new` / `new:` run in the caller when provably safe, otherwise in that class's owner
 
 A user-written class-side `new` or `new:` may create a resource tied to the process that runs it. Today the class process owns it. The `class-method-process-resource` lint cannot be the only safeguard, because it checks a method's own body against a curated table of FFI calls and does not see through helpers: a constructor that calls a helper that opens a port would pass it, and the port would die with whichever caller ran first.

@@ -49,7 +49,6 @@ Callers outside the class process call this module directly.
     local_instance_method_infos_safe/1,
     published_compiled_method/3,
     read_published/3,
-    own_class_facts/0,
     own_class_name/0,
     reflection_class_name/1,
     superclass_safe/1
@@ -144,37 +143,6 @@ would exit `calling_self`).
 """.
 -spec own_class_name() -> beamtalk_object_class:class_name() | undefined.
 own_class_name() -> class_name_or_undefined(self()).
-
--doc """
-`{Name, Module, IsAbstract}` of the class whose process the caller is, read from
-its row (ADR 0158): the self-view `new`/`spawn` from inside a class method needs.
-A fact the row does not hold (no module, as for a ClassBuilder class) is
-`undefined`, and so is every one of the three for a process that is not a class
-process; so is a non-boolean `IsAbstract`, which only a corrupt row holds.
-""".
--spec own_class_facts() ->
-    {beamtalk_object_class:class_name() | undefined, atom() | undefined, boolean() | undefined}.
-own_class_facts() ->
-    case own_class_name() of
-        undefined ->
-            {undefined, undefined, undefined};
-        ClassName ->
-            Module =
-                case beamtalk_class_metadata:lookup_module(ClassName) of
-                    {ok, M} -> M;
-                    not_found -> undefined
-                end,
-            IsAbstract =
-                case beamtalk_class_metadata:lookup_is_abstract(ClassName) of
-                    {ok, B} when is_boolean(B) -> B;
-                    _ -> undefined
-                end,
-            case own_class_name() of
-                ClassName -> {ClassName, Module, IsAbstract};
-                %% Renamed meanwhile, so the old name's row may be gone.
-                _NewName -> own_class_facts()
-            end
-    end.
 
 -doc """
 Get the superclass, preferring a deadlock-safe metadata lookup.
