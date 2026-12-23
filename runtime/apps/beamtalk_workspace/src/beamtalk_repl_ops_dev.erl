@@ -544,9 +544,7 @@ list_classes_row(Pid, Loaded, Filter) ->
                             %% stdlib/project/dependency classification for the VS Code
                             %% Workspace Explorer's class filter (ADR 0096).
                             <<"source_origin">> =>
-                                beamtalk_repl_ops_browse_origin:source_origin_of(
-                                    DefinedIn, list_classes_source_file(DefinedIn)
-                                )
+                                beamtalk_repl_row:source_origin_of(Name)
                         }}
                 end
             catch
