@@ -734,10 +734,12 @@ classify_installed_site(#{source_file := SourceFile}) ->
     beamtalk_workspace_changelog:site() | undefined.
 site_append_input(undefined) ->
     undefined;
-site_append_input(#{
-    source_file := SourceFile, span := Span, prev_source := PrevSource, source := Source
-}) ->
+site_append_input(
     #{
+        source_file := SourceFile, span := Span, prev_source := PrevSource, source := Source
+    } = Site
+) ->
+    (maps:with([method], Site))#{
         source_file => SourceFile,
         span => Span,
         source_ref => store_rewrite_site_ref(Source),
@@ -795,9 +797,28 @@ add_flushability(Base, ClassNameBin, SelectorBin, Side) ->
         ClassNameBin,
         "ChangeLog: could not read sourceFile for live patch; recording memory-only",
         fun(SourceFile, DiskSource) ->
-            resolve_span_entry(Base, ClassNameBin, SelectorBin, Side, SourceFile, DiskSource)
+            on_edit_base(Base, SourceFile, DiskSource, fun(Base1, Text) ->
+                resolve_span_entry(Base1, ClassNameBin, SelectorBin, Side, SourceFile, Text)
+            end)
         end
     ).
+
+%% Finish the entry of a method edit with `ResolveFun(Base, Text)`, where `Text` is
+%% what the edit applies to: the file, or, when a pending rename changed this
+%% method, the file as the rename will leave it (BT-6910). The entry then says which
+%% rename it was made after, and a flush does not write it before that one.
+-spec on_edit_base(map(), binary(), binary(), fun((map(), binary()) -> map())) -> map().
+on_edit_base(Base, SourceFile, DiskSource, ResolveFun) ->
+    #{class := Class, selector := Selector, kind := Kind} = Base,
+    Side = maps:get(side, Base, Kind),
+    case beamtalk_workspace_renamed_text:edit_base(SourceFile, Class, Selector, Side) of
+        file ->
+            ResolveFun(Base, DiskSource);
+        {after_rename, Text, Seq} ->
+            ResolveFun(Base#{after_rename => Seq}, Text);
+        unknown ->
+            Base#{flushable => false, not_flushable_reason => <<"renamed_method_unresolved">>}
+    end.
 
 %% Reason for a class with no backing `.bt' sourceFile (`class_source_file/1'
 %% returned nil). Distinguishes a stdlib class — whose module is compiled to a
@@ -1080,9 +1101,11 @@ add_removal_flushability(Base, ClassNameBin, SelectorBin, Side) ->
         ClassNameBin,
         "ChangeLog: could not read sourceFile for method removal; recording memory-only",
         fun(SourceFile, DiskSource) ->
-            resolve_removal_span_entry(
-                Base, ClassNameBin, SelectorBin, Side, SourceFile, DiskSource
-            )
+            on_edit_base(Base, SourceFile, DiskSource, fun(Base1, Text) ->
+                resolve_removal_span_entry(
+                    Base1, ClassNameBin, SelectorBin, Side, SourceFile, Text
+                )
+            end)
         end
     ).
 

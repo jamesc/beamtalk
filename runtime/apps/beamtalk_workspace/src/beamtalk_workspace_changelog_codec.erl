@@ -58,7 +58,8 @@ entry_to_json(#entry{} = E) ->
         <<"author">> => E#entry.author,
         <<"author_kind">> => atom_to_binary(E#entry.author_kind, utf8),
         <<"flushed">> => E#entry.flushed,
-        <<"cancelled">> => E#entry.cancelled
+        <<"cancelled">> => E#entry.cancelled,
+        <<"after_rename">> => null_or(E#entry.after_rename)
     },
     iolist_to_binary(json:encode(Map)).
 
@@ -102,7 +103,8 @@ entry_from_json(Line) ->
         %% pending on first restart (the correct conservative outcome — they
         %% never made it to disk).
         flushed = maps:get(<<"flushed">>, Map, false),
-        cancelled = maps:get(<<"cancelled">>, Map, false)
+        cancelled = maps:get(<<"cancelled">>, Map, false),
+        after_rename = from_null(maps:get(<<"after_rename">>, Map, null))
     }.
 
 %% Enum decoders use an explicit allowlist with a safe `unknown` fallback rather
@@ -192,25 +194,54 @@ span_from_json(#{<<"start">> := Start, <<"end">> := End}) -> #{start => Start, '
 -spec site_to_json(site() | undefined) -> map() | null.
 site_to_json(undefined) ->
     null;
-site_to_json(#{
-    source_file := SourceFile, span := Span, source_ref := SourceRef, prev_source_ref := PrevRef
-}) ->
+site_to_json(
+    #{
+        source_file := SourceFile, span := Span, source_ref := SourceRef, prev_source_ref := PrevRef
+    } = Site
+) ->
     #{
         <<"sourceFile">> => null_or(SourceFile),
         <<"span">> => span_to_json(Span),
         <<"source_ref">> => null_or(SourceRef),
-        <<"prev_source_ref">> => null_or(PrevRef)
+        <<"prev_source_ref">> => null_or(PrevRef),
+        <<"method">> => site_method_to_json(maps:get(method, Site, undefined))
     }.
 
 -spec site_from_json(map() | null) -> site() | undefined.
 site_from_json(null) ->
     undefined;
 site_from_json(Map) when is_map(Map) ->
-    #{
+    Site = #{
         source_file => from_null(maps:get(<<"sourceFile">>, Map, null)),
         span => span_from_json(maps:get(<<"span">>, Map, null)),
         source_ref => from_null(maps:get(<<"source_ref">>, Map, null)),
         prev_source_ref => from_null(maps:get(<<"prev_source_ref">>, Map, null))
+    },
+    case maps:get(<<"method">>, Map, null) of
+        #{
+            <<"class">> := Class,
+            <<"selector">> := Selector,
+            <<"side">> := Side,
+            <<"start">> := Start
+        } ->
+            Site#{
+                method => #{
+                    class => Class, selector => Selector, side => decode_side(Side), start => Start
+                }
+            };
+        _ ->
+            Site
+    end.
+
+-spec site_method_to_json(site_method() | undefined) -> map() | null.
+site_method_to_json(undefined) ->
+    null;
+site_method_to_json(#{class := Class, selector := Selector, side := Side, start := Start}) ->
+    #{
+        <<"class">> => Class,
+        <<"selector">> => Selector,
+        <<"side">> => side_json(Side),
+        <<"start">> => Start
     }.
 
 -spec sites_to_json([site() | undefined] | undefined) -> [map() | null] | null.

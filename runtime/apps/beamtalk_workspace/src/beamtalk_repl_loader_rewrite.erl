@@ -74,7 +74,9 @@ only references the exported rewrite types (`rewrite_span()`, `rewrite_result()`
     class := binary(),
     source_file := binary() | undefined,
     span := rewrite_span(),
-    new_text := binary()
+    new_text := binary(),
+    %% BT-6910: the method that holds the site; carried through to the ChangeLog.
+    method => beamtalk_workspace_changelog:site_method()
 }.
 
 %% A `rewrite_site()` after a successful `rewrite_sites/2` call: `prev_source`
@@ -88,7 +90,8 @@ only references the exported rewrite types (`rewrite_span()`, `rewrite_result()`
     source_file := binary() | undefined,
     span := rewrite_span(),
     prev_source := binary(),
-    source := binary()
+    source := binary(),
+    method => beamtalk_workspace_changelog:site_method()
 }.
 
 %% `rewrite_sites/2`'s success result: `definition` is the installed
@@ -672,10 +675,13 @@ build_rewrite_result(DefinitionSite, InstalledGroups) ->
     end.
 
 -spec installed_site(binary(), rewrite_site()) -> installed_rewrite_site().
-installed_site(OriginalSource, #{
-    class := Class, source_file := SourceFile, span := Span, new_text := NewText
-}) ->
+installed_site(
+    OriginalSource,
     #{
+        class := Class, source_file := SourceFile, span := Span, new_text := NewText
+    } = Site
+) ->
+    (maps:with([method], Site))#{
         class => Class,
         source_file => SourceFile,
         span => Span,

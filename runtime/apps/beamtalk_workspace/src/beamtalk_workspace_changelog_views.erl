@@ -217,6 +217,15 @@ method_delta(#entry{kind = 'new-class'} = E) ->
         {ok, MemBody} -> {false, beamtalk_workspace_diff:unified(<<>>, MemBody)};
         _ -> {false, undefined}
     end;
+method_delta(#entry{kind = Kind, after_rename = Seq} = E) when
+    (Kind =:= instance orelse Kind =:= class), Seq =/= undefined
+->
+    %% BT-6910: the file does not have the renamed method yet, so the edit is
+    %% compared with what it replaces: the method as the rename left it.
+    case beamtalk_workspace_changelog:edit_bodies(E) of
+        {ok, Prev, MemBody} -> body_delta(Prev, MemBody);
+        error -> {false, undefined}
+    end;
 method_delta(#entry{kind = Kind, selector = Selector, source_file = File} = E) when
     (Kind =:= instance orelse Kind =:= class), is_binary(Selector), is_binary(File)
 ->

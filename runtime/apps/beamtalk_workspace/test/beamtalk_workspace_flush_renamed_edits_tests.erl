@@ -1,0 +1,412 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
+-module(beamtalk_workspace_flush_renamed_edits_tests).
+
+-moduledoc """
+What `Workspace flush` writes when method edits and method renames are pending for
+the same methods (BT-6910, ADR 0082, ADR 0114).
+
+`sequences/1` generates every valid sequence of adding, patching, removing and
+renaming over two method names (three steps on the instance side, two on the class
+side), so each pair of edits occurs in each order, on each side. Every sequence is made on a class loaded from a real `.bt` file and flushed,
+and must keep these rules:
+
+  - no entry is marked flushed without being written: after each flush, an entry is
+    marked, or the flush names it as skipped or in conflict;
+  - once nothing is pending, reloading the file gives the live class;
+  - flushing in one go and flushing in two steps write the same bytes.
+""".
+
+-include_lib("eunit/include/eunit.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
+
+%%====================================================================
+%% Fixtures
+%%====================================================================
+
+renamed_edits_test_() ->
+    {setup, fun suite_setup/0, fun suite_teardown/1,
+        {foreach, fun case_setup/0, fun case_teardown/1, [
+            fun every_sequence/1,
+            fun patch_waits_for_the_rename/1,
+            fun new_method_under_the_old_name/1,
+            fun patched_sender_waits/1,
+            fun other_method_does_not_wait/1,
+            fun rename_after_the_file_shifted/1,
+            fun undo_goes_back_through_the_rename/1,
+            fun undo_of_the_rename_is_refused/1,
+            fun older_version_is_not_written/1,
+            fun retry_of_a_written_rename/1
+        ]}}.
+
+suite_setup() ->
+    beamtalk_test_boot:compiler(),
+    ok = beamtalk_test_boot:boot_real_stdlib('Value'),
+    ok = beamtalk_test_wait:class('Value'),
+    ok = beamtalk_capability:set(#{mode => workspace, include_compiler => true}),
+    ok = beamtalk_workspace_callback:register(beamtalk_workspace_callback_impl),
+    ok.
+
+suite_teardown(_) ->
+    ok = beamtalk_workspace_callback:unregister(),
+    ok = beamtalk_capability:clear(),
+    _ = application:stop(beamtalk_compiler),
+    ok.
+
+case_setup() ->
+    {WorkspaceId, _Home, _OldHome} = Handle = beamtalk_test_fs:start_changelog_workspace(),
+    Project = beamtalk_test_fs:tmp_dir("flush_renamed"),
+    ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
+    {ok, _} = beamtalk_workspace_meta:start_link(#{
+        workspace_id => WorkspaceId,
+        project_path => list_to_binary(Project),
+        created_at => erlang:system_time(second)
+    }),
+    #{handle => Handle, project => Project, unique => beamtalk_test_unique:id()}.
+
+case_teardown(#{handle := Handle, project := Project}) ->
+    ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
+    ok = beamtalk_test_fs:stop_changelog_workspace(Handle),
+    beamtalk_test_fs:rm_rf(Project).
+
+%%====================================================================
+%% Every sequence
+%%====================================================================
+
+every_sequence(Ctx) ->
+    [
+        {lists:flatten(io_lib:format("~p ~0p", [Side, Sequence])), fun() ->
+            Stepwise = written(Ctx, Side, Sequence, fun in_two_steps/0),
+            AtOnce = written(Ctx, Side, Sequence, fun at_once/0),
+            ?assertEqual(Stepwise, AtOnce)
+        end}
+     || {Side, Length} <- [{instance, 3}, {class, 2}], Sequence <- sequences(Length)
+    ].
+
+%% Every sequence of one to `Length` steps that a class starting with only the
+%% method `aa` allows.
+sequences(Length) ->
+    sequences(Length, [aa]).
+
+sequences(0, _Methods) ->
+    [];
+sequences(Length, Methods) ->
+    lists:append([
+        [[Step] | [[Step | Rest] || Rest <- sequences(Length - 1, After)]]
+     || {Step, After} <- steps(Methods)
+    ]).
+
+steps(Methods) ->
+    [{{save, M}, lists:usort([M | Methods])} || M <- [aa, bbb]] ++
+        [{{remove, M}, Methods -- [M]} || M <- Methods] ++
+        [
+            {{rename, M, New}, [New]}
+         || [M] <- [Methods], New <- [aa, bbb] -- [M]
+        ].
+
+%% Make the edits, flush, and answer the file's text with the class name taken out.
+written(#{project := Project, unique := U}, Side, Sequence, Flush) ->
+    beamtalk_workspace_changelog:clear(),
+    Class = "Renamed" ++ U ++ "x" ++ beamtalk_test_unique:id(),
+    Path = filename:join(Project, Class ++ ".bt"),
+    load(Path, start_text(Class, Side)),
+    lists:foreach(
+        fun({N, Step}) -> step(Class, Side, Step, 10 + N) end,
+        lists:enumerate(Sequence)
+    ),
+    Live = methods(Class, Side),
+    Flush(),
+    ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+    {ok, Text} = file:read_file(Path),
+    load(Path, Text),
+    ?assertEqual(Live, methods(Class, Side)),
+    string:replace(Text, Class, "CLASS", all).
+
+in_two_steps() ->
+    _ = accounted(fun beamtalk_workspace_flush:flush/0),
+    #{conflicts := []} = accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+    ok.
+
+%% An edit from before a rename in the same file has to be flushed first (ADR 0114);
+%% the flush says so and writes nothing.
+at_once() ->
+    case accounted(fun beamtalk_workspace_flush:flush_including_destructive/0) of
+        #{conflicts := []} ->
+            ok;
+        #{conflicts := [#{reason := Reason} | _], files := []} ->
+            ?assertEqual(<<"mixed_rename_method_and_pending_edit">>, Reason),
+            in_two_steps()
+    end.
+
+%% Flush, and check that every entry pending before is marked or named.
+accounted(Flush) ->
+    Before = pending_seqs(),
+    {ok, #{skipped := Skipped, conflicts := Conflicts} = Summary} = Flush(),
+    Named =
+        [Seq || #{seq := Seq} <- Skipped] ++
+            lists:append([Seqs || #{seqs := Seqs} <- Conflicts]),
+    StillPending = pending_seqs(),
+    ?assertEqual([], (Before -- StillPending) -- (Before -- Named)),
+    case Conflicts of
+        [] ->
+            Shadowed = [
+                Seq
+             || {Seq, Key} <- pending_keys(),
+                lists:any(fun({S, K}) -> K =:= Key andalso S > Seq end, pending_keys())
+            ],
+            ?assertEqual([], (StillPending -- Named) -- Shadowed);
+        _ ->
+            %% A conflict stops the whole flush.
+            ?assertEqual(Before, StillPending)
+    end,
+    Summary.
+
+pending_seqs() ->
+    [Seq || {Seq, _} <- pending_keys()].
+
+pending_keys() ->
+    [
+        {beamtalk_workspace_changelog:entry_seq(E), beamtalk_workspace_changelog:shadow_key(E)}
+     || E <- beamtalk_workspace_changelog:active_entries()
+    ].
+
+%%====================================================================
+%% Single cases, with their exact bytes
+%%====================================================================
+
+patch_waits_for_the_rename(Ctx) ->
+    [
+        {atom_to_list(Side), fun() ->
+            {Class, Path} = start(Ctx, Side),
+            step(Class, Side, {rename, aa, bbb}, 0),
+            step(Class, Side, {save, bbb}, 5),
+            #{skipped := Skipped, flushed := 0} = accounted(fun beamtalk_workspace_flush:flush/0),
+            ?assertEqual({ok, start_text(Class, Side)}, file:read_file(Path)),
+            ?assertMatch(
+                [
+                    #{reason := <<"destructive">>},
+                    #{reason := <<"made after the rename of aa to bbb", _/binary>>}
+                ],
+                Skipped
+            ),
+            #{flushed := 2} = accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+            ?assertEqual(
+                {ok, text(Class, Side, [{"bbb", "5"}, {"sum", caller(Side, "bbb")}])},
+                file:read_file(Path)
+            )
+        end}
+     || Side <- [instance, class]
+    ].
+
+new_method_under_the_old_name(Ctx) ->
+    [
+        {atom_to_list(Side), fun() ->
+            {Class, Path} = start(Ctx, Side),
+            step(Class, Side, {rename, aa, bbb}, 0),
+            step(Class, Side, {save, aa}, 5),
+            #{flushed := 0} = accounted(fun beamtalk_workspace_flush:flush/0),
+            ?assertEqual({ok, start_text(Class, Side)}, file:read_file(Path)),
+            #{flushed := 2} = accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+            ?assertEqual(
+                {ok, text(Class, Side, [{"bbb", "1"}, {"sum", caller(Side, "bbb")}, {"aa", "5"}])},
+                file:read_file(Path)
+            )
+        end}
+     || Side <- [instance, class]
+    ].
+
+%% The rename rewrote the send in `sum`, so a patch of `sum` waits as well.
+patched_sender_waits(Ctx) ->
+    {"sender", fun() ->
+        {Class, Path} = start(Ctx, instance),
+        step(Class, instance, {rename, aa, bbb}, 0),
+        save(Class, instance, "sum", "self bbb + 7"),
+        #{flushed := 0} = accounted(fun beamtalk_workspace_flush:flush/0),
+        #{flushed := 2} = accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+        ?assertEqual(
+            {ok, text(Class, instance, [{"bbb", "1"}, {"sum", "self bbb + 7"}])},
+            file:read_file(Path)
+        )
+    end}.
+
+other_method_does_not_wait(Ctx) ->
+    {"other method", fun() ->
+        {Class, Path} = start(Ctx, instance),
+        step(Class, instance, {rename, aa, bbb}, 0),
+        save(Class, instance, "other", "9"),
+        #{flushed := 1} = accounted(fun beamtalk_workspace_flush:flush/0),
+        ?assertEqual(
+            {ok, text(Class, instance, [{"aa", "1"}, {"sum", "self aa + 1"}, {"other", "9"}])},
+            file:read_file(Path)
+        )
+    end}.
+
+%% Writing another method first moves the sites of the pending rename.
+rename_after_the_file_shifted(Ctx) ->
+    {"shifted", fun() ->
+        #{project := Project, unique := U} = Ctx,
+        Class = "Shifted" ++ U,
+        Path = filename:join(Project, Class ++ ".bt"),
+        load(Path, text(Class, instance, [{"first", "0"}, {"aa", "1"}, {"sum", "self aa + 1"}])),
+        step(Class, instance, {rename, aa, bbb}, 0),
+        save(Class, instance, "first", "1000"),
+        #{flushed := 1} = accounted(fun beamtalk_workspace_flush:flush/0),
+        #{flushed := 1, conflicts := []} =
+            accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+        ?assertEqual(
+            {ok, text(Class, instance, [{"first", "1000"}, {"bbb", "1"}, {"sum", "self bbb + 1"}])},
+            file:read_file(Path)
+        )
+    end}.
+
+%%====================================================================
+%% Undo
+%%====================================================================
+
+undo_goes_back_through_the_rename(Ctx) ->
+    [
+        {atom_to_list(Side), fun() ->
+            {Class, Path} = start(Ctx, Side),
+            Before = methods(Class, Side),
+            step(Class, Side, {rename, aa, bbb}, 0),
+            Renamed = methods(Class, Side),
+            step(Class, Side, {save, bbb}, 5),
+            undo(Class, bbb, Side),
+            ?assertEqual(Renamed, methods(Class, Side)),
+            undo(Class, bbb, Side),
+            ?assertEqual(Before, methods(Class, Side)),
+            ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+            _ = accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+            ?assertEqual({ok, start_text(Class, Side)}, file:read_file(Path))
+        end}
+     || Side <- [instance, class]
+    ].
+
+%% The new `aa` has its place only next to the renamed method.
+undo_of_the_rename_is_refused(Ctx) ->
+    {"refused", fun() ->
+        {Class, _Path} = start(Ctx, instance),
+        step(Class, instance, {rename, aa, bbb}, 0),
+        step(Class, instance, {save, aa}, 5),
+        Live = methods(Class, instance),
+        Pending = pending_seqs(),
+        ?assertMatch({error, #beamtalk_error{}}, revert(Class, bbb, instance)),
+        ?assertEqual(Live, methods(Class, instance)),
+        ?assertEqual(Pending, pending_seqs()),
+        undo(Class, aa, instance),
+        undo(Class, bbb, instance),
+        ?assertEqual([], beamtalk_workspace_changelog:active_entries())
+    end}.
+
+%%====================================================================
+%% Older versions, and flushes that stopped halfway
+%%====================================================================
+
+%% `flushKinds:` asks for patches; the patch of `aa` was replaced by its removal.
+older_version_is_not_written(Ctx) ->
+    {"older version", fun() ->
+        {Class, Path} = start(Ctx, instance),
+        step(Class, instance, {save, aa}, 5),
+        step(Class, instance, {remove, aa}, 0),
+        {ok, #{flushed := 0}} = beamtalk_workspace_flush:flush_kinds([instance]),
+        ?assertEqual({ok, start_text(Class, instance)}, file:read_file(Path)),
+        #{flushed := 1} = accounted(fun beamtalk_workspace_flush:flush/0),
+        Without = binary:replace(start_text(Class, instance), <<"  aa => 1\n">>, <<>>),
+        ?assertEqual({ok, Without}, file:read_file(Path))
+    end}.
+
+%% The file already holds the rename, as after a flush that failed on another file.
+%% The new name starts with the old one: it must not be written twice.
+retry_of_a_written_rename(Ctx) ->
+    {"retry", fun() ->
+        {Class, Path} = start(Ctx, instance),
+        step(Class, instance, {rename, aa, aaa}, 0),
+        Renamed = text(Class, instance, [{"aaa", "1"}, {"sum", "self aaa + 1"}]),
+        ok = file:write_file(Path, Renamed),
+        #{flushed := 1, conflicts := []} =
+            accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+        ?assertEqual({ok, Renamed}, file:read_file(Path))
+    end}.
+
+%%====================================================================
+%% Helpers
+%%====================================================================
+
+start(#{project := Project, unique := U}, Side) ->
+    Class = "Renamed" ++ U ++ atom_to_list(Side),
+    Path = filename:join(Project, Class ++ ".bt"),
+    load(Path, start_text(Class, Side)),
+    {Class, Path}.
+
+start_text(Class, Side) ->
+    text(Class, Side, [{"aa", "1"}, {"sum", caller(Side, "aa")}]).
+
+caller(_Side, Selector) ->
+    "self " ++ Selector ++ " + 1".
+
+text(Class, Side, Methods) ->
+    iolist_to_binary([
+        ["Value subclass: ", Class, "\n"],
+        [["\n  ", side_prefix(Side), Selector, " => ", Body, "\n"] || {Selector, Body} <- Methods]
+    ]).
+
+side_prefix(class) -> "class ";
+side_prefix(instance) -> "".
+
+step(Class, Side, {save, Selector}, Value) ->
+    save(Class, Side, atom_to_list(Selector), integer_to_list(Value));
+step(Class, Side, {remove, Selector}, _Value) ->
+    eval([receiver(Class, Side), " removeSelector: #", atom_to_list(Selector)]);
+step(Class, Side, {rename, Old, New}, _Value) ->
+    eval([
+        receiver(Class, Side),
+        [" renameSelector: #", atom_to_list(Old), " to: #", atom_to_list(New)]
+    ]).
+
+save(Class, Side, Selector, Body) ->
+    eval([receiver(Class, Side), " >> ", Selector, " => ", Body]).
+
+undo(Class, Selector, Side) ->
+    {ok, _} = revert(Class, Selector, Side).
+
+revert(Class, Selector, Side) ->
+    beamtalk_workspace_revert:revert_method(
+        list_to_binary(Class), atom_to_binary(Selector), atom_to_binary(Side)
+    ).
+
+receiver(Class, instance) -> Class;
+receiver(Class, class) -> Class ++ " class".
+
+eval(Expression) ->
+    {ok, Value, _, _, _} = beamtalk_repl_eval:do_eval(
+        lists:flatten(Expression), beamtalk_repl_state:new()
+    ),
+    Value.
+
+load(Path, Source) ->
+    ok = file:write_file(Path, Source),
+    {ok, _, _} = beamtalk_repl_loader:handle_load(
+        Path, beamtalk_repl_state:new(), beamtalk_repl_compiler:build_class_indexes()
+    ),
+    ok.
+
+%% The class's own methods on `Side` with their answers. `sum` has no answer while
+%% the method it calls is removed.
+methods(Class, Side) ->
+    Pid = beamtalk_runtime_api:whereis_class(list_to_atom(Class)),
+    {Receiver, Selectors} =
+        case Side of
+            instance -> {" new ", beamtalk_runtime_api:local_instance_methods(Pid)};
+            class -> {" ", beamtalk_runtime_api:local_class_methods(Pid)}
+        end,
+    lists:sort([
+        {Selector, answer([Class, Receiver, atom_to_list(Selector)])}
+     || Selector <- Selectors
+    ]).
+
+answer(Expression) ->
+    case beamtalk_repl_eval:do_eval(lists:flatten(Expression), beamtalk_repl_state:new()) of
+        {ok, Value, _, _, _} -> Value;
+        Failed -> element(1, Failed)
+    end.

@@ -22,7 +22,8 @@ already-applied detection. Moved verbatim out of `beamtalk_workspace_flush`
     apply_site_units/2,
     apply_splices/2,
     multi_site_entry_fully_committed/3,
-    prepare_splice/2
+    prepare_splice/2,
+    span_conflict/4
 ]).
 
 %% Apply every `{Site, OwnerEntry}` unit's splice to `Body`, rightmost-span-
@@ -81,11 +82,16 @@ resolve_site_unit(Body, {Site, OwnerEntry}) ->
     end.
 
 resolve_site_unit_2(Body, File, Start, End, PrevText, NewText, OwnerEntry) ->
+    HasNew = beamtalk_workspace_span:matches_at(Body, Start, NewText),
     case beamtalk_workspace_span:check_span(Body, {Start, End}, PrevText) of
+        ok when HasNew, byte_size(NewText) > byte_size(PrevText) ->
+            %% `size` -> `sizes`, already written: the new name starts with the old
+            %% one, and rewriting it again would give `sizess` (BT-6910).
+            {ok, Body};
         ok ->
             {ok, beamtalk_workspace_span:splice(Body, {Start, End}, NewText)};
         {conflict, external_edit = Reason} ->
-            case beamtalk_workspace_span:matches_at(Body, Start, NewText) of
+            case HasNew of
                 true ->
                     {ok, Body};
                 false ->
@@ -245,7 +251,7 @@ prepare_splice(File, Entries) ->
     AbsPath = beamtalk_native_text:to_native(File),
     case file:read_file(AbsPath) of
         {ok, Disk} ->
-            case apply_splices(Disk, Entries) of
+            case apply_edits(File, Disk, Entries) of
                 {ok, NewBody} ->
                     case beamtalk_workspace_flush_support:stage(File, Disk, NewBody, Entries) of
                         {ok, Tmp} ->
@@ -265,6 +271,20 @@ prepare_splice(File, Entries) ->
             end;
         {error, Reason} ->
             {conflict, unreadable_file_conflict(File, Entries, Reason)}
+    end.
+
+%% An edit made after a rename was recorded against the file as that rename left it,
+%% with the other edits pending then. Its offset can be off once the rename alone is
+%% written, so it is placed by name (BT-6910).
+-spec apply_edits(binary(), binary(), [term()]) ->
+    {ok, binary()} | {conflict, map()} | {error, #beamtalk_error{}}.
+apply_edits(File, Disk, Entries) ->
+    {AfterRename, Others} = lists:partition(
+        fun(E) -> beamtalk_workspace_changelog:entry_after_rename(E) =/= undefined end, Entries
+    ),
+    case apply_splices(Disk, Others) of
+        {ok, Body} -> beamtalk_workspace_renamed_text:apply_entries(File, Body, AfterRename);
+        Other -> Other
     end.
 
 %% No file to splice into. When its class is new and was left out of this flush

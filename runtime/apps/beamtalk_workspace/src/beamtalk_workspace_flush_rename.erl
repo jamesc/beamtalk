@@ -21,7 +21,8 @@ engine in `beamtalk_workspace_flush_sites`.
 -export([
     check_no_rename_file_collisions/2,
     check_no_rename_method_file_collisions/3,
-    phase_a_rename_methods/1,
+    phase_a_rename_methods/2,
+    split_edits_after_renames/2,
     phase_a_renames/1,
     rename_entry_all_files/1,
     rename_expected_files_map/1,
@@ -710,41 +711,36 @@ entry's own top-level fields.
 -spec prepare_rename_site_group(binary(), [{beamtalk_workspace_changelog:site(), term()}]) ->
     {ok, #prepared{}} | {conflict, map()} | {error, #beamtalk_error{}}.
 prepare_rename_site_group(File, Units) ->
+    OwnerEntries = lists:usort(
+        fun(A, B) ->
+            beamtalk_workspace_changelog:entry_seq(A) =<
+                beamtalk_workspace_changelog:entry_seq(B)
+        end,
+        [E || {_S, E} <- Units]
+    ),
+    prepare_rewritten_file(File, OwnerEntries, fun(Disk) ->
+        beamtalk_workspace_flush_sites:apply_site_units(Disk, Units)
+    end).
+
+%% Stage `File` with the text `Apply` makes of it, for `Entries`.
+-spec prepare_rewritten_file(binary(), [term()], fun(
+    (binary()) -> {ok, binary()} | {conflict, map()} | {error, #beamtalk_error{}}
+)) ->
+    {ok, #prepared{}} | {conflict, map()} | {error, #beamtalk_error{}}.
+prepare_rewritten_file(File, Entries, Apply) ->
     case file:read_file(beamtalk_native_text:to_native(File)) of
         {ok, Disk} ->
-            case beamtalk_workspace_flush_sites:apply_site_units(Disk, Units) of
-                {ok, NewBody} ->
-                    OwnerEntries = lists:usort(
-                        fun(A, B) ->
-                            beamtalk_workspace_changelog:entry_seq(A) =<
-                                beamtalk_workspace_changelog:entry_seq(B)
-                        end,
-                        [E || {_S, E} <- Units]
-                    ),
-                    case
-                        beamtalk_workspace_flush_support:stage(File, Disk, NewBody, OwnerEntries)
-                    of
-                        {ok, Tmp} ->
-                            {ok, #prepared{
-                                file = File,
-                                tmp = Tmp,
-                                entries = OwnerEntries,
-                                pre_existing = true
-                            }};
-                        NotStaged ->
-                            NotStaged
-                    end;
-                {conflict, _} = C ->
-                    C;
-                {error, _} = Err ->
-                    Err
+            maybe
+                {ok, NewBody} ?= Apply(Disk),
+                {ok, Tmp} ?= beamtalk_workspace_flush_support:stage(File, Disk, NewBody, Entries),
+                {ok, #prepared{file = File, tmp = Tmp, entries = Entries, pre_existing = true}}
             end;
         {error, Reason} ->
             {conflict,
                 beamtalk_workspace_flush_support:conflict_map(
                     File,
                     <<"source_file_unreadable">>,
-                    [E || {_S, E} <- Units],
+                    Entries,
                     iolist_to_binary([
                         <<"Could not read source file: ">>, atom_to_binary(Reason, utf8)
                     ])
@@ -868,40 +864,120 @@ rename_method_expected_files_map(RenameMethodEntries) ->
     ).
 
 -doc """
-Phase A for every pending `'rename-method'` entry in this flush (ADR 0114):
-build the union of every entry's CONFIRMED `sites` (never
-`candidate_sites`) as `{Site, OwnerEntry}` units — sites from different
-entries that land in the same file merge, via `group_units_by_file/1`,
-exactly the way class rename's own OTHER-site references already merge
-across entries — then stage each file group with the same generic
-`prepare_rename_site_group/2` class rename's reference-site splices use.
-A `'rename-method'` entry has no file-move component (renaming a selector
-never changes which file a method's class lives in), so every one of its
-sites, including the definition site, is an ordinary in-place splice; abort-
-with-cleanup on the first conflict or hard error exactly like
-`phase_a_loop/3`/`phase_a_renames_loop/3` do for their own groups.
+Split the ordinary entries of a flush by the method renames they were made after
+(BT-6910). Returns
+
+  - the edits that no pending rename holds back,
+  - the edits to write together with the renames in `RenameMethodEntries`,
+  - the edits that have to wait, each with the reason: a rename they were made
+    after is still pending and not part of this flush.
 """.
--spec phase_a_rename_methods([term()]) ->
-    {ok, [#prepared{}]} | {error, #beamtalk_error{}} | {conflict, [map()]}.
-phase_a_rename_methods([]) ->
-    {ok, []};
-phase_a_rename_methods(RenameMethodEntries) ->
-    Units = lists:flatmap(
-        fun(Entry) ->
-            [{Site, Entry} || Site <- entry_confirmed_sites(Entry), Site =/= undefined]
+-spec split_edits_after_renames([term()], [term()]) -> {[term()], [term()], [{term(), binary()}]}.
+split_edits_after_renames(Entries, RenameMethodEntries) ->
+    Pending =
+        beamtalk_workspace_changelog:flushable_pending() ++
+            beamtalk_workspace_changelog:unflushable_pending(),
+    Now = [beamtalk_workspace_changelog:entry_seq(R) || R <- RenameMethodEntries],
+    {Ordinary, WithRenames, Waiting} = lists:foldl(
+        fun(E, {Ord, With, Wait}) ->
+            Renames = renames_before(E, Pending),
+            NotNow = [
+                R
+             || R <- Renames, not lists:member(beamtalk_workspace_changelog:entry_seq(R), Now)
+            ],
+            case {Renames, NotNow} of
+                {[], []} -> {[E | Ord], With, Wait};
+                {_, []} -> {Ord, [E | With], Wait};
+                {_, [R | _]} -> {Ord, With, [{E, waiting_reason(R)} | Wait]}
+            end
         end,
-        RenameMethodEntries
+        {[], [], []},
+        Entries
     ),
-    Groups = group_units_by_file(Units),
-    phase_a_rename_methods_loop(Groups, [], []).
+    {lists:reverse(Ordinary), lists:reverse(WithRenames), lists:reverse(Waiting)}.
+
+%% The pending renames in the edit's file that were there when it was made.
+-spec renames_before(term(), [term()]) -> [term()].
+renames_before(Edit, Pending) ->
+    case beamtalk_workspace_changelog:entry_after_rename(Edit) of
+        undefined ->
+            [];
+        Newest ->
+            File = beamtalk_workspace_changelog:entry_source_file(Edit),
+            [
+                R
+             || R <- beamtalk_workspace_renamed_text:renames_in(File, Pending),
+                beamtalk_workspace_changelog:entry_seq(R) =< Newest
+            ]
+    end.
+
+-spec waiting_reason(term()) -> binary().
+waiting_reason(Rename) ->
+    Names = [
+        <<"made after the rename of ">>,
+        display_selector(beamtalk_workspace_changelog:entry_old_selector(Rename)),
+        <<" to ">>,
+        display_selector(beamtalk_workspace_changelog:entry_selector(Rename))
+    ],
+    iolist_to_binary(
+        case beamtalk_workspace_changelog:entry_not_flushable_reason(Rename) of
+            undefined ->
+                [
+                    Names,
+                    <<
+                        ", which is not written yet; `Workspace flushIncludingDestructive` "
+                        "writes both"
+                    >>
+                ];
+            Why ->
+                [Names, <<", which cannot be written (">>, Why, <<")">>]
+        end
+    ).
+
+-doc """
+Phase A for every pending `'rename-method'` entry in this flush (ADR 0114), with
+`Edits`, the method edits made after them (BT-6910).
+
+Each file gets the renames' CONFIRMED `sites` (never `candidate_sites`) and the
+edits in the order they were made (`beamtalk_workspace_renamed_text:
+apply_entries/3`): a second rename and an edit both apply to what the first rename
+left. A `'rename-method'` entry has no file-move component, so every file is an
+ordinary in-place write; abort-with-cleanup on the first conflict or hard error
+exactly like `phase_a_loop/3`/`phase_a_renames_loop/3` do for their own groups.
+
+Files with edits come last. When writing stops halfway, the files written so far
+then hold only renamed text, which the next flush recognises as done.
+""".
+-spec phase_a_rename_methods([term()], [term()]) ->
+    {ok, [#prepared{}]} | {error, #beamtalk_error{}} | {conflict, [map()]}.
+phase_a_rename_methods(RenameMethodEntries, Edits) ->
+    Groups = [
+        {[E || E <- Edits, beamtalk_workspace_changelog:entry_source_file(E) =:= File], File}
+     || File <- lists:usort(
+            lists:flatmap(fun rename_method_entry_all_files/1, RenameMethodEntries)
+        )
+    ],
+    {NoEdits, WithEdits} = lists:partition(fun({FileEdits, _}) -> FileEdits =:= [] end, Groups),
+    phase_a_rename_methods_loop(
+        [
+            {File, beamtalk_workspace_renamed_text:renames_in(File, RenameMethodEntries), FileEdits}
+         || {FileEdits, File} <- NoEdits ++ WithEdits
+        ],
+        [],
+        []
+    ).
 
 phase_a_rename_methods_loop([], Prepared, []) ->
     {ok, lists:reverse(Prepared)};
 phase_a_rename_methods_loop([], Prepared, Conflicts) ->
     beamtalk_workspace_flush_support:cleanup_tmps(Prepared),
     {conflict, lists:reverse(Conflicts)};
-phase_a_rename_methods_loop([{File, Units} | Rest], Prepared, Conflicts) ->
-    case prepare_rename_site_group(File, Units) of
+phase_a_rename_methods_loop([{File, Renames, Edits} | Rest], Prepared, Conflicts) ->
+    Entries = Renames ++ Edits,
+    Apply = fun(Disk) ->
+        beamtalk_workspace_renamed_text:apply_entries(File, Disk, Entries)
+    end,
+    case prepare_rewritten_file(File, Entries, Apply) of
         {ok, Rec} ->
             phase_a_rename_methods_loop(Rest, [Rec | Prepared], Conflicts);
         {conflict, C} ->

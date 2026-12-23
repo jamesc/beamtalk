@@ -3292,9 +3292,8 @@ rename_method_mixed_with_rename_class_is_conflict(#{proj_dir := ProjDir}) ->
 %% Two DIFFERENT `'rename-method'` entries whose confirmed sites both land in
 %% the same file are NOT a collision (unlike `'rename-class'`, which guards
 %% rename-vs-rename because a move can race another move's own unlink) — they
-%% simply merge into one splice via `group_units_by_file/1`, exactly like
-%% multiple ordinary patches against one file already merge via
-%% `group_by_file/1`. Verifies the moduledoc's own claim to this effect.
+%% are applied one after the other (BT-6910). The second rename's span is taken
+%% from the text the first one left, as `renameSelector:to:` records it.
 rename_method_two_entries_merge_in_same_file(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
     Source = <<
@@ -3307,7 +3306,8 @@ rename_method_two_entries_merge_in_same_file(#{proj_dir := ProjDir}) ->
     IncSite = rename_site(
         list_to_binary(File), IncStart, IncEnd, <<"incrementBy">>, <<"increment">>
     ),
-    {DecStart, DecEnd, _} = locate(Source, <<"decrement">>),
+    AfterFirst = binary:replace(Source, <<"increment">>, <<"incrementBy">>),
+    {DecStart, DecEnd, _} = locate(AfterFirst, <<"decrement">>),
     DecSite = rename_site(
         list_to_binary(File), DecStart, DecEnd, <<"decrementBy">>, <<"decrement">>
     ),

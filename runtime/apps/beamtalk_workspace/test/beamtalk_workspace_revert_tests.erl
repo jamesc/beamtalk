@@ -394,8 +394,8 @@ revert_added_method_keeps_other_pending_entries(#{tmp := Tmp, unique := U}) ->
         ?_assertEqual(nomatch, binary:match(Disk, <<"base => 1">>))
     ].
 
-%% A pending rename to the undone selector has the same target, but it records
-%% rewrites at other sites too, so undoing a patch must not drop it.
+%% Undoing a patch made after a pending rename gives the renamed method back
+%% (BT-6910); the rename itself stays pending.
 revert_patch_of_a_renamed_selector_keeps_the_rename_entry(#{tmp := Tmp, unique := U}) ->
     with_edit_servers(fun() ->
         ClassName = list_to_binary("RevRetRename" ++ U),
@@ -411,6 +411,9 @@ revert_patch_of_a_renamed_selector_keeps_the_rename_entry(#{tmp := Tmp, unique :
         RevertResult = beamtalk_workspace_interface_primitives:revert_method(
             ClassName, <<"renamedGreet">>, instance
         ),
+        LiveSource = unicode:characters_to_binary(
+            beamtalk_workspace_meta:get_class_source(ClassName)
+        ),
         KindsAfter = [
             beamtalk_workspace_changelog:entry_kind(E)
          || E <- active_entries_for(ClassName)
@@ -418,7 +421,9 @@ revert_patch_of_a_renamed_selector_keeps_the_rename_entry(#{tmp := Tmp, unique :
         [
             ?_assertEqual([instance, 'rename-method'], lists:sort(KindsBefore)),
             ?_assertMatch({ok, _}, RevertResult),
-            ?_assertEqual(['rename-method'], KindsAfter)
+            ?_assert(lists:member('rename-method', KindsAfter)),
+            ?_assertMatch({_, _}, binary:match(LiveSource, <<"renamedGreet => 2">>)),
+            ?_assertEqual(nomatch, binary:match(LiveSource, <<"^ 3">>))
         ]
     end).
 
