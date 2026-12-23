@@ -421,10 +421,8 @@ fn escript_build_warns_about_priv_data_files_bt_6911() {
         .assert()
         .success()
         .stderr(contains("warning: these packages have files in priv/"))
-        .stderr(contains("  certs:\n"))
-        .stderr(contains("cacerts.pem"))
-        .stderr(contains("  app:\n"))
-        .stderr(contains("own.txt"));
+        .stderr(contains("  certs:\n    priv/cacerts.pem\n"))
+        .stderr(contains("  app:\n    priv/own.txt\n"));
     assert_prints(&run_escript(&app, &[]), "3\n");
 }
 
