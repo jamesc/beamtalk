@@ -66,7 +66,8 @@ Mutating ops invoke system `git` so signing/credentials/config apply:
 Only `git_commit/1` runs the repository's hooks. Every other command runs
 without them, without a file system monitor program and without external diff
 or text conversion programs, so that looking at a project or discarding a
-change starts no program that the project names.
+change starts no program that the project names. The exception are the clean and
+smudge filters in Git's own configuration, which Git LFS needs.
 
 Every function returns `{ok, Term} | {error, #beamtalk_error{}}`. A missing
 project path, a directory that is not a git repository, or `git` absent from

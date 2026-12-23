@@ -2409,7 +2409,7 @@ defmodule BtAttach.Workspace do
   # Keys are mapped by name from a fixed list, so remote text never makes an atom.
   @entry_keys Map.new(
                 ~w(seq className selector kind side intent flushable authorKind sourceFile
-                   orphan priorEpoch flushed active shadowed clean diff oldClass oldSelector),
+                   orphan priorEpoch flushed active shadowed clean diff oldClass oldSelector files),
                 &{&1, String.to_atom(&1)}
               )
 
@@ -2858,7 +2858,8 @@ defmodule BtAttach.Workspace do
       flushed: Map.get(entry, :flushed, false) == true,
       author_kind: to_string(Map.get(entry, :authorKind, "")),
       diff: present_diff(Map.get(entry, :diff)),
-      source_file: Map.get(entry, :sourceFile),
+      # Every file the change still has to be written to (`PendingFile`).
+      files: Map.get(entry, :files) || [],
       # `Workspace moveClass:to:` is logged as a rename that keeps the name.
       moved: moved?(entry),
       # ADR 0112 (BT-3187): "instance"/"class", or nil for a sideless

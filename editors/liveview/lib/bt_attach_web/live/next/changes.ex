@@ -81,7 +81,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
       confirm: Map.get(@confirmed, shown),
       undo: Workspace.revert_selector(row),
       kind: row.kind,
-      source_file: Map.get(row, :source_file),
+      files: Map.get(row, :files, []),
       undoes: undoes(shown, lines),
       side: Map.get(row, :side),
       savable: row.flushable,

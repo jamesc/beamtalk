@@ -1539,7 +1539,13 @@ defmodule BtAttachWeb.NextLiveTest do
       git_file("src/counter.bt", :unmodified, :modified)
       view = open(conn, "/next/changes")
 
-      for {text, version} <- [{"@@ -1 +1 @@\n+one\n", nil}, {"Binary files differ\n", "v1"}] do
+      mode = "old mode 100644\nnew mode 100755\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n+one\n"
+
+      for {text, version} <- [
+            {"@@ -1 +1 @@\n+one\n", nil},
+            {"Binary files differ\n", "v1"},
+            {mode, "v1"}
+          ] do
         Stub.set_git_diff({:ok, %{staged: "", worktree: text, version: version}})
         view |> element("button", "Discard… what changed in") |> render_click()
         assert has_element?(view, ".trouble", "Discard it with Git")
@@ -1551,9 +1557,21 @@ defmodule BtAttachWeb.NextLiveTest do
       git_file("src/gone.bt", :unmodified, :modified)
       # The class is removed, so only the change knows its file.
       removed = [class: "Gone", selector: "(class)", kind: "remove-class", diff: nil]
-      Stub.seed_change_row(row(removed ++ [source_file: "/work/bank/src/gone.bt"]))
+      Stub.seed_change_row(row(removed ++ [files: ["/work/bank/src/gone.bt"]]))
       view = open(conn, "/next/changes")
       view |> element("button", "Discard") |> render_click()
+
+      assert has_element?(view, ".trouble", "Save or undo them first")
+      refute has_element?(view, ".ask")
+    end
+
+    test "a file that a rename of another class rewrote is not discarded", %{conn: conn} do
+      git_file("src/bank.bt", :unmodified, :modified)
+      renamed = [class: "Tally", selector: "(class)", kind: "rename-class", diff: nil]
+      files = ["/work/bank/src/tally.bt", "/work/bank/src/bank.bt"]
+      Stub.seed_change_row(row(renamed ++ [files: files]))
+      view = open(conn, "/next/changes")
+      view |> element("button", "Discard… what changed in") |> render_click()
 
       assert has_element?(view, ".trouble", "Save or undo them first")
       refute has_element?(view, ".ask")
