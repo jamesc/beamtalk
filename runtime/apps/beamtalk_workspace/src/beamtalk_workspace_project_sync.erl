@@ -207,7 +207,7 @@ do_sync_project(AbsPath, IncludeTests, Force0, SessionPid, PackageName) ->
     %% rather than activating stale dep `.beam`, which would re-open the
     %% beamtalk-http mojibake/stale-doc failure mode.
     maybe
-        {ok, Dependencies} ?= beamtalk_workspace_dependency_sync:build_if_changed(AbsPath),
+        {ok, State} ?= beamtalk_workspace_dependency_sync:build_if_changed(AbsPath),
         [] ?= beamtalk_workspace_build_provenance:collect_stale_dep_provenance(AbsPath),
         ProvenanceStale = beamtalk_workspace_build_provenance:project_provenance_stale(AbsPath),
         %% One wait for processes in old code, whatever this load loads (BT-6801).
@@ -216,7 +216,7 @@ do_sync_project(AbsPath, IncludeTests, Force0, SessionPid, PackageName) ->
             maybe
                 {ok, Loaded} ?=
                     beamtalk_workspace_dependency_sync:load_changed(
-                        AbsPath, Dependencies, LoadWait
+                        AbsPath, State, LoadWait
                     ),
                 do_sync_project_clean(
                     AbsPath,

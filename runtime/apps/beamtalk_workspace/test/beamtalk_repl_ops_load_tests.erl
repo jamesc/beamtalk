@@ -2734,7 +2734,7 @@ provenance_stale_dep_fails_attach_test() ->
     %% The sources did not change, so no build replaces the stale artifacts.
     meck:new(beamtalk_compiler, [passthrough]),
     meck:expect(beamtalk_compiler, dependency_state, fun(_) ->
-        {ok, #{current => true, dependencies => []}}
+        {ok, #{current => true, dependencies => [], packages => []}}
     end),
     try
         write_temp_file(Dir, "beamtalk.toml", <<"[package]\nname = \"depfail\"\n">>),
@@ -3252,7 +3252,7 @@ sync_project_fails_attach_with_multiple_stale_deps_test() ->
     %% The sources did not change, so no build replaces the stale artifacts.
     meck:new(beamtalk_compiler, [passthrough]),
     meck:expect(beamtalk_compiler, dependency_state, fun(_) ->
-        {ok, #{current => true, dependencies => []}}
+        {ok, #{current => true, dependencies => [], packages => []}}
     end),
     try
         write_temp_file(Dir, "beamtalk.toml", <<"[package]\nname = \"multidepfail\"\n">>),
