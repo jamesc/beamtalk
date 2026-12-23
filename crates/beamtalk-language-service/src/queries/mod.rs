@@ -16,6 +16,7 @@
 //! - [`implementors_provider`] - Find every class that defines a given selector
 //! - [`references_provider`] - Find all references to a symbol across files
 //! - [`return_value_fix_provider`] - The ADR 0133 "return the value instead" quick-fix
+//! - [`semantic_tokens_provider`] - Say what each name refers to, for highlighting
 //! - [`signature_help_provider`] - Show parameter info for keyword messages
 //!
 //! **DDD Context:** Language Service
@@ -47,6 +48,7 @@ pub mod implementors_provider;
 pub mod references_provider;
 pub mod return_value_fix_provider;
 pub mod selector_rename_query;
+pub mod semantic_tokens_provider;
 pub(crate) mod shape_keys;
 pub mod signature_help_provider;
 pub(crate) mod signature_text;

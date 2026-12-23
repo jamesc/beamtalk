@@ -601,10 +601,10 @@ classAllFieldNames(Self) ->
     held_by_name(Self, fun all_named_field_names/1).
 
 %% `classAllFieldNamesByName/1` with the receiver's own level read by name: its row, then the
-%% walk from its superclass. The walk reads each level by pid, and a rename in flight has
-%% unregistered the old name while the row is still under it, so a walk from the receiver
-%% would find no class and answer `[]` for a live one (BT-6519). The row answers as before
-%% the rename.
+%% walk from its superclass. A walk ends without an error at a class that is gone, so a walk
+%% from the receiver would answer `[]` for a removed one. The read of its own row raises
+%% `class_not_found` instead, which `held_by_name/2` follows when the class was renamed
+%% (BT-6519).
 -spec all_named_field_names(atom()) -> [atom()].
 all_named_field_names(ClassName) ->
     Own = named_fields(ClassName),
@@ -2293,9 +2293,8 @@ all_named_selectors(Kind, ClassName) ->
             gone;
         {ok, Own} ->
             %% The receiver's own level is its row, read above by name; the walk starts at its
-            %% superclass. A walk from the receiver reads its level by pid, and a rename in
-            %% flight has unregistered the name while the row is still under it, so the walk
-            %% would find no class and answer `[]` for a live one (BT-6519).
+            %% superclass. A walk ends without an error at a class that is gone, so a walk from
+            %% the receiver would answer `[]` where this answers `gone` (BT-6519).
             OwnSet = ordsets:from_list(Own),
             Acc = walk_superclasses(
                 ClassName,

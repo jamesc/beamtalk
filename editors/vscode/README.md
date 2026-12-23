@@ -6,6 +6,7 @@ Language support for [Beamtalk](https://github.com/jamesc/beamtalk) — a Smallt
 
 ### Editor support
 - **Syntax highlighting** — TextMate grammar for `.bt` files
+- **Semantic highlighting** — The language server marks what each name refers to: class, protocol, type alias, type parameter, field, parameter or local. On by default for Beamtalk; turn it off with `"[beamtalk]": { "editor.semanticHighlighting.enabled": false }`
 - **Code completions** — Keywords, identifiers, and class hierarchy methods
 - **Hover information** — Type and symbol information on hover
 - **Go to definition** — Navigate to symbol definitions

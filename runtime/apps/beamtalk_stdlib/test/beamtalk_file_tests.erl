@@ -983,6 +983,46 @@ absolutePath_type_error_test() ->
     ?assertBtError(type_error, 'File', 'absolutePath:', beamtalk_file:absolutePath(42)).
 
 %%% ============================================================================
+%%% parentDirectory:, fileName: and extension: (BT-7005)
+%%% ============================================================================
+
+split_path_test_() ->
+    [
+        {
+            unicode:characters_to_list([atom_to_list(Family), " ", Path]),
+            ?_assertEqual(Parts, beamtalk_file:split_path(Path, Family))
+        }
+     || {Family, Path, Parts} <- [
+            {unix, <<"/a/b.txt">>, {<<"/">>, <<"a">>, <<"b.txt">>}},
+            {unix, <<"a//b//">>, {<<>>, <<"a">>, <<"b">>}},
+            {unix, <<"//a">>, {<<"/">>, <<>>, <<"a">>}},
+            {unix, <<"/">>, {<<"/">>, <<>>, <<>>}},
+            {unix, <<>>, {<<>>, <<>>, <<>>}},
+            %% A name like any other on Unix.
+            {unix, <<"C:\\a">>, {<<>>, <<>>, <<"C:\\a">>}},
+            {win32, <<"C:\\a\\b.txt">>, {<<"C:\\">>, <<"a">>, <<"b.txt">>}},
+            {win32, <<"C:/a\\b/c\\">>, {<<"C:/">>, <<"a\\b">>, <<"c">>}},
+            {win32, <<"C:\\">>, {<<"C:\\">>, <<>>, <<>>}},
+            {win32, <<"C:a">>, {<<"C:">>, <<>>, <<"a">>}},
+            {win32, <<"\\a">>, {<<"\\">>, <<>>, <<"a">>}},
+            {win32, <<"a\\b">>, {<<>>, <<"a">>, <<"b">>}},
+            {win32, <<"\\\\host\\share">>, {<<"\\\\host\\share">>, <<>>, <<>>}},
+            {win32, <<"\\\\host\\share\\a\\b">>, {<<"\\\\host\\share\\">>, <<"a">>, <<"b">>}}
+        ]
+    ].
+
+path_parts_type_error_test_() ->
+    [
+        ?_test(
+            ?assertBtError(
+                type_error, 'File', 'parentDirectory:', beamtalk_file:parentDirectory(42)
+            )
+        ),
+        ?_test(?assertBtError(type_error, 'File', 'fileName:', beamtalk_file:fileName(42))),
+        ?_test(?assertBtError(type_error, 'File', 'extension:', beamtalk_file:extension(42)))
+    ].
+
+%%% ============================================================================
 %%% lastModified:/1
 %%% ============================================================================
 

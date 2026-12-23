@@ -39,8 +39,8 @@ class_source_file(ClassName) ->
     case beamtalk_runtime_api:ensure_class(ClassName) of
         undefined ->
             null;
-        ClassPid ->
-            source_file_of(beamtalk_object_class:module_name_safe(ClassPid))
+        _Registered ->
+            source_file_of(beamtalk_object_class_read:named_module(ClassName))
     end.
 
 -doc """
@@ -56,9 +56,9 @@ source_origin_of(ClassName) ->
     case beamtalk_runtime_api:ensure_class(ClassName) of
         undefined ->
             <<"project">>;
-        ClassPid ->
+        _Registered ->
             ModName = beamtalk_repl_ops_browse_origin:origin_module(
-                ClassName, beamtalk_object_class:module_name_safe(ClassPid)
+                ClassName, beamtalk_object_class_read:named_module(ClassName)
             ),
             beamtalk_repl_ops_browse_origin:source_origin_of(ModName, source_file_of(ModName))
     end.

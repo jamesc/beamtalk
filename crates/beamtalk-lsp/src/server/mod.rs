@@ -37,10 +37,10 @@ use tower_lsp::lsp_types::{
     ExecuteCommandParams, FoldingRange, FoldingRangeParams, GotoDefinitionParams,
     GotoDefinitionResponse, Hover, HoverContents, HoverParams, InitializeParams, InitializeResult,
     InitializedParams, MarkupContent, MarkupKind, MessageType, ParameterInformation,
-    ParameterLabel, Range, ReferenceParams, SignatureHelp, SignatureHelpParams,
-    SignatureInformation, SymbolInformation, TextEdit, TypeHierarchyItem,
-    TypeHierarchyPrepareParams, TypeHierarchySubtypesParams, TypeHierarchySupertypesParams, Url,
-    WorkspaceEdit, WorkspaceSymbolParams,
+    ParameterLabel, Range, ReferenceParams, SemanticTokensParams, SemanticTokensResult,
+    SignatureHelp, SignatureHelpParams, SignatureInformation, SymbolInformation, TextEdit,
+    TypeHierarchyItem, TypeHierarchyPrepareParams, TypeHierarchySubtypesParams,
+    TypeHierarchySupertypesParams, Url, WorkspaceEdit, WorkspaceSymbolParams,
 };
 use tower_lsp::{Client, LanguageServer};
 
@@ -698,6 +698,16 @@ impl LanguageServer for Backend {
     async fn folding_range(&self, params: FoldingRangeParams) -> Result<Option<Vec<FoldingRange>>> {
         guard_request("folding_range", async move {
             self.handle_folding_range(params).await
+        })
+        .await
+    }
+
+    async fn semantic_tokens_full(
+        &self,
+        params: SemanticTokensParams,
+    ) -> Result<Option<SemanticTokensResult>> {
+        guard_request("semantic_tokens_full", async move {
+            self.handle_semantic_tokens_full(params).await
         })
         .await
     }
