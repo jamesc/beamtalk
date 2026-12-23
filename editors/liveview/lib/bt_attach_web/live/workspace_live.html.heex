@@ -739,7 +739,8 @@
                                `class-def` entry is revertable (the class gets
                                its earlier source back — BT-6905).
                                `Workspace.revert_selector/1` decides which rows
-                               have the button and what it sends.
+                               have the button and what it sends; of several
+                               changes of one method only the newest has it.
 
                                `phx-value-entry-side` (ADR 0112, BT-3187) carries
                                this *row's* side (`"instance"`/`"class"`, or `""`

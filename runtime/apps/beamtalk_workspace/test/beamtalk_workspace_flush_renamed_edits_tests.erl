@@ -1010,11 +1010,11 @@ undo_of_a_class_rename(Ctx) ->
             {New, _} = with_class_rename(Ctx, rename_first, instance, Edit),
             Live = methods(New, instance),
             Pending = pending_seqs(),
-            ?assertMatch({error, #beamtalk_error{}}, revert(New, 'new-class', undefined)),
+            ?assertMatch({error, #beamtalk_error{}}, revert(New, 'rename-class', undefined)),
             ?assertEqual(Live, methods(New, instance)),
             ?assertEqual(Pending, pending_seqs()),
             undo(New, bbb, instance),
-            undo(New, 'new-class', undefined),
+            undo(New, 'rename-class', undefined),
             "New" ++ Old = New,
             ?assertEqual([{aa, 1}, {sum, 2}], methods(Old, instance)),
             ?assertEqual([], beamtalk_workspace_changelog:active_entries())
@@ -1030,7 +1030,7 @@ removal_after_a_class_rename(Ctx) ->
         #{conflicts := [#{detail := Detail} | _], files := []} =
             accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
         ?assertMatch({_, _}, binary:match(Detail, <<"Undo the removal of the class">>)),
-        {ok, _} = revert(New, 'new-class', undefined),
+        {ok, _} = revert(New, 'remove-class', undefined),
         ?assertEqual([{aa, 5}, {sum, 6}], methods(New, instance)),
         #{conflicts := []} =
             accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
@@ -1199,7 +1199,7 @@ class_rename_after_one_file_failed(#{project := Project}) ->
                 end),
             ?assertEqual(Live, methods(New, instance)),
             {error, #beamtalk_error{message = {beamtalk_string, Refused}}} =
-                revert(New, 'new-class', undefined),
+                revert(New, 'rename-class', undefined),
             ?assertEqual(
                 Written =/= [], binary:match(Refused, <<"already written in">>) =/= nomatch
             ),
