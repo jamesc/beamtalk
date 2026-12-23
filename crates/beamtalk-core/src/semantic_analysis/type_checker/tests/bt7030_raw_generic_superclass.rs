@@ -1,0 +1,83 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+//! BT-7030: a class that extends a generic class without type arguments does
+//! not bind the superclass's parameters, neither by position nor by name.
+
+use super::common::*;
+
+const SOURCE: &str = "\
+typed Value subclass: Base(R)
+  item -> R => self subclassResponsibility
+  take: x :: R -> Integer => 1
+  each: b :: Block(R, Object) -> Integer => 1
+
+typed Base(R) subclass: Mid(R)
+
+typed Mid subclass: Raw(X)
+
+typed Mid subclass: SameName(R)
+
+typed Raw subclass: RawTwice(Y)
+
+typed Mid(X) subclass: Passed(X)
+
+typed Mid(Integer) subclass: Fixed(X)
+
+typed Raw(String) subclass: Below
+
+typed Fixed subclass: RawOverFixed(X)
+";
+
+/// The messages of a method `body` that sends to `x`, a `receiver`.
+fn messages(receiver: &str, body: &str) -> Vec<String> {
+    let source = format!(
+        "{SOURCE}\ntyped Object subclass: Probe\n  run: x :: {receiver} -> Object => {body}\n"
+    );
+    crate::semantic_analysis::analyse(&parse_ok(&source))
+        .diagnostics
+        .iter()
+        .map(|d| d.message.to_string())
+        .collect()
+}
+
+#[test]
+fn a_raw_superclass_leaves_its_parameters_unbound() {
+    for receiver in [
+        "Raw(String)",
+        "SameName(String)",
+        "RawTwice(String)",
+        "Below",
+    ] {
+        for body in [
+            "x take: 1",
+            "x take: \"a\"",
+            "x item abs",
+            "x item size",
+            "x each: [:e | e abs]",
+        ] {
+            let found = messages(receiver, body);
+            assert!(found.is_empty(), "{receiver}, {body}: {found:#?}");
+        }
+    }
+}
+
+#[test]
+fn passed_and_fixed_type_arguments_are_checked() {
+    // A level that fixes the parameter counts above a raw one too.
+    for (receiver, bad, good) in [
+        ("Passed(String)", "1", "\"a\""),
+        ("Fixed(String)", "\"a\"", "1"),
+        ("RawOverFixed(String)", "\"a\"", "1"),
+    ] {
+        let found = messages(receiver, &format!("x take: {bad}"));
+        assert!(
+            found.len() == 1 && found[0].contains("expects"),
+            "{receiver}: {found:#?}"
+        );
+        let found = messages(receiver, &format!("x take: {good}"));
+        assert!(found.is_empty(), "{receiver}: {found:#?}");
+    }
+    assert_eq!(messages("Passed(String)", "x item abs").len(), 1);
+    assert_eq!(messages("Fixed(String)", "x item size").len(), 1);
+}
