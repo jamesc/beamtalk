@@ -22,13 +22,14 @@ const FIXTURE: &str =
 
 /// `x <selector>`, with `[1]` for every argument.
 fn send_of(selector: &str) -> String {
-    if selector.contains(':') {
+    if !selector.starts_with(|c: char| c.is_alphabetic()) {
+        // Binary, `=:=` too.
+        format!("x {selector} [1]")
+    } else if selector.contains(':') {
         let spaced = selector.replace(':', ": [1] ");
         format!("x {}", spaced.trim_end())
-    } else if selector.starts_with(|c: char| c.is_alphabetic()) {
-        format!("x {selector}")
     } else {
-        format!("x {selector} [1]")
+        format!("x {selector}")
     }
 }
 
