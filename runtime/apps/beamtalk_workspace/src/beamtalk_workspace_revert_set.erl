@@ -14,14 +14,20 @@ set's *first* edit of it, which keeps an unsaved edit that came before. What
 someone else edited after the set did is left alone, with the reason. The entries
 that were undone are retired, so the edits left pending are the others.
 
-The whole set is one edit of the single writer (ADR 0157), so nothing changes in
-between. Each class is worked out as a whole and loaded once; when that fails it
+The whole set is one edit of the single writer (ADR 0157), so no other edit comes
+in between. Each class is worked out as a whole and loaded once; when that fails it
 is left as it was. A set with a saved entry is refused before anything is undone.
+A flush is not an edit and can run meanwhile, so what is saved is looked up again
+for each class, and one that was saved by then is left alone.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 -export([changeLogRevertAll/1, revert_entries/1]).
+
+-ifdef(TEST).
+-export([undo_unit/1, message/1]).
+-endif.
 
 -export_type([summary/0]).
 
@@ -127,10 +133,12 @@ undo_units(Units, Outcome) ->
 %% A unit that cannot be undone leaves the others to go on.
 -spec undo_unit([entry()]) -> outcome().
 undo_unit([First | _] = Unit) ->
+    Now = entries_with([?LOG:entry_seq(E) || E <- Unit]),
     try
-        case is_rename(First) of
-            true -> undo_rename(First);
-            false -> undo_class(?LOG:entry_class(First), Unit)
+        case {lists:any(fun ?LOG:entry_flushed/1, Now), is_rename(First)} of
+            {true, _} -> leave(Unit, <<"it was saved meanwhile">>);
+            {false, true} -> undo_rename(First);
+            {false, false} -> undo_class(?LOG:entry_class(First), Unit)
         end
     catch
         error:#{error := #beamtalk_error{} = Error} -> leave(Unit, message(Error))
@@ -219,9 +227,16 @@ undo_methods(ClassNameBin, Edits, Source, Home, Covered) ->
         [] ->
             {[], Left};
         [_ | _] ->
-            Restored = beamtalk_repl_loader_methods:restore_class_source(ClassNameBin, fun() ->
-                {ok, Target, Home, ok}
-            end),
+            Load = fun() ->
+                beamtalk_repl_loader_methods:restore_class_source(ClassNameBin, fun() ->
+                    {ok, Target, Home, ok}
+                end)
+            end,
+            Methods = lists:usort([
+                {?LOG:entry_selector(E), ?LOG:entry_side(E)}
+             || E <- Undone, is_method_edit(E)
+            ]),
+            Restored = beamtalk_repl_loader_recheck:recheck_restored(ClassNameBin, Methods, Load),
             case Restored of
                 {ok, ok} ->
                     ok = retire(ClassNameBin, Undone),
@@ -281,12 +296,29 @@ before(ClassNameBin, First) ->
 
 %% A method as it was ahead of entry `Seq`: as the last unsaved edit before that
 %% left it, or else as it was saved, which `Saved` answers.
+%% Without the `Thing >>' that a method written outside its class body starts with
+%% (BT-6940), because it goes into the class body.
 -spec method_at(
     {binary(), binary(), instance | class},
     non_neg_integer(),
     fun(() -> {ok, binary()} | absent | unknown)
 ) -> {ok, binary()} | absent | unknown.
-method_at({ClassNameBin, Selector, Side}, Seq, Saved) ->
+method_at(Method, Seq, Saved) ->
+    maybe
+        {ok, Text} ?= recorded_method_at(Method, Seq, Saved),
+        {ok, Bare} ?= beamtalk_compiler:reshape_method_source(Text, <<>>, undefined),
+        {ok, Bare}
+    else
+        {error, _Reason, _Message} -> unknown;
+        AbsentOrUnknown -> AbsentOrUnknown
+    end.
+
+-spec recorded_method_at(
+    {binary(), binary(), instance | class},
+    non_neg_integer(),
+    fun(() -> {ok, binary()} | absent | unknown)
+) -> {ok, binary()} | absent | unknown.
+recorded_method_at({ClassNameBin, Selector, Side}, Seq, Saved) ->
     Earlier = [
         E
      || E <- pending(ClassNameBin),
@@ -300,8 +332,8 @@ method_at({ClassNameBin, Selector, Side}, Seq, Saved) ->
             case {?LOG:entry_kind(Last), ?LOG:read_source_body(Last)} of
                 {'remove-method', _} ->
                     absent;
-                {'rename-class', _} ->
-                    method_at_rename(ClassNameBin, Selector, Side, Last);
+                {Rename, _} when Rename =:= 'rename-class'; Rename =:= 'rename-method' ->
+                    method_at_rename({ClassNameBin, Selector, Side}, Last, Saved);
                 {Kind, {ok, Body}} when Kind =:= instance; Kind =:= class ->
                     {ok, Body};
                 {Kind, {ok, Source}} when Kind =:= 'class-def'; Kind =:= 'new-class' ->
@@ -311,34 +343,70 @@ method_at({ClassNameBin, Selector, Side}, Seq, Saved) ->
             end
     end.
 
-%% A method of a renamed class, as it was under the old name. One that mentions
-%% that name was rewritten by the rename, so its text then is not known.
--spec method_at_rename(binary(), binary(), instance | class, entry()) ->
-    {ok, binary()} | absent | unknown.
-method_at_rename(ClassNameBin, Selector, Side, Rename) ->
+%% A method as it was ahead of a rename. The rename changed it if it mentions the
+%% old name, which makes its text then unknown; otherwise it is the same.
+-spec method_at_rename(
+    {binary(), binary(), instance | class},
+    entry(),
+    fun(() -> {ok, binary()} | absent | unknown)
+) -> {ok, binary()} | absent | unknown.
+method_at_rename({_Class, Selector, _Side} = Method, Rename, Saved) ->
+    maybe
+        %% The renamed method had another selector, so it is not `absent'.
+        true ?= ?LOG:entry_selector(Rename) =/= Selector,
+        {ok, Old, MethodThen, SavedThen} ?= ahead_of_rename(Method, Rename, Saved),
+        {ok, Body} ?= method_at(MethodThen, ?LOG:entry_seq(Rename), SavedThen),
+        false ?= mentions(Body, Old),
+        {ok, Body}
+    else
+        absent -> absent;
+        _ -> unknown
+    end.
+
+%% The old name, and the method and where its saved text is under that name.
+-spec ahead_of_rename(
+    {binary(), binary(), instance | class},
+    entry(),
+    fun(() -> {ok, binary()} | absent | unknown)
+) ->
+    {ok, binary(), {binary(), binary(), instance | class}, fun(
+        () -> {ok, binary()} | absent | unknown
+    )}
+    | unknown.
+ahead_of_rename({ClassNameBin, Selector, Side} = Method, Rename, Saved) ->
+    OldSelector = ?LOG:entry_old_selector(Rename),
     case {?LOG:entry_class(Rename), ?LOG:entry_old_class(Rename)} of
         {ClassNameBin, Old} when is_binary(Old) ->
-            Saved = fun() ->
-                maybe
-                    %% The first site is where the class is defined.
-                    [#{source_file := File} | _] ?= ?LOG:entry_sites(Rename),
-                    {ok, Source} ?= ?LOG:current_source(File),
-                    method_in(Source, Old, Selector, Side)
-                else
-                    _ -> unknown
-                end
-            end,
-            maybe
-                {ok, Body} ?= method_at({Old, Selector, Side}, ?LOG:entry_seq(Rename), Saved),
-                nomatch ?= binary:match(Body, Old),
-                {ok, Body}
-            else
-                absent -> absent;
-                _ -> unknown
-            end;
+            SavedAsOld = fun() -> saved_before_rename(Rename, Old, Selector, Side) end,
+            {ok, Old, {Old, Selector, Side}, SavedAsOld};
+        {_OtherClass, Old} when is_binary(Old) ->
+            {ok, Old, Method, Saved};
+        {_Class, undefined} when is_binary(OldSelector) ->
+            {ok, OldSelector, Method, Saved};
         _ ->
             unknown
     end.
+
+-spec saved_before_rename(entry(), binary(), binary(), instance | class) ->
+    {ok, binary()} | absent | unknown.
+saved_before_rename(Rename, Old, Selector, Side) ->
+    maybe
+        %% The first site is where the class is defined.
+        [#{source_file := File} | _] ?= ?LOG:entry_sites(Rename),
+        {ok, Source} ?= ?LOG:current_source(File),
+        method_in(Source, Old, Selector, Side)
+    else
+        _ -> unknown
+    end.
+
+%% Whether a method's text can hold a class name or a selector: every part of the
+%% name occurs in it. One that only says it in a comment counts too.
+-spec mentions(binary(), binary()) -> boolean().
+mentions(Text, Name) ->
+    lists:all(
+        fun(Part) -> binary:match(Text, Part) =/= nomatch end,
+        binary:split(Name, <<":">>, [global, trim_all])
+    ).
 
 -spec method_in(binary(), binary(), binary(), instance | class) -> {ok, binary()} | absent.
 method_in(Source, ClassNameBin, Selector, Side) ->
@@ -428,8 +496,15 @@ left(Left) ->
 selector_symbol(undefined) -> nil;
 selector_symbol(Selector) -> binary_to_atom(Selector, utf8).
 
+%% What went wrong, with the cause that the error carries besides its message: the
+%% reason is the only report of it.
 -spec message(#beamtalk_error{}) -> binary().
-message(#beamtalk_error{message = {beamtalk_string, Message}}) -> Message.
+message(#beamtalk_error{message = {beamtalk_string, Message}, details = #{reason := Reason}}) ->
+    #beamtalk_error{message = {beamtalk_string, Cause}} =
+        beamtalk_repl_errors:ensure_structured_error(Reason),
+    <<Message/binary, ": ", Cause/binary>>;
+message(#beamtalk_error{message = {beamtalk_string, Message}}) ->
+    Message.
 
 -spec saved_error([entry()]) -> #beamtalk_error{}.
 saved_error(Saved) ->

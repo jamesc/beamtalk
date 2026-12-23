@@ -186,6 +186,8 @@ sealed typed Value subclass: ChangeLog
   ///   - What someone else edited after `entries` did is left alone.
   ///   - A class that `entries` created, removed, renamed or redefined is
   ///     restored too, unless someone has edited it since.
+  ///   - An edit of a method that mentions a name which was changed by an unsaved
+  ///     rename before it is left alone, and so is that rename.
   ///   - The entries that were undone are retired: they stay in `allEntries`, and
   ///     nothing new is recorded.
   ///
@@ -202,6 +204,7 @@ sealed typed Value subclass: ChangeLog
   /// ## Examples
   /// ```beamtalk
   /// Workspace changes revertAll: (Workspace changes select: [:e | e isAgent])
+  /// // => ERROR: nothing to undo
   /// ```
   revertAll: entries :: List(ChangeEntry) -> Dictionary =>
     (Erlang beamtalk_workspace_interface_primitives) changeLogRevertAll: entries
