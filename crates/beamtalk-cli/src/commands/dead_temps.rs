@@ -9,6 +9,11 @@
 //! its writer, so the next holder of the project build lock can tell a leftover
 //! from a file still being written.
 //!
+//! Only names that carry a pid are recognised. A killed native build can also
+//! leave its `.native-staging/` directory, which the next compile of a changed
+//! native module clears, and a workspace its `beamtalk_classes.hrl.tmp.<n>`,
+//! which it writes without the build lock.
+//!
 //! **DDD Context:** Build System
 
 use beamtalk_core::build_layout::BuildLayout;
@@ -27,8 +32,9 @@ use crate::commands::util::atomic_temp_writer;
 /// namespace that shares the directory. Files of a living process are left
 /// alone, since the compile worker of a killed `beamtalk` finishes its batch.
 /// Links inside `_build/` are not followed: what they point at is not covered
-/// by this lock. (A linked `_build/` is: the lock file lies in its target.) `_build/type_cache/` is left out, since the language server
-/// writes it without the lock.
+/// by this lock. (A linked `_build/` is: the lock file lies in its target.)
+/// `_build/type_cache/` is left out, since the language server writes it
+/// without the lock.
 ///
 /// Best effort: a leftover that cannot be removed does no harm to a build.
 pub(crate) fn sweep(project_root: &Utf8Path) {
@@ -37,7 +43,12 @@ pub(crate) fn sweep(project_root: &Utf8Path) {
         sweep_dir(&layout.profile_dir());
         sweep_dir(&layout.ebin_dir());
         if is_real_dir(&layout.native_dir()) {
+            sweep_dir(&layout.native_dir());
             sweep_dir(&layout.native_include_dir());
+        }
+        // The records of a native ebin's modules are kept beside it.
+        if let Some(native_test) = layout.native_test_ebin_dir().parent() {
+            sweep_dir(native_test);
         }
     }
     let deps_dir = layout.deps_dir();
@@ -136,6 +147,12 @@ mod tests {
             layout
                 .native_include_dir()
                 .join(format!(".beamtalk-classes.{pid}.1.tmp")),
+            layout
+                .native_dir()
+                .join(format!(".beamtalk-cache.{pid}.5.tmp")),
+            layout
+                .native_test_ebin_dir()
+                .with_file_name(format!(".beamtalk-cache.{pid}.6.tmp")),
             layout
                 .deps_dir()
                 .join(format!(".beamtalk-dep-graph.{pid}.2.tmp")),
