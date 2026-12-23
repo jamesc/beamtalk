@@ -452,8 +452,12 @@ conforms_to(ClassName, ProtocolName) ->
             %% "Conformance Cache" moduledoc for why the store below must
             %% carry this pre-compute generation, not one read afterward.
             Gen = current_generation(),
+            %% While a class module's new code is not current yet, the class's old code
+            %% may answer, so nothing is stored (BT-6956). Read after `Gen`: a pause that
+            %% begins later is followed by an invalidation.
+            Paused = beamtalk_class_derived_cache:is_paused(),
             Result = compute_conforms_to(ClassName, ProtocolName),
-            cache_store(CacheKey, Result, Gen),
+            Paused orelse cache_store(CacheKey, Result, Gen),
             Result
     end.
 
