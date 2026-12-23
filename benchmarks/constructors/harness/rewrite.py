@@ -69,7 +69,7 @@ write("cb_proto_base", base)
 
 # The modules as the compiler would emit them after the change (`after/`), for
 # compat.sh: no generated `new`, `new:` or `spawn` function, and a constructor called
-# from Erlang goes through `'$handle_undefined_function'/2`.
+# from Erlang goes through the `'$handle_undefined_function'/2` every module has today.
 after = out.parent / "after"
 after.mkdir(exist_ok=True)
 
@@ -81,18 +81,18 @@ def drop(text, name, arity):
     return text
 
 
-def hook(text):
-    return sub(text, "'beamtalk_class_dispatch':'undefined_class_function'(", "'ctor_proto':'undefined_constructor'(")
-
-
-text = sub(read("cb_point"), "'new'/0 = fun", "'__allocate'/0 = fun")
-text = sub(text, f"module {POINT} ['new'/0, ", f"module {POINT} ['__allocate'/0, ")
-for name, arity in [("new", 1), ("__new_unchecked", 1)]:
-    text = drop(text, name, arity)
-(after / f"{PRE}cb_point.core").write_text(hook(text))
+for name in ["cb_point", "cb_point3"]:
+    module = f"'{PRE}{name}'"
+    text = sub(read(name), "'new'/0 = fun", "'__allocate'/0 = fun")
+    text = sub(text, f"module {module} ['new'/0, ", f"module {module} ['__allocate'/0, ")
+    # A subclass builds on its parent's defaults.
+    text = text.replace(f"call {POINT}:'new'()", f"call {POINT}:'__allocate'()")
+    for fun, arity in [("new", 1), ("__new_unchecked", 1)]:
+        text = drop(text, fun, arity)
+    (after / f"{PRE}{name}.core").write_text(text)
 
 text = read("cb_counter")
 for name in ["spawn", "spawn_monitored", "spawn_monitored_async", "new"]:
     for arity in (0, 1):
         text = drop(text, name, arity)
-(after / f"{PRE}cb_counter.core").write_text(hook(text))
+(after / f"{PRE}cb_counter.core").write_text(text)

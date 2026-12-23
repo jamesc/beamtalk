@@ -116,14 +116,20 @@ The ordinary route alone would make `Foo new` about 13 times slower for a litera
 - `Counter spawn` with a literal class calls it with the class **and the module**. Passing only the class and finding the module at run time cost about 5% more per spawn, above the noise.
 - A class in a variable goes through `beamtalk_class_dispatch_caller:spawn_actor/4`, which checks for a removal in progress and finds the module, and then calls the same function.
 - A `native:` actor uses it too; `safe_spawn` already knows about backing modules. Its monitored forms raise from here.
+- Supervisor classes are not touched. They already have what this section proposes: one runtime entry, `beamtalk_supervisor:class_start/4`, that takes the class, the module and the selector.
 - An actor module keeps what OTP calls: `start_link/1,2`, `init/1` and the other callbacks.
 - Hot loading is unaffected: the module is an atom, and `gen_server` calls its current code.
 
 ### 5. Erlang callers
 
-The documented way to construct from Erlang stays `beamtalk_native_api:send(beamtalk_native_api:class_named('Counter'), spawn, [])`.
+The documented way to construct from Erlang stays the send:
 
-Code that calls `'bt@app@point':new()` or `'bt@app@counter':spawn()` **keeps working**. Every class module already exports `'$handle_undefined_function'/2` (ADR 0166 §6a). The runtime function behind it learns eleven more names and arities: `new/0,1`, `spawn/0,1`, the monitored forms, `'__new_unchecked'/1`, and `'__allocate'/0`. It answers each with the ordinary send, or with the allocator for the last two. Two things change for such code:
+```erlang
+{ok, Counter} = beamtalk_native_api:class_named('Counter'),
+Actor = beamtalk_native_api:send(Counter, spawn, []).
+```
+
+Code that calls `'bt@app@point':new()` or `'bt@app@counter':spawn()` **keeps working**. Every class module already exports `'$handle_undefined_function'/2` (ADR 0166 §6a). The runtime function behind it learns ten more names and arities: `new/0,1`, `spawn/0,1`, the monitored forms, `'__new_unchecked'/1`, and `'__allocate'/0`. It answers each with the ordinary send, or with the allocator for the last two. Old modules have the hook too, so a new subclass can ask an old parent for its allocator. Two things change for such code:
 
 - `my_class:new()` now honours a constructor that the class inherits. Today it does not.
 - It costs about 340-410 ns instead of 20-30 ns, and Dialyzer and Xref report an unknown function, because neither knows this hook.
@@ -141,7 +147,7 @@ Code that calls `'bt@app@point':new()` or `'bt@app@counter':spawn()` **keeps wor
 | after (7) | after | works |
 | after (7) | before | **refused with `abi_mismatch`**, by the check that exists today |
 
-The last row is why the number has to change. In the prototype, today's runtime accepted a module without a generated `new/0` and answered `CbPoint new` with **an instance that has no fields**, and no error. A refusal keeps the running class as it is.
+The last row is why the number has to change. In the prototype, today's runtime accepted a module without a generated `new/0` and answered `CbPoint new` with **an instance that has no fields**, and no error. A new subclass of an old class lost only its own field. A refusal keeps the running class as it is.
 
 Why a range: with one exact number, the new runtime would refuse every module compiled before, and hot loading would break. Support for 6 can be dropped when some later change has to raise the lower bound anyway. The compiler and the upgrade check of `beamtalk release` get the same range from one place, with a test that the Rust and Erlang values agree, as `module_abi_matches_the_runtime_header` does for the number today.
 
@@ -185,29 +191,31 @@ Spawn and stop, literal class, median over 4 layouts of 25 rounds:
 
 With the class in a variable, spawn and stop takes 9066 ns today, against 7080 ns for a literal class in the same run.
 
-Compiled standard library (137 modules, 12 with spawn functions), generated functions removed:
+Compiled standard library (137 modules, 12 with generated spawn functions: actors, and protocols and `ClassBuilder`, whose spawn functions go as well), generated functions removed:
 
 | | Today | Without them | Change |
 |---|--:|--:|--:|
 | All `.beam` files, bytes | 3 766 128 | 3 722 608 | −1.2% |
 | Machine-independent code in them, bytes | 411 236 | 389 533 | −5.3% |
-| The 12 actor modules, `.beam`, bytes | 363 576 | 342 968 | −5.7% |
-| The 12 actor modules, code, bytes | 59 992 | 47 367 | −21% |
+| The 12 modules with spawn functions, `.beam`, bytes | 363 576 | 342 968 | −5.7% |
+| The 12 modules with spawn functions, code, bytes | 59 992 | 47 367 | −21% |
 | Core Erlang to BEAM, one core, best of 3 | 7.62 s | 7.41 s | −2.7% |
 
 A small actor (one field, one method) goes from 12 092 to 10 212 bytes, 16% less. The size and compile-time gains are real but small; they are not the reason for this decision. The time the Beamtalk compiler itself saves was not measured.
 
 **Differences below the noise are not claims.** `Foo new` with a literal class runs the same instructions in both columns, and the spawn rows of the same code differ by 100 ns.
 
-**Compatibility**, 11 sends and calls per mix (`compat.sh`):
+**Compatibility**, 14 sends and calls per mix (`compat.sh`):
 
 | Mix | Today's runtime | Runtime with the change |
 |---|---|---|
 | Everything compiled before | all right | all right |
-| Classes reloaded after the change, caller compiled before | `new` answers an instance without fields | all right |
-| New call sites, classes put back to before the change | all right | all right |
+| Classes after the change, callers before | instances without fields; `spawn` fails with `undef` | all right |
+| Only a parent class after the change | parent without fields; subclass fails with `undef` | all right |
+| Only a subclass after the change | subclass without its own field | all right |
+| New call sites, classes put back to before | all right | all right |
 
-The "runtime with the change" is a two-line patch of `beamtalk_class_instantiation`. The mixes cover a plain `Value` and a plain actor, not a class with its own `class new`.
+The "runtime with the change" is a patch of three expressions in two runtime modules, plus the bench module. The mixes cover `Value` classes and an actor. They do not cover a class with its own `class new`, a `native:` class or the `module_abi` range; those are the tests that have to come first (see [Implementation](#implementation)).
 
 ## Prior Art
 
@@ -279,7 +287,7 @@ Follows a class that moves to another module, without recompiling the call site.
 - One rule for what `new` does, on every route. The seven reports above cannot come back.
 - `super new` and `self basicNew` work in a constructor.
 - Literal `Foo new: #{…}` takes less than half the time.
-- About eight generated functions fewer per actor and two or three fewer per value class.
+- Eight generated functions fewer per actor, and one or two fewer per value class.
 - `module_abi` becomes a range, so later changes of this kind need not break hot loading.
 
 ### Negative

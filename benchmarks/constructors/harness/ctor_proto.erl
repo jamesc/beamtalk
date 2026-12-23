@@ -43,16 +43,19 @@ spawn_instance(Class, Module, Args) when is_map(Args) ->
         {error, Reason} -> erlang:error({instantiation_error, Class, Reason})
     end.
 
-%% What `'$handle_undefined_function'/2` would do for a constructor that has no
-%% generated function any more: the ordinary send.
+%% What the runtime behind `'$handle_undefined_function'/2` would do for a constructor
+%% function a module does not have: the ordinary send, or the allocator. A module from
+%% before the change has the hook too, so a new subclass can ask an old parent for its
+%% allocator.
+undefined_constructor(Module, _Class, '__allocate', []) -> Module:new();
+undefined_constructor(Module, _Class, '__new_unchecked', [A]) -> maps:merge(Module:'__allocate'(), A);
 undefined_constructor(_Module, Class, new, []) -> send(Class, new, []);
 undefined_constructor(_Module, Class, new, [A]) -> send(Class, 'new:', [A]);
-undefined_constructor(_Module, Class, spawn, []) -> spawn_instance(Class, #{});
-undefined_constructor(_Module, Class, spawn, [A]) -> spawn_instance(Class, A);
-undefined_constructor(Module, Class, Fun, Args) ->
-    beamtalk_class_dispatch:undefined_class_function(Module, Class, Fun, Args).
+undefined_constructor(Module, Class, spawn, []) -> spawn_instance(Class, Module, #{});
+undefined_constructor(Module, Class, spawn, [A]) -> spawn_instance(Class, Module, A);
+undefined_constructor(Module, _Class, Fun, Args) -> error_handler:raise_undef_exception(Module, Fun, Args).
 
-%% The real runtime finds `new` by the ordinary lookup; here only `Value`'s exists.
+%% The real runtime finds `new` by the ordinary look-up; here only `Value`'s exists.
 send(Class, new, []) ->
     {ok, Module} = beamtalk_class_metadata:lookup_module(Class),
     Module:'__allocate'();
