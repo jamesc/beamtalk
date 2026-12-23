@@ -75,6 +75,7 @@ defmodule BtAttachWeb.Live.ClassModals do
   alias BtAttachWeb.Live.MethodEditor
   alias BtAttachWeb.Live.RequestContext
   alias BtAttachWeb.Live.SystemBrowser
+  alias BtAttachWeb.Live.Warnings
   alias BtAttachWeb.WorkspaceLive
 
   # ── handle_event dispatch ────────────────────────────────────────────────
@@ -299,7 +300,7 @@ defmodule BtAttachWeb.Live.ClassModals do
               socket
               |> MethodEditor.close_tab(tab.id)
               |> assign(
-                save_result: with_warnings("Removed #{selector} from #{receiver}", warnings),
+                save_result: Warnings.append("Removed #{selector} from #{receiver}", warnings),
                 save_error: nil,
                 flush_result: nil,
                 flush_error: nil,
@@ -321,12 +322,6 @@ defmodule BtAttachWeb.Live.ClassModals do
   # tab, otherwise the instance side.
   defp side_param("class"), do: "class"
   defp side_param(_side), do: "instance"
-
-  # A success status, with any ChangeLog warnings (the change is live but its
-  # entry was not recorded, so `flush` will not write it) after it, as a save
-  # shows them (BT-5206).
-  defp with_warnings(message, []), do: message
-  defp with_warnings(message, warnings), do: message <> " — " <> Enum.join(warnings, "; ")
 
   # BT-5189: the pending key of a Remove Method/Remove Class on `tab` — its
   # editor button stays disabled while the removal is queued or running.
@@ -384,7 +379,7 @@ defmodule BtAttachWeb.Live.ClassModals do
               |> MethodEditor.close_tab(tab.id)
               |> assign(
                 save_result:
-                  with_warnings(
+                  Warnings.append(
                     "Removed #{class} from memory — not yet flushed to disk. Delete its file from the Changes pane to finish.",
                     warnings
                   ),
@@ -586,7 +581,7 @@ defmodule BtAttachWeb.Live.ClassModals do
               rename_open: false,
               rename_error: nil,
               save_result:
-                with_warnings(
+                Warnings.append(
                   "Renamed #{old_name} to #{new_name} — not yet flushed to disk. Apply the rename from the Changes pane to finish.",
                   warnings
                 ),
@@ -724,7 +719,7 @@ defmodule BtAttachWeb.Live.ClassModals do
               rename_open: false,
               rename_error: nil,
               save_result:
-                with_warnings(
+                Warnings.append(
                   "Renamed #{receiver} #{old_selector} to #{new_selector} — not yet flushed to disk. Apply the rename from the Changes pane to finish.",
                   warnings
                 ),
@@ -866,7 +861,7 @@ defmodule BtAttachWeb.Live.ClassModals do
         socket = created_class(socket, name, created_path)
 
         assign(socket,
-          save_result: socket.assigns.save_result <> " — " <> Enum.join(warnings, "; ")
+          save_result: Warnings.append(socket.assigns.save_result, warnings)
         )
 
       {:ok, created_path} ->

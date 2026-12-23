@@ -6894,8 +6894,15 @@ answered. When a new class `Foo` is defined later, the kept object stands for th
 and `Foo class` answer. What needs the class raises `class_not_found`: every message sent to it,
 and a message that takes it as an argument and works on it, such as `x isKindOf: Foo`,
 `Bar inheritsFrom: Foo`, `Beamtalk help: Foo`, `supervisor which: Foo` and `[…] on: Foo do: […]`
-(checked before the block runs). A name typed at the REPL prompt is looked up first, so `Foo`
-alone still raises `class_not_found` there.
+(checked before the block runs). Three messages also work for a class that is gone:
+`SystemNavigation isRemoved: Foo` asks just that, `Logger disableDebug: Foo` turns its debug target
+off, and `Workspace flush: Foo` flushes the entries it left in the ChangeLog (without any, it
+raises). At the REPL prompt a name is looked up first, wherever it stands, so `Foo` alone still
+raises `class_not_found` there, and so do these three messages. To flush the entries of a class that
+is gone, type `:flush Foo` or `Workspace flush: #Foo`. These only report its removal as
+skipped; `:flush-destructive Foo` or `Workspace flush: #Foo confirmDestructive: true` applies that
+too. A rename is recorded under the new name: after `Foo renameTo: #Bar`, `:flush-destructive Bar`
+applies it. `Logger disableAllDebug` turns its debug target off, with all others.
 
 A comparison sends nothing to `Foo`: `x class == Foo` answers `false` when no class `Foo` exists,
 also when `Foo` has been renamed. The compiler warns ``Unresolved class `Foo` `` about such a name.
@@ -7011,7 +7018,8 @@ Ephemeral patches via `tryCompile:source:` are never autoflushed.
 A definition without methods (the header and the `state:` or `field:` lines) typed
 for a class that has a source file changes that much of the class and keeps its
 methods. The answer is `Counter redefined, 3 methods kept`, and it names what the new
-definition leaves out, such as `internal` or the default value of a field. The change
+definition leaves out, such as `internal` or the default value of a field. Expressions
+may follow the definition in the same text; the answer then comes as a warning. The change
 is logged like a method patch: `flush` writes the header and fields into the file and
 nothing else, and `revert:` brings the old definition back. If the class does not
 compile with the new definition, nothing changes; methods that no longer fit the new

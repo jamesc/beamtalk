@@ -643,6 +643,17 @@ defmodule BtAttachWeb.WorkspaceLivePanesTest do
       assert class_modal =~ ~s(placeholder="Accumulator")
     end
 
+    test "a definition whose default has no text says so", %{conn: conn} do
+      view = mount_cockpit(conn)
+
+      html = render_click(view, "browser_open_definition", %{"class" => "Sampled"})
+      assert html =~ "The field probe has a default that is not shown"
+      assert html =~ "Compiling this definition loses what is not shown"
+
+      refute render_click(view, "browser_open_definition", %{"class" => "Counter"}) =~
+               "has a default that is not shown"
+    end
+
     test "a rejected new name keeps the modal open with an inline error", %{conn: conn} do
       view = mount_cockpit(conn)
       render_click(view, "browser_open_definition", %{"class" => "Counter"})

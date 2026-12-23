@@ -193,7 +193,8 @@ sealed typed Object subclass: Logger
   /// - A symbol from `debugTargets`: `#user` is every `Logger` send in Beamtalk
   ///   code, `#runtime` the whole runtime, `#dispatch` and the like a part of it.
   /// - A class (`Counter`): the `Logger` sends in its methods. The target is the
-  ///   class name, so a reload of the class keeps it.
+  ///   class name, so a reload of the class keeps it. Raises `class_not_found`
+  ///   when no class has the name.
   /// - An actor (`myCounter`): the `Logger` sends in its process. The target goes
   ///   away with the process, so a restarted actor is not one.
   ///
@@ -213,7 +214,7 @@ sealed typed Object subclass: Logger
   /// Disable debug logging for a subsystem, class, or actor instance.
   ///
   /// Accepts symbols (#actor, #compiler, ...), class references (Counter),
-  /// or actor instances (myCounter).
+  /// or actor instances (myCounter). The class need not be there any more.
   ///
   /// ## Examples
   /// ```beamtalk

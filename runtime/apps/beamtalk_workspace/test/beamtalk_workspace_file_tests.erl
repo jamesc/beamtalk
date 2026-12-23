@@ -35,6 +35,20 @@ path_inside_test_() ->
         ?_assertNot(beamtalk_workspace_file:path_inside("/proj", "/elsewhere/a.bt"))
     ].
 
+%% The answer starts with the root as given; a file that is not inside has none.
+path_from_test_() ->
+    [
+        ?_assertEqual(
+            {ok, "/proj/src/a.bt"}, beamtalk_workspace_file:path_from("/proj", "/proj/src/a.bt")
+        ),
+        ?_assertEqual(
+            {ok, "/proj/src/a.bt"}, beamtalk_workspace_file:path_from("/proj/", "/proj//src/a.bt")
+        ),
+        ?_assertEqual({ok, "/proj"}, beamtalk_workspace_file:path_from("/proj", "/proj")),
+        ?_assertEqual(false, beamtalk_workspace_file:path_from("/proj", "/proj-other/a.bt")),
+        ?_assertEqual(false, beamtalk_workspace_file:path_from("/proj", "/proj/../a.bt"))
+    ].
+
 %% BT-5070: `filename:absname/1` leaves `..` in place, so a component-prefix
 %% test alone passed `/proj/src/../../x/Foo.bt`.
 path_inside_dotdot_test_() ->

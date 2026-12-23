@@ -44,6 +44,7 @@ Windows.
 
 -export([
     path_inside/2,
+    path_from/2,
     relative_parts/2,
     temp_path/1,
     write_temp/2, write_temp/3,
@@ -124,6 +125,37 @@ the long name.
 """.
 -spec path_inside(file:filename_all(), file:filename_all()) -> boolean().
 path_inside(Root, Path) ->
+    real_parts_inside(Root, Path) =/= false.
+
+-doc """
+`Path` written from `Root`, or `false` when it is not inside `Root` by the rule of
+`path_inside/2`.
+
+One file has more than one name when a directory above the project is a link: on macOS
+the temporary directory is `/var/...`, and the working directory answers
+`/private/var/...` for it. A path that starts with `Root` as written keeps its
+components, so a link inside the project keeps its own name. Any other name of a file in
+the project is replaced by the one that starts with `Root`.
+""".
+-spec path_from(file:filename(), file:filename()) -> {ok, file:filename()} | false.
+path_from(Root, Path) ->
+    case real_parts_inside(Root, Path) of
+        false ->
+            false;
+        {ok, RealParts} ->
+            Parts =
+                case relative_parts(Root, Path) of
+                    {ok, AsWritten} -> AsWritten;
+                    false -> RealParts
+                end,
+            {ok, filename:join([Root | Parts])}
+    end.
+
+%% The components of `Path` below `Root` with every link followed, or `false` when it is
+%% not inside.
+-spec real_parts_inside(file:filename_all(), file:filename_all()) ->
+    {ok, [file:filename()]} | false.
+real_parts_inside(Root, Path) ->
     case {to_list(Root), to_list(Path)} of
         {{ok, R}, {ok, P}} ->
             case has_dotdot(R) orelse has_dotdot(P) of
@@ -133,12 +165,13 @@ path_inside(Root, Path) ->
                     OsType = os:type(),
                     case {real_path(R), real_path(P)} of
                         {{ok, RealRoot}, {ok, RealPath}} ->
-                            parts_inside(
-                                filename:split(RealRoot),
-                                filename:split(RealPath),
-                                OsType,
-                                root_folds(RealRoot, OsType)
-                            );
+                            RootParts = filename:split(RealRoot),
+                            PathParts = filename:split(RealPath),
+                            Folds = root_folds(RealRoot, OsType),
+                            case parts_inside(RootParts, PathParts, OsType, Folds) of
+                                true -> {ok, lists:nthtail(length(RootParts), PathParts)};
+                                false -> false
+                            end;
                         _ ->
                             false
                     end
