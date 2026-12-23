@@ -1162,7 +1162,8 @@ fn resolve_type_keyword(name: &EcoString) -> EcoString {
 /// The class a type-position keyword (`nil`, `Nil`, `true`, `false`) names,
 /// or `None` for any other name. The one list of those keywords: the resolver
 /// maps through it, and the unknown-type check accepts them (BT-6523).
-pub(in crate::semantic_analysis) fn type_keyword_class(name: &str) -> Option<&'static str> {
+#[must_use]
+pub fn type_keyword_class(name: &str) -> Option<&'static str> {
     match name {
         "nil" | "Nil" => Some(WellKnownClass::UndefinedObject.as_str()),
         "false" => Some("False"),
