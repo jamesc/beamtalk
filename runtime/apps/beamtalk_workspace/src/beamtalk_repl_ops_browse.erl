@@ -482,6 +482,8 @@ browse_method_source(ClassName, ClassSide, Selector) ->
                     {ok, Provision} ->
                         %% The xref index has no row for it (BT-6993).
                         {indexed, protocol, {Provision, null, null, version_of_source(Provision)}};
+                    unreadable ->
+                        {indexed, protocol, {null, null, null, null}};
                     none ->
                         {InfoStatus, InfoProvenance,
                             method_text_fields(
@@ -576,9 +578,10 @@ is_class_name(Name) ->
 %% browser shows "no source (runtime method)" rather than an empty pane (ADR
 %% 0096).
 %%
-%% The fourth field is the version of the class's own method, or of having none.
+%% The fourth field is the version of the class's own method, or of having none, or
+%% null when the class did not answer.
 -spec method_text_fields(atom(), pid(), boolean(), atom(), beamtalk_xref:source_status()) ->
-    {binary() | null, binary() | null, binary() | null, binary()}.
+    {binary() | null, binary() | null, binary() | null, binary() | null}.
 method_text_fields(_ClassName, _ClassPid, _ClassSide, _Selector, unindexed_runtime_fun) ->
     {null, null, null, ?NO_METHOD_VERSION};
 %% Synthetic methods (compiler-injected value-type
@@ -606,10 +609,13 @@ method_text_fields(ClassName, ClassPid, ClassSide, Selector, _SourceStatus) ->
                 method_field(MethodObj, '__signature__'),
                 version_of(ClassName, MethodObj)
             };
+        undefined ->
+            {null, null, null, null};
         _ ->
             {null, null, null, ?NO_METHOD_VERSION}
     end.
 
+%% `undefined` when the class did not answer, `nil` when it has no such method.
 -spec read_method(pid(), boolean(), atom()) -> term().
 read_method(ClassPid, ClassSide, Selector) ->
     Side =
@@ -622,11 +628,13 @@ read_method(ClassPid, ClassSide, Selector) ->
 
 -doc """
 The version of the source `ClassName` itself runs for `Selector` now, `<<"none">>`
-when it has no such method (an inherited one does not count), or `unknown` when
-the class is not loaded. It is the `version` that `browse-method-source` answers.
+when it has no such method (an inherited one does not count), `unknown` when the
+class is not loaded, or `unreadable` when the compiler or the class did not answer.
+It is the `version` that `browse-method-source` answers.
 For a protocol it is the version of the method it provides.
 """.
--spec method_version(binary(), instance | class, binary()) -> binary() | unknown.
+-spec method_version(binary(), instance | class, binary()) ->
+    binary() | unknown | unreadable.
 method_version(ClassNameBin, Side, SelectorBin) ->
     case beamtalk_repl_errors:safe_to_existing_atom(ClassNameBin) of
         {ok, ClassName} ->
@@ -644,8 +652,13 @@ method_version(ClassNameBin, Side, SelectorBin) ->
                     case provision_source(ClassName, Side =:= class, Selector) of
                         {ok, Provision} ->
                             version_of_source(Provision);
+                        unreadable ->
+                            unreadable;
                         none ->
-                            version_of(ClassName, read_method(ClassPid, Side =:= class, Selector))
+                            case read_method(ClassPid, Side =:= class, Selector) of
+                                undefined -> unreadable;
+                                Method -> version_of(ClassName, Method)
+                            end
                     end
             end;
         {error, _} ->
@@ -671,8 +684,9 @@ version_of_source(Source) ->
     binary:encode_hex(Prefix, lowercase).
 
 %% The text of a method that a protocol provides. Its class object has no methods:
-%% they live in the protocol's source, which is what `save-method` patches.
--spec provision_source(atom(), boolean(), atom()) -> {ok, binary()} | none.
+%% they live in the protocol's source, which is what `save-method` patches. A lookup
+%% that failed (the compiler is down or slow) is not a method that is not there.
+-spec provision_source(atom(), boolean(), atom()) -> {ok, binary()} | none | unreadable.
 provision_source(_Name, true, _Selector) ->
     none;
 provision_source(Name, false, Selector) ->
@@ -689,7 +703,10 @@ provision_source(Name, false, Selector) ->
             ),
         {ok, string:trim(Text)}
     else
-        _ -> none
+        false -> none;
+        undefined -> none;
+        {error, selector_not_found, _Message} -> none;
+        {error, _Reason, _Message} -> unreadable
     end.
 
 %% A CompiledMethod text field (`__source__` / `__doc__` / `__signature__`):

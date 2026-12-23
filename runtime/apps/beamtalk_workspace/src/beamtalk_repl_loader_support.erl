@@ -35,6 +35,7 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     not_purged_error/3,
     track_protocol_source/3,
     protocol_sources_of/3,
+    project_declarations/0,
     protocol_sources_with/1,
     live_protocol_source/1,
     module_protocols/1,
@@ -1108,6 +1109,31 @@ protocol_sources_of(ProtocolInfo, Source, "") ->
 protocol_sources_of(#{protocols := Names, module_name := Module}, Source, Path) ->
     File = protocol_file(Module, Path),
     [File#{name => Name, source => Source} || Name <- Names].
+
+-doc """
+The protocols and type aliases of the project, each as what it is and its text. An alias
+is in no loaded module, so the compiler reads those from the project's files. For
+`renameTo:`, which cannot change them (BT-6990).
+""".
+-spec project_declarations() -> {ok, [{binary(), binary()}]} | {error, atom(), binary()}.
+project_declarations() ->
+    Protocols = [
+        {<<"protocol ", Name/binary>>, unicode:characters_to_binary(Source)}
+     || #{name := Name, package := undefined, source := Source} <-
+            beamtalk_workspace_meta:all_protocol_sources()
+    ],
+    maybe
+        {ok, Root} ?= beamtalk_repl_paths:project_root(),
+        {ok, Rows} ?= beamtalk_compiler:project_alias_declarations(Root),
+        Aliases = [
+            {<<"type ", Name/binary>>, beamtalk_repl_state:alias_declaration(Name, Row)}
+         || #{name := Name, expansion := _} = Row <- Rows
+        ],
+        {ok, Protocols ++ Aliases}
+    else
+        {error, _NoProject} -> {ok, Protocols};
+        {error, _, _} = Error -> Error
+    end.
 
 -spec protocol_file(module(), string() | undefined) -> beamtalk_workspace_meta:protocol_file().
 protocol_file(Module, undefined) ->

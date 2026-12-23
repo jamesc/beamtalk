@@ -38,6 +38,9 @@ pub(in crate::server) struct Publisher {
     pub(in crate::server) publish_lock: Arc<tokio::sync::Mutex<()>>,
     /// Open files whose analysis panicked during a republish pass (BT-5774).
     pub(in crate::server) panicked_files: Arc<Mutex<PanickedFiles>>,
+    /// The client re-requests semantic tokens on
+    /// `workspace/semanticTokens/refresh`.
+    pub(in crate::server) semantic_tokens_refresh: Arc<std::sync::atomic::AtomicBool>,
     /// Test seam: observes, and can fail, each file's analysis.
     #[cfg(test)]
     pub(in crate::server) analysis_probe: Arc<AnalysisProbe>,
@@ -237,6 +240,7 @@ impl Publisher {
     /// every pass at the same file, so the files after it were never
     /// republished.
     pub(in crate::server) async fn republish_open(&self) {
+        self.refresh_semantic_tokens();
         let open: Vec<(Utf8PathBuf, i32)> = self
             .versions
             .lock_recover()
@@ -268,6 +272,25 @@ impl Publisher {
                 self.panicked_files.lock_recover().record(path, version);
                 self.publish_analysis_failed(&uri, version).await;
             }
+        }
+    }
+}
+
+impl Publisher {
+    /// Asks the client to request the open files' semantic tokens again: they
+    /// depend on the other indexed files, like diagnostics, but only the
+    /// client can start the request. Does not wait for the answer.
+    fn refresh_semantic_tokens(&self) {
+        if self
+            .semantic_tokens_refresh
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            let client = self.client.clone();
+            tokio::spawn(async move {
+                if let Err(error) = client.semantic_tokens_refresh().await {
+                    tracing::warn!(%error, "client refused to refresh semantic tokens");
+                }
+            });
         }
     }
 }

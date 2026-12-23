@@ -57,6 +57,8 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     complete_method_source/2,
     find_selector_send_spans/3,
     find_class_reference_spans/2,
+    find_declaration_uses/4,
+    find_uses_outside_classes/2,
     find_definition_selector_spans/5,
     build_class_module_index_in_source/3,
     module_name_for_path/3,
@@ -514,6 +516,28 @@ parse and mentions `ClassName' (BT-6248): the caller must refuse, not read it as
     | {error, atom(), binary()}.
 find_class_reference_spans(MethodSource, ClassName) ->
     beamtalk_compiler_server:find_class_reference_spans(MethodSource, ClassName).
+
+-doc """
+The uses of the class or selector `Name' in the declaration of `ClassName' in `Source',
+outside its methods (BT-6990). See `beamtalk_compiler_port:find_declaration_uses/5'.
+""".
+-spec find_declaration_uses(binary(), binary(), binary(), class | selector) ->
+    {ok, #{
+        start := non_neg_integer(),
+        spans := [#{start := non_neg_integer(), 'end' := non_neg_integer()}]
+    }}
+    | {error, atom(), binary()}.
+find_declaration_uses(Source, ClassName, Name, Kind) ->
+    beamtalk_compiler_server:find_declaration_uses(Source, ClassName, Name, Kind).
+
+-doc """
+The protocols and type aliases in `Source' that refer to the class `Name' (BT-6990).
+See `beamtalk_compiler_port:find_uses_outside_classes/3'.
+""".
+-spec find_uses_outside_classes(binary(), binary()) ->
+    {ok, [binary()]} | {error, atom(), binary()}.
+find_uses_outside_classes(Source, Name) ->
+    beamtalk_compiler_server:find_uses_outside_classes(Source, Name).
 
 -doc """
 Resolve `ClassName''s `(OldSelector, Side)' method DEFINITION's own bare
