@@ -6876,25 +6876,13 @@ A message sent through a class object after its class has been removed (one held
 variable, or in a list from an earlier `allSubclasses`) raises `class_not_found` naming the
 class, or reaches the new class once the name is defined again; `liveName` answers `nil`.
 
-**A class object follows a rename** (BT-6479, BT-6712). A class object kept across `renameTo:`
-keeps working: `name` answers the new name, a message (also `new`) is answered by the renamed
-class, and the edits act on it. The name is resolved in this order, the same for a read, an
-edit and a message:
-
-1. a class holds the name the object holds: that class. A different class defined under
-   the old name after the rename wins here, since a class object stands for its name;
-2. otherwise the rename record leads from the held name to the class's current name (a
-   chain of renames is followed);
-3. otherwise no class is there: a read already under way answers `[]` / `false` / `nil`, and
-   a later message or an edit raises `class_not_found`. A class removed after the rename is gone.
-   A class object whose class was renamed and then killed while it had no module (a
-   `ClassBuilder` class) reads the same way: the kill removes the class and the rename
-   record that led to it (BT-6559).
-
-Equality does not follow the rename. After `Foo renameTo: #Bar`, a `Foo` kept from before is not
-`==` to `Bar`, although both answer the same messages with the same results; compare
-`held name == Bar name` to ask whether they are the same class now. When a new class `Foo` is
-defined later, the kept `Foo` stands for that class and is `==` to it.
+**A class object does not follow a rename** (BT-6712). After `Foo renameTo: #Bar` no class is
+called `Foo`, so every message to `Foo` raises `class_not_found`, whether the code says `Foo` or
+uses a class object kept from before; the error's hint says `Foo was renamed to Bar`. This holds
+for reads (`name`, `methods`), edits and `new` alike, and `liveName` answers `nil`. Use `Bar`, or
+the class that `renameTo:` answers. A message already on its way when the rename happens is still
+answered. When a new class `Foo` is defined later, the kept object stands for that class and is
+`==` to it. The kept object is never `==` to `Bar`.
 
 A subclass that is defined while its superclass is being renamed becomes a subclass of the renamed class.
 

@@ -125,13 +125,13 @@ held_test_() ->
             {"a reload keeps it equal and answers the new method", fun held_across_reload/2},
             {"a crash and restart keep it equal, and a send recovers the class",
                 fun held_across_crash/2},
-            {"after a rename it answers as the renamed class, and is not equal to it",
+            {"after a rename every send raises class_not_found and names the new class",
                 fun held_across_rename/2},
-            {"it follows a chain of renames", fun held_across_two_renames/2},
-            {"a new class of the old name wins over the rename", fun old_name_reused/2},
-            {"a name the class moved off while a send followed it is not answered",
-                fun name_reused_during_send/2},
+            {"it follows no chain of renames", fun held_across_two_renames/2},
+            {"after a rename it stands for the next class of its name", fun old_name_reused/2},
             {"after a removal every send raises class_not_found", fun held_across_removal/2},
+            {"a send to a crashed class waits for the removal that is running",
+                fun crashed_during_removal/2},
             {"after a rename and a removal it raises class_not_found",
                 fun held_across_rename_and_removal/2},
             {"it stands for a class defined under its name later", fun held_until_defined/2}
@@ -168,61 +168,108 @@ held_across_crash(Old, _New) ->
 held_across_rename(Old, New) ->
     ok = define(Old, 1),
     ok = rename(Old, New),
-    assert_answers(1, Old, New),
-    Held = beamtalk_class_object:new(Old),
-    ?assertNot(Held =:= beamtalk_class_registry:resolve_class_object(New)),
-    %% A send means the class a read means.
-    ?assertEqual(New, beamtalk_behaviour_intrinsics:className(Held)).
+    assert_not_found(Old),
+    assert_answers(1, New, New),
+    %% The held object and the class's name in code are the same: both say where the class went.
+    Hint = beamtalk_primitive:string_from_binary(
+        iolist_to_binary([atom_to_list(Old), " was renamed to ", atom_to_list(New)])
+    ),
+    [
+        ?assertError(
+            #{
+                error := #beamtalk_error{
+                    kind = class_not_found,
+                    class = Old,
+                    hint = Hint,
+                    details = #{renamed_to := New}
+                }
+            },
+            Send()
+        )
+     || Send <- [
+            fun() -> beamtalk_message_dispatch:send(beamtalk_class_object:new(Old), who, []) end,
+            fun() -> beamtalk_object_class:class_send(Old, who, []) end
+        ]
+    ].
 
 held_across_two_renames(Old, New) ->
     Between = beamtalk_test_unique:atom("BT6712Between"),
     ok = define(Old, 1),
     ok = rename(Old, Between),
     ok = rename(Between, New),
-    assert_answers(1, Old, New),
-    assert_answers(1, Between, New).
+    assert_not_found(Old),
+    assert_not_found(Between),
+    assert_answers(1, New, New).
 
+%% The held object is the new `Old`, never the renamed class or what its name became.
 old_name_reused(Old, New) ->
     ok = define(Old, 1),
     ok = rename(Old, New),
+    ok = remove(New),
+    ok = define(New, 3),
+    assert_not_found(Old),
     ok = define(Old, 2),
     assert_answers(2, Old, Old),
-    assert_answers(1, New, New),
+    assert_answers(3, New, New),
     ?assertEqual(
         beamtalk_class_object:new(Old), beamtalk_class_registry:resolve_class_object(Old)
     ).
-
-%% Found by the registry model. A send through `Old` reads the rename record, which leads to
-%% `New`. Before it asks for `New`, a new `Old` is defined and `New` becomes another class,
-%% which the held object never stood for: the send answers as the new `Old`.
-name_reused_during_send(Old, New) ->
-    ok = define(Old, 1),
-    ok = rename(Old, New),
-    Self = self(),
-    ok = meck:new(beamtalk_class_registry, [passthrough, no_link]),
-    try
-        ok = meck:expect(beamtalk_class_registry, recover_class, fun(Name) ->
-            case Name =:= New andalso self() =:= Self andalso get(?FUNCTION_NAME) =:= undefined of
-                true ->
-                    _ = put(?FUNCTION_NAME, true),
-                    ok = define(Old, 2),
-                    ok = remove(New),
-                    ok = define(New, 3);
-                false ->
-                    ok
-            end,
-            meck:passthrough([Name])
-        end),
-        ?assertEqual(2, beamtalk_message_dispatch:send(beamtalk_class_object:new(Old), who, [])),
-        ?assertEqual(true, erase(?FUNCTION_NAME))
-    after
-        meck:unload(beamtalk_class_registry)
-    end.
 
 held_across_removal(Old, _New) ->
     ok = define(Old, 1),
     ok = remove(Old),
     assert_not_found(Old).
+
+%% Found by the registry model. A send that meets a crashed class restarts it, and a removal
+%% refuses the restart. The class is not gone until the removal returns (BT-6499): a removal
+%% that is given up leaves it there. So the send answers after the removal, by either route.
+crashed_during_removal(Old, _New) ->
+    Mod = beamtalk_test_unique:atom("bt6712_removed"),
+    ok = beamtalk_test_module:load(Mod, restartable_source(Mod)),
+    {ok, Pid} = beamtalk_class_registrar:register(Old, #{
+        module => Mod, superclass => 'Object', class_methods => #{}
+    }),
+    ok = beamtalk_class_monitor:unwatch(Old),
+    ok = beamtalk_class_removal:mark(Old),
+    try
+        beamtalk_test_proc:kill_and_wait(Pid),
+        Senders = [
+            spawn_monitor(fun() ->
+                ?assertBtError(class_not_found, Old, who, Send())
+            end)
+         || Send <- [
+                fun() ->
+                    beamtalk_message_dispatch:send(beamtalk_class_object:new(Old), who, [])
+                end,
+                fun() ->
+                    beamtalk_class_dispatch_recovery:handle_class_crash_recovery(
+                        Pid, who, fun(NewPid) -> {answered_by, NewPid} end
+                    )
+                end
+            ]
+        ],
+        [
+            ok = beamtalk_test_wait:until(fun() ->
+                process_info(Sender, status) =:= {status, waiting} orelse
+                    not is_process_alive(Sender)
+            end)
+         || {Sender, _} <- Senders
+        ],
+        ?assertEqual([true, true], [is_process_alive(Sender) || {Sender, _} <- Senders]),
+        ok = beamtalk_class_removal:unmark(Old),
+        [
+            receive
+                {'DOWN', Ref, process, Sender, Reason} -> ?assertEqual(normal, Reason)
+            after 4000 -> error(no_answer)
+            end
+         || {Sender, Ref} <- Senders
+        ]
+    after
+        ok = beamtalk_class_removal:unmark(Old),
+        {ok, _} = beamtalk_class_registry:restart_class(Old),
+        ok = remove(Old),
+        ok = beamtalk_test_module:unload(Mod)
+    end.
 
 held_across_rename_and_removal(Old, New) ->
     ok = define(Old, 1),

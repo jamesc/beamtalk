@@ -204,8 +204,9 @@ class_send(undefined, Selector, _Args, _Timeout) ->
 %% BT-4723: generated code passes the class's own name when its registry
 %% lookup found no process, so the error names the class.
 class_send(ClassName, Selector, _Args, _Timeout) when is_atom(ClassName) ->
-    Error = beamtalk_error:new(class_not_found, ClassName, Selector),
-    beamtalk_error:raise(Error);
+    beamtalk_error:raise(
+        beamtalk_class_dispatch_recovery:no_class_error(ClassName, Selector, undefined)
+    );
 %% BT-6291: `Behaviour liveName` answers from the pid's reverse-index row and
 %% never reaches the class process, so it must not take the generic route: a
 %% removed class has no process to answer, and that route would raise
@@ -234,16 +235,14 @@ indexed_name(ClassPid) ->
 -doc """
 Send `Selector` to the class object that holds `HeldName` (ADR 0167 §2).
 
-A send means the class a read of the same object means
-(`beamtalk_class_object:current_name/1`): a class that holds the name wins; otherwise the
-rename record leads on, so an object held from before `Foo renameTo: #Bar` answers as `Bar`
-does; otherwise `class_not_found`. The common case, a live class, costs the name's
-`whereis` and nothing else: the restart of a class that is down and the rename record are
-looked at only when no process has the name
+It goes to the class that has the name now; with none it raises `class_not_found`. It does
+not follow a rename: after `Foo renameTo: #Bar` an object held as `Foo` fails, as the word
+`Foo` in code does. The common case, a live class, costs the name's `whereis` and nothing
+else: the restart of a class that is down is looked at only when no process has the name
 (`beamtalk_class_dispatch_recovery:send_by_name/3`).
 
 `liveName` is answered from the class rows (`beamtalk_class_object:live_name/1`): `nil` for a
-removed class, where any other send raises.
+removed or renamed class, where any other send raises.
 """.
 -spec class_object_send(class_name(), selector(), list(), call_timeout()) -> term().
 class_object_send(HeldName, 'liveName', [], _Timeout) ->
@@ -253,10 +252,8 @@ class_object_send(HeldName, Selector, Args, Timeout) ->
         ClassPid when is_pid(ClassPid) ->
             class_send_to(ClassPid, HeldName, Selector, Args, Timeout);
         undefined ->
-            beamtalk_class_dispatch_recovery:send_by_name(HeldName, Selector, fun(
-                ClassPid, ClassName
-            ) ->
-                class_send_to(ClassPid, ClassName, Selector, Args, Timeout)
+            beamtalk_class_dispatch_recovery:send_by_name(HeldName, Selector, fun(ClassPid) ->
+                class_send_to(ClassPid, HeldName, Selector, Args, Timeout)
             end)
     end.
 
@@ -1752,10 +1749,8 @@ metaclass_object_send(HeldName, Selector, Args) ->
         ClassPid when is_pid(ClassPid) ->
             metaclass_send_to(ClassPid, HeldName, Selector, Args);
         undefined ->
-            beamtalk_class_dispatch_recovery:send_by_name(HeldName, Selector, fun(
-                ClassPid, ClassName
-            ) ->
-                metaclass_send_to(ClassPid, ClassName, Selector, Args)
+            beamtalk_class_dispatch_recovery:send_by_name(HeldName, Selector, fun(ClassPid) ->
+                metaclass_send_to(ClassPid, HeldName, Selector, Args)
             end)
     end.
 

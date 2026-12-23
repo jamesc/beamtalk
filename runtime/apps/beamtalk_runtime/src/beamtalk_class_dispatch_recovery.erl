@@ -19,6 +19,7 @@ cold paths; `class_send_with_recovery/3` stays in `beamtalk_class_dispatch`.
 -export([
     handle_class_crash_recovery/3,
     send_by_name/3,
+    no_class_error/3,
     raise_not_recovered/3,
     handle_metaclass_self_call/2,
     handle_self_instantiation/3
@@ -66,76 +67,49 @@ handle_class_crash_recovery(ClassPid, Selector, Action) ->
             end
     end.
 
-%% How many names one send through a class object is resolved to, at most: renames that keep
-%% moving the class could keep it looking.
--define(SEND_BY_NAME_ATTEMPTS, 8).
-
 -doc """
-Resolve the class object that holds `HeldName`, which no process has, and answer
-`Send(ClassPid, ClassName)` for the class it stands for (ADR 0167 §2, the cold half of
-`beamtalk_class_dispatch:class_object_send/4`).
+Resolve the class named `Name`, which no process has, and answer `Send(ClassPid)` for it
+(ADR 0167 §2, the cold half of `beamtalk_class_dispatch:class_object_send/4`).
 
-1. A class that is down is restarted, and one that is being renamed or restarted is waited
-   for (`beamtalk_class_registry:recover_class/1`). At the restart limit the send raises
-   the limit's error, and a class that exists but cannot be reached now raises
-   `class_unavailable`.
-2. When no class holds the name, the rename record is read (`current_name/1`), as a read
-   through the object does, and the class it leads to is resolved the same way. The record is
-   read again once that class is found: when it leads elsewhere by then, the class moved on
-   and its name may be another class's, so the send resolves again.
-3. With no such record the send raises `class_not_found` for the held name.
+A class that is down is restarted, and one that is being renamed or restarted is waited for
+(`beamtalk_class_registry:recover_class/1`). At the restart limit the send raises the limit's
+error, and a class that exists but cannot be reached now raises `class_unavailable`. When no
+class has the name the send raises `class_not_found`. It does not follow a rename: after
+`Foo renameTo: #Bar` a send to `Foo` fails, and the error names `Bar`.
 """.
--spec send_by_name(
-    atom(), beamtalk_class_dispatch:selector(), fun((pid(), atom()) -> term())
-) -> term().
-send_by_name(HeldName, Selector, Send) ->
-    send_by_name(HeldName, HeldName, Selector, Send, ?SEND_BY_NAME_ATTEMPTS).
-
--spec send_by_name(
-    atom(),
-    atom(),
-    beamtalk_class_dispatch:selector(),
-    fun((pid(), atom()) -> term()),
-    non_neg_integer()
-) -> term().
-send_by_name(HeldName, ClassName, Selector, Send, Left) ->
-    case beamtalk_class_registry:recover_class(ClassName) of
-        {ok, ClassPid} when ClassName =:= HeldName ->
-            Send(ClassPid, ClassName);
+-spec send_by_name(atom(), beamtalk_class_dispatch:selector(), fun((pid()) -> term())) -> term().
+send_by_name(Name, Selector, Send) ->
+    case beamtalk_class_registry:recover_class(Name) of
         {ok, ClassPid} ->
-            %% Found through the record, in two steps. In between, the class can have moved on
-            %% and another one can have taken `ClassName`, which this object never stood for.
-            case beamtalk_class_registry:current_name(HeldName) of
-                {ok, ClassName} -> Send(ClassPid, ClassName);
-                _Moved -> follow_record(HeldName, Selector, Send, Left)
-            end;
+            Send(ClassPid);
         {error, Reason} when
             Reason =:= not_registered; element(1, Reason) =:= no_module_for_class
         ->
-            follow_record(HeldName, Selector, Send, Left);
+            Hint = <<"No class has this name: it was removed, or it is not loaded on this node">>,
+            beamtalk_error:raise(no_class_error(Name, Selector, Hint));
         {error, Reason} ->
-            raise_not_recovered(ClassName, Selector, Reason)
+            raise_not_recovered(Name, Selector, Reason)
     end.
 
--spec follow_record(
-    atom(), beamtalk_class_dispatch:selector(), fun((pid(), atom()) -> term()), non_neg_integer()
-) -> term().
-follow_record(HeldName, Selector, Send, Left) ->
-    case Left > 0 andalso beamtalk_class_registry:current_name(HeldName) of
-        {ok, Current} -> send_by_name(HeldName, Current, Selector, Send, Left - 1);
-        _NoneOrTooMany -> raise_no_class(HeldName, Selector)
+-doc """
+The `class_not_found` of a send to `Name`, which no class has. When the class was renamed, the
+hint and the details (`renamed_to`) give its name now; otherwise the hint is `Hint`.
+""".
+-spec no_class_error(atom(), beamtalk_class_dispatch:selector(), binary() | undefined) ->
+    #beamtalk_error{}.
+no_class_error(Name, Selector, Hint) ->
+    Error = beamtalk_error:new(class_not_found, Name, Selector),
+    case beamtalk_class_registry:current_name(Name) of
+        {ok, NewName} when NewName =/= Name ->
+            beamtalk_error:with_details(
+                beamtalk_error:with_hint(
+                    Error, beamtalk_error:format_text("~ts was renamed to ~ts", [Name, NewName])
+                ),
+                #{renamed_to => NewName}
+            );
+        _ ->
+            beamtalk_error:with_hint(Error, Hint)
     end.
-
--spec raise_no_class(atom(), beamtalk_class_dispatch:selector()) -> no_return().
-raise_no_class(HeldName, Selector) ->
-    beamtalk_error:raise(
-        beamtalk_error:new(
-            class_not_found,
-            HeldName,
-            Selector,
-            <<"No class has this name: it was removed, or it is not loaded on this node">>
-        )
-    ).
 
 %% The error of a send to a class that has a row and no process, by
 %% `beamtalk_class_registry:recover_class/1`'s reason.
@@ -151,6 +125,11 @@ raise_not_recovered(ClassName, Selector, Reason) when
     Reason =:= unregistered_alive; Reason =:= killed
 ->
     beamtalk_class_dispatch:raise_class_unavailable(ClassName, Selector, Reason);
+raise_not_recovered(ClassName, Selector, {class_being_removed, _}) ->
+    %% The class is gone once the removal returns, not at its mark (BT-6499): until then a
+    %% look-up still finds it.
+    ok = beamtalk_class_dispatch:await_removal(ClassName),
+    beamtalk_class_dispatch:raise_class_gone(ClassName, Selector);
 raise_not_recovered(ClassName, Selector, _Reason) ->
     beamtalk_error:raise(
         beamtalk_error:new(

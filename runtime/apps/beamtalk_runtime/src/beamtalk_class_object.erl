@@ -21,18 +21,23 @@ what the value is, so nothing reads a name suffix to tell a class from an actor.
 - Two class objects are `==` exactly when they have the same tag and name. A held
   reference equals a fresh one after the class was reloaded, crashed and restarted, or
   removed and defined again.
-- A send and a read through a class object agree on the class it stands for
-  (`current_name/1`): the class that holds the name; else the class the name was renamed
-  to; else none (a send raises `class_not_found`).
-- Equality never follows a rename. After `Foo renameTo: #Bar` a held `Foo` answers as
-  `Bar` does, but `heldFoo == Bar` is `false` (`heldFoo name == Bar name` is `true`). When
-  a new `Foo` is defined later, the held `Foo` stands for that new class, and is `==` to it.
+- A send goes to the class that has the name now, and raises `class_not_found` when none has
+  it (`beamtalk_class_dispatch:class_object_send/4`).
+- Neither a send nor equality follows a rename. After `Foo renameTo: #Bar` a held `Foo` fails,
+  as the word `Foo` does. When a new `Foo` is defined later, the held `Foo` stands for that new
+  class, and is `==` to it.
+- The runtime's own functions that take a class object still follow the rename record
+  (`current_name/1`): a read that is under way while the class is renamed, and the tools that
+  edit classes. A message to a renamed class fails before it reaches them.
 
 **The older shape.** `{Tag, Name, Pid}`, with the class process as a third element, is what
 earlier releases built. A module compiled by one, or a peer node running one, can still hand
 it over, so every reader accepts it and ignores the pid (`name/1`, `normalise/1`,
 `?IS_CLASS_OBJECT`). Nothing here builds it. It is not `==` to the name-only shape, so the
-places where a raw term enters (an FFI result) normalise it.
+places where a raw term enters (an FFI result) normalise it. A build recompiles everything when
+the compiler changes (its toolchain stamp), so a project never mixes the two. After a release
+upgrade that left a module of the earlier release loaded, messages from it work, and its
+`x == Foo` is `false` until that module is replaced.
 """.
 
 -include("beamtalk.hrl").
@@ -103,9 +108,8 @@ name({Tag, Name, _Pid}) when Tag =:= ?BT_CLASS_OBJECT_TAG; Tag =:= ?BT_METACLASS
 The name the object stands for now (BT-6479): its held name, else the name the class
 was renamed to (`beamtalk_class_registry:current_name/1`), else the held name again
 when no class is there (a read answers empty for it, an edit raises `class_not_found`).
-Every read and edit of a class object resolves its name through this. A send resolves the
-same way (`beamtalk_class_dispatch:class_object_send/4`), but reads the rename record only
-when no class holds the name.
+The functions behind a read or an edit of a class object resolve its name through this. A send
+does not (`beamtalk_class_dispatch:class_object_send/4`).
 """.
 -spec current_name(t()) -> atom().
 current_name(Self) ->
@@ -116,15 +120,17 @@ current_name(Self) ->
     end.
 
 -doc """
-`current_name/1`, or `nil` when no class is there (`Behaviour liveName`, BT-6291). Reads the
-class rows only: it sends nothing to the class, never raises, and does not restart a class
-whose process is down (its row stays, so it still answers its name, BT-4552).
+The object's name, or `nil` when no class has it (`Behaviour liveName`, BT-6291): the class was
+removed, or renamed. Reads the class rows only: it sends nothing to the class, never raises, and
+does not restart a class whose process is down (its row stays, so it still answers its name,
+BT-4552).
 """.
 -spec live_name(t()) -> atom() | nil.
 live_name(Self) ->
-    case beamtalk_class_registry:current_name(name(Self)) of
-        {ok, Current} -> Current;
-        not_found -> nil
+    Name = name(Self),
+    case beamtalk_class_metadata:is_published(Name) of
+        true -> Name;
+        false -> nil
     end.
 
 -doc """

@@ -116,14 +116,9 @@ A class object becomes `{'$beamtalk_class', Name}` and a metaclass object `{'$be
 | Class removed | a send raises `class_not_found` (structured, as a dead class does today) |
 | Removed, then a new `Foo` defined | `==` to the new `Foo`; a send goes to the new class |
 
-**Amendment (2026-12-23, BT-6712): a held reference follows a rename.** The rename row above is replaced by:
+**Confirmed by the owner (2026-12-23):** after `Foo renameTo: #Bar`, `Foo` fails right away. A send to the old name raises `class_not_found`, for the word `Foo` in code and for a held class object alike, because the two are the same term. A send that had found the class before the rename is on its way to it and is answered. The error says that `Foo` was renamed to `Bar` while the rename record knows it. The runtime functions behind reads and edits (`beamtalk_class_object:current_name/1`, BT-6479) still follow the record; a message to the old name fails before it reaches them. BT-6713 looks at the places where a user can still see that.
 
-| Event | Held reference |
-|---|---|
-| Rename `Foo` → `Bar` | a send goes to `Bar`, as a read already did (BT-6479); not `==` to `Bar` |
-| Rename `Foo` → `Bar`, then a new `Foo` defined | a send goes to the new `Foo`, and it is `==` to it |
-
-A send now finds its class exactly as a read does (`beamtalk_class_object:current_name/1`): a class that holds the name wins; otherwise the rename record leads on; otherwise `class_not_found`. The reason is that reads and sends must agree. The rename record (BT-6479) already made `held name` answer `Bar` and `held compile:source:` edit `Bar`, so a send that raised `class_not_found` would have denied a class that the same object had just named. It costs a normal send nothing: the record is read only when no class holds the name. Equality stays structural, so it never follows a rename: a held `Foo` and `Bar` answer alike and are not `==`. The rule for sends lives in one clause of `beamtalk_class_dispatch_recovery:send_by_name/3`, so it can be taken out again without touching the rest.
+**What the runtime half costs until the process is gone (BT-6712, measured 2026-12-23).** The class object no longer brings the pid, so a send to a class in a variable looks the process up by name: `bench-dispatch` row c5 goes from 239.5 to 294.2 ns (reductions 27.1 to 30.0), and `bench-vs-elixir` row 3e from 25 to 31.1 ns. BT-6713 removes the cost in 3e, and BT-6714, with the process, the one in c5. The stage 2 gate (BT-6715) checks that both are back at or below the first figure.
 
 - **A class reference is a literal.** Codegen emits `{'$beamtalk_class', 'Foo'}` in place of today's `persistent_term` read (`class_send.rs`, `util.rs`), so row 14b becomes a literal, like Elixir's module name. This is the read-free class send ADR 0166 records as parked (BT-5268, 19-32 ns to 9 ns on class-method sends): it was parked because a name-carrying reference broke pid-based identity, which this decision removes.
 - **Equality and hashing are structural**, so they are the name. Raw-term paths (FFI, `erpc` results, raw messages) carry the name, which means the same thing on every node, so the BT-5274 patch-up (`local_class_pid/3`, `ensure_local_class_object`) is deleted. The wire terms `{'$beamtalk_class_ref', Name}` and `{'$beamtalk_metaclass_ref', Name}` do not change.
@@ -193,7 +188,7 @@ Object subclass: PortHolder
 
 ## Prior Art
 
-- **Pharo / Squeak.** A class is an ordinary heap object; `Foo new` allocates and nothing owns anything. A class keeps its identity when it is recompiled or reshaped: the class builder migrates instances and redirects references to the new class with `becomeForward:`, so every held reference sees the new class. Our name-keyed class object gets the reload half of that without `become:`, which the BEAM does not have; Pharo's rename keeps identity too, which ours does not (nor does today's runtime): a held reference goes on answering, but is not equal to a fresh one.
+- **Pharo / Squeak.** A class is an ordinary heap object; `Foo new` allocates and nothing owns anything. A class keeps its identity when it is recompiled or reshaped: the class builder migrates instances and redirects references to the new class with `becomeForward:`, so every held reference sees the new class. Our name-keyed class object gets the reload half of that without `become:`, which the BEAM does not have; Pharo's rename keeps identity too, which ours does not (nor does today's runtime).
 - **Ruby / Python.** Classes are ordinary objects with no thread or process of their own; reopening a Ruby class or reloading a Python module keeps (Ruby) or replaces (Python, `importlib.reload`) the class object. Python's replacement is the familiar stale-reference trap; a reference resolved by name at each send avoids it for reloads.
 - **Newspeak.** Classes are values produced by evaluating class declarations; there is no global mutable class owner. Supports taking class state out of the class (ADR 0153).
 - **Erlang / Elixir.** A module is not a process. Code loading is serialised by the code server, one process for the node, which is the precedent for one registrar. A resource belongs to the process that creates it; a long-lived one goes into a process in the supervision tree. Our caller path is that rule; the per-class owner is the compatibility fallback for code written against the old one. An Erlang module is also named by an atom, the precedent for name-only class identity.
@@ -202,7 +197,7 @@ Object subclass: PortHolder
 ## User Impact
 
 - **Newcomer:** nothing visible. Classes answer the same messages; errors are the same structured errors.
-- **Smalltalk developer:** classes and metaclasses stay objects that answer `name`, `superclass`, `methods`, `new`. A held class reference is equal to a fresh one after a reload or a crash, as in Pharo; today it is not after a crash restart. A reference held across a rename answers as the renamed class, but unlike Pharo it is not equal to a fresh one (amended 2026-12-23, §2).
+- **Smalltalk developer:** classes and metaclasses stay objects that answer `name`, `superclass`, `methods`, `new`. A held class reference is equal to a fresh one after a reload or a crash, as in Pharo; today it is not after a crash restart. Unlike Pharo, a reference held across a rename stops working (as it does today).
 - **Erlang/Elixir developer:** observer no longer shows one process per class. A class reference is an atom-named term, as a module is. Resource ownership follows the BEAM rule for everything except constructors on the owner path, which behave as today, now in a process that exists only for classes that need one.
 - **Operator:** fewer processes, no class restart storms, no lazy recovery. The registrar is a new single point of failure for class writes; rows survive its crash through their heir, and only writes in flight fail. Constructor owners exist only for classes that need them and fail per class, as class processes do today.
 - **Tooling:** a class object is its name, so the LSP and MCP can treat it as a plain key; it no longer changes on a crash restart.
@@ -260,7 +255,7 @@ Rejected by ADR 0158 §2: it cannot cover `on_load` registration (BT-5850).
 ### Negative
 - The registrar is a new node-wide single point of failure for class writes in flight, and every `on_load` waits in its mailbox.
 - Owner-path constructors keep a process per class, so the per-class process registry survives for the classes that need one.
-- A reference held across a rename is not `==` to the renamed class, although it answers the same messages (amended 2026-12-23, §2; this line first said that such a reference stops working).
+- A ClassBuilder class's held reference no longer survives a rename (ordinary classes already do not).
 - The flat class namespace stays the identity until names are qualified.
 - The allow-list must be maintained; a missing safe call sends a constructor to the owner (slower, still correct).
 - A large change across runtime, codegen and distribution code: class pids are also used in 13 `beamtalk_workspace` and 3 `beamtalk_stdlib` source files, and 90 runtime test files reference `beamtalk_test_class`. BT-5268's prototype of name-carrying class references broke 50 tests (ADR 0166).
@@ -299,7 +294,7 @@ Epic to be planned with `/plan-adr`; BT-5940 (parked "Remove the per-class proce
 | BT-6712 | 2 | Name-only identity, runtime half | BT-5940, BT-6711 |
 | BT-6713 | 2 | Name-only identity, codegen half | BT-6712 |
 | BT-6714 | 2 | Delete the per-class process | BT-6713, BT-6709, BT-6706 |
-| BT-6715 | 2 | Gate: benchmarks, REPL end-to-end tests, docs | BT-6714 |
+| BT-6715 | 2 | Gate: benchmarks (rows c5 and 3e: §2), REPL end-to-end tests, docs | BT-6714 |
 | BT-6716 | 3 | Decision on dropping owners (needs-spec) | BT-6709, BT-6710 |
 
 Related outside the epic: BT-6690 (row 3e cache bug), BT-6701 (boot profile, before BT-5940).
