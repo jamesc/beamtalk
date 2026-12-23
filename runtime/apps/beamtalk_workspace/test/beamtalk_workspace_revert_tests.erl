@@ -137,6 +137,7 @@ revert_e2e_test_() ->
             fun undoing_a_redefinition_that_dropped_an_undone_method_is_refused/1,
             fun undoing_a_redefinition_after_a_method_was_undone_before_it/1,
             fun undoing_a_redefinition_leaves_an_earlier_rename_to_undo/1,
+            fun undoing_a_redefinition_keeps_a_rename_made_before_the_last_one/1,
             fun undoing_a_rename_does_not_undo_a_later_redefinition/1,
             fun undoing_a_removal_leaves_a_later_class_of_that_name/1,
             fun undoing_a_new_class_leaves_the_removal_before_it/1,
@@ -1129,6 +1130,33 @@ undoing_a_redefinition_leaves_an_earlier_rename_to_undo(#{tmp := Tmp, unique := 
         ]
     end).
 
+%% Replaced, loaded from its file, rewritten by a rename, replaced again. The source
+%% to go back to has the rename.
+undoing_a_redefinition_keeps_a_rename_made_before_the_last_one(#{tmp := Tmp, unique := U}) ->
+    with_edit_servers(fun() ->
+        {Base, Name, Path, _Source} = class_that_sends_old(Tmp, "RenamedBetween" ++ U),
+        ok = redefine(Name, <<"  more => 1\n">>),
+        {ok, _} = beamtalk_repl_loader_reload:reload_class_file(Path),
+        _ = beamtalk_selector_refactor:classRenameSelector(
+            instance_self(Base), old, newer
+        ),
+        Renamed = tracked_source(Name),
+        ok = redefine(Name, <<"  more => 2\n">>),
+        Undone = beamtalk_workspace_interface_primitives:revert_method(Name, <<"class-def">>),
+        [
+            ?_assertNotEqual(nomatch, binary:match(Renamed, <<"self newer">>)),
+            ?_assertMatch({ok, _}, Undone),
+            ?_assertEqual(Renamed, tracked_source(Name)),
+            ?_assertEqual(
+                ['rename-method'],
+                [
+                    beamtalk_workspace_changelog:entry_kind(E)
+                 || E <- beamtalk_workspace_changelog:active_entries()
+                ]
+            )
+        ]
+    end).
+
 %% A rename row names its target `rename-class`, which is not the redefinition.
 undoing_a_rename_does_not_undo_a_later_redefinition(#{tmp := Tmp, unique := U}) ->
     with_edit_servers(fun() ->
@@ -1708,15 +1736,15 @@ method_in(Source, Name, Selector) ->
 %% Run `Fun` while a directory is in the place of the log, so that it cannot be rewritten.
 with_unwritable_log(WorkspaceId, Fun) ->
     Log = filename:join(beamtalk_workspace_changelog_log:changes_dir(WorkspaceId), "changes.jsonl"),
-    Aside = Log ++ ".aside",
-    ok = file:rename(Log, Aside),
+    {ok, Logged} = file:read_file(Log),
+    ok = file:delete(Log),
     ok = filelib:ensure_dir(filename:join(Log, "in_the_way")),
     ok = file:write_file(filename:join(Log, "in_the_way"), <<>>),
     try
         Fun()
     after
         ok = file:del_dir_r(Log),
-        ok = file:rename(Aside, Log)
+        ok = file:write_file(Log, Logged)
     end.
 
 saved_class(Tmp, NameStr) ->

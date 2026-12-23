@@ -448,8 +448,8 @@ restore_replaced_class(ClassNameBin) ->
                         Seqs,
                         <<
                             " has its earlier definition back, but the ChangeLog entries could "
-                            "not be retired (ChangeLog unreachable), so a flush would write the "
-                            "undone definition; revert the entry again to retry"
+                            "not be retired (ChangeLog unreachable), so they may still show as "
+                            "pending; revert the entry again to retry"
                         >>
                     )}
             end
@@ -476,8 +476,9 @@ earlier_definition(ClassNameBin) ->
         {ok, Earlier, {_Module, File} = Home} ?= undo_source(Start),
         ok ?= check_not_loaded_since(ClassNameBin, Earlier, File),
         Live = live_source(ClassNameBin),
-        [] ?= [E || E <- touched_by_going_back(First, File), not is_edit_of_same_class(E)],
+        [] ?= [E || E <- touched_by_going_back(First, File), is_other_class(E, ClassNameBin)],
         Touched = touched_by_going_back(Start, File),
+        [] ?= [E || E <- Touched, not is_edit_of_same_class(E)],
         {Undone, Edited} = lists:partition(
             fun beamtalk_workspace_changelog:entry_cancelled/1, Touched
         ),
@@ -612,6 +613,16 @@ is_edit_of_same_class(Entry) ->
         beamtalk_workspace_changelog:entry_kind(Entry),
         ['class-def', instance, class, 'remove-method']
     ).
+
+%% Whether the class of that name was another one before `Entry`. A rename that only
+%% rewrote its source is none of these: the source to go back to has it.
+-spec is_other_class(beamtalk_workspace_changelog:entry(), binary()) -> boolean().
+is_other_class(Entry, ClassNameBin) ->
+    beamtalk_workspace_changelog:entry_class(Entry) =:= ClassNameBin andalso
+        lists:member(
+            beamtalk_workspace_changelog:entry_kind(Entry),
+            ['new-class', 'remove-class', 'rename-class']
+        ).
 
 %% The methods that `Entries` edited and that loading `Earlier` over `Live` changes.
 -spec different_methods([beamtalk_workspace_changelog:entry()], binary(), binary()) -> [binary()].
