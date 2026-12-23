@@ -171,11 +171,23 @@ load_source(Path, Source) ->
 
 %% The registration in the `on_load` announces the class while the old version is
 %% still current. This module's `on_load` waits until a subscriber has called it, so
-%% the subscriber finds the old version then, and needs the announcement that follows
-%% the load.
+%% the subscriber finds the old version then and has its answers cached, and needs the
+%% flush and the announcement that follow the load.
 announce_the_new_code(#{class := ClassBin}) ->
     Class = binary_to_atom(ClassBin),
     Mod = binary_to_atom(<<"bt@live_meta@", (string:lowercase(ClassBin))/binary>>),
+    Protocol = binary_to_atom(<<ClassBin/binary, "Protocol">>),
+    ok = beamtalk_protocol_registry:register_protocol(#{
+        name => Protocol, required_methods => [#{selector => gone, arity => 0}], type_params => []
+    }),
+    %% Conformance and the owner of a method are cached.
+    Answers = fun() ->
+        {
+            Mod:version(),
+            beamtalk_protocol_registry:conforms_to(Class, Protocol),
+            beamtalk_dispatch:method_owner(Class, gone)
+        }
+    end,
     ok = install_announced(Mod, Class, 1),
     Test = self(),
     {ok, Sub} = beamtalk_announcements:subscribe(
@@ -184,8 +196,8 @@ announce_the_new_code(#{class := ClassBin}) ->
         fun(#{className := Loaded}) ->
             case Loaded of
                 Class ->
-                    Test ! {called, Mod:version()},
-                    Mod ! called;
+                    Test ! {called, Answers()},
+                    [Loader ! called || Loader <- [whereis(Mod)], is_pid(Loader)];
                 _ ->
                     ok
             end
@@ -194,16 +206,19 @@ announce_the_new_code(#{class := ClassBin}) ->
     ),
     try
         ok = install_announced(Mod, Class, 2),
-        ?assertEqual([1, 2], [receive_version(), receive_version()])
+        ?assertEqual({1, true, {ok, Class, Mod}}, receive_answers()),
+        ?assertEqual({2, false, none}, receive_answers()),
+        ?assertEqual({2, false, none}, Answers())
     after
+        ok = beamtalk_protocol_registry:unregister_protocol(Protocol),
         ok = beamtalk_announcements:unsubscribe(Sub),
         {ok, _} = beamtalk_runtime_api:remove_class_from_system(Class),
         beamtalk_test_module:unload(Mod)
     end.
 
-receive_version() ->
+receive_answers() ->
     receive
-        {called, Version} -> Version
+        {called, Answers} -> Answers
     after 2000 -> none
     end.
 
@@ -212,8 +227,10 @@ install_announced(Mod, Class, Version) ->
         io_lib:format(
             "-module(~p).\n"
             "-on_load(register_class/0).\n"
-            "-export([register_class/0, version/0]).\n"
+            "-export([register_class/0, version/0, has_method/1, dispatch/4]).\n"
             "version() -> ~p.\n"
+            "has_method(Selector) -> version() =:= 1 andalso Selector =:= gone.\n"
+            "dispatch(_, _, _, _) -> ok.\n"
             "register_class() ->\n"
             "    true = register(~p, self()),\n"
             "    {ok, _} = beamtalk_class_builder:register(#{\n"
