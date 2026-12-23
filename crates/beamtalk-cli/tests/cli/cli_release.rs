@@ -925,8 +925,13 @@ fn release_launcher_eval_adopts_program_exit_code_test() {
         .output()
         .expect("spawn bin/<name> eval");
     let printed = String::from_utf8_lossy(&after_a_read.stdout);
-    assert_eq!(printed.lines().collect::<Vec<_>>(), ["done"; 20]);
-    assert_eq!(after_a_read.status.code(), Some(3));
+    let stderr = String::from_utf8_lossy(&after_a_read.stderr);
+    assert_eq!(
+        printed.lines().collect::<Vec<_>>(),
+        ["done"; 20],
+        "stderr:\n{stderr}"
+    );
+    assert_eq!(after_a_read.status.code(), Some(3), "stderr:\n{stderr}");
 
     // BT-6954: and so do a debug target's events.
     let traced = isolated_launcher(&output_dir, "cli_subprocess_fixture", "l1trace")

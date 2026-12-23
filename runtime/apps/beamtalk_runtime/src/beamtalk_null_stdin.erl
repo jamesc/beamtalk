@@ -23,6 +23,12 @@ before the program runs. It takes two answers to know the null device:
 * what starts the node (`beamtalk run`, a release's `.cmd`, an escript's
   `.cmd`) can tell a console from the rest, and sets
   `BEAMTALK_STDIN_REDIRECTED=1` when stdin is not one.
+
+The defect is OTP's, in `prim_tty`: it is in 28.5, and was still in the
+`maint-28`, `maint` and `master` branches in December 2026. Once the oldest
+supported OTP reads the null device as end of input, this module, its callers
+and the variable can go; `cli_null_stdin` then has to pass on Windows without
+them.
 """.
 
 -export([end_input_if_null/0]).
