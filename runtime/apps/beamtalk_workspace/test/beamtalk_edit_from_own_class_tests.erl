@@ -9,8 +9,8 @@
 A class can rename and recompile itself (BT-6714).
 
 The code that asks may be a class method, which runs in its caller, or a constructor, which
-runs in the class's constructor owner (ADR 0167 §4), and either may run inside an edit. The
-class has no process that the edit could wait for, so none of them can wait on itself.
+runs in the class's constructor owner (ADR 0167 §4), and either may run inside an edit. None of
+them waits on itself.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
