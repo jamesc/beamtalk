@@ -465,6 +465,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def last_flush_opts, do: get(:last_flush_opts)
 
   def change_history do
+    record({:change_history})
     diffs = get(:change_diffs) || %{}
 
     derived =

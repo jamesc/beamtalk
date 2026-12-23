@@ -1550,14 +1550,15 @@ fn test_binary_op_wrong_argument_count_returns_error() {
 }
 
 #[test]
-fn test_binary_op_unsupported_operator_returns_error() {
+fn test_binary_op_without_a_lowering_is_sent() {
+    // BT-6946: an operator no built-in class defines is a class's own message.
     let mut generator = CoreErlangGenerator::new("test");
     let left = Expression::Literal(Literal::Integer(1), Span::new(0, 1));
-    let right = vec![Expression::Literal(Literal::Integer(2), Span::new(4, 5))];
-    let result = generator.generate_binary_op("@", &left, &right);
-    assert!(
-        result.is_err(),
-        "generate_binary_op with unsupported operator '@' must return an error"
+    let right = vec![Expression::Literal(Literal::Integer(2), Span::new(5, 6))];
+    let doc = generator.generate_binary_op("->", &left, &right).unwrap();
+    assert_eq!(
+        doc.to_pretty_string(),
+        "call 'beamtalk_message_dispatch':'send'(1, '->', [2])"
     );
 }
 
