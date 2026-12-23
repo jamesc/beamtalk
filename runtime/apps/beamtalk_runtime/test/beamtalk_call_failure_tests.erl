@@ -111,10 +111,13 @@ erpc_other_erpc_failure_test() ->
     ).
 
 erpc_no_room_in_the_called_function_test() ->
-    ?assertEqual(
-        {error, {no_room, node()}},
-        beamtalk_call_failure:erpc(node(), erlang, error, [system_limit], 1000)
-    ).
+    [
+        ?assertEqual(
+            {error, {no_room, node()}},
+            beamtalk_call_failure:erpc(node(), erlang, Raise, [system_limit], 1000)
+        )
+     || Raise <- [error, exit]
+    ].
 
 erpc_throw_propagates_test() ->
     ?assertThrow(oops, beamtalk_call_failure:erpc(node(), erlang, throw, [oops], 1000)).

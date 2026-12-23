@@ -28,6 +28,7 @@ executor_test_() ->
         fun a_raise_comes_back_unchanged/1,
         fun a_killed_job_is_reported_and_the_queue_goes_on/1,
         fun a_killed_wrapper_is_reported_when_its_job_has_ended/1,
+        fun a_killed_wrappers_edit_is_finished_once_there_is_room/1,
         fun a_dead_submitters_unstarted_edit_is_dropped/1,
         fun a_dead_submitters_started_edit_finishes/1,
         fun no_wait_is_refused_while_busy_and_runs_when_idle/1,
@@ -41,7 +42,10 @@ executor_test_() ->
         fun a_class_process_deadline_is_refused_while_the_executor_is_busy/1,
         fun a_class_process_defaults_to_a_deadline/1,
         fun an_interrupt_cancels_a_queued_edit/1,
+        fun a_recovery_that_is_always_killed_is_given_up/1,
         fun a_restarted_executor_waits_for_a_surviving_job/1,
+        fun a_restarted_executor_recovers_what_a_dead_job_left/1,
+        fun a_restarted_executor_waits_for_a_recovery/1,
         fun while_the_executor_restarts_an_edit_is_refused/1,
         fun with_no_executor_the_edit_runs_as_before/1
     ]}.
@@ -157,21 +161,42 @@ a_killed_wrapper_is_reported_when_its_job_has_ended(_) ->
         JobPid = await_started(doomed),
         Next = submit_async(Test, marker(Test, next)),
         ok = wait_queued(1),
-        {monitored_by, Watchers} = process_info(JobPid, monitored_by),
-        [Wrapper] = [
-            P
-         || P <- Watchers,
-            {beamtalk_workspace_install_job, wrapper_main, _} <- [
-                proc_lib:translate_initial_call(P)
-            ]
-        ],
-        _ = beamtalk_test_proc:kill_and_wait(Wrapper),
+        _ = beamtalk_test_proc:kill_and_wait(beamtalk_test_repl:install_wrapper(JobPid)),
         %% The next edit is held back while the job runs.
         ?assertEqual([Next], beamtalk_workspace_edit_executor:queued()),
         JobPid ! release,
-        ?assertMatch({raised, #beamtalk_error{kind = load_error}}, await_result(Doomed)),
+        {raised, #beamtalk_error{kind = load_error} = Error} = await_result(Doomed),
+        ?assertNotEqual(nomatch, string:find(hint_text(Error), "not known whether")),
         ?assertEqual({ok, next}, await_result(Next)),
         ?assertEqual([{finished, doomed}, {started, next}], collect_events())
+    end.
+
+%% On a full node the process that takes the wrapper's place cannot be started at once.
+a_killed_wrappers_edit_is_finished_once_there_is_room(_) ->
+    fun() ->
+        Test = self(),
+        Refusals = counters:new(1, []),
+        ok = meck:new(beamtalk_workspace_install_job, [passthrough, no_link]),
+        try
+            ok = meck:expect(beamtalk_workspace_install_job, start_recovery, fun(Job, Reason) ->
+                ok = counters:add(Refusals, 1, 1),
+                case counters:get(Refusals, 1) of
+                    N when N =< 2 -> erlang:error(system_limit);
+                    _ -> meck:passthrough([Job, Reason])
+                end
+            end),
+            Doomed = submit_async(Test, blocker(Test, doomed)),
+            JobPid = await_started(doomed),
+            Next = submit_async(Test, marker(Test, next)),
+            ok = wait_queued(1),
+            _ = beamtalk_test_proc:kill_and_wait(beamtalk_test_repl:install_wrapper(JobPid)),
+            JobPid ! release,
+            ?assertMatch({raised, #beamtalk_error{kind = load_error}}, await_result(Doomed)),
+            ?assertEqual({ok, next}, await_result(Next)),
+            ?assertEqual(3, counters:get(Refusals, 1))
+        after
+            meck:unload(beamtalk_workspace_install_job)
+        end
     end.
 
 a_dead_submitters_unstarted_edit_is_dropped(_) ->
@@ -423,6 +448,71 @@ a_restarted_executor_waits_for_a_surviving_job(#{exec := Exec}) ->
         ?assertEqual([{finished, survivor}, {started, next}], collect_events())
     end.
 
+%% The wrapper, the executor and the job all die: the new executor has the job's journal
+%% entry recovered before the next edit.
+a_restarted_executor_recovers_what_a_dead_job_left(#{exec := Exec}) ->
+    fun() ->
+        Test = self(),
+        Recovered = fun() ->
+            Test ! {recovered, self()},
+            ok
+        end,
+        _ = submit_async(Test, installer(Test, Recovered)),
+        JobPid = await_started(installer),
+        ok = gen_server:stop(Exec),
+        ok = beamtalk_test_proc:kill_and_wait(beamtalk_test_repl:install_wrapper(JobPid)),
+        ok = beamtalk_test_proc:kill_and_wait(JobPid),
+        {ok, _} = beamtalk_workspace_edit_executor:start_link(),
+        ?assertEqual({ok, []}, journal_seen_by_next_edit()),
+        ?awaitMessage({recovered, _})
+    end.
+
+%% The wrapper of a job that died recovers it while the executor is replaced.
+a_restarted_executor_waits_for_a_recovery(#{exec := Exec}) ->
+    fun() ->
+        Test = self(),
+        Recovering = fun() ->
+            Test ! {recovering, self()},
+            receive
+                release -> ok
+            end
+        end,
+        _ = submit_async(Test, installer(Test, Recovering)),
+        ok = beamtalk_test_proc:kill_and_wait(await_started(installer)),
+        ?awaitMessage({recovering, Wrapper}),
+        ok = gen_server:stop(Exec),
+        {ok, _} = beamtalk_workspace_edit_executor:start_link(),
+        Next = submit_async(Test, marker(Test, next)),
+        ok = wait_queued(1),
+        ok = refute_started(next),
+        Wrapper ! release,
+        ?assertEqual({ok, next}, await_result(Next)),
+        %% Recovered once.
+        receive
+            {recovering, Other} -> error({recovered_again, Other})
+        after 0 -> ok
+        end
+    end.
+
+a_recovery_that_is_always_killed_is_given_up(_) ->
+    fun() ->
+        Test = self(),
+        Killed = counters:new(1, []),
+        Doomed = submit_async(
+            Test,
+            installer(Test, fun() ->
+                ok = counters:add(Killed, 1, 1),
+                exit(self(), kill)
+            end)
+        ),
+        ok = beamtalk_test_proc:kill_and_wait(await_started(installer)),
+        {raised, #beamtalk_error{kind = load_error} = Error} = await_result(Doomed),
+        ?assertNotEqual(nomatch, string:find(hint_text(Error), "not known whether")),
+        ?assertEqual({ok, []}, journal_seen_by_next_edit()),
+        %% The wrapper and three processes in its place.
+        ?assertEqual(4, counters:get(Killed, 1))
+    end.
+
 %% With the job supervisor up but the executor gone (it crashed, its supervisor
 %% has not restarted it), nothing runs unqueued: the edit is refused, and nothing
 %% ran.
@@ -573,6 +663,27 @@ blocker(Test, Tag) ->
         Tag
     end.
 
+%% An edit body that has stored an install and waits. Its recovery runs `Recover`, as the
+%% step that is left: the ChangeLog entry.
+installer(Test, Recover) ->
+    fun() ->
+        Step = #{
+            module => lists,
+            classes => [],
+            md5 => lists:module_info(md5),
+            sources => [],
+            log => #{emit => Recover, class => <<"Foo">>, kind => 'class-def'}
+        },
+        Id = beamtalk_workspace_install_journal:open(Step),
+        ok = beamtalk_workspace_install_journal:mark(Id, stored),
+        (blocker(Test, installer))()
+    end.
+
+journal_seen_by_next_edit() ->
+    beamtalk_workspace_edit_executor:run(
+        edit([<<"Foo">>]), fun beamtalk_workspace_install_journal:entries/0
+    ).
+
 %% An edit body that only announces itself.
 marker(Test, Tag) ->
     fun() ->
@@ -619,3 +730,6 @@ refute_started(Tag) ->
         {started, Tag, _} -> error({ran, Tag})
     after 200 -> ok
     end.
+
+hint_text(#beamtalk_error{hint = {beamtalk_string, Text}}) -> Text;
+hint_text(#beamtalk_error{hint = Text}) -> Text.

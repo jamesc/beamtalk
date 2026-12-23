@@ -66,6 +66,46 @@ pub(crate) fn handle_resolve_method_span(request: &Map) -> Term {
     }
 }
 
+/// Handle an `is_method_of_source` request (BT-6972): whether `method_source` is
+/// the method that the file text `source` defines, whatever its layout.
+///
+/// The other fields are those of `resolve_method_span`, as are the failures.
+///
+/// Response on success: `#{status => ok, same => true | false}`.
+pub(crate) fn handle_is_method_of_source(request: &Map) -> Term {
+    use beamtalk_core::source_analysis::MethodSide;
+
+    let field = |name: &str| map_get(request, name).and_then(term_to_string);
+    let (Some(source), Some(class_name), Some(selector), Some(method_source)) = (
+        field("source"),
+        field("class_name"),
+        field("selector"),
+        field("method_source"),
+    ) else {
+        return error_response(&[
+            "Missing or invalid 'source', 'class_name', 'selector' or 'method_source' field"
+                .to_string(),
+        ]);
+    };
+    let side = match map_get(request, "side").and_then(term_to_atom).as_deref() {
+        Some("class") => MethodSide::Class,
+        _ => MethodSide::Instance,
+    };
+    match beamtalk_core::unparse::is_method_of_source(
+        &source,
+        &class_name,
+        &selector,
+        side,
+        &method_source,
+    ) {
+        Ok(same) => Term::from(Map::from([
+            (atom("status"), atom("ok")),
+            (atom("same"), atom(if same { "true" } else { "false" })),
+        ])),
+        Err(err) => method_span_error_response(&err),
+    }
+}
+
 /// Handle a `reindent_method_source` request.
 ///
 /// Re-lays-out a canonical (column-0) method body at the given `base_indent`,

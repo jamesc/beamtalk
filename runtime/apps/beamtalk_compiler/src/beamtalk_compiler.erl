@@ -43,6 +43,7 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     find_announce_sites_in_source/1,
     resolve_method_span/4,
     resolve_class_span/2,
+    is_method_of_source/5,
     resolve_method_insertion/2,
     parse_errors/1,
     categorize_methods/2,
@@ -722,6 +723,18 @@ Lay out the method in `Source' as a drop-in for `Replaced', the text it replaces
     {ok, binary()} | {error, atom(), binary()}.
 reshape_method_source(Source, Replaced, SourceFile) ->
     beamtalk_compiler_server:reshape_method_source(Source, Replaced, SourceFile).
+
+-doc """
+Whether `MethodSource' is the method `Source' defines (BT-6972). See
+`beamtalk_compiler_port:is_method_of_source/6'.
+""".
+-spec is_method_of_source(
+    binary(), atom() | binary(), atom() | binary(), instance | class, binary()
+) -> {ok, boolean()} | {error, atom(), binary()}.
+is_method_of_source(Source, ClassName, Selector, Side, MethodSource) ->
+    beamtalk_compiler_server:is_method_of_source(
+        Source, ClassName, Selector, Side, MethodSource
+    ).
 
 -doc """
 The byte offset in `Source' at which a new method of the class or protocol
