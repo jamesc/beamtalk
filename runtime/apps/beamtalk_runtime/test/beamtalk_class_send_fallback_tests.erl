@@ -35,7 +35,8 @@ fallback_test_() ->
         {"without the published list a method runs in the caller", fun no_list/0},
         {"an inherited method without the published list runs in the caller", fun inherited/0},
         {"before the runtime is ready a method runs in the caller", fun not_ready/0},
-        {"a method that takes longer than the send's timeout answers", fun no_timeout/0},
+        {"a method that takes longer than the send's timeout answers, on every route",
+            fun no_timeout/0},
         {"a selector nobody defines is not understood", fun unknown_selector/0},
         {"a reload takes effect between two sends", fun reload/0},
         {"a removed class raises class_not_found, and runs nothing", fun removed_class/0}
@@ -67,13 +68,58 @@ not_ready() ->
         end)
     end).
 
-%% Nothing is waited for: the timeout is for a class that is loading, or another process.
+%% The timeout is for what a send waits for, never for the method. Each route is tried with
+%% a memoised owner and without; the class answers nothing meanwhile.
 no_timeout() ->
-    with_class('BtFallbackSlow', none, #{'testSleep:' => #{arity => 1}}, fun(_, Pid) ->
-        suspended([Pid], fun() ->
-            ?assertEqual(
-                self(), beamtalk_class_dispatch:class_send(Pid, 'testSleep:', [50], 10)
+    Slow = #{'testSleep:' => #{arity => 1}},
+    Listed = (info(none, Slow))#{meta => #{process_bound_class_selectors => [new, 'new:']}},
+    [
+        with_class(Name, Info, fun(_, Pid) ->
+            suspended([Pid], fun() ->
+                [?assertEqual({Route, self()}, {Route, Send()}) || {Route, Send} <- slow_sends(Name)]
+            end)
+        end)
+     || {Name, Info} <- [{'BtFallbackSlow', info(none, Slow)}, {'BtFallbackSlowListed', Listed}]
+    ].
+
+slow_sends(Name) ->
+    Class = beamtalk_class_object:new(Name),
+    Pid = beamtalk_class_registry:whereis_class(Name),
+    Args = [50],
+    [
+        {class_literal, fun() ->
+            beamtalk_class_dispatch:class_send(Name, 'testSleep:', Args, 10)
+        end},
+        {class_pid, fun() -> beamtalk_class_dispatch:class_send(Pid, 'testSleep:', Args, 10) end},
+        %% `cls perform: #sel withArguments: args timeout: 10` compiles to this.
+        {perform, fun() -> beamtalk_message_dispatch:send(Class, 'testSleep:', Args, 10) end},
+        {perform_on_metaclass, fun() ->
+            beamtalk_message_dispatch:send(
+                beamtalk_class_object:new_meta(Name), 'testSleep:', Args, 10
             )
+        end}
+    ].
+
+%% A send made by another node: it runs in the process that serves the call here.
+no_timeout_from_another_node_test_() ->
+    {timeout, 60,
+        {setup,
+            fun() ->
+                ok = setup(),
+                beamtalk_dist_test_helper:start_peer("bt6714_slow")
+            end,
+            fun({ok, Peer, _}) -> beamtalk_dist_test_helper:stop_peer(Peer) end, fun({ok, _, Node}) ->
+                fun() -> sent_from(Node) end
+            end}}.
+
+sent_from(Node) ->
+    with_class('BtFallbackFar', none, #{'testSleep:' => #{arity => 1}}, fun(Name, Pid) ->
+        suspended([Pid], fun() ->
+            Send = [beamtalk_class_object:new(Name), 'testSleep:', [50], 10],
+            Ran = rpc:call(Node, erpc, call, [node(), beamtalk_message_dispatch, send, Send]),
+            ?assert(is_pid(Ran)),
+            ?assertEqual(node(), node(Ran)),
+            ?assertNotEqual(Pid, Ran)
         end)
     end).
 
@@ -138,7 +184,10 @@ info(Superclass, Methods) ->
     #{superclass => Superclass, module => ?HELPER, class_methods => Methods}.
 
 with_class(Name, Superclass, Methods, Fun) ->
-    Pid = beamtalk_test_class:start(Name, info(Superclass, Methods)),
+    with_class(Name, info(Superclass, Methods), Fun).
+
+with_class(Name, Info, Fun) ->
+    Pid = beamtalk_test_class:start(Name, Info),
     try
         Fun(Name, Pid)
     after
