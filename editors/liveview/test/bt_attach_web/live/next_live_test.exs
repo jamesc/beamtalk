@@ -708,6 +708,16 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".tab .count", "1")
     end
 
+    test "a save made elsewhere shows the files it wrote", %{conn: conn} do
+      view = open(conn, "/next/changes")
+      refute render(view) =~ "src/counter.bt"
+
+      file = %{path: "src/counter.bt", index: :unmodified, worktree: :modified}
+      Stub.set_git_status({:ok, %{branch: "main", files: [file]}})
+      send(view.pid, :next_code)
+      assert render(view) =~ "src/counter.bt"
+    end
+
     @diff """
     --- a/src/counter.bt
     +++ b/src/counter.bt

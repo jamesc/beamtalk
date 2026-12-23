@@ -456,7 +456,13 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_info(:next_code, socket) do
     socket = socket |> assign(:code_stale, false) |> Code.load_rows() |> Changes.load()
-    {:noreply, if(socket.assigns.view == :code, do: read(socket), else: socket)}
+
+    case socket.assigns.view do
+      :code -> {:noreply, read(socket)}
+      # A save made elsewhere takes changes off the list and puts files under Git.
+      :changes -> {:noreply, Changes.load_git(socket)}
+      :objects -> {:noreply, socket}
+    end
   end
 
   def handle_info({:object_changed, pid, _slots}, socket),
