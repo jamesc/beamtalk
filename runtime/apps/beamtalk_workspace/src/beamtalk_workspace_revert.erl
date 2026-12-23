@@ -533,14 +533,14 @@ check_not_loaded_since(ClassNameBin, Source, File) ->
 -spec loaded_since_error(binary(), binary()) -> #beamtalk_error{}.
 loaded_since_error(ClassNameBin, File) ->
     revert_state_error(
-                    iolist_to_binary([
-                        <<"revert: cannot undo the new definition of ">>,
-                        ClassNameBin,
-                        <<": the class was loaded from ">>,
-                        File,
-                        <<" since, so it is as its file says">>
-                    ])
-                ).
+        iolist_to_binary([
+            <<"revert: cannot undo the new definition of ">>,
+            ClassNameBin,
+            <<": the class was loaded from ">>,
+            File,
+            <<" since, so it is as its file says">>
+        ])
+    ).
 
 %% The pending replacements of a class, oldest first: a change of its header and fields
 %% has a file. They may have been undone since the caller found one.
@@ -956,7 +956,7 @@ retire_reverted_entries(ClassNameBin, Seqs, Failure) ->
 
 %% A ChangeLog write failure here must never surface as a raw crash (or, worse,
 %% leave the entries silently pending although their effect has been undone).
-%% Mirrors `beamtalk_workspace_flush:complete_flush/5`'s handling of
+%% Mirrors `beamtalk_workspace_flush:complete_flush/6`'s handling of
 %% `mark_flushed/1`: catch a `gen_server` exit (unreachable/timeout) as well as an
 %% explicit `{error, _}`, and answer a structured error either way.
 -spec retire_entries(binary(), [non_neg_integer()], binary()) -> ok | {error, #beamtalk_error{}}.
@@ -996,7 +996,23 @@ the reverted state IS the pre-rename state, nothing new needs recording.
 """.
 -spec revert_rename_entry(binary(), beamtalk_workspace_changelog:entry()) -> term().
 revert_rename_entry(ClassNameBin, Entry) ->
-    Retire = fun(RevertedClassBin) -> retire_reverted_rename_entry(RevertedClassBin, Entry) end,
+    ok = refuse_half_written_rename(Entry),
+    Seq = beamtalk_workspace_changelog:entry_seq(Entry),
+    Pending = beamtalk_workspace_changelog:durable_pending(),
+    MadeAfter = [
+        E
+     || E <- beamtalk_workspace_changelog:active_entries(),
+        lists:any(
+            fun(R) -> beamtalk_workspace_changelog:entry_seq(R) =:= Seq end,
+            beamtalk_workspace_renamed_text:renames_before(E, Pending)
+        )
+    ],
+    ok = refuse_rename_with_later_edits(
+        Entry, beamtalk_workspace_changelog:without_undone(MadeAfter)
+    ),
+    Retire = fun(RevertedClassBin) ->
+        retire_reverted_rename_entry(RevertedClassBin, Entry, MadeAfter)
+    end,
     case beamtalk_repl_loader_rewrite:revert_rename_sites(Entry, Retire) of
         {ok, RevertedClassBin} ->
             class_object_for(RevertedClassBin);
@@ -1004,12 +1020,67 @@ revert_rename_entry(ClassNameBin, Entry) ->
             beamtalk_error:raise(ensure_revert_error(Reason, ClassNameBin, undefined))
     end.
 
--spec retire_reverted_rename_entry(binary(), beamtalk_workspace_changelog:entry()) ->
-    ok | {error, #beamtalk_error{}}.
-retire_reverted_rename_entry(RevertedClassBin, Entry) ->
+%% BT-6910: a flush wrote the rename in some of its files and failed on another. An undo
+%% changes no file, so the written ones would keep the new name with nothing pending.
+-spec refuse_half_written_rename(beamtalk_workspace_changelog:entry()) -> ok.
+refuse_half_written_rename(Rename) ->
+    Sites =
+        case beamtalk_workspace_changelog:entry_sites(Rename) of
+            undefined -> [];
+            All -> All
+        end,
+    case lists:usort([File || #{written := _, source_file := File} <- Sites]) of
+        [] ->
+            ok;
+        Written ->
+            beamtalk_error:raise(
+                revert_state_error(
+                    iolist_to_binary([
+                        <<"revert: cannot undo the rename: it is already written in ">>,
+                        lists:join(<<", ">>, Written),
+                        <<
+                            ", and not in all its files. Write the rest with `Workspace "
+                            "flushIncludingDestructive`, then rename back"
+                        >>
+                    ])
+                )
+            )
+    end.
+
+%% BT-6910: an edit made after the rename applies to the renamed file. With the
+%% rename undone it would have no place, so it has to be undone first.
+-spec refuse_rename_with_later_edits(
+    beamtalk_workspace_changelog:entry(), [beamtalk_workspace_changelog:entry()]
+) -> ok.
+refuse_rename_with_later_edits(_Rename, []) ->
+    ok;
+refuse_rename_with_later_edits(Rename, Edits) ->
+    Methods = lists:usort([
+        iolist_to_binary([
+            beamtalk_workspace_changelog:entry_class(E),
+            <<">>">>,
+            beamtalk_workspace_changelog:entry_selector(E)
+        ])
+     || E <- Edits
+    ]),
+    beamtalk_error:raise(
+        revert_state_error(
+            iolist_to_binary([
+                <<"revert: cannot undo the rename to ">>,
+                beamtalk_workspace_changelog:entry_selector(Rename),
+                <<" while a later edit depends on it; undo that first: ">>,
+                lists:join(<<", ">>, Methods)
+            ])
+        )
+    ).
+
+-spec retire_reverted_rename_entry(
+    binary(), beamtalk_workspace_changelog:entry(), [beamtalk_workspace_changelog:entry()]
+) -> ok | {error, #beamtalk_error{}}.
+retire_reverted_rename_entry(RevertedClassBin, Entry, MadeAfter) ->
     retire_entries(
         RevertedClassBin,
-        [beamtalk_workspace_changelog:entry_seq(Entry)],
+        [beamtalk_workspace_changelog:entry_seq(E) || E <- [Entry | MadeAfter]],
         <<
             " was reverted, but its old rename entry could not be "
             "retired (ChangeLog unreachable); it may still show as "
