@@ -367,6 +367,7 @@ defmodule BtAttachWeb.NextLive do
     do: {:noreply, Changes.save_confirmed(socket, key)}
 
   def handle_event("undo", %{"key" => key}, socket), do: {:noreply, Changes.undo(socket, key)}
+  def handle_event("undo_agent", _params, socket), do: {:noreply, Changes.undo_agent(socket)}
 
   def handle_event("toggle_file", %{"path" => path}, socket) when is_binary(path),
     do: {:noreply, Changes.toggle_file(socket, path)}
@@ -491,7 +492,13 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_info(:next_code, socket) do
     socket = socket |> assign(:code_stale, false) |> Code.load_rows() |> Changes.load()
-    {:noreply, if(socket.assigns.view == :code, do: read(socket), else: socket)}
+
+    case socket.assigns.view do
+      :code -> {:noreply, read(socket)}
+      # A save made elsewhere takes changes off the list and puts files under Git.
+      :changes -> {:noreply, Changes.load_git(socket)}
+      :objects -> {:noreply, socket}
+    end
   end
 
   def handle_info({:object_changed, pid, _slots}, socket),

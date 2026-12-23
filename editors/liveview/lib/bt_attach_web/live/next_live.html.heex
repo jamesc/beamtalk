@@ -512,11 +512,25 @@
           </div>
           <p :if={@changes != []} class="mute">
             {Changes.count(length(@changes), "change")} running, not on disk yet.
+            <button
+              :if={@role == :owner and Changes.agent_seqs(@changes, @changes_cut) != []}
+              type="button"
+              class="link"
+              phx-click="undo_agent"
+              phx-disable-with="Undoing…"
+              data-confirm={Changes.agent_question(@changes)}
+            >
+              Undo the agent's changes
+            </button>
           </p>
           <p :if={@changes == [] and @changes_error == nil} class="mute">
             Everything that runs is on disk.
           </p>
           <p :if={@saved || @undone} role="status" class="good">{@saved || @undone}</p>
+          <div :if={@left != []} role="status">
+            <p class="amber">Left as it is:</p>
+            <p :for={line <- @left} class="small">{line}</p>
+          </div>
           <.trouble :if={@save_error}>{@save_error}</.trouble>
           <.trouble :if={@changes_error}>{@changes_error}</.trouble>
 

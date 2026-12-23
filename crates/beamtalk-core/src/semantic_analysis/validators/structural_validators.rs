@@ -172,7 +172,7 @@ fn visit_unresolved_class(
         // Protocols are first-class objects and valid class references.
         if BUILTIN_CLASS_NAMES.contains(&class_name)
             || type_param_names.contains(&class_name)
-            || hierarchy.has_class(class_name)
+            || hierarchy.is_declared(class_name)
             || protocol_registry.has_protocol(class_name)
         {
             return;
@@ -405,7 +405,7 @@ impl AnnotationChecker<'_> {
             || is_resolver_known_type_name(name)
             || is_generic_type_param(name)
             || self.type_params.iter().any(|tp| tp == name)
-            || self.hierarchy.has_class(name)
+            || self.hierarchy.is_declared(name)
             || self.protocol_registry.has_protocol(name)
             || self.alias_registry.has_alias(name)
         {

@@ -610,7 +610,7 @@ defmodule BtAttachWeb.NextLiveTest do
 
       Stub.fail_class_definition(true)
       view |> form("#open-method form.edit") |> render_submit(%{source: "increment => 42"})
-      assert has_element?(view, ".trouble")
+      assert has_element?(view, ".trouble", "It is kept under Changes.")
 
       Stub.fail_class_definition(false)
       view |> element(".tab", "Changes") |> render_click()
@@ -874,6 +874,16 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".tab .count", "1")
     end
 
+    test "a save made elsewhere shows the files it wrote", %{conn: conn} do
+      view = open(conn, "/next/changes")
+      refute render(view) =~ "src/counter.bt"
+
+      file = %{path: "src/counter.bt", index: :unmodified, worktree: :modified}
+      Stub.set_git_status({:ok, %{branch: "main", files: [file]}})
+      send(view.pid, :next_code)
+      assert render(view) =~ "src/counter.bt"
+    end
+
     @diff """
     --- a/src/counter.bt
     +++ b/src/counter.bt
@@ -1020,6 +1030,55 @@ defmodule BtAttachWeb.NextLiveTest do
       view |> element(".change button", "Undo") |> render_click()
       assert has_element?(view, ".trouble", "would be lost: f")
       assert has_element?(view, ".change", "Counter » increment")
+    end
+
+    test "the agent's changes are undone in one step, and what stayed is named", %{conn: conn} do
+      Stub.seed_change_row(row([]))
+      view = open(conn, "/next/changes")
+      refute has_element?(view, "button", "Undo the agent's changes")
+
+      for {selector, seqs} <- [{"reset", [4, 7]}, {"value", [4, 7]}],
+          do:
+            Stub.seed_change_row(row(selector: selector, author_kind: "agent", agent_seqs: seqs))
+
+      Stub.put_left([%{class: "Counter", selector: "value", reason: "it was edited after that"}])
+      view = open(conn, "/next/changes")
+      undo = element(view, "button", "Undo the agent's changes")
+      assert render(undo) =~ "What you edited after it stays. Objects keep what is in them."
+      render_click(undo)
+
+      assert {:revert_entries, [4, 7]} in Stub.calls()
+      assert has_element?(view, ".good", "The agent's changes are undone.")
+      assert render(view) =~ "Counter » value: it was edited after that"
+      refute has_element?(view, ".change", "Counter » reset")
+      assert has_element?(view, ".change", "Counter » increment")
+    end
+
+    test "the question names the classes whose objects do not stay as they are", %{conn: conn} do
+      agents = [author_kind: "agent", agent_seqs: [4], selector: "(class)", side: nil]
+      Stub.seed_change_row(row([class: "Ledger", kind: "new-class"] ++ agents))
+      Stub.seed_change_row(row([class: "Account", kind: "class-def"] ++ agents))
+      undo = conn |> open("/next/changes") |> element("button", "Undo the agent's changes")
+
+      assert render(undo) =~ "Running objects of Ledger are stopped."
+      assert render(undo) =~ "Objects of Account lose the fields"
+      refute render(undo) =~ "Objects keep"
+    end
+
+    test "a person's own class stays when only the agent's method in it goes", %{conn: conn} do
+      mine = [kind: "new-class", selector: "(class)", side: nil, agent_seqs: [4]]
+      Stub.seed_change_row(row([class: "Ledger"] ++ mine))
+      undo = conn |> open("/next/changes") |> element("button", "Undo the agent's changes")
+
+      assert render(undo) =~ "Objects keep what is in them"
+      refute render(undo) =~ "Ledger"
+    end
+
+    test "a cut list offers no undo of the agent's changes", %{conn: conn} do
+      Stub.seed_change_row(row(author_kind: "agent", agent_seqs: [4]))
+      Stub.set_changes_truncated(true)
+      view = open(conn, "/next/changes")
+      refute has_element?(view, "button", "Undo the agent's changes")
     end
 
     test "saving passes on what the workspace warns about", %{conn: conn} do

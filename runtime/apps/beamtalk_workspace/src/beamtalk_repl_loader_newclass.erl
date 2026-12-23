@@ -362,7 +362,7 @@ validate_target_path(TargetPath) ->
                             iolist_to_binary([
                                 <<"newClass:at: target is outside the project source tree: ">>,
                                 beamtalk_native_text:from_native(TargetPath),
-                                <<"; new classes must be created inside the current project">>
+                                <<"; new classes must be created inside the current project, not in its _build">>
                             ]),
                             TargetPath
                         )}
