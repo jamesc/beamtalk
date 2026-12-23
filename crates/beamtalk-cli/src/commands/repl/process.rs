@@ -7,9 +7,10 @@
 
 use beamtalk_cli::env::{BeamtalkPaths, Env};
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::{Child, Stdio};
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
 use miette::{Context, IntoDiagnostic, Result, miette};
@@ -334,7 +335,8 @@ pub(crate) fn read_port_from_child(child: &mut Child) -> Result<u16> {
                     return Ok(port);
                 }
             }
-            Err(_) => break,
+            Err(RecvTimeoutError::Timeout) => break,
+            Err(RecvTimeoutError::Disconnected) => return Err(ended_while_starting(child)),
         }
     }
 
@@ -342,6 +344,21 @@ pub(crate) fn read_port_from_child(child: &mut Child) -> Result<u16> {
         "Timed out waiting for BEAM node to report its port.\n\
          The BEAM node may have failed to start."
     ))
+}
+
+/// The error for a node whose stdout closed before it was ready: what it wrote to
+/// stderr (`beamtalk_boot_report:failed/3`).
+fn ended_while_starting(child: &mut Child) -> miette::Report {
+    // The node is done with its output; one that hangs must not hold this up.
+    let _ = child.kill();
+    let mut said = Vec::new();
+    if let Some(mut stderr) = child.stderr.take() {
+        let _ = stderr.read_to_end(&mut said);
+    }
+    miette!(
+        "The BEAM node ended before it was ready.\n{}",
+        String::from_utf8_lossy(&said).trim_end()
+    )
 }
 
 /// Drain stderr from a BEAM child process in a background thread.

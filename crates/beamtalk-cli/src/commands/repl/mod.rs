@@ -396,13 +396,9 @@ pub fn run(
             &fg_config,
         )?;
 
-        // Discover the actual port from the BEAM node's stdout.
-        // The BEAM prints "BEAMTALK_PORT:<port>" after binding.
-        let actual_port = if port == 0 {
-            read_port_from_child(&mut child)?
-        } else {
-            port
-        };
+        // The node prints "BEAMTALK_PORT:<port>" once it has started, also for a
+        // port that was asked for.
+        let actual_port = read_port_from_child(&mut child)?;
 
         // Drain stderr in a background thread to prevent pipe buffer fill-up
         // and capture OTP logger/VM diagnostic output.

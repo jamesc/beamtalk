@@ -10,11 +10,20 @@ use crate::cli_common::{self, WorkspaceStopGuard, write_run_fixture};
 use std::path::Path;
 use std::time::Duration;
 
+/// `PATH` without the directories that hold a compiler: a node looks there last.
+fn path_without_compiler() -> std::ffi::OsString {
+    let name = format!("beamtalk-compiler-port{}", std::env::consts::EXE_SUFFIX);
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::join_paths(std::env::split_paths(&path).filter(|dir| !dir.join(&name).exists()))
+        .expect("join PATH")
+}
+
 /// Run `beamtalk <args>` in `project` with `compiler` as the compiler binary.
 fn beamtalk(project: &Path, compiler: &Path, args: &[&str]) -> (bool, String, String) {
     let out = cli_common::beamtalk()
         .current_dir(project)
         .env("BEAMTALK_COMPILER_PORT_BIN", compiler)
+        .env("PATH", path_without_compiler())
         .args(args)
         .write_stdin("1 + 1\n")
         .timeout(Duration::from_secs(100))
