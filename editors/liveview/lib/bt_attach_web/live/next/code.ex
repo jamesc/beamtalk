@@ -374,8 +374,13 @@ defmodule BtAttachWeb.Live.Next.Code do
   defp senders(selector, ctx),
     do: sites(Facade.dispatch(:senders, %{selector: selector}, ctx))
 
-  def count_senders(socket, selector),
-    do: selector |> senders(RequestContext.build(socket)) |> length()
+  @doc "How many methods send `selector`, or `nil` when that could not be read."
+  def count_senders(socket, selector) do
+    case Facade.dispatch(:senders, %{selector: selector}, RequestContext.build(socket)) do
+      {:value, %{"sites" => sites}} = reply when is_list(sites) -> length(sites(reply))
+      _ -> nil
+    end
+  end
 
   defp implementors(selector, ctx),
     do: sites(Facade.dispatch(:implementors, %{selector: selector}, ctx))
@@ -637,8 +642,15 @@ defmodule BtAttachWeb.Live.Next.Code do
   end
 
   # Show what runs now; the editor then offers to replace it (`running_instead/1`).
-  defp out_of_date(socket, {class, side, selector}, _target),
-    do: socket |> assign(:edit_error, nil) |> show_class(class, {side, selector})
+  defp out_of_date(socket, {class, side, selector}, _target) do
+    socket = socket |> assign(:edit_error, nil) |> show_class(class, {side, selector})
+
+    # The version the edit started from runs again: there is nothing to show beside it.
+    if socket.assigns.method.error || running_instead(socket.assigns),
+      do: socket,
+      else:
+        assign(socket, :edit_error, "The method changed while you were accepting. Accept again.")
+  end
 
   defp accepted(socket, key) do
     socket
@@ -655,6 +667,13 @@ defmodule BtAttachWeb.Live.Next.Code do
       do: text
 
   def note(_note, _method), do: nil
+
+  @doc "Drop the note once the page is about something else: it says what was just done."
+  def leave_note(%{assigns: %{view: view, edit_note: note, page: page, method: method}} = socket) do
+    if view == :code and (note(note, page) || note(note, method)),
+      do: socket,
+      else: assign(socket, :edit_note, nil)
+  end
 
   # ── Shared ──────────────────────────────────────────────────────────────────
 

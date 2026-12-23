@@ -130,7 +130,7 @@ defmodule BtAttachWeb.Live.Next.Structure do
     end
   end
 
-  defp apply_form(socket, %{name: same, class: same} = _form),
+  defp apply_form(socket, %{kind: :rename_class, name: same, class: same}),
     do: {:ok, Paths.class(same), close(socket)}
 
   defp apply_form(socket, %{kind: :rename_class, class: class, name: name}) do
@@ -147,8 +147,14 @@ defmodule BtAttachWeb.Live.Next.Structure do
     end
   end
 
-  defp apply_form(socket, %{class: class, side: side, selector: same, name: same}),
-    do: {:ok, Paths.method(class, side, same), close(socket)}
+  defp apply_form(socket, %{
+         kind: :rename_method,
+         class: class,
+         side: side,
+         selector: same,
+         name: same
+       }),
+       do: {:ok, Paths.method(class, side, same), close(socket)}
 
   defp apply_form(socket, %{kind: :rename_method, name: name} = form) do
     %{class: class, side: side, selector: selector} = form
@@ -168,6 +174,7 @@ defmodule BtAttachWeb.Live.Next.Structure do
   defp left_behind(socket, selector) do
     case Code.count_senders(socket, selector) do
       0 -> nil
+      nil -> "Which methods still send #{selector} could not be read."
       1 -> "1 method still sends #{selector}."
       n -> "#{n} methods still send #{selector}."
     end

@@ -45,6 +45,16 @@ redefine_test_() ->
             with_case("a set goes back to an unsaved definition", fun set_after_a_definition/1),
             with_case("a set leaves a definition changed since", fun set_before_a_definition/1),
             with_case("a set with a method and the field it uses", fun set_with_method/1),
+            with_case(
+                "a set with a field that several methods use", fun set_with_a_shared_field/1
+            ),
+            with_case(
+                "a set without a field that several methods used", fun set_removes_a_shared_field/1
+            ),
+            with_case(
+                "a set with a method that no longer compiles", fun set_with_an_impossible_method/1
+            ),
+            with_case("a set that gave a class a new superclass", fun set_with_a_superclass/1),
             with_case("a set of definitions no flush writes", fun set_not_flushable/1),
             with_case("a set with a class comment", fun set_with_comment/1),
             with_case("a set that added the class comment", fun set_adds_a_comment/1),
@@ -54,6 +64,11 @@ redefine_test_() ->
             with_case("expressions after a definition", fun then_expressions/1),
             with_case("an error in the expressions after it", fun then_an_error/1),
             with_case("trace mode with expressions", fun trace_then_expressions/1),
+            with_case("an expression before a definition", fun expression_first/1),
+            with_case(
+                "a file with an expression first still loads", fun expression_first_in_a_file/1
+            ),
+            with_case("an assignment after a new class", fun assignment_after_a_new_class/1),
             with_case("a class without a file is replaced", fun without_a_file/1),
             with_case("a text with methods warns that the file is lost", fun whole_class/1),
             with_case("no answer from the compiler", fun compiler_is_gone/1)
@@ -431,6 +446,85 @@ set_with_method(#{name := N} = Ctx) ->
     ?assertEqual([], pending(N)),
     ?assertEqual(read(Path), bin(beamtalk_workspace_meta:get_class_source(N))).
 
+%% Only the class as a whole compiles, no step on the way to it.
+set_with_a_shared_field(#{name := N} = Ctx) ->
+    Path = load(Ctx, [
+        "Value subclass: ",
+        N,
+        "\n  field: x = 21\n\n  double => self.x * 2\n\n"
+        "  triple => self.x * 3\n\n  class four => 4\n"
+    ]),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 21\n  field: y = 2"]),
+    ok = method(N, <<"double">>, <<"double => self.x * self.y">>),
+    ok = method(N, <<"triple">>, <<"triple => self.x + self.y">>),
+    ok = method(N, <<"added">>, <<"added => self.y">>),
+    {ok, _} = beamtalk_repl_eval:compile_method(
+        N, <<"four">>, <<"four => 5">>, durable, <<"t">>, human, class
+    ),
+    ?assertEqual({ok, #{reverted => 5, left => []}}, revert_set(seqs(N))),
+    ?assertMatch({42, _}, eval([N, " new double"])),
+    ?assertMatch({63, _}, eval([N, " new triple"])),
+    ?assertMatch({4, _}, eval([N, " four"])),
+    ?assertMatch({false, _}, eval([N, " new respondsTo: #added"])),
+    ?assertEqual([], pending(N)),
+    ?assertEqual(lines(read(Path)), lines(beamtalk_workspace_meta:get_class_source(N))).
+
+set_removes_a_shared_field(#{name := N} = Ctx) ->
+    Path = load(Ctx, [
+        "Value subclass: ",
+        N,
+        "\n  field: x = 21\n  field: y = 2\n\n"
+        "  double => self.x * self.y\n\n  triple => self.x + self.y\n"
+    ]),
+    ok = method(N, <<"double">>, <<"double => self.x">>),
+    {_, []} = eval([N, " removeSelector: #triple"]),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 21"]),
+    ?assertMatch({ok, #{reverted := 3, left := []}}, revert_set(seqs(N))),
+    ?assertMatch({42, _}, eval([N, " new double"])),
+    ?assertMatch({23, _}, eval([N, " new triple"])),
+    ?assertEqual([], pending(N)),
+    ?assertEqual(lines(read(Path)), lines(beamtalk_workspace_meta:get_class_source(N))).
+
+%% Someone else took the field away that the earlier `triple' uses.
+set_with_an_impossible_method(#{name := N} = Ctx) ->
+    _ = load(Ctx, [
+        "Value subclass: ",
+        N,
+        "\n  field: x = 21\n  field: y = 2\n\n"
+        "  double => self.x * 2\n\n  triple => self.x + self.y\n"
+    ]),
+    ok = method(N, <<"double">>, <<"double => 0">>),
+    ok = method(N, <<"triple">>, <<"triple => 0">>),
+    Set = seqs(N),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 21"]),
+    ?assertMatch(
+        {ok, #{reverted := 1, left := [#{selector := triple, reason := _}]}}, revert_set(Set)
+    ),
+    ?assertMatch({42, _}, eval([N, " new double"])),
+    ?assertMatch({0, _}, eval([N, " new triple"])).
+
+%% The set changed the class before it made the superclass, and after.
+set_with_a_superclass(#{name := N, tmp := Tmp} = Ctx) ->
+    Path = load(Ctx, ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+    Base = <<N/binary, "Base">>,
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 1"]),
+    {ok, _} = beamtalk_repl_loader_newclass:new_class(
+        bin(["Value subclass: ", Base, "\n  base => 1\n"]),
+        bin(filename:join(Tmp, binary_to_list(Base) ++ ".bt"))
+    ),
+    {_, []} = eval([Base, " subclass: ", N, "\n  field: x = 2"]),
+    ?assertMatch({1, _}, eval([N, " new base"])),
+    Set = seqs(N) ++ seqs(Base),
+    ?assertEqual(3, length(Set)),
+    ?assertEqual({ok, #{reverted => length(Set), left => []}}, revert_set(Set)),
+    ?assertEqual([], pending(N) ++ pending(Base)),
+    ?assertEqual(read(Path), bin(beamtalk_workspace_meta:get_class_source(N))),
+    ?assertEqual(undefined, beamtalk_runtime_api:whereis_class(binary_to_atom(Base))).
+
+%% Taking a method out and putting it back moves methods and blank lines.
+lines(Text) ->
+    lists:sort([L || L <- binary:split(bin(Text), <<"\n">>, [global]), L =/= <<>>]).
+
 set_not_flushable(#{name := N} = Ctx) ->
     _ = load(Ctx, ["Value subclass: ", N, "\n  one => 1\n\n  field: b = 2\n\n  b => self.b\n"]),
     {_, [_]} = eval(["Value subclass: ", N, "\n  field: b = 3"]),
@@ -576,6 +670,90 @@ trace_then_expressions(#{name := N} = Ctx) ->
     {ok, Steps, _, _, _} =
         beamtalk_repl_eval:do_eval_trace(binary_to_list(Text), beamtalk_repl_state:new()),
     ?assertMatch([{Definition, <<_/binary>>}, {_, 2}, {_, 8}], Steps).
+
+%% Refused for a class with a file, for one without and for a new one, for the other
+%% kinds of definition, and between a class and a method of it. No part takes effect.
+expression_first(#{name := N} = Ctx) ->
+    _ = load(Ctx, ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+    {_, _} = eval(["Value subclass: ", N, "Bare\n  one => 1"]),
+    WithFile = ["Value subclass: ", N, "\n  field: x = 4"],
+    New = ["Value subclass: ", N, "New\n  field: x = 4"],
+    Protocol = ["Protocol define: ", N, "Named\n  name -> String"],
+    Expression = "\n\n1 + 1.\n\n",
+    lists:foreach(
+        fun(Text) -> refused(Text, "cannot come before a definition") end,
+        [
+            [Expression, WithFile],
+            [Expression, "Value subclass: ", N, "Bare\n  field: x = 4"],
+            [Expression, New],
+            [Expression, N, " >> double => 0"],
+            [Expression, Protocol],
+            [WithFile, Expression, N, " >> double => 0"],
+            [New, Expression, N, "New >> double => 0"],
+            [New, Expression, N, "New class >> double => 0"]
+        ]
+    ),
+    nothing_changed(N).
+
+%% Only a class definition has the expressions after it run.
+expression_after_another_definition(#{name := N} = Ctx) ->
+    _ = load(Ctx, ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+    {_, _} = eval(["Value subclass: ", N, "Bare\n  one => 1"]),
+    lists:foreach(
+        fun(Text) -> refused(Text, "cannot follow a protocol or method definition") end,
+        [
+            ["Protocol define: ", N, "Named\n  name -> String\n\n1 + 1"],
+            [N, " >> double => 0\n\n1 + 1"]
+        ]
+    ),
+    nothing_changed(N).
+
+refused(Text, Expected) ->
+    [
+        begin
+            {error, Error, _, _, _} =
+                beamtalk_repl_eval:Eval(binary_to_list(bin(Text)), beamtalk_repl_state:new()),
+            #beamtalk_error{kind = compile_error, message = Message, hint = Hint} = Error,
+            ?assertNotEqual({Text, nomatch}, {Text, string:find(text(Message), Expected)}),
+            ?assertNotEqual({Text, nomatch}, {Text, string:find(text(Hint), "on its own first")})
+        end
+     || Eval <- [do_eval, do_eval_trace]
+    ].
+
+nothing_changed(N) ->
+    ?assertMatch({42, _}, eval([N, " new double"])),
+    ?assertMatch({1, _}, eval([N, "Bare new one"])),
+    ?assertMatch({error, _}, eval([N, "New new"])),
+    ?assertMatch({error, _}, eval([N, "Named requiredMethods"])).
+
+%% The refusal is about evaluated texts. A file loads as before, also into a class that
+%% is there.
+expression_first_in_a_file(#{name := N} = Ctx) ->
+    Source = ["1 + 1.\nValue subclass: ", N, "\n  field: x = 21\n" ?METHODS],
+    _ = load(Ctx, Source),
+    ?assertMatch({42, _}, eval([N, " new double"])),
+    _ = load(Ctx, Source),
+    ?assertMatch({42, _}, eval([N, " new double"])).
+
+%% `p` keeps its value, for one statement as for several, and an awaited one too.
+assignment_after_a_new_class(#{name := N}) ->
+    [
+        begin
+            Text = bin(["Value subclass: ", N, "\n  one => 1\n\n", Statements]),
+            {ok, Answer, _, _, State} =
+                beamtalk_repl_eval:do_eval(binary_to_list(Text), beamtalk_repl_state:new()),
+            ?assertEqual({Statements, Expected}, {Statements, Answer}),
+            ?assertMatch({ok, 1, _, _, _}, beamtalk_repl_eval:do_eval("p", State))
+        end
+     || {Statements, Expected} <- [
+            {["p := ", N, " new one"], 1},
+            {["p := ", N, " new one.\np + 1"], 2},
+            {["2 + 2.\np := ", N, " new one"], 1}
+        ]
+    ].
+
+text({beamtalk_string, Text}) -> Text;
+text(Text) when is_binary(Text) -> Text.
 
 without_a_file(#{name := N}) ->
     {N, _} = eval(["Value subclass: ", N, "\n  one => 1"]),

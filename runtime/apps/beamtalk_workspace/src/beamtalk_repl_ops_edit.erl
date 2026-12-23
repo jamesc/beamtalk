@@ -639,7 +639,7 @@ version_unreadable_error(Class, Selector) ->
         version_unreadable,
         'Workspace',
         <<"Could not tell whether ", Class/binary, ">>", Selector/binary, " has changed">>,
-        <<"Nothing was saved. Try again; if it stays, look at the source of the protocol.">>
+        <<"Nothing was saved. Try again.">>
     ).
 
 -spec stale_edit_error(binary(), binary()) -> #beamtalk_error{}.

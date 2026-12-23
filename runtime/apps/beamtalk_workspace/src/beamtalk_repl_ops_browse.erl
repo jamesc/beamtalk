@@ -490,8 +490,10 @@ browse_method_source(ClassName, ClassSide, Selector) ->
                             )}
                 end,
             SourceFile = source_file_for_class(ClassName),
-            ModName = beamtalk_runtime_api:module_name(ClassPid),
-            SourceOrigin = beamtalk_repl_ops_browse_origin:source_origin_of(ModName, SourceFile),
+            ModName = beamtalk_repl_ops_browse_origin:origin_module(
+                ClassName, beamtalk_runtime_api:module_name(ClassPid)
+            ),
+            SourceOrigin = beamtalk_repl_row:source_origin_of(ClassName),
             {value, #{
                 <<"class">> => atom_to_binary(ClassName, utf8),
                 <<"side">> => side_to_binary(ClassSide),

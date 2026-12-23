@@ -63,6 +63,24 @@ defmodule BtAttachWeb.NextLiveTest do
     end
   end
 
+  defmodule NoSenders do
+    use BtAttachWeb.StubClientOverrides
+
+    def senders_of(_selector), do: {:error, :unreachable}
+  end
+
+  # A protocol's method while the compiler does not answer.
+  defmodule Unreadable do
+    use BtAttachWeb.StubClientOverrides
+
+    def browse_method_source(class, side, selector) do
+      {:value, method} =
+        Stub.browse_method_source(class, side, selector)
+
+      {:value, %{method | "source" => nil, "version" => nil}}
+    end
+  end
+
   setup %{conn: conn} do
     Application.put_env(:bt_attach, :workspace_client, Stub)
 
@@ -410,6 +428,13 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, "#open-method button", "Edit")
     end
 
+    test "a source that cannot be read is not said to be missing", %{conn: conn} do
+      Application.put_env(:bt_attach, :workspace_client, Unreadable)
+      view = open(conn, @increment)
+      assert has_element?(view, "#open-method", "Its source could not be read")
+      refute has_element?(view, "#open-method", "has no source")
+    end
+
     test "an address of a method that is gone says so", %{conn: conn} do
       view = open(conn, "/next/code/Counter/instance/old%3A")
       assert has_element?(view, ".trouble", "Counter has no method old:")
@@ -567,6 +592,25 @@ defmodule BtAttachWeb.NextLiveTest do
       view |> form("#open-method form.edit") |> render_submit(%{source: "increment => 42"})
       assert has_element?(view, "form.edit .running")
       assert has_element?(view, "form.edit button[name=over]")
+    end
+
+    test "a refused edit says so also when its own version runs again", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+
+      Stub.put_save_result(
+        {:error,
+         {:beamtalk_error, :stale_edit, :Workspace, :undefined, "It has changed since",
+          "Nothing was saved.", %{}}}
+      )
+
+      view |> form("#open-method form.edit") |> render_submit(%{source: "increment => 42"})
+      refute has_element?(view, "form.edit .running")
+      assert has_element?(view, "form.edit", "Accept again")
+
+      Stub.put_save_result(nil)
+      view |> form("#open-method form.edit") |> render_submit(%{source: "increment => 42"})
+      assert has_element?(view, "#open-method .bt-code", "increment => 42")
     end
 
     test "a new method does not replace one with the same name", %{conn: conn} do
@@ -743,6 +787,29 @@ defmodule BtAttachWeb.NextLiveTest do
       assert {:rename_method, "Counter", "increment", "bump", "instance"} in Stub.calls()
       assert_patch(view, "/next/code/Counter/instance/bump")
       refute has_element?(view, "#structure-form")
+    end
+
+    test "what was just done is not said again on a later visit", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Remove") |> render_click()
+      assert has_element?(view, "[role=status]", "increment is removed.")
+      view |> element(".tab", "Changes") |> render_click()
+      view |> element(".tab", "Code") |> render_click()
+      assert has_element?(view, "h1", "Counter")
+      refute has_element?(view, "[role=status]", "increment is removed.")
+    end
+
+    test "a rename says so when the senders cannot be read", %{conn: conn} do
+      view = open(conn, "/next/code/Counter/instance/value")
+      Application.put_env(:bt_attach, :workspace_client, NoSenders)
+      view |> element("#open-method button", "Rename") |> render_click()
+      view |> form("#structure-form", name: "increment") |> render_submit()
+
+      assert has_element?(
+               view,
+               "[role=status]",
+               "Which methods still send value could not be read."
+             )
     end
 
     test "a rename says how many methods still send the old name", %{conn: conn} do

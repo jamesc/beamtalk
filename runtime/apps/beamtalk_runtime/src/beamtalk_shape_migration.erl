@@ -236,10 +236,10 @@ warn_migrations_outside_table(Class, Migrations) ->
         case beamtalk_class_registry:ensure_class(Class) of
             undefined ->
                 ok;
-            ClassPid ->
+            _Registered ->
                 Stray = [
                     S
-                 || S <- beamtalk_object_class_read:local_class_method_selectors_safe(ClassPid),
+                 || S <- beamtalk_object_class_read:local_class_method_selectors_safe(Class),
                     is_migrate_from_v_selector(S),
                     not sets:is_element(S, TableSelectors)
                 ],
