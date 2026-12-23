@@ -190,7 +190,7 @@ defmodule BtAttachWeb.NextLive do
         shown -> page.name
         # While the project loads, its first class is not known yet.
         socket.assigns.loading -> nil
-        Code.unloaded_project?(rows) -> nil
+        match?(%{loaded: false}, socket.assigns.project) -> nil
         true -> Code.first_class(rows)
       end
 
@@ -706,11 +706,7 @@ defmodule BtAttachWeb.NextLive do
   defp test_summary(results),
     do: "#{results["failed"]} of #{Changes.count(results["total"], "test")} failed."
 
-  defp project(rows) do
-    Enum.find_value(rows, "Beamtalk", fn row ->
-      if row["source_origin"] == "project" and is_binary(row["package"]), do: row["package"]
-    end)
-  end
+  defp unloaded?(loading, project), do: loading or match?(%{loaded: false}, project)
 
   defp test_line(results), do: TestRunner.format_test_duration(results["duration"])
 
