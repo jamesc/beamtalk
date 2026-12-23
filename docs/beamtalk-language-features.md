@@ -2227,7 +2227,7 @@ parameters to the element type instead of `Dynamic`:
 |-------------|------------------------|
 | `[integer()]` | `List(Integer)` |
 | `[{atom(), pos_integer(), atom()}]` | `List(Tuple(Symbol, Integer, Symbol))` |
-| `{atom(), binary()}` | `Tuple(Symbol, String \| Binary)` |
+| `{atom(), binary()}` | `Tuple(Symbol, Binary)` |
 | `[term()]` / `tuple()` | `List` / `Tuple` (uninformative elements collapse to the bare type) |
 
 <!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
@@ -6753,13 +6753,22 @@ audit trail is exhaustive on purpose.
 `Workspace flush` returns a `FlushResult` summary with `#flushed`, `#files`,
 `#newClasses`, `#removedClasses`, `#skipped`, and `#conflicts`. A non-empty
 `#conflicts` list means the listed entries remain pending and require manual
-reconciliation. A non-empty `#skipped` list names durable work that is still only
+reconciliation; as a rule nothing else is written either. An edit whose file is gone
+is the exception: it is listed, and the other files are written, unless the flush also
+removes a class or renames something in that file. A non-empty `#skipped` list names durable work that is still only
 in memory, each entry with its `#reason`: `"destructive"` for a pending
 destructive (Tier 2) entry — see
 [Destructive flush](#destructive-flush--flushincludingdestructive-and-confirmdestructive-adr-0113)
 below — `"not flushable (…)"` for an edit that has no file to go to (see
 [Flushability](#flushability--what-flush-writes)), or `"new class not flushed"`
 for an edit of a new class that a filter picked without the class itself.
+
+A flush and an edit never run at the same time. An edit sent while a flush is running
+waits, and the next flush writes it; a flush waits for the edits sent before it. That is
+short: 200 changed methods in 50 files take about 60 ms, and each renamed class adds
+about 57 ms or more, because it is compiled under its new path. An edit or a flush sent by
+a class process waits for at most 4.5 seconds and then raises an error that the workspace
+is busy, with nothing changed or written; send it again.
 
 Edits made to a class from `newClass:at:` before its first flush are written with
 it: the file gets the class as you last left it.
@@ -7744,7 +7753,7 @@ Console writeBytes: (Binary fromBytes: #(104, 105, 10))
 
 `writeBytes:` switches the device to latin1 (a byte pass-through) for the one write and then restores the previous encoding. The switch, write and restore run in a helper process under a node-local lock, so a caller that is killed mid-write cannot leave stdout in latin1 and concurrent `writeBytes:` calls take turns. Text another process prints during the write is written as latin1: code points up to U+00FF come out as single non-UTF-8 bytes, and a code point above U+00FF cannot be encoded, so that other write may fail with an `io_error`. The lock is node-wide, so a device that never answers stalls every `writeBytes:` caller. In the REPL the capture device refuses the switch and re-encodes as UTF-8, so a byte above 0x7F is not written unchanged there: use `writeBytes:` from `beamtalk run` programs and scripts.
 
-**Invalid UTF-8 on input.** Not detected yet. When a stdin line is not valid UTF-8 the BEAM decodes it as latin1 before `Console readLine` sees it, so `0xFF` reads as `ÿ` and the result is a valid but wrong `String`. Strict and lossy decoding of raw input is future work; it needs the raw bytes, which the shared `user` io device does not give. Until then, read input that may not be UTF-8 from a file with `File readBinary:`, where the decode is explicit (`Binary asString` answers an error `Result` naming the bad offset).
+**Invalid UTF-8 on input.** Not detected yet. When a stdin line is not valid UTF-8 the BEAM decodes it as latin1 before `Console readLine` sees it, so `0xFF` reads as `ÿ` and the result is a valid but wrong `String`. This is a limitation of stdin only: the shared `user` io device does not give the raw bytes. Read input that may not be UTF-8 as bytes instead, from a file with `File readBinary:` or from a socket, and decode it explicitly: `Binary asString` answers an error `Result` naming the bad offset, and `Binary asStringLossy` replaces each invalid sequence with U+FFFD and always answers a `String`.
 
 **Windows.** Piped and redirected output is UTF-8 bytes on every platform; the reader decodes it. The console's own code page is a property of the console, not of the process, and Beamtalk does not change it (a deliberate choice for now: no `SetConsoleOutputCP` in the CLI, no `chcp` around the BEAM in the `.cmd` launcher; it will be revisited if a Windows user reports a problem): on a legacy code page (conhost with an OEM page) non-ASCII output can be shown wrongly even though the bytes are right. Run `chcp 65001` first, or use Windows Terminal. Windows PowerShell 5.1 decodes a native command's output with `[Console]::OutputEncoding`, so set `[Console]::OutputEncoding = [Text.UTF8Encoding]::new()` before running `beamtalk run`; PowerShell 7 needs nothing.
 
@@ -9780,6 +9789,10 @@ Binary fromBytes: #(65, 66)  // => Binary
 ((Binary fromBytes: #(255, 254)) asString) isError                // => true
 ((Binary fromBytes: #(255, 254)) asString) error message          // => "Invalid UTF-8 at byte offset 0"
 
+// Lossy decoding: U+FFFD for each invalid sequence, always a String
+(Binary fromBytes: #(104, 105)) asStringLossy                     // => "hi"
+(Binary fromBytes: #(97, 255, 98)) asStringLossy size             // => 3
+
 // Serialization (class methods)
 etf := Binary serialize: #(1, 2, 3)
 Binary deserialize: etf               // => #(1, 2, 3)
@@ -9816,6 +9829,7 @@ data indexOf: (Binary fromBytes: #(9, 9))  // => nil  // not found
 | `concat:` | byte concatenation, returns Binary | inherited — byte concatenation, returns Binary |
 | `asString` | `Result ok:` String, or `Result error:` with offset | no-op, returns self |
 | `asStringUnchecked` | unchecked cast to String | no-op, returns self |
+| `asStringLossy` | UTF-8 decode, U+FFFD for each invalid sequence | inherited — same decode |
 | `includesSubstring:` | byte-level substring test | grapheme-level substring test |
 | `indexOf:` | 1-based byte index or `nil` | 1-based grapheme index or `nil` |
 
@@ -10255,6 +10269,7 @@ File open: "data.csv" do: [:handle |
 | `File exists: path` | `Boolean` | A file (not a directory) is at the path; `entryType:` answers for any entry |
 | `File readAll: path` | `Result(String, Error)` | Read entire file contents |
 | `File writeAll: path contents: text` | `Result(Nil, Error)` | Write text to file (create/overwrite) |
+| `File appendAll: path contents: text` | `Result(Nil, Error)` | Append text to file (create if needed) |
 | `File writeNew: path contents: text` | `Result(Nil, Error)` | Create a file only if nothing is at the path (`already_exists` otherwise); `writeNewBinary:contents:` for bytes |
 | `File writeNew: path contents: text mode: 8r600` | `Result(Nil, Error)` | The same, with the given permissions from the start; `writeNewBinary:contents:mode:` for bytes |
 | `File info: path` | `Result(FileInfo, Error)` | `type`, `size`, `isExecutable`, `mode`, `inode` and `device`, links not followed |
@@ -10271,6 +10286,9 @@ File open: "data.csv" do: [:handle |
 | `File rename: from to: to` | `Result(Nil, Error)` | Rename/move a file or directory |
 | `File syncDirectory: path` | `Result(Nil, Error)` | Force a directory's entries to disk, so a rename or new file survives a power cut |
 | `File absolutePath: path` | `Result(String, Error)` | Resolve path to absolute |
+| `File parentDirectory: path` | `String` | The path without its last part (`"."` for a bare name) |
+| `File fileName: path` | `String` | The last part of a path |
+| `File extension: path` | `String` | The extension of the last part, with its dot, or `""` |
 | `File tempDirectory` | `String` | OS temporary directory path |
 | `File open: path mode: mode` | `Result(FileHandle, Error)` | Open a handle the caller must close |
 | `File open: path mode: mode do: block` | `Result(R, Error)` | Block-scoped handle, closed on exit |

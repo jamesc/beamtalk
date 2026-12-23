@@ -8,8 +8,7 @@
 //! A dependency without `src/` (BT-7027): its sources lie in the package root,
 //! and its tests stay out of the build and the release.
 
-use crate::cli_common::{self, git};
-use crate::cli_escript::{manifest, write_files};
+use crate::cli_common::{self, git, manifest, write_files};
 
 use std::path::Path;
 use std::process::Output;

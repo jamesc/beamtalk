@@ -100,8 +100,11 @@ abstract nil subclass: ProtoObject
 
   /// Send a message dynamically with an arguments list and explicit timeout.
   ///
-  /// The timeout (in milliseconds or `#infinity`) applies to the gen_server:call
-  /// when the receiver is an actor. For value types, timeout is ignored.
+  /// The timeout (in milliseconds or `#infinity`) limits the wait for an actor's
+  /// answer. A method of a value or of a class runs in the sender and is never
+  /// cut off, so the timeout does not limit it. The exceptions are a class's
+  /// constructors (`new`, `new:`, `startLink`, `startLink:`): when one runs in
+  /// the class's constructor owner, the timeout limits the wait for it.
   ///
   /// ## Examples
   /// ```beamtalk

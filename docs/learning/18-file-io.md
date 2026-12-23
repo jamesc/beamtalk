@@ -174,6 +174,7 @@ developer tool; production deployments should use OS sandboxing as needed.
 ```text
 File readAll: path                    → Result<String>
 File writeAll: path contents: string  → Result<ok>
+File appendAll: path contents: string → Result<ok>
 File exists: path                     → Boolean
 ```
 
@@ -196,6 +197,9 @@ File isDirectory: path  → Boolean
 File cwd                → String
 File tempDirectory      → String
 File absolutePath: path → Result<String>
+File parentDirectory: path → String
+File fileName: path → String
+File extension: path → String
 ```
 
 **Streams:**

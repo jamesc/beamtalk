@@ -99,3 +99,20 @@ TestCase subclass: FileIoTest
     renamed := (File rename: missing to: "target/bt-test-tmp/renamed_xyz.txt") error
     self assert: (renamed details at: #from) equals: missing
     self assert: (renamed details at: #to) equals: "target/bt-test-tmp/renamed_xyz.txt"
+
+  testAppendAll =>
+    path := "target/bt-test-tmp/append-all/text.txt"
+    File delete: path
+    self assert: (File appendAll: path contents: "één\n") isOk
+    self assert: (File appendAll: path contents: "twee") isOk
+    self assert: (File readAll: path) unwrap equals: "één\ntwee"
+
+  testAppendAllToADirectoryIsAnError =>
+    self assert: (File mkdirAll: "target/bt-test-tmp/append-dir") isOk
+    self assert: (File appendAll: "target/bt-test-tmp/append-dir" contents: "x") isError
+
+  testAppendAllTypeErrors =>
+    @expect type
+    self should: [File appendAll: 42 contents: "x"] raise: #type_error
+    @expect type
+    self should: [File appendAll: "target/bt-test-tmp/a.txt" contents: 42] raise: #type_error

@@ -12,26 +12,12 @@
 
 #![cfg(unix)]
 
-use crate::cli_common;
+use crate::cli_common::{self, manifest, write_files};
 
 use predicates::prelude::PredicateBooleanExt as _;
 use predicates::str::contains;
 use std::path::{Path, PathBuf};
 use std::process::Output;
-
-/// Write `files` (path, content) under `dir`.
-pub(crate) fn write_files(dir: &Path, files: &[(&str, &str)]) {
-    for (path, content) in files {
-        let path = dir.join(path);
-        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
-        std::fs::write(path, content).expect("write file");
-    }
-}
-
-/// A `beamtalk.toml` for package `name`, followed by `rest`.
-pub(crate) fn manifest(name: &str, rest: &str) -> String {
-    format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n{rest}")
-}
 
 /// `dir` as a git repository with one commit; returns its `file://` URL.
 fn git_repo(dir: &Path) -> String {

@@ -211,6 +211,28 @@ fn command_warnings_lists_an_eval_replys_warnings() {
 }
 
 #[test]
+fn flush_conflicts_reports_what_was_not_written() {
+    let reply = |conflicts: serde_json::Value| -> beamtalk_repl_protocol::ReplResponse {
+        serde_json::from_value(serde_json::json!({
+            "value": {"flushed": 1, "files": ["src/a.bt"], "skipped": [], "conflicts": conflicts},
+            "status": ["done"]
+        }))
+        .expect("response")
+    };
+    let partial = reply(serde_json::json!([
+        {"file": "src/b.bt", "reason": "source_file_unreadable", "seqs": [2]}
+    ]));
+    let text = flush_conflicts(CMD_FLUSH, &partial).expect("a report");
+    assert!(text.starts_with("Partial flush: 1 conflict(s)"), "{text}");
+    assert!(text.contains("src/b.bt (source_file_unreadable)"), "{text}");
+    assert_eq!(
+        flush_conflicts(CMD_FLUSH, &reply(serde_json::json!([]))),
+        None
+    );
+    assert_eq!(flush_conflicts("beamtalk.removeMethod", &partial), None);
+}
+
+#[test]
 fn build_precheck_method_emits_precheck_compile_source_expression() {
     let expr = build_command_expression(
         CMD_PRECHECK_METHOD,

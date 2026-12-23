@@ -30,6 +30,7 @@ See `docs/development/erlang-guidelines.md` § Approved Cross-Context API.
 %%% ===================================================================
 -export([
     all_classes/0,
+    all_class_names/0,
     whereis_class/1,
     ensure_class/1,
     user_classes/0,
@@ -170,6 +171,10 @@ See `docs/development/erlang-guidelines.md` § Approved Cross-Context API.
 -spec all_classes() -> [pid()].
 all_classes() ->
     beamtalk_class_registry:all_classes().
+
+-spec all_class_names() -> [atom()].
+all_class_names() ->
+    beamtalk_class_registry:all_class_names().
 
 -spec whereis_class(atom()) -> pid() | undefined.
 whereis_class(ClassName) ->
