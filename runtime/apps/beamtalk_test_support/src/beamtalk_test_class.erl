@@ -24,7 +24,9 @@ module on demand. Replaces the per-file `start_class/N`, `stop_class/1`,
     ensure_counter_loaded/0,
     stop_graceful/1,
     snapshot_instances/1,
-    stop_instances_since/1
+    stop_instances_since/1,
+    live_names/0,
+    remove_since/1
 ]).
 
 -doc "`start/3` with the default `ClassInfo` overrides (none).".
@@ -228,6 +230,36 @@ stop_instances_since(Key) ->
         Before ->
             _ = persistent_term:erase({?MODULE, instances, Key}),
             lists:foreach(fun beamtalk_test_proc:stop/1, live_instances() -- Before)
+    end.
+
+-doc "The names of the classes that are live now, for `remove_since/1`.".
+-spec live_names() -> [atom()].
+live_names() ->
+    [Name || {Name, _Module, _Pid} <- beamtalk_class_registry:live_class_entries()].
+
+-doc """
+Remove every class that is live now and is not in `Before` (`live_names/0`), subclasses
+first. The removal is the one of `removeFromSystem`, so the class process, the module, the
+stored source and the compiler server's copy all go; no ChangeLog entry is written. Pair
+the two in the setup and teardown of a suite that loads a class per test: each class left
+behind is part of every later compile request, in that suite and in all after it
+(BT-6158).
+""".
+-spec remove_since([atom()]) -> ok.
+remove_since(Before) ->
+    lists:foreach(fun remove_with_subclasses/1, live_names() -- Before).
+
+remove_with_subclasses(Name) ->
+    lists:foreach(
+        fun remove_with_subclasses/1, beamtalk_class_registry:direct_subclasses(Name)
+    ),
+    %% `undefined`: gone already, as a subclass of one removed before it.
+    case beamtalk_class_registry:whereis_class(Name) of
+        undefined ->
+            ok;
+        _Pid ->
+            nil = beamtalk_behaviour_intrinsics:remove_class_unrecorded(Name),
+            ok
     end.
 
 %% The runtime's own actors (`TranscriptStream`, ...) are not instances a test
