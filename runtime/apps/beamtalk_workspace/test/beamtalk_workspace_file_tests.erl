@@ -209,8 +209,12 @@ same_file_test_() ->
              || filelib:is_file(In("SRC/A.bt"))
             ],
             [
-                {lists:flatten(io_lib:format("~p ~ts", [Compare, Name])),
-                    ?_assertEqual(Expected, beamtalk_workspace_file:Compare(In("src/a.bt"), In(Name)))}
+                {
+                    lists:flatten(io_lib:format("~p ~ts", [Compare, Name])),
+                    ?_assertEqual(
+                        Expected, beamtalk_workspace_file:Compare(In("src/a.bt"), In(Name))
+                    )
+                }
              || {Name, Expected} <-
                     [{"src/a.bt", true}, {"src/b.bt", false}, {"other/a.bt", false}] ++
                         [{"link/a.bt", true} || Linked =:= ok] ++

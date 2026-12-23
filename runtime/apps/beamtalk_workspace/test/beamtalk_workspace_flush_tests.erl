@@ -3918,7 +3918,8 @@ move_onto_the_same_file(Name) ->
                 {file:make_symlink(Dir, Link), filename:join(Link, File)};
             junction ->
                 {
-                    element(1, os:type()) =:= win32 andalso beamtalk_test_fs:mklink("/J", Link, Dir),
+                    element(1, os:type()) =:= win32 andalso
+                        beamtalk_test_fs:mklink("/J", Link, Dir),
                     filename:join(Link, File)
                 };
             directory_case ->

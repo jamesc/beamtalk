@@ -23,7 +23,9 @@ too (BT-5727). Every op that acts on a client-supplied project path resolves it
 here against `project_root/0`.
 """.
 
--export([check_relative/1, check_relative/2, resolve/2, resolve_entry/2, project_root/0, project_file/1]).
+-export([
+    check_relative/1, check_relative/2, resolve/2, resolve_entry/2, project_root/0, project_file/1
+]).
 
 -define(IS_LETTER(L), ((L >= $a andalso L =< $z) orelse (L >= $A andalso L =< $Z))).
 
