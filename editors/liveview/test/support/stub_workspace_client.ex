@@ -418,12 +418,36 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   # ── Write-surface: save / flush / changes ─────────────────────────────────
 
-  def save_method(class, selector, source, side \\ "instance", author \\ "liveview") do
-    case get(:save_result) do
-      nil -> save_method_ok(class, selector, source, side, author)
-      refusal -> record({:save, class, selector, side}) && refusal
+  def save_method(
+        class,
+        selector,
+        source,
+        side \\ "instance",
+        author \\ "liveview",
+        base_version \\ nil
+      ) do
+    {:value, %{"version" => running}} = browse_method_source(class, side, selector)
+
+    cond do
+      refusal = get(:save_result) ->
+        record({:save, class, selector, side}) && refusal
+
+      base_version not in [nil, running] ->
+        {:error, stale_edit()}
+
+      true ->
+        save_method_ok(class, selector, source, side, author)
     end
   end
+
+  # As the workspace refuses an edit made from an out-of-date copy.
+  defp stale_edit do
+    {:beamtalk_error, :stale_edit, :Workspace, :undefined, "It has changed since",
+     "Nothing was saved.", %{}}
+  end
+
+  defp version(source) when source in [nil, "stub => nil"], do: "none"
+  defp version(source), do: "v#{:erlang.phash2(source)}"
 
   @doc "Test helper: the reply of every later `save_method/4` (nil = success)."
   def put_save_result(reply), do: put(:save_result, reply)
@@ -1066,6 +1090,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     {:value,
      %{
        "source" => source,
+       "version" => version(source),
        "doc" => doc,
        "signature" => signature,
        "source_status" => status,

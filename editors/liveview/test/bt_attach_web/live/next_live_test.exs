@@ -396,6 +396,38 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, "form.edit", "changed while you were typing")
     end
 
+    test "an edit from an out-of-date copy is refused, and replaces only when told", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      # Someone else, whose edit this screen has not heard of yet.
+      Stub.update_compiled_source("Counter", "increment", "increment => 7")
+
+      view |> form("#open-method form.edit") |> render_submit(%{source: "increment => 42"})
+      assert has_element?(view, "form.edit .running", "increment => 7")
+      refute has_element?(view, "form.edit button", "Accept")
+      refute Enum.any?(Stub.calls(), &match?({:save, "Counter", "increment", _}, &1))
+
+      # ⌘S sends no button: still refused.
+      view |> form("#open-method form.edit") |> render_submit(%{source: "increment => 42"})
+      assert has_element?(view, "form.edit .running")
+
+      view
+      |> form("#open-method form.edit", %{source: "increment => 42"})
+      |> put_submitter("button[name=over]")
+      |> render_submit()
+
+      refute has_element?(view, "form.edit")
+      assert has_element?(view, "#open-method .bt-code", "increment => 42")
+    end
+
+    test "a new method does not replace one with the same name", %{conn: conn} do
+      view = open(conn, "/next/code/Counter")
+      view |> element("button", "New method") |> render_click()
+      view |> form(".new form.edit") |> render_submit(%{source: "increment => 0"})
+      assert has_element?(view, ".new .trouble", "Counter already has a method increment")
+      refute Enum.any?(Stub.calls(), &match?({:save, "Counter", _, _}, &1))
+    end
+
     test "text typed for a method that is gone can still be reached", %{conn: conn} do
       view = open(conn, @increment)
       view |> element("#open-method button", "Edit") |> render_click()

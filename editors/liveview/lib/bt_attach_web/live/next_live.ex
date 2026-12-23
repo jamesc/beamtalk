@@ -249,8 +249,8 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_event("cancel_edit", _params, socket), do: {:noreply, Code.cancel_edit(socket)}
 
-  def handle_event("accept", %{"source" => source}, socket) do
-    case Code.accept(socket, source) do
+  def handle_event("accept", %{"source" => source} = params, socket) do
+    case Code.accept(socket, source, params["over"]) do
       {:saved, class, side, selector, socket} ->
         {:noreply,
          socket
@@ -495,7 +495,7 @@ defmodule BtAttachWeb.NextLive do
   attr :editing, :any, required: true
   attr :error, :string, required: true
   attr :note, :string, required: true
-  attr :moved, :boolean, required: true
+  attr :running, :any, required: true
   attr :draft, :boolean, required: true
   attr :owner, :boolean, required: true
 
@@ -504,7 +504,7 @@ defmodule BtAttachWeb.NextLive do
   defp method(assigns) do
     ~H"""
     <div :if={@method.doc && !@editing} class="doc">{@method.doc}</div>
-    <.editor :if={@editing} editing={@editing} error={@error} moved={@moved} />
+    <.editor :if={@editing} editing={@editing} error={@error} running={@running} />
     <.code
       :if={@method.source && !@editing}
       lines={@method.lines}
@@ -552,7 +552,8 @@ defmodule BtAttachWeb.NextLive do
 
   attr :editing, :map, required: true
   attr :error, :string, required: true
-  attr :moved, :boolean, required: true
+  # What runs now, when that is not what the edit started from; else nil.
+  attr :running, :any, default: nil
 
   defp editor(assigns) do
     ~H"""
@@ -564,9 +565,6 @@ defmodule BtAttachWeb.NextLive do
       phx-hook="KeyboardShortcuts"
       data-shortcuts={Jason.encode!(%{"mod+s" => "submit"})}
     >
-      <p :if={@moved} class="amber" role="status">
-        The running code changed while you were typing. Accepting replaces it with yours.
-      </p>
       <div
         id={"edit-cm-#{@editing.rev}"}
         class="cm-wrap"
@@ -587,8 +585,26 @@ defmodule BtAttachWeb.NextLive do
         <div id={"edit-host-#{@editing.rev}"} class="cm-host" phx-update="ignore"></div>
       </div>
       <.trouble :if={@error}>Not accepted, the old code is still running. {@error}</.trouble>
+      <div :if={@running} class="running" role="status">
+        <p class="amber">
+          {if @running.lines == [],
+            do: "The method was removed while you were typing. Yours is not accepted.",
+            else: "The method changed while you were typing. Yours is not accepted. Running now:"}
+        </p>
+        <.code :if={@running.lines != []} lines={@running.lines} label="The code that runs now" />
+      </div>
       <div class="line">
-        <button type="submit" class="btn go" phx-disable-with="Accepting…">
+        <button
+          :if={@running}
+          type="submit"
+          class="btn go"
+          name="over"
+          value={@running.version}
+          phx-disable-with="Accepting…"
+        >
+          {if @running.lines == [], do: "Put it back with mine", else: "Replace it with mine"}
+        </button>
+        <button :if={!@running} type="submit" class="btn go" phx-disable-with="Accepting…">
           Accept <kbd>⌘S</kbd>
         </button>
         <button type="button" class="btn" phx-click="cancel_edit">Cancel</button>

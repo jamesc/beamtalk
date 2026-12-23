@@ -195,6 +195,8 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 
 /* The editor */
 .edit { display: grid; gap: 10px; }
+.running { display: grid; gap: 6px; min-width: 0; }
+.running .bt-code { max-height: 40vh; overflow-y: auto; border-left: 2px solid var(--edge); padding-left: 12px; }
 .cm-wrap { border: 1.5px solid var(--amberink); border-radius: 8px; background: var(--lift); }
 .cm-field { display: none; }
 .cm-wrap .cm-editor.cm-focused { outline: none; }

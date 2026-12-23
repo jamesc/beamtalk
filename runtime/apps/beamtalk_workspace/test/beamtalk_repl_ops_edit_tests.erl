@@ -23,6 +23,14 @@ edit_ops_test_() ->
         {"save-method installs a method the live image runs", fun save_method_installs/0},
         {"save-method with side class patches the class-side method", fun save_method_class_side/0},
         {"save-method rejects an unrecognised side", fun save_method_bad_side/0},
+        {"save-method refuses an edit made from an out-of-date copy",
+            fun save_method_refuses_stale_edit/0},
+        {"save-method refuses a new method that someone else has added",
+            fun save_method_refuses_taken_name/0},
+        {"save-method takes an inherited class method as no method of the class",
+            fun save_method_overrides_inherited_class_method/0},
+        {"save-method rejects a base_version that is not a String",
+            fun save_method_bad_base_version/0},
         {"save-method takes quotes, braces and backslashes as a value",
             fun save_method_special_characters/0},
         {"save-method stamps the ChangeLog entry with the given author",
@@ -126,7 +134,7 @@ define_class(Name) ->
     {ok, _, _, _, _} = beamtalk_repl_eval:do_eval(
         binary_to_list(Source), beamtalk_repl_state:new()
     ),
-    ok = beamtalk_workspace_meta:set_class_source(Name, Source),
+    ok = beamtalk_workspace_meta:set_class_source(Name, binary_to_list(Source)),
     ok.
 
 %% The value `Name new v` answers right now.
@@ -146,8 +154,8 @@ class_motto(Name) ->
 save_method_installs() ->
     define_class(<<"EditOpsInstall">>),
     ?assertEqual(1, current_v(<<"EditOpsInstall">>)),
-    ?assertEqual(
-        {value, #{<<"class">> => <<"EditOpsInstall">>, <<"selector">> => <<"v">>}},
+    ?assertMatch(
+        {value, #{<<"class">> := <<"EditOpsInstall">>, <<"selector">> := <<"v">>}},
         request(<<"save-method">>, #{
             <<"class">> => <<"EditOpsInstall">>,
             <<"selector">> => <<"v">>,
@@ -165,10 +173,10 @@ save_method_class_side() ->
     {ok, _, _, _, _} = beamtalk_repl_eval:do_eval(
         binary_to_list(Source), beamtalk_repl_state:new()
     ),
-    ok = beamtalk_workspace_meta:set_class_source(Name, Source),
+    ok = beamtalk_workspace_meta:set_class_source(Name, binary_to_list(Source)),
     ?assertEqual(1, class_motto(Name)),
-    ?assertEqual(
-        {value, #{<<"class">> => Name, <<"selector">> => <<"motto">>}},
+    ?assertMatch(
+        {value, #{<<"class">> := Name, <<"selector">> := <<"motto">>}},
         request(<<"save-method">>, #{
             <<"class">> => Name,
             <<"selector">> => <<"motto">>,
@@ -188,6 +196,81 @@ save_method_class_side() ->
         })
     ),
     ?assertEqual(2, class_motto(Name)).
+
+%% ADR 0169: two editors of one method. The second save names the version it
+%% started from, which no longer runs, so it must not replace the first.
+save_method_refuses_stale_edit() ->
+    Name = <<"EditOpsStale">>,
+    define_class(Name),
+    Read = version(Name, <<"instance">>, <<"v">>),
+    {value, #{<<"version">> := First}} = save_from(Name, <<"v">>, <<"v => 2">>, Read),
+    ?assertEqual(First, version(Name, <<"instance">>, <<"v">>)),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = stale_edit}},
+        save_from(Name, <<"v">>, <<"v => 3">>, Read)
+    ),
+    ?assertEqual(2, current_v(Name)),
+    %% From what runs now it is saved, and so is an edit that names no version.
+    ?assertMatch({value, _}, save_from(Name, <<"v">>, <<"v => 3">>, First)),
+    ?assertMatch({value, _}, save_from(Name, <<"v">>, <<"v => 4">>, null)),
+    ?assertEqual(4, current_v(Name)).
+
+save_method_refuses_taken_name() ->
+    Name = <<"EditOpsTaken">>,
+    define_class(Name),
+    ?assertEqual(<<"none">>, version(Name, <<"instance">>, <<"editOpsFresh">>)),
+    ?assertMatch({value, _}, save_from(Name, <<"editOpsFresh">>, <<"8">>, <<"none">>)),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = stale_edit}},
+        save_from(Name, <<"editOpsFresh">>, <<"9">>, <<"none">>)
+    ).
+
+save_method_overrides_inherited_class_method() ->
+    Parent = <<"Object subclass: EditOpsMottoParent\n  class motto => 1">>,
+    {ok, _, _, _, _} = beamtalk_repl_eval:do_eval(
+        binary_to_list(Parent), beamtalk_repl_state:new()
+    ),
+    Name = <<"EditOpsMottoChild">>,
+    Source = <<"EditOpsMottoParent subclass: EditOpsMottoChild\n  v => 1">>,
+    {ok, _, _, _, _} = beamtalk_repl_eval:do_eval(
+        binary_to_list(Source), beamtalk_repl_state:new()
+    ),
+    ok = beamtalk_workspace_meta:set_class_source(Name, binary_to_list(Source)),
+    ?assertEqual(<<"none">>, version(Name, <<"class">>, <<"motto">>)),
+    ?assertMatch(
+        {value, _},
+        request(<<"save-method">>, #{
+            <<"class">> => Name,
+            <<"selector">> => <<"motto">>,
+            <<"source">> => <<"class motto => 2">>,
+            <<"side">> => <<"class">>,
+            <<"base_version">> => <<"none">>
+        })
+    ),
+    ?assertEqual(2, class_motto(Name)).
+
+save_method_bad_base_version() ->
+    [
+        ?assertMatch(
+            {error, #beamtalk_error{kind = invalid_argument}},
+            save_from(<<"C">>, <<"v">>, <<"1">>, Bad)
+        )
+     || Bad <- [<<>>, 7]
+    ].
+
+version(Class, Side, Selector) ->
+    {value, #{<<"version">> := Version}} = request(<<"browse-method-source">>, #{
+        <<"class">> => Class, <<"side">> => Side, <<"selector">> => Selector
+    }),
+    Version.
+
+save_from(Class, Selector, Source, BaseVersion) ->
+    request(<<"save-method">>, #{
+        <<"class">> => Class,
+        <<"selector">> => Selector,
+        <<"source">> => Source,
+        <<"base_version">> => BaseVersion
+    }).
 
 save_method_bad_side() ->
     [
