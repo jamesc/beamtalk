@@ -97,11 +97,13 @@ beamtalk_result:from_tagged_tuple({error, enoent})
 ```
 """.
 -spec from_tagged_tuple({ok, term()} | {error, term()}) -> t().
-from_tagged_tuple({ok, Value}) ->
+from_tagged_tuple({ok, Value}) when ?IS_CLASS_OBJECT(Value); ?IS_METACLASS_OBJECT(Value) ->
     %% Both the FFI proxy and codegen's inline Result build go through here, so a class object
     %% of the older shape in the payload is normalised as a bare result is
     %% (`beamtalk_erlang_proxy:coerce_ffi_result/3`).
     ok_result(beamtalk_class_object:normalise(Value));
+from_tagged_tuple({ok, Value}) ->
+    ok_result(Value);
 from_tagged_tuple({error, Reason}) ->
     %% Promote error reasons to Beamtalk Exception objects so that
     %% errReason is always re-raiseable. ensure_wrapped/1 is idempotent:

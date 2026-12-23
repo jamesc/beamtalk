@@ -1321,9 +1321,7 @@ coerce_ffi_result(_Module, [], _Mode) ->
     [];
 coerce_ffi_result(_Module, Result, _Mode) when is_atom(Result), Result =/= ok, Result =/= error ->
     Result;
-coerce_ffi_result(_Module, {Tag, _Name, _Pid} = Obj, _Mode) when
-    Tag =:= ?BT_CLASS_OBJECT_TAG; Tag =:= ?BT_METACLASS_OBJECT_TAG
-->
+coerce_ffi_result(_Module, Obj, _Mode) when ?IS_CLASS_OBJECT(Obj); ?IS_METACLASS_OBJECT(Obj) ->
     %% Top level only (the coercion stays shallow, see above). One nested in a returned
     %% container is this node's class of that name in every send and read all the same; only
     %% `==` tells the two shapes apart. `beamtalk_result:from_tagged_tuple/1` does the same
