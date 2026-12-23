@@ -20,6 +20,7 @@ beamtalk_error records.
 | `exists:`                    | Check if file exists (returns Bool)    |
 | `readAll:`                   | Read entire file as String             |
 | `writeAll:contents:`         | Write string to file                   |
+| `appendAll:contents:`        | Append string to file                  |
 | `readBinary:`                | Read entire file as raw binary         |
 | `writeBinary:contents:`      | Write binary data to file              |
 | `appendBinary:contents:`     | Append binary data to file             |
@@ -35,6 +36,9 @@ beamtalk_error records.
 | `info:`                      | Type, size, mode, inode, device        |
 | `setMode:mode:`              | Set the permission bits                |
 | `syncDirectory:`             | Force a directory's entries to disk    |
+| `parentDirectory:`           | The path without its last part         |
+| `fileName:`                  | The last part of a path                |
+| `extension:`                 | The extension of a path's last part    |
 | `lines:`                     | Lazy Stream of lines (constant memory) |
 | `open:do:`                   | Block-scoped read handle, auto-closed  |
 | `open:mode:`                 | Open a FileHandle the caller closes    |
@@ -67,6 +71,7 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
     exists/1,
     readAll/1,
     writeAll/2,
+    appendAll/2,
     readBinary/1,
     writeBinary/2,
     appendBinary/2,
@@ -93,6 +98,9 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
     deleteAll/1,
     rename/2,
     absolutePath/1,
+    parentDirectory/1,
+    fileName/1,
+    extension/1,
     lastModified/1,
     'cwd'/0,
     'tempDirectory'/0,
@@ -115,6 +123,7 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
 -export([file_error/5, 'open:do:'/2, 'open:mode:'/2]).
 %% The Windows clause, run on every platform (BT-6821).
 -export([link_target/2]).
+-export([split_path/2]).
 %% The Windows answers, on any platform.
 -export([create_with_mode/5, set_mode/4, sync_directory/2]).
 %% The answers of a file system without modes or hard links.
@@ -213,6 +222,24 @@ writeAll(Path, Contents) ->
 -spec write_all(binary(), binary()) -> beamtalk_result:t().
 write_all(Path, Contents) ->
     write_with_mode('writeAll:contents:', Path, Contents, []).
+
+-doc """
+Append string contents to a file, creating it if it doesn't exist.
+
+Returns a Result ok map on success, Result error map on failure.
+""".
+-spec appendAll(
+    beamtalk_string:t() | binary(), Contents :: beamtalk_string:t() | binary()
+) -> beamtalk_result:t().
+appendAll(Path, Contents) ->
+    write_with_mode(
+        'appendAll:contents:',
+        beamtalk_text:unwrap_or_raise(Path, 'File', 'appendAll:contents:', ?PATH_HINT),
+        beamtalk_text:unwrap_or_raise(
+            Contents, 'File', 'appendAll:contents:', <<"Contents must be a String">>
+        ),
+        [append]
+    ).
 
 %%% ============================================================================
 %%% Binary I/O
@@ -1952,6 +1979,98 @@ absolute_path_result(Path, AbsPath) ->
     end.
 
 -doc """
+The path without its last part: `<<".">>` for a bare name, the root for the root.
+Works on the text alone, as `fileName/1` and `extension/1` do.
+""".
+-spec parentDirectory(beamtalk_string:t() | binary()) -> beamtalk_string:t().
+parentDirectory(Path) ->
+    {Root, Directory, _Name} = path_parts(Path, 'parentDirectory:'),
+    beamtalk_primitive:string_from_binary(
+        case <<Root/binary, Directory/binary>> of
+            <<>> -> <<".">>;
+            Parent -> Parent
+        end
+    ).
+
+-doc "The last part of a path, empty for the root.".
+-spec fileName(beamtalk_string:t() | binary()) -> beamtalk_string:t().
+fileName(Path) ->
+    {_Root, _Directory, Name} = path_parts(Path, 'fileName:'),
+    beamtalk_primitive:string_from_binary(Name).
+
+-doc """
+The last part of a path from its last dot on, or empty without one. Dots at the start
+of the name (`.bashrc`, `..`) begin no extension.
+""".
+-spec extension(beamtalk_string:t() | binary()) -> beamtalk_string:t().
+extension(Path) ->
+    {_Root, _Directory, Name} = path_parts(Path, 'extension:'),
+    Stem = string:trim(Name, leading, "."),
+    beamtalk_primitive:string_from_binary(
+        case binary:matches(Stem, <<".">>) of
+            [] ->
+                <<>>;
+            Dots ->
+                {Last, 1} = lists:last(Dots),
+                binary:part(Stem, Last, byte_size(Stem) - Last)
+        end
+    ).
+
+-spec path_parts(beamtalk_string:t() | binary(), atom()) -> {binary(), binary(), binary()}.
+path_parts(Path, Selector) ->
+    {Family, _} = os:type(),
+    split_path(beamtalk_text:unwrap_or_raise(Path, 'File', Selector, ?PATH_HINT), Family).
+
+%% The root of a path, the directory below it and the name, without the separators
+%% around them. Not `filename:split/1`: that rewrites a Windows path (`\` to `/`, the
+%% drive in lower case), and `filename:dirname/1` takes a trailing separator for a part.
+-spec split_path(binary(), unix | win32) -> {binary(), binary(), binary()}.
+split_path(Path, Family) ->
+    {Root, Rest0} = split_root(Path, Family),
+    Rest = without_trailing_separators(Rest0, Family),
+    case binary:matches(Rest, separators(Family)) of
+        [] ->
+            {Root, <<>>, Rest};
+        Found ->
+            {Last, 1} = lists:last(Found),
+            <<Directory:Last/binary, _, Name/binary>> = Rest,
+            {Root, without_trailing_separators(Directory, Family), Name}
+    end.
+
+%% `/`; on Windows also a drive (`C:`, `C:\`) and a network share (`\\host\share\`).
+-spec split_root(binary(), unix | win32) -> {binary(), binary()}.
+split_root(Path, Family) ->
+    Pattern =
+        case Family of
+            unix ->
+                "^(/)/*";
+            win32 ->
+                "^([a-zA-Z]:[/\\\\]?|[/\\\\]{2}[^/\\\\]+[/\\\\]+[^/\\\\]+[/\\\\]?|[/\\\\])[/\\\\]*"
+        end,
+    case re:run(Path, Pattern) of
+        {match, [{0, Skip}, {0, Length}]} ->
+            <<_:Skip/binary, Rest/binary>> = Path,
+            {binary:part(Path, 0, Length), Rest};
+        nomatch ->
+            {<<>>, Path}
+    end.
+
+-spec separators(unix | win32) -> [binary(), ...].
+separators(unix) -> [<<"/">>];
+separators(win32) -> [<<"/">>, <<"\\">>].
+
+-spec without_trailing_separators(binary(), unix | win32) -> binary().
+without_trailing_separators(<<>>, _Family) ->
+    <<>>;
+without_trailing_separators(Path, Family) ->
+    Size = byte_size(Path) - 1,
+    <<Shorter:Size/binary, Last/binary>> = Path,
+    case lists:member(Last, separators(Family)) of
+        true -> without_trailing_separators(Shorter, Family);
+        false -> Path
+    end.
+
+-doc """
 Get the last modification time of a file.
 
 Returns a Result ok map with a DateTime on success, or a Result error map
@@ -2082,6 +2201,7 @@ is_drive_root(_) ->
 %%%   (Erlang beamtalk_file) exists: path          → exists/1
 %%%   (Erlang beamtalk_file) readAll: path         → readAll/1
 %%%   (Erlang beamtalk_file) writeAll: p contents: t → writeAll/2
+%%%   (Erlang beamtalk_file) appendAll: p contents: t → appendAll/2
 %%%   (Erlang beamtalk_file) readBinary: path      → readBinary/1
 %%%   (Erlang beamtalk_file) writeBinary: p contents: b → writeBinary/2
 %%%   (Erlang beamtalk_file) appendBinary: p contents: b → appendBinary/2
@@ -2105,6 +2225,9 @@ is_drive_root(_) ->
 %%%   (Erlang beamtalk_file) deleteAll: path       → deleteAll/1
 %%%   (Erlang beamtalk_file) rename: from to: to   → rename/2
 %%%   (Erlang beamtalk_file) absolutePath: path     → absolutePath/1
+%%%   (Erlang beamtalk_file) parentDirectory: path → parentDirectory/1
+%%%   (Erlang beamtalk_file) fileName: path        → fileName/1
+%%%   (Erlang beamtalk_file) extension: path       → extension/1
 %%%   (Erlang beamtalk_file) lastModified: path    → lastModified/1
 %%%   (Erlang beamtalk_file) handleLines: handle   → handleLines/1
 %%%   (Erlang beamtalk_file) cwd                   → 'cwd'/0 (direct)

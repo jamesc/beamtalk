@@ -31,7 +31,7 @@ TestCase subclass: FfiDirectCallTest
       assert: (Erlang beamtalk_character is_digit: 55)
       equals: (self proxy: #is_digit args: #(55))
 
-  // BT-4755: a `binary()` spec result (`String | Binary`) is proved too: same
+  // BT-4755: a `binary()` spec result (`Binary`) is proved too: same
   // answer as the proxy, and the error translation is kept.
   testBinaryResult =>
     self

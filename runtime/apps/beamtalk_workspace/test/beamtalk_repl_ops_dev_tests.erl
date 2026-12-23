@@ -454,7 +454,7 @@ handle_show_codegen_selector_without_class_test() ->
 validate_selector_undefined_returns_ok_test() ->
     %% When SelectorBin is undefined, no validation is needed.
     Result = beamtalk_repl_ops_dev:validate_selector_if_present(
-        <<"SomeClass">>, 'SomeClass', self(), undefined
+        <<"SomeClass">>, 'SomeClass', undefined
     ),
     ?assertEqual(ok, Result).
 
@@ -1873,6 +1873,8 @@ methods_op_tags_synthetic_source_status() ->
     ByName = maps:from_list([{maps:get(<<"name">>, M), M} || M <- Methods]),
     RenderRow = maps:get(<<"render">>, ByName),
     ?assertEqual(<<"synthetic">>, maps:get(<<"source_status">>, RenderRow)),
+    %% A synthetic row carries its signature for the hover.
+    ?assertEqual(<<"render">>, maps:get(<<"signature">>, RenderRow)),
     %% `resize` carries no xref row at all — the honest "no source" default,
     %% never mistaken for `synthetic`.
     ResizeRow = maps:get(<<"resize">>, ByName),
@@ -2011,18 +2013,16 @@ show_codegen_class_selector_not_found() ->
     ?assertNotEqual(nomatch, binary:match(ErrMsg, <<"not found">>)).
 
 validate_selector_known() ->
-    Pid = beamtalk_runtime_api:whereis_class('WidgetDev'),
     Result = beamtalk_repl_ops_dev:validate_selector_if_present(
-        <<"WidgetDev">>, 'WidgetDev', Pid, <<"render">>
+        <<"WidgetDev">>, 'WidgetDev', <<"render">>
     ),
     ?assertEqual(ok, Result).
 
 validate_selector_unknown() ->
-    Pid = beamtalk_runtime_api:whereis_class('WidgetDev'),
-    %% validate_selector_if_present/4 returns a structured error term, not a
+    %% validate_selector_if_present/3 returns a structured error term, not a
     %% pre-encoded JSON binary.
     Result = beamtalk_repl_ops_dev:validate_selector_if_present(
-        <<"WidgetDev">>, 'WidgetDev', Pid, <<"noSuchSelectorXyz">>
+        <<"WidgetDev">>, 'WidgetDev', <<"noSuchSelectorXyz">>
     ),
     ?assertMatch({error, #beamtalk_error{}}, Result).
 
@@ -2157,7 +2157,7 @@ list_class_methods_qualified_name() ->
     ?assert(lists:member(<<"render">>, Names)).
 
 show_codegen_class_compiles_source() ->
-    %% Class exists, no selector → compile_class_source/4 runs. The fixture
+    %% Class exists, no selector → compile_class_source/2 runs. The fixture
     %% class has a synthetic module not on disk and no workspace_meta source,
     %% so resolve_source_path returns "unknown" and we hit the no_source branch
     %% producing a "No source" runtime error (rather than a class-not-found).
@@ -2616,3 +2616,26 @@ string_mode_operator_run_with_slashes_test() ->
 %% spans to the end of the line.
 skip_line_comment_still_spans_line_test() ->
     ?assertEqual("\nx", beamtalk_repl_editor_context:skip_line_comment("// c\nx")).
+
+%% BT-6714: a class that is removed after `ensure_class/1` found it has no row when its facts
+%% are read, and `show-codegen` answers as for a class that was never there.
+show_codegen_of_a_class_removed_after_the_look_up_test_() ->
+    {setup,
+        fun() ->
+            beamtalk_test_boot:registry(),
+            ok = meck:new(beamtalk_runtime_api, [passthrough, no_link]),
+            Self = self(),
+            ok = meck:expect(beamtalk_runtime_api, ensure_class, fun(_Name) -> Self end)
+        end,
+        fun(_) -> meck:unload(beamtalk_runtime_api) end, fun(_) ->
+            _ = 'ReplDevGoneClass',
+            ?_assertMatch(
+                {error, #beamtalk_error{kind = class_not_found}},
+                beamtalk_repl_ops_dev:handle_term(
+                    <<"show-codegen">>,
+                    #{<<"class">> => <<"ReplDevGoneClass">>},
+                    beamtalk_test_repl:make_msg(<<"show-codegen">>, <<"gone-1">>, undefined),
+                    self()
+                )
+            )
+        end}.
