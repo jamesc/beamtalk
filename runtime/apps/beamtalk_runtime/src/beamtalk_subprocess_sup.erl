@@ -9,16 +9,15 @@
 -moduledoc """
 simple_one_for_one supervisor for beamtalk_subprocess gen_servers.
 
-Each Subprocess actor starts one `beamtalk_subprocess` gen_server via
-`start_child/1`.  The `temporary` restart strategy means a crashed subprocess
-is never automatically restarted — the user is responsible for calling
-`Subprocess close` or letting the process run to completion.
+No path starts a child here: a `Subprocess` actor is linked to whoever starts
+it (`beamtalk_actor_start:safe_start_native/4`). The child spec is `temporary`,
+so a subprocess started under it would not be restarted.
 
 This supervisor is started by `beamtalk_runtime_sup` and registered locally
 as `beamtalk_subprocess_sup`.
 """.
 
--export([start_link/0, start_child/1]).
+-export([start_link/0]).
 -export([init/1]).
 
 %%% ============================================================================
@@ -29,16 +28,6 @@ as `beamtalk_subprocess_sup`.
 -spec start_link() -> {ok, pid()} | {error, term()}.
 start_link() ->
     supervisor:start_link({local, ?MODULE}, ?MODULE, []).
-
--doc """
-Start a supervised beamtalk_subprocess gen_server with the given Config.
-
-Config must contain `executable` (binary). Optional keys: `args`, `env`, `dir`.
-Returns `{ok, Pid}` on success or `{error, Reason}` on failure.
-""".
--spec start_child(map()) -> {ok, pid()} | {error, term()}.
-start_child(Config) ->
-    supervisor:start_child(?MODULE, [Config]).
 
 %%% ============================================================================
 %%% supervisor callback
