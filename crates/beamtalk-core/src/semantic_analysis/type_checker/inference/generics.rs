@@ -134,8 +134,13 @@ impl TypeChecker {
     /// Falls back to `build_substitution_map(receiver_class, type_args)` when
     /// `method_class == receiver_class` (no inheritance to compose through).
     ///
+    /// A concrete superclass argument is resolved through `aliases`, as
+    /// [`type_resolver::super_receiver_type`] does for `super`: a class that
+    /// extends `Base(Num)` inherits methods over what `Num` stands for.
+    ///
     /// **References:** ADR 0068 Challenge 4
     pub(in crate::semantic_analysis::type_checker) fn build_inherited_substitution_map(
+        aliases: &type_resolver::ResolutionContext<'_>,
         hierarchy: &ClassHierarchy,
         receiver_class: &str,
         receiver_type_args: &[InferredType],
@@ -148,17 +153,23 @@ impl TypeChecker {
             return Self::build_substitution_map(hierarchy, receiver_class, receiver_type_args);
         }
 
-        // Check if there's anything to compose — either receiver has type args,
-        // or some class in the chain has concrete superclass_type_args.
-        if receiver_type_args.is_empty() {
-            // Even without receiver type args, a non-generic class may have
-            // concrete superclass_type_args (e.g., IntArray extends Collection(Integer)).
-            let has_concrete_super_args = hierarchy
-                .get_class(receiver_class)
-                .is_some_and(|info| !info.superclass_type_args.is_empty());
-            if !has_concrete_super_args {
-                return HashMap::new();
-            }
+        // Nothing to compose: neither the receiver nor a class on the way up to
+        // `method_class` has type arguments. A non-generic class can fix some,
+        // itself or through a superclass (`Leaf` extends `IntArray`, which
+        // extends `Collection(Integer)`).
+        if receiver_type_args.is_empty()
+            && !std::iter::once(receiver_class)
+                .chain(
+                    hierarchy
+                        .superclass_chain(receiver_class)
+                        .iter()
+                        .map(EcoString::as_str),
+                )
+                .take_while(|class| *class != method_class)
+                .filter_map(|class| hierarchy.get_class(class))
+                .any(|info| !info.superclass_type_args.is_empty())
+        {
+            return HashMap::new();
         }
 
         // Walk the inheritance chain from receiver to method_class,
@@ -227,22 +238,15 @@ impl TypeChecker {
                             // lookup-by-whole-name behaviour exactly.
                             if let Some(resolved) = current_subst.get(name) {
                                 super_args.push(resolved.clone());
-                            } else {
-                                super_args.push(InferredType::known(name.clone()));
+                                continue;
                             }
-                        } else {
-                            // A genuinely structured concrete type (e.g.
-                            // `Base(List(Integer))`) — resolve through the
-                            // shared resolver instead of the bare-name-only
-                            // lookup above.
-                            super_args.push(type_resolver::resolve_declared_type_without_aliases(
-                                declared,
-                                &current_subst,
-                                None,
-                                TypeStringContext::Substitution,
-                                Some(hierarchy),
-                            ));
                         }
+                        super_args.push(aliases.resolve_declared_type(
+                            declared,
+                            &current_subst,
+                            None,
+                            TypeStringContext::Substitution,
+                        ));
                     }
                 }
             }
