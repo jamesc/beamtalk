@@ -40,8 +40,10 @@ introspection; the code moved verbatim.
   `{error, no_workspace}` when no workspace is running. The remaining
   dynamic `erlang:apply/3` calls (invisible to `rebar3 xref`) are
   `beamtalk_repl_loader_changelog_entries:class_source_file/1`,
+  `beamtalk_repl_loader_support:project_declarations/0`,
   `beamtalk_workspace_meta:get_class_source/1` and
-  `beamtalk_compiler:resolve_class_span/2` / `resolve_method_span/4`. The
+  `beamtalk_compiler:resolve_class_span/2` / `resolve_method_span/4` /
+  `find_declaration_uses/4` / `find_uses_outside_classes/2`. The
   same indirection is used by `beamtalk_selector_refactor` and
   `beamtalk_refactor_support`.
 
