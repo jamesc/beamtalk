@@ -1257,13 +1257,13 @@ class_source_file(ClassNameBin) ->
             case beamtalk_class_registry:whereis_class(ClassName) of
                 Pid when is_pid(Pid) ->
                     ModuleName = beamtalk_object_class:module_name_safe(Pid),
-                    beamtalk_reflection:source_file_from_module(ModuleName);
+                    source_file_of(ClassNameBin, ModuleName);
                 _ ->
                     %% ADR 0127: a protocol's provision patch/removal is
                     %% recorded (and flushed) against the PROTOCOL's own file.
                     case protocol_module(ClassName) of
                         {ok, ProtocolModule} ->
-                            beamtalk_reflection:source_file_from_module(ProtocolModule);
+                            source_file_of(ClassNameBin, ProtocolModule);
                         error ->
                             nil
                     end
@@ -1298,6 +1298,21 @@ classify_source_file(SourceFile) ->
 -spec dependency_reason(binary()) -> binary().
 dependency_reason(SourceFile) ->
     iolist_to_binary([<<"dependency:">>, SourceFile]).
+
+%% A protocol module from `beamtalk build` names no source file, but the workspace
+%% recorded the file when it loaded the module. Without it, an edit would compile the
+%% protocol as one that has no file, under another module name (BT-6888).
+-spec source_file_of(binary(), module()) -> binary() | nil.
+source_file_of(NameBin, Module) ->
+    case beamtalk_reflection:source_file_from_module(Module) of
+        nil ->
+            case beamtalk_workspace_meta:all_protocol_source_paths() of
+                #{NameBin := Path} -> beamtalk_native_text:from_native(Path);
+                _ -> nil
+            end;
+        Path ->
+            Path
+    end.
 
 %% The BEAM module that defines protocol `Name`, if it is registered.
 -spec protocol_module(atom()) -> {ok, atom()} | error.

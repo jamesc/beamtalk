@@ -1259,10 +1259,10 @@ setup_bt6544_ordinary() ->
 
 setup_bt6544_dynamic() ->
     Fixture = setup_dynamic_with_reference(),
-    {ok, _} = beamtalk_class_builder:start_or_update('Bt6544DynMid', #{
+    {ok, _} = beamtalk_class_registrar:register('Bt6544DynMid', #{
         superclass => 'Bt3278DynSource', instance_methods => #{}
     }),
-    {ok, _} = beamtalk_class_builder:start_or_update('Bt6544DynLeaf', #{
+    {ok, _} = beamtalk_class_registrar:register('Bt6544DynLeaf', #{
         superclass => 'Bt6544DynMid', instance_methods => #{}
     }),
     %% A dynamic class's `uses:` list, as a define that carries one registers it.

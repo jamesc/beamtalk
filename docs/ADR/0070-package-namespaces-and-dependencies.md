@@ -11,6 +11,8 @@ Implemented (2026-03-24). Supersedes [ADR 0031](0031-flat-namespace-for-v01.md) 
 
 **Note (2026-12-08, BT-5800):** amended in §3: a class-name clash anywhere in the resolved graph (two dependencies, a dependency and one of its own dependencies, or the project and a dependency) is an eager build error, replacing "lazy at use site". The owner decided this on 2026-12-08; the REPL and LSP report the same errors.
 
+**Note (2026-12-22, BT-6888):** amended in §6: hot reload of dependency classes is supported. A sync (`:sync`, `Workspace sync`, MCP `load_project`) builds changed dependencies and loads them before the project. `ClassName reload` is still for classes of the project. See [Changing a Dependency While the Workspace Runs](../beamtalk-packages.md#changing-a-dependency-while-the-workspace-runs).
+
 **Note (2026-12-05, BT-5786):** amended in the dependency-resolution rules: a class the project defines may not share its name with a class any dependency exports. The build reports it as an error. The owner accepted the amendment on 2026-12-05; see "Project class vs. dependency class" below.
 
 ## Context

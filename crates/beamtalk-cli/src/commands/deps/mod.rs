@@ -41,6 +41,7 @@ use tracing::{debug, info};
 
 use beamtalk_core::build_layout::BuildLayout;
 use beamtalk_package::manifest;
+use beamtalk_project::dependency_inputs;
 
 /// Ensure dependencies are resolved and compiled, with staleness detection.
 ///
@@ -85,7 +86,16 @@ pub fn ensure_deps_resolved(
         return Ok(Vec::new());
     }
 
-    let resolved = if deps_are_fresh(env, project_root, &parsed, &dep_stamp_flags(options)) {
+    let inputs = dependency_inputs::scan(project_root);
+    let fresh = deps_are_fresh(env, project_root, &parsed, &dep_stamp_flags(options));
+    // A workspace must not take up what is written from here on before a build
+    // has finished it (BT-6888).
+    if !(fresh && dependency_inputs::is_current(project_root, &inputs)) {
+        dependency_inputs::mark_incomplete(project_root)
+            .into_diagnostic()
+            .wrap_err_with(|| format!("Failed to update the build record of '{project_root}'"))?;
+    }
+    let resolved = if fresh {
         info!("Dependencies are fresh, skipping compilation");
         toolchain::check_on_disk(env, project_root, parsed.registry.as_ref())?;
         collect_fresh_deps(project_root, &parsed)?
@@ -603,6 +613,7 @@ fn deps_are_fresh(
     }
 
     let layout = BuildLayout::new(project_root);
+    let inputs = dependency_inputs::scan(project_root);
 
     for dep in &all_deps {
         let ebin_dir = layout.dep_ebin_dir(&dep.name);
@@ -653,6 +664,13 @@ fn deps_are_fresh(
         // Git deps don't need mtime checking — the lockfile handles freshness.
         if dep.is_path_dep && path_dep_source_newer_than_ebin(&dep.root, &ebin_dir) {
             debug!(dep = %dep.name, "Path dependency source is newer than compiled output — deps are stale");
+            return false;
+        }
+
+        // What a modification time does not show: a source that was removed, or
+        // replaced by an older file (BT-6888).
+        if dep.is_path_dep && dependency_inputs::sources_changed(project_root, &inputs, &dep.name) {
+            debug!(dep = %dep.name, "Path dependency has other sources than its last build — deps are stale");
             return false;
         }
     }

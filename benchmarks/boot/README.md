@@ -8,7 +8,7 @@ just bench-boot 5          # 5 runs
 BOOT_BENCH_LOAD=examples/conduit/_build/dev/ebin:examples/conduit/_build/deps/catalina/ebin just bench-boot
 ```
 
-Each run prints `start_ms` (wall time of `application:ensure_all_started(beamtalk_runtime)`, which registers every stdlib class), `classes`, `processes`, `init_sum_ms` (time inside the per-class `beamtalk_object_class:init/1`, `-1` once that process is gone), `load_ms` and `loaded_modules` (activating the `bt@*.beam` modules in `BOOT_BENCH_LOAD` with `beamtalk_module_activation:activate_modules/2`, as a release and an escript do). The last line gives the medians.
+Each run prints `start_ms` (wall time of `application:ensure_all_started(beamtalk_runtime)`, which registers every stdlib class), `classes`, `processes`, `registrar_ms` (the part of `start_ms` that `beamtalk_class_registrar` spent on requests; `-1` for a build from before it), `load_ms` and `loaded_modules` (activating the `bt@*.beam` modules in `BOOT_BENCH_LOAD` with `beamtalk_module_activation:activate_modules/2`, as a release and an escript do). The last line gives the medians.
 
 `BEAMTALK` selects the build, as for `bench-vs-elixir`.
 
@@ -65,7 +65,7 @@ Main at `ad7388a88`, `dist/` build, OTP 28, Apple Silicon, 5 runs each:
 | Measure | Median |
 |---|--:|
 | `start_ms` (136 stdlib classes, 217 processes) | 190 ms |
-| `init_sum_ms` (136 class-process inits) | 24 ms |
+| time in the 136 class-process inits (ADR 0167 §1 replaced them by the registrar) | 24 ms |
 | `load_ms`, Conduit and its five dependencies (132 class modules), loading each module only | 279 ms |
 
 The class-process inits are about 13% of boot: most of the start time is elsewhere, as the profile above shows. `load_ms` here loaded each module without activating it, so it is not comparable with later runs: it missed the second registration.

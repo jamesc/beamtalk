@@ -356,7 +356,7 @@ re-registers; the sweep handles stale rows.
 """.
 -spec register_class(class_name(), [method_xref_entry()]) -> ok.
 register_class(Class, MethodXref) when is_atom(Class), is_list(MethodXref) ->
-    gen_server:call(?MODULE, {register_class, Class, MethodXref}).
+    write({register_class, Class, MethodXref}).
 
 -doc """
 Replace all state-var (instance-variable) declaration-line rows for a class
@@ -382,7 +382,7 @@ in `beamtalk_object_class`, which skips the call entirely for `[]`).
 """.
 -spec register_state_vars(class_name(), [state_var_xref_entry()]) -> ok.
 register_state_vars(Class, StateVarXref) when is_atom(Class), is_list(StateVarXref) ->
-    gen_server:call(?MODULE, {register_state_vars, Class, StateVarXref}).
+    write({register_state_vars, Class, StateVarXref}).
 
 -doc """
 Remove all rows belonging to a class from every xref table.
@@ -390,7 +390,7 @@ Synchronous. Idempotent — purging an unknown class is a no-op.
 """.
 -spec purge_class(class_name()) -> ok.
 purge_class(Class) when is_atom(Class) ->
-    gen_server:call(?MODULE, {purge_class, Class}).
+    write({purge_class, Class}).
 
 -doc """
 Remove the xref rows for a single method without touching siblings.
@@ -408,7 +408,13 @@ and the surviving siblings keep their existing generation.
 purge_method(Class, ClassSide, Selector) when
     is_atom(Class), is_boolean(ClassSide), is_atom(Selector)
 ->
-    gen_server:call(?MODULE, {purge_method, Class, ClassSide, Selector}).
+    write({purge_method, Class, ClassSide, Selector}).
+
+%% A write waits without a bound: this process calls nobody, so it answers or dies. A caller
+%% that gave up would not take the write back, and might leave out the ones that follow it.
+-spec write(tuple()) -> ok.
+write(Request) ->
+    gen_server:call(?MODULE, Request, infinity).
 
 -doc """
 Run a `beamtalk_xref` gen_server call best-effort.

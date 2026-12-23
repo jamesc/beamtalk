@@ -326,7 +326,7 @@ module_replaced() ->
             case Module of
                 Old ->
                     ok = beamtalk_test_module:unload(Old),
-                    {ok, _} = beamtalk_class_builder:start_or_update(C, #{
+                    {ok, _} = beamtalk_class_registrar:register(C, #{
                         superclass => 'Actor', module => New, class_methods => #{}
                     });
                 New ->

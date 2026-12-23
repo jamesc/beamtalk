@@ -418,7 +418,7 @@ Full declared field set for `Class`: own, inherited, and `late` names.
 Walks the superclass chain over ETS-only metadata reads
 (`lookup_instance_variables/1`, `lookup_superclass/1`, plus each level's
 own `__beamtalk_meta/0` `fields` when it has published none) — deliberately
-no `gen_server:call`, which issued from `init/1` while the spawning class
+no `gen_server:call`, which issued from an actor's `init/1` while the spawning class
 server runs a class method that spawns would deadlock the two
 against each other (the same reason `beamtalk_class_publish:publish_reflection/1` exists). A
 level's published variables come from the same compiled meta `fields` list
@@ -521,7 +521,7 @@ declared_fields_walk(Class) ->
 %% One level's own declared names. The published instance variables are the
 %% source of truth whenever the level has published them: every compiled
 %% registration passes its own `__beamtalk_meta/0` map in `ClassInfo`, and
-%% `apply_class_info/2` / `init/1` publish its `fields` (which always include
+%% the registrar publishes its `fields` (which always include
 %% `late` slots), so they already equal the new module's meta. The compiled
 %% meta is read only for a level with no published row yet.
 %%
@@ -563,7 +563,7 @@ compiled_meta_fields(Class) ->
 Collect field defaults for a module-less class, including inherited fields.
 
 The current class's own defaults are read from the class's metadata row, which
-the class process publishes them into (ADR 0158), whether this runs inside the
+holds them (ADR 0158), whether this runs inside the
 class's own gen_server (the external `X new` handler) or in the caller (a
 `self new` in a class method, ADR 0153 §5, BT-5161): no process hop, and never
 a silently empty answer from a busy class. Inherited fields
@@ -597,12 +597,7 @@ collect_ancestor_defaults(none) ->
     #{};
 collect_ancestor_defaults(Start) ->
     StepFun = fun({Name, Acc}, _Depth) ->
-        case beamtalk_class_metadata:visible_superclass(Name) of
-            %% BT-6496: an ancestor whose first start has not returned is not on the
-            %% chain yet: it contributes nothing and ends the walk, as a missing one.
-            hidden -> {found, Acc};
-            Super -> collect_ancestor_level(Name, Super, Acc)
-        end
+        collect_ancestor_level(Name, beamtalk_class_metadata:lookup_superclass(Name), Acc)
     end,
     Ctx = #{node_name => fun({Name, _Acc}) -> Name end},
     case beamtalk_hierarchy:walk_or_warn({Start, #{}}, StepFun, collect_ancestor_defaults, Ctx) of
@@ -657,7 +652,7 @@ ancestor_compiled_defaults(Module) ->
 
 -doc """
 A module-less ancestor's field defaults, read from its metadata row (BT-5161),
-which its class process mirrors them into on `init/1`, reload and rename. No
+which holds them. No
 `gen_server:call` into the ancestor: a `self new` now runs in the caller (ADR
 0153 §5), so a busy ancestor, or a caller that is the ancestor's own process,
 must neither stall it nor silently lose the defaults. An ancestor with no row

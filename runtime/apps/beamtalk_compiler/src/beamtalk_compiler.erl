@@ -55,8 +55,17 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     module_name_for_path/3,
     scan_source_dependencies/1,
     project_alias_declarations/1,
-    check_min_beamtalk/1
+    check_min_beamtalk/1,
+    dependency_state/1
 ]).
+
+-export_type([dependency_state/0]).
+
+-doc "The dependencies of a project in build order, and whether `_build/` is current.".
+-type dependency_state() :: #{
+    current := boolean(),
+    dependencies := [#{name := binary(), native_modules := [binary()]}]
+}.
 
 -doc """
 Compile a REPL expression.
@@ -635,6 +644,15 @@ dependencies, by their `min-beamtalk` (BT-6837) — see
     supported | {refused | allowed, binary()} | {error, atom(), binary()}.
 check_min_beamtalk(ProjectRoot) ->
     beamtalk_compiler_server:check_min_beamtalk(ProjectRoot).
+
+-doc """
+Whether the compiled dependencies of the project at `ProjectRoot` were built from
+what is on disk now, and which they are, in build order (BT-6888) — see
+`beamtalk_compiler_port:dependency_state/2'.
+""".
+-spec dependency_state(binary()) -> {ok, dependency_state()} | {error, atom(), binary()}.
+dependency_state(ProjectRoot) ->
+    beamtalk_compiler_server:dependency_state(ProjectRoot).
 
 -doc """
 Field-level default-value presence for `ClassName''s `state:'/`field:'

@@ -153,14 +153,11 @@ pub(crate) fn start_beam_node(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    // Tell the compiler app where to find the compiler port binary.
-    // In installed mode, it lives next to the beamtalk binary in bin/.
-    // In dev mode, it lives in target/{debug,release}/.
-    if let Some(compiler_port) = beamtalk_cli::compiler_port::compiler_port_binary(env) {
-        cmd.env(
-            beamtalk_cli::compiler_port::COMPILER_PORT_BIN_ENV,
-            compiler_port,
-        );
+    // Tell the compiler app where to find the compiler port binary and this command.
+    // In installed mode, they live next to the beamtalk binary in bin/.
+    // In dev mode, they live in target/{debug,release}/.
+    for (name, binary) in beamtalk_cli::compiler_port::node_binaries(env) {
+        cmd.env(name, binary);
     }
 
     let child = cmd
