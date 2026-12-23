@@ -182,7 +182,7 @@ impl CoreErlangGenerator {
 
             // ADR 0087 Phase 2: Per-method cross-reference index baked
             // into register_class/0. Forwarded to beamtalk_xref synchronously at
-            // class-load time by beamtalk_object_class:init/1.
+            // class-load time by beamtalk_class_facts:new/2.
             let method_xref_doc =
                 self.build_method_xref_list(class, &instance_methods, &class_method_refs);
 
@@ -262,7 +262,7 @@ impl CoreErlangGenerator {
 
             // ADR 0050 Phase 5: BuilderState carries only module/source/signature/doc metadata.
             // Static fields (flags, fields, method signatures) are read from __beamtalk_meta/0
-            // by beamtalk_object_class:init/1.
+            // by beamtalk_class_facts:new/2.
             // ADR 0070 Phase 4: Extract package name from module name
             let package_name = extract_package_from_module_name(&self.module_name);
             let meta_doc = Self::build_meta_map_doc(
@@ -519,13 +519,13 @@ impl CoreErlangGenerator {
                     class_method_docs_doc,
                     "}~,",
                     // ADR 0050 Phase 5: Include meta map in BuilderState so that
-                    // beamtalk_object_class:init/1 can access it during on_load.
+                    // beamtalk_class_facts:new/2 can access it during on_load.
                     // erlang:function_exported/3 returns false during on_load execution,
                     // making Module:'__beamtalk_meta'() unavailable at registration time.
                     line(),
                     "'meta' => ",
                     // include_standalone: true — standalone methods included in BuilderState.meta
-                    // so that init/1 can register their return types during on_load.
+                    // so that registration can record their return types during on_load.
                     meta_doc,
                     if is_non_constructible {
                         docvec![",", line(), "'isConstructible' => 'false'"]

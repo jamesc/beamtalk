@@ -178,8 +178,8 @@ docs_keep_the_rest_of_the_row() ->
         lists:foreach(
             fun(I) ->
                 Doc = list_to_binary("doc " ++ integer_to_list(I)),
-                ok = gen_server:call(Pid, {set_doc, Doc}),
-                ok = gen_server:call(Pid, {set_method_doc, x, Doc})
+                ok = beamtalk_class_registrar:set_doc(Name, Doc),
+                ok = beamtalk_class_registrar:set_method_doc(Name, x, Doc)
             end,
             lists:seq(1, ?CYCLES)
         )

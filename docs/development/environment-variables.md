@@ -40,6 +40,7 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `BEAMTALK_MCP_TEST_TIMEOUT` | MCP server: timeout for test operations, in seconds; default 120. |
 | `BEAMTALK_REPL_STARTUP_TIMEOUT_MS` | MCP client: how long to wait for a shared REPL to start, in milliseconds. |
 | `BEAMTALK_COMPILER_PORT_BIN` | Path of the compiler port binary. |
+| `BEAMTALK_CLI_BIN` | Path of the `beamtalk` command a workspace runs to build changed dependencies. Every node the CLI starts with a compiler gets it set to the running `beamtalk`, or to the caller's own value if set; checked before the build directories and `PATH`. |
 | `BEAMTALK_EXEC_PORT_BIN` | Path of the exec port binary (`beamtalk-exec`); checked before the build directories and `PATH` (`beamtalk_exec_port.erl`). Every node the CLI starts (`run`, `test`, REPL, workspace) gets it set to the helper beside the running `beamtalk`, or to the caller's own value if set (`beamtalk_process::erl::pin_exec_helper`, BT-6159), so an install never depends on `PATH` to find it. |
 | `BEAMTALK_RUNTIME_DIR` | Explicit runtime directory; an invalid directory is a hard error (`crates/beamtalk-core/src/ffi_type_specs.rs`). |
 | `BENCH_TMP` | Benchmarks only (`benchmarks/edit-critical-section/`). Directory for the throwaway `HOME` the benchmark workspace uses; default `/tmp`. `run.sh` sets it to its output directory. |

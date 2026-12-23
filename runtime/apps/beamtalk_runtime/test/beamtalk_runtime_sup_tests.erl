@@ -34,11 +34,11 @@ supervisor_intensity_test() ->
 children_count_test() ->
     {ok, {_SupFlags, ChildSpecs}} = beamtalk_runtime_sup:init([]),
 
-    %% Should have exactly 15 children: ets_heir, xref, constructor_owner_sup, class_sup, class_monitor,
-    %% bootstrap, announcements, debug_actor_watcher, stdlib, subprocess_sup,
+    %% Should have exactly 16 children: ets_heir, xref, constructor_owner_sup, class_sup, class_monitor,
+    %% class_registrar, bootstrap, announcements, debug_actor_watcher, stdlib, subprocess_sup,
     %% reactive_subprocess_sup, trace_store, object_watch, file_handle_registry,
     %% node_monitor
-    ?assertEqual(15, length(ChildSpecs)).
+    ?assertEqual(16, length(ChildSpecs)).
 
 children_ids_test() ->
     {ok, {_SupFlags, ChildSpecs}} = beamtalk_runtime_sup:init([]),
@@ -51,6 +51,7 @@ children_ids_test() ->
     ?assert(lists:member(beamtalk_constructor_owner_sup, Ids)),
     ?assert(lists:member(beamtalk_class_sup, Ids)),
     ?assert(lists:member(beamtalk_class_monitor, Ids)),
+    ?assert(lists:member(beamtalk_class_registrar, Ids)),
     ?assert(lists:member(beamtalk_bootstrap, Ids)),
     ?assert(lists:member(beamtalk_announcements, Ids)),
     ?assert(lists:member(beamtalk_debug_actor_watcher, Ids)),
@@ -68,8 +69,8 @@ children_ids_test() ->
 children_are_workers_test() ->
     {ok, {_SupFlags, ChildSpecs}} = beamtalk_runtime_sup:init([]),
 
-    %% ets_heir, xref (workers); constructor_owner_sup, class_sup (supervisors); class_monitor, bootstrap,
-    %% announcements, stdlib are workers; subprocess_sup and
+    %% ets_heir, xref (workers); constructor_owner_sup, class_sup (supervisors); class_monitor,
+    %% class_registrar, bootstrap, announcements, stdlib are workers; subprocess_sup and
     %% reactive_subprocess_sup are supervisors; trace_store, object_watch,
     %% file_handle_registry, and node_monitor are workers.
     Types = [maps:get(type, Spec) || Spec <- ChildSpecs],
@@ -79,6 +80,7 @@ children_are_workers_test() ->
             worker,
             supervisor,
             supervisor,
+            worker,
             worker,
             worker,
             worker,
@@ -100,7 +102,7 @@ children_are_permanent_test() ->
     %% All children should have permanent restart
     RestartTypes = [maps:get(restart, Spec) || Spec <- ChildSpecs],
     ?assertEqual(
-        lists:duplicate(15, permanent),
+        lists:duplicate(16, permanent),
         RestartTypes
     ).
 
@@ -112,7 +114,7 @@ children_are_permanent_test() ->
 children_ordered_correctly_test() ->
     {ok, {_SupFlags, ChildSpecs}} = beamtalk_runtime_sup:init([]),
 
-    %% Verify ordering: ets_heir -> xref -> constructor_owner_sup -> class_sup -> class_monitor -> bootstrap -> announcements -> debug_actor_watcher -> stdlib
+    %% Verify ordering: ets_heir -> xref -> constructor_owner_sup -> class_sup -> class_monitor -> class_registrar -> bootstrap -> announcements -> debug_actor_watcher -> stdlib
     %% -> subprocess_sup -> reactive_subprocess_sup -> trace_store -> object_watch
     %% -> file_handle_registry -> node_monitor
     Ids = [maps:get(id, Spec) || Spec <- ChildSpecs],
@@ -123,6 +125,7 @@ children_ordered_correctly_test() ->
             beamtalk_constructor_owner_sup,
             beamtalk_class_sup,
             beamtalk_class_monitor,
+            beamtalk_class_registrar,
             beamtalk_bootstrap,
             beamtalk_announcements,
             beamtalk_debug_actor_watcher,
@@ -220,7 +223,7 @@ reactive_subprocess_sup_child_spec_test() ->
 init_returns_proper_format_test() ->
     Result = beamtalk_runtime_sup:init([]),
     ?assertMatch(
-        {ok, {#{strategy := one_for_one}, [_, _, _, _, _, _, _, _, _, _, _, _, _, _, _]}}, Result
+        {ok, {#{strategy := one_for_one}, [_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _]}}, Result
     ).
 
 %%% Behavioral tests
@@ -259,6 +262,7 @@ all_children_alive_test() ->
             beamtalk_constructor_owner_sup,
             beamtalk_class_sup,
             beamtalk_class_monitor,
+            beamtalk_class_registrar,
             beamtalk_bootstrap,
             beamtalk_announcements,
             beamtalk_debug_actor_watcher,

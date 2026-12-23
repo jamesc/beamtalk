@@ -19,6 +19,7 @@ Class-file reload for the loader: `reload_class_file/1,2,3`, compiling a source 
     reload_class_file/1,
     reload_class_file/2,
     reload_class_file/3,
+    reload_class_source/3,
     compile_reload_source/4,
     compile_reload_source/5,
     compile_reload_source_by_path/3,
@@ -96,6 +97,14 @@ reload_class_file_impl(Path, ExpectedClassName, BatchOpts) ->
                     end
             end
     end.
+
+-doc """
+`reload_class_file/3` with `Source` in place of the file's content: a project load
+compiles the classes of a file with unsaved edits again from their live source.
+""".
+-spec reload_class_source(string(), string(), map()) -> {ok, [map()]} | {error, term()}.
+reload_class_source(Source, Path, BatchOpts) ->
+    reload_source(Source, Path, undefined, BatchOpts).
 
 -spec reload_source(string(), string(), atom() | undefined, map()) ->
     {ok, [map()]} | {error, term()}.

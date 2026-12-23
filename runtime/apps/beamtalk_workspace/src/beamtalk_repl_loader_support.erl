@@ -35,8 +35,8 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     track_protocol_source/2,
     track_protocol_source/3,
     track_module_protocols/2,
-    track_new_module_protocols/2,
     with_ambient_protocol_sources/1,
+    ambient_protocol_sources/0,
     class_name_atoms/1,
     is_stdlib_path/1,
     load_binary_scoped/4,
@@ -125,6 +125,8 @@ load_class_binary(ModuleName, LoadPath, Binary, Classes, Journal) ->
     %% notes the superclasses losing leaf status before the load. `scoped`:
     %% `load_binary_scoped/4` alone (a protocol has no superclass link).
     load => class | scoped,
+    %% The module's file (`code:which/1`). Default: the step's `source_path`.
+    load_path => string(),
     %% The error for a load that failed with a reason nothing parked in the
     %% pending-load-error table. Default: `{load_error, Reason}`.
     on_load_error => fun((term()) -> term())
@@ -150,7 +152,9 @@ parked for these classes, else `on_load_error`'s answer (`load_failure/3`).
 -spec install_step(beamtalk_workspace_install_journal:step(), install_opts()) ->
     {ok, [binary()]} | {error, term()}.
 install_step(#{module := Module, classes := Classes, binary := Binary} = Step, Opts) ->
-    LoadPath = source_path_or_empty(maps:get(source_path, Step, undefined)),
+    LoadPath = maps:get(
+        load_path, Opts, source_path_or_empty(maps:get(source_path, Step, undefined))
+    ),
     %% Remote calls (`?MODULE:`): the loader tests gate these two with `meck`,
     %% which only sees a call that goes through the module's external entry.
     Load =
@@ -782,6 +786,14 @@ class_name_atoms(Classes) ->
 safe_atom_result({ok, Atom}) -> {true, Atom};
 safe_atom_result({error, badarg}) -> false.
 
+-doc "`beamtalk_workspace_meta:all_protocol_sources/0` as a compile's `protocol_sources`.".
+-spec ambient_protocol_sources() -> #{binary() => binary()}.
+ambient_protocol_sources() ->
+    maps:map(
+        fun(_Name, Source) -> encode_source(Source) end,
+        beamtalk_workspace_meta:all_protocol_sources()
+    ).
+
 -doc """
 `Options` with the text and path of every protocol the workspace has tracked
 (ADR 0127 §10a / BT-3593), except for a key `Options` has already. Called through
@@ -791,10 +803,7 @@ safe_atom_result({error, badarg}) -> false.
 with_ambient_protocol_sources(Options) ->
     maps:merge(
         #{
-            protocol_sources => maps:map(
-                fun(_Name, Source) -> encode_source(Source) end,
-                beamtalk_workspace_meta:all_protocol_sources()
-            ),
+            protocol_sources => ambient_protocol_sources(),
             %% BT-4828: the paths ride beside the texts, so codegen can
             %% attribute a cross-file protocol's methods to its own file.
             protocol_source_paths => maps:map(
@@ -826,38 +835,20 @@ than the loaded code until the next sync, as is the class source that the worksp
 stores at startup.
 """.
 -spec track_module_protocols(module(), file:filename() | undefined) -> ok.
+track_module_protocols(_Module, undefined) ->
+    ok;
 track_module_protocols(Module, SourcePath) ->
-    track_file_protocols(Module, module_protocols(Module), SourcePath).
-
--doc """
-`track_module_protocols/2` for the protocols whose source is not tracked yet. A sync
-activates modules that are loaded already, and their tracked source can have edits
-that the file does not.
-""".
--spec track_new_module_protocols(module(), file:filename() | undefined) -> ok.
-track_new_module_protocols(Module, SourcePath) ->
-    Tracked = beamtalk_workspace_meta:all_protocol_sources(),
-    New = [Name || Name <- module_protocols(Module), not is_map_key(Name, Tracked)],
-    track_file_protocols(Module, New, SourcePath).
-
--spec module_protocols(module()) -> [binary()].
-module_protocols(Module) ->
-    [
+    Protocols = [
         atom_to_binary(Name)
      || Name <- beamtalk_protocol_registry:all_protocol_names(),
         #{module := M} <- [beamtalk_protocol_registry:protocol_info(Name)],
         M =:= Module
-    ].
-
--spec track_file_protocols(module(), [binary()], file:filename() | undefined) -> ok.
-track_file_protocols(_Module, [], _SourcePath) ->
-    ok;
-track_file_protocols(_Module, _Protocols, undefined) ->
-    ok;
-track_file_protocols(Module, Protocols, SourcePath) ->
-    case file:read_file(SourcePath) of
+    ],
+    case Protocols =/= [] andalso file:read_file(SourcePath) of
         {ok, Source} ->
             track_protocol_source(#{protocols => Protocols}, source_text(Source), SourcePath);
+        false ->
+            ok;
         {error, Reason} ->
             ?LOG_WARNING(
                 "Source of protocol module ~p not read: ~p",

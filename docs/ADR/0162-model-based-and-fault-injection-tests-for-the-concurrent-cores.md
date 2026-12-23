@@ -116,7 +116,7 @@ A model is three things: an abstract state small enough to read, a set of genera
 
 | Command | Runtime call | Effect on the model | Postcondition |
 |---|---|---|---|
-| `define(Name, Sels)` | `beamtalk_object_class:start/2`, then `update_class/2` on `already_started`, as `beamtalk_class_builder:start_or_update/2` does | the class exists with `Sels` | answers `ok` |
+| `define(Name, Sels)` | `beamtalk_class_registrar:register/2`, as a module's load and `ClassBuilder` do (until ADR 0167 §1: `beamtalk_object_class:start/2`, then `update_class/2` on `already_started`) | the class exists with `Sels` | answers `ok` |
 | `redefine(Name, Sels)` | `beamtalk_object_class:update_class/2` | `Sels` if the class exists | `ok`, or not found exactly when the model has no such class |
 | `remove(Name)` | the class removal's own order: `beamtalk_class_monitor:unwatch/1`, then a stop of the class process | the class is gone | answers `ok` |
 | `kill(Name)` | `exit(Pid, kill)`, then wait for the `'DOWN'` and nothing else | a class with a module is restarted from it and loses its runtime redefinitions; a class without a module is removed (BT-4646) | none: two killers may both find the process alive |

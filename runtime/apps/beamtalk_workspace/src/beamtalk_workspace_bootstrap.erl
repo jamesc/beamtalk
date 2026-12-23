@@ -121,7 +121,8 @@ Activate pre-compiled dependency modules from _build/deps/ and native paths.
 
 Delegates to `beamtalk_module_activation:activate_dependencies/2` with a
 workspace-specific callback that registers each module in workspace_meta.
-Called by both bootstrap init (startup) and `:sync` (repl_ops_load).
+Called by bootstrap init (startup) and by the first sync of a project the node was
+not started for; later syncs load what changed (`beamtalk_workspace_dependency_sync`).
 
 Returns a (possibly empty) list of `{Name, Reason}` error pairs, where
 `Name` may be either a module name or an application name for `.app` load
@@ -132,7 +133,7 @@ activate_dependency_modules(ProjectPath) ->
     Opts = #{
         on_activate => fun({Module, SourcePath}) ->
             beamtalk_workspace_meta:register_module(Module, SourcePath),
-            beamtalk_repl_loader_support:track_new_module_protocols(Module, SourcePath)
+            beamtalk_repl_loader_support:track_module_protocols(Module, SourcePath)
         end
     },
     DepErrors = beamtalk_module_activation:activate_dependencies(ProjectPath, Opts),
@@ -146,6 +147,7 @@ activate_dependency_modules(ProjectPath) ->
                 #{errors => DepErrors, domain => [beamtalk, runtime]}
             )
     end,
+    ok = beamtalk_workspace_dependency_sync:record_activated(ProjectPath, DepErrors),
     DepErrors.
 
 -doc """
