@@ -1751,7 +1751,3 @@ answer(Receiver, Selector) ->
     catch
         error:_ -> no_answer
     end.
-
-read(Path) ->
-    {ok, Text} = file:read_file(Path),
-    Text.
