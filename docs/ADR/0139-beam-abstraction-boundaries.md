@@ -209,7 +209,7 @@ apply when a case is unclear.
    given has no row, and its frames carry no file or line, so they render
    as `Class>>dispatch`; that is a dependency checkout that did not carry
    the protocol, say. The compiler port is sent each protocol's text and
-   path (`protocol_sources` and `protocol_source_paths`, BT-4828) and
+   path (`protocol_sources`, BT-4828) and
    passes both to codegen, so REPL and workspace loads cover a provision
    from a protocol in *another* file like `beamtalk build`, the LSP and
    lint do. A protocol declared in the same file as its user needs no
