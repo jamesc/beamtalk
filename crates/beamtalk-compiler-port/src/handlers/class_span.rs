@@ -43,39 +43,7 @@ pub(crate) fn handle_resolve_class_span(request: &Map) -> Term {
     // rationale as `handle_resolve_method_span`: the hook only needs the span.
     let (result, _diagnostics) = resolve_class_span(&source, &class_name);
     match result {
-        Ok(span) => {
-            let start = span.start();
-            let end = span.end();
-            let Some(prev_source) = source.get(start as usize..end as usize) else {
-                return Term::from(Map::from([
-                    (atom("status"), atom("error")),
-                    (atom("reason"), atom("invalid_span")),
-                    (
-                        atom("message"),
-                        binary(&format!(
-                            "Resolved class span {start}..{end} is out of bounds \
-                             for source of length {}",
-                            source.len()
-                        )),
-                    ),
-                ]));
-            };
-            let span_map = Term::from(Map::from([
-                (
-                    atom("start"),
-                    int_term(i32::try_from(start).unwrap_or(i32::MAX)),
-                ),
-                (
-                    atom("end"),
-                    int_term(i32::try_from(end).unwrap_or(i32::MAX)),
-                ),
-            ]));
-            Term::from(Map::from([
-                (atom("status"), atom("ok")),
-                (atom("span"), span_map),
-                (atom("prev_source"), binary(prev_source)),
-            ]))
-        }
+        Ok(span) => span_with_prev_source_response(&source, span, "class"),
         Err(err) => class_span_error_response(&err),
     }
 }
@@ -310,4 +278,71 @@ pub(crate) fn span_term(span: beamtalk_core::source_analysis::Span) -> Term {
             int_term(i32::try_from(span.end()).unwrap_or(i32::MAX)),
         ),
     ]))
+}
+
+/// The `#{status => ok, span => #{start, end}, prev_source => <<...>>}` reply
+/// shared by `resolve_class_span` and `resolve_method_span`. The resolved
+/// span must address real bytes of `source`: if slicing fails (out-of-bounds
+/// or non-char-boundary) a structured `invalid_span` error is returned rather
+/// than an empty `prev_source` under `status => ok`, which would corrupt later
+/// flush and drift checks. `what` ("class" / "method") words the message.
+pub(crate) fn span_with_prev_source_response(
+    source: &str,
+    span: beamtalk_core::source_analysis::Span,
+    what: &str,
+) -> Term {
+    let (start, end) = (span.start(), span.end());
+    let Some(prev_source) = source.get(start as usize..end as usize) else {
+        return Term::from(Map::from([
+            (atom("status"), atom("error")),
+            (atom("reason"), atom("invalid_span")),
+            (
+                atom("message"),
+                binary(&format!(
+                    "Resolved {what} span {start}..{end} is out of bounds \
+                     for source of length {}",
+                    source.len()
+                )),
+            ),
+        ]));
+    };
+    Term::from(Map::from([
+        (atom("status"), atom("ok")),
+        (atom("span"), span_term(span)),
+        (atom("prev_source"), binary(prev_source)),
+    ]))
+}
+
+#[cfg(test)]
+mod span_response_tests {
+    use super::*;
+    use beamtalk_core::source_analysis::Span;
+
+    fn get(map: &Term, key: &str) -> Option<Term> {
+        match map {
+            Term::Map(m) => map_get(m, key).cloned(),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn in_range_span_returns_ok_with_prev_source() {
+        let reply = span_with_prev_source_response("abcdef", Span::new(1, 4), "class");
+        assert_eq!(get(&reply, "status"), Some(atom("ok")));
+        assert_eq!(get(&reply, "prev_source"), Some(binary("bcd")));
+        assert_eq!(get(&reply, "span"), Some(span_term(Span::new(1, 4))));
+    }
+
+    #[test]
+    fn out_of_bounds_span_returns_invalid_span_error() {
+        let reply = span_with_prev_source_response("abc", Span::new(2, 9), "method");
+        assert_eq!(get(&reply, "status"), Some(atom("error")));
+        assert_eq!(get(&reply, "reason"), Some(atom("invalid_span")));
+        assert_eq!(
+            get(&reply, "message"),
+            Some(binary(
+                "Resolved method span 2..9 is out of bounds for source of length 3"
+            ))
+        );
+    }
 }
