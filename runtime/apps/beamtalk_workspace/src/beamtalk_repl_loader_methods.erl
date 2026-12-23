@@ -21,6 +21,8 @@ Single-method install, precheck and removal for the loader (`install_method/8,9`
     install_method/9,
     remove_method/3,
     restore_class_source/2,
+    with_method/5,
+    without_method/4,
     precheck_method/4,
     precheck_class_shape/2,
     capture_signature_removal/3,
@@ -210,27 +212,8 @@ install_method_with_source(
 ) ->
     ClassSourceBin = unicode:characters_to_binary(ClassSource),
     MethodSourceBin = unicode:characters_to_binary(MethodSource),
-    {ModuleNameOverride, SourcePath} = beamtalk_repl_loader_support:patch_module_target(
-        ClassNameBin
-    ),
-    SuperclassIndex = beamtalk_repl_compiler:build_class_superclass_index(),
-    ModuleIndex = beamtalk_repl_compiler:build_class_module_index(),
-    Options = #{
-        class_name => ClassNameBin,
-        %% The selector being patched: lets the backend synthesise the
-        %% `selector => ' header when `MethodSource' is a bare body (BT-4911).
-        selector => SelectorBin,
-        %% Side comes from the caller: `false` for the instance-side
-        %% `compile:source:` / MCP `save_method` / IDE-save chokepoint; `true`
-        %% for a class-side revert re-install and for the REPL's `Class class >>
-        %% sel` (`reload_method_definition` reads the side from its `MethodInfo`
-        %% and calls this function).
-        is_class_method => IsClassMethod,
-        module_name => ModuleNameOverride,
-        source_path => beamtalk_repl_loader_support:source_path_binary(SourcePath),
-        class_superclass_index => SuperclassIndex,
-        class_module_index => ModuleIndex
-    },
+    {_Module, SourcePath} = beamtalk_repl_loader_support:patch_module_target(ClassNameBin),
+    Options = method_reload_options(ClassNameBin, SelectorBin, IsClassMethod),
     case beamtalk_repl_compiler:compile_method_reload(ClassSourceBin, MethodSourceBin, Options) of
         {ok, #{selector := Selector}} when Selector =/= SelectorBin ->
             %% The body declares a different selector than the caller asked to
@@ -281,6 +264,43 @@ install_method_with_source(
             {error, Reason, <<>>, Warnings, State}
     end.
 
+%% What the compiler needs to merge a method into a class's source. `selector`
+%% lets it synthesise the `selector => ' header for a bare body (BT-4911).
+-spec method_reload_options(binary(), binary(), boolean()) -> map().
+method_reload_options(ClassNameBin, SelectorBin, IsClassMethod) ->
+    {ModuleNameOverride, SourcePath} = beamtalk_repl_loader_support:patch_module_target(
+        ClassNameBin
+    ),
+    #{
+        class_name => ClassNameBin,
+        selector => SelectorBin,
+        is_class_method => IsClassMethod,
+        module_name => ModuleNameOverride,
+        source_path => beamtalk_repl_loader_support:source_path_binary(SourcePath),
+        class_superclass_index => beamtalk_repl_compiler:build_class_superclass_index(),
+        class_module_index => beamtalk_repl_compiler:build_class_module_index()
+    }.
+
+-doc "`ClassSource` with the method put in, or replaced by, `MethodSource`; nothing is loaded.".
+-spec with_method(binary(), binary(), binary(), instance | class, binary()) ->
+    {ok, binary()} | {error, term()}.
+with_method(ClassNameBin, ClassSource, SelectorBin, Side, MethodSource) ->
+    Options = method_reload_options(ClassNameBin, SelectorBin, Side =:= class),
+    case beamtalk_repl_compiler:compile_method_reload(ClassSource, MethodSource, Options) of
+        {ok, #{merged_class_source := Merged}} -> {ok, unicode:characters_to_binary(Merged)};
+        {error, _} = Error -> Error
+    end.
+
+-doc "`ClassSource` without the method, also when it has none; nothing is loaded.".
+-spec without_method(binary(), binary(), binary(), instance | class) ->
+    {ok, binary()} | {error, term()}.
+without_method(ClassNameBin, ClassSource, SelectorBin, Side) ->
+    case beamtalk_compiler:resolve_method_span(ClassSource, ClassNameBin, SelectorBin, Side) of
+        {ok, Span, _Body} -> {ok, splice_out_span(ClassSource, Span)};
+        {error, selector_not_found, _Message} -> {ok, ClassSource};
+        {error, Reason, Message} -> {error, {method_span_unresolved, Reason, Message}}
+    end.
+
 -doc """
 Pre-save advisory (ADR 0105 Phase 3): compile a pending method edit
 and report would-be-stale dependents **without installing** — the read-only
@@ -329,20 +349,7 @@ precheck_method(ClassNameBin, SelectorBin, MethodSource, IsClassMethod) ->
 precheck_method_with_source(ClassNameBin, SelectorBin, MethodSource, ClassSource, IsClassMethod) ->
     ClassSourceBin = unicode:characters_to_binary(ClassSource),
     MethodSourceBin = unicode:characters_to_binary(MethodSource),
-    {ModuleNameOverride, SourcePath} = beamtalk_repl_loader_support:patch_module_target(
-        ClassNameBin
-    ),
-    SuperclassIndex = beamtalk_repl_compiler:build_class_superclass_index(),
-    ModuleIndex = beamtalk_repl_compiler:build_class_module_index(),
-    Options = #{
-        class_name => ClassNameBin,
-        selector => SelectorBin,
-        is_class_method => IsClassMethod,
-        module_name => ModuleNameOverride,
-        source_path => beamtalk_repl_loader_support:source_path_binary(SourcePath),
-        class_superclass_index => SuperclassIndex,
-        class_module_index => ModuleIndex
-    },
+    Options = method_reload_options(ClassNameBin, SelectorBin, IsClassMethod),
     case beamtalk_repl_compiler:compile_method_reload(ClassSourceBin, MethodSourceBin, Options) of
         {ok, #{selector := Selector}} when Selector =/= SelectorBin ->
             ErrorMsg =

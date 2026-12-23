@@ -81,7 +81,12 @@ into REPL session state. Workspace readiness is detected via
 %% Whole-image re-check (ADR 0105 Phase 3)
 -export([recheckImage/0]).
 %% ChangeLog Phase 4 operations and autoflush setting (ADR 0082 Phase 4)
--export([changeLogRevert/1, changeLogClear/0, changeLogFlushKinds/1, changeLogFlushKinds/2]).
+-export([
+    changeLogRevert/1,
+    changeLogRevertAll/1,
+    changeLogClear/0,
+    changeLogFlushKinds/1, changeLogFlushKinds/2
+]).
 %% Clean-returning revert for non-FFI callers (the LiveView Attach client, ADR
 %% 0082 Phase 5). `revert_method/3` (ADR 0112) is the
 %% side-aware surface the LiveView `Workspace changes` row now calls with its
@@ -393,6 +398,14 @@ from `ChangeLog>>revert:`; the machinery lives in `beamtalk_workspace_revert`.
 -spec changeLogRevert(term()) -> term().
 changeLogRevert(Entry) ->
     beamtalk_workspace_revert:changeLogRevert(Entry).
+
+-doc """
+Undo a list of ChangeEntry values in one step (ADR 0169). Called from
+`ChangeLog>>revertAll:`; see `beamtalk_workspace_revert_set`.
+""".
+-spec changeLogRevertAll(term()) -> beamtalk_workspace_revert_set:summary().
+changeLogRevertAll(Entries) ->
+    beamtalk_workspace_revert_set:changeLogRevertAll(Entries).
 
 -doc """
 Side-agnostic revert by `(class, selector)` for non-FFI callers (ADR 0082
