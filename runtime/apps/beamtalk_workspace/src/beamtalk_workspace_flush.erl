@@ -352,6 +352,10 @@ marked flushed. A Phase B failure leaves a mixed state — files renamed before
 the failure are flushed; the failing file and any later ones report
 `reason: "rename_failed"` and stay pending for retry.
 
+One conflict does not stop the others: a file that cannot be read
+(`reason: "source_file_unreadable"`) and that no rename in this flush writes. It may
+never come back, and its edits need none of the other files (BT-6996).
+
 ## Return value
 
 A summary map (the value `Workspace flush` returns to the REPL):
@@ -851,22 +855,26 @@ run_flush(Applied0, Newest, Shadowed, Unwritable0, ConfirmDestructive) ->
         {conflict, Conflicts0} ->
             {ok, conflict_summary(Conflicts0, Skipped)};
         ok ->
+            {Ordinary, Unreadable} = phase_a(group_by_file(OrdinaryEntries)),
             Combined = combine_phase_a(
-                phase_a(group_by_file(OrdinaryEntries)),
+                Ordinary,
                 beamtalk_workspace_flush_rename:phase_a_renames(Renames, AfterRename)
             ),
             case Combined of
+                {ok, []} ->
+                    {ok, conflict_summary(Unreadable, Skipped)};
                 {ok, Prepared} ->
-                    phase_b(
+                    {ok, #{conflicts := Failed} = Summary} = phase_b(
                         Prepared,
                         Shadowed,
                         Skipped,
                         beamtalk_workspace_flush_rename:rename_expected_files_map(Renames)
-                    );
+                    ),
+                    {ok, Summary#{conflicts := Failed ++ Unreadable}};
                 {error, _} = Err ->
                     Err;
                 {conflict, Conflicts} ->
-                    {ok, conflict_summary(Conflicts, Skipped)}
+                    {ok, conflict_summary(Conflicts ++ Unreadable, Skipped)}
             end
     end.
 
@@ -1014,26 +1022,31 @@ group_by_file(Entries) ->
 %%% ----------------------------------------------------------------------------
 
 -spec phase_a([{binary(), [term()]}]) ->
-    {ok, [#prepared{}]} | {error, #beamtalk_error{}} | {conflict, [map()]}.
+    {{ok, [#prepared{}]} | {error, #beamtalk_error{}} | {conflict, [map()]}, Unreadable :: [map()]}.
 phase_a(Groups) ->
-    phase_a_loop(Groups, [], []).
+    phase_a_loop(Groups, [], [], []).
 
-phase_a_loop([], Prepared, []) ->
-    {ok, lists:reverse(Prepared)};
-phase_a_loop([], Prepared, Conflicts) ->
-    %% Any Phase A conflict aborts the whole flush — clean up tmps already
+phase_a_loop([], Prepared, [], Unreadable) ->
+    {{ok, lists:reverse(Prepared)}, lists:reverse(Unreadable)};
+phase_a_loop([], Prepared, Conflicts, Unreadable) ->
+    %% Any other Phase A conflict aborts the whole flush — clean up tmps already
     %% written (a partial commit is *worse* than a conflict report).
     beamtalk_workspace_flush_support:cleanup_tmps(Prepared),
-    {conflict, lists:reverse(Conflicts)};
-phase_a_loop([{File, Entries} | Rest], Prepared, Conflicts) ->
+    {{conflict, lists:reverse(Conflicts)}, lists:reverse(Unreadable)};
+phase_a_loop([{File, Entries} | Rest], Prepared, Conflicts, Unreadable) ->
     case prepare_file(File, Entries) of
         {ok, Rec} ->
-            phase_a_loop(Rest, [Rec | Prepared], Conflicts);
+            phase_a_loop(Rest, [Rec | Prepared], Conflicts, Unreadable);
+        {conflict, #{reason := <<"source_file_unreadable">>} = ConflictMap} ->
+            %% The user may never get this file back (a class deleted in git, say), and
+            %% its edits need none of the other files, so those are written (BT-6996).
+            %% A rename goes through `phase_a_renames/2`: its files belong together.
+            phase_a_loop(Rest, Prepared, Conflicts, [ConflictMap | Unreadable]);
         {conflict, ConflictMap} ->
-            phase_a_loop(Rest, Prepared, [ConflictMap | Conflicts]);
+            phase_a_loop(Rest, Prepared, [ConflictMap | Conflicts], Unreadable);
         {error, _} = Err ->
             beamtalk_workspace_flush_support:cleanup_tmps(Prepared),
-            Err
+            {Err, lists:reverse(Unreadable)}
     end.
 
 %% One file's entries become one `<file>.tmp`, ready to be renamed in Phase B:
@@ -1604,7 +1617,7 @@ complete_flush(Files, Renamed, Failed, Seqs, Written, Skipped) ->
     %% the failure as a conflict-shaped entry on the summary instead.
     MarkResult =
         try
-            beamtalk_workspace_changelog:mark_flushed(Seqs, Written)
+            beamtalk_workspace_changelog:mark_flushed(Seqs, Written, moved_files(Renamed))
         catch
             exit:ExitReason -> {error, {changelog_unreachable, ExitReason}}
         end,
@@ -1637,6 +1650,14 @@ complete_flush(Files, Renamed, Failed, Seqs, Written, Skipped) ->
             },
             {ok, success_summary(Files, Renamed, [MarkerFailure | Failed], Skipped, Seqs)}
     end.
+
+%% The files of renamed classes that were moved, with their new paths.
+-spec moved_files([#prepared{}]) -> #{binary() => binary()}.
+moved_files(Committed) ->
+    maps:from_list([
+        {Old, New}
+     || #prepared{old_file = Old, file = New} <- Committed, Old =/= undefined, Old =/= New
+    ]).
 
 %% Announce `FlushCompleted` on the `SystemAnnouncer` bus after a flush has
 %% written files to disk (ADR 0093 §2). `files` carries the absolute

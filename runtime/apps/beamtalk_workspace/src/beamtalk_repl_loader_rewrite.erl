@@ -827,7 +827,7 @@ move_class_target(ClassName, OldPathBin, NewPathBin) ->
                     iolist_to_binary([
                         <<"moveClass:to: target is outside the project source tree: ">>,
                         NewPathBin,
-                        <<"; a class can only be moved to a path inside the current project">>
+                        <<"; a class can only be moved to a path inside the current project, not in its _build">>
                     ])
                 )}
     end.

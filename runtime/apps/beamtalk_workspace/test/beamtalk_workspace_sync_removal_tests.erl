@@ -18,6 +18,7 @@ sync_removal_test_() ->
         {foreach, fun case_setup/0, fun case_teardown/1, [
             fun deleted_file_is_not_recorded/1,
             fun pending_edit_outlives_its_file/1,
+            fun missing_file_holds_up_no_other/1,
             fun removal_by_the_user_is_recorded/1,
             fun dependency_files_are_never_flushed/1
         ]}}.
@@ -90,6 +91,28 @@ pending_edit_outlives_its_file(#{project := Project, class := Class, path := Pat
         ?assertEqual([Edit], beamtalk_workspace_changelog:active_entries()),
         {ok, #{flushed := 1, conflicts := []}} = beamtalk_workspace_flush:flush(),
         ?assertEqual({ok, text(Class, "2")}, file:read_file(Path))
+    end}.
+
+%% The file may never come back (BT-6996).
+missing_file_holds_up_no_other(#{project := Project, class := Class, path := Path}) ->
+    {"another file", fun() ->
+        Other = "Other" ++ Class,
+        OtherPath = filename:join(filename:dirname(Path), Other ++ ".bt"),
+        ok = file:write_file(OtherPath, text(Other, "1")),
+        sync(Project),
+        eval([Class, " >> one => 2"]),
+        eval([Other, " >> one => 3"]),
+        ok = file:delete(Path),
+        sync(Project),
+        Gone = list_to_binary(Path),
+        {ok, #{flushed := 1, conflicts := [#{file := Gone, seqs := [Seq]}]}} =
+            beamtalk_workspace_flush:flush(),
+        ?assertEqual({ok, text(Other, "3")}, file:read_file(OtherPath)),
+        ?assertNot(filelib:is_file(Path)),
+        [Edit] = beamtalk_workspace_changelog:active_entries(),
+        ?assertEqual(Seq, beamtalk_workspace_changelog:entry_seq(Edit)),
+        {ok, #{flushed := 0, files := [], conflicts := [#{file := Gone}]}} =
+            beamtalk_workspace_flush:flush()
     end}.
 
 removal_by_the_user_is_recorded(#{class := Class, path := Path}) ->

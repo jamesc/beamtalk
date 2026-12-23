@@ -51,6 +51,7 @@ renamed_edits_test_() ->
             fun filtered_class_rename_keeps_live_edits/1,
             fun unwritten_edit_stays_live/1,
             fun save_during_the_flush_stays_live/1,
+            fun edit_while_the_file_moves/1,
             fun edit_from_before_the_rename_is_named/1,
             fun older_edit_is_not_written_after_a_class_rename/1,
             fun older_header_is_not_written_after_a_class_rename/1,
@@ -901,6 +902,57 @@ save_during_the_flush(Ctx) ->
         {ok, text(New, instance, [{"aa", "7"}, {"sum", caller(instance, "aa")}])},
         file:read_file(NewPath)
     ).
+
+%% BT-6996: an edit made when the flush has read what is pending and has not moved the
+%% file yet names the old path. It follows the file, so the next flush writes it.
+edit_while_the_file_moves(Ctx) ->
+    [
+        {sequence_name([Side, Edit]), fun() ->
+            {New, NewPath} = with_class_rename(Ctx, rename_first, Side, {save, ccc}),
+            {ok, #{flushed := 2, conflicts := []}} = before_commit(fun() ->
+                edit_in_the_gap(Edit, New, Side)
+            end),
+            ?assert(filelib:is_file(NewPath)),
+            ?assertMatch([_], beamtalk_workspace_changelog:active_entries()),
+            Class =
+                case Edit of
+                    rename_class -> "Next" ++ New;
+                    _ -> New
+                end,
+            Live = methods(Class, Side),
+            #{flushed := 1, files := [Path], conflicts := [], skipped := []} =
+                accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+            ?assertEqual(Edit =:= rename_class, not filelib:is_file(NewPath)),
+            ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+            ?assertEqual(Live, methods(Class, Side)),
+            {ok, Now} = file:read_file(Path),
+            load(binary_to_list(Path), Now),
+            ?assertEqual(Live, methods(Class, Side))
+        end}
+     || Side <- [instance, class],
+        Edit <- [{save, aa}, {save, bbb}, {remove, sum}, {rename, aa, bbb}, definition, rename_class]
+    ].
+
+edit_in_the_gap(rename_class, Class, _Side) ->
+    eval([Class, " renameTo: #Next", Class]);
+edit_in_the_gap(definition, Class, _Side) ->
+    define(Class, "  field: gap = 1\n");
+edit_in_the_gap(Step, Class, Side) ->
+    step(Class, Side, Step, 7).
+
+%% A full flush that runs `Fun` when everything is prepared and nothing is written yet.
+before_commit(Fun) ->
+    Once = atomics:new(1, []),
+    ok = meck:new(beamtalk_workspace_staging, [passthrough]),
+    try
+        ok = meck:expect(beamtalk_workspace_staging, begin_commit, fun(Staged) ->
+            _ = atomics:add_get(Once, 1, 1) =:= 1 andalso Fun(),
+            meck:passthrough([Staged])
+        end),
+        beamtalk_workspace_flush:flush_including_destructive()
+    after
+        meck:unload(beamtalk_workspace_staging)
+    end.
 
 %% A flush of only the class rename names an edit that no flush can write, also one made
 %% under the old name.
