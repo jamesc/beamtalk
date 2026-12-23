@@ -92,6 +92,28 @@ changelog_test_() ->
         fun target_key_distinguishes_independent_renames_sharing_a_file/1
     ]}.
 
+%% A write is announced once a reader can see it (BT-6951).
+announce_test_() ->
+    {foreach, fun setup/0, fun cleanup/1, [
+        {with, [fun(Ctx) -> subscribed(fun() -> Test(Ctx) end) end]}
+     || Test <- [
+            fun held_back_append_is_announced_when_written/1,
+            fun flush_and_clear_are_announced/1,
+            fun failed_append_is_not_announced/1
+        ]
+    ]}.
+
+%% As the IDE is: it reads the ChangeLog on the messages of the `classes` stream.
+subscribed(Test) ->
+    Bus = beamtalk_test_boot:ensure_server(beamtalk_announcements),
+    ok = beamtalk_repl_subscriptions:subscribe(classes),
+    try
+        Test()
+    after
+        ok = beamtalk_repl_subscriptions:unsubscribe(classes),
+        beamtalk_test_boot:stop_server(Bus)
+    end.
+
 %% FFI surface with no gen_server started: must degrade to empty, not crash.
 ffi_no_server_test_() ->
     [
@@ -509,6 +531,57 @@ clear_empties_log(#{workspace_id := WsId}) ->
         ?_assertEqual(0, beamtalk_workspace_changelog:size()),
         ?_assertEqual(<<>>, LogBin)
     ].
+
+%%====================================================================
+%% announcements
+%%====================================================================
+
+held_back_append_is_announced_when_written(#{pid := Pid}) ->
+    Self = self(),
+    ok = sys:suspend(Pid),
+    spawn_link(fun() ->
+        Self ! {appended, beamtalk_workspace_changelog:append(durable_input(<<"C">>, <<"inc">>))}
+    end),
+    ok = beamtalk_test_wait:until(fun() ->
+        {message_queue_len, N} = process_info(Pid, message_queue_len),
+        N > 0
+    end),
+    ?assertEqual({0, 0}, {announced(), beamtalk_workspace_changelog:size()}),
+    ok = sys:resume(Pid),
+    receive
+        {beamtalk_announcement, _, 'ChangeLogChanged', _, _} ->
+            ?assertMatch([_], beamtalk_workspace_changelog:active_entries())
+    after 2000 -> error(not_announced)
+    end,
+    receive
+        {appended, Appended} -> ?assertMatch({ok, _}, Appended)
+    after 2000 -> error(not_appended)
+    end,
+    ?assertEqual(0, announced()).
+
+flush_and_clear_are_announced(_Ctx) ->
+    {ok, Seq} = beamtalk_workspace_changelog:append(durable_input(<<"C">>, <<"inc">>)),
+    ?assertEqual(1, announced()),
+    ok = beamtalk_workspace_changelog:mark_flushed([Seq]),
+    ?assertEqual(1, announced()),
+    ok = beamtalk_workspace_changelog:clear(),
+    ?assertEqual(1, announced()).
+
+failed_append_is_not_announced(#{workspace_id := WsId}) ->
+    Dir = beamtalk_workspace_changelog_log:changes_dir(WsId),
+    ok = filelib:ensure_path(Dir),
+    ok = file:write_file(filename:join(Dir, "sources"), <<"not a dir">>),
+    ?assertMatch(
+        {error, _}, beamtalk_workspace_changelog:append(durable_input(<<"C">>, <<"inc">>))
+    ),
+    ?assertEqual(0, announced()).
+
+%% How many announcements have arrived. One is sent before the write's caller has its answer.
+announced() ->
+    receive
+        {beamtalk_announcement, _, 'ChangeLogChanged', _, _} -> 1 + announced()
+    after 0 -> 0
+    end.
 
 %%====================================================================
 %% find_revert_target/2 (ADR 0082 Phase 4)

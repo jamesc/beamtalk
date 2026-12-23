@@ -238,6 +238,21 @@ added_only_unchanged_version_is_a_hint_test() ->
     ?assertEqual(1, maps:get(from_version, Finding)),
     ?assertEqual(1, maps:get(to_version, Finding)).
 
+%% The names are UTF-8 binaries, which `~s` encoded a second time.
+non_ascii_field_names_are_kept_in_messages_test() ->
+    Field = <<"größe_λ"/utf8>>,
+    Small = #{<<"count">> => e(<<"Integer">>)},
+    Large = Small#{Field => e(<<"Integer">>)},
+    lists:foreach(
+        fun({Old, New}) ->
+            [Finding] = beamtalk_shape_diff:reload_findings(
+                <<"Cart">>, gen(Old, 1, #{}), gen(New, 1, #{}), beamtalk_shape_diff:diff(Old, New)
+            ),
+            ?assert(binary:match(maps:get(message, Finding), Field) =/= nomatch)
+        end,
+        [{Small, Large}, {Large, Small}]
+    ).
+
 %% Row 3: version bumped N -> N+1, no migrateFromVN: -> Hint.
 bumped_without_migration_is_a_hint_test() ->
     Shape = #{<<"count">> => e(<<"Integer">>)},

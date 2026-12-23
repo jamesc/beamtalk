@@ -49,7 +49,7 @@ corrected to workspace-local scope).
 |--------|------------------------|---------------------------------------|
 | `transcript` | _(bespoke, not on the bus)_ | `{transcript_output, Text :: binary()}` |
 | `actors` | `ActorSpawned`, `ActorStopped` | `{beamtalk_announcement, SubRef, Class, Handler, Event}` |
-| `classes` | `ClassLoaded`, `ClassRemoved` | `{beamtalk_announcement, SubRef, Class, Handler, Event}` |
+| `classes` | `ClassLoaded`, `ClassRemoved`, `ChangeLogChanged` (BT-6951) | `{beamtalk_announcement, SubRef, Class, Handler, Event}` |
 | `bindings` | `BindingChanged` | `{beamtalk_announcement, SubRef, 'BindingChanged', Handler, Event}` |
 | `flush` | `FlushCompleted` | `{beamtalk_announcement, SubRef, 'FlushCompleted', Handler, Event}` |
 | `reload_check` | `ReloadCheckCompleted`, `ShapeReloadFindingsCompleted` (ADR 0123 §4, BT-3538) | `{beamtalk_announcement, SubRef, 'ReloadCheckCompleted' \| 'ShapeReloadFindingsCompleted', Handler, Event}` |
@@ -221,7 +221,9 @@ subscription per class so each announced event reaches the subscriber.
 """.
 -spec announcement_classes(actors | classes | bindings | flush | reload_check) -> [atom(), ...].
 announcement_classes(actors) -> ['ActorSpawned', 'ActorStopped'];
-announcement_classes(classes) -> ['ClassLoaded', 'ClassRemoved'];
+%% 'ChangeLogChanged' comes once a write to the ChangeLog can be read. 'ClassLoaded' comes before
+%% the entry of the same edit, so it is not the time to read the ChangeLog (BT-6951).
+announcement_classes(classes) -> ['ClassLoaded', 'ClassRemoved', 'ChangeLogChanged'];
 announcement_classes(bindings) -> ['BindingChanged'];
 announcement_classes(flush) -> ['FlushCompleted'];
 %% ADR 0123 §4 (BT-3538): 'ShapeReloadFindingsCompleted' rides the same
