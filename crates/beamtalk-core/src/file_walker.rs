@@ -507,15 +507,25 @@ impl FileWalker {
     }
 }
 
-/// Finds a project's `.bt` source files: `src/` if it exists, else
-/// `project_root` itself — excluding `project_root/stubs/`, which the
-/// native-stub pipeline scans separately and never compiles as ordinary
-/// source (a `declare native:` block there is a hard error everywhere
-/// else).
+/// Whether `file`, found under a project's source directory, is source that
+/// the project is built from. In a project with no `src/`, that directory is
+/// `project_root` itself, which also holds:
 ///
-/// Without the exclusion, a project with no `src/` directory would fall back
-/// to searching the whole project root, sweeping `stubs/*.bt` into the
-/// normal compile/lint pipeline.
+/// - `stubs/`, which the native-stub pipeline scans separately and never
+///   compiles as ordinary source (a `declare native:` block there is a hard
+///   error everywhere else);
+/// - a package's `test/`, which only `beamtalk test` compiles. As source, a
+///   dependency's tests would end up in the builds and releases that use it
+///   (BT-7027). A directory without a `beamtalk.toml` has no such layout.
+#[must_use]
+pub fn is_project_source(project_root: &Utf8Path, file: &Utf8Path) -> bool {
+    !file.starts_with(project_root.join("stubs"))
+        && !(file.starts_with(project_root.join("test"))
+            && project_root.join("beamtalk.toml").is_file())
+}
+
+/// Finds a project's `.bt` source files: those in `src/` if it exists, else in
+/// `project_root` itself, that [`is_project_source`] accepts.
 ///
 /// Shared by `beamtalk build`/`lint`/`test` source discovery, dependency
 /// source indexing, and the compiler port's project-scope alias scan
@@ -534,10 +544,9 @@ pub fn collect_project_source_files(project_root: &Utf8Path) -> miette::Result<V
     };
 
     let files = FileWalker::source_files().walk(&search_dir)?;
-    let stubs_dir = project_root.join("stubs");
     Ok(files
         .into_iter()
-        .filter(|f| !f.starts_with(&stubs_dir))
+        .filter(|f| is_project_source(project_root, f))
         .collect())
 }
 
@@ -1165,5 +1174,40 @@ mod tests {
         let proj = outer.join("proj");
         let files = FileWalker::lint_files().walk(&proj).unwrap();
         assert_eq!(relative_names(&proj, &files), vec!["a.bt"]);
+    }
+
+    #[test]
+    fn a_package_without_src_keeps_tests_and_stubs_out_of_its_sources_bt_7027() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let root = Utf8Path::from_path(temp.path()).unwrap();
+        for file in [
+            "a.bt",
+            "util/b.bt",
+            "util/test/c.bt",
+            "test/t.bt",
+            "stubs/s.bt",
+        ] {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        }
+        let sources = || {
+            let files = collect_project_source_files(root).unwrap();
+            let mut names: Vec<String> = files
+                .iter()
+                .map(|f| f.strip_prefix(root).unwrap().as_str().replace('\\', "/"))
+                .collect();
+            names.sort();
+            names
+        };
+
+        // Not a package: a directory named `test` means nothing special.
+        assert_eq!(
+            sources(),
+            ["a.bt", "test/t.bt", "util/b.bt", "util/test/c.bt"]
+        );
+
+        std::fs::write(root.join("beamtalk.toml"), "").unwrap();
+        assert_eq!(sources(), ["a.bt", "util/b.bt", "util/test/c.bt"]);
     }
 }
