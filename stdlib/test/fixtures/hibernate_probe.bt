@@ -23,9 +23,8 @@ Object subclass: HibernateProbe
 
   /// Return once `aBlock` answers `true`. Raises after 5 s.
   class waitUntil: aBlock :: Block(Boolean) -> Nil =>
-    deadline := ((Erlang erlang) monotonic_time: #millisecond) + 5000
+    deadline := (Time monotonic: #millisecond) + 5000
     [aBlock value] whileFalse: [
-      ((Erlang erlang) monotonic_time: #millisecond) > deadline
-        ifTrue: [self error: "gave up waiting"]
+      (Time monotonic: #millisecond) > deadline ifTrue: [self error: "gave up waiting"]
       (Erlang erlang) yield
     ]

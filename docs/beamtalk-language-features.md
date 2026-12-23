@@ -7436,6 +7436,16 @@ takes them in order, and the request cannot jump the queue. They run the **new**
 methods on the **old** state, so a method that reads a field added by the reload
 can fail for them. If that matters, reload while the actor has no backlog.
 
+If the node is at its process limit, a reload may not be able to start the processes
+that upgrade the instances. It then upgrades none of them, suspends none, and reports
+them in an `instances_not_upgraded` finding with `error` severity. They keep answering,
+with the new methods on their **old** state, so a method that reads a field added by the
+reload can fail. An instance that an earlier failed migration suspended stays suspended.
+To upgrade them, end some processes and send `Counter reload`: it runs the migration even
+though the file has not changed. `:sync` does not, because it skips unchanged files.
+`reload` loads the file's version, so flush unsaved edits of the class first
+(`Workspace flush`). A class without a file is upgraded by defining it again.
+
 The migration methods of these instances run at the same time, while the other
 instances are suspended. A `migrateFromVN:` method must therefore not send a
 message to another instance that is being upgraded and wait for its answer. Two
