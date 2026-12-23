@@ -20,9 +20,13 @@ use std::time::{Duration, Instant};
 /// Generous: a loaded machine boots a node in seconds.
 const LIMIT: Duration = Duration::from_mins(1);
 
+/// For what a killed command had started to end. Shorter than the 30 s after which
+/// `beamtalk test` ends a test itself, and with it the node.
+const END_LIMIT: Duration = Duration::from_secs(20);
+
 /// Wait until `done` answers something.
-fn wait_for<T>(what: &str, mut done: impl FnMut() -> Option<T>) -> T {
-    let deadline = Instant::now() + LIMIT;
+fn wait_for<T>(what: &str, limit: Duration, mut done: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + limit;
     loop {
         if let Some(value) = done() {
             return value;
@@ -61,7 +65,7 @@ impl Started {
 
     /// Wait for what the running command is to bring about.
     fn wait_for<T>(&mut self, what: &str, mut done: impl FnMut() -> Option<T>) -> T {
-        wait_for(what, || {
+        wait_for(what, LIMIT, || {
             let ended = self.0.try_wait().expect("try_wait");
             assert!(ended.is_none(), "beamtalk ended by itself: {ended:?}");
             done()
@@ -92,7 +96,7 @@ fn assert_node_ends(mut command: Started, file: &Path) {
     let node = command.wait_for("the node did not start", || pid_in(file));
     assert!(is_process_alive(node), "the node runs");
     command.kill();
-    wait_for(&format!("node {node} runs on"), || {
+    wait_for(&format!("node {node} runs on"), END_LIMIT, || {
         (!is_process_alive(node)).then_some(())
     });
 }
@@ -230,7 +234,7 @@ mod build_tools {
 
         assert!(tree.len() > 1, "beamtalk ran nothing: {tree:?}");
         for pid in tree {
-            wait_for(&format!("{pid} runs on"), || {
+            wait_for(&format!("{pid} runs on"), END_LIMIT, || {
                 (!is_process_alive(pid)).then_some(())
             });
         }
