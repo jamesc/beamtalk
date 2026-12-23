@@ -178,20 +178,10 @@ apply_entry(File, Text, Entry) ->
 
 -spec apply_edit(binary(), binary(), entry(), atom()) -> outcome().
 apply_edit(File, Text, Entry, Kind) ->
-    Class = ?LOG:entry_class(Entry),
-    Found =
-        case Kind of
-            'class-def' ->
-                beamtalk_compiler:resolve_class_span(Text, Class);
-            _ ->
-                beamtalk_compiler:resolve_method_span(
-                    Text, Class, ?LOG:entry_selector(Entry), ?LOG:entry_side(Entry)
-                )
-        end,
     maybe
         {ok, Prev} ?= previous_text(File, Entry),
         {ok, New} ?= new_text(File, Entry, Kind),
-        case Found of
+        case find_replaced(Text, Entry, Kind, New) of
             {ok, Span, Prev} ->
                 {ok, beamtalk_workspace_span:splice(Text, Span, New)};
             {error, selector_not_found, _} when Prev =:= none ->
@@ -204,6 +194,21 @@ apply_edit(File, Text, Entry, Kind) ->
                 {conflict, external_edit(File, Entry)}
         end
     end.
+
+%% Where the text that the edit replaces stands, and that text.
+-spec find_replaced(binary(), entry(), atom(), binary()) ->
+    {ok, beamtalk_workspace_changelog:span(), binary()} | {error, atom(), binary()}.
+find_replaced(Text, Entry, 'class-def', New) ->
+    %% The same question as when the entry was made: the `///` comment is replaced only
+    %% when the new definition has one.
+    case beamtalk_compiler:replace_class_definition(Text, ?LOG:entry_class(Entry), New) of
+        {ok, #{span := Span, prev_source := Prev}} -> {ok, Span, Prev};
+        {error, _, _} = Error -> Error
+    end;
+find_replaced(Text, Entry, _Kind, _New) ->
+    beamtalk_compiler:resolve_method_span(
+        Text, ?LOG:entry_class(Entry), ?LOG:entry_selector(Entry), ?LOG:entry_side(Entry)
+    ).
 
 -spec insert(binary(), binary(), entry(), binary()) -> outcome().
 insert(File, Text, Entry, New) ->

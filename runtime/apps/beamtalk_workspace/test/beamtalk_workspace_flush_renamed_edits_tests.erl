@@ -39,6 +39,7 @@ renamed_edits_test_() ->
             fun undo_of_the_rename_is_refused/1,
             fun older_version_is_not_written/1,
             fun older_edit_is_not_written_for_one_that_cannot_be/1,
+            fun edit_after_a_definition_and_a_rename/1,
             fun retry_of_a_written_rename/1,
             fun flush_after_one_file_failed/1,
             fun flush_after_marking_failed/1,
@@ -413,6 +414,36 @@ with_compiler_fault(Functions, Arity, Fun) ->
     after
         meck:unload(beamtalk_compiler)
     end.
+
+%% A new definition of the class, its `///` comment included, then a rename and an edit of
+%% the renamed method (BT-6973): each is written in its turn.
+edit_after_a_definition_and_a_rename(Ctx) ->
+    [
+        {sequence_name([Side]), fun() ->
+            {Class, Path} = start(Ctx, Side),
+            load(Path, ["/// Old words\n", start_text(Class, Side)]),
+            eval(["/// New words\nValue subclass: ", Class, "\n  field: size = 7"]),
+            step(Class, Side, {rename, aa, bbb}, 0),
+            step(Class, Side, {save, bbb}, 5),
+            Live = methods(Class, Side),
+            #{flushed := 1, conflicts := []} = accounted(fun beamtalk_workspace_flush:flush/0),
+            #{flushed := 2, conflicts := [], skipped := []} =
+                accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+            ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+            ?assertEqual(Live, methods(Class, Side)),
+            Header = iolist_to_binary(["Value subclass: ", Class, "\n"]),
+            ?assertEqual(
+                {ok,
+                    binary:replace(
+                        text(Class, Side, [{"bbb", "5"}, {"sum", caller(Side, "bbb")}]),
+                        Header,
+                        <<"/// New words\n", Header/binary, "  field: size = 7\n">>
+                    )},
+                file:read_file(Path)
+            )
+        end}
+     || Side <- [instance, class]
+    ].
 
 %% The file already holds the rename, as after a flush that failed on another file.
 %% The new name starts with the old one: it must not be written twice.
