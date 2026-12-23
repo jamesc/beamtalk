@@ -21,15 +21,10 @@ def replace_function(text, name, arity, new):
 
 
 def thin_value(text, module, cls):
-    head, body = text.split("\n", 1)
-    new0 = re.search(r"^'new'/0 =(.*?)(?=^'[^'\n]+'/\d+ ?=|^end\b)", body, re.S | re.M).group(1).strip()
-    text = head.replace("[", "['__allocate'/0, ", 1) + "\n" + body
-    text = replace_function(text, "new", 0, "fun () -> apply '__allocate'/0 ()")
     text = replace_function(
         text, "new", 1,
-        f"fun (Args) -> call 'ctor_proto':'new_with'('{cls}', 'new:', apply '__allocate'/0 (), Args)")
-    text = replace_function(text, "__new_unchecked", 1, None)
-    return re.sub(r"^'new'/0 =", lambda _: f"'__allocate'/0 = {new0}\n\n'new'/0 =", text, count=1, flags=re.M)
+        f"fun (Args) -> call 'ctor_proto':'new_with'('{cls}', 'new:', apply 'new'/0 (), Args)")
+    return replace_function(text, "__new_unchecked", 1, None)
 
 
 def thin_actor(text, module, cls):

@@ -14,21 +14,20 @@
 -define(P3(X, Y, Z), #{'$beamtalk_class' := 'CbPoint3', x := X, y := Y, z := Z}).
 -define(P(X, Y), #{'$beamtalk_class' := 'CbPoint', x := X, y := Y}).
 
-%% Today: the ebin of today's modules. After: the ebin of the new ones. Runtime:
-%% `stock`, or `patched` when run.sh put the runtime change in front.
-run([Today, After, Runtime]) ->
+run([Today, After]) ->
     ctor_bench:boot(),
-    io:format("## runtime: ~s~n~n", [Runtime]),
-    Both = [{caller, Today}, {point, Today}, {point3, Today}, {counter, Today}],
+    New = filename:dirname(After),
+    Both = [{new_caller, New}, {caller, Today}, {point, Today}, {point3, Today}, {counter, Today}],
     [scenario(Name, lists:foldl(fun({K, V}, A) -> lists:keystore(K, 1, A, {K, V}) end, Both, Change))
      || {Name, Change} <- [
             {"all today", []},
             {"classes reloaded after the change, caller compiled before", [{point, After}, {point3, After}, {counter, After}]},
             {"only the parent class after the change", [{point, After}]},
             {"only the subclass after the change", [{point3, After}]},
-            {"classes put back to before the change, new call sites", [{caller, filename:dirname(After)}]}
+            {"new call sites, classes from before the change", [{caller, New}]},
+            {"everything after the change", [{caller, New}, {point, After}, {point3, After}, {counter, After}]}
         ]],
-    Runtime =:= "patched" andalso entry_cost(Today, After),
+    entry_cost(Today, After),
     ok.
 
 scenario(Name, Modules) ->
@@ -38,7 +37,9 @@ scenario(Name, Modules) ->
     Point = beamtalk_class_registry:resolve_class_object('CbPoint'),
     Counter = beamtalk_class_registry:resolve_class_object('CbCounter'),
     check("CbPoint new", fun() -> ?BENCH:'class_newLiteral:'(Self, 3) end, fun(?P(0, 0)) -> true end),
-    check("CbPoint new, new call site", fun() -> ?BENCH:'class_protoNewLiteral:'(Self, 3) end, fun(?P(0, 0)) -> true end),
+    %% Only a caller compiled after the change has this call site.
+    proplists:get_value(caller, Modules) =:= proplists:get_value(new_caller, Modules) andalso
+        check("CbPoint new: #{..}, new call site", fun() -> ?BENCH:'class_protoNewWithLiteral:'(Self, 3) end, fun(?P(1, 2)) -> true end),
     check("CbPoint new: #{..}", fun() -> ?BENCH:'class_newWithLiteral:'(Self, 3) end, fun(?P(1, 2)) -> true end),
     check("c new", fun() -> ?BENCH:'class_newVariable:c:'(Self, 3, Point) end, fun(?P(0, 0)) -> true end),
     check("c new: #{..}", fun() -> ?BENCH:'class_newWithVariable:c:'(Self, 3, Point) end, fun(?P(1, 2)) -> true end),
@@ -79,8 +80,16 @@ entry_cost(Today, After) ->
     Time = fun(F) ->
         lists:min([element(1, timer:tc(fun() -> [F() || _ <- lists:seq(1, N)] end)) || _ <- lists:seq(1, 7)]) * 1000 / N
     end,
-    load(?POINT, Today),
-    A = Time(fun() -> ?POINT:new() end),
-    load(?POINT, After),
-    B = Time(fun() -> ?POINT:new() end),
-    io:format("Erlang `point:new()`: ~.1f ns generated, ~.1f ns with the thin function (best of 7)~n", [A, B]).
+    Rows = [
+        {"point:new()", ?POINT, N, fun() -> ?POINT:new() end},
+        {"point:new(#{..})", ?POINT, N, fun() -> ?POINT:new(#{x => 1, y => 2}) end}
+    ],
+    [
+        begin
+            load(Module, Today),
+            A = Time(F),
+            load(Module, After),
+            io:format("Erlang `~ts`: ~.1f ns today, ~.1f ns thin (best of 7)~n", [Label, A, Time(F)])
+        end
+     || {Label, Module, _, F} <- Rows
+    ].

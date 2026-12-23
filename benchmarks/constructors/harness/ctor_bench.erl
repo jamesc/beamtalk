@@ -9,7 +9,6 @@
 -export([time/1, boot/0]).
 
 -define(BT, 'bt@constructors@cb_bench').
--define(POINT, 'bt@constructors@cb_point').
 
 %% {Label, N, class method, arguments}
 rows() ->
@@ -17,15 +16,14 @@ rows() ->
         {"baseline", 200000, 'class_baseline:', []},
         {"Foo new, literal class: today", 200000, 'class_newLiteral:', []},
         {"Foo new, literal class: today, again (noise)", 200000, 'class_newLiteral:', []},
-        {"Foo new, literal class: ADR", 200000, 'class_protoNewLiteral:', []},
         {"Foo new, class in a variable: today", 100000, 'class_newVariable:c:', [point]},
-        {"Foo new, class in a variable: ADR (ordinary class method)", 100000, 'class_makeVariable:c:', [proto]},
+        {"Foo new, class in a variable: as an ordinary class method", 100000, 'class_makeVariable:c:', [proto]},
         {"Foo new, literal class: ordinary class method, no direct build", 100000, 'class_makeLiteral:', []},
         {"Foo new, literal class, two user Values deep: today", 200000, 'class_newSubLiteral:', []},
         {"Foo new: #{..}, literal class: today", 100000, 'class_newWithLiteral:', []},
         {"Foo new: #{..}, literal class: ADR", 100000, 'class_protoNewWithLiteral:', []},
         {"Foo new: #{..}, class in a variable: today", 100000, 'class_newWithVariable:c:', [point]},
-        {"Foo new: #{..}, class in a variable: ADR (ordinary class method)", 100000, 'class_makeWithVariable:c:', [proto]},
+        {"Foo new: #{..}, class in a variable: as an ordinary class method", 100000, 'class_makeWithVariable:c:', [proto]},
         {"Foo x: 1 y: 2, literal class: today", 200000, 'class_keywordLiteral:', []},
         {"spawn + stop, literal class: today", 8000, 'class_spawnLiteral:', []},
         {"spawn + stop, literal class: today, again (noise)", 8000, 'class_spawnLiteral:', []},
@@ -42,13 +40,8 @@ time([Rounds0 | Only]) ->
     boot(),
     [Base | Others] = rows(),
     Rows = [Base | [R || {L, _, _, _} = R <- Others, Only =:= [] orelse string:find(L, hd(Only)) =/= nomatch]],
-    %% A first pass warms the call-site caches and is thrown away. Today's runtime installs
-    %% no guard entry for `__allocate`, so it is put beside the one for `new`.
+    %% A first pass warms the call-site caches and is thrown away.
     _ = [measure(R) || R <- Rows],
-    Key = 'CbPoint class static calls',
-    Ref = class('CbPoint'),
-    Calls = persistent_term:get(Key, #{}),
-    persistent_term:put(Key, Calls#{{?POINT, '__allocate', 'CbPoint class'} => Ref}),
     Samples = [{L, measure(R)} || I <- lists:seq(1, Rounds), {L, _, _, _} = R <- order(I, Rows)],
     {BaseMed, BaseMin, BaseRed} = summary("baseline", Samples),
     [

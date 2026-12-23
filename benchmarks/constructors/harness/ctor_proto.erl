@@ -8,12 +8,10 @@
     basicNew/1, basicNew/2,
     new_with/4,
     spawn_instance/2, spawn_instance/3,
-    no_new/2,
-    undefined_constructor/4
+    no_new/2
 ]).
 
-%% `basicNew` sent to a class: the allocator of the class's current module.
-%% Today's generated `new/0` stands in for the allocator, which has the same body.
+%% `Value`'s `new` as an ordinary method: the `new/0` of the class's current module.
 basicNew(Self) ->
     {ok, Module} = beamtalk_class_metadata:lookup_module(class_name(Self)),
     allocate(Module).
@@ -43,11 +41,6 @@ spawn_instance(Class, Module, Args) when is_map(Args) ->
         {ok, Pid} -> {beamtalk_object, Class, Module, Pid};
         {error, Reason} -> erlang:error({instantiation_error, Class, Reason})
     end.
-
-%% What the runtime behind `'$handle_undefined_function'/2` does when a new subclass asks
-%% a parent from before the change for its allocator.
-undefined_constructor(Module, _Class, '__allocate', []) -> Module:new();
-undefined_constructor(Module, _Class, Fun, Args) -> error_handler:raise_undef_exception(Module, Fun, Args).
 
 no_new(Class, Selector) -> erlang:error({instantiation_error, Class, Selector}).
 
