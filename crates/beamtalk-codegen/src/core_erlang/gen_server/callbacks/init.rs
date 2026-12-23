@@ -777,7 +777,13 @@ impl CoreErlangGenerator {
                                     format_safe_args: leaf::var(err_var1.clone()),
                                     reason: leaf::var(err_var1.clone()),
                                     stacktrace: None,
-                                    stop_reason: leaf::var(err_var1),
+                                    // The exception object: Beamtalk code reads this
+                                    // reason in `onExit:` and `#DOWN`.
+                                    stop_reason: form::call(
+                                        "beamtalk_exception_handler",
+                                        "wrap",
+                                        [leaf::var(err_var1)],
+                                    ),
                                     stop_state: Document::Str("InitCleanState"),
                                 }),
                             ],

@@ -177,6 +177,7 @@ TestCase subclass: UntypedReceiverWritingBlockTest
 
   eachWithIndex: r =>
     n := 0
+    @expect dead_assignment "the write that the receiver cannot return is the shape under test"
     r eachWithIndex: [:e :i | n := n + 1]
     n
 
@@ -185,6 +186,7 @@ TestCase subclass: UntypedReceiverWritingBlockTest
 
   doSeparatedBy: r =>
     n := 0
+    @expect dead_assignment "the write that the receiver cannot return is the shape under test"
     r do: [:e | n := n + 1] separatedBy: [n := n + 1]
     n
 
@@ -209,6 +211,7 @@ TestCase subclass: UntypedReceiverWritingBlockTest
 
   atIfAbsent: r =>
     n := 0
+    @expect dead_assignment "the write that the receiver cannot return is the shape under test"
     r at: 1 ifAbsent: [n := n + 1]
     n
 
@@ -217,6 +220,7 @@ TestCase subclass: UntypedReceiverWritingBlockTest
 
   atIfPresent: r =>
     n := 0
+    @expect dead_assignment "the write that the receiver cannot return is the shape under test"
     r at: 1 ifPresent: [:v | n := n + v]
     n
 
@@ -225,6 +229,7 @@ TestCase subclass: UntypedReceiverWritingBlockTest
 
   atIfPresentIfAbsent: r =>
     n := 0
+    @expect dead_assignment "the write that the receiver cannot return is the shape under test"
     r at: 1 ifPresent: [:v | n := n + v] ifAbsent: [n := n + 1]
     n
 

@@ -1163,9 +1163,9 @@ generic_spawn_error(ClassName, Selector, {start_failed, Error}) ->
     generic_spawn_error(ClassName, Selector, Error);
 generic_spawn_error(ClassName, Selector, Reason) ->
     {Fmt, Shown} =
-        case Reason of
-            #beamtalk_error{} -> {"spawn failed: ~ts", beamtalk_error:start_reason_hint(Reason)};
-            _ -> {"spawn failed: ~tp", Reason}
+        case beamtalk_error:start_reason_hint(Reason) of
+            Reason -> {"spawn failed: ~tp", Reason};
+            Text -> {"spawn failed: ~ts", Text}
         end,
     Error = beamtalk_error:new_fmt(instantiation_error, ClassName, Selector, Fmt, [Shown]),
     beamtalk_error:with_start_cause(

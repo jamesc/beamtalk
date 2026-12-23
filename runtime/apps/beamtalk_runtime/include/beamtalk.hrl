@@ -130,7 +130,7 @@
 %% `Exception>>details` and every printed form of the error leave it out.
 -define(BT_START_CAUSE_KEY, start_cause).
 
-%% The `details` key that marks a `native:` backing's `init/1` error as a
+%% The `details` key that marks an actor's `init/1` error, compiled or `native:`, as a
 %% rejection of the caller's options (`beamtalk_error:as_config_rejection/1`).
 -define(BT_CONFIG_REJECTION_KEY, config_rejection).
 

@@ -216,12 +216,17 @@ with_start_cause(#beamtalk_error{details = Details} = Error, StartReason) ->
 
 -doc """
 The hint of an `instantiation_error`: the `Reason` of the start's `{error, Reason}`. An
-error that is itself the reason (the uninitialized-field check, a `native:` backing's
-`{stop, Error}`) reads as its message; `with_hint/2` writes any other term out.
+error that is itself the reason reads as its message, wrapped as an exception (the
+uninitialized-field check) or not (a `native:` backing's `{stop, Error}`); `with_hint/2`
+writes any other term out.
 """.
 -spec start_reason_hint(term()) -> term().
-start_reason_hint(#beamtalk_error{} = Error) -> format_safe(Error);
-start_reason_hint(Reason) -> Reason.
+start_reason_hint(#beamtalk_error{} = Error) ->
+    format_safe(Error);
+start_reason_hint(#{?BT_CLASS_TAG_KEY := _, error := #beamtalk_error{} = Error}) ->
+    format_safe(Error);
+start_reason_hint(Reason) ->
+    Reason.
 
 -doc """
 Tell an error that a start failed with from a refusal of the spawn itself, for the
