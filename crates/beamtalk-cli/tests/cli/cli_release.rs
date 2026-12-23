@@ -1768,12 +1768,12 @@ fn release_stop_ends_a_node_with_a_full_port_test() {
 
     // `eval` runs in a node of its own, which does not load `vm.args`. The flags
     // give it a full port before it runs the entry.
-    let full_port = r#"-eval "S = self(), spawn(fun() ->
-        P = open_port({spawn_executable, \"/bin/sleep\"}, [{args, [\"120\"]}]),
+    let full_port = r#"-eval 'S = self(), spawn(fun() ->
+        P = open_port({spawn_executable, "/bin/sleep"}, [{args, ["120"]}]),
         true = port_command(P, binary:copy(<<0>>, 1000000), [nosuspend]),
         S ! {queued, element(2, erlang:port_info(P, queue_size)) > 0},
         timer:sleep(infinity)
-    end), receive {queued, true} -> ok end.""#;
+    end), receive {queued, true} -> ok end.'"#;
     let mut eval = ForegroundGuard(
         launcher("eval")
             .arg("Beamtalk releaseInfo")

@@ -174,8 +174,8 @@ node gives it 5 seconds at the very end, then drops that output and exits with
 status 255. Your applications have already shut down by then; only that output
 is lost. The limit is the VM flag `+zhft 5000` in the generated `vm.args`. To
 change it, put `+zhft <milliseconds>` in your `[release] vm-args` file. The
-other verbs, `eval` among them, have the same limit, but do not read `vm.args`:
-for those, set `ERL_ZFLAGS="+zhft <milliseconds>"`.
+other verbs, `eval` among them, have the same limit but do not read `vm.args`:
+for those, set `ERL_ZFLAGS="+zhft <milliseconds>"` in the environment.
 
 - **systemd** marks the unit as failed on status 255. If losing such output is
   normal for your release, add `SuccessExitStatus=255` to the `[Service]`

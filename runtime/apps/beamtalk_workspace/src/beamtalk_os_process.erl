@@ -76,9 +76,12 @@ ps_look(Out) ->
             not_found;
         Words ->
             case lists:split(max(0, length(Words) - 2), Words) of
-                {[[$Z | _] | _], ["exit", "0"]} -> not_found;
-                {[_State | [_ | _] = Start], ["exit", "0"]} -> {running, lists:append(lists:join(" ", Start))};
-                _ -> unknown
+                {[[$Z | _] | _], ["exit", "0"]} ->
+                    not_found;
+                {[_State | [_ | _] = Start], ["exit", "0"]} ->
+                    {running, lists:append(lists:join(" ", Start))};
+                _ ->
+                    unknown
             end
     end.
 

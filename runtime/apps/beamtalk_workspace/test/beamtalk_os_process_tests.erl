@@ -34,7 +34,10 @@ a_failed_look_is_not_an_exit_test() ->
     ?assertEqual(
         {running, "Wed Dec 23 10:00:00 2026"}, Ps("Ss   Wed Dec 23 10:00:00 2026\nexit 0\n")
     ),
-    [?assertEqual(not_found, Ps(Out)) || Out <- ["exit 1\n", "Z Wed Dec 23 10:00:00 2026\nexit 0\n"]],
+    [
+        ?assertEqual(not_found, Ps(Out))
+     || Out <- ["exit 1\n", "Z Wed Dec 23 10:00:00 2026\nexit 0\n"]
+    ],
     [?assertEqual(unknown, Ps(Out)) || Out <- ["", "sh: ps: not found\nexit 127\n", "exit 0\n"]],
     Tasks = fun(Out) -> beamtalk_os_process:tasklist_look("12", Out) end,
     ?assertEqual({running, "\"erl.exe"}, Tasks("\"erl.exe\",\"12\",\"Console\"\r\nlisted\r\n")),
