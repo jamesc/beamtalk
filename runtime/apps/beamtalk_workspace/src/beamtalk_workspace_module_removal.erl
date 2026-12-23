@@ -17,7 +17,7 @@ longer has (`beamtalk_workspace_dependency_sync`).
 -export([module_to_class_name_map/0, remove_class/2, remove_native/1]).
 
 -doc """
-Build a map from the module that defines a class or protocol to its name.
+Build a map from BEAM module atom to Beamtalk class name binary.
 Queries all registered class processes in a single pass.
 """.
 -spec module_to_class_name_map() -> #{atom() => binary()}.
@@ -31,10 +31,8 @@ module_to_class_name_map() ->
     lists:foldl(
         fun(Pid, Acc) ->
             try
+                ModAtom = beamtalk_runtime_api:module_name(Pid),
                 ClassName = beamtalk_runtime_api:class_name(Pid),
-                ModAtom = beamtalk_protocol_registry:defining_module(
-                    ClassName, beamtalk_runtime_api:module_name(Pid)
-                ),
                 Acc#{ModAtom => atom_to_binary(ClassName, utf8)}
             catch
                 _:_ -> Acc
