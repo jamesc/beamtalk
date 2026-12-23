@@ -812,7 +812,11 @@ class_method_outcomes_test_() ->
 test_invoke_internal_undef() ->
     LocalMethods = #{testInternalUndef => <<>>},
     Result = run_in_class(
-        'BT1963InternalUndefClass', beamtalk_class_dispatch_test_helper, LocalMethods, testInternalUndef, []
+        'BT1963InternalUndefClass',
+        beamtalk_class_dispatch_test_helper,
+        LocalMethods,
+        testInternalUndef,
+        []
     ),
     ?assertMatch({error, undef}, Result).
 
@@ -837,7 +841,11 @@ test_invoke_raises_error() ->
 test_invoke_script_exit_passthrough() ->
     LocalMethods = #{testScriptExit => <<>>},
     Result = run_in_class(
-        'BT2691ScriptExitClass', beamtalk_class_dispatch_test_helper, LocalMethods, testScriptExit, []
+        'BT2691ScriptExitClass',
+        beamtalk_class_dispatch_test_helper,
+        LocalMethods,
+        testScriptExit,
+        []
     ),
     ?assertMatch({error, {beamtalk_script_exit, 7}}, Result).
 
@@ -845,7 +853,11 @@ test_invoke_script_exit_passthrough() ->
 test_invoke_two_arg_keyword() ->
     LocalMethods = #{'testTwoArgs:and:' => <<>>},
     Result = run_in_class(
-        'BT1963TwoArgClass', beamtalk_class_dispatch_test_helper, LocalMethods, 'testTwoArgs:and:', [alpha, beta]
+        'BT1963TwoArgClass',
+        beamtalk_class_dispatch_test_helper,
+        LocalMethods,
+        'testTwoArgs:and:',
+        [alpha, beta]
     ),
     ?assertMatch({ok, {two_args, alpha, beta}}, Result).
 
@@ -853,7 +865,11 @@ test_invoke_two_arg_keyword() ->
 %% `{error, Nlr}` so the caller re-throws it.
 test_invoke_nlr_relay_replies_nlr() ->
     Result = run_in_class(
-        'BT3707NlrClass', beamtalk_class_dispatch_test_helper, #{testNlrThrow => <<>>}, testNlrThrow, []
+        'BT3707NlrClass',
+        beamtalk_class_dispatch_test_helper,
+        #{testNlrThrow => <<>>},
+        testNlrThrow,
+        []
     ),
     ?assertEqual({error, {'$bt_nlr', bt3036_token, nlr_value, nlr_state}}, Result).
 

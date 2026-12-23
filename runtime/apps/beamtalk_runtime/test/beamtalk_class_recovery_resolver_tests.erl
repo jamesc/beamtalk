@@ -266,31 +266,30 @@ recovery_test_() ->
             end,
             ok = beamtalk_class_registry:forget_class_pids(Inside, Name)
         end},
-        {"a send from inside a class process to a down class raises the limit (BT-6495)",
-            fun() ->
-                ok = application:set_env(
-                    beamtalk_runtime, class_restart_limit, #{max => 1, window_ms => 600000}
-                ),
-                Name = ?NAME('SendInsideDown'),
-                {ok, Pid} = beamtalk_object_class:start(Name, class_info()),
-                ok = beamtalk_class_monitor:unwatch(Name),
-                ok = beamtalk_class_restart_limit:record(Name),
-                beamtalk_test_proc:kill_and_wait(Pid),
-                Parent = self(),
-                Caller = spawn_link(fun() ->
-                    beamtalk_test_class_row:as_class_process(?NAME('SendInsideCaller')),
-                    Parent !
-                        {sent,
-                            beamtalk_class_restart_limit:catch_down(fun() ->
-                                beamtalk_class_dispatch:class_send(Pid, noSuchSel, [], 5000)
-                            end)}
-                end),
-                receive
-                    {sent, Result} -> ?assertMatch({down, #beamtalk_error{}}, Result)
-                after 5000 -> error(timeout)
-                end,
-                ok = beamtalk_class_registry:forget_class_pids(Caller, ?NAME('SendInsideCaller'))
-            end},
+        {"a send from inside a class process to a down class raises the limit (BT-6495)", fun() ->
+            ok = application:set_env(
+                beamtalk_runtime, class_restart_limit, #{max => 1, window_ms => 600000}
+            ),
+            Name = ?NAME('SendInsideDown'),
+            {ok, Pid} = beamtalk_object_class:start(Name, class_info()),
+            ok = beamtalk_class_monitor:unwatch(Name),
+            ok = beamtalk_class_restart_limit:record(Name),
+            beamtalk_test_proc:kill_and_wait(Pid),
+            Parent = self(),
+            Caller = spawn_link(fun() ->
+                beamtalk_test_class_row:as_class_process(?NAME('SendInsideCaller')),
+                Parent !
+                    {sent,
+                        beamtalk_class_restart_limit:catch_down(fun() ->
+                            beamtalk_class_dispatch:class_send(Pid, noSuchSel, [], 5000)
+                        end)}
+            end),
+            receive
+                {sent, Result} -> ?assertMatch({down, #beamtalk_error{}}, Result)
+            after 5000 -> error(timeout)
+            end,
+            ok = beamtalk_class_registry:forget_class_pids(Caller, ?NAME('SendInsideCaller'))
+        end},
         {"the restart-limit tag keeps the details the error carries (BT-6495)", fun() ->
             Limit = {restart_limit, 'Any', 1, 1000},
             E = beamtalk_class_restart_limit:limit_error(Limit),

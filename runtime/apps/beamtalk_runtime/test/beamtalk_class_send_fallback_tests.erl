@@ -76,7 +76,10 @@ no_timeout() ->
     [
         with_class(Name, Info, fun(_, Pid) ->
             suspended([Pid], fun() ->
-                [?assertEqual({Route, self()}, {Route, Send()}) || {Route, Send} <- slow_sends(Name)]
+                [
+                    ?assertEqual({Route, self()}, {Route, Send()})
+                 || {Route, Send} <- slow_sends(Name)
+                ]
             end)
         end)
      || {Name, Info} <- [{'BtFallbackSlow', info(none, Slow)}, {'BtFallbackSlowListed', Listed}]
