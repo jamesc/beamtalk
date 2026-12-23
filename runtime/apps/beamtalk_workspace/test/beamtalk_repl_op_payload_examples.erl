@@ -398,6 +398,7 @@ examples() ->
                     }
                 ],
                 <<"truncated">> => false,
+                <<"pending_truncated">> => false,
                 <<"dirty">> => #{<<"Counter">> => [<<"increment">>]}
             }}},
         {<<"info">>, <<"info">>,

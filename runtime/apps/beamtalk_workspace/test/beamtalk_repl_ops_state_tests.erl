@@ -386,7 +386,12 @@ changes_entries(#{proj_dir := ProjDir}) ->
 
 changes_empty() ->
     ?assertEqual(
-        {value, #{<<"entries">> => [], <<"truncated">> => false, <<"dirty">> => #{}}},
+        {value, #{
+            <<"entries">> => [],
+            <<"truncated">> => false,
+            <<"pending_truncated">> => false,
+            <<"dirty">> => #{}
+        }},
         request(<<"changes">>, #{})
     ).
 
@@ -409,10 +414,18 @@ changes_capped() ->
         end,
         lists:seq(0, 500)
     ),
-    {value, #{<<"entries">> := Entries, <<"truncated">> := true}} =
+    {value, #{
+        <<"entries">> := Entries, <<"truncated">> := true, <<"pending_truncated">> := true
+    }} =
         request(<<"changes">>, #{}),
     ?assertEqual(500, length(Entries)),
-    ?assertEqual(lists:seq(1, 500), [maps:get(<<"seq">>, E) || E <- Entries]).
+    ?assertEqual(lists:seq(1, 500), [maps:get(<<"seq">>, E) || E <- Entries]),
+    %% Saved entries are left out before pending ones.
+    ok = beamtalk_workspace_changelog:mark_flushed(lists:seq(0, 400)),
+    ?assertMatch(
+        {value, #{<<"truncated">> := true, <<"pending_truncated">> := false}},
+        request(<<"changes">>, #{})
+    ).
 
 %%% info
 

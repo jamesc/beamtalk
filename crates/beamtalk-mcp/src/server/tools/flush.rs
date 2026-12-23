@@ -6,6 +6,8 @@
 //! Phase 3; the destructive tier is ADR 0113 Phase 2/4) and inspecting or
 //! re-validating the workspace's pending-change state.
 
+use std::fmt::Write as _;
+
 use beamtalk_repl_protocol::FlushScope;
 use rmcp::{handler::server::wrapper::Parameters, model::CallToolResult, tool, tool_router};
 
@@ -170,20 +172,27 @@ impl BeamtalkMcp {
         check_response!(response, "Failed to list changes");
 
         let value = response.value.unwrap_or_default();
-        let pending: Vec<_> = value["entries"]
+        let mut pending: Vec<_> = value["entries"]
             .as_array()
             .into_iter()
             .flatten()
             .filter(|entry| is_pending(entry))
             .map(pending_change)
             .collect();
+        let diffs_left_out = keep_newest_diffs(&mut pending);
         let mut text = if pending.is_empty() {
             "No changes".to_string()
         } else {
             serde_json::Value::Array(pending).to_string()
         };
-        if value["truncated"] == true {
-            text.push_str("\nThe ChangeLog is longer than the reply; some entries were left out.");
+        if diffs_left_out > 0 {
+            let _ = write!(
+                text,
+                "\nThe reply would be too long: {diffs_left_out} of the older entries came without their diff (\"diffOmitted\")."
+            );
+        }
+        if value["pending_truncated"] == true {
+            text.push_str("\nThere are more pending changes than the workspace lists at once; the oldest were left out.");
         }
 
         timer.ok_text(text)
@@ -252,6 +261,31 @@ impl BeamtalkMcp {
 /// edit, and different from the file.
 fn is_pending(entry: &serde_json::Value) -> bool {
     entry["active"] == true && entry["shadowed"] != true && entry["clean"] != true
+}
+
+/// The most text of diffs that `list_changes` answers, so that one call does not
+/// fill an agent's context after a long session.
+const DIFFS_MAX: usize = 60_000;
+
+/// Take the diffs out of the oldest entries once the newer ones have used up
+/// `DIFFS_MAX`, and answer how many were taken out.
+fn keep_newest_diffs(pending: &mut [serde_json::Value]) -> usize {
+    let mut used = 0;
+    let mut left_out = 0;
+    for entry in pending.iter_mut().rev() {
+        let Some(diff) = entry["diff"].as_str() else {
+            continue;
+        };
+        used += diff.len();
+        if used > DIFFS_MAX {
+            if let Some(entry) = entry.as_object_mut() {
+                entry.remove("diff");
+                entry.insert("diffOmitted".to_string(), true.into());
+            }
+            left_out += 1;
+        }
+    }
+    left_out
 }
 
 /// What a reader needs of a pending entry; absent values are left out.
