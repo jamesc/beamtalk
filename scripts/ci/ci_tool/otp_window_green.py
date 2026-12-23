@@ -39,6 +39,12 @@ SUITES = ("beam", "runtime", "dialyzer")
 # `otp-window-<suite> (<otp>)`, and a caller prefixes `<caller> / `.
 JOB = re.compile(r"(?:^|/ )(?:test|otp-window)-(beam|runtime|dialyzer) \((\d+)\)$")
 
+NO_CI_RUN = (
+    "::warning::{sha} has no green ci.yml run: on main only the newest merge is tested, and a newer one may "
+    "have replaced this commit's run. This gate covers the BEAM suites only; to test the rest, run "
+    "`gh workflow run ci.yml --ref <tag or branch at this commit>`"
+)
+
 
 def window(toml_path: Path | str) -> list[int]:
     data = tomllib.loads(Path(toml_path).read_text(encoding="utf-8"))
@@ -73,9 +79,23 @@ def gh(*args: str) -> Any:
     return json.loads(out.stdout)
 
 
-def fetch_jobs(repo: str, sha: str) -> list[dict[str, Any]]:
+def ci_passed(runs: Sequence[dict[str, Any]]) -> bool:
+    """A successful full run of ci.yml on the commit. A push to main that a newer merge
+    replaced while it waited ends as `cancelled` and tested nothing."""
+    return any(
+        counts(r) and Path(r["path"].split("@")[0]).name == "ci.yml" and r.get("conclusion") == "success"
+        for r in runs
+    )
+
+
+def fetch_runs(repo: str, sha: str) -> list[dict[str, Any]]:
+    runs: list[dict[str, Any]] = gh(
+        f"repos/{repo}/actions/runs", "-f", f"head_sha={sha}", "-f", "per_page=100")["workflow_runs"]
+    return runs
+
+
+def fetch_jobs(repo: str, runs: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     jobs: list[dict[str, Any]] = []
-    runs = gh(f"repos/{repo}/actions/runs", "-f", f"head_sha={sha}", "-f", "per_page=100")["workflow_runs"]
     for run in filter(counts, runs):
         page = 1
         while True:
@@ -100,7 +120,10 @@ def run(args: argparse.Namespace) -> int:
     toml_path = args.toml or str(core.REPO_ROOT / "otp-support.toml")
     majors = window(toml_path)
     try:
-        gap = missing(majors, green_cells(fetch_jobs(repo, sha)))
+        runs = fetch_runs(repo, sha)
+        if not ci_passed(runs):
+            print(NO_CI_RUN.format(sha=sha))
+        gap = missing(majors, green_cells(fetch_jobs(repo, runs)))
     except (subprocess.CalledProcessError, OSError, KeyError, ValueError) as e:
         print(f"::warning::cannot read the runs of {sha}: {e}; treating the window as not green")
         gap = [(s, o) for o in majors for s in SUITES]
