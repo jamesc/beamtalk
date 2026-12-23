@@ -47,11 +47,17 @@ is node-local: `cancel`/`isActive` answer false on another node.
 
 ## Cancel Protocol
 
-`cancel/1` uses an acknowledgement-based protocol to avoid TOCTOU races.
-The caller sends `{cancel, From, Ref}` and waits for `{Ref, canceled}`.
-If the timer process has already exited (fired), a process monitor DOWN
-message arrives instead and cancel/1 returns false. A 100 ms fallback
-timeout guards against unexpected stalls.
+## Block Timers and `cancel`
+
+The process a Timer names never runs user code. A block timer runs its block in
+a linked process of its own, started at the first firing, so the timer process
+can always answer while a block runs.
+
+`cancel/1` asks the timer process and waits for its answer, with no timeout: a
+timeout could only guess. `true` means this call stopped a firing that had not
+started (all further ticks of a repeating timer). `false` means there was
+nothing left to stop: a one-shot had already fired, or the timer had ended or
+was already cancelled.
 
 ## FFI Shims
 
@@ -99,13 +105,7 @@ The delay is Integer milliseconds or a Duration, at most 4294967295 ms
         'Timer', 'after:do:', <<"Delay must be an Integer or a Duration from 0 to 4294967295 ms">>
     );
 'after'(Ms, Block) when is_integer(Ms), Ms >= 0, is_function(Block, 0) ->
-    %% BT-5842: the timer runs `Block` for the session author that set it.
-    Pid = spawn_link(
-        beamtalk_refactor_support:with_session_author(fun() ->
-            wait_or_cancel(Ms, undefined, fun() -> run_block(Block) end)
-        end)
-    ),
-    make_timer(Pid);
+    make_timer(start_block_timer(Ms, once, Block));
 'after'(Ms, _Block) when is_integer(Ms) ->
     beamtalk_error:raise_type_error(
         'Timer', 'after:do:', <<"Delay must be a non-negative Integer or a non-negative Duration">>
@@ -135,11 +135,7 @@ every(Ms, _Block) when is_integer(Ms), Ms > ?MAX_TIMEOUT_MS ->
         <<"Interval must be an Integer or a Duration from 1 to 4294967295 ms">>
     );
 every(Ms, Block) when is_integer(Ms), Ms > 0, is_function(Block, 0) ->
-    %% BT-5842: each tick runs `Block` for the session author that set it.
-    Pid = spawn_link(
-        beamtalk_refactor_support:with_session_author(fun() -> repeat_loop(Ms, Block) end)
-    ),
-    make_timer(Pid);
+    make_timer(start_block_timer(Ms, repeat, Block));
 every(Ms, _Block) when is_integer(Ms) ->
     beamtalk_error:raise_type_error(
         'Timer', 'every:do:', <<"Interval must be a positive Integer or a positive Duration">>
@@ -236,36 +232,24 @@ sleep(_) ->
 %%% ============================================================================
 
 -doc """
-Cancel this timer. Returns true if cancelled before firing, false if already done.
+Cancel this timer. Returns true if this stopped a firing that had not started,
+false if there was nothing left to stop.
 
-Uses an ack-based protocol: sends {cancel, self(), Ref} and waits for
-{Ref, canceled}. If the timer process has already exited, the process
-monitor DOWN message arrives instead and we return false.
+The answer comes from the timer process (see the module doc); if that process
+has already ended, its monitor's DOWN message answers false.
 """.
 -spec cancel(t()) -> boolean().
 cancel(#{?BT_CLASS_TAG_KEY := 'Timer', tref := TRef}) ->
     erlang:cancel_timer(TRef) =/= false;
 cancel(#{?BT_CLASS_TAG_KEY := 'Timer', pid := Pid}) ->
-    Ref = make_ref(),
-    Mon = erlang:monitor(process, Pid),
-    Pid ! {cancel, self(), Ref},
-    receive
-        {Ref, canceled} ->
-            erlang:demonitor(Mon, [flush]),
-            true;
-        {'DOWN', Mon, process, Pid, _Reason} ->
-            false
-    after 100 ->
-        erlang:demonitor(Mon, [flush]),
-        false
-    end.
+    ask(Pid, cancel).
 
--doc "True if this timer is still scheduled to fire.".
+-doc "True if this timer is still scheduled to fire, or is running its block.".
 -spec 'isActive'(t()) -> boolean().
 'isActive'(#{?BT_CLASS_TAG_KEY := 'Timer', tref := TRef}) ->
     erlang:read_timer(TRef) =/= false;
 'isActive'(#{?BT_CLASS_TAG_KEY := 'Timer', pid := Pid}) ->
-    erlang:is_process_alive(Pid).
+    ask(Pid, is_active).
 
 -doc "Human-readable representation.".
 -spec 'printString'(t()) -> beamtalk_string:t().
@@ -366,30 +350,105 @@ next_deadline(Next, Now, Ms) ->
     Skipped = max(0, (Now - Next) div Ms),
     Next + (Skipped + 1) * Ms.
 
--spec repeat_loop(integer(), function()) -> ok.
-repeat_loop(Ms, Block) ->
-    wait_or_cancel(Ms, undefined, fun() ->
-        run_block(Block),
-        repeat_loop(Ms, Block)
-    end).
+%% Ask a timer process; one that has ended has nothing to cancel and is not active.
+-spec ask(pid(), cancel | is_active) -> boolean().
+ask(Pid, Question) ->
+    Mon = erlang:monitor(process, Pid),
+    Pid ! {Question, self(), Mon},
+    receive
+        {Mon, Answer} ->
+            erlang:demonitor(Mon, [flush]),
+            Answer;
+        {'DOWN', Mon, process, Pid, _Reason} ->
+            false
+    end.
 
-%% The wait every timer process shares: stop on the `cancel/1` protocol's
-%% `{cancel, From, Ref}` (acknowledged with `{Ref, canceled}`) or, when `Mon`
-%% is a monitor reference, on its target's `'DOWN'`; otherwise run `OnTimeout`
-%% after `Ms`.
+%% The wait every timer process shares: answer `ask/2`, stop on a cancel or,
+%% when `Mon` is a monitor reference, on its target's `'DOWN'`; otherwise run
+%% `OnTimeout` after `Ms`.
 -spec wait_or_cancel(non_neg_integer(), reference() | undefined, fun(() -> ok)) -> ok.
 wait_or_cancel(Ms, Mon, OnTimeout) ->
+    Started = erlang:monotonic_time(millisecond),
     receive
         {cancel, From, Ref} ->
-            From ! {Ref, canceled},
+            From ! {Ref, true},
             ok;
+        {is_active, From, Ref} ->
+            From ! {Ref, true},
+            Waited = erlang:monotonic_time(millisecond) - Started,
+            wait_or_cancel(max(0, Ms - Waited), Mon, OnTimeout);
         {'DOWN', Mon, process, _, _} ->
             ok
     after Ms ->
         OnTimeout()
     end.
 
-%% A timer block's own failure never kills the timer process.
+%% Start the process of an `after:do:` (`once`) or `every:do:` (`repeat`) timer,
+%% linked to the caller. BT-5842: `Block` runs for the session author that set
+%% the timer, so that is captured here, in the caller.
+-spec start_block_timer(non_neg_integer(), once | repeat, function()) -> pid().
+start_block_timer(Ms, Mode, Block) ->
+    RunnerFun = beamtalk_refactor_support:with_session_author(fun() -> block_runner(Block) end),
+    spawn_link(fun() -> block_timer(Ms, Mode, RunnerFun, undefined) end).
+
+-spec block_timer(
+    non_neg_integer(), once | repeat, fun(() -> ok), {pid(), reference()} | undefined
+) -> ok.
+block_timer(Ms, Mode, RunnerFun, Runner0) ->
+    wait_or_cancel(Ms, undefined, fun() ->
+        {Pid, Mon} = Runner = ensure_runner(Runner0, RunnerFun),
+        Pid ! {run_block, self()},
+        case await_block(Pid, Mon, Mode, false) of
+            next -> block_timer(Ms, Mode, RunnerFun, Runner);
+            stop -> stop_runner(Pid)
+        end
+    end).
+
+-spec ensure_runner({pid(), reference()} | undefined, fun(() -> ok)) -> {pid(), reference()}.
+ensure_runner(undefined, RunnerFun) -> spawn_opt(RunnerFun, [link, monitor]);
+ensure_runner(Runner, _RunnerFun) -> Runner.
+
+-spec stop_runner(pid()) -> ok.
+stop_runner(Pid) ->
+    Pid ! stop_runner,
+    ok.
+
+%% Answer `ask/2` while the block runs. A one-shot has fired, so it cannot be
+%% cancelled any more; cancelling a repeating timer stops its further ticks.
+%% `stop` when there is no further tick to wait for.
+-spec await_block(pid(), reference(), once | repeat, boolean()) -> next | stop.
+await_block(Pid, Mon, Mode, Cancelled) ->
+    receive
+        {block_done, Pid} when Mode =:= repeat, not Cancelled ->
+            next;
+        {block_done, Pid} ->
+            stop;
+        {cancel, From, Ref} ->
+            Stopped = Mode =:= repeat andalso not Cancelled,
+            From ! {Ref, Stopped},
+            await_block(Pid, Mon, Mode, Cancelled orelse Stopped);
+        {is_active, From, Ref} ->
+            From ! {Ref, not Cancelled},
+            await_block(Pid, Mon, Mode, Cancelled);
+        {'DOWN', Mon, process, Pid, _Reason} ->
+            %% The block ended its own process. An abnormal reason also takes
+            %% this one down through the link.
+            stop
+    end.
+
+%% The process a timer's block runs in: the same one for every tick.
+-spec block_runner(function()) -> ok.
+block_runner(Block) ->
+    receive
+        {run_block, Timer} ->
+            run_block(Block),
+            Timer ! {block_done, self()},
+            block_runner(Block);
+        stop_runner ->
+            ok
+    end.
+
+%% A timer block's own failure never kills the timer.
 -spec run_block(function()) -> ok.
 run_block(Block) ->
     try

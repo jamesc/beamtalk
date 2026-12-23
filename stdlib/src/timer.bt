@@ -114,11 +114,14 @@ sealed typed Object subclass: Timer native: beamtalk_timer
 
   // ===== Instance Methods =====
 
-  /// Cancel this timer. Returns true if the timer was active, false if already done.
-  /// For a one-shot timer, true means it had not fired yet; a repeating timer
-  /// stops. A message timer's message sent just before `cancel` may still be
-  /// in the target's mailbox, so tag messages with a `Reference new`
-  /// (`{#tick, ref}`) when a stale one matters.
+  /// Cancel this timer. Answers true if this stopped a firing that had not
+  /// started, false if there was nothing left to stop. A repeating timer
+  /// cancelled while its block runs answers true: the block finishes and does
+  /// not run again. A one-shot whose block has started answers false.
+  ///
+  /// A message timer's message sent just before `cancel` may still be in the
+  /// target's mailbox, so tag messages with a `Reference new` (`{#tick, ref}`)
+  /// when a stale one matters.
   ///
   /// ## Examples
   /// ```beamtalk
