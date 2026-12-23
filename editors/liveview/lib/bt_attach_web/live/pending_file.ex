@@ -10,15 +10,16 @@ defmodule BtAttachWeb.Live.PendingFile do
 
   @doc """
   Whether one of the `changes` (`Workspace.change_history/0` rows) belongs to the
-  file at `path`: by the file the change was recorded for, or by the one its class
-  has now in `class_rows` (`browse_classes` rows).
+  file at `path`: by the files the change still has to be written to (a rename has one
+  for each class it rewrote), or by the one its class has now in `class_rows`
+  (`browse_classes` rows).
   """
   def touched?(changes, class_rows, path) do
     files =
       for %{"name" => name, "source_file" => file} <- class_rows, into: %{}, do: {name, file}
 
     Enum.any?(changes, fn change ->
-      same?(change[:source_file], path) or same?(files[change[:class]], path)
+      Enum.any?([files[change[:class]] | change[:files] || []], &same?(&1, path))
     end)
   end
 

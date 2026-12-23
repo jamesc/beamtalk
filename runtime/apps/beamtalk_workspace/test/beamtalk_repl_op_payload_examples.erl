@@ -409,7 +409,8 @@ examples() ->
                         <<"clean">> => false,
                         <<"diff">> => <<"-  increment => 1\n+  increment => 2\n">>,
                         <<"oldClass">> => null,
-                        <<"oldSelector">> => null
+                        <<"oldSelector">> => null,
+                        <<"files">> => [<<"src/counter.bt">>]
                     }
                 ],
                 <<"truncated">> => false,

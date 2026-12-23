@@ -1423,7 +1423,8 @@ defmodule BtAttach.WorkspaceRpcTest do
           "clean" => false,
           "diff" => :null,
           "side" => "instance",
-          "oldClass" => :null
+          "oldClass" => :null,
+          "files" => ["/work/src/counter.bt", "/work/src/bank.bt"]
         },
         # Flushed (inactive), shadowed and clean entries stay out of the pane.
         %{"className" => "Counter", "selector" => "gone", "active" => false},
@@ -1447,7 +1448,8 @@ defmodule BtAttach.WorkspaceRpcTest do
                side: "instance",
                diff: nil,
                flushable: true,
-               author_kind: "human"
+               author_kind: "human",
+               files: ["/work/src/counter.bt", "/work/src/bank.bt"]
              } = row
     end
 

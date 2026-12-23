@@ -72,6 +72,8 @@ defmodule BtAttachWeb.Live.Next.Files do
     with nil <- in_the_way(socket, path),
          {:ok, %{worktree: diff, version: version}} when is_binary(version) <-
            Facade.dispatch(:git_diff, %{path: path}, RequestContext.build(socket)),
+         # The page shows lines, and a file's mode is none.
+         false <- diff =~ ~r/^new mode /m,
          [_ | _] = lines <- Changes.diff_lines(diff, "") do
       # The question shows the diff, so the same one is not left open below it.
       socket = if socket.assigns.file[:path] == path, do: assign(socket, :file, nil), else: socket
