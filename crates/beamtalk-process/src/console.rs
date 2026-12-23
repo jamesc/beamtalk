@@ -28,9 +28,17 @@ static OUTPUT_LOST: AtomicBool = AtomicBool::new(false);
 /// Writes `args` to stdout. A failure other than a closed pipe is reported,
 /// and remembered for [`exit`].
 pub fn out(args: fmt::Arguments<'_>) {
-    if let Err(e) = try_out(args)
-        && e.kind() != io::ErrorKind::BrokenPipe
-        && !OUTPUT_LOST.swap(true, Ordering::Relaxed)
+    if let Err(e) = try_out(args) {
+        note_lost(&e);
+    }
+}
+
+/// Reports and remembers a stdout failure that lost wanted output.
+fn note_lost(e: &io::Error) {
+    if !matches!(
+        e.kind(),
+        io::ErrorKind::BrokenPipe | io::ErrorKind::Interrupted
+    ) && !OUTPUT_LOST.swap(true, Ordering::Relaxed)
     {
         err(format_args!("error: failed to write to stdout: {e}\n"));
     }
@@ -64,17 +72,20 @@ pub fn try_out(args: fmt::Arguments<'_>) -> io::Result<()> {
 }
 
 /// Stdout for code that takes a [`Write`]: once the reader has gone, writes
-/// report success, so finishing a report is not an error.
+/// report success, so finishing a report is not an error. Any other failure is
+/// returned, and recorded for [`exit`] in case the caller only warns.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Stdout;
 
 impl Write for Stdout {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        ignore_closed_pipe(io::stdout().write(buf), buf.len())
+        let written = io::stdout().write(buf).inspect_err(note_lost);
+        ignore_closed_pipe(written, buf.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        ignore_closed_pipe(io::stdout().flush(), ())
+        let flushed = io::stdout().flush().inspect_err(note_lost);
+        ignore_closed_pipe(flushed, ())
     }
 }
 
