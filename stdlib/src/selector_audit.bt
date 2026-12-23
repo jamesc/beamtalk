@@ -378,7 +378,8 @@ sealed typed Object subclass: SelectorAudit
           sent: fullSentSet
           excluded: excluded
           into: withInstance
-      ]) reversed
+      ]
+    ) reversed
 
   /// Selectors the runtime / framework invokes WITHOUT a source-visible Beamtalk
   /// send, so an override of one would otherwise look unused to `unusedSelectors`.

@@ -10,31 +10,29 @@ TestCase subclass: SystemNavigationListBuildingTest
 
   testIndexedSelectors =>
     rows := (1 to: 2000) asList collect: [:n | #{#selector => #foo}]
-    self assertCostDoesNotGrow: [:result |
-      SystemNavigation indexedSelectorsFrom: rows into: result
-    ]
+    self assertCostDoesNotGrow: [:result | SystemNavigation indexedSelectorsFrom: rows into: result]
 
   testIndexedSiteRecords =>
-    rows := (1 to: 2000) asList collect: [:n |
-      #{#owner => #Integer, #class_side => false, #method => #squared, #line => n}
-    ]
-    self assertCostDoesNotGrow: [:result |
-      SystemNavigation indexedSiteRecordsFrom: rows into: result
-    ]
+    rows := (1 to: 2000) asList
+      collect: [:n | #{#owner => #Integer, #class_side => false, #method => #squared, #line => n}]
+    self
+      assertCostDoesNotGrow: [:result | SystemNavigation indexedSiteRecordsFrom: rows into: result]
 
   testUnusedSelectorRecords =>
     selectors := (1 to: 2000) asList collect: [:n | #squared]
     self assertCostDoesNotGrow: [:result |
-      selectors inject: result into: [:acc :sel |
-        SelectorAudit
-          recordUnused: sel
-          scope: Integer
-          owner: Integer
-          isTestCase: false
-          sent: #{}
-          excluded: #{}
-          into: acc
-      ]
+      selectors
+        inject: result
+        into: [:acc :sel |
+          SelectorAudit
+            recordUnused: sel
+            scope: Integer
+            owner: Integer
+            isTestCase: false
+            sent: #{}
+            excluded: #{}
+            into: acc
+        ]
     ]
 
   /// The queries answer in the order of the index rows.

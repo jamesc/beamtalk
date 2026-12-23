@@ -54,7 +54,8 @@ sealed typed Object subclass: SystemNavigation
       into: [:acc :sym |
         cls := Beamtalk classNamed: sym
         cls isNil ifTrue: [acc] ifFalse: [acc addFirst: cls]
-      ]) reversed
+      ]
+    ) reversed
 
   /// Fold `aBlock` over the classes of `aScope`, skipping any class that has
   /// been removed from the system.
@@ -98,7 +99,8 @@ sealed typed Object subclass: SystemNavigation
     (self
       liveClassesIn: aScope
       inject: List new
-      into: [:acc :cls | (aBlock value: cls) ifTrue: [acc addFirst: cls] ifFalse: [acc]]) reversed
+      into: [:acc :cls | (aBlock value: cls) ifTrue: [acc addFirst: cls] ifFalse: [acc]]
+    ) reversed
 
   /// Whether `aClass` (a class or metaclass) has been removed from the system.
   /// Reads the registry's metadata; sends nothing to the class.
@@ -317,7 +319,8 @@ sealed typed Object subclass: SystemNavigation
       into: [:acc :row |
         cls := self senderClassFor: (row at: #owner) classSide: (row at: #class_side)
         cls isNil ifTrue: [acc] ifFalse: [acc addFirst: cls]
-      ]) reversed
+      ]
+    ) reversed
 
   // ===== Outgoing Calls (messagesSentBy:) =====
 
@@ -375,7 +378,8 @@ sealed typed Object subclass: SystemNavigation
         recv == #erlang_ffi
           ifTrue: [acc]
           ifFalse: [acc addFirst: #{#selector => sentSel, #line => line}]
-      ]) reversed
+      ]
+    ) reversed
 
   // ===== Senders Of (ADR 0087) & Site-Record Helpers =====
 
@@ -469,12 +473,11 @@ sealed typed Object subclass: SystemNavigation
           ]
       ]
 
-  /// Map the indexed `definedSelectors` rows to their `#selector` Symbols,
-  /// prepending to `result` (the caller sorts, so the order does not matter). Each row's `at: #selector` access is `Dynamic`, so
-  /// the explicit `-> List(Symbol)` return anchors element-type inference for
-  /// the `selectorsMatching:` fallback accumulator (mirrors
-  /// `indexedSiteRecordsFrom:into:`), keeping `acc` strongly typed rather than
-  /// `Dynamic` (BT-2302).
+  /// Map the indexed `definedSelectors` rows to their `#selector` Symbols, prepending to `result`
+  /// (the caller sorts, so the order does not matter). Each row's `at: #selector` access is
+  /// `Dynamic`, so the explicit `-> List(Symbol)` return anchors element-type inference for the
+  /// `selectorsMatching:` fallback accumulator (mirrors `indexedSiteRecordsFrom:into:`), keeping
+  /// `acc` strongly typed rather than `Dynamic` (BT-2302).
   class internal indexedSelectorsFrom: indexedRows :: List(Dictionary)
       into: result :: List(Symbol) -> List(Symbol) =>
     indexedRows inject: result into: [:acc :row | acc addFirst: (row at: #selector)]
@@ -810,9 +813,8 @@ sealed typed Object subclass: SystemNavigation
     (self
       liveClassesIn: scopes
       inject: List new
-      into: [:acc :cls |
-        self collectFieldAccessesFor: aSym in: cls readers: wantReaders into: acc
-      ]) reversed
+      into: [:acc :cls | self collectFieldAccessesFor: aSym in: cls readers: wantReaders into: acc]
+    ) reversed
 
   /// Prepend the field access records found in any method of `aScope` (a class
   /// or metaclass) to `result`, newest first: the query reverses once.
@@ -933,7 +935,8 @@ sealed typed Object subclass: SystemNavigation
               in: cls class
               into: withInstance
           ]
-      ]) reversed
+      ]
+    ) reversed
 
   /// Parse an FFI spec String into its components, raising on a malformed shape.
   ///
@@ -1009,7 +1012,11 @@ sealed typed Object subclass: SystemNavigation
             mine
               inject: acc
               into: [:inner :row |
-                inner addFirst: #{#class => aScope, #selector => methodSel, #line => (row at: #line)}
+                inner addFirst: #{
+                  #class => aScope,
+                  #selector => methodSel,
+                  #line => (row at: #line)
+                }
               ]
           ]
       ]
@@ -1069,7 +1076,8 @@ sealed typed Object subclass: SystemNavigation
         // methods with no source, so the metaclass walk is safe.
         withInstance := self collectMethodsMatching: aRegex in: cls into: acc
         self collectMethodsMatching: aRegex in: cls class into: withInstance
-      ]) reversed
+      ]
+    ) reversed
 
   /// Prepend a `{class, selector}` record to `result` for each method of
   /// `aScope` whose source matches `aRegex` (newest first: the query reverses
