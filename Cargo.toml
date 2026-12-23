@@ -42,6 +42,17 @@ opt-level = 1
 [profile.dev.package.beamtalk-codegen]
 opt-level = 1
 
+# Each compile request of a live workspace carries the class hierarchy (about 370 KB for
+# the stdlib alone), and decoding it was 65% of the port's time: 23 ms a request, 13 ms
+# with these two (BT-6158). `eetf`'s decoder is generic over its reader, so its code is
+# built in the port, not in `eetf`. The port is small: this adds about 5 s to a build and
+# takes a fifth off the EUnit suites that compile. Debug assertions stay on.
+[profile.dev.package.beamtalk-compiler-port]
+opt-level = 3
+
+[profile.dev.package.eetf]
+opt-level = 3
+
 # beamtalk-build is both a workspace member and a build-dependency of
 # beamtalk-core/-cli/-compiler-port. `cargo build --all-targets` builds it as a
 # root lib with the dev profile's debuginfo and lets the build scripts share
