@@ -421,6 +421,25 @@ fn scan_source_dependencies_lists_the_declared_protocols() {
     );
 }
 
+/// BT-6964: a class is loaded after the protocols it uses. A qualified one is another
+/// package's.
+#[test]
+fn scan_source_dependencies_lists_the_protocols_a_class_uses() {
+    let m = scan_source_dependencies(
+        "Object subclass: Foo\n  uses: Greets\n  uses: json@Parser\n  uses: Waves\n",
+    );
+    let Some(Term::List(classes)) = map_get(&m, "classes") else {
+        panic!("no classes: {m:?}");
+    };
+    let Term::Map(class) = &classes.elements[0] else {
+        panic!("not a map: {classes:?}");
+    };
+    assert_eq!(
+        map_get(class, "uses").and_then(term_to_string_list),
+        Some(vec!["Greets".to_string(), "Waves".to_string()])
+    );
+}
+
 #[test]
 fn scan_source_dependencies_native_refs_skip_comments_and_strings() {
     let m = scan_source_dependencies(
