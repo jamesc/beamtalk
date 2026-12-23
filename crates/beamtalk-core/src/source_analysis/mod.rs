@@ -65,7 +65,7 @@ mod method_span_corpus_tests;
 
 pub use class_span::{
     ClassDefinitionReplacement, ClassDefinitionSource, ClassSpanResolveError,
-    class_definition_source, class_of_definition_only, replace_class_definition,
+    class_definition_source, leading_class_definition, replace_class_definition,
     resolve_class_span, resolve_method_insertion,
 };
 pub use colour::{ColourClass, ColourSpan, colour_spans};

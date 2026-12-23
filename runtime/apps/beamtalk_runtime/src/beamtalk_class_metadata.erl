@@ -1629,8 +1629,8 @@ Walks the ancestors' published `defines_user_class_new1` facts
 (`lookup_defines_user_class_new1/1`), not `Name`'s own: the class's own `new:`
 is already in its baked `direct_constructors` (and an own ADR 0084 runtime fun
 already turns the class's direct paths off). An ancestor's runtime-installed
-`new:` fun (a ClassBuilder `classMethods:` fun) counts as a user `new:` too: the class-process
-path runs it (`handle_class_method_call/5` finds it in the chain). Fails
+`new:` fun (a ClassBuilder `classMethods:` fun) counts as a user `new:` too: the send
+runs it (`beamtalk_class_dispatch:run_class_method/3` finds it in the chain). Fails
 closed (`true`) on any
 doubt: a missing row, a missing superclass link, an unpublished fact (an older
 module or a dynamic ancestor) or a hierarchy cycle. `Value`'s fact is `false`

@@ -14,6 +14,7 @@ Read-side views over the ChangeLog: the `Workspace diff`/`changeLog` value maps 
 -include("beamtalk_workspace_changelog.hrl").
 
 -export([changeLog/0, dirtyMethods/0, change_entries/0, change_entries/1]).
+-export([class_or_entries_exist/1]).
 
 %% `beamtalk_workspace_changelog:entry()` is opaque, but the functions listed below read
 %% the `#entry{}` record fields directly (the record lives in the shared
@@ -24,6 +25,24 @@ Read-side views over the ChangeLog: the `Workspace diff`/`changeLog` value maps 
 
 %% Exported for tests only.
 -export([body_delta/2]).
+
+-doc """
+Whether a flush of the class named `ClassBin` can mean anything (BT-6713): the class is there, or
+it has pending entries. The removal of a class, and the edits made under a name it no longer has,
+are flushed after the class is gone. `Workspace flush:` and the `flush` op refuse any other name.
+""".
+-spec class_or_entries_exist(binary()) -> boolean().
+class_or_entries_exist(ClassBin) ->
+    IsClass =
+        case beamtalk_repl_errors:safe_to_existing_atom(ClassBin) of
+            {ok, Name} -> beamtalk_class_metadata:lookup_module(Name) =/= not_found;
+            {error, badarg} -> false
+        end,
+    IsClass orelse
+        lists:any(
+            fun(Entry) -> beamtalk_workspace_changelog:entry_class(Entry) =:= ClassBin end,
+            beamtalk_workspace_changelog:active_entries()
+        ).
 
 %%% ----------------------------------------------------------------------------
 %%% Beamtalk FFI surface (ADR 0082 Phase 1)
@@ -216,6 +235,15 @@ method_delta(#entry{kind = 'new-class'} = E) ->
     case beamtalk_workspace_changelog:read_source_body(E) of
         {ok, MemBody} -> {false, beamtalk_workspace_diff:unified(<<>>, MemBody)};
         _ -> {false, undefined}
+    end;
+method_delta(#entry{kind = Kind, after_rename = Seq} = E) when
+    (Kind =:= instance orelse Kind =:= class), Seq =/= undefined
+->
+    %% BT-6910: the file does not have the renamed method yet, so the edit is
+    %% compared with what it replaces: the method as the rename left it.
+    case beamtalk_workspace_changelog:edit_bodies(E) of
+        {ok, Prev, MemBody} -> body_delta(Prev, MemBody);
+        error -> {false, undefined}
     end;
 method_delta(#entry{kind = Kind, selector = Selector, source_file = File} = E) when
     (Kind =:= instance orelse Kind =:= class), is_binary(Selector), is_binary(File)

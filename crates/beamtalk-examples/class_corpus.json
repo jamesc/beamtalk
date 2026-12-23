@@ -5523,13 +5523,13 @@
       {
         "selector": "enableDebug:",
         "signature": "enableDebug: target",
-        "doc": "Enable debug logging for a subsystem, class, or actor instance.\n\nThe target's events of every level go to the log (a workspace's log file or\na program's stderr), whatever `logLevel` is. `logLevel` does not change,\nand nothing else is logged at a lower level.\n\n- A symbol from `debugTargets`: `#user` is every `Logger` send in Beamtalk\n  code, `#runtime` the whole runtime, `#dispatch` and the like a part of it.\n- A class (`Counter`): the `Logger` sends in its methods. The target is the\n  class name, so a reload of the class keeps it.\n- An actor (`myCounter`): the `Logger` sends in its process. The target goes\n  away with the process, so a restarted actor is not one.\n\nA target stays on until `disableDebug:` or `disableAllDebug`, also when the\nprocess or session that enabled it is gone. `activeDebugTargets` and\n`loggerInfo` show what is on.\n\n## Examples\n```beamtalk\nLogger enableDebug: #actor\nLogger enableDebug: Counter\nLogger enableDebug: myCounter\n```",
+        "doc": "Enable debug logging for a subsystem, class, or actor instance.\n\nThe target's events of every level go to the log (a workspace's log file or\na program's stderr), whatever `logLevel` is. `logLevel` does not change,\nand nothing else is logged at a lower level.\n\n- A symbol from `debugTargets`: `#user` is every `Logger` send in Beamtalk\n  code, `#runtime` the whole runtime, `#dispatch` and the like a part of it.\n- A class (`Counter`): the `Logger` sends in its methods. The target is the\n  class name, so a reload of the class keeps it. Raises `class_not_found`\n  when no class has the name.\n- An actor (`myCounter`): the `Logger` sends in its process. The target goes\n  away with the process, so a restarted actor is not one.\n\nA target stays on until `disableDebug:` or `disableAllDebug`, also when the\nprocess or session that enabled it is gone. `activeDebugTargets` and\n`loggerInfo` show what is on.\n\n## Examples\n```beamtalk\nLogger enableDebug: #actor\nLogger enableDebug: Counter\nLogger enableDebug: myCounter\n```",
         "class_side": true
       },
       {
         "selector": "disableDebug:",
         "signature": "disableDebug: target",
-        "doc": "Disable debug logging for a subsystem, class, or actor instance.\n\nAccepts symbols (#actor, #compiler, ...), class references (Counter),\nor actor instances (myCounter).\n\n## Examples\n```beamtalk\nLogger disableDebug: #actor\nLogger disableDebug: Counter\nLogger disableDebug: myCounter\n```",
+        "doc": "Disable debug logging for a subsystem, class, or actor instance.\n\nAccepts symbols (#actor, #compiler, ...), class references (Counter),\nor actor instances (myCounter). The class need not be there any more.\n\n## Examples\n```beamtalk\nLogger disableDebug: #actor\nLogger disableDebug: Counter\nLogger disableDebug: myCounter\n```",
         "class_side": true
       },
       {
@@ -8364,7 +8364,7 @@
       {
         "selector": "findClass:",
         "signature": "findClass: aClass",
-        "doc": "The nodes backed by the Beamtalk class `aClass` — every running instance of\nthat class in the supervision tree.\n\n## Examples\n```beamtalk\ntree findClass: Counter   // => List(SupervisionNode) for Counter actors\n```"
+        "doc": "The nodes backed by the Beamtalk class `aClass` — every running instance of\nthat class in the supervision tree. Raises `class_not_found` when no class\nhas the name of `aClass`.\n\n## Examples\n```beamtalk\ntree findClass: Counter   // => List(SupervisionNode) for Counter actors\n```"
       },
       {
         "selector": "asDictionaries",
@@ -10293,7 +10293,7 @@
       {
         "selector": "flush:",
         "signature": "flush: filter",
-        "doc": "Flush the pending Tier 1 ChangeLog entries matching `filter` (ADR 0082\nPhase 2).\n\n`filter` is one of:\n  - a Class — flush only entries targeting that class\n  - a Symbol (e.g. `#'new-class'`) — flush only entries of that kind\n  - a Dictionary `#{#file => \"path\"}` — flush only entries against that\n    source file\n\nA matching Tier 2 (`#'remove-class'`) entry is reported in `skipped`,\nnot applied — use `flush:confirmDestructive:` to also apply it within\nthis scope. Returns the same `FlushResult` shape as `flush`.\n\n## Examples\n```beamtalk\nWorkspace flush: Counter             // => _\nWorkspace flush: #'new-class'        // => _\nWorkspace flush: #{ #file => \"src/counter.bt\" }  // => _\n```",
+        "doc": "Flush the pending Tier 1 ChangeLog entries matching `filter` (ADR 0082\nPhase 2).\n\n`filter` is one of:\n  - a Class — flush only entries targeting that class. A removed or renamed\n    class can have pending entries too; a name with neither a class nor an\n    entry raises `class_not_found`\n  - a Symbol (e.g. `#'new-class'`) — flush only entries of that kind\n  - a Dictionary `#{#file => \"path\"}` — flush only entries against that\n    source file\n\nA matching Tier 2 (`#'remove-class'`) entry is reported in `skipped`,\nnot applied — use `flush:confirmDestructive:` to also apply it within\nthis scope. Returns the same `FlushResult` shape as `flush`.\n\n## Examples\n```beamtalk\nWorkspace flush: Counter             // => _\nWorkspace flush: #'new-class'        // => _\nWorkspace flush: #{ #file => \"src/counter.bt\" }  // => _\n```",
         "class_side": true
       },
       {

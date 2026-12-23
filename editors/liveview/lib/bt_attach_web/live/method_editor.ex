@@ -77,6 +77,7 @@ defmodule BtAttachWeb.Live.MethodEditor do
 
   use BtAttachWeb, :html
 
+  alias BtAttach.ClassDefinition
   alias BtAttach.Facade
   alias BtAttach.SessionRegistry
   alias BtAttachWeb.Live.FacadeError
@@ -85,6 +86,7 @@ defmodule BtAttachWeb.Live.MethodEditor do
   alias BtAttachWeb.Live.MethodEditor.Refresh
   alias BtAttachWeb.Live.MethodEditor.Signature
   alias BtAttachWeb.Live.MethodEditor.TabHeader
+  alias BtAttachWeb.Live.Warnings
   alias BtAttachWeb.WorkspaceLive
 
   # Moved out in BT-5112; kept here so every caller keeps its call site.
@@ -400,11 +402,9 @@ defmodule BtAttachWeb.Live.MethodEditor do
   # visible (ChangeLog coherence). A successful compile also clears the active
   # tab's dirty dot and re-bases it on the compiled source.
   defp method_saved(socket, tab_id, source, selector, saved_class, warnings) do
-    saved = "Saved #{selector} on #{saved_class}"
-
     socket
     |> assign(
-      save_result: if(warnings, do: saved <> " — " <> Enum.join(warnings, "; "), else: saved),
+      save_result: Warnings.append("Saved #{selector} on #{saved_class}", warnings),
       save_error: nil,
       flush_result: nil,
       flush_error: nil,
@@ -446,16 +446,18 @@ defmodule BtAttachWeb.Live.MethodEditor do
       source,
       fn socket, result ->
         case result do
-          {:ok, _term, _output, _warnings} ->
+          {:ok, answer, _output, warnings} ->
             socket
             |> assign(
-              save_result: "Compiled #{tab.class}",
+              save_result: answer |> compiled(tab.class) |> Warnings.append(warnings),
               save_error: nil,
               flush_result: nil,
               flush_error: nil,
               reload_warning: nil
             )
             |> compile_clean(tab.id, source, echo_to_come?(socket))
+            # What the editor shows is now all there is.
+            |> update_active_tab_by_id(tab.id, &Map.put(&1, :definition_note, nil))
             |> WorkspaceLive.assign_changes()
             # BT-2586/BT-2590: refresh the git panel when it is open AND
             # autoflush is on — only then did the save write through to disk.
@@ -478,6 +480,18 @@ defmodule BtAttachWeb.Live.MethodEditor do
       end
     )
   end
+
+  # A changed definition answers a sentence, which says what was kept and left out
+  # (BT-6973); a class that is new or replaced answers its name.
+  defp compiled(answer, class) when is_binary(answer) do
+    cond do
+      String.contains?(answer, " ") -> answer
+      answer != "" -> "Compiled #{answer}"
+      true -> "Compiled #{class}"
+    end
+  end
+
+  defp compiled(_answer, class), do: "Compiled #{class}"
 
   defp definition_not_saved(socket, error),
     do: assign(socket, save_result: nil, save_error: error, save_echo_pending: false)
@@ -704,16 +718,13 @@ defmodule BtAttachWeb.Live.MethodEditor do
   def doc_summary_label(%{kind: :def}), do: "Class comment"
   def doc_summary_label(_), do: "Documentation"
 
-  # The class' editable definition skeleton (`browse-class-definition` →
-  # `definition`, the synthesized `Super subclass: Name` header + state
-  # slots) paired with its doc-block comment, fetched in one browse op.
-  # Returns `{definition, comment, native_module, class_modifiers,
-  # is_protocol}` where `definition` is a binary (`""` for a file-less
-  # ClassBuilder class with no skeleton, so the editor body is always a
-  # string) and `comment` is the rendered doc text or `nil` (the same
-  # comment `Beamtalk help:` renders, so the browser and `help:` agree on a
-  # class' docs). `{"", nil, nil, nil, false}` if the browse fails — the tab
-  # then opens empty rather than erroring.
+  # What the editor shows of a class, from one `browse-class-definition`:
+  # `definition` (`""` when there is none, so the editor body is always a string),
+  # `comment` (the rendered class comment, the one `Beamtalk help:` shows, or
+  # `nil`), `note` (see `BtAttach.ClassDefinition.note/1`), `native_module`,
+  # `modifiers` and `is_protocol`. When the browse fails, the definition is empty
+  # rather than an error, and `modifiers` is `nil`, which `[]` (a plain class) is
+  # not, so the caller can keep the badges it has (BT-2605 review).
   @doc false
   def class_definition_info(socket, class) do
     case Facade.dispatch(:browse_class_definition, %{class: class}, RequestContext.build(socket)) do
@@ -724,19 +735,26 @@ defmodule BtAttachWeb.Live.MethodEditor do
             _ -> ""
           end
 
-        # BT-2639: `is_protocol` is a runtime-reflection boolean on the
-        # class-definition row (op 4) — NOT a header string-sniff — so the
-        # def-tab can reliably render the protocol action row.
-        {definition, doc_text(Map.get(result, "comment")), native_backing_module(result),
-         class_modifiers_from(result), Map.get(result, "is_protocol") == true}
+        %{
+          definition: definition,
+          comment: doc_text(Map.get(result, "comment")),
+          note: ClassDefinition.note(result),
+          native_module: native_backing_module(result),
+          modifiers: class_modifiers_from(result),
+          # BT-2639: from runtime reflection, NOT a header string-sniff, so the
+          # def-tab can reliably render the protocol action row.
+          is_protocol: Map.get(result, "is_protocol") == true
+        }
 
       _ ->
-        # Failure sentinel: `nil` modifiers (distinct from `[]`, a plain
-        # class with no modifiers) so a transient fetch failure can be told
-        # apart from a real empty result and the caller can keep the prior
-        # badges (BT-2605 review). `is_protocol` defaults to `false` on
-        # failure (no protocol action row).
-        {"", nil, nil, nil, false}
+        %{
+          definition: "",
+          comment: nil,
+          note: nil,
+          native_module: nil,
+          modifiers: nil,
+          is_protocol: false
+        }
     end
   end
 
@@ -990,28 +1008,27 @@ defmodule BtAttachWeb.Live.MethodEditor do
         # flag are left untouched, so an in-progress edit survives a tab
         # switch. The skeleton `definition` the browse also returns is
         # intentionally discarded here.
-        {_definition, comment, native_module, class_modifiers, is_protocol} =
-          class_definition_info(socket, class)
+        info = class_definition_info(socket, class)
 
         # Keep the prior backing module if the re-fetch fails transiently
-        # (workspace unreachable → `{"", nil, nil, nil, false}`): a `nil`
+        # (workspace unreachable, so it is `nil`): a `nil`
         # here would hide the "Erlang backend" badge + pane toggle on an
         # already-open tab while `@native_view` still holds the fetched
         # source. A successful re-fetch always wins (the class of a `def:`
         # tab does not change between activations, so a non-nil result is
         # the same module).
-        resolved_native = native_module || existing.native_module
+        resolved_native = info.native_module || existing.native_module
 
         refreshed = %{
           existing
-          | doc: comment,
-            is_protocol: is_protocol,
+          | doc: info.comment,
+            is_protocol: info.is_protocol,
             native_module: resolved_native,
             # BT-2605: refresh the reflected modifier badges off the same
             # fetch; a `nil` result is the transient-failure sentinel, so
             # keep the prior list rather than clearing the badges (BT-2605
             # review).
-            class_modifiers: class_modifiers || existing.class_modifiers,
+            class_modifiers: info.modifiers || existing.class_modifiers,
             class_native: is_binary(resolved_native) and resolved_native != ""
         }
 
@@ -1025,8 +1042,7 @@ defmodule BtAttachWeb.Live.MethodEditor do
         # body, the comment the read-only doc block. Without the skeleton
         # the editor opened empty — the doc block rendered but the class
         # definition itself was missing (BT-2558 only wired the comment).
-        {definition, comment, native_module, class_modifiers, is_protocol} =
-          class_definition_info(socket, class)
+        info = class_definition_info(socket, class)
 
         # BT-2642: snapshot the class's origin + package for the header
         # badge.
@@ -1040,12 +1056,13 @@ defmodule BtAttachWeb.Live.MethodEditor do
           selector: nil,
           # BT-2639: is this class a Protocol? Gates the protocol action
           # row (Required methods / Conforming classes) on the def tab.
-          is_protocol: is_protocol,
+          is_protocol: info.is_protocol,
           # BT-2642: package/origin badge for the editor header.
           source_origin: source_origin,
           package: package,
-          source: definition,
-          base: definition,
+          source: info.definition,
+          base: info.definition,
+          definition_note: info.note,
           dirty: false,
           disk_differs: false,
           runtime_only: false,
@@ -1053,18 +1070,18 @@ defmodule BtAttachWeb.Live.MethodEditor do
           disk_source: nil,
           # The class comment as the doc block; no per-method signature on
           # a class-definition tab.
-          doc: comment,
+          doc: info.comment,
           signature: nil,
           # BT-2578: the backing Erlang module (native: classes only), nil
           # otherwise — gates the "Erlang backend" badge + read-only
           # native pane.
-          native_module: native_module,
+          native_module: info.native_module,
           # BT-2605: reflected class modifiers (sealed/abstract) + native
           # flag for the header modifier badges. `class_native` is kept
           # distinct from `native_module` so the badge can also show on
           # method tabs of the class.
-          class_modifiers: class_modifiers,
-          class_native: is_binary(native_module) and native_module != "",
+          class_modifiers: info.modifiers,
+          class_native: is_binary(info.native_module) and info.native_module != "",
           new: false
         }
 
@@ -1153,8 +1170,7 @@ defmodule BtAttachWeb.Live.MethodEditor do
         # BT-2605: fetch the owning class once so the editor can badge the
         # class-level modifiers (sealed/abstract/native) alongside the
         # method.
-        {_def, _comment, class_native_module, class_modifiers, _is_protocol} =
-          class_definition_info(socket, class)
+        owner = class_definition_info(socket, class)
 
         # BT-2642: snapshot the owning class's origin + package from the
         # loaded tree rows so the editor header can badge the package for
@@ -1203,8 +1219,8 @@ defmodule BtAttachWeb.Live.MethodEditor do
           native_delegate: info.native_delegate,
           # BT-2605: class-level modifier badges for the header
           # (sealed/abstract/native), reflected off the owning class.
-          class_modifiers: class_modifiers,
-          class_native: is_binary(class_native_module) and class_native_module != "",
+          class_modifiers: owner.modifiers,
+          class_native: is_binary(owner.native_module) and owner.native_module != "",
           new: false
         }
 
@@ -1235,8 +1251,7 @@ defmodule BtAttachWeb.Live.MethodEditor do
   defp add_new_method_tab(socket, id, class, side) do
     # BT-2605: the class already exists, so fetch it to badge the
     # class-level modifiers (sealed/abstract/native) on the new-method tab.
-    {_def, _comment, native_module, class_modifiers, _is_protocol} =
-      class_definition_info(socket, class)
+    owner = class_definition_info(socket, class)
 
     # BT-2642: snapshot the class's origin + package for the header badge.
     {source_origin, package} = class_origin_package(socket, class)
@@ -1269,8 +1284,8 @@ defmodule BtAttachWeb.Live.MethodEditor do
       # BT-2605: class-level modifier badges (sealed/abstract/native) for
       # the header — class-level facts, so they show on method tabs of the
       # class too.
-      class_modifiers: class_modifiers,
-      class_native: is_binary(native_module) and native_module != "",
+      class_modifiers: owner.modifiers,
+      class_native: is_binary(owner.native_module) and owner.native_module != "",
       # The new-method marker: drives the selector input + breadcrumb
       # label, and keeps the tab id stable (no selector to key on yet).
       new: true

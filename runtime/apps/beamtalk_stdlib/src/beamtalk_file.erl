@@ -1102,16 +1102,16 @@ Resolve the owner `open:mode:` registers its handle against.
 
 One rule, whatever the boot context (REPL, `beamtalk run`, `beamtalk test`, a
 release) and whatever the dispatch path (a direct call in the caller's
-process, or a send through the File class gen_server):
+process, or a constructor in its class's constructor owner):
 
 1. `beamtalk_session_pid`, if set — the long-lived REPL/workspace session
    shell pid. It is `put/2` into each REPL eval worker's own process
    dictionary at spawn (`beamtalk_repl_shell:seed_session_context/3`) and
-   mirrored into a class gen_server for the duration of a class-method call
-   (`class_send_dispatch/3`, ADR 0081), so `get/1` answers correctly on either
+   mirrored into a constructor owner for the duration of a constructor
+   (`beamtalk_class_session:with_caller/3`, ADR 0081), so `get/1` answers correctly on either
    path. It outlives the per-statement eval worker, which is what lets a handle
    survive across REPL turns.
-2. Otherwise the caller. In a class process, and in a constructor owner (ADR 0167 §4), that is
+2. Otherwise the caller. In a constructor owner (ADR 0167 §4) that is
    `beamtalk_class_session:dispatch_caller_pid/0`, mirrored by
    `beamtalk_class_session:with_caller/3` from the `From` of the `handle_call`. With no
    mirror the key is unset, and `self()` *is* the caller: a direct call, and
