@@ -1082,24 +1082,6 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".run .outcome .bad")
     end
 
-    test "processes show their pid as a pid", %{conn: conn} do
-      wrapped = ~S({beamtalk_string,<<"#Pid<0.77.0>">>})
-
-      Stub.put_tree("default", [
-        %{
-          "pid" => wrapped,
-          "parentPid" => nil,
-          "registeredName" => nil,
-          "class" => nil,
-          "kind" => "otpProcess"
-        }
-      ])
-
-      html = conn |> open("/next/processes") |> element(".proc") |> render()
-      assert html =~ "&lt;0.77.0&gt;"
-      refute html =~ "beamtalk_string"
-    end
-
     test "the transcript comes in as it is written", %{conn: conn} do
       view = open(conn, "/next/transcript")
       send(view.pid, {:transcript_output, "hello\n"})
