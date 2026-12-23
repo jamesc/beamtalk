@@ -53,8 +53,13 @@
         {
           "name": "string.quoted.double.beamtalk",
           "begin": "\"",
-          "end": "\"",
+          "end": "\"(?!\")",
           "patterns": [
+            {
+              "comment": "A doubled quote is a quote in the text, not the end of the string.",
+              "name": "constant.character.escape.beamtalk",
+              "match": "\"\""
+            },
             {
               "name": "constant.character.escape.beamtalk",
               "match": "\\\\[nrtf0\\\\\"{}]"
@@ -91,15 +96,15 @@
       "patterns": [
         {
           "name": "constant.numeric.radix.beamtalk",
-          "match": "\\b\\d+r[0-9A-Fa-f]+\\b"
+          "match": "-?\\b\\d+r[0-9A-Za-z]+\\b"
         },
         {
           "name": "constant.numeric.float.beamtalk",
-          "match": "\\b\\d+\\.\\d+([eE][+-]?\\d+)?\\b"
+          "match": "-?\\b\\d+(?:\\.\\d+(?:[eE][+-]?\\d+)?|[eE][+-]?\\d+)\\b"
         },
         {
           "name": "constant.numeric.integer.beamtalk",
-          "match": "\\b\\d+\\b"
+          "match": "-?\\b\\d+\\b"
         }
       ]
     },
@@ -107,11 +112,15 @@
       "patterns": [
         {
           "name": "constant.other.symbol.quoted.beamtalk",
-          "match": "#'[^']*'"
+          "match": "#'(?:''|[^'])*'"
         },
         {
           "name": "constant.other.symbol.beamtalk",
           "match": "#[a-zA-Z_][a-zA-Z0-9_:]*"
+        },
+        {
+          "name": "constant.other.symbol.operator.beamtalk",
+          "match": "#[-+*/<>=~%&?,\\\\]+"
         }
       ]
     },
@@ -127,7 +136,7 @@
       "patterns": [
         {
           "name": "keyword.other.pragma.beamtalk",
-          "match": "@(primitive|intrinsic)\\b"
+          "match": "@(primitive|intrinsic|expect|unchecked)\\b"
         }
       ]
     },
@@ -286,7 +295,7 @@
       "patterns": [
         {
           "name": "entity.name.function.keyword-message.beamtalk",
-          "match": "\\b[a-zA-Z_][a-zA-Z0-9_]*:"
+          "match": "\\b[a-zA-Z_][a-zA-Z0-9_]*:(?![:=])"
         },
         {
           "name": "variable.other.beamtalk",

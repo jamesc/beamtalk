@@ -8,7 +8,8 @@
 // working unchanged.
 //
 // The grammar (`RULES`/`RESERVED`) is in `bt_tokenize.js`, which `/next` shares
-// for the code it shows (ADR 0169 Decision 7).
+// for the code it shows. A fixture generated from the compiler's lexer checks it
+// (ADR 0169 Decision 7).
 //
 // Beamtalk specifics vs classic Smalltalk:
 //   - comments are // line and /// doc (NOT double-quoted; there are no block
