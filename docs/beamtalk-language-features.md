@@ -10448,6 +10448,15 @@ s asList
 
 If you need immediate side effects, use the eager collection method (`List do:`) or call a terminal operation right away.
 
+### JSON of a Collection
+
+`Json generate:` writes a collection as the array of its elements, in the order of `asList`; a `Dictionary` becomes an object. The rule is a method, `Collection>>asJson`, so your own `Collection` subclass follows it, and overrides `asJson` where another form fits better (a sorted map would answer a Dictionary). All elements are written out: `(1 to: 1000000)` gives a million numbers, and a `Bag` repeats each element as often as it occurs; write `aBag counts` for the short form. A `Tuple` and a `Stream` have no JSON form and raise a `type_error`: a Stream may never end, so send it `asList` or `take:` first.
+
+```beamtalk
+Json generate: #[1, (Queue withAll: #(2, 3))]  // => "[1,[2,3]]"
+Json generate: (Stream from: 1)                // => ERROR: type_error
+```
+
 ### JsonMapping — Declarative JSON Field Mapping
 
 `JsonMapping` describes which fields of an object go on the wire, under which key, and through which optional converter block. `encode:` applies the mapping and answers a Dictionary. Unmapped fields are omitted.

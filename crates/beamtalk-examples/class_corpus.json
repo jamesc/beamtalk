@@ -904,6 +904,7 @@
     "superclass": "Collection",
     "doc": "Bag — Immutable multiset (unordered collection allowing duplicate elements).\n\nA Bag is a collection that allows multiple occurrences of the same element.\nIt is backed by a Dictionary mapping elements to occurrence counts.\nOperations that \"modify\" a bag return a new bag — the original is unchanged.\n\nDeliberately has no `first`/`last` — a Bag promises no ordering, so\neither name would misleadingly suggest one. Use `anyOne` to grab a\nsingle element (no ordering guarantee, may differ between calls), or\n`asList first` / `asList last` if you specifically want the order\n`asList` currently answers in.\n\n## Examples\n```beamtalk\nBag new class                           // => Bag\n(Bag new add: 1) occurrencesOf: 1      // => 1\n(Bag withAll: #(1, 1, 2)) size         // => 3\n```",
     "methods": [
+      "counts",
       "size",
       "occurrencesOf:",
       "includes:",
@@ -916,6 +917,11 @@
       "withAll:"
     ],
     "method_details": [
+      {
+        "selector": "counts",
+        "signature": "counts",
+        "doc": "How often each element occurs, as a Dictionary.\n\n## Examples\n```beamtalk\n(Bag withAll: #(\"a\", \"b\", \"a\")) counts                  // => #{\"a\" => 2, \"b\" => 1}\nJson generate: (Bag withAll: #(\"a\", \"a\")) counts        // => \"\\{\"\"a\"\":2}\"\n```"
+      },
       {
         "selector": "size",
         "signature": "size",
@@ -1364,6 +1370,7 @@
       "asString",
       "asStringUnchecked",
       "asStringLossy",
+      "asJson",
       "asBase64",
       "asBase64Url",
       "asBase64UrlUnpadded",
@@ -1454,6 +1461,11 @@
         "selector": "asStringLossy",
         "signature": "asStringLossy",
         "doc": "Decode these bytes as UTF-8, writing U+FFFD (the replacement character)\nfor each invalid sequence, so the answer is always a valid String.\n\nOne U+FFFD replaces one \"maximal subpart\" of an ill-formed sequence\n(the Unicode and WHATWG rule, as web browsers decode). Valid UTF-8 comes\nback unchanged. Use `asString` to reject bad input instead.\n\n## Examples\n```beamtalk\n(Binary fromBytes: #(104, 105)) asStringLossy           // => \"hi\"\n(Binary fromBytes: #(97, 255, 98)) asStringLossy size   // => 3\n```"
+      },
+      {
+        "selector": "asJson",
+        "signature": "asJson",
+        "doc": "The value itself: `Json generate:` writes a String, or a Binary that is valid UTF-8, as a\nstring."
       },
       {
         "selector": "asBase64",
@@ -2400,6 +2412,7 @@
       "asArray",
       "asSet",
       "asBag",
+      "asJson",
       "asString",
       "elements",
       "withAll:"
@@ -2554,6 +2567,11 @@
         "selector": "asBag",
         "signature": "asBag",
         "doc": "Convert to a `Bag`, counting occurrences.\n\n## Examples\n```beamtalk\n(#(1, 1, 2) asBag) occurrencesOf: 1   // => 2\n```"
+      },
+      {
+        "selector": "asJson",
+        "signature": "asJson",
+        "doc": "What `Json generate:` writes for this collection: the array of its elements, in\nthe order of `asList`.\n\nEvery element is written out, so a large `Interval`, or a `Bag` that counts one\nelement very often, gives a long array. Write `aBag counts`, or a Dictionary with\n`from` and `to`, where the short form is wanted. A `Dictionary` is written as an\nobject. A subclass overrides `asJson` to choose another form.\n\n## Examples\n```beamtalk\n(1 to: 3) asJson                               // => #(1, 2, 3)\nJson generate: #[1, #[2, 3]]                   // => \"[1,[2,3]]\"\nJson generate: (Bag withAll: #(\"a\", \"a\"))      // => \"[\"\"a\"\",\"\"a\"\"]\"\n```"
       },
       {
         "selector": "asString",
@@ -2970,6 +2988,7 @@
       "select:",
       "doWithKey:",
       "keysAndValuesDo:",
+      "asJson",
       "printString",
       "withAll:"
     ],
@@ -3068,6 +3087,11 @@
         "selector": "keysAndValuesDo:",
         "signature": "keysAndValuesDo: block",
         "doc": "Iterate over each key-value pair, evaluating `block` with key and value.\n\n## Examples\n```beamtalk\n#{#a => 1} keysAndValuesDo: [:k :v | Transcript show: k]\n```"
+      },
+      {
+        "selector": "asJson",
+        "signature": "asJson",
+        "doc": "The value itself: `Json generate:` writes a Dictionary as an object."
       },
       {
         "selector": "printString",
@@ -5087,7 +5111,7 @@
       {
         "selector": "generate:",
         "signature": "generate: value",
-        "doc": "Generate a JSON string from a Beamtalk value (class method).\n\nDictionaries become JSON objects, Lists, Arrays and Sets become arrays (a Set in no particular order),\nStrings become JSON strings, Integer/Float become numbers, true/false become JSON booleans,\nnil becomes null. Custom objects that implement `asJson` are converted via that hook (see the\nclass comment for the convention).\n\n## Examples\n```beamtalk\nJson generate: #(1, 2, 3)          // => \"[1,2,3]\"\nJson generate: nil                 // => \"null\"\nJson generate: 42                  // => \"42\"\n```",
+        "doc": "Generate a JSON string from a Beamtalk value (class method).\n\nDictionaries become JSON objects, other collections become arrays (a Set and a Bag in no\nparticular order), Strings become JSON strings, Integer/Float become numbers, true/false\nbecome JSON booleans, nil becomes null. Custom objects that implement `asJson` are converted\nvia that hook (see the class comment for the convention).\n\n## Examples\n```beamtalk\nJson generate: #(1, 2, 3)          // => \"[1,2,3]\"\nJson generate: nil                 // => \"null\"\nJson generate: 42                  // => \"42\"\n```",
         "class_side": true
       },
       {
@@ -9944,6 +9968,7 @@
       "unwrapOrElse:",
       "asString",
       "printString",
+      "asJson",
       "do:",
       "atRandom",
       "withAll:",
@@ -9994,6 +10019,11 @@
         "selector": "printString",
         "signature": "printString",
         "doc": "Return the human-readable representation of the tuple.\n\n## Examples\n```beamtalk\nresult printString   // => \"{#ok, 42}\"\n```"
+      },
+      {
+        "selector": "asJson",
+        "signature": "asJson",
+        "doc": "A Tuple has no JSON form, unlike other collections: raises a type error."
       },
       {
         "selector": "do:",

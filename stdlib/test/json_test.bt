@@ -191,3 +191,48 @@ TestCase subclass: JsonTest
     self
       assert: (Json generate: #{"a" => #[1, #[2], (Set withAll: #(3)), #(#[4])]})
       equals: "\{""a"":[1,[2],[3],[[4]]]}"
+
+  // ===== `Collection>>asJson` (BT-7021): a collection is the array of its elements =====
+  testCollectionsAreArrays =>
+    self
+      assert: (Json generate: (1 to: 3))
+      equals: "[1,2,3]"
+    self
+      assert: (Json generate: (3 to: 1))
+      equals: "[]"
+    self
+      assert: (Json generate: (Queue withAll: #(2, 1)))
+      equals: "[2,1]"
+    self
+      assert: (Json generate: Queue new)
+      equals: "[]"
+    self
+      assert: (Json generate: Bag new)
+      equals: "[]"
+    self
+      assert: (Json generate: #{"a" => #[(1 to: 2), (Bag withAll: #("x"))]})
+      equals: "\{""a"":[[1,2],[""x""]]}"
+
+  testBagKeepsItsRepeats =>
+    bag := Bag withAll: #("a", "b", "a")
+    self assert: (Json parse: (Json generate: bag)) unwrap equals: bag asList
+    self assert: (Bag withAll: bag asList) equals: bag
+    self assert: (Json parse: (Json generate: bag counts)) unwrap equals: #{"a" => 2, "b" => 1}
+
+  testAsJsonAgreesWithGenerate =>
+    #(#(1), #[1], #{"a" => 1}, "a", (1 to: 2), (Set withAll: #(1)))
+      do: [:each | self assert: (Json generate: each asJson) equals: (Json generate: each)]
+
+  testUserCollectionIsAnArray =>
+    self assert: (Json generate: (SelfDrivenCollection of: #(3, 1))) equals: "[3,1]"
+
+  testOwnAsJsonOfACollectionWins =>
+    self assert: (Json generate: JsonNamedCollection new) equals: "\{""items"":[1,2]}"
+    self assert: (Json generate: #[JsonNamedCollection new]) equals: "[\{""items"":[1,2]}]"
+
+  testTupleAndStreamHaveNoJson =>
+    self should: [Json generate: {1, 2}] raise: #type_error
+    self should: [Json generate: #[{1, 2}]] raise: #type_error
+    self should: [{1, 2} asJson] raise: #type_error
+    // It may never end, so it is not walked.
+    self should: [Json generate: (Stream from: 1)] raise: #type_error

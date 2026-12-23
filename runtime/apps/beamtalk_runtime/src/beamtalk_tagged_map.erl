@@ -26,7 +26,7 @@ See also: beamtalk_primitive For dispatch based on tagged map classification.
 See also: beamtalk_object For Object base class reflection using tagged maps.
 """.
 
--include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 %% Tag key constant
 -export([class_key/0]).
@@ -189,7 +189,7 @@ state map can carry (BT-4459).
 A `Set` has no fields: how it keeps its elements is private to `beamtalk_set`.
 """.
 -spec user_field_keys(map()) -> [atom()].
-user_field_keys(#{?BT_CLASS_TAG_KEY := 'Set'}) ->
+user_field_keys(#{?BT_CLASS_TAG_KEY := Class}) when ?HAS_PRIVATE_FORM(Class) ->
     [];
 user_field_keys(State) when is_map(State) ->
     Internals = internal_fields(),

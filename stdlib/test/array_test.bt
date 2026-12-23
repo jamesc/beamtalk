@@ -224,3 +224,7 @@ TestCase subclass: ArrayTest
     self deny: (empty includes: 1)
     self should: [empty first] raise: #empty_collection
     self should: [empty at: 1] raise: #empty_collection
+
+  testHasNoFields =>
+    // How it keeps its elements is not a field.
+    self assert: #[1, 2] fieldNames equals: #()
