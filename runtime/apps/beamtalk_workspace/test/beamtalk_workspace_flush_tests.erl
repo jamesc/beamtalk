@@ -75,6 +75,9 @@ flush_test_() ->
         fun flush_kinds_non_symbol_element_is_error/1,
         fun filter_by_binary_class_name/1,
         fun append_into_empty_file/1,
+        fun splice_that_would_break_the_file_is_conflict/1,
+        fun new_class_that_does_not_parse_is_conflict/1,
+        fun splice_into_a_broken_file_is_written/1,
         fun mixed_span_and_appended_method_in_one_file/1,
         fun missing_source_body_is_hard_error/1,
         fun missing_prev_source_body_is_hard_error/1,
@@ -216,7 +219,7 @@ reload_case_setup() ->
     {WorkspaceId, Tmp, OldHome} = beamtalk_test_fs:changelog_workspace(),
     ProjDir = filename:join(Tmp, "proj"),
     ok = filelib:ensure_path(filename:join(ProjDir, "src")),
-    {ok, ClogPid} = beamtalk_workspace_changelog:start_link(#{workspace_id => WorkspaceId}),
+    {ok, ClogPid} = start_changelog(WorkspaceId),
     {ok, MetaPid} = beamtalk_workspace_meta:start_link(#{
         workspace_id => WorkspaceId,
         project_path => list_to_binary(ProjDir),
@@ -350,9 +353,15 @@ rename_class_sequential_rename_after_flush_succeeds(#{proj_dir := ProjDir}) ->
         )
     ].
 
+%% A flush asks the compiler where a new method goes, and whether the text it is
+%% about to write parses.
+start_changelog(WorkspaceId) ->
+    beamtalk_test_boot:compiler(),
+    beamtalk_workspace_changelog:start_link(#{workspace_id => WorkspaceId}).
+
 setup() ->
     {WorkspaceId, TmpHome, OldHome} = beamtalk_test_fs:changelog_workspace(),
-    {ok, Pid} = beamtalk_workspace_changelog:start_link(#{workspace_id => WorkspaceId}),
+    {ok, Pid} = start_changelog(WorkspaceId),
     ProjDir = filename:join(TmpHome, "proj"),
     ok = filelib:ensure_path(filename:join(ProjDir, "src")),
     #{
@@ -383,7 +392,7 @@ empty_log_returns_empty_summary(_Ctx) ->
 
 single_method_splice_writes_atomically(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    Original = <<"Object subclass: Counter\n  value => 0\nend\n">>,
+    Original = <<"Object subclass: Counter\n  value => 0\n">>,
     ok = file:write_file(File, Original),
     %% Span covers `value => 0\n` — find it dynamically.
     {Start, End, OldBody} = locate(Original, <<"value => 0\n">>),
@@ -395,7 +404,7 @@ single_method_splice_writes_atomically(#{proj_dir := ProjDir}) ->
     ),
     {ok, Summary} = beamtalk_workspace_flush:flush(),
     {ok, Final} = file:read_file(File),
-    Expected = <<"Object subclass: Counter\n  value => 42\nend\n">>,
+    Expected = <<"Object subclass: Counter\n  value => 42\n">>,
     [
         ?_assertEqual(1, maps:get(flushed, Summary)),
         ?_assertEqual([list_to_binary(File)], maps:get(files, Summary)),
@@ -420,7 +429,6 @@ doc_commented_method_flush_preserves_indent_and_doc(#{proj_dir := ProjDir}) ->
         "\n"
         "  /// The next thing.\n"
         "  next => 2\n"
-        "end\n"
     >>,
     ok = file:write_file(File, Original),
     %% The span covers the verbatim doc-inclusive, indented slice.
@@ -444,7 +452,6 @@ doc_commented_method_flush_preserves_indent_and_doc(#{proj_dir := ProjDir}) ->
         "\n"
         "  /// The next thing.\n"
         "  next => 2\n"
-        "end\n"
     >>,
     [
         ?_assertEqual(Expected, Final),
@@ -465,7 +472,6 @@ verbatim_splice_replaces_span_exactly_test() ->
         "Actor subclass: Counter\n"
         "  /// doc\n"
         "  decrement => self.v - 1\n"
-        "end\n"
     >>,
     Slice = <<"  /// doc\n  decrement => self.v - 1\n">>,
     Start = byte_size(<<"Actor subclass: Counter\n">>),
@@ -476,14 +482,13 @@ verbatim_splice_replaces_span_exactly_test() ->
             "Actor subclass: Counter\n"
             "  /// doc\n"
             "  decrement => self.v - 2\n"
-            "end\n"
         >>,
         beamtalk_workspace_flush:splice(Body, {Start, End}, DiskShaped)
     ).
 
 shadowed_entry_is_marked_flushed(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    Original = <<"Object subclass: Counter\n  value => 0\nend\n">>,
+    Original = <<"Object subclass: Counter\n  value => 0\n">>,
     ok = file:write_file(File, Original),
     {Start, End, OldBody} = locate(Original, <<"value => 0\n">>),
     %% Two appends to the same (Counter, value): first 42, then 99.
@@ -516,7 +521,7 @@ shadowed_entry_is_marked_flushed(#{proj_dir := ProjDir}) ->
     [
         %% Only one *applied* entry counts (the survivor); the shadow drops out.
         ?_assertEqual(1, maps:get(flushed, Summary)),
-        ?_assertEqual(<<"Object subclass: Counter\n  value => 99\nend\n">>, Final),
+        ?_assertEqual(<<"Object subclass: Counter\n  value => 99\n">>, Final),
         ?_assertEqual([], Active),
         %% Both entries are recorded flushed on disk.
         ?_assertEqual(
@@ -531,7 +536,6 @@ multi_method_splice_in_one_file(#{proj_dir := ProjDir}) ->
         "Object subclass: Counter\n"
         "  value => 0\n"
         "  step => 1\n"
-        "end\n"
     >>,
     ok = file:write_file(File, Original),
     {S0, E0, B0} = locate(Original, <<"value => 0\n">>),
@@ -552,7 +556,6 @@ multi_method_splice_in_one_file(#{proj_dir := ProjDir}) ->
         "Object subclass: Counter\n"
         "  value => 42\n"
         "  step => 7\n"
-        "end\n"
     >>,
     [
         ?_assertEqual(2, maps:get(flushed, Summary)),
@@ -563,8 +566,8 @@ multi_method_splice_in_one_file(#{proj_dir := ProjDir}) ->
 multiple_files_each_flushed(#{proj_dir := ProjDir}) ->
     File1 = filename:join([ProjDir, "src", "counter.bt"]),
     File2 = filename:join([ProjDir, "src", "widget.bt"]),
-    Source1 = <<"Object subclass: Counter\n  value => 0\nend\n">>,
-    Source2 = <<"Object subclass: Widget\n  render => nil\nend\n">>,
+    Source1 = <<"Object subclass: Counter\n  value => 0\n">>,
+    Source2 = <<"Object subclass: Widget\n  render => nil\n">>,
     ok = file:write_file(File1, Source1),
     ok = file:write_file(File2, Source2),
     {Start1, End1, Old1} = locate(Source1, <<"value => 0\n">>),
@@ -584,7 +587,7 @@ multiple_files_each_flushed(#{proj_dir := ProjDir}) ->
         method_input(
             <<"Widget">>,
             <<"render">>,
-            <<"render => 'x'\n">>,
+            <<"render => 42\n">>,
             Old2,
             list_to_binary(File2),
             Start2,
@@ -600,13 +603,13 @@ multiple_files_each_flushed(#{proj_dir := ProjDir}) ->
         ?_assertEqual(2, length(Files)),
         ?_assert(lists:member(list_to_binary(File1), Files)),
         ?_assert(lists:member(list_to_binary(File2), Files)),
-        ?_assertEqual(<<"Object subclass: Counter\n  value => 1\nend\n">>, Final1),
-        ?_assertEqual(<<"Object subclass: Widget\n  render => 'x'\nend\n">>, Final2)
+        ?_assertEqual(<<"Object subclass: Counter\n  value => 1\n">>, Final1),
+        ?_assertEqual(<<"Object subclass: Widget\n  render => 42\n">>, Final2)
     ].
 
 new_class_writes_file(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "greeter.bt"]),
-    NewSource = <<"Object subclass: Greeter\n  hi => 'hello'\nend\n">>,
+    NewSource = <<"Object subclass: Greeter\n  hi => 7\n">>,
     {ok, _} = beamtalk_workspace_changelog:append(
         new_class_input(
             <<"Greeter">>, NewSource, list_to_binary(File)
@@ -622,8 +625,8 @@ new_class_writes_file(#{proj_dir := ProjDir}) ->
 
 new_class_target_exists_is_conflict(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "greeter.bt"]),
-    ok = file:write_file(File, <<"Object subclass: Greeter\n  // external\nend\n">>),
-    NewSource = <<"Object subclass: Greeter\n  hi => 'hello'\nend\n">>,
+    ok = file:write_file(File, <<"Object subclass: Greeter\n  // external\n">>),
+    NewSource = <<"Object subclass: Greeter\n  hi => 7\n">>,
     {ok, Seq} = beamtalk_workspace_changelog:append(
         new_class_input(
             <<"Greeter">>, NewSource, list_to_binary(File)
@@ -638,13 +641,13 @@ new_class_target_exists_is_conflict(#{proj_dir := ProjDir}) ->
         ?_assert(lists:member(Seq, maps:get(seqs, hd(Conflicts)))),
         %% Disk unchanged.
         ?_assertEqual(
-            {ok, <<"Object subclass: Greeter\n  // external\nend\n">>}, file:read_file(File)
+            {ok, <<"Object subclass: Greeter\n  // external\n">>}, file:read_file(File)
         )
     ].
 
 external_edit_is_conflict(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    Original = <<"Object subclass: Counter\n  value => 0\nend\n">>,
+    Original = <<"Object subclass: Counter\n  value => 0\n">>,
     ok = file:write_file(File, Original),
     {Start, End, OldBody} = locate(Original, <<"value => 0\n">>),
     {ok, _} = beamtalk_workspace_changelog:append(
@@ -660,7 +663,7 @@ external_edit_is_conflict(#{proj_dir := ProjDir}) ->
     ),
     %% Simulate an external edit: someone changed the bytes inside the span
     %% out from under us.
-    Edited = <<"Object subclass: Counter\n  value => 9\nend\n">>,
+    Edited = <<"Object subclass: Counter\n  value => 9\n">>,
     ok = file:write_file(File, Edited),
     {ok, Summary} = beamtalk_workspace_flush:flush(),
     Conflicts = maps:get(conflicts, Summary),
@@ -681,8 +684,8 @@ external_edit_is_conflict(#{proj_dir := ProjDir}) ->
 conflict_leaves_no_tmp_files(#{proj_dir := ProjDir}) ->
     File1 = filename:join([ProjDir, "src", "counter.bt"]),
     File2 = filename:join([ProjDir, "src", "widget.bt"]),
-    Original1 = <<"Object subclass: Counter\n  value => 0\nend\n">>,
-    Original2 = <<"Object subclass: Widget\n  render => nil\nend\n">>,
+    Original1 = <<"Object subclass: Counter\n  value => 0\n">>,
+    Original2 = <<"Object subclass: Widget\n  render => nil\n">>,
     ok = file:write_file(File1, Original1),
     ok = file:write_file(File2, Original2),
     {S1, E1, B1} = locate(Original1, <<"value => 0\n">>),
@@ -702,7 +705,7 @@ conflict_leaves_no_tmp_files(#{proj_dir := ProjDir}) ->
         method_input(
             <<"Widget">>,
             <<"render">>,
-            <<"render => 'x'\n">>,
+            <<"render => 42\n">>,
             B2,
             list_to_binary(File2),
             S2,
@@ -710,7 +713,7 @@ conflict_leaves_no_tmp_files(#{proj_dir := ProjDir}) ->
         )
     ),
     %% Edit File2 externally so its splice fails Phase A.
-    ok = file:write_file(File2, <<"Object subclass: Widget\n  render => '!'\nend\n">>),
+    ok = file:write_file(File2, <<"Object subclass: Widget\n  render => '!'\n">>),
     {ok, _Summary} = beamtalk_workspace_flush:flush(),
     [
         ?_assertEqual(false, has_staging_file(File1)),
@@ -721,7 +724,7 @@ conflict_leaves_no_tmp_files(#{proj_dir := ProjDir}) ->
 
 conflict_does_not_mark_entries_flushed(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    Original = <<"Object subclass: Counter\n  value => 0\nend\n">>,
+    Original = <<"Object subclass: Counter\n  value => 0\n">>,
     ok = file:write_file(File, Original),
     {Start, End, OldBody} = locate(Original, <<"value => 0\n">>),
     {ok, _Seq} = beamtalk_workspace_changelog:append(
@@ -736,7 +739,7 @@ conflict_does_not_mark_entries_flushed(#{proj_dir := ProjDir}) ->
         )
     ),
     %% External edit so flush conflicts.
-    ok = file:write_file(File, <<"Object subclass: Counter\n  value => 9\nend\n">>),
+    ok = file:write_file(File, <<"Object subclass: Counter\n  value => 9\n">>),
     {ok, _Summary} = beamtalk_workspace_flush:flush(),
     Active = beamtalk_workspace_changelog:active_entries(),
     [
@@ -745,7 +748,7 @@ conflict_does_not_mark_entries_flushed(#{proj_dir := ProjDir}) ->
 
 mark_flushed_excludes_from_active(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    Original = <<"Object subclass: Counter\n  value => 0\nend\n">>,
+    Original = <<"Object subclass: Counter\n  value => 0\n">>,
     ok = file:write_file(File, Original),
     {Start, End, OldBody} = locate(Original, <<"value => 0\n">>),
     {ok, _} = beamtalk_workspace_changelog:append(
@@ -773,8 +776,8 @@ mark_flushed_excludes_from_active(#{proj_dir := ProjDir}) ->
 filter_by_class(#{proj_dir := ProjDir}) ->
     File1 = filename:join([ProjDir, "src", "counter.bt"]),
     File2 = filename:join([ProjDir, "src", "widget.bt"]),
-    Original1 = <<"Object subclass: Counter\n  value => 0\nend\n">>,
-    Original2 = <<"Object subclass: Widget\n  render => nil\nend\n">>,
+    Original1 = <<"Object subclass: Counter\n  value => 0\n">>,
+    Original2 = <<"Object subclass: Widget\n  render => nil\n">>,
     ok = file:write_file(File1, Original1),
     ok = file:write_file(File2, Original2),
     {S1, E1, B1} = locate(Original1, <<"value => 0\n">>),
@@ -786,7 +789,7 @@ filter_by_class(#{proj_dir := ProjDir}) ->
     ),
     {ok, _} = beamtalk_workspace_changelog:append(
         method_input(
-            <<"Widget">>, <<"render">>, <<"render => 'x'\n">>, B2, list_to_binary(File2), S2, E2
+            <<"Widget">>, <<"render">>, <<"render => 42\n">>, B2, list_to_binary(File2), S2, E2
         )
     ),
     {ok, Summary} = beamtalk_workspace_flush:flush('Counter'),
@@ -794,7 +797,7 @@ filter_by_class(#{proj_dir := ProjDir}) ->
         ?_assertEqual(1, maps:get(flushed, Summary)),
         %% Counter is flushed; Widget remains pending.
         ?_assertEqual(
-            {ok, <<"Object subclass: Counter\n  value => 1\nend\n">>}, file:read_file(File1)
+            {ok, <<"Object subclass: Counter\n  value => 1\n">>}, file:read_file(File1)
         ),
         ?_assertEqual({ok, Original2}, file:read_file(File2))
     ].
@@ -802,8 +805,8 @@ filter_by_class(#{proj_dir := ProjDir}) ->
 filter_by_file(#{proj_dir := ProjDir}) ->
     File1 = filename:join([ProjDir, "src", "counter.bt"]),
     File2 = filename:join([ProjDir, "src", "widget.bt"]),
-    Original1 = <<"Object subclass: Counter\n  value => 0\nend\n">>,
-    Original2 = <<"Object subclass: Widget\n  render => nil\nend\n">>,
+    Original1 = <<"Object subclass: Counter\n  value => 0\n">>,
+    Original2 = <<"Object subclass: Widget\n  render => nil\n">>,
     ok = file:write_file(File1, Original1),
     ok = file:write_file(File2, Original2),
     {S1, E1, B1} = locate(Original1, <<"value => 0\n">>),
@@ -815,7 +818,7 @@ filter_by_file(#{proj_dir := ProjDir}) ->
     ),
     {ok, _} = beamtalk_workspace_changelog:append(
         method_input(
-            <<"Widget">>, <<"render">>, <<"render => 'x'\n">>, B2, list_to_binary(File2), S2, E2
+            <<"Widget">>, <<"render">>, <<"render => 42\n">>, B2, list_to_binary(File2), S2, E2
         )
     ),
     {ok, Summary} = beamtalk_workspace_flush:flush(#{file => list_to_binary(File2)}),
@@ -823,14 +826,14 @@ filter_by_file(#{proj_dir := ProjDir}) ->
         ?_assertEqual(1, maps:get(flushed, Summary)),
         ?_assertEqual({ok, Original1}, file:read_file(File1)),
         ?_assertEqual(
-            {ok, <<"Object subclass: Widget\n  render => 'x'\nend\n">>}, file:read_file(File2)
+            {ok, <<"Object subclass: Widget\n  render => 42\n">>}, file:read_file(File2)
         )
     ].
 
 filter_by_new_class_selector(#{proj_dir := ProjDir}) ->
     File1 = filename:join([ProjDir, "src", "counter.bt"]),
     File2 = filename:join([ProjDir, "src", "greeter.bt"]),
-    Original1 = <<"Object subclass: Counter\n  value => 0\nend\n">>,
+    Original1 = <<"Object subclass: Counter\n  value => 0\n">>,
     ok = file:write_file(File1, Original1),
     {Start, End, OldBody} = locate(Original1, <<"value => 0\n">>),
     {ok, _} = beamtalk_workspace_changelog:append(
@@ -844,7 +847,7 @@ filter_by_new_class_selector(#{proj_dir := ProjDir}) ->
             End
         )
     ),
-    NewSource = <<"Object subclass: Greeter\n  hi => 'hi'\nend\n">>,
+    NewSource = <<"Object subclass: Greeter\n  hi => 7\n">>,
     {ok, _} = beamtalk_workspace_changelog:append(
         new_class_input(
             <<"Greeter">>, NewSource, list_to_binary(File2)
@@ -868,7 +871,7 @@ filter_by_new_class_selector(#{proj_dir := ProjDir}) ->
 %% on. Mirrors the equivalent fix in beamtalk_repl_loader_newclass:validate_target_path/1.
 new_class_then_remove_cancels_out(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "ghost.bt"]),
-    Source = <<"Object subclass: Ghost\n  hi => 'hi'\nend\n">>,
+    Source = <<"Object subclass: Ghost\n  hi => 7\n">>,
     ok = beamtalk_repl_loader_changelog_entries:emit_new_class_entry(
         <<"Ghost">>, Source, list_to_binary(File)
     ),
@@ -894,7 +897,7 @@ new_class_target_is_directory_is_conflict(#{proj_dir := ProjDir}) ->
     %% file:read_file_info/1 returns {ok, FileInfo} so we catch it up front.
     ok = filelib:ensure_path(File),
     ?assertEqual(true, filelib:is_dir(File)),
-    NewSource = <<"Object subclass: Greeter\n  hi => 'hello'\nend\n">>,
+    NewSource = <<"Object subclass: Greeter\n  hi => 7\n">>,
     {ok, Seq} = beamtalk_workspace_changelog:append(
         new_class_input(<<"Greeter">>, NewSource, list_to_binary(File))
     ),
@@ -917,7 +920,7 @@ new_class_target_is_directory_is_conflict(#{proj_dir := ProjDir}) ->
 %% external_edit on its own writes.
 mark_flushed_failure_is_reported(#{proj_dir := ProjDir, pid := Pid}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    Original = <<"Object subclass: Counter\n  value => 0\nend\n">>,
+    Original = <<"Object subclass: Counter\n  value => 0\n">>,
     ok = file:write_file(File, Original),
     {Start, End, OldBody} = locate(Original, <<"value => 0\n">>),
     {ok, _} = beamtalk_workspace_changelog:append(
@@ -979,7 +982,7 @@ mark_flushed_failure_is_reported(#{proj_dir := ProjDir, pid := Pid}) ->
 filter_shadowed_keeps_only_renamed_survivors() ->
     %% Set up via the real changelog so the entries have the right shape.
     {WorkspaceId, TmpHome, OldHome} = beamtalk_test_fs:changelog_workspace(),
-    {ok, Pid} = beamtalk_workspace_changelog:start_link(#{workspace_id => WorkspaceId}),
+    {ok, Pid} = start_changelog(WorkspaceId),
     try
         %% Two entries for (Counter, value): the survivor (newer) and a shadow.
         %% One unrelated entry for (Widget, render) that never gets renamed.
@@ -1036,7 +1039,7 @@ filter_shadowed_keeps_only_renamed_survivors() ->
 
 filter_shadowed_drops_unrenamed_survivors() ->
     {WorkspaceId, TmpHome, OldHome} = beamtalk_test_fs:changelog_workspace(),
-    {ok, Pid} = beamtalk_workspace_changelog:start_link(#{workspace_id => WorkspaceId}),
+    {ok, Pid} = start_changelog(WorkspaceId),
     try
         File2 = <<"/proj/src/widget.bt">>,
         {ok, _} = beamtalk_workspace_changelog:append(
@@ -1081,7 +1084,7 @@ flush_kinds_by_entry_kind(#{proj_dir := ProjDir}) ->
     %% `flushKinds: #{#instance}` must write only the method patch.
     InstanceFile = filename:join([ProjDir, "src", "counter.bt"]),
     NewClassFile = filename:join([ProjDir, "src", "greeter.bt"]),
-    Original = <<"Object subclass: Counter\n  value => 0\nend\n">>,
+    Original = <<"Object subclass: Counter\n  value => 0\n">>,
     ok = file:write_file(InstanceFile, Original),
     {S, E, Old} = locate(Original, <<"value => 0\n">>),
     {ok, _} = beamtalk_workspace_changelog:append(
@@ -1095,7 +1098,7 @@ flush_kinds_by_entry_kind(#{proj_dir := ProjDir}) ->
             E
         )
     ),
-    NewSource = <<"Object subclass: Greeter\n  hi => 'hi'\nend\n">>,
+    NewSource = <<"Object subclass: Greeter\n  hi => 7\n">>,
     {ok, _} = beamtalk_workspace_changelog:append(
         new_class_input(<<"Greeter">>, NewSource, list_to_binary(NewClassFile))
     ),
@@ -1105,7 +1108,7 @@ flush_kinds_by_entry_kind(#{proj_dir := ProjDir}) ->
         %% The new-class file is NOT written because its kind is `'new-class'`.
         ?_assertEqual(false, filelib:is_regular(NewClassFile)),
         ?_assertEqual(
-            {ok, <<"Object subclass: Counter\n  value => 1\nend\n">>},
+            {ok, <<"Object subclass: Counter\n  value => 1\n">>},
             file:read_file(InstanceFile)
         ),
         %% The new-class entry remains pending after a partial flush.
@@ -1117,8 +1120,8 @@ flush_kinds_by_author_kind(#{proj_dir := ProjDir}) ->
     %% agent-authored. `flushKinds: #{#agent}` must write only the agent entry.
     HumanFile = filename:join([ProjDir, "src", "counter.bt"]),
     AgentFile = filename:join([ProjDir, "src", "widget.bt"]),
-    Original1 = <<"Object subclass: Counter\n  value => 0\nend\n">>,
-    Original2 = <<"Object subclass: Widget\n  render => nil\nend\n">>,
+    Original1 = <<"Object subclass: Counter\n  value => 0\n">>,
+    Original2 = <<"Object subclass: Widget\n  render => nil\n">>,
     ok = file:write_file(HumanFile, Original1),
     ok = file:write_file(AgentFile, Original2),
     {S1, E1, B1} = locate(Original1, <<"value => 0\n">>),
@@ -1137,7 +1140,7 @@ flush_kinds_by_author_kind(#{proj_dir := ProjDir}) ->
     AgentEntry = (method_input(
         <<"Widget">>,
         <<"render">>,
-        <<"render => 'x'\n">>,
+        <<"render => 42\n">>,
         B2,
         list_to_binary(AgentFile),
         S2,
@@ -1151,7 +1154,7 @@ flush_kinds_by_author_kind(#{proj_dir := ProjDir}) ->
         ?_assertEqual(1, maps:get(flushed, Summary)),
         ?_assertEqual({ok, Original1}, file:read_file(HumanFile)),
         ?_assertEqual(
-            {ok, <<"Object subclass: Widget\n  render => 'x'\nend\n">>},
+            {ok, <<"Object subclass: Widget\n  render => 42\n">>},
             file:read_file(AgentFile)
         )
     ].
@@ -1162,7 +1165,7 @@ flush_kinds_combined_dimensions_intersect(#{proj_dir := ProjDir}) ->
     AgentInstanceFile = filename:join([ProjDir, "src", "counter.bt"]),
     HumanNewClassFile = filename:join([ProjDir, "src", "widget.bt"]),
     AgentNewClassFile = filename:join([ProjDir, "src", "greeter.bt"]),
-    Original = <<"Object subclass: Counter\n  value => 0\nend\n">>,
+    Original = <<"Object subclass: Counter\n  value => 0\n">>,
     ok = file:write_file(AgentInstanceFile, Original),
     {S, E, Old} = locate(Original, <<"value => 0\n">>),
     %% (1) Agent + instance — fails the new-class dimension.
@@ -1179,7 +1182,7 @@ flush_kinds_combined_dimensions_intersect(#{proj_dir := ProjDir}) ->
     },
     {ok, _} = beamtalk_workspace_changelog:append(AgentInstance),
     %% (2) Human + new-class — fails the author-kind dimension.
-    HumanNewSrc = <<"Object subclass: Widget\n  render => nil\nend\n">>,
+    HumanNewSrc = <<"Object subclass: Widget\n  render => nil\n">>,
     HumanNewClass = (new_class_input(
         <<"Widget">>, HumanNewSrc, list_to_binary(HumanNewClassFile)
     ))#{
@@ -1187,7 +1190,7 @@ flush_kinds_combined_dimensions_intersect(#{proj_dir := ProjDir}) ->
     },
     {ok, _} = beamtalk_workspace_changelog:append(HumanNewClass),
     %% (3) Agent + new-class — passes both dimensions.
-    AgentNewSrc = <<"Object subclass: Greeter\n  hi => 'hi'\nend\n">>,
+    AgentNewSrc = <<"Object subclass: Greeter\n  hi => 7\n">>,
     AgentNewClass = (new_class_input(
         <<"Greeter">>, AgentNewSrc, list_to_binary(AgentNewClassFile)
     ))#{
@@ -1225,7 +1228,7 @@ flush_kinds_unknown_kind_is_rejected(_Ctx) ->
 selector_not_found_appends_method(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
     %% File already ends in a single trailing newline.
-    Original = <<"Object subclass: Counter\n  value => 0\nend\n">>,
+    Original = <<"Object subclass: Counter\n  value => 0\n">>,
     ok = file:write_file(File, Original),
     %% No span, no prev_source ⇒ append path.
     {ok, _} = beamtalk_workspace_changelog:append(
@@ -1240,15 +1243,14 @@ selector_not_found_appends_method(#{proj_dir := ProjDir}) ->
         ?_assertEqual([], maps:get(conflicts, Summary)),
         %% Trailing newlines collapse to one, then a blank line, then the body.
         ?_assertEqual(
-            <<"Object subclass: Counter\n  value => 0\nend\n\nstep => 1\n">>, Final
+            <<"Object subclass: Counter\n  value => 0\n\nstep => 1\n">>, Final
         )
     ].
 
-%% Same append path, but the on-disk file has NO trailing newline — exercises
-%% the strip/ensure-trailing-newline branches differently.
+%% The file has NO trailing newline: the class's last line gets one.
 selector_not_found_appends_to_file_without_trailing_newline(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    Original = <<"Object subclass: Counter\n  value => 0\nend">>,
+    Original = <<"Object subclass: Counter\n  value => 0">>,
     ok = file:write_file(File, Original),
     %% New body also has no trailing newline ⇒ ensure_trailing_newline adds one.
     {ok, _} = beamtalk_workspace_changelog:append(
@@ -1260,7 +1262,7 @@ selector_not_found_appends_to_file_without_trailing_newline(#{proj_dir := ProjDi
     {ok, Final} = file:read_file(File),
     [
         ?_assertEqual(
-            <<"Object subclass: Counter\n  value => 0\nend\n\nstep => 1\n">>, Final
+            <<"Object subclass: Counter\n  value => 0\n\nstep => 1\n">>, Final
         )
     ].
 
@@ -1294,8 +1296,8 @@ source_file_unreadable_is_conflict(#{proj_dir := ProjDir}) ->
 filter_by_class_object(#{proj_dir := ProjDir}) ->
     File1 = filename:join([ProjDir, "src", "counter.bt"]),
     File2 = filename:join([ProjDir, "src", "widget.bt"]),
-    Original1 = <<"Object subclass: Counter\n  value => 0\nend\n">>,
-    Original2 = <<"Object subclass: Widget\n  render => nil\nend\n">>,
+    Original1 = <<"Object subclass: Counter\n  value => 0\n">>,
+    Original2 = <<"Object subclass: Widget\n  render => nil\n">>,
     ok = file:write_file(File1, Original1),
     ok = file:write_file(File2, Original2),
     {S1, E1, B1} = locate(Original1, <<"value => 0\n">>),
@@ -1307,7 +1309,7 @@ filter_by_class_object(#{proj_dir := ProjDir}) ->
     ),
     {ok, _} = beamtalk_workspace_changelog:append(
         method_input(
-            <<"Widget">>, <<"render">>, <<"render => 'x'\n">>, B2, list_to_binary(File2), S2, E2
+            <<"Widget">>, <<"render">>, <<"render => 42\n">>, B2, list_to_binary(File2), S2, E2
         )
     ),
     ClassObj = beamtalk_class_object:new('Counter', self()),
@@ -1315,7 +1317,7 @@ filter_by_class_object(#{proj_dir := ProjDir}) ->
     [
         ?_assertEqual(1, maps:get(flushed, Summary)),
         ?_assertEqual(
-            {ok, <<"Object subclass: Counter\n  value => 1\nend\n">>}, file:read_file(File1)
+            {ok, <<"Object subclass: Counter\n  value => 1\n">>}, file:read_file(File1)
         ),
         ?_assertEqual({ok, Original2}, file:read_file(File2))
     ].
@@ -1334,8 +1336,8 @@ filter_by_class_object_non_class_is_error(_Ctx) ->
 filter_by_selector_symbol(#{proj_dir := ProjDir}) ->
     File1 = filename:join([ProjDir, "src", "counter.bt"]),
     File2 = filename:join([ProjDir, "src", "widget.bt"]),
-    Original1 = <<"Object subclass: Counter\n  value => 0\nend\n">>,
-    Original2 = <<"Object subclass: Widget\n  render => nil\nend\n">>,
+    Original1 = <<"Object subclass: Counter\n  value => 0\n">>,
+    Original2 = <<"Object subclass: Widget\n  render => nil\n">>,
     ok = file:write_file(File1, Original1),
     ok = file:write_file(File2, Original2),
     {S1, E1, B1} = locate(Original1, <<"value => 0\n">>),
@@ -1347,7 +1349,7 @@ filter_by_selector_symbol(#{proj_dir := ProjDir}) ->
     ),
     {ok, _} = beamtalk_workspace_changelog:append(
         method_input(
-            <<"Widget">>, <<"render">>, <<"render => 'x'\n">>, B2, list_to_binary(File2), S2, E2
+            <<"Widget">>, <<"render">>, <<"render => 42\n">>, B2, list_to_binary(File2), S2, E2
         )
     ),
     %% `render` is a lowercase atom ⇒ treated as a selector filter.
@@ -1356,14 +1358,14 @@ filter_by_selector_symbol(#{proj_dir := ProjDir}) ->
         ?_assertEqual(1, maps:get(flushed, Summary)),
         ?_assertEqual({ok, Original1}, file:read_file(File1)),
         ?_assertEqual(
-            {ok, <<"Object subclass: Widget\n  render => 'x'\nend\n">>}, file:read_file(File2)
+            {ok, <<"Object subclass: Widget\n  render => 42\n">>}, file:read_file(File2)
         )
     ].
 
 %% classify_kind(class) -> entry: exercise the `#class` entry-kind branch.
 flush_kinds_by_class_entry_kind(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    Original = <<"Object subclass: Counter\n  value => 0\nend\n">>,
+    Original = <<"Object subclass: Counter\n  value => 0\n">>,
     ok = file:write_file(File, Original),
     {S, E, Old} = locate(Original, <<"value => 0\n">>),
     %% A class-side method patch (kind => class).
@@ -1377,7 +1379,7 @@ flush_kinds_by_class_entry_kind(#{proj_dir := ProjDir}) ->
     [
         ?_assertEqual(1, maps:get(flushed, Summary)),
         ?_assertEqual(
-            {ok, <<"Object subclass: Counter\n  value => 1\nend\n">>}, file:read_file(File)
+            {ok, <<"Object subclass: Counter\n  value => 1\n">>}, file:read_file(File)
         )
     ].
 
@@ -1421,7 +1423,7 @@ flush_kinds_by_class_def_entry_kind(#{proj_dir := ProjDir}) ->
 %% classify_kind(human) -> author: exercise the `#human` author-kind branch.
 flush_kinds_by_human_author_kind(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    Original = <<"Object subclass: Counter\n  value => 0\nend\n">>,
+    Original = <<"Object subclass: Counter\n  value => 0\n">>,
     ok = file:write_file(File, Original),
     {S, E, Old} = locate(Original, <<"value => 0\n">>),
     %% method_input defaults author_kind => human.
@@ -1434,14 +1436,14 @@ flush_kinds_by_human_author_kind(#{proj_dir := ProjDir}) ->
     [
         ?_assertEqual(1, maps:get(flushed, Summary)),
         ?_assertEqual(
-            {ok, <<"Object subclass: Counter\n  value => 1\nend\n">>}, file:read_file(File)
+            {ok, <<"Object subclass: Counter\n  value => 1\n">>}, file:read_file(File)
         )
     ].
 
 %% Dictionary filter where the file value is a *list* (string), not a binary.
 filter_dict_with_list_file(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    Original = <<"Object subclass: Counter\n  value => 0\nend\n">>,
+    Original = <<"Object subclass: Counter\n  value => 0\n">>,
     ok = file:write_file(File, Original),
     {S, E, Old} = locate(Original, <<"value => 0\n">>),
     {ok, _} = beamtalk_workspace_changelog:append(
@@ -1454,7 +1456,7 @@ filter_dict_with_list_file(#{proj_dir := ProjDir}) ->
     [
         ?_assertEqual(1, maps:get(flushed, Summary)),
         ?_assertEqual(
-            {ok, <<"Object subclass: Counter\n  value => 1\nend\n">>}, file:read_file(File)
+            {ok, <<"Object subclass: Counter\n  value => 1\n">>}, file:read_file(File)
         )
     ].
 
@@ -1499,8 +1501,8 @@ flush_kinds_non_symbol_element_is_error(_Ctx) ->
 filter_by_binary_class_name(#{proj_dir := ProjDir}) ->
     File1 = filename:join([ProjDir, "src", "counter.bt"]),
     File2 = filename:join([ProjDir, "src", "widget.bt"]),
-    Original1 = <<"Object subclass: Counter\n  value => 0\nend\n">>,
-    Original2 = <<"Object subclass: Widget\n  render => nil\nend\n">>,
+    Original1 = <<"Object subclass: Counter\n  value => 0\n">>,
+    Original2 = <<"Object subclass: Widget\n  render => nil\n">>,
     ok = file:write_file(File1, Original1),
     ok = file:write_file(File2, Original2),
     {S1, E1, B1} = locate(Original1, <<"value => 0\n">>),
@@ -1512,7 +1514,7 @@ filter_by_binary_class_name(#{proj_dir := ProjDir}) ->
     ),
     {ok, _} = beamtalk_workspace_changelog:append(
         method_input(
-            <<"Widget">>, <<"render">>, <<"render => 'x'\n">>, B2, list_to_binary(File2), S2, E2
+            <<"Widget">>, <<"render">>, <<"render => 42\n">>, B2, list_to_binary(File2), S2, E2
         )
     ),
     %% Pass the class name as a binary directly.
@@ -1520,34 +1522,99 @@ filter_by_binary_class_name(#{proj_dir := ProjDir}) ->
     [
         ?_assertEqual(1, maps:get(flushed, Summary)),
         ?_assertEqual(
-            {ok, <<"Object subclass: Counter\n  value => 1\nend\n">>}, file:read_file(File1)
+            {ok, <<"Object subclass: Counter\n  value => 1\n">>}, file:read_file(File1)
         ),
         ?_assertEqual({ok, Original2}, file:read_file(File2))
     ].
 
-%% Appending a method to an empty (zero-byte) file exercises the empty-binary
-%% branches of strip_trailing_newlines/1 and ensure_trailing_newline/1.
+%% The class is no longer in its file (here the file is empty): there is no place
+%% for the method, and nothing is written.
 append_into_empty_file(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "empty.bt"]),
     ok = file:write_file(File, <<>>),
-    {ok, _} = beamtalk_workspace_changelog:append(
+    {ok, Seq} = beamtalk_workspace_changelog:append(
         append_method_input(
             <<"Empty">>, <<"go">>, <<"go => 1\n">>, list_to_binary(File)
         )
     ),
-    {ok, _Summary} = beamtalk_workspace_flush:flush(),
-    {ok, Final} = file:read_file(File),
+    {ok, Summary} = beamtalk_workspace_flush:flush(),
     [
-        %% Empty body trimmed to <<>>, then "\n\n" separator, then the appended body.
-        ?_assertEqual(<<"\n\ngo => 1\n">>, Final)
+        ?_assertMatch(
+            [#{reason := <<"external_edit">>, seqs := [Seq]}], maps:get(conflicts, Summary)
+        ),
+        ?_assertEqual({ok, <<>>}, file:read_file(File)),
+        ?_assertNot(entry_flushed(Seq))
+    ].
+
+%% BT-6940: whatever an entry holds, a flush does not turn a file that compiles into
+%% one that does not. The entry stays pending and the file keeps its bytes.
+splice_that_would_break_the_file_is_conflict(#{proj_dir := ProjDir}) ->
+    File = filename:join([ProjDir, "src", "counter.bt"]),
+    Original = <<"Object subclass: Counter\n  value => 0\n">>,
+    ok = file:write_file(File, Original),
+    {S, E, Old} = locate(Original, <<"value => 0\n">>),
+    {ok, Seq} = beamtalk_workspace_changelog:append(
+        method_input(
+            <<"Counter">>, <<"value">>, <<"value => (\n">>, Old, list_to_binary(File), S, E
+        )
+    ),
+    {ok, Summary} = beamtalk_workspace_flush:flush(),
+    [
+        ?_assertEqual(0, maps:get(flushed, Summary)),
+        ?_assertMatch(
+            [#{reason := <<"result_does_not_parse">>, seqs := [Seq]}],
+            maps:get(conflicts, Summary)
+        ),
+        ?_assertEqual({ok, Original}, file:read_file(File)),
+        ?_assertNot(entry_flushed(Seq)),
+        ?_assertNot(has_staging_file(File))
+    ].
+
+%% The same for a new class: no file is made.
+new_class_that_does_not_parse_is_conflict(#{proj_dir := ProjDir}) ->
+    File = filename:join([ProjDir, "src", "greeter.bt"]),
+    {ok, Seq} = beamtalk_workspace_changelog:append(
+        new_class_input(
+            <<"Greeter">>, <<"Object subclass: Greeter\n  hi => (\n">>, list_to_binary(File)
+        )
+    ),
+    {ok, Summary} = beamtalk_workspace_flush:flush(),
+    [
+        ?_assertMatch(
+            [#{reason := <<"result_does_not_parse">>, seqs := [Seq]}],
+            maps:get(conflicts, Summary)
+        ),
+        ?_assertEqual({error, enoent}, file:read_file(File)),
+        ?_assertNot(entry_flushed(Seq))
+    ].
+
+%% A file that did not parse before the flush is not the edit's fault; the edit is
+%% still written.
+splice_into_a_broken_file_is_written(#{proj_dir := ProjDir}) ->
+    File = filename:join([ProjDir, "src", "counter.bt"]),
+    Original = <<"Object subclass: Counter\n  value => 0\n\n  other => (\n">>,
+    ok = file:write_file(File, Original),
+    {S, E, Old} = locate(Original, <<"value => 0\n">>),
+    {ok, _} = beamtalk_workspace_changelog:append(
+        method_input(
+            <<"Counter">>, <<"value">>, <<"value => 1\n">>, Old, list_to_binary(File), S, E
+        )
+    ),
+    {ok, Summary} = beamtalk_workspace_flush:flush(),
+    [
+        ?_assertEqual([], maps:get(conflicts, Summary)),
+        ?_assertEqual(
+            {ok, <<"Object subclass: Counter\n  value => 1\n\n  other => (\n">>},
+            file:read_file(File)
+        )
     ].
 
 %% One file with both a span-based splice entry AND a span=undefined appended
-%% method entry. apply_splices sorts the two, exercising span_start/1 for the
-%% undefined case (returns -1) so it sorts before the real span.
+%% method entry. Both positions are offsets in the file as it was; the later one is
+%% applied first.
 mixed_span_and_appended_method_in_one_file(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    Original = <<"Object subclass: Counter\n  value => 0\nend\n">>,
+    Original = <<"Object subclass: Counter\n  value => 0\n">>,
     ok = file:write_file(File, Original),
     {S, E, Old} = locate(Original, <<"value => 0\n">>),
     %% Splice entry (has a span).
@@ -1567,20 +1634,20 @@ mixed_span_and_appended_method_in_one_file(#{proj_dir := ProjDir}) ->
     [
         ?_assertEqual(2, maps:get(flushed, Summary)),
         ?_assertEqual([], maps:get(conflicts, Summary)),
-        %% The span splice replaced `value => 0`, and the appended method lands
-        %% after a blank-line separator at the end.
+        %% The span splice replaced `value => 0`, and the new method follows the
+        %% class's last one after a blank line.
         ?_assertEqual(
-            <<"Object subclass: Counter\n  value => 9\nend\n\nstep => 1\n">>, Final
+            <<"Object subclass: Counter\n  value => 9\n\nstep => 1\n">>, Final
         )
     ].
 
 %% When the recorded patch body in sources/ is unreadable (deleted out from
 %% under us), flush surfaces a hard {error, #beamtalk_error{}} via
-%% source_body_error/2 + wrap_io_error/2. Exercise the append (span=undefined)
+%% source_body_error/2. Exercise the append (span=undefined)
 %% path so read_source_body is the first read that fails.
 missing_source_body_is_hard_error(#{workspace_id := WsId, proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    ok = file:write_file(File, <<"Object subclass: Counter\nend\n">>),
+    ok = file:write_file(File, <<"Object subclass: Counter\n">>),
     {ok, Seq} = beamtalk_workspace_changelog:append(
         append_method_input(
             <<"Counter">>, <<"step">>, <<"step => 1\n">>, list_to_binary(File)
@@ -1599,7 +1666,7 @@ missing_source_body_is_hard_error(#{workspace_id := WsId, proj_dir := ProjDir}) 
 %% surfaces a hard {error, #beamtalk_error{}} via prev_source_error/2.
 missing_prev_source_body_is_hard_error(#{workspace_id := WsId, proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    Original = <<"Object subclass: Counter\n  value => 0\nend\n">>,
+    Original = <<"Object subclass: Counter\n  value => 0\n">>,
     ok = file:write_file(File, Original),
     {Start, End, OldBody} = locate(Original, <<"value => 0\n">>),
     {ok, Seq} = beamtalk_workspace_changelog:append(
@@ -1644,7 +1711,7 @@ missing_prev_source_body_is_hard_error(#{workspace_id := WsId, proj_dir := ProjD
 %% survivor reached disk.
 flush_does_not_resurrect_removed_method_with_stale_patch(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    Original = <<"Object subclass: Counter\n  foo => 1\nend\n">>,
+    Original = <<"Object subclass: Counter\n  foo => 1\n">>,
     ok = file:write_file(File, Original),
     {Start, End, OldBody} = locate(Original, <<"foo => 1\n">>),
     %% P1: `Counter compile: #foo source: "^ 2"` (durable, flushable) — never
@@ -1667,9 +1734,8 @@ flush_does_not_resurrect_removed_method_with_stale_patch(#{proj_dir := ProjDir})
         %% The span is excised — P1's stale body was never spliced back in,
         %% and R1's removal is now actually applied (Tier 1, no gate). The
         %% splice is a mechanical byte excision (no reformatting): the
-        %% method's leading two-space indent is left behind, directly
-        %% followed by the class-closing `end`.
-        ?_assertEqual(<<"Object subclass: Counter\n  end\n">>, Final),
+        %% method's leading two-space indent is left behind.
+        ?_assertEqual(<<"Object subclass: Counter\n  ">>, Final),
         ?_assertEqual(nomatch, binary:match(Final, <<"foo => 2">>)),
         ?_assertEqual(nomatch, binary:match(Final, <<"foo => 1">>)),
         ?_assertEqual(1, maps:get(flushed, Summary)),
@@ -1689,7 +1755,7 @@ flush_does_not_resurrect_removed_method_with_stale_patch(#{proj_dir := ProjDir})
 %% method text is gone, but the rest of the file is untouched.
 remove_method_flushes_under_ordinary_flush_with_no_gate(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    Original = <<"Object subclass: Counter\n  foo => 1\n  bar => 2\nend\n">>,
+    Original = <<"Object subclass: Counter\n  foo => 1\n  bar => 2\n">>,
     ok = file:write_file(File, Original),
     {Start, End, OldBody} = locate(Original, <<"foo => 1\n">>),
     {ok, Seq} = beamtalk_workspace_changelog:append(
@@ -1713,7 +1779,7 @@ remove_method_flushes_under_ordinary_flush_with_no_gate(#{proj_dir := ProjDir}) 
 %% are left untouched.
 remove_class_flush_without_confirm_is_skipped_destructive(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    Original = <<"Object subclass: Counter\n  foo => 1\nend\n">>,
+    Original = <<"Object subclass: Counter\n  foo => 1\n">>,
     ok = file:write_file(File, Original),
     {ok, Seq} = beamtalk_workspace_changelog:append(
         remove_class_input(<<"Counter">>, Original, list_to_binary(File))
@@ -1735,7 +1801,7 @@ remove_class_flush_without_confirm_is_skipped_destructive(#{proj_dir := ProjDir}
 %% the entry is marked flushed.
 remove_class_flush_including_destructive_deletes_file(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    Original = <<"Object subclass: Counter\n  foo => 1\nend\n">>,
+    Original = <<"Object subclass: Counter\n  foo => 1\n">>,
     ok = file:write_file(File, Original),
     {ok, Seq} = beamtalk_workspace_changelog:append(
         remove_class_input(<<"Counter">>, Original, list_to_binary(File))
@@ -1755,7 +1821,7 @@ remove_class_flush_including_destructive_deletes_file(#{proj_dir := ProjDir}) ->
 %% `flush: aClass confirmDestructive: true` applies Tier 2 scoped to that class.
 remove_class_flush_two_confirm_true_deletes_file(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    Original = <<"Object subclass: Counter\n  foo => 1\nend\n">>,
+    Original = <<"Object subclass: Counter\n  foo => 1\n">>,
     ok = file:write_file(File, Original),
     {ok, _Seq} = beamtalk_workspace_changelog:append(
         remove_class_input(<<"Counter">>, Original, list_to_binary(File))
@@ -1770,7 +1836,7 @@ remove_class_flush_two_confirm_true_deletes_file(#{proj_dir := ProjDir}) ->
 %% — the Tier 2 entry is still withheld and reported skipped.
 remove_class_flush_two_confirm_false_is_skipped(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    Original = <<"Object subclass: Counter\n  foo => 1\nend\n">>,
+    Original = <<"Object subclass: Counter\n  foo => 1\n">>,
     ok = file:write_file(File, Original),
     {ok, _Seq} = beamtalk_workspace_changelog:append(
         remove_class_input(<<"Counter">>, Original, list_to_binary(File))
@@ -1788,7 +1854,7 @@ remove_class_flush_two_confirm_false_is_skipped(#{proj_dir := ProjDir}) ->
 %% silently match zero entries and report `flushed: 0` with nothing skipped).
 filter_by_remove_class_selector(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    Original = <<"Object subclass: Counter\n  foo => 1\nend\n">>,
+    Original = <<"Object subclass: Counter\n  foo => 1\n">>,
     ok = file:write_file(File, Original),
     {ok, _Seq} = beamtalk_workspace_changelog:append(
         remove_class_input(<<"Counter">>, Original, list_to_binary(File))
@@ -1806,7 +1872,7 @@ filter_by_remove_class_selector(#{proj_dir := ProjDir}) ->
 %% match that would only work by the atom-name coincidence, never in practice.
 filter_by_remove_method_selector(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    Original = <<"Object subclass: Counter\n  foo => 1\nend\n">>,
+    Original = <<"Object subclass: Counter\n  foo => 1\n">>,
     ok = file:write_file(File, Original),
     {Start, End, OldBody} = locate(Original, <<"foo => 1\n">>),
     {ok, Seq} = beamtalk_workspace_changelog:append(
@@ -1830,7 +1896,7 @@ filter_by_remove_method_selector(#{proj_dir := ProjDir}) ->
 filter_by_rename_class_selector(#{proj_dir := ProjDir}) ->
     OldPath = filename:join([ProjDir, "src", "counter.bt"]),
     NewPath = filename:join([ProjDir, "src", "accumulator.bt"]),
-    OldSource = <<"Object subclass: Counter\nend\n">>,
+    OldSource = <<"Object subclass: Counter\n">>,
     ok = file:write_file(OldPath, OldSource),
     {DeclStart, DeclEnd, _} = locate(OldSource, <<"Counter">>),
     DeclSite = rename_site(
@@ -1859,7 +1925,7 @@ filter_by_rename_class_selector(#{proj_dir := ProjDir}) ->
 %% match that would only work by atom-name coincidence.
 filter_by_rename_method_selector(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    Source = <<"Object subclass: Counter\n  increment => self.value := self.value + 1\nend\n">>,
+    Source = <<"Object subclass: Counter\n  increment => self.value := self.value + 1\n">>,
     ok = file:write_file(File, Source),
     {DefStart, DefEnd, _} = locate(Source, <<"increment">>),
     DefSite = rename_site(
@@ -1883,7 +1949,7 @@ filter_by_rename_method_selector(#{proj_dir := ProjDir}) ->
 %% not implied by selecting the kind.
 flush_kinds_remove_class_requires_confirm(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    Original = <<"Object subclass: Counter\n  foo => 1\nend\n">>,
+    Original = <<"Object subclass: Counter\n  foo => 1\n">>,
     ok = file:write_file(File, Original),
     {ok, _Seq} = beamtalk_workspace_changelog:append(
         remove_class_input(<<"Counter">>, Original, list_to_binary(File))
@@ -1898,7 +1964,7 @@ flush_kinds_remove_class_requires_confirm(#{proj_dir := ProjDir}) ->
 %% `flushKinds: #{#'remove-class'} confirmDestructive: true` applies it.
 flush_kinds_remove_class_with_confirm_deletes_file(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    Original = <<"Object subclass: Counter\n  foo => 1\nend\n">>,
+    Original = <<"Object subclass: Counter\n  foo => 1\n">>,
     ok = file:write_file(File, Original),
     {ok, _Seq} = beamtalk_workspace_changelog:append(
         remove_class_input(<<"Counter">>, Original, list_to_binary(File))
@@ -1917,7 +1983,7 @@ flush_kinds_remove_class_with_confirm_deletes_file(#{proj_dir := ProjDir}) ->
 flush_kinds_rename_class_requires_confirm(#{proj_dir := ProjDir}) ->
     OldPath = filename:join([ProjDir, "src", "counter.bt"]),
     NewPath = filename:join([ProjDir, "src", "accumulator.bt"]),
-    OldSource = <<"Object subclass: Counter\nend\n">>,
+    OldSource = <<"Object subclass: Counter\n">>,
     ok = file:write_file(OldPath, OldSource),
     {DeclStart, DeclEnd, _} = locate(OldSource, <<"Counter">>),
     DeclSite = rename_site(
@@ -1946,7 +2012,7 @@ flush_kinds_rename_class_requires_confirm(#{proj_dir := ProjDir}) ->
 flush_kinds_rename_class_with_confirm_moves_file(#{proj_dir := ProjDir}) ->
     OldPath = filename:join([ProjDir, "src", "counter.bt"]),
     NewPath = filename:join([ProjDir, "src", "accumulator.bt"]),
-    OldSource = <<"Object subclass: Counter\nend\n">>,
+    OldSource = <<"Object subclass: Counter\n">>,
     ok = file:write_file(OldPath, OldSource),
     {DeclStart, DeclEnd, _} = locate(OldSource, <<"Counter">>),
     DeclSite = rename_site(
@@ -1967,7 +2033,7 @@ flush_kinds_rename_class_with_confirm_moves_file(#{proj_dir := ProjDir}) ->
         ?_assertEqual(1, maps:get(flushed, Summary)),
         ?_assertEqual([], maps:get(skipped, Summary)),
         ?_assertEqual(false, filelib:is_regular(OldPath)),
-        ?_assertEqual(<<"Object subclass: Accumulator\nend\n">>, NewBody),
+        ?_assertEqual(<<"Object subclass: Accumulator\n">>, NewBody),
         ?_assert(entry_flushed(Seq))
     ].
 
@@ -1975,7 +2041,7 @@ flush_kinds_rename_class_with_confirm_moves_file(#{proj_dir := ProjDir}) ->
 %% rename entry pending, mirroring `flush_kinds_rename_class_requires_confirm/1`.
 flush_kinds_rename_method_requires_confirm(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    Source = <<"Object subclass: Counter\n  increment => self.value := self.value + 1\nend\n">>,
+    Source = <<"Object subclass: Counter\n  increment => self.value := self.value + 1\n">>,
     ok = file:write_file(File, Source),
     {DefStart, DefEnd, _} = locate(Source, <<"increment">>),
     DefSite = rename_site(
@@ -1997,7 +2063,7 @@ flush_kinds_rename_method_requires_confirm(#{proj_dir := ProjDir}) ->
 %% scoped correctly to the rename-method entry — rewriting the definition site.
 flush_kinds_rename_method_with_confirm_rewrites(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    Source = <<"Object subclass: Counter\n  increment => self.value := self.value + 1\nend\n">>,
+    Source = <<"Object subclass: Counter\n  increment => self.value := self.value + 1\n">>,
     ok = file:write_file(File, Source),
     {DefStart, DefEnd, _} = locate(Source, <<"increment">>),
     DefSite = rename_site(
@@ -2014,7 +2080,7 @@ flush_kinds_rename_method_with_confirm_rewrites(#{proj_dir := ProjDir}) ->
         ?_assertEqual(1, maps:get(flushed, Summary)),
         ?_assertEqual([], maps:get(skipped, Summary)),
         ?_assertEqual(
-            <<"Object subclass: Counter\n  incrementBy => self.value := self.value + 1\nend\n">>,
+            <<"Object subclass: Counter\n  incrementBy => self.value := self.value + 1\n">>,
             Final
         ),
         ?_assert(entry_flushed(Seq))
@@ -2026,7 +2092,7 @@ flush_kinds_rename_method_with_confirm_rewrites(#{proj_dir := ProjDir}) ->
 %% without any further disk I/O.
 remove_class_already_gone_is_soft_success(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    Original = <<"Object subclass: Counter\n  foo => 1\nend\n">>,
+    Original = <<"Object subclass: Counter\n  foo => 1\n">>,
     ok = file:write_file(File, Original),
     {ok, Seq} = beamtalk_workspace_changelog:append(
         remove_class_input(<<"Counter">>, Original, list_to_binary(File))
@@ -2100,7 +2166,7 @@ flush_shadow_key_agrees_with_changelog(#{proj_dir := ProjDir}) ->
 %% about to be deleted. Both entries stay pending.
 remove_class_mixed_with_patch_is_conflict(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    Original = <<"Object subclass: Counter\n  foo => 1\nend\n">>,
+    Original = <<"Object subclass: Counter\n  foo => 1\n">>,
     ok = file:write_file(File, Original),
     {Start, End, OldBody} = locate(Original, <<"foo => 1\n">>),
     {ok, PatchSeq} = beamtalk_workspace_changelog:append(
@@ -2130,8 +2196,8 @@ remove_class_mixed_with_patch_is_conflict(#{proj_dir := ProjDir}) ->
 remove_class_abort_restores_staged_file_on_other_file_conflict(#{proj_dir := ProjDir}) ->
     File1 = filename:join([ProjDir, "src", "counter.bt"]),
     File2 = filename:join([ProjDir, "src", "widget.bt"]),
-    Original1 = <<"Object subclass: Counter\n  foo => 1\nend\n">>,
-    Original2 = <<"Object subclass: Widget\n  render => nil\nend\n">>,
+    Original1 = <<"Object subclass: Counter\n  foo => 1\n">>,
+    Original2 = <<"Object subclass: Widget\n  render => nil\n">>,
     ok = file:write_file(File1, Original1),
     ok = file:write_file(File2, Original2),
     {ok, RemoveSeq} = beamtalk_workspace_changelog:append(
@@ -2140,11 +2206,11 @@ remove_class_abort_restores_staged_file_on_other_file_conflict(#{proj_dir := Pro
     {S2, E2, B2} = locate(Original2, <<"render => nil\n">>),
     {ok, PatchSeq} = beamtalk_workspace_changelog:append(
         method_input(
-            <<"Widget">>, <<"render">>, <<"render => 'x'\n">>, B2, list_to_binary(File2), S2, E2
+            <<"Widget">>, <<"render">>, <<"render => 42\n">>, B2, list_to_binary(File2), S2, E2
         )
     ),
     %% External edit on File2 so its Phase A conflicts.
-    ok = file:write_file(File2, <<"Object subclass: Widget\n  render => '!'\nend\n">>),
+    ok = file:write_file(File2, <<"Object subclass: Widget\n  render => '!'\n">>),
     {ok, Summary} = beamtalk_workspace_flush:flush_including_destructive(),
     Conflicts = maps:get(conflicts, Summary),
     [
@@ -2166,7 +2232,7 @@ remove_class_abort_restores_staged_file_on_other_file_conflict(#{proj_dir := Pro
 %% missing original path as an external deletion.
 remove_class_staged_delete_crash_recovery(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    Original = <<"Object subclass: Counter\n  foo => 1\nend\n">>,
+    Original = <<"Object subclass: Counter\n  foo => 1\n">>,
     ok = file:write_file(File, Original),
     {ok, Seq} = beamtalk_workspace_changelog:append(
         remove_class_input(<<"Counter">>, Original, list_to_binary(File))
@@ -2199,7 +2265,7 @@ remove_class_staged_delete_crash_recovery(#{proj_dir := ProjDir}) ->
 rename_class_flush_without_confirm_is_skipped_destructive(#{proj_dir := ProjDir}) ->
     OldPath = filename:join([ProjDir, "src", "counter.bt"]),
     NewPath = filename:join([ProjDir, "src", "accumulator.bt"]),
-    OldSource = <<"Object subclass: Counter\nend\n">>,
+    OldSource = <<"Object subclass: Counter\n">>,
     ok = file:write_file(OldPath, OldSource),
     {DeclStart, DeclEnd, _} = locate(OldSource, <<"Counter">>),
     DeclSite = rename_site(
@@ -2238,8 +2304,8 @@ rename_class_moves_file_rewrites_declaration_and_reference(#{proj_dir := ProjDir
     OldPath = filename:join([ProjDir, "src", "counter.bt"]),
     NewPath = filename:join([ProjDir, "src", "accumulator.bt"]),
     RefPath = filename:join([ProjDir, "src", "widget.bt"]),
-    OldSource = <<"Object subclass: Counter\n  value => 0\nend\n">>,
-    RefSource = <<"Object subclass: Widget\n  makeCounter => Counter new\nend\n">>,
+    OldSource = <<"Object subclass: Counter\n  value => 0\n">>,
+    RefSource = <<"Object subclass: Widget\n  makeCounter => Counter new\n">>,
     ok = file:write_file(OldPath, OldSource),
     ok = file:write_file(RefPath, RefSource),
     {DeclStart, DeclEnd, _} = locate(OldSource, <<"Counter">>),
@@ -2268,9 +2334,9 @@ rename_class_moves_file_rewrites_declaration_and_reference(#{proj_dir := ProjDir
         ?_assertEqual([], maps:get(conflicts, Summary)),
         ?_assertEqual([], maps:get(skipped, Summary)),
         ?_assertEqual(false, filelib:is_regular(OldPath)),
-        ?_assertEqual(<<"Object subclass: Accumulator\n  value => 0\nend\n">>, NewBody),
+        ?_assertEqual(<<"Object subclass: Accumulator\n  value => 0\n">>, NewBody),
         ?_assertEqual(
-            <<"Object subclass: Widget\n  makeCounter => Accumulator new\nend\n">>, RefBody
+            <<"Object subclass: Widget\n  makeCounter => Accumulator new\n">>, RefBody
         ),
         ?_assert(lists:member(list_to_binary(NewPath), Files)),
         ?_assert(lists:member(list_to_binary(RefPath), Files)),
@@ -2288,7 +2354,7 @@ rename_class_moves_file_rewrites_declaration_and_reference(#{proj_dir := ProjDir
 rename_class_new_path_exists_as_unrelated_file_is_conflict(#{proj_dir := ProjDir}) ->
     OldPath = filename:join([ProjDir, "src", "counter.bt"]),
     NewPath = filename:join([ProjDir, "src", "accumulator.bt"]),
-    OldSource = <<"Object subclass: Counter\n  value => 0\nend\n">>,
+    OldSource = <<"Object subclass: Counter\n  value => 0\n">>,
     UnrelatedContent = <<"this file has nothing to do with the rename\n">>,
     ok = file:write_file(OldPath, OldSource),
     ok = file:write_file(NewPath, UnrelatedContent),
@@ -2326,7 +2392,7 @@ rename_class_new_path_exists_as_unrelated_file_is_conflict(#{proj_dir := ProjDir
 rename_class_self_reference_folds_into_move(#{proj_dir := ProjDir}) ->
     OldPath = filename:join([ProjDir, "src", "counter.bt"]),
     NewPath = filename:join([ProjDir, "src", "accumulator.bt"]),
-    OldSource = <<"Object subclass: Counter\n  self2 => Counter new\nend\n">>,
+    OldSource = <<"Object subclass: Counter\n  self2 => Counter new\n">>,
     ok = file:write_file(OldPath, OldSource),
     {DeclStart, DeclEnd, _} = locate(OldSource, <<"Counter">>),
     DeclSite = rename_site(
@@ -2352,7 +2418,7 @@ rename_class_self_reference_folds_into_move(#{proj_dir := ProjDir}) ->
         ?_assertEqual([], maps:get(conflicts, Summary)),
         ?_assertEqual(false, filelib:is_regular(OldPath)),
         ?_assertEqual(
-            <<"Object subclass: Accumulator\n  self2 => Accumulator new\nend\n">>, NewBody
+            <<"Object subclass: Accumulator\n  self2 => Accumulator new\n">>, NewBody
         ),
         %% Exactly one file was written for this whole entry (the two sites
         %% merged into one splice) — never a spurious second `old_path`
@@ -2378,7 +2444,7 @@ rename_class_self_reference_folds_into_move(#{proj_dir := ProjDir}) ->
 rename_class_self_reference_move_noop_after_old_path_gone(#{proj_dir := ProjDir}) ->
     OldPath = filename:join([ProjDir, "src", "counter.bt"]),
     NewPath = filename:join([ProjDir, "src", "accumulator.bt"]),
-    OldSource = <<"Object subclass: Counter\n  self2 => Counter new\nend\n">>,
+    OldSource = <<"Object subclass: Counter\n  self2 => Counter new\n">>,
     {DeclStart, DeclEnd, _} = locate(OldSource, <<"Counter">>),
     DeclSite = rename_site(
         list_to_binary(OldPath), DeclStart, DeclEnd, <<"Accumulator">>, <<"Counter">>
@@ -2401,7 +2467,7 @@ rename_class_self_reference_move_noop_after_old_path_gone(#{proj_dir := ProjDir}
     %% `old_path`) and crashed before `mark_flushed` landed, exactly the
     %% recovery state `resolve_missing_rename_source/4` must recognise as
     %% `move_noop`, not a conflict.
-    ExpectedBody = <<"Object subclass: Accumulator\n  self2 => Accumulator new\nend\n">>,
+    ExpectedBody = <<"Object subclass: Accumulator\n  self2 => Accumulator new\n">>,
     ok = file:write_file(NewPath, ExpectedBody),
     {ok, Summary} = beamtalk_workspace_flush:flush_including_destructive(),
     {ok, NewBodyAfter} = file:read_file(NewPath),
@@ -2422,8 +2488,8 @@ rename_class_external_edit_on_declaration_aborts_with_no_partial_writes(#{proj_d
     OldPath = filename:join([ProjDir, "src", "counter.bt"]),
     NewPath = filename:join([ProjDir, "src", "accumulator.bt"]),
     RefPath = filename:join([ProjDir, "src", "widget.bt"]),
-    OldSource = <<"Object subclass: Counter\nend\n">>,
-    RefSource = <<"Object subclass: Widget\n  makeCounter => Counter new\nend\n">>,
+    OldSource = <<"Object subclass: Counter\n">>,
+    RefSource = <<"Object subclass: Widget\n  makeCounter => Counter new\n">>,
     ok = file:write_file(OldPath, OldSource),
     ok = file:write_file(RefPath, RefSource),
     {DeclStart, DeclEnd, _} = locate(OldSource, <<"Counter">>),
@@ -2473,8 +2539,8 @@ rename_class_external_edit_on_reference_site_aborts_with_no_partial_writes(#{
     OldPath = filename:join([ProjDir, "src", "counter.bt"]),
     NewPath = filename:join([ProjDir, "src", "accumulator.bt"]),
     RefPath = filename:join([ProjDir, "src", "widget.bt"]),
-    OldSource = <<"Object subclass: Counter\nend\n">>,
-    RefSource = <<"Object subclass: Widget\n  makeCounter => Counter new\nend\n">>,
+    OldSource = <<"Object subclass: Counter\n">>,
+    RefSource = <<"Object subclass: Widget\n  makeCounter => Counter new\n">>,
     ok = file:write_file(OldPath, OldSource),
     ok = file:write_file(RefPath, RefSource),
     {DeclStart, DeclEnd, _} = locate(OldSource, <<"Counter">>),
@@ -2518,8 +2584,8 @@ rename_class_mixed_with_ordinary_patch_is_conflict(#{proj_dir := ProjDir}) ->
     OldPath = filename:join([ProjDir, "src", "counter.bt"]),
     NewPath = filename:join([ProjDir, "src", "accumulator.bt"]),
     RefPath = filename:join([ProjDir, "src", "widget.bt"]),
-    OldSource = <<"Object subclass: Counter\nend\n">>,
-    RefSource = <<"Object subclass: Widget\n  foo => 1\nend\n">>,
+    OldSource = <<"Object subclass: Counter\n">>,
+    RefSource = <<"Object subclass: Widget\n  foo => 1\n">>,
     ok = file:write_file(OldPath, OldSource),
     ok = file:write_file(RefPath, RefSource),
     {DeclStart, DeclEnd, _} = locate(OldSource, <<"Counter">>),
@@ -2581,8 +2647,8 @@ rename_class_two_renames_colliding_on_new_path_is_conflict(#{proj_dir := ProjDir
     OldPath1 = filename:join([ProjDir, "src", "foo.bt"]),
     OldPath2 = filename:join([ProjDir, "src", "bar.bt"]),
     SharedNewPath = filename:join([ProjDir, "src", "shared.bt"]),
-    OldSource1 = <<"Object subclass: Foo\nend\n">>,
-    OldSource2 = <<"Object subclass: Bar\nend\n">>,
+    OldSource1 = <<"Object subclass: Foo\n">>,
+    OldSource2 = <<"Object subclass: Bar\n">>,
     ok = file:write_file(OldPath1, OldSource1),
     ok = file:write_file(OldPath2, OldSource2),
     {DeclStart1, DeclEnd1, _} = locate(OldSource1, <<"Foo">>),
@@ -2634,8 +2700,8 @@ rename_class_new_path_collides_with_other_rename_old_path_is_conflict(#{proj_dir
     OldPath1 = filename:join([ProjDir, "src", "foo.bt"]),
     SharedPath = filename:join([ProjDir, "src", "bar.bt"]),
     NewPath2 = filename:join([ProjDir, "src", "baz.bt"]),
-    OldSource1 = <<"Object subclass: Foo\nend\n">>,
-    OldSource2 = <<"Object subclass: Bar\nend\n">>,
+    OldSource1 = <<"Object subclass: Foo\n">>,
+    OldSource2 = <<"Object subclass: Bar\n">>,
     ok = file:write_file(OldPath1, OldSource1),
     ok = file:write_file(SharedPath, OldSource2),
     {DeclStart1, DeclEnd1, _} = locate(OldSource1, <<"Foo">>),
@@ -2693,7 +2759,7 @@ rename_class_same_class_chain_before_flush_is_distinct_conflict(#{proj_dir := Pr
     OldPath = filename:join([ProjDir, "src", "foo.bt"]),
     NewPath1 = filename:join([ProjDir, "src", "bar.bt"]),
     NewPath2 = filename:join([ProjDir, "src", "baz.bt"]),
-    OldSource = <<"Object subclass: Foo\nend\n">>,
+    OldSource = <<"Object subclass: Foo\n">>,
     ok = file:write_file(OldPath, OldSource),
     {DeclStart, DeclEnd, _} = locate(OldSource, <<"Foo">>),
     %% Entry 1: Foo -> Bar.
@@ -2751,7 +2817,7 @@ rename_class_three_hop_chain_before_flush_all_report_distinct_conflict(#{proj_di
     NewPath1 = filename:join([ProjDir, "src", "bar.bt"]),
     NewPath2 = filename:join([ProjDir, "src", "baz.bt"]),
     NewPath3 = filename:join([ProjDir, "src", "qux.bt"]),
-    OldSource = <<"Object subclass: Foo\nend\n">>,
+    OldSource = <<"Object subclass: Foo\n">>,
     ok = file:write_file(OldPath, OldSource),
     {DeclStart, DeclEnd, _} = locate(OldSource, <<"Foo">>),
     DeclSite1 = rename_site(list_to_binary(OldPath), DeclStart, DeclEnd, <<"Bar">>, <<"Foo">>),
@@ -2814,8 +2880,8 @@ rename_class_reused_freed_name_is_generic_conflict_not_chain(#{proj_dir := ProjD
     OldPath1 = filename:join([ProjDir, "src", "foo.bt"]),
     NewPath1 = filename:join([ProjDir, "src", "bar.bt"]),
     OldPath2 = filename:join([ProjDir, "src", "x.bt"]),
-    OldSource1 = <<"Object subclass: Foo\nend\n">>,
-    OldSource2 = <<"Object subclass: X\nend\n">>,
+    OldSource1 = <<"Object subclass: Foo\n">>,
+    OldSource2 = <<"Object subclass: X\n">>,
     ok = file:write_file(OldPath1, OldSource1),
     ok = file:write_file(OldPath2, OldSource2),
     {DeclStart1, DeclEnd1, _} = locate(OldSource1, <<"Foo">>),
@@ -2864,9 +2930,9 @@ rename_class_resumes_after_simulated_partial_phase_b(#{proj_dir := ProjDir}) ->
     NewPath = filename:join([ProjDir, "src", "accumulator.bt"]),
     RefPath1 = filename:join([ProjDir, "src", "widget.bt"]),
     RefPath2 = filename:join([ProjDir, "src", "gadget.bt"]),
-    OldSource = <<"Object subclass: Counter\n  value => 0\nend\n">>,
-    RefSource1 = <<"Object subclass: Widget\n  makeCounter => Counter new\nend\n">>,
-    RefSource2 = <<"Object subclass: Gadget\n  makeCounter => Counter new\nend\n">>,
+    OldSource = <<"Object subclass: Counter\n  value => 0\n">>,
+    RefSource1 = <<"Object subclass: Widget\n  makeCounter => Counter new\n">>,
+    RefSource2 = <<"Object subclass: Gadget\n  makeCounter => Counter new\n">>,
     ok = file:write_file(OldPath, OldSource),
     ok = file:write_file(RefPath1, RefSource1),
     ok = file:write_file(RefPath2, RefSource2),
@@ -2895,10 +2961,10 @@ rename_class_resumes_after_simulated_partial_phase_b(#{proj_dir := ProjDir}) ->
     %% crashed before RefPath2 and before `mark_flushed` — WITHOUT going
     %% through `beamtalk_workspace_flush` at all, so this is a pure on-disk
     %% state fixture, not a call into the code under test.
-    NewBodyExpected = <<"Object subclass: Accumulator\n  value => 0\nend\n">>,
+    NewBodyExpected = <<"Object subclass: Accumulator\n  value => 0\n">>,
     ok = file:write_file(NewPath, NewBodyExpected),
     ok = file:delete(OldPath),
-    RefBody1Expected = <<"Object subclass: Widget\n  makeCounter => Accumulator new\nend\n">>,
+    RefBody1Expected = <<"Object subclass: Widget\n  makeCounter => Accumulator new\n">>,
     ok = file:write_file(RefPath1, RefBody1Expected),
     %% RefPath2 is left exactly as it was — this is the "what's left" half.
     {ok, Summary} = beamtalk_workspace_flush:flush_including_destructive(),
@@ -2914,7 +2980,7 @@ rename_class_resumes_after_simulated_partial_phase_b(#{proj_dir := ProjDir}) ->
         ?_assertEqual(RefBody1Expected, RefBody1After),
         %% The one file that was genuinely left behind is now correct too.
         ?_assertEqual(
-            <<"Object subclass: Gadget\n  makeCounter => Accumulator new\nend\n">>, RefBody2After
+            <<"Object subclass: Gadget\n  makeCounter => Accumulator new\n">>, RefBody2After
         ),
         ?_assert(entry_flushed(Seq)),
         ?_assertEqual(false, has_staging_file(NewPath)),
@@ -2932,7 +2998,7 @@ rename_class_resumes_after_simulated_partial_phase_b(#{proj_dir := ProjDir}) ->
 %% site is touched.
 rename_method_flush_without_confirm_is_skipped_destructive(#{proj_dir := ProjDir}) ->
     File = filename:join([ProjDir, "src", "counter.bt"]),
-    Source = <<"Object subclass: Counter\n  increment => self.value := self.value + 1\nend\n">>,
+    Source = <<"Object subclass: Counter\n  increment => self.value := self.value + 1\n">>,
     ok = file:write_file(File, Source),
     {DefStart, DefEnd, _} = locate(Source, <<"increment">>),
     DefSite = rename_site(
@@ -2971,12 +3037,10 @@ rename_method_rewrites_definition_and_confirmed_senders(#{proj_dir := ProjDir}) 
         "Object subclass: Counter\n"
         "  increment => self.value := self.value + 1\n"
         "  bump => self increment\n"
-        "end\n"
     >>,
     SubSource = <<
         "Counter subclass: SubCounter\n"
         "  bumpTwice => super increment\n"
-        "end\n"
     >>,
     ok = file:write_file(DefFile, DefSource),
     ok = file:write_file(SubFile, SubSource),
@@ -3000,7 +3064,7 @@ rename_method_rewrites_definition_and_confirmed_senders(#{proj_dir := ProjDir}) 
     %% selector name that must never be auto-rewritten. No source_ref/
     %% prev_source_ref: candidate sites are reported, never spliced.
     CandidatePath = filename:join([ProjDir, "src", "widget.bt"]),
-    CandidateSource = <<"Object subclass: Widget\n  bump => aCounter increment\nend\n">>,
+    CandidateSource = <<"Object subclass: Widget\n  bump => aCounter increment\n">>,
     ok = file:write_file(CandidatePath, CandidateSource),
     {CandStart, CandEnd, _} = locate(CandidateSource, <<"increment">>),
     CandidateSite = candidate_site(list_to_binary(CandidatePath), CandStart, CandEnd),
@@ -3028,7 +3092,6 @@ rename_method_rewrites_definition_and_confirmed_senders(#{proj_dir := ProjDir}) 
                 "Object subclass: Counter\n"
                 "  incrementBy => self.value := self.value + 1\n"
                 "  bump => self incrementBy\n"
-                "end\n"
             >>,
             DefBody
         ),
@@ -3036,7 +3099,6 @@ rename_method_rewrites_definition_and_confirmed_senders(#{proj_dir := ProjDir}) 
             <<
                 "Counter subclass: SubCounter\n"
                 "  bumpTwice => super incrementBy\n"
-                "end\n"
             >>,
             SubBody
         ),
@@ -3060,14 +3122,14 @@ rename_method_rewrites_definition_and_confirmed_senders(#{proj_dir := ProjDir}) 
 %% `.tmp`.
 rename_method_candidate_sites_are_never_written(#{proj_dir := ProjDir}) ->
     DefFile = filename:join([ProjDir, "src", "counter.bt"]),
-    DefSource = <<"Object subclass: Counter\n  increment => self.value := self.value + 1\nend\n">>,
+    DefSource = <<"Object subclass: Counter\n  increment => self.value := self.value + 1\n">>,
     ok = file:write_file(DefFile, DefSource),
     {DefStart, DefEnd, _} = locate(DefSource, <<"increment">>),
     DefSite = rename_site(
         list_to_binary(DefFile), DefStart, DefEnd, <<"incrementBy">>, <<"increment">>
     ),
     CandidatePath = filename:join([ProjDir, "src", "widget.bt"]),
-    CandidateSource = <<"Object subclass: Widget\n  bump => aCounter increment\nend\n">>,
+    CandidateSource = <<"Object subclass: Widget\n  bump => aCounter increment\n">>,
     ok = file:write_file(CandidatePath, CandidateSource),
     {CandStart, CandEnd, _} = locate(CandidateSource, <<"increment">>),
     CandidateSite = candidate_site(list_to_binary(CandidatePath), CandStart, CandEnd),
@@ -3090,8 +3152,8 @@ rename_method_candidate_sites_are_never_written(#{proj_dir := ProjDir}) ->
 rename_method_external_edit_on_confirmed_site_aborts_whole_batch(#{proj_dir := ProjDir}) ->
     DefFile = filename:join([ProjDir, "src", "counter.bt"]),
     SubFile = filename:join([ProjDir, "src", "sub_counter.bt"]),
-    DefSource = <<"Object subclass: Counter\n  increment => self.value := self.value + 1\nend\n">>,
-    SubSource = <<"Counter subclass: SubCounter\n  bumpTwice => super increment\nend\n">>,
+    DefSource = <<"Object subclass: Counter\n  increment => self.value := self.value + 1\n">>,
+    SubSource = <<"Counter subclass: SubCounter\n  bumpTwice => super increment\n">>,
     ok = file:write_file(DefFile, DefSource),
     ok = file:write_file(SubFile, SubSource),
     {DefStart, DefEnd, _} = locate(DefSource, <<"increment">>),
@@ -3113,7 +3175,7 @@ rename_method_external_edit_on_confirmed_site_aborts_whole_batch(#{proj_dir := P
     ),
     %% Externally edit SubFile so the recorded span no longer matches.
     ok = file:write_file(
-        SubFile, <<"Counter subclass: SubCounter\n  bumpTwice => super somethingElse\nend\n">>
+        SubFile, <<"Counter subclass: SubCounter\n  bumpTwice => super somethingElse\n">>
     ),
     {ok, Summary} = beamtalk_workspace_flush:flush_including_destructive(),
     Conflicts = maps:get(conflicts, Summary),
@@ -3138,7 +3200,6 @@ rename_method_mixed_with_ordinary_patch_is_conflict(#{proj_dir := ProjDir}) ->
         "Object subclass: Counter\n"
         "  increment => self.value := self.value + 1\n"
         "  other => 1\n"
-        "end\n"
     >>,
     ok = file:write_file(DefFile, DefSource),
     {DefStart, DefEnd, _} = locate(DefSource, <<"increment">>),
@@ -3185,12 +3246,11 @@ rename_method_mixed_with_rename_class_is_conflict(#{proj_dir := ProjDir}) ->
     OldPath = filename:join([ProjDir, "src", "counter.bt"]),
     NewPath = filename:join([ProjDir, "src", "accumulator.bt"]),
     RefPath = filename:join([ProjDir, "src", "widget.bt"]),
-    OldSource = <<"Object subclass: Counter\nend\n">>,
+    OldSource = <<"Object subclass: Counter\n">>,
     RefSource = <<
         "Object subclass: Widget\n"
         "  bump => Counter new\n"
         "  poke => 1\n"
-        "end\n"
     >>,
     ok = file:write_file(OldPath, OldSource),
     ok = file:write_file(RefPath, RefSource),
@@ -3241,7 +3301,6 @@ rename_method_two_entries_merge_in_same_file(#{proj_dir := ProjDir}) ->
         "Object subclass: Counter\n"
         "  increment => 1\n"
         "  decrement => 2\n"
-        "end\n"
     >>,
     ok = file:write_file(File, Source),
     {IncStart, IncEnd, _} = locate(Source, <<"increment">>),
@@ -3273,7 +3332,6 @@ rename_method_two_entries_merge_in_same_file(#{proj_dir := ProjDir}) ->
                 "Object subclass: Counter\n"
                 "  incrementBy => 1\n"
                 "  decrementBy => 2\n"
-                "end\n"
             >>,
             FinalBody
         ),
@@ -3303,11 +3361,11 @@ flush_kinds_two_rejects_non_boolean_confirm(_Ctx) ->
 %% kind (patch, `'new-class'`, `'remove-method'`) is Tier 1.
 entry_tier_classifies_remove_class_as_tier2() ->
     {WorkspaceId, TmpHome, OldHome} = beamtalk_test_fs:changelog_workspace(),
-    {ok, Pid} = beamtalk_workspace_changelog:start_link(#{workspace_id => WorkspaceId}),
+    {ok, Pid} = start_changelog(WorkspaceId),
     try
         {ok, _} = beamtalk_workspace_changelog:append(
             remove_class_input(
-                <<"Counter">>, <<"Object subclass: Counter\nend\n">>, <<"/proj/src/counter.bt">>
+                <<"Counter">>, <<"Object subclass: Counter\n">>, <<"/proj/src/counter.bt">>
             )
         ),
         [Entry] = beamtalk_workspace_changelog:flushable_pending(),
@@ -3320,7 +3378,7 @@ entry_tier_classifies_remove_class_as_tier2() ->
 
 entry_tier_classifies_other_kinds_as_tier1() ->
     {WorkspaceId, TmpHome, OldHome} = beamtalk_test_fs:changelog_workspace(),
-    {ok, Pid} = beamtalk_workspace_changelog:start_link(#{workspace_id => WorkspaceId}),
+    {ok, Pid} = start_changelog(WorkspaceId),
     try
         {ok, _} = beamtalk_workspace_changelog:append(
             method_input(
@@ -3329,7 +3387,7 @@ entry_tier_classifies_other_kinds_as_tier1() ->
         ),
         {ok, _} = beamtalk_workspace_changelog:append(
             new_class_input(
-                <<"Greeter">>, <<"Object subclass: Greeter\nend\n">>, <<"/proj/src/greeter.bt">>
+                <<"Greeter">>, <<"Object subclass: Greeter\n">>, <<"/proj/src/greeter.bt">>
             )
         ),
         {ok, _} = beamtalk_workspace_changelog:append(
@@ -3350,7 +3408,7 @@ entry_tier_classifies_other_kinds_as_tier1() ->
 %% Tier 2 — a destructive flush gate, since it moves (and unlinks) a file.
 entry_tier_classifies_rename_class_as_tier2() ->
     {WorkspaceId, TmpHome, OldHome} = beamtalk_test_fs:changelog_workspace(),
-    {ok, Pid} = beamtalk_workspace_changelog:start_link(#{workspace_id => WorkspaceId}),
+    {ok, Pid} = start_changelog(WorkspaceId),
     try
         {ok, _} = beamtalk_workspace_changelog:append(
             rename_class_input(
@@ -3374,7 +3432,7 @@ entry_tier_classifies_rename_class_as_tier2() ->
 %% every confirmed sender site across the project, not just the definition.
 entry_tier_classifies_rename_method_as_tier2() ->
     {WorkspaceId, TmpHome, OldHome} = beamtalk_test_fs:changelog_workspace(),
-    {ok, Pid} = beamtalk_workspace_changelog:start_link(#{workspace_id => WorkspaceId}),
+    {ok, Pid} = start_changelog(WorkspaceId),
     try
         {ok, _} = beamtalk_workspace_changelog:append(
             rename_method_input(
@@ -3399,7 +3457,7 @@ entry_tier_classifies_rename_method_as_tier2() ->
 %% that records an explicit target path.
 resolve_new_path_prefers_recorded_value() ->
     {WorkspaceId, TmpHome, OldHome} = beamtalk_test_fs:changelog_workspace(),
-    {ok, Pid} = beamtalk_workspace_changelog:start_link(#{workspace_id => WorkspaceId}),
+    {ok, Pid} = start_changelog(WorkspaceId),
     try
         {ok, _} = beamtalk_workspace_changelog:append(
             rename_class_input(
@@ -3427,7 +3485,7 @@ resolve_new_path_prefers_recorded_value() ->
 %% (`Counter.bt`) for the new one (`Accumulator.bt`), not forcing snake_case.
 resolve_new_path_derives_exact_style_from_old_path() ->
     {WorkspaceId, TmpHome, OldHome} = beamtalk_test_fs:changelog_workspace(),
-    {ok, Pid} = beamtalk_workspace_changelog:start_link(#{workspace_id => WorkspaceId}),
+    {ok, Pid} = start_changelog(WorkspaceId),
     try
         Input = rename_class_input(
             <<"Accumulator">>,
@@ -3451,7 +3509,7 @@ resolve_new_path_derives_exact_style_from_old_path() ->
 %% derived new path follows suit (`accumulator.bt`), not `Accumulator.bt`.
 resolve_new_path_derives_snake_case_style_from_old_path() ->
     {WorkspaceId, TmpHome, OldHome} = beamtalk_test_fs:changelog_workspace(),
-    {ok, Pid} = beamtalk_workspace_changelog:start_link(#{workspace_id => WorkspaceId}),
+    {ok, Pid} = start_changelog(WorkspaceId),
     try
         Input = rename_class_input(
             <<"Accumulator">>,
@@ -3479,7 +3537,7 @@ resolve_new_path_derives_snake_case_style_from_old_path() ->
 %% concatenation that is not win32-mode-dependent.
 resolve_new_path_preserves_drive_letter_case() ->
     {WorkspaceId, TmpHome, OldHome} = beamtalk_test_fs:changelog_workspace(),
-    {ok, Pid} = beamtalk_workspace_changelog:start_link(#{workspace_id => WorkspaceId}),
+    {ok, Pid} = start_changelog(WorkspaceId),
     try
         Input = rename_class_input(
             <<"Accumulator">>,
@@ -3511,7 +3569,7 @@ resolve_new_path_preserves_drive_letter_case() ->
 %% rather than only when `os:type/0` reports `win32`.
 resolve_new_path_preserves_backslash_separators() ->
     {WorkspaceId, TmpHome, OldHome} = beamtalk_test_fs:changelog_workspace(),
-    {ok, Pid} = beamtalk_workspace_changelog:start_link(#{workspace_id => WorkspaceId}),
+    {ok, Pid} = start_changelog(WorkspaceId),
     try
         Input = rename_class_input(
             <<"Accumulator">>,
@@ -3536,7 +3594,7 @@ resolve_new_path_preserves_backslash_separators() ->
 %% `"."`) derives a bare filename, not a `"./"`-prefixed one.
 resolve_new_path_derives_path_with_no_directory() ->
     {WorkspaceId, TmpHome, OldHome} = beamtalk_test_fs:changelog_workspace(),
-    {ok, Pid} = beamtalk_workspace_changelog:start_link(#{workspace_id => WorkspaceId}),
+    {ok, Pid} = start_changelog(WorkspaceId),
     try
         Input = rename_class_input(
             <<"Accumulator">>,
@@ -3558,7 +3616,7 @@ resolve_new_path_derives_path_with_no_directory() ->
 %% trailing-slash `"/"`) must not produce a doubled separator (`"//..."`).
 resolve_new_path_derives_path_at_filesystem_root() ->
     {WorkspaceId, TmpHome, OldHome} = beamtalk_test_fs:changelog_workspace(),
-    {ok, Pid} = beamtalk_workspace_changelog:start_link(#{workspace_id => WorkspaceId}),
+    {ok, Pid} = start_changelog(WorkspaceId),
     try
         Input = rename_class_input(
             <<"Accumulator">>,
@@ -3595,7 +3653,7 @@ group_by_file_preserves_seq_order() ->
     %% Append two entries against File1, one against File2; after grouping the
     %% File1 group should list them in seq-ascending order.
     {WorkspaceId, TmpHome, OldHome} = beamtalk_test_fs:changelog_workspace(),
-    {ok, Pid} = beamtalk_workspace_changelog:start_link(#{workspace_id => WorkspaceId}),
+    {ok, Pid} = start_changelog(WorkspaceId),
     try
         File1 = <<"/proj/src/counter.bt">>,
         File2 = <<"/proj/src/widget.bt">>,
@@ -3869,12 +3927,12 @@ flush_announces_file_kinds_for_mixed_entries(#{proj_dir := ProjDir}) ->
         'FlushCompleted', self(), fun(E) -> Collector ! {flush_evt, E} end, false
     ),
     NewClassFile = filename:join([ProjDir, "src", "greeter.bt"]),
-    NewSource = <<"Object subclass: Greeter\n  hi => 'hello'\nend\n">>,
+    NewSource = <<"Object subclass: Greeter\n  hi => 7\n">>,
     PatchFile = filename:join([ProjDir, "src", "counter.bt"]),
-    PatchOriginal = <<"Object subclass: Counter\n  foo => 1\nend\n">>,
+    PatchOriginal = <<"Object subclass: Counter\n  foo => 1\n">>,
     ok = file:write_file(PatchFile, PatchOriginal),
     RemoveFile = filename:join([ProjDir, "src", "widget.bt"]),
-    RemoveOriginal = <<"Object subclass: Widget\n  render => nil\nend\n">>,
+    RemoveOriginal = <<"Object subclass: Widget\n  render => nil\n">>,
     ok = file:write_file(RemoveFile, RemoveOriginal),
     {Start, End, OldBody} = locate(PatchOriginal, <<"foo => 1\n">>),
     {ok, _} = beamtalk_workspace_changelog:append(
@@ -3931,8 +3989,8 @@ flush_announces_old_file_for_rename_class_move(#{proj_dir := ProjDir}) ->
     OldPath = filename:join([ProjDir, "src", "counter.bt"]),
     NewPath = filename:join([ProjDir, "src", "accumulator.bt"]),
     RefPath = filename:join([ProjDir, "src", "widget.bt"]),
-    OldSource = <<"Object subclass: Counter\n  value => 0\nend\n">>,
-    RefSource = <<"Object subclass: Widget\n  makeCounter => Counter new\nend\n">>,
+    OldSource = <<"Object subclass: Counter\n  value => 0\n">>,
+    RefSource = <<"Object subclass: Widget\n  makeCounter => Counter new\n">>,
     ok = file:write_file(OldPath, OldSource),
     ok = file:write_file(RefPath, RefSource),
     {DeclStart, DeclEnd, _} = locate(OldSource, <<"Counter">>),
@@ -3995,14 +4053,12 @@ flush_announces_rename_method_kind_for_confirmed_sites(#{proj_dir := ProjDir}) -
         "Object subclass: Counter\n"
         "  increment => self.value := self.value + 1\n"
         "  bump => self increment\n"
-        "end\n"
     >>,
     SubSource = <<
         "Counter subclass: SubCounter\n"
         "  bumpTwice => super increment\n"
-        "end\n"
     >>,
-    CandidateSource = <<"Object subclass: Widget\n  bump => aCounter increment\nend\n">>,
+    CandidateSource = <<"Object subclass: Widget\n  bump => aCounter increment\n">>,
     ok = file:write_file(DefFile, DefSource),
     ok = file:write_file(SubFile, SubSource),
     ok = file:write_file(CandidatePath, CandidateSource),

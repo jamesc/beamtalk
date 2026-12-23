@@ -233,8 +233,9 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   ///   - `skipped` (List) — pending entries left out of this flush, e.g.
   ///     `#{#seq => ..., #class => ..., #reason => #destructive}`
   ///   - `conflicts` (List) — per-file conflict descriptors (`#external_edit`,
-  ///     `#target_exists`, `#span_out_of_range`, ...). A non-empty list means the
-  ///     listed entries remain pending and require manual reconciliation.
+  ///     `#target_exists`, `#span_out_of_range`, `#result_does_not_parse`, ...). A
+  ///     non-empty list means the listed entries remain pending and require manual
+  ///     reconciliation.
   ///
   /// Quiet on success; loud only on conflicts and structured errors.
   ///
