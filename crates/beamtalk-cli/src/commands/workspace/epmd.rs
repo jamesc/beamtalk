@@ -14,6 +14,7 @@
 //! **DDD Context:** CLI
 
 use beamtalk_cli::env::BeamtalkPaths;
+use beamtalk_process::errln;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::time::Duration;
 
@@ -144,7 +145,7 @@ pub(super) fn warn_if_epmd_promiscuous() -> EpmdPosture {
     let posture = check_epmd_loopback();
     if let EpmdPosture::Promiscuous(ip) = posture {
         let port = epmd_port();
-        eprintln!(
+        errln!(
             "⚠️  epmd is reachable on a non-loopback interface ({ip}:{port}).\n   \
              Erlang distribution should stay off untrusted networks (ADR 0091). A pre-existing\n   \
              epmd was started promiscuously (likely bound to 0.0.0.0) by other tooling; the\n   \

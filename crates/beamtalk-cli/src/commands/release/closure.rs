@@ -15,6 +15,7 @@
 //! (+ OTP's own `compiler` app) is included only when `[release]
 //! include-compiler` is set.
 
+use beamtalk_process::errln;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
 
@@ -256,7 +257,7 @@ fn native_module_owner_index(
         dependencies.clone(),
     );
     if !graph.all_found {
-        eprintln!(
+        errln!(
             "warning: not every dependency of '{project_name}' was found on disk; the native \
              modules of a missing one are staged into '{project_name}'s app"
         );

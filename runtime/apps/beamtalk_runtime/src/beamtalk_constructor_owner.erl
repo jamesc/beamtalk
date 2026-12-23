@@ -159,7 +159,7 @@ ensure(ClassName) ->
 
 -doc """
 Run the constructor `Selector` of the class at `ClassPid` in `Owner` and answer its reply
-(`beamtalk_class_constructor:run/4`; `moved` when nothing ran). Exits as `gen_server:call/3`
+(`beamtalk_class_constructor:run/5`; `moved` when nothing ran). Exits as `gen_server:call/3`
 does.
 """.
 -spec construct(
@@ -314,10 +314,9 @@ handle_call(
     {construct, Kind, ClassPid, Selector, Args, Context}, {CallerPid, _Tag}, State
 ) ->
     {ok, ClassName} = owned_class(),
-    ClassSelf = beamtalk_class_object:new(ClassName, ClassPid),
     TablesBefore = erlang:system_info(ets_count),
     Reply = beamtalk_class_session:with_caller(CallerPid, Context, fun() ->
-        beamtalk_class_constructor:run(Kind, Selector, Args, ClassSelf)
+        beamtalk_class_constructor:run(Kind, Selector, Args, ClassName, ClassPid)
     end),
     %% Read again: the class can have been renamed meanwhile, also by the constructor.
     {ok, NameNow} = owned_class(),

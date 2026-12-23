@@ -1990,11 +1990,13 @@ replay_property(Token, Name, Arbitrary, Check, Arity, Ensure, LimitMs) ->
 replay_case(Token, Name, Choices, Arbitrary, Check, Arity, Ensure, LimitMs) ->
     Source = beamtalk_property:replay_source(Choices),
     Evaluation = beamtalk_property:evaluate_isolated(Arbitrary, Check, Source, LimitMs),
-    case {Ensure, maps:get(has_value, Evaluation, true)} of
-        {nil, _} -> ok;
-        {_, false} -> ok;
-        {_, true} -> Ensure(maps:get(value, Evaluation))
-    end,
+    ok = beamtalk_property:after_case(
+        Evaluation,
+        case Ensure of
+            nil -> undefined;
+            _ -> Ensure
+        end
+    ),
     case Evaluation of
         #{outcome := {fail, Failure}} ->
             %% The same `property` object a failing run reports: the case is the

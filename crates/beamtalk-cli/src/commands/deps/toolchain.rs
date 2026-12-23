@@ -10,6 +10,7 @@
 
 use beamtalk_cli::env::Env;
 use beamtalk_env::ALLOW_OLDER_TOOLCHAIN_ENV;
+use beamtalk_process::errln;
 use beamtalk_project::min_beamtalk::{self, Alternative, TooNew};
 use camino::Utf8Path;
 use miette::Result;
@@ -145,7 +146,7 @@ fn warn_once(message: &str) {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if warned.insert(message.to_string()) {
-        eprintln!("warning: {message}");
+        errln!("warning: {message}");
     }
 }
 

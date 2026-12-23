@@ -243,7 +243,7 @@ protocol_name_from_class_self_test_() ->
                     type_params => []
                 },
                 ok = beamtalk_protocol_registry:register_protocol(Proto),
-                ClassSelf = {?BT_CLASS_OBJECT_TAG, 'TestProto1', self()},
+                ClassSelf = {?BT_CLASS_OBJECT_TAG, 'TestProto1'},
                 Result = beamtalk_protocol_object:class_requiredMethods(ClassSelf),
                 ?assert(lists:member('foo', Result))
             end},
@@ -255,7 +255,7 @@ protocol_name_from_class_self_test_() ->
                     type_params => []
                 },
                 ok = beamtalk_protocol_registry:register_protocol(Proto),
-                ClassSelf = {?BT_CLASS_OBJECT_TAG, 'TestProto1', self()},
+                ClassSelf = {?BT_CLASS_OBJECT_TAG, 'TestProto1'},
                 Result = beamtalk_protocol_object:class_conformingClasses(ClassSelf),
                 ?assert(is_list(Result)),
                 ?assert(lists:all(fun beamtalk_class_object:is_class/1, Result))
