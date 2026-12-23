@@ -82,9 +82,9 @@ parse(Arg) ->
 Generate a JSON string from a Beamtalk value.
 
 Dictionaries become JSON objects, other collections become arrays
-(`Collection>>asJson`), Strings become JSON strings, Integer/Float become numbers, true/false become JSON
-booleans, nil becomes null. Custom objects that implement `asJson`
-are converted via that hook.
+(`Collection>>asJson`), Strings become JSON strings, Integer/Float become
+numbers, true/false become JSON booleans, nil becomes null. Custom objects
+that implement `asJson` are converted via that hook.
 """.
 -spec generate(term()) -> beamtalk_string:t().
 generate(Value) ->

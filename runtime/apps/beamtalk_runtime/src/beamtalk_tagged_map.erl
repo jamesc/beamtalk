@@ -186,7 +186,7 @@ the codegen-internal `__local__` scratch keys (`is_local_temp_key/1`), so
 `printString`, `fieldNames` and the inspector never show a threaded local a
 state map can carry (BT-4459).
 
-A `Set` has no fields: how it keeps its elements is private to `beamtalk_set`.
+A `Set` or an `Array` has no fields: how it keeps its elements is private.
 """.
 -spec user_field_keys(map()) -> [atom()].
 user_field_keys(#{?BT_CLASS_TAG_KEY := Class}) when ?HAS_PRIVATE_FORM(Class) ->
