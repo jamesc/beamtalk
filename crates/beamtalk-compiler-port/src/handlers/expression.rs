@@ -152,6 +152,34 @@ pub(crate) fn assigned_variable(expression: &beamtalk_core::ast::Expression) -> 
     }
 }
 
+/// The error for a text with an expression before the class, protocol or
+/// `Foo >> bar` method it defines. A definition takes effect before any expression
+/// of its text runs, so such an expression would run too late, or never.
+fn expression_before_a_definition(
+    module: &beamtalk_core::ast::Module,
+) -> Option<beamtalk_core::source_analysis::Diagnostic> {
+    let definition = module
+        .classes
+        .iter()
+        .map(|class| class.span)
+        .chain(module.protocols.iter().map(|protocol| protocol.span))
+        .chain(module.method_definitions.iter().map(|method| method.span))
+        .min_by_key(|span| span.start())?;
+    let expression = module
+        .expressions
+        .iter()
+        .map(|statement| statement.expression.span())
+        .find(|span| span.start() < definition.start())?;
+    Some(
+        beamtalk_core::source_analysis::Diagnostic::error(
+            "An expression cannot come before a definition in the same text. Nothing was run or \
+             changed.",
+            expression,
+        )
+        .with_hint("Evaluate the expression on its own first, then the definition."),
+    )
+}
+
 /// Handle a single `compile_expression` request.
 pub(crate) fn handle_compile_expression(request: &Map) -> Term {
     handle_compile_expression_with_options(
@@ -227,6 +255,10 @@ fn compile_expression_request(
             Ok(r) => r,
             Err(resp) => return resp,
         };
+
+    if let Some(diagnostic) = expression_before_a_definition(&module) {
+        return diagnostic_error_response(&[&diagnostic], &source, package.protocol_sources());
+    }
 
     // Extract optional module_name override for inline class definitions
     // so they produce the same module name as file-based compilation in package mode.

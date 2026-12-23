@@ -42,6 +42,7 @@ redefine_test_() ->
             with_case("expressions after a definition", fun then_expressions/1),
             with_case("an error in the expressions after it", fun then_an_error/1),
             with_case("trace mode with expressions", fun trace_then_expressions/1),
+            with_case("an expression before a definition", fun expression_first/1),
             with_case("a class without a file is replaced", fun without_a_file/1),
             with_case("a text with methods warns that the file is lost", fun whole_class/1),
             with_case("no answer from the compiler", fun compiler_is_gone/1)
@@ -443,6 +444,38 @@ trace_then_expressions(#{name := N} = Ctx) ->
     {ok, Steps, _, _, _} =
         beamtalk_repl_eval:do_eval_trace(binary_to_list(Text), beamtalk_repl_state:new()),
     ?assertMatch([{Definition, <<_/binary>>}, {_, 2}, {_, 8}], Steps).
+
+%% Refused for a class with a file, for one without and for a new one, and for the
+%% other kinds of definition. Neither part takes effect.
+expression_first(#{name := N} = Ctx) ->
+    _ = load(Ctx, ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+    New = [N, "New"],
+    {_, _} = eval(["Value subclass: ", N, "Bare\n  one => 1"]),
+    [
+        begin
+            Text = binary_to_list(bin(["1 + 1.\n", Definition])),
+            State = beamtalk_repl_state:new(),
+            {error, Error, _, _, _} = Eval(Text, State),
+            #beamtalk_error{kind = compile_error, message = Message, hint = Hint} = Error,
+            ?assertNotEqual(nomatch, string:find(text(Message), "cannot come before a definition")),
+            ?assertNotEqual(nomatch, string:find(text(Hint), "on its own first"))
+        end
+     || Eval <- [fun beamtalk_repl_eval:do_eval/2, fun beamtalk_repl_eval:do_eval_trace/2],
+        Definition <- [
+            ["Value subclass: ", N, "\n  field: x = 4"],
+            ["Value subclass: ", N, "Bare\n  field: x = 4"],
+            ["Value subclass: ", New, "\n  field: x = 4"],
+            [N, " >> double => 0"],
+            ["Protocol define: ", N, "Named\n  name -> String"]
+        ]
+    ],
+    ?assertMatch({42, _}, eval([N, " new double"])),
+    ?assertMatch({1, _}, eval([N, "Bare new one"])),
+    ?assertMatch({error, _}, eval([New, " new"])),
+    ?assertMatch({error, _}, eval([N, "Named requiredMethods"])).
+
+text({beamtalk_string, Text}) -> Text;
+text(Text) when is_binary(Text) -> Text.
 
 without_a_file(#{name := N}) ->
     {N, _} = eval(["Value subclass: ", N, "\n  one => 1"]),
