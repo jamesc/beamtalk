@@ -16,7 +16,7 @@ This is a stateless domain service that reads the method records each class
 publishes to ETS (`beamtalk_object_class_read:compiled_method_safe/3`) rather than
 calling the class gen_server (BT-3832): it runs inside class handlers
 (`Behaviour >>`), where a blocking call into another class process deadlocks two
-busy classes until the 5s timeout. A remote pid keeps the `gen_server:call` path.
+busy classes until the 5s timeout.
 
 It owns the logic for
 normalizing class references and producing structured errors.
@@ -32,9 +32,6 @@ See also: beamtalk_compiled_method_ops for CompiledMethod field access
 
 -type selector() :: atom().
 
-%% Re-resolve attempts for a by-name `resolve/2` (BT-6431).
--define(RESOLVE_ATTEMPTS, 3).
-
 -doc """
 Resolve a compiled method from a class reference.
 
@@ -49,19 +46,14 @@ Raises beamtalk_error for invalid class references.
 -spec resolve(ClassRef, selector()) -> compiled_method() | 'nil' when
     ClassRef :: pid() | atom() | tuple().
 resolve(ClassPid, Selector) when is_pid(ClassPid) ->
-    resolve_with_hierarchy(ClassPid, Selector);
+    resolve_with_hierarchy(beamtalk_object_class_read:class_name_safe(ClassPid), Selector);
 %% Metaclass receiver — look up class-side methods of the described
 %% class. The metaclass object holds the *described* class's
 %% name (see beamtalk_behaviour_intrinsics:classClass/1); we
 %% read that class's class methods (which walks the metaclass
 %% parallel hierarchy via find_inherited_class_method/2).
 resolve(Meta, Selector) when ?IS_METACLASS_OBJECT(Meta) ->
-    resolve_by_name(
-        fun resolve_class_side/2,
-        beamtalk_class_object:name(Meta),
-        Selector,
-        ?RESOLVE_ATTEMPTS
-    );
+    resolve_by_name(fun resolve_class_side/2, beamtalk_class_object:name(Meta), Selector);
 resolve(Class, Selector) when ?IS_CLASS_OBJECT(Class) ->
     resolve(beamtalk_class_object:name(Class), Selector);
 resolve(#beamtalk_object{class = ClassTag, pid = ClassPid} = Obj, _Selector) when
@@ -76,7 +68,7 @@ resolve(#beamtalk_object{class = ClassTag, pid = ClassPid} = Obj, _Selector) whe
     ),
     beamtalk_error:raise(Error2);
 resolve(ClassName, Selector) when is_atom(ClassName) ->
-    resolve_by_name(fun resolve_with_hierarchy/2, ClassName, Selector, ?RESOLVE_ATTEMPTS);
+    resolve_by_name(fun resolve_with_hierarchy/2, ClassName, Selector);
 resolve(Other, _Selector) ->
     Class = beamtalk_primitive:class_of(Other),
     Error1 = beamtalk_error:new(type_error, Class, '>>'),
@@ -165,24 +157,21 @@ The walk itself (depth guard, cycle warning, advance-to-superclass)
 is `beamtalk_hierarchy:walk_or_warn/4`; this function supplies only the
 per-class published-record probe.
 
-`ClassPid`'s own method table is checked here, outside the depth-counted
+`ClassName`'s own method table is checked here, outside the depth-counted
 walk — the receiver's own class is "free" and the `?MAX_HIERARCHY_DEPTH`
 budget applies only to the superclass chain above it (the same split
 `beamtalk_class_dispatch:find_class_super_method/2` uses). The walk
 itself starts at the immediate superclass.
 """.
--spec resolve_with_hierarchy(pid(), selector()) -> compiled_method() | 'nil'.
-resolve_with_hierarchy(ClassPid, Selector) ->
-    case beamtalk_object_class_read:compiled_method_safe(ClassPid, instance, Selector) of
+-spec resolve_with_hierarchy(atom(), selector()) -> compiled_method() | 'nil'.
+resolve_with_hierarchy(ClassName, Selector) ->
+    case beamtalk_object_class_read:compiled_method_safe(ClassName, instance, Selector) of
         nil ->
-            StepFun = fun(Pid, _Depth) -> method_step(Pid, Selector) end,
-            Ctx = #{
-                selector => Selector,
-                node_name => fun beamtalk_object_class_read:class_name_safe/1
-            },
+            StepFun = fun(Name, _Depth) -> method_step(Name, Selector) end,
+            Ctx = #{selector => Selector},
             case
                 beamtalk_hierarchy:walk_or_warn(
-                    superclass_pid(ClassPid), StepFun, resolve_with_hierarchy, Ctx
+                    available_superclass(ClassName), StepFun, resolve_with_hierarchy, Ctx
                 )
             of
                 {found, Method} -> Method;
@@ -193,26 +182,22 @@ resolve_with_hierarchy(ClassPid, Selector) ->
             Method
     end.
 
-%% BT-6431: a name is resolved with `ensure_available/1` and then read by pid, for the
-%% class and for each ancestor. A class killed or removed in between exits `noproc` (or
-%% the deliberate-stop reason) from a read by pid: the whole name is resolved again,
-%% bounded (`beamtalk_class_registry:call_resolved/4`). A class still gone after the last
-%% attempt is not found, as `undefined` is.
--spec resolve_by_name(
-    fun((pid(), selector()) -> compiled_method() | 'nil'), atom(), selector(), non_neg_integer()
-) -> compiled_method() | 'nil'.
-resolve_by_name(Read, ClassName, Selector, Attempts) ->
-    case
-        beamtalk_class_registry:call_resolved(
-            fun() -> beamtalk_class_registry:ensure_available(ClassName) end,
-            fun(Pid) -> Read(Pid, Selector) end,
-            fun(Reason, _Own) -> beamtalk_class_registry:is_gone_reason(Reason) end,
-            Attempts
-        )
-    of
-        {ok, Method} -> Method;
-        {exit, _Reason, Exit, Stack} -> erlang:raise(exit, Exit, Stack);
-        _UndefinedOrExhausted -> class_not_found(ClassName)
+%% A name is looked up with `ensure_available/1`, which raises for a class that is down and
+%% waits for one that is being removed, and then read from its row. A class removed in between
+%% has no row: it is not found, as one that never was.
+-spec resolve_by_name(fun((atom(), selector()) -> compiled_method() | 'nil'), atom(), selector()) ->
+    compiled_method() | 'nil'.
+resolve_by_name(Read, ClassName, Selector) ->
+    case beamtalk_class_registry:ensure_available(ClassName) of
+        undefined ->
+            class_not_found(ClassName);
+        _Available ->
+            try
+                Read(ClassName, Selector)
+            catch
+                error:#{error := #beamtalk_error{kind = class_not_found, class = ClassName}} ->
+                    class_not_found(ClassName)
+            end
     end.
 
 -spec class_not_found(atom()) -> no_return().
@@ -222,47 +207,48 @@ class_not_found(ClassName) ->
     beamtalk_error:raise(Error2).
 
 -doc """
-Resolve a class-side method on the class identified by `ClassPid`.
+Resolve a class-side method on the class `ClassName`.
 
 Reads the class-side `CompiledMethod` record (source / signature / doc) the
 class published, walking the metaclass parallel hierarchy for an inherited
 class method (`beamtalk_object_class_read:compiled_method_safe/3`). Returns
 `nil` when no class method with the selector is defined in the chain.
 """.
--spec resolve_class_side(pid(), selector()) -> compiled_method() | 'nil'.
-resolve_class_side(ClassPid, Selector) ->
-    beamtalk_object_class_read:compiled_method_safe(ClassPid, class, Selector).
+-spec resolve_class_side(atom(), selector()) -> compiled_method() | 'nil'.
+resolve_class_side(ClassName, Selector) ->
+    beamtalk_object_class_read:compiled_method_safe(ClassName, class, Selector).
 
 -doc """
 Per-node probe for the `beamtalk_hierarchy:walk_or_warn/4` walk: check
-`ClassPid`'s own method table for `Selector`, and if absent, resolve its
-superclass's pid as the next node.
+`ClassName`'s own method table for `Selector`, and if absent, answer its
+superclass as the next node. An ancestor that is removed after it was found
+ends the walk, as one that is not registered does.
 """.
--spec method_step(pid(), selector()) -> beamtalk_hierarchy:step_result(compiled_method()).
-method_step(ClassPid, Selector) ->
-    case beamtalk_object_class_read:compiled_method_safe(ClassPid, instance, Selector) of
+-spec method_step(atom(), selector()) -> beamtalk_hierarchy:step_result(compiled_method()).
+method_step(ClassName, Selector) ->
+    case beamtalk_object_class_read:published_compiled_method(ClassName, instance, Selector) of
         nil ->
-            case superclass_pid(ClassPid) of
+            case available_superclass(ClassName) of
                 none -> not_found;
-                SuperPid -> {next, SuperPid}
+                Super -> {next, Super}
             end;
         Method ->
             {found, Method}
     end.
 
 -doc """
-Resolve `ClassPid`'s immediate superclass to its process pid, or `none` if
-there is no superclass or its process is not registered.
+`ClassName`'s immediate superclass, or `none` if there is no superclass or it is
+not registered. A superclass that is down is unavailable, not absent (BT-6490):
+it raises.
 """.
--spec superclass_pid(pid()) -> pid() | none.
-superclass_pid(ClassPid) ->
-    case beamtalk_object_class_read:superclass_safe(ClassPid) of
+-spec available_superclass(atom()) -> atom() | none.
+available_superclass(ClassName) ->
+    case beamtalk_object_class_read:named_superclass(ClassName) of
         none ->
             none;
         SuperName ->
-            %% A superclass that is down is unavailable, not absent (BT-6490).
             case beamtalk_class_registry:ensure_available(SuperName) of
                 undefined -> none;
-                SuperPid -> SuperPid
+                _Available -> SuperName
             end
     end.

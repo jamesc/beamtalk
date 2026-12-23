@@ -43,7 +43,6 @@ dictionary or ETS state is required.
 -ifdef(TEST).
 %% Expose internal helpers for EUnit testing.
 -export([
-    class_object_for_pid/2,
     make_method_not_found_error/2,
     validated_own_categories/2,
     instance_selectors/1,
@@ -251,8 +250,8 @@ handle_class_named(ClassName) when is_atom(ClassName) ->
     case beamtalk_class_registry:ensure_class(ClassName) of
         undefined ->
             resolve_metaclass_tag(ClassName);
-        Pid when is_pid(Pid) ->
-            class_object_for_pid(ClassName, Pid)
+        _Registered ->
+            beamtalk_class_object:new(ClassName)
     end;
 handle_class_named(_ClassName) ->
     {error,
@@ -262,47 +261,6 @@ handle_class_named(_ClassName) ->
             'classNamed:',
             <<"classNamed: expects an atom or binary class name">>
         )}.
-
--doc """
-Build the class object tuple for a resolved class `Pid`, tolerating a class
-object process that is transiently unavailable.
-
-`beamtalk_object_class:module_name/1` is a `gen_server:call` to the class
-object process. A race between `whereis_class/1` handing back a live pid and
-this call — the process restarting, or a busy scheduler under a heavy parallel
-test load — can make the call exit with `noproc` / `timeout`, and a class
-removed while the call is in flight makes it exit `normal` / `shutdown`
-(BT-4095). We treat each as
-"not currently resolvable" and return `nil` instead of letting the raw `exit`
-surface to the caller as an `erlang_exit` error. This mirrors the
-noproc/timeout guard already in `handle_help/1`, and in particular keeps batch
-callers such as `SystemNavigation classesInPackage:` — which resolves *every*
-class in a package via `Beamtalk classNamed:` — from crashing the whole query on a
-single transiently-unavailable class (nil results are filtered out by the
-caller, stale entries are dropped silently).
-
-Caveat: this is reachable from inside an ADR 0109 foreign-process block
-(directly, or via the unrestricted `Erlang <module>` FFI gateway), so it
-calls `module_name_safe/1` rather than an unsafe `gen_server:call`-based
-precheck. That means the `noproc`/`timeout` catches above cannot detect a
-class process killed via an untrappable `kill` signal before `terminate/2`
-ran — see `beamtalk_object_class:module_name_safe/1`'s doc for the full
-explanation.
-""".
--spec class_object_for_pid(atom(), pid()) -> beamtalk_class_object:class_object() | 'nil'.
-class_object_for_pid(ClassName, Pid) ->
-    try beamtalk_object_class:module_name_safe(Pid) of
-        _ModuleName ->
-            beamtalk_class_object:new(ClassName)
-    catch
-        exit:{noproc, _} -> nil;
-        exit:{timeout, _} -> nil;
-        %% BT-4095: the class process exited (removed, `normal` / `shutdown`)
-        %% while serving the `module_name` call.
-        exit:{normal, {gen_server, call, _}} -> nil;
-        exit:{shutdown, {gen_server, call, _}} -> nil;
-        exit:{{shutdown, _}, {gen_server, call, _}} -> nil
-    end.
 
 -doc """
 Resolve a metaclass display name (`'Foo class'`, as a user writes it to
@@ -326,7 +284,7 @@ resolve_metaclass_tag(Tag) ->
         {BaseClass, true} ->
             case beamtalk_class_registry:ensure_class(BaseClass) of
                 undefined -> nil;
-                Pid when is_pid(Pid) -> beamtalk_class_object:new_meta(BaseClass)
+                _Registered -> beamtalk_class_object:new_meta(BaseClass)
             end;
         _ ->
             nil
@@ -341,13 +299,8 @@ handle_help(Meta) when ?IS_METACLASS_OBJECT(Meta) ->
     case beamtalk_class_registry:ensure_class(ClassName) of
         undefined ->
             {error, make_class_not_found_error(ClassName)};
-        ClassPid ->
-            try
-                format_class_side_help(ClassName, ClassPid)
-            catch
-                exit:{noproc, _} -> {error, make_class_not_found_error(ClassName)};
-                exit:{timeout, _} -> {error, make_class_not_found_error(ClassName)}
-            end
+        _Registered ->
+            while_there(ClassName, fun() -> format_class_side_help(ClassName) end)
     end;
 handle_help(ClassArg) ->
     case resolve_class_name(ClassArg) of
@@ -357,13 +310,8 @@ handle_help(ClassArg) ->
             case beamtalk_class_registry:ensure_class(ClassName) of
                 undefined ->
                     {error, make_class_not_found_error(ClassName)};
-                ClassPid ->
-                    try
-                        format_class_help(ClassName, ClassPid)
-                    catch
-                        exit:{noproc, _} -> {error, make_class_not_found_error(ClassName)};
-                        exit:{timeout, _} -> {error, make_class_not_found_error(ClassName)}
-                    end
+                _Registered ->
+                    while_there(ClassName, fun() -> format_class_help(ClassName) end)
             end
     end.
 
@@ -389,17 +337,12 @@ handle_help_selector(Meta, SelectorArg) when ?IS_METACLASS_OBJECT(Meta) ->
     case beamtalk_class_registry:ensure_class(ClassName) of
         undefined ->
             {error, make_class_not_found_error(ClassName)};
-        ClassPid ->
+        _Registered ->
             case ensure_atom(SelectorArg) of
                 {error, Err} ->
                     {error, Err};
                 SelectorAtom ->
-                    try
-                        resolve_class_side_help_method(ClassName, ClassPid, SelectorAtom)
-                    catch
-                        exit:{noproc, _} -> {error, make_class_not_found_error(ClassName)};
-                        exit:{timeout, _} -> {error, make_class_not_found_error(ClassName)}
-                    end
+                    while_there(ClassName, fun() -> resolve_class_side_help_method(ClassName, SelectorAtom) end)
             end
     end;
 handle_help_selector(ClassArg, SelectorArg) ->
@@ -419,43 +362,54 @@ handle_help_selector(ClassArg, SelectorArg) ->
             case beamtalk_class_registry:ensure_class(ClassName) of
                 undefined ->
                     {error, make_class_not_found_error(ClassName)};
-                ClassPid ->
+                _Registered ->
                     case ensure_atom(SelectorArg) of
                         {error, Err} ->
                             {error, Err};
                         SelectorAtom ->
-                            try
-                                resolve_help_method(ClassName, ClassPid, SelectorAtom)
-                            catch
-                                exit:{noproc, _} ->
-                                    {error, make_class_not_found_error(ClassName)};
-                                exit:{timeout, _} ->
-                                    {error, make_class_not_found_error(ClassName)}
-                            end
+                            while_there(ClassName, fun() -> resolve_help_method(ClassName, SelectorAtom) end)
                     end
             end
     end.
 
+%% `Fun()`, which reads the class `ClassName`; the class-not-found answer when the class is
+%% removed while it runs.
+-spec while_there(atom(), fun(() -> T)) -> T | {error, #beamtalk_error{}}.
+while_there(ClassName, Fun) ->
+    try
+        Fun()
+    catch
+        error:#{error := #beamtalk_error{kind = class_not_found, class = ClassName}} ->
+            {error, make_class_not_found_error(ClassName)};
+        %% `beamtalk_method_resolver:resolve/2` says it this way.
+        error:#{
+            error := #beamtalk_error{
+                kind = does_not_understand, class = ClassName, selector = '>>'
+            }
+        } ->
+            {error, make_class_not_found_error(ClassName)}
+    end.
+
 %% Walk instance side first, then class side, then Class protocol.
--spec resolve_help_method(atom(), pid(), atom()) -> binary() | {error, #beamtalk_error{}}.
-resolve_help_method(ClassName, ClassPid, SelectorAtom) ->
-    case beamtalk_method_resolver:resolve(ClassPid, SelectorAtom) of
+-spec resolve_help_method(atom(), atom()) -> binary() | {error, #beamtalk_error{}}.
+resolve_help_method(ClassName, SelectorAtom) ->
+    case beamtalk_method_resolver:resolve(ClassName, SelectorAtom) of
         MethodObj when is_map(MethodObj) ->
-            DefiningClass = find_defining_class(ClassPid, SelectorAtom),
+            DefiningClass = find_defining_class(ClassName, SelectorAtom),
             format_method_help(ClassName, SelectorAtom, DefiningClass, MethodObj);
         nil ->
-            resolve_class_side_help_method(ClassName, ClassPid, SelectorAtom)
+            resolve_class_side_help_method(ClassName, SelectorAtom)
     end.
 
 %% Class-side table first, then the `Class` protocol (the class object's own
 %% methods — e.g. `name`, `superclass`). Shared by the instance-first walk above
 %% and by `Counter class selector:` (BT-6184).
--spec resolve_class_side_help_method(atom(), pid(), atom()) ->
+-spec resolve_class_side_help_method(atom(), atom()) ->
     binary() | {error, #beamtalk_error{}}.
-resolve_class_side_help_method(ClassName, ClassPid, SelectorAtom) ->
-    case beamtalk_object_class_read:compiled_method_safe(ClassPid, class, SelectorAtom) of
+resolve_class_side_help_method(ClassName, SelectorAtom) ->
+    case beamtalk_object_class_read:compiled_method_safe(ClassName, class, SelectorAtom) of
         ClassMethodObj when is_map(ClassMethodObj) ->
-            DefiningClass = find_defining_class_method(ClassPid, SelectorAtom),
+            DefiningClass = find_defining_class_method(ClassName, SelectorAtom),
             format_method_help(ClassName, SelectorAtom, DefiningClass, ClassMethodObj);
         nil ->
             case beamtalk_class_registry:whereis_class('Class') of
@@ -476,9 +430,9 @@ resolve_class_side_help_method(ClassName, ClassPid, SelectorAtom) ->
 %% defines it (mirrors find_defining_class/2 for the instance side).
 %% Delegates to beamtalk_hierarchy_docs:find_defining_class_method/2,
 %% the implementation shared with beamtalk_repl_docs.
--spec find_defining_class_method(pid(), atom()) -> atom().
-find_defining_class_method(ClassPid, Selector) ->
-    beamtalk_hierarchy_docs:find_defining_class_method(ClassPid, Selector).
+-spec find_defining_class_method(atom(), atom()) -> atom().
+find_defining_class_method(ClassName, Selector) ->
+    beamtalk_hierarchy_docs:find_defining_class_method(ClassName, Selector).
 
 %% Hardcoded Metaclass method docs. metaclass_method_doc/1 itself is shared
 %% with beamtalk_repl_docs via beamtalk_hierarchy_docs.
@@ -543,13 +497,13 @@ ensure_atom(B) when is_binary(B) ->
     end.
 
 -doc "Format class-level help output.".
--spec format_class_help(atom(), pid()) -> binary().
-format_class_help(ClassName, ClassPid) ->
-    Superclass = beamtalk_object_class_read:superclass_safe(ClassPid),
-    IsSealed = beamtalk_object_class:is_sealed(ClassPid),
-    IsAbstract = beamtalk_object_class:is_abstract(ClassPid),
+-spec format_class_help(atom()) -> binary().
+format_class_help(ClassName) ->
+    Superclass = beamtalk_object_class_read:superclass_safe(ClassName),
+    IsSealed = beamtalk_object_class:is_sealed(ClassName),
+    IsAbstract = beamtalk_object_class:is_abstract(ClassName),
     ModuleDoc =
-        case beamtalk_object_class_read:class_doc_safe(ClassPid) of
+        case beamtalk_object_class_read:class_doc_safe(ClassName) of
             none -> none;
             %% BT-4173: `doc: nil` stores the atom `nil`; unset is `none`.
             nil -> none;
@@ -558,7 +512,7 @@ format_class_help(ClassName, ClassPid) ->
             Doc when is_binary(Doc) -> Doc
         end,
 
-    Flattened = collect_flattened_methods(ClassName, ClassPid),
+    Flattened = collect_flattened_methods(ClassName),
 
     {Own, Inherited} = maps:fold(
         fun(Selector, {DefClass, MethodInfo}, {OwnAcc, InhAcc}) ->
@@ -578,7 +532,7 @@ format_class_help(ClassName, ClassPid) ->
     SealedMap = maps:from_list(Own),
     OwnDocs = lists:map(
         fun(Sel) ->
-            {Sig, _Doc} = get_method_sig(ClassPid, Sel),
+            {Sig, _Doc} = get_method_sig(ClassName, Sel),
             IsSealedMethod = maps:get(Sel, SealedMap, false),
             {Sel, Sig, IsSealedMethod}
         end,
@@ -592,7 +546,7 @@ format_class_help(ClassName, ClassPid) ->
     OwnCategories =
         case OwnDocs of
             [] -> undefined;
-            _ -> own_method_categories(ClassName, ClassPid, SealedMap)
+            _ -> own_method_categories(ClassName, SealedMap)
         end,
 
     InheritedGrouped = group_by_class(lists:sort(Inherited)),
@@ -630,7 +584,7 @@ format_class_help(ClassName, ClassPid) ->
     %% signature (the only way to learn e.g. `Binary fromBytes:`'s parameter
     %% type without a compile error); inherited ones are summarised per
     %% defining class, mirroring the instance side above.
-    {OwnClassDocs, InheritedClassGrouped} = class_side_methods(ClassName, ClassPid),
+    {OwnClassDocs, InheritedClassGrouped} = class_side_methods(ClassName),
     OwnClassMethodsPart = render_own_class_methods_part(OwnClassDocs),
     InheritedClassParts = render_inherited_parts(
         <<"Inherited class methods from ">>, InheritedClassGrouped
@@ -654,13 +608,13 @@ format_class_help(ClassName, ClassPid) ->
 -doc """
 Class-side protocol help (`:help Counter class`, BT-6184): a `== Counter class ==`
 header, then the own class methods with signatures and the inherited ones
-summarised per defining class — the same sections `format_class_help/2` ends
+summarised per defining class — the same sections `format_class_help/1` ends
 with, so the two never disagree.
 """.
--spec format_class_side_help(atom(), pid()) -> binary().
-format_class_side_help(ClassName, ClassPid) ->
+-spec format_class_side_help(atom()) -> binary().
+format_class_side_help(ClassName) ->
     NameBin = atom_to_binary(ClassName, utf8),
-    {OwnClassDocs, InheritedClassGrouped} = class_side_methods(ClassName, ClassPid),
+    {OwnClassDocs, InheritedClassGrouped} = class_side_methods(ClassName),
     Parts =
         [iolist_to_binary([<<"== ">>, NameBin, <<" class ==">>])] ++
             [render_own_class_methods_part(OwnClassDocs)] ++
@@ -675,7 +629,7 @@ format_class_side_help(ClassName, ClassPid) ->
     iolist_to_binary([P || P <- Parts, P =/= <<>>]).
 
 -doc """
-Collect the class-side methods for `format_class_help/2`.
+Collect the class-side methods for `format_class_help/1`.
 
 Returns `{OwnDocs, InheritedGrouped}`: `OwnDocs` is `[{Selector, Sig,
 Sealed}]` for the class methods `ClassName` itself defines (sorted by
@@ -683,12 +637,12 @@ selector), with `Sig` the method's `__signature__` (falling back to the bare
 selector); `InheritedGrouped` is the class methods inherited from ancestors,
 grouped by defining class via `group_by_class/1`. The hierarchy walk is the
 one the `inherited-methods` ws op shares
-(`beamtalk_hierarchy_docs:collect_flattened_class_methods/2`).
+(`beamtalk_hierarchy_docs:collect_flattened_class_methods/1`).
 """.
--spec class_side_methods(atom(), pid()) ->
+-spec class_side_methods(atom()) ->
     {[{atom(), binary(), boolean()}], [{atom(), [atom()]}]}.
-class_side_methods(ClassName, ClassPid) ->
-    Flat = beamtalk_hierarchy_docs:collect_flattened_class_methods(ClassName, ClassPid),
+class_side_methods(ClassName) ->
+    Flat = beamtalk_hierarchy_docs:collect_flattened_class_methods(ClassName),
     {Own, Inherited} = maps:fold(
         fun
             (Sel, ClassName0, {OwnAcc, InhAcc}) when ClassName0 =:= ClassName ->
@@ -699,7 +653,7 @@ class_side_methods(ClassName, ClassPid) ->
         {[], []},
         Flat
     ),
-    OwnDocs = [class_method_sig(ClassPid, Sel) || Sel <- lists:sort(Own)],
+    OwnDocs = [class_method_sig(ClassName, Sel) || Sel <- lists:sort(Own)],
     {OwnDocs, group_by_class(lists:sort(Inherited))}.
 
 -doc """
@@ -707,10 +661,10 @@ Signature line data for one class-side method: `{Selector, Sig, Sealed}`.
 `Sig` is the method's compiled `__signature__` (e.g. `fromBytes: bytes ::
 List(Integer) -> Binary`), or the bare selector when it carries none.
 """.
--spec class_method_sig(pid(), atom()) -> {atom(), binary(), boolean()}.
-class_method_sig(ClassPid, Selector) ->
+-spec class_method_sig(atom(), atom()) -> {atom(), binary(), boolean()}.
+class_method_sig(ClassName, Selector) ->
     SelBin = atom_to_binary(Selector, utf8),
-    case beamtalk_object_class_read:compiled_method_safe(ClassPid, class, Selector) of
+    case beamtalk_object_class_read:compiled_method_safe(ClassName, class, Selector) of
         MethodObj when is_map(MethodObj) ->
             Sig = method_signature(MethodObj, Selector),
             Sealed =
@@ -724,7 +678,7 @@ class_method_sig(ClassPid, Selector) ->
     end.
 
 -doc """
-Render `format_class_help/2`'s `Class methods:` section — one indented
+Render `format_class_help/1`'s `Class methods:` section — one indented
 signature line per own class method, `<<>>` when there are none.
 """.
 -spec render_own_class_methods_part([{atom(), binary(), boolean()}]) -> binary().
@@ -832,8 +786,8 @@ Compute source-divider method categories for `ClassName''s own
 (non-inherited) instance methods, or `undefined' when no such grouping is
 available or safely usable.
 
-Returns `undefined' when: `ClassPid''s module carries no `beamtalk_source'
-attribute (a purely runtime-loaded class — `format_class_help/2' then
+Returns `undefined' when: `ClassName''s module carries no `beamtalk_source'
+attribute (a purely runtime-loaded class — `format_class_help/1' then
 renders exactly as it did before this function existed); the on-disk file
 can't be read; the compiler port can't parse/find the class in it
 (stale/renamed source); the class's source has no `// === Name ===' dividers
@@ -856,11 +810,11 @@ selector' method, or an unflushed `>>' patch's added method —
 folded into that leading unnamed bucket (or a synthesized trailing one) so
 a live method is never silently hidden.
 """.
--spec own_method_categories(atom(), pid(), map()) ->
+-spec own_method_categories(atom(), map()) ->
     undefined | [{binary() | undefined, [atom()]}].
-own_method_categories(ClassName, ClassPid, SealedMap) ->
+own_method_categories(ClassName, SealedMap) ->
     try
-        ModName = beamtalk_object_class:module_name_safe(ClassPid),
+        ModName = beamtalk_object_class:module_name_safe(ClassName),
         case beamtalk_reflection:source_file_from_module(ModName) of
             nil ->
                 undefined;
@@ -983,7 +937,7 @@ method_sig_line(Sig, false) ->
     Sig.
 
 -doc """
-Render `format_class_help/2''s `Instance methods:' section.
+Render `format_class_help/1''s `Instance methods:' section.
 
 `OwnDocs' is `[{Selector, Sig, Sealed}]` (own instance methods, sorted
 alphabetically). `OwnCategories' is `undefined' (render flat) or
@@ -1041,15 +995,15 @@ render_own_methods_part(OwnDocs, Categories) ->
     iolist_to_binary([<<"\nInstance methods:\n">>, lists:join(<<"\n">>, CategoryParts)]).
 
 -doc """
-Get a method's `{Signature, Doc}` from a class pid (instance side).
+Get a method's `{Signature, Doc}` from its class (instance side).
 
 BT-6391: `Signature` is the compiled `__signature__` (the same form
 `class_method_sig/2` answers for class methods), falling back to the bare
 selector when the method carries none.
 """.
--spec get_method_sig(pid(), atom()) -> {binary(), binary() | none}.
-get_method_sig(ClassPid, Selector) ->
-    case beamtalk_object_class_read:compiled_method_safe(ClassPid, instance, Selector) of
+-spec get_method_sig(atom(), atom()) -> {binary(), binary() | none}.
+get_method_sig(ClassName, Selector) ->
+    case beamtalk_object_class_read:compiled_method_safe(ClassName, instance, Selector) of
         MethodObj when is_map(MethodObj) ->
             Doc =
                 case maps:get('__doc__', MethodObj, nil) of
@@ -1079,22 +1033,22 @@ method_signature(MethodObj, Selector) ->
 -doc """
 Walk the class hierarchy to collect flattened method map.
 
-Delegates to `beamtalk_hierarchy_docs:collect_flattened_methods/2`,
+Delegates to `beamtalk_hierarchy_docs:collect_flattened_methods/1`,
 the implementation shared with `beamtalk_repl_docs` (both apps depend on
 `beamtalk_runtime`).
 """.
--spec collect_flattened_methods(atom(), pid()) -> map().
-collect_flattened_methods(ClassName, ClassPid) ->
-    beamtalk_hierarchy_docs:collect_flattened_methods(ClassName, ClassPid).
+-spec collect_flattened_methods(atom()) -> map().
+collect_flattened_methods(ClassName) ->
+    beamtalk_hierarchy_docs:collect_flattened_methods(ClassName).
 
 -doc """
 Find which class in the hierarchy defines a selector.
 
 Delegates to `beamtalk_hierarchy_docs:find_defining_class/2`.
 """.
--spec find_defining_class(pid(), atom()) -> atom().
-find_defining_class(ClassPid, Selector) ->
-    beamtalk_hierarchy_docs:find_defining_class(ClassPid, Selector).
+-spec find_defining_class(atom(), atom()) -> atom().
+find_defining_class(ClassName, Selector) ->
+    beamtalk_hierarchy_docs:find_defining_class(ClassName, Selector).
 
 -doc "Group inherited methods by defining class.".
 -spec group_by_class([{atom(), atom()}]) -> [{atom(), [atom()]}].

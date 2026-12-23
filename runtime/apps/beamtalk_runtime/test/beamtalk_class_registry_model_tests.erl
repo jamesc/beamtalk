@@ -1373,12 +1373,12 @@ walks_follow_a_rename_of_an_ancestor_test_() ->
 %% `E` to `D` then runs to the end, dropping `E`'s row, before the walk reads the level. The
 %% rename is made inside the walk's `ensure_available_for_row/1` of `E`, after it has answered.
 %% A level read by the name the walk resolved finds no row there, and `allMethods` answered
-%% `C`'s selectors without `E`'s. Each read answers the full chain, still under `E` (the name
-%% the walk resolved). The class is renamed back to `E` after each read.
+%% `C`'s selectors without `E`'s. Each read answers the full chain, with the ancestor under
+%% `D`, the name it holds by then (BT-6714). The class is renamed back to `E` after each read.
 walks_follow_a_rename_of_an_ancestor_after_its_resolve_test_() ->
     down_case([beamtalk_class_registry], fun() ->
         {Held, Meta} = define_ancestor_walks_classes(),
-        Expected = ancestor_walks_answer('BT0162RegE'),
+        Expected = ancestor_walks_answer('BT0162RegD'),
         Answers = lists:map(
             fun({Title, Read}) ->
                 Answer = with_rename_inside(

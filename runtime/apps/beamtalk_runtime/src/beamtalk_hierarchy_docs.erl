@@ -39,7 +39,7 @@ was diagnosable via `:help` in the REPL but invisible via the programmatic
 `Beamtalk help:` call. Every helper here now logs on depth exhaustion,
 matching `beamtalk_hierarchy`'s own convention.
 
-These walks start from a class pid the caller already holds. They feed `help:` text only and never change what a send or an instantiation does.
+These walks go by class name; a class that is gone raises `class_not_found`. They feed `help:` text only and never change what a send or an instantiation does.
 """.
 
 -include("beamtalk.hrl").
@@ -48,95 +48,100 @@ These walks start from a class pid the caller already holds. They feed `help:` t
 -export([
     find_defining_class/2,
     find_defining_class_method/2,
+    collect_flattened_methods/1,
     collect_flattened_methods/2,
+    collect_flattened_class_methods/1,
     collect_flattened_class_methods/2,
     metaclass_method_doc/1
 ]).
+
+-type class_ref() :: beamtalk_object_class_read:class_ref().
 
 %%% ============================================================================
 %%% Public API
 %%% ============================================================================
 
 -doc """
-Find which class in the hierarchy (starting at ClassPid) defines Selector as
+Find which class in the hierarchy (starting at `Class`) defines Selector as
 an instance method. Returns the defining class's name atom.
 
 If Selector is not found anywhere in the chain, or the walk exhausts
-`?MAX_HIERARCHY_DEPTH` (a hierarchy cycle), returns ClassPid's own class name
+`?MAX_HIERARCHY_DEPTH` (a hierarchy cycle), returns `Class`'s own name
 and — in the cycle case only — logs a `?LOG_WARNING`.
 """.
--spec find_defining_class(pid(), atom()) -> atom().
-find_defining_class(ClassPid, Selector) ->
-    find_defining(ClassPid, Selector, find_defining_class, fun(Pid) ->
-        beamtalk_object_class_read:instance_methods_safe(Pid)
-    end).
+-spec find_defining_class(class_ref(), atom()) -> atom().
+find_defining_class(Class, Selector) ->
+    find_defining(
+        Class,
+        Selector,
+        find_defining_class,
+        fun beamtalk_object_class_read:instance_methods_safe/1
+    ).
 
 -doc """
-Find which class in the hierarchy (starting at ClassPid) defines Selector as
+Find which class in the hierarchy (starting at `Class`) defines Selector as
 a class-side method. Same walk as `find_defining_class/2` (shared
 `find_defining/4`) for the class side — probes the published local
 class-method selectors at each level instead of the instance method table.
 """.
--spec find_defining_class_method(pid(), atom()) -> atom().
-find_defining_class_method(ClassPid, Selector) ->
-    find_defining(ClassPid, Selector, find_defining_class_method, fun(Pid) ->
-        beamtalk_object_class_read:local_class_method_selectors_safe(Pid)
-    end).
+-spec find_defining_class_method(class_ref(), atom()) -> atom().
+find_defining_class_method(Class, Selector) ->
+    find_defining(
+        Class,
+        Selector,
+        find_defining_class_method,
+        fun beamtalk_object_class_read:local_class_method_selectors_safe/1
+    ).
 
 %% The one "which ancestor defines `Selector`?" walk behind both public
-%% finders. `SelectorsFun(Pid)` is the membership probe (the level's instance
+%% finders. `SelectorsFun(Name)` is the membership probe (the level's instance
 %% selectors, or its local class-method selectors); `Label` names the walk in
 %% the cycle warning. A level that does not define it advances to its
 %% superclass, and the chain's end (no superclass, or an unregistered one)
 %% answers the last level reached. A cycle answers the receiver's own class.
--spec find_defining(pid(), atom(), atom(), fun((pid()) -> [atom()])) -> atom().
-find_defining(ClassPid, Selector, Label, SelectorsFun) ->
-    ReceiverName = beamtalk_object_class_read:class_name_safe(ClassPid),
-    StepFun = fun(CurrentPid, _Depth) ->
-        CurrentName = beamtalk_object_class_read:class_name_safe(CurrentPid),
-        case lists:member(Selector, SelectorsFun(CurrentPid)) of
+-spec find_defining(class_ref(), atom(), atom(), fun((atom()) -> [atom()])) -> atom().
+find_defining(Class, Selector, Label, SelectorsFun) ->
+    ClassName = beamtalk_object_class_read:class_name_safe(Class),
+    StepFun = fun(Current, _Depth) ->
+        case lists:member(Selector, SelectorsFun(Current)) of
             true ->
-                {found, CurrentName};
+                {found, Current};
             false ->
-                case superclass_level(CurrentPid) of
-                    {SuperPid, _SuperName} -> {next, SuperPid};
-                    none -> {found, CurrentName}
+                case superclass_level(Current) of
+                    none -> {found, Current};
+                    Super -> {next, Super}
                 end
         end
     end,
-    Ctx = #{
-        start => ReceiverName,
-        selector => Selector,
-        node_name => fun beamtalk_object_class_read:class_name_safe/1
-    },
-    case beamtalk_hierarchy:walk_or_warn(ClassPid, StepFun, Label, Ctx) of
+    Ctx = #{start => ClassName, selector => Selector},
+    case beamtalk_hierarchy:walk_or_warn(ClassName, StepFun, Label, Ctx) of
         {found, DefiningClass} ->
             DefiningClass;
-        {cycle, _CyclePid} ->
-            ReceiverName;
+        {cycle, _CycleName} ->
+            ClassName;
         not_found ->
             %% Unreachable: StepFun above always resolves to {found, _} — a
             %% `none` superclass or an unregistered ancestor is translated to
-            %% a terminal {found, CurrentName}, never a bare `none` node.
-            erlang:error({unreachable, not_found, ReceiverName, Selector})
+            %% a terminal {found, Current}, never a bare `none` node.
+            erlang:error({unreachable, not_found, ClassName, Selector})
     end.
 
-%% A class process's superclass as `{Pid, Name}`, or `none` when it has no
-%% superclass or the superclass is not registered (the chain ends there).
--spec superclass_level(pid()) -> {pid(), atom()} | none.
-superclass_level(ClassPid) ->
-    case beamtalk_object_class_read:superclass_safe(ClassPid) of
+%% The superclass of the class `ClassName`, or `none` when it has none or the
+%% superclass is not registered (the chain ends there).
+-spec superclass_level(atom()) -> atom() | none.
+superclass_level(ClassName) ->
+    case beamtalk_object_class_read:superclass_safe(ClassName) of
         none ->
             none;
         SuperName ->
             case beamtalk_class_registry:ensure_class(SuperName) of
                 undefined -> none;
-                SuperPid -> {SuperPid, SuperName}
+                _Registered -> SuperName
             end
     end.
 
 -doc """
-Walk the class hierarchy from ClassName/ClassPid upward, building a
+Walk the class hierarchy from ClassName upward, building a
 flattened `#{Selector => {DefiningClass, MethodInfo}}` map of instance
 methods. Local methods shadow inherited ones (Smalltalk-style override):
 a selector redefined by a subclass is tagged with the subclass as its
@@ -147,12 +152,17 @@ partial map folded up through the ancestors actually visited before the
 guard tripped — not an empty map — and logs a `?LOG_WARNING`
 naming the ancestor where the cycle was detected.
 """.
--spec collect_flattened_methods(atom(), pid()) -> map().
-collect_flattened_methods(ClassName, ClassPid) ->
-    flatten_walk(ClassName, ClassPid, collect_flattened_methods, fun(Name, Pid) ->
-        Local = beamtalk_object_class_read:local_instance_method_infos_safe(Pid),
+-spec collect_flattened_methods(atom()) -> map().
+collect_flattened_methods(ClassName) ->
+    flatten_walk(ClassName, collect_flattened_methods, fun(Name) ->
+        Local = beamtalk_object_class_read:local_instance_method_infos_safe(Name),
         maps:map(fun(_Sel, Info) -> {Name, Info} end, Local)
     end).
+
+-doc "`collect_flattened_methods/1` for the workspace's callers that still pass a pid (BT-6714).".
+-spec collect_flattened_methods(atom(), pid()) -> map().
+collect_flattened_methods(ClassName, _ClassPid) ->
+    collect_flattened_methods(ClassName).
 
 -doc """
 Walk the class hierarchy collecting class-side methods.
@@ -165,36 +175,38 @@ ancestor where the cycle was detected.
 
 Moved here from `beamtalk_repl_docs` (its only prior caller) so
 `beamtalk_repl_ops_dev`'s "inherited-methods" ws op can reuse the same
-class-side walk instead of a second copy; it shares `flatten_walk/4` with
-`collect_flattened_methods/2`.
+class-side walk instead of a second copy; it shares `flatten_walk/3` with
+`collect_flattened_methods/1`.
 """.
--spec collect_flattened_class_methods(atom(), pid()) -> #{atom() => atom()}.
-collect_flattened_class_methods(ClassName, ClassPid) ->
-    flatten_walk(ClassName, ClassPid, collect_flattened_class_methods, fun(Name, Pid) ->
-        maps:from_list([
-            {Sel, Name}
-         || Sel <- beamtalk_object_class_read:local_class_method_selectors_safe(Pid)
-        ])
+-spec collect_flattened_class_methods(atom()) -> #{atom() => atom()}.
+collect_flattened_class_methods(ClassName) ->
+    flatten_walk(ClassName, collect_flattened_class_methods, fun(Name) ->
+        maps:from_keys(beamtalk_object_class_read:local_class_method_selectors_safe(Name), Name)
     end).
 
+-doc "`collect_flattened_class_methods/1` for the workspace's callers that still pass a pid (BT-6714).".
+-spec collect_flattened_class_methods(atom(), pid()) -> #{atom() => atom()}.
+collect_flattened_class_methods(ClassName, _ClassPid) ->
+    collect_flattened_class_methods(ClassName).
+
 %% The one root-to-leaf fold behind both `collect_flattened_*` functions.
-%% `LocalFun(Name, Pid)` is one level's own contribution. The accumulator
+%% `LocalFun(Name)` is one level's own contribution. The accumulator
 %% already reflects every closer (lower-depth) ancestor winning over farther
 %% ones, so it goes second in `maps:merge/2` as each farther level is folded in.
--spec flatten_walk(atom(), pid(), atom(), fun((atom(), pid()) -> map())) -> map().
-flatten_walk(ClassName, ClassPid, Label, LocalFun) ->
-    StepFun = fun({CurrentName, CurrentPid, AccMap}, _Depth) ->
-        NewAcc = maps:merge(LocalFun(CurrentName, CurrentPid), AccMap),
-        case superclass_level(CurrentPid) of
-            {SuperPid, SuperName} -> {next, {SuperName, SuperPid, NewAcc}};
-            none -> {found, NewAcc}
+-spec flatten_walk(atom(), atom(), fun((atom()) -> map())) -> map().
+flatten_walk(ClassName, Label, LocalFun) ->
+    StepFun = fun({Current, AccMap}, _Depth) ->
+        NewAcc = maps:merge(LocalFun(Current), AccMap),
+        case superclass_level(Current) of
+            none -> {found, NewAcc};
+            Super -> {next, {Super, NewAcc}}
         end
     end,
-    Ctx = #{start => ClassName, node_name => fun({Name, _Pid, _Acc}) -> Name end},
-    case beamtalk_hierarchy:walk_or_warn({ClassName, ClassPid, #{}}, StepFun, Label, Ctx) of
+    Ctx = #{start => ClassName, node_name => fun({Name, _Acc}) -> Name end},
+    case beamtalk_hierarchy:walk_or_warn({ClassName, #{}}, StepFun, Label, Ctx) of
         {found, Result} ->
             Result;
-        {cycle, {_CycleName, _CyclePid, PartialAcc}} ->
+        {cycle, {_CycleName, PartialAcc}} ->
             PartialAcc;
         not_found ->
             %% Unreachable: the step always resolves to {found, _} or {next, _}.
