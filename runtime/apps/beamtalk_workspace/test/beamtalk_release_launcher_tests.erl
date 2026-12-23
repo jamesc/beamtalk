@@ -34,6 +34,35 @@ rpc_entry_unknown_class_hint_is_release_specific_test() ->
         [<<"repl">>, <<"--connect">>, <<"beamtalk run">>, <<"workspace">>]
     ).
 
+stop_timeout_ms_test() ->
+    Default = {ok, 60000},
+    ?assertEqual(Default, beamtalk_release_launcher:stop_timeout_ms(false)),
+    ?assertEqual(Default, beamtalk_release_launcher:stop_timeout_ms("")),
+    ?assertEqual({ok, 5000}, beamtalk_release_launcher:stop_timeout_ms("5")),
+    [
+        ?assertMatch({error, _}, beamtalk_release_launcher:stop_timeout_ms(Bad))
+     || Bad <- ["0", "-1", "1.5", "5s", "infinity"]
+    ].
+
+%% BT-6907: `stop` waits only for a process both nodes see as the same one.
+stop_target_test() ->
+    Target = fun beamtalk_release_launcher:stop_target/3,
+    ?assertEqual({7, "a"}, Target(7, {running, "a"}, {running, "a"})),
+    Undef = {badrpc, {'EXIT', {undef, [{beamtalk_os_process, identify, [7], []}]}}},
+    ?assertEqual({7, "a"}, Target(7, {running, "a"}, Undef)),
+    ?assertEqual(not_visible, Target(1, {running, "a"}, {running, "b"})),
+    ?assertEqual(not_visible, Target(7, not_found, {running, "a"})),
+    %% A failed look or call says nothing about the process.
+    [
+        ?assertEqual(unknown, Target(7, Here, There))
+     || {Here, There} <- [
+            {{running, "a"}, {badrpc, timeout}},
+            {{running, "a"}, {badrpc, nodedown}},
+            {{running, "a"}, unknown},
+            {unknown, {running, "a"}}
+        ]
+    ].
+
 %% BT-5744: `ping` against a node on an older release, which has no
 %% `boot_complete/0` (the call is `undef` there), judges it by its
 %% `init:get_status/0`: running once booted (exit 0), starting while it boots

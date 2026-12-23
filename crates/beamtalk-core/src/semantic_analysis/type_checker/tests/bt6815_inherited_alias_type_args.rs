@@ -77,6 +77,9 @@ fn argument_of_an_inherited_send() {
         "expects String",
     );
     assert_silent("Object", "run: s :: Leaf -> Integer => s take: \"a\"");
+    // The class side.
+    assert_reports("Object", "run -> Integer => Leaf make: 1", "expects String");
+    assert_silent("Object", "run -> Integer => Leaf make: \"a\"");
 }
 
 #[test]

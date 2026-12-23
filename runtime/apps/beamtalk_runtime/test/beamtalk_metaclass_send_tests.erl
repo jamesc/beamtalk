@@ -82,8 +82,8 @@ reload() ->
     },
     ok = load_versioned_module(Module, v1),
     try
-        Pid = beamtalk_test_class:start('BtMetaSendReload', Info),
-        beamtalk_test_class:with_class(Pid, fun() ->
+        Class = beamtalk_test_class:start('BtMetaSendReload', Info),
+        beamtalk_test_class:with_class(Class, fun() ->
             with_suspended('BtMetaSendReloadLeaf', 'BtMetaSendReload', #{}, fun(Leaf, _) ->
                 Both = fun() -> [send(N, testSelf, []) || N <- ['BtMetaSendReload', Leaf]] end,
                 ?assertEqual([v1, v1], Both()),
@@ -123,7 +123,7 @@ metaclass_chain() ->
 
 spawn_selectors() ->
     ok = beamtalk_test_class:ensure_counter_loaded(),
-    suspended(beamtalk_class_registry:whereis_class('Counter'), fun() ->
+    suspended('Counter', fun() ->
         #beamtalk_object{pid = Plain} = send('Counter', spawn, []),
         #beamtalk_object{pid = With} = send('Counter', 'spawnWith:', [#{value => 5}]),
         try
@@ -153,9 +153,9 @@ killed_class() ->
 
 removed_class() ->
     Name = 'BtMetaSendRemoved',
-    Pid = beamtalk_test_class:start(Name, info(none, methods())),
+    Class = beamtalk_test_class:start(Name, info(none, methods())),
     ?assertEqual(self(), send(Name, testSelf, [])),
-    beamtalk_test_proc:stop(Pid),
+    beamtalk_test_class:stop_graceful(Class),
     ?assertBtError(class_not_found, Name, testSelf, send(Name, testSelf, [])).
 
 %%% ----------------------------------------------------------------------------
@@ -175,20 +175,23 @@ info(Superclass, Methods) ->
 
 %% Run `Fun(Name, Pid)` for a class whose process answers nothing meanwhile.
 with_suspended(Name, Superclass, Methods, Fun) ->
-    Pid = beamtalk_test_class:start(Name, info(Superclass, Methods)),
-    beamtalk_test_class:with_class(Pid, fun() -> suspended(Pid, fun() -> Fun(Name, Pid) end) end).
+    Class = beamtalk_test_class:start(Name, info(Superclass, Methods)),
+    beamtalk_test_class:with_class(Class, fun() ->
+        suspended(Class, fun() -> Fun(Name, Class) end)
+    end).
 
 with_builder_class(Name, Superclass, ClassMethods, Fun) ->
-    {ok, Pid} = beamtalk_class_builder:register(#{
+    {ok, _} = beamtalk_class_builder:register(#{
         className => Name,
         superclassRef => Superclass,
         fieldSpecs => #{},
         methodSpecs => #{},
         classMethods => ClassMethods
     }),
-    beamtalk_test_class:with_class(Pid, fun() -> suspended(Pid, fun() -> Fun(Name) end) end).
+    beamtalk_test_class:with_class(Name, fun() -> suspended(Name, fun() -> Fun(Name) end) end).
 
-suspended(Pid, Fun) ->
+suspended(Name, Fun) ->
+    Pid = beamtalk_class_registry:whereis_class(Name),
     ok = sys:suspend(Pid),
     try
         Fun()
