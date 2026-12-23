@@ -227,6 +227,9 @@ fn build_beam_test_command(
         cmd.current_dir(cwd);
     }
     cmd.arg("-noshell");
+    // Stderr is the node's log (BT-6934) and `Console errorLine:`. It is for
+    // the person running the tests, so it is passed on as it is written.
+    cmd.stderr(std::process::Stdio::inherit());
 
     // The build dir, then every package ebin directory, on the code path
     cmd.args(beamtalk_cli::repl_startup::pa_args(
@@ -248,7 +251,7 @@ fn build_beam_test_command(
 /// `duration`) and the `tests` array into structured results.
 /// With `profiled` the run's `profile` is also read from the result, and its
 /// text table from the lines after [`PROFILE_TEXT_MARKER`] (BT-6061).
-fn parse_bunit_result_json(stdout: &str, stderr: &str, profiled: bool) -> Result<BunitResult> {
+fn parse_bunit_result_json(stdout: &str, profiled: bool) -> Result<BunitResult> {
     // Extract JSON from stdout -- skip any Erlang error/info reports that may precede it.
     // The JSON line starts with `{"` (a JSON object key). Using `{"` instead of just `{`
     // avoids matching Erlang error tuples like `{error, {beamtalk_error,...}}` which also
@@ -256,10 +259,7 @@ fn parse_bunit_result_json(stdout: &str, stderr: &str, profiled: bool) -> Result
     let json_line = stdout
         .lines()
         .find(|line| line.starts_with("{\""))
-        .ok_or_else(|| {
-            let combined = format!("{stdout}\n{stderr}");
-            miette::miette!("No JSON output from BUnit runner:\n{combined}")
-        })?;
+        .ok_or_else(|| miette::miette!("No JSON output from BUnit runner:\n{stdout}"))?;
 
     // Parse JSON result
     let result_json: serde_json::Value = serde_json::from_str(json_line)
@@ -433,7 +433,8 @@ fn run_bunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<BunitResult> {
     // with no recorded capabilities, a combination only `beamtalk test` produces; a
     // workspace supervisor started and stopped by a test restores it when it stops.
     let eval_cmd = format!(
-        "{cover_preamble}\
+        "{log_to_stderr}\
+         {cover_preamble}\
          {{ok, _}} = application:ensure_all_started(beamtalk_stdlib), \
          application:set_env(beamtalk_stdlib, raw_mfa, {raw_mfa}), \
          {property_options}\
@@ -448,6 +449,7 @@ fn run_bunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<BunitResult> {
          {profile_text_cmd}\
          {cover_epilogue}\
          init:stop(case beamtalk_test_runner:hasPassed(Result) of true -> 0; _ -> 1 end).",
+        log_to_stderr = beamtalk_cli::repl_startup::LOG_TO_STDERR_FRAGMENT,
         raw_mfa = pipeline.raw_mfa,
         property_options = pipeline.property.erlang_fragment(),
     );
@@ -460,12 +462,10 @@ fn run_bunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<BunitResult> {
         .wrap_err("Failed to run BUnit tests")?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
 
     debug!("BUnit stdout: {}", stdout);
-    debug!("BUnit stderr: {}", stderr);
 
-    parse_bunit_result_json(&stdout, &stderr, pipeline.profile)
+    parse_bunit_result_json(&stdout, pipeline.profile)
 }
 
 /// Parse `EUnit`'s summary line from verbose output to extract test counts.
@@ -658,7 +658,8 @@ fn run_native_eunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<NativeEu
     // The workspace callback is registered here for the same reason as in
     // `run_bunit_tests`.
     let eval_cmd = format!(
-        "{{ok, _}} = application:ensure_all_started(beamtalk_stdlib), \
+        "{log_to_stderr}\
+         {{ok, _}} = application:ensure_all_started(beamtalk_stdlib), \
          ok = beamtalk_workspace_callback:register_if_loaded(beamtalk_workspace_callback_impl), \
          {root_package_start}\
          {hex_deps_start_cmd}\
@@ -668,7 +669,8 @@ fn run_native_eunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<NativeEu
              io:format(\"NATIVE_EUNIT_DONE:~s~n\", [M]), \
              case Res of ok -> Acc; _ -> true end \
          end, false, Mods), \
-         init:stop(case HasFailed of true -> 1; false -> 0 end)."
+         init:stop(case HasFailed of true -> 1; false -> 0 end).",
+        log_to_stderr = beamtalk_cli::repl_startup::LOG_TO_STDERR_FRAGMENT,
     );
 
     let mut cmd = build_beam_test_command(env, pipeline, &pa_args, &eval_cmd);
@@ -679,10 +681,8 @@ fn run_native_eunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<NativeEu
         .wrap_err("Failed to run native EUnit tests")?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
 
     debug!("Native EUnit stdout: {}", stdout);
-    debug!("Native EUnit stderr: {}", stderr);
 
     let sections = parse_eunit_module_sections(
         &stdout,
@@ -819,7 +819,7 @@ mod tests {
     #[test]
     fn test_parse_bunit_result_json_with_class_field() {
         let json = r#"{"total":3,"passed":2,"failed":1,"skipped":0,"duration":0.5,"tests":[{"name":"testAdd","class":"MathTest","status":"pass"},{"name":"testSub","class":"MathTest","status":"fail","error":"expected 1 got 2"},{"name":"testConcat","class":"StringTest","status":"pass"}]}"#;
-        let result = parse_bunit_result_json(json, "", false).unwrap();
+        let result = parse_bunit_result_json(json, false).unwrap();
         assert_eq!(result.total, 3);
         assert_eq!(result.passed, 2);
         assert_eq!(result.failed, 1);
@@ -836,7 +836,7 @@ mod tests {
     fn test_parse_bunit_result_json_keeps_a_timed_out_propertys_progress() {
         // BT-6453: `property` is passed through for the one test that has it.
         let json = r#"{"total":2,"passed":0,"failed":2,"skipped":0,"duration":30.0,"tests":[{"name":"testProp","class":"PTest","status":"fail","error":"timed out","property":{"name":"PTest>>testProp#1","case":37,"shrunk":false,"token":null,"shrinkSteps":0,"baseSeed":0}},{"name":"testPlain","class":"PTest","status":"fail","error":"slow"}]}"#;
-        let result = parse_bunit_result_json(json, "", false).unwrap();
+        let result = parse_bunit_result_json(json, false).unwrap();
         let property = result.tests[0].property.as_ref().expect("property");
         assert_eq!(property["case"], 37);
         assert_eq!(property["name"], "PTest>>testProp#1");
@@ -848,7 +848,7 @@ mod tests {
     fn test_parse_bunit_result_json_without_class_field() {
         // Older runners may omit the class field — name-only fallback
         let json = r#"{"total":1,"passed":1,"failed":0,"skipped":0,"duration":0.1,"tests":[{"name":"testFoo","status":"pass"}]}"#;
-        let result = parse_bunit_result_json(json, "", false).unwrap();
+        let result = parse_bunit_result_json(json, false).unwrap();
         assert_eq!(result.tests[0].class, None);
         assert_eq!(result.tests[0].name, "testFoo");
     }
@@ -859,7 +859,7 @@ mod tests {
             "{{\"total\":1,\"passed\":1,\"failed\":0,\"skipped\":0,\"duration\":0.1,\"tests\":[],\"profile\":{{\"wall_ms\":1.0,\"methods\":[]}}}}\n\
              {PROFILE_TEXT_MARKER}\nProfile: 1.000 ms wall\n{PROFILE_TEXT_END}\nlater output\n"
         );
-        let result = parse_bunit_result_json(&stdout, "", true).unwrap();
+        let result = parse_bunit_result_json(&stdout, true).unwrap();
         let profile = result.profile.expect("profile");
         assert_eq!(profile.text, "Profile: 1.000 ms wall");
         assert_eq!(profile.json["wall_ms"], 1.0);
@@ -869,7 +869,7 @@ mod tests {
     fn test_parse_profiled_result_without_a_profile_keeps_the_counts() {
         // The runner's degraded counts-only document has no `profile`.
         let json = r#"{"total":2,"passed":2,"failed":0,"skipped":0,"duration":0.1,"tests":[]}"#;
-        let result = parse_bunit_result_json(json, "", true).unwrap();
+        let result = parse_bunit_result_json(json, true).unwrap();
         assert_eq!(result.total, 2);
         assert!(result.profile.is_none());
     }

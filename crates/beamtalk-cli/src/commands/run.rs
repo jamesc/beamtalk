@@ -613,7 +613,8 @@ fn build_script_eval_cmd(
     );
 
     format!(
-        "{hex_deps_start}\
+        "{log_to_stderr}\
+         {hex_deps_start}\
          {root_package_start}\
          {{ok, _}} = application:ensure_all_started(beamtalk_workspace), \
          application:set_env(beamtalk_runtime, program_name, <<\"beamtalk\">>), \
@@ -629,7 +630,8 @@ fn build_script_eval_cmd(
                  halt(1); \
              _ -> \
                  {dispatch_call} \
-         end."
+         end.",
+        log_to_stderr = repl_startup::LOG_TO_STDERR_FRAGMENT,
     )
 }
 
@@ -764,7 +766,7 @@ fn run_package_as_otp_application(
             // BT-5389: the environment is the running node's, fixed when it
             // started; say so, since a fresh `run .` passes the caller's.
             eprintln!(
-                "\nStarted {} v{} in existing workspace\n  Supervisor : {}\n  REPL port  : {}   (connect with: beamtalk repl)\n  Environment: the workspace's own; to pass this shell's, run `beamtalk workspace stop` first",
+                "\nStarted {} v{} in existing workspace\n  Supervisor : {}\n  REPL port  : {}   (connect with: beamtalk repl)\n  Logs       : beamtalk workspace logs {workspace_id}\n  Environment: the workspace's own; to pass this shell's, run `beamtalk workspace stop` first",
                 pkg.name, pkg.version, app_config.supervisor, node_info.port
             );
         }
@@ -772,7 +774,7 @@ fn run_package_as_otp_application(
     }
 
     eprintln!(
-        "\nStarted {} v{}\n  Supervisor : {}\n  REPL port  : {}   (connect with: beamtalk repl)",
+        "\nStarted {} v{}\n  Supervisor : {}\n  REPL port  : {}   (connect with: beamtalk repl)\n  Logs       : beamtalk workspace logs {workspace_id}",
         pkg.name, pkg.version, app_config.supervisor, node_info.port
     );
 

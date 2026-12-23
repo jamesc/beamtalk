@@ -70,6 +70,9 @@ start(_StartType, _StartArgs) ->
     %% below) rather than by whichever short-lived process enables debug first.
     ok = beamtalk_logging_config:ensure_table(),
 
+    %% BT-6934: OTP's stock default handler drops Beamtalk's events.
+    ok = beamtalk_logging_config:admit_beamtalk_events(),
+
     %% ADR 0129 §5: plain-format handler for `Transcript` output outside an
     %% interactive workspace. Installed before any user code can run.
     ok = beamtalk_logging_config:install_transcript_handler(),
