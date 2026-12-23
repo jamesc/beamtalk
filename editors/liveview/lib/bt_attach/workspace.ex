@@ -2180,6 +2180,19 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
+  The workspace's project: its name, and whether its files are loaded. A workspace
+  started by name loads them only when it is synced. `nil` without a project, or when
+  the workspace does not say.
+  """
+  @spec project() :: %{name: String.t(), loaded: boolean()} | nil
+  def project do
+    case info() do
+      {:ok, %{project: project}} -> project
+      _other -> nil
+    end
+  end
+
+  @doc """
   Snapshot the live supervision tree (ADR 0092) for the dock's Processes pane
   (BT-5825).
 
@@ -2227,10 +2240,12 @@ defmodule BtAttach.Workspace do
 
   @doc """
   The workspace's identity and settings, through the `info` operation: its
-  version report, node name, workspace id and the settings a client needs.
+  version report, node name, workspace id, the settings a client needs and its
+  project (`nil` without one).
 
   Returns `{:ok, %{version: map, node: binary, workspace_id: binary,
-  settings: %{autoflush: boolean}}}` or `{:error, reason}`. `version` has the
+  settings: %{autoflush: boolean}, project: %{name: binary, loaded: boolean} | nil}}`
+  or `{:error, reason}`. `version` has the
   `beamtalk_version:get/0` keys (`:runtime_version`, `:protocol_version`,
   `:otp_release`, `:erts_version`).
   """
@@ -2264,9 +2279,16 @@ defmodule BtAttach.Workspace do
       version: version,
       node: Map.get(info, "node"),
       workspace_id: Map.get(info, "workspace_id"),
-      settings: %{autoflush: Map.get(settings, "autoflush") == true}
+      settings: %{autoflush: Map.get(settings, "autoflush") == true},
+      project: normalize_project(Map.get(info, "project"))
     }
   end
+
+  defp normalize_project(%{"name" => name, "loaded" => loaded}) when is_binary(name),
+    do: %{name: name, loaded: loaded == true}
+
+  # No project, or a workspace too old to say.
+  defp normalize_project(_none), do: nil
 
   defp version_key(key), do: Map.get(@version_keys, key, key)
 

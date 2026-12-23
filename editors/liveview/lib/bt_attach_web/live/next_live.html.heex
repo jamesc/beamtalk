@@ -1,6 +1,6 @@
 <div id="next" class="next" phx-hook="NextPage">
   <header class="bar">
-    <strong class="project">{project(@rows)}</strong>
+    <strong class="project">{if @project, do: @project.name, else: "Beamtalk"}</strong>
     <nav class="tabs" aria-label="Views">
       <.tab to={Paths.code()} on={@view == :code}>Code</.tab>
       <.tab to={Paths.objects()} on={@view == :objects}>Objects</.tab>
@@ -153,11 +153,13 @@
           class="empty"
         >
           <h1>Code</h1>
-          <p :if={not (@loading or Code.unloaded_project?(@rows))} class="mute">
+          <p :if={not unloaded?(@loading, @project)} class="mute">
             No classes are loaded.
           </p>
-          <div :if={@loading or Code.unloaded_project?(@rows)}>
-            <p class="mute">The files of {project(@rows)} are not loaded yet.</p>
+          <div :if={unloaded?(@loading, @project)}>
+            <p class="mute">
+              The files of {if @project, do: @project.name, else: "the project"} are not loaded yet.
+            </p>
             <button
               :if={@role == :owner}
               type="button"
@@ -165,7 +167,7 @@
               phx-click="load_project"
               disabled={@running != nil}
             >
-              {if @running, do: "Loading…", else: "Load the project"}
+              {if @loading, do: "Loading…", else: "Load the project"}
             </button>
           </div>
         </section>

@@ -29,7 +29,7 @@ Extracted from beamtalk_repl_ops_load (BT-4706).
 -include_lib("kernel/include/logger.hrl").
 
 %% Shared sync logic callable from both protocol handler and primitives.
--export([sync_project/2]).
+-export([sync_project/2, files_loaded/1]).
 
 %% Used by the native-source authoring path and the `load-source` op in
 %% beamtalk_repl_ops_load (previously TEST-only exports of the same module).
@@ -972,6 +972,24 @@ filter_mtimes_under_project(Mtimes, ProjectRoot) ->
         end,
         Mtimes
     ).
+
+-doc """
+Whether files of the project at `Root` have been loaded into this workspace.
+
+`false` only when it has `.bt` files under `src/` and none of its files was loaded: a
+workspace started by name loads them when it is synced. A project without any has
+nothing to load, so it answers `true`.
+""".
+-spec files_loaded(binary()) -> boolean().
+files_loaded(Root) ->
+    AbsPath = filename:absname(binary_to_list(Root)),
+    Recorded =
+        case beamtalk_workspace_meta:get_file_mtimes() of
+            {ok, Mtimes} -> filter_mtimes_under_project(Mtimes, AbsPath);
+            {error, _} -> #{}
+        end,
+    map_size(Recorded) > 0 orelse
+        beamtalk_workspace_project_files:find_bt_files(filename:join(AbsPath, "src")) =:= [].
 
 -doc """
 Snapshot mtimes for a list of files before loading.

@@ -35,6 +35,8 @@ defmodule BtAttachWeb.Live.Next.Code do
     %{
       rows: [],
       rows_error: nil,
+      # The workspace's project, `%{name, loaded}`; nil when it has none.
+      project: nil,
       class_filter: "",
       class_order: "tree",
       open_groups: MapSet.new(["project"]),
@@ -57,7 +59,10 @@ defmodule BtAttachWeb.Live.Next.Code do
   # ── The class list ──────────────────────────────────────────────────────────
 
   def load_rows(socket) do
-    case Facade.dispatch(:browse_classes, %{}, RequestContext.build(socket)) do
+    ctx = RequestContext.build(socket)
+    socket = assign(socket, :project, Facade.dispatch(:project, %{}, ctx))
+
+    case Facade.dispatch(:browse_classes, %{}, ctx) do
       {:value, rows} when is_list(rows) ->
         assign(socket, rows: rows, rows_error: nil)
 
@@ -118,18 +123,6 @@ defmodule BtAttachWeb.Live.Next.Code do
 
   defp origin(%{"source_origin" => origin}) when origin in ["project", "dependency"], do: origin
   defp origin(_row), do: "stdlib"
-
-  @doc """
-  The workspace has a project, but none of the project's files are loaded: a workspace
-  started by name loads them only when it is synced. A class without a file, such as
-  one typed in, does not count.
-  """
-  def unloaded_project?(rows) do
-    project = Enum.filter(rows, &(origin(&1) == "project"))
-
-    Enum.any?(project, &is_binary(Map.get(&1, "package"))) and
-      not Enum.any?(project, &is_binary(Map.get(&1, "source_file")))
-  end
 
   @doc """
   Where the Code view opens: the project's first class, one that has a file if there is

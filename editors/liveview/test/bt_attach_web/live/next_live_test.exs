@@ -128,16 +128,20 @@ defmodule BtAttachWeb.NextLiveTest do
     end
 
     test "a project whose files are not loaded is said so, and can be loaded", %{conn: conn} do
-      row = %{"name" => "Future", "source_origin" => "project", "package" => "bank"}
-      Stub.set_browse_classes([Map.put(row, "source_file", nil)])
+      Stub.set_project(%{name: "bank", loaded: false})
+      Stub.set_browse_classes([%{"name" => "Object", "source_origin" => "stdlib"}])
       view = open(conn, "/next")
+      assert has_element?(view, ".project", "bank")
       assert has_element?(view, ".empty", "The files of bank are not loaded yet")
 
       # The stub evaluates nothing, so the loaded classes come from here.
-      loaded =
-        for n <- ["Account", "Zebra"], do: Map.merge(row, %{"name" => n, "source_file" => n})
+      Stub.set_project(%{name: "bank", loaded: true})
 
-      Stub.set_browse_classes([Map.put(row, "source_file", nil) | loaded])
+      Stub.set_browse_classes(
+        for n <- ["Account", "Zebra"],
+            do: %{"name" => n, "source_origin" => "project", "source_file" => n}
+      )
+
       view |> element(".empty button", "Load the project") |> render_click()
       render_async(view)
       assert has_element?(view, ".run", "Workspace sync")
@@ -145,13 +149,17 @@ defmodule BtAttachWeb.NextLiveTest do
     end
 
     test "an Observer is told that nothing is loaded, without a button", %{observer: conn} do
-      Stub.set_browse_classes([
-        %{"name" => "Future", "source_origin" => "project", "package" => "bank"}
-      ])
-
+      Stub.set_project(%{name: "bank", loaded: false})
       view = open(conn, "/next")
       assert has_element?(view, ".empty", "not loaded yet")
       refute has_element?(view, ".empty button")
+    end
+
+    test "a workspace without a project opens on the first class there is", %{conn: conn} do
+      Stub.set_project(nil)
+      view = open(conn, "/next")
+      assert has_element?(view, ".project", "Beamtalk")
+      assert has_element?(view, "h1", "Counter")
     end
 
     test "a workspace that is not there is said so, and Connect again gets in", %{conn: conn} do
