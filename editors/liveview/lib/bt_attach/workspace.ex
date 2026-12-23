@@ -1967,6 +1967,29 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
+  Undo the unsaved ChangeLog entries with the sequence numbers `seqs` in one step
+  (`Workspace changes revertAll:`), such as `agent_seqs` of the `change_history/0`
+  rows. What someone else edited since is left alone.
+
+  Returns `{:ok, reverted, left}`: how many entries were undone, and the targets
+  that were left alone as `%{class, selector, reason}` maps (`selector` is `nil`
+  for a whole class).
+  """
+  def revert_entries(seqs) when is_list(seqs) do
+    case dispatch_browse("revert-entries", %{"seqs" => seqs}) do
+      {:value, %{"reverted" => reverted, "left" => left}} when is_list(left) ->
+        left =
+          for %{"class" => class, "selector" => selector, "reason" => reason} <- left,
+              do: %{class: class, selector: null_to_nil(selector), reason: reason}
+
+        {:ok, reverted, left}
+
+      other ->
+        edit_error(other)
+    end
+  end
+
+  @doc """
   What `revert/3` takes as the selector of a `changes/0` row, or `nil` for a kind
   of change that has no undo here.
 
@@ -2608,10 +2631,25 @@ defmodule BtAttach.Workspace do
   # row per dirty method, matching `ChangeLog activeEntries` on every other
   # surface (BT-2574). Unit-tested directly (no RPC).
   def pending_rows(entries) when is_list(entries) do
+    agent_seqs = agent_seqs(entries)
+
     entries
     |> Enum.filter(&pending_entry?/1)
-    |> Enum.map(&entry_to_row/1)
+    |> Enum.map(fn entry ->
+      Map.put(entry_to_row(entry), :agent_seqs, Map.get(agent_seqs, entry[:className], []))
+    end)
     |> Enum.reverse()
+  end
+
+  # What agents changed in each class and is not saved. That includes edits with no
+  # row of their own, because a later edit replaced them or the method is back to
+  # what the file says: undoing the agent's work undoes those too.
+  defp agent_seqs(entries) do
+    for(
+      %{active: true, authorKind: "agent", className: class, seq: seq} <- entries,
+      do: {class, seq}
+    )
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
 
   # A change entry belongs in the pending view when it is active (current epoch,

@@ -806,6 +806,35 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".change", "Counter » increment")
     end
 
+    test "the agent's changes are undone in one step, and what stayed is named", %{conn: conn} do
+      Stub.seed_change_row(row([]))
+      view = open(conn, "/next/changes")
+      refute has_element?(view, "button", "Undo the agent's changes")
+
+      for {selector, seqs} <- [{"reset", [4, 7]}, {"value", [4, 7]}],
+          do:
+            Stub.seed_change_row(row(selector: selector, author_kind: "agent", agent_seqs: seqs))
+
+      Stub.put_left([%{class: "Counter", selector: "value", reason: "it was edited after that"}])
+      view = open(conn, "/next/changes")
+      undo = element(view, "button", "Undo the agent's changes")
+      assert render(undo) =~ "What you edited after it stays."
+      render_click(undo)
+
+      assert {:revert_entries, [4, 7]} in Stub.calls()
+      assert has_element?(view, ".good", "The agent's changes are undone.")
+      assert render(view) =~ "Counter » value: it was edited after that"
+      refute has_element?(view, ".change", "Counter » reset")
+      assert has_element?(view, ".change", "Counter » increment")
+    end
+
+    test "a cut list offers no undo of the agent's changes", %{conn: conn} do
+      Stub.seed_change_row(row(author_kind: "agent", agent_seqs: [4]))
+      Stub.set_changes_truncated(true)
+      view = open(conn, "/next/changes")
+      refute has_element?(view, "button", "Undo the agent's changes")
+    end
+
     test "confirming one change names every change it applies", %{conn: conn} do
       Stub.seed_change_row(row(kind: "rename-method", selector: "bump"))
       Stub.seed_change_row(row(kind: "rename-method", selector: "clear"))

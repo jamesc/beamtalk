@@ -1011,6 +1011,7 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `save-method` | `class`, `selector`, `source` | `side`, `author`, `author_kind`, `base_version` | `compiler` | `execute` | `beamtalk_repl_ops_edit` |
 | `save-class` | `source`, `path` | `author`, `author_kind` | `compiler` | `execute` | `beamtalk_repl_ops_edit` |
 | `revert-method` | `class`, `selector` | `side` | `workspace` | `execute` | `beamtalk_repl_ops_edit` |
+| `revert-entries` | `seqs` | — | `workspace` | `execute` | `beamtalk_repl_ops_edit` |
 | `reload-file` | `path` | — | `compiler` | `execute` | `beamtalk_repl_ops_edit` |
 | `remove-method` | `class`, `selector` | `side`, `author`, `author_kind` | `compiler` | `execute` | `beamtalk_repl_ops_edit` |
 | `remove-class` | `class` | `author`, `author_kind` | `workspace` | `execute` | `beamtalk_repl_ops_edit` |
@@ -1177,7 +1178,7 @@ contract; the table gives the shape per operation family.
 | Evaluation (other) | `unload`, tracing read ops | `{ok, Value, Output, Warnings}` |
 | Actors | `actors`, `inspect`, `kill`, `interrupt`, `pid-stats` | `{actors, [ActorMeta]}` (over distribution each also has `pid_text`; the wire does not) · `{inspect, FieldMap \| binary()}` · `{status, ok}` · `{value, StatsMap}` |
 | Sessions | `sessions`, `close`, `health`, `shutdown` | `{sessions, [SessionMeta]}` (`#{id, connections}`, sorted: every live session registered in `beamtalk_session_table`, the ids `resume`, `join` and `close` can act on; a LiveView session is not listed (BT-5807); the wire carries the same `id` and `connections`) · `{status, ok}` · `{health, WorkspaceId, Nonce}` |
-| Loading | `load-source`, `load-project`, `save-section`, `save-native-source`, `save-method`, `save-class`, `revert-method`, `reload-file`, `remove-method`, `remove-class`, `rename-class`, `rename-method` | `{loaded, [LoadedClass], Warnings}` · `{load_project, Classes, Errors, Summary, Warnings}` · `{value, Map}` |
+| Loading | `load-source`, `load-project`, `save-section`, `save-native-source`, `save-method`, `save-class`, `revert-method`, `revert-entries`, `reload-file`, `remove-method`, `remove-class`, `rename-class`, `rename-method` | `{loaded, [LoadedClass], Warnings}` · `{load_project, Classes, Errors, Summary, Warnings}` · `{value, Map}` |
 | Workspace state | `flush`, `changes`, `info` | `{value, Map}`: a `FlushResult` summary · `#{entries, truncated}` (at most 500 ChangeLog entries, oldest first; past 500 pending entries are kept first, then the newest others, and `truncated` is `true`) · `#{version, node, workspace_id, settings}`, wire-shaped (binary keys, `null` for absent) |
 | Git | `git-status`, `git-diff`, `git-log`, `git-stage`, `git-unstage`, `git-commit`, `git-revert-file` | `{value, Map}`, wire-shaped: a status, a diff pair, a commit list, or the path / `committed` echoed back |
 | Process navigation | `children`, `process-info`, `process-tree`, `process-tree-system`, `nodes` | `{children, #{children, truncated}}` (rows keep a live `handle` over distribution; `encode/2` sends its stable id) · `{value, #{pid, alive, ...}}` · `{value, #{nodes => [Row], truncated}}` (process trees) · `{value, [Row]}` (`nodes`) |

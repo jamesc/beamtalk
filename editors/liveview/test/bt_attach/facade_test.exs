@@ -42,6 +42,7 @@ defmodule BtAttach.FacadeTest do
     # `side` (ADR 0112, BT-3187): the entry's disambiguating side, or nil.
     def new_class(src, path, author), do: record({:new_class, src, path, author}) && {:ok, path}
     def revert(c, s, side), do: record({:revert, c, s, side}) && {:ok, c}
+    def revert_entries(seqs), do: record({:revert_entries, seqs}) && {:ok, length(seqs), []}
     # BT-5728: the structural refactors. Each records its ChangeLog author
     # last, as the save calls above do.
     def remove_method(c, s, side, author),
@@ -1045,6 +1046,18 @@ defmodule BtAttach.FacadeTest do
                {:ok, "Counter"}
 
       assert {:revert, "Counter", "foo", "instance"} in RecordingClient.calls()
+    end
+
+    test "revert_entries takes a list of numbers, from an owner" do
+      assert Facade.capability(:revert_entries) == :execute
+      assert Facade.dispatch(:revert_entries, %{seqs: [4, 7]}) == {:ok, 2, []}
+      assert RecordingClient.calls() == [{:revert_entries, [4, 7]}]
+
+      for bad <- [[], ["4"], nil],
+          do: assert(Facade.dispatch(:revert_entries, %{seqs: bad}) == {:error, :invalid_params})
+
+      assert Facade.dispatch(:revert_entries, %{seqs: [4]}, %{role: :observer}) ==
+               {:error, :unauthorized}
     end
 
     test "non-binary args are invalid params, with no dist call" do

@@ -350,6 +350,7 @@ defmodule BtAttachWeb.NextLive do
     do: {:noreply, Changes.save_confirmed(socket, key)}
 
   def handle_event("undo", %{"key" => key}, socket), do: {:noreply, Changes.undo(socket, key)}
+  def handle_event("undo_agent", _params, socket), do: {:noreply, Changes.undo_agent(socket)}
 
   def handle_event("toggle_file", %{"path" => path}, socket) when is_binary(path),
     do: {:noreply, Changes.toggle_file(socket, path)}

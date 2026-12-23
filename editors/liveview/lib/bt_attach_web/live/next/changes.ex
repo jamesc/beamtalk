@@ -34,6 +34,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
       saved: nil,
       save_error: nil,
       undone: nil,
+      left: [],
       git: nil,
       commit_message: "",
       commit_error: nil,
@@ -76,7 +77,8 @@ defmodule BtAttachWeb.Live.Next.Changes do
       undo: Workspace.revert_selector(row),
       undoes: undoes(row.kind, lines),
       side: Map.get(row, :side),
-      savable: row.flushable
+      savable: row.flushable,
+      agent_seqs: Map.get(row, :agent_seqs, [])
     }
   end
 
@@ -177,13 +179,14 @@ defmodule BtAttachWeb.Live.Next.Changes do
           saved: saved_text(summary),
           save_error: Workspace.format_flush_conflicts(summary),
           undone: nil,
+          left: [],
           committed: nil
         )
         |> load()
         |> load_git()
 
       other ->
-        assign(socket, saved: nil, undone: nil, save_error: Code.error_text(other))
+        assign(socket, saved: nil, undone: nil, left: [], save_error: Code.error_text(other))
     end
   end
 
@@ -206,14 +209,52 @@ defmodule BtAttachWeb.Live.Next.Changes do
     case Facade.dispatch(:revert, params, RequestContext.build(socket)) do
       {:ok, _class} ->
         socket
-        |> assign(saved: nil, save_error: nil, undone: "Undone: #{name}.")
+        |> assign(saved: nil, save_error: nil, undone: "Undone: #{name}.", left: [])
         |> Code.load_rows()
         |> load()
 
       other ->
-        assign(socket, saved: nil, undone: nil, save_error: Code.error_text(other))
+        assign(socket, saved: nil, undone: nil, left: [], save_error: Code.error_text(other))
     end
   end
+
+  @doc """
+  The unsaved entries that an agent made, which `undo_agent/1` takes back. None when
+  the list is cut: undoing part of an agent's edits of a method would stop at one of
+  them.
+  """
+  def agent_seqs(_changes, true), do: []
+  def agent_seqs(changes, _cut), do: changes |> Enum.flat_map(& &1.agent_seqs) |> Enum.uniq()
+
+  @doc """
+  Take back everything an agent changed and nobody saved, in one step. The workspace
+  leaves alone what was edited since, and says which.
+  """
+  def undo_agent(%{assigns: %{changes: changes, changes_cut: cut}} = socket) do
+    case agent_seqs(changes, cut) do
+      [] ->
+        socket
+
+      seqs ->
+        case Facade.dispatch(:revert_entries, %{seqs: seqs}, RequestContext.build(socket)) do
+          {:ok, reverted, left} ->
+            undone = if reverted > 0, do: "The agent's changes are undone."
+
+            socket
+            |> assign(saved: nil, save_error: nil, undone: undone, left: Enum.map(left, &left/1))
+            |> Code.load_rows()
+            |> load()
+
+          other ->
+            assign(socket, saved: nil, undone: nil, left: [], save_error: Code.error_text(other))
+        end
+    end
+  end
+
+  defp left(%{class: class, selector: nil, reason: reason}), do: "#{class}: #{reason}"
+
+  defp left(%{class: class, selector: selector, reason: reason}),
+    do: "#{class} » #{selector}: #{reason}"
 
   # Files, not changes: the workspace also counts edits that a later one replaced.
   defp saved_text(summary) do

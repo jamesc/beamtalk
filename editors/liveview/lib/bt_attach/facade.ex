@@ -50,6 +50,7 @@ defmodule BtAttach.Facade do
     # ChangeLog mutation), so they are `:execute` — Owner-only, like `save`.
     new_class: :execute,
     revert: :execute,
+    revert_entries: :execute,
     # BT-5728: the editor's Remove Method / Remove Class / Rename actions, each
     # the structural-refactor wire op of the same name. They change the image
     # and append a ChangeLog entry, so they are `:execute` — Owner-only, like
@@ -258,6 +259,7 @@ defmodule BtAttach.Facade do
     save: ["save-method"],
     new_class: ["save-class"],
     revert: ["revert-method"],
+    revert_entries: ["revert-entries"],
     remove_method: ["remove-method"],
     remove_class: ["remove-class"],
     rename_class: ["rename-class"],
@@ -723,6 +725,13 @@ defmodule BtAttach.Facade do
   defp invoke(:revert, %{class: class, selector: selector} = params, _ctx) do
     if is_binary(class) and is_binary(selector),
       do: client().revert(class, selector, Map.get(params, :side)),
+      else: {:error, :invalid_params}
+  end
+
+  # ADR 0169 Decision 4: undo several unsaved changes in one step, by their `seq`.
+  defp invoke(:revert_entries, %{seqs: seqs}, _ctx) do
+    if match?([_ | _], seqs) and Enum.all?(seqs, &is_integer/1),
+      do: client().revert_entries(seqs),
       else: {:error, :invalid_params}
   end
 
