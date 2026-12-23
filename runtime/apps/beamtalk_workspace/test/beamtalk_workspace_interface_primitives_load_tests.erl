@@ -284,20 +284,30 @@ wrong_arguments_of_compiled_code(Ctx) ->
     Self = compiled_caller(Ctx, [
         "  load: path => Workspace load: path\n",
         "  move: path => Workspace moveClass: Object to: path\n",
-        "  add: path => Workspace newClass: \"Object subclass: X\" at: path\n"
+        "  add: path => Workspace newClass: \"Object subclass: X\" at: path\n",
+        "  flush: path => Workspace flush: #{#file => path}\n"
     ]),
     [
         ?_test(
-            ?assertBtErrorMessageContains(type_error, _, _, Name, send(Self, Selector, [Value]))
+            ?assertBtErrorMessageContains(
+                _, _, _, <<"must be a String">>, send(Self, 'flush:', [Value])
+            )
         )
-     || Selector <- ['load:', 'move:', 'add:'],
-        {Name, Value} <- [
-            {<<"got Integer">>, 42},
-            {<<"got Symbol">>, foo},
-            {<<"got UndefinedObject">>, nil},
-            {<<"got Object class">>, beamtalk_class_object:new('Object')}
-        ]
-    ].
+     || Value <- [42, [], [{beamtalk_string, <<"a">>}]]
+    ] ++
+        [
+            ?_test(
+                ?assertBtErrorMessageContains(type_error, _, _, Name, send(Self, Selector, [Value]))
+            )
+         || Selector <- ['load:', 'move:', 'add:'],
+            {Name, Value} <- [
+                {<<"got Integer">>, 42},
+                {<<"got Symbol">>, foo},
+                {<<"got UndefinedObject">>, nil},
+                {<<"got List">>, [{beamtalk_string, <<"a">>}]},
+                {<<"got Object class">>, beamtalk_class_object:new('Object')}
+            ]
+        ].
 
 %% An instance of a class whose file has `Methods`, compiled and loaded.
 compiled_caller(#{tmp := Tmp, unique := U}, Methods) ->

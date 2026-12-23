@@ -826,6 +826,7 @@
       "incrementBy:",
       "decrement",
       "decrementBy:",
+      "compareAndSet:to:",
       "value",
       "reset",
       "delete",
@@ -852,6 +853,11 @@
         "selector": "decrementBy:",
         "signature": "decrementBy: n",
         "doc": "Atomically subtract N. Returns the new value.\n\n## Examples\n```beamtalk\nc decrementBy: 3    // => -3\n```"
+      },
+      {
+        "selector": "compareAndSet:to:",
+        "signature": "compareAndSet: expected to: newValue",
+        "doc": "Atomically set the value to `newValue` if it is `expected`. Returns whether\nit was; if not, the counter is unchanged.\n\nOf several processes that try the same step at once, exactly one gets\n`true`, so a counter can pick the one that does a piece of work. Raises\n`argument_error` if `newValue` doesn't fit in a signed 64-bit integer.\n\n## Examples\n```beamtalk\nc := AtomicCounter new: #docCompareAndSet\nc compareAndSet: 0 to: 1    // => true\nc compareAndSet: 0 to: 2    // => false\nc value                     // => 1\nc delete\n```"
       },
       {
         "selector": "value",
@@ -2634,7 +2640,11 @@
       "flush",
       "readLine",
       "readLine:",
-      "readAll"
+      "readAll",
+      "isTerminal",
+      "isErrorTerminal",
+      "isInputTerminal",
+      "columns"
     ],
     "method_details": [
       {
@@ -2689,6 +2699,30 @@
         "selector": "readAll",
         "signature": "readAll",
         "doc": "Read everything left on stdin as one `String`.\n\nUse it for a program that consumes piped input as a whole (a filter, a\nparser) instead of joining `readLine` results: it reads in large chunks\nand is several times faster. Line endings are kept. Returns `\"\"` when\nstdin is already at end of input or closed (e.g. under the REPL). It can\nfollow `readLine`, and answers what that left. Raises a `#beamtalk_error`\non a genuine mid-stream read failure.\n\n## Examples\n```beamtalk\n// Under `beamtalk run`; returns \"\" when stdin is closed.\nConsole readAll\n// => _\n```",
+        "class_side": true
+      },
+      {
+        "selector": "isTerminal",
+        "signature": "isTerminal",
+        "doc": "Test whether stdout goes to a terminal, not to a pipe or a file.\n\nAsk it before writing colours, progress lines or a layout of columns.\nstdout, stderr and stdin can each be redirected alone, so each has its own\nquestion: this one, `isErrorTerminal` and `isInputTerminal`.\n\nThe answer is about this process's own streams. In a REPL and under\n`beamtalk run --connect` the code runs in the workspace's node, which cannot\nknow the caller's terminal: `isTerminal`, `isErrorTerminal` and\n`isInputTerminal` answer `false` there, and `columns` answers `nil`.\n\n## Examples\n```beamtalk\nesc := (Character value: 27) asString\nred := [:text | Console isTerminal ifTrue: [esc ++ \"[31m\" ++ text ++ esc ++ \"[0m\"] ifFalse: [text]]\nConsole printLine: (red value: \"failed\")    // => nil\n```",
+        "class_side": true
+      },
+      {
+        "selector": "isErrorTerminal",
+        "signature": "isErrorTerminal",
+        "doc": "Test whether stderr goes to a terminal. See `isTerminal`.\n\n## Examples\n```beamtalk\nConsole isErrorTerminal\n// => _\n```",
+        "class_side": true
+      },
+      {
+        "selector": "isInputTerminal",
+        "signature": "isInputTerminal",
+        "doc": "Test whether stdin is a terminal, so that a person can answer a question.\nSee `isTerminal`.\n\nOn Windows an escript that is started as `escript name < NUL`, without its\n`.cmd` file, answers `true`.\n\n## Examples\n```beamtalk\nConsole isInputTerminal\n// => _\n```",
+        "class_side": true
+      },
+      {
+        "selector": "columns",
+        "signature": "columns",
+        "doc": "Return the width in characters of the terminal that stdout goes to, or of\nstderr's if stdout is redirected. `nil` when neither goes to a terminal, or\nwhen the terminal doesn't tell. A changed window size shows in the next call.\n\n## Examples\n```beamtalk\nwidth := Console columns ifNil: [80]\nwidth > 0    // => true\n```",
         "class_side": true
       }
     ],
@@ -4726,7 +4760,7 @@
       {
         "selector": "%",
         "signature": "% other",
-        "doc": "Remainder after integer division.\n\n## Examples\n```beamtalk\n17 % 5        // => 2\n10 % 3        // => 1\n```"
+        "doc": "Remainder after integer division, with the sign of the receiver.\n\nBoth sides must be Integers: a Float argument is a type warning, and a\n`TypeError` at run time.\n\n## Examples\n```beamtalk\n17 % 5        // => 2\n10 % 3        // => 1\n-7 % 2        // => -1\n```"
       },
       {
         "selector": "**",
@@ -5080,7 +5114,7 @@
       {
         "selector": "generate:",
         "signature": "generate: value",
-        "doc": "Generate a JSON string from a Beamtalk value (class method).\n\nDictionaries become JSON objects, Lists become arrays, Strings\nbecome JSON strings, Integer/Float become numbers, true/false\nbecome JSON booleans, nil becomes null. Custom objects that\nimplement `asJson` are converted via that hook (see the class\ncomment for the convention).\n\n## Examples\n```beamtalk\nJson generate: #(1, 2, 3)          // => \"[1,2,3]\"\nJson generate: nil                 // => \"null\"\nJson generate: 42                  // => \"42\"\n```",
+        "doc": "Generate a JSON string from a Beamtalk value (class method).\n\nDictionaries become JSON objects, Lists and Sets become arrays (a Set in no particular order),\nStrings become JSON strings, Integer/Float become numbers, true/false become JSON booleans,\nnil becomes null. Custom objects that implement `asJson` are converted via that hook (see the\nclass comment for the convention).\n\n## Examples\n```beamtalk\nJson generate: #(1, 2, 3)          // => \"[1,2,3]\"\nJson generate: nil                 // => \"null\"\nJson generate: 42                  // => \"42\"\n```",
         "class_side": true
       },
       {
@@ -7302,7 +7336,7 @@
   {
     "name": "Set",
     "superclass": "Collection",
-    "doc": "Set — Unordered collection of unique elements.\n\nSets are immutable collections. The elements are kept as a term-order-sorted\nlist of distinct values inside a tagged map, so `asList` answers them in that\norder. Element identity is strict (`=:=`), as for `Dictionary` keys: `1` and\n`1.0` are two elements. Operations that \"modify\" a set return a new set.\n\nDeliberately has no `first`/`last` — a Set promises no ordering, so\neither name would misleadingly suggest one. Use `anyOne` to grab a\nsingle element (no ordering guarantee, may differ between calls), or\n`asList first` / `asList last` if you specifically want the sorted order\n`asList` answers in.\n\n## Examples\n```beamtalk\nSet new class                    // => Set\n(Set new add: 1) includes: 1    // => true\n(Set new add: 1) size           // => 1\n(Set withAll: #(1, 2, 2, 3)) size   // => 3\n```",
+    "doc": "Set — Unordered collection of unique elements.\n\nSets are immutable collections: operations that \"modify\" a set return a new\nset. Element identity is strict (`=:=`), as for `Dictionary` keys: `1` and\n`1.0` are two elements. Two sets with the same elements are `=:=`.\n\n## Order\nA Set is unordered. `do:`, `asList`, `printString` and everything else that\ngoes through the elements may do so in any order, and the order may change in\na later version. Where the order matters, for example in an Exdura workflow,\nwhich must do the same steps again on replay, sort first (`aSet asList sort`),\nas for the keys of a `Dictionary`. The `collections` package has a `SortedSet`\nthat keeps its elements in order. For the same reason a Set has no\n`first`/`last`; `anyOne` answers one element, no matter which.\n\n## Large sets\n`includes:` stays fast however large the set is. `add:` and `remove:` copy the\nelements, so build a large set in one go, with `Set withAll: aList` or\n`aList asSet`, not by adding one element at a time. A set holds at most\n16,777,215 elements; making a larger one raises a `resource_error`.\n\n## Examples\n```beamtalk\nSet new class                    // => Set\n(Set new add: 1) includes: 1    // => true\n(Set new add: 1) size           // => 1\n(Set withAll: #(1, 2, 2, 3)) size   // => 3\n```",
     "methods": [
       "size",
       "isEmpty",
@@ -7319,6 +7353,7 @@
       "do:",
       "printString",
       "stream",
+      "new",
       "withAll:",
       "new:"
     ],
@@ -7371,7 +7406,7 @@
       {
         "selector": "asList",
         "signature": "asList",
-        "doc": "Convert the set to a list of elements.\n\nPerf override of `Collection>>asList`: returns the stored sorted element\nlist directly, faster than the generic `do:`-fold.\n\n## Examples\n```beamtalk\n(Set new add: 1) asList        // => #(1)\n```"
+        "doc": "Convert the set to a list of elements.\n\nThe order is not defined; send `sort` to the list if you need one.\n\nPerf override of `Collection>>asList`: faster than the generic `do:`-fold.\n\n## Examples\n```beamtalk\n(Set new add: 1) asList        // => #(1)\n```"
       },
       {
         "selector": "asSet",
@@ -7399,6 +7434,12 @@
         "doc": "Return a lazy Stream over the set elements.\n\n## Examples\n```beamtalk\n((Set new add: 1) stream) asList   // => #(1)\n```"
       },
       {
+        "selector": "new",
+        "signature": "new",
+        "doc": "Create an empty set.\n\n## Examples\n```beamtalk\nSet new size                     // => 0\n```",
+        "class_side": true
+      },
+      {
         "selector": "withAll:",
         "signature": "withAll: list",
         "doc": "Create a Set from a list, deduplicating elements. This is the constructor.\n\nUsed by the species pattern on Collection so that `collect:` and\n`select:` on a Set return a Set.\n\n## Examples\n```beamtalk\n(Set withAll: #(1, 2, 2, 3)) size   // => 3\n```",
@@ -7407,7 +7448,7 @@
       {
         "selector": "new:",
         "signature": "new: elements",
-        "doc": "Create a Set from a list, deduplicating elements. Convenience alias for `withAll:`.\n\n## Examples\n```beamtalk\nSet new: #(1, 2, 2, 3)           // => Set(1, 2, 3)\n```",
+        "doc": "Create a Set from a list, deduplicating elements. Convenience alias for `withAll:`.\n\n## Examples\n```beamtalk\n(Set new: #(1, 2, 2, 3)) size   // => 3\n```",
         "class_side": true
       }
     ],
@@ -8713,6 +8754,7 @@
       "pid",
       "uniqueId",
       "uptime",
+      "maxOpenFiles",
       "halt",
       "halt:"
     ],
@@ -8787,6 +8829,12 @@
         "selector": "uptime",
         "signature": "uptime",
         "doc": "How long the node has been up.\n\nMeasured on the monotonic clock from the start of the runtime system, so\na change to the wall clock does not move it. To millisecond precision.\n\n## Examples\n```beamtalk\nSystem uptime isNegative\n// => false\n```",
+        "class_side": true
+      },
+      {
+        "selector": "maxOpenFiles",
+        "signature": "maxOpenFiles",
+        "doc": "Return how many files this process may have open at once, or `nil` where\nthe platform doesn't say (Windows) (class method).\n\nSockets, pipes and what the node itself has open count too. On Unix this is\nthe limit the node started under (`ulimit -n`).\n\n## Examples\n```beamtalk\nSystem maxOpenFiles    // => _\n```",
         "class_side": true
       },
       {

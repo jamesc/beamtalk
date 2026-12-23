@@ -9,6 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use beamtalk_core::build_layout::BuildLayout;
+use beamtalk_core::file_walker::is_project_source;
 use beamtalk_package::dependency_classes::DependencyCheckout;
 use tower_lsp::lsp_types::InitializeParams;
 
@@ -25,10 +26,11 @@ pub(in crate::server) struct PreloadConfig {
 pub(in crate::server) struct PreloadedFiles {
     pub(in crate::server) user_files: Vec<(PathBuf, String)>,
     pub(in crate::server) stdlib_files: Vec<(PathBuf, String)>,
-    /// Whether the preload file budget (`PRELOAD_MAX_FILES`) was exhausted
-    /// mid-walk. When true, workspace coverage may be partial and the
-    /// language service must NOT claim `KnowledgeScope::ProjectComplete`.
-    pub(in crate::server) budget_exhausted: bool,
+    /// Whether some source file may be missing: the preload file budget
+    /// (`PRELOAD_MAX_FILES`) ran out, or a directory or file could not be
+    /// read. When true, the language service must NOT claim
+    /// `KnowledgeScope::ProjectComplete`.
+    pub(in crate::server) partial: bool,
     /// How much of the budget this walk drew (paths found, before reading),
     /// to subtract from the session-wide remainder (BT-4383).
     pub(in crate::server) budget_used: usize,
@@ -253,18 +255,17 @@ pub(in crate::server) fn collect_preload_files(config: PreloadConfig) -> Preload
 }
 /// [`collect_preload_files`] with an explicit file budget — the share of the
 /// session-wide [`PRELOAD_MAX_FILES`] budget still unspent (BT-4383). A zero
-/// budget walks nothing and reports `budget_exhausted`.
+/// budget walks nothing and reports `partial`.
 pub(in crate::server) fn collect_preload_files_within(
     config: PreloadConfig,
     budget: usize,
 ) -> PreloadedFiles {
-    use beamtalk_core::file_walker::FileWalker;
-
     let PreloadConfig { roots, stdlib_dirs } = config;
     let mut user_paths = Vec::new();
-    let mut remaining_budget = budget;
-
-    let preload_walker = FileWalker::preload_files(remaining_budget);
+    let mut walk = PreloadWalk {
+        remaining_budget: budget,
+        unreadable: false,
+    };
 
     // Preload both `src/` and `test/` so that opening a file in
     // `test/` immediately sees classes defined in `src/` (and vice versa).
@@ -281,44 +282,17 @@ pub(in crate::server) fn collect_preload_files_within(
     // before later roots' user files are considered.
     for root in &roots {
         for subdir in ["src", "test"] {
-            if remaining_budget == 0 {
-                break;
-            }
-            let dir = root.join(subdir);
-            if dir.is_dir()
-                && let Ok(found) = preload_walker
-                    .clone()
-                    .max_files(remaining_budget)
-                    .walk_pathbuf(&dir)
-            {
-                remaining_budget = remaining_budget.saturating_sub(found.len());
-                user_paths.extend(found);
-            }
+            user_paths.extend(walk.files_in(&root.join(subdir)));
         }
     }
 
     // Every declared dependency's source, path dependencies included
     // (BT-4611), so their classes are indexed.
-    walk_dependency_sources(
-        &roots,
-        &preload_walker,
-        &mut remaining_budget,
-        &mut user_paths,
-    );
+    walk_dependency_sources(&roots, &mut walk, &mut user_paths);
 
     let mut stdlib_path_list = Vec::new();
     for dir in &stdlib_dirs {
-        if remaining_budget == 0 {
-            break;
-        }
-        if let Ok(found) = preload_walker
-            .clone()
-            .max_files(remaining_budget)
-            .walk_pathbuf(dir)
-        {
-            remaining_budget = remaining_budget.saturating_sub(found.len());
-            stdlib_path_list.extend(found);
-        }
+        stdlib_path_list.extend(walk.files_in(dir));
     }
 
     // Build the stdlib set first so user files that overlap with stdlib are
@@ -332,10 +306,9 @@ pub(in crate::server) fn collect_preload_files_within(
         if stdlib_path_set.contains(&path) || !seen_user_files.insert(path.clone()) {
             continue;
         }
-        let Ok(content) = fs::read_to_string(&path) else {
-            continue;
-        };
-        user_files.push((path, content));
+        if let Some(content) = walk.read(&path) {
+            user_files.push((path, content));
+        }
     }
 
     let mut seen_stdlib_files = HashSet::new();
@@ -344,45 +317,70 @@ pub(in crate::server) fn collect_preload_files_within(
         if !seen_stdlib_files.insert(path.clone()) {
             continue;
         }
-        let Ok(content) = fs::read_to_string(&path) else {
-            continue;
-        };
-        stdlib_files.push((path, content));
+        if let Some(content) = walk.read(&path) {
+            stdlib_files.push((path, content));
+        }
     }
 
     PreloadedFiles {
         user_files,
         stdlib_files,
-        budget_exhausted: remaining_budget == 0,
-        budget_used: budget - remaining_budget,
+        partial: walk.unreadable || walk.remaining_budget == 0,
+        budget_used: budget - walk.remaining_budget,
     }
 }
+
+/// One preload's reading of the disk: what is left of its file budget, and
+/// whether something could not be read.
+struct PreloadWalk {
+    remaining_budget: usize,
+    unreadable: bool,
+}
+
+impl PreloadWalk {
+    /// The source files under `dir`, within the budget. None for a directory
+    /// that does not exist. An unreadable part is skipped, and noted.
+    fn files_in(&mut self, dir: &Path) -> Vec<PathBuf> {
+        if self.remaining_budget == 0 || !dir.is_dir() {
+            return Vec::new();
+        }
+        let walker = beamtalk_core::file_walker::FileWalker::preload_files(self.remaining_budget);
+        let found = walker
+            .clone()
+            .strict_errors(true)
+            .walk_pathbuf(dir)
+            .or_else(|error| {
+                tracing::debug!(dir = %dir.display(), %error, "Preload skips what it cannot read");
+                self.unreadable = true;
+                walker.walk_pathbuf(dir)
+            })
+            .unwrap_or_default();
+        self.remaining_budget = self.remaining_budget.saturating_sub(found.len());
+        found
+    }
+
+    /// The text of `path`. `None`, and noted, when it cannot be read.
+    fn read(&mut self, path: &Path) -> Option<String> {
+        let content = fs::read_to_string(path).ok();
+        self.unreadable |= content.is_none();
+        content
+    }
+}
+
 /// The dependency half of [`collect_preload_files_within`]: walks every
-/// root's declared dependencies' source directories within
-/// `remaining_budget`, appending their files to `user_paths`.
+/// root's declared dependencies' source directories, appending their files to `user_paths`.
 fn walk_dependency_sources(
     roots: &[PathBuf],
-    preload_walker: &beamtalk_core::file_walker::FileWalker,
-    remaining_budget: &mut usize,
+    walk: &mut PreloadWalk,
     user_paths: &mut Vec<PathBuf>,
 ) {
     for root in roots {
         for dep in root_dependencies(root) {
-            if *remaining_budget == 0 {
-                break;
-            }
-            if let Ok(found) = preload_walker
-                .clone()
-                .max_files(*remaining_budget)
-                .walk_pathbuf(dep.src.as_std_path())
-            {
-                *remaining_budget = remaining_budget.saturating_sub(found.len());
-                // `stubs/` holds FFI stubs, not source (as in the CLI's
-                // dependency scan); it is only reachable when the
-                // dependency has no `src/`.
-                let stubs = dep.root.join("stubs").into_std_path_buf();
-                user_paths.extend(found.into_iter().filter(|path| !path.starts_with(&stubs)));
-            }
+            let found = walk.files_in(dep.src.as_std_path());
+            user_paths.extend(found.into_iter().filter(|path| {
+                camino::Utf8Path::from_path(path)
+                    .is_none_or(|path| is_project_source(&dep.root, path))
+            }));
         }
     }
 }

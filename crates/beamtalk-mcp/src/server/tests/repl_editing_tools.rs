@@ -713,6 +713,34 @@ async fn flush_dispatches_the_flush_op_with_structured_params() {
 }
 
 #[tokio::test]
+async fn a_partial_flush_says_so_first() {
+    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({"value": {
+        "flushed": 1, "files": ["src/a.bt"], "skipped": [],
+        "conflicts": [{"file": "src/b.bt", "reason": "source_file_unreadable", "seqs": [2]}]
+    }})))
+    .await;
+    let result = mcp
+        .flush(Parameters(FlushParams {
+            class: None,
+            file: None,
+            kind: None,
+            selector: None,
+            confirm_destructive: None,
+        }))
+        .await
+        .unwrap();
+    let text = call_text(&result);
+    assert!(
+        text.starts_with(
+            "Partial flush: 1 conflict(s); the files below were not written:\n  \
+             conflict: src/b.bt (source_file_unreadable)\n"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("  written: src/a.bt\n"), "{text}");
+}
+
+#[tokio::test]
 async fn flush_scoped_by_kind() {
     let (_fake, mcp) = fake_mcp(respond(serde_json::json!({}))).await;
     let result = mcp

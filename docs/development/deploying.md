@@ -108,7 +108,7 @@ alongside the release and carry the same verbs (ADR 0027 tier 1):
 
 | Verb | Behaviour |
 |---|---|
-| `foreground` (default) | Boots in the foreground. Stdout is the container's stdout — `Console` output (ADR 0099) lands there, which is what 12-factor logging wants. |
+| `foreground` (default) | Boots in the foreground. Stdout is the container's stdout — `Console` output (ADR 0099) lands there, which is what 12-factor logging wants. Stdin is empty, whatever the launcher was given: `Console readLine` answers `nil`. |
 | `stop` | Graceful `init:stop()` in the running node, via distribution. Returns once the node's process has exited (see [Stopping a release](#stopping-a-release)). |
 | `ping` | Liveness check, via distribution. |
 | `remote_console` | Attach an *Erlang* shell to the running node, from the same host (ADR 0091), or over TLS with [`RELEASE_DISTRIBUTION=tls`](#clustering-across-hosts). A Beamtalk `eval` inside it needs `include-compiler`. |
@@ -185,6 +185,9 @@ for those, set `ERL_ZFLAGS="+zhft <milliseconds>"` in the environment.
   after 10 seconds by default (Kubernetes: 30), and the 5 seconds come on top of
   your own shutdown, so allow for both (`docker stop --time`,
   `terminationGracePeriodSeconds`).
+  Send the signal rather than running `bin/<name> stop` inside the container (a
+  `preStop` hook, say): the container ends with the node, and the kernel kills
+  that `stop` with it, so its caller sees status 137.
 
 ## Clustering across hosts
 

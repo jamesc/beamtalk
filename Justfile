@@ -2574,14 +2574,13 @@ test-runtime-paths: build-stdlib
 # BEAMTALK_NO_FOREGROUND_PRUNE=1, cover off). ARGS: --jobs N, --seed S,
 # --only M1,M2 (e.g. `just test-isolation alone --only beamtalk_wire_tests`).
 # --part runtime|stdlib, --shard I/N (reverse, random, forward). Details:
-# scripts/ci/eunit-isolation.escript. Run nightly (nightly.yml); ci.yml's `test-runtime-order` runs `reverse` on the part a PR touches.
+# scripts/ci/eunit-isolation.escript. Run nightly on the whole suite (nightly.yml, `eunit-isolation`), not on a pull request.
 [unix]
 [working-directory: 'runtime']
 test-isolation MODE="alone" *ARGS: build-stdlib (run-test-isolation MODE ARGS)
 
 # Run-only form of `test-isolation` (BT-6158): the same escript over the build in the tree
-# (`just build`, or `just unpack-build`), never building. ci.yml's `test-runtime-order`
-# runs this over the `build` job's download.
+# (`just build`, or `just unpack-build`), never building.
 [unix]
 [working-directory: 'runtime']
 run-test-isolation MODE="alone" *ARGS:

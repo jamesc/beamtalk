@@ -32,7 +32,6 @@ beyond simple BIF calls (bounds checking, error formatting, iteration).
     from_to/3,
     reverse_group_values/1,
     unique/1,
-    strict_member_sorted/2,
     'indexOf'/2
 ]).
 
@@ -346,9 +345,7 @@ describe_value(V) ->
 %%% `Dictionary` keys (Erlang maps), `List>>includes:`, and ADR 0002's
 %%% strict-by-default equality (`5 =:= 5.0` is `false`).
 %%%
-%%% These helpers keep the term-order-sorted list representation (which
-%%% `beamtalk_set`, `beamtalk_inspector`, `beamtalk_primitive` and
-%%% `beamtalk_stream` all rely on) but decide identity with `=:=`.
+%%% These helpers sort by term order but decide identity with `=:=`.
 %%%
 %%% `==` and `=:=` disagree only for numbers — an integer and a float of equal
 %%% value — so after sorting, mutually-`==` elements form a short contiguous
@@ -388,26 +385,6 @@ sorted_strict_unique([H | T], Acc) ->
     %% The result is reversed and at most two elements, so `++` is constant.
     Distinct = strict_uniq_run([H | Run], []),
     sorted_strict_unique(Rest, Distinct ++ Acc).
-
--doc """
-True if `Elem` is `=:=` some member of `Sorted`.
-
-**`Sorted` must be sorted by Erlang term order.** The scan stops as soon as the
-list passes `Elem`, so an unsorted list yields a silently wrong answer rather
-than an error — hence the name. `beamtalk_set` keeps its `elements` field in
-this form, as does `unique/1`'s output.
-""".
--spec strict_member_sorted(term(), list()) -> boolean().
-strict_member_sorted(_Elem, []) ->
-    false;
-strict_member_sorted(Elem, [H | T]) when H == Elem ->
-    %% Inside a run of mutually-`==` terms: only `=:=` counts as a match.
-    H =:= Elem orelse strict_member_sorted(Elem, T);
-strict_member_sorted(Elem, [H | T]) when H < Elem ->
-    strict_member_sorted(Elem, T);
-strict_member_sorted(_Elem, _PastIt) ->
-    %% Reached an element greater than Elem; sorted ascending, so it is absent.
-    false.
 
 %% Strictly deduplicate one `==`-equal run onto a reversed accumulator.
 %%

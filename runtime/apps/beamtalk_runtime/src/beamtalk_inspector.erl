@@ -651,7 +651,7 @@ collection_size(Subject) when is_list(Subject) ->
 collection_size(Subject) when is_map(Subject) ->
     case beamtalk_tagged_map:class_of(Subject, 'Dictionary') of
         'Array' -> beamtalk_tagged_map:array_size(Subject);
-        'Set' -> length(set_elements(Subject));
+        'Set' -> length(beamtalk_set:elements(Subject));
         'Bag' -> bag_size(Subject);
         _ -> dictionary_size(Subject)
     end.
@@ -735,16 +735,7 @@ ordered_elements(Subject) when is_list(Subject) ->
 ordered_elements(Subject) when is_map(Subject) ->
     case beamtalk_tagged_map:class_of(Subject, 'Dictionary') of
         'Array' -> beamtalk_tagged_map:array_to_list(Subject);
-        'Set' -> set_elements(Subject);
-        _ -> []
-    end.
-
-%% The `ordsets`-backed element list of a `Set` — `[]` for a forged map whose
-%% `elements` field is not a list (must not crash `length/1`/`lists:nth/2`).
--spec set_elements(map()) -> [term()].
-set_elements(Subject) ->
-    case maps:get(elements, Subject, []) of
-        Elements when is_list(Elements) -> Elements;
+        'Set' -> beamtalk_set:elements(Subject);
         _ -> []
     end.
 
@@ -820,7 +811,7 @@ element_at(Subject, Index) when is_integer(Index), Index >= 1 ->
                         false -> out_of_range
                     end;
                 'Set' ->
-                    Elements = set_elements(Subject),
+                    Elements = beamtalk_set:elements(Subject),
                     case Index =< length(Elements) of
                         true -> {ok, lists:nth(Index, Elements)};
                         false -> out_of_range

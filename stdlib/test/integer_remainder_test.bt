@@ -1,0 +1,32 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// `Integer>>%` takes an Integer (BT-6853): a Float argument raises a
+// structured error that names `%`, like the other Integer-only operators.
+
+TestCase subclass: IntegerRemainderTest
+
+  /// The value with its static type hidden.
+  untyped: x => x
+
+  testIntegers =>
+    self assert: 17 % 5 equals: 2
+    self assert: -7 % 2 equals: -1
+    self assert: 7 % -2 equals: 1
+    self assert: -7 % -2 equals: -1
+    self assert: (self untyped: -7) % (self untyped: 2) equals: -1
+
+  testFloatArgument =>
+    self
+      assert: ([5 % (self untyped: 2.5)] on: TypeError do: [:e | e message])
+      equals: "Argument 1 of '%' on Integer expects Integer, got Float"
+
+  testFloatArgumentToUntypedReceiver =>
+    self
+      assert: ([(self untyped: 5) % (self untyped: 2.5)] on: TypeError do: [:e | e message])
+      equals: "Argument 1 of '%' on Integer expects Integer, got Float"
+
+  testFloatArgumentThroughPerform =>
+    self
+      assert: ([5 perform: #% withArguments: #(2.5)] on: TypeError do: [:e | e message])
+      equals: "Argument 1 of '%' on Integer expects Integer, got Float"
