@@ -403,12 +403,15 @@ fn package_files(root: &Utf8Path) -> PackageFiles {
 
 /// Everything in the directory `name` of the package at `root`, whatever its
 /// extension and whether git ignores it, directories too. A symbolic link that
-/// stays in the package is followed, as a build that copies `priv/` does. One
-/// that leaves it or leads back is only listed.
+/// stays in the package is followed, as a build that copies `priv/` does, and
+/// one that leads back is only listed. One that leaves the package is followed
+/// in `native/`, which is compiled through it, and only listed in `priv/`,
+/// where the copy refuses it.
 fn all_files(root: &Utf8Path, name: &str) -> PackageFiles {
     let mut walk = Walk {
         package: root.as_std_path().canonicalize().ok(),
         files: PackageFiles::new(),
+        follow_out: name == "native",
         // One more than a copy reads: the directory itself is listed too.
         entries: MAX_PRIV_ENTRIES + 1,
     };
@@ -420,6 +423,8 @@ struct Walk {
     /// The canonical root of the package.
     package: Option<PathBuf>,
     files: PackageFiles,
+    /// Whether to follow a link that leaves the package.
+    follow_out: bool,
     /// How many more entries to read: links to one directory multiply.
     entries: u64,
 }
@@ -445,11 +450,12 @@ impl Walk {
             _ => path.canonicalize().ok(),
         };
         let Some(here) = here else { return };
-        let inside = self
-            .package
-            .as_ref()
-            .is_some_and(|package| here.starts_with(package));
-        if !inside || above.iter().any(|dir| dir.starts_with(&here)) {
+        let follow = self.follow_out
+            || self
+                .package
+                .as_ref()
+                .is_some_and(|package| here.starts_with(package));
+        if !follow || above.iter().any(|dir| dir.starts_with(&here)) {
             return;
         }
         let above = [above, &[here]].concat();
@@ -712,6 +718,30 @@ mod tests {
             assert!(!lib_changed(&fixture), "{what}: just built");
             change(&fixture);
             assert_eq!(lib_changed(&fixture), what != "nothing", "{what}");
+        }
+    }
+
+    /// The compiler reads `native/` through a link out of the package, so an
+    /// edit behind one has to count.
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_behind_a_native_link_out_of_the_package_is_noticed() {
+        use std::os::unix::fs::symlink;
+        for (link, target, edited) in [
+            ("lib/native", "../shared", "shared/lib_native.erl"),
+            ("lib/native/include", "../../shared", "shared/x.hrl"),
+        ] {
+            let fixture = Fixture::new();
+            fixture.write("shared/lib_native.erl", "-module(lib_native).\n");
+            fixture.write("shared/x.hrl", "");
+            if link == "lib/native" {
+                fs::remove_dir_all(fixture.top.join(link)).unwrap();
+            }
+            symlink(target, fixture.top.join(link)).unwrap();
+            fixture.build();
+            assert!(fixture.current(), "{link}: just built");
+            fixture.write(edited, "edited");
+            assert!(!fixture.current(), "{link}");
         }
     }
 
