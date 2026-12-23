@@ -706,7 +706,8 @@ advance_memo_generation() ->
 %% Put a new generation, or `undefined` while the caches are paused. No lock is needed: each
 %% put is followed by a look at the pauses, and each change of their number by a put, so the
 %% last put agrees with them. A generation that shows for a moment during a pause is gone when
-%% the pause ends, and its value is never used again.
+%% the pause ends, and its value is never used again. A cache whose entries carry another
+%% generation must ask `is_paused/0`: such a moment would let it keep an old answer.
 -spec put_generation() -> ok.
 put_generation() ->
     Paused = is_paused(),

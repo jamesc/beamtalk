@@ -18,6 +18,7 @@ method that is not in the row.
 
 -include_lib("eunit/include/eunit.hrl").
 -include("beamtalk.hrl").
+-include("beamtalk_class_derived_cache.hrl").
 
 code_switch_test_() ->
     {setup, fun() -> {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime) end, fun(_) -> ok end,
@@ -29,6 +30,7 @@ code_switch_test_() ->
                 {"a first load", fun first_load/1},
                 {"a load that fails keeps the old code's answers", fun failed_load/1},
                 {"two loads at once", fun two_loads/1},
+                {"a generation that shows during a load", fun generation_shows/1},
                 {"a load that defines another module's class", fun other_module/1}
             ]
         ]}.
@@ -82,6 +84,18 @@ two_loads(Fixture) ->
         ?assertEqual({false, not_understood}, ask(Fixture, removed)),
         caches_again()
     end).
+
+%% A writer that found no pause can put its generation after one has begun; it takes it back
+%% soon after. The conformance cache has a generation of its own, so that is no sign to store.
+generation_shows(Fixture) ->
+    ok = finish(hold(fun load_file/1, Fixture, [removed], ok)),
+    Held = hold(fun load_file/1, Fixture, [added], ok),
+    persistent_term:put(?DERIVED_CACHE_GENERATION_KEY, beamtalk_test_unique:id()),
+    ?assert(conforms(Fixture, removed)),
+    ok = finish(Held),
+    ?assertNot(conforms(Fixture, removed)),
+    ?assert(conforms(Fixture, added)),
+    caches_again().
 
 %% A protocol's module registers a class of `beamtalk_protocol_object`, which is not loaded
 %% then, so there is no switch to wait for.

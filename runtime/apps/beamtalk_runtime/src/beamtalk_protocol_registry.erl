@@ -439,7 +439,7 @@ conforms_to(ClassName, ProtocolName) ->
             %% While a class module's new code is not current yet, the class's old code
             %% may answer, so nothing is stored (BT-6956). Read after `Gen`: a pause that
             %% begins later is followed by an invalidation.
-            Paused = beamtalk_class_derived_cache:generation() =:= undefined,
+            Paused = beamtalk_class_derived_cache:is_paused(),
             Result = compute_conforms_to(ClassName, ProtocolName),
             Paused orelse cache_store(CacheKey, Result, Gen),
             Result
