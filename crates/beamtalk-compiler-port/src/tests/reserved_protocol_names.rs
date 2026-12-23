@@ -7,7 +7,7 @@
 use super::*;
 
 /// The `message` of every diagnostic in an error response.
-fn diagnostic_messages(response: &Term) -> Vec<String> {
+pub(crate) fn diagnostic_messages(response: &Term) -> Vec<String> {
     let Term::Map(map) = response else {
         return Vec::new();
     };
