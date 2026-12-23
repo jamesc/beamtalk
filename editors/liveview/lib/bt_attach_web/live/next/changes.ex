@@ -17,6 +17,8 @@ defmodule BtAttachWeb.Live.Next.Changes do
   alias BtAttachWeb.Live.RequestContext
   alias BtAttachWeb.Live.UnifiedDiff
 
+  @objects_keep "Objects keep what is in them."
+
   # Changes that delete or move files: saving everything skips them, and each
   # one is saved on its own after a question (ADR 0113, ADR 0114).
   @confirmed %{
@@ -75,6 +77,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
       lines: lines,
       confirm: Map.get(@confirmed, row.kind),
       undo: Workspace.revert_selector(row),
+      kind: row.kind,
       undoes: undoes(row.kind, lines),
       side: Map.get(row, :side),
       savable: row.flushable,
@@ -115,18 +118,26 @@ defmodule BtAttachWeb.Live.Next.Changes do
   defp what("rename-" <> _), do: "Renamed"
   defp what(_kind), do: nil
 
-  defp undoes("new-class", _lines), do: "The class is removed from the running system."
-  defp undoes("remove-" <> _, _lines), do: "It comes back."
-  defp undoes("rename-" <> _, _lines), do: "It gets its old name back."
+  # What an undo does, and what becomes of the objects that are running.
+  defp undoes("new-class", _lines),
+    do: "The class is removed from the running system, and its running objects are stopped."
+
+  defp undoes("remove-class", _lines), do: "The class comes back. The objects it had do not."
+
+  defp undoes("class-def", _lines),
+    do: "Its earlier code comes back. Objects lose the fields that code does not have."
+
+  defp undoes("remove-" <> _, _lines), do: "It comes back. " <> @objects_keep
+  defp undoes("rename-" <> _, _lines), do: "It gets its old name back. " <> @objects_keep
 
   # A method that the file does not have has only new lines.
   defp undoes(kind, [_ | _] = lines) when kind in ["instance", "class"] do
     if Enum.all?(lines, &(&1.kind == :add)),
-      do: "The method is removed from the running system.",
-      else: "Its earlier code comes back."
+      do: "The method is removed from the running system. " <> @objects_keep,
+      else: "Its earlier code comes back. " <> @objects_keep
   end
 
-  defp undoes(_kind, _lines), do: "Its earlier code comes back."
+  defp undoes(_kind, _lines), do: "Its earlier code comes back. " <> @objects_keep
 
   defp open_path(%{kind: "remove-class"}, _method?, _side), do: nil
   defp open_path(%{kind: "remove-method", class: class}, _method?, _side), do: Paths.class(class)
@@ -229,6 +240,32 @@ defmodule BtAttachWeb.Live.Next.Changes do
   """
   def agent_seqs(_changes, true), do: []
   def agent_seqs(changes, _cut), do: changes |> Enum.flat_map(& &1.agent_seqs) |> Enum.uniq()
+
+  @doc """
+  The question before `undo_agent/1`: what stays, and what becomes of the objects.
+  """
+  def agent_question(changes) do
+    named = fn kind ->
+      for %{kind: ^kind, class: class, agent_seqs: [_ | _]} <- changes, do: class
+    end
+
+    objects =
+      case {named.("new-class"), named.("class-def")} do
+        {[], []} ->
+          [@objects_keep]
+
+        {new, redefined} ->
+          [
+            new != [] && "Running objects of #{Enum.join(new, ", ")} are stopped.",
+            redefined != [] &&
+              "Objects of #{Enum.join(redefined, ", ")} lose the fields the earlier code does not have."
+          ]
+      end
+
+    ["Undo everything the agent changed that is not on disk? What you edited after it stays."]
+    |> Enum.concat(Enum.filter(objects, & &1))
+    |> Enum.join(" ")
+  end
 
   @doc """
   Take back everything an agent changed and nobody saved, in one step. The workspace
