@@ -198,7 +198,8 @@ defmodule BtAttachWeb.NextLiveTest do
 
       view |> element(".empty button", "Load the project") |> render_click()
       render_async(view)
-      assert has_element?(view, ".run", "Workspace sync")
+      # Loading is not something the person wrote, so it is not in the list.
+      refute has_element?(view, ".entry")
       assert has_element?(view, "h1", "Account")
     end
 
@@ -1113,16 +1114,57 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, "#send-form")
     end
 
-    test "Print it shows the value, or the error", %{conn: conn} do
+    test "what is run is listed with its value, or the error", %{conn: conn} do
       view = open(conn, "/next")
       view |> form("#print-form", code: "3 + 4") |> render_submit()
       render_async(view)
-      assert has_element?(view, ".run .outcome", "stub-result")
+      assert has_element?(view, ".entry", "3 + 4")
+      assert has_element?(view, ".entry .value", "stub-result")
 
       Stub.put_eval_result({:error, {:compile_error, "no such thing"}, "", []})
       view |> form("#print-form", code: "oops") |> render_submit()
       render_async(view)
-      assert has_element?(view, ".run .outcome .bad")
+      assert has_element?(view, ".entry:last-child .bad")
+      assert has_element?(view, ".entry:first-child .value", "stub-result")
+    end
+
+    test "a run brings the page beside it up to date, once it has ended", %{conn: conn} do
+      run = fn view ->
+        view |> form("#print-form", code: "c increment") |> render_submit()
+        render_async(view)
+      end
+
+      {term, row} = actor("Counter")
+      Stub.put_bindings([{"c", term}])
+      Stub.put_actors([row])
+      Stub.seed_inspect_value("Counter", %{"value" => 3})
+      view = open(conn, "/next/objects/c")
+      Stub.seed_inspect_value("Counter", %{"value" => 4})
+      Stub.put_bindings([{"c", term}, {"d", 1}])
+      run.(view)
+      assert has_element?(view, ".slot", "4")
+      assert has_element?(view, ".list .item", "d")
+
+      view = open(conn, "/next/processes")
+      Stub.put_tree("default", [%{"pid" => "0.77.0", "class" => "Late", "kind" => "actor"}])
+      run.(view)
+      assert has_element?(view, ".proc", "Late")
+
+      view = open(conn, "/next/changes")
+      file = %{path: "notes.md", index: :unmodified, worktree: :untracked}
+      Stub.set_git_status({:ok, %{branch: "main", truncated: false, files: [file]}})
+      run.(view)
+      assert has_element?(view, "button", "What changed in notes.md")
+    end
+
+    test "an actor opened by its pid is shown under its name", %{conn: conn} do
+      {term, row} = actor("Counter")
+      Stub.put_bindings([{"c", term}])
+      Stub.put_actors([row])
+
+      view = open(conn, "/next/objects/0.901.0")
+      assert_patch(view, "/next/objects/c")
+      assert has_element?(view, "h1", "c")
     end
 
     test "processes show their pid as a pid", %{conn: conn} do

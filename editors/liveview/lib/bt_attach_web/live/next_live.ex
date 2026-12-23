@@ -514,11 +514,7 @@ defmodule BtAttachWeb.NextLive do
 
     socket = assign(socket, :running, nil)
 
-    cond do
-      socket.assigns.loading -> {:noreply, loaded(socket)}
-      socket.assigns.view == :objects -> {:noreply, Objects.refresh(socket)}
-      true -> {:noreply, socket}
-    end
+    {:noreply, if(socket.assigns.loading, do: loaded(socket), else: after_run(socket))}
   end
 
   def handle_async(:run, {:exit, reason}, socket) do
@@ -532,6 +528,15 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_async(name, result, socket) when name in [:test_op, :test_discover],
     do: TestRunner.handle_async(name, result, socket)
+
+  # What ran may have changed what is on the page. Changed classes and unsaved
+  # changes are announced by the workspace; objects, processes and files are not.
+  defp after_run(%{assigns: %{place: :processes}} = socket),
+    do: socket |> Objects.refresh() |> Objects.load_processes()
+
+  defp after_run(%{assigns: %{view: :objects}} = socket), do: Objects.refresh(socket)
+  defp after_run(%{assigns: %{view: :changes}} = socket), do: Changes.load_git(socket)
+  defp after_run(socket), do: socket
 
   defp loaded(socket),
     do: socket |> assign(:loading, false) |> Code.load_rows() |> read()
