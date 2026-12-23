@@ -891,7 +891,7 @@ mod tests {
     // Called directly (like the unresolved-class tests above), not through
     // `analyse_full` — `check_unresolved_type_annotations` has no internal
     // cross-file gate of its own (see its doc: callers are responsible for
-    // gating on `has_cross_file_classes`, exactly like `check_unresolved_classes`).
+    // gating on `report_unknown_names`, exactly like `check_unresolved_classes`).
 
     fn registered_aliases(
         module: &Module,

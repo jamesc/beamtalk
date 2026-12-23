@@ -2908,7 +2908,7 @@ Value subclass: Tag
                                      //          (did you mean `String`?)
 ```
 
-A class defined in another file of the package or in a dependency is known. The warning belongs to the `unresolved_class` category, so `@expect unresolved_class` suppresses it for a class that exists only at runtime.
+A class defined in another file of the package or in a dependency is known. In a package (a directory with a `beamtalk.toml`), a name that none of them declares is reported even when the package has only one class; a file compiled without its project is not checked for unknown names when it sees no other class. The warning belongs to the `unresolved_class` category, so `@expect unresolved_class` suppresses it for a class that exists only at runtime.
 
 ### Typed Class Diagnostics
 
