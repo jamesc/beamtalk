@@ -209,7 +209,7 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
     //    `selector` and the source is a bare body (no `selector =>` header),
     //    the header is synthesised first (BT-4911) — see `parse_method_source`.
     let selector_hint = map_get(request, "selector").and_then(term_to_string);
-    let method = match parse_method_source(method_source, selector_hint.as_deref()) {
+    let mut method = match parse_method_source(method_source, selector_hint.as_deref()) {
         Ok(method) => method,
         Err(resp) => return resp,
     };
@@ -223,6 +223,11 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
             method.selector.name()
         )]);
     }
+    // The other way round, a bare body or a header without `class` saved on the
+    // class side IS a class-side method. The AST says so from here on, so the
+    // recorded source carries the `class ` prefix that its place in the file
+    // needs: a flush writes that text as it is (BT-6900).
+    method.is_class_method = is_class_method;
 
     // The recorded form + selector come straight from the parsed AST, so the
     // source the workspace records is exactly what `unparse_method` re-emits.
