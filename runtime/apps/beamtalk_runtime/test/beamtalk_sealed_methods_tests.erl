@@ -39,7 +39,8 @@ sealed_methods_test_() ->
         {"compiled class is not refused", fun a_compiled_class_still_loads/0},
         {"compiled class with its own hash", fun a_compiled_class_with_hash_still_loads/0},
         {"reload names the subclass", fun a_reload_that_seals_warns/0},
-        {"reload stays quiet", fun a_reload_that_seals_nothing_new_is_quiet/0}
+        {"reload stays quiet", fun a_reload_that_seals_nothing_new_is_quiet/0},
+        {"a bootstrap stub is not named", fun a_bootstrap_stub_is_not_named/0}
     ]}.
 
 method(Sealed) ->
@@ -194,11 +195,24 @@ a_reload_that_seals_nothing_new_is_quiet() ->
         ?assertEqual({ok, marker}, next_warning())
     end).
 
+%% BT-6934: when the compiled `Class` replaces its stub at boot, `Metaclass` is
+%% still a stub, and every start logged a warning about it.
+a_bootstrap_stub_is_not_named() ->
+    with_reloadable(beamtalk_metaclass_bt, fun() ->
+        reload(#{foo => method(true), bar => method(false)}),
+        ?LOG_WARNING("marker", #{overridden_in => marker}),
+        ?assertEqual({ok, marker}, next_warning())
+    end).
+
 with_reloadable(Fun) ->
+    with_reloadable(?SUB, Fun).
+
+with_reloadable(SubModule, Fun) ->
     Base = beamtalk_test_class:start(
         ?BASE, base_info(#{foo => method(false), bar => method(false)}, #{})
     ),
-    Sub = beamtalk_test_class:start(?SUB, sub_info(?BASE, #{foo => method(false)})),
+    SubInfo = (sub_info(?BASE, #{foo => method(false)}))#{module => SubModule},
+    Sub = beamtalk_test_class:start(?SUB, SubInfo),
     beamtalk_test_class:with_class([Sub, Base], fun() ->
         beamtalk_test_log:with_capture(all, Fun)
     end).

@@ -450,6 +450,7 @@ fn generate_boot_module(
     // `Program package` answers the same as under every other launcher.
     let root_package = repl_startup::root_package_fragment(Some(&bootstrap.root_package));
     let root_package_line = fragment_line(&root_package);
+    let log_line = fragment_line(repl_startup::LOG_TO_STDERR_FRAGMENT);
     let native_apps_line = fragment_line(&repl_startup::hex_deps_start_fragment(
         &bootstrap.native_apps,
     ));
@@ -472,6 +473,7 @@ fn generate_boot_module(
          -export([main/1]).\n\
          \n\
          main(Args) ->\n\
+         {log_line}\
          {native_apps_line}\
          \x20   lists:foreach(\n\
          \x20       fun(App) ->\n\

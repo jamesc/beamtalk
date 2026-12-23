@@ -96,6 +96,8 @@ pub struct Dependency {
 pub struct DependencyInputs {
     /// Every dependency on disk, each one after those it depends on.
     pub dependencies: Vec<Dependency>,
+    /// The rebar3 packages the lockfile pins, sorted: each an OTP application.
+    pub native_packages: Vec<String>,
     packages: BTreeMap<String, PackageFiles>,
     /// Whether the project's manifest declares any dependency, rebar3 packages included.
     declared: bool,
@@ -125,6 +127,7 @@ pub fn scan(project_root: &Utf8Path) -> DependencyInputs {
     DependencyInputs {
         all_found: graph.all_found,
         dependencies: in_build_order(graph),
+        native_packages: locked_native_packages(project_root),
         packages,
         declared,
     }
@@ -247,6 +250,27 @@ fn declares_native_packages(project_root: &Utf8Path) -> bool {
                 .cloned()
         })
         .is_some_and(|packages| !packages.is_empty())
+}
+
+/// The names in the lockfile's `[[native_package]]` entries. The whole lockfile is
+/// `beamtalk-cli`'s (`deps::lockfile`), whose tests hold the two readers together.
+fn locked_native_packages(project_root: &Utf8Path) -> Vec<String> {
+    #[derive(Default, Deserialize)]
+    struct Lock {
+        #[serde(default)]
+        native_package: Vec<Entry>,
+    }
+    #[derive(Deserialize)]
+    struct Entry {
+        name: String,
+    }
+    let lock: Lock = std::fs::read_to_string(project_root.join(LOCKFILE))
+        .ok()
+        .and_then(|text| toml::from_str(&text).ok())
+        .unwrap_or_default();
+    let mut names: Vec<String> = lock.native_package.into_iter().map(|p| p.name).collect();
+    names.sort();
+    names
 }
 
 fn read_record(project_root: &Utf8Path) -> Option<Record> {

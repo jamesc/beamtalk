@@ -1363,7 +1363,7 @@ handle_method_definition(MethodInfo, Warnings, Expression, State) ->
     {ok, term(), binary(), [beamtalk_repl_protocol:warning()], beamtalk_repl_state:state()}
     | {error, term(), binary(), [beamtalk_repl_protocol:warning()], beamtalk_repl_state:state()}.
 handle_protocol_definition(ProtocolInfo, Warnings, Expression, State) ->
-    #{module_name := ModuleName, protocols := Protocols} = ProtocolInfo,
+    #{protocols := Protocols} = ProtocolInfo,
     %% BT-4864: load through the loader's scoped load so a structured refusal
     %% (`abi_mismatch`, `stdlib_shadowing`) parked by the module's -on_load hook
     %% is drained, instead of a bare `code:load_binary/3` that never sees it.
@@ -1382,13 +1382,6 @@ handle_protocol_definition(ProtocolInfo, Warnings, Expression, State) ->
             {ok, DisplayStr, <<>>, Warnings, NewState};
         {error, Reason, ErrState} ->
             Err = beamtalk_repl_errors:ensure_structured_error(Reason),
-            %% BT-5015: the loader fails the load when `register_class/0` fails
-            %% (kind `registration_error`) but leaves the module resident —
-            %% purge it so it is not resident yet untracked in State.
-            case Err of
-                #beamtalk_error{kind = registration_error} -> cleanup_module(ModuleName);
-                _ -> ok
-            end,
             {error, Err, <<>>, Warnings, ErrState}
     end.
 
