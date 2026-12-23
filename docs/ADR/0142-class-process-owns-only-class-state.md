@@ -356,7 +356,7 @@ end
   class variables in its chain. An FFI call listed in the curated
   class-method FFI table (`ets new:`, `spawn_link`, `gen_udp open:`, ...)
   keeps the class process: neither lint inspects `new`, and the class process
-  used to own what it creates. Its `new/0` is `class_new('undefined')`, which
+  used to own what it creates. Its `new/0` is one call of `class_new/1`, which
   is all the `{new, []}` handler would run, so the guarded direct call is the
   same call minus the hop. `Reference`, `Random`, `Queue` and `Announcer` take
   it; a body that sends to `self` (`self basicNew`) does not.

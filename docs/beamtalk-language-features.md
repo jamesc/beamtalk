@@ -929,7 +929,9 @@ used (assigned, passed, returned, or the receiver of another send). A
 pipeline statement is flagged once, at its last stage. A cascade statement
 keeps `cascade-drops-update`, so no span is reported twice. Binary sends
 are flagged too, except pure ones such as `n + 1.` on plain operands, which
-keep the `effect_free` lint. `Dynamic` and union receivers, actors and
+keep the `effect_free` lint. An operator, `min:` or `max:` sent to a number stays silent when it
+may run a user class's method: the receiver is a `Number`, or nothing says that the argument is
+a built-in number (`n + u.`). `Dynamic` and union receivers, actors and
 non-value classes stay silent. A method whose body answers its own receiver
 on every path (BT-4739) is not an update either: a value cannot mutate itself
 (`TestCase` can assign its own slots, so a body with `self.x := …` always
