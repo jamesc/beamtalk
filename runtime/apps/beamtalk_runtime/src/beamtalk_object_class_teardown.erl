@@ -36,9 +36,7 @@ which `removeFromSystem` runs afterwards.
 remove_registration_of(ClassName, Pid) ->
     %% ADR 0093 §2: the event carries only the class name, so it does not need the row.
     beamtalk_class_publish:announce_class_lifecycle('ClassRemoved', ClassName),
-    ok = beamtalk_class_registrar:remove(ClassName, Pid),
-    %% The class's constructor owner goes with it, or follows a rename.
-    beamtalk_constructor_owner:class_gone(ClassName).
+    beamtalk_class_registrar:remove(ClassName, Pid).
 
 -doc """
 The same teardown as `remove_registration_of/2` for a class whose process
@@ -64,7 +62,6 @@ runs `announce_dead_class_removed/2` itself, once the rest of its removal has su
 remove_dead_class_registration(ClassName, Module, Announce) ->
     case beamtalk_class_registrar:remove_dead(ClassName) of
         ok ->
-            ok = beamtalk_constructor_owner:class_gone(ClassName),
             case Announce of
                 announce -> announce_dead_class_removed(ClassName, Module);
                 silent -> ok
