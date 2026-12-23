@@ -38,6 +38,10 @@ fn test_shows_warnings_on_stderr_bt_6934() {
          \x20\x20testWarns =>\n\
          \x20\x20\x20\x20Logger warning: \"a test warning\"\n\
          \x20\x20\x20\x20Logger info: \"a test info\"\n\
+         \x20\x20\x20\x20Logger enableDebug: WarnTest\n\
+         \x20\x20\x20\x20Logger debug: \"a trace\"\n\
+         \x20\x20\x20\x20Logger disableDebug: WarnTest\n\
+         \x20\x20\x20\x20Logger debug: \"after\"\n\
          \x20\x20\x20\x20Console errorLine: \"a test error line\"\n\
          \x20\x20\x20\x20self assert: 1 equals: 1\n",
     )
@@ -57,6 +61,10 @@ fn test_shows_warnings_on_stderr_bt_6934() {
             stderr.contains("[warning] a test warning"),
             "stderr:\n{stderr}"
         );
+        // BT-6954
+        assert!(stderr.contains("[debug] a trace"), "stderr:\n{stderr}");
+        assert_eq!(stderr.matches("[debug]").count(), 1, "stderr:\n{stderr}");
+        assert!(!stdout.contains("a trace"), "stdout:\n{stdout}");
         assert!(stderr.contains("a test error line"), "stderr:\n{stderr}");
         assert!(!stderr.contains("a test info"), "stderr:\n{stderr}");
         assert!(!stdout.contains("a test warning"), "stdout:\n{stdout}");
@@ -925,4 +933,58 @@ fn test_runs_subclass_of_dependency_test_base_class() {
         .assert()
         .success()
         .stdout(contains("FromDepTest: 2 tests, 2 passed"));
+}
+
+/// Runs `beamtalk` with `args` in `project`, with a UTF-8 locale and with
+/// `LC_ALL=C`, and returns both outputs (stdout, then stderr).
+#[cfg(unix)]
+fn outputs_in_two_locales(project: &std::path::Path, args: &[&str]) -> [String; 2] {
+    ["C.UTF-8", "C"].map(|locale| {
+        let output = cli_common::beamtalk()
+            .current_dir(project)
+            .env("LC_ALL", locale)
+            .args(args)
+            .output()
+            .unwrap();
+        String::from_utf8([output.stdout, output.stderr].concat()).expect("UTF-8")
+    })
+}
+
+/// BT-6945: the text of a failure reaches the user as it is, as text and as
+/// JSON, whatever the locale. It used to be encoded as UTF-8 twice.
+#[cfg(unix)]
+#[test]
+fn test_failure_keeps_non_ascii_text_bt_6945() {
+    let project = cli_common::fixture_project();
+    write_bt(
+        project.path(),
+        "test/accent_test.bt",
+        "TestCase subclass: AccentTest\n  testText => self assert: \"é日本\" equals: \"è\"\n",
+    );
+    for args in [&["test"][..], &["test", "--format", "json"]] {
+        for output in outputs_in_two_locales(project.path(), args) {
+            assert!(
+                output.contains("Expected è, got é日本"),
+                "{args:?}: {output}"
+            );
+        }
+    }
+}
+
+/// BT-6945: as above for `test-script`: the expression, both values and the
+/// text of a crash.
+#[cfg(unix)]
+#[test]
+fn test_script_failure_keeps_non_ascii_text_bt_6945() {
+    let project = cli_common::fixture_project();
+    write_bt(
+        project.path(),
+        "accent.btscript",
+        "\"é日本\"\n// => è\n\nError signal: \"ü語\"\n// => 1\n",
+    );
+    for output in outputs_in_two_locales(project.path(), &["test-script", "accent.btscript"]) {
+        for text in ["`\"é日本\"`", "expected: è\n", "got:      é日本\n", "ü語"] {
+            assert!(output.contains(text), "no {text}: {output}");
+        }
+    }
 }

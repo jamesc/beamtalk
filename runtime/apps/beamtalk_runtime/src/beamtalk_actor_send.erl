@@ -310,13 +310,24 @@ async_send_impl(ActorPid, Selector, Args, FuturePid, ClassHint) ->
     %% actor death during message processing. The watcher monitors both the
     %% actor and future processes: if the actor dies before the future is
     %% resolved, the watcher rejects the future with a structured error.
+    %% The watcher starts before the message goes out (BT-6917): when the node
+    %% has no room for it, the future is rejected and nothing was sent, so the
+    %% sender is never told of a failure for a message the actor then handles.
     beamtalk_telemetry:dispatch_span(ActorPid, Class, Selector, async, fun() ->
         case beamtalk_pid:is_alive(ActorPid) of
             true ->
-                PropCtx = get_propagated_ctx(),
-                gen_server:cast(ActorPid, {Selector, Args, FuturePid, PropCtx}),
-                spawn_future_watcher(ActorPid, FuturePid, Selector),
-                {ok, ok};
+                Watch = fun() -> spawn_future_watcher(ActorPid, FuturePid, Selector) end,
+                case beamtalk_late_spawn:attempt(Watch) of
+                    {ok, _Watcher} ->
+                        PropCtx = get_propagated_ctx(),
+                        gen_server:cast(ActorPid, {Selector, Args, FuturePid, PropCtx}),
+                        {ok, ok};
+                    system_limit ->
+                        beamtalk_future:reject(
+                            FuturePid, beamtalk_late_spawn:no_room_error(Class, Selector)
+                        ),
+                        {ok, error}
+                end;
             false ->
                 beamtalk_future:reject(FuturePid, actor_dead_error_record(Selector)),
                 {ok, error}
@@ -328,12 +339,13 @@ async_send_impl(ActorPid, Selector, Args, FuturePid, ClassHint) ->
 %% separate process, so an async lifecycle send that waits on another node
 %% (`IS_REMOTE_WAITING_LIFECYCLE`) hands back its future at once instead of
 %% blocking the sender (BT-5192, BT-5729). The future is settled on every
-%% path, including a raise.
+%% path, including a raise, and when the node has no room for the process
+%% (BT-6917); a kill signal has then gone out, but its outcome is not known.
 -spec settle_off_sender(
     pid(), atom(), atom(), node(), fun(() -> {ok, term()} | {error, #beamtalk_error{}})
 ) -> ok.
 settle_off_sender(FuturePid, Class, Selector, Node, Run) ->
-    _ = spawn(fun() ->
+    Settle = fun() ->
         logger:set_process_metadata(#{domain => [beamtalk, runtime]}),
         try Run() of
             {ok, Value} -> beamtalk_future:resolve(FuturePid, Value);
@@ -345,8 +357,13 @@ settle_off_sender(FuturePid, Class, Selector, Node, Run) ->
                     beamtalk_pid:unexpected_answer_error(Class, Selector, Node, {ErrClass, Reason})
                 )
         end
-    end),
-    ok.
+    end,
+    case beamtalk_late_spawn:attempt(fun() -> spawn(Settle) end) of
+        {ok, _Pid} ->
+            ok;
+        system_limit ->
+            beamtalk_future:reject(FuturePid, beamtalk_late_spawn:no_room_error(Class, Selector))
+    end.
 
 %% The outcome of a kill whose signal the sender already sent: monitor the
 %% actor from the helper and wait for its 'DOWN'.
@@ -1593,7 +1610,7 @@ get_otel_ctx() ->
 -doc """
 Spawn a lightweight watcher that monitors both the actor and future.
 Closes the TOCTOU race in async_send — if the actor dies during
-message processing (after the cast but before the future is resolved),
+message processing (or before the cast, but not after the future is resolved),
 the watcher rejects the future with a structured error. ADR 0126 §7.1:
 a `noconnection` DOWN reason (the actor's node partitioned or was never
 connected — verified empirically, see erlang:monitor/2 docs) rejects with

@@ -52,6 +52,7 @@
       "isSupervisor",
       "secretState",
       "secretSelectors",
+      "hibernateAfter",
       "supervisionSpec"
     ],
     "method_details": [
@@ -318,6 +319,12 @@
         "selector": "secretSelectors",
         "signature": "secretSelectors",
         "doc": "Messages whose arguments and replies are redacted in the formatted\nstatus, sys log and crash report.\n\nOverride with a literal list of selectors. The compiler reads the list\nat compile time. A send of a listed selector keeps its selector in\n`sys:get_status`'s logged events and in a crash report's last message,\nbut its arguments, and the reply to it, show as `\"[redacted]\"`. A\nsubclass's list adds to its superclass's. Defaults to `#()`.\n\nA plain message (`aServer pid send: msg`) has no selector. List\n`#handleInfo:` to redact every plain message the server receives: only a\nmessage that is a bare symbol, the leading symbol of a tuple, or the class\nname of a Value still shows.\n\n## Examples\n```beamtalk\nActor secretSelectors              // => #()\n// In a subclass:\n// class secretSelectors -> List(Symbol) => #(#create:boundTo:, #handleInfo:)\n```",
+        "class_side": true
+      },
+      {
+        "selector": "hibernateAfter",
+        "signature": "hibernateAfter",
+        "doc": "How long an actor of this class may be idle before it hibernates.\n\nOverride with a literal: a whole number of milliseconds (at most\n4294967295) or `#infinity`. The compiler reads it at compile time, and\nanything else is a compile error. Defaults to `#infinity`, which is never.\nA subclass inherits its superclass's value.\n\nA hibernating actor has had a full garbage collection, and its heap holds\nonly its live data. The next message wakes it, and it answers as before.\nUse it for a class with many actors that wait for a long time. Don't use\nit for a busy actor, or with a time shorter than the usual gap between\ntwo messages: each hibernation costs a full collection, and the first\nmessage after it has to grow the heap again.\n\nThe value is taken when an actor starts. A reload that changes it applies\nto the actors started after the reload. A `native:` class needs a\nbacking module that exports `start_link/2`.\n\n## Examples\n```beamtalk\nActor hibernateAfter               // => #infinity\n// In a subclass:\n// class hibernateAfter -> Timeout => 5000\n```",
         "class_side": true
       },
       {
@@ -5510,7 +5517,7 @@
       {
         "selector": "enableDebug:",
         "signature": "enableDebug: target",
-        "doc": "Enable debug logging for a subsystem, class, or actor instance.\n\nAccepts symbols (#actor, #compiler, ...), class references (Counter),\nor actor instances (myCounter).\n\n## Examples\n```beamtalk\nLogger enableDebug: #actor\nLogger enableDebug: Counter\nLogger enableDebug: myCounter\n```",
+        "doc": "Enable debug logging for a subsystem, class, or actor instance.\n\nThe target's events of every level go to the log (a workspace's log file or\na program's stderr), whatever `logLevel` is. `logLevel` does not change,\nand nothing else is logged at a lower level.\n\n- A symbol from `debugTargets`: `#user` is every `Logger` send in Beamtalk\n  code, `#runtime` the whole runtime, `#dispatch` and the like a part of it.\n- A class (`Counter`): the `Logger` sends in its methods. The target is the\n  class name, so a reload of the class keeps it.\n- An actor (`myCounter`): the `Logger` sends in its process. The target goes\n  away with the process, so a restarted actor is not one.\n\nA target stays on until `disableDebug:` or `disableAllDebug`, also when the\nprocess or session that enabled it is gone. `activeDebugTargets` and\n`loggerInfo` show what is on.\n\n## Examples\n```beamtalk\nLogger enableDebug: #actor\nLogger enableDebug: Counter\nLogger enableDebug: myCounter\n```",
         "class_side": true
       },
       {
@@ -10274,7 +10281,7 @@
       {
         "selector": "flush",
         "signature": "flush",
-        "doc": "Flush every pending durable Tier 1 change to disk (ADR 0082 Phase 2;\ndestructive tiering ADR 0113 Phase 2).\n\nWrites each pending Tier 1 ChangeLog entry's patched body back to its\nsource file via byte-span splice (trivia-preserving — no AST reprint),\natomically (`<file>.tmp` + atomic rename), with external-edit conflict\ndetection. Tier 1 covers every entry that edits a still-existing file:\npatches, `newClass:at:` creations, and `removeSelector:` removals (ADR\n0112) — excising a recorded span leaves the file in place, the same\nmechanical shape as a patch.\n\nA pending Tier 2 entry (`removeFromSystem`'s `#'remove-class'`, ADR\n0113) is **not** applied here — it deletes a file, and reaching that\ntier always requires an explicit `confirmDestructive` gesture (see\n`flushIncludingDestructive` / `flush:confirmDestructive:` below). It is\ninstead reported in `skipped` with `#reason => #destructive`.\n\nReturns a `FlushResult` summary recording what was written, what was\nskipped, and what conflicted:\n  - `flushed` (Integer) — number of durable entries written\n  - `files` (List of String) — files touched (written or removed)\n  - `newClasses` (Integer) — subset of `flushed` for new-class entries\n  - `removedClasses` (Integer) — subset of `flushed` for remove-class entries\n  - `skipped` (List) — pending entries left out of this flush, e.g.\n    `#{#seq => ..., #class => ..., #reason => #destructive}`\n  - `conflicts` (List) — per-file conflict descriptors (`#external_edit`,\n    `#target_exists`, `#span_out_of_range`, ...). A non-empty list means the\n    listed entries remain pending and require manual reconciliation.\n\nQuiet on success; loud only on conflicts and structured errors.\n\n## Examples\n```beamtalk\nWorkspace flush          // => _  // a flush summary\n```",
+        "doc": "Flush every pending durable Tier 1 change to disk (ADR 0082 Phase 2;\ndestructive tiering ADR 0113 Phase 2).\n\nWrites each pending Tier 1 ChangeLog entry's patched body back to its\nsource file via byte-span splice (trivia-preserving — no AST reprint),\natomically (`<file>.tmp` + atomic rename), with external-edit conflict\ndetection. Tier 1 covers every entry that edits a still-existing file:\npatches, `newClass:at:` creations, and `removeSelector:` removals (ADR\n0112) — excising a recorded span leaves the file in place, the same\nmechanical shape as a patch.\n\nA pending Tier 2 entry (`removeFromSystem`'s `#'remove-class'`, ADR\n0113) is **not** applied here — it deletes a file, and reaching that\ntier always requires an explicit `confirmDestructive` gesture (see\n`flushIncludingDestructive` / `flush:confirmDestructive:` below). It is\ninstead reported in `skipped` with `#reason => #destructive`.\n\nReturns a `FlushResult` summary recording what was written, what was\nskipped, and what conflicted:\n  - `flushed` (Integer) — number of durable entries written\n  - `files` (List of String) — files touched (written or removed)\n  - `newClasses` (Integer) — subset of `flushed` for new-class entries\n  - `removedClasses` (Integer) — subset of `flushed` for remove-class entries\n  - `skipped` (List) — pending entries left out of this flush, e.g.\n    `#{#seq => ..., #class => ..., #reason => #destructive}`\n  - `conflicts` (List) — per-file conflict descriptors (`#external_edit`,\n    `#target_exists`, `#span_out_of_range`, `#result_does_not_parse`, ...). A\n    non-empty list means the listed entries remain pending and require manual\n    reconciliation.\n\nQuiet on success; loud only on conflicts and structured errors.\n\n## Examples\n```beamtalk\nWorkspace flush          // => _  // a flush summary\n```",
         "class_side": true
       },
       {

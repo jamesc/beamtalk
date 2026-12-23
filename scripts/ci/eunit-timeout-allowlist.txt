@@ -75,6 +75,7 @@ eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_session_join_tests.e
 eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_session_lifecycle_tests.erl	2 raises: baseline; setup starts runtime servers and waits on them
 eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_changelog_tests.erl	6 raises: baseline; setup starts runtime servers and waits on them
 eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_edit_interleaving_tests.erl	1 raise: baseline; starts the runtime or workspace application tree in setup
+eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_process_limit_tests.erl	1 raise: boots a peer BEAM node with a low process limit, which can exceed 5 s on a loaded runner (BT-6917)
 eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_staging_tests.erl	2 raises: baseline; boots peer BEAM node(s) and waits on distributed calls; BT-6282 boots two peers and hard-kills each (slow on Windows runners)
 eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_sup_tests.erl	2 raises: baseline; starts the runtime or workspace application tree in setup
 eunit-timeout	runtime/apps/beamtalk_stdlib/test/beamtalk_interface_tests.erl	1 raise: BT-6299 pin of a class mid-init; classNamed: waits out the 5 s gen_server:call default in await_name/1, and the code under test has no shorter bound
@@ -84,4 +85,4 @@ eunit-timeout	runtime/apps/beamtalk_stdlib/test/beamtalk_file_tests.erl	1 raises
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_value_print_tests.erl	1 raises: boots a one-scheduler peer node, which can exceed 5 s on a loaded runner
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_source_path_tests.erl	3 raises: each boots a +fnl or +fnu peer node, which can exceed 5 s on a loaded runner
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_actor_call_arguments_tests.erl	3 raises: boots a peer BEAM node and waits on distributed calls and a partition (BT-6770)
-eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_process_limit_tests.erl	1 raise: boots a peer BEAM node with a low process limit, which can exceed 5 s on a loaded runner (BT-6884)
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_process_limit_tests.erl	1 raise: boots two peer BEAM nodes with a low process limit, which can exceed 5 s on a loaded runner (BT-6884, BT-6917)
