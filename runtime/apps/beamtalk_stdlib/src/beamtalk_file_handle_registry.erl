@@ -48,7 +48,9 @@ Each close is a round-trip to that handle's `file_io_server`, and
 `register/2`, `unregister/1` and `open_handles/0` are all calls to *this*
 process; doing the closes inline would block the registry's mailbox — and so
 every concurrent `File open:mode:` / `close` / `openHandles` node-wide — until
-one dying owner's descriptors finished closing. See `handle_owner_down/3`.
+one dying owner's descriptors finished closing. See `handle_owner_down/3`. On
+a node at its process limit the descriptors stay open until there is room for
+that process (BT-6917).
 
 This is a supervised `one_for_one` worker (`beamtalk_runtime_sup`, alongside
 `beamtalk_object_watch` — the same monitor-owner/react-to-'DOWN' shape); if it
@@ -205,6 +207,9 @@ handle_cast(_Msg, State) ->
 
 handle_info({'DOWN', MonRef, process, Owner, _Reason}, State) ->
     {noreply, handle_owner_down(MonRef, Owner, State)};
+handle_info({close_owned_handles, Handles}, State) ->
+    ok = close_owned_handles_async(again, Handles),
+    {noreply, State};
 handle_info(_Info, State) ->
     {noreply, State}.
 
@@ -321,7 +326,7 @@ demonitor_owner(Owner, Monitors) ->
 handle_owner_down(MonRef, Owner, State) ->
     #state{handles = Handles, by_owner = ByOwner, monitors = Monitors} = State,
     Keys = maps:keys(maps:get(Owner, ByOwner, #{})),
-    close_owned_handles_async(owned_handles(Keys, Handles)),
+    ok = close_owned_handles_async(first, owned_handles(Keys, Handles)),
     State#state{
         handles = maps:without(Keys, Handles),
         by_owner = maps:remove(Owner, ByOwner),
@@ -345,12 +350,16 @@ owned_handles(Keys, Handles) ->
 %% owner's stuck close does not delay another's reclamation. The handles are
 %% already out of the registry's state by the time this runs, so nothing else
 %% will reach for them; a concurrent explicit `close` is harmless because
-%% `close_handle/1` claims its atomics cell exactly once.
--spec close_owned_handles_async([beamtalk_file_handle:t()]) -> ok.
-close_owned_handles_async([]) ->
+%% `close_handle/1` claims its atomics cell exactly once. With no room for the
+%% process the registry gets `{close_owned_handles, Handles}` later and tries again.
+-spec close_owned_handles_async(beamtalk_late_spawn:turn(), [beamtalk_file_handle:t()]) -> ok.
+close_owned_handles_async(_Try, []) ->
     ok;
-close_owned_handles_async(Handles) ->
-    _ = spawn(fun() -> lists:foreach(fun close_owned_handle/1, Handles) end),
+close_owned_handles_async(Try, Handles) ->
+    Close = fun() -> lists:foreach(fun close_owned_handle/1, Handles) end,
+    _ = beamtalk_late_spawn:attempt_or_later(
+        Try, fun() -> spawn(Close) end, {close_owned_handles, Handles}
+    ),
     ok.
 
 -spec close_owned_handle(beamtalk_file_handle:t()) -> ok.

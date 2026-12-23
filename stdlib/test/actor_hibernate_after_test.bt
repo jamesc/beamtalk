@@ -1,0 +1,90 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6858: `class hibernateAfter` lets an idle actor hibernate, and a
+// hibernating actor behaves like any other.
+//
+// Fixtures: stdlib/test/fixtures/hibernate_probe.bt
+//           stdlib/test/fixtures/hibernating_server.bt
+//           stdlib/test/fixtures/hibernating_server_heir.bt
+//           stdlib/test/fixtures/hibernating_server_opt_out.bt
+//           stdlib/test/fixtures/hibernating_sup.bt
+//
+// Every start path, suspend, code change and `native:` classes:
+// beamtalk_actor_hibernate_tests.erl.
+// Reloads: tests/repl-protocol/cases/hibernate_after_reload.btscript.
+// Wrong values: crates/beamtalk-core/src/semantic_analysis/actor_hibernation.rs.
+
+TestCase subclass: ActorHibernateAfterTest
+
+  testDefaultIsNever =>
+    self assert: Actor hibernateAfter equals: #infinity
+    self assert: Counter hibernateAfter equals: #infinity
+    counter := Counter spawn
+    self deny: (HibernateProbe isHibernating: counter)
+    counter stop
+
+  testIsAnOrdinaryClassMethod =>
+    self assert: HibernatingServer hibernateAfter equals: 0
+    self assert: HibernatingServerHeir hibernateAfter equals: 0
+    self assert: HibernatingServerOptOut hibernateAfter equals: #infinity
+
+  testIdleActorHibernatesAndKeepsItsState =>
+    server := HibernatingServer spawn
+    self assert: (HibernateProbe isHibernating: server)
+    server record: #one
+    self assert: (HibernateProbe isHibernating: server)
+    self assert: server log equals: #(#initialize, #afterInit, #one)
+    server stop
+
+  testSubclassInheritsTheValue =>
+    server := HibernatingServerHeir spawn
+    self assert: (HibernateProbe isHibernating: server)
+    self assert: server log equals: #(#initialize, #afterInit)
+    server stop
+
+  testSubclassCanTurnItOff =>
+    server := HibernatingServerOptOut spawn
+    self deny: (HibernateProbe isHibernating: server)
+    server stop
+
+  testContinueWithWakesAndRuns =>
+    server := HibernatingServer spawn
+    self assert: (HibernateProbe isHibernating: server)
+    server continue: #step
+    self assert: server log equals: #(#initialize, #afterInit, #step)
+    self assert: (HibernateProbe isHibernating: server)
+    server stop
+
+  testTimerMessageWakes =>
+    server := HibernatingServer spawn
+    self assert: (HibernateProbe isHibernating: server)
+    Timer send: #tick to: server after: 1
+    HibernateProbe waitUntil: [server log size =:= 3]
+    self assert: server log equals: #(#initialize, #afterInit, #tick)
+    self assert: (HibernateProbe isHibernating: server)
+    server stop
+
+  testPendingCallAnswerWakes =>
+    counter := Counter spawn
+    server := HibernatingServer spawn
+    server ask: counter send: #increment
+    HibernateProbe waitUntil: [server log size =:= 3]
+    self assert: server log equals: #(#initialize, #afterInit, 1)
+    self assert: (HibernateProbe isHibernating: server)
+    server stop
+    counter stop
+
+  testSupervisedChildHibernatesAfterARestartToo =>
+    sup := HibernatingSup supervise unwrap
+    first :: HibernatingServer := (sup which: HibernatingServer) unwrap
+    self assert: (HibernateProbe isHibernating: first)
+    first kill
+    HibernateProbe waitUntil: [
+      now :: HibernatingServer := (sup which: HibernatingServer) unwrap
+      now notNil and: [now pid =/= first pid and: [now isAlive]]
+    ]
+    second :: HibernatingServer := (sup which: HibernatingServer) unwrap
+    self assert: (HibernateProbe isHibernating: second)
+    self assert: second log equals: #(#initialize, #afterInit)
+    sup stop

@@ -1074,7 +1074,8 @@ job_op(_Op) -> true.
 Run a request of an opted-in connection as a job (ADR 0157 Part B, W1). The
 socket process only decodes, routes and writes frames: the reply is written
 when the job reports back, so a slow op no longer holds up later requests.
-A request whose `id` is a live job's is refused (`duplicate_request_id`, W10).
+A request whose `id` is a live job's is refused (`duplicate_request_id`, W10), and
+so is one the node has no room for (`resource_error`, BT-6917).
 """.
 start_request_job(Msg, SessionPid, State = #ws_state{jobs = Jobs}) ->
     Work = fun() -> beamtalk_repl_server:handle_protocol_request(Msg, SessionPid) end,
@@ -1090,6 +1091,9 @@ start_request_job(Msg, SessionPid, State = #ws_state{jobs = Jobs}) ->
             {ok, State#ws_state{jobs = Jobs#{Pid => {MonRef, Msg}}}};
         {error, duplicate} ->
             Err = beamtalk_repl_errors:duplicate_request_id(beamtalk_repl_protocol:get_id(Msg)),
+            {[{text, beamtalk_repl_json:encode_error(Err, Msg)}], State};
+        {error, system_limit} ->
+            Err = beamtalk_late_spawn:no_room_error('REPL', request),
             {[{text, beamtalk_repl_json:encode_error(Err, Msg)}], State}
     end.
 

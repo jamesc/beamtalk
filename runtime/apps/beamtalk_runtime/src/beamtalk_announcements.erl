@@ -786,19 +786,27 @@ cannot know its own monitor ref; `gather_replies/3` correlates the ack's
 `ReplyRef` back to the monitor `Ref`. `HandlerPid` is kept so a timed-out handler
 can be killed; `SubscriberPid` for the crash/timeout diagnostic log. The handler
 runs under `spawn_monitor` (monitored, **not** linked), so neither its crash nor a
-kill signal can reach the caller.
+kill signal can reach the caller. A handler whose process cannot start because the node
+is at its process limit counts as one that crashed: it is logged, and the others run
+(BT-6917).
 """.
 -spec spawn_handler(announcement_class(), term(), handler(), pid(), Pending) -> Pending when
     Pending :: #{reference() => {reference(), pid(), pid()}}.
-spawn_handler(_EventClass, Event, Handler, SubscriberPid, Pending) ->
+spawn_handler(EventClass, Event, Handler, SubscriberPid, Pending) ->
     Caller = self(),
     ReplyRef = make_ref(),
-    {HandlerPid, MonRef} = spawn_monitor(fun() ->
+    Run = fun() ->
         ok = run_handler(Handler, Event),
         Caller ! {handler_ack, ReplyRef},
         ok
-    end),
-    Pending#{MonRef => {ReplyRef, HandlerPid, SubscriberPid}}.
+    end,
+    case beamtalk_late_spawn:attempt(fun() -> spawn_monitor(Run) end) of
+        {ok, {HandlerPid, MonRef}} ->
+            Pending#{MonRef => {ReplyRef, HandlerPid, SubscriberPid}};
+        system_limit ->
+            ok = log_handler_crash(EventClass, SubscriberPid, system_limit),
+            Pending
+    end.
 
 -doc """
 Run one subscription's stored handler for the synchronous path, returning `ok` on
@@ -1249,17 +1257,24 @@ handle_call(
     SubRef = make_ref(),
     %% Delivery process (and its table entry) first, then the primary row, then the
     %% index: a reader that finds the row can already find its delivery pid.
-    State1 =
+    Started =
         case is_runnable_handler(Handler) of
             true -> start_delivery(SubRef, SubscriberPid, OnceFlag, State);
-            false -> State
+            false -> {ok, State}
         end,
-    true = ets:insert(
-        ?SUBS_TABLE, {SubRef, AnnouncerRef, AnnouncementClass, SubscriberPid, Handler, OnceFlag}
-    ),
-    true = ets:insert(?BY_CLASS_TABLE, {{AnnouncerRef, AnnouncementClass, SubRef}}),
-    NewState = arm_monitor(SubscriberPid, State1),
-    {reply, {ok, SubRef}, NewState};
+    case Started of
+        {ok, State1} ->
+            true = ets:insert(
+                ?SUBS_TABLE,
+                {SubRef, AnnouncerRef, AnnouncementClass, SubscriberPid, Handler, OnceFlag}
+            ),
+            true = ets:insert(?BY_CLASS_TABLE, {{AnnouncerRef, AnnouncementClass, SubRef}}),
+            {reply, {ok, SubRef}, arm_monitor(SubscriberPid, State1)};
+        system_limit ->
+            %% BT-6917: nothing is recorded, so the subscriber learns that it is not
+            %% subscribed, and the bus and everyone else's subscriptions go on.
+            {reply, {error, beamtalk_late_spawn:no_room_error('Announcer', subscribe)}, State}
+    end;
 handle_call({unsubscribe, SubRef}, _From, State) ->
     NewState =
         case ets:lookup(?SUBS_TABLE, SubRef) of
@@ -1274,6 +1289,9 @@ handle_call({unsubscribe, SubRef}, _From, State) ->
 handle_call(_Request, _From, State) ->
     {reply, {error, unknown_request}, State}.
 
+handle_cast({deliver_late, Delivery}, State) ->
+    ok = deliver_late(first, Delivery),
+    {noreply, State};
 handle_cast(_Msg, State) ->
     {noreply, State}.
 
@@ -1287,6 +1305,11 @@ handle_info({'DOWN', _MonRef, process, Pid, Reason}, #state{deliveries = Deliver
             %% the monitor bookkeeping. Auto-cleanup, no manual unsubscribe needed.
             {noreply, prune_subscriber(Pid, State)}
     end;
+handle_info({start_delivery, SubRef}, State) ->
+    {noreply, start_missing_delivery(SubRef, State)};
+handle_info({deliver_late, Delivery}, State) ->
+    ok = deliver_late(again, Delivery),
+    {noreply, State};
 handle_info({'ETS-TRANSFER', TableName, _FromPid, _HeirData}, State) ->
     %% `beamtalk_ets_heir` handed a table back during init (ensure_tables/0).
     ?LOG_DEBUG(#{event => announcements_table_reclaimed, table => TableName}),
@@ -1690,7 +1713,9 @@ push-stream consumers).
 A runnable row with no delivery process (one that never went through
 `subscribe/5`, e.g. a row inserted directly or restored before the restarted bus
 re-armed it) degrades to the pre-BT-6007 behaviour: a one-off process runs the
-handler, so the event is not lost but carries no ordering guarantee.
+handler, so the event is not lost but carries no ordering guarantee. On a node at
+its process limit the bus takes the event and delivers it when there is room
+(`deliver_late/2`, BT-6917); the announcer goes on.
 """.
 -spec dispatch_one_veneer(sub_ref(), announcement_class(), term(), pid(), handler(), boolean()) ->
     ok.
@@ -1708,10 +1733,18 @@ dispatch_one_veneer(SubRef, EventClass, Event, SubscriberPid, Handler, Once) ->
                     %% consumed `doOnce` row is gone by design: it still runs.
                     case Once orelse ets:member(?SUBS_TABLE, SubRef) of
                         true ->
-                            _ = spawn(fun() ->
+                            Run = fun() ->
                                 run_handler_isolated(EventClass, SubscriberPid, Handler, Event)
-                            end),
-                            ok;
+                            end,
+                            case beamtalk_late_spawn:attempt(fun() -> spawn(Run) end) of
+                                {ok, _Pid} ->
+                                    ok;
+                                system_limit ->
+                                    hand_to_bus(
+                                        {SubRef, EventClass, SubscriberPid, Handler, Event, Once,
+                                            group_leader()}
+                                    )
+                            end;
                         false ->
                             ok
                     end
@@ -1764,16 +1797,90 @@ dispatch_one_veneer(SubRef, EventClass, Event, SubscriberPid, Handler, Once) ->
 %% * Overflow: the mailbox is unbounded. Dropping would lose events silently and
 %%   blocking would make the publisher wait, so a handler that cannot keep up
 %%   accumulates a backlog in memory, exactly as an inert subscriber's mailbox does.
+%% * At the node's process limit (BT-6917) a new subscription is refused with a
+%%   `resource_error`. A live subscription whose process has to be started again gets
+%%   it when there is room; until then its events take the degraded path of
+%%   `dispatch_one_veneer/6`.
 %% * `announceAndWait/2,3` still runs each handler in a transient process of its
 %%   own and is not ordered against this queue.
 
--doc "Start the delivery process for `SubRef` and record it (table + bus state).".
--spec start_delivery(sub_ref(), pid(), boolean(), #state{}) -> #state{}.
+-doc """
+Start the delivery process for `SubRef` and record it (table + bus state), or
+answer `system_limit` if the node has no room for it.
+""".
+-spec start_delivery(sub_ref(), pid(), boolean(), #state{}) -> {ok, #state{}} | system_limit.
 start_delivery(SubRef, SubscriberPid, Once, #state{deliveries = Deliveries} = State) ->
     Bus = self(),
-    {Pid, _MonRef} = spawn_monitor(fun() -> delivery_init(Bus, SubRef, SubscriberPid, Once) end),
-    true = ets:insert(?DELIVERY_TABLE, {SubRef, Pid}),
-    State#state{deliveries = Deliveries#{Pid => SubRef}}.
+    Start = fun() ->
+        spawn_monitor(fun() -> delivery_init(Bus, SubRef, SubscriberPid, Once) end)
+    end,
+    case beamtalk_late_spawn:attempt(Start) of
+        {ok, {Pid, _MonRef}} ->
+            true = ets:insert(?DELIVERY_TABLE, {SubRef, Pid}),
+            {ok, State#state{deliveries = Deliveries#{Pid => SubRef}}};
+        system_limit ->
+            system_limit
+    end.
+
+-doc """
+`start_delivery/4` for a subscription that is live already. With no room for the
+process the bus tries again later (BT-6917). The table entry of the process it
+replaces goes, so that events meanwhile are not sent to a dead process.
+""".
+-spec restart_delivery(beamtalk_late_spawn:turn(), sub_ref(), pid(), boolean(), #state{}) ->
+    #state{}.
+restart_delivery(Try, SubRef, SubscriberPid, Once, State) ->
+    case start_delivery(SubRef, SubscriberPid, Once, State) of
+        {ok, State1} ->
+            State1;
+        system_limit ->
+            true = ets:delete(?DELIVERY_TABLE, SubRef),
+            ok = beamtalk_late_spawn:later(Try, {start_delivery, SubRef}),
+            State
+    end.
+
+%% The later try of `restart_delivery/5`, unless the subscription has ended since.
+-spec start_missing_delivery(sub_ref(), #state{}) -> #state{}.
+start_missing_delivery(SubRef, State) ->
+    case {ets:lookup(?SUBS_TABLE, SubRef), ets:member(?DELIVERY_TABLE, SubRef)} of
+        {[{SubRef, _Ann, _Class, SubscriberPid, _Handler, Once}], false} ->
+            restart_delivery(again, SubRef, SubscriberPid, Once, State);
+        _ ->
+            State
+    end.
+
+%% An event of a subscription without a delivery process, from an announcer that had
+%% no room for a process of its own (BT-6917): what `deliver_one/7` takes.
+-type late_delivery() ::
+    {sub_ref(), announcement_class(), pid(), handler(), term(), boolean(), pid()}.
+
+-spec hand_to_bus(late_delivery()) -> ok.
+hand_to_bus({_SubRef, EventClass, SubscriberPid, _Handler, _Event, _Once, _GL} = Delivery) ->
+    case whereis(?MODULE) of
+        undefined ->
+            %% No bus either: nobody is left to run the handler.
+            log_handler_crash(EventClass, SubscriberPid, system_limit);
+        Bus ->
+            gen_server:cast(Bus, {deliver_late, Delivery})
+    end.
+
+%% In the bus: through the subscription's delivery process if it has one by now, else in a
+%% one-off process, now or later.
+-spec deliver_late(beamtalk_late_spawn:turn(), late_delivery()) -> ok.
+deliver_late(Try, {SubRef, EventClass, SubscriberPid, Handler, Event, Once, GL} = Delivery) ->
+    case ets:lookup(?DELIVERY_TABLE, SubRef) of
+        [{SubRef, DeliveryPid}] ->
+            DeliveryPid ! {deliver, EventClass, SubscriberPid, Handler, Event, Once, GL},
+            ok;
+        [] ->
+            Run = fun() ->
+                deliver_one(SubRef, EventClass, SubscriberPid, Handler, Event, Once, GL)
+            end,
+            _ = beamtalk_late_spawn:attempt_or_later(
+                Try, fun() -> spawn(Run) end, {deliver_late, Delivery}
+            ),
+            ok
+    end.
 
 -doc """
 Re-arm delivery for the surviving rows on a bus (re)start. A live delivery process
@@ -1803,7 +1910,7 @@ rearm_deliveries(State0) ->
     lists:foldl(
         fun({SubRef, _AnnouncerRef, _Class, SubscriberPid, Handler, Once}, Acc) ->
             case is_runnable_handler(Handler) andalso not ets:member(?DELIVERY_TABLE, SubRef) of
-                true -> start_delivery(SubRef, SubscriberPid, Once, Acc);
+                true -> restart_delivery(first, SubRef, SubscriberPid, Once, Acc);
                 false -> Acc
             end
         end,
@@ -1869,7 +1976,7 @@ delivery_down(SubRef, Pid, Reason, State) ->
                         reason => Reason
                     })
             end,
-            start_delivery(SubRef, SubscriberPid, Once, State);
+            restart_delivery(first, SubRef, SubscriberPid, Once, State);
         _ ->
             State
     end.

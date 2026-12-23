@@ -20,8 +20,8 @@
 -define(DERIVED_CACHE_GEN_SLOT, 1).
 
 %% BT-6608: the generation per-process memos are tagged with
-%% (`beamtalk_class_derived_cache:generation/0`). A small negative integer in
-%% `persistent_term`, so a read is one BIF and replacing it costs no global GC
+%% (`beamtalk_class_derived_cache:generation/0`). A negative integer in
+%% `persistent_term`, compared with `=:=` only, so a read is one BIF and replacing it costs no global GC
 %% (the old value is an immediate). `undefined` means no generation: memoise
 %% nothing. Read it inline with `?DERIVED_CACHE_GENERATION` on a hot path.
 -define(DERIVED_CACHE_GENERATION_KEY, {beamtalk_class_derived_cache, memo_generation}).

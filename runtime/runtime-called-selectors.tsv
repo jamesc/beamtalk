@@ -22,4 +22,5 @@ equals:	runtime/apps/beamtalk_runtime/src/beamtalk_equality.erl	beamtalk_primiti
 supervisionPolicy	crates/beamtalk-codegen/src/core_erlang/actor_codegen.rs	":'class_supervisionPolicy'(ClassSelf) in\n"
 secretState	crates/beamtalk-core/src/semantic_analysis/actor_secrets.rs	SECRET_STATE_SELECTOR: &str = "secretState"
 secretSelectors	crates/beamtalk-core/src/semantic_analysis/actor_secrets.rs	SECRET_SELECTORS_SELECTOR: &str = "secretSelectors"
+hibernateAfter	crates/beamtalk-core/src/semantic_analysis/actor_hibernation.rs	HIBERNATE_AFTER_SELECTOR: &str = "hibernateAfter"
 secretFields	crates/beamtalk-core/src/semantic_analysis/value_secrets.rs	SECRET_FIELDS_SELECTOR: &str = "secretFields"

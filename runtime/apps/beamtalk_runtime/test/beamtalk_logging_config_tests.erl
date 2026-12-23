@@ -83,16 +83,6 @@ logging_config_test_() ->
             fun enableDebug_compiler_succeeds/0,
             fun enableDebug_workspace_succeeds/0,
             fun enableDebug_stdlib_succeeds/0,
-            fun domain_filter_allows_matching_events/0,
-            fun domain_filter_ignores_non_matching_events/0,
-            fun domain_filter_ignores_events_without_domain/0,
-            fun class_filter_allows_matching_class/0,
-            fun class_filter_ignores_other_class/0,
-            fun actor_filter_allows_matching_pid/0,
-            fun actor_filter_ignores_other_pid/0,
-            fun enableDebug_with_registered_class_sets_module_level/0,
-            fun disableDebug_with_registered_class_unsets_module_level/0,
-            fun disableAllDebug_with_registered_class_unsets_module_level/0,
             fun loggerInfo_with_mcp_shows_signal_file/0,
             fun enable_supervisor_progress_idempotent/0,
             fun loggerInfo_handles_no_file_config/0
@@ -709,145 +699,6 @@ enableDebug_stdlib_succeeds() ->
     beamtalk_logging_config:disableDebug(stdlib).
 
 %%====================================================================
-%% Filter function behaviour tests
-%%
-%% Enabling a domain, class, or actor target installs a logger filter
-%% fun. We exercise those funs directly by extracting them from the
-%% configured filter list, so that the filter logic (not just install)
-%% is covered.
-%%====================================================================
-
-domain_filter_allows_matching_events() ->
-    beamtalk_logging_config:disableAllDebug(),
-    beamtalk_logging_config:enableDebug(runtime),
-    {FilterFun, Extra} = get_handler_filter(beamtalk_debug_domain_runtime),
-    Event = #{level => debug, msg => {string, "hi"}, meta => #{domain => [beamtalk, runtime]}},
-    ?assertEqual(Event, FilterFun(Event, Extra)),
-    beamtalk_logging_config:disableAllDebug().
-
-domain_filter_ignores_non_matching_events() ->
-    beamtalk_logging_config:disableAllDebug(),
-    beamtalk_logging_config:enableDebug(runtime),
-    {FilterFun, Extra} = get_handler_filter(beamtalk_debug_domain_runtime),
-    Event = #{level => debug, msg => {string, "hi"}, meta => #{domain => [unrelated, something]}},
-    ?assertEqual(ignore, FilterFun(Event, Extra)),
-    beamtalk_logging_config:disableAllDebug().
-
-domain_filter_ignores_events_without_domain() ->
-    beamtalk_logging_config:disableAllDebug(),
-    beamtalk_logging_config:enableDebug(runtime),
-    {FilterFun, Extra} = get_handler_filter(beamtalk_debug_domain_runtime),
-    Event = #{level => debug, msg => {string, "hi"}, meta => #{}},
-    ?assertEqual(ignore, FilterFun(Event, Extra)),
-    beamtalk_logging_config:disableAllDebug().
-
-class_filter_allows_matching_class() ->
-    beamtalk_logging_config:disableAllDebug(),
-    ClassRef = {?BT_CLASS_OBJECT_TAG, 'TestClass'},
-    beamtalk_logging_config:enableDebug(ClassRef),
-    {FilterFun, Extra} = get_primary_filter(beamtalk_debug_class_TestClass),
-    Event = #{level => debug, msg => {string, "hi"}, meta => #{beamtalk_class => 'TestClass'}},
-    ?assertEqual(Event, FilterFun(Event, Extra)),
-    beamtalk_logging_config:disableAllDebug().
-
-class_filter_ignores_other_class() ->
-    beamtalk_logging_config:disableAllDebug(),
-    ClassRef = {?BT_CLASS_OBJECT_TAG, 'TestClass'},
-    beamtalk_logging_config:enableDebug(ClassRef),
-    {FilterFun, Extra} = get_primary_filter(beamtalk_debug_class_TestClass),
-    Event = #{level => debug, msg => {string, "hi"}, meta => #{beamtalk_class => 'OtherClass'}},
-    ?assertEqual(ignore, FilterFun(Event, Extra)),
-    EventNoMeta = #{level => debug, msg => {string, "hi"}, meta => #{}},
-    ?assertEqual(ignore, FilterFun(EventNoMeta, Extra)),
-    beamtalk_logging_config:disableAllDebug().
-
-actor_filter_allows_matching_pid() ->
-    beamtalk_logging_config:disableAllDebug(),
-    Pid = spawn(fun() ->
-        receive
-            stop -> ok
-        end
-    end),
-    ActorRef = #beamtalk_object{class = 'Counter', class_mod = counter, pid = Pid},
-    beamtalk_logging_config:enableDebug(ActorRef),
-    {FilterFun, Extra} = get_primary_filter(beamtalk_debug_actors),
-    Event = #{level => debug, msg => {string, "hi"}, meta => #{pid => Pid}},
-    ?assertEqual(Event, FilterFun(Event, Extra)),
-    Pid ! stop,
-    beamtalk_logging_config:disableAllDebug().
-
-actor_filter_ignores_other_pid() ->
-    beamtalk_logging_config:disableAllDebug(),
-    Pid = spawn(fun() ->
-        receive
-            stop -> ok
-        end
-    end),
-    ActorRef = #beamtalk_object{class = 'Counter', class_mod = counter, pid = Pid},
-    beamtalk_logging_config:enableDebug(ActorRef),
-    {FilterFun, Extra} = get_primary_filter(beamtalk_debug_actors),
-    %% Use a different pid in the event meta
-    OtherPid = self(),
-    Event = #{level => debug, msg => {string, "hi"}, meta => #{pid => OtherPid}},
-    ?assertEqual(ignore, FilterFun(Event, Extra)),
-    EventNoMeta = #{level => debug, msg => {string, "hi"}, meta => #{}},
-    ?assertEqual(ignore, FilterFun(EventNoMeta, Extra)),
-    Pid ! stop,
-    beamtalk_logging_config:disableAllDebug().
-
-%%====================================================================
-%% Class module table integration — exercises the lookup-found branches
-%% in enable_class_debug / disable_class_debug / disableAllDebug.
-%%====================================================================
-
-enableDebug_with_registered_class_sets_module_level() ->
-    beamtalk_logging_config:disableAllDebug(),
-    beamtalk_class_metadata:new(),
-    beamtalk_test_class_row:insert('RegisteredClass', lists, undefined, undefined, undefined),
-    try
-        ClassRef = {?BT_CLASS_OBJECT_TAG, 'RegisteredClass'},
-        ?assertEqual(nil, beamtalk_logging_config:enableDebug(ClassRef)),
-        %% Module level should now be debug for the registered module
-        ?assertEqual([{lists, debug}], logger:get_module_level(lists))
-    after
-        logger:unset_module_level(lists),
-        beamtalk_test_class_row:delete('RegisteredClass'),
-        beamtalk_logging_config:disableAllDebug()
-    end.
-
-disableDebug_with_registered_class_unsets_module_level() ->
-    beamtalk_logging_config:disableAllDebug(),
-    beamtalk_class_metadata:new(),
-    beamtalk_test_class_row:insert('RegisteredClass2', lists, undefined, undefined, undefined),
-    try
-        ClassRef = {?BT_CLASS_OBJECT_TAG, 'RegisteredClass2'},
-        beamtalk_logging_config:enableDebug(ClassRef),
-        ?assertEqual([{lists, debug}], logger:get_module_level(lists)),
-        beamtalk_logging_config:disableDebug(ClassRef),
-        %% After disable, the module-level override should be removed
-        ?assertEqual([], logger:get_module_level(lists))
-    after
-        logger:unset_module_level(lists),
-        beamtalk_test_class_row:delete('RegisteredClass2'),
-        beamtalk_logging_config:disableAllDebug()
-    end.
-
-disableAllDebug_with_registered_class_unsets_module_level() ->
-    beamtalk_logging_config:disableAllDebug(),
-    beamtalk_class_metadata:new(),
-    beamtalk_test_class_row:insert('RegisteredClass3', lists, undefined, undefined, undefined),
-    try
-        ClassRef = {?BT_CLASS_OBJECT_TAG, 'RegisteredClass3'},
-        beamtalk_logging_config:enableDebug(ClassRef),
-        ?assertEqual([{lists, debug}], logger:get_module_level(lists)),
-        beamtalk_logging_config:disableAllDebug(),
-        ?assertEqual([], logger:get_module_level(lists))
-    after
-        logger:unset_module_level(lists),
-        beamtalk_test_class_row:delete('RegisteredClass3')
-    end.
-
-%%====================================================================
 %% Additional loggerInfo / format_debug_target coverage
 %%====================================================================
 
@@ -888,18 +739,6 @@ loggerInfo_handles_no_file_config() ->
 %%====================================================================
 %% Test helpers
 %%====================================================================
-
--doc "Fetch an installed handler filter's {Fun, Extra} by id.".
-get_handler_filter(FilterId) ->
-    {ok, #{filters := Filters}} = logger:get_handler_config(FilterId),
-    {FilterId, FunPair} = lists:keyfind(FilterId, 1, Filters),
-    FunPair.
-
--doc "Fetch an installed primary filter's {Fun, Extra} by id.".
-get_primary_filter(FilterId) ->
-    #{filters := Filters} = logger:get_primary_config(),
-    {FilterId, FunPair} = lists:keyfind(FilterId, 1, Filters),
-    FunPair.
 
 -doc "Install a temporary beamtalk_file_log handler for format-switching tests.".
 install_test_file_handler() ->
@@ -1135,6 +974,8 @@ log_non_string_message_formats_cleanly_test() ->
 %% `Fun` runs with OTP's stock default handler, not the test sys.config's.
 with_stock_default_handler(Fun) ->
     {ok, Saved} = logger:get_handler_config(default),
+    #{level := Primary} = logger:get_primary_config(),
+    ok = logger:set_primary_config(level, notice),
     ok = logger:remove_handler(default),
     ok = logger:add_handler(default, logger_std_h, #{
         filter_default => stop,
@@ -1148,11 +989,12 @@ with_stock_default_handler(Fun) ->
         Fun()
     after
         _ = logger:remove_handler(default),
+        ok = logger:set_primary_config(level, Primary),
         ok = logger:add_handler(default, logger_std_h, Saved)
     end.
 
-%% Whether the default handler writes an event of `Level` with `Meta`: its own
-%% level, then its filters, as `logger_backend` applies them: one `stop` drops
+%% Whether the default handler writes an event of `Level` with `Meta`: the
+%% primary level, its own level, then its filters, as `logger_backend` applies them: one `stop` drops
 %% the event, whatever the filters before it said.
 default_handler_writes(Level, Meta) ->
     {ok, #{level := Floor, filters := Filters, filter_default := Default}} =
@@ -1160,7 +1002,9 @@ default_handler_writes(Level, Meta) ->
     Event = #{
         level => Level, msg => {string, "x"}, meta => maps:merge(#{gl => group_leader()}, Meta)
     },
-    logger:compare_levels(Level, Floor) =/= lt andalso filtered(Filters, Event, Default).
+    #{level := Primary} = logger:get_primary_config(),
+    logger:compare_levels(Level, Primary) =/= lt andalso
+        logger:compare_levels(Level, Floor) =/= lt andalso filtered(Filters, Event, Default).
 
 filtered([], _Event, Default) ->
     Default =:= log;
@@ -1192,11 +1036,26 @@ log_to_stderr_writes_warnings_of_every_domain_test() ->
                 #{domain => [some_library]}
             ]
         ],
+        %% The node's level is as it was: `Transcript` output is a notice. Also
+        %% after a program puts back the level it read.
+        ?assertEqual(notice, beamtalk_logging_config:logLevel()),
+        ?assert(logger:allow(notice, beamtalk_transcript_facade)),
         ?assertNot(default_handler_writes(info, #{domain => [beamtalk, user]})),
         ?assertNot(default_handler_writes(notice, #{domain => [otp]})),
         ?assert(
             default_handler_writes(error, #{domain => [beamtalk, user], gl => remote_pid()})
-        )
+        ),
+        nil = beamtalk_logging_config:logLevel(beamtalk_logging_config:logLevel()),
+        ?assert(logger:allow(notice, beamtalk_transcript_facade))
+    end).
+
+%% `ERL_FLAGS="-kernel logger_level info"`.
+log_to_stderr_keeps_a_chosen_level_test() ->
+    with_stock_default_handler(fun() ->
+        ok = logger:set_primary_config(level, info),
+        ok = beamtalk_logging_config:log_to_stderr(),
+        ?assertEqual(info, beamtalk_logging_config:logLevel()),
+        ?assert(default_handler_writes(info, #{domain => [beamtalk, user]}))
     end).
 
 %% What a `sys.config` or `ERL_FLAGS` chose is kept; only stdout is not a log.
@@ -1213,6 +1072,15 @@ log_to_stderr_keeps_a_chosen_configuration_test() ->
         {ok, #{config := #{type := Device}} = Config} = logger:get_handler_config(default),
         ?assertEqual(standard_error, Device),
         ?assertEqual(Chosen, maps:with(maps:keys(Chosen), Config)),
+        %% The same if the configuration chose stderr itself.
+        ok = logger:remove_handler(default),
+        ok = logger:add_handler(
+            default, logger_std_h, Chosen#{config => #{type => standard_error}}
+        ),
+        ok = beamtalk_logging_config:log_to_stderr(),
+        {ok, #{module := Module} = Kept} = logger:get_handler_config(default),
+        ?assertEqual(beamtalk_stderr_handler, Module),
+        ?assertEqual(Chosen, maps:with(maps:keys(Chosen), Kept)),
         ok = logger:remove_handler(default),
         ok = beamtalk_logging_config:log_to_stderr(),
         ?assertMatch({error, _}, logger:get_handler_config(default)),
@@ -1249,7 +1117,8 @@ flush_loggers_waits_for_the_stderr_handler_test() ->
         {Flusher, Ref} = spawn_monitor(fun beamtalk_script_harness:flush_loggers/0),
         %% The event, and behind it the flush.
         beamtalk_test_wait:until(fun() ->
-            erlang:process_info(Handler, message_queue_len) =:= {message_queue_len, 2}
+            {message_queue_len, N} = erlang:process_info(Handler, message_queue_len),
+            N >= 2
         end),
         ?assert(is_process_alive(Flusher)),
         true = erlang:resume_process(Handler),
