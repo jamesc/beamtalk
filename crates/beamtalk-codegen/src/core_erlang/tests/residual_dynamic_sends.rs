@@ -230,7 +230,7 @@ fn is_kind_of_user_class_literal_builds_the_class_reference_only_on_the_send_exi
     );
     assert!(!code.contains("'overridden_anywhere'"), "Got:\n{code}");
     assert_eq!(
-        code.matches("'Probe class static calls'").count(),
+        code.matches("{'$beamtalk_class', 'Probe'}").count(),
         1,
         "class reference built once, on the send exit. Got:\n{code}"
     );
@@ -258,7 +258,9 @@ fn is_kind_of_user_class_literal_builds_the_class_reference_only_on_the_send_exi
         args.starts_with("_KindOfRecv") && commas == 2 && args.contains(", 'Probe', _KindOfPid"),
         "isKindOfNamed/3 takes the receiver, the name and the probe's pid, got `{args}`. Got:\n{code}"
     );
-    let reference = code.find("'Probe class static calls'").expect("reference");
+    let reference = code
+        .find("{'$beamtalk_class', 'Probe'}")
+        .expect("reference");
     let fast = code.find("'isKindOfNamed'(").expect("fast call");
     assert!(
         fast < reference,
@@ -457,7 +459,7 @@ fn is_kind_of_builtin_fast_path_builds_no_class_reference_and_sends_nothing() {
             );
         }
         // The class process is probed once, before the override check, so a
-        // dead class still raises `class_not_found` as the literal always did.
+        // class that is gone takes the send below, which raises.
         let before_check = &code[..code.find("'overridden_anywhere'").unwrap()];
         assert!(
             before_check.contains("call 'erlang':'is_pid'(call 'erlang':'whereis'"),
@@ -467,15 +469,11 @@ fn is_kind_of_builtin_fast_path_builds_no_class_reference_and_sends_nothing() {
             before_check.contains(&format!("'whereis'('beamtalk_class_{class}')")),
             "{class}: liveness probe missing. Got:\n{code}"
         );
-        // A dead class process (probe fails) takes the cold path, whose class
-        // literal raises `class_not_found` before the send, as it always did.
-        let cold = &code[code
-            .find("<'false'> when 'true' -> let _KindOfClass")
-            .unwrap()..];
-        let raise = cold.find("'class_not_found'").expect("cold path raises");
+        // With no class process (the probe fails) the cold path sends, with the
+        // class literal as the argument.
         assert!(
-            raise < cold.find("'send'(").unwrap(),
-            "{class}: class_not_found must precede the send. Got:\n{cold}"
+            code.contains(&format!("= {{'$beamtalk_class', '{class}'}} in")),
+            "{class}: the send takes the literal. Got:\n{code}"
         );
         // The override is honoured with the plain send.
         assert!(

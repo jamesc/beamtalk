@@ -93,6 +93,7 @@ revert_e2e_test_() ->
         {foreach, fun case_setup/0, fun case_teardown/1, [
             fun revert_added_instance_method_removes_it/1,
             fun revert_modified_instance_method_restores_prior_body/1,
+            fun revert_on_an_mcp_session_is_recorded_as_an_agents/1,
             fun revert_added_class_side_method_removes_it/1,
             %% Undoing an add retires its ChangeLog entries, so a later flush
             %% does not write the undone method to disk.
@@ -281,6 +282,25 @@ revert_modified_instance_method_restores_prior_body(#{tmp := Tmp, unique := U}) 
 %%====================================================================
 %% Class-side add reverts as a removal
 %%====================================================================
+
+%% ADR 0169: an agent's undo is an agent's edit.
+%% White-box: plants the `beamtalk_session_meta` process-dictionary entry an eval on an MCP connection runs with.
+revert_on_an_mcp_session_is_recorded_as_an_agents(#{tmp := Tmp, unique := U}) ->
+    ClassName = list_to_binary("RevByAgent" ++ U),
+    {ok, _} = define_project_class(Tmp, ClassName, ["  f => 1\n"]),
+    ok = edit(ClassName, <<"f">>, <<"f => 2">>),
+    put(beamtalk_session_meta, #{kind => <<"mcp">>}),
+    try
+        {ok, _} = beamtalk_workspace_interface_primitives:revert_method(ClassName, <<"f">>)
+    after
+        erase(beamtalk_session_meta)
+    end,
+    Kinds = [
+        beamtalk_workspace_changelog:entry_author_kind(E)
+     || E <- beamtalk_workspace_changelog:entries(),
+        beamtalk_workspace_changelog:entry_class(E) =:= ClassName
+    ],
+    [?_assertEqual([human, agent], Kinds)].
 
 revert_added_class_side_method_removes_it(#{tmp := Tmp, unique := U}) ->
     ClassName = list_to_binary("RevAddCls" ++ U),

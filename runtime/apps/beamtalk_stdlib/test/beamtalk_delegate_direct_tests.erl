@@ -10,7 +10,7 @@ BT-4765: conformance for `self delegate` methods the compiler switched from
 `beamtalk_erlang_proxy:native_call/5` to a guarded direct call.
 
 Each row calls the *compiled* stdlib method (the shape codegen emitted: a guard,
-the direct call, `ffi_call_raised/10` on a raise, `native_call/5` as the
+the direct call, `ffi_call_raised/9` on a raise, `native_call/5` as the
 fallback) and the proxy's `native_call/5` for the same backing function, and
 asserts the two agree on results and on structured errors, the
 `{Class, Selector}` context included. Delegates whose two calls cannot be
@@ -200,7 +200,7 @@ delegate_matches_native_call_test_() ->
      || {CMod, CFun, BMod, BFun, Class, Sel, Kind, ArgSets} <- rows(), Args <- ArgSets
     ].
 
-%% Every compiled stdlib method that calls `ffi_call_raised/10` (a switched
+%% Every compiled stdlib method that calls `ffi_call_raised/9` (a switched
 %% delegate) has a row above, so a delegate that becomes provable has to come
 %% with a differential. Class-side methods are matched by name, since the
 %% other half of the key is not in the compiled code.
@@ -225,15 +225,15 @@ switched_delegates() ->
      || Beam <- Beams,
         {beam_file, Mod, _, _, _, Funs} <- [beam_disasm:file(Beam)],
         {function, Fun, _Arity, _, Code} <- Funs,
-        lists:any(fun calls_ffi_call_raised_10/1, Code)
+        lists:any(fun calls_ffi_call_raised_9/1, Code)
     ].
 
-calls_ffi_call_raised_10(Instr) when is_tuple(Instr) ->
+calls_ffi_call_raised_9(Instr) when is_tuple(Instr) ->
     lists:any(
-        fun(E) -> E =:= {extfunc, beamtalk_erlang_proxy, ffi_call_raised, 10} end,
+        fun(E) -> E =:= {extfunc, beamtalk_erlang_proxy, ffi_call_raised, 9} end,
         tuple_to_list(Instr)
     );
-calls_ffi_call_raised_10(_) ->
+calls_ffi_call_raised_9(_) ->
     false.
 
 %%% Module-level fixture (BT-4962): loading a compiled `bt@stdlib@*` module starts

@@ -565,7 +565,7 @@ by_id_stale_handle_test() ->
 unreachable_node_handle_calls_are_node_down_test() ->
     Pid = unreachable_remote_pid(),
     Self = make_supervisor_tuple('BT3984RemoteSup', bt3984_remote_mod, Pid),
-    ClassArg = {?BT_CLASS_OBJECT_TAG, 'X'},
+    ClassArg = class_arg('X', x_mod),
     Child = {beamtalk_object, 'X', x_mod, self()},
     Calls = [
         {children, fun() -> beamtalk_supervisor:whichChildren(Self) end},
@@ -585,22 +585,26 @@ unreachable_node_handle_calls_are_node_down_test() ->
         {stop, fun() -> beamtalk_supervisor:stop(Self) end},
         {args, fun() -> beamtalk_supervisor:args(Self) end}
     ],
-    lists:foreach(
-        fun({Selector, Call}) ->
-            Result = Call(),
-            ?assertMatch(
-                {error, #beamtalk_error{
-                    kind = node_down,
-                    class = 'BT3984RemoteSup',
-                    selector = Selector,
-                    details = #{node := 'bt3984_ghost@localhost', reason := _}
-                }},
-                Result,
-                Selector
-            )
-        end,
-        Calls
-    ).
+    try
+        lists:foreach(
+            fun({Selector, Call}) ->
+                Result = Call(),
+                ?assertMatch(
+                    {error, #beamtalk_error{
+                        kind = node_down,
+                        class = 'BT3984RemoteSup',
+                        selector = Selector,
+                        details = #{node := 'bt3984_ghost@localhost', reason := _}
+                    }},
+                    Result,
+                    Selector
+                )
+            end,
+            Calls
+        )
+    after
+        restore_class_args()
+    end.
 
 unreachable_node_is_alive_raises_node_down_test() ->
     %% BT-5192: as for a remote actor (`beamtalk_pid:ask_alive/3`), the node is
@@ -3124,10 +3128,11 @@ terminate_child_static_terminate_failed_test() ->
         {error, BtError} = Result,
         ?assertEqual('BT1998StaticFail', BtError#beamtalk_error.class),
         ?assertEqual('terminateChild:', BtError#beamtalk_error.selector),
-        ClassArg = {?BT_CLASS_OBJECT_TAG, 'BT1998StaticFailChild'},
+        ClassArg = class_arg('BT1998StaticFailChild', bt1998_static_fail_child_mod),
         ?assertEqual({ok, nil}, beamtalk_supervisor:terminateChild(Self, ClassArg)),
         ?assert(is_process_alive(Child))
     after
+        restore_class_args(),
         gen_server:stop(SupPid)
     end.
 

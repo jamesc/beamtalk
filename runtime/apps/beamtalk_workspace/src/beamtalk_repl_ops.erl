@@ -529,7 +529,7 @@ unless its `auth` message asks for less, and what `request/3` assumes.
 """.
 -spec full_grant() -> [beamtalk_repl_op_table:access_class()].
 full_grant() ->
-    [read, execute, admin].
+    [read, change, save, admin].
 
 -doc """
 The one access check (ADR 0091 Decisions 3 and 4, BT-5727): `ok` when the
@@ -570,15 +570,16 @@ check_access(Op, Grant) ->
 
 -doc """
 Read a client's requested grant: absent (`undefined`) is `full_grant/0`; a
-non-empty list of class names (`<<"read">>`, `<<"execute">>`, `<<"admin">>`) is
-that set. Anything else is `error`, so a malformed request is refused rather
+non-empty list of class names (`<<"read">>`, `<<"change">>`, `<<"save">>`,
+`<<"admin">>`) is that set. `<<"execute">>`, one class until ADR 0169, stays valid
+and is `change` and `save`. Anything else is `error`, so a malformed request is refused rather
 than widened.
 """.
 -spec parse_grant(term()) -> {ok, [beamtalk_repl_op_table:access_class()]} | error.
 parse_grant(undefined) ->
     {ok, full_grant()};
 parse_grant(Names) when is_list(Names), Names =/= [] ->
-    Classes = [grant_class(N) || N <- Names],
+    Classes = lists:flatmap(fun grant_classes/1, Names),
     case lists:member(error, Classes) of
         true -> error;
         false -> {ok, lists:usort(Classes)}
@@ -586,11 +587,13 @@ parse_grant(Names) when is_list(Names), Names =/= [] ->
 parse_grant(_Other) ->
     error.
 
--spec grant_class(term()) -> beamtalk_repl_op_table:access_class() | error.
-grant_class(<<"read">>) -> read;
-grant_class(<<"execute">>) -> execute;
-grant_class(<<"admin">>) -> admin;
-grant_class(_) -> error.
+-spec grant_classes(term()) -> [beamtalk_repl_op_table:access_class() | error].
+grant_classes(<<"read">>) -> [read];
+grant_classes(<<"change">>) -> [change];
+grant_classes(<<"save">>) -> [save];
+grant_classes(<<"execute">>) -> [change, save];
+grant_classes(<<"admin">>) -> [admin];
+grant_classes(_) -> [error].
 
 %% A decoded frame's `op` can be any JSON value, so a non-String op is named
 %% with `~p` rather than crashing the caller.

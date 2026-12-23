@@ -743,8 +743,8 @@ impl CoreErlangGenerator {
 
     /// The `on:do:` class filter. A literal class is passed by name
     /// (BT-4295, [`Self::class_name_only_reference`]): `matches_class/2`
-    /// reads only the name, so building the class object would cost a
-    /// `module_name_safe/1` lookup and a tuple for nothing. Any other filter
+    /// reads only the name. The class is looked up when the `on:do:` is
+    /// reached, so a class that is not there raises then. Any other filter
     /// (a variable, a REPL top-level class literal) is evaluated as an
     /// ordinary expression. A package-qualified literal (`pkg@Error`) is
     /// passed by its bare name like any other (BT-4074).
@@ -1236,7 +1236,7 @@ mod tests {
 
     /// BT-4295: a literal `on:do:` filter is passed by name — one
     /// compile-time-named `whereis` keeps `class_not_found`, and no
-    /// `module_name_safe` lookup or class-object tuple is built.
+    /// class-object tuple is built.
     #[test]
     fn test_on_do_literal_filter_is_name_only() {
         for src in [

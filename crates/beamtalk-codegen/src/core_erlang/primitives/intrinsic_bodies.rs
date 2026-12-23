@@ -676,7 +676,7 @@ impl CoreErlangGenerator {
     ///
     /// On success: returns the canonical class object built by
     /// `beamtalk_class_registry:class_object_from_pid/1`, i.e.
-    /// `{'$beamtalk_class', '<Name>', Pid}` (ADR 0158 D2)
+    /// `{'$beamtalk_class', '<Name>'}` (ADR 0167 §2)
     /// — the same shape produced by `generate_class_reference` and
     /// `beamtalk_interface:handle_class_named/1`, so the value is dispatchable
     /// and `==` to the registry reference.

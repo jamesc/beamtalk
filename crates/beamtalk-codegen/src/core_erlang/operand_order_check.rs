@@ -416,33 +416,20 @@ impl Scan<'_> {
                     self.expr()
                 }
                 "case" => {
-                    // A class reference (`case whereis('beamtalk_class_X') of
-                    // undefined -> raise class_not_found; Pid -> Pid`) runs no
-                    // user code, and `is_trivial_subexpr` treats the operand as
-                    // one that races with nothing. Every other `case` is the
+                    // A read of a class's registered name (`case
+                    // whereis('beamtalk_class_X') of undefined -> raise
+                    // class_not_found; _ -> ..`: a class literal at the REPL's
+                    // top level) runs no user code, and `is_trivial_subexpr`
+                    // treats the operand as one that races with nothing. Every other `case` is the
                     // `max` of its scrutinee and clauses; a process-dictionary
                     // read (`case erlang:get(Key) of .. -> maps:find(..)`)
                     // is `READS` only because each call in it is a known read
                     // (`call_effect`), so a clause that runs code or `put`s
                     // makes it `RUNS`.
-                    // BT-4756: a user-class literal reads its reference from the
-                    // class's static call map and, on a miss, asks
-                    // `beamtalk_class_shadow_flags:class_ref/1`; it is the same
-                    // operand, recognised by that call among its clauses.
-                    let mut class_lookup = self.at_call_to("erlang", "whereis");
-                    let map_read = self.at_call_to("persistent_term", "get");
+                    let class_lookup = self.at_call_to("erlang", "whereis");
                     let scrutinee = self.expr();
                     self.eat_word("of");
-                    // The miss clause (not the scrutinee, not the whole
-                    // `case`) is where `class_ref/1` is called.
-                    let clauses_start = self.at;
                     let clauses = self.clauses("end");
-                    if map_read {
-                        class_lookup = self.tokens[clauses_start..self.at].windows(4).any(|w| {
-                            matches!(w, [Tok::Atom(m), Tok::Punct(":"), Tok::Atom(f), Tok::Punct("(")]
-                                if m == "beamtalk_class_shadow_flags" && f == "class_ref")
-                        });
-                    }
                     if class_lookup {
                         QUIET
                     } else {
@@ -707,16 +694,15 @@ mod tests {
     }
 
     #[test]
-    fn a_static_call_map_class_reference_races_with_nothing() {
-        // BT-4756: the class literal's static-call-map read and its
-        // `class_ref/1` miss path are one quiet operand, like the old `whereis`.
-        let class_ref = "case call 'persistent_term':'get'('A class static calls', ~{}~) of <~{{'class_ref', 'A class'} := R}~> when 'true' -> R <_> when 'true' -> case call 'beamtalk_class_shadow_flags':'class_ref'('A') of <'undefined'> when 'true' -> call 'erlang':'error'('x') <C> when 'true' -> C end end";
-        let code = module(&format!("[call 'm':'send'(X), {class_ref}]"));
-        assert!(
-            found(&code).is_empty(),
-            "a class reference races with nothing"
-        );
-        // Any other `persistent_term` read followed by a call still runs code.
+    fn a_class_literal_races_with_nothing() {
+        // ADR 0167 §2: a class literal is a constant term. At the REPL's top
+        // level it is a read of the class's registered name, just as quiet.
+        let looked_up = "case call 'erlang':'whereis'('beamtalk_class_A') of <'undefined'> when 'true' -> call 'erlang':'error'('x') <_> when 'true' -> {'$beamtalk_class', 'A'} end";
+        for class_ref in ["{'$beamtalk_class', 'A'}", looked_up] {
+            let code = module(&format!("[call 'm':'send'(X), {class_ref}]"));
+            assert!(found(&code).is_empty(), "{class_ref} races with nothing");
+        }
+        // A `persistent_term` read followed by a call runs code.
         let other = "case call 'persistent_term':'get'('k', ~{}~) of <R> when 'true' -> call 'm':'f'(R) end";
         let code = module(&format!("[call 'm':'send'(X), {other}]"));
         assert_eq!(found(&code), vec![(RacingConstruct::ListCell, 2)]);

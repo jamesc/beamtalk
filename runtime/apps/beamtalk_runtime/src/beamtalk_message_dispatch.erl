@@ -392,8 +392,7 @@ Classify a receiver for dispatch, shared by send/3, send/4, cast/3.
 A class object (`{'$beamtalk_class', Name}`) and a metaclass object
 (`{'$beamtalk_metaclass', Name}`) are told apart by their tuple tag, never
 by a name suffix (ADR 0158 D2, BT-5939). A class object is its name (ADR 0167 §2): it
-is this node's class of that name wherever the reference came from, and the pid of the
-older three-element shape is not looked at (`beamtalk_class_object`). `{actor, Ref, ClassName}` covers live
+is this node's class of that name wherever the reference came from. `{actor, Ref, ClassName}` covers live
 actors (Ref: `pid()` or `{registered, Name}`, ADR 0079; `ClassName` is the
 `#beamtalk_object.class` field, already at hand here). `{dead, ClassName}` covers
 an invalid PID slot.
@@ -405,10 +404,8 @@ spellings that used to share that shape are no longer accepted (ADR 0158 D2).
     primitive | metaclass | {class, atom()} | {actor, term(), atom()} | {dead, atom()}.
 classify_receiver({?BT_CLASS_OBJECT_TAG, ClassName}) ->
     {class, ClassName};
-classify_receiver(Receiver) when ?IS_METACLASS_OBJECT(Receiver) ->
+classify_receiver({?BT_METACLASS_OBJECT_TAG, _ClassName}) ->
     metaclass;
-classify_receiver(Receiver) when ?IS_CLASS_OBJECT(Receiver) ->
-    {class, beamtalk_class_object:name(Receiver)};
 classify_receiver(Receiver) ->
     case is_actor(Receiver) of
         false ->

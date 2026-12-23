@@ -25,7 +25,7 @@ test_runs_test_() ->
         fun repeated_stops_keep_one_marker/0,
         fun a_crashing_run_is_a_structured_error/0,
         fun cancel_needs_a_run_id/0,
-        fun cancel_tests_is_an_execute_op_routed_through_request/0,
+        fun cancel_tests_is_a_change_op_routed_through_request/0,
         fun test_all_with_a_stopped_run_id_does_not_run/0,
         fun the_id_is_free_again_after_a_stop_ends_a_run/0,
         fun a_run_killed_without_a_stop_is_a_failure/0,
@@ -183,9 +183,9 @@ cancel_needs_a_run_id() ->
         beamtalk_repl_test_runs:cancel(7)
     ).
 
-%% The op is routed by the table and needs the `execute` grant, like `test`.
-cancel_tests_is_an_execute_op_routed_through_request() ->
-    ?assertEqual({ok, execute}, beamtalk_repl_op_table:access(<<"cancel-tests">>)),
+%% The op is routed by the table and needs the `change` grant, like `test`.
+cancel_tests_is_a_change_op_routed_through_request() ->
+    ?assertEqual({ok, change}, beamtalk_repl_op_table:access(<<"cancel-tests">>)),
     ?assertEqual(
         {value, #{<<"stopped">> => 0}},
         beamtalk_repl_ops:request(<<"cancel-tests">>, #{<<"run">> => run_id()}, self())

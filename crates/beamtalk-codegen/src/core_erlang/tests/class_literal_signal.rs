@@ -125,8 +125,7 @@ fn signal_sends_raise_through_the_handler_only_in_the_hit_arm() {
             "`{class} {selector}` reads the raise key naming Exception's method and its own tag. Got:\n{body}"
         );
         assert!(
-            body.contains(&format!("'erlang':'whereis'('beamtalk_class_{class}')"))
-                && body.contains("'beamtalk_object_class':'class_send'("),
+            body.contains(&format!("'beamtalk_object_class':'class_send'('{class}', ")),
             "a miss takes the dynamic class send to `{class}`. Got:\n{body}"
         );
         let hit = hit_arm(body);

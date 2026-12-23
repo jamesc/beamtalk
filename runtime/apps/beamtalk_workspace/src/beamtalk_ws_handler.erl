@@ -730,7 +730,7 @@ handle_auth_message(Decoded, State) ->
                                     <<"message">> =>
                                         <<
                                             "access must be a non-empty list of "
-                                            "\"read\", \"execute\" and \"admin\""
+                                            "\"read\", \"change\", \"save\" and \"admin\""
                                         >>
                                 })
                             ),
@@ -961,7 +961,8 @@ Dispatch a protocol message after authentication.
 
 Every op is checked against the connection's access grant
 (`beamtalk_repl_ops:check_access/2`, BT-5727): the classes its `auth` message
-asked for, or all of them. Connections on the version-exempt `shutdown` admin
+asked for, or all of them. Ending its own session and stopping its own request need
+no class (`concerns_own_connection/3`). Connections on the version-exempt `shutdown` admin
 surface (BT-4327) may only issue the `shutdown` op — anything else is rejected and the
 connection closed, so the exemption grants no compilation or eval
 capability to a version-mismatched client.
@@ -991,7 +992,7 @@ handle_protocol(Data, SessionPid, State) ->
                 false ->
                     %% BT-5727: every op, table-routed or served here, is
                     %% checked against this connection's access grant.
-                    case beamtalk_repl_ops:check_access(Op, State#ws_state.grant) of
+                    case check_access(Op, Msg, State) of
                         ok ->
                             dispatch_protocol_op(Op, Msg, SessionPid, State);
                         {error, Refusal} ->
@@ -1003,6 +1004,38 @@ handle_protocol(Data, SessionPid, State) ->
             %% since none could be read.
             ErrorJson = beamtalk_repl_json:encode_unreadable_request(DecodeError),
             {[{text, ErrorJson}], State}
+    end.
+
+check_access(Op, Msg, State) ->
+    case concerns_own_connection(Op, Msg, State) of
+        true -> ok;
+        false -> beamtalk_repl_ops:check_access(Op, State#ws_state.grant)
+    end.
+
+%% A `close` of this connection's own session, and an `interrupt` that names a
+%% request this connection has running, touch nobody else. A client that may only
+%% read still has to be able to leave, or its session lingers until the idle bound.
+concerns_own_connection(<<"close">>, Msg, _State) ->
+    beamtalk_repl_protocol:get_session(Msg) =:= undefined;
+concerns_own_connection(<<"interrupt">>, Msg, State) ->
+    own_job(Msg, State) =/= none;
+concerns_own_connection(_Op, _Msg, _State) ->
+    false.
+
+%% The running request of this connection that an `interrupt` names.
+-spec own_job(term(), #ws_state{}) -> {ok, pid()} | none.
+own_job(Msg, #ws_state{jobs = Jobs}) ->
+    Target = maps:get(<<"target">>, beamtalk_repl_protocol:get_params(Msg), undefined),
+    Named = [
+        Pid
+     || Pid := {_MonRef, Job} <- Jobs,
+        Target =/= undefined,
+        Job =/= undefined,
+        beamtalk_repl_protocol:get_id(Job) =:= Target
+    ],
+    case {beamtalk_repl_protocol:get_session(Msg), Named} of
+        {undefined, [Pid | _]} -> {ok, Pid};
+        _ -> none
     end.
 
 dispatch_protocol_op(<<"eval">>, Msg, SessionPid, State) ->
@@ -1032,6 +1065,18 @@ dispatch_protocol_op(<<"close">>, Msg, SessionPid, State) ->
     case beamtalk_repl_protocol:get_session(Msg) of
         undefined -> close_own_session(Msg, SessionPid, State);
         _Other -> default_protocol_op(Msg, SessionPid, State)
+    end;
+dispatch_protocol_op(<<"interrupt">>, Msg, SessionPid, State) ->
+    case own_job(Msg, State) of
+        {ok, Job} ->
+            %% Only that request: the general path takes every job of the session with
+            %% this id, or its evaluation, and those can be another client's.
+            with_capability(<<"interrupt">>, Msg, State, fun() ->
+                ok = beamtalk_repl_jobs:interrupt_job(Job),
+                {[{text, beamtalk_repl_ops:encode({status, ok}, Msg)}], State}
+            end);
+        none ->
+            default_protocol_op(Msg, SessionPid, State)
     end;
 dispatch_protocol_op(_Op, Msg, SessionPid, State) ->
     default_protocol_op(Msg, SessionPid, State).
@@ -1154,11 +1199,7 @@ and the shell lives on (BT-5768). A socket left bound there could keep evaluatin
 in a session that no longer counts it as a connection.
 """.
 close_own_session(Msg, SessionPid, State) ->
-    try
-        beamtalk_repl_ops:dispatch(
-            <<"close">>, beamtalk_repl_protocol:get_params(Msg), Msg, SessionPid
-        )
-    of
+    try close_as_granted(Msg, SessionPid, State) of
         {status, ok} = Result ->
             {
                 [
@@ -1181,6 +1222,18 @@ close_own_session(Msg, SessionPid, State) ->
             }),
             Err = beamtalk_repl_errors:ensure_structured_error(Reason, Class),
             {[{text, beamtalk_repl_json:encode_error(Err, Msg)}], State}
+    end.
+
+%% `close` stops a session that nobody joined, also under a client that resumed it.
+%% A connection that may not change the running system only leaves it then.
+close_as_granted(Msg, SessionPid, #ws_state{grant = Grant}) ->
+    case lists:member(change, Grant) of
+        true ->
+            beamtalk_repl_ops:dispatch(
+                <<"close">>, beamtalk_repl_protocol:get_params(Msg), Msg, SessionPid
+            );
+        false ->
+            beamtalk_repl_ops_session:leave_session(SessionPid)
     end.
 
 -doc """
