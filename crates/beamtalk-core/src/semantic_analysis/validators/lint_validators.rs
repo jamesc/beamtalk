@@ -1367,16 +1367,17 @@ mod tests {
         assert_eq!(diagnostics[0].severity, Severity::Lint);
     }
 
+    const OWN_OPERATORS: [&str; 13] = [
+        "+", "-", "*", "/", "%", "**", "<", ">", "<=", ">=", ">>", "->", "++",
+    ];
+
     /// The "pure expression" lints for `statement` in a method whose parameters
     /// are `n :: Integer`, `s :: String`, `t :: Tracer` (it writes a field in every
-    /// operator), `m :: Number` and an untyped `u`.
+    /// one of [`OWN_OPERATORS`]), `m :: Number` and an untyped `u`.
     fn pure_expression_lints(statement: &str) -> Vec<String> {
-        let own_operators: String = [
-            "+", "-", "*", "/", "%", "**", "<", ">", "<=", ">=", ">>", "->", "++",
-        ]
-        .iter()
-        .map(|op| format!("  {op} other => self.log := other\n"))
-        .collect();
+        let own_operators = OWN_OPERATORS
+            .map(|op| format!("  {op} other => self.log := other\n"))
+            .concat();
         let module = parse_ok(&format!(
             "Actor subclass: Tracer\n  state: log = nil\n{own_operators}  \
              run: n :: Integer s: s :: String t: t :: Tracer m: m :: Number u: u =>\n    \
@@ -1412,9 +1413,7 @@ mod tests {
     /// BT-6966: the class's own operator runs, and may do anything.
     #[test]
     fn operator_of_a_class_that_may_be_the_users_emits_no_lint() {
-        for op in [
-            "+", "-", "*", "/", "%", "**", "<", ">", "<=", ">=", ">>", "->", "++",
-        ] {
+        for op in OWN_OPERATORS {
             // `self`, a typed receiver, `Number` (a user class can extend it),
             // an untyped receiver, and a number that hands over to its operand.
             for (left, right) in [
