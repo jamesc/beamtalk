@@ -343,12 +343,6 @@ pub(crate) fn unparse_class_definition(class: &ClassDefinition) -> Document<'sta
 pub(crate) fn unparse_standalone_method_definition(
     smd: &StandaloneMethodDefinition,
 ) -> Document<'static> {
-    let class = leaf::ident(&smd.class_name.name);
-    let separator = if smd.is_class_method {
-        Document::Str(" class >> ")
-    } else {
-        Document::Str(" >> ")
-    };
     // The target goes on the signature line, after the method's leading
     // comments and doc comment — not in front of them (BT-4253).
     // A standalone method is a top-level declaration, so — like a class,
@@ -357,9 +351,21 @@ pub(crate) fn unparse_standalone_method_definition(
     // and the method itself (BT-4488).
     unparse_method_definition_inner(
         &smd.method,
-        docvec![class, separator],
+        standalone_method_prefix(smd),
         EmitLeadingComments::YesKeepingTrailingGap,
     )
+}
+
+/// The target in front of a standalone method's selector: `Counter >> ` or
+/// `Counter class >> `.
+pub(super) fn standalone_method_prefix(smd: &StandaloneMethodDefinition) -> Document<'static> {
+    let class = leaf::ident(&smd.class_name.name);
+    let separator = if smd.is_class_method {
+        Document::Str(" class >> ")
+    } else {
+        Document::Str(" >> ")
+    };
+    docvec![class, separator]
 }
 
 /// Builds a [`Document`] for a [`TypeAliasDefinition`] (ADR 0108 Phase 1).
@@ -700,6 +706,8 @@ pub(super) enum EmitLeadingComments {
     /// matching the other top-level declarations.
     YesKeepingTrailingGap,
     No,
+    /// Like [`Self::No`], for a standalone method, which sits at column 0.
+    NoStandalone,
 }
 
 pub(super) fn unparse_method_definition_inner(
@@ -717,8 +725,12 @@ pub(super) fn unparse_method_definition_inner(
     let keep_trailing_gap = emit_leading == EmitLeadingComments::YesKeepingTrailingGap;
     // A standalone method sits at column 0, a class member at column 2: the
     // column its doc comment is reflowed at under `next` (BT-6345).
-    let doc_indent = if keep_trailing_gap { 0 } else { 2 };
-    let emit_leading = emit_leading != EmitLeadingComments::No;
+    let standalone = keep_trailing_gap || emit_leading == EmitLeadingComments::NoStandalone;
+    let doc_indent = if standalone { 0 } else { 2 };
+    let emit_leading = matches!(
+        emit_leading,
+        EmitLeadingComments::Yes | EmitLeadingComments::YesKeepingTrailingGap
+    );
     if emit_leading {
         docs.extend(unparse_comment_attachment_leading(&method.comments));
     }

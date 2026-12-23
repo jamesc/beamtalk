@@ -7,7 +7,7 @@
 
 -moduledoc """
 The flush splice and site-unit engine: reads a file's bytes, applies each
-entry's byte-span patch (or appends a brand-new method), and resolves multi-site
+entry's byte-span patch (or inserts a brand-new method at the end of its class), and resolves multi-site
 rename units against the on-disk body, reporting span conflicts and
 already-applied detection. Moved verbatim out of `beamtalk_workspace_flush`
 (BT-4907); the orchestrator and `beamtalk_workspace_flush_rename` call it.
@@ -247,7 +247,7 @@ prepare_splice(File, Entries) ->
         {ok, Disk} ->
             case apply_splices(Disk, Entries) of
                 {ok, NewBody} ->
-                    case beamtalk_workspace_flush_support:write_tmp(AbsPath, NewBody) of
+                    case beamtalk_workspace_flush_support:stage(File, Disk, NewBody, Entries) of
                         {ok, Tmp} ->
                             {ok, #prepared{
                                 file = File,
@@ -255,8 +255,8 @@ prepare_splice(File, Entries) ->
                                 entries = Entries,
                                 pre_existing = true
                             }};
-                        {error, _} = Err ->
-                            beamtalk_workspace_flush_support:wrap_io_error(Err, File)
+                        NotStaged ->
+                            NotStaged
                     end;
                 {conflict, ConflictMap} ->
                     {conflict, ConflictMap};
@@ -293,60 +293,98 @@ unreadable_file_conflict(File, Entries, Reason) ->
             )
     end.
 
-%% Apply each entry's splice to Body. Entries are applied in *descending* span
-%% order so earlier byte offsets are not shifted by later replacements. An
-%% external-edit conflict on any entry short-circuits with `{conflict, ...}`.
+-doc """
+Apply each entry's splice to `Body`. An external-edit conflict on any entry
+short-circuits with `{conflict, ...}`.
+
+All positions are offsets in `Body`, so the splices go from the end of the file to
+its start: each leaves the offsets before it as they were.
+""".
 -spec apply_splices(binary(), [term()]) ->
     {ok, binary()} | {conflict, map()} | {error, #beamtalk_error{}}.
 apply_splices(Body, Entries) ->
-    %% Sort by span start descending so later splices (closer to end of file)
-    %% are applied first, leaving earlier spans' byte offsets intact for the
-    %% next iteration.
-    Sorted = lists:sort(
-        fun(A, B) ->
-            beamtalk_workspace_flush_support:span_start(A) >
-                beamtalk_workspace_flush_support:span_start(B)
-        end,
-        Entries
-    ),
-    apply_splices_loop(Body, Sorted).
+    case place_entries(Body, Entries, []) of
+        {ok, Placed} -> apply_splices_loop(Body, lists:reverse(lists:sort(Placed)));
+        Other -> Other
+    end.
 
+%% Where an entry goes. New methods share one offset, the end of the class body, and
+%% the later ones are inserted first, so the file has them in the order they were
+%% made. An extension can start at that offset too; it is replaced before anything
+%% is inserted in front of it, hence `insert < replace`.
+-type placed() :: {non_neg_integer(), insert | replace, Seq :: non_neg_integer(), term()}.
+
+-spec place_entries(binary(), [term()], [placed()]) ->
+    {ok, [placed()]} | {conflict, map()} | {error, #beamtalk_error{}}.
+place_entries(_Body, [], Placed) ->
+    {ok, Placed};
+place_entries(Body, [Entry | Rest], Placed) ->
+    Seq = beamtalk_workspace_changelog:entry_seq(Entry),
+    case beamtalk_workspace_changelog:entry_span(Entry) of
+        #{start := Start} ->
+            place_entries(Body, Rest, [{Start, replace, Seq, Entry} | Placed]);
+        undefined ->
+            Class = beamtalk_workspace_changelog:entry_class(Entry),
+            case beamtalk_compiler:resolve_method_insertion(Body, Class) of
+                {ok, Offset} ->
+                    place_entries(Body, Rest, [{Offset, insert, Seq, Entry} | Placed]);
+                {error, Reason, Message} when
+                    Reason =:= class_not_found; Reason =:= ambiguous
+                ->
+                    {conflict, no_place_conflict(Entry, Message)};
+                {error, Reason, Message} ->
+                    {error,
+                        beamtalk_workspace_flush_support:compiler_error(
+                            beamtalk_workspace_changelog:entry_source_file(Entry), Reason, Message
+                        )}
+            end
+    end.
+
+-spec no_place_conflict(term(), binary()) -> map().
+no_place_conflict(Entry, Message) ->
+    beamtalk_workspace_flush_support:conflict_map(
+        beamtalk_workspace_changelog:entry_source_file(Entry),
+        <<"external_edit">>,
+        [Entry],
+        <<
+            "The new method has no place in the file (",
+            Message/binary,
+            "); the file changed externally"
+        >>
+    ).
+
+-spec apply_splices_loop(binary(), [placed()]) ->
+    {ok, binary()} | {conflict, map()} | {error, #beamtalk_error{}}.
 apply_splices_loop(Body, []) ->
     {ok, Body};
-apply_splices_loop(Body, [Entry | Rest]) ->
-    case splice_one(Body, Entry) of
+apply_splices_loop(Body, [Placed | Rest]) ->
+    case splice_one(Body, Placed) of
         {ok, NewBody} -> apply_splices_loop(NewBody, Rest);
         Other -> Other
     end.
 
--spec splice_one(binary(), term()) ->
+-spec splice_one(binary(), placed()) ->
     {ok, binary()} | {conflict, map()} | {error, #beamtalk_error{}}.
-splice_one(Body, Entry) ->
-    case beamtalk_workspace_changelog:entry_span(Entry) of
-        undefined ->
-            %% A splice entry with no span: the install hook recorded
-            %% `selector_not_found` (a brand-new method added live, the file
-            %% has no prior definition to overwrite). Append the body after
-            %% a separating newline if the file does not already end in one.
-            case beamtalk_workspace_changelog:read_source_body(Entry) of
-                {ok, NewSrc} ->
-                    {ok, append_method(Body, NewSrc)};
-                {error, Reason} ->
-                    {error,
-                        beamtalk_workspace_flush_support:source_body_error(
-                            beamtalk_workspace_changelog:entry_source_file(Entry), Reason
-                        )}
-            end;
-        #{start := Start, 'end' := End} ->
-            case beamtalk_workspace_changelog:read_prev_source_body(Entry) of
-                {ok, PrevBody} ->
-                    splice_with_prev(Body, Entry, Start, End, PrevBody);
-                {error, Reason} ->
-                    {error,
-                        beamtalk_workspace_flush_support:prev_source_error(
-                            beamtalk_workspace_changelog:entry_source_file(Entry), Reason
-                        )}
-            end
+splice_one(Body, {Offset, insert, _Seq, Entry}) ->
+    case beamtalk_workspace_changelog:read_source_body(Entry) of
+        {ok, NewSrc} ->
+            {ok, beamtalk_workspace_reshape:insert_method(Body, Offset, NewSrc)};
+        {error, Reason} ->
+            {error,
+                beamtalk_workspace_flush_support:source_body_error(
+                    beamtalk_workspace_changelog:entry_source_file(Entry), Reason
+                )}
+    end;
+splice_one(Body, {Start, replace, _Seq, Entry}) ->
+    #{'end' := End} = beamtalk_workspace_changelog:entry_span(Entry),
+    case beamtalk_workspace_changelog:read_prev_source_body(Entry) of
+        {ok, PrevBody} ->
+            splice_with_prev(Body, Entry, Start, End, PrevBody);
+        {error, Reason} ->
+            {error,
+                beamtalk_workspace_flush_support:prev_source_error(
+                    beamtalk_workspace_changelog:entry_source_file(Entry), Reason
+                )}
     end.
 
 splice_with_prev(Body, Entry, Start, End, PrevBody) ->
@@ -375,21 +413,11 @@ replacement_for(Entry, Body, Start, End, File) ->
                     %% The stored `source` is already the on-disk
                     %% byte-span shape (`source_ref == disk[span]` by
                     %% construction — the install hook reshaped the
-                    %% compiler's canonical body to the span's base
-                    %% indentation via `reindent_method_source`). The splice
+                    %% compiler's canonical body to the replaced
+                    %% definition via `reshape_method_source`). The splice
                     %% is a verbatim byte replacement; no reshaping here.
                     {ok, beamtalk_workspace_span:splice(Body, {Start, End}, NewSrc)};
                 {error, Reason} ->
                     {error, beamtalk_workspace_flush_support:source_body_error(File, Reason)}
             end
     end.
-
-%% Append a method body (which itself may or may not end in a newline) after a
-%% blank-line separator. Used for `selector_not_found` entries — a brand-new
-%% method added live whose disk source does not yet have it. Ensures the disk
-%% file ends in exactly one trailing newline before appending.
--spec append_method(binary(), binary()) -> binary().
-append_method(Body, NewSrc) ->
-    Trimmed = beamtalk_workspace_reshape:strip_trailing_newlines(Body),
-    NewSrcWithNl = beamtalk_workspace_reshape:ensure_trailing_newline(NewSrc),
-    <<Trimmed/binary, "\n\n", NewSrcWithNl/binary>>.

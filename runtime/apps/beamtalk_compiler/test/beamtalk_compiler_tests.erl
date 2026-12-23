@@ -496,6 +496,23 @@ assert_command_recognized(<<"compile_expression_trace">>) ->
 assert_command_recognized(<<"compile">>) ->
     Source = <<"Object subclass: Bt3095CompileTarget\n  value => 42">>,
     ?assertMatch({ok, _}, beamtalk_compiler:compile(Source, #{}));
+assert_command_recognized(<<"reshape_method_source">>) ->
+    ?assertEqual(
+        {ok, <<"Thing >> size => 2\n">>},
+        beamtalk_compiler:reshape_method_source(
+            <<"size => 2\n">>, <<"Thing >> size => 1\n">>, undefined
+        )
+    );
+assert_command_recognized(<<"resolve_method_insertion">>) ->
+    ?assertEqual(
+        {ok, 38},
+        beamtalk_compiler:resolve_method_insertion(
+            <<"Value subclass: Bt6940\n\n  size => 1\n  \ntype Sign = #plus\n">>, 'Bt6940'
+        )
+    );
+assert_command_recognized(<<"parse_errors">>) ->
+    ?assertEqual({ok, []}, beamtalk_compiler:parse_errors(<<"type Sign = #plus\n">>)),
+    ?assertMatch({ok, [<<"Line 1: ", _/binary>> | _]}, beamtalk_compiler:parse_errors(<<"=> 3">>));
 assert_command_recognized(<<"compile_method">>) ->
     ClassSource = <<"Object subclass: Bt3095MethodTarget\n  greet => 42">>,
     MethodSource = <<"greet => 43">>,
