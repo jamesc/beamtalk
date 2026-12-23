@@ -100,7 +100,7 @@ mod read_link;
 #[path = "../tests/support/mod.rs"]
 mod test_support;
 #[cfg(unix)]
-mod watchdog;
+use beamtalk_process::watchdog;
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
@@ -1623,8 +1623,8 @@ struct Cli {
     #[arg(long = "read-link", value_name = "PATH", hide = true)]
     read_link: Option<std::path::PathBuf>,
 
-    /// Run as the port's watchdog (Unix): kill the process groups named on
-    /// stdin once stdin closes. Started by the port itself.
+    /// Run as a watchdog (Unix): end the processes named on stdin once stdin
+    /// closes. Started by the port itself and by `beamtalk`.
     #[arg(long = "watchdog", hide = true)]
     watchdog_mode: bool,
 }

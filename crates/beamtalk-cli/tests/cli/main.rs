@@ -37,6 +37,7 @@ mod cli_escript;
 mod cli_flags;
 mod cli_fmt;
 mod cli_json_output;
+mod cli_killed;
 mod cli_lint;
 mod cli_logs;
 mod cli_long_class_selector;

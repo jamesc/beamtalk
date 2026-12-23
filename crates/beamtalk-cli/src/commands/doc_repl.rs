@@ -33,9 +33,10 @@ const EVAL_TIMEOUT: Duration = Duration::from_mins(1);
 /// Makes each node of this run distinct (node name, cookie).
 static NODE_SERIAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// A workspace node started for a docs run; killed on drop.
+/// A workspace node started for a docs run; killed on drop, or with this process.
 pub(crate) struct DocNode {
     child: Child,
+    _tether: beamtalk_process::tether::Tether,
     port: u16,
     cookie: String,
     /// Holds the (empty) project dir and workspaces root; removed on drop.
@@ -61,8 +62,8 @@ impl DocNode {
         args.push("-eval".into());
         args.push(repl_startup::build_eval_cmd(0, None, "info", None, None, &[]).into());
 
-        let mut child = beamtalk_process::erl::ErlCommand::probe(env)
-            .arg("-noshell")
+        let mut cmd = beamtalk_process::erl::ErlCommand::probe(env);
+        cmd.arg("-noshell")
             .arg("-sname")
             .arg(format!("{sname}@localhost"))
             .arg("-setcookie")
@@ -73,15 +74,18 @@ impl DocNode {
             .env("BEAMTALK_NO_FOREGROUND_PRUNE", "1")
             .env("BEAMTALK_WORKSPACE_PROJECT_PATH", scratch.path())
             .env("TMPDIR", scratch.path())
+            // As in a REPL: an example that reads input gets the end of it.
+            .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
+            .stderr(Stdio::null());
+        let (mut child, tether) = beamtalk_process::tether::spawn(&mut cmd)
             .into_diagnostic()
             .wrap_err("Failed to start the BEAM node for doc examples")?;
 
         let port = read_port(&mut child)?;
         Ok(Self {
             child,
+            _tether: tether,
             port,
             cookie,
             scratch,

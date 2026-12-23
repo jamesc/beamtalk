@@ -676,7 +676,6 @@ mod tests {
         assert_eq!(BeamProfile::default(), BeamProfile::Optimized);
     }
 
-    // Tests for is_valid_module_name
     /// BT-7019: a killed `beamtalk build` closes the worker's stdin. The worker
     /// must then stop, not finish its modules: the next build may have written
     /// newer ones by then. The request is seconds of work, so its end cannot
@@ -710,6 +709,7 @@ mod tests {
         assert_eq!(output.status.code(), Some(1));
     }
 
+    // Tests for is_valid_module_name
     #[test]
     fn test_is_valid_module_name_valid() {
         assert!(is_valid_module_name("hello"));

@@ -297,10 +297,14 @@ pub const EXEC_PORT_BIN_ENV: &str = "BEAMTALK_EXEC_PORT_BIN";
 ///
 /// Call it after any `env_clear()`.
 pub fn pin_exec_helper(cmd: &mut Command, env: &Env) {
-    let current_exe = std::env::current_exe().ok();
-    if let Some(helper) = exec_helper_for(env, current_exe.as_deref()) {
+    if let Some(helper) = exec_helper(env) {
         cmd.env(EXEC_PORT_BIN_ENV, helper);
     }
+}
+
+/// The `beamtalk-exec` of this install, by the rule of [`pin_exec_helper`].
+pub(crate) fn exec_helper(env: &Env) -> Option<std::path::PathBuf> {
+    exec_helper_for(env, std::env::current_exe().ok().as_deref())
 }
 
 /// The helper to pin: `env`'s override, else the one beside `current_exe`.

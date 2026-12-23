@@ -1,11 +1,19 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! Unix watchdog: kills the port's process groups when the port dies.
+//! Unix watchdog: `beamtalk-exec --watchdog`, a process that ends the children of
+//! another one when that one dies, however it dies.
 //!
-//! **DDD Context:** Runtime
+//! **DDD Context:** Shared Infrastructure
 //!
-//! Each child runs in its own session (`setsid`), so it is not in the port's
+//! Two binaries use it: `beamtalk-exec` for its children's process groups (below),
+//! and `beamtalk` for the build tools it runs ([`tether`](crate::tether)), each with
+//! everything it started. Those stay in the terminal's foreground group, where git
+//! can ask for a password, so they are named by pid: `*<pid>` when one starts and
+//! `/<pid>` when it is done. They are killed outright: a build tool that got time to
+//! end could still write.
+//!
+//! In `beamtalk-exec` each child runs in its own session (`setsid`), so it is not in the port's
 //! process group and nothing kills it when the port dies abnormally (BT-5195).
 //! A SIGTERM handler covers a polite stop and `PR_SET_PDEATHSIG` covers the
 //! direct child on Linux, but neither covers SIGKILL of the port on macOS,
@@ -27,23 +35,29 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use beamtalk_process::escalate::{Outcome, terminate_and_wait};
+use crate::descendants::kill_tree;
+use crate::escalate::{Outcome, terminate_and_wait};
 use tracing::warn;
 
 /// Poll interval while waiting for the groups to go.
 const POLL: Duration = Duration::from_millis(50);
 
-/// The port's handle on its watchdog process.
-pub(crate) struct Watchdog {
+/// A process's handle on its watchdog.
+#[derive(Debug)]
+pub struct Watchdog {
     pipe: Mutex<ChildStdin>,
-    /// Held so the handle is not dropped; the watchdog outlives the port by
+    /// Held so the handle is not dropped; the watchdog outlives its owner by
     /// design and is reaped by whoever inherits it.
     _process: Child,
 }
 
 impl Watchdog {
     /// Start `exe --watchdog` with a pipe on its stdin.
-    pub(crate) fn start(exe: &std::path::Path) -> io::Result<Self> {
+    ///
+    /// # Errors
+    ///
+    /// `exe` can't be started.
+    pub fn start(exe: &std::path::Path) -> io::Result<Self> {
         let mut process = Command::new(exe)
             .arg("--watchdog")
             .stdin(Stdio::piped())
@@ -61,13 +75,23 @@ impl Watchdog {
     }
 
     /// Tell the watchdog that `pgid` is a live child group.
-    pub(crate) fn register(&self, pgid: libc::pid_t) {
+    pub fn register(&self, pgid: libc::pid_t) {
         self.send(&format!("+{pgid}\n"));
     }
 
     /// Tell the watchdog that `pgid` is done and must not be signalled.
-    pub(crate) fn unregister(&self, pgid: libc::pid_t) {
+    pub fn unregister(&self, pgid: libc::pid_t) {
         self.send(&format!("-{pgid}\n"));
+    }
+
+    /// Tell the watchdog that `pid` runs, to be killed with all its descendants.
+    pub fn register_tree(&self, pid: u32) {
+        self.send(&format!("*{pid}\n"));
+    }
+
+    /// Tell the watchdog that `pid` is done and must not be signalled.
+    pub fn unregister_tree(&self, pid: u32) {
+        self.send(&format!("/{pid}\n"));
     }
 
     fn send(&self, line: &str) {
@@ -80,7 +104,7 @@ impl Watchdog {
 }
 
 /// Run `--watchdog` mode on the process's stdin, then exit.
-pub(crate) fn run(grace: Duration) -> ! {
+pub fn run(grace: Duration) -> ! {
     for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGPIPE] {
         // SAFETY: signal(2) with SIG_IGN installs no handler code.
         unsafe { libc::signal(sig, libc::SIG_IGN) };
@@ -89,26 +113,38 @@ pub(crate) fn run(grace: Duration) -> ! {
     std::process::exit(0);
 }
 
-/// Track `+pgid` / `-pgid` lines from `input`; at EOF (or a read error), stop
-/// every group still registered.
-pub(crate) fn watch(input: impl BufRead, grace: Duration, sleep: impl FnMut(Duration)) {
+/// Track the lines from `input`; at EOF (or a read error), stop every tree and
+/// group still registered.
+fn watch(input: impl BufRead, grace: Duration, sleep: impl FnMut(Duration)) {
     let mut groups = BTreeSet::new();
+    let mut trees = BTreeSet::new();
     for line in input.lines() {
         let Ok(line) = line else { break };
-        let (op, pgid) = line.split_at(line.len().min(1));
-        // A pgid <= 1 would signal init or every process we may signal.
-        let Some(pgid) = pgid.parse::<libc::pid_t>().ok().filter(|&p| p > 1) else {
+        let Some((op, id)) = line.split_at_checked(1) else {
+            continue;
+        };
+        // An id <= 1 would signal init or every process we may signal.
+        let Some(id) = id.parse::<libc::pid_t>().ok().filter(|&p| p > 1) else {
             continue;
         };
         match op {
             "+" => {
-                groups.insert(pgid);
+                groups.insert(id);
             }
             "-" => {
-                groups.remove(&pgid);
+                groups.remove(&id);
+            }
+            "*" => {
+                trees.insert(id);
+            }
+            "/" => {
+                trees.remove(&id);
             }
             _ => {}
         }
+    }
+    for pid in trees {
+        kill_tree(pid.unsigned_abs());
     }
     stop_groups(&groups, grace, sleep);
 }
@@ -139,7 +175,8 @@ fn signal_groups(groups: &BTreeSet<libc::pid_t>, sig: libc::c_int) {
 }
 
 /// Whether any process is still in process group `pgid`.
-pub(crate) fn group_exists(pgid: libc::pid_t) -> bool {
+#[must_use]
+pub fn group_exists(pgid: libc::pid_t) -> bool {
     // SAFETY: kill(2) with signal 0 only checks for existence.
     let rc = unsafe { libc::kill(-pgid, 0) };
     rc == 0 || io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
@@ -182,6 +219,55 @@ mod tests {
         watch(input.as_bytes(), Duration::from_hours(1), |_| {
             panic!("nothing registered, so nothing to wait for");
         });
+        assert!(child.try_wait().expect("try_wait").is_none());
+        child.kill().expect("kill");
+        child.wait().expect("wait");
+    }
+
+    #[test]
+    fn eof_kills_a_registered_tree_with_its_descendants() {
+        let mut child = Command::new("sh")
+            .args(["-c", "sleep 300 & echo ready; wait"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("spawn");
+        let mut ready = String::new();
+        io::BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut ready)
+            .expect("read ready");
+        let tree = crate::descendants::process_tree(child.id());
+        assert_eq!(tree.len(), 2, "sh and its sleep: {tree:?}");
+        let gone = |pid: u32| {
+            // SAFETY: signal 0 only checks for existence.
+            unsafe { libc::kill(libc::pid_t::try_from(pid).unwrap(), 0) != 0 }
+        };
+
+        let input = format!("*{}\n", child.id());
+        watch(input.as_bytes(), Duration::ZERO, |_| {});
+
+        assert_eq!(child.wait().expect("wait").signal(), Some(libc::SIGKILL));
+        let is_zombie = |pid: u32| {
+            let out = Command::new("ps")
+                .args(["-o", "stat=", "-p", &pid.to_string()])
+                .output()
+                .expect("run ps");
+            out.stdout.trim_ascii_start().starts_with(b"Z")
+        };
+        for pid in tree {
+            // The `sleep` is init's to reap; nothing more runs in a zombie.
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while !gone(pid) && !is_zombie(pid) {
+                assert!(std::time::Instant::now() < deadline, "{pid} survived");
+                std::thread::yield_now();
+            }
+        }
+    }
+
+    #[test]
+    fn a_tree_that_is_done_is_left_alone() {
+        let mut child = session_leader();
+        let input = format!("*{0}\n/{0}\n*1\n\n", child.id());
+        watch(input.as_bytes(), Duration::ZERO, |_| {});
         assert!(child.try_wait().expect("try_wait").is_none());
         child.kill().expect("kill");
         child.wait().expect("wait");

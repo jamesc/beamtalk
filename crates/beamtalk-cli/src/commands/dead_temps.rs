@@ -10,7 +10,8 @@
 //! from a file still being written.
 //!
 //! A native build's staging directory carries no pid and needs none: only the
-//! holder of the lock uses it. Not covered is a workspace's
+//! holder of the lock uses it, and the `erlc` that writes there ends with that
+//! holder. Not covered is a workspace's
 //! `beamtalk_classes.hrl.tmp.<n>`, which it writes without the build lock.
 //!
 //! **DDD Context:** Build System

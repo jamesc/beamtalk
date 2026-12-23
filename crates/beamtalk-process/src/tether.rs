@@ -1,0 +1,111 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+//! Run a program that ends with this process, however this process ends (BT-7026).
+//!
+//! A build runs `rebar3`, `erlc` and `git`, which write below `_build/`. When the
+//! build is killed, the operating system releases its project build lock; a tool
+//! that ran on would write into the next build. A program that reads its stdin can
+//! notice that itself (the compile worker does, BT-7019). These don't, so:
+//!
+//! - Unix: the [`watchdog`](crate::watchdog) kills the program and everything it
+//!   started. It is a second process, since a killed one can do nothing any more; it
+//!   starts with the first program and serves them all.
+//! - Windows: the program runs in a kill-on-close job.
+//!
+//! **DDD Context:** Shared Infrastructure
+
+use std::io;
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
+
+/// Ties a running program to this process. Keep it until the program has ended.
+#[derive(Debug)]
+pub struct Tether {
+    #[cfg(unix)]
+    pid: u32,
+    #[cfg(windows)]
+    _job: crate::winjob::JobHandle,
+}
+
+/// Start `cmd` tied to this process.
+///
+/// Without a `beamtalk-exec` beside this binary (a unit test) the program is not
+/// tied, only logged: it is needed to build, the tie is not.
+///
+/// # Errors
+///
+/// `cmd` can't be started.
+#[cfg(not(windows))]
+pub fn spawn(cmd: &mut Command) -> io::Result<(Child, Tether)> {
+    // Before the program, so that it never runs without one.
+    let watchdog = watchdog();
+    let child = crate::spawn_gate::spawn(cmd)?;
+    let pid = child.id();
+    if let Some(watchdog) = watchdog {
+        watchdog.register_tree(pid);
+    }
+    Ok((child, Tether { pid }))
+}
+
+/// Start `cmd` tied to this process. It must not set creation flags of its own.
+///
+/// # Errors
+///
+/// `cmd` can't be started, or not in a job.
+#[cfg(windows)]
+pub fn spawn(cmd: &mut Command) -> io::Result<(Child, Tether)> {
+    use std::os::windows::process::CommandExt;
+    let _permit = crate::spawn_gate::enter()?;
+    cmd.creation_flags(crate::winjob::CREATE_SUSPENDED);
+    let (child, job) = crate::winjob::spawn_in_job(cmd)?;
+    Ok((child, Tether { _job: job }))
+}
+
+#[cfg(not(windows))]
+impl Drop for Tether {
+    fn drop(&mut self) {
+        if let Some(watchdog) = watchdog() {
+            watchdog.unregister_tree(self.pid);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn watchdog() -> Option<&'static crate::watchdog::Watchdog> {
+    static WATCHDOG: std::sync::OnceLock<Option<crate::watchdog::Watchdog>> =
+        std::sync::OnceLock::new();
+    WATCHDOG
+        .get_or_init(|| {
+            let Some(exe) = crate::erl::exec_helper(&crate::erl::Env::from_process()) else {
+                tracing::debug!("no beamtalk-exec: build tools can outlive this process");
+                return None;
+            };
+            crate::watchdog::Watchdog::start(&exe)
+                .inspect_err(|error| tracing::warn!(%error, "watchdog not started"))
+                .ok()
+        })
+        .as_ref()
+}
+
+/// [`Command::output`] for a tied program.
+///
+/// # Errors
+///
+/// As [`spawn`], and when the output can't be read.
+pub fn output(cmd: &mut Command) -> io::Result<Output> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let (child, _tether) = spawn(cmd)?;
+    child.wait_with_output()
+}
+
+/// [`Command::status`] for a tied program.
+///
+/// # Errors
+///
+/// As [`spawn`], and when the program can't be waited for.
+pub fn status(cmd: &mut Command) -> io::Result<ExitStatus> {
+    let (mut child, _tether) = spawn(cmd)?;
+    child.wait()
+}
