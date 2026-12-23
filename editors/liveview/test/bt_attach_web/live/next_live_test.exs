@@ -625,7 +625,7 @@ defmodule BtAttachWeb.NextLiveTest do
 
       Stub.fail_class_definition(true)
       view |> form("#open-method form.edit") |> render_submit(%{source: "increment => 42"})
-      assert has_element?(view, ".trouble")
+      assert has_element?(view, ".trouble", "It is kept under Changes.")
 
       Stub.fail_class_definition(false)
       view |> element(".tab", "Changes") |> render_click()
