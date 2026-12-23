@@ -921,7 +921,7 @@ for e.g. a selector like `x_λ:`; this is the one place that encodes formatted
 error text. Raises `badarg` rather than returning an `{error, _, _}` tuple, so a
 bad input fails at the call site instead of landing in a message field.
 """.
--spec chars_to_binary(io_lib:chars()) -> binary().
+-spec chars_to_binary(unicode:chardata()) -> binary().
 chars_to_binary(Chars) ->
     case unicode:characters_to_binary(Chars) of
         Bin when is_binary(Bin) -> Bin;

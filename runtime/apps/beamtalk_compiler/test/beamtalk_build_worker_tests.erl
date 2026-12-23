@@ -322,7 +322,7 @@ run_main(Request) ->
         {args, [
             "-noshell",
             "-pa",
-            filename:dirname(code:which(beamtalk_build_worker)),
+            filename:join(code:lib_dir(beamtalk_compiler), "ebin"),
             "-s",
             "beamtalk_build_worker",
             "main"
@@ -344,20 +344,17 @@ collect_port(Port, OsPid, Acc) ->
         {still_running, Acc}
     end.
 
-%% Paths outside Latin-1 (`~s` raised badarg on them, BT-6945).
+%% Paths outside Latin-1 (`~s` raised badarg on them, BT-6945). The directory
+%% does not exist: a node with Latin-1 file names could not create it.
 compile_core_file_error_names_a_non_latin1_path_test_() ->
     {setup, fun setup_temp_dir/0, fun cleanup_temp_dir/1, fun(TmpDir) ->
         fun() ->
             Dir = filename:join(TmpDir, [26085, 26412]),
-            ok = file:make_dir(Dir),
             Missing = filename:join(Dir, "missing.core"),
-            ?assertEqual(error, beamtalk_build_worker:compile_core_file(Missing, Dir)),
-            Bad = filename:join(Dir, "bad.core"),
-            ok = file:write_file(Bad, <<"not core erlang">>),
-            ?assertEqual(error, beamtalk_build_worker:compile_core_file(Bad, Dir)),
-            Good = filename:join(Dir, "good.core"),
-            ok = file:write_file(Good, valid_core_erlang_source()),
-            ?assertEqual(error, beamtalk_build_worker:compile_core_file(Good, Good))
+            ?assertEqual(error, beamtalk_build_worker:compile_core_file(Missing, TmpDir)),
+            Core = filename:join(TmpDir, "test_build_worker_mod.core"),
+            ok = file:write_file(Core, valid_core_erlang_source()),
+            ?assertEqual(error, beamtalk_build_worker:compile_core_file(Core, Dir))
         end
     end}.
 
