@@ -622,12 +622,12 @@ module_name_for_path(Path, PackageName, RootKind) ->
     beamtalk_compiler_server:module_name_for_path(Path, PackageName, RootKind).
 
 -doc """
-Class declarations (with superclass) and native-module references in `Source',
+Class declarations (with superclass), protocol names and native-module references in `Source',
 from the real parser rather than a regex (BT-4861) — see
 `beamtalk_compiler_port:scan_source_dependencies/2'.
 """.
 -spec scan_source_dependencies(binary()) ->
-    {ok, #{classes := [map()], native_refs := [binary()]}} | {error, atom(), binary()}.
+    {ok, beamtalk_compiler_port:source_scan()} | {error, atom(), binary()}.
 scan_source_dependencies(Source) ->
     beamtalk_compiler_server:scan_source_dependencies(Source).
 

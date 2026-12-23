@@ -78,9 +78,10 @@ Every filter fun registered with `logger` is an external fun
 %% `Logger` send below the primary level reads first. A copy of
 %% `has_log_targets/0`, kept by `sync_scope/0`; an atom, so that changing it
 %% does not make the node collect garbage.
+-define(TARGETS_FLAG, beamtalk_debug_targets_active).
+
 %% The name of the process that changes the log (`one_at_a_time/1`).
 -define(LOG_CHANGE, beamtalk_log_change).
--define(TARGETS_FLAG, beamtalk_debug_targets_active).
 
 %% The one filter on the node's log while a debug target is active.
 -define(SCOPE_FILTER, beamtalk_debug_scope).

@@ -473,6 +473,18 @@ fn scan_source_dependencies_package_qualified_superclass_is_omitted() {
 }
 
 #[test]
+fn scan_source_dependencies_lists_the_declared_protocols() {
+    let m = scan_source_dependencies(
+        "/// Protocol define: Quoted\nProtocol define: Greets\n  greeting -> String\n\n\
+         Protocol define: Waves\n  wave -> String\n",
+    );
+    assert_eq!(
+        map_get(&m, "protocols").and_then(term_to_string_list),
+        Some(vec!["Greets".to_string(), "Waves".to_string()])
+    );
+}
+
+#[test]
 fn scan_source_dependencies_native_refs_skip_comments_and_strings() {
     let m = scan_source_dependencies(
         "// (Erlang commented_out) native: also_commented\n\

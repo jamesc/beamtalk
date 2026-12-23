@@ -88,7 +88,15 @@ installed() ->
 -doc "Start the process when there is none: at install, and after a stop for overload.".
 -spec restart() -> {ok, term()} | {error, term()}.
 restart() ->
-    Spec = (logger_proxy:child_spec())#{start := {?MODULE, start_link, []}, modules := [?MODULE]},
+    %% As `logger_proxy:child_spec/0`, which a later OTP may not have.
+    Spec = #{
+        id => ?PROXY,
+        start => {?MODULE, start_link, []},
+        restart => temporary,
+        shutdown => 2000,
+        type => worker,
+        modules => [?MODULE]
+    },
     case supervisor:start_child(logger_sup, Spec) of
         {ok, _Pid, Olp} -> {ok, Olp};
         {ok, _Pid} -> {error, unknown_process};
