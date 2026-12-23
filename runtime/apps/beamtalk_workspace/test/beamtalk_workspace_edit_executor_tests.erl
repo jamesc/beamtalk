@@ -34,6 +34,12 @@ executor_test_() ->
         fun no_wait_is_refused_while_busy_and_runs_when_idle/1,
         fun a_deadline_removes_the_edit_from_the_queue/1,
         fun a_nested_edit_runs_inline/1,
+        fun a_constructors_edit_starts_while_the_outer_edit_waits/1,
+        fun a_constructors_edit_queues_once_the_outer_edit_is_over/1,
+        fun a_constructors_edit_is_recovered/1,
+        fun a_constructors_killed_wrapper_is_answered_for_at_once/1,
+        fun an_interrupt_of_the_outer_edit_reaches_the_constructors_edit/1,
+        fun a_restarted_executor_starts_a_constructors_edit/1,
         fun a_class_process_takes_the_slot_and_refuses_its_own_class/1,
         fun a_class_process_excludes_other_edits_while_it_runs/1,
         fun a_class_process_releases_the_slot_when_its_edit_raises/1,
@@ -281,6 +287,166 @@ a_nested_edit_runs_inline(_) ->
             {self(), InnerPid}
         end),
         ?assertEqual(Outer, Inner)
+    end.
+
+%% BT-6714: an edit made by a constructor, which runs in the class's constructor owner, while an
+%% outer edit waits for that constructor. It cannot wait for the queue; it has its own job, and
+%% the queue goes on when both are over, whichever ends first.
+a_constructors_edit_starts_while_the_outer_edit_waits(_) ->
+    fun() ->
+        Test = self(),
+        Outer = submit_async(Test, blocker(Test, outer)),
+        OuterJob = await_started(outer),
+        Next = submit_async(Test, marker(Test, next)),
+        ok = wait_queued(1),
+        Inner = submit_from_constructor(Test, OuterJob, blocker(Test, inner)),
+        InnerJob = await_started(inner),
+        %% A constructor that the inner edit waits for in turn.
+        Innermost = submit_from_constructor(Test, InnerJob, marker(Test, innermost)),
+        ?assertEqual({ok, innermost}, await_result(Innermost)),
+        ?assertNotEqual(OuterJob, InnerJob),
+        %% The outer edit gives up its wait, as when the constructor's timeout runs out.
+        OuterJob ! release,
+        ?assertEqual({ok, outer}, await_result(Outer)),
+        ?assertEqual([Next], beamtalk_workspace_edit_executor:queued()),
+        InnerJob ! release,
+        ?assertEqual({ok, inner}, await_result(Inner)),
+        ?assertEqual({ok, next}, await_result(Next)),
+        ?assertEqual(
+            [
+                {started, innermost},
+                {finished, outer},
+                {finished, inner},
+                {started, next}
+            ],
+            collect_events()
+        )
+    end.
+
+a_constructors_edit_queues_once_the_outer_edit_is_over(_) ->
+    fun() ->
+        Test = self(),
+        Over = submit_async(Test, blocker(Test, over)),
+        OverJob = await_started(over),
+        %% The constructor still runs, for a caller that is gone.
+        Late = submit_from_constructor(
+            Test,
+            OverJob,
+            fun() ->
+                receive
+                    go -> ok
+                end
+            end,
+            marker(Test, late)
+        ),
+        OverJob ! release,
+        ?assertEqual({ok, over}, await_result(Over)),
+        ok = beamtalk_test_wait:dead(OverJob),
+        Running = submit_async(Test, blocker(Test, running)),
+        RunningJob = await_started(running),
+        Late ! go,
+        ok = wait_queued(1),
+        RunningJob ! release,
+        ?assertEqual({ok, running}, await_result(Running)),
+        ?assertEqual({ok, late}, await_result(Late)),
+        ?assertEqual(
+            [{finished, over}, {finished, running}, {started, late}], collect_events()
+        )
+    end.
+
+a_constructors_edit_is_recovered(_) ->
+    fun() ->
+        Test = self(),
+        Outer = submit_async(Test, blocker(Test, outer)),
+        OuterJob = await_started(outer),
+        Recovered = fun() ->
+            Test ! {recovered, self()},
+            ok
+        end,
+        Inner = submit_from_constructor(Test, OuterJob, installer(Test, Recovered)),
+        ok = beamtalk_test_proc:kill_and_wait(await_started(installer)),
+        ?awaitMessage({recovered, _}),
+        ?assertMatch({raised, #beamtalk_error{kind = load_error}}, await_result(Inner)),
+        OuterJob ! release,
+        ?assertEqual({ok, outer}, await_result(Outer)),
+        ?assertEqual({ok, []}, journal_seen_by_next_edit())
+    end.
+
+%% The outer edit waits for this answer, so it cannot come after the outer edit.
+a_constructors_killed_wrapper_is_answered_for_at_once(_) ->
+    fun() ->
+        Test = self(),
+        Outer = submit_async(Test, blocker(Test, outer)),
+        OuterJob = await_started(outer),
+        Recovered = fun() ->
+            Test ! {recovered, self()},
+            ok
+        end,
+        Inner = submit_from_constructor(Test, OuterJob, installer(Test, Recovered)),
+        InnerJob = await_started(installer),
+        ok = beamtalk_test_proc:kill_and_wait(beamtalk_test_repl:install_wrapper(InnerJob)),
+        ?assertMatch({raised, #beamtalk_error{kind = load_error}}, await_result(Inner)),
+        ok = beamtalk_test_proc:kill_and_wait(InnerJob),
+        OuterJob ! release,
+        ?assertEqual({ok, outer}, await_result(Outer)),
+        ?assertEqual({ok, []}, journal_seen_by_next_edit()),
+        ?awaitMessage({recovered, _})
+    end.
+
+%% To interrupt the outer edit cancels both edits or neither.
+an_interrupt_of_the_outer_edit_reaches_the_constructors_edit(_) ->
+    fun() ->
+        Test = self(),
+        Claim = fun() ->
+            receive
+                claim -> beamtalk_workspace_install_job:claim_commit()
+            end
+        end,
+        [
+            begin
+                Outer = submit_async(Test, blocker(Test, outer)),
+                OuterJob = await_started(outer),
+                Inner = submit_from_constructor(Test, OuterJob, fun() ->
+                    Test ! {started, inner, self()},
+                    Claim()
+                end),
+                InnerJob = await_started(inner),
+                Expected =
+                    case Order of
+                        interrupt_first ->
+                            ?assertEqual(
+                                cancelled, beamtalk_workspace_install_job:interrupt(Outer)
+                            ),
+                            InnerJob ! claim,
+                            {raised, install_interrupted};
+                        claim_first ->
+                            InnerJob ! claim,
+                            {ok, ok}
+                    end,
+                ?assertEqual(Expected, await_result(Inner)),
+                ?assertEqual(
+                    Order =:= claim_first,
+                    beamtalk_workspace_install_job:interrupt(Outer) =:= committed
+                ),
+                OuterJob ! release,
+                ?assertEqual({ok, outer}, await_result(Outer))
+            end
+         || Order <- [interrupt_first, claim_first]
+        ]
+    end.
+
+%% The new executor waits for the outer edit's job, which waits for the constructor.
+a_restarted_executor_starts_a_constructors_edit(#{exec := Exec}) ->
+    fun() ->
+        Test = self(),
+        _ = submit_async(Test, blocker(Test, outer)),
+        OuterJob = await_started(outer),
+        ok = gen_server:stop(Exec),
+        {ok, _} = beamtalk_workspace_edit_executor:start_link(),
+        Inner = submit_from_constructor(Test, OuterJob, marker(Test, inner)),
+        ?assertEqual({ok, inner}, await_result(Inner)),
+        OuterJob ! release,
+        ?assertEqual({ok, []}, journal_seen_by_next_edit())
     end.
 
 %% BT-5942: a class process cannot wait for a job that calls back into it, so
@@ -636,15 +802,30 @@ spawn_class_process(Name, Test, Edit, Fun) ->
 %% Submit an edit from a fresh process: `{result, Pid, Outcome}` goes to `Test`
 %% with the `run/2` answer, or `{raised, Reason}` for what it raised.
 submit_async(Test, Fun) ->
+    spawn(fun() -> submit(Test, Fun) end).
+
+%% The same from a process that runs a constructor for the edit's job `OuterJob`, as a
+%% constructor owner does.
+submit_from_constructor(Test, OuterJob, Fun) ->
+    submit_from_constructor(Test, OuterJob, fun() -> ok end, Fun).
+
+%% `Before` is what the constructor does first.
+submit_from_constructor(Test, OuterJob, Before, Fun) ->
     spawn(fun() ->
-        Outcome =
-            try
-                beamtalk_workspace_edit_executor:run(#{keys => [<<"Foo">>]}, fun() -> Fun() end)
-            catch
-                _:Reason -> {raised, Reason}
-            end,
-        Test ! {result, self(), Outcome}
+        beamtalk_class_session:with_caller(OuterJob, no_context, fun() ->
+            Before(),
+            submit(Test, Fun)
+        end)
     end).
+
+submit(Test, Fun) ->
+    Outcome =
+        try
+            beamtalk_workspace_edit_executor:run(#{keys => [<<"Foo">>]}, fun() -> Fun() end)
+        catch
+            _:Reason -> {raised, Reason}
+        end,
+    Test ! {result, self(), Outcome}.
 
 await_result(Pid) ->
     receive
