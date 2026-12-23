@@ -467,7 +467,8 @@ entries_since(Entry) ->
         E
      || E <- beamtalk_workspace_changelog:entries(),
         beamtalk_workspace_changelog:entry_class(E) =:= Class,
-        beamtalk_workspace_changelog:entry_seq(E) > Seq
+        beamtalk_workspace_changelog:entry_seq(E) > Seq,
+        not beamtalk_workspace_changelog:entry_cancelled(E)
     ]).
 
 -spec in_order([beamtalk_workspace_changelog:entry()]) ->
