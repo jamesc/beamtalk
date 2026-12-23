@@ -162,6 +162,24 @@ defmodule BtAttach.WorkspaceRpcTest do
                "Flush found 2 conflict(s); not written: a.bt (target_exists); b.bt (external_edit)"
     end
 
+    test "a file that was written, but not completely, is said with its detail" do
+      detail = "the class was written, but old.bt was not deleted"
+
+      assert Workspace.format_flush_conflicts(%{
+               conflicts: [
+                 %{file: "new.bt", reason: "old_file_kept", detail: detail},
+                 %{file: "b.bt", reason: "external_edit"}
+               ]
+             }) ==
+               "Flush found 2 conflict(s); not written: b.bt (external_edit); new.bt: " <> detail
+
+      assert Workspace.format_flush_conflicts(%{
+               "conflicts" => [
+                 %{"file" => "new.bt", "reason" => "old_file_kept", "detail" => detail}
+               ]
+             }) == "Flush found 1 conflict(s); new.bt: " <> detail
+    end
+
     test "no conflicts, or no summary, is nil" do
       assert Workspace.format_flush_conflicts(%{"conflicts" => []}) == nil
       assert Workspace.format_flush_conflicts(%{}) == nil

@@ -2786,10 +2786,14 @@ defmodule BtAttach.Workspace do
 
   def format_flush_summary(other), do: inspect(other)
 
+  # Conflicts of a file that was written all the same.
+  @written_conflicts ~w(old_file_kept flush_marker_failed)
+
   @doc """
   The conflicts of a `FlushResult` summary as an error message, or `nil` when it
-  has none (BT-5206). A flush that returns conflicts did not write those files, so
-  a caller shows this in place of its success message. Keys are read as
+  has none (BT-5206). A flush that returns conflicts did not write those files, or
+  did not finish with them (their `detail` then says what is left to do), so a
+  caller shows this in place of its success message. Keys are read as
   `format_flush_summary/1` reads them (atom or string).
   """
   @spec format_flush_conflicts(term()) :: String.t() | nil
@@ -2799,13 +2803,28 @@ defmodule BtAttach.Workspace do
         nil
 
       conflicts ->
-        listed =
-          Enum.map_join(conflicts, "; ", fn conflict ->
+        {written, unwritten} =
+          Enum.split_with(
+            conflicts,
+            &(conflict_field(&1, :reason, "unknown") in @written_conflicts)
+          )
+
+        not_written =
+          Enum.map_join(unwritten, "; ", fn conflict ->
             file = conflict_field(conflict, :file, "?")
             "#{file} (#{conflict_field(conflict, :reason, "unknown")})"
           end)
 
-        "Flush found #{length(conflicts)} conflict(s); not written: #{listed}"
+        unfinished =
+          Enum.map(written, fn conflict ->
+            file = conflict_field(conflict, :file, "?")
+            "#{file}: #{conflict_field(conflict, :detail, "written, but not finished")}"
+          end)
+
+        ["Flush found #{length(conflicts)} conflict(s)"]
+        |> maybe_append(unwritten != [], "not written: #{not_written}")
+        |> Kernel.++(unfinished)
+        |> Enum.join("; ")
     end
   end
 
