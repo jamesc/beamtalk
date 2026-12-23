@@ -200,8 +200,8 @@ sealed typed Collection(E) subclass: List(E)
   /// // => #("bb", "a")
   /// ```
   withoutDuplicatesBy: block :: Block(E, Object) -> List(E) =>
-    // Seen keys live in a Dictionary (an Erlang map), not a Set: a Set is a
-    // sorted list, so adding to it is linear and the loop would be quadratic.
+    // Seen keys live in a Dictionary (an Erlang map), not a Set: adding
+    // to a Set copies it, so the loop would be quadratic.
     seen := Dictionary new
     kept := #()
     self do: [:each |

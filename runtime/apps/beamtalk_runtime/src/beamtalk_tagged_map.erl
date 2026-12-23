@@ -185,8 +185,12 @@ Filters out all internal fields (class, class_mod, methods, registry_pid) and
 the codegen-internal `__local__` scratch keys (`is_local_temp_key/1`), so
 `printString`, `fieldNames` and the inspector never show a threaded local a
 state map can carry (BT-4459).
+
+A `Set` has no fields: how it keeps its elements is private to `beamtalk_set`.
 """.
 -spec user_field_keys(map()) -> [atom()].
+user_field_keys(#{?BT_CLASS_TAG_KEY := 'Set'}) ->
+    [];
 user_field_keys(State) when is_map(State) ->
     Internals = internal_fields(),
     [

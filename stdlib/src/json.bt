@@ -112,11 +112,10 @@ sealed typed Object subclass: Json native: beamtalk_json
 
   /// Generate a JSON string from a Beamtalk value (class method).
   ///
-  /// Dictionaries become JSON objects, Lists become arrays, Strings
-  /// become JSON strings, Integer/Float become numbers, true/false
-  /// become JSON booleans, nil becomes null. Custom objects that
-  /// implement `asJson` are converted via that hook (see the class
-  /// comment for the convention).
+  /// Dictionaries become JSON objects, Lists and Sets become arrays (a Set in no particular order),
+  /// Strings become JSON strings, Integer/Float become numbers, true/false become JSON booleans,
+  /// nil becomes null. Custom objects that implement `asJson` are converted via that hook (see the
+  /// class comment for the convention).
   ///
   /// ## Examples
   /// ```beamtalk

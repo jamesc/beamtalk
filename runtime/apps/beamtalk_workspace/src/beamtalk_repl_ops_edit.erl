@@ -7,8 +7,9 @@
 
 -moduledoc """
 Op handlers for the code-editing writes: `save-method`, `save-class`,
-`revert-method` and `reload-file` (BT-5203), and the structural refactors
-`remove-method`, `remove-class`, `rename-class` and `rename-method` (BT-5728).
+`revert-method` and `reload-file` (BT-5203), `revert-entries` (BT-6876), and the
+structural refactors `remove-method`, `remove-class`, `rename-class` and
+`rename-method` (BT-5728).
 
 Each is the one implementation of an edit that LiveView's System Browser,
 the MCP `save_method` / `save_class` tools and any wire client share. They
