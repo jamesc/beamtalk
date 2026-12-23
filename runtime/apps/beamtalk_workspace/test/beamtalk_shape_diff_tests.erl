@@ -349,6 +349,13 @@ instances_not_upgraded_is_an_error_test() ->
         maps:get(message, Finding)
     ).
 
+%% The class name is UTF-8.
+instances_not_upgraded_shows_a_non_ascii_class_name_test() ->
+    Outcome = #{migrated => 0, suspended => [], busy => [], not_upgraded => [{self(), full}]},
+    [#{message := Message}] = beamtalk_shape_diff:instance_findings(<<"Größe"/utf8>>, 2, Outcome),
+    ?assertMatch(<<"1 instance(s) of Größe not upgraded"/utf8, _/binary>>, Message),
+    ?assertNotEqual(nomatch, binary:match(Message, <<"`Größe reload`"/utf8>>)).
+
 suspended_and_busy_instances_are_two_findings_test() ->
     Outcome = #{
         migrated => 0,
