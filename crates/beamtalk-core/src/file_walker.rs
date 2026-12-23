@@ -519,9 +519,10 @@ impl FileWalker {
 ///   (BT-7027). A directory without a `beamtalk.toml` has no such layout.
 #[must_use]
 pub fn is_project_source(project_root: &Utf8Path, file: &Utf8Path) -> bool {
-    !file.starts_with(project_root.join("stubs"))
-        && !(file.starts_with(project_root.join("test"))
-            && project_root.join("beamtalk.toml").is_file())
+    let is_stub = file.starts_with(project_root.join("stubs"));
+    let is_test =
+        file.starts_with(project_root.join("test")) && project_root.join("beamtalk.toml").is_file();
+    !is_stub && !is_test
 }
 
 /// Finds a project's `.bt` source files: those in `src/` if it exists, else in
