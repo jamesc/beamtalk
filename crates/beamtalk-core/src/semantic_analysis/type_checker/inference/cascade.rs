@@ -225,13 +225,23 @@ impl TypeChecker {
         };
         // A pure statement (`n + 1.` on plain operands) already draws the
         // effect-free lint; it owns that shape so one problem has one message.
-        if crate::semantic_analysis::validators::is_effect_free(expr) {
+        if crate::semantic_analysis::validators::is_effect_free(expr, &self.type_map) {
             return;
         }
         let Some(receiver_ty) = self.type_map.get(receiver.span()).cloned() else {
             return;
         };
         let name = selector.name();
+        if let [argument] = arguments.as_slice()
+            && crate::semantic_analysis::validators::number_may_run_user_operator(
+                receiver,
+                &name,
+                argument,
+                &self.type_map,
+            )
+        {
+            return;
+        }
         if !cascade_drops_update(hierarchy, &receiver_ty, &name) {
             return;
         }

@@ -65,7 +65,11 @@ defmodule BtAttachWeb.Live.Next.Code do
 
     case Facade.dispatch(:browse_classes, %{}, ctx) do
       {:value, rows} when is_list(rows) ->
-        assign(socket, rows: rows, rows_error: nil)
+        # A class that was removed or renamed is not one to go back to.
+        recent =
+          Enum.filter(socket.assigns.recent, fn class -> Enum.any?(rows, &(name(&1) == class)) end)
+
+        assign(socket, rows: rows, rows_error: nil, recent: recent)
 
       other ->
         assign(socket, rows_error: error_text(other))
@@ -373,6 +377,14 @@ defmodule BtAttachWeb.Live.Next.Code do
   defp senders(selector, ctx),
     do: sites(Facade.dispatch(:senders, %{selector: selector}, ctx))
 
+  @doc "How many methods send `selector`, or `nil` when that could not be read."
+  def count_senders(socket, selector) do
+    case Facade.dispatch(:senders, %{selector: selector}, RequestContext.build(socket)) do
+      {:value, %{"sites" => sites}} = reply when is_list(sites) -> length(sites(reply))
+      _ -> nil
+    end
+  end
+
   defp implementors(selector, ctx),
     do: sites(Facade.dispatch(:implementors, %{selector: selector}, ctx))
 
@@ -528,6 +540,31 @@ defmodule BtAttachWeb.Live.Next.Code do
     end
   end
 
+  @doc """
+  What was typed for the methods of `class`, and not accepted, goes on under `name`.
+  Where something was typed for an earlier class of that name, both stay as they are.
+  """
+  def rename_drafts(socket, class, name) do
+    socket
+    |> assign(editing: nil, edit_error: nil)
+    |> update(:drafts, fn drafts ->
+      Enum.reduce(drafts, drafts, fn
+        {{^class, side, selector} = old, draft}, acc ->
+          new = {name, side, selector}
+
+          if typed?(draft) and not typed?(acc[new]),
+            do: acc |> Map.delete(old) |> Map.put(new, draft),
+            else: acc
+
+        _other, acc ->
+          acc
+      end)
+    end)
+  end
+
+  defp typed?(%{base: base, text: text}), do: base != text
+  defp typed?(nil), do: false
+
   @doc "Throw away the text typed under `key`, one of `open_drafts/1`'s."
   def discard_draft(%{assigns: %{drafts: drafts, editing: editing}} = socket, key) do
     kept = Map.reject(drafts, fn {edit, _draft} -> draft_key(edit) == key end)
@@ -540,12 +577,8 @@ defmodule BtAttachWeb.Live.Next.Code do
   defp draft_key({class, side, selector}), do: Enum.join([class, side, selector], " ")
 
   @doc "True when there is unaccepted text for the method shown."
-  def draft?(drafts, %{class: class, side: side, selector: selector}) do
-    case Map.get(drafts, {class, side, selector}) do
-      %{base: base, text: text} -> base != text
-      nil -> false
-    end
-  end
+  def draft?(drafts, %{class: class, side: side, selector: selector}),
+    do: typed?(drafts[{class, side, selector}])
 
   @doc """
   What runs now, as `%{lines, version}`, when it is no longer the code that the open
@@ -607,7 +640,8 @@ defmodule BtAttachWeb.Live.Next.Code do
           {:saved, class, side, target, accepted(socket, key)}
 
         {:ok, _class, warnings} ->
-          note = %{key: {class, side, target}, text: Enum.join(warnings, " ")}
+          text = Enum.join(["Accepted." | warnings], " ")
+          note = %{key: {class, side, target}, text: text}
           {:saved, class, side, target, socket |> accepted(key) |> assign(:edit_note, note)}
 
         {:error, reason} when elem(reason, 1) == :stale_edit ->
@@ -665,12 +699,22 @@ defmodule BtAttachWeb.Live.Next.Code do
     |> assign(editing: nil, edit_error: nil, edit_note: nil)
   end
 
-  @doc "What the compiler said when `method` was accepted, if that was the last thing done."
+  @doc "What came of the last thing done to the method or class shown, if there is more to say."
+  def note(%{key: {class, nil, nil}, text: text}, %{name: class}), do: text
+
   def note(%{key: {class, side, selector}, text: text}, method)
-      when method.class == class and method.side == side and method.selector == selector,
+      when is_map_key(method, :selector) and method.class == class and method.side == side and
+             method.selector == selector,
       do: text
 
   def note(_note, _method), do: nil
+
+  @doc "Drop the note once the page is about something else: it says what was just done."
+  def leave_note(%{assigns: %{view: view, edit_note: note, page: page, method: method}} = socket) do
+    if view == :code and (note(note, page) || note(note, method)),
+      do: socket,
+      else: assign(socket, :edit_note, nil)
+  end
 
   # ── Shared ──────────────────────────────────────────────────────────────────
 

@@ -1587,6 +1587,31 @@ mod tests {
         assert!(!run("foreground", "0").contains("-start_epmd"));
     }
 
+    /// BT-7008: `foreground` gives the node an empty stdin, with and without
+    /// TLS. Under `-noinput` the first read would end its stdout.
+    /// `cli_release::release_foreground_actor_program_exit_and_system_halt_test`
+    /// runs the first.
+    #[test]
+    fn foreground_starts_the_node_with_an_empty_stdin() {
+        let (root, _temp) = write_scripts(true);
+        for (script, start, empty) in [
+            (
+                "bin/orders",
+                "-noshell -boot \"$CONFIG_DIR/start\"",
+                "vm.args\" </dev/null",
+            ),
+            (
+                "bin/orders.cmd",
+                "-noshell -boot \"%CONFIG_DIR%\\start\"",
+                "vm.args\" <nul",
+            ),
+        ] {
+            let text = std::fs::read_to_string(root.join(script).as_std_path()).unwrap();
+            assert_eq!(text.matches(start).count(), 2, "{text}");
+            assert_eq!(text.matches(empty).count(), 2, "{text}");
+        }
+    }
+
     /// BT-5264: `launcher.cmd` makes the same check for the same four verbs.
     /// Text inspection only: there is no Windows runner in this suite.
     #[test]

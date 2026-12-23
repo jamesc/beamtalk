@@ -1,0 +1,11 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7015: constructors that send to `self` inside a block.
+Object subclass: ClassNewBlock
+
+  class new => #(1, 2) collect: [:x | x + (self scale: x)]
+
+  class new: n => #(n) collect: [:x | self scale: x]
+
+  class scale: x => x * 10

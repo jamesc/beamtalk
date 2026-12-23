@@ -668,7 +668,7 @@ fn test_bt_2998_native_class_with_own_class_new_keeps_it() {
     assert_has(
         "new/0 must delegate to the declared class method",
         new_body,
-        &["'class_new'('undefined')"],
+        &["'class_new'({'$beamtalk_class', 'Random'})"],
     );
     assert_lacks(
         "a class with its own `new` must not get the refusal",

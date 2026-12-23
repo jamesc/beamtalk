@@ -437,8 +437,8 @@ reason_map('Array', Map, Depth, B) ->
         cap_elems(beamtalk_tagged_map:array_to_list(Map)), Depth - 1, B - 1
     ),
     {[<<"#[">>, lists:join(<<", ">>, Elems), <<"]">>], B1};
-reason_map('Set', #{elements := Elements}, Depth, B) when is_list(Elements) ->
-    {Elems, B1} = reason_elems(cap_elems(Elements), Depth - 1, B - 1),
+reason_map('Set', Map, Depth, B) ->
+    {Elems, B1} = reason_elems(cap_elems(beamtalk_set:elements(Map)), Depth - 1, B - 1),
     {[<<"Set(">>, lists:join(<<", ">>, Elems), <<")">>], B1};
 reason_map(Class, Map, Depth, B) ->
     case beamtalk_value_print:override(Class) of

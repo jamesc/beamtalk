@@ -222,7 +222,7 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   /// 0113) is **not** applied here — it deletes a file, and reaching that
   /// tier always requires an explicit `confirmDestructive` gesture (see
   /// `flushIncludingDestructive` / `flush:confirmDestructive:` below). It is
-  /// instead reported in `skipped` with `#reason => #destructive`.
+  /// instead reported in `skipped` with `#reason => "destructive"`.
   ///
   /// Returns a `FlushResult` summary recording what was written, what was
   /// skipped, and what conflicted:
@@ -231,9 +231,9 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   ///   - `newClasses` (Integer) — subset of `flushed` for new-class entries
   ///   - `removedClasses` (Integer) — subset of `flushed` for remove-class entries
   ///   - `skipped` (List) — pending entries left out of this flush, e.g.
-  ///     `#{#seq => ..., #class => ..., #reason => #destructive}`
-  ///   - `conflicts` (List) — per-file conflict descriptors (`#external_edit`,
-  ///     `#target_exists`, `#span_out_of_range`, `#result_does_not_parse`, ...). A
+  ///     `#{#seq => ..., #class => ..., #reason => "destructive"}`
+  ///   - `conflicts` (List) — per-file conflict descriptors, with a `#reason` such as
+  ///     `"external_edit"`, `"target_exists"` or `"span_out_of_range"`. A
   ///     non-empty list means the listed entries remain pending and require manual
   ///     reconciliation.
   ///
@@ -243,7 +243,7 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   /// ```beamtalk
   /// Workspace flush          // => _  // a flush summary
   /// ```
-  class flush -> Dictionary => self delegate
+  class flush -> FlushResult => self delegate
 
   /// Flush the pending Tier 1 ChangeLog entries matching `filter` (ADR 0082
   /// Phase 2).
@@ -266,7 +266,7 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   /// Workspace flush: #'new-class'        // => _
   /// Workspace flush: #{ #file => "src/counter.bt" }  // => _
   /// ```
-  class flush: filter :: Behaviour | Symbol | Dictionary -> Dictionary => self delegate
+  class flush: filter :: Behaviour | Symbol | Dictionary -> FlushResult => self delegate
 
   /// Flush the pending ChangeLog entries matching `filter`, additionally
   /// applying Tier 2 (`#'remove-class'`) entries within that scope
@@ -283,7 +283,7 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   /// Workspace flush: Counter confirmDestructive: true   // => _
   /// ```
   class flush: filter :: Behaviour | Symbol | Dictionary
-      confirmDestructive: confirmDestructive :: Boolean -> Dictionary =>
+      confirmDestructive: confirmDestructive :: Boolean -> FlushResult =>
     self delegate
 
   /// Flush every pending durable+flushable ChangeEntry, Tier 1 *and* Tier 2
@@ -302,7 +302,7 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   /// ```beamtalk
   /// Workspace flushIncludingDestructive   // => _
   /// ```
-  class flushIncludingDestructive -> Dictionary => self delegate
+  class flushIncludingDestructive -> FlushResult => self delegate
 
   // === Rechecking and testing ===
 

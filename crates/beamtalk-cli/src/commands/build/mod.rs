@@ -65,6 +65,7 @@ pub(crate) use dependencies::build_dependencies;
 pub(crate) use environment::{
     BuildEnvironment, DependencyContext, lock_check_build, package_identity, project_root_of,
     resolve_and_validate_dependencies, setup_build_environment, setup_check_environment,
+    setup_maybe_empty_build_environment,
 };
 pub(crate) use native::{
     NativeSources, Rebar3Result, collect_rebar3_ebin_paths, compile_native_sources,
@@ -140,6 +141,32 @@ pub fn build(
     options: &beamtalk_core::CompilerOptions,
     force: bool,
 ) -> Result<()> {
+    build_in(env, path, options, force, setup_build_environment)
+}
+
+/// [`build`] of the package at `path` for `beamtalk test`, which also runs a
+/// package that has only tests.
+pub(crate) fn build_for_tests(
+    env: &Env,
+    path: &str,
+    options: &beamtalk_core::CompilerOptions,
+) -> Result<()> {
+    build_in(
+        env,
+        path,
+        options,
+        false,
+        setup_maybe_empty_build_environment,
+    )
+}
+
+fn build_in(
+    env: &Env,
+    path: &str,
+    options: &beamtalk_core::CompilerOptions,
+    force: bool,
+    setup: fn(&str) -> Result<BuildEnvironment>,
+) -> Result<()> {
     info!("Starting build");
 
     crate::commands::build_stamp::require_supported_otp()?;
@@ -152,8 +179,8 @@ pub fn build(
     // Held to the end of `build`; released on every exit path.
     let _project_lock = environment::lock_package_build(env, path)?;
 
-    let build_env = setup_build_environment(path)
-        .map_err(|e| explain_manifest_error(env, &project_root_of(path), e))?;
+    let build_env =
+        setup(path).map_err(|e| explain_manifest_error(env, &project_root_of(path), e))?;
     crate::diagnostic::collect_fact("output_dir", build_env.build_dir.as_str().into());
 
     let options = prepare_options(&build_env, path, options);

@@ -508,28 +508,27 @@ fi
 case "$VERB" in
     foreground)
         check_otp_window
-        # `-noshell -noinput`: a service has no interactive tty attached
-        # (ADR 0125 §1.7 — "Stdout is the container's stdout", not an Erlang
-        # shell prompt). Without these, `erl` attaches an interactive shell
-        # that reads stdin; under a process supervisor (systemd, Docker,
-        # `nohup`) stdin is typically closed or not a tty, so the shell sees
-        # immediate EOF and the whole node terminates seconds after boot —
-        # `Console` output (ADR 0099) is unaffected: it still goes to
-        # stdout/stderr normally, this only turns off the interactive
-        # `1> ` prompt reading from stdin.
+        # `-noshell`: a service has no interactive tty attached (ADR 0125 §1.7:
+        # "Stdout is the container's stdout", not an Erlang shell prompt). An
+        # interactive shell reads stdin, which a process supervisor (systemd,
+        # Docker, `nohup`) typically closes, and at its end the node stops.
+        #
+        # stdin is empty, and not turned off with `-noinput`: under that flag the
+        # first read of stdin, from any code in the node, ends OTP's `user_drv`
+        # and with it stdout and the log (BT-7008).
         select_distribution
         export_cookie
         if [ "$DIST_MODE" = "tls" ]; then
             # `-kernel` flags are first-wins, so this interface, ahead of
             # `-args_file`, replaces `vm.args`'s loopback one.
-            exec "$ERL" -noshell -noinput -boot "$CONFIG_DIR/start" -boot_var RELEASE_DIR "$ROOT" \
+            exec "$ERL" -noshell -boot "$CONFIG_DIR/start" -boot_var RELEASE_DIR "$ROOT" \
                 -name "$(this_node)" -proto_dist "$TLS_PROTO" -ssl_dist_optfile "$TLS_OPTFILE" \
                 -kernel inet_dist_use_interface "$TLS_INTERFACE" \
-                -config "$CONFIG_DIR/sys" -args_file "$CONFIG_DIR/vm.args"
+                -config "$CONFIG_DIR/sys" -args_file "$CONFIG_DIR/vm.args" </dev/null
         fi
-        exec "$ERL" -noshell -noinput -boot "$CONFIG_DIR/start" -boot_var RELEASE_DIR "$ROOT" \
+        exec "$ERL" -noshell -boot "$CONFIG_DIR/start" -boot_var RELEASE_DIR "$ROOT" \
             -sname "$(node_sname)" \
-            -config "$CONFIG_DIR/sys" -args_file "$CONFIG_DIR/vm.args"
+            -config "$CONFIG_DIR/sys" -args_file "$CONFIG_DIR/vm.args" </dev/null
         ;;
     stop)
         check_otp_window
