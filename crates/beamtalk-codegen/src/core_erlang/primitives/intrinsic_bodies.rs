@@ -719,7 +719,7 @@ impl CoreErlangGenerator {
             leaf::var(class_pid_var.clone()),
             "}> when 'true' -> ",
             // Return the canonical class-object shape
-            // {'$beamtalk_class', <Name>, ClassPid} built by the runtime
+            // {'$beamtalk_class', <Name>} built by the runtime
             // helper, instead of an unusable hardcoded wrapper.
             "call 'beamtalk_class_registry':'class_object_from_pid'(",
             leaf::var(class_pid_var),

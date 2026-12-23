@@ -871,8 +871,8 @@ fn erlang_module_typed_param_stays_dynamic() {
 
 #[test]
 fn class_object_typed_param_stays_dynamic() {
-    // `Class`/`Metaclass` instances are `{'$beamtalk_class' | '$beamtalk_metaclass', Name, Pid}`
-    // tuples (ADR 0158 D2), not maps: the tag guard could never match.
+    // `Class`/`Metaclass` instances are `{'$beamtalk_class' | '$beamtalk_metaclass', Name}`
+    // tuples (ADR 0158 D2, ADR 0167 §2), not maps: the tag guard could never match.
     let code = codegen(concat!(
         "Object subclass: Caller\n",
         "  useIt: c :: Class -> Object =>\n",
@@ -1730,7 +1730,7 @@ fn sealed_value_typed_class_is_inlined_behind_the_tag_guard() {
     assert_has(
         "a live class should answer the module-less class object (ADR 0158 D2).",
         &code,
-        &["{'$beamtalk_class', 'SealedWidget', _TClassPid"],
+        &["{'$beamtalk_class', 'SealedWidget'}"],
     );
     // Miss arms: the inner tag mismatch, the non-map arm and a removed class
     // (`whereis` answers 'undefined') each fall back to the dynamic call.
@@ -1790,7 +1790,7 @@ fn open_value_typed_class_is_inlined() {
     assert_has(
         "open typed receiver should inline the class object too.",
         &code,
-        &["{'$beamtalk_class', 'OpenWidget', _TClassPid"],
+        &["{'$beamtalk_class', 'OpenWidget'}"],
     );
     super::assert_compiles_through_erlc("test", &code);
 }
@@ -1810,7 +1810,7 @@ fn typed_class_inside_an_actor_is_verifier_clean() {
     assert_has(
         "actor-side typed receiver should inline the class object.",
         &code,
-        &["{'$beamtalk_class', 'SealedWidget', _TClassPid"],
+        &["{'$beamtalk_class', 'SealedWidget'}"],
     );
     super::assert_compiles_through_erlc("test", &code);
 }
@@ -1868,7 +1868,7 @@ fn module_less_ambient_class_of_stays_plain() {
     assert_has(
         "module-ful ambient receiver should inline the class object.",
         &code,
-        &["{'$beamtalk_class', 'AmbientWidget', _TClassPid"],
+        &["{'$beamtalk_class', 'AmbientWidget'}"],
     );
 }
 
@@ -1908,7 +1908,7 @@ fn packaged_ambient_class_of_inlines_the_module_less_class_object() {
     assert_has(
         "packaged ambient receiver should inline the class object",
         &code,
-        &["{'$beamtalk_class', 'AmbientWidget', _TClassPid"],
+        &["{'$beamtalk_class', 'AmbientWidget'}"],
     );
 }
 

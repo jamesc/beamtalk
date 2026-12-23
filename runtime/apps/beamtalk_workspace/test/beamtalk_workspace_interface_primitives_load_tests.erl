@@ -137,7 +137,7 @@ load_success_returns_class_object(#{tmp := Tmp, unique := U}) ->
     Result = beamtalk_workspace_interface_primitives:load(list_to_binary(Path)),
     ClassAtom = binary_to_atom(ClassName, utf8),
     [
-        ?_assertMatch([{?BT_CLASS_OBJECT_TAG, _, _}], Result),
+        ?_assertMatch([{?BT_CLASS_OBJECT_TAG, _}], Result),
         ?_assertNotEqual(
             undefined, beamtalk_workspace_meta:get_class_source(ClassName)
         ),
@@ -156,7 +156,7 @@ load_from_a_non_ascii_directory(#{tmp := Tmp, unique := U}) ->
         Path, <<"Object subclass: ", ClassName/binary, "\n  value => 1\n">>
     ),
     Result = beamtalk_workspace_interface_primitives:load({beamtalk_string, Path}),
-    [?_assertMatch([{?BT_CLASS_OBJECT_TAG, _, _}], Result)].
+    [?_assertMatch([{?BT_CLASS_OBJECT_TAG, _}], Result)].
 
 load_missing_non_ascii_file_is_file_not_found(#{tmp := Tmp}) ->
     Path = <<(unicode:characters_to_binary(Tmp))/binary, "/", 16#65E5/utf8, ".bt">>,
@@ -243,10 +243,7 @@ move_class_success_updates_source_path(#{tmp := Tmp, unique := U}) ->
         %% moveClass:to: returns the same class object unchanged.
         ?_assertEqual(ClassObj, Result),
         %% The class is still live under the same pid/name.
-        ?_assertEqual(
-            beamtalk_runtime_api:whereis_class(ClassAtom),
-            beamtalk_class_object:pid(ClassObj)
-        ),
+        ?_assert(is_pid(beamtalk_runtime_api:whereis_class(ClassAtom))),
         ?_assertEqual(EntriesBefore + 1, length(EntriesAfter)),
         ?_assert(MoveEntry =/= undefined),
         %% Deferred write (ADR 0082 Phase 2 / ADR 0114 Phase 2): the old file
@@ -278,7 +275,7 @@ new_class_success_installs_and_returns_class(#{tmp := Tmp, unique := U}) ->
     Result = beamtalk_workspace_interface_primitives:newClass(Source, Path),
     ClassAtom = binary_to_atom(ClassName, utf8),
     [
-        ?_assertMatch([{?BT_CLASS_OBJECT_TAG, _, _}], Result),
+        ?_assertMatch([{?BT_CLASS_OBJECT_TAG, _}], Result),
         ?_assert(is_pid(beamtalk_runtime_api:whereis_class(ClassAtom))),
         %% newClass:at: installs in memory only — the disk write happens later,
         %% at `Workspace flush` (ADR 0082 Phase 2).
@@ -444,10 +441,7 @@ resolve_name_class_registry_tier_hit(#{tmp := Tmp, unique := U}) ->
     ClassAtom = binary_to_atom(ClassName, utf8),
     Result = beamtalk_workspace_interface_primitives:resolve_name(#{}, ClassAtom),
     [
-        ?_assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, Result),
-        ?_assertEqual(
-            beamtalk_runtime_api:whereis_class(ClassAtom), beamtalk_class_object:pid(Result)
-        )
+        ?_assertEqual({?BT_CLASS_OBJECT_TAG, ClassAtom}, Result)
     ].
 
 resolve_class_reference_class_registry_tier_hit(#{tmp := Tmp, unique := U}) ->
@@ -455,7 +449,7 @@ resolve_class_reference_class_registry_tier_hit(#{tmp := Tmp, unique := U}) ->
     {_ClassObj, _Path} = define_project_class(Tmp, ClassName),
     ClassAtom = binary_to_atom(ClassName, utf8),
     Result = beamtalk_workspace_interface_primitives:resolve_class_reference(#{}, ClassAtom),
-    [?_assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, Result)].
+    [?_assertMatch({?BT_CLASS_OBJECT_TAG, _}, Result)].
 
 %% REPL resolver order (ADR 0081 / ADR 0129): session locals, then `bind:as:`,
 %% then the class registry. The same name is made visible at every tier and
@@ -478,7 +472,7 @@ resolve_name_order_locals_bind_class(#{tmp := Tmp, unique := U}) ->
         [
             ?_assertEqual(local_value, AllTiers),
             ?_assertEqual(bound_value, BindOverClass),
-            ?_assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, ClassOnly)
+            ?_assertMatch({?BT_CLASS_OBJECT_TAG, _}, ClassOnly)
         ]
     after
         %% White-box: removes the direct row if the test failed before peeling it off.
@@ -525,7 +519,7 @@ defining_class_evicts_same_named_binding(#{tmp := Tmp, unique := U}) ->
     [
         ?_assertEqual(5, maps:get(Name, Before)),
         ?_assertNot(maps:is_key(Name, After)),
-        ?_assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, Resolved)
+        ?_assertMatch({?BT_CLASS_OBJECT_TAG, _}, Resolved)
     ].
 
 bind_via_primitives(Value, Name) ->
@@ -549,8 +543,8 @@ define_project_class(Tmp, ClassNameBin) ->
     {ok, _ClassNames} = beamtalk_repl_loader_reload:reload_class_file(Path),
     ok = beamtalk_workspace_meta:set_class_source(ClassNameBin, binary_to_list(Source)),
     ClassAtom = binary_to_atom(ClassNameBin, utf8),
-    Pid = wait_for_class(ClassAtom, 50),
-    {class_object_for(ClassAtom, Pid), Path}.
+    _ = wait_for_class(ClassAtom, 50),
+    {beamtalk_class_object:new(ClassAtom), Path}.
 
 %% Define a `Supervisor subclass:` with a real `Counter` child so
 %% `startSupervisor:`/`stopSupervisor:` drive the real OTP supervisor
@@ -583,14 +577,8 @@ define_supervisor_class(Tmp, Unique) ->
     ),
     {ok, _} = beamtalk_repl_loader_reload:reload_class_file(SupPath),
     SupAtom = list_to_atom(SupName),
-    SupPid = wait_for_class(SupAtom, 50),
-    {class_object_for(SupAtom, SupPid), SupAtom}.
-
-%% Build the class-object tuple `beamtalk_class_object:is_class/1` recognises —
-%% the receiver shape `moveClass/2`, `startSupervisor/1`, `stopSupervisor/1`
-%% expect.
-class_object_for(ClassAtom, Pid) ->
-    beamtalk_class_object:new(ClassAtom, Pid).
+    _ = wait_for_class(SupAtom, 50),
+    {beamtalk_class_object:new(SupAtom), SupAtom}.
 
 %% Run `Fun/0` with a bare, locally-registered `beamtalk_workspace_sup`
 %% (mirrors `beamtalk_workspace_interface_primitives_tests:start_bare_workspace_sup/0`)

@@ -18,6 +18,9 @@ cold paths; `class_send_with_recovery/3` stays in `beamtalk_class_dispatch`.
 -include_lib("kernel/include/logger.hrl").
 -export([
     handle_class_crash_recovery/3,
+    send_by_name/3,
+    no_class_error/3,
+    raise_not_recovered/3,
     handle_metaclass_self_call/2,
     handle_self_instantiation/3
 ]).
@@ -45,16 +48,8 @@ handle_class_crash_recovery(ClassPid, Selector, Action) ->
                             ),
                             beamtalk_error:raise(Error2)
                     end;
-                {error, {restart_limit, _, _, _} = Limit} ->
-                    beamtalk_error:raise(beamtalk_class_restart_limit:limit_error(Limit, Selector));
-                {error, _Reason} ->
-                    Error = beamtalk_error:new(
-                        class_not_found,
-                        ClassName,
-                        Selector,
-                        <<"Class process crashed and could not be restarted">>
-                    ),
-                    beamtalk_error:raise(Error)
+                {error, Reason} ->
+                    raise_not_recovered(ClassName, Selector, Reason)
             end;
         not_found ->
             case beamtalk_class_registry:removed_class_name(ClassPid) of
@@ -72,9 +67,81 @@ handle_class_crash_recovery(ClassPid, Selector, Action) ->
             end
     end.
 
-%% A send through a class object whose class was removed (BT-6776). A class
-%% object stands for its class name (BT-6468), so the send goes to the class
-%% that holds the name now; with none, `class_not_found` names the class.
+-doc """
+Resolve the class named `Name`, which no process has, and answer `Send(ClassPid)` for it
+(ADR 0167 §2, the cold half of `beamtalk_class_dispatch:class_object_send/4`).
+
+A class that is down is restarted, and one that is being renamed or restarted is waited for
+(`beamtalk_class_registry:recover_class/1`). At the restart limit the send raises the limit's
+error, and a class that exists but cannot be reached now raises `class_unavailable`. When no
+class has the name the send raises `class_not_found`. It does not follow a rename: after
+`Foo renameTo: #Bar` a send to `Foo` fails, and the error names `Bar`.
+""".
+-spec send_by_name(atom(), beamtalk_class_dispatch:selector(), fun((pid()) -> term())) -> term().
+send_by_name(Name, Selector, Send) ->
+    case beamtalk_class_registry:recover_class(Name) of
+        {ok, ClassPid} ->
+            Send(ClassPid);
+        {error, Reason} when
+            Reason =:= not_registered; element(1, Reason) =:= no_module_for_class
+        ->
+            Hint = <<"No class has this name: it was removed, or it is not loaded on this node">>,
+            beamtalk_error:raise(no_class_error(Name, Selector, Hint));
+        {error, Reason} ->
+            raise_not_recovered(Name, Selector, Reason)
+    end.
+
+-doc """
+The `class_not_found` of a send to `Name`, which no class has. When the class was renamed, the
+hint and the details (`renamed_to`) give its name now; otherwise the hint is `Hint`.
+""".
+-spec no_class_error(atom(), beamtalk_class_dispatch:selector(), binary() | undefined) ->
+    #beamtalk_error{}.
+no_class_error(Name, Selector, Hint) ->
+    Error = beamtalk_error:new(class_not_found, Name, Selector),
+    case beamtalk_class_registry:current_name(Name) of
+        {ok, NewName} when NewName =/= Name ->
+            beamtalk_error:with_details(
+                beamtalk_error:with_hint(
+                    Error, beamtalk_error:format_text("~ts was renamed to ~ts", [Name, NewName])
+                ),
+                #{renamed_to => NewName}
+            );
+        _ ->
+            beamtalk_error:with_hint(Error, Hint)
+    end.
+
+%% The error of a send to a class that has a row and no process, by
+%% `beamtalk_class_registry:recover_class/1`'s reason.
+-spec raise_not_recovered(atom(), beamtalk_class_dispatch:selector(), term()) -> no_return().
+raise_not_recovered(_ClassName, Selector, {restart_limit, _, _, _} = Limit) ->
+    beamtalk_error:raise(beamtalk_class_restart_limit:limit_error(Limit, Selector));
+raise_not_recovered(ClassName, Selector, in_class_process) ->
+    %% A class process starts nothing, so the limit was not asked: ask it, so a class that is
+    %% down answers as it does to any other caller.
+    ok = beamtalk_class_registry:raise_if_down(ClassName, Selector),
+    beamtalk_class_dispatch:raise_class_unavailable(ClassName, Selector, in_class_process);
+raise_not_recovered(ClassName, Selector, Reason) when
+    Reason =:= unregistered_alive; Reason =:= killed
+->
+    beamtalk_class_dispatch:raise_class_unavailable(ClassName, Selector, Reason);
+raise_not_recovered(ClassName, Selector, {class_being_removed, _}) ->
+    %% The class is gone once the removal returns, not at its mark (BT-6499): until then a
+    %% look-up still finds it.
+    ok = beamtalk_class_dispatch:await_removal(ClassName),
+    beamtalk_class_dispatch:raise_class_gone(ClassName, Selector);
+raise_not_recovered(ClassName, Selector, _Reason) ->
+    beamtalk_error:raise(
+        beamtalk_error:new(
+            class_not_found,
+            ClassName,
+            Selector,
+            <<"Class process crashed and could not be restarted">>
+        )
+    ).
+
+%% A send to a class process whose class was removed (BT-6776). The send goes to the class
+%% that the removed class's name stands for now; with none, `class_not_found` names the class.
 -spec send_to_name_holder(
     atom(), beamtalk_class_dispatch:selector(), fun((pid()) -> term())
 ) -> term().
@@ -137,7 +204,7 @@ name, module and abstractness are read from the class's row.
 `actor.bt` declares real `class sealed spawn`/`spawnWith:`
 bodies (`beamtalk_actor_ffi:doSpawn/1`, `doSpawnWith/2`), matching the treatment
 given to `new`/`new:`. This function — and the explicit `spawn`/`spawnWith:`
-clauses of `beamtalk_class_dispatch:class_send_plain/4`, and `handle_metaclass_self_call/2` below
+clauses of `beamtalk_class_dispatch:class_send_plain/5`, and `handle_metaclass_self_call/2` below
 — deliberately keep routing through `class_self_spawn`/`class_self_new`
 directly rather than falling through to generic inherited class-method
 dispatch: doing so would mean a self-send here reaches the lifted body via
