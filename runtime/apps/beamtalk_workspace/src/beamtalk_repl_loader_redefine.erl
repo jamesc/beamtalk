@@ -32,7 +32,11 @@ module: the text replaces the whole class (`beamtalk_repl_loader:load_class_modu
     missing := [binary()],
     warnings := [beamtalk_repl_protocol:warning()]
 }.
--export_type([redefined/0]).
+%% What an undo puts back, and the ChangeLog entries it undoes.
+-type target() :: #{
+    definition := binary(), previous := binary(), seqs := [non_neg_integer()]
+}.
+-export_type([redefined/0, target/0]).
 
 -doc """
 The loaded class whose definition `Expression` (as typed, UTF-8 bytes) replaces, or
@@ -100,27 +104,35 @@ redefine(ClassName, Definition) ->
     end).
 
 -doc """
-Undo a redefinition: put `Previous` in the place of `Definition`, the texts of its
-ChangeLog entry. Writes no entry of its own.
+Undo a redefinition: put the definition a ChangeLog entry replaced in the place of
+the one it installed. Writes no entry of its own.
+
+`Target` finds both texts and the entries that this undoes, `Retire` retires those.
+Both run inside the edit: another definition of the class lands either before the
+target is looked up or after its entries are retired, so no entry is retired
+that was not undone, and none that was undone stays pending.
 """.
--spec revert(binary(), binary(), binary()) -> {ok, redefined()} | {error, term()}.
-revert(ClassName, Definition, Previous) ->
+-spec revert(binary(), fun(() -> {ok, target()} | {error, term()}), fun(([Seq]) -> Retired)) ->
+    {ok, [Seq], Retired} | {error, term()}
+when
+    Seq :: non_neg_integer().
+revert(ClassName, Target, Retire) ->
     edit_source(ClassName, fun(Source) ->
         maybe
-            {ok, #{span := #{start := Start, 'end' := End}, methods := Methods}} ?=
+            {ok, #{definition := Definition, previous := Previous, seqs := Seqs}} ?= Target(),
+            {ok, #{span := #{start := Start, 'end' := End}}} ?=
                 replace_definition(Source, ClassName, Definition),
             %% `Previous` has the `///` comment of the class only if it had one.
             Merged = beamtalk_workspace_span:splice(
                 Source, {Start, End}, beamtalk_workspace_reshape:ensure_trailing_newline(Previous)
             ),
-            {ok, Warnings} ?= install(ClassName, Merged, #{}),
-            {ok, #{methods => Methods, missing => [], warnings => Warnings}}
+            {ok, _Warnings} ?= install(ClassName, Merged, #{}),
+            {ok, Seqs, Retire(Seqs)}
         end
     end).
 
 %% Run `Fun` with the class's stored source as one edit of the single writer.
--spec edit_source(binary(), fun((binary()) -> {ok, redefined()} | {error, term()})) ->
-    {ok, redefined()} | {error, term()}.
+-spec edit_source(binary(), fun((binary()) -> Result)) -> Result | {error, term()}.
 edit_source(ClassName, Fun) ->
     beamtalk_repl_loader_support:edit_module_classes(
         [ClassName],
