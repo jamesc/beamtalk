@@ -228,6 +228,24 @@ mod tests {
         );
     }
 
+    /// BT-7004: `eval` and `rpc` each ask about stdin right before their node
+    /// starts, on whatever system the release is built.
+    #[test]
+    fn the_cmd_probes_stdin_before_eval_and_before_rpc() {
+        let (root, _temp) = write_scripts(true);
+        let cmd = std::fs::read_to_string(root.join("bin/orders.cmd").as_std_path())
+            .unwrap()
+            .replace("\r\n", "\n");
+        assert!(!cmd.contains("__PROBE_STDIN__"), "{cmd}");
+        let probe = format!("{}\n\"%ERL%\"", beamtalk_process::erl::PROBE_STDIN_CMD);
+        let starts: Vec<&str> = cmd.split(&probe).skip(1).collect();
+        assert_eq!(starts.len(), 2, "{cmd}");
+        for (start, entry) in starts.iter().zip(["eval_main()", "rpc_client_main()"]) {
+            let node = start.split("-extra").next().unwrap();
+            assert!(node.contains(entry), "{node}");
+        }
+    }
+
     #[test]
     fn write_launcher_scripts_no_include_erts_substitutes_false() {
         let (root, _temp) = write_scripts(false);

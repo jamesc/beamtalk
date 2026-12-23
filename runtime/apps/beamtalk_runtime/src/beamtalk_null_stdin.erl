@@ -20,8 +20,8 @@ before the program runs. It takes two answers to know the null device:
 
 * `prim_tty:isatty(stdin)` is `false` for a pipe and a file, but `true` for a
   console and for the null device alike;
-* what starts the node (`beamtalk run`, a release's `.cmd`, an escript's
-  `.cmd`) can tell a console from the rest, and sets
+* what starts the node (`beamtalk run`, `beamtalk test`, a release's `.cmd`,
+  an escript's `.cmd`) can tell a console from the rest, and sets
   `BEAMTALK_STDIN_REDIRECTED=1` when stdin is not one.
 
 `escript name < NUL` without the generated `.cmd` has nothing to set the

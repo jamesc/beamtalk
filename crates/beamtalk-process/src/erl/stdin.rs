@@ -11,7 +11,7 @@
 //! Each launcher decides anew, so a node never goes by what an outer launcher
 //! found about another stdin.
 
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 /// Set to `1` for a node whose stdin is not a console. Windows only.
 pub const STDIN_REDIRECTED_ENV: &str = "BEAMTALK_STDIN_REDIRECTED";
@@ -28,7 +28,19 @@ pub fn mark_redirected_stdin(cmd: &mut Command) {
     let _ = cmd;
 }
 
-/// The same for a `.cmd` launcher, as lines to put before the node's start.
+/// Start a node with the null device as its stdin, and say so. Its first `-eval`
+/// must begin with [`END_NULL_STDIN_FRAGMENT`] if it runs code of the user.
+pub fn null_stdin(cmd: &mut Command) {
+    cmd.stdin(Stdio::null());
+    #[cfg(windows)]
+    cmd.env(STDIN_REDIRECTED_ENV, "1");
+}
+
+/// The node's side of [`null_stdin`], for the start of an `-eval`. `beamtalk
+/// run`, an escript and a release call the same function from their entry code.
+pub const END_NULL_STDIN_FRAGMENT: &str = "ok = beamtalk_null_stdin:end_input_if_null(), ";
+
+/// The same as [`mark_redirected_stdin`] for a `.cmd` launcher, as lines to put before the node's start.
 /// `timeout /t 0` reads nothing and returns at once; it fails when stdin is not
 /// a console. Without `timeout.exe` (Nano Server) nothing is known, and stdin
 /// is left as it is.
