@@ -33,13 +33,13 @@
 //! results — any sub-trees that parsed successfully still contribute results.
 
 use crate::ast::{
-    CascadeMessage, Expression, Identifier, MessageSelector, MethodDefinition, Pattern,
+    CascadeMessage, Expression, Identifier, MessageSelector, MethodDefinition, Module, Pattern,
     TypeAnnotation,
 };
 use crate::ast_walker::WalkNode;
 use crate::method_source_parse::{METHOD_SCOPE_PREFIX_LINES, ParsedMethodSource};
 use crate::source_analysis::{
-    MethodSide, Span, SpanResolveError, lex_with_eof, parse, validate_selector_input,
+    MethodSide, Span, SpanResolveError, TokenKind, lex_with_eof, parse, validate_selector_input,
 };
 
 // ---------------------------------------------------------------------------
@@ -442,26 +442,28 @@ fn split_keyword_parts(selector: &str) -> Vec<String> {
         .collect()
 }
 
-/// The span of the first real (non-trivia) token starting at or after
-/// `pos`, translated back into `source`'s own absolute coordinates.
+/// The span of the unary or binary selector of a send, looked for from `pos`
+/// (the end of the receiver, or the start of a cascade message), in `source`'s
+/// own absolute coordinates.
 ///
 /// Re-lexes `source[pos..]` rather than scanning bytes for whitespace: a
 /// `BeamTalk` `//` comment is lexer TRIVIA attached to the token that
 /// follows it, not a token of its own (`Token::span()` excludes trivia by
 /// construction — see `token.rs`), so this is exact regardless of how much
-/// whitespace *or* how many comments sit between `pos` and the real next
-/// token. Mirrors `find_definition_selector_spans`'s own modifier-skipping
-/// re-lex, generalized to "take the first token" (index 0) instead of
-/// "skip N known modifier tokens".
+/// whitespace *or* how many comments sit between `pos` and the selector. The
+/// `|>` of a piped send (`x |> foo`, ADR 0145) stands before its selector and
+/// is stepped over.
 ///
-/// Returns `None` only if `source[pos..]` has no token at all (e.g. `pos`
-/// is at/past EOF) — not expected for a well-formed send (there is always
-/// at least the selector token following the receiver), but never panics.
-pub fn first_token_span_after(source: &str, pos: u32) -> Option<Span> {
+/// Returns `None` only if there is no token there (e.g. `pos` is at/past EOF)
+/// — not expected for a well-formed send, but never panics.
+pub fn selector_token_span_after(source: &str, pos: u32) -> Option<Span> {
     let tail = source.get(pos as usize..)?;
     let tail_tokens = lex_with_eof(tail);
-    let tok_span = tail_tokens.first()?.span();
-    Some(Span::new(pos + tok_span.start(), pos + tok_span.end()))
+    let token = tail_tokens
+        .iter()
+        .find(|token| !matches!(token.kind(), TokenKind::PipeGt))?;
+    let span = token.span();
+    Some(Span::new(pos + span.start(), pos + span.end()))
 }
 
 /// Find every self/super-directed send of `old_selector` within
@@ -661,14 +663,14 @@ fn selector_send_spans_for_match(
         MessageSelector::Unary(_) | MessageSelector::Binary(_) => {
             // Neither shape carries its own selector span from the parser
             // (unlike `Keyword`'s per-part spans) — re-lex from just after
-            // the receiver and take the first real token. This is exact
+            // the receiver and take the selector token. This is exact
             // even when a `//` comment sits between the receiver
             // and the selector (review finding on PR #3529: a prior
             // whitespace-only byte scan swallowed such a comment into the
             // splice span, silently deleting it on rewrite) — see
-            // `first_token_span_after`'s own doc for why re-lexing rather
+            // `selector_token_span_after`'s own doc for why re-lexing rather
             // than scanning bytes is exact here regardless of trivia.
-            let span = first_token_span_after(source, selector_search_start)?;
+            let span = selector_token_span_after(source, selector_search_start)?;
             Some(vec![SelectorSendSpan {
                 span,
                 new_text: new_selector.to_string(),
@@ -1007,36 +1009,9 @@ pub fn find_all_references_in_source(method_source: &str) -> Vec<ReferenceHit> {
         wrapped, module, ..
     } = ParsedMethodSource::parse(method_source);
 
-    let mut hits: Vec<(String, u32)> = Vec::new();
-
-    // Hit order is part of the result: inline methods, then the module's own
-    // expressions, then standalone definitions.
-    let collect_method = |method: &MethodDefinition, hits: &mut Vec<(String, u32)>| {
-        for param in &method.parameters {
-            if let Some(ann) = &param.type_annotation {
-                collect_all_type_refs(ann, &wrapped, hits);
-            }
-        }
-        if let Some(ret) = &method.return_type {
-            collect_all_type_refs(ret, &wrapped, hits);
-        }
-        for stmt in &method.body {
-            collect_all_references(&stmt.expression, &wrapped, hits);
-        }
-    };
-    for class in &module.classes {
-        for method in class.methods.iter().chain(class.class_methods.iter()) {
-            collect_method(method, &mut hits);
-        }
-    }
-    for stmt in &module.expressions {
-        collect_all_references(&stmt.expression, &wrapped, &mut hits);
-    }
-    for smd in &module.method_definitions {
-        collect_method(&smd.method, &mut hits);
-    }
-
-    hits.into_iter()
+    class_references(&module)
+        .into_iter()
+        .map(|(class, span)| (class, span.line_number(&wrapped)))
         .filter(|&(_, line)| line > METHOD_SCOPE_PREFIX_LINES)
         .map(|(class, line)| ReferenceHit {
             class,
@@ -1045,23 +1020,63 @@ pub fn find_all_references_in_source(method_source: &str) -> Vec<ReferenceHit> {
         .collect()
 }
 
+/// Every class name written in the methods and expressions of `module`, with
+/// its span.
+fn class_references(module: &Module) -> Vec<(String, Span)> {
+    let mut hits: Vec<(String, Span)> = Vec::new();
+
+    // Hit order is part of the result: inline methods, then the module's own
+    // expressions, then standalone definitions.
+    let collect_method = |method: &MethodDefinition, hits: &mut Vec<(String, Span)>| {
+        for param in &method.parameters {
+            if let Some(ann) = &param.type_annotation {
+                collect_all_type_refs(ann, hits);
+            }
+        }
+        if let Some(ret) = &method.return_type {
+            collect_all_type_refs(ret, hits);
+        }
+        for stmt in &method.body {
+            collect_all_references(&stmt.expression, hits);
+        }
+    };
+    for class in &module.classes {
+        for method in class.methods.iter().chain(class.class_methods.iter()) {
+            collect_method(method, &mut hits);
+        }
+    }
+    for stmt in &module.expressions {
+        collect_all_references(&stmt.expression, &mut hits);
+    }
+    for smd in &module.method_definitions {
+        collect_method(&smd.method, &mut hits);
+    }
+    hits
+}
+
 /// Collects every class reference in `expr` — expression-position
-/// `ClassReference`s plus the class names in `match:` arm and destructuring
-/// patterns — walking with the shared
-/// [`crate::ast_walker::walk_expression_and_patterns`]. Hits within one call
-/// are left in source (line) order.
-fn collect_all_references(expr: &Expression, source: &str, hits: &mut Vec<(String, u32)>) {
+/// `ClassReference`s, the class names in `match:` arm and destructuring
+/// patterns, and those in the types of locals and block parameters — walking
+/// with the shared [`crate::ast_walker::walk_expression_and_patterns`]. Hits
+/// within one call are left in source order.
+fn collect_all_references(expr: &Expression, hits: &mut Vec<(String, Span)>) {
     let first_new = hits.len();
     crate::ast_walker::walk_expression_and_patterns(expr, &mut |node| match node {
-        WalkNode::Expr(Expression::ClassReference { name, span, .. }) => {
-            hits.push((name.name.to_string(), span.line_number(source)));
+        // The name alone: the span of `json@Parser` starts at its package.
+        WalkNode::Expr(Expression::ClassReference { name, .. }) => {
+            hits.push((name.name.to_string(), name.span));
         }
         WalkNode::Pattern(Pattern::Constructor { class, .. } | Pattern::Type { class, .. }) => {
-            hits.push((class.name.to_string(), class.span.line_number(source)));
+            hits.push((class.name.to_string(), class.span));
         }
-        _ => {}
+        WalkNode::Expr(expr) => {
+            crate::ast_walker::for_each_expr_type_annotation(expr, &mut |ann| {
+                collect_all_type_refs(ann, hits);
+            });
+        }
+        WalkNode::Pattern(_) => {}
     });
-    hits[first_new..].sort_by_key(|hit| hit.1);
+    hits[first_new..].sort_by_key(|hit| hit.1.start());
 }
 
 /// Visits every class-reference [`Identifier`] in a [`TypeAnnotation`] tree,
@@ -1125,10 +1140,128 @@ pub fn collect_type_annotation_class_names(annotation: &TypeAnnotation, out: &mu
     for_each_type_annotation_class_ref(annotation, &mut |id| out.push(id.name.to_string()));
 }
 
-fn collect_all_type_refs(annotation: &TypeAnnotation, source: &str, hits: &mut Vec<(String, u32)>) {
+fn collect_all_type_refs(annotation: &TypeAnnotation, hits: &mut Vec<(String, Span)>) {
     for_each_type_annotation_class_ref(annotation, &mut |id| {
-        hits.push((id.name.to_string(), id.span.line_number(source)));
+        hits.push((id.name.to_string(), id.span));
     });
+}
+
+// ---------------------------------------------------------------------------
+// Names a reader can follow (ADR 0169 Decision 7)
+// ---------------------------------------------------------------------------
+
+/// What a [`NameHit`] names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameKind {
+    /// A class: in an expression, a pattern or a type annotation.
+    Class,
+    /// The selector of a message send.
+    Selector,
+}
+
+/// A place in a method's source that names a class or a sent selector.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NameHit {
+    /// Where the name is written, as byte offsets into the source.
+    pub span: Span,
+    /// What it names.
+    pub kind: NameKind,
+    /// The class, or the whole selector: each part of a keyword send names
+    /// the full selector (`at:put:`).
+    pub name: String,
+}
+
+/// Every place in `method_source` that names a class or a sent selector, in
+/// source order and without overlap.
+///
+/// What an editor shows as links. A call into Erlang is left out: what follows
+/// `Erlang lists` is a function, not a selector. Returns what could be read when
+/// the source does not parse as a whole.
+#[must_use]
+pub fn find_names_in_source(method_source: &str) -> Vec<NameHit> {
+    let ParsedMethodSource {
+        wrapped, module, ..
+    } = ParsedMethodSource::parse(method_source);
+
+    let mut hits: Vec<NameHit> = class_references(&module)
+        .into_iter()
+        .map(|(name, span)| NameHit {
+            span,
+            kind: NameKind::Class,
+            name,
+        })
+        .collect();
+    crate::ast_walker::for_each_expr_seq(&module, |seq| {
+        for stmt in seq {
+            walk_expr(
+                &stmt.expression,
+                &wrapped,
+                &mut SentNameVisitor { hits: &mut hits },
+            );
+        }
+    });
+
+    // The wrapper's own names, and any span that is not the name's own text.
+    hits.retain(|hit| {
+        ParsedMethodSource::input_offset(hit.span.start()).is_some()
+            && wrapped
+                .get(hit.span.start() as usize..hit.span.end() as usize)
+                .is_some_and(|text| match hit.kind {
+                    NameKind::Class => text == hit.name,
+                    NameKind::Selector => hit.name.contains(text),
+                })
+    });
+    hits.sort_by_key(|hit| hit.span.start());
+    hits.dedup_by_key(|hit| hit.span.start());
+    for hit in &mut hits {
+        hit.span = ParsedMethodSource::input_span(hit.span);
+    }
+    hits
+}
+
+struct SentNameVisitor<'a> {
+    hits: &'a mut Vec<NameHit>,
+}
+
+impl SentNameVisitor<'_> {
+    fn push(&mut self, selector: &MessageSelector, search_start: u32, source: &str) {
+        let name = selector.name();
+        for sent in
+            selector_send_spans_for_match(selector, search_start, source, &name).unwrap_or_default()
+        {
+            self.hits.push(NameHit {
+                span: sent.span,
+                kind: NameKind::Selector,
+                name: name.to_string(),
+            });
+        }
+    }
+}
+
+impl SendVisitor for SentNameVisitor<'_> {
+    fn visit_send(
+        &mut self,
+        selector: &MessageSelector,
+        _send_span: Span,
+        receiver: &Expression,
+        source: &str,
+    ) {
+        if receiver_kind(receiver, selector) != ReceiverKind::ErlangFfi {
+            self.push(selector, receiver.span().end(), source);
+        }
+    }
+
+    fn visit_cascade_message(
+        &mut self,
+        selector: &MessageSelector,
+        msg_span: Span,
+        cascade_receiver: &Expression,
+        source: &str,
+    ) {
+        if cascade_receiver_kind(cascade_receiver) != ReceiverKind::ErlangFfi {
+            self.push(selector, msg_span.start(), source);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1142,6 +1275,92 @@ mod tests {
 
     fn slice(source: &str, span: Span) -> &str {
         &source[span.start() as usize..span.end() as usize]
+    }
+
+    /// A piped send's selector is the name after `|>`, not `|>` itself.
+    #[test]
+    fn a_piped_self_send_is_rewritten_at_its_selector() {
+        let source = "go => self |> foo";
+        let spans = find_selector_send_spans(source, "foo", "bar").unwrap();
+        assert_eq!(slice(source, spans[0][0].span), "foo");
+    }
+
+    // ---- find_names_in_source ----
+
+    fn names(source: &str) -> Vec<(&str, NameKind, String)> {
+        find_names_in_source(source)
+            .into_iter()
+            .map(|hit| (slice(source, hit.span), hit.kind, hit.name))
+            .collect()
+    }
+
+    #[test]
+    fn names_are_classes_and_sent_selectors_in_source_order() {
+        use NameKind::{Class, Selector};
+        let owned = |list: &[(&'static str, NameKind, &str)]| {
+            list.iter()
+                .map(|&(text, kind, name)| (text, kind, name.to_string()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names("add: n :: Integer -> Array(Point) => n + (Set new at: 1 put: self size)"),
+            owned(&[
+                ("Integer", Class, "Integer"),
+                ("Array", Class, "Array"),
+                ("Point", Class, "Point"),
+                ("+", Selector, "+"),
+                ("Set", Class, "Set"),
+                ("new", Selector, "new"),
+                ("at:", Selector, "at:put:"),
+                ("put:", Selector, "at:put:"),
+                ("size", Selector, "size"),
+            ])
+        );
+    }
+
+    #[test]
+    fn names_inside_strings_cascades_and_pipelines_are_found() {
+        let texts = |source: &'static str| {
+            names(source)
+                .into_iter()
+                .map(|(text, ..)| text)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(texts("m => \"é {self size} {x foo}\""), ["size", "foo"]);
+        assert_eq!(texts("m => x foo; bar: 1; baz"), ["foo", "bar:", "baz"]);
+        assert_eq!(texts("m => x |> foo |> bar: 1"), ["foo", "bar:"]);
+    }
+
+    #[test]
+    fn a_class_named_with_its_package_is_found_by_its_own_name() {
+        assert_eq!(
+            names("m => json@Parser new"),
+            [
+                ("Parser", NameKind::Class, "Parser".to_string()),
+                ("new", NameKind::Selector, "new".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn names_leave_out_erlang_calls_and_the_methods_own_name() {
+        assert_eq!(
+            names("rev: xs => (Erlang lists) reverse: xs"),
+            [("Erlang", NameKind::Class, "Erlang".to_string())]
+        );
+    }
+
+    #[test]
+    fn names_of_a_method_that_does_not_parse_are_still_in_range() {
+        for source in ["", ")@!", "m => (x foo", "m => \"{x foo", "m => x foo: "] {
+            for hit in find_names_in_source(source) {
+                assert!(
+                    source
+                        .get(hit.span.start() as usize..hit.span.end() as usize)
+                        .is_some()
+                );
+            }
+        }
     }
 
     // ---- find_all_sends_in_source ----
@@ -1842,6 +2061,20 @@ mod tests {
         assert_eq!(counter.line, 2);
         let integer = hits.iter().find(|h| h.class == "Integer").unwrap();
         assert_eq!(integer.line, 3);
+    }
+
+    #[test]
+    fn all_refs_collects_the_types_of_locals_and_block_parameters() {
+        let src = "m =>\n  c :: Counter := Clock new\n  items collect: [:x :: List(Integer) | x]";
+        let hits: Vec<(String, u32)> = find_all_references_in_source(src)
+            .into_iter()
+            .map(|hit| (hit.class, hit.line))
+            .collect();
+        let expected = [("Counter", 2), ("Clock", 2), ("List", 3), ("Integer", 3)];
+        assert_eq!(
+            hits,
+            expected.map(|(class, line)| (class.to_string(), line))
+        );
     }
 
     #[test]

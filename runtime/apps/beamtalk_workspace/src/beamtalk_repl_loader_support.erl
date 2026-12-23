@@ -31,6 +31,7 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     end_load_wait/1,
     with_load_wait/2,
     take_load_wait/1,
+    take_users_later/1,
     not_purged_error/3,
     track_protocol_source/3,
     protocol_sources_of/3,
@@ -42,6 +43,7 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     track_declared_protocols/3,
     forget_module_protocols/1,
     forget_file_protocols/2,
+    move_file_protocols/3,
     with_ambient_protocol_sources/1,
     class_name_atoms/1,
     is_stdlib_path/1,
@@ -285,6 +287,14 @@ the compiler port.
 -spec take_load_wait(map()) -> {load_wait() | undefined, map()}.
 take_load_wait(Opts) ->
     {maps:get(load_wait, Opts, undefined), maps:remove(load_wait, Opts)}.
+
+-doc """
+Whether the caller compiles the users of the protocols it loads itself, and the options
+without that: a project load does it once for all of its protocols (BT-6964).
+""".
+-spec take_users_later(map()) -> {boolean(), map()}.
+take_users_later(Opts) ->
+    {maps:get(users_later, Opts, false), maps:remove(users_later, Opts)}.
 
 -spec end_load_wait(load_wait()) -> ok.
 end_load_wait(Wait) ->
@@ -1004,6 +1014,25 @@ forget_file_protocols(_Module, undefined) ->
 forget_file_protocols(Module, Path) ->
     File = #{package => beamtalk_module_name:package_of(Module), module => Module, path => Path},
     hand_over(beamtalk_workspace_meta:replace_protocol_sources(File, [])).
+
+-doc """
+The dependency's file at `Old` is at `New` now, with the same text: so are its protocols,
+one with a live edit included. `Module` is what the file was compiled to.
+""".
+-spec move_file_protocols(module(), string() | undefined, string() | undefined) -> ok.
+move_file_protocols(_Module, Old, New) when Old =:= New; Old =:= undefined; New =:= undefined ->
+    ok;
+move_file_protocols(Module, Old, New) ->
+    Package = beamtalk_module_name:package_of(Module),
+    Moved = [
+        P#{path := New}
+     || #{package := Of, path := Path} = P <- beamtalk_workspace_meta:all_protocol_sources(),
+        Of =:= Package,
+        Path =:= Old
+    ],
+    File = #{package => Package, module => Module, path => Old},
+    _ = beamtalk_workspace_meta:replace_protocol_sources(File, Moved),
+    ok.
 
 %% The registry has one protocol of a name. Where that was one of `Dropped`, which are
 %% gone, and another package has one too, that one is registered in its place (BT-6949).

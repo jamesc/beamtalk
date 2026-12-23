@@ -55,7 +55,8 @@ is free between files, and an edit queued behind the load runs there.
 -spec handle_load(string(), beamtalk_repl_state:state(), map()) ->
     {ok, [map()], beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
 handle_load(Path, State, Indexes) ->
-    {LoadWait, PrebuiltIndexes} = beamtalk_repl_loader_support:take_load_wait(Indexes),
+    {LoadWait, Opts} = beamtalk_repl_loader_support:take_load_wait(Indexes),
+    {UsersLater, PrebuiltIndexes} = beamtalk_repl_loader_support:take_users_later(Opts),
     case filelib:is_file(Path) of
         false ->
             {error, {file_not_found, Path}, State};
@@ -71,8 +72,18 @@ handle_load(Path, State, Indexes) ->
                             Compiled = compile_file_named(
                                 Source, Path, StdlibMode, PrebuiltIndexes
                             ),
+                            Install = fun() ->
+                                install_compiled(Compiled, Source, Path, UsersLater, State)
+                            end,
                             beamtalk_repl_loader_support:with_load_wait(LoadWait, fun() ->
-                                install_compiled(Compiled, Source, Path, State)
+                                case UsersLater of
+                                    true ->
+                                        Install();
+                                    false ->
+                                        beamtalk_repl_loader_protocol:reload_users_of_gone(
+                                            Path, Install
+                                        )
+                                end
                             end)
                         end,
                         fun(Refusal) -> {error, Refusal, State} end
@@ -105,6 +116,7 @@ handle_load_source(SourceBin, Label, State) ->
                 ),
                 Source,
                 undefined,
+                false,
                 State
             )
         end,
@@ -118,15 +130,19 @@ handle_load_source(SourceBin, Label, State) ->
     | {error, term()},
     string(),
     string() | undefined,
+    boolean(),
     beamtalk_repl_state:state()
 ) ->
     {ok, [map()], beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
-install_compiled({ok, protocol_definition, ProtocolInfo, _Warnings}, Source, Path, State) ->
+install_compiled({ok, protocol_definition, ProtocolInfo, _Warnings}, Source, Path, Later, State) ->
     %% Protocol definition: must match before the generic 4-tuple.
-    install_protocol_source(ProtocolInfo, Source, Path, State);
-install_compiled({ok, Binary, ClassNames, ModuleName}, Source, Path, State) ->
+    case Later orelse not beamtalk_repl_loader_protocol:has_users(ProtocolInfo) of
+        true -> install_protocol_source(ProtocolInfo, Source, Path, State);
+        false -> reload_protocol(ProtocolInfo, Source, Path, State)
+    end;
+install_compiled({ok, Binary, ClassNames, ModuleName}, Source, Path, _Later, State) ->
     load_compiled_module(Binary, ClassNames, ModuleName, Source, Path, State);
-install_compiled({error, Reason}, _Source, _Path, State) ->
+install_compiled({error, Reason}, _Source, _Path, _Later, State) ->
     {error, Reason, State}.
 
 -doc """
@@ -406,14 +422,25 @@ define_protocol_inline(ProtocolInfo, Expression, State) ->
         false ->
             load_protocol_module(ProtocolInfo, undefined, State);
         true ->
-            case
-                beamtalk_repl_loader_protocol:reload_protocol_fanout(
-                    {ok, protocol_definition, ProtocolInfo}, "", typed_source(Expression)
-                )
-            of
-                {ok, ClassNames} -> {ok, ClassNames, State};
-                {error, Reason} -> {error, Reason, State}
-            end
+            reload_protocol(ProtocolInfo, typed_source(Expression), undefined, State)
+    end.
+
+%% A protocol with loaded users: they are compiled again with it, all or nothing.
+-spec reload_protocol(map(), string(), string() | undefined, beamtalk_repl_state:state()) ->
+    {ok, [map()], beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
+reload_protocol(ProtocolInfo, Source, Path, State) ->
+    File =
+        case Path of
+            undefined -> "";
+            _ -> Path
+        end,
+    case
+        beamtalk_repl_loader_protocol:reload_protocol_fanout(
+            {ok, protocol_definition, ProtocolInfo}, File, Source
+        )
+    of
+        {ok, ClassNames} -> {ok, ClassNames, State};
+        {error, Reason} -> {error, Reason, State}
     end.
 
 %% The text of an expression typed in a session, which holds it as UTF-8 bytes.

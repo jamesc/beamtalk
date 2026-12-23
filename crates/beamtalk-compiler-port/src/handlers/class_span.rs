@@ -290,6 +290,8 @@ pub(crate) fn handle_build_class_module_index_in_source(request: &Map) -> Term {
 /// listed in source order. `superclass` is absent for a root class and for a
 /// package-qualified superclass (`json@Parser subclass: X` names another
 /// package's class, which never orders against this project's files).
+/// `uses` has the protocols a class uses, with the same rule for a qualified one; it is
+/// absent when there are none (BT-6964).
 /// `protocols` has the name of every declared protocol (BT-6949).
 /// `native_refs` is the sorted, deduplicated union of `native: module`
 /// class-header backing modules and `Erlang module` FFI receivers.
@@ -312,6 +314,15 @@ pub(crate) fn handle_scan_source_dependencies(request: &Map) -> Term {
             let mut entry = vec![(atom("name"), binary(&class.name.name))];
             if let (Some(superclass), None) = (&class.superclass, &class.superclass_package) {
                 entry.push((atom("superclass"), binary(&superclass.name)));
+            }
+            let uses: Vec<Term> = class
+                .uses
+                .iter()
+                .filter(|used| used.package.is_none())
+                .map(|used| binary(&used.protocol.name))
+                .collect();
+            if !uses.is_empty() {
+                entry.push((atom("uses"), Term::from(List::from(uses))));
             }
             Term::from(Map::from(
                 entry

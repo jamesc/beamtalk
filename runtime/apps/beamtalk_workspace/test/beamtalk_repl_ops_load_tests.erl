@@ -172,6 +172,22 @@ sort_bt_files_superclass_before_subclass_test() ->
         rm_temp_dir(Dir)
     end.
 
+%% BT-6964: a class has the methods of the protocols it uses.
+sort_bt_files_protocol_before_user_test() ->
+    ensure_compiler_started(),
+    Dir = make_temp_dir(),
+    try
+        User = write_temp_file(Dir, "a.bt", <<"Object subclass: A\n  uses: Greets\n">>),
+        Greets = write_temp_file(
+            Dir, "greets.bt", <<"Protocol define: Greets\n  hi -> Integer => 1\n">>
+        ),
+        ?assertEqual(
+            [Greets, User], beamtalk_workspace_project_sync:sort_bt_files_by_deps([User, Greets])
+        )
+    after
+        rm_temp_dir(Dir)
+    end.
+
 sort_bt_files_independent_files_stable_test() ->
     ensure_compiler_started(),
     Dir = make_temp_dir(),
@@ -348,6 +364,41 @@ classify_files_unchanged_test() ->
         ?assertEqual(0, length(Changed)),
         ?assertEqual(2, length(Unchanged)),
         ?assertEqual(0, length(Deleted))
+    after
+        rm_temp_dir(Dir)
+    end.
+
+%% BT-6964: a file written again in the second of its last load has the same time.
+classify_files_same_second_test() ->
+    Dir = make_temp_dir(),
+    try
+        Path = write_temp_file(Dir, "a.bt", <<"Object subclass: A">>),
+        Now = calendar:local_time(),
+        ok = file:change_time(Path, Now),
+        Stamp = beamtalk_workspace_project_files:file_stamp(Path),
+        Classify = fun() ->
+            beamtalk_workspace_project_sync:classify_files_by_change([Path], #{Path => Stamp})
+        end,
+        ?assertEqual({[], [Path], []}, Classify()),
+        Path = write_temp_file(Dir, "a.bt", <<"Object subclass: B">>),
+        ok = file:change_time(Path, Now),
+        ?assertEqual({[Path], [], []}, Classify())
+    after
+        rm_temp_dir(Dir)
+    end.
+
+%% The content is read only while the time is not enough.
+settled_stamp_test() ->
+    Old = {{2020, 1, 1}, {0, 0, 0}},
+    ?assertEqual(Old, beamtalk_workspace_project_files:settled_stamp({recent, Old, <<"h">>})),
+    ?assertEqual(Old, beamtalk_workspace_project_files:settled_stamp(Old)),
+    Recent = {recent, calendar:local_time(), <<"h">>},
+    ?assertEqual(Recent, beamtalk_workspace_project_files:settled_stamp(Recent)),
+    Dir = make_temp_dir(),
+    try
+        Path = write_temp_file(Dir, "a.bt", <<"Object subclass: A">>),
+        ok = file:change_time(Path, Old),
+        ?assertEqual(Old, beamtalk_workspace_project_files:file_stamp(Path))
     after
         rm_temp_dir(Dir)
     end.
