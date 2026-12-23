@@ -735,6 +735,39 @@ instances_busy_test_() ->
             end)
         ]}}.
 
+%% BT-6961: a reload that had no processes for its workers says so, with the instances
+%% it left on their old state. Until then they answer, with the new code; `reload` of the
+%% class upgrades them, though its file has not changed.
+not_upgraded_instances_are_reported_test_() ->
+    migration_test("LoaderShapeNoRoom", fun(Reload, Spawn) ->
+        #beamtalk_object{pid = Pid} = Actor = Spawn(),
+        _ = beamtalk_message_dispatch:send(Actor, 'peer:', [41]),
+        ok = meck:new(beamtalk_runtime_api, [passthrough, no_link]),
+        try
+            ok = meck:expect(beamtalk_runtime_api, trigger_code_changes, fun(Changes) ->
+                Error = beamtalk_late_spawn:no_room_error('Behaviour', reload),
+                [{ok, 0, [{P, {not_upgraded, Error}} || P <- Pids]} || {_, Pids, _} <- Changes]
+            end),
+            Reload("  isNew => true\n", "    old at: #peer put: 42\n")
+        after
+            meck:unload(beamtalk_runtime_api)
+        end,
+        Event = receive_shape_reload_findings_announcement(),
+        Finding = find_finding(instances_not_upgraded, maps:get(findings, Event)),
+        ?assertEqual([Pid], maps:get(pids, Finding)),
+        ?assertEqual(0, maps:get(migrated, Finding)),
+        assert_mentions(maps:get(message, Finding), [
+            <<"new code with their old state">>, <<"`LoaderShapeNoRoom reload`">>
+        ]),
+        ?assertEqual(true, beamtalk_message_dispatch:send(Actor, isNew, [])),
+        ?assertEqual(41, beamtalk_message_dispatch:send(Actor, peer, [])),
+        %% What `LoaderShapeNoRoom reload` runs in a workspace.
+        {ok, Module} = beamtalk_class_metadata:lookup_module('LoaderShapeNoRoom'),
+        Path = beamtalk_native_text:to_native(beamtalk_reflection:source_file_from_module(Module)),
+        {ok, _} = beamtalk_workspace_callback_impl:reload_class_file(Path, 'LoaderShapeNoRoom'),
+        ?assertEqual(42, beamtalk_message_dispatch:send(Actor, peer, []))
+    end).
+
 %% A failed migration leaves the actor suspended (ADR 0123 section 3). The finding
 %% and the error of a caller that times out name the migration method and what it
 %% raised; a fixed reload brings the actor back with its state.

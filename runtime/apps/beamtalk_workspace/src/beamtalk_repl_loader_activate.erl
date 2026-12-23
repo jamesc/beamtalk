@@ -267,7 +267,8 @@ descendant_targets(ClassName, ReloadedNames) ->
 %% `skip_stray_warning` tells the per-instance path not to repeat it.
 %%
 %% BT-3538 (ADR 0123 §4 row 5): instances left suspended (`instances_suspended`)
-%% or still busy at the deadline (`instances_busy`, BT-6766) are published as
+%% or still busy at the deadline (`instances_busy`, BT-6766), or not upgraded for want
+%% of processes (`instances_not_upgraded`, BT-6961), are published as
 %% reload findings synchronously, right here — not deferred through
 %% `beamtalk_workspace_shape_recheck_worker`'s async queue like the
 %% field/version findings (`maybe_trigger_shape_recheck_for_class/1`) are,
@@ -296,7 +297,8 @@ hot_reload_instances(Targets) ->
             publish_instance_findings(Module, ClassName, #{
                 migrated => Upgraded,
                 suspended => beamtalk_runtime_api:failures_left_suspended(Failures),
-                busy => beamtalk_runtime_api:failures_still_busy(Failures)
+                busy => beamtalk_runtime_api:failures_still_busy(Failures),
+                not_upgraded => beamtalk_runtime_api:failures_not_upgraded(Failures)
             })
         end,
         lists:zip(Targets, Results)
@@ -315,12 +317,12 @@ report_late_suspended(ModuleName, Pid, {error, _} = Failure) ->
             ok;
         {ok, ClassName} ->
             publish_instance_findings(ModuleName, ClassName, #{
-                migrated => 0, suspended => [{Pid, Failure}], busy => []
+                migrated => 0, suspended => [{Pid, Failure}], busy => [], not_upgraded => []
             })
     end.
 
-%% Best-effort publish of the `instances_suspended` (ADR 0123 §4 row 5) and
-%% `instances_busy` (BT-6766) findings for `ClassName` through the existing
+%% Best-effort publish of the `instances_suspended` (ADR 0123 §4 row 5),
+%% `instances_busy` (BT-6766) and `instances_not_upgraded` (BT-6961) findings for `ClassName` through the existing
 %% reload-findings channel. Reads the just-installed `ToVersion` directly off `ModuleName`'s own meta
 %% (cheap, already-loaded local call) rather than the shape store, since
 %% this runs for descendants too, which the shape store never primes/captures
@@ -329,7 +331,9 @@ report_late_suspended(ModuleName, Pid, {error, _} = Failure) ->
 %% and swallowed — this is advisory plumbing on the reload's own response
 %% path, never a gate on the reload having already succeeded.
 -spec publish_instance_findings(atom(), atom(), beamtalk_shape_diff:migration_outcome()) -> ok.
-publish_instance_findings(_ModuleName, _ClassName, #{suspended := [], busy := []}) ->
+publish_instance_findings(_ModuleName, _ClassName, #{
+    suspended := [], busy := [], not_upgraded := []
+}) ->
     ok;
 publish_instance_findings(ModuleName, ClassName, Outcome) ->
     try

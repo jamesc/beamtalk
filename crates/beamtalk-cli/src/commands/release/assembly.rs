@@ -646,7 +646,7 @@ pub(crate) fn absolutize(path: &Utf8Path) -> Result<Utf8PathBuf> {
 pub fn discover_erts_info(env: &Env) -> Result<(Utf8PathBuf, String)> {
     let output = run_erl_eval(
         env,
-        "io:format(\"~ts~n~s~n\", [code:root_dir(), erlang:system_info(version)]), halt(0).",
+        "io:format(\"~ts~n~ts~n\", [code:root_dir(), erlang:system_info(version)]), halt(0).",
         "discover the ERTS root/version",
     )?;
 
