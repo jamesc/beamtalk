@@ -576,17 +576,14 @@ raise_id_type_error(Selector, Other) ->
 
 %% Accept binary or string (list of codepoints) ids; return {ok, Binary} | error.
 -spec to_binary_id(term()) -> {ok, binary()} | error.
-%% BT-4173: a String id arrives tagged — unwrap to bytes.
-to_binary_id({beamtalk_string, Id}) when is_binary(Id) -> {ok, Id};
-to_binary_id(Id) when is_binary(Id) -> {ok, Id};
 to_binary_id(Id) when is_list(Id) ->
     try
         {ok, unicode:characters_to_binary(Id)}
     catch
         _:_ -> error
     end;
-to_binary_id(_) ->
-    error.
+to_binary_id(Id) ->
+    beamtalk_text:unwrap(Id).
 
 %% Convert a name (atom | binary | string) to an atom for map keys / resolution.
 -spec to_name_atom(term()) -> atom().
@@ -647,9 +644,5 @@ to_existing_name_atom(Other) ->
     ).
 
 -spec type_name(term()) -> binary().
-type_name(V) when is_binary(V) -> <<"a String">>;
-type_name(V) when is_atom(V) -> <<"a Symbol">>;
-type_name(V) when is_integer(V) -> <<"an Integer">>;
-type_name(V) when is_map(V) -> <<"a Dictionary">>;
-type_name(V) when is_list(V) -> <<"a List">>;
-type_name(_) -> <<"a value of an unexpected type">>.
+type_name(Value) ->
+    atom_to_binary(beamtalk_runtime_api:primitive_class_of(Value), utf8).
