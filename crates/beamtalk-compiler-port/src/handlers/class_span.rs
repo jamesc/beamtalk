@@ -137,22 +137,30 @@ pub(crate) fn handle_parse_errors(request: &Map) -> Term {
     ]))
 }
 
-/// Handle a `class_of_definition_only` request (BT-6973): the class whose
-/// header and fields are all that `source` holds.
+/// Handle a `leading_class_definition` request (BT-6973): the class whose header
+/// and fields `source` begins with, and where they end. Only expressions may follow.
 ///
-/// Response: `#{status => ok, class_name => <<"A">> | none}`.
-pub(crate) fn handle_class_of_definition_only(request: &Map) -> Term {
+/// Response: `#{status => ok, class_name => <<"A">>, end => N}`, or
+/// `#{status => ok, class_name => none}`.
+pub(crate) fn handle_leading_class_definition(request: &Map) -> Term {
     let Some(source) = map_get(request, "source").and_then(term_to_string) else {
         return error_response(&["Missing or invalid 'source' field".to_string()]);
     };
-    let class_name = beamtalk_core::source_analysis::class_of_definition_only(&source);
-    Term::from(Map::from([
-        (atom("status"), atom("ok")),
-        (
-            atom("class_name"),
-            class_name.map_or_else(|| atom("none"), |name| binary(&name)),
-        ),
-    ]))
+    let found = beamtalk_core::source_analysis::leading_class_definition(&source);
+    Term::from(match found {
+        None => Map::from([
+            (atom("status"), atom("ok")),
+            (atom("class_name"), atom("none")),
+        ]),
+        Some((name, end)) => Map::from([
+            (atom("status"), atom("ok")),
+            (atom("class_name"), binary(&name)),
+            (
+                atom("end"),
+                int_term(i32::try_from(end).unwrap_or(i32::MAX)),
+            ),
+        ]),
+    })
 }
 
 /// Handle a `replace_class_definition` request (BT-6973): `source` with the

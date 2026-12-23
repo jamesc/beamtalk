@@ -192,8 +192,15 @@ do_eval_expression(Mode, Expression, State, Subscriber) ->
     Bindings = Bindings0#{?WORKSPACE_BINDINGS_KEY => WorkspaceOnlyBindings},
 
     case compile_definition_or_expression(Mode, Expression, ModuleName, Bindings, State) of
-        {redefine, ClassName} ->
-            as_mode(Mode, Expression, redefine_class(ClassName, Expression, NewState));
+        {redefine, ClassName, Definition, <<>>} ->
+            as_mode(Mode, Expression, redefine_class(ClassName, Definition, NewState));
+        {redefine, ClassName, Definition, Rest} ->
+            maybe
+                {ok, Answer, _, Warnings, State1} ?=
+                    redefine_class(ClassName, Definition, NewState),
+                Result = do_eval_expression(Mode, binary_to_list(Rest), State1, Subscriber),
+                after_redefinition(Mode, Definition, Answer, Warnings, Result)
+            end;
         %% Inline class definition
         {ok, class_definition, ClassInfo, Warnings} ->
             as_mode(
@@ -242,8 +249,10 @@ do_eval_expression(Mode, Expression, State, Subscriber) ->
 %% make a class only together with the methods it keeps (BT-6973).
 compile_definition_or_expression(Mode, Expression, ModuleName, Bindings, State) ->
     case beamtalk_repl_loader_redefine:target(Expression) of
-        {ok, ClassName} ->
-            {redefine, ClassName};
+        {ok, ClassName, Definition, Rest} ->
+            {redefine, ClassName, Definition, Rest};
+        {error, _} = Error ->
+            Error;
         none ->
             %% ADR 0108 Phase 8: forward this session's earlier-turn
             %% alias declarations so `::` annotations in Expression resolve them.
@@ -259,6 +268,17 @@ compile_expression(trace, Expression, ModuleName, Bindings, KnownTypeAliasSource
     beamtalk_repl_compiler:compile_expression_trace(
         Expression, ModuleName, Bindings, KnownTypeAliasSources
     ).
+
+%% The result of the expressions that follow a definition, with what became of the
+%% class: a step of its own in trace mode, else the first warning. An error of the
+%% expressions says it too, since the class stays changed (BT-6981).
+-spec after_redefinition(
+    eval_mode(), binary(), binary(), [beamtalk_repl_protocol:warning()], eval_result()
+) -> eval_result().
+after_redefinition(trace, Definition, Answer, Warnings, {ok, Steps, Output, More, State}) ->
+    {ok, [{Definition, Answer} | Steps], Output, Warnings ++ More, State};
+after_redefinition(_Mode, _Definition, Answer, Warnings, Result) ->
+    setelement(4, Result, [Answer | Warnings] ++ element(4, Result)).
 
 %% What the loaded module's `eval/1` answers, from the compiler's answer about
 %% which variable each statement assigns (BT-4911).
@@ -1392,9 +1412,9 @@ lost_file_warning(ClassName) ->
 Handle the header and fields of a class that has a file: its methods stay. The
 answer says so, and names what the new definition leaves out.
 """.
--spec redefine_class(binary(), string(), beamtalk_repl_state:state()) -> eval_result().
-redefine_class(ClassName, Expression, State) ->
-    case beamtalk_repl_loader_redefine:redefine(ClassName, list_to_binary(Expression)) of
+-spec redefine_class(binary(), binary(), beamtalk_repl_state:state()) -> eval_result().
+redefine_class(ClassName, Definition, State) ->
+    case beamtalk_repl_loader_redefine:redefine(ClassName, Definition) of
         {ok, #{methods := Methods, missing := Missing, warnings := Warnings}} ->
             Kept =
                 case Methods of
