@@ -118,7 +118,8 @@ start_link(Config) ->
     gen_server:start_link(?MODULE, Config, []).
 ```
 
-- Always arity 1 — no `start_link/0` fallback.
+- Required, with no `start_link/0` fallback.
+- A class that declares or inherits a finite `class hibernateAfter` is started with `start_link(Config, Options)` instead, where `Options` is a `gen_server` start option list. Export both; see [Key Rules](../beamtalk-native-erlang.md#key-rules).
 - When the Beamtalk caller passes no arguments, Config is `#{}` (empty map).
 - Map keys are binary strings (e.g. `<<"name">>`) because Beamtalk string literals compile to binaries.
 

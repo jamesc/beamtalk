@@ -1742,7 +1742,7 @@ format_results(Results, Duration) ->
         [] ->
             Summary;
         Failed0 ->
-            Lines = [io_lib:format("  FAIL: ~s\n    ~s\n", [M, Msg]) || {M, Msg} <- Failed0],
+            Lines = [io_lib:format("  FAIL: ~ts\n    ~ts\n", [M, Msg]) || {M, Msg} <- Failed0],
             unicode:characters_to_binary([Summary, "\n\n" | Lines])
     end.
 
