@@ -104,10 +104,13 @@ case_setup() ->
     }.
 
 case_teardown(#{handle := Handle, project := Project, classes := Classes}) ->
-    ok = beamtalk_test_class:remove_since(Classes),
-    ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
-    ok = beamtalk_test_fs:stop_changelog_workspace(Handle),
-    beamtalk_test_fs:rm_rf(Project).
+    try
+        ok = beamtalk_test_class:remove_since(Classes)
+    after
+        ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
+        ok = beamtalk_test_fs:stop_changelog_workspace(Handle),
+        beamtalk_test_fs:rm_rf(Project)
+    end.
 
 %%====================================================================
 %% Every sequence
