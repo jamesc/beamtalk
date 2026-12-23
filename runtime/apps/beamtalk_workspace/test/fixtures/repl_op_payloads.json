@@ -878,6 +878,9 @@
           "workspace_id": "ws-ab12",
           "settings": {
             "autoflush": false
+          },
+          "project": {
+            "name": "bank"
           }
         }
       }
