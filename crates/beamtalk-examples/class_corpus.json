@@ -5393,7 +5393,7 @@
   {
     "name": "Logger",
     "superclass": "Object",
-    "doc": "Logger — structured logging via Erlang's logger.\n\nProvides class methods for logging at standard severity levels,\nwith optional structured metadata. All methods are class-side —\nLogger has no instances. Output formatting and routing are handled\nby Erlang's logger handlers. Logger is a sealed, stateless class-side\nfacade, so runtime logging configuration (`logLevel:`, `logFormat:`,\n`enableDebug:`, ...) works identically in the REPL, `run`, `test` and\nreleases.\n\n## Examples\n```beamtalk\nLogger info: \"service started\"\n// => nil\nLogger warning: \"retrying\" metadata: #{\"attempt\" => 3}\n// => nil\nLogger error: \"connection failed\"\n// => nil\nLogger debug: \"trace detail\"\n// => nil\n```",
+    "doc": "Logger — structured logging via Erlang's logger.\n\nProvides class methods for logging at standard severity levels,\nwith optional structured metadata. All methods are class-side —\nLogger has no instances. Output formatting and routing are handled\nby Erlang's logger handlers. Logger is a sealed, stateless class-side\nfacade, so runtime logging configuration (`logLevel:`, `logFormat:`,\n`enableDebug:`, ...) works identically in the REPL, `run`, `test` and\nreleases.\n\nA workspace (`beamtalk repl`, `beamtalk run .`) logs to its `workspace.log`.\nA program (`beamtalk run Class selector`, `beamtalk test`, an escript) logs\nto stderr, from `#warning` up unless it sets `logLevel:`.\n\n## Examples\n```beamtalk\nLogger info: \"service started\"\n// => nil\nLogger warning: \"retrying\" metadata: #{\"attempt\" => 3}\n// => nil\nLogger error: \"connection failed\"\n// => nil\nLogger debug: \"trace detail\"\n// => nil\n```",
     "methods": [
       "info:",
       "info:metadata:",
@@ -5498,7 +5498,7 @@
       {
         "selector": "logFormat:",
         "signature": "logFormat: format",
-        "doc": "Switch the log format on the file handler.\n\n## Examples\n```beamtalk\nLogger logFormat: #json\nLogger logFormat: #text\n```",
+        "doc": "Switch the format of the log: a workspace's log file or a program's stderr.\n\n## Examples\n```beamtalk\nLogger logFormat: #json\nLogger logFormat: #text\n```",
         "class_side": true
       },
       {
