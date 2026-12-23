@@ -15,6 +15,7 @@
 //! building ERTS version.
 
 use beamtalk_cli::env::Env;
+use beamtalk_process::errln;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
 
@@ -381,7 +382,7 @@ pub fn write_rel_and_boot_script(
                 // missing it under `lib/`: a build that reports success but
                 // won't boot, with no `--no-include-erts` fallback to catch
                 // it later. Surface it now rather than staying silent.
-                eprintln!(
+                errln!(
                     "warning: host app '{name}-{vsn}' resolved to '{lib_dir}', which is not a directory — it will be missing from the staged release tree"
                 );
                 continue;

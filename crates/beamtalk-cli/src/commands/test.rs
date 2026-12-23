@@ -18,6 +18,7 @@ use crate::beam_compiler::{BeamCompiler, ClassHierarchyContext};
 use beamtalk_cli::env::Env;
 use beamtalk_core::file_walker::FileWalker;
 use beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry;
+use beamtalk_process::{errln, outln};
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
 use std::collections::{HashMap, HashSet};
@@ -979,7 +980,7 @@ pub fn run_tests(
     {
         super::human_line(format, "No tests found");
         if format == super::OutputFormat::Json {
-            println!(
+            outln!(
                 "{}",
                 test_report_json(&pipeline, None, start_time.elapsed().as_secs_f64())
             );
@@ -1647,7 +1648,7 @@ fn resolve_load_directives(
         if pipeline.precompiled_modules.contains(&fixture_module) {
             if canonical_path(&fixture_path).starts_with(canonical_path(fixtures_dir)) {
                 // This @load points into fixtures_dir itself -- already compiled in Phase 0
-                eprintln!(
+                errln!(
                     "Deprecated: '// @load {load_path}' in '{test_file}' \u{2014} fixture is already available \
                      from the fixtures directory. Remove this directive."
                 );
@@ -1662,7 +1663,7 @@ fn resolve_load_directives(
         }
 
         // Non-fixture @load (e.g., examples/) -- compile and warn
-        eprintln!(
+        errln!(
             "Deprecated: '// @load {load_path}' in '{test_file}' \u{2014} move fixture to '{fixtures_dir}' to \
              make it automatically available."
         );
@@ -1823,10 +1824,11 @@ fn build_packages(env: &Env, pipeline: &mut TestPipeline) -> Result<()> {
                 {
                     let module = stem.to_string();
                     if pipeline.native_test_modules.contains(&module) {
-                        eprintln!(
+                        errln!(
                             "Warning: duplicate native test module '{}' in package \
                                      '{}' — skipping (already discovered in another package)",
-                            module, pkg.name
+                            module,
+                            pkg.name
                         );
                     } else {
                         pipeline.native_test_modules.push(module);
@@ -2045,7 +2047,7 @@ fn report_results(
     if let (Some(path), Some(bunit)) = (&pipeline.junit, &results.bunit) {
         // A report that cannot be written must not hide the test outcome.
         if let Err(e) = fs::write(path, junit::render(bunit)) {
-            eprintln!("warning: could not write JUnit report '{path}': {e}");
+            errln!("warning: could not write JUnit report '{path}': {e}");
         }
     }
     let mut failed_details = Vec::new();
@@ -2162,7 +2164,7 @@ fn report_results(
     );
 
     if pipeline.format == super::OutputFormat::Json {
-        println!(
+        outln!(
             "{}",
             test_report_json(pipeline, Some(results), elapsed_secs)
         );
@@ -2178,10 +2180,10 @@ fn report_results(
         super::human_line(pipeline.format, &summary);
     } else {
         for detail in &failed_details {
-            eprintln!("{detail}");
+            errln!("{detail}");
         }
-        eprintln!();
-        eprintln!("{summary}");
+        errln!();
+        errln!("{summary}");
         miette::bail!("{total_failed} test(s) failed");
     }
 

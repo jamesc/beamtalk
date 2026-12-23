@@ -27,6 +27,7 @@
 //! consuming a package always agree on which index is authoritative.
 
 use beamtalk_cli::env::Env;
+use beamtalk_process::{out, outln};
 use camino::Utf8Path;
 use miette::{IntoDiagnostic, Result, WrapErr};
 
@@ -164,17 +165,17 @@ pub fn run(env: &Env, dry_run: bool) -> Result<()> {
     )?;
 
     if dry_run {
-        println!("Would create tag: {tag}");
-        println!("Would push tag '{tag}' to origin ({origin_url})");
-        println!();
+        outln!("Would create tag: {tag}");
+        outln!("Would push tag '{tag}' to origin ({origin_url})");
+        outln!();
         if existing_entry.is_some() {
-            println!("Would append to registry index entry '{entry_path}':");
+            outln!("Would append to registry index entry '{entry_path}':");
         } else {
-            println!("Would create registry index entry '{entry_path}':");
+            outln!("Would create registry index entry '{entry_path}':");
         }
-        println!("---");
-        print!("{new_entry_content}");
-        println!("---");
+        outln!("---");
+        out!("{new_entry_content}");
+        outln!("---");
         return Ok(());
     }
 
@@ -188,14 +189,14 @@ pub fn run(env: &Env, dry_run: bool) -> Result<()> {
             commit_and_push_index(env, &index_root, name, version, &author_name, &author_email)?;
         }
         RegistryLocation::LocalDir(dir) => {
-            println!(
+            outln!(
                 "Updated local registry index file at '{entry_path}' (no git commit — \
                  '{dir}' is a plain directory, not a git checkout)"
             );
         }
     }
 
-    println!("Published {name} v{version}");
+    outln!("Published {name} v{version}");
     Ok(())
 }
 
