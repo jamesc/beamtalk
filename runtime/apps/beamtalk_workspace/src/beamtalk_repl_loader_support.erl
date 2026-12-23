@@ -146,9 +146,9 @@ class load, protocol load, reload, `newClass:at:`.
 
 The differences between callers are options, not copies of the body (`install_opts()`):
 `load` (a class or a protocol module) and `on_load_error` (what a load that
-parked no structured error answers). An activation failure is the activation's
-own `{error, _}`. A load failure is the structured error the module's `on_load`
-parked for these classes, else `on_load_error`'s answer (`load_failure/3`).
+parked no structured error answers). A load failure is the structured error the
+module's `on_load` parked for these classes, else `on_load_error`'s answer
+(`load_failure/3`).
 """.
 -spec install_step(beamtalk_workspace_install_journal:step(), install_opts()) ->
     {ok, [binary()]} | {error, term()}.
@@ -175,8 +175,6 @@ install_step(#{module := Module, classes := Classes, binary := Binary} = Step, O
     case beamtalk_workspace_install_journal:install(Step, Load) of
         {ok, _Warnings} = Ok ->
             Ok;
-        {activation_failed, {error, _} = ActivateError} ->
-            ActivateError;
         {load_error, Reason} ->
             OnLoadError = maps:get(on_load_error, Opts, fun(R) -> {load_error, R} end),
             {error, load_failure(Classes, Reason, OnLoadError)}
