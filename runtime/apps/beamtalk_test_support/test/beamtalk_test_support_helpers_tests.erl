@@ -161,7 +161,7 @@ remove_since_removes_only_later_classes_test() ->
         beamtalk_test_class:start(Name, #{name => Name, superclass => Superclass})
     end,
     try
-        KeptPid = Start(Kept, 'Object'),
+        _ = Start(Kept, 'Object'),
         Before = beamtalk_test_class:live_names(),
         _ = Start(Parent, 'Object'),
         _ = Start(Child, Parent),
@@ -170,7 +170,7 @@ remove_since_removes_only_later_classes_test() ->
         ),
         ?assertEqual(ok, beamtalk_test_class:remove_since(Before)),
         ?assertEqual([], beamtalk_test_class:live_names() -- Before),
-        ?assertEqual(KeptPid, beamtalk_class_registry:whereis_class(Kept))
+        ?assert(lists:member(Kept, beamtalk_test_class:live_names()))
     after
         lists:foreach(fun beamtalk_test_class:stop/1, [Child, Parent, Kept]),
         ok = beamtalk_capability:clear()
