@@ -59,8 +59,8 @@ direct_call_ok_test_() ->
                     )
                 )
             after
-                beamtalk_test_proc:stop(Stateful),
-                beamtalk_test_proc:stop(Late)
+                beamtalk_test_class:stop_graceful(Stateful),
+                beamtalk_test_class:stop_graceful(Late)
             end
         end},
         {"an unresolvable superclass chain is no input (BT-5154 window closed)", fun() ->
@@ -87,31 +87,33 @@ direct_call_ok_test_() ->
         end},
         {"trigger: reload erases the derived flag", fun() ->
             Name = 'Bt4299Reload',
-            Pid = beamtalk_test_class:start(Name, class_info(#{})),
+            ClassName = beamtalk_test_class:start(Name, class_info(#{})),
             try
                 install(Name),
                 {ok, _} = beamtalk_object_class:update_class(Name, #{module => ?HELPER, meta => #{}}),
                 ?assertNot(beamtalk_class_shadow_flags:is_direct_flag_set(tag(Name))),
                 ?assert(ok(Name))
             after
-                beamtalk_test_proc:stop(Pid)
+                beamtalk_test_class:stop_graceful(ClassName)
             end
         end},
         {"trigger: installing a class-side fun erases the derived flag", fun() ->
             Name = 'Bt4299PutClassMethod',
-            Pid = beamtalk_test_class:start(Name, class_info(#{})),
+            ClassName = beamtalk_test_class:start(Name, class_info(#{})),
             try
                 install(Name),
-                ok = beamtalk_test_class_row:install_class_fun(Pid, bt4299_patched, fun(_) -> ok end),
+                ok = beamtalk_test_class_row:install_class_fun(ClassName, bt4299_patched, fun(_) ->
+                    ok
+                end),
                 ?assertNot(beamtalk_class_shadow_flags:is_direct_flag_set(tag(Name))),
                 ?assertNot(ok(Name))
             after
-                beamtalk_test_proc:stop(Pid)
+                beamtalk_test_class:stop_graceful(ClassName)
             end
         end},
         {"trigger: class-side removeSelector: erases the derived flag", fun() ->
             Name = 'Bt4299RemoveSelector',
-            Pid = beamtalk_test_class:start(Name, class_info(#{})),
+            ClassName = beamtalk_test_class:start(Name, class_info(#{})),
             MetaObj = beamtalk_class_object:new_meta(Name),
             InstObj = beamtalk_class_object:new(Name),
             try
@@ -127,7 +129,7 @@ direct_call_ok_test_() ->
                 ?assertNot(beamtalk_class_shadow_flags:is_direct_flag_set(tag(Name))),
                 ?assert(ok(Name))
             after
-                beamtalk_test_proc:stop(Pid)
+                beamtalk_test_class:stop_graceful(ClassName)
             end
         end},
         {"ADR 0166: the derived key a compiled self-send reads is derived_key/1", fun() ->
@@ -155,7 +157,7 @@ direct_call_ok_test_() ->
             ),
             %% The key the module installs is that key.
             Name = 'Bt6606Install',
-            Pid = beamtalk_test_class:start(Name, class_info(#{})),
+            ClassName = beamtalk_test_class:start(Name, class_info(#{})),
             try
                 install(Name),
                 ?assertEqual(
@@ -163,7 +165,7 @@ direct_call_ok_test_() ->
                     persistent_term:get(beamtalk_class_shadow_flags:derived_key(Name), false)
                 )
             after
-                beamtalk_test_proc:stop(Pid)
+                beamtalk_test_class:stop_graceful(ClassName)
             end
         end},
         {"ADR 0166: a derived key of true implies class_self_direct_ok answers true", fun() ->
@@ -183,7 +185,7 @@ direct_call_ok_test_() ->
                         ok
                 end
             end,
-            Pid = beamtalk_test_class:start(Name, class_info(#{})),
+            ClassName = beamtalk_test_class:start(Name, class_info(#{})),
             MetaObj = beamtalk_class_object:new_meta(Name),
             try
                 Check(),
@@ -191,7 +193,9 @@ direct_call_ok_test_() ->
                 ?assertEqual(true, persistent_term:get(Key, false)),
                 Check(),
                 %% A runtime fun raises the shadow and erases the key first.
-                ok = beamtalk_test_class_row:install_class_fun(Pid, bt6606_patched, fun(_) -> ok end),
+                ok = beamtalk_test_class_row:install_class_fun(ClassName, bt6606_patched, fun(_) ->
+                    ok
+                end),
                 ?assertEqual(false, persistent_term:get(Key, false)),
                 Check(),
                 ?assertNot(beamtalk_class_dispatch:class_self_direct_ok(Name, Key, Name, testSelf)),
@@ -204,16 +208,16 @@ direct_call_ok_test_() ->
                 ?assertEqual(false, persistent_term:get(Key, false)),
                 Check()
             after
-                beamtalk_test_proc:stop(Pid)
+                beamtalk_test_class:stop_graceful(ClassName)
             end,
             %% Row removal.
             ?assertEqual(false, persistent_term:get(Key, false))
         end},
         {"row removal drops the derived flag", fun() ->
             Name = 'Bt4299Delete',
-            Pid = beamtalk_test_class:start(Name, class_info(#{})),
+            ClassName = beamtalk_test_class:start(Name, class_info(#{})),
             install(Name),
-            beamtalk_test_proc:stop(Pid),
+            beamtalk_test_class:stop_graceful(ClassName),
             ?assertNot(beamtalk_class_shadow_flags:is_direct_flag_set(tag(Name)))
         end}
     ]}.

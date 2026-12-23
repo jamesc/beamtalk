@@ -508,10 +508,10 @@ backing_module_answers_undefined_without_a_class_test_() ->
         [
             ?_assertEqual(undefined, beamtalk_class_registry:backing_module('ReadNoSuchClass')),
             fun() ->
-                Pid = beamtalk_test_class:start('ReadBackedClass', #{
+                Class = beamtalk_test_class:start('ReadBackedClass', #{
                     superclass => none, module => read_backed_module
                 }),
-                beamtalk_test_class:with_class(Pid, fun() ->
+                beamtalk_test_class:with_class(Class, fun() ->
                     ?assertEqual(
                         read_backed_module,
                         beamtalk_class_registry:backing_module('ReadBackedClass')

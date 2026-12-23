@@ -6,9 +6,9 @@
 %%% **DDD Context:** Runtime Context (test support)
 
 -moduledoc """
-Shared EUnit class-process fixtures (BT-4677): start and stop a class
-gen_server registered through `beamtalk_object_class`, and load a fixture
-module on demand. Replaces the per-file `start_class/N`, `stop_class/1`,
+Shared EUnit class fixtures (BT-4677): define and remove a class through
+`beamtalk_object_class`, and load a fixture module on demand. A class is held by
+its name, never by a process (ADR 0167). Replaces the per-file `start_class/N`, `stop_class/1`,
 `ensure_fixture_loaded/1` copies.
 """.
 
@@ -28,30 +28,30 @@ module on demand. Replaces the per-file `start_class/N`, `stop_class/1`,
 ]).
 
 -doc "`start/3` with the default `ClassInfo` overrides (none).".
--spec start(atom(), map()) -> pid().
+-spec start(atom(), map()) -> atom().
 start(Name, ClassInfo) -> start(Name, ClassInfo, #{}).
 
 -doc """
 Start class `Name` with `ClassInfo` merged over `Overrides` (overrides win),
 unlink it from the caller so a crash in the test body does not take the class
-down mid-teardown, and return its pid.
+down mid-teardown, and return its name.
 """.
--spec start(atom(), map(), map()) -> pid().
+-spec start(atom(), map(), map()) -> atom().
 start(Name, ClassInfo, Overrides) ->
     {ok, Pid} = beamtalk_object_class:start_link(Name, maps:merge(ClassInfo, Overrides)),
     unlink(Pid),
-    Pid.
+    Name.
 
 -doc """
 Like `start/2`, but tolerates a class already registered under `Name` (returns
-the live pid instead of crashing). Started with `beamtalk_object_class:start/2`,
+its name instead of crashing). Started with `beamtalk_object_class:start/2`,
 so it is not linked to the caller.
 """.
--spec start_or_get(atom(), map()) -> pid().
+-spec start_or_get(atom(), map()) -> atom().
 start_or_get(Name, ClassInfo) ->
     case beamtalk_object_class:start(Name, ClassInfo) of
-        {ok, Pid} -> Pid;
-        {error, {already_started, Pid}} -> Pid
+        {ok, _Pid} -> Name;
+        {error, {already_started, _Pid}} -> Name
     end.
 
 -doc """
@@ -69,20 +69,19 @@ stop(Pid) ->
     beamtalk_test_class_teardown:stop_class_process(Pid).
 
 -doc """
-Run `Fun()` and always stop the class process(es) afterwards (via
-`beamtalk_test_proc:stop/1`: a graceful stop that tolerates an already-dead
-class). `Pids` is one pid or a list, stopped in list order (children before
-parents). Returns `Fun()`'s value; an exception from `Fun` propagates after the
+Run `Fun()` and always stop the class or classes afterwards (`stop_graceful/1`,
+which tolerates a class that is gone). `Names` is one name or a list, stopped in
+list order (children before parents). Returns `Fun()`'s value; an exception from `Fun` propagates after the
 stops. Replaces the hand-written `try Body after stop(Pid) end` wrapper.
 """.
--spec with_class(pid() | [pid()], fun(() -> Result)) -> Result.
-with_class(Pid, Fun) when is_pid(Pid) ->
-    with_class([Pid], Fun);
-with_class(Pids, Fun) when is_list(Pids) ->
+-spec with_class(atom() | [atom()], fun(() -> Result)) -> Result.
+with_class(Name, Fun) when is_atom(Name) ->
+    with_class([Name], Fun);
+with_class(Names, Fun) when is_list(Names) ->
     try
         Fun()
     after
-        lists:foreach(fun beamtalk_test_proc:stop/1, Pids)
+        lists:foreach(fun stop_graceful/1, Names)
     end.
 
 -doc """
@@ -199,7 +198,7 @@ stop_graceful(Name) ->
     case beamtalk_class_registry:whereis_class(Name) of
         Pid when is_pid(Pid) ->
             unlink(Pid),
-            gen_server:stop(Pid);
+            beamtalk_test_proc:stop(Pid);
         _ ->
             ok
     end.

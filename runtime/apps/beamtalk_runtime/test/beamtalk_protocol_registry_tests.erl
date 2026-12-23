@@ -234,7 +234,7 @@ class_method_conforms_test() ->
         required_class_methods => [#{selector => 'fromString:', arity => 1}],
         type_params => []
     }),
-    Pid = beamtalk_test_class:start(
+    Class = beamtalk_test_class:start(
         'TestClassMethodClass',
         #{
             superclass => none,
@@ -245,7 +245,7 @@ class_method_conforms_test() ->
     try
         ?assert(beamtalk_protocol_registry:conforms_to('TestClassMethodClass', 'Parseable'))
     after
-        beamtalk_test_class:stop(Pid)
+        beamtalk_test_class:stop(Class)
     end.
 
 -doc """
