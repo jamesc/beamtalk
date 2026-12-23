@@ -19,13 +19,29 @@ use fs2::FileExt;
 use miette::{Context, IntoDiagnostic, Result};
 use tracing::{debug, warn};
 
+/// An open file this process holds an exclusive lock on, unlocked when dropped.
+///
+/// Closing the file is not enough on Unix: the lock belongs to the open file,
+/// which a process being started by another thread also has open between its
+/// `fork` and its `exec`. The lock would stay held until then (BT-7013).
+#[derive(Debug)]
+struct LockedFile(std::fs::File);
+
+impl Drop for LockedFile {
+    fn drop(&mut self) {
+        if let Err(e) = FileExt::unlock(&self.0) {
+            debug!(error = %e, "could not unlock a lock file; closing it instead");
+        }
+    }
+}
+
 /// A held directory lock (registry cache, native build, workspace). Dropping
 /// it releases the lock; the kernel also releases it if the process dies.
 /// Holds nothing when locking is turned off with [`NO_BUILD_LOCK_ENV`].
 #[derive(Debug)]
 #[must_use = "the lock is released as soon as the guard is dropped"]
 pub(crate) struct DirLock {
-    _file: Option<std::fs::File>,
+    _file: Option<LockedFile>,
 }
 
 /// Acquire an exclusive advisory lock (`fs2`) on `<dir>/.lock`, creating
@@ -121,7 +137,7 @@ thread_local! {
 #[derive(Debug)]
 pub(crate) struct ProjectBuildLock {
     /// The held lock file; `None` for a nested (re-entrant) acquire.
-    file: Option<std::fs::File>,
+    file: Option<LockedFile>,
     /// The key registered in [`HELD_BUILD_LOCKS`] by the outermost acquire.
     key: Option<PathBuf>,
     project_root: Utf8PathBuf,
@@ -150,7 +166,7 @@ impl ProjectBuildLock {
                 held.borrow_mut().remove(&key);
             });
         }
-        self.file = None; // closing the descriptor drops the OS lock
+        self.file = None; // drops the OS lock
     }
 }
 
@@ -261,7 +277,7 @@ fn open_and_lock(
     lock_path: &std::path::Path,
     what: &str,
     announce: impl FnOnce(),
-) -> Result<std::fs::File> {
+) -> Result<LockedFile> {
     const MAX_REPLACED: u32 = 16;
     let mut announce = Some(announce);
     let mut directory_vanished = 0;
@@ -338,8 +354,9 @@ fn open_and_lock(
         // Bounded: on a filesystem whose path and descriptor stats never
         // agree (some FUSE/overlay mounts), the check cannot succeed, and the
         // lock we hold is then the best there is.
+        let file = LockedFile(file);
         replaced += 1;
-        if still_names_locked_file(lock_path, &file) {
+        if still_names_locked_file(lock_path, &file.0) {
             return Ok(file);
         }
         if replaced > MAX_REPLACED {
@@ -494,6 +511,35 @@ mod tests {
         });
         assert!(other.join().unwrap(), "outer hold released by nested drop");
         drop(outer);
+    }
+
+    /// BT-7013: a process started by another thread shares the lock's open file
+    /// between its fork and its exec. `try_clone` makes the same second
+    /// descriptor. Releasing the guard must free the lock even so.
+    #[test]
+    fn release_frees_the_lock_while_a_copied_descriptor_is_open() {
+        let env = &beamtalk_cli::env::Env::from_process();
+        let dir = tempfile::tempdir().unwrap();
+        let root = root(&dir);
+        let is_free = |path: &std::path::Path| {
+            let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+            file.try_lock_exclusive().is_ok()
+        };
+
+        let path = root.join("ws.lock");
+        let guard = lock_file(env, path.as_std_path(), "workspace").unwrap();
+        let DirLock { _file: held } = &guard;
+        let _copy = held.as_ref().unwrap().0.try_clone().unwrap();
+        assert!(!is_free(path.as_std_path()));
+        drop(guard);
+        assert!(is_free(path.as_std_path()), "file lock still held");
+
+        let path = project_build_lock_path(&root);
+        let guard = lock_project_build(env, &root).unwrap();
+        let _copy = guard.file.as_ref().unwrap().0.try_clone().unwrap();
+        assert!(!is_free(path.as_std_path()));
+        drop(guard);
+        assert!(is_free(path.as_std_path()), "project build lock still held");
     }
 
     #[test]

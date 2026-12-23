@@ -12,7 +12,7 @@ Multi-site source rewrite, class move and rename revert for the Beamtalk REPL
 Owns the transactional "splice N sites, recompile, hot-reload" mechanism
 (`rewrite_sites/2` and its validate-only twin `validate_sites/2`), the pure
 file move `move_class/2` built on it, and the `renameTo:` /
-`renameSelector:to:` revert `revert_rename_sites/1` that replays a recorded
+`renameSelector:to:` revert `revert_rename_sites/2` that replays a recorded
 ChangeLog entry's sites in reverse.
 
 Extracted from `beamtalk_repl_loader` (BT-4702). It is a client of the loader's
@@ -37,8 +37,8 @@ only references the exported rewrite types (`rewrite_span()`, `rewrite_result()`
     %% ADR 0114 Phase 4: `Workspace changes revert:` for a pending
     %% `'rename-class'`/`'rename-method'` entry — rewrites every recorded
     %% `sites` entry back to its own `prev_source_ref`, reusing rewrite_sites/2
-    %% in reverse. See revert_rename_sites/1's own doc.
-    revert_rename_sites/1
+    %% in reverse. See revert_rename_sites/2's own doc.
+    revert_rename_sites/2
 ]).
 
 %% Exported for testing (only in test builds)
@@ -181,6 +181,9 @@ function's answer, per the ADR's own steer:
    so the caller (and its ChangeLog bookkeeping) can tell a documented,
    bounded partial application apart from "nothing happened" — it must NOT
    be treated as equivalent to a clean validation-phase abort.
+   After a group that installs its class under a new name, the groups still to
+   install are compiled again, since they may need the new name to be a class
+   (`recompile_after/3`, BT-6990); one that then fails is reported the same way.
 4. **Concurrent-writer detection at install time.** Steps 1-2 only
    guarantee atomicity WITHIN this one call — nothing serializes a batch
    against another eval-worker process concurrently mutating the same class
@@ -638,12 +641,35 @@ install_rewrite_group(Group, Compiled, Rest, DefinitionSite, InstalledRev) ->
             {with_source, NewSourceStr, Compiled}, LoadPath
         )
     of
-        {ok, _ClassNames} ->
-            install_rewrite_groups(Rest, DefinitionSite, [Group | InstalledRev]);
+        {ok, ClassNames} ->
+            Installed = [Group | InstalledRev],
+            case recompile_after(Class, ClassNames, Rest) of
+                {ok, Next} ->
+                    install_rewrite_groups(Next, DefinitionSite, Installed);
+                {error, {validation_failed, [{Failed, Reason} | _]}} ->
+                    {error, {partial_install_failure, Failed, Reason, classes_of(Installed)}}
+            end;
         {error, Reason} ->
-            InstalledClasses = [G#rewrite_class_group.class || G <- lists:reverse(InstalledRev)],
-            {error, {partial_install_failure, Class, Reason, InstalledClasses}}
+            {error, {partial_install_failure, Class, Reason, classes_of(InstalledRev)}}
     end.
+
+%% The groups still to install, compiled against the class just installed when that has
+%% a new name (BT-6990). They were compiled before anything was installed, so that a
+%% rename is refused as a whole; the new name was then no class yet, and a subclass
+%% compiled with an unknown superclass is an Actor, whatever it is.
+-spec recompile_after(binary(), [map()], [{#rewrite_class_group{}, term()}]) ->
+    {ok, [{#rewrite_class_group{}, term()}]}
+    | {error, {validation_failed, [{binary(), term()}]}}.
+recompile_after(Class, ClassNames, Rest) ->
+    Keys = beamtalk_repl_loader_support:class_keys(ClassNames),
+    case Keys =:= [] orelse lists:member(Class, Keys) of
+        true -> {ok, Rest};
+        false -> validate_rewrite_groups([Group || {Group, _Compiled} <- Rest])
+    end.
+
+-spec classes_of([#rewrite_class_group{}]) -> [binary()].
+classes_of(InstalledRev) ->
+    [G#rewrite_class_group.class || G <- lists:reverse(InstalledRev)].
 
 %% Build `rewrite_sites/2`'s success result from the installed groups: split
 %% each group's sites back into "the definition site" (matched by
@@ -1024,7 +1050,7 @@ anyway (as an earlier version of this function did) resolves BOTH names to
 the SAME live pid — the one `do_revert_rewrite/2` just reinstalled under
 this unchanged name — and its ordinary-class clause would stop and purge
 that pid as if it were a stale leftover registration, destroying the class
-`revert_rename_sites/1` was asked to restore. `finish_rename_class_revert/1`
+`revert_rename_sites/2` was asked to restore. `finish_rename_class_revert/1`
 special-cases `old_class =:= class` and returns `{ok, OldNameBin}` directly,
 skipping `install_class_rename/3` entirely for that shape.
 
@@ -1035,9 +1061,11 @@ rewrite failure — never a partial revert: a `rewrite_sites/2` validation
 failure (the shared mechanism's own all-or-nothing guarantee) or a single
 site whose owning class can no longer be resolved, or whose recorded body can
 no longer be read, aborts before anything is spliced. The caller (`beamtalk_workspace_revert:revert_rename_entry/2`) wraps any `{error, _}`
-into a structured `#beamtalk_error{}` and retires the original entry
-(`retire_entries/1`, mirroring `'remove-class'` revert's own "undo emits no
-fresh entry" convention) on success.
+into a structured `#beamtalk_error{}`.
+
+`Finish` gets that class name when the sites are back, still inside the edit. The
+caller retires the original entry there (undoing a rename emits no fresh entry),
+so no other edit sees the old names with the entry still pending.
 
 Before splicing, every touched class's CURRENT tracked source is verified to
 still hold exactly the bytes the original rewrite left there
@@ -1051,9 +1079,11 @@ classes' sources rather than one file. Ordinary method-patch revert
 (`install_revert_patch/4`) still has no equivalent check and re-installs
 `PrevBody` unconditionally — this function does not mirror that.
 """.
--spec revert_rename_sites(beamtalk_workspace_changelog:entry()) ->
+-spec revert_rename_sites(
+    beamtalk_workspace_changelog:entry(), fun((binary()) -> ok | {error, term()})
+) ->
     {ok, binary()} | {error, term()}.
-revert_rename_sites(Entry) ->
+revert_rename_sites(Entry, Finish) ->
     %% The whole revert is one edit of the single writer, and the sites are
     %% built inside it (BT-5798 for a dynamic class, BT-5824 for every other
     %% shape): their current spans, and the drift check that they still hold
@@ -1082,8 +1112,15 @@ revert_rename_sites(Entry) ->
         fun
             ({ok, {DefinitionSite, ReferenceSites}}) ->
                 case restored_name_collision(Entry, Restored) of
-                    ok -> revert_rename_sites(Entry, DefinitionSite, ReferenceSites);
-                    {error, _} = Collision -> Collision
+                    ok ->
+                        maybe
+                            {ok, ClassBin} ?=
+                                revert_rename_sites(Entry, DefinitionSite, ReferenceSites),
+                            ok ?= Finish(ClassBin),
+                            {ok, ClassBin}
+                        end;
+                    {error, _} = Collision ->
+                        Collision
                 end;
             ({error, _} = Err) ->
                 Err
@@ -1159,7 +1196,7 @@ restored_name_collision(Entry, [OldNameBin]) ->
 %% shape — an ordinary-class `'rename-class'` (`DefinitionSite` defined) or
 %% any `'rename-method'` (identity never changes) — keeps the original
 %% splice-then-finish order. Every shape runs inside one edit, on sites built
-%% inside it (`revert_rename_sites/1`).
+%% inside it (`revert_rename_sites/2`).
 -spec revert_rename_sites(
     beamtalk_workspace_changelog:entry(), rewrite_site() | undefined, [rewrite_site()]
 ) -> {ok, binary()} | {error, term()}.

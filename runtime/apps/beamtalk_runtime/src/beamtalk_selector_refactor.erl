@@ -701,7 +701,9 @@ discover_family_sites(
                             confirmed_reference_rewrite_sites(
                                 ClassNameBin, ConfirmedSelfSuper, OldSelectorBin, NewSelectorBin
                             ),
-                    CandidateSites = candidate_site_maps(OtherSites ++ CandidateSelfSuper),
+                    CandidateSites =
+                        candidate_site_maps(OtherSites ++ CandidateSelfSuper) ++
+                            candidate_field_maps(OldSelectorBin),
                     {ok, DefinitionSite, ReferenceSites, CandidateSites};
                 Collisions ->
                     {error, {target_selector_collision, Collisions}}
@@ -1229,6 +1231,21 @@ candidate_site_maps(Sites) ->
      || #{owner := Owner, class_side := ClassSide, method := Method} <- Sites
     ]),
     lists:filtermap(fun candidate_site_map/1, Triples).
+
+%% The fields of all classes whose default value sends the selector (BT-6990): the index
+%% knows methods only. A default has no `self` or `super`, so none of them is confirmed.
+%% As for a method, one that cannot be resolved is left off the list.
+-spec candidate_field_maps(binary()) -> [map()].
+candidate_field_maps(OldSelectorBin) ->
+    [
+        #{source_file => SourceFile, span => Span}
+     || {Owner, {ok, #{spans := [_ | _] = Spans}}} <- beamtalk_class_refactor:declaration_uses(
+            OldSelectorBin, selector
+        ),
+        SourceFile <- [beamtalk_class_refactor:class_source_file_for(Owner)],
+        SourceFile =/= undefined,
+        Span <- Spans
+    ].
 
 -spec candidate_site_map({atom(), boolean(), atom()}) -> {true, map()} | false.
 candidate_site_map({Owner, IsClassSide, Method}) ->

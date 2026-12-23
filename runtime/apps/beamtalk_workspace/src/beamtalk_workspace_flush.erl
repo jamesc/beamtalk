@@ -665,15 +665,15 @@ normalise_filter(Bin) when is_binary(Bin) ->
     {ok, {class, Bin}};
 normalise_filter(Map) when is_map(Map) ->
     case maps:get(file, Map, undefined) of
-        %% BT-4173: a String file arrives tagged — unwrap to bytes.
-        {beamtalk_string, Tagged} when is_binary(Tagged) ->
-            {ok, {file, Tagged}};
-        File when is_binary(File) ->
-            {ok, {file, File}};
         File when is_list(File) ->
             {ok, {file, beamtalk_native_text:from_native(File)}};
         undefined ->
-            {error, filter_error(<<"flush: dictionary filter must include a `file` key">>)}
+            {error, filter_error(<<"flush: dictionary filter must include a `file` key">>)};
+        File ->
+            case beamtalk_text:unwrap(File) of
+                {ok, Bin} -> {ok, {file, Bin}};
+                error -> {error, filter_error(<<"flush: the `file` of a filter must be a String">>)}
+            end
     end;
 normalise_filter(_Other) ->
     {error,

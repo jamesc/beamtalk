@@ -928,7 +928,11 @@ protocol_edit_target(ProtocolBin, SelectorBin, Verb) ->
     {ok, string()} | {error, term()}.
 patched_protocol_source(Source, ProtocolBin, SelectorBin, MethodSource) ->
     SourceBin = unicode:characters_to_binary(Source),
-    case splice_provision(SourceBin, ProtocolBin, SelectorBin, MethodSource) of
+    case
+        beamtalk_repl_loader_methods:with_method(
+            ProtocolBin, SourceBin, SelectorBin, instance, MethodSource
+        )
+    of
         {ok, NewBin} ->
             case
                 beamtalk_compiler:resolve_method_span(NewBin, ProtocolBin, SelectorBin, instance)
@@ -943,26 +947,6 @@ patched_protocol_source(Source, ProtocolBin, SelectorBin, MethodSource) ->
             end;
         {error, _Reason, Msg} ->
             {error, {compile_error, Msg}}
-    end.
-
--spec splice_provision(binary(), binary(), binary(), binary()) ->
-    {ok, binary()} | {error, atom(), binary()}.
-splice_provision(Source, ProtocolBin, SelectorBin, MethodSource) ->
-    case beamtalk_compiler:resolve_method_span(Source, ProtocolBin, SelectorBin, instance) of
-        {ok, Span, PrevSource} ->
-            maybe
-                {ok, Shaped} ?=
-                    beamtalk_compiler:reshape_method_source(MethodSource, PrevSource, undefined),
-                New = ?ENTRIES:match_trailing_newline(Shaped, PrevSource),
-                {ok, beamtalk_workspace_span:splice(Source, Span, New)}
-            end;
-        {error, _, _} ->
-            Indent = ?ENTRIES:sibling_method_indent(Source, ProtocolBin),
-            maybe
-                {ok, Offset} ?= beamtalk_compiler:resolve_method_insertion(Source, ProtocolBin),
-                {ok, Shaped} ?= beamtalk_compiler:reindent_method_source(MethodSource, Indent),
-                {ok, beamtalk_workspace_reshape:insert_method(Source, Offset, Shaped)}
-            end
     end.
 
 %% Compile the edited protocol source and run it through the atomic fan-out
