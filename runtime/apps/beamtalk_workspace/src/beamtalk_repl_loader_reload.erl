@@ -341,8 +341,19 @@ install_compiled({ok, compiled, Binary, ClassNames, ModuleName}, Path, Opts) ->
         ]
     },
     case beamtalk_repl_loader_support:install_step(Step, #{}) of
-        {ok, _Warnings} -> {ok, ClassNames};
-        {error, _} = Error -> Error
+        {ok, _Warnings} ->
+            ok =
+                case Opts of
+                    #{source := Text} ->
+                        beamtalk_repl_loader_support:track_declared_protocols(
+                            ModuleName, Text, Path
+                        );
+                    _ ->
+                        ok
+                end,
+            {ok, ClassNames};
+        {error, _} = Error ->
+            Error
     end.
 
 %% `compile_reload_source/4,5` under the module name `compute_package_module_name/1`

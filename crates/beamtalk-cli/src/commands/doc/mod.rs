@@ -12,6 +12,8 @@
 //!
 //! Part of ADR 0008 (Doc Comments and API Documentation).
 
+use beamtalk_process::outln;
+
 mod assets;
 mod extractor;
 mod highlighter;
@@ -166,7 +168,7 @@ pub fn run_site(lib_path: &str, docs_path: &str, output_dir: &str) -> Result<()>
     // 7. Write shared CSS to root (prose pages and landing page reference it)
     write_css(&output_path)?;
 
-    println!("  Site root: {output_path}/");
+    outln!("  Site root: {output_path}/");
     Ok(())
 }
 
@@ -185,7 +187,7 @@ fn generate_api_docs(
         miette::bail!("No .bt source files found in '{}'", source_path.as_str());
     }
 
-    println!("Generating docs for {} file(s)...", source_files.len());
+    outln!("Generating docs for {} file(s)...", source_files.len());
 
     // Parse all source files to extract class info
     let mut classes = Vec::new();
@@ -248,8 +250,8 @@ fn generate_api_docs(
         class_count = classes.len(),
         "Documentation generated successfully"
     );
-    println!("Generated documentation for {} class(es)", classes.len());
-    println!("  Output: {output_path}/");
+    outln!("Generated documentation for {} class(es)", classes.len());
+    outln!("  Output: {output_path}/");
 
     Ok(())
 }

@@ -246,9 +246,34 @@ write(Device, Data, Selector) ->
         io:put_chars(Device, Data),
         nil
     catch
-        error:Reason -> handle_io_error(Reason, Selector);
-        exit:_Reason -> nil
+        error:Reason:Stacktrace ->
+            handle_io_error(write_failure(Device, Reason, Stacktrace), Selector);
+        exit:_Reason ->
+            nil
     end.
+
+-doc """
+The device's own reason for a failed write, where `io` hides it in a `badarg`.
+
+A write that the descriptor refuses (stderr's reader has gone) stops the
+`standard_error` server with that reason, which `io:put_chars/2` raises as
+`badarg` with the cause `{device, epipe}` (BT-6953). Later writes find no
+server under the name: `terminated`.
+""".
+-spec write_failure(atom(), term(), list()) -> term().
+write_failure(Device, badarg, [{_Module, _Function, _Args, Info} | _]) ->
+    case proplists:get_value(error_info, Info) of
+        #{cause := {device, DeviceReason}} ->
+            DeviceReason;
+        _ ->
+            %% `standard_io` is an alias of the group leader, not a name.
+            case Device =:= standard_error andalso whereis(Device) =:= undefined of
+                true -> terminated;
+                false -> badarg
+            end
+    end;
+write_failure(_Device, Reason, _Stacktrace) ->
+    Reason.
 
 -doc """
 Read one line from stdin after writing the (already-rendered) prompt iodata,

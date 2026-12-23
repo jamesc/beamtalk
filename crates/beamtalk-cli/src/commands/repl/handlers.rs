@@ -15,6 +15,7 @@ use super::{
     ReplResponse, client::ReplClient, color, commands, display, display_eval_response,
     eval_and_display, flush_and_display, refactor_and_display,
 };
+use beamtalk_process::{errln, outln};
 /// Result of handling a single REPL command line.
 ///
 /// Returned by [`handle_repl_command`] to tell the main loop what to do next.
@@ -214,7 +215,7 @@ pub(super) fn handle_repl_command(line: &str, client: &mut ReplClient) -> Comman
         // unrecognised `:word` is a mistyped command, not source to parse.
         if line.starts_with(':') {
             let word = line.split_whitespace().next().unwrap_or(line);
-            eprintln!("Unknown command: {word} (type :help for a list of commands)");
+            errln!("Unknown command: {word} (type :help for a list of commands)");
             return CommandResult::Handled;
         }
         return CommandResult::NotACommand;
@@ -225,22 +226,22 @@ pub(super) fn handle_repl_command(line: &str, client: &mut ReplClient) -> Comman
         CommandAction::Help => print_help(),
         CommandAction::HelpTopic(args) => handle_help_topic(args, client),
         CommandAction::Clear => handle_clear(client),
-        CommandAction::JoinUsage => eprintln!("{JOIN_USAGE}"),
+        CommandAction::JoinUsage => errln!("{JOIN_USAGE}"),
         CommandAction::Join(id) => handle_join(id, client),
         CommandAction::RawMfa(arg) => handle_raw_mfa(arg, client),
         CommandAction::Bindings => handle_bindings(client),
         CommandAction::Sync => handle_sync(client),
         CommandAction::SyncArgsError => {
-            eprintln!(":sync takes no arguments — it syncs the project from beamtalk.toml");
+            errln!(":sync takes no arguments — it syncs the project from beamtalk.toml");
         }
-        CommandAction::UnloadUsage => eprintln!("Usage: :unload <ClassName>"),
+        CommandAction::UnloadUsage => errln!("Usage: :unload <ClassName>"),
         CommandAction::Unload(class_name) => {
             if class_name.is_empty() {
-                eprintln!("Usage: :unload <ClassName>");
+                errln!("Usage: :unload <ClassName>");
             } else {
                 match client.unload(class_name) {
                     Ok(response) => display_eval_response(&response, client.raw_mfa()),
-                    Err(e) => eprintln!("Error: {e}"),
+                    Err(e) => errln!("Error: {e}"),
                 }
             }
         }
@@ -252,7 +253,7 @@ pub(super) fn handle_repl_command(line: &str, client: &mut ReplClient) -> Comman
             };
             sync_tests_then_run(client, &expr);
         }
-        CommandAction::ShowCodegenUsage => eprintln!("Usage: :show-codegen <expression>"),
+        CommandAction::ShowCodegenUsage => errln!("Usage: :show-codegen <expression>"),
         CommandAction::ShowCodegen(code) => handle_show_codegen(code, client),
         CommandAction::Interrupt => handle_interrupt(client),
         // `:flush [<scope>]` sends the `flush` operation (BT-5206), the one
@@ -265,7 +266,7 @@ pub(super) fn handle_repl_command(line: &str, client: &mut ReplClient) -> Comman
         CommandAction::FlushArg(selector) => {
             match beamtalk_cli::repl_meta_commands::flush_scope_for(selector) {
                 Some(scope) => flush_and_display(client, scope.as_scope(), false),
-                None => eprintln!("{FLUSH_USAGE}"),
+                None => errln!("{FLUSH_USAGE}"),
             }
         }
         // ADR 0082 Phase 3: REPL alias for `Workspace changes`.
@@ -277,16 +278,16 @@ pub(super) fn handle_repl_command(line: &str, client: &mut ReplClient) -> Comman
         // `:recheck image` (REPL alias for `Workspace recheckImage`, ADR 0105
         // Phase 3); bare `:recheck` shows the usage hint.
         CommandAction::RecheckImage => eval_and_display(client, "Workspace recheckImage"),
-        CommandAction::RecheckUsage => eprintln!("Usage: :recheck image"),
+        CommandAction::RecheckUsage => errln!("Usage: :recheck image"),
         // ADR 0112 Phase 4: `:remove-method <Class> <selector>` sends the
         // `remove-method` op (BT-5802), the names as params.
         CommandAction::RemoveMethodUsage => {
-            eprintln!("Usage: :remove-method <Class> <selector>");
+            errln!("Usage: :remove-method <Class> <selector>");
         }
         CommandAction::RemoveMethodArg(arg) => {
             match beamtalk_cli::repl_meta_commands::remove_method_for(arg) {
                 Some(refactor) => refactor_and_display(client, &refactor),
-                None => eprintln!("Usage: :remove-method <Class> <selector>"),
+                None => errln!("Usage: :remove-method <Class> <selector>"),
             }
         }
         // ADR 0113 Phase 4: `:remove-class <Class>` sends the `remove-class`
@@ -296,7 +297,7 @@ pub(super) fn handle_repl_command(line: &str, client: &mut ReplClient) -> Comman
         // decisions, matching the ADR's Surface table. See
         // `handle_remove_class` for the confirmation prompt.
         CommandAction::RemoveClassUsage => {
-            eprintln!("Usage: :remove-class <Class>");
+            errln!("Usage: :remove-class <Class>");
         }
         CommandAction::RemoveClassArg(arg) => handle_remove_class(arg, client),
         // ADR 0113 Phase 4: REPL alias for the Tier-2 (destructive)
@@ -321,7 +322,7 @@ pub(super) fn handle_repl_command(line: &str, client: &mut ReplClient) -> Comman
         // `remove-class` in the same Tier 2 gate, ADR 0114 "Flush"). See
         // `handle_rename_class`.
         CommandAction::RenameClassUsage => {
-            eprintln!("Usage: :rename-class <Class> <NewName>");
+            errln!("Usage: :rename-class <Class> <NewName>");
         }
         CommandAction::RenameClassArg(arg) => handle_rename_class(arg, client),
         // ADR 0114 Phase 5: `:rename-method <Class> <selector> <newSelector>`
@@ -330,7 +331,7 @@ pub(super) fn handle_repl_command(line: &str, client: &mut ReplClient) -> Comman
         // shape. Instance-side only — see
         // `beamtalk_cli::repl_meta_commands::rename_method_for`.
         CommandAction::RenameMethodUsage => {
-            eprintln!("Usage: :rename-method <Class> <selector> <newSelector>");
+            errln!("Usage: :rename-method <Class> <selector> <newSelector>");
         }
         CommandAction::RenameMethodArg(arg) => handle_rename_method(arg, client),
     }
@@ -345,7 +346,7 @@ pub(super) fn handle_repl_command(line: &str, client: &mut ReplClient) -> Comman
 /// separately-confirmed `:flush-destructive`.
 fn handle_remove_class(arg: &str, client: &mut ReplClient) {
     let Some(refactor) = beamtalk_cli::repl_meta_commands::remove_class_for(arg) else {
-        eprintln!("Usage: :remove-class <Class>");
+        errln!("Usage: :remove-class <Class>");
         return;
     };
     let class = arg.trim();
@@ -354,7 +355,7 @@ fn handle_remove_class(arg: &str, client: &mut ReplClient) {
     )) {
         refactor_and_display(client, &refactor);
     } else {
-        println!("Aborted: {class} was not removed.");
+        outln!("Aborted: {class} was not removed.");
     }
 }
 
@@ -372,7 +373,7 @@ fn handle_flush_destructive(client: &mut ReplClient) {
     ) {
         flush_and_display(client, beamtalk_repl_protocol::FlushScope::All, true);
     } else {
-        println!("Aborted: no files were deleted.");
+        outln!("Aborted: no files were deleted.");
     }
 }
 
@@ -388,10 +389,10 @@ fn handle_flush_destructive_arg(selector: &str, client: &mut ReplClient) {
             )) {
                 flush_and_display(client, scope.as_scope(), true);
             } else {
-                println!("Aborted: no files were deleted.");
+                outln!("Aborted: no files were deleted.");
             }
         }
-        None => eprintln!("{FLUSH_DESTRUCTIVE_USAGE}"),
+        None => errln!("{FLUSH_DESTRUCTIVE_USAGE}"),
     }
 }
 
@@ -404,7 +405,7 @@ fn handle_flush_destructive_arg(selector: &str, client: &mut ReplClient) {
 /// is untouched until a later, separately-confirmed `:flush-destructive`.
 fn handle_rename_class(arg: &str, client: &mut ReplClient) {
     let Some(refactor) = beamtalk_cli::repl_meta_commands::rename_class_for(arg) else {
-        eprintln!("Usage: :rename-class <Class> <NewName>");
+        errln!("Usage: :rename-class <Class> <NewName>");
         return;
     };
     let beamtalk_cli::repl_meta_commands::ReplRefactor::RenameClass { class, new_name } = &refactor
@@ -416,7 +417,7 @@ fn handle_rename_class(arg: &str, client: &mut ReplClient) {
     )) {
         refactor_and_display(client, &refactor);
     } else {
-        println!("Aborted: {class} was not renamed.");
+        outln!("Aborted: {class} was not renamed.");
     }
 }
 
@@ -429,7 +430,7 @@ fn handle_rename_class(arg: &str, client: &mut ReplClient) {
 /// `:flush-destructive`.
 fn handle_rename_method(arg: &str, client: &mut ReplClient) {
     let Some(refactor) = beamtalk_cli::repl_meta_commands::rename_method_for(arg) else {
-        eprintln!("Usage: :rename-method <Class> <selector> <newSelector>");
+        errln!("Usage: :rename-method <Class> <selector> <newSelector>");
         return;
     };
     let beamtalk_cli::repl_meta_commands::ReplRefactor::RenameMethod {
@@ -445,7 +446,7 @@ fn handle_rename_method(arg: &str, client: &mut ReplClient) {
     )) {
         refactor_and_display(client, &refactor);
     } else {
-        println!("Aborted: {class}>>#{selector} was not renamed.");
+        outln!("Aborted: {class}>>#{selector} was not renamed.");
     }
 }
 
@@ -462,7 +463,7 @@ fn handle_rename_method(arg: &str, client: &mut ReplClient) {
 /// lines the same way the REPL's own prompt splits it (BT-5764).
 fn confirm_destructive_action(message: &str) -> bool {
     let (explanation, question) = confirmation_prompt(message);
-    println!("{explanation}");
+    outln!("{explanation}");
     is_affirmative(super::input::read_answer(question))
 }
 
@@ -531,18 +532,18 @@ fn handle_help_topic(args: &str, client: &mut ReplClient) {
         Ok(response) => {
             if response.is_error() {
                 if let Some(msg) = response.error_message() {
-                    eprintln!("{msg}");
+                    errln!("{msg}");
                 }
             } else {
                 // The text is the Transcript output (an unstreamed reply carries
                 // it in `output`; a streamed one already printed it and cleared
                 // the field). The value is the trailing `nil`: never print it.
                 if let Some(text) = response.output.as_deref().filter(|t| !t.is_empty()) {
-                    println!("{text}");
+                    outln!("{text}");
                 }
             }
         }
-        Err(e) => eprintln!("Error: {e}"),
+        Err(e) => errln!("Error: {e}"),
     }
     // The help text is pushed through the Transcript and ends where the doc
     // ends, usually without a line break. Finish the line, or the prompt is
@@ -560,13 +561,13 @@ fn handle_erlang_help(module: &str, function: Option<&str>, client: &mut ReplCli
         Ok(response) => {
             if response.is_error() {
                 if let Some(msg) = response.error_message() {
-                    eprintln!("{msg}");
+                    errln!("{msg}");
                 }
             } else if let Some(docs) = &response.docs {
-                println!("{docs}");
+                outln!("{docs}");
             }
         }
-        Err(e) => eprintln!("Error: {e}"),
+        Err(e) => errln!("Error: {e}"),
     }
 }
 
@@ -583,12 +584,12 @@ fn handle_raw_mfa(arg: &str, client: &mut ReplClient) {
         "on" => true,
         "off" => false,
         _ => {
-            eprintln!("Usage: :raw-mfa [on|off]");
+            errln!("Usage: :raw-mfa [on|off]");
             return;
         }
     };
     client.set_raw_mfa(on);
-    println!(
+    outln!(
         "Raw frames {} for this session.",
         if on { "on" } else { "off" }
     );
@@ -602,14 +603,14 @@ const JOIN_USAGE: &str = "Usage: :join <session-id>  (ids: `beamtalk workspace s
 /// id is reported and this shell keeps its own session.
 fn handle_join(id: &str, client: &mut ReplClient) {
     if id.is_empty() || id.contains(char::is_whitespace) {
-        eprintln!("{JOIN_USAGE}");
+        errln!("{JOIN_USAGE}");
         return;
     }
     match client.join_session(id) {
-        Ok(()) => println!(
+        Ok(()) => outln!(
             "Joined session {id}. Its bindings and eval queue are shared with its other shells."
         ),
-        Err(e) => eprintln!("Error: {e}"),
+        Err(e) => errln!("Error: {e}"),
     }
 }
 
@@ -621,11 +622,11 @@ fn handle_clear(client: &mut ReplClient) {
     match client.clear_bindings() {
         Ok(response) if response.is_error() => {
             if let Some(msg) = response.error_message() {
-                eprintln!("{}", display::format_error(msg));
+                errln!("{}", display::format_error(msg));
             }
         }
-        Ok(_) => println!("Bindings cleared."),
-        Err(e) => eprintln!("Error: {e}"),
+        Ok(_) => outln!("Bindings cleared."),
+        Err(e) => errln!("Error: {e}"),
     }
 }
 
@@ -640,24 +641,24 @@ fn handle_bindings(client: &mut ReplClient) {
         Ok(response) => {
             if response.is_error() {
                 if let Some(msg) = response.error_message() {
-                    eprintln!("{}", display::format_error(msg));
+                    errln!("{}", display::format_error(msg));
                 }
                 return;
             }
             match response.value {
                 Some(serde_json::Value::Array(names)) if names.is_empty() => {
-                    println!("No bindings.");
+                    outln!("No bindings.");
                 }
                 Some(serde_json::Value::Array(names)) => {
                     for name in names {
-                        println!("  {}", format_value(&name));
+                        outln!("  {}", format_value(&name));
                     }
                 }
-                Some(other) => println!("{}", format_value(&other)),
-                None => println!("No bindings."),
+                Some(other) => outln!("{}", format_value(&other)),
+                None => outln!("No bindings."),
             }
         }
-        Err(e) => eprintln!("Error: {e}"),
+        Err(e) => errln!("Error: {e}"),
     }
 }
 
@@ -676,21 +677,21 @@ fn handle_sync(client: &mut ReplClient) {
                 if response.errors.is_empty()
                     && let Some(msg) = response.error_message()
                 {
-                    eprintln!("{}", display::format_error(msg));
+                    errln!("{}", display::format_error(msg));
                 }
             } else {
                 // Display summary and classes only on success
                 if let Some(ref summary) = response.summary {
-                    println!("{summary}");
+                    outln!("{summary}");
                 }
                 if let Some(ref classes) = response.classes
                     && !classes.is_empty()
                 {
-                    println!("Classes: {}", classes.join(", "));
+                    outln!("Classes: {}", classes.join(", "));
                 }
             }
         }
-        Err(e) => eprintln!("Error: {e}"),
+        Err(e) => errln!("Error: {e}"),
     }
 }
 
@@ -711,7 +712,7 @@ fn display_sync_diagnostics(response: &ReplResponse) {
 
     for err in &response.errors {
         if let Some(rendered) = format_file_diagnostic(err, mode) {
-            eprintln!("{rendered}");
+            errln!("{rendered}");
 
             let path = err
                 .get("path")
@@ -730,11 +731,11 @@ fn display_sync_diagnostics(response: &ReplResponse) {
             failed_paths.len(),
             failed_paths.join(", ")
         );
-        eprintln!("{}", color::paint(color::RED, &summary));
+        errln!("{}", color::paint(color::RED, &summary));
     }
 
     for w in response.warning_entries() {
-        eprintln!("{}", format_warning_entry(&w, mode, WarningStyle::Prefixed));
+        errln!("{}", format_warning_entry(&w, mode, WarningStyle::Prefixed));
     }
 }
 
@@ -751,10 +752,10 @@ fn sync_tests_then_run(client: &mut ReplClient, test_expr: &str) {
                 && response.errors.is_empty()
                 && let Some(msg) = response.error_message()
             {
-                eprintln!("{}", display::format_error(msg));
+                errln!("{}", display::format_error(msg));
             }
         }
-        Err(e) => eprintln!(
+        Err(e) => errln!(
             "{}",
             color::paint(color::YELLOW, &format!("Sync warning: {e}"))
         ),
@@ -768,24 +769,24 @@ fn sync_tests_then_run(client: &mut ReplClient, test_expr: &str) {
 /// `handle_help_topic`'s doc comment for why extraction moved out of here).
 fn handle_show_codegen(code: &str, client: &mut ReplClient) {
     if code.is_empty() {
-        eprintln!("Usage: :show-codegen <expression>");
+        errln!("Usage: :show-codegen <expression>");
         return;
     }
     match client.show_codegen(code) {
         Ok(response) => {
             if response.is_error() {
                 if let Some(msg) = response.error_message() {
-                    eprintln!("{}", display::format_error(msg));
+                    errln!("{}", display::format_error(msg));
                 }
             } else if let Some(ref core) = response.core_erlang {
                 display::display_codegen(core);
             }
             if !response.is_error() && response.core_erlang.is_none() && response.warnings.is_none()
             {
-                println!("No code generated.");
+                outln!("No code generated.");
             }
             for w in response.warning_entries() {
-                eprintln!(
+                errln!(
                     "{}",
                     beamtalk_repl_protocol::format::format_warning_entry(
                         &w,
@@ -795,7 +796,7 @@ fn handle_show_codegen(code: &str, client: &mut ReplClient) {
                 );
             }
         }
-        Err(e) => eprintln!("Error: {e}"),
+        Err(e) => errln!("Error: {e}"),
     }
 }
 
@@ -807,12 +808,12 @@ fn handle_show_codegen(code: &str, client: &mut ReplClient) {
 /// interrupt that fires during `eval_interruptible`.
 fn handle_interrupt(client: &mut ReplClient) {
     match client.interrupt() {
-        Ok(true) => println!("Interrupt sent for your last evaluation."),
-        Ok(false) => println!(
+        Ok(true) => outln!("Interrupt sent for your last evaluation."),
+        Ok(false) => outln!(
             "Nothing of yours to interrupt. `:interrupt` never cancels another shell's \
              evaluation; Ctrl-C in the shell that is running it does."
         ),
-        Err(e) => eprintln!("Error: {e}"),
+        Err(e) => errln!("Error: {e}"),
     }
 }
 

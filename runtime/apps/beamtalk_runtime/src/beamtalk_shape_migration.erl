@@ -300,8 +300,8 @@ invoke_hook(Class, Selector, Fields) ->
     case beamtalk_class_registry:ensure_class(Class) of
         undefined ->
             {error, {class_not_registered, Class}};
-        ClassPid ->
-            ClassObj = beamtalk_class_registry:class_object_from_pid(ClassPid),
+        _ClassPid ->
+            ClassObj = beamtalk_class_object:new(Class),
             beamtalk_object_class:local_call(ClassObj, Selector, [Fields])
     end.
 

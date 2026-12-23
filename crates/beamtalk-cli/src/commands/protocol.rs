@@ -9,6 +9,7 @@
 //! BEAM node using JSON messages over WebSocket (ADR 0020). This module
 //! provides the shared transport layer with cookie-based authentication.
 
+use beamtalk_process::errln;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -371,12 +372,12 @@ impl ProtocolClient {
             let mut bol = self.transcript_bol.get();
             let formatted = format_transcript_chunk(text, &mut bol);
             self.transcript_bol.set(bol);
-            let mut out = std::io::stdout().lock();
+            let mut out = beamtalk_process::console::Stdout;
             if let Err(err) = out
                 .write_all(formatted.as_bytes())
                 .and_then(|()| out.flush())
             {
-                eprintln!("warning: failed to write transcript output: {err}");
+                errln!("warning: failed to write transcript output: {err}");
             }
         }
         if print
@@ -390,9 +391,9 @@ impl ProtocolClient {
                     .and_then(|d| d.get("connections"))
                     .and_then(serde_json::Value::as_u64),
             );
-            let mut out = std::io::stdout().lock();
+            let mut out = beamtalk_process::console::Stdout;
             if let Err(err) = writeln!(out, "{notice}").and_then(|()| out.flush()) {
-                eprintln!("warning: failed to write peer-left notice: {err}");
+                errln!("warning: failed to write peer-left notice: {err}");
             }
             self.transcript_bol.set(true);
         }
@@ -403,9 +404,9 @@ impl ProtocolClient {
             && let Some(notice) = format_reload_check_notice(data)
         {
             use std::io::Write;
-            let mut out = std::io::stdout().lock();
+            let mut out = beamtalk_process::console::Stdout;
             if let Err(err) = writeln!(out, "{notice}").and_then(|()| out.flush()) {
-                eprintln!("warning: failed to write reload check notice: {err}");
+                errln!("warning: failed to write reload check notice: {err}");
             }
             // A fresh notice always starts at its own line start; the
             // next transcript chunk (if any) should get the gutter
@@ -424,7 +425,7 @@ impl ProtocolClient {
     pub fn end_transcript_line(&self) {
         use std::io::Write;
         if !self.transcript_bol.get() && self.print_transcript.get() {
-            let mut out = std::io::stdout().lock();
+            let mut out = beamtalk_process::console::Stdout;
             let _ = writeln!(out).and_then(|()| out.flush());
             self.transcript_bol.set(true);
         }

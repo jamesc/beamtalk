@@ -5,6 +5,7 @@
 //!
 //! **DDD Context:** REPL — Client Communication
 
+use beamtalk_process::{errln, out};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -292,7 +293,7 @@ impl ReplClient {
                 if frame.get("status").is_none() {
                     // Streaming output chunk
                     if let Some(chunk) = frame.get("out").and_then(|o| o.as_str()) {
-                        print!("{chunk}");
+                        out!("{chunk}");
                         let _ = std::io::Write::flush(&mut std::io::stdout());
                         streamed = true;
                     }
@@ -354,14 +355,14 @@ impl ReplClient {
             Ok(Some(line)) => RequestBuilder::stdin(&req_id, &format!("{line}\n")),
             Ok(None) => RequestBuilder::stdin(&req_id, "eof"),
             Err(e) => {
-                eprintln!("Error reading stdin: {e}");
+                errln!("Error reading stdin: {e}");
                 RequestBuilder::stdin(&req_id, "eof")
             }
         };
         // BT-5780: an answer over the frame limit would be refused unsent and
         // leave the server's `get_line` waiting forever; answer `eof` instead.
         if let Err(e) = frame_limit::check_request_size(&request.to_string()) {
-            eprintln!("{e}");
+            errln!("{e}");
             request = RequestBuilder::stdin(&req_id, "eof");
         }
         inner.send_only(&request)?;

@@ -80,21 +80,19 @@ in_caller_test_() ->
             with_class('Bt4300Stateless', none, fun(Pid) ->
                 ?assertEqual(self(), send(Pid, testSelf, [])),
                 ?assertEqual({with_arg, 7}, send(Pid, 'testWith:', [7])),
-                %% Memoised under the class object's pid, with the defining
+                %% Memoised under the class's name, with the defining
                 %% class's tag: the key of its derived flag (BT-5267).
                 ?assertMatch(
                     {owner, 'Bt4300Stateless', _, ?HELPER, 'Bt4300Stateless', ?HELPER,
                         class_testSelf, 'Bt4300Stateless class'},
-                    beamtalk_class_derived_cache:fetch(
-                        {Pid, testSelf}, fun() -> {nocache, miss} end
-                    )
+                    memo_entry(Pid, testSelf)
                 )
             end)
         end},
         {"the method receives the real class reference as ClassSelf", fun() ->
             with_class('Bt4300ClassSelf', none, fun(Pid) ->
                 ?assertEqual(
-                    {?BT_CLASS_OBJECT_TAG, 'Bt4300ClassSelf', Pid},
+                    {?BT_CLASS_OBJECT_TAG, 'Bt4300ClassSelf'},
                     send(Pid, testClassSelf, [])
                 )
             end)
@@ -124,7 +122,7 @@ in_caller_test_() ->
                     ?assertEqual(self(), send(Leaf, testSelf, [])),
                     %% `self` is the receiving subclass.
                     ?assertMatch(
-                        {?BT_CLASS_OBJECT_TAG, 'Bt4300Leaf', Leaf},
+                        {?BT_CLASS_OBJECT_TAG, 'Bt4300Leaf'},
                         send(Leaf, testClassSelf, [])
                     )
                 after
@@ -140,9 +138,7 @@ in_caller_test_() ->
                 ?assertMatch({error, _}, outcome_with(Pid, 'run:', [Fun])),
                 ?assertEqual(
                     decline,
-                    beamtalk_class_derived_cache:fetch(
-                        {Pid, 'run:'}, fun() -> {nocache, miss} end
-                    )
+                    memo_entry(Pid, 'run:')
                 )
             end)
         end},
@@ -156,9 +152,7 @@ in_caller_test_() ->
                 ?assertBtError(does_not_understand, send(Pid, 'hasField:', [count])),
                 ?assertEqual(
                     {class_chain, 'Bt4300Reflect'},
-                    beamtalk_class_derived_cache:fetch(
-                        {Pid, 'hasField:'}, fun() -> {nocache, miss} end
-                    )
+                    memo_entry(Pid, 'hasField:')
                 )
             end)
         end},
@@ -217,7 +211,7 @@ runtime_fun_test_() ->
                     ),
                     %% `self` is the class's real reference.
                     ?assertMatch(
-                        {{?BT_CLASS_OBJECT_TAG, 'Bt5161Builder', Pid}, 3},
+                        {{?BT_CLASS_OBJECT_TAG, 'Bt5161Builder'}, 3},
                         send(Pid, 'echo:', [3])
                     ),
                     %% A constructor's fun runs in the class's constructor owner.
@@ -256,7 +250,7 @@ runtime_fun_test_() ->
             %% The fun runs in the caller, which has none of the class
             %% process's dictionary: the class's own defaults come from its
             %% metadata row. `Make` is what codegen emits for `self new`.
-            Make = fun({?BT_CLASS_OBJECT_TAG, ClassName, _Pid}) ->
+            Make = fun({?BT_CLASS_OBJECT_TAG, ClassName}) ->
                 Module = beamtalk_class_instantiation:resolve_module_or_raise(ClassName, 'new'),
                 {self(), beamtalk_class_instantiation:class_self_new(ClassName, Module, [])}
             end,
@@ -289,7 +283,7 @@ runtime_fun_test_() ->
             %% Inherited module-less defaults come from the ancestor's row
             %% too: suspending the ancestor neither stalls the send nor drops
             %% its defaults.
-            Make = fun({?BT_CLASS_OBJECT_TAG, ClassName, _Pid}) ->
+            Make = fun({?BT_CLASS_OBJECT_TAG, ClassName}) ->
                 Module = beamtalk_class_instantiation:resolve_module_or_raise(ClassName, 'new'),
                 beamtalk_class_instantiation:class_self_new(ClassName, Module, [])
             end,
@@ -416,9 +410,9 @@ runtime_fun_test_() ->
                     )
                 end,
                 %% Unshadowed: the static key binds the compiled function.
-                ?assertMatch({?BT_CLASS_OBJECT_TAG, _, Pid}, Target()),
+                ?assertMatch({?BT_CLASS_OBJECT_TAG, _}, Target()),
                 ?assertMatch(
-                    {?BT_CLASS_OBJECT_TAG, _, _},
+                    {?BT_CLASS_OBJECT_TAG, _},
                     beamtalk_class_shadow_flags:static_call_key_value(Key)
                 ),
                 ok = beamtalk_test_class_row:install_class_fun(
@@ -438,7 +432,7 @@ runtime_fun_test_() ->
                 %% Removing the fun brings the compiled method back.
                 removed = beamtalk_object_class:remove_class_method(Pid, testSelf),
                 ?assertEqual(self(), send(Pid, testSelf, [])),
-                ?assertMatch({?BT_CLASS_OBJECT_TAG, _, Pid}, Target())
+                ?assertMatch({?BT_CLASS_OBJECT_TAG, _}, Target())
             end)
         end},
         {"a fun installed while a caller loops is seen once installed, in the caller", fun() ->
@@ -837,7 +831,7 @@ class_in_variable_test_() ->
                     ?assertEqual({from_fun, self()}, send(Leaf, testSelf, [])),
                     %% `BtRoot class removeSelector: #testSelf`.
                     Metaclass = beamtalk_class_object:new_meta(
-                        beamtalk_object_class_read:class_name_safe(RootPid), RootPid
+                        beamtalk_object_class_read:class_name_safe(RootPid)
                     ),
                     _ = beamtalk_class_refactor:classRemoveSelector(Metaclass, testSelf),
                     %% The compiled method is back, on the derived-flag route.
@@ -940,11 +934,12 @@ load_versioned_module(Module, Version) ->
 %% The memo entry for a selector, without computing one: the owner (its
 %% defining class's tag dropped), `decline` or `miss`.
 memo(Pid, Selector) ->
-    case
-        beamtalk_class_derived_cache:fetch(
-            {Pid, Selector}, fun() -> {nocache, miss} end
-        )
-    of
+    case memo_entry(Pid, Selector) of
         {owner, C, T, M, DC, DM, F, _DefiningTag} -> {owner, C, T, M, DC, DM, F};
         Other -> Other
     end.
+
+%% The memo is keyed by the name of the class, here the one at `Pid`.
+memo_entry(Pid, Selector) ->
+    {ok, ClassName} = beamtalk_class_registry:class_name_for_pid(Pid),
+    beamtalk_class_derived_cache:fetch([ClassName | Selector], fun() -> {nocache, miss} end).

@@ -123,7 +123,7 @@ ancestor_removed() ->
     clear(),
     ok = define(?PARENT, none, [alpha]),
     ok = define(?NAME, ?PARENT, [beta]),
-    Obj = beamtalk_class_object:new(?NAME, beamtalk_class_registry:whereis_class(?NAME)),
+    Obj = beamtalk_class_object:new(?NAME),
     ?assertEqual([alpha, beta], lists:usort(beamtalk_behaviour_intrinsics:classMethods(Obj))),
     remove(?PARENT),
     ?assertEqual([beta], lists:usort(beamtalk_behaviour_intrinsics:classMethods(Obj))),
@@ -134,7 +134,7 @@ ancestor_removed() ->
 %% read answers the row, not `[]` / `false`.
 unregistered_alive() ->
     Obj = fresh([alpha, beta]),
-    Pid = beamtalk_class_object:pid(Obj),
+    Pid = beamtalk_class_registry:whereis_class(?NAME),
     RegName = beamtalk_class_registry:registry_name(?NAME),
     true = erlang:unregister(RegName),
     try
@@ -166,7 +166,7 @@ supers_after_crash() ->
     clear(),
     ok = define(?PARENT, none, [alpha]),
     ok = define(?NAME, ?PARENT, [beta]),
-    Obj = beamtalk_class_object:new(?NAME, beamtalk_class_registry:whereis_class(?NAME)),
+    Obj = beamtalk_class_object:new(?NAME),
     Meta = beamtalk_class_object:to_meta(Obj),
     Names = fun(L) -> [beamtalk_class_object:name(O) || O <- L] end,
     ?assertMatch([?PARENT | _], Names(beamtalk_behaviour_intrinsics:classAllSuperclasses(Obj))),
@@ -186,8 +186,8 @@ subs_after_crash() ->
     clear(),
     ok = define(?PARENT, none, [alpha]),
     ok = define(?NAME, ?PARENT, [beta]),
-    Parent = beamtalk_class_object:new(?PARENT, beamtalk_class_registry:whereis_class(?PARENT)),
-    Child = beamtalk_class_object:new(?NAME, beamtalk_class_registry:whereis_class(?NAME)),
+    Parent = beamtalk_class_object:new(?PARENT),
+    Child = beamtalk_class_object:new(?NAME),
     Names = fun(L) -> [beamtalk_class_object:name(O) || O <- L] end,
     ?assertEqual([?NAME], Names(beamtalk_behaviour_intrinsics:classAllSubclasses(Parent))),
     crash_until_gone(Child),
@@ -278,7 +278,7 @@ name_and_superclass() ->
     clear(),
     ok = define(?PARENT, none, [alpha]),
     ok = define(?NAME, ?PARENT, [beta]),
-    Obj = beamtalk_class_object:new(?NAME, beamtalk_class_registry:whereis_class(?NAME)),
+    Obj = beamtalk_class_object:new(?NAME),
     Meta = beamtalk_class_object:to_meta(Obj),
     ?assertEqual(?NAME, beamtalk_behaviour_intrinsics:className(Obj)),
     ?assertEqual(
@@ -467,12 +467,12 @@ define(Name, Super, Sels) ->
 fresh(Sels) ->
     clear(),
     ok = define(Sels),
-    beamtalk_class_object:new(?NAME, beamtalk_class_registry:whereis_class(?NAME)).
+    beamtalk_class_object:new(?NAME).
 
 %% Kill the class process, then wait until the monitor has removed the class and the
 %% dead pid is out of the reverse index: the state that exited `noproc`.
 crash_until_gone(Obj) ->
-    Pid = beamtalk_class_object:pid(Obj),
+    Pid = beamtalk_class_registry:whereis_class(beamtalk_class_object:name(Obj)),
     ok = beamtalk_test_proc:kill_and_wait(Pid),
     beamtalk_test_wait:until(fun() ->
         beamtalk_class_registry:whereis_class(?NAME) =:= undefined andalso

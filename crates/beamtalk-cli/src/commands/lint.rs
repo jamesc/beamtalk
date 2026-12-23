@@ -32,6 +32,7 @@ use beamtalk_core::source_analysis::{lex_with_eof, parse};
 #[cfg(test)]
 use beamtalk_package::lint_pipeline::analyse_file;
 use beamtalk_package::lint_pipeline::{self, DependencyMetadata, LintGate};
+use beamtalk_process::{errln, outln};
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::Result;
 use tracing::warn;
@@ -146,15 +147,15 @@ pub fn run_lint(
     match format {
         OutputFormat::Text => {
             if !summary.is_empty() {
-                eprintln!();
-                eprintln!("{summary}");
+                errln!();
+                errln!("{summary}");
             }
         }
         OutputFormat::Json => {
             // Per-diagnostic JSON lines were already streamed above.
             // Emit the summary as a final JSON object.
             let summary_json = diagnostic_summary_to_json(&summary);
-            println!("{summary_json}");
+            outln!("{summary_json}");
         }
     }
 
@@ -223,10 +224,10 @@ fn print_diagnostic(
     match format {
         OutputFormat::Text => {
             let compile_diag = CompileDiagnostic::from_core_diagnostic(diag, file, source);
-            eprintln!("{:?}", miette::Report::new(compile_diag));
+            errln!("{:?}", miette::Report::new(compile_diag));
         }
         OutputFormat::Json => {
-            println!("{}", crate::diagnostic::diagnostic_to_json(file, diag));
+            outln!("{}", crate::diagnostic::diagnostic_to_json(file, diag));
         }
     }
 }
@@ -241,14 +242,17 @@ fn lint_erl_files(erl_files: &[Utf8PathBuf], format: OutputFormat) -> Result<usi
         for diag in &diags {
             match format {
                 OutputFormat::Text => {
-                    eprintln!(
+                    errln!(
                         "  × {}:{}:{}: {}",
-                        diag.file, diag.line, diag.column, diag.message,
+                        diag.file,
+                        diag.line,
+                        diag.column,
+                        diag.message,
                     );
                     if let Some(hint) = &diag.hint {
-                        eprintln!("  help: {hint}");
+                        errln!("  help: {hint}");
                     }
-                    eprintln!();
+                    errln!();
                 }
                 OutputFormat::Json => {
                     let json = serde_json::json!({
@@ -259,7 +263,7 @@ fn lint_erl_files(erl_files: &[Utf8PathBuf], format: OutputFormat) -> Result<usi
                         "column": diag.column,
                         "hint": diag.hint,
                     });
-                    println!("{json}");
+                    outln!("{json}");
                 }
             }
         }

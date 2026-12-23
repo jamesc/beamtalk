@@ -77,9 +77,11 @@ source text) are handled via the `on_activate` callback in activation options.
 %% - `log_domain`: Logger domain for `activate_module/2` log messages.
 %%   Infrastructure helpers (`load_app_from_ebin`, `find_bt_modules_in_dir`)
 %%   always log under `[beamtalk, runtime]`.  Defaults to `[beamtalk, runtime]`.
+%% - `dependency_order`: for `activate_dependencies/2`, see there.
 -type opts() :: #{
     on_activate => fun(({module(), string() | undefined}) -> ok),
-    log_domain => [atom()]
+    log_domain => [atom()],
+    dependency_order => [file:filename()]
 }.
 
 -export_type([opts/0]).
@@ -142,6 +144,10 @@ activate_dependencies(ProjectPath) ->
 -doc """
 Activate all dependency packages with custom activation options.
 
+The packages are the directories under `_build/deps`. Those named in the option
+`dependency_order` come first, in that order (BT-6925): a dependency after the ones it
+depends on. The others follow by name.
+
 Returns a (possibly empty) list of `{Name, Reason}` error pairs, where
 `Name` may be a module atom (activation failure) or an application name
 (`.app` load failure).
@@ -162,7 +168,7 @@ activate_dependencies(ProjectPath, Opts) ->
                                 {ok, Errors} = activate_ebin(EbinDir, Opts),
                                 Errors
                             end,
-                            lists:sort(DepNames)
+                            in_order(maps:get(dependency_order, Opts, []), DepNames)
                         );
                     {error, _} ->
                         []
@@ -203,6 +209,11 @@ activate_dependencies(ProjectPath, Opts) ->
             end
     end,
     DepErrors.
+
+-spec in_order([file:filename()], [file:filename()]) -> [file:filename()].
+in_order(Order, Names) ->
+    First = [Name || Name <- Order, lists:member(Name, Names)],
+    First ++ (lists:sort(Names) -- First).
 
 -doc """
 Activate an explicit list of (loadable) Beamtalk class modules, in dependency

@@ -50,8 +50,21 @@ Protocol:
 -spec main() -> no_return().
 main() ->
     ok = io:setopts([binary, {encoding, utf8}]),
-    compile_loop(),
-    halt(0).
+    %% The loop runs in a process of its own, watched from here. Once the node has
+    %% booted, `init' ignores the death of the process that runs `-s', so a crash
+    %% (also of a linked compile worker) would leave an idle node that keeps stdout
+    %% open, and the CLI would wait for its result for ever.
+    {Loop, Ref} = spawn_monitor(fun compile_loop/0),
+    receive
+        {'DOWN', Ref, process, Loop, normal} ->
+            halt(0);
+        {'DOWN', Ref, process, Loop, Reason} ->
+            io:put_chars(
+                standard_error,
+                io_lib:format("Error: the build worker crashed: ~tp~n", [Reason])
+            ),
+            halt(1)
+    end.
 
 compile_loop() ->
     case io:get_line("") of
@@ -129,7 +142,7 @@ handle_read_specs(BeamFiles) ->
                 ({_BeamFile, {ModName, {error, Reason}}}) ->
                     io:put_chars(
                         standard_error,
-                        io_lib:format("Warning: ~s: ~tp~n", [ModName, Reason])
+                        io_lib:format("Warning: ~ts: ~tp~n", [ModName, Reason])
                     )
             end,
             Results
@@ -251,7 +264,7 @@ compile_core_file(CoreFile, OutDir, ExtraOpts) ->
                             io:put_chars(
                                 standard_error,
                                 io_lib:format(
-                                    "Error writing ~s: ~p~n",
+                                    "Error writing ~ts: ~p~n",
                                     [BeamFile, WriteReason]
                                 )
                             ),
@@ -261,7 +274,7 @@ compile_core_file(CoreFile, OutDir, ExtraOpts) ->
                     io:put_chars(
                         standard_error,
                         io_lib:format(
-                            "Error compiling ~s: ~ts~n",
+                            "Error compiling ~ts: ~ts~n",
                             [CoreFile, describe_compile_error(Reason)]
                         )
                     ),
@@ -271,7 +284,7 @@ compile_core_file(CoreFile, OutDir, ExtraOpts) ->
             io:put_chars(
                 standard_error,
                 io_lib:format(
-                    "Error reading ~s: ~p~n",
+                    "Error reading ~ts: ~p~n",
                     [CoreFile, ReadReason]
                 )
             ),

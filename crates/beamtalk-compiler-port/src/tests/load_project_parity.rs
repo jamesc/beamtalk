@@ -1283,3 +1283,82 @@ fn compile_file_in_a_load_batch_reports_the_clash_once_per_file() {
         "{response:?}"
     );
 }
+
+/// One command: its name, its handler, how to read its warnings, and the request.
+type NamedRequest = (
+    &'static str,
+    fn(&Map) -> Term,
+    fn(&Term) -> Vec<String>,
+    Map,
+);
+
+/// BT-6925: the Erlang modules of the project that the workspace runs
+/// (`project_root`) are known to every request: at the prompt, which belongs to no
+/// file, and in a file of another package, such as a dependency's.
+#[test]
+fn every_request_knows_the_erlang_modules_of_the_workspace_project() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = dir.path().join("app");
+    let ebin = app.join("_build/dev/native/ebin");
+    fs::create_dir_all(&ebin).expect("ebin");
+    fs::write(ebin.join("bt6925_native.beam"), "").expect("dependency's native module");
+    let (_library, library_file, _) = write_class_clash_project();
+
+    let source = "Object subclass: Caller\n  class run => (Erlang bt6925_native) run\n";
+    let method = Map::from([
+        (atom("command"), atom("compile_method")),
+        (atom("class_source"), binary(source)),
+        (
+            atom("method_source"),
+            binary("run => (Erlang bt6925_native) run"),
+        ),
+        (atom("is_class_method"), atom("true")),
+    ]);
+    let editor_messages = |response: &Term| {
+        let entries = editor_diagnostics(response);
+        entries.into_iter().map(|(_, message)| message).collect()
+    };
+    let warns = |handle: fn(&Map) -> Term,
+                 messages: fn(&Term) -> Vec<String>,
+                 mut request: Map,
+                 project_root: bool| {
+        if project_root {
+            request
+                .map
+                .insert(atom("project_root"), binary(app.to_string_lossy().as_ref()));
+        }
+        messages(&handle(&request))
+            .iter()
+            .any(|message| message.contains("Unknown Erlang module"))
+    };
+    let requests: [NamedRequest; 4] = [
+        (
+            "expression",
+            handle_compile_expression,
+            response_warning_messages,
+            compile_expression_request("(Erlang bt6925_native) run"),
+        ),
+        (
+            "file",
+            handle_compile,
+            response_warning_messages,
+            load_like_compile_request(source, &library_file),
+        ),
+        (
+            "method",
+            handle_compile_method,
+            response_warning_messages,
+            method,
+        ),
+        (
+            "editor",
+            handle_diagnostics,
+            editor_messages,
+            editor_diagnostics_request(source, None),
+        ),
+    ];
+    for (what, handle, messages, request) in requests {
+        assert!(warns(handle, messages, request.clone(), false), "{what}");
+        assert!(!warns(handle, messages, request, true), "{what}");
+    }
+}

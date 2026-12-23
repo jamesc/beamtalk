@@ -130,6 +130,8 @@ A target stays on until `Logger disableDebug:` or `Logger disableAllDebug`, even
 
 **`beamtalk run` exit codes (Unix):** 0 on clean exit, SIGINT (Ctrl+C) or SIGTERM (the node shuts down cleanly). 1 when the program raises an uncaught error or the class or selector does not exist. `128 + signal` when the BEAM process is killed by a signal it does not handle (e.g. 137 for SIGKILL, 139 for SIGSEGV). Windows always exits 1 on abnormal termination.
 
+**A closed stdout or stderr** (`beamtalk run … 2>&1 | head -1`) does not change how a `beamtalk` command exits: the text nobody can read is dropped, and the command finishes with the status it would have had with a reader, so `run` still runs the program and `test` still reports its verdict in the exit code. A command that writes until it is interrupted (`beamtalk transcript`, `beamtalk workspace logs --follow`) exits 0 when its reader goes away. A program's own `Console` writes to a closed stream are dropped too. Any other failure to write stdout (a full disk) is reported on stderr, and a command that would have succeeded exits 1.
+
 ## Build System
 
 `beamtalk build` compiles a project (or a single `.bt` file) to BEAM bytecode. The build pipeline is incremental — unchanged files are skipped, and the compiler caches class metadata across builds.
@@ -452,7 +454,7 @@ The release name must not contain `@` (it forms part of the `-sname` flag).
 | Directory | Contents |
 |-----------|----------|
 | `lib/<app>-<vsn>/ebin/` | Compiled `.beam` files for each app in the closure |
-| `lib/<app>-<vsn>/priv/` | An app's `priv/` directory, when it has one, copied from beside its source `ebin/` (dependency `priv/` is staged to `_build/deps/<name>/priv` at build time, by the same rule for links), so `code:priv_dir/1` resolves |
+| `lib/<app>-<vsn>/priv/` | An app's `priv/` directory, when it has one, copied from beside its source `ebin/` (dependency `priv/` is staged to `_build/deps/<name>/priv` at build time, by the same rule for links, and again when a file in it changed), so `code:priv_dir/1` resolves |
 | `erts-<vsn>/` | Bundled Erlang runtime (when `include-erts = true`) |
 | `releases/<vsn>/` | `.rel`, `start.boot`, `sys.config`, `vm.args` |
 | `releases/<vsn>/beamtalk-provenance.json` | OTP/beamtalk versions, `required_otp` range |

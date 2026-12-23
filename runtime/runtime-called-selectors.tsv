@@ -4,7 +4,7 @@
 # selector<TAB>file with the call site<TAB>text that must appear in that file
 initialize	runtime/apps/beamtalk_runtime/src/beamtalk_supervisor_init_gate.erl	send(SupTuple, initialize, [])
 terminate:	runtime/apps/beamtalk_runtime/src/beamtalk_supervisor.erl	SupClass, 'terminate:', Matches
-doesNotUnderstand:args:	runtime/apps/beamtalk_runtime/src/beamtalk_class_dispatch.erl	class_send(ClassPid, 'doesNotUnderstand:args:'
+doesNotUnderstand:args:	runtime/apps/beamtalk_runtime/src/beamtalk_class_dispatch.erl	ClassPid, ClassName, 'doesNotUnderstand:args:', [Selector, Args]
 printString	runtime/apps/beamtalk_runtime/src/beamtalk_dispatch.erl	invoke_resolved(PrintOwner, PrintModule, 'printString', []
 displayString	runtime/apps/beamtalk_runtime/src/beamtalk_tagged_map.erl	beamtalk_primitive:send(Map, 'displayString', [])
 handleInfo:	crates/beamtalk-codegen/src/core_erlang/gen_server/callbacks/messages.rs	self.info_dispatch_doc("handleInfo:", "[Msg]", state_keys)
@@ -17,7 +17,7 @@ restartWindow	runtime/apps/beamtalk_runtime/src/beamtalk_supervisor_init_config.
 childClass	runtime/apps/beamtalk_runtime/src/beamtalk_supervisor.erl	read_config(Self, ClassName, childClass)
 maxChildren	runtime/apps/beamtalk_runtime/src/beamtalk_supervisor.erl	read_config(Self, ClassName, maxChildren)
 childShutdown	runtime/apps/beamtalk_runtime/src/beamtalk_supervisor.erl	read_config(Self, ClassName, childShutdown)
-supervisionSpec	runtime/apps/beamtalk_runtime/src/beamtalk_supervisor_spec.erl	class_send(ChildClassPid, 'supervisionSpec', [])
+supervisionSpec	runtime/apps/beamtalk_runtime/src/beamtalk_supervisor_spec.erl	beamtalk_message_dispatch:send(ClassObj, 'supervisionSpec', [])
 equals:	runtime/apps/beamtalk_runtime/src/beamtalk_equality.erl	beamtalk_primitive:send(X, 'equals:', [Y])
 supervisionPolicy	crates/beamtalk-codegen/src/core_erlang/actor_codegen.rs	":'class_supervisionPolicy'(ClassSelf) in\n"
 secretState	crates/beamtalk-core/src/semantic_analysis/actor_secrets.rs	SECRET_STATE_SELECTOR: &str = "secretState"

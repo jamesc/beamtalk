@@ -37,6 +37,7 @@
 //! not built yet" as anything other than "nothing to warm yet".
 
 use beamtalk_core::ffi_type_specs::extract_type_specs;
+use beamtalk_process::outln;
 use camino::Utf8PathBuf;
 use miette::{Context, IntoDiagnostic, Result};
 
@@ -66,14 +67,14 @@ pub fn run() -> Result<()> {
 
     match extract_type_specs(&local_cache_dir, &[]) {
         Some(registry) => {
-            println!(
+            outln!(
                 "OTP type-spec cache warm: {} modules, {} functions",
                 registry.module_count(),
                 registry.function_count()
             );
         }
         None => {
-            println!(
+            outln!(
                 "OTP type-spec cache not warmed (Beamtalk runtime not built yet, or no OTP .beam files found)"
             );
         }

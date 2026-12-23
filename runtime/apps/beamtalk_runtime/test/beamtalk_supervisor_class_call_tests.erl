@@ -70,8 +70,7 @@ actor_child_start_error_timeout_uses_module_as_class_name_test() ->
 %% maps to `not_found`.
 call_class_method_direct_missing_method_no_superclass_raises_test() ->
     ClassName = 'BtCallTestNoSup',
-    ClassTag = beamtalk_class_registry:class_object_tag(ClassName),
-    ClassSelf = beamtalk_class_object:new(ClassName, self()),
+    ClassSelf = beamtalk_class_object:new(ClassName),
     ?assertError(
         {supervisor_init_method_not_found, bt_nonexistent_fun_bt5099},
         beamtalk_supervisor_class_call:call_class_method_direct(
@@ -95,8 +94,7 @@ call_class_method_direct_ancestor_without_module_raises_test() ->
         ClassName, nonexistent_child_mod_bt5099, [], ParentName, undefined
     ),
     try
-        ClassTag = beamtalk_class_registry:class_object_tag(ClassName),
-        ClassSelf = beamtalk_class_object:new(ClassName, self()),
+        ClassSelf = beamtalk_class_object:new(ClassName),
         ?assertError(
             {supervisor_init_method_not_found, bt_nonexistent_fun_bt5099},
             beamtalk_supervisor_class_call:call_class_method_direct(
@@ -127,8 +125,7 @@ call_class_method_direct_finds_and_calls_ancestor_method_test() ->
     ),
     beamtalk_test_class_row:insert(ParentName, ?MODULE, [], undefined, undefined),
     try
-        ChildTag = beamtalk_class_registry:class_object_tag(ChildName),
-        ClassSelf = beamtalk_class_object:new(ChildName, self()),
+        ClassSelf = beamtalk_class_object:new(ChildName),
         Result = beamtalk_supervisor_class_call:call_class_method_direct(
             ChildName, nonexistent_child_mod2_bt5099, class_ancestor_method_bt5099, ClassSelf, []
         ),
@@ -156,8 +153,7 @@ call_class_method_direct_ancestor_module_lacks_method_continues_test() ->
     ),
     beamtalk_test_class_row:insert(MidName, nonexistent_mid_mod_bt5099, [], undefined, undefined),
     try
-        ChildTag = beamtalk_class_registry:class_object_tag(ChildName),
-        ClassSelf = beamtalk_class_object:new(ChildName, self()),
+        ClassSelf = beamtalk_class_object:new(ChildName),
         ?assertError(
             {supervisor_init_method_not_found, bt_nonexistent_fun_bt5099},
             beamtalk_supervisor_class_call:call_class_method_direct(
@@ -182,8 +178,7 @@ call_class_method_direct_deep_hierarchy_hits_depth_limit_test() ->
     beamtalk_test_class_row:insert(CycleA, nonexistent_cycle_mod_a_bt5099, [], CycleB, undefined),
     beamtalk_test_class_row:insert(CycleB, nonexistent_cycle_mod_b_bt5099, [], CycleA, undefined),
     try
-        ATag = beamtalk_class_registry:class_object_tag(CycleA),
-        ClassSelf = beamtalk_class_object:new(CycleA, self()),
+        ClassSelf = beamtalk_class_object:new(CycleA),
         ?assertError(
             {supervisor_init_method_not_found, bt_nonexistent_fun_bt5099},
             beamtalk_supervisor_class_call:call_class_method_direct(

@@ -344,6 +344,20 @@ unregister_protocol_removes_matching_module_test() ->
     ?assertNot(beamtalk_protocol_registry:is_protocol('BT3105Proto')),
     ?assertEqual(undefined, beamtalk_protocol_registry:protocol_info('BT3105Proto')).
 
+%% BT-6949: a file that has another protocol now. Not when the name is another module's.
+unregister_one_protocol_of_a_module_test() ->
+    setup(),
+    ok = beamtalk_protocol_registry:register_protocol(#{
+        name => 'BT6964Proto',
+        module => 'bt6964_mod',
+        required_methods => [],
+        type_params => []
+    }),
+    ok = beamtalk_protocol_registry:unregister_protocol('BT6964Proto', 'bt6964_other'),
+    ?assert(beamtalk_protocol_registry:is_protocol('BT6964Proto')),
+    ok = beamtalk_protocol_registry:unregister_protocol('BT6964Proto', 'bt6964_mod'),
+    ?assertNot(beamtalk_protocol_registry:is_protocol('BT6964Proto')).
+
 %% Two protocols share nothing but the table; unregistering one module's
 %% protocol must not disturb a protocol defined by a different module.
 unregister_protocol_leaves_other_modules_protocols_test() ->
@@ -859,7 +873,7 @@ class_objects_resolve_registered_classes_test() ->
     },
     {ok, Pid} = beamtalk_object_class:start('BT3627UserClass', ClassInfo),
     [Obj] = beamtalk_protocol_registry:user_class_objects('BT3627Proto'),
-    ?assertMatch({?BT_CLASS_OBJECT_TAG, 'BT3627UserClass', Pid}, Obj),
+    ?assertMatch({?BT_CLASS_OBJECT_TAG, 'BT3627UserClass'}, Obj),
     %% A users-index entry for a class that is not registered is dropped.
     ok = beamtalk_protocol_registry:register_uses('BT3627Ghost', ['BT3627Proto']),
     ?assertEqual([Obj], beamtalk_protocol_registry:user_class_objects('BT3627Proto')),
@@ -875,12 +889,7 @@ class_objects_resolve_registered_classes_test() ->
     %% Other loaded classes (e.g. stdlib) may also define bt3627Ping-shaped
     %% surfaces, so assert membership rather than an exact list.
     ?assert(
-        lists:any(
-            fun(O) ->
-                beamtalk_class_object:is_class(O) andalso beamtalk_class_object:pid(O) =:= Pid
-            end,
-            Objs
-        )
+        lists:member(Obj, Objs)
     ),
     ?assert(lists:all(fun beamtalk_class_object:is_class/1, Objs)),
     ?assertEqual(

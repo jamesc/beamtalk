@@ -46,6 +46,7 @@
 
 use beamtalk_cli::env::BeamtalkPaths;
 use beamtalk_cli::env::Env;
+use beamtalk_process::{errln, out, outln};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -168,7 +169,7 @@ pub(crate) fn auto_compile_package(
 ) -> Vec<PathBuf> {
     // Parse manifest to get package name for summary message
     let Some(project_root_utf8) = camino::Utf8Path::from_path(project_root) else {
-        eprintln!("Warning: project path is not valid UTF-8, skipping auto-compile");
+        errln!("Warning: project path is not valid UTF-8, skipping auto-compile");
         return Vec::new();
     };
 
@@ -176,8 +177,8 @@ pub(crate) fn auto_compile_package(
         Ok(Some(pkg)) => pkg,
         Ok(None) => return Vec::new(),
         Err(e) => {
-            eprintln!("Warning: failed to parse beamtalk.toml: {e}");
-            eprintln!("Starting REPL without package classes.");
+            errln!("Warning: failed to parse beamtalk.toml: {e}");
+            errln!("Starting REPL without package classes.");
             return Vec::new();
         }
     };
@@ -213,18 +214,18 @@ pub(crate) fn auto_compile_package(
             ) {
                 Ok(env) => env.code_paths_std(),
                 Err(e) => {
-                    eprintln!("Warning: failed to collect BEAM environment: {e}");
+                    errln!("Warning: failed to collect BEAM environment: {e}");
                     // Fall back to just the package ebin
                     vec![ebin_path.into_std_path_buf()]
                 }
             }
         }
         Err(e) => {
-            eprintln!(
+            errln!(
                 "Warning: package compilation failed: {}",
                 error_with_causes(&e)
             );
-            eprintln!("Starting REPL without package classes.");
+            errln!("Starting REPL without package classes.");
             Vec::new()
         }
     }
@@ -324,7 +325,7 @@ pub fn run(
     let bind_addr = resolve_bind_addr(bind)?;
     validate_network_binding(bind_addr, confirm_network)?;
     if let Some(warning) = bind::cleartext_warning(bind_addr) {
-        eprintln!("{warning}");
+        errln!("{warning}");
     }
 
     // Resolve port and node name using priority logic
@@ -333,12 +334,12 @@ pub fn run(
     // Node name: CLI --node > BEAMTALK_NODE_NAME > None
     let node_name = resolve_node_name(env, node_arg);
 
-    println!(
+    outln!(
         "Beamtalk v{}",
         beamtalk_repl_protocol::handshake::build_id()
     );
-    println!("Type :help for available commands, :exit to quit.");
-    println!();
+    outln!("Type :help for available commands, :exit to quit.");
+    outln!();
 
     // Discover project root for BEAM working directory
     let project_root = startup_project_root()?;
@@ -355,7 +356,7 @@ pub fn run(
         String,
     ) = if foreground {
         // Foreground mode: start node directly (original behavior)
-        println!("Starting BEAM node in foreground mode (--foreground)...");
+        outln!("Starting BEAM node in foreground mode (--foreground)...");
 
         // BT-5045: auto-compile the package like the workspace path, so
         // foreground starts with the package's classes loadable too.
@@ -471,9 +472,9 @@ pub fn run(
         if is_new {
             tracing::debug!("Started new workspace node: {}", node_info.node_name);
             if workspace_name.is_some() {
-                println!("  Workspace: {workspace_id}");
+                outln!("  Workspace: {workspace_id}");
             } else {
-                println!(
+                outln!(
                     "  Workspace: {workspace_id} (auto-discovered from {})",
                     project_root.display()
                 );
@@ -481,17 +482,17 @@ pub fn run(
             // Give the node time to initialize
             std::thread::sleep(Duration::from_secs(2));
         } else {
-            println!("✓ Connected to existing workspace: {}", node_info.node_name);
+            outln!("✓ Connected to existing workspace: {}", node_info.node_name);
             if idle_timeout.is_some() {
-                eprintln!(
+                errln!(
                     "  ⚠️  Workspace already running (idle timeout unchanged). \
                      Use `beamtalk workspace stop` to restart with a new idle timeout."
                 );
             }
             if workspace_name.is_some() {
-                println!("  Workspace: {workspace_id}");
+                outln!("  Workspace: {workspace_id}");
             } else {
-                println!(
+                outln!(
                     "  Workspace: {workspace_id} (auto-discovered from {})",
                     project_root.display()
                 );
@@ -500,13 +501,13 @@ pub fn run(
 
         // Display workspace info
         if let Ok(metadata) = workspace::get_workspace_metadata(paths, &workspace_id) {
-            println!("  Project:   {}", metadata.project_path.display());
+            outln!("  Project:   {}", metadata.project_path.display());
         }
 
         // Read workspace cookie for WebSocket authentication (ADR 0020)
         let ws_cookie = workspace::read_workspace_cookie(paths, &workspace_id)?;
 
-        println!();
+        outln!();
 
         (
             None,
@@ -526,11 +527,11 @@ pub fn run(
         &cookie,
     )?;
 
-    println!("Connected to REPL backend on port {connect_port}.");
+    outln!("Connected to REPL backend on port {connect_port}.");
     if let Some(session_id) = client.session_id() {
-        println!("[beamtalk] session: {session_id}");
+        outln!("[beamtalk] session: {session_id}");
     } else {
-        eprintln!(
+        errln!(
             "[beamtalk] warning: REPL backend did not provide a session id; \
              editor integrations (e.g., VS Code) may not function correctly."
         );
@@ -544,9 +545,9 @@ pub fn run(
                 if let Some(actors) = response.actors
                     && !actors.is_empty()
                 {
-                    println!("\nAvailable actors:");
+                    outln!("\nAvailable actors:");
                     for actor in &actors {
-                        println!(
+                        outln!(
                             "  - {}",
                             beamtalk_repl_protocol::format::format_actor_summary(
                                 actor,
@@ -563,7 +564,7 @@ pub fn run(
         }
     }
 
-    println!();
+    outln!();
 
     // Enter the shared REPL loop (also used by `beamtalk workspace attach`).
     // A terminal gets rustyline; any other stdin a plain line reader, so piped
@@ -588,7 +589,7 @@ pub fn run(
         && let Err(e) =
             crate::commands::workspace::stop_workspace(env, paths, Some(&workspace_id), false)
     {
-        eprintln!("Warning: failed to stop workspace {workspace_id}: {e}");
+        errln!("Warning: failed to stop workspace {workspace_id}: {e}");
     }
 
     repl_res?;
@@ -659,7 +660,7 @@ mod timeout_warning_tests {
 fn eval_and_display(client: &mut ReplClient, expr: &str) {
     match client.eval(expr) {
         Ok(response) => display_eval_response(&response, client.raw_mfa()),
-        Err(e) => eprintln!("Error: {e}"),
+        Err(e) => errln!("Error: {e}"),
     }
 }
 
@@ -673,7 +674,7 @@ fn flush_and_display(
 ) {
     match client.flush(scope, confirm_destructive) {
         Ok(response) => display_flush_response(&response, client.raw_mfa()),
-        Err(e) => eprintln!("Error: {e}"),
+        Err(e) => errln!("Error: {e}"),
     }
 }
 
@@ -693,12 +694,12 @@ fn refactor_and_display(
         }
         Ok(response) => {
             let value = response.value.as_ref();
-            println!("{}", refactor.summary(value));
+            outln!("{}", refactor.summary(value));
             for warning in beamtalk_repl_protocol::changelog_warnings(value) {
-                eprintln!("Warning: {warning}");
+                errln!("Warning: {warning}");
             }
         }
-        Err(e) => eprintln!("Error: {e}"),
+        Err(e) => errln!("Error: {e}"),
     }
 }
 
@@ -708,14 +709,14 @@ fn display_flush_response(response: &ReplResponse, raw_mfa: bool) {
         return;
     }
     let Some(value) = response.value.as_ref() else {
-        println!("Flushed 0 change(s) across 0 file(s)");
+        outln!("Flushed 0 change(s) across 0 file(s)");
         return;
     };
     let report = beamtalk_repl_protocol::format::format_flush_result(value);
     if report.has_conflicts {
-        eprintln!("{}", report.text);
+        errln!("{}", report.text);
     } else {
-        println!("{}", report.text);
+        outln!("{}", report.text);
     }
 }
 
@@ -735,8 +736,8 @@ fn eval_with_reconnect(
             false
         }
         Err(e) => {
-            eprintln!("Communication error: {e}");
-            eprintln!("Attempting to reconnect to REPL backend...");
+            errln!("Communication error: {e}");
+            errln!("Attempting to reconnect to REPL backend...");
             attempt_reconnect_and_retry(client, input, accumulated, interrupted)
         }
     }
@@ -754,13 +755,13 @@ fn attempt_reconnect_and_retry(
     match client.reconnect() {
         Ok(resumed) => {
             if resumed {
-                eprintln!("Reconnected (session resumed). Retrying evaluation...");
+                errln!("Reconnected (session resumed). Retrying evaluation...");
             } else {
-                eprintln!("Reconnected (new session). Retrying evaluation...");
+                errln!("Reconnected (new session). Retrying evaluation...");
                 // Emit updated session line so external consumers
                 // (e.g. VS Code) can track the new session ID.
                 if let Some(session_id) = client.session_id() {
-                    println!("[beamtalk] session: {session_id}");
+                    outln!("[beamtalk] session: {session_id}");
                 }
             }
             // Keep the completion helper's session ID in sync
@@ -773,15 +774,15 @@ fn attempt_reconnect_and_retry(
                     false
                 }
                 Err(e2) => {
-                    eprintln!("Communication error after reconnect: {e2}");
-                    eprintln!("The REPL backend may have crashed. Exiting.");
+                    errln!("Communication error after reconnect: {e2}");
+                    errln!("The REPL backend may have crashed. Exiting.");
                     true
                 }
             }
         }
         Err(re) => {
-            eprintln!("Reconnect failed: {re}");
-            eprintln!("The REPL backend may have crashed. Exiting.");
+            errln!("Reconnect failed: {re}");
+            errln!("The REPL backend may have crashed. Exiting.");
             true
         }
     }
@@ -804,15 +805,15 @@ fn display_eval_response(response: &ReplResponse, raw_mfa: bool) {
     if let Some(ref output) = response.output
         && !output.is_empty()
     {
-        print!("{output}");
+        out!("{output}");
         if !output.ends_with('\n') {
-            println!();
+            outln!();
         }
         let _ = std::io::Write::flush(&mut std::io::stdout());
     }
     // Display compilation warnings
     for warning in response.warning_entries() {
-        eprintln!(
+        errln!(
             "{}",
             beamtalk_repl_protocol::format::format_warning_entry(
                 &warning,
@@ -826,30 +827,22 @@ fn display_eval_response(response: &ReplResponse, raw_mfa: bool) {
             if is_interrupt_notice(response) {
                 // Clean interrupt message, including the BT-5928 notice that
                 // an install had already committed.
-                eprintln!("{msg}");
+                errln!("{msg}");
             } else {
-                eprintln!("{}", format_error(msg));
+                errln!("{}", format_error(msg));
                 if let Some(frames) = &response.frames {
                     for line in beamtalk_repl_protocol::render_repl_error_frames(frames, raw_mfa) {
-                        eprintln!("{line}");
+                        errln!("{line}");
                     }
                 }
             }
         }
     } else if let Some(ref value) = response.value {
-        println!(
+        outln!(
             "{}",
             display::format_value_typed(value, response.value_type.as_deref())
         );
     }
-}
-
-/// `Goodbye!` on leaving the loop, unless stdout is already closed (a parent
-/// that read what it needed and went, such as `beamtalk-mcp --start`):
-/// `println!` would panic there.
-fn say_goodbye() {
-    use std::io::Write;
-    let _ = writeln!(std::io::stdout(), "Goodbye!");
 }
 
 /// The prompt for a new entry.
@@ -929,9 +922,9 @@ pub(crate) fn repl_loop(
                 interrupted.store(false, Ordering::SeqCst);
                 if !line_buffer.is_empty() {
                     line_buffer.clear();
-                    eprintln!("Cancelled");
+                    errln!("Cancelled");
                 }
-                println!();
+                outln!();
                 continue;
             }
             Err(ReadlineError::Eof) => {
@@ -943,11 +936,11 @@ pub(crate) fn repl_loop(
                     let _ = eval_with_reconnect(client, &input, &accumulated, &interrupted);
                 }
                 client.close_session();
-                say_goodbye();
+                outln!("Goodbye!");
                 break;
             }
             Err(e) => {
-                eprintln!("Readline error: {e}");
+                errln!("Readline error: {e}");
                 client.close_session();
                 break;
             }
@@ -998,7 +991,7 @@ pub(crate) fn repl_loop(
                 }
                 CommandResult::Exit => {
                     client.close_session();
-                    say_goodbye();
+                    outln!("Goodbye!");
                     break;
                 }
                 CommandResult::NotACommand => {}

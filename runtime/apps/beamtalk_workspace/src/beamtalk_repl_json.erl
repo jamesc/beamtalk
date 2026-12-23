@@ -296,12 +296,8 @@ render_term(Value) when is_tuple(Value) ->
             %% Supervisors dispatch in-process (no gen_server:call), so a direct
             %% tuple-derived label is both safe and canonical.
             beamtalk_runtime_api:process_label(Sup);
-        {?BT_METACLASS_OBJECT_TAG, ClassName, _Pid} ->
-            %% ADR 0036: Metaclass objects display as "ClassName class" (e.g. "Integer class").
-            iolist_to_binary([atom_to_binary(ClassName, utf8), <<" class">>]);
-        {?BT_CLASS_OBJECT_TAG, ClassName, _Pid} ->
-            %% Class object — bare class name (ADR 0094).
-            atom_to_binary(ClassName, utf8);
+        _ when ?IS_CLASS_OBJECT(Value); ?IS_METACLASS_OBJECT(Value) ->
+            beamtalk_class_object:label(Value);
         #beamtalk_object{class = Class} = Obj ->
             %% ADR 0094 / Critical Risk #3: live actor instance. Attempt a
             %% printString dispatch with a short timeout so custom overrides
@@ -378,9 +374,7 @@ value_type(Value) when is_pid(Value) ->
     end;
 value_type(#beamtalk_error{}) ->
     <<"error">>;
-value_type({?BT_METACLASS_OBJECT_TAG, _Name, _Pid}) ->
-    <<"class">>;
-value_type({?BT_CLASS_OBJECT_TAG, _Name, _Pid}) ->
+value_type(Value) when ?IS_CLASS_OBJECT(Value); ?IS_METACLASS_OBJECT(Value) ->
     <<"class">>;
 value_type(#beamtalk_object{}) ->
     <<"actor">>;
