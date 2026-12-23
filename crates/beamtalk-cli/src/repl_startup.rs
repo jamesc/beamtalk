@@ -16,6 +16,7 @@
 //! `ffi_type_specs` module so `beamtalk-lsp` can share it too; re-exported
 //! here so existing `repl_startup::X` references keep working unchanged.
 
+use beamtalk_process::errln;
 use std::ffi::OsString;
 use std::net::Ipv4Addr;
 #[cfg(test)]
@@ -208,7 +209,7 @@ pub fn project_eval_settings(
         return defaults;
     }
     beamtalk_package::manifest::read_eval_settings(&manifest).unwrap_or_else(|e| {
-        eprintln!(
+        errln!(
             "warning: using the default evaluation limits; could not read [eval] from \
              '{manifest}': {e}"
         );

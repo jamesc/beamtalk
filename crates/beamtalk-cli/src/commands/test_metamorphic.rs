@@ -55,6 +55,7 @@ use beamtalk_core::ast::{
 };
 use beamtalk_core::source_analysis::{Severity, lex_with_eof, parse};
 use beamtalk_core::unparse::unparse_module;
+use beamtalk_process::{errln, outln};
 use camino::Utf8PathBuf;
 use ecow::EcoString;
 use miette::{IntoDiagnostic, Result, WrapErr};
@@ -891,7 +892,7 @@ fn process_test_file(
     // harness should silently work around (BT-3117).
     if !parsed.warnings.is_empty() {
         for warning in &parsed.warnings {
-            eprintln!("⚠️  {test_file}: {warning}");
+            errln!("⚠️  {test_file}: {warning}");
         }
         miette::bail!(
             "{} has {} expression(s) without assertions",
@@ -964,12 +965,12 @@ pub fn run_tests(env: &Env, path: &str, opts: &TestRunOptions) -> Result<()> {
 
     let test_files = util::find_files(&test_path, &["btscript"])?;
     if test_files.is_empty() {
-        println!("No .btscript test files found in '{test_path}'");
+        outln!("No .btscript test files found in '{test_path}'");
         return Ok(());
     }
 
     if !opts.quiet {
-        println!(
+        outln!(
             "Generating metamorphic variants ({} transforms) for {} test file(s)...",
             Transform::ALL.len(),
             test_files.len()
@@ -1081,7 +1082,7 @@ fn report_metamorphic_results(
             total_passed += result.passed;
             total_failed += result.failed;
             if result.failed > 0 {
-                println!(
+                outln!(
                     "  {label}: {} tests, {} passed, {} failed ✗",
                     result.passed + result.failed,
                     result.passed,
@@ -1091,44 +1092,46 @@ fn report_metamorphic_results(
                     failed_details.push(failure.clone());
                 }
             } else if !quiet {
-                println!(
+                outln!(
                     "  {label}: {} tests, {} passed ✓",
-                    result.passed, result.passed
+                    result.passed,
+                    result.passed
                 );
             }
         } else if let Some(failure) = eunit_result.failed_modules.get(&compiled.module_name) {
             total_failed += compiled.assertion_count;
-            println!("  {label}: {} tests, 0 passed ✗", compiled.assertion_count);
+            outln!("  {label}: {} tests, 0 passed ✗", compiled.assertion_count);
             failed_details.push(format!("FAIL {label}:\n  {failure}"));
         } else {
             total_passed += compiled.assertion_count;
             if !quiet {
-                println!(
+                outln!(
                     "  {label}: {} tests, {} passed ✓",
-                    compiled.assertion_count, compiled.assertion_count
+                    compiled.assertion_count,
+                    compiled.assertion_count
                 );
             }
         }
     }
 
-    println!();
+    outln!();
     if skipped_units > 0 && !quiet {
-        println!(
+        outln!(
             "({skipped_units} expression/transform combination(s) skipped -- transform not \
              applicable or didn't round-trip cleanly)"
         );
     }
     if total_failed == 0 {
-        println!(
+        outln!(
             "{file_count} file(s), {total_tests} metamorphic assertions, {total_passed} passed, 0 failed"
         );
         Ok(())
     } else {
         for detail in &failed_details {
-            eprintln!("{detail}");
+            errln!("{detail}");
         }
-        eprintln!();
-        eprintln!(
+        errln!();
+        errln!(
             "{file_count} file(s), {total_tests} metamorphic assertions, {total_passed} passed, {total_failed} failed"
         );
         miette::bail!(

@@ -8,6 +8,7 @@
 //! is not available.
 
 use beamtalk_cli::env::Env;
+use beamtalk_process::errln;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{IntoDiagnostic, Result};
 use tracing::warn;
@@ -55,7 +56,7 @@ pub fn run_erlfmt(
         && let Err(e) = build_erlfmt(env, &tool_dir)
     {
         warn!("could not build erlfmt: {e}");
-        eprintln!(
+        errln!(
             "warning: erlfmt not available; skipping .erl formatting \
                  (install rebar3 to enable)"
         );
@@ -91,7 +92,7 @@ fn build_erlfmt(env: &Env, tool_dir: &Utf8Path) -> Result<()> {
     )
     .into_diagnostic()?;
 
-    eprintln!("Building erlfmt (first time only)...");
+    errln!("Building erlfmt (first time only)...");
 
     let output = crate::commands::build::native::rebar3_tool_command(env)?
         .arg("compile")
@@ -112,7 +113,7 @@ fn build_erlfmt(env: &Env, tool_dir: &Utf8Path) -> Result<()> {
         miette::bail!("erlfmt ebin not found after build at {ebin_dir}");
     }
 
-    eprintln!("erlfmt compiled and cached");
+    errln!("erlfmt compiled and cached");
     Ok(())
 }
 
@@ -162,7 +163,7 @@ fn invoke_erlfmt(
                 } else {
                     format!("exit code {code}")
                 };
-                eprintln!("warning: erlfmt {action} error on '{file}': {detail}");
+                errln!("warning: erlfmt {action} error on '{file}': {detail}");
                 result.error_files.push(file.clone());
             }
             None => {
@@ -173,7 +174,7 @@ fn invoke_erlfmt(
                 } else {
                     stderr.trim().to_string()
                 };
-                eprintln!("warning: erlfmt {action} crashed on '{file}': {detail}");
+                errln!("warning: erlfmt {action} crashed on '{file}': {detail}");
                 result.error_files.push(file.clone());
             }
         }

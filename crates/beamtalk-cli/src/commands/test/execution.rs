@@ -14,6 +14,7 @@
 use super::{TestPipeline, util};
 use beamtalk_cli::env::Env;
 use beamtalk_codegen::core_erlang::escape_atom_chars;
+use beamtalk_process::errln;
 use miette::{Context, IntoDiagnostic, Result};
 use std::fs;
 use tracing::{debug, info, warn};
@@ -320,7 +321,7 @@ fn parse_bunit_result_json(stdout: &str, profiled: bool) -> Result<BunitResult> 
         if let (Some(json), Some(text)) = (json, text) {
             Some(RunProfile { json, text })
         } else {
-            eprintln!("warning: the runner returned no profile; showing the results only");
+            errln!("warning: the runner returned no profile; showing the results only");
             None
         }
     } else {
@@ -666,7 +667,7 @@ fn run_native_eunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<NativeEu
          Mods = [{module_list}], \
          HasFailed = lists:foldl(fun(M, Acc) -> \
              Res = eunit:test(M, [verbose]), \
-             io:format(\"NATIVE_EUNIT_DONE:~s~n\", [M]), \
+             io:format(\"NATIVE_EUNIT_DONE:~ts~n\", [M]), \
              case Res of ok -> Acc; _ -> true end \
          end, false, Mods), \
          init:stop(case HasFailed of true -> 1; false -> 0 end).",

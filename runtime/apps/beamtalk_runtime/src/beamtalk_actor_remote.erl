@@ -269,6 +269,7 @@ remote_spawn_erpc_call(Node, ClassName, NameOrUndefined, Selector, TargetFun, Ex
                     %% Probe could not reach the peer: report that, not `undef`.
                     {error, {node_down, _}} = Down -> Down;
                     {error, timeout} = Timeout -> Timeout;
+                    {error, {no_room, _}} = Full -> Full;
                     {error, {other, _}} -> Undef
                 end;
             Answered ->
@@ -285,6 +286,9 @@ remote_spawn_erpc_call(Node, ClassName, NameOrUndefined, Selector, TargetFun, Ex
             {error, beamtalk_actor_send:node_down_error_record(Node, Selector)};
         {error, timeout} ->
             {error, remote_timeout_error_record(ClassName, Selector, false)};
+        {error, {no_room, _}} ->
+            %% As for a spawn on a full node without `on:`.
+            {error, beamtalk_actor_ffi:generic_spawn_error(ClassName, Selector, system_limit)};
         {error, {other, Reason}} ->
             {error, beamtalk_actor_ffi:generic_spawn_error(ClassName, Selector, Reason)}
     end.
@@ -371,8 +375,8 @@ remote_all_registered(Node) ->
 
 -doc """
 The `#beamtalk_error{}` for a failed `beamtalk_call_failure:erpc/5` call made by
-`Selector` against `Class` on `Node`: node-down, timeout, or the generic remote
-error. The origin-side lookups share it: the two here and the `erlang:whereis/1`
+`Selector` against `Class` on `Node`: node-down, timeout, no room for a
+process, or the generic remote error. The origin-side lookups share it: the two here and the `erlang:whereis/1`
 behind a `{registered, Name, Node}` ref (`beamtalk_actor_send`, BT-5729);
 `remote_spawn_erpc_call/6` builds spawn-specific errors for the generic case
 instead.
@@ -384,6 +388,8 @@ remote_failure_error({node_down, _}, Node, _Class, Selector) ->
     beamtalk_actor_send:node_down_error_record(Node, Selector);
 remote_failure_error(timeout, _Node, Class, Selector) ->
     remote_timeout_error_record(Class, Selector, true);
+remote_failure_error({no_room, _}, Node, Class, Selector) ->
+    beamtalk_call_failure:no_room_error(Class, Selector, Node);
 remote_failure_error({other, Reason}, _Node, Class, Selector) ->
     beamtalk_actor_ffi:generic_remote_error(Class, Selector, Reason).
 

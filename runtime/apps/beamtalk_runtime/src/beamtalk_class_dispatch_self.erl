@@ -143,36 +143,34 @@ class_self_protocol_fallthrough(ClassName, Selector, Args, ClassSelf) ->
 ) ->
     term() | no_return().
 class_self_protocol_fallthrough(ClassName, Selector, Args, ClassSelf, Forward) ->
-    case ClassSelf of
-        {?BT_CLASS_OBJECT_TAG, _Name, ReceiverPid} when not is_pid(ReceiverPid) ->
-            raise_class_self_dnu(ClassName, Selector);
-        {?BT_CLASS_OBJECT_TAG, _Name, ReceiverPid} ->
-            try beamtalk_class_dispatch:try_class_chain_fallthrough(ClassSelf, Selector, Args) of
-                {ok, Result} -> Result;
-                not_found -> class_self_unknown(ClassName, Selector, Args, ClassSelf, Forward)
-            catch
-                %% A protocol method that messages the receiving class (`doc`'s
-                %% a raw `gen_server:call(ClassPid, ...)`, or a Beamtalk body
-                %% whose send reaches a raw call) cannot answer from inside that
-                %% class's own process. The `calling_self` exit reaches here
-                %% either raw or already wrapped by the method dispatch (as a
-                %% `runtime_error` carrying it under `details.reason`); report
-                %% it as the structured `dispatch_error` every other send back
-                %% to the running class raises (`handle_class_self_call/2`).
-                %% `Selector` is the outermost protocol send, which is not
-                %% necessarily the one that messaged the class (a Beamtalk
-                %% body may reach it through further sends); the hint says so.
-                %% Anything else, and every throw (a `^` or a script exit),
-                %% propagates unchanged.
-                Class:Reason:Stack when ReceiverPid =:= self(), Class =/= throw ->
-                    case beamtalk_exception_handler:contains_calling_self(Reason) of
-                        true ->
-                            beamtalk_class_dispatch:handle_class_self_call(
-                                Selector, ?PROTOCOL_SELF_CALL_NOTE
-                            );
-                        false ->
-                            erlang:raise(Class, Reason, Stack)
-                    end
+    try beamtalk_class_dispatch:try_class_chain_fallthrough(ClassSelf, Selector, Args) of
+        {ok, Result} -> Result;
+        not_found -> class_self_unknown(ClassName, Selector, Args, ClassSelf, Forward)
+    catch
+        %% A protocol method that messages the receiving class (`doc`'s
+        %% a raw `gen_server:call(ClassPid, ...)`, or a Beamtalk body
+        %% whose send reaches a raw call) cannot answer from inside that
+        %% class's own process. The `calling_self` exit reaches here
+        %% either raw or already wrapped by the method dispatch (as a
+        %% `runtime_error` carrying it under `details.reason`); report
+        %% it as the structured `dispatch_error` every other send back
+        %% to the running class raises (`handle_class_self_call/2`).
+        %% `Selector` is the outermost protocol send, which is not
+        %% necessarily the one that messaged the class (a Beamtalk
+        %% body may reach it through further sends); the hint says so.
+        %% Anything else, and every throw (a `^` or a script exit),
+        %% propagates unchanged.
+        Class:Reason:Stack when Class =/= throw ->
+            case
+                beamtalk_class_registry:whereis_class(beamtalk_class_object:name(ClassSelf)) =:=
+                    self() andalso beamtalk_exception_handler:contains_calling_self(Reason)
+            of
+                true ->
+                    beamtalk_class_dispatch:handle_class_self_call(
+                        Selector, ?PROTOCOL_SELF_CALL_NOTE
+                    );
+                false ->
+                    erlang:raise(Class, Reason, Stack)
             end
     end.
 

@@ -58,6 +58,52 @@ TestCase subclass: PropertyTestCaseTest
     self assert: (summary includesSubstring: "exceeded the 100 ms case limit")
     self assert: (summary includesSubstring: "Bt6452PropertyFixture>>testHang#1=p1.")
 
+  // BT-6930: named actors a case leaves behind are stopped with the case.
+  testNamedActorPerCaseDoesNotLeakIntoTheNext =>
+    self assert: ((self run: #testNamedActorPerCase) includesSubstring: "1 passed")
+    self assert: (Bt6452Tally named: #bt6930_named) isError
+
+  testNamedActorPropertyShrinks =>
+    summary := self run: #testNamedActorShrinks
+    self assert: (summary includesSubstring: "failure: the block answered false")
+    self assert: (summary includesSubstring: "\n    10\n")
+
+  testGlobalNameIsReleasedAfterEachCase =>
+    self assert: ((self run: #testGlobalNamedActorPerCase) includesSubstring: "1 passed")
+
+  testNamedSupervisorPerCaseIsStopped =>
+    self assert: ((self run: #testNamedSupervisorPerCase) includesSubstring: "1 passed")
+    self assert: (Bt6452Tally named: #bt6930_child) isError
+
+  testNamedChildOfUnnamedSupervisorIsStopped =>
+    self assert: ((self run: #testUnnamedSupervisorWithNamedChildPerCase)
+      includesSubstring: "1 passed"
+    )
+    self assert: (Bt6452Tally named: #bt6930_child) isError
+
+  testEnsureMayStillStopTheNamedActor =>
+    self assert: ((self run: #testEnsureStillSeesTheNamedActor) includesSubstring: "1 passed")
+
+  testActorsMadeOutsideTheCaseAreNotStopped =>
+    self assert: ((self run: #testActorsMadeOutsideTheCaseSurvive) includesSubstring: "1 passed")
+
+  testActorStartedByAnOutsideProcessIsNotStopped =>
+    self assert: ((self run: #testActorStartedOnBehalfSurvives) includesSubstring: "1 passed")
+
+  testReplayStopsTheNamedActorToo =>
+    token := self tokenOf: (self run: #testNamedActorShrinks)
+    summary := Bt6452PropertyFixture run: #testNamedActorShrinks replay: token
+    self assert: (summary includesSubstring: "property replayed: the case fails again")
+    self assert: (Bt6452Tally named: #bt6930_named) isError
+
+  testNamedActorStartedFromParallelIsStopped =>
+    self assert: ((self run: #testNamedActorFromParallelPerCase) includesSubstring: "1 passed")
+    self assert: (Bt6452Tally named: #bt6930_parallel) isError
+
+  testNamedActorStartedFromForkIsStopped =>
+    self assert: ((self run: #testNamedActorFromForkPerCase) includesSubstring: "1 passed")
+    self assert: (Bt6452Tally named: #bt6930_fork) isError
+
   testCasesComeFromPropertyCases =>
     self assert: ((self run: #testFewCases) includesSubstring: "1 passed")
     self assert: ((self run: #testManyCases) includesSubstring: "1 passed")

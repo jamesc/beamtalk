@@ -1149,6 +1149,10 @@ version_read_outcome_test_() ->
             skip, beamtalk_node_monitor:version_read_outcome({error, {node_down, 'p@h'}})
         ),
         ?_assertEqual(
+            skip,
+            beamtalk_node_monitor:version_read_outcome({error, {no_room, 'p@h'}})
+        ),
+        ?_assertEqual(
             unknown,
             beamtalk_node_monitor:version_read_outcome(
                 {error, {other, {exception, undef, []}}}

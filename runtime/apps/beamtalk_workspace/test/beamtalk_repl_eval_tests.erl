@@ -139,14 +139,14 @@ inject_output_script_exit_test() ->
 
 rebuild_bindings_from_steps_simple_assignment_test() ->
     %% A single assignment step stores the awaited value under the variable name.
-    Result = beamtalk_repl_eval:rebuild_bindings_from_steps([{<<"x := 42">>, 42}], [x], #{}),
+    Result = beamtalk_repl_eval:rebuild_bindings_from_steps([{<<"x := 42">>, 42}], [{var, x}], #{}),
     ?assertEqual(42, maps:get(x, Result)).
 
 rebuild_bindings_from_steps_overwrites_raw_future_test() ->
     %% When CleanBindings holds a raw future handle, the awaited value must replace it.
     FakeFuture = {beamtalk_future, self()},
     Steps = [{<<"x := asyncOp">>, resolved_value}],
-    Result = beamtalk_repl_eval:rebuild_bindings_from_steps(Steps, [x], #{x => FakeFuture}),
+    Result = beamtalk_repl_eval:rebuild_bindings_from_steps(Steps, [{var, x}], #{x => FakeFuture}),
     ?assertEqual(resolved_value, maps:get(x, Result)).
 
 rebuild_bindings_from_steps_non_assignment_leaves_bindings_unchanged_test() ->
@@ -160,14 +160,14 @@ rebuild_bindings_from_steps_non_assignment_leaves_bindings_unchanged_test() ->
 rebuild_bindings_from_steps_chained_assignments_test() ->
     %% Each assignment in a multi-step trace is applied in order.
     Steps = [{<<"x := 10">>, 10}, {<<"y := 20">>, 20}],
-    Result = beamtalk_repl_eval:rebuild_bindings_from_steps(Steps, [x, y], #{}),
+    Result = beamtalk_repl_eval:rebuild_bindings_from_steps(Steps, [{var, x}, {var, y}], #{}),
     ?assertEqual(10, maps:get(x, Result)),
     ?assertEqual(20, maps:get(y, Result)).
 
 rebuild_bindings_from_steps_mixed_steps_test() ->
     %% A mix of assignment and expression steps: only assignments update bindings.
     Steps = [{<<"x := 5">>, 5}, {<<"x + 1">>, 6}, {<<"y := 7">>, 7}],
-    Result = beamtalk_repl_eval:rebuild_bindings_from_steps(Steps, [x, none, y], #{}),
+    Result = beamtalk_repl_eval:rebuild_bindings_from_steps(Steps, [{var, x}, none, {var, y}], #{}),
     ?assertEqual(5, maps:get(x, Result)),
     ?assertEqual(7, maps:get(y, Result)),
     ?assertEqual(2, maps:size(Result)).

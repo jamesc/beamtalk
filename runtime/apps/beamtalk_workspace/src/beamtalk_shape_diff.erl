@@ -108,15 +108,18 @@ caller.
 
 %% `beamtalk_hot_reload:trigger_code_changes/2`'s outcome for one class's live
 %% instances (ADR 0123 §3): how many were successfully migrated onto the new code,
-%% which were left suspended (state intact) by a failing migration hook, and which
-%% had not finished at the reload's deadline (BT-6766), each with its reason.
+%% which were left suspended (state intact) by a failing migration hook, which had
+%% not finished at the reload's deadline (BT-6766), and which the reload did not touch
+%% because the node had no room for its workers (BT-6961), each with its reason.
 -type migration_outcome() :: #{
     migrated := non_neg_integer(),
     suspended := [{pid(), term()}],
-    busy := [{pid(), term()}]
+    busy := [{pid(), term()}],
+    not_upgraded := [{pid(), term()}]
 }.
 
-%% The five ADR 0123 §4 "Tooling" table rows, plus `instances_busy` (BT-6766),
+%% The five ADR 0123 §4 "Tooling" table rows, plus `instances_busy` (BT-6766) and
+%% `instances_not_upgraded` (BT-6961),
 %% one atom each — never a free-text
 %% classification, so a consuming surface can switch on `kind` without string
 %% matching `message`.
@@ -126,7 +129,8 @@ caller.
     | bumped_without_migration
     | version_decreased
     | instances_suspended
-    | instances_busy.
+    | instances_busy
+    | instances_not_upgraded.
 
 -type reload_finding_severity() :: hint | warning | error.
 
@@ -274,11 +278,14 @@ this is always evaluated, never gated on `reload_findings/4`'s
 - `instances_suspended` (ADR 0123 §4 row 5), an **error**: a migration failed.
 - `instances_busy` (BT-6766), a **warning**: the reload stopped waiting for these;
   each is upgraded once it is free.
+- `instances_not_upgraded` (BT-6961), an **error**: the node had no room for the
+  reload's processes. The instances are left as they were, with their old state.
 """.
 -spec instance_findings(binary(), pos_integer(), migration_outcome()) -> [reload_finding()].
 instance_findings(ClassNameBin, ToVersion, Outcome) ->
     suspended_finding(ClassNameBin, ToVersion, Outcome) ++
-        busy_finding(ClassNameBin, ToVersion, Outcome).
+        busy_finding(ClassNameBin, ToVersion, Outcome) ++
+        not_upgraded_finding(ClassNameBin, ToVersion, Outcome).
 
 -spec busy_finding(binary(), pos_integer(), migration_outcome()) -> [reload_finding()].
 busy_finding(_ClassNameBin, _ToVersion, #{busy := []}) ->
@@ -286,7 +293,7 @@ busy_finding(_ClassNameBin, _ToVersion, #{busy := []}) ->
 busy_finding(ClassNameBin, ToVersion, #{migrated := Migrated, busy := Busy}) ->
     Message = unicode:characters_to_binary(
         io_lib:format(
-            "~p instance(s) of ~s too busy to upgrade during the reload (~p upgraded) — "
+            "~p instance(s) of ~ts too busy to upgrade during the reload (~p upgraded) — "
             "each is upgraded as soon as it is free",
             [length(Busy), ClassNameBin, Migrated]
         )
@@ -302,6 +309,35 @@ busy_finding(ClassNameBin, ToVersion, #{migrated := Migrated, busy := Busy}) ->
             migrated => Migrated,
             suspended => undefined,
             pids => [Pid || {Pid, _Reason} <- Busy],
+            message => Message
+        }
+    ].
+
+-spec not_upgraded_finding(binary(), pos_integer(), migration_outcome()) -> [reload_finding()].
+not_upgraded_finding(_ClassNameBin, _ToVersion, #{not_upgraded := []}) ->
+    [];
+not_upgraded_finding(ClassNameBin, ToVersion, #{migrated := Migrated, not_upgraded := Left}) ->
+    Message = unicode:characters_to_binary(
+        io_lib:format(
+            "~p instance(s) of ~ts not upgraded: the node is at its process limit — they run "
+            "the new code with their old state (any that were suspended still are). To upgrade "
+            "them, end some processes, flush unsaved edits of the class (a reload takes the "
+            "file's version), and send `~ts reload`; a class without a file is defined again. A "
+            "sync skips a file that has not changed",
+            [length(Left), ClassNameBin, ClassNameBin]
+        )
+    ),
+    [
+        #{
+            class => ClassNameBin,
+            kind => instances_not_upgraded,
+            severity => error,
+            fields => [],
+            from_version => undefined,
+            to_version => ToVersion,
+            migrated => Migrated,
+            suspended => undefined,
+            pids => [Pid || {Pid, _Reason} <- Left],
             message => Message
         }
     ].
@@ -323,7 +359,7 @@ suspended_finding(ClassNameBin, ToVersion, #{migrated := Migrated, suspended := 
         end,
     Message = unicode:characters_to_binary(
         io_lib:format(
-            "~p instance(s) of ~s suspended: ~ts~ts — fix the hook and reload "
+            "~p instance(s) of ~ts suspended: ~ts~ts — fix the hook and reload "
             "again, or stop them via Node current actors",
             [Count, ClassNameBin, Text, More]
         )
@@ -358,7 +394,7 @@ dropped_or_retyped_finding(ClassNameBin, Version, Version, shape_change, FieldCh
             Fields = lists:usort([field_name(FC) || FC <- Dropped]),
             Message = unicode:characters_to_binary(
                 io_lib:format(
-                    "shape of ~s changed (~s) but shapeVersion is still ~p; bump "
+                    "shape of ~ts changed (~ts) but shapeVersion is still ~p; bump "
                     "shapeVersion: and add class migrateFromV~p:",
                     [ClassNameBin, join_fields(Fields), Version, Version]
                 )
@@ -390,7 +426,7 @@ added_only_finding(ClassNameBin, Version, Version, shape_change, FieldChanges) -
             Fields = lists:usort([field_name(FC) || FC <- FieldChanges]),
             Message = unicode:characters_to_binary(
                 io_lib:format(
-                    "~s shape gained ~s; shapeVersion unchanged — structural fallback "
+                    "~ts shape gained ~ts; shapeVersion unchanged — structural fallback "
                     "applies, nothing to do",
                     [ClassNameBin, join_fields(Fields)]
                 )
@@ -427,7 +463,7 @@ bumped_without_migration_finding(ClassNameBin, FromVersion, ToVersion, Migration
         false ->
             Message = unicode:characters_to_binary(
                 io_lib:format(
-                    "~s shapeVersion ~p -> ~p has no migrateFromV~p:; structural fallback applies",
+                    "~ts shapeVersion ~p -> ~p has no migrateFromV~p:; structural fallback applies",
                     [ClassNameBin, FromVersion, ToVersion, FromVersion]
                 )
             ),
@@ -453,7 +489,7 @@ bumped_without_migration_finding(_ClassNameBin, _FromVersion, _ToVersion, _Migra
 version_decreased_finding(ClassNameBin, FromVersion, ToVersion) when ToVersion < FromVersion ->
     Message = unicode:characters_to_binary(
         io_lib:format(
-            "~s shapeVersion decreased from ~p to ~p",
+            "~ts shapeVersion decreased from ~p to ~p",
             [ClassNameBin, FromVersion, ToVersion]
         )
     ),

@@ -20,6 +20,7 @@
 //! its last shell disconnects. [`JOIN_NOTE`] says so on attach.
 
 use beamtalk_cli::env::{BeamtalkPaths, Env};
+use beamtalk_process::outln;
 use miette::{Result, miette};
 
 use super::repl::client::ReplClient;
@@ -121,12 +122,12 @@ fn attach_by_workspace_id(
 
     let host = node_info.connect_host();
 
-    println!("Attaching to workspace: {workspace_id}");
+    outln!("Attaching to workspace: {workspace_id}");
     if let Ok(metadata) = workspace::get_workspace_metadata(paths, &workspace_id) {
-        println!("  Project: {}", metadata.project_path.display());
+        outln!("  Project: {}", metadata.project_path.display());
     }
-    println!("  Port:    {}", node_info.port);
-    println!();
+    outln!("  Port:    {}", node_info.port);
+    outln!();
 
     connect_and_run(paths, env, host, node_info.port, &cookie, join)
 }
@@ -161,10 +162,10 @@ fn connect_and_run(
         Join::Session(id) => ReplClient::connect_joined(&paths.workspaces_base_dir()?, host, port, cookie, id)?,
     };
 
-    println!("Connected to REPL backend on port {port}.");
+    outln!("Connected to REPL backend on port {port}.");
     match join {
-        Join::Own => println!("{BINDING_SCOPE_NOTE}"),
-        Join::Session(id) => println!("{}", JOIN_NOTE.replace("{id}", id)),
+        Join::Own => outln!("{BINDING_SCOPE_NOTE}"),
+        Join::Session(id) => outln!("{}", JOIN_NOTE.replace("{id}", id)),
     }
 
     // Show available actors
@@ -173,9 +174,9 @@ fn connect_and_run(
             if let Some(actors) = response.actors
                 && !actors.is_empty()
             {
-                println!("\nAvailable actors:");
+                outln!("\nAvailable actors:");
                 for actor in &actors {
-                    println!(
+                    outln!(
                         "  - {}",
                         beamtalk_repl_protocol::format::format_actor_summary(actor, output_mode(),)
                     );
@@ -187,7 +188,7 @@ fn connect_and_run(
         }
     }
 
-    println!();
+    outln!();
 
     super::repl::repl_loop(paths, env, &mut client, host, port, cookie)
 }
