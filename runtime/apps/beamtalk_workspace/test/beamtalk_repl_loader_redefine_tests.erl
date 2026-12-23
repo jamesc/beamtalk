@@ -46,6 +46,11 @@ redefine_test_() ->
             with_case("expressions after a definition", fun then_expressions/1),
             with_case("an error in the expressions after it", fun then_an_error/1),
             with_case("trace mode with expressions", fun trace_then_expressions/1),
+            with_case("an expression before a definition", fun expression_first/1),
+            with_case(
+                "a file with an expression first still loads", fun expression_first_in_a_file/1
+            ),
+            with_case("an assignment after a new class", fun assignment_after_a_new_class/1),
             with_case("a class without a file is replaced", fun without_a_file/1),
             with_case("a text with methods warns that the file is lost", fun whole_class/1),
             with_case("no answer from the compiler", fun compiler_is_gone/1)
@@ -464,6 +469,90 @@ trace_then_expressions(#{name := N} = Ctx) ->
     {ok, Steps, _, _, _} =
         beamtalk_repl_eval:do_eval_trace(binary_to_list(Text), beamtalk_repl_state:new()),
     ?assertMatch([{Definition, <<_/binary>>}, {_, 2}, {_, 8}], Steps).
+
+%% Refused for a class with a file, for one without and for a new one, for the other
+%% kinds of definition, and between a class and a method of it. No part takes effect.
+expression_first(#{name := N} = Ctx) ->
+    _ = load(Ctx, ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+    {_, _} = eval(["Value subclass: ", N, "Bare\n  one => 1"]),
+    WithFile = ["Value subclass: ", N, "\n  field: x = 4"],
+    New = ["Value subclass: ", N, "New\n  field: x = 4"],
+    Protocol = ["Protocol define: ", N, "Named\n  name -> String"],
+    Expression = "\n\n1 + 1.\n\n",
+    lists:foreach(
+        fun(Text) -> refused(Text, "cannot come before a definition") end,
+        [
+            [Expression, WithFile],
+            [Expression, "Value subclass: ", N, "Bare\n  field: x = 4"],
+            [Expression, New],
+            [Expression, N, " >> double => 0"],
+            [Expression, Protocol],
+            [WithFile, Expression, N, " >> double => 0"],
+            [New, Expression, N, "New >> double => 0"],
+            [New, Expression, N, "New class >> double => 0"]
+        ]
+    ),
+    nothing_changed(N).
+
+%% Only a class definition has the expressions after it run.
+expression_after_another_definition(#{name := N} = Ctx) ->
+    _ = load(Ctx, ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+    {_, _} = eval(["Value subclass: ", N, "Bare\n  one => 1"]),
+    lists:foreach(
+        fun(Text) -> refused(Text, "cannot follow a protocol or method definition") end,
+        [
+            ["Protocol define: ", N, "Named\n  name -> String\n\n1 + 1"],
+            [N, " >> double => 0\n\n1 + 1"]
+        ]
+    ),
+    nothing_changed(N).
+
+refused(Text, Expected) ->
+    [
+        begin
+            {error, Error, _, _, _} =
+                beamtalk_repl_eval:Eval(binary_to_list(bin(Text)), beamtalk_repl_state:new()),
+            #beamtalk_error{kind = compile_error, message = Message, hint = Hint} = Error,
+            ?assertNotEqual({Text, nomatch}, {Text, string:find(text(Message), Expected)}),
+            ?assertNotEqual({Text, nomatch}, {Text, string:find(text(Hint), "on its own first")})
+        end
+     || Eval <- [do_eval, do_eval_trace]
+    ].
+
+nothing_changed(N) ->
+    ?assertMatch({42, _}, eval([N, " new double"])),
+    ?assertMatch({1, _}, eval([N, "Bare new one"])),
+    ?assertMatch({error, _}, eval([N, "New new"])),
+    ?assertMatch({error, _}, eval([N, "Named requiredMethods"])).
+
+%% The refusal is about evaluated texts. A file loads as before, also into a class that
+%% is there.
+expression_first_in_a_file(#{name := N} = Ctx) ->
+    Source = ["1 + 1.\nValue subclass: ", N, "\n  field: x = 21\n" ?METHODS],
+    _ = load(Ctx, Source),
+    ?assertMatch({42, _}, eval([N, " new double"])),
+    _ = load(Ctx, Source),
+    ?assertMatch({42, _}, eval([N, " new double"])).
+
+%% `p` keeps its value, for one statement as for several, and an awaited one too.
+assignment_after_a_new_class(#{name := N}) ->
+    [
+        begin
+            Text = bin(["Value subclass: ", N, "\n  one => 1\n\n", Statements]),
+            {ok, Answer, _, _, State} =
+                beamtalk_repl_eval:do_eval(binary_to_list(Text), beamtalk_repl_state:new()),
+            ?assertEqual({Statements, Expected}, {Statements, Answer}),
+            ?assertMatch({ok, 1, _, _, _}, beamtalk_repl_eval:do_eval("p", State))
+        end
+     || {Statements, Expected} <- [
+            {["p := ", N, " new one"], 1},
+            {["p := ", N, " new one.\np + 1"], 2},
+            {["2 + 2.\np := ", N, " new one"], 1}
+        ]
+    ].
+
+text({beamtalk_string, Text}) -> Text;
+text(Text) when is_binary(Text) -> Text.
 
 without_a_file(#{name := N}) ->
     {N, _} = eval(["Value subclass: ", N, "\n  one => 1"]),
