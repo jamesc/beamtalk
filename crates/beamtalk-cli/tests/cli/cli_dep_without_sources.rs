@@ -164,7 +164,7 @@ fn a_package_with_only_tests_can_be_tested_bt_7027() {
 
 fn modules_in(ebin: &Path) -> Vec<String> {
     let mut files = files_in(ebin);
-    files.retain(|f| f.ends_with(".beam"));
+    files.retain(|f| Path::new(f).extension().is_some_and(|ext| ext == "beam"));
     files
 }
 
