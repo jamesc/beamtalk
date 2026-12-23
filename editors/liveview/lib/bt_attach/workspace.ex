@@ -2180,11 +2180,10 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
-  The workspace's project: its name, and whether its files are loaded. A workspace
-  started by name loads them only when it is synced. `nil` without a project, or when
-  the workspace does not say.
+  The workspace's project, by name. `nil` without one, or when the workspace does not
+  say.
   """
-  @spec project() :: %{name: String.t(), loaded: boolean()} | nil
+  @spec project() :: %{name: String.t()} | nil
   def project do
     case info() do
       {:ok, %{project: project}} -> project
@@ -2244,7 +2243,7 @@ defmodule BtAttach.Workspace do
   project (`nil` without one).
 
   Returns `{:ok, %{version: map, node: binary, workspace_id: binary,
-  settings: %{autoflush: boolean}, project: %{name: binary, loaded: boolean} | nil}}`
+  settings: %{autoflush: boolean}, project: %{name: binary} | nil}}`
   or `{:error, reason}`. `version` has the
   `beamtalk_version:get/0` keys (`:runtime_version`, `:protocol_version`,
   `:otp_release`, `:erts_version`).
@@ -2284,8 +2283,7 @@ defmodule BtAttach.Workspace do
     }
   end
 
-  defp normalize_project(%{"name" => name, "loaded" => loaded}) when is_binary(name),
-    do: %{name: name, loaded: loaded == true}
+  defp normalize_project(%{"name" => name}) when is_binary(name), do: %{name: name}
 
   # No project, or a workspace too old to say.
   defp normalize_project(_none), do: nil

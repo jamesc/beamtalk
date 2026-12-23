@@ -72,6 +72,7 @@ defmodule BtAttachWeb.NextLive do
         list_open: false,
         code_stale: false,
         loading: false,
+        synced: false,
         running: nil,
         run: nil
       )
@@ -182,15 +183,13 @@ defmodule BtAttachWeb.NextLive do
 
   # The class already on the page stays: another class being loaded is no reason to
   # move the reader.
-  defp read(%{assigns: %{rows: rows, page: page}} = socket, :home, _params) do
+  defp read(%{assigns: %{rows: rows, page: page} = a} = socket, :home, _params) do
     shown = page && Enum.find(rows, &(&1["name"] == page.name))
 
     class =
       cond do
         shown -> page.name
-        # While the project loads, its first class is not known yet.
-        socket.assigns.loading -> nil
-        match?(%{loaded: false}, socket.assigns.project) -> nil
+        unloaded?(a.loading, a.synced, a.project, rows) -> nil
         true -> Code.first_class(rows)
       end
 
@@ -458,7 +457,8 @@ defmodule BtAttachWeb.NextLive do
   def handle_async(name, result, socket) when name in [:test_op, :test_discover],
     do: TestRunner.handle_async(name, result, socket)
 
-  defp loaded(socket), do: socket |> assign(:loading, false) |> Code.load_rows() |> read()
+  defp loaded(socket),
+    do: socket |> assign(loading: false, synced: true) |> Code.load_rows() |> read()
 
   # ── Live updates ────────────────────────────────────────────────────────────
 
@@ -706,7 +706,9 @@ defmodule BtAttachWeb.NextLive do
   defp test_summary(results),
     do: "#{results["failed"]} of #{Changes.count(results["total"], "test")} failed."
 
-  defp unloaded?(loading, project), do: loading or match?(%{loaded: false}, project)
+  # Once synced, a project that still has no class from a file simply has none.
+  defp unloaded?(loading, synced, project, rows),
+    do: loading or (not synced and Code.unloaded_project?(project, rows))
 
   defp test_line(results), do: TestRunner.format_test_duration(results["duration"])
 

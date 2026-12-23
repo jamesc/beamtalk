@@ -414,7 +414,7 @@ examples() ->
                 <<"node">> => <<"beamtalk_workspace_ab12@localhost">>,
                 <<"workspace_id">> => <<"ws-ab12">>,
                 <<"settings">> => #{<<"autoflush">> => false},
-                <<"project">> => #{<<"name">> => <<"bank">>, <<"loaded">> => true}
+                <<"project">> => #{<<"name">> => <<"bank">>}
             }}},
         %% BT-5205: git ops, `{value, Map}` wire-shaped (`beamtalk_repl_ops_git`).
         %% `git-unstage` and `git-revert-file` answer the same `{path}` as `git-stage`.

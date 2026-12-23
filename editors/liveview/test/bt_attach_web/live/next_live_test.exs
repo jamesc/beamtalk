@@ -128,15 +128,18 @@ defmodule BtAttachWeb.NextLiveTest do
     end
 
     test "a project whose files are not loaded is said so, and can be loaded", %{conn: conn} do
-      Stub.set_project(%{name: "bank", loaded: false})
-      Stub.set_browse_classes([%{"name" => "Object", "source_origin" => "stdlib"}])
+      Stub.set_project(%{name: "bank"})
+      # A class without a file, such as one typed in, is not one of the project's files.
+      Stub.set_browse_classes([
+        %{"name" => "Object", "source_origin" => "stdlib", "source_file" => "object.bt"},
+        %{"name" => "Typed", "source_origin" => "project", "source_file" => nil}
+      ])
+
       view = open(conn, "/next")
       assert has_element?(view, ".project", "bank")
-      assert has_element?(view, ".empty", "The files of bank are not loaded yet")
+      assert has_element?(view, ".empty", "No file of bank is loaded yet")
 
       # The stub evaluates nothing, so the loaded classes come from here.
-      Stub.set_project(%{name: "bank", loaded: true})
-
       Stub.set_browse_classes(
         for n <- ["Account", "Zebra"],
             do: %{"name" => n, "source_origin" => "project", "source_file" => n}
@@ -148,10 +151,33 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, "h1", "Account")
     end
 
-    test "an Observer is told that nothing is loaded, without a button", %{observer: conn} do
-      Stub.set_project(%{name: "bank", loaded: false})
+    test "a project that has no files is not offered to be loaded again", %{conn: conn} do
+      Stub.set_project(%{name: "bank"})
+      Stub.set_browse_classes([%{"name" => "Typed", "source_origin" => "project"}])
       view = open(conn, "/next")
-      assert has_element?(view, ".empty", "not loaded yet")
+      view |> element(".empty button", "Load the project") |> render_click()
+      render_async(view)
+      refute has_element?(view, ".empty")
+      assert has_element?(view, "h1", "Typed")
+    end
+
+    test "a project with a running class from a file opens on it", %{conn: conn} do
+      Stub.set_project(%{name: "bank"})
+
+      Stub.set_browse_classes([
+        %{"name" => "Counter", "source_origin" => "project", "source_file" => "counter.bt"}
+      ])
+
+      view = open(conn, "/next")
+      assert has_element?(view, "h1", "Counter")
+      refute has_element?(view, ".empty")
+    end
+
+    test "an Observer is told that nothing is loaded, without a button", %{observer: conn} do
+      Stub.set_project(%{name: "bank"})
+      Stub.set_browse_classes([%{"name" => "Object", "source_origin" => "stdlib"}])
+      view = open(conn, "/next")
+      assert has_element?(view, ".empty", "is loaded yet")
       refute has_element?(view, ".empty button")
     end
 

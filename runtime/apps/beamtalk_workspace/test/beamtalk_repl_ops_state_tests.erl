@@ -77,7 +77,7 @@ state_ops_test_() ->
         fun(_Ctx) -> {"info answers version, node, workspace id, settings", fun info_shape/0} end,
         fun(_Ctx) -> {"info reads the autoflush setting", fun info_autoflush/0} end,
         fun(Ctx) ->
-            {"info says whether the project's files are loaded", fun() -> info_project(Ctx) end}
+            {"info names the project", fun() -> info_project(Ctx) end}
         end,
         fun(_Ctx) -> {"results encode as JSON at the edge", fun results_encode_as_json/0} end,
         fun(_Ctx) -> {"wire/1 projects runtime terms", fun wire_projection/0} end
@@ -430,33 +430,18 @@ info_shape() ->
     ?assertNotEqual(<<>>, maps:get(<<"workspace_id">>, Info)),
     ?assertEqual(#{<<"autoflush">> => false}, maps:get(<<"settings">>, Info)).
 
-info_project(#{workspace_id := WorkspaceId, proj_dir := ProjDir}) ->
+info_project(#{workspace_id := WorkspaceId}) ->
     ?assertMatch({value, #{<<"project">> := null}}, request(<<"info">>, #{})),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
     beamtalk_test_boot:with_app_env(beamtalk_runtime, root_package, <<"bank">>, fun() ->
         {ok, Pid} = beamtalk_workspace_meta:start_link(#{
             workspace_id => WorkspaceId,
-            project_path => list_to_binary(ProjDir),
             created_at => erlang:system_time(second),
             mode => run
         }),
         try
-            Loaded = fun() ->
-                {value, #{<<"project">> := Project}} = request(<<"info">>, #{}),
-                ?assertEqual(<<"bank">>, maps:get(<<"name">>, Project)),
-                maps:get(<<"loaded">>, Project)
-            end,
-            %% Without a source file there is nothing to load.
-            ?assert(Loaded()),
-            File = filename:join([ProjDir, "src", "counter.bt"]),
-            ok = file:write_file(File, <<"Object subclass: Counter\n">>),
-            ?assertNot(Loaded()),
-            %% A file of another project does not count.
-            Mtime = beamtalk_workspace_project_files:get_file_mtime(File),
-            ok = beamtalk_workspace_meta:set_file_mtime(ProjDir ++ "2/src/counter.bt", Mtime),
-            ?assertNot(Loaded()),
-            ok = beamtalk_workspace_meta:set_file_mtime(File, Mtime),
-            ?assert(Loaded())
+            {value, #{<<"project">> := Project}} = request(<<"info">>, #{}),
+            ?assertEqual(#{<<"name">> => <<"bank">>}, Project)
         after
             beamtalk_test_proc:stop(Pid)
         end

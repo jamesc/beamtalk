@@ -64,7 +64,7 @@ defmodule BtAttach.Facade do
     # (an in-memory-only save leaves the working tree untouched). Pure settings
     # read — runs no user code — so it is `:read`, safe for the Observer role.
     autoflush: :read,
-    # The project's name and whether its files are loaded, for `/next`.
+    # The project's name, for `/next`.
     project: :read,
     # BT-2598: reload a `.bt` file from disk into the live image after a
     # content-mutating git op (revert) so image == disk (BT-2585). It re-installs

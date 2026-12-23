@@ -56,11 +56,10 @@ whether any were left out, and only the kept entries are built. Entry keys are `
 
 `{value, #{<<"version">> => VersionReport, <<"node">> => _,
 <<"workspace_id">> => _, <<"settings">> => #{<<"autoflush">> => Bool},
-<<"project">> => #{<<"name">> => _, <<"loaded">> => Bool} | null}}`.
+<<"project">> => #{<<"name">> => _} | null}}`.
 `VersionReport` is `beamtalk_version:get/0` (`runtime_version`,
 `protocol_version`, `otp_release`, `erts_version`) with binary keys. `project` is
-`null` in a workspace without a package; `loaded` is
-`beamtalk_workspace_project_sync:files_loaded/1`.
+`null` in a workspace without a package.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
@@ -308,14 +307,9 @@ workspace_id() ->
 
 -spec project() -> map() | null.
 project() ->
-    case {beamtalk_workspace_meta:get_package_name(), beamtalk_workspace_meta:get_metadata()} of
-        {Name, {ok, #{project_path := Path}}} when is_binary(Name), is_binary(Path) ->
-            #{
-                <<"name">> => Name,
-                <<"loaded">> => beamtalk_workspace_project_sync:files_loaded(Path)
-            };
-        _ ->
-            null
+    case beamtalk_workspace_meta:get_package_name() of
+        undefined -> null;
+        Name -> #{<<"name">> => Name}
     end.
 
 %% A workspace without the meta server (run mode) has no setting: `false`,

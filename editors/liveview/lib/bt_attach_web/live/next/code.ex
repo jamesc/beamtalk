@@ -35,7 +35,7 @@ defmodule BtAttachWeb.Live.Next.Code do
     %{
       rows: [],
       rows_error: nil,
-      # The workspace's project, `%{name, loaded}`; nil when it has none.
+      # The workspace's project, `%{name}`; nil when it has none.
       project: nil,
       class_filter: "",
       class_order: "tree",
@@ -123,6 +123,18 @@ defmodule BtAttachWeb.Live.Next.Code do
 
   defp origin(%{"source_origin" => origin}) when origin in ["project", "dependency"], do: origin
   defp origin(_row), do: "stdlib"
+
+  @doc """
+  The workspace has a project, and no class from a file of it is running: a workspace
+  started by name loads the files only when it is synced.
+  """
+  def unloaded_project?(project, rows) do
+    project != nil and
+      not Enum.any?(
+        rows,
+        &(origin(&1) == "project" and is_binary(Map.get(&1, "source_file")))
+      )
+  end
 
   @doc """
   Where the Code view opens: the project's first class, one that has a file if there is
