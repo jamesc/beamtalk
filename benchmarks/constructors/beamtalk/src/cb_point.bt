@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// A Value with two literal defaults: the usual shape.
+Value subclass: CbPoint
+  field: x :: Integer = 0
+  field: y :: Integer = 0

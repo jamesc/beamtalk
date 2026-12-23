@@ -1,0 +1,100 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// The Beamtalk half of benchmarks/constructors (BT-7018). The harness calls these
+// class methods as `'class_<selector>'(CbBench, N, ...)`; each is one operation in
+// an inlined loop, and the harness subtracts the `baseline:` row. The methods named
+// `proto…` compile to today's code here; `harness/rewrite.py` turns the constructor
+// call in their Core Erlang into the one ADR 0170 proposes.
+sealed Object subclass: CbBench
+
+  class point => CbPoint
+  class counter => CbCounter
+  class proto => CbProto
+
+  class baseline: n :: Integer -> Integer =>
+    last := 0
+    n timesRepeat: [last := 1]
+    last
+
+  // === new, new: ===
+  class newLiteral: n :: Integer =>
+    last := nil
+    n timesRepeat: [last := CbPoint new]
+    last
+
+  class newVariable: n :: Integer c: c =>
+    last := nil
+    n timesRepeat: [last := c new]
+    last
+
+  class newSubLiteral: n :: Integer =>
+    last := nil
+    n timesRepeat: [last := CbPoint3 new]
+    last
+
+  class newWithLiteral: n :: Integer =>
+    last := nil
+    n timesRepeat: [last := CbPoint new: #{#x => 1, #y => 2}]
+    last
+
+  class newWithVariable: n :: Integer c: c =>
+    last := nil
+    n timesRepeat: [last := c new: #{#x => 1, #y => 2}]
+    last
+
+  class keywordLiteral: n :: Integer =>
+    last := nil
+    n timesRepeat: [last := CbPoint x: 1 y: 2]
+    last
+
+  class protoNewLiteral: n :: Integer =>
+    last := nil
+    n timesRepeat: [last := CbPoint new]
+    last
+
+  class protoNewWithLiteral: n :: Integer =>
+    last := nil
+    n timesRepeat: [last := CbPoint new]
+    last
+
+  // === the ADR's ordinary `new` and `new:` (CbProtoBase) ===
+  class makeLiteral: n :: Integer =>
+    last := nil
+    n timesRepeat: [last := CbProto make]
+    last
+
+  class makeVariable: n :: Integer c: c =>
+    last := nil
+    n timesRepeat: [last := c make]
+    last
+
+  class makeWithVariable: n :: Integer c: c =>
+    last := nil
+    n timesRepeat: [last := c makeWith: #{#x => 1, #y => 2}]
+    last
+
+  // === spawn (each instance is stopped inside the loop) ===
+  class spawnLiteral: n :: Integer =>
+    n timesRepeat: [CbCounter spawn stop]
+    nil
+
+  class spawnVariable: n :: Integer c: c =>
+    n timesRepeat: [c spawn stop]
+    nil
+
+  class spawnWithLiteral: n :: Integer =>
+    n timesRepeat: [(CbCounter spawnWith: #{#count => 1}) stop]
+    nil
+
+  class spawnWithVariable: n :: Integer c: c =>
+    n timesRepeat: [(c spawnWith: #{#count => 1}) stop]
+    nil
+
+  class protoSpawnByModule: n :: Integer =>
+    n timesRepeat: [CbCounter spawn stop]
+    nil
+
+  class protoSpawnByClass: n :: Integer =>
+    n timesRepeat: [CbCounter spawn stop]
+    nil

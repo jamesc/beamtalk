@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// An open Object subclass with a constructor of its own.
+Object subclass: CbOwn
+  class new -> Self => self basicNew
+  tag -> Symbol => #own
