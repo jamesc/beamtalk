@@ -3004,7 +3004,7 @@ fn e2e_sync_reaches_the_users_of_a_changed_protocol() {
             );
         }
         let unchanged = run_sync(&mut client);
-        assert!(!unchanged.contains("Reloaded 1"), "{unchanged}");
+        assert!(unchanged.contains("Reloaded 0 of 4"), "{unchanged}");
 
         // Another name in the file: the users do not compile, and are tried again.
         write("src/greets.bt", &protocol("E2eHello", "hello"));
