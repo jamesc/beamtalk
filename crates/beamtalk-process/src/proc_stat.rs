@@ -7,7 +7,8 @@
 //! `)`, so fields from 3 on are counted from the *last* `)`. Used by
 //! [`crate::descendants`] (field 4, `ppid`) and `beamtalk-workspace`'s
 //! `pid_liveness` (field 3, `state`; field 22, `starttime`). A release's
-//! `stop` reads those two in Erlang (`beamtalk_os_process`); both are pinned to
+//! `stop` reads those two and field 20 (`num_threads`) in Erlang
+//! (`beamtalk_os_process`); both are pinned to
 //! `tests/conformance/proc_stat_conformance.json`.
 
 /// Field `n` of a `/proc/<pid>/stat` line, numbered as in `proc(5)` (1 is
@@ -43,6 +44,8 @@ mod tests {
         for case in cases {
             let line = case["line"].as_str().unwrap();
             assert_eq!(field(line, 3), case["state"].as_str(), "{line}");
+            let threads = field(line, 20).and_then(|n| n.parse().ok());
+            assert_eq!(threads, case["threads"].as_u64(), "{line}");
             assert_eq!(field(line, 22), case["start_time"].as_str(), "{line}");
         }
         for line in malformed {

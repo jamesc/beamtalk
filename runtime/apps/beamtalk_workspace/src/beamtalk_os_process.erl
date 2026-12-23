@@ -11,10 +11,10 @@ Watch an operating-system process this VM did not start, until it has exited.
 A node's distribution closes well before its process ends, so only the process
 itself tells when a stopped node is gone (BT-6907). A pid can be given to
 another process once its owner has exited, so `await_exit/3` waits for a pid
-*and* the identity `identify/1` gave for it. The Rust side has the same for the
-CLI (`beamtalk_workspace::pid_liveness`), which a release does not ship; both
-read a Linux `stat` line by the rule in
-`tests/conformance/proc_stat_conformance.json`.
+*and* the identity `identify/1` gave for it. The CLI's `pid_liveness` (Rust),
+which a release does not ship, asks another question: whether a node is dead,
+which it is before its ports are free. Both read a Linux `stat` line by the rule
+in `tests/conformance/proc_stat_conformance.json`.
 """.
 
 -export([identify/1, await_exit/3]).
@@ -37,8 +37,8 @@ read a Linux `stat` line by the rule in
 The running process with this pid, `not_found`, or `unknown` when it could not
 be looked up. An exited process that its parent has not collected yet (a
 zombie) is `not_found`: it holds no port or file any more, and in a container
-it may never be collected. So is a process this one is not allowed to see, or
-one in another PID namespace.
+it may never be collected. So is a process in another PID namespace, or one
+that the system hides from this one.
 """.
 -spec identify(pos_integer()) -> look().
 identify(Pid) ->
@@ -58,8 +58,11 @@ identify({win32, _}, Pid) ->
 -spec proc_look({ok, binary()} | {error, term()}) -> look().
 proc_look({ok, Stat}) ->
     case proc_stat(Stat) of
-        {State, _} when State =:= <<"Z">>; State =:= <<"X">> -> not_found;
-        {_, StartTime} -> {running, StartTime};
+        {<<"X">>, _, _} -> not_found;
+        %% Linux shows `Z` once the first thread has ended. The others may still
+        %% be ending, and until the last one has, the ports stay open.
+        {<<"Z">>, Threads, _} when Threads =< 1 -> not_found;
+        {_, _, StartTime} -> {running, StartTime};
         malformed -> unknown
     end;
 %% `esrch`: it exited between the open and the read.
@@ -125,16 +128,17 @@ await_exit_until(Look, Identity, Deadline) ->
             ok
     end.
 
-%% State and start time (fields 3 and 22 in proc(5)) of a `/proc/<pid>/stat`
+%% State, number of threads and start time (fields 3, 20 and 22 in proc(5)) of a `/proc/<pid>/stat`
 %% line. Field 2, the program's name, is in parentheses and may itself hold
 %% spaces and `)`, so the fields are counted from the last `)`.
--spec proc_stat(binary()) -> {State :: binary(), StartTime :: binary()} | malformed.
+-spec proc_stat(binary()) ->
+    {State :: binary(), Threads :: integer(), StartTime :: binary()} | malformed.
 proc_stat(Stat) ->
     case string:split(Stat, <<")">>, trailing) of
         [_, AfterName] ->
             case string:lexemes(AfterName, " \n") of
                 [State | _] = Fields when length(Fields) >= 20 ->
-                    {State, lists:nth(20, Fields)};
+                    {State, binary_to_integer(lists:nth(18, Fields)), lists:nth(20, Fields)};
                 _ ->
                     malformed
             end;

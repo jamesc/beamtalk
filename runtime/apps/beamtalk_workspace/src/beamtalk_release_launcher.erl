@@ -614,8 +614,8 @@ stop_node(Node, TimeoutMs) ->
                 timeout ->
                     io:format(
                         standard_error,
-                        "error: ~ts was asked to stop, but its process (PID ~b) is still running "
-                        "after ~b s. It may still be shutting down: check it, and end it yourself "
+                        "error: ~ts was asked to stop, but its process (PID ~b) was not seen to exit "
+                        "within ~b s. It may still be shutting down: check it, and end it yourself "
                         "if it is stuck. Set RELEASE_STOP_TIMEOUT to wait longer (in seconds).~n",
                         [Node, OsPid, TimeoutMs div 1000]
                     ),

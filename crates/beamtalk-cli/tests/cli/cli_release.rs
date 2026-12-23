@@ -1760,7 +1760,7 @@ fn release_stop_ends_a_node_with_a_full_port_test() {
     assert_eq!(stop.status.code(), Some(1), "stderr={stderr}");
     let pid = foreground.0.id();
     assert!(
-        stderr.contains(&format!("(PID {pid}) is still running after 1 s")),
+        stderr.contains(&format!("(PID {pid}) was not seen to exit within 1 s")),
         "stderr={stderr}"
     );
 

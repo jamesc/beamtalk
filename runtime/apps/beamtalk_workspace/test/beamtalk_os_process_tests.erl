@@ -12,8 +12,13 @@ proc_stat_conformance_test() ->
         ]),
     ?assert(length(Cases) > 0 andalso length(Malformed) > 0),
     [
-        ?assertEqual({State, Start}, beamtalk_os_process:proc_stat(Line))
-     || #{<<"line">> := Line, <<"state">> := State, <<"start_time">> := Start} <- Cases
+        ?assertEqual({State, Threads, Start}, beamtalk_os_process:proc_stat(Line))
+     || #{
+            <<"line">> := Line,
+            <<"state">> := State,
+            <<"threads">> := Threads,
+            <<"start_time">> := Start
+        } <- Cases
     ],
     [?assertEqual(malformed, beamtalk_os_process:proc_stat(Line)) || Line <- Malformed].
 
@@ -24,6 +29,20 @@ identify_is_stable_for_this_process_test() ->
 
 identify_unused_pid_test() ->
     ?assertEqual(not_found, beamtalk_os_process:identify(99999999)).
+
+%% A process whose first thread has ended is shown as `Z` while the others still
+%% hold its ports.
+a_zombie_with_threads_left_is_still_running_test() ->
+    Stat = fun(State, Threads) ->
+        {ok,
+            iolist_to_binary([
+                "7 (erl) ", State, " 1 7 7 0 -1 0 0 0 0 0 0 0 0 0 20 0 ", Threads, " 0 55 0"
+            ])}
+    end,
+    Look = fun beamtalk_os_process:proc_look/1,
+    ?assertEqual({running, <<"55">>}, Look(Stat("S", "30"))),
+    ?assertEqual({running, <<"55">>}, Look(Stat("Z", "2"))),
+    [?assertEqual(not_found, Look(Stat(S, N))) || {S, N} <- [{"Z", "1"}, {"Z", "0"}, {"X", "0"}]].
 
 %% Only a positive "no such process" is one: a look that failed is `unknown`.
 a_failed_look_is_not_an_exit_test() ->
