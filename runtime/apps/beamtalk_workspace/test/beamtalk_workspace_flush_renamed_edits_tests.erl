@@ -50,6 +50,8 @@ renamed_edits_test_() ->
             fun edits_after_a_class_rename/1,
             fun filtered_class_rename_keeps_live_edits/1,
             fun unwritten_edit_stays_live/1,
+            fun save_during_the_flush_stays_live/1,
+            fun edit_from_before_the_rename_is_named/1,
             fun older_edit_is_not_written_after_a_class_rename/1,
             fun older_header_is_not_written_after_a_class_rename/1,
             fun edits_in_other_files/1,
@@ -845,6 +847,73 @@ unwritten_edit_stays_live(Ctx) ->
         {ok, Now} = file:read_file(NewPath),
         load(NewPath, Now),
         ?assertMatch([{aa, 8}, {bbb, 5}, {sum, 9}], methods(New, instance))
+    end}.
+
+%% A save that is running when the flush has moved the file and wants to compile the class
+%% again: the flush waits for it, and compiles what it installed.
+save_during_the_flush_stays_live(Ctx) ->
+    {setup, fun() -> beamtalk_test_boot:ensure_server(beamtalk_workspace_edit_executor) end,
+        fun
+            ({started, Pid}) -> beamtalk_test_proc:shutdown(Pid);
+            ({running, _}) -> ok
+        end, {"save during the flush", fun() -> save_during_the_flush(Ctx) end}}.
+
+save_during_the_flush(Ctx) ->
+    {New, NewPath} = with_class_rename(Ctx, rename_first, instance, {save, aa}),
+    Test = self(),
+    Save = fun() ->
+        Test ! {saving, self()},
+        receive
+            go -> ok
+        end,
+        {ok, _} = beamtalk_repl_eval:compile_method(
+            list_to_binary(New), <<"aa">>, <<"aa => 6">>, durable, <<"t">>, human, instance
+        )
+    end,
+    {_, Saver} = spawn_monitor(fun() ->
+        {ok, _} = beamtalk_workspace_edit_executor:run(#{keys => [New]}, Save)
+    end),
+    Job =
+        receive
+            {saving, Pid} -> Pid
+        end,
+    {Flusher, Flush} = spawn_monitor(fun() ->
+        exit({flushed, beamtalk_workspace_flush:flush_including_destructive()})
+    end),
+    ok = beamtalk_test_wait:until(fun() ->
+        beamtalk_workspace_edit_executor:queued() =:= [Flusher]
+    end),
+    Job ! go,
+    receive
+        {'DOWN', Saver, process, _, SaveExit} -> ?assertEqual(normal, SaveExit)
+    end,
+    receive
+        {'DOWN', Flush, process, _, FlushExit} ->
+            ?assertMatch({flushed, {ok, #{flushed := 2, conflicts := []}}}, FlushExit)
+    end,
+    ?assertEqual([{aa, 6}, {sum, 7}], methods(New, instance)),
+    %% It is still pending, and the next save applies to the moved file.
+    ?assertMatch([_], beamtalk_workspace_changelog:active_entries()),
+    step(New, instance, {save, aa}, 7),
+    #{flushed := 1, conflicts := []} = accounted(fun beamtalk_workspace_flush:flush/0),
+    ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+    ?assertEqual(
+        {ok, text(New, instance, [{"aa", "7"}, {"sum", caller(instance, "aa")}])},
+        file:read_file(NewPath)
+    ).
+
+%% A flush of only the class rename names an edit that no flush can write, also one made
+%% under the old name.
+edit_from_before_the_rename_is_named(Ctx) ->
+    {"unwritable edit from before the rename", fun() ->
+        {Old, Path} = start(Ctx, instance),
+        New = "New" ++ Old,
+        with_fault(gone, Path, fun() -> step(Old, instance, {save, aa}, 5) end),
+        eval([Old, " renameTo: #", New]),
+        {ok, #{flushed := 1, skipped := Skipped}} =
+            beamtalk_workspace_flush:flush('rename-class', true),
+        ?assertMatch([#{reason := <<"not flushable (disk_read_failed)">>}], Skipped),
+        ?assertEqual([{aa, 5}, {sum, 6}], methods(New, instance))
     end}.
 
 %% As `older_edit_is_not_written_for_one_that_cannot_be/1`, after a class rename, which

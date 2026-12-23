@@ -851,12 +851,17 @@ run_flush(Applied0, Newest, Shadowed, Unwritable0, ConfirmDestructive) ->
 
 %% The edits of a class whose rename is written now that no flush can write, when a
 %% filter left them out: they stay live and are in no file, so the flush names them
-%% (BT-6963).
+%% (BT-6963). One made before the rename has the old name of the class.
 -spec unwritable_in_renamed_classes([term()], [term()], [map()]) -> [map()].
 unwritable_in_renamed_classes(Renames, Newest, Named) ->
     Classes = [
-        beamtalk_workspace_changelog:entry_class(R)
-     || R <- Renames, beamtalk_workspace_changelog:entry_kind(R) =:= 'rename-class'
+        Class
+     || R <- Renames,
+        beamtalk_workspace_changelog:entry_kind(R) =:= 'rename-class',
+        Class <- [
+            beamtalk_workspace_changelog:entry_old_class(R),
+            beamtalk_workspace_changelog:entry_class(R)
+        ]
     ],
     [
         skipped_entry(E, not_flushable_reason(E))
@@ -1507,13 +1512,20 @@ reload_renamed_class_source(NewPath, NewClassBin) ->
 
 %% Compile the class again from the source it runs, now with its new path. Never from
 %% the file: the class can have edits that this flush did not write, and those stay
-%% live (BT-6963).
+%% live (BT-6963). Reading the source and installing it are one edit: a save between the
+%% two would be replaced by the older text.
 -spec reload_live_source(string(), binary()) -> {ok, [map()]} | {error, term()}.
 reload_live_source(NewPath, NewClassBin) ->
-    case beamtalk_workspace_meta:get_class_source(NewClassBin) of
-        undefined -> {error, no_live_source};
-        Source -> beamtalk_repl_loader_reload:reload_class_source(Source, NewPath, #{})
-    end.
+    beamtalk_repl_loader_support:run_edit_of(
+        NewClassBin,
+        fun() ->
+            case beamtalk_workspace_meta:get_class_source(NewClassBin) of
+                undefined -> {error, no_live_source};
+                Source -> beamtalk_repl_loader_reload:reload_class_source(Source, NewPath, #{})
+            end
+        end,
+        fun(Refusal) -> {error, Refusal} end
+    ).
 
 %% Build a set of {Class, Selector} target keys from the entries whose file
 %% was renamed in Phase B. Used to gate which shadowed entries can be marked
