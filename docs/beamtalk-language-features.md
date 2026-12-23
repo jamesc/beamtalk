@@ -1305,7 +1305,7 @@ aRoute ++ "Bergen" ++ "Voss"   // => Route(stops: #("Oslo", "Bergen", "Voss"))
 "a" ++ "b" ++ "c"              // => "abc"
 ```
 
-A receiver whose class has no `++` raises `does_not_understand`. That includes `nil`, a number, a `Symbol` and a raw `Binary`:
+A receiver whose class has no `++` raises `does_not_understand`, with a hint on how to make text of it. That includes `nil`, a number, a `Symbol` and a raw `Binary`:
 
 ```beamtalk
 nothing := nil

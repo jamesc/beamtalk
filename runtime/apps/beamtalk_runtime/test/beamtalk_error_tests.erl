@@ -750,6 +750,22 @@ await_on_non_future_dnu_hint_test_() ->
      || Selector <- [await, awaitForever, 'await:']
     ].
 
+%%% BT-6919: a receiver without `++` says how to make text of it; a raw binary,
+%%% often text read from Erlang, says how to convert it.
+concat_dnu_hint_test_() ->
+    [
+        {atom_to_list(Class), fun() ->
+            Formatted = beamtalk_error:format(beamtalk_error:does_not_understand(Class, '++')),
+            ?assertNotEqual(nomatch, binary:match(Formatted, Expected))
+        end}
+     || {Class, Expected} <- [
+            {'Binary', <<"convert it first with 'asString'">>},
+            {'Integer', <<"send it 'displayString' or use string interpolation">>},
+            {'Symbol', <<"send it 'displayString' or use string interpolation">>},
+            {'UndefinedObject', <<"send it 'displayString' or use string interpolation">>}
+        ]
+    ].
+
 %%% BT-5973: other selectors keep the shared `respondsTo:` hint.
 non_await_dnu_hint_unchanged_test() ->
     Error = beamtalk_error:does_not_understand('Integer', foo),
