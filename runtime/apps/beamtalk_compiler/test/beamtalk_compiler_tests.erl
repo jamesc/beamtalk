@@ -585,6 +585,17 @@ assert_command_recognized(<<"categorize_methods">>) ->
         {ok, _},
         beamtalk_compiler:categorize_methods(span_fixture(), <<"SpanCounter">>)
     );
+assert_command_recognized(<<"is_method_of_source">>) ->
+    ?assertEqual(
+        {ok, true},
+        beamtalk_compiler:is_method_of_source(
+            <<"Value subclass: Bt6972\n  one =>\n    1\n">>,
+            'Bt6972',
+            one,
+            instance,
+            <<"one => 1">>
+        )
+    );
 assert_command_recognized(<<"class_definition_source">>) ->
     ?assertEqual(
         {ok, <<"Value subclass: Bt6973\n  field: x = 7\n  field: y">>, [

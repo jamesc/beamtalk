@@ -37,10 +37,11 @@ use handlers::{
     handle_find_class_reference_spans, handle_find_definition_selector_spans,
     handle_find_ffi_sites_in_source, handle_find_field_readers_in_source,
     handle_find_field_writers_in_source, handle_find_selector_send_spans,
-    handle_module_name_for_path, handle_parse_errors, handle_project_alias_declarations,
-    handle_reindent_method_source, handle_replace_class_definition, handle_reshape_method_source,
-    handle_resolve_class_span, handle_resolve_completion_type, handle_resolve_method_insertion,
-    handle_resolve_method_span, handle_scan_source_dependencies, handle_version,
+    handle_is_method_of_source, handle_module_name_for_path, handle_parse_errors,
+    handle_project_alias_declarations, handle_reindent_method_source,
+    handle_replace_class_definition, handle_reshape_method_source, handle_resolve_class_span,
+    handle_resolve_completion_type, handle_resolve_method_insertion, handle_resolve_method_span,
+    handle_scan_source_dependencies, handle_version,
 };
 use respond::error_response;
 
@@ -118,6 +119,7 @@ fn dispatch_command(command: &str, map: &Map) -> Term {
         "parse_errors" => handle_parse_errors(map),
         "resolve_class_span" => handle_resolve_class_span(map),
         "class_definition_source" => handle_class_definition_source(map),
+        "is_method_of_source" => handle_is_method_of_source(map),
         "find_selector_send_spans" => handle_find_selector_send_spans(map),
         "find_class_reference_spans" => handle_find_class_reference_spans(map),
         "find_definition_selector_spans" => handle_find_definition_selector_spans(map),

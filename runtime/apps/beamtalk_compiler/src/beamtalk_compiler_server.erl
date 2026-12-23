@@ -58,6 +58,7 @@ to avoid temp files on disk.
     find_announce_sites_in_source/1,
     resolve_method_span/4,
     resolve_class_span/2,
+    is_method_of_source/5,
     class_definition_source/2,
     resolve_method_insertion/2,
     parse_errors/1,
@@ -107,6 +108,7 @@ to avoid temp files on disk.
     {find_announce_sites_in_source, 2},
     {resolve_method_span, 5},
     {resolve_class_span, 3},
+    {is_method_of_source, 6},
     {class_definition_source, 3},
     {find_selector_send_spans, 4},
     {find_class_reference_spans, 3},
@@ -894,6 +896,21 @@ The byte offset in `Source' at which a new method of the class or protocol
 resolve_method_insertion(Source, ClassName) ->
     safe_call(
         {port_call, resolve_method_insertion, [Source, ClassName]},
+        ?CALL_TIMEOUT_MS,
+        ?SPAN_DOWN,
+        ?SPAN_TIMEOUT
+    ).
+
+-doc """
+Whether `MethodSource' is the method `Source' defines (BT-6972). See
+`beamtalk_compiler_port:is_method_of_source/6'.
+""".
+-spec is_method_of_source(
+    binary(), atom() | binary(), atom() | binary(), instance | class, binary()
+) -> {ok, boolean()} | {error, atom(), binary()}.
+is_method_of_source(Source, ClassName, Selector, Side, MethodSource) ->
+    safe_call(
+        {port_call, is_method_of_source, [Source, ClassName, Selector, Side, MethodSource]},
         ?CALL_TIMEOUT_MS,
         ?SPAN_DOWN,
         ?SPAN_TIMEOUT

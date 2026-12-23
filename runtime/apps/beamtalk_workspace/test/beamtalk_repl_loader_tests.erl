@@ -1017,15 +1017,75 @@ t_disk_differs_reflects_live_disk(_Proj) ->
     Value1 = browse_method_value('DiskDiff'),
     ?assertEqual(true, maps:get(<<"disk_differs">>, Value1)).
 
+%% BT-6972: the image keeps a method without the indentation it has in the class
+%% body, so the text of any method of several lines is not in the file verbatim.
+t_disk_differs_ignores_layout(_Proj) ->
+    Proj = live_project_dir(),
+    ProtocolPath = write_bt_under(
+        Proj,
+        "src",
+        "DiskDiffShared.bt",
+        <<"Protocol define: DiskDiffShared\n  shared -> Integer =>\n    n := 1\n    n + 1\n">>
+    ),
+    Path = write_bt_under(
+        Proj,
+        "src",
+        "DiskDiffLines.bt",
+        <<
+            "Actor subclass: DiskDiffLines\n  uses: DiskDiffShared\n  state: v = 1\n\n"
+            "  /// The value.\n  value -> Integer =>\n    // why\n    n := self.v\n    n + 1\n\n"
+            "  one -> Integer => 1\n\n"
+            "  class make -> Integer =>\n    n := 2\n    n\n"
+        >>
+    ),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        ProtocolPath, beamtalk_repl_state:new(), beamtalk_repl_compiler:build_class_indexes()
+    ),
+    {ok, _, State2} = beamtalk_repl_loader:handle_load(
+        Path, State1, beamtalk_repl_compiler:build_class_indexes()
+    ),
+    Differs = fun(Class, Side, Selector) ->
+        maps:get(<<"disk_differs">>, browse_method_value(Class, Side, Selector))
+    end,
+    Methods = [
+        {'DiskDiffLines', <<"instance">>, <<"value">>},
+        {'DiskDiffLines', <<"instance">>, <<"one">>},
+        {'DiskDiffLines', <<"class">>, <<"make">>},
+        {'DiskDiffLines', <<"instance">>, <<"shared">>},
+        {'DiskDiffShared', <<"instance">>, <<"shared">>}
+    ],
+    All = fun() -> [Differs(C, Side, Sel) || {C, Side, Sel} <- Methods] end,
+    ?assertEqual([false, false, false, false, false], All()),
+    %% A live patch differs, whatever its length, and only the patched method does.
+    {ok, _, _, _, _} = beamtalk_repl_loader_methods:install_method(
+        <<"DiskDiffLines">>,
+        <<"value">>,
+        <<"value -> Integer =>\n  n := self.v\n  n + 2">>,
+        durable,
+        <<"test">>,
+        human,
+        [],
+        State2
+    ),
+    ?assertEqual([true, false, false, false, false], All()),
+    %% The protocol's file changes outside the workspace.
+    ok = file:write_file(
+        ProtocolPath, <<"Protocol define: DiskDiffShared\n  shared -> Integer => 5\n">>
+    ),
+    ?assertEqual([true, false, false, true, true], All()).
+
 %% browse-method-source for the instance `value' selector, term form (the same
 %% path the System Browser drives). `Msg' is unused by this op.
 browse_method_value(Class) ->
+    browse_method_value(Class, <<"instance">>, <<"value">>).
+
+browse_method_value(Class, Side, Selector) ->
     {value, V} = beamtalk_repl_ops_browse:handle_term(
         <<"browse-method-source">>,
         #{
             <<"class">> => atom_to_binary(Class, utf8),
-            <<"side">> => <<"instance">>,
-            <<"selector">> => <<"value">>
+            <<"side">> => Side,
+            <<"selector">> => Selector
         },
         {protocol_msg, <<"browse">>, <<"t1">>, <<"s1">>, #{}},
         self()
@@ -2065,6 +2125,9 @@ loader_integration_test_() ->
             end},
             {"disk_differs re-reads the on-disk file live (BT-2567)", fun() ->
                 t_disk_differs_reflects_live_disk(Proj)
+            end},
+            {"disk_differs compares methods, not their layout (BT-6972)", fun() ->
+                t_disk_differs_ignores_layout(Proj)
             end},
             {"install_method on test/ class keeps package", fun() ->
                 t_install_method_test_dir_keeps_package(Proj)
