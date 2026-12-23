@@ -2227,7 +2227,7 @@ parameters to the element type instead of `Dynamic`:
 |-------------|------------------------|
 | `[integer()]` | `List(Integer)` |
 | `[{atom(), pos_integer(), atom()}]` | `List(Tuple(Symbol, Integer, Symbol))` |
-| `{atom(), binary()}` | `Tuple(Symbol, String \| Binary)` |
+| `{atom(), binary()}` | `Tuple(Symbol, Binary)` |
 | `[term()]` / `tuple()` | `List` / `Tuple` (uninformative elements collapse to the bare type) |
 
 <!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
@@ -10277,6 +10277,7 @@ File open: "data.csv" do: [:handle |
 | `File exists: path` | `Boolean` | A file (not a directory) is at the path; `entryType:` answers for any entry |
 | `File readAll: path` | `Result(String, Error)` | Read entire file contents |
 | `File writeAll: path contents: text` | `Result(Nil, Error)` | Write text to file (create/overwrite) |
+| `File appendAll: path contents: text` | `Result(Nil, Error)` | Append text to file (create if needed) |
 | `File writeNew: path contents: text` | `Result(Nil, Error)` | Create a file only if nothing is at the path (`already_exists` otherwise); `writeNewBinary:contents:` for bytes |
 | `File writeNew: path contents: text mode: 8r600` | `Result(Nil, Error)` | The same, with the given permissions from the start; `writeNewBinary:contents:mode:` for bytes |
 | `File info: path` | `Result(FileInfo, Error)` | `type`, `size`, `isExecutable`, `mode`, `inode` and `device`, links not followed |
@@ -10293,6 +10294,9 @@ File open: "data.csv" do: [:handle |
 | `File rename: from to: to` | `Result(Nil, Error)` | Rename/move a file or directory |
 | `File syncDirectory: path` | `Result(Nil, Error)` | Force a directory's entries to disk, so a rename or new file survives a power cut |
 | `File absolutePath: path` | `Result(String, Error)` | Resolve path to absolute |
+| `File parentDirectory: path` | `String` | The path without its last part (`"."` for a bare name) |
+| `File fileName: path` | `String` | The last part of a path |
+| `File extension: path` | `String` | The extension of the last part, with its dot, or `""` |
 | `File tempDirectory` | `String` | OS temporary directory path |
 | `File open: path mode: mode` | `Result(FileHandle, Error)` | Open a handle the caller must close |
 | `File open: path mode: mode do: block` | `Result(R, Error)` | Block-scoped handle, closed on exit |

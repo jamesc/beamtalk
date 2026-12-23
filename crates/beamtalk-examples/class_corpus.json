@@ -3867,11 +3867,12 @@
   {
     "name": "File",
     "superclass": "Object",
-    "doc": "File — File system operations.\n\nProvides file I/O operations and lazy file streaming using Erlang's\n`file` module. All operations are class methods. Errors use structured\n`#beamtalk_error{}` records.\n\nA path names the file whose name is the UTF-8 bytes of the String, whatever\nthe locale the node started under.\n\n## Examples\n```beamtalk\nFile exists: \"test.txt\"\nFile readAll: \"test.txt\"\nFile writeAll: \"output.txt\" contents: \"hello\"\nFile readBinary: \"image.png\"\nFile writeBinary: \"output.bin\" contents: data\nFile appendBinary: \"log.bin\" contents: data\nFile writeNew: \"app.lock\" contents: \"taken\"\n(File lines: \"data.csv\") do: [:line | Transcript show: line]\nFile open: \"data.csv\" do: [:handle | handle lines take: 10]\nFile open: \"events.log\" mode: #append do: [:h | h writeLine: \"e\". h sync]\n```\n\n@see System (for environment variables and OS information)\n@see Json (for reading/writing JSON files)",
+    "doc": "File — File system operations.\n\nProvides file I/O operations and lazy file streaming using Erlang's\n`file` module. All operations are class methods. Errors use structured\n`#beamtalk_error{}` records.\n\nA path names the file whose name is the UTF-8 bytes of the String, whatever\nthe locale the node started under.\n\n## Examples\n```beamtalk\nFile exists: \"test.txt\"\nFile readAll: \"test.txt\"\nFile writeAll: \"output.txt\" contents: \"hello\"\nFile readBinary: \"image.png\"\nFile writeBinary: \"output.bin\" contents: data\nFile appendBinary: \"log.bin\" contents: data\nFile writeNew: \"app.lock\" contents: \"taken\"\n(File lines: \"data.csv\") do: [:line | Transcript show: line]\nFile open: \"data.csv\" do: [:handle | handle lines take: 10]\nFile open: \"events.log\" mode: #append do: [:h | h writeLine: \"e\". h sync]\n```\n\nTo read part of a file, open it: `File open:do:` gives a `FileHandle`, whose\n`seek:` goes to a position and `read:` reads that many bytes. `readLink:`\nanswers where a symbolic link points.\n\n@see FileHandle (for reading and writing parts of a file)\n@see System (for environment variables and OS information)\n@see Json (for reading/writing JSON files)",
     "methods": [
       "exists:",
       "readAll:",
       "writeAll:contents:",
+      "appendAll:contents:",
       "readBinary:",
       "writeBinary:contents:",
       "appendBinary:contents:",
@@ -3901,6 +3902,9 @@
       "rename:to:",
       "syncDirectory:",
       "absolutePath:",
+      "parentDirectory:",
+      "fileName:",
+      "extension:",
       "cwd",
       "tempDirectory",
       "openHandles"
@@ -3922,6 +3926,12 @@
         "selector": "writeAll:contents:",
         "signature": "writeAll: path contents: text",
         "doc": "Write text to a file, creating or overwriting it (class method).\n\nReturns `Result ok: nil` on success, or `Result error: err` on failure.\n\n## Examples\n```beamtalk\nFile writeAll: \"output.txt\" contents: \"hello\"\n```",
+        "class_side": true
+      },
+      {
+        "selector": "appendAll:contents:",
+        "signature": "appendAll: path contents: text",
+        "doc": "Append text to a file, creating it if needed (class method).\n\nWrites the text alone, with no newline after it. To write many lines, open\nthe file once with `File open:mode:do:` and `#append`.\n\nReturns `Result ok: nil` on success, or `Result error: err` on failure.\n\n## Examples\n```beamtalk\npath := File tempDirectory ++ \"/bt-doc-append.txt\"\nFile writeAll: path contents: \"one \"\nFile appendAll: path contents: \"two\"\n(File readAll: path) unwrap   // => \"one two\"\nFile delete: path\n```",
         "class_side": true
       },
       {
@@ -4096,6 +4106,24 @@
         "selector": "absolutePath:",
         "signature": "absolutePath: path",
         "doc": "Resolve a relative path to its absolute path (class method).\n\nReturns `Result ok: absPath` on success, or `Result error: err` on failure.\n\n## Examples\n```beamtalk\nFile absolutePath: \"target/test.txt\"\n```",
+        "class_side": true
+      },
+      {
+        "selector": "parentDirectory:",
+        "signature": "parentDirectory: path",
+        "doc": "Return the directory part of a path: the path without its last part (class\nmethod).\n\n`\".\"` for a bare name, and the root for the root itself. A separator at the\nend doesn't count. This works on the text alone: nothing has to exist, no\nsymbolic link is followed, and `.` and `..` are parts like any other.\n\nThe separator is `/`, and on Windows `\\` too, where a drive (`C:\\`) or a\nnetwork share (`\\\\host\\share\\`) is the root.\n\n## Examples\n```beamtalk\nFile parentDirectory: \"/srv/app/main.log\"   // => \"/srv/app\"\nFile parentDirectory: \"logs/2026/\"          // => \"logs\"\nFile parentDirectory: \"main.log\"            // => \".\"\nFile parentDirectory: \"/\"                   // => \"/\"\n```",
+        "class_side": true
+      },
+      {
+        "selector": "fileName:",
+        "signature": "fileName: path",
+        "doc": "Return the last part of a path, a file's or a directory's name (class\nmethod).\n\n`\"\"` for the root and for an empty path. Reads the text as\n`parentDirectory:` does.\n\n## Examples\n```beamtalk\nFile fileName: \"/srv/app/main.log\"   // => \"main.log\"\nFile fileName: \"logs/2026/\"          // => \"2026\"\nFile fileName: \"/\"                   // => \"\"\n```",
+        "class_side": true
+      },
+      {
+        "selector": "extension:",
+        "signature": "extension: path",
+        "doc": "Return the extension of a path's last part, with its dot (class method).\n\nIt starts at the last dot of the name, and is `\"\"` without one. A dot at the\nstart of the name begins no extension. Reads the text as `parentDirectory:`\ndoes.\n\n## Examples\n```beamtalk\nFile extension: \"/srv/app/main.log\"   // => \".log\"\nFile extension: \"backup.tar.gz\"       // => \".gz\"\nFile extension: \"v1.2/README\"         // => \"\"\nFile extension: \".bashrc\"             // => \"\"\n```",
         "class_side": true
       },
       {
@@ -4698,7 +4726,7 @@
       {
         "selector": "%",
         "signature": "% other",
-        "doc": "Remainder after integer division.\n\n## Examples\n```beamtalk\n17 % 5        // => 2\n10 % 3        // => 1\n```"
+        "doc": "Remainder after integer division, with the sign of the receiver.\n\nBoth sides must be Integers: a Float argument is a type warning, and a\n`TypeError` at run time.\n\n## Examples\n```beamtalk\n17 % 5        // => 2\n10 % 3        // => 1\n-7 % 2        // => -1\n```"
       },
       {
         "selector": "**",
@@ -6635,7 +6663,7 @@
       {
         "selector": "perform:withArguments:timeout:",
         "signature": "perform: selector withArguments: args timeout: timeoutMs",
-        "doc": "Send a message dynamically with an arguments list and explicit timeout.\n\nThe timeout (in milliseconds or `#infinity`) applies to the gen_server:call\nwhen the receiver is an actor. For value types, timeout is ignored.\n\n## Examples\n```beamtalk\nactor perform: #query withArguments: #(sql) timeout: 30000\n```"
+        "doc": "Send a message dynamically with an arguments list and explicit timeout.\n\nThe timeout (in milliseconds or `#infinity`) limits the wait for an actor's\nanswer. A method of a value or of a class runs in the sender and is never\ncut off, so the timeout does not limit it. The exceptions are a class's\nconstructors (`new`, `new:`, `startLink`, `startLink:`): when one runs in\nthe class's constructor owner, the timeout limits the wait for it.\n\n## Examples\n```beamtalk\nactor perform: #query withArguments: #(sql) timeout: 30000\n```"
       }
     ],
     "is_sealed": false,

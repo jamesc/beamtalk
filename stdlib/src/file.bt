@@ -26,6 +26,11 @@ type FileMode = #read | #write | #append | #readWrite
 /// File open: "events.log" mode: #append do: [:h | h writeLine: "e". h sync]
 /// ```
 ///
+/// To read part of a file, open it: `File open:do:` gives a `FileHandle`, whose
+/// `seek:` goes to a position and `read:` reads that many bytes. `readLink:`
+/// answers where a symbolic link points.
+///
+/// @see FileHandle (for reading and writing parts of a file)
 /// @see System (for environment variables and OS information)
 /// @see Json (for reading/writing JSON files)
 sealed typed Object subclass: File native: beamtalk_file
@@ -66,6 +71,23 @@ sealed typed Object subclass: File native: beamtalk_file
   /// File writeAll: "output.txt" contents: "hello"
   /// ```
   class writeAll: path :: String contents: text :: String -> Result(Nil, Error) => self delegate
+
+  /// Append text to a file, creating it if needed (class method).
+  ///
+  /// Writes the text alone, with no newline after it. To write many lines, open
+  /// the file once with `File open:mode:do:` and `#append`.
+  ///
+  /// Returns `Result ok: nil` on success, or `Result error: err` on failure.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// path := File tempDirectory ++ "/bt-doc-append.txt"
+  /// File writeAll: path contents: "one "
+  /// File appendAll: path contents: "two"
+  /// (File readAll: path) unwrap   // => "one two"
+  /// File delete: path
+  /// ```
+  class appendAll: path :: String contents: text :: String -> Result(Nil, Error) => self delegate
 
   /// Read the entire contents of a file as raw binary (class method).
   ///
@@ -649,6 +671,54 @@ sealed typed Object subclass: File native: beamtalk_file
   /// File absolutePath: "target/test.txt"
   /// ```
   class absolutePath: path :: String -> Result(String, Error) => self delegate
+
+  /// Return the directory part of a path: the path without its last part (class
+  /// method).
+  ///
+  /// `"."` for a bare name, and the root for the root itself. A separator at the
+  /// end doesn't count. This works on the text alone: nothing has to exist, no
+  /// symbolic link is followed, and `.` and `..` are parts like any other.
+  ///
+  /// The separator is `/`, and on Windows `\` too, where a drive (`C:\`) or a
+  /// network share (`\\host\share\`) is the root.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// File parentDirectory: "/srv/app/main.log"   // => "/srv/app"
+  /// File parentDirectory: "logs/2026/"          // => "logs"
+  /// File parentDirectory: "main.log"            // => "."
+  /// File parentDirectory: "/"                   // => "/"
+  /// ```
+  class parentDirectory: path :: String -> String => self delegate
+
+  /// Return the last part of a path, a file's or a directory's name (class
+  /// method).
+  ///
+  /// `""` for the root and for an empty path. Reads the text as
+  /// `parentDirectory:` does.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// File fileName: "/srv/app/main.log"   // => "main.log"
+  /// File fileName: "logs/2026/"          // => "2026"
+  /// File fileName: "/"                   // => ""
+  /// ```
+  class fileName: path :: String -> String => self delegate
+
+  /// Return the extension of a path's last part, with its dot (class method).
+  ///
+  /// It starts at the last dot of the name, and is `""` without one. A dot at the
+  /// start of the name begins no extension. Reads the text as `parentDirectory:`
+  /// does.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// File extension: "/srv/app/main.log"   // => ".log"
+  /// File extension: "backup.tar.gz"       // => ".gz"
+  /// File extension: "v1.2/README"         // => ""
+  /// File extension: ".bashrc"             // => ""
+  /// ```
+  class extension: path :: String -> String => self delegate
 
   /// Return the current working directory (class method).
   ///

@@ -50,9 +50,7 @@ that is renamed during the walk is followed, and one that is removed ends it. Th
     find_defining_class/2,
     find_defining_class_method/2,
     collect_flattened_methods/1,
-    collect_flattened_methods/2,
     collect_flattened_class_methods/1,
-    collect_flattened_class_methods/2,
     metaclass_method_doc/1
 ]).
 
@@ -178,11 +176,6 @@ collect_flattened_methods(ClassName) ->
         maps:map(fun(_Sel, Info) -> {Name, Info} end, Local)
     end).
 
--doc "`collect_flattened_methods/1` for the workspace's callers that still pass a pid (BT-6714).".
--spec collect_flattened_methods(atom(), pid()) -> map().
-collect_flattened_methods(ClassName, _ClassPid) ->
-    collect_flattened_methods(ClassName).
-
 -doc """
 Walk the class hierarchy collecting class-side methods.
 Returns #{Selector => DefiningClass} — local methods shadow inherited ones.
@@ -202,11 +195,6 @@ collect_flattened_class_methods(ClassName) ->
     flatten_walk(ClassName, collect_flattened_class_methods, fun(Name) ->
         maps:from_keys(beamtalk_object_class_read:local_class_method_selectors_safe(Name), Name)
     end).
-
--doc "`collect_flattened_class_methods/1` for the workspace's callers that still pass a pid (BT-6714).".
--spec collect_flattened_class_methods(atom(), pid()) -> #{atom() => atom()}.
-collect_flattened_class_methods(ClassName, _ClassPid) ->
-    collect_flattened_class_methods(ClassName).
 
 %% The one root-to-leaf fold behind both `collect_flattened_*` functions.
 %% `LocalFun(Name)` is one level's own contribution. The accumulator

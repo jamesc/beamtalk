@@ -303,7 +303,7 @@ fn block_arg_stays_on_proxy() {
     );
 }
 
-/// BT-4755: a `binary()` result (`String | Binary`) crosses the proxy
+/// BT-4755: a `beamtalk_string:t() | binary()` result (`String | Binary`) crosses the proxy
 /// unchanged in both modes, so the call is direct and keeps the proxy's error
 /// translation.
 #[test]
