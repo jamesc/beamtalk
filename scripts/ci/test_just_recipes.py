@@ -2,9 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for just_recipes (BT-6048): the path-sensitive EUnit module convention."""
 
+import json
 import os
 import shutil
+import subprocess
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -531,6 +534,128 @@ class KeepNextestReports(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class JustfileBuildSources(unittest.TestCase):
+    """BT-6937: a recipe that rebuilds or tests the tree leaves no part of it at an older commit.
+
+    The client and the workspace node each carry the commit they were built from, and the
+    node refuses a different one. So whatever rebuilds one must rebuild the other.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        dump = subprocess.run(["just", "--dump", "--dump-format", "json"], cwd=j.ROOT, check=True,
+                              stdout=subprocess.PIPE, encoding="utf-8").stdout
+        cls.recipes = json.loads(dump)["recipes"]
+
+    def reaches(self, name):
+        seen, todo = set(), [name]
+        while todo:
+            for dep in self.recipes[todo.pop()]["dependencies"]:
+                if dep["recipe"] not in seen:
+                    seen.add(dep["recipe"])
+                    todo.append(dep["recipe"])
+        return seen
+
+    def test_every_rust_build_refreshes_the_plain_copy(self):
+        # `run-test-bunit` and friends run target/plain/debug/beamtalk, never target/debug.
+        for name in ("build-rust", "build", "build-stdlib", "coverage-build"):
+            self.assertIn("build-bins", self.reaches(name), name)
+
+    def test_a_plain_recipe_of_a_beamtalk_suite_builds_what_it_runs(self):
+        for run_only in sorted(j.PLAIN_RECIPES):
+            deps = self.reaches(run_only.removeprefix("run-"))
+            self.assertLessEqual({"build-bins", "build-erlang"}, deps, run_only)
+
+    def test_a_plain_recipe_whose_tests_start_a_node_builds_the_runtime(self):
+        for name in ("test-rust", "test-rust-crate", "test-rust-shard", "test-rust-platform",
+                     "test-rust-platform-shard", "test-cli-slow", "test-repl-protocol",
+                     "test-parity", "test-integration", "test-mcp", "test-runtime", "test-one"):
+            self.assertIn("build-erlang", self.reaches(name), name)
+
+
+class ArchiveMatchesRuntime(unittest.TestCase):
+    """BT-6937: an archive packed at another commit than the runtime is named, not run."""
+
+    def check(self, packed, built, recipe="run-test-mcp"):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, into = Path(tmp, "root"), Path(tmp, "extracted")
+            ebin = root / "runtime/_build/default/lib/beamtalk_workspace/ebin"
+            ebin.mkdir(parents=True)
+            (ebin / "beamtalk_workspace.app").write_text(
+                '{application,beamtalk_workspace,\n  [{vsn,"%s"}]}.\n' % built)
+            (into / "debug").mkdir(parents=True)
+            if packed is not None:
+                (into / "debug" / Path(j.ARCHIVE_VERSION_MARK).name).write_text(packed)
+            with mock.patch.object(j, "ROOT", root), mock.patch.object(j, "out") as out:
+                ok = j.archive_matches_runtime(recipe, ["--target-dir-remap", str(into)])
+            return ok, "\n".join(c.args[0] for c in out.call_args_list)
+
+    def test_the_same_commit_passes(self):
+        self.assertEqual(self.check("1.0.0-dev+aaa", "1.0.0-dev+aaa"), (True, ""))
+
+    def test_another_commit_names_both_and_the_commands(self):
+        ok, text = self.check("1.0.0-dev+aaa", "1.0.0-dev+bbb")
+        self.assertFalse(ok)
+        for part in ("1.0.0-dev+aaa", "1.0.0-dev+bbb", "just build", "just pack-rust-tests"):
+            self.assertIn(part, text)
+
+    def test_the_shard_hint_keeps_its_argument(self):
+        _, text = self.check("a", "b", recipe="run-test-rust-shard")
+        self.assertIn("`just test-rust-shard N`", text)
+
+    def test_an_archive_that_does_not_say_is_refused(self):
+        ok, text = self.check(None, "1.0.0-dev+bbb")
+        self.assertFalse(ok)
+        self.assertIn("just pack-rust-tests", text)
+
+    def test_nextest_archives_the_mark(self):
+        config = tomllib.loads((j.ROOT / ".config/nextest.toml").read_text(encoding="utf-8"))
+        paths = [f"target/{i['path']}" for i in config["profile"]["default"]["archive"]["include"]]
+        self.assertIn(j.ARCHIVE_VERSION_MARK, paths)
+
+
+class CargoTargetDir(unittest.TestCase):
+    """`build-rust` copies the plain binaries from wherever cargo put them (BT-6937)."""
+
+    def test_build_bins_copies_from_cargo_target_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, elsewhere = Path(tmp, "root"), Path(tmp, "elsewhere")
+            for base, text in ((root / "target", "old"), (elsewhere, "new")):
+                (base / "debug").mkdir(parents=True)
+                for b in j.BUNDLE_BINS:
+                    (base / "debug" / f"{b}{j.EXE}").write_text(text)
+            with mock.patch.object(j, "ROOT", root), mock.patch.object(j, "run", return_value=0), \
+                    mock.patch.dict(os.environ, {"CARGO_TARGET_DIR": str(elsewhere)}):
+                self.assertEqual(j.cmd_build_bins(None), 0)
+                self.assertEqual(j.beamtalk_exe().read_text(), "new")
+
+    def test_a_copy_a_suite_is_running_is_replaced_not_written_over(self):
+        # `just ci` runs `lint` (which reaches `build-bins`) beside the suites that execute
+        # the plain copy: writing into that file fails with ETXTBSY. A hard link stands for
+        # the running process's hold on the old file.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp, "root")
+            debug = root / "target/debug"
+            debug.mkdir(parents=True)
+            for b in j.BUNDLE_BINS:
+                (debug / f"{b}{j.EXE}").write_text("new")
+            with mock.patch.object(j, "ROOT", root):
+                j.plain_dir().mkdir(parents=True)
+                j.beamtalk_exe().write_text("old")
+                held = Path(tmp, "held")
+                os.link(j.beamtalk_exe(), held)
+                j.install_plain_bins(debug)
+                self.assertEqual((j.beamtalk_exe().read_text(), held.read_text()), ("new", "old"))
+                self.assertEqual(sorted(p.name for p in j.plain_dir().iterdir()),
+                                 sorted(f"{b}{j.EXE}" for b in j.BUNDLE_BINS))
+
+    def test_the_target_dir_defaults_to_the_checkout_and_resolves_relative_to_it(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(j.cargo_target_dir(), j.ROOT / "target")
+        with mock.patch.dict(os.environ, {"CARGO_TARGET_DIR": "out"}):
+            self.assertEqual(j.cargo_target_dir(), j.ROOT / "out")
 
 
 class RunOnly(unittest.TestCase):

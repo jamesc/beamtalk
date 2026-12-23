@@ -40,6 +40,8 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     is_stdlib_path/1,
     load_binary_scoped/4,
     load_module_binary/3,
+    await_old_code_unused/1,
+    note_loaded/1,
     load_class_binary/4,
     load_class_binary/5,
     install_step/2,
@@ -144,9 +146,9 @@ class load, protocol load, reload, `newClass:at:`.
 
 The differences between callers are options, not copies of the body (`install_opts()`):
 `load` (a class or a protocol module) and `on_load_error` (what a load that
-parked no structured error answers). An activation failure is the activation's
-own `{error, _}`. A load failure is the structured error the module's `on_load`
-parked for these classes, else `on_load_error`'s answer (`load_failure/3`).
+parked no structured error answers). A load failure is the structured error the
+module's `on_load` parked for these classes, else `on_load_error`'s answer
+(`load_failure/3`).
 """.
 -spec install_step(beamtalk_workspace_install_journal:step(), install_opts()) ->
     {ok, [binary()]} | {error, term()}.
@@ -173,8 +175,6 @@ install_step(#{module := Module, classes := Classes, binary := Binary} = Step, O
     case beamtalk_workspace_install_journal:install(Step, Load) of
         {ok, _Warnings} = Ok ->
             Ok;
-        {activation_failed, {error, _} = ActivateError} ->
-            ActivateError;
         {load_error, Reason} ->
             OnLoadError = maps:get(on_load_error, Opts, fun(R) -> {load_error, R} end),
             {error, load_failure(Classes, Reason, OnLoadError)}
@@ -328,6 +328,7 @@ old_code_deadline(ModuleName) ->
             end
     end.
 
+-doc "Tell the current project load that it loaded `ModuleName`.".
 -spec note_loaded(atom()) -> ok.
 note_loaded(ModuleName) ->
     case get(?LOAD_WAIT_KEY) of
@@ -564,6 +565,38 @@ soft_purge(ModuleName, Deadline0) ->
             end
     end.
 
+-doc """
+Wait until no process runs old code of any of `Modules`, for as long as the current
+project load waits. Purges and loads nothing. Answers, for each module still in use,
+the processes that run its old code.
+""".
+-spec await_old_code_unused([atom()]) -> ok | {in_use, [{atom(), binary()}]}.
+await_old_code_unused(Modules) ->
+    case [InUse || M <- Modules, InUse <- await_unused(M, not_started)] of
+        [] -> ok;
+        InUse -> {in_use, InUse}
+    end.
+
+-spec await_unused(atom(), not_started | integer()) -> [{atom(), binary()}].
+await_unused(ModuleName, Deadline0) ->
+    case erlang:check_old_code(ModuleName) andalso describe_holders(ModuleName) of
+        NoneLeft when NoneLeft =:= false; NoneLeft =:= [] ->
+            [];
+        Holders ->
+            Deadline =
+                case Deadline0 of
+                    not_started -> old_code_deadline(ModuleName);
+                    _ -> Deadline0
+                end,
+            case erlang:monotonic_time(millisecond) < Deadline of
+                true ->
+                    wait_before_retry(),
+                    await_unused(ModuleName, Deadline);
+                false ->
+                    [{ModuleName, holders_text(Holders)}]
+            end
+    end.
+
 -spec wait_before_retry() -> ok.
 wait_before_retry() ->
     receive
@@ -626,21 +659,24 @@ report_ended(ModuleName, Classes, Holders) ->
 
 -spec ended_text(atom(), [map()], [holder(), ...]) -> binary().
 ended_text(ModuleName, Classes, Ended) ->
-    Shown = lists:sublist(Ended, ?SHOWN_HOLDERS),
-    More =
-        case length(Ended) - length(Shown) of
-            0 -> <<>>;
-            N -> [<<" and ">>, integer_to_binary(N), <<" more (all are in the log)">>]
-        end,
     iolist_to_binary([
         <<"Loading ">>,
         classes_text(ModuleName, Classes),
         <<" ended ">>,
         integer_to_binary(length(Ended)),
         <<" process(es) that still ran its code from before the previous load: ">>,
-        lists:join(<<", ">>, [holder_text(Holder) || Holder <- Shown]),
-        More
+        holders_text(Ended)
     ]).
+
+-spec holders_text([holder(), ...]) -> binary().
+holders_text(Holders) ->
+    Shown = lists:sublist(Holders, ?SHOWN_HOLDERS),
+    More =
+        case length(Holders) - length(Shown) of
+            0 -> <<>>;
+            N -> [<<" and ">>, integer_to_binary(N), <<" more">>]
+        end,
+    iolist_to_binary([lists:join(<<", ">>, [holder_text(Holder) || Holder <- Shown]), More]).
 
 -spec holder_text(holder()) -> binary().
 holder_text(#{pid := Pid, class := Class, name := Name, function := Function}) ->

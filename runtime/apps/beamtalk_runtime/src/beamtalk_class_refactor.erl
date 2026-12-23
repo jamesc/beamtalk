@@ -1187,8 +1187,8 @@ revert/1`), not a second copy of it.
 
 Ordinary (project) class: the definition site's recompile already installed
 a fresh class-object process under `NewName` as an ordinary side effect of
-the standard `activate_module/4` -> `register_class/0` ->
-`beamtalk_class_builder:register/1` pipeline (a NEW pid — hot-reload only
+loading it: its `on_load` calls `register_class/0` ->
+`beamtalk_class_builder:register/1` (a NEW pid — hot-reload only
 reuses the SAME pid when the registered name is unchanged, which a rename by
 definition is not). This branch therefore only needs to retire `OldName`:
 stop its now-orphaned class-object gen_server (`terminate/2` cleans up the
