@@ -140,7 +140,7 @@ on({beamtalk_string, Str}) when is_binary(Str) ->
 on(Map) when is_map(Map) ->
     case beamtalk_tagged_map:class_of(Map) of
         'Set' ->
-            Elements = maps:get(elements, Map, []),
+            Elements = beamtalk_set:elements(Map),
             make_stream(make_list_gen(Elements), <<"Stream(on: Set(...))">>);
         undefined ->
             beamtalk_error:raise_type_error(
