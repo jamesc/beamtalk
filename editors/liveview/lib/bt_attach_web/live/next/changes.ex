@@ -25,6 +25,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
   @confirmed %{
     "remove-class" => "Delete its file",
     "rename-class" => "Rename it on disk",
+    "move-class" => "Move its file",
     "rename-method" => "Rename it on disk"
   }
 
@@ -65,6 +66,8 @@ defmodule BtAttachWeb.Live.Next.Changes do
     method? = row.selector != "(class)"
     side = Map.get(row, :side) || "instance"
     lines = diff_lines(row.diff)
+    # What the page calls it: a class that only moved keeps its name.
+    shown = if Map.get(row, :moved), do: "move-class", else: row.kind
 
     %{
       # A class can wait both as new and as redefined, so the kind is in the key.
@@ -72,15 +75,15 @@ defmodule BtAttachWeb.Live.Next.Changes do
       class: row.class,
       selector: if(method?, do: row.selector),
       name: name(row, method?),
-      what: what(row.kind),
+      what: what(shown),
       by: if(row.author_kind == "agent", do: "Agent", else: "You"),
       to: open_path(row, method?, side),
       lines: lines,
-      confirm: Map.get(@confirmed, row.kind),
+      confirm: Map.get(@confirmed, shown),
       undo: Workspace.revert_selector(row),
       kind: row.kind,
       source_file: Map.get(row, :source_file),
-      undoes: undoes(row.kind, lines),
+      undoes: undoes(shown, lines),
       side: Map.get(row, :side),
       savable: row.flushable,
       agent_seqs: Map.get(row, :agent_seqs, [])
@@ -118,6 +121,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
   defp what("remove-class"), do: "Class removed"
   defp what("remove-method"), do: "Method removed"
   defp what("rename-" <> _), do: "Renamed"
+  defp what("move-class"), do: "Moved"
   defp what(_kind), do: nil
 
   # What an undo does, and what becomes of the objects that are running.
@@ -130,6 +134,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
     do: "Its earlier code comes back. Objects lose the fields that code does not have."
 
   defp undoes("remove-" <> _, _lines), do: "It comes back. " <> @objects_keep
+  defp undoes("move-class", _lines), do: "Its file goes back to where it was. " <> @objects_keep
   defp undoes("rename-" <> _, _lines), do: "It gets its old name back. " <> @objects_keep
 
   # A method that the file does not have has only new lines.

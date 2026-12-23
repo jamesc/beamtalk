@@ -2750,12 +2750,19 @@ defmodule BtAttach.Workspace do
       author_kind: to_string(Map.get(entry, :authorKind, "")),
       diff: present_diff(Map.get(entry, :diff)),
       source_file: Map.get(entry, :sourceFile),
+      # `Workspace moveClass:to:` is logged as a rename that keeps the name.
+      moved: moved?(entry),
       # ADR 0112 (BT-3187): "instance"/"class", or nil for a sideless
       # (new-class) entry. Threaded back into `revert/3` by the ChangeLog
       # viewer's per-row revert button so a same-selector instance-side/
       # class-side pair is not ambiguous.
       side: present_side(Map.get(entry, :side))
     }
+  end
+
+  defp moved?(entry) do
+    to_string(entry[:kind]) == "rename-class" and entry[:oldClass] != nil and
+      to_string(entry[:oldClass]) == to_string(entry[:className])
   end
 
   # ChangeLog selector is nil for a new-class entry; show a placeholder.

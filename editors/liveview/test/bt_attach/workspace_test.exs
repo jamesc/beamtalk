@@ -179,6 +179,15 @@ defmodule BtAttach.WorkspaceTest do
       }
     end
 
+    test "a class rename that keeps the name is a move" do
+      rename = fn old -> Map.merge(entry(0, nil, []), %{kind: "rename-class", oldClass: old}) end
+
+      assert [%{moved: true}] = Workspace.pending_rows([rename.("Counter")])
+      assert [%{moved: false}] = Workspace.pending_rows([rename.("Tally")])
+      assert [%{moved: false}] = Workspace.pending_rows([rename.(nil)])
+      assert [%{moved: false}] = Workspace.pending_rows([entry(0, :increment, [])])
+    end
+
     test "drops shadowed entries, keeps active survivors, newest-first" do
       # Counter>>increment patched then reverted (the older entry is shadowed),
       # plus an unrelated Counter>>decrement patch.

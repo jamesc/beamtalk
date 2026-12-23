@@ -968,6 +968,17 @@ defmodule BtAttachWeb.NextLiveTest do
       assert question.("Counter") =~ "Objects keep what is in them"
     end
 
+    test "a class that only moved is not called renamed", %{conn: conn} do
+      Stub.seed_change_row(row(selector: "(class)", side: nil, kind: "rename-class", moved: true))
+      moved = open(conn, "/next/changes") |> element(".change", "Counter") |> render()
+
+      assert moved =~ "Moved"
+      assert moved =~ "Move its file"
+      assert moved =~ "Its file goes back to where it was. Objects keep what is in them."
+      refute moved =~ "ename it"
+      refute moved =~ "old name back"
+    end
+
     test "a class both new and redefined has an undo for each", %{conn: conn} do
       for kind <- ["new-class", "class-def"],
           do: Stub.seed_change_row(row(selector: "(class)", side: nil, kind: kind))
