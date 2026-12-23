@@ -13,7 +13,6 @@ use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Identifier, MatchArm, Pattern};
-use beamtalk_core::source_analysis::Span;
 use std::collections::HashSet;
 
 use super::match_lowering::MatchThreading;
@@ -312,16 +311,66 @@ impl CoreErlangGenerator {
         ])
     }
 
-    /// The error for an element pattern of a kind (`what`, with its article)
-    /// that an array pattern in a `match:` arm does not take.
-    fn unsupported_array_element(what: &str, span: Span) -> CodeGenError {
+    /// Extracts an element and compares it with `literal`; a miss runs
+    /// `failure_doc`.
+    fn build_array_literal_element(
+        &mut self,
+        array_var: &str,
+        literal: Document<'static>,
+        one_based: usize,
+        next: Document<'static>,
+        failure_doc: &Document<'static>,
+    ) -> Document<'static> {
+        let elem_var = self.fresh_temp_var("LitElem");
+        let mismatch_var = self.fresh_temp_var("Mismatch");
+        let element = self.runtime_send_call(
+            leaf::var(array_var.to_string()),
+            "at:",
+            vec![index_lit(one_based)],
+        );
+        form::let_in(
+            leaf::var(elem_var.clone()),
+            element,
+            form::case_of(
+                leaf::var(elem_var),
+                [
+                    form::clause([literal], None, next, Layout::Flat),
+                    form::clause(
+                        [leaf::var(mismatch_var)],
+                        None,
+                        failure_doc.clone(),
+                        Layout::Flat,
+                    ),
+                ],
+                Layout::Flat,
+            ),
+            Layout::Flat,
+        )
+    }
+
+    /// The error for an element pattern of a kind that an array pattern in a
+    /// `match:` arm does not take.
+    fn unsupported_array_element(element: &Pattern) -> CodeGenError {
+        let what = match element {
+            Pattern::Tuple { .. } => "A tuple",
+            Pattern::List { .. } => "A list",
+            Pattern::Map { .. } => "A map",
+            Pattern::Binary { .. } => "A binary",
+            Pattern::Constructor { .. } => "A constructor",
+            Pattern::Wildcard(_)
+            | Pattern::Variable(_)
+            | Pattern::Literal(..)
+            | Pattern::Nil(_)
+            | Pattern::Type { .. }
+            | Pattern::Array { .. } => "This",
+        };
         CodeGenError::UnsupportedFeature {
             feature: format!(
                 "{what} pattern inside an array pattern is not supported in a match: arm — \
                  bind the element to a name and match it in the arm's body, e.g. \
                  '#[x, _] -> x match: [...]'"
             ),
-            span: Some(span),
+            span: Some(element.span()),
         }
     }
 
@@ -442,39 +491,15 @@ impl CoreErlangGenerator {
                     failure_doc,
                     already_bound,
                 )?;
-                let elem_var = self.fresh_temp_var("LitElem");
-                let mismatch_var = self.fresh_temp_var("Mismatch");
-                let element = self.runtime_send_call(
-                    leaf::var(array_var.to_string()),
-                    "at:",
-                    vec![index_lit(one_based)],
-                );
-                Ok(form::let_in(
-                    leaf::var(elem_var.clone()),
-                    element,
-                    form::case_of(
-                        leaf::var(elem_var),
-                        [
-                            form::clause([literal], None, next, Layout::Flat),
-                            form::clause(
-                                [leaf::var(mismatch_var)],
-                                None,
-                                failure_doc.clone(),
-                                Layout::Flat,
-                            ),
-                        ],
-                        Layout::Flat,
-                    ),
-                    Layout::Flat,
+                Ok(self.build_array_literal_element(
+                    array_var,
+                    literal,
+                    one_based,
+                    next,
+                    failure_doc,
                 ))
             }
-            Pattern::Tuple { span, .. } => Err(Self::unsupported_array_element("A tuple", *span)),
-            Pattern::List { span, .. } => Err(Self::unsupported_array_element("A list", *span)),
-            Pattern::Map { span, .. } => Err(Self::unsupported_array_element("A map", *span)),
-            Pattern::Binary { span, .. } => Err(Self::unsupported_array_element("A binary", *span)),
-            Pattern::Constructor { span, .. } => {
-                Err(Self::unsupported_array_element("A constructor", *span))
-            }
+            unsupported => Err(Self::unsupported_array_element(unsupported)),
         }
     }
 }
