@@ -19,6 +19,9 @@ sync_removal_test_() ->
             fun deleted_file_is_not_recorded/1,
             fun pending_edit_outlives_its_file/1,
             fun missing_file_holds_up_no_other/1,
+            fun missing_file_of_a_rename_stops_it/1,
+            fun missing_file_stops_a_removal/1,
+            fun external_edit_still_stops_all/1,
             fun removal_by_the_user_is_recorded/1,
             fun dependency_files_are_never_flushed/1
         ]}}.
@@ -114,6 +117,81 @@ missing_file_holds_up_no_other(#{project := Project, class := Class, path := Pat
         {ok, #{flushed := 0, files := [], conflicts := [#{file := Gone}]}} =
             beamtalk_workspace_flush:flush()
     end}.
+
+%% A rename and the files it rewrites are written together or not at all, and nothing
+%% else of that flush is written either.
+missing_file_of_a_rename_stops_it(Ctx = #{class := Class, path := Path}) ->
+    {"a file of a rename", fun() ->
+        {Other, OtherPath, OtherText} = add_class(Ctx, "Other", "1"),
+        {_User, UserPath, _} = add_class(Ctx, "User", Class ++ " new one"),
+        Text = file:read_file(Path),
+        eval([Class, " renameTo: #New", Class]),
+        eval([Other, " >> one => 3"]),
+        ok = file:delete(UserPath),
+        Pending = beamtalk_workspace_changelog:active_entries(),
+        nothing_written(list_to_binary(UserPath), Pending),
+        ?assertEqual(Text, file:read_file(Path)),
+        ?assertEqual({ok, OtherText}, file:read_file(OtherPath)),
+        ?assertNot(filelib:is_file(UserPath))
+    end}.
+
+%% The edits in the missing file may be what makes the removal safe.
+missing_file_stops_a_removal(Ctx = #{class := Class, path := Path}) ->
+    {"a removal", fun() ->
+        {Other, OtherPath, OtherText} = add_class(Ctx, "Other", "1"),
+        {Removed, RemovedPath, RemovedText} = add_class(Ctx, "Removed", "1"),
+        eval([Class, " >> one => 2"]),
+        eval([Other, " >> one => 3"]),
+        eval([Removed, " removeFromSystem"]),
+        ok = file:delete(Path),
+        Pending = beamtalk_workspace_changelog:active_entries(),
+        nothing_written(list_to_binary(Path), Pending),
+        ?assertEqual({ok, OtherText}, file:read_file(OtherPath)),
+        ?assertEqual({ok, RemovedText}, file:read_file(RemovedPath)),
+        %% Without the removal the other file is written, and the removal says why not.
+        {ok, #{
+            flushed := 1,
+            conflicts := [#{reason := <<"source_file_unreadable">>}],
+            skipped := [#{reason := <<"destructive">>}]
+        }} = beamtalk_workspace_flush:flush(),
+        ?assertEqual({ok, RemovedText}, file:read_file(RemovedPath)),
+        ?assertNotEqual({ok, OtherText}, file:read_file(OtherPath))
+    end}.
+
+%% Any other conflict stops the whole flush, as before.
+external_edit_still_stops_all(Ctx = #{class := Class, path := Path}) ->
+    {"an external edit", fun() ->
+        {Other, OtherPath, OtherText} = add_class(Ctx, "Other", "1"),
+        {Third, ThirdPath, _} = add_class(Ctx, "Third", "1"),
+        [eval([C, " >> one => 2"]) || C <- [Class, Other, Third]],
+        ok = file:delete(Path),
+        ok = file:write_file(ThirdPath, text(Third, "77")),
+        {ok, #{flushed := 0, files := [], conflicts := Conflicts}} =
+            beamtalk_workspace_flush:flush(),
+        ?assertEqual(
+            [<<"external_edit">>, <<"source_file_unreadable">>],
+            lists:sort([R || #{reason := R} <- Conflicts])
+        ),
+        ?assertEqual({ok, OtherText}, file:read_file(OtherPath)),
+        ?assertEqual(3, length(beamtalk_workspace_changelog:active_entries()))
+    end}.
+
+nothing_written(Missing, Pending) ->
+    {ok, #{flushed := 0, files := [], conflicts := Conflicts}} =
+        beamtalk_workspace_flush:flush_including_destructive(),
+    ?assertMatch(
+        [#{file := Missing, reason := <<"source_file_unreadable">>} | _], Conflicts
+    ),
+    ?assertEqual(Pending, beamtalk_workspace_changelog:active_entries()).
+
+%% One more class in the project, whose `one` answers `Body`.
+add_class(#{project := Project, class := Class, path := Path}, Prefix, Body) ->
+    Name = Prefix ++ Class,
+    NamePath = filename:join(filename:dirname(Path), Name ++ ".bt"),
+    Text = text(Name, Body),
+    ok = file:write_file(NamePath, Text),
+    sync(Project),
+    {Name, NamePath, Text}.
 
 removal_by_the_user_is_recorded(#{class := Class, path := Path}) ->
     {"removal by the user", fun() ->

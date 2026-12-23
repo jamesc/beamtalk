@@ -6754,7 +6754,8 @@ audit trail is exhaustive on purpose.
 `#newClasses`, `#removedClasses`, `#skipped`, and `#conflicts`. A non-empty
 `#conflicts` list means the listed entries remain pending and require manual
 reconciliation; as a rule nothing else is written either. An edit whose file is gone
-is the exception: it is listed, and the other files are written. A non-empty `#skipped` list names durable work that is still only
+is the exception: it is listed, and the other files are written, unless the flush also
+removes a class or renames something in that file. A non-empty `#skipped` list names durable work that is still only
 in memory, each entry with its `#reason`: `"destructive"` for a pending
 destructive (Tier 2) entry — see
 [Destructive flush](#destructive-flush--flushincludingdestructive-and-confirmdestructive-adr-0113)

@@ -353,8 +353,10 @@ the failure are flushed; the failing file and any later ones report
 `reason: "rename_failed"` and stay pending for retry.
 
 One conflict does not stop the others: a file that cannot be read
-(`reason: "source_file_unreadable"`) and that no rename in this flush writes. It may
-never come back, and its edits need none of the other files (BT-6996).
+(`reason: "source_file_unreadable"`). It may never come back, and its edits need none of
+the other files (BT-6996). Work that belongs together stays together: a rename whose
+files include such a file stops the flush, and so does such a file in a flush that
+removes a class, since its edits may be what makes the removal safe.
 
 ## Return value
 
@@ -1027,7 +1029,12 @@ phase_a(Groups) ->
     phase_a_loop(Groups, [], [], []).
 
 phase_a_loop([], Prepared, [], Unreadable) ->
-    {{ok, lists:reverse(Prepared)}, lists:reverse(Unreadable)};
+    %% A `noop` deletes nothing: that class's file is gone already.
+    Removes = lists:any(fun(#prepared{op = Op}) -> Op =:= delete end, Prepared),
+    case Removes andalso Unreadable =/= [] of
+        true -> phase_a_loop([], Prepared, Unreadable, []);
+        false -> {{ok, lists:reverse(Prepared)}, lists:reverse(Unreadable)}
+    end;
 phase_a_loop([], Prepared, Conflicts, Unreadable) ->
     %% Any other Phase A conflict aborts the whole flush — clean up tmps already
     %% written (a partial commit is *worse* than a conflict report).
