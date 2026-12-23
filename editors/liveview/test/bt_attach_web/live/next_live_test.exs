@@ -697,6 +697,17 @@ defmodule BtAttachWeb.NextLiveTest do
   end
 
   describe "Changes" do
+    # The entry of an edit is written after its class is loaded (BT-6951).
+    test "an entry written after the last refresh still shows up", %{conn: conn} do
+      view = open(conn, "/next/changes")
+      refute has_element?(view, ".tab .count")
+      Stub.seed_change_row(row([]))
+      send(view.pid, {:beamtalk_announcement, nil, :ChangeLogChanged, nil, %{}})
+      assert :sys.get_state(view.pid).socket.assigns.code_stale
+      send(view.pid, :next_code)
+      assert has_element?(view, ".tab .count", "1")
+    end
+
     @diff """
     --- a/src/counter.bt
     +++ b/src/counter.bt
