@@ -453,6 +453,12 @@ defmodule BtAttachWeb.Live.Next.Code do
 
   def keep_draft(socket, _text), do: socket
 
+  @doc "The open edit when it is of a method the running class has or had, else `nil`."
+  def method_edit(%{key: {_class, _side, selector}} = editing) when is_binary(selector),
+    do: editing
+
+  def method_edit(_editing), do: nil
+
   def cancel_edit(%{assigns: %{editing: %{key: key}}} = socket) do
     socket |> assign(editing: nil, edit_error: nil) |> update(:drafts, &Map.delete(&1, key))
   end

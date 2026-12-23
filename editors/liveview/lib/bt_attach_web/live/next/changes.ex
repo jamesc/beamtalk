@@ -4,10 +4,7 @@
 defmodule BtAttachWeb.Live.Next.Changes do
   @moduledoc """
   The Changes view of `/next` (ADR 0169 Decision 1): what runs but is not on
-  disk yet, saving it, and committing what was saved.
-
-  There is no undo here yet: ADR 0169 Phase 1 waits for BT-6898, and for a
-  redefined class for BT-6905.
+  disk yet, saving or undoing it, and committing what was saved.
   """
 
   import Phoenix.Component, only: [assign: 2, assign: 3, update: 3]
@@ -36,6 +33,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
       closed_changes: MapSet.new(),
       saved: nil,
       save_error: nil,
+      undone: nil,
       git: nil,
       commit_message: "",
       commit_error: nil,
@@ -64,7 +62,8 @@ defmodule BtAttachWeb.Live.Next.Changes do
     side = Map.get(row, :side) || "instance"
 
     %{
-      key: Enum.join([row.class, side, row.selector], " "),
+      # A class can wait both as new and as redefined, so the kind is in the key.
+      key: Enum.join([row.class, side, if(method?, do: row.selector, else: row.kind)], " "),
       class: row.class,
       selector: if(method?, do: row.selector),
       name: name(row, method?),
@@ -73,6 +72,8 @@ defmodule BtAttachWeb.Live.Next.Changes do
       to: open_path(row, method?, side),
       lines: diff_lines(row.diff),
       confirm: Map.get(@confirmed, row.kind),
+      undo: Workspace.revert_selector(row),
+      side: Map.get(row, :side),
       savable: row.flushable
     }
   end
@@ -104,6 +105,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
   defp name(%{class: class}, false), do: class
 
   defp what("new-class"), do: "New class"
+  defp what("class-def"), do: "Class redefined"
   defp what("remove-class"), do: "Class removed"
   defp what("remove-method"), do: "Method removed"
   defp what("rename-" <> _), do: "Renamed"
@@ -158,14 +160,43 @@ defmodule BtAttachWeb.Live.Next.Changes do
         socket
         |> assign(
           saved: saved_text(summary),
-          save_error: Workspace.format_flush_conflicts(summary)
+          save_error: Workspace.format_flush_conflicts(summary),
+          undone: nil,
+          committed: nil
         )
-        |> assign(committed: nil)
         |> load()
         |> load_git()
 
       other ->
-        assign(socket, saved: nil, save_error: Code.error_text(other))
+        assign(socket, saved: nil, undone: nil, save_error: Code.error_text(other))
+    end
+  end
+
+  # ── Undoing ─────────────────────────────────────────────────────────────────
+
+  @doc """
+  Take one change back out of the running system. The workspace refuses when that
+  would lose something else, and its answer says what.
+  """
+  def undo(socket, key) do
+    case Enum.find(socket.assigns.changes, &(&1.key == key and &1.undo != nil)) do
+      nil -> socket
+      change -> undo_change(socket, change)
+    end
+  end
+
+  defp undo_change(socket, %{class: class, undo: selector, side: side, name: name}) do
+    params = %{class: class, selector: selector, side: side}
+
+    case Facade.dispatch(:revert, params, RequestContext.build(socket)) do
+      {:ok, _class} ->
+        socket
+        |> assign(saved: nil, save_error: nil, undone: "Undone: #{name}.")
+        |> Code.load_rows()
+        |> load()
+
+      other ->
+        assign(socket, saved: nil, undone: nil, save_error: Code.error_text(other))
     end
   end
 

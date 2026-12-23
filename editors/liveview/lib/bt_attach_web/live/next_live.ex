@@ -62,6 +62,7 @@ defmodule BtAttachWeb.NextLive do
         page_title: "Beamtalk",
         view: :code,
         place: :home,
+        home: nil,
         params: %{},
         attached: false,
         attach_error: nil,
@@ -152,7 +153,7 @@ defmodule BtAttachWeb.NextLive do
         list_open: false
       )
 
-    {:noreply, socket |> Find.close() |> clear_unread() |> leave_class(place) |> read()}
+    {:noreply, socket |> Find.close() |> clear_unread() |> read()}
   end
 
   # Without a session nothing can be read, and what the last place showed must not
@@ -161,11 +162,6 @@ defmodule BtAttachWeb.NextLive do
 
   defp clear_unread(socket),
     do: assign(socket, page: nil, method: nil, uses: nil, object: nil, processes: nil)
-
-  # Going to `/next` opens where the Code view opens, whatever was on the page; only
-  # reading the page again keeps its class.
-  defp leave_class(socket, :home), do: assign(socket, page: nil)
-  defp leave_class(socket, _place), do: socket
 
   # Read what the current place shows. Called again whenever the image changed.
   defp read(%{assigns: %{attached: false}} = socket), do: socket
@@ -177,15 +173,15 @@ defmodule BtAttachWeb.NextLive do
     socket |> read(place, params) |> Code.leave_editor()
   end
 
-  # The class already on the page stays: another class being loaded is no reason to
-  # move the reader.
-  defp read(%{assigns: %{rows: rows, page: page}} = socket, :home, _params) do
-    shown = page && Enum.find(rows, &(&1["name"] == page.name))
+  # `/next` keeps the class it opened on: another class being loaded is no reason
+  # to move the reader, nor to bring Back somewhere else.
+  defp read(%{assigns: %{rows: rows, home: home}} = socket, :home, _params) do
+    class = if Enum.any?(rows, &(&1["name"] == home)), do: home, else: Code.first_class(rows)
+    socket = assign(socket, :home, class)
 
-    case if(shown, do: page.name, else: Code.first_class(rows)) do
-      nil -> socket |> assign(page: nil, method: nil, uses: nil) |> title("Code")
-      class -> read(socket, :class, %{"class" => class})
-    end
+    if class,
+      do: read(socket, :class, %{"class" => class}),
+      else: socket |> assign(page: nil, method: nil, uses: nil) |> title("Code")
   end
 
   defp read(socket, :class, %{"class" => class}),
@@ -352,6 +348,8 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_event("save_confirmed", %{"key" => key}, socket),
     do: {:noreply, Changes.save_confirmed(socket, key)}
+
+  def handle_event("undo", %{"key" => key}, socket), do: {:noreply, Changes.undo(socket, key)}
 
   def handle_event("toggle_file", %{"path" => path}, socket) when is_binary(path),
     do: {:noreply, Changes.toggle_file(socket, path)}
