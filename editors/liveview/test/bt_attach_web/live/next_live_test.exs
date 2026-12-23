@@ -1113,6 +1113,22 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".change", "New class")
     end
 
+    # The workspace undoes the newest change of a method, so an older one has to wait.
+    test "a method renamed and then edited has the undo of its edit first", %{conn: conn} do
+      Stub.seed_change_row(row(selector: "bar"))
+      Stub.seed_change_row(row(selector: "bar", kind: "rename-method"))
+      view = open(conn, "/next/changes")
+
+      undo = &~s(.change button[phx-click="undo"][phx-value-key="Counter instance bar#{&1}"])
+      refute has_element?(view, undo.(" rename-method"))
+      render_hook(view, "undo", %{"key" => "Counter instance bar rename-method"})
+      refute {:revert, "Counter", "bar", "instance"} in Stub.calls()
+
+      view |> element(undo.("")) |> render_click()
+      assert {:revert, "Counter", "bar", "instance"} in Stub.calls()
+      assert view |> element(undo.(" rename-method")) |> render() =~ "gets its old name back"
+    end
+
     test "an undo the workspace refuses says why and leaves the change", %{conn: conn} do
       Application.put_env(:bt_attach, :workspace_client, NoUndo)
       Stub.seed_change_row(row([]))
@@ -1192,7 +1208,7 @@ defmodule BtAttachWeb.NextLiveTest do
         element(view, ~s(.change button[phx-click="save_confirmed"][phx-value-key="#{key}"]))
       end
 
-      bump = confirm.("Counter instance bump")
+      bump = confirm.("Counter instance bump rename-method")
       refute render(bump) =~ "clear"
       render_click(bump)
 
@@ -1200,7 +1216,7 @@ defmodule BtAttachWeb.NextLiveTest do
                Map.new(Stub.last_flush_opts())
 
       # Both sides of the class are saved under one name.
-      assert render(confirm.("Counter instance clear")) =~ "Counter class » clear"
+      assert render(confirm.("Counter instance clear rename-method")) =~ "Counter class » clear"
 
       # A renamed class is saved with everything else that waits in it.
       class = confirm.("Counter instance rename-class")
