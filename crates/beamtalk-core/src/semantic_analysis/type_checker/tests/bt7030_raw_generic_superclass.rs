@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! BT-7030: a class that extends a generic class without type arguments does
-//! not bind the superclass's parameters, neither by position nor by name.
+//! not bind the superclass's parameters by position; only a parameter of the
+//! same name is the same one (`self_applied_follows_same_named_parameters`).
 
 use super::common::*;
 
@@ -20,6 +21,12 @@ typed Mid subclass: SameName(R)
 
 typed Raw subclass: RawTwice(Y)
 
+typed Raw subclass: NameTooHighUp(R)
+
+typed Base(R) subclass: Two(R, Q)
+
+typed Two subclass: Swapped(Q, R)
+
 typed Mid(X) subclass: Passed(X)
 
 typed Mid(Integer) subclass: Fixed(X)
@@ -29,14 +36,16 @@ typed Raw(String) subclass: Below
 typed Fixed subclass: RawOverFixed(X)
 ";
 
-/// The messages of a method `body` that sends to `x`, a `receiver`.
+/// The messages in `body`, sent to `x`, a `receiver`.
 fn messages(receiver: &str, body: &str) -> Vec<String> {
     let source = format!(
         "{SOURCE}\ntyped Object subclass: Probe\n  run: x :: {receiver} -> Object => {body}\n"
     );
+    let start = source.rfind(body).expect("the body is in the source");
     crate::semantic_analysis::analyse(&parse_ok(&source))
         .diagnostics
         .iter()
+        .filter(|d| d.span.start() as usize >= start)
         .map(|d| d.message.to_string())
         .collect()
 }
@@ -45,8 +54,8 @@ fn messages(receiver: &str, body: &str) -> Vec<String> {
 fn a_raw_superclass_leaves_its_parameters_unbound() {
     for receiver in [
         "Raw(String)",
-        "SameName(String)",
         "RawTwice(String)",
+        "NameTooHighUp(String)",
         "Below",
     ] {
         for body in [
@@ -69,6 +78,8 @@ fn passed_and_fixed_type_arguments_are_checked() {
         ("Passed(String)", "1", "\"a\""),
         ("Fixed(String)", "\"a\"", "1"),
         ("RawOverFixed(String)", "\"a\"", "1"),
+        ("SameName(String)", "1", "\"a\""),
+        ("Swapped(Integer, String)", "1", "\"a\""),
     ] {
         let found = messages(receiver, &format!("x take: {bad}"));
         assert!(

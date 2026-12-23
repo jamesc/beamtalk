@@ -132,7 +132,8 @@ impl TypeChecker {
     /// - Collection's subst: `{E → Integer}` (returned)
     ///
     /// A superclass written without type arguments (`Mid subclass: Leaf(X)`)
-    /// leaves its parameters unbound from there up.
+    /// leaves its parameters unbound from there up, except those with the name of
+    /// one of the subclass's own parameters.
     ///
     /// Falls back to `build_substitution_map(receiver_class, type_args)` when
     /// `method_class == receiver_class` (no inheritance to compose through).
@@ -195,11 +196,26 @@ impl TypeChecker {
             };
 
             if info.superclass_type_args.is_empty() {
-                // A raw superclass: nothing says what its parameters are, not
-                // even one with the name of a parameter of this class, so they
-                // stay unbound here (BT-7030). A class further up can still
-                // extend `Base(Integer)`.
-                current_args = Vec::new();
+                // A superclass without type arguments: only a parameter with
+                // the name of one of this class's is known to be the same, as in
+                // `self_applied_target`. Any other stays unbound from here up,
+                // whatever its position (BT-7030), until a class further up
+                // extends `Base(Integer)`.
+                let current_subst =
+                    Self::build_substitution_map(hierarchy, &current_class, &current_args);
+                current_args = match hierarchy.get_class(superclass) {
+                    Some(super_info) if !current_subst.is_empty() => super_info
+                        .type_params
+                        .iter()
+                        .map(|param| {
+                            current_subst
+                                .get(param)
+                                .cloned()
+                                .unwrap_or(InferredType::Dynamic(DynamicReason::Unknown))
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                };
                 current_class = superclass.to_string();
                 continue;
             }
@@ -254,7 +270,8 @@ impl TypeChecker {
     /// takes receiver arguments to declaring-class parameters; this takes
     /// each declaring-class parameter to the receiver parameter it is
     /// forwarded from, reading the `ParamRef` indices of
-    /// `superclass_type_args`; a level that declares none forwards nothing.
+    /// `superclass_type_args` (and the same match-by-name fallback where a
+    /// level declares none).
     pub(in crate::semantic_analysis::type_checker) fn self_applied_target(
         hierarchy: &ClassHierarchy,
         receiver_class: &str,
@@ -297,9 +314,8 @@ impl TypeChecker {
                     .and_then(|i| sources.get(i).copied().flatten())
             };
             sources = if info.superclass_type_args.is_empty() {
-                // A raw superclass's parameters come from nowhere, as in
-                // `build_inherited_substitution_map`.
-                vec![None; super_info.type_params.len()]
+                // No explicit mapping: same-named parameters are the same.
+                super_info.type_params.iter().map(by_name).collect()
             } else {
                 info.superclass_type_args
                     .iter()
