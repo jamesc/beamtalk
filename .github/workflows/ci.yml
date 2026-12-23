@@ -76,13 +76,14 @@ on:
 # what the PR path skips (path-gated jobs; since BT-6082 not the older OTP, which runs
 # nightly and before a release), for a range of commits at a time. A replaced run ends
 # as `cancelled` without starting a job; ci-triage.yml names the range since the last
-# tested commit. To test a replaced commit on its own, dispatch this workflow on a
+# green commit. A re-run of an old push is keyed on its SHA, so it can't replace the
+# newest waiting merge. To test a replaced commit on its own, dispatch this workflow on a
 # branch or tag at that commit: a dispatch is keyed on its SHA, so it neither replaces
 # nor waits for a push. A merge-group run is keyed on its SHA too (BT-5247): each queue
 # entry has its own test commit, so no entry cancels another or a PR run. This workflow
 # never reacts to labels; the opt-in macOS/Windows/desktop run is ci-platforms.yml.
 concurrency:
-  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.sha }}
+  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.run_attempt == 1)) && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
