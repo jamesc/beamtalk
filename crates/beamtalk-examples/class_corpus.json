@@ -2634,6 +2634,7 @@
       "flush",
       "readLine",
       "readLine:",
+      "linesDo:",
       "readAll"
     ],
     "method_details": [
@@ -2683,6 +2684,12 @@
         "selector": "readLine:",
         "signature": "readLine: prompt",
         "doc": "Write a prompt to stdout (no newline), then read one line from stdin.\n\nSame return contract as `readLine`.\n\n## Examples\n```beamtalk\n// Under `beamtalk run`; returns nil when stdin is closed.\nConsole readLine: \"name? \"\n// => _\n```",
+        "class_side": true
+      },
+      {
+        "selector": "linesDo:",
+        "signature": "linesDo: block",
+        "doc": "Run `block` with each line left on stdin, its line ending stripped.\nReturns nil.\n\nThe lines are those a `readLine` loop answers, several times faster on\npiped input, and without holding all of it in memory as `readAll` does.\nIt reads ahead in chunks of a megabyte. The rest of a chunk stays with\nthe calling process: a `block` that leaves early (`^`, an exception) or\nreads for itself loses nothing, and the next `readLine`, `readAll` or\n`linesDo:` in that process goes on with the following line.\n\nOn a pipe that is written slowly, lines arrive once a chunk is full or\nthe input ends; use `readLine` to act on each one at once. A terminal is\nread line by line. A closed stdin (e.g. under the REPL) has no lines.\nRaises a `#beamtalk_error` on a genuine mid-stream read failure.\n\n## Examples\n```beamtalk\n// Under `beamtalk run`; stdin has no lines when it is closed.\nConsole linesDo: [:line | Console printLine: line size]\n// => nil\n```",
         "class_side": true
       },
       {
@@ -3979,7 +3986,7 @@
       {
         "selector": "lines:",
         "signature": "lines: path",
-        "doc": "Return a lazy Stream of lines from a file (class method).\n\nOpens the file and returns `Result ok: stream` on success, or\n`Result error: err` on failure. The Stream reads one line at a time\nand closes the handle automatically when exhausted. Constant memory —\nsafe for large files.\n\nCross-process constraint: file-backed Streams must be consumed\nby the same process that created them.\n\nAn I/O error part-way through ends the Stream as if the file were\nexhausted and logs a warning; it is not raised (a line that is not\nvalid UTF-8 does raise `parse_error`). Intended: a lazy `Stream` has no channel for\na late error. Use `File readAll:` when a failure must be seen\n(BT-5030).\n\nOn Linux, a FIFO or a terminal (`/dev/stdin` under a pipe or at a\nprompt) answers each line as soon as it arrives, not at end of input.\nThe same holds for `open:do:` (BT-6643). On macOS and Windows the lines\nare the same, but come in chunks: once the writer has filled a read\nbuffer or closed the pipe.\n\n## Examples\n```beamtalk\n(File lines: \"data.csv\") unwrap take: 5\n(File lines: \"log.txt\") unwrap select: [:l | l includesSubstring: \"ERROR\"]\n```",
+        "doc": "Return a lazy Stream of lines from a file (class method).\n\nOpens the file and returns `Result ok: stream` on success, or\n`Result error: err` on failure. The Stream answers one line at a time\nand closes the handle automatically when exhausted. It holds at most a\nmegabyte of the file and the current line, so it is safe for large files.\n\nAnother process may consume the Stream while the one that created it is\nalive, but only one process at a time.\n\nAn I/O error part-way through ends the Stream as if the file were\nexhausted and logs a warning; it is not raised (a line that is not\nvalid UTF-8 does raise `parse_error`). Intended: a lazy `Stream` has no channel for\na late error. Use `File readAll:` when a failure must be seen\n(BT-5030).\n\nOn Linux, a FIFO or a terminal (`/dev/stdin` under a pipe or at a\nprompt) answers each line as soon as it arrives, not at end of input.\nThe same holds for `open:do:` (BT-6643). On macOS and Windows the lines\nare the same, but come in chunks: once the writer has filled a read\nbuffer or closed the pipe.\n\n## Examples\n```beamtalk\n(File lines: \"data.csv\") unwrap take: 5\n(File lines: \"log.txt\") unwrap select: [:l | l includesSubstring: \"ERROR\"]\n```",
         "class_side": true
       },
       {
@@ -4169,7 +4176,7 @@
       {
         "selector": "lines",
         "signature": "lines",
-        "doc": "Return a lazy Stream of lines from this file handle.\n\nThe Stream reads lines one at a time, starting from the handle's current\nposition, and is bounded by the handle's lifetime: from a `open:do:` or\n`open:mode:do:` block it must be consumed inside that block, and from a\ncaller-owned `open:mode:` handle it must not outlive your `close`.\n\nUnlike the rest of the handle protocol this answers a Stream rather than\na `Result`, so there is nowhere to put an error — a closed or write-only\nhandle raises instead.\n\n## Examples\n\n```beamtalk\nFile open: \"data.csv\" do: [:handle |\n  handle lines do: [:line | Transcript show: line].\n].\n```\n\nStays inline FFI (not `self delegate`): the backing function lives on\n`beamtalk_file`, not this class's own `beamtalk_file_handle` module."
+        "doc": "Return a lazy Stream of lines from this file handle.\n\nThe Stream answers lines one at a time, starting from the handle's current\nposition and moving it past each one, so `read:`, `position` or another\n`lines` goes on after the last line answered. It is bounded by the\nhandle's lifetime: from a `open:do:` or `open:mode:do:` block it must be\nconsumed inside that block, and from a caller-owned `open:mode:` handle it\nmust not outlive your `close`.\n\nUnlike the rest of the handle protocol this answers a Stream rather than\na `Result`, so there is nowhere to put an error — a closed or write-only\nhandle raises instead.\n\n## Examples\n\n```beamtalk\nFile open: \"data.csv\" do: [:handle |\n  handle lines do: [:line | Transcript show: line].\n].\n```\n\nStays inline FFI (not `self delegate`): the backing function lives on\n`beamtalk_file`, not this class's own `beamtalk_file_handle` module."
       },
       {
         "selector": "read:",

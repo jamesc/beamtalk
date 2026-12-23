@@ -71,7 +71,9 @@ See also: beamtalk_file for File class-side methods (`open:mode:`, `readAll:`, e
     fd := file:io_device(),
     mode := mode(),
     path := binary(),
-    state := atomics:atomics_ref()
+    state := atomics:atomics_ref(),
+    %% Absent in a handle opened before a code upgrade (BT-6631).
+    cursor => beamtalk_file_cursor:t()
 }.
 -export_type([t/0, mode/0]).
 
@@ -100,7 +102,8 @@ new(Fd, Mode, Path) when is_atom(Mode), is_binary(Path) ->
         fd => Fd,
         mode => Mode,
         path => Path,
-        state => Ref
+        state => Ref,
+        cursor => beamtalk_file_cursor:new()
     }.
 
 -doc """
@@ -110,10 +113,14 @@ Returns `ok` for a handle that was already closed, so `open:mode:do:`'s
 guaranteed close does not fail when the block closed the handle itself.
 """.
 -spec close_handle(map()) -> ok | {error, term()}.
-close_handle(#{fd := Fd, state := Ref}) ->
+close_handle(#{fd := Fd, state := Ref} = Handle) ->
     case atomics:exchange(Ref, 1, 0) of
-        1 -> file:close(Fd);
-        _ -> ok
+        1 ->
+            %% Lines a Stream has buffered end with the handle.
+            with_cursor(Handle, fun beamtalk_file_cursor:detach/1),
+            file:close(Fd);
+        _ ->
+            ok
     end;
 close_handle(#{fd := Fd}) ->
     %% No state cell to claim — close best-effort rather than crash.
@@ -220,7 +227,12 @@ writeLine(#{?BT_CLASS_TAG_KEY := 'FileHandle'}, _) ->
 -doc "Current byte offset from the start of the file. Returns `Result ok: integer`.".
 -spec position(t()) -> beamtalk_result:t().
 position(#{?BT_CLASS_TAG_KEY := 'FileHandle'} = Handle) ->
-    with_open(Handle, 'position', fun(Fd) -> file:position(Fd, cur) end).
+    with_open(Handle, 'position', fun(Fd) ->
+        case Handle of
+            #{cursor := Cursor} -> beamtalk_file_cursor:position(Fd, Cursor);
+            _ -> file:position(Fd, cur)
+        end
+    end).
 
 -doc """
 Move to an absolute byte offset measured from the start of the file.
@@ -232,7 +244,10 @@ there leaves a hole, reading there returns an empty binary.
 seek(#{?BT_CLASS_TAG_KEY := 'FileHandle'} = Handle, Offset) when
     is_integer(Offset), Offset >= 0
 ->
-    with_open(Handle, 'seek:', fun(Fd) -> file:position(Fd, {bof, Offset}) end);
+    with_open(Handle, 'seek:', fun(Fd) ->
+        with_cursor(Handle, fun beamtalk_file_cursor:detach/1),
+        file:position(Fd, {bof, Offset})
+    end);
 seek(#{?BT_CLASS_TAG_KEY := 'FileHandle'}, _) ->
     beamtalk_error:raise_type_error(
         'FileHandle', 'seek:', <<"Offset must be a non-negative Integer">>
@@ -341,10 +356,26 @@ with_mode(Handle, Selector, Allowed, Intent, Fun) ->
         true ->
             Mode = maps:get(mode, Handle, read),
             case lists:member(Mode, Allowed) of
-                true -> to_result(Handle, Selector, Fun(maps:get(fd, Handle)));
+                true -> to_result(Handle, Selector, Fun(settled_fd(Handle)));
                 false -> mode_error(Handle, Selector, Mode, Intent)
             end
     end.
+
+-doc """
+The descriptor, at the handle's own position.
+
+A Stream from `lines` reads ahead of the lines it has answered, so the
+descriptor is put back first (`beamtalk_file_cursor`).
+""".
+-spec settled_fd(map()) -> file:io_device().
+settled_fd(#{fd := Fd} = Handle) ->
+    with_cursor(Handle, fun(Cursor) -> beamtalk_file_cursor:settle(Fd, Cursor) end),
+    Fd.
+
+-doc "Run `Fun` on the handle's cursor. A handle opened before a code upgrade has none.".
+-spec with_cursor(map(), fun((beamtalk_file_cursor:t()) -> ok)) -> ok.
+with_cursor(#{cursor := Cursor}, Fun) -> Fun(Cursor);
+with_cursor(_Handle, _Fun) -> ok.
 
 -doc "Normalise `ok | {ok, V} | {error, R}` from the file module into a Result.".
 -spec to_result(map(), atom(), ok | {ok, term()} | {error, term()}) -> beamtalk_result:t().

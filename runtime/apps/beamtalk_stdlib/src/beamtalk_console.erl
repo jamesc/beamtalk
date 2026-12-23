@@ -28,7 +28,17 @@ All methods are class-side — `Console` has no instances.
 | `flush`       | Flush buffered output (no-op on the BEAM io layer)|
 | `readLine`    | Read one line from stdin; `nil` at EOF            |
 | `readLine:`   | Write a prompt to stdout, then read one line      |
+| `linesDo:`    | Run a block with each line left on stdin          |
 | `readAll`     | Read the rest of stdin; `""` at EOF               |
+
+## Unread input (BT-6631)
+
+`linesDo:` reads stdin in chunks of a megabyte, so it holds input past the line
+its block is running with. That input stays in the calling process (its process
+dictionary), where `readLine`, `readLine:`, `readAll` and `linesDo:` take it
+before they ask the device. So a block may read the next line itself, and a
+block that ends the loop early (`^`, an exception) loses nothing. Another
+process that reads stdin does not see it.
 
 ## Rendering
 
@@ -67,7 +77,8 @@ different mechanism than the shared `user` io device; that is future work.
 Both the read and write sides share one principle: **a closed or absent device
 is benign; a genuine I/O failure is surfaced.**
 
-* **Read side.** `readLine` / `readLine:` map `eof` to `nil` (`readAll` to
+* **Read side.** `linesDo:` ends where `readLine` answers `nil`.
+  `readLine` / `readLine:` map `eof` to `nil` (`readAll` to
   `""`, or to whatever it read before the end). A closed or
   never-opened stdin — `{error, terminated}` (the io server for a detached
   node has gone) and `{error, ebadf}` (stdin was never opened) — is treated as
@@ -105,7 +116,7 @@ byte above 0x7F is not written unchanged; it is a `beamtalk run` / script featur
 """.
 
 -export([print/1, printLine/1, error/1, errorLine/1, writeBytes/1]).
--export([flush/0, readLine/0, readLine/1, readAll/0]).
+-export([flush/0, readLine/0, readLine/1, readAll/0, linesDo/1]).
 %% Shared with beamtalk_file (line streams).
 -export([strip_eol/1]).
 
@@ -114,10 +125,8 @@ byte above 0x7F is not written unchanged; it is a `beamtalk run` / script featur
 -export([closed_device/1, to_binary/1, stderr_write_failure/2]).
 -endif.
 
-%% Characters per `io:get_chars/3` request in `readAll`. One request per
-%% megabyte instead of one per line is what makes `readAll` ~6x faster than a
-%% `readLine` loop over the same io server (BT-6630).
--define(READ_ALL_CHUNK, 1048576).
+%% Process dictionary key: stdin read by this process and not yet answered.
+-define(UNREAD, '$beamtalk_console_unread').
 
 %%% ============================================================================
 %%% Public API — write side
@@ -215,7 +224,36 @@ readAll() ->
     %% `standard_io` is in list mode in a Beamtalk process, where each 1 MB
     %% chunk would come back as a million-element character list; binary mode
     %% answers UTF-8 binaries, about 2x faster again (BT-6630).
-    with_device_option(standard_io, binary, true, false, fun() -> read_all([]) end).
+    Unread = [Bin || Bin <- [erase(?UNREAD)], is_binary(Bin)],
+    with_device_option(standard_io, binary, true, false, fun() -> read_all(Unread) end).
+
+-doc """
+Run `Block` with each line left on stdin, its line ending stripped. Returns nil.
+
+The lines are those a `readLine` loop answers, several times faster: stdin is
+read in chunks of a megabyte, with the device in binary mode for each read and
+never while `Block` runs. A chunk is complete when the megabyte is full or the
+input ends, so lines on a slow live pipe wait for that; a terminal is read line
+by line. See "Unread input" in the module doc for what a block that stops early
+leaves behind. Same error contract as `readLine`.
+""".
+-spec linesDo(fun((beamtalk_string:t()) -> term())) -> 'nil'.
+linesDo(Block) when is_function(Block, 1) ->
+    lines_do(Block);
+linesDo(_Other) ->
+    beamtalk_error:raise_type_error(
+        'Console', 'linesDo:', <<"Expected a Block with 1 argument">>
+    ).
+
+-spec lines_do(fun((beamtalk_string:t()) -> term())) -> 'nil'.
+lines_do(Block) ->
+    case next_line(fun read_chunk/0, 'linesDo:') of
+        nil ->
+            nil;
+        Line ->
+            _ = Block(Line),
+            lines_do(Block)
+    end.
 
 %%% ============================================================================
 %%% Internal helpers
@@ -302,39 +340,107 @@ applying the read-side error contract.
 """.
 -spec read(iodata(), atom()) -> beamtalk_string:t() | 'nil'.
 read(Prompt, Selector) ->
-    try io:get_line(standard_io, Prompt) of
-        eof -> nil;
-        {error, Reason} -> handle_io_error(Reason, Selector);
-        Data -> to_string(strip_eol(to_binary(Data)), Selector)
+    case get(?UNREAD) of
+        undefined ->
+            case read_device(fun() -> io:get_line(standard_io, Prompt) end) of
+                eof -> nil;
+                {error, Reason} -> raise_io_error(Selector, Reason);
+                {ok, Line} -> to_string(strip_eol(Line), Selector)
+            end;
+        _ ->
+            Prompt =:= <<>> orelse write(standard_io, Prompt, Selector),
+            next_line(fun read_device_line/0, Selector)
+    end.
+
+-doc """
+The next line of the unread input followed by what `Source` reads, or `nil` at
+end of input. What `Source` read past the line is left as the unread input.
+""".
+-spec next_line(beamtalk_line_splitter:source(), atom()) -> beamtalk_string:t() | 'nil'.
+next_line(Source, Selector) ->
+    Unread =
+        case get(?UNREAD) of
+            undefined -> <<>>;
+            Bin -> Bin
+        end,
+    case beamtalk_line_splitter:next(Unread, Source) of
+        {line, Line, Rest} ->
+            put_unread(Rest),
+            to_string(strip_eol(Line), Selector);
+        eof ->
+            nil;
+        {error, Reason, Rest} ->
+            put_unread(Rest),
+            raise_io_error(Selector, Reason)
+    end.
+
+-spec put_unread(binary()) -> ok.
+put_unread(<<>>) ->
+    _ = erase(?UNREAD),
+    ok;
+put_unread(Rest) ->
+    _ = put(?UNREAD, Rest),
+    ok.
+
+-spec read_device_line() -> {ok, binary()} | eof | {error, term()}.
+read_device_line() ->
+    read_device(fun() -> io:get_line(standard_io, "") end).
+
+-doc """
+Read a chunk of stdin for `linesDo:`: a line from a terminal, where a person
+waits for the answer to each, else a large chunk.
+
+One request per megabyte instead of one per line is what makes it fast
+(BT-6630). `standard_io` is in list mode in a Beamtalk process, where a chunk
+would come back as a million-element character list, hence binary mode.
+""".
+-spec read_chunk() -> {ok, binary()} | eof | {error, term()}.
+read_chunk() ->
+    case device_option(standard_io, stdin, false) of
+        true -> read_device_line();
+        _ -> with_device_option(standard_io, binary, true, false, fun read_device_chunk/0)
+    end.
+
+-spec read_device_chunk() -> {ok, binary()} | eof | {error, term()}.
+read_device_chunk() ->
+    read_device(fun() ->
+        io:get_chars(standard_io, "", beamtalk_line_splitter:chunk_size())
+    end).
+
+-doc """
+Run one read of stdin and classify its answer. End of input is `eof` or a
+closed/absent device (the read-side allowlist).
+""".
+-spec read_device(fun(() -> term())) -> {ok, binary()} | eof | {error, term()}.
+read_device(Read) ->
+    try Read() of
+        eof -> eof;
+        {error, Reason} -> read_failure(Reason);
+        Data -> {ok, to_binary(Data)}
     catch
-        error:Reason -> handle_io_error(Reason, Selector);
-        %% A dead io-server process surfaces as an exit-class exception — the
-        %% closed/absent-stdin case, treated as end-of-input (nil).
-        exit:_Reason -> nil
+        error:Reason -> read_failure(Reason);
+        %% A dead io-server process surfaces as an exit-class exception: the
+        %% closed/absent-stdin case, treated as end of input.
+        exit:_Reason -> eof
+    end.
+
+-spec read_failure(term()) -> eof | {error, term()}.
+read_failure(Reason) ->
+    case closed_device(Reason) of
+        true -> eof;
+        false -> {error, Reason}
     end.
 
 -doc """
 Read chunks until end of input, collecting them newest-first in `Acc`, then
-join once. End of input is `eof` or a closed/absent device (the read-side
-allowlist); any other failure raises.
+join once.
 """.
 -spec read_all([binary()]) -> beamtalk_string:t().
 read_all(Acc) ->
-    try io:get_chars(standard_io, "", ?READ_ALL_CHUNK) of
-        eof ->
-            joined(Acc);
-        {error, Reason} ->
-            _ = handle_io_error(Reason, readAll),
-            joined(Acc);
-        Data ->
-            read_all([to_binary(Data) | Acc])
-    catch
-        error:Reason ->
-            _ = handle_io_error(Reason, readAll),
-            joined(Acc);
-        %% A dead io server: end of input, as in read/2.
-        exit:_Reason ->
-            joined(Acc)
+    case read_device_chunk() of
+        {ok, Chunk} -> read_all([Chunk | Acc]);
+        eof -> joined(Acc);
+        {error, Reason} -> raise_io_error(readAll, Reason)
     end.
 
 -spec joined([binary()]) -> beamtalk_string:t().

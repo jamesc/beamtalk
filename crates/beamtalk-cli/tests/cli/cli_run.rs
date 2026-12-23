@@ -1404,6 +1404,52 @@ fn run_console_read_all_answers_the_rest_of_stdin_bt_6630() {
     );
 }
 
+/// BT-6631: `Console linesDo:` answers every line of a multi-megabyte stdin,
+/// and a block that leaves early with `^` loses none of the input read ahead:
+/// `readLine`, a second `linesDo:` and `readAll` go on with the next line.
+#[test]
+fn run_console_lines_do_and_early_exit_keep_all_of_stdin_bt_6631() {
+    let project = cli_common::fixture_project();
+    write_run_fixture(
+        project.path(),
+        "LinesDoProbe",
+        "Object subclass: LinesDoProbe\n\
+         \n\
+         \x20\x20class upTo: last :: String -> String =>\n\
+         \x20\x20\x20\x20Console linesDo: [:line | line =:= last ifTrue: [^line]]\n\
+         \x20\x20\x20\x20\"none\"\n\
+         \n\
+         \x20\x20class main: args =>\n\
+         \x20\x20\x20\x20Console printLine: (LinesDoProbe upTo: \"stop\")\n\
+         \x20\x20\x20\x20Console printLine: Console readLine\n\
+         \x20\x20\x20\x20Console printLine: (LinesDoProbe upTo: \"stop\")\n\
+         \x20\x20\x20\x20Console print: Console readAll\n\
+         \x20\x20\x20\x20Console linesDo: [:line | Console printLine: \"unexpected {line}\"]\n",
+    );
+
+    // Over 2 MB before the second `stop`, so it lies chunks after the first.
+    let mut body = String::new();
+    for i in 0..45_000 {
+        use std::fmt::Write as _;
+        writeln!(body, "{i:06} ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT café").unwrap();
+    }
+    let rest = "rest é\r\nno newline";
+    let input = format!("a\r\nstop\r\nnext\n{body}stop\n{rest}");
+
+    let out = cli_common::beamtalk_run()
+        .current_dir(project.path())
+        .args(["LinesDoProbe", "main:", "x"])
+        .write_stdin(input)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        format!("stop\nnext\nstop\n{rest}")
+    );
+}
+
 /// BT-6643: `File open: "/dev/stdin" do: [:h | h lines do: …]` answers each
 /// line as it arrives on a pipe, not all of them at end of input. The reader
 /// hands each line to an actor that sends to a not-yet-loaded class
