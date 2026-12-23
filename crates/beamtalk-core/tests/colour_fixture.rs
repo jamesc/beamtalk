@@ -11,7 +11,7 @@
 //!
 //! To add a case, add its source to [`SOURCES`]; after that, or after a change to
 //! the lexer, write the file again with
-//! `BLESS=1 cargo test -p beamtalk-core --test colour_fixture`.
+//! `COLOUR_FIXTURE_BLESS=1 cargo test -p beamtalk-core --test colour_fixture`.
 
 use beamtalk_core::source_analysis::colour_spans;
 use std::fmt::Write as _;
@@ -94,14 +94,14 @@ fn json(text: &str) -> String {
 fn the_fixture_is_what_the_lexer_says() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/colour_cases.json");
     let expected = fixture();
-    if std::env::var_os("BLESS").is_some() {
+    if std::env::var_os("COLOUR_FIXTURE_BLESS").is_some() {
         std::fs::write(&path, &expected).expect("the fixture can be written");
     }
     let actual = std::fs::read_to_string(&path).expect("the fixture can be read");
     assert_eq!(
         actual.replace("\r\n", "\n"),
         expected,
-        "run `BLESS=1 cargo test -p beamtalk-core --test colour_fixture`"
+        "run `COLOUR_FIXTURE_BLESS=1 cargo test -p beamtalk-core --test colour_fixture`"
     );
 }
 
