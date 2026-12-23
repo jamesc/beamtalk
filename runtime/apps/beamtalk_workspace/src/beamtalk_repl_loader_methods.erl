@@ -21,6 +21,7 @@ Single-method install, precheck and removal for the loader (`install_method/8,9`
     install_method/9,
     remove_method/3,
     restore_class_source/2,
+    check_class_source/3,
     with_method/5,
     without_method/4,
     precheck_method/4,
@@ -281,14 +282,29 @@ method_reload_options(ClassNameBin, SelectorBin, IsClassMethod) ->
         class_module_index => beamtalk_repl_compiler:build_class_module_index()
     }.
 
--doc "`ClassSource` with the method put in, or replaced by, `MethodSource`; nothing is loaded.".
+-doc """
+`Source` with the method of a class or a protocol put in, or replaced by,
+`MethodSource`, laid out as the text around it. Only the text is worked out: nothing is
+compiled or loaded.
+""".
 -spec with_method(binary(), binary(), binary(), instance | class, binary()) ->
-    {ok, binary()} | {error, term()}.
-with_method(ClassNameBin, ClassSource, SelectorBin, Side, MethodSource) ->
-    Options = method_reload_options(ClassNameBin, SelectorBin, Side =:= class),
-    case beamtalk_repl_compiler:compile_method_reload(ClassSource, MethodSource, Options) of
-        {ok, #{merged_class_source := Merged}} -> {ok, unicode:characters_to_binary(Merged)};
-        {error, _} = Error -> Error
+    {ok, binary()} | {error, atom(), binary()}.
+with_method(ClassNameBin, Source, SelectorBin, Side, MethodSource) ->
+    case beamtalk_compiler:resolve_method_span(Source, ClassNameBin, SelectorBin, Side) of
+        {ok, Span, PrevSource} ->
+            maybe
+                {ok, Shaped} ?=
+                    beamtalk_compiler:reshape_method_source(MethodSource, PrevSource, undefined),
+                New = ?ENTRIES:match_trailing_newline(Shaped, PrevSource),
+                {ok, beamtalk_workspace_span:splice(Source, Span, New)}
+            end;
+        {error, _, _} ->
+            Indent = ?ENTRIES:sibling_method_indent(Source, ClassNameBin),
+            maybe
+                {ok, Offset} ?= beamtalk_compiler:resolve_method_insertion(Source, ClassNameBin),
+                {ok, Shaped} ?= beamtalk_compiler:reindent_method_source(MethodSource, Indent),
+                {ok, beamtalk_workspace_reshape:insert_method(Source, Offset, Shaped)}
+            end
     end.
 
 -doc "`ClassSource` without the method, also when it has none; nothing is loaded.".
@@ -616,6 +632,22 @@ restore_class_source(ClassNameBin, Choose) ->
         end,
         fun(Busy) -> {error, Busy} end
     ).
+
+-doc """
+Whether `restore_class_source/2` could load `Source` in the module and file `Home`;
+nothing is loaded.
+""".
+-spec check_class_source(
+    binary(), binary(), {binary() | undefined, binary() | undefined}
+) -> ok | {error, term()}.
+check_class_source(ClassNameBin, Source, Home) ->
+    {Module, SourcePath} = module_target(ClassNameBin, Home),
+    Path = beamtalk_repl_loader_support:source_path_or_empty(SourcePath),
+    Text = unicode:characters_to_list(Source),
+    case beamtalk_repl_compiler:compile_class_file(Text, Path, Module) of
+        {error, _} = Error -> Error;
+        _ -> ok
+    end.
 
 %% The recorded module and file of a class, or those it has now when it had no file.
 -spec module_target(binary(), {binary() | undefined, binary() | undefined}) ->

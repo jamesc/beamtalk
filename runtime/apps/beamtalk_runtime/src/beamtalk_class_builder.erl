@@ -417,7 +417,7 @@ validate(_ClassName, _SuperclassRef, true) ->
 -doc """
 Check that the superclass is not sealed (user code enforcement).
 
-Looks up the superclass class process and checks `is_sealed`. Only called
+Checks `is_sealed` in the superclass's row. Only called
 when StdlibMode = false (user-invoked classBuilder). Stdlib on_load hooks
 pass StdlibMode = true and skip this check entirely.
 """.
@@ -425,8 +425,8 @@ pass StdlibMode = true and skip this check entirely.
     ok | {error, #beamtalk_error{}}.
 validate_superclass_not_sealed(Name) when is_atom(Name) ->
     case beamtalk_class_registry:recover_class(Name) of
-        {ok, ClassPid} ->
-            check_superclass_not_sealed(ClassPid);
+        {ok, _Pid} ->
+            check_superclass_not_sealed(Name);
         {error, {restart_limit, _, _, _} = Limit} ->
             %% The superclass exists but its crash-looping process is not being
             %% restarted again (BT-6254): not "unknown superclass", whose
@@ -437,13 +437,12 @@ validate_superclass_not_sealed(Name) when is_atom(Name) ->
             ok
     end;
 validate_superclass_not_sealed(Pid) when is_pid(Pid) ->
-    check_superclass_not_sealed(Pid).
+    check_superclass_not_sealed(beamtalk_object_class_read:class_name_safe(Pid)).
 
--spec check_superclass_not_sealed(pid()) -> ok | {error, #beamtalk_error{}}.
-check_superclass_not_sealed(ClassPid) ->
-    case beamtalk_object_class:is_sealed(ClassPid) of
+-spec check_superclass_not_sealed(atom()) -> ok | {error, #beamtalk_error{}}.
+check_superclass_not_sealed(SuperclassName) ->
+    case beamtalk_object_class:is_sealed(SuperclassName) of
         true ->
-            SuperclassName = beamtalk_object_class_read:class_name_safe(ClassPid),
             Error1 = beamtalk_error:new(instantiation_error, 'ClassBuilder', 'superclass:'),
             {error,
                 beamtalk_error:with_hint(
