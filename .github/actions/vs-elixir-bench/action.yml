@@ -12,6 +12,9 @@ inputs:
   rows:
     description: Comma-separated row ids (BENCH_ROWS)
     required: true
+  report-rows:
+    description: Comma-separated row ids to time and report but leave out of results.json, so nothing compares or gates them (BENCH_REPORT_ROWS)
+    required: true
   rounds:
     description: Rounds per row (BENCH_ROUNDS)
     required: true
@@ -46,11 +49,15 @@ runs:
       shell: bash
       env:
         BENCH_ROWS: ${{ inputs.rows }}
+        BENCH_REPORT_ROWS: ${{ inputs.report-rows }}
         BENCH_ROUNDS: ${{ inputs.rounds }}
         BENCH_LAYOUTS: ${{ inputs.layouts }}
       run: |
         mkdir -p bench-out
-        benchmarks/vs-elixir/run.sh --layouts "$BENCH_LAYOUTS" bench "$BENCH_ROUNDS" "$BENCH_ROWS" | tee bench-out/report.md
+        all_rows="$BENCH_ROWS,$BENCH_REPORT_ROWS"
+        benchmarks/vs-elixir/run.sh --layouts "$BENCH_LAYOUTS" bench "$BENCH_ROUNDS" "$all_rows" | tee bench-out/report.md
         python3 scripts/ci/vs_elixir_nightly.py parse bench-out/report.md \
-          --out bench-out/results.json --expect ${BENCH_ROWS//,/ } \
+          --out bench-out/parsed.json --expect ${all_rows//,/ } \
           --meta "sha=$(git rev-parse --short HEAD)" "date=$(date -u +%Y-%m-%d)" "ref=$GITHUB_REF_NAME"
+        # The comparison reads results.json: the report-only rows stay in report.md alone.
+        jq --arg ids "$BENCH_REPORT_ROWS" 'del(.rows[($ids / ",")[]])' bench-out/parsed.json > bench-out/results.json
