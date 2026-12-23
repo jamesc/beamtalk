@@ -1008,6 +1008,7 @@ fn capability_to_doc_names(field: &str) -> Vec<String> {
         // AST-only, no REPL-op binding — documented as an
         // `LSP-Only Capabilities` row instead of an `Operations` table cell.
         "folding_range_provider" => vec!["textDocument/foldingRange".into()],
+        "semantic_tokens_provider" => vec!["textDocument/semanticTokens/full".into()],
         "workspace_symbol_provider" => vec!["workspace/symbol".into()],
         "document_formatting_provider" => vec!["textDocument/formatting".into()],
         "document_range_formatting_provider" => vec!["textDocument/rangeFormatting".into()],

@@ -113,7 +113,9 @@ Erlang maps get: "k" with: #{"k" => 1}                 // => ERROR: key not foun
 
 For lookups like these, use the Beamtalk-side operations (`includes:`, `detect:`, `at:`), which compare `String`s by value. If an Erlang API must see raw binaries throughout, convert them in a native module you write.
 
-The compiler points these calls out. When an argument's static type nests a `String` inside a `List`, `Dictionary` (keys or values) or `Tuple`, at any depth, the call gets an `ffi-nested-string` hint at that argument:
+In the other direction, a binary that Erlang returns stays a raw `Binary`, at the top level or inside a list, tuple or map; use `asString` or `asStringUnchecked` to get text. The compiler types it that way: `binary()` in a result's `-spec` is `Binary`, while in a parameter's it is `String | Binary`, because the boundary unwraps a `String` you pass. A returned charlist (`string()`) becomes a `String` only when it is the whole result or the payload of a `Result`; one inside a list, tuple or map stays a `List`.
+
+The compiler points out calls that pass a nested `String`. When an argument's static type nests a `String` inside a `List`, `Dictionary` (keys or values) or `Tuple`, at any depth, the call gets an `ffi-nested-string` hint at that argument:
 
 ```text
 hint[ffi-nested-string]: Strings nested in this argument reach lists:member/2 as tagged Beamtalk Strings; an Erlang comparison against raw binaries won't match
