@@ -27,9 +27,6 @@ identify_is_stable_for_this_process_test() ->
     {running, Identity} = beamtalk_os_process:identify(Pid),
     ?assertEqual({running, Identity}, beamtalk_os_process:identify(Pid)).
 
-identify_unused_pid_test() ->
-    ?assertEqual(not_found, beamtalk_os_process:identify(99999999)).
-
 %% A process whose first thread has ended is shown as `Z` while the others still
 %% hold its ports.
 a_zombie_with_threads_left_is_still_running_test() ->
@@ -86,7 +83,8 @@ await_exit_ignores_a_reused_pid_test() ->
     Pid = list_to_integer(os:getpid()),
     ?assertEqual(ok, beamtalk_os_process:await_exit(Pid, "another start time", 60000)).
 
-%% The child exits on its own terms, when its stdin closes.
+%% The child exits on its own terms, when its stdin closes. Its pid is then known to
+%% be free; a made-up one need not be a valid pid, and macOS's `ps` refuses those.
 await_exit_returns_once_the_process_has_exited_test() ->
     case os:type() of
         {unix, _} ->
@@ -95,7 +93,9 @@ await_exit_returns_once_the_process_has_exited_test() ->
             {running, Identity} = beamtalk_os_process:identify(Pid),
             ?assertEqual(timeout, beamtalk_os_process:await_exit(Pid, Identity, 0)),
             port_close(Port),
-            ?assertEqual(ok, beamtalk_os_process:await_exit(Pid, Identity, 4000));
-        _ ->
-            ok
+            ?assertEqual(ok, beamtalk_os_process:await_exit(Pid, Identity, 4000)),
+            ?assertEqual(not_found, beamtalk_os_process:identify(Pid));
+        {win32, _} ->
+            %% Windows pids are multiples of 4.
+            ?assertEqual(not_found, beamtalk_os_process:identify(99999999))
     end.
