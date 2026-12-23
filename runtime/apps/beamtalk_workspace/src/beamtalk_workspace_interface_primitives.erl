@@ -351,22 +351,14 @@ flush(Filter, ConfirmDestructive) ->
         {error, Err} -> beamtalk_error:raise(Err)
     end.
 
-%% A class given as the filter is there, or has pending entries: the removal of a class, or the
-%% edits made under a name it no longer has, are flushed after the class is gone. A name that is
-%% neither raises `class_not_found`, where the flush would match nothing (BT-6713).
+%% A class given as the filter that is neither there nor in the ChangeLog raises
+%% `class_not_found`: the flush would match nothing.
 -spec check_flush_class(term()) -> ok.
 check_flush_class(Filter) when ?IS_CLASS_OBJECT(Filter) ->
-    ClassBin = atom_to_binary(beamtalk_class_object:name(Filter), utf8),
-    HasEntries = lists:any(
-        fun(Entry) -> beamtalk_workspace_changelog:entry_class(Entry) =:= ClassBin end,
-        beamtalk_workspace_changelog:active_entries()
-    ),
-    case HasEntries of
-        true ->
-            ok;
-        false ->
-            _ = beamtalk_refactor_support:argument_class(Filter),
-            ok
+    Name = beamtalk_class_object:name(Filter),
+    case beamtalk_workspace_changelog_views:class_or_entries_exist(atom_to_binary(Name, utf8)) of
+        true -> ok;
+        false -> beamtalk_refactor_support:raise_class_not_found(Name)
     end;
 check_flush_class(_Filter) ->
     ok.

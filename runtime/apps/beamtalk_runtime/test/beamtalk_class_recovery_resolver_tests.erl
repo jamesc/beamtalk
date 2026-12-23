@@ -84,6 +84,13 @@ crashed_class(Name) ->
     ?assertMatch({ok, _}, beamtalk_class_metadata:lookup_module(Name)),
     Pid.
 
+register_below(Super, Name) ->
+    beamtalk_class_builder:register(#{
+        className => Name,
+        superclassRef => beamtalk_class_object:new(Super),
+        moduleName => ?MOD
+    }).
+
 %%====================================================================
 %% (a) by name, (b) held reference, (c) reflection, (d) class-side call
 %%====================================================================
@@ -97,6 +104,17 @@ recovery_test_() ->
             ?assert(is_pid(Pid)),
             ?assertNotEqual(Old, Pid),
             ?assertEqual(Pid, beamtalk_class_registry:whereis_class(Name))
+        end},
+        {"BT-6713: a crashed superclass given as a class object is recovered", fun() ->
+            Super = ?NAME('Super'),
+            _ = crashed_class(Super),
+            ?assertMatch({ok, _}, register_below(Super, ?NAME('Sub'))),
+            ?assert(is_pid(beamtalk_class_registry:whereis_class(Super)))
+        end},
+        {"BT-6713: a superclass past its restart limit is refused for that reason", fun() ->
+            Super = spent_limit_class('SpentSuper'),
+            Result = register_below(Super, ?NAME('SpentSub')),
+            ?assertMatch({error, #beamtalk_error{details = #{restart_limit := true}}}, Result)
         end},
         {"(a) Beamtalk classNamed: answers the class, not nil", fun() ->
             Name = ?NAME('ClassNamed'),

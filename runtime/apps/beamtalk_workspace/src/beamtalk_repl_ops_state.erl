@@ -152,7 +152,10 @@ run_flush(none, false) ->
 run_flush(none, true) ->
     beamtalk_workspace_flush:flush_including_destructive();
 run_flush({class, Class}, Confirm) ->
-    beamtalk_workspace_flush:flush(Class, Confirm);
+    case beamtalk_workspace_changelog_views:class_or_entries_exist(Class) of
+        true -> beamtalk_workspace_flush:flush(Class, Confirm);
+        false -> {error, beamtalk_repl_errors:class_not_found(Class, repl)}
+    end;
 run_flush({method, Class, Selector}, Confirm) ->
     beamtalk_workspace_flush:flush_method(Class, Selector, Confirm);
 run_flush({file, File}, Confirm) ->

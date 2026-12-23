@@ -38,6 +38,9 @@ state_ops_test_() ->
             {"flush scoped by file and by kind", fun() -> flush_file_and_kind_scopes(Ctx) end}
         end,
         fun(_Ctx) ->
+            {"flush refuses a class that is not there", fun flush_refuses_a_missing_class/0}
+        end,
+        fun(_Ctx) ->
             {"flush scopes are mutually exclusive", fun flush_scopes_exclusive/0}
         end,
         fun(Ctx) ->
@@ -182,9 +185,11 @@ flush_destructive_gate(#{proj_dir := ProjDir}) ->
     ?assertEqual(0, maps:get(<<"flushed">>, S2)),
     ?assert(filelib:is_regular(File)),
     %% A scoped confirmation for another class does not reach it.
+    ok = beamtalk_test_class_row:insert('Other', lists, undefined, undefined, undefined),
     {value, S3} = request(<<"flush">>, #{
         <<"class">> => <<"Other">>, <<"confirm_destructive">> => true
     }),
+    ok = beamtalk_test_class_row:delete('Other'),
     ?assertEqual(0, maps:get(<<"flushed">>, S3)),
     ?assert(filelib:is_regular(File)),
     %% Scoped and confirmed: applied.
@@ -194,6 +199,13 @@ flush_destructive_gate(#{proj_dir := ProjDir}) ->
     ?assertEqual(1, maps:get(<<"flushed">>, S4)),
     ?assertEqual(1, maps:get(<<"removedClasses">>, S4)),
     ?assertNot(filelib:is_regular(File)).
+
+%% BT-6713: a name with neither a class nor an entry, as `Workspace flush:` refuses it.
+flush_refuses_a_missing_class() ->
+    ?assertMatch(
+        {error, #beamtalk_error{kind = class_not_found}},
+        request(<<"flush">>, #{<<"class">> => <<"Bt6713NoSuchClass">>})
+    ).
 
 flush_rejects_non_boolean_confirm(#{proj_dir := ProjDir}) ->
     {File, _Seq} = seed_remove_class(ProjDir, <<"Gone">>),

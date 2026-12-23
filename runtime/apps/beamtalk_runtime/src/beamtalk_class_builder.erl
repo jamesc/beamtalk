@@ -229,9 +229,11 @@ superclass_after_rename(ClassObj, Deadline) when ?IS_CLASS_OBJECT(ClassObj) ->
     %% class (modules load in any order); a class object stands for a class that is there.
     case superclass_after_rename(beamtalk_class_object:name(ClassObj), Deadline) of
         {ok, Name} ->
-            case beamtalk_class_registry:whereis_class(Name) of
-                undefined -> {error, beamtalk_refactor_support:class_not_found_error(Name)};
-                _Pid -> {ok, Name}
+            %% The row, not the process: a class whose process is down is there, and
+            %% `register_under/3` recovers it as it does one given by its name.
+            case beamtalk_class_metadata:lookup_module(Name) of
+                not_found -> {error, beamtalk_refactor_support:class_not_found_error(Name)};
+                {ok, _Module} -> {ok, Name}
             end;
         {error, _} = Error ->
             Error
