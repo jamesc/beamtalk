@@ -219,7 +219,7 @@ def cmd_runtime(args):
     """
     env = {**os.environ, "BEAMTALK_NO_FILE_LOG": "1", "BEAMTALK_NO_FOREGROUND_PRUNE": "1"}
     if args.run_only:
-        if not require_build("run-test-runtime"):
+        if not require_build("run-test-runtime-one-node" if args.one_node else "run-test-runtime"):
             return 1
         env["BEAMTALK_RUN_ONLY"] = "1"
     env["ERL_EPMD_PORT"] = os.environ.get("ERL_EPMD_PORT") or args.epmd_port
