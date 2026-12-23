@@ -291,7 +291,9 @@ source the compiler reparses (`known_type_alias_sources/1`) and the first
 line of `:help` (`beamtalk_repl_eval:format_alias_help/2`) are both this
 line, so they cannot disagree on the parameter list.
 """.
--spec alias_declaration(binary(), alias_entry()) -> binary().
+-spec alias_declaration(binary(), #{
+    expansion := binary(), params => [binary()], atom() => term()
+}) -> binary().
 alias_declaration(Name, Entry) ->
     <<"type ", Name/binary, (alias_params_source(maps:get(params, Entry, [])))/binary, " = ",
         (maps:get(expansion, Entry))/binary>>.
