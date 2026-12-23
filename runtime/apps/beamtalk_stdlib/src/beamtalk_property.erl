@@ -1286,9 +1286,13 @@ finds them. An exception of `Ensure` passes through, after the actors are stoppe
 after_case(Evaluation, Ensure) ->
     try
         case {Ensure, maps:get(has_value, Evaluation, true)} of
-            {undefined, _} -> ok;
-            {_, false} -> ok;
-            {_, true} -> _ = Ensure(maps:get(value, Evaluation)), ok
+            {undefined, _} ->
+                ok;
+            {_, false} ->
+                ok;
+            {_, true} ->
+                _ = Ensure(maps:get(value, Evaluation)),
+                ok
         end
     after
         case Evaluation of
