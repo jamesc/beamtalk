@@ -341,8 +341,8 @@ pub fn replace_class_definition(
         .iter()
         .filter(|m| m.class_name.name.as_str() == class)
         .count();
-    let new_parts = definition_parts(definition, new);
-    let missing = definition_parts(source, old)
+    let new_parts = definition_parts(new);
+    let missing = definition_parts(old)
         .into_iter()
         .filter(|part| !new_parts.contains(part))
         .filter(|part| {
@@ -414,7 +414,7 @@ fn field_part(field: &str) -> String {
 /// Every optional part of the definition of `class_def`. A part whose value
 /// changed is still there, so only its kind is named, except that each protocol
 /// of `uses:` counts by itself.
-fn definition_parts(source: &str, class_def: &ClassDefinition) -> Vec<DefinitionPart> {
+fn definition_parts(class_def: &ClassDefinition) -> Vec<DefinitionPart> {
     let ClassDefinition {
         is_abstract,
         is_sealed,
@@ -467,8 +467,6 @@ fn definition_parts(source: &str, class_def: &ClassDefinition) -> Vec<Definition
     }
     for declaration in state {
         let name = &declaration.name.name;
-        let has_doc = definition_span(source, declaration.span).start()
-            < line_start(source, declaration.span.start());
         let of_field = [
             (true, field_part(name)),
             (
@@ -484,7 +482,10 @@ fn definition_parts(source: &str, class_def: &ClassDefinition) -> Vec<Definition
                 format!("default value of {name}"),
             ),
             (declaration.expect.is_some(), format!("@expect of {name}")),
-            (has_doc, format!("comment of {name}")),
+            (
+                declaration.doc_comment.is_some(),
+                format!("comment of {name}"),
+            ),
         ];
         parts.extend(
             of_field
@@ -514,7 +515,7 @@ fn first_method_start(class_def: &ClassDefinition) -> Option<u32> {
 }
 
 /// The declarations [`class_header_and_state_span`] leaves out because a method
-/// comes before them, each with its doc comment, in source order.
+/// comes before them, each with its doc comment and `@expect`, in source order.
 fn state_spans_below_a_method(source: &str, class_def: &ClassDefinition) -> Vec<Span> {
     let Some(method_start) = first_method_start(class_def) else {
         return Vec::new();
@@ -523,7 +524,11 @@ fn state_spans_below_a_method(source: &str, class_def: &ClassDefinition) -> Vec<
         .state
         .iter()
         .filter(|s| s.span.start() > method_start)
-        .map(|s| definition_span(source, s.span))
+        .map(|s| {
+            // An `@expect` line stands above the span, its doc comment above that.
+            let start = s.expect.as_ref().map_or(s.span, |(_, _, span)| *span);
+            definition_span(source, start.merge(s.span))
+        })
         .collect();
     spans.sort_by_key(|span| span.start());
     spans
@@ -889,6 +894,21 @@ mod tests {
             found.merged,
             "Actor subclass: A\n  /// b doc\n  state: b = 2\n  m => 1\n\n  n => 2\n"
         );
+    }
+
+    #[test]
+    fn a_field_below_a_method_takes_its_expect_line_along() {
+        let source = "Actor subclass: A\n  m => 1\n\n  /// b doc\n  @expect type\n  state: b = 2\n\n  n => 2\n";
+        let old = "Actor subclass: A\n  /// b doc\n  @expect type\n  state: b = 2";
+        let found = replaced(source, "Actor subclass: A\n  state: b = 3");
+        assert_eq!(found.previous, old);
+        assert_eq!(found.missing, ["@expect of b", "comment of b"]);
+        assert_eq!(
+            found.merged,
+            "Actor subclass: A\n  state: b = 3\n  m => 1\n\n\n  n => 2\n"
+        );
+        let read = class_definition_source(source, "A").expect("class resolves");
+        assert_eq!(read.definition, old);
     }
 
     #[test]

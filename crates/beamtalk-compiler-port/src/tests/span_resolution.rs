@@ -449,6 +449,34 @@ fn replace_class_definition_answers_the_merged_source() {
 }
 
 #[test]
+fn is_method_of_source_answers_a_boolean() {
+    let request = |selector: &str, text: &str| {
+        Map::from([
+            (atom("command"), atom("is_method_of_source")),
+            (
+                atom("source"),
+                binary("Value subclass: A\n  one =>\n    1\n"),
+            ),
+            (atom("class_name"), binary("A")),
+            (atom("selector"), binary(selector)),
+            (atom("method_source"), binary(text)),
+        ])
+    };
+    let Term::Map(ref m) = handle_is_method_of_source(&request("one", "one => 1")) else {
+        panic!("Expected map response");
+    };
+    assert_eq!(map_get(m, "same"), Some(&atom("true")));
+    let Term::Map(ref m) = handle_is_method_of_source(&request("one", "one => 2")) else {
+        panic!("Expected map response");
+    };
+    assert_eq!(map_get(m, "same"), Some(&atom("false")));
+    let Term::Map(ref m) = handle_is_method_of_source(&request("two", "two => 2")) else {
+        panic!("Expected map response");
+    };
+    assert_eq!(map_get(m, "reason"), Some(&atom("selector_not_found")));
+}
+
+#[test]
 fn parse_errors_finds_a_method_outside_its_class() {
     let errors = |source: &str| {
         let request = Map::from([

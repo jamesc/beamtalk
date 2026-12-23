@@ -39,6 +39,8 @@ redefine_test_() ->
                 "undo of a replacement keeps an earlier change",
                 fun undo_a_replacement_after_a_definition/1
             ),
+            with_case("undo undoes a definition that came first", fun undo_after_another/1),
+            with_case("undo leaves a definition that comes after", fun undo_before_another/1),
             with_case("no difference shown for a doc comment", fun changes_view/1),
             with_case("trace mode answers one step", fun trace_mode/1),
             with_case("a class without a file is replaced", fun without_a_file/1),
@@ -330,6 +332,72 @@ undo_not_flushable(#{name := N} = Ctx) ->
     {ok, _} = revert(N),
     ?assertMatch({2, _}, eval([N, " new b"])),
     ?assertEqual([], pending(N)).
+
+%% Another session's definition is installed while the undo waits for its turn. Neither
+%% definition is flushable, so the undo is of the last one only.
+undo_after_another(#{name := N} = Ctx) ->
+    _ = load(Ctx, ["Value subclass: ", N, "\n  one => 1\n\n  field: b = 2\n\n  b => self.b\n"]),
+    {_, [_]} = eval(["Value subclass: ", N, "\n  field: b = 3"]),
+    [{_, [_]}, {ok, _}] = in_order([
+        fun() -> eval(["Value subclass: ", N, "\n  field: b = 4"]) end, fun() -> revert(N) end
+    ]),
+    ?assertMatch({3, _}, eval([N, " new b"])),
+    ?assertEqual(
+        [bin(["Value subclass: ", N, "\n  field: b = 3"])],
+        [string:trim(body(E)) || E <- pending(N)]
+    ).
+
+undo_before_another(#{name := N} = Ctx) ->
+    Path = load(Ctx, ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 1"]),
+    [{ok, _}, {_, []}] = in_order([
+        fun() -> revert(N) end, fun() -> eval(["Value subclass: ", N, "\n  field: x = 5"]) end
+    ]),
+    ?assertMatch({5, _}, eval([N, " new x"])),
+    ?assertEqual(1, flushed()),
+    ?assertEqual(bin(["Value subclass: ", N, "\n  field: x = 5\n" ?METHODS]), read(Path)).
+
+body(Entry) ->
+    {ok, Text} = beamtalk_workspace_changelog:read_source_body(Entry),
+    Text.
+
+%% Run `Funs` in a process each, queued in this order behind an edit that ends only
+%% when all of them wait. Answers their results.
+in_order(Funs) ->
+    Test = self(),
+    {ok, Executor} = beamtalk_workspace_edit_executor:start_link(),
+    spawn_link(fun() ->
+        beamtalk_workspace_edit_executor:run(#{keys => [<<"Blocker">>]}, fun() ->
+            Test ! {blocking, self()},
+            receive
+                go -> ok
+            end
+        end)
+    end),
+    Job =
+        receive
+            {blocking, Pid} -> Pid
+        end,
+    Waiting = lists:map(
+        fun({Count, Fun}) ->
+            Ref = make_ref(),
+            spawn_link(fun() -> Test ! {Ref, Fun()} end),
+            ok = beamtalk_test_wait:until(fun() ->
+                length(beamtalk_workspace_edit_executor:queued()) =:= Count
+            end),
+            Ref
+        end,
+        lists:enumerate(Funs)
+    ),
+    Job ! go,
+    Results = [
+        receive
+            {Ref, Result} -> Result
+        end
+     || Ref <- Waiting
+    ],
+    beamtalk_test_proc:stop(Executor),
+    Results.
 
 changes_view(#{name := N} = Ctx) ->
     Source = ["/// Doc.\nValue subclass: ", N, "\n  field: x = 21"],

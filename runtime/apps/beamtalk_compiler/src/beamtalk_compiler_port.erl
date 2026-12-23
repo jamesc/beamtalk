@@ -30,6 +30,7 @@ verification that BEAM can invoke the Rust compiler via a port.
     find_announce_sites_in_source/2,
     resolve_method_span/5,
     resolve_class_span/3,
+    is_method_of_source/6,
     class_definition_source/3,
     resolve_method_insertion/3,
     parse_errors/2,
@@ -658,6 +659,53 @@ resolve_class_span(Port, Source, ClassName) when
     );
 resolve_class_span(_Port, _Source, _ClassName) ->
     {error, bad_argument, <<"resolve_class_span: source/class must be binary or atom">>}.
+
+-doc """
+Whether `MethodSource' is the method that the file text `Source' defines as
+`(ClassName, Selector, Side)' (BT-6972). Both are laid out the same way first, so
+only a change of the method itself counts, not its indentation or line breaks.
+Errors as for `resolve_method_span/5'.
+""".
+-spec is_method_of_source(
+    port(), binary(), atom() | binary(), atom() | binary(), instance | class, binary()
+) -> {ok, boolean()} | {error, atom(), binary()}.
+is_method_of_source(Port, Source, ClassName, Selector, Side, MethodSource) when
+    is_binary(Source),
+    (is_atom(ClassName) orelse is_binary(ClassName)),
+    (is_atom(Selector) orelse is_binary(Selector)),
+    (Side =:= instance orelse Side =:= class),
+    is_binary(MethodSource)
+->
+    Request = #{
+        command => is_method_of_source,
+        source => Source,
+        class_name => to_binary(ClassName),
+        selector => to_binary(Selector),
+        side => Side,
+        method_source => MethodSource
+    },
+    port_roundtrip(
+        Port,
+        Request,
+        method_of_source,
+        ?PORT_TIMEOUT_MS,
+        fun handle_method_of_source_response/1,
+        port
+    );
+is_method_of_source(_Port, _Source, _ClassName, _Selector, _Side, _MethodSource) ->
+    {error, bad_argument, <<
+        "is_method_of_source: sources must be binary, class/selector binary or atom, "
+        "side instance or class"
+    >>}.
+
+-spec handle_method_of_source_response(term()) ->
+    {ok, boolean()} | {error, atom(), binary()}.
+handle_method_of_source_response(#{status := ok, same := Same}) when is_boolean(Same) ->
+    {ok, Same};
+handle_method_of_source_response(#{status := error, reason := _} = Resp) ->
+    reason_error(Resp);
+handle_method_of_source_response(Other) ->
+    unexpected_port_response("Unexpected method-of-source response", Other).
 
 -doc """
 The definition of `ClassName' as `Source' writes it (BT-6973): the header with its
@@ -1538,6 +1586,7 @@ reply_atoms() ->
         replacement,
         reserved_test_directory,
         return_type,
+        same,
         selector,
         selector_not_found,
         self,

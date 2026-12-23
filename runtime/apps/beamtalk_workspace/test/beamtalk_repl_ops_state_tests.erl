@@ -359,7 +359,8 @@ flush_unknown_kind() ->
 
 changes_entries(#{proj_dir := ProjDir}) ->
     File = seed_patch(ProjDir, "counter.bt"),
-    {value, #{<<"entries">> := [Entry]}} = request(<<"changes">>, #{}),
+    {value, #{<<"entries">> := [Entry], <<"dirty">> := Dirty}} = request(<<"changes">>, #{}),
+    ?assertEqual(#{<<"Counter">> => [<<"value">>]}, Dirty),
     ?assertEqual(<<"Counter">>, maps:get(<<"className">>, Entry)),
     ?assertEqual(<<"value">>, maps:get(<<"selector">>, Entry)),
     ?assertEqual(<<"instance">>, maps:get(<<"kind">>, Entry)),
@@ -385,7 +386,13 @@ changes_entries(#{proj_dir := ProjDir}) ->
 
 changes_empty() ->
     ?assertEqual(
-        {value, #{<<"entries">> => [], <<"truncated">> => false}}, request(<<"changes">>, #{})
+        {value, #{
+            <<"entries">> => [],
+            <<"truncated">> => false,
+            <<"pending_truncated">> => false,
+            <<"dirty">> => #{}
+        }},
+        request(<<"changes">>, #{})
     ).
 
 %% BT-5728: past the cap the reply keeps 500 entries (all pending, so the
@@ -407,10 +414,18 @@ changes_capped() ->
         end,
         lists:seq(0, 500)
     ),
-    {value, #{<<"entries">> := Entries, <<"truncated">> := true}} =
+    {value, #{
+        <<"entries">> := Entries, <<"truncated">> := true, <<"pending_truncated">> := true
+    }} =
         request(<<"changes">>, #{}),
     ?assertEqual(500, length(Entries)),
-    ?assertEqual(lists:seq(1, 500), [maps:get(<<"seq">>, E) || E <- Entries]).
+    ?assertEqual(lists:seq(1, 500), [maps:get(<<"seq">>, E) || E <- Entries]),
+    %% Saved entries are left out before pending ones.
+    ok = beamtalk_workspace_changelog:mark_flushed(lists:seq(0, 400)),
+    ?assertMatch(
+        {value, #{<<"truncated">> := true, <<"pending_truncated">> := false}},
+        request(<<"changes">>, #{})
+    ).
 
 %%% info
 
