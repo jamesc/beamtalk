@@ -10796,6 +10796,7 @@ c increment                    // atomically add 1, return new value
 c incrementBy: 5               // atomically add N, return new value
 c decrement                    // atomically subtract 1, return new value
 c decrementBy: 3               // atomically subtract N, return new value
+c compareAndSet: 7 to: 8       // atomically set 8 if the value is 7, return whether it was
 c value                        // instantaneous read; may observe a stale value under concurrent updates or reset
 c reset                        // set to 0, return nil (not atomic with concurrent increments/decrements)
 c delete                       // delete the counter, return nil

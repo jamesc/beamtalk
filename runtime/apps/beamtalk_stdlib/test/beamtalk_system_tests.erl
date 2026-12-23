@@ -332,6 +332,35 @@ platform_name_other_atom_test() ->
     ?assertEqual(<<"freebsd">>, beamtalk_system:platform_name(freebsd)).
 
 %%% ============================================================================
+%%% maxOpenFiles (BT-6941)
+%%% ============================================================================
+
+%% The limit a node reports is the one it was started under.
+max_open_files_is_the_limit_of_the_process_test_() ->
+    case os:type() of
+        {unix, _} ->
+            Erl = filename:join([code:root_dir(), "bin", "erl"]),
+            Dir = filename:dirname(code:which(beamtalk_system)),
+            Command =
+                "ulimit -n 200 && '" ++ Erl ++ "' -noshell -pa '" ++ Dir ++
+                    "' -eval 'io:format(\"~p\", [beamtalk_system:maxOpenFiles()]), halt().'",
+            ?_assertEqual("200", os:cmd(Command));
+        _ ->
+            ?_assertEqual(nil, beamtalk_system:maxOpenFiles())
+    end.
+
+max_open_files_unknown_test_() ->
+    [
+        ?_assertEqual(nil, beamtalk_system:max_open_files(OsType, CheckIo))
+     || {OsType, CheckIo} <- [
+            {{win32, nt}, [[{name, erts_poll}, {max_fds, 1024}]]},
+            {{unix, linux}, [[{name, erts_poll}]]},
+            {{unix, linux}, []},
+            {{unix, linux}, undefined}
+        ]
+    ].
+
+%%% ============================================================================
 %%% Non-ASCII names and values (BT-5737)
 %%%
 %%% `os:getenv/1` returns code points in a Unicode VM (`+fnu`, always on

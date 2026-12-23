@@ -108,3 +108,30 @@ TestCase subclass: AtomicCounterTest
   testResetStaleCounterRaisesError =>
     self.counter delete
     self should: [self.counter reset] raise: #stale_counter
+
+  testCompareAndSet =>
+    self assert: (self.counter compareAndSet: 0 to: 5)
+    self deny: (self.counter compareAndSet: 0 to: 9)
+    self assert: self.counter value equals: 5
+
+  testCompareAndSetIsWonOnce =>
+    counter := self.counter
+    attempts := (1 to: 50) asList collect: [:n | [counter compareAndSet: 0 to: n]]
+    won := (Parallel all: attempts) select: [:each | each unwrap]
+    self assert: won size equals: 1
+
+  testCompareAndSetRange =>
+    tooLarge := 9223372036854775808
+    self should: [self.counter compareAndSet: 0 to: tooLarge] raise: #argument_error
+    self deny: (self.counter compareAndSet: tooLarge to: 1)
+    self assert: self.counter value equals: 0
+
+  testCompareAndSetTypeError =>
+    @expect type
+    self should: [self.counter compareAndSet: 0 to: "1"] raise: #type_error
+    @expect type
+    self should: [self.counter compareAndSet: 0.0 to: 1] raise: #type_error
+
+  testCompareAndSetStaleCounterRaisesError =>
+    self.counter delete
+    self should: [self.counter compareAndSet: 0 to: 1] raise: #stale_counter
