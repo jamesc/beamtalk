@@ -1132,6 +1132,51 @@ git_revert_file_discards_change_test() ->
         end)
     end).
 
+%% With the version of the diff that was shown, only that change is discarded.
+git_revert_file_discards_only_what_was_shown_test() ->
+    with_repo_root_project(fun(Top, RelFile) ->
+        with_workspace_meta(Top, <<"git_revert_shown_test">>, fun() ->
+            File = filename:join(Top, RelFile),
+            {ok, #{version := Shown}} = beamtalk_git:git_diff(RelFile),
+            ok = file:write_file(File, <<"written after the diff was read\n">>),
+            ?assertMatch(
+                {error, #beamtalk_error{kind = stale_diff}},
+                beamtalk_git:git_revert_file(RelFile, Shown)
+            ),
+            ?assertEqual({ok, <<"written after the diff was read\n">>}, file:read_file(File)),
+            {ok, #{version := Now}} = beamtalk_git:git_diff(RelFile),
+            ?assertEqual({ok, nil}, beamtalk_git:git_revert_file(RelFile, Now)),
+            {ok, #{files := Files}} = beamtalk_git:git_status(),
+            ?assertNot(lists:member(RelFile, [P || #{path := P} <- Files]))
+        end)
+    end).
+
+%% A diff that was cut has no version: not all that would be lost was shown.
+git_diff_that_was_cut_has_no_version_test() ->
+    with_repo_root_project(fun(Top, RelFile) ->
+        with_workspace_meta(Top, <<"git_cut_version_test">>, fun() ->
+            Long = binary:copy(<<"a line of text\n">>, 100000),
+            ok = file:write_file(filename:join(Top, RelFile), Long),
+            ?assertMatch(
+                {ok, #{truncated := true, version := undefined}}, beamtalk_git:git_diff(RelFile)
+            )
+        end)
+    end).
+
+%% A project names no program that starts when it is looked at or a change in it is
+%% discarded. `git restore` would run `post-checkout`.
+git_revert_file_runs_no_hook_test() ->
+    with_repo_root_project(fun(Top, RelFile) ->
+        with_workspace_meta(Top, <<"git_revert_hook_test">>, fun() ->
+            Hook = filename:join([Top, ".git", "hooks", "post-checkout"]),
+            ok = filelib:ensure_dir(Hook),
+            ok = file:write_file(Hook, <<"#!/bin/sh\necho ran > hook-ran\n">>),
+            ok = file:change_mode(Hook, 8#755),
+            ?assertEqual({ok, nil}, beamtalk_git:git_revert_file(RelFile)),
+            ?assertNot(filelib:is_file(filename:join(Top, "hook-ran")))
+        end)
+    end).
+
 %%% ============================================================================
 %%% Helpers
 %%% ============================================================================

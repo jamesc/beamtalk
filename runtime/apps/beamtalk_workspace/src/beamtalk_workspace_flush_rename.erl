@@ -20,6 +20,7 @@ engine in `beamtalk_workspace_flush_sites`.
 
 -export([
     check_renames/3,
+    entry_files/1,
     is_rename/1,
     phase_a_renames/2,
     rename_expected_files_map/1,
@@ -123,11 +124,15 @@ first_shared(Files, Entries) ->
         [{File, _} | _] -> {File, lists:uniq([E || {_, E} <- Shared])}
     end.
 
--spec entry_files(term()) -> [binary() | undefined].
+-doc """
+The files that `Entry` still has to change on disk: the one it was recorded for, or for
+a rename every file with something it rewrote.
+""".
+-spec entry_files(term()) -> [binary()].
 entry_files(Entry) ->
     case is_rename(Entry) of
         true -> rename_entry_all_files(Entry);
-        false -> [beamtalk_workspace_changelog:entry_source_file(Entry)]
+        false -> [F || F <- [beamtalk_workspace_changelog:entry_source_file(Entry)], is_binary(F)]
     end.
 
 -spec conflict_with(binary(), flush_first | flush_together, term(), [term()]) -> map().

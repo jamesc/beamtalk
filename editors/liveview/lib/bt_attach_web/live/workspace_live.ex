@@ -655,6 +655,7 @@ defmodule BtAttachWeb.WorkspaceLive do
       socket
       |> assign(source_refresh_pending: false)
       |> MethodEditor.refresh_after_source_change()
+      |> TestRunner.refresh_after_source_change()
       # BT-2588: this is the one place `:save_echo_pending` is cleared — see
       # `resync_active_tab/2`'s docs for why it must NOT self-clear (a
       # synchronous caller with more than one `resync_active_tab/2` call in its

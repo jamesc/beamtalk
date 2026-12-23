@@ -339,7 +339,15 @@ ops() ->
             save,
             <<"Commit the staged index through system `git`, so hooks and signing apply.">>
         ),
-        e(<<"git-revert-file">>, beamtalk_repl_ops_git, [<<"path">>], [], workspace, save),
+        e(
+            <<"git-revert-file">>,
+            beamtalk_repl_ops_git,
+            [<<"path">>],
+            [<<"shown">>],
+            workspace,
+            save,
+            <<"`shown` is the `version` of `git-diff`: discard only what it showed.">>
+        ),
         %% --- Sessions ---
         e(<<"sessions">>, beamtalk_repl_ops_session, [], [], always, read),
         e(<<"close">>, beamtalk_repl_ops_session, [], [], always, change),
@@ -386,7 +394,15 @@ ops() ->
             read,
             <<"List a supervisor's children as drillable rows.">>
         ),
-        e(<<"process-info">>, beamtalk_repl_ops_process, [<<"pid">>], [], always, read),
+        e(
+            <<"process-info">>,
+            beamtalk_repl_ops_process,
+            [<<"pid">>],
+            [<<"supervision">>],
+            always,
+            read,
+            <<"`supervision: true` also says its name and what starts it again.">>
+        ),
         %% The supervision-tree snapshot (ADR 0092) and the cluster node list
         %% (ADR 0126) as reads (BT-5728). `process-tree-system` is the
         %% privileged whole-node view, runtime internals included, so it is not

@@ -204,6 +204,9 @@ defmodule BtAttach.Facade do
     subscribe_object: :read,
     unsubscribe_object: :read,
     pid_stats: :read,
+    # What stopping the object would do: its name, its supervisor, and whether that
+    # starts it again.
+    supervision: :read,
     # BT-2557: the cockpit test-runner pane. `list_tests` discovers loaded
     # TestCase subclasses + their selectors — pure reflection over the class
     # registry, runs no test code — so it is `:read` (the Observer may list).
@@ -308,6 +311,7 @@ defmodule BtAttach.Facade do
     unsubscribe_object: :local,
     reload_findings: ["reload-findings"],
     pid_stats: ["pid-stats"],
+    supervision: ["process-info"],
     list_tests: ["list-tests"],
     run_tests: ["test", "test-all"],
     cancel_tests: ["cancel-tests"],
@@ -823,6 +827,7 @@ defmodule BtAttach.Facade do
     do: client().unsubscribe_object_changes(term, pid)
 
   defp invoke(:pid_stats, %{term: term}, _ctx), do: client().pid_stats(term)
+  defp invoke(:supervision, %{term: term}, _ctx), do: client().supervision(term)
 
   # ADR 0082 Amendment 1 (BT-2586): the cockpit git panel. Read ops take no
   # session/receiver context — they inspect the on-disk working tree directly.
@@ -854,6 +859,13 @@ defmodule BtAttach.Facade do
 
   defp invoke(:git_commit, %{message: message}, _ctx) do
     if is_binary(message), do: client().git_commit(message), else: {:error, :invalid_params}
+  end
+
+  # `shown` is the version of the diff that the person was asked about.
+  defp invoke(:git_revert_file, %{path: path, shown: shown}, _ctx) do
+    if is_binary(path) and is_binary(shown),
+      do: client().git_revert_file(path, shown),
+      else: {:error, :invalid_params}
   end
 
   defp invoke(:git_revert_file, %{path: path}, _ctx) do

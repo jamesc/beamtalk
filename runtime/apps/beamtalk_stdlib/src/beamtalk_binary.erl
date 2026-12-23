@@ -103,7 +103,7 @@ deserialize(Arg) ->
         Arg, 'Binary', 'deserialize:', <<"Argument must be a Binary">>
     ),
     try
-        erlang:binary_to_term(Bin, [safe])
+        beamtalk_set:upgrade(erlang:binary_to_term(Bin, [safe]))
     catch
         error:badarg ->
             beamtalk_error:raise_type_error(
@@ -496,7 +496,7 @@ Returns {Value, BytesConsumed}.
 deserializeWithUsed(Arg) ->
     Bin = receiver_bytes(Arg, 'deserializeWithUsed:'),
     try
-        erlang:binary_to_term(Bin, [safe, used])
+        beamtalk_set:upgrade(erlang:binary_to_term(Bin, [safe, used]))
     catch
         error:badarg ->
             beamtalk_error:raise_type_error(

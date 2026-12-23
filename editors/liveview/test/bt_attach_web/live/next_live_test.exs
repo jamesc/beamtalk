@@ -856,6 +856,7 @@ defmodule BtAttachWeb.NextLiveTest do
       view |> form("#open-method form.edit") |> render_change(%{source: "value => 42"})
       view |> element("button[phx-value-what=rename-class]") |> render_click()
       view |> form("#structure-form", name: "Tally") |> render_submit()
+      refute has_element?(view, "[role=status]", "Some of what you typed")
       render_hook(view, "draft", %{"source" => "value => 43"})
       view |> element(".tab", "Changes") |> render_click()
       assert has_element?(view, ".draft", "Tally » value")
@@ -867,6 +868,7 @@ defmodule BtAttachWeb.NextLiveTest do
       view |> form("#open-method form.edit") |> render_change(%{source: "value => 7"})
       view |> element("button[phx-value-what=rename-class]") |> render_click()
       view |> form("#structure-form", name: "Tally") |> render_submit()
+      assert has_element?(view, "[role=status]", "Some of what you typed for Counter")
       view |> element(".tab", "Changes") |> render_click()
       assert has_element?(view, ".draft", "value => 42")
       assert has_element?(view, ".draft", "value => 7")
@@ -1062,6 +1064,47 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".send .outcome", "stub-result")
     end
 
+    test "an actor is stopped after a question that says what starts it again", %{conn: conn} do
+      {term, row} = actor("Counter")
+      Stub.put_bindings([{"c", term}, {"n", 1}])
+      Stub.put_actors([row])
+      refute has_element?(open(conn, "/next/objects/n"), "button", "Stop it")
+      view = open(conn, "/next/objects/c")
+      ask = fn -> view |> element("button", "Stop it…") |> render_click() end
+
+      for {known, said} <- [
+            {%{name: "tally", supervisor: "Shop", starts_again: true},
+             ["registered as tally", "Its supervisor, Shop, starts a new one at once"]},
+            {%{name: nil, supervisor: "Shop", starts_again: false}, ["does not start it again"]},
+            {%{name: nil, supervisor: "Shop", starts_again: nil}, ["did not say whether"]},
+            {%{name: nil, supervisor: nil, starts_again: false}, ["No supervisor starts it"]}
+          ] do
+        Stub.set_supervision({:ok, known})
+        ask.()
+        for text <- ["What it holds is lost" | said], do: assert(has_element?(view, ".ask", text))
+        view |> element(".ask button", "Keep it") |> render_click()
+        refute has_element?(view, ".ask")
+      end
+
+      Stub.set_supervision({:error, :gone})
+      ask.()
+      assert has_element?(view, ".ask", "could not be read")
+      refute {:kill_actor, term} in Stub.calls()
+
+      view |> element(".ask button", "Stop it") |> render_click()
+      assert {:kill_actor, term} in Stub.calls()
+      assert has_element?(view, "p", "not there any more")
+    end
+
+    test "nothing is stopped without the question", %{conn: conn} do
+      {term, row} = actor("Counter")
+      Stub.put_bindings([{"c", term}])
+      Stub.put_actors([row])
+      view = open(conn, "/next/objects/c")
+      render_click(view, "stop_object")
+      refute {:kill_actor, term} in Stub.calls()
+    end
+
     test "an actor without a name can be looked at, not written to", %{conn: conn} do
       {_, row} = actor("Counter")
       Stub.put_actors([row])
@@ -1217,6 +1260,17 @@ defmodule BtAttachWeb.NextLiveTest do
       end
 
       assert question.("Counter") =~ "Objects keep what is in them"
+    end
+
+    test "a class that only moved is not called renamed", %{conn: conn} do
+      Stub.seed_change_row(row(selector: "(class)", side: nil, kind: "rename-class", moved: true))
+      moved = open(conn, "/next/changes") |> element(".change", "Counter") |> render()
+
+      assert moved =~ "Moved"
+      assert moved =~ "Move its file"
+      assert moved =~ "Its file goes back to where it was. Objects keep what is in them."
+      refute moved =~ "ename it"
+      refute moved =~ "old name back"
     end
 
     test "a class both new and redefined has an undo for each", %{conn: conn} do
@@ -1381,6 +1435,146 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".good", "Committed 1 file")
     end
 
+    defp git_file(path, index, worktree) do
+      file = %{path: path, index: index, worktree: worktree}
+      Stub.set_git_status({:ok, %{branch: "main", truncated: false, files: [file]}})
+    end
+
+    test "a file shows what changed in it, in the commit and since", %{conn: conn} do
+      git_file("src/counter.bt", :modified, :modified)
+      hunk = "@@ -1 +1 @@\n"
+      Stub.set_git_diff({:ok, %{staged: hunk <> "+one\n", worktree: hunk <> "+  two\n"}})
+      view = open(conn, "/next/changes")
+
+      view |> element("button", "What changed in src/counter.bt") |> render_click()
+      assert has_element?(view, ".shown", "In the next commit")
+      assert has_element?(view, ".shown .add", "one")
+      assert view |> element(".shown .add", "two") |> render() =~ "--i:2"
+      refute has_element?(view, ".shown", "Further down")
+
+      # Once it is committed there is nothing left to show.
+      Stub.set_git_status({:ok, %{branch: "main", files: []}})
+      view |> element(".tab", "Changes") |> render_click()
+      refute has_element?(view, ".shown")
+    end
+
+    defp git_change(text, version) do
+      diff = %{
+        staged: "",
+        worktree: "@@ -1 +1 @@\n+#{text}\n",
+        truncated: false,
+        version: version
+      }
+
+      Stub.set_git_diff({:ok, diff})
+    end
+
+    test "discarding a file shows what is lost first, and loads it again", %{conn: conn} do
+      git_file("src/counter.bt", :unmodified, :modified)
+      git_change("one", "v1")
+      view = open(conn, "/next/changes")
+      ask = fn -> view |> element("button", "Discard… what changed in") |> render_click() end
+
+      view |> element("button", "What changed in src/counter.bt") |> render_click()
+      assert has_element?(view, ".shown .add", "one")
+      ask.()
+      refute has_element?(view, ".shown")
+      assert has_element?(view, ".ask", "since the last commit")
+      assert has_element?(view, ".ask .add", "one")
+      view |> element(".ask button", "Keep it") |> render_click()
+      refute has_element?(view, ".ask")
+
+      # Nothing is discarded without the question.
+      render_click(view, "discard_file")
+      refute Enum.any?(Stub.calls(), &match?({:git_revert_file, _, _}, &1))
+
+      ask.()
+      view |> element(".ask button", "Throw it away") |> render_click()
+      assert {:git_revert_file, "src/counter.bt", "v1"} in Stub.calls()
+      assert {:reload_file, "src/counter.bt"} in Stub.calls()
+      assert has_element?(view, ".good", "is thrown away")
+
+      Stub.set_reload_file({:error, :no})
+      ask.()
+      view |> element(".ask button", "Throw it away") |> render_click()
+      assert has_element?(view, ".trouble", "It could not be loaded again")
+    end
+
+    test "a file that changed after the question is asked about again", %{conn: conn} do
+      git_file("src/counter.bt", :unmodified, :modified)
+      git_change("one", "v1")
+      view = open(conn, "/next/changes")
+      view |> element("button", "Discard… what changed in") |> render_click()
+
+      git_change("two", "v2")
+      view |> element(".ask button", "Throw it away") |> render_click()
+      assert has_element?(view, ".ask .amber", "The file changed after you were asked")
+      assert has_element?(view, ".ask .add", "two")
+      refute {:reload_file, "src/counter.bt"} in Stub.calls()
+
+      view |> element(".ask button", "Throw it away") |> render_click()
+      assert {:git_revert_file, "src/counter.bt", "v2"} in Stub.calls()
+      assert has_element?(view, ".good", "is thrown away")
+    end
+
+    test "what cannot be shown whole is not discarded", %{conn: conn} do
+      git_file("src/counter.bt", :unmodified, :modified)
+      view = open(conn, "/next/changes")
+
+      mode = "old mode 100644\nnew mode 100755\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n+one\n"
+
+      for {text, version} <- [
+            {"@@ -1 +1 @@\n+one\n", nil},
+            {"Binary files differ\n", "v1"},
+            {mode, "v1"}
+          ] do
+        Stub.set_git_diff({:ok, %{staged: "", worktree: text, version: version}})
+        view |> element("button", "Discard… what changed in") |> render_click()
+        assert has_element?(view, ".trouble", "Discard it with Git")
+        refute has_element?(view, ".ask")
+      end
+    end
+
+    test "a file with changes that are not on disk is not discarded", %{conn: conn} do
+      git_file("src/gone.bt", :unmodified, :modified)
+      # The class is removed, so only the change knows its file.
+      removed = [class: "Gone", selector: "(class)", kind: "remove-class", diff: nil]
+      Stub.seed_change_row(row(removed ++ [files: ["/work/bank/src/gone.bt"]]))
+      view = open(conn, "/next/changes")
+      view |> element("button", "Discard") |> render_click()
+
+      assert has_element?(view, ".trouble", "Save or undo them first")
+      refute has_element?(view, ".ask")
+    end
+
+    test "a file that a rename of another class rewrote is not discarded", %{conn: conn} do
+      git_file("src/bank.bt", :unmodified, :modified)
+      renamed = [class: "Tally", selector: "(class)", kind: "rename-class", diff: nil]
+      files = ["/work/bank/src/tally.bt", "/work/bank/src/bank.bt"]
+      Stub.seed_change_row(row(renamed ++ [files: files]))
+      view = open(conn, "/next/changes")
+      view |> element("button", "Discard… what changed in") |> render_click()
+
+      assert has_element?(view, ".trouble", "Save or undo them first")
+      refute has_element?(view, ".ask")
+    end
+
+    test "a new file has nothing to compare and cannot be discarded", %{conn: conn} do
+      git_file("notes.md", :unmodified, :untracked)
+      view = open(conn, "/next/changes")
+      refute has_element?(view, "button", "Discard")
+      view |> element("button", "What changed in notes.md") |> render_click()
+      assert has_element?(view, ".shown", "Nothing to compare")
+    end
+
+    test "the commits before are shown when asked for", %{conn: conn} do
+      Stub.set_git_log({:ok, [%{short_sha: "abc1234", subject: "Count by two", author: "Ada"}]})
+      view = open(conn, "/next/changes")
+      refute render(view) =~ "abc1234"
+      view |> element("button", "Commits before this") |> render_click()
+      assert has_element?(view, ".slot", "Count by two")
+    end
+
     test "outside a repository there is no commit, and it says why", %{conn: conn} do
       Stub.set_git_status({:error, :not_a_repo})
       view = open(conn, "/next/changes")
@@ -1482,6 +1676,21 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, "button", "Save to disk")
       refute has_element?(view, "button", "Undo")
       refute has_element?(view, "button", "Run all tests")
+    end
+
+    test "sees what changed in a file and the commits, but discards nothing", %{observer: conn} do
+      git_file("src/counter.bt", :unmodified, :modified)
+      view = open(conn, "/next/changes")
+      refute has_element?(view, "button", "Discard")
+      view |> element("button", "What changed in src/counter.bt") |> render_click()
+      assert has_element?(view, ".shown")
+      view |> element("button", "Commits before this") |> render_click()
+
+      git_change("one", "v1")
+      render_hook(view, "ask_discard_file", %{"path" => "src/counter.bt"})
+      render_hook(view, "discard_file", %{})
+      assert has_element?(view, ".trouble")
+      refute {:git_revert_file, "src/counter.bt", "v1"} in Stub.calls()
     end
 
     test "is refused when it asks anyway", %{observer: conn} do

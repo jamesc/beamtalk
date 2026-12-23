@@ -620,7 +620,7 @@ flush_kinds_rejects_non_set_non_list_test() ->
 flush_kinds_accepts_beamtalk_set_test() ->
     %% A Beamtalk Set tagged map flows through. An empty Set then surfaces
     %% the structured "use Workspace flush" error from the lower layer.
-    EmptySet = #{'$beamtalk_class' => 'Set', elements => []},
+    EmptySet = beamtalk_set:from_list([]),
     ?assertException(
         error,
         _,

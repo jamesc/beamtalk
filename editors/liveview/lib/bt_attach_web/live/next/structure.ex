@@ -140,9 +140,9 @@ defmodule BtAttachWeb.Live.Next.Structure do
            RequestContext.build(socket)
          ) do
       {:ok, warnings} ->
-        socket
-        |> Code.rename_drafts(class, name)
-        |> done({name, nil, nil}, ["#{class} is now #{name}." | warnings])
+        socket = Code.rename_drafts(socket, class, name)
+        text = ["#{class} is now #{name}.", typed_in(socket, class) | warnings]
+        done(socket, {name, nil, nil}, text)
 
       other ->
         refused(socket, Code.error_text(other))
@@ -191,6 +191,12 @@ defmodule BtAttachWeb.Live.Next.Structure do
   defp typed_before(socket, form) do
     if Code.draft?(socket.assigns.drafts, form),
       do: "What you typed for #{form.selector} and did not accept is kept under Changes."
+  end
+
+  # Left behind by `Code.rename_drafts/3`: the new name has typed text of its own.
+  defp typed_in(socket, class) do
+    if Enum.any?(Code.open_drafts(socket.assigns.drafts), &(&1.class == class)),
+      do: "Some of what you typed for #{class} and did not accept is kept under Changes."
   end
 
   @doc """

@@ -12,6 +12,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
   alias BtAttach.Facade
   alias BtAttach.Workspace
   alias BtAttachWeb.Live.Next.Code
+  alias BtAttachWeb.Live.Next.Files
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.SourceLines
   alias BtAttachWeb.Live.RequestContext
@@ -24,6 +25,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
   @confirmed %{
     "remove-class" => "Delete its file",
     "rename-class" => "Rename it on disk",
+    "move-class" => "Move its file",
     "rename-method" => "Rename it on disk"
   }
 
@@ -64,20 +66,23 @@ defmodule BtAttachWeb.Live.Next.Changes do
     method? = row.selector != "(class)"
     side = Map.get(row, :side) || "instance"
     lines = diff_lines(row.diff)
+    # What the page calls it: a class that only moved keeps its name.
+    shown = if Map.get(row, :moved), do: "move-class", else: row.kind
 
     %{
       key: key(row, method?, side),
       class: row.class,
       selector: if(method?, do: row.selector),
       name: name(row, method?),
-      what: what(row.kind),
+      what: what(shown),
       by: if(row.author_kind == "agent", do: "Agent", else: "You"),
       to: open_path(row, method?, side),
       lines: lines,
-      confirm: Map.get(@confirmed, row.kind),
+      confirm: Map.get(@confirmed, shown),
       undo: Workspace.revert_selector(row),
       kind: row.kind,
-      undoes: undoes(row.kind, lines),
+      files: Map.get(row, :files, []),
+      undoes: undoes(shown, lines),
       side: Map.get(row, :side),
       savable: row.flushable,
       agent_seqs: Map.get(row, :agent_seqs, [])
@@ -130,6 +135,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
   defp what("remove-class"), do: "Class removed"
   defp what("remove-method"), do: "Method removed"
   defp what("rename-" <> _), do: "Renamed"
+  defp what("move-class"), do: "Moved"
   defp what(_kind), do: nil
 
   # What an undo does, and what becomes of the objects that are running.
@@ -142,8 +148,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
     do: "Its earlier code comes back. Objects lose the fields that code does not have."
 
   defp undoes("remove-" <> _, _lines), do: "It comes back. " <> @objects_keep
-  # Moving a class to another file is a rename that keeps the name.
-  defp undoes("rename-class", _lines), do: "Its rename or move is undone. " <> @objects_keep
+  defp undoes("move-class", _lines), do: "Its file goes back to where it was. " <> @objects_keep
   defp undoes("rename-" <> _, _lines), do: "It gets its old name back. " <> @objects_keep
 
   # A method that the file does not have has only new lines.
@@ -162,13 +167,18 @@ defmodule BtAttachWeb.Live.Next.Changes do
 
   @doc """
   A unified diff as lines for `Next.Components.diff/1`, without its file headers.
+  The workspace writes `gap`, a space, between the marker and the line; Git does not.
   """
-  def diff_lines(diff) do
-    for %{kind: kind, marker: marker, content: text} <- UnifiedDiff.parse(diff), kind != :meta do
-      # The workspace writes a marker and a space in front of every line.
-      text = String.replace_prefix(text, " ", "")
-      %{kind: kind, marker: marker, text: text, indent: SourceLines.indent(text)}
-    end
+  def diff_lines(diff, gap \\ " ") do
+    lines =
+      for %{kind: kind, marker: marker, content: text} <- UnifiedDiff.parse(diff),
+          kind != :meta do
+        text = String.replace_prefix(text, gap, "")
+        %{kind: kind, marker: marker, text: text, indent: SourceLines.indent(text)}
+      end
+
+    # A hunk's header stands for the lines left out before it; nothing is before the first.
+    Enum.drop_while(lines, &(&1.kind == :hunk))
   end
 
   def toggle(socket, key) do
@@ -346,7 +356,14 @@ defmodule BtAttachWeb.Live.Next.Changes do
           rows =
             for %{path: path, index: index, worktree: worktree} <- files, index != :ignored do
               staged = index not in [:unmodified, :untracked, nil]
-              %{path: path, in: staged, more: staged and worktree not in [:unmodified, nil]}
+
+              %{
+                path: path,
+                in: staged,
+                more: staged and worktree not in [:unmodified, nil],
+                # Git can bring back only a file it knows.
+                discard: worktree not in [:unmodified, :untracked, :ignored, nil]
+              }
             end
 
           %{branch: status.branch, files: rows, cut: Map.get(status, :truncated) == true}
@@ -355,7 +372,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
           {:none, Code.error_text(other)}
       end
 
-    assign(socket, :git, git)
+    socket |> assign(:git, git) |> Files.again()
   end
 
   @doc "Put `path` into the next commit, or take it out."
