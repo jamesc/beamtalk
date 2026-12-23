@@ -32,7 +32,10 @@ origin_test_() ->
 %% names of the project classes an earlier suite left behind.
 setup() ->
     beamtalk_test_boot:compiler(),
-    ok = beamtalk_test_boot:boot_real_stdlib('Object'),
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    %% The suites of the protocols empty the protocol registry of the node.
+    ok = beamtalk_test_boot:reload_stdlib_modules(),
+    ok = beamtalk_test_boot:boot_real_stdlib('Printable'),
     ok = beamtalk_test_wait:class('Future'),
     ok = beamtalk_test_wait:class('Integer'),
     Before = project_names(browse_classes()),
