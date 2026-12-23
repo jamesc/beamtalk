@@ -1093,7 +1093,14 @@ export class WorkspaceClient {
   }
 }
 
-/** Is a process with this pid alive? (`EPERM` means it exists but is not ours.) */
+/**
+ * Is a process with this pid alive? (`EPERM` means it exists but is not ours.)
+ *
+ * Unlike the CLI's `pid_liveness`, it counts a process that ended and was not reaped by its
+ * parent as alive. That needs no check here: such a node has closed its port, and whatever
+ * listens there now does not get the cookie without the proof of the port file's nonce
+ * (BT-5731), so the connection fails either way.
+ */
 function pidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
