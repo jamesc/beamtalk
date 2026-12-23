@@ -39,7 +39,8 @@ was diagnosable via `:help` in the REPL but invisible via the programmatic
 `Beamtalk help:` call. Every helper here now logs on depth exhaustion,
 matching `beamtalk_hierarchy`'s own convention.
 
-These walks go by class name; a class that is gone raises `class_not_found`. They feed `help:` text only and never change what a send or an instantiation does.
+These walks go by class name. A receiver that is gone raises `class_not_found`; an ancestor
+that is renamed during the walk is followed, and one that is removed ends it. They feed `help:` text only and never change what a send or an instantiation does.
 """.
 
 -include("beamtalk.hrl").
@@ -102,19 +103,29 @@ find_defining_class_method(Class, Selector) ->
 -spec find_defining(class_ref(), atom(), atom(), fun((atom()) -> [atom()])) -> atom().
 find_defining(Class, Selector, Label, SelectorsFun) ->
     ClassName = beamtalk_object_class_read:class_name_safe(Class),
-    StepFun = fun(Current, _Depth) ->
+    Level = fun(Current) ->
         case lists:member(Selector, SelectorsFun(Current)) of
             true ->
                 {found, Current};
             false ->
                 case superclass_level(Current) of
                     none -> {found, Current};
-                    Super -> {next, Super}
+                    Super -> {next, {Super, Current}}
                 end
         end
     end,
-    Ctx = #{start => ClassName, selector => Selector},
-    case beamtalk_hierarchy:walk_or_warn(ClassName, StepFun, Label, Ctx) of
+    %% The node carries the level below it, the answer when the level itself is gone.
+    StepFun = fun({Current, Below}, _Depth) ->
+        case read_level(Current, ClassName, Level) of
+            {ok, Step} -> Step;
+            {moved, Now} -> {next, {Now, Below}};
+            gone -> {found, Below}
+        end
+    end,
+    Ctx = #{
+        start => ClassName, selector => Selector, node_name => fun({Name, _Below}) -> Name end
+    },
+    case beamtalk_hierarchy:walk_or_warn({ClassName, ClassName}, StepFun, Label, Ctx) of
         {found, DefiningClass} ->
             DefiningClass;
         {cycle, _CycleName} ->
@@ -125,6 +136,14 @@ find_defining(Class, Selector, Label, SelectorsFun) ->
             %% a terminal {found, Current}, never a bare `none` node.
             erlang:error({unreachable, not_found, ClassName, Selector})
     end.
+
+%% One level's read. The receiver is a name: when it is gone, the read raises. An ancestor was
+%% found by the level below it, and can be renamed or removed since.
+-spec read_level(atom(), atom(), fun((atom()) -> T)) -> {ok, T} | {moved, atom()} | gone.
+read_level(ClassName, ClassName, Read) ->
+    {ok, Read(ClassName)};
+read_level(Ancestor, _ClassName, Read) ->
+    beamtalk_object_class_read:read_or_moved(Ancestor, Read).
 
 %% The superclass of the class `ClassName`, or `none` when it has none or the
 %% superclass is not registered (the chain ends there).
@@ -196,10 +215,12 @@ collect_flattened_class_methods(ClassName, _ClassPid) ->
 -spec flatten_walk(atom(), atom(), fun((atom()) -> map())) -> map().
 flatten_walk(ClassName, Label, LocalFun) ->
     StepFun = fun({Current, AccMap}, _Depth) ->
-        NewAcc = maps:merge(LocalFun(Current), AccMap),
-        case superclass_level(Current) of
-            none -> {found, NewAcc};
-            Super -> {next, {Super, NewAcc}}
+        Level = fun(Name) -> {LocalFun(Name), superclass_level(Name)} end,
+        case read_level(Current, ClassName, Level) of
+            {ok, {Local, none}} -> {found, maps:merge(Local, AccMap)};
+            {ok, {Local, Super}} -> {next, {Super, maps:merge(Local, AccMap)}};
+            {moved, Now} -> {next, {Now, AccMap}};
+            gone -> {found, AccMap}
         end
     end,
     Ctx = #{start => ClassName, node_name => fun({Name, _Acc}) -> Name end},

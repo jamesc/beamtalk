@@ -809,11 +809,22 @@ compute_owner(ClassName, Selector) ->
 -doc """
 The per-node step of the one walk: run the shared probe (`probe_class/2`) and
 the dispatchable-module test (`dispatchable_module/1`), and report the owner
-or why there is none.
+or why there is none. A class that is renamed while its step runs is followed to its new
+name, and one that is removed is unregistered.
 """.
 -spec compute_step(class_name(), selector()) ->
     beamtalk_hierarchy:step_result(owner_outcome()).
 compute_step(ClassName, Selector) ->
+    Step = fun(Name) -> probe_step(Name, Selector) end,
+    case beamtalk_object_class_read:read_or_moved(ClassName, Step) of
+        {ok, Result} -> Result;
+        {moved, Now} -> {next, Now};
+        gone -> {found, {unregistered, ClassName}}
+    end.
+
+-spec probe_step(class_name(), selector()) ->
+    beamtalk_hierarchy:step_result(owner_outcome()).
+probe_step(ClassName, Selector) ->
     case probe_class(ClassName, Selector) of
         unregistered ->
             {found, {unregistered, ClassName}};
@@ -921,7 +932,16 @@ invoke_runtime_fun(MethodOwner, Selector, Args, Self, State) ->
                     )
             end;
         _ ->
-            {continue, beamtalk_object_class_read:superclass_safe(MethodOwner)}
+            case
+                beamtalk_object_class_read:read_or_moved(
+                    MethodOwner, fun beamtalk_object_class_read:superclass_safe/1
+                )
+            of
+                {ok, Superclass} -> {continue, Superclass};
+                {moved, Now} -> {continue, Now};
+                %% The walk from here answers that the class is gone.
+                gone -> {continue, MethodOwner}
+            end
     end.
 
 -doc """

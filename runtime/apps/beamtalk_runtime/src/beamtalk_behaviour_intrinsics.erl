@@ -1357,12 +1357,17 @@ A rename racing the read is followed: the read answers for the class under its n
 classDocForMethod(Self, Selector) ->
     %% By name (BT-6479): a class that is gone has no method to document.
     Method = held_by_name(Self, fun(ClassName) ->
-        beamtalk_class_registry:ensure_class(ClassName) =/= undefined andalso
-            beamtalk_method_resolver:resolve(ClassName, Selector)
+        case beamtalk_class_registry:ensure_class(ClassName) of
+            undefined ->
+                nil;
+            _Registered ->
+                case beamtalk_method_resolver:resolve_named(ClassName, Selector) of
+                    {ok, Found} -> Found;
+                    class_not_found -> nil
+                end
+        end
     end),
     case Method of
-        false ->
-            nil;
         nil ->
             nil;
         MethodObj when is_map(MethodObj) ->
@@ -1843,7 +1848,7 @@ classReload(Self) ->
 Return the class's declared shape version — the compiled `shapeVersion: N`
 header clause or the `ClassBuilder shapeVersion:` builder keyword, default
 `1` (ADR 0123 §1). Reads the `shape_version` flag of the row the class publishes
-(`beamtalk_object_class:shape_version/1`), not `__beamtalk_meta/0`
+(`beamtalk_class_metadata:lookup_flag/2`), not `__beamtalk_meta/0`
 directly — same as `classDoc`/`classIsSealed`-shaped reflection above: the
 registrar publishes it from meta-then-ClassInfo (see `beamtalk_class_facts:new/2`), so this
 answers correctly for a compiled class *and* a `ClassBuilder`-registered dynamic one
@@ -1856,8 +1861,13 @@ read is followed: the read answers for the class under its new name (`held_read/
 classShapeVersion(Self) ->
     held_read(Self, fun(ClassName) ->
         case beamtalk_class_registry:ensure_class(ClassName) of
-            undefined -> gone;
-            _Registered -> {ok, beamtalk_object_class:shape_version(ClassName)}
+            undefined ->
+                gone;
+            _Registered ->
+                case beamtalk_class_metadata:lookup_flag(ClassName, shape_version) of
+                    {ok, _Version} = Found -> Found;
+                    not_found -> gone
+                end
         end
     end).
 

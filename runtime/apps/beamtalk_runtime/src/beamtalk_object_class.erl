@@ -278,8 +278,8 @@ class_name(ClassPid) ->
 -doc """
 Get the module name, from the class row (`undefined` for a class with none).
 
-Exits `noproc` for a class with no row (a removed class), the contract
-`module_name_safe/1`'s doc describes.
+A name with no row (a removed or renamed class) raises `class_not_found`; a pid with no row
+exits `noproc`, the contract `module_name_safe/1`'s doc describes.
 """.
 -spec module_name(beamtalk_object_class_read:class_ref()) -> atom().
 module_name(Class) ->
@@ -287,6 +287,9 @@ module_name(Class) ->
 
 -doc """
 Get the module name, preferring a deadlock-safe metadata lookup.
+
+Given a class name, it reads the row and raises `class_not_found` when there is none. The rest
+of this doc is about a pid.
 
 A class process serves no `module_name` call (BT-6240); the module is a fact of
 the class row. Before that, a `gen_server:call(ClassPid, module_name)` only
@@ -567,9 +570,9 @@ is_sealed(Class) ->
 -doc """
 Return the class's declared shape version (ADR 0123 §1) — the compiled
 `shapeVersion: N` header clause or the `ClassBuilder shapeVersion:` builder
-keyword, default `1`. Backs `Behaviour >> shapeVersion`
-(`beamtalk_behaviour_intrinsics:classShapeVersion/1`), which runs in the caller
-and passes the pid of the class its object's name holds now. Message-free; see `class_flag/2`.
+keyword, default `1`. `Behaviour >> shapeVersion`
+(`beamtalk_behaviour_intrinsics:classShapeVersion/1`) reads the same flag through a class
+object. Message-free; see `class_flag/2`.
 """.
 -spec shape_version(beamtalk_object_class_read:class_ref()) -> pos_integer().
 shape_version(Class) ->

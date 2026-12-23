@@ -48,6 +48,7 @@ Callers outside the class process call this module directly.
     lookup_named_superclass/1,
     local_instance_method_infos_safe/1,
     published_compiled_method/3,
+    read_or_moved/2,
     read_published/3,
     own_class_name/0,
     reflection_class_name/1,
@@ -486,6 +487,28 @@ read_published(ClassPid, Lookup, Tag) ->
                     end;
                 none ->
                     row_missing(ClassPid, Tag, none)
+            end
+    end.
+
+-doc """
+`Read(ClassName)`, for a walk that found the class `ClassName` just before and must not fail
+when its row goes in between. `{moved, Name}`: the row went, and the class is under `Name` now
+(a rename that finished meanwhile, or the same name when it holds a class again), so the walk
+goes on there. `gone`: no class holds the name, nor one it was renamed to.
+
+Only the `class_not_found` that a read of `ClassName` itself raises is answered this way.
+""".
+-spec read_or_moved(
+    beamtalk_object_class:class_name(), fun((beamtalk_object_class:class_name()) -> T)
+) -> {ok, T} | {moved, beamtalk_object_class:class_name()} | gone.
+read_or_moved(ClassName, Read) ->
+    try
+        {ok, Read(ClassName)}
+    catch
+        error:#{error := #beamtalk_error{kind = class_not_found, class = ClassName}} ->
+            case beamtalk_class_registry:current_name(ClassName) of
+                {ok, Now} -> {moved, Now};
+                not_found -> gone
             end
     end.
 

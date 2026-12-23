@@ -28,7 +28,7 @@ See also: beamtalk_compiled_method_ops for CompiledMethod field access
 -include("beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
--export([resolve/2, instance_method_info/2]).
+-export([resolve/2, resolve_named/2, instance_method_info/2]).
 
 -type selector() :: atom().
 
@@ -77,6 +77,14 @@ resolve(Other, _Selector) ->
         beamtalk_error:format_text(">> expects a class, got ~tp", [Other])
     ),
     beamtalk_error:raise(Error2).
+
+-doc """
+`resolve/2` for the class named `ClassName`, answering `class_not_found` where that raises
+because no class holds the name.
+""".
+-spec resolve_named(atom(), selector()) -> {ok, compiled_method() | 'nil'} | class_not_found.
+resolve_named(ClassName, Selector) ->
+    find_by_name(fun resolve_with_hierarchy/2, ClassName, Selector).
 
 -doc """
 Resolve the `MethodInfo` (the `'__method_info__'` of the `CompiledMethod`
@@ -188,15 +196,23 @@ resolve_with_hierarchy(ClassName, Selector) ->
 -spec resolve_by_name(fun((atom(), selector()) -> compiled_method() | 'nil'), atom(), selector()) ->
     compiled_method() | 'nil'.
 resolve_by_name(Read, ClassName, Selector) ->
+    case find_by_name(Read, ClassName, Selector) of
+        {ok, Method} -> Method;
+        class_not_found -> class_not_found(ClassName)
+    end.
+
+-spec find_by_name(fun((atom(), selector()) -> compiled_method() | 'nil'), atom(), selector()) ->
+    {ok, compiled_method() | 'nil'} | class_not_found.
+find_by_name(Read, ClassName, Selector) ->
     case beamtalk_class_registry:ensure_available(ClassName) of
         undefined ->
-            class_not_found(ClassName);
+            class_not_found;
         _Available ->
             try
-                Read(ClassName, Selector)
+                {ok, Read(ClassName, Selector)}
             catch
                 error:#{error := #beamtalk_error{kind = class_not_found, class = ClassName}} ->
-                    class_not_found(ClassName)
+                    class_not_found
             end
     end.
 
@@ -221,19 +237,26 @@ resolve_class_side(ClassName, Selector) ->
 -doc """
 Per-node probe for the `beamtalk_hierarchy:walk_or_warn/4` walk: check
 `ClassName`'s own method table for `Selector`, and if absent, answer its
-superclass as the next node. An ancestor that is removed after it was found
-ends the walk, as one that is not registered does.
+superclass as the next node. An ancestor that was renamed after it was found is followed to
+its new name; one that was removed ends the walk, as one that is not registered does.
 """.
 -spec method_step(atom(), selector()) -> beamtalk_hierarchy:step_result(compiled_method()).
 method_step(ClassName, Selector) ->
-    case beamtalk_object_class_read:published_compiled_method(ClassName, instance, Selector) of
-        nil ->
-            case available_superclass(ClassName) of
-                none -> not_found;
-                Super -> {next, Super}
-            end;
-        Method ->
-            {found, Method}
+    Step = fun(Name) ->
+        case beamtalk_object_class_read:compiled_method_safe(Name, instance, Selector) of
+            nil ->
+                case available_superclass(Name) of
+                    none -> not_found;
+                    Super -> {next, Super}
+                end;
+            Method ->
+                {found, Method}
+        end
+    end,
+    case beamtalk_object_class_read:read_or_moved(ClassName, Step) of
+        {ok, Result} -> Result;
+        {moved, Now} -> {next, Now};
+        gone -> not_found
     end.
 
 -doc """
@@ -243,7 +266,7 @@ it raises.
 """.
 -spec available_superclass(atom()) -> atom() | none.
 available_superclass(ClassName) ->
-    case beamtalk_object_class_read:named_superclass(ClassName) of
+    case beamtalk_object_class_read:superclass_safe(ClassName) of
         none ->
             none;
         SuperName ->

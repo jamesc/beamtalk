@@ -946,7 +946,7 @@ Render `format_class_help/1''s `Instance methods:' section.
 `OwnDocs' is `[{Selector, Sig, Sealed}]` (own instance methods, sorted
 alphabetically). `OwnCategories' is `undefined' (render flat) or
 `[{Name :: binary() | undefined, [atom()]}]` from
-`own_method_categories/3` (render grouped, source order). Every method
+`own_method_categories/2` (render grouped, source order). Every method
 line — flat or grouped — is indented two spaces under the `Instance
 methods:` header, matching this repo's documented `:help` output
 (`docs/beamtalk-tooling.md`'s `:help` example); split out as its own
@@ -975,7 +975,7 @@ render_own_methods_part(OwnDocs, undefined) ->
 render_own_methods_part(OwnDocs, Categories) ->
     %% Grouped by the class's `// === Name ===` source dividers,
     %% in source order — `Categories` is already validated
-    %% (own_method_categories/3) to cover exactly `OwnDocs`'s selectors, so
+    %% (own_method_categories/2) to cover exactly `OwnDocs`'s selectors, so
     %% every `maps:get/2` below is total.
     SigOf = maps:from_list([{Sel, {Sig, Sealed}} || {Sel, Sig, Sealed} <- OwnDocs]),
     CategoryParts = lists:map(

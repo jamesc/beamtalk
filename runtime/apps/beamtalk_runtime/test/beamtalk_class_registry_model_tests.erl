@@ -1485,6 +1485,114 @@ held_reads_started_during_an_in_flight_rename_test_() ->
         ]
     ].
 
+%% The same two reads, with the rename made and finished after `ensure_class/1` has answered for
+%% the old name and before the row is read (BT-6714): the read answers for the new name.
+held_reads_follow_a_rename_after_the_look_up_test_() ->
+    [
+        {Title,
+            down_case([beamtalk_class_registry], fun() ->
+                Held = define_class_facts(),
+                try
+                    ?assertEqual(
+                        {ok, Expected},
+                        rename_after(beamtalk_class_registry, ensure_class, fun() ->
+                            held_read(fun() -> Read(Held) end)
+                        end)
+                    )
+                after
+                    remove_fact_classes()
+                end
+            end)}
+     || {Title, Read, Expected} <- [
+            {"classShapeVersion", fun(H) -> beamtalk_behaviour_intrinsics:classShapeVersion(H) end,
+                3},
+            {"classDocForMethod",
+                fun(H) -> beamtalk_behaviour_intrinsics:classDocForMethod(H, alpha) end,
+                beamtalk_primitive:string_from_binary(<<"alpha doc">>)}
+        ]
+    ].
+
+%% BT-6714: the other walks by name. The ancestor `E` is renamed to `D` after the walk has
+%% found it (`Mod:Fun('BT0162RegE')` has answered) and before the walk reads its row. The walk
+%% goes on under `D`.
+name_walks_follow_a_rename_of_an_ancestor_test_() ->
+    [
+        {Title,
+            down_case([Mod], fun() ->
+                _ = define_ancestor_walks_classes(),
+                ?assertEqual(Expected, rename_after(Mod, Fun, Read))
+            end)}
+     || {Title, Mod, Fun, Read, Expected} <- [
+            {"a send: the method lookup", beamtalk_class_metadata, is_published,
+                fun() ->
+                    {error, Error} = beamtalk_dispatch:lookup(noSuch, [], #{}, #{}, 'BT0162RegC'),
+                    Error#beamtalk_error.kind
+                end,
+                does_not_understand},
+            {"Foo >> sel", beamtalk_class_registry, ensure_available,
+                fun() ->
+                    #{'__selector__' := Selector} =
+                        beamtalk_method_resolver:resolve('BT0162RegC', gamma),
+                    Selector
+                end,
+                gamma},
+            {"help: the defining class", beamtalk_class_registry, ensure_class,
+                fun() -> beamtalk_hierarchy_docs:find_defining_class('BT0162RegC', gamma) end,
+                'BT0162RegD'},
+            {"help: the defining class of a class method", beamtalk_class_registry, ensure_class,
+                fun() -> beamtalk_hierarchy_docs:find_defining_class_method('BT0162RegC', make) end,
+                'BT0162RegD'},
+            {"help: the methods", beamtalk_class_registry, ensure_class,
+                fun() ->
+                    #{alpha := {Own, _}, gamma := {Inherited, _}} =
+                        beamtalk_hierarchy_docs:collect_flattened_methods('BT0162RegC'),
+                    {Own, Inherited}
+                end,
+                {'BT0162RegC', 'BT0162RegD'}},
+            {"help: the class methods", beamtalk_class_registry, ensure_class,
+                fun() -> beamtalk_hierarchy_docs:collect_flattened_class_methods('BT0162RegC') end,
+                #{make => 'BT0162RegD'}}
+        ]
+    ].
+
+%% BT-6714: an ancestor that a removal took after the walk found it ends the walk there, as one
+%% that is not registered does. The row of `E` is hidden once `ensure_class/1` has answered for
+%% it (a removal itself is refused while `E` has the subclass `C`).
+name_walks_end_at_a_removed_ancestor_test_() ->
+    [
+        {Title,
+            down_case([beamtalk_class_registry, beamtalk_class_metadata], fun() ->
+                _ = define_ancestor_walks_classes(),
+                Gone = atomics:new(1, []),
+                ok = meck:expect(beamtalk_class_registry, ensure_class, fun(Name) ->
+                    Answer = meck:passthrough([Name]),
+                    Name =:= 'BT0162RegE' andalso atomics:put(Gone, 1, 1),
+                    Answer
+                end),
+                ok = meck:expect(beamtalk_class_metadata, is_published, fun(Name) ->
+                    not (Name =:= 'BT0162RegE' andalso atomics:get(Gone, 1) =:= 1) andalso
+                        meck:passthrough([Name])
+                end),
+                Answer = Read(),
+                unmock(beamtalk_class_metadata, is_published, 1),
+                ?assertEqual({1, Expected}, {atomics:get(Gone, 1), Answer})
+            end)}
+     || {Title, Read, Expected} <- [
+            {"help: the defining class",
+                fun() -> beamtalk_hierarchy_docs:find_defining_class('BT0162RegC', gamma) end,
+                'BT0162RegC'},
+            {"help: the methods",
+                fun() ->
+                    maps:keys(beamtalk_hierarchy_docs:collect_flattened_methods('BT0162RegC'))
+                end,
+                [alpha]}
+        ]
+    ].
+
+%% `Read()` with `E` renamed to `D` right after its first `Mod:Fun('BT0162RegE')` has answered.
+rename_after(Mod, Fun, Read) ->
+    with_rename_inside(after_call, Mod, Fun, 'BT0162RegE', 'BT0162RegD', Read).
+
 %% `Read(Held)` started while `E` is being renamed to `D`: the renamer is parked in
 %% `record_class_pid/2`, the reader is started, and the renamer is released when the reader
 %% is waiting for the rename (`beamtalk_class_removal:await_mark/3`).
