@@ -22,8 +22,9 @@
 //! [`declared_hibernate_after`].
 
 use super::actor_secrets::find_class_method;
-use crate::ast::{ClassDefinition, Expression, Literal, Module};
+use crate::ast::{ClassDefinition, ConstantValue, Expression, Literal, Module};
 use crate::semantic_analysis::ClassHierarchy;
+use crate::semantic_analysis::type_checker::NativeTypeRegistry;
 use crate::source_analysis::{Diagnostic, Span};
 
 /// Class-side selector naming the idle time before hibernation.
@@ -68,11 +69,13 @@ pub fn declared_hibernate_after(module: &Module, class: &ClassDefinition) -> Hib
 }
 
 /// Reports a `class hibernateAfter` of an actor class in `module` whose body
-/// is not a literal the runtime can use. It is an error, since the compiler
-/// reads the value at compile time.
+/// is not a literal the runtime can use (an error, since the compiler reads
+/// the value at compile time), and a `native:` actor whose backing module
+/// cannot be given the option (a warning, see [`check_backing_start_link`]).
 pub(crate) fn check_actor_hibernation(
     module: &Module,
     hierarchy: &ClassHierarchy,
+    native_types: Option<&NativeTypeRegistry>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     for class in &module.classes {
@@ -95,7 +98,68 @@ pub(crate) fn check_actor_hibernation(
                 )),
             );
         }
+        if let Some(native_types) = native_types {
+            check_backing_start_link(class, hierarchy, native_types, diagnostics);
+        }
     }
+}
+
+/// Warns when `class` is a `native:` actor that declares or inherits a finite
+/// `hibernateAfter` and its backing module has no `start_link/2` to take the
+/// option: every start of it raises `unsupported_operation`. The runtime makes
+/// the same decision in `beamtalk_actor_start:safe_start_native_class/5`.
+///
+/// Silent when the compiler cannot see it: the backing module is unknown (not
+/// compiled yet), or the superclass's value is (its metadata carries only the
+/// constant a literal body answers).
+fn check_backing_start_link(
+    class: &ClassDefinition,
+    hierarchy: &ClassHierarchy,
+    native_types: &NativeTypeRegistry,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let Some(backing) = class.backing_module.as_ref() else {
+        return;
+    };
+    let backing_module = backing.name.as_str();
+    // `start_link/1` is required of every backing module (ADR 0056), so a
+    // registry that does not list it does not know this module's exports.
+    if class.is_abstract
+        || !native_types.exports_function(backing_module, "start_link", 1)
+        || native_types.exports_function(backing_module, "start_link", 2)
+    {
+        return;
+    }
+    let name = class.name.name.as_str();
+    let Some(method) = hierarchy.find_class_method(name, HIBERNATE_AFTER_SELECTOR) else {
+        return;
+    };
+    if !matches!(method.constant_value, Some(ConstantValue::Integer(ms)) if u32::try_from(ms).is_ok())
+    {
+        return;
+    }
+    let origin = if method.defined_in.as_str() == name {
+        format!("declares `class {HIBERNATE_AFTER_SELECTOR}`")
+    } else {
+        format!(
+            "inherits `class {HIBERNATE_AFTER_SELECTOR}` from `{}`",
+            method.defined_in
+        )
+    };
+    diagnostics.push(
+        Diagnostic::warning(
+            format!(
+                "`{name}` {origin}, but its backing module `{backing_module}` does not export \
+                 `start_link/2`, so starting it will fail"
+            ),
+            class.name.span,
+        )
+        .with_hint(format!(
+            "Export `start_link/2` from `{backing_module}` and pass its second argument to \
+             `gen_server:start_link/3` as the options, or turn hibernation off in `{name}` with \
+             `class {HIBERNATE_AFTER_SELECTOR} -> Timeout => #infinity`"
+        )),
+    );
 }
 
 #[cfg(test)]
@@ -108,7 +172,7 @@ mod tests {
         let module = parse_ok(src);
         let (hierarchy, _) = ClassHierarchy::build_with_options(&module, true);
         let mut diagnostics = Vec::new();
-        check_actor_hibernation(&module, &hierarchy, &mut diagnostics);
+        check_actor_hibernation(&module, &hierarchy, None, &mut diagnostics);
         (
             declared_hibernate_after(&module, &module.classes[0]),
             diagnostics,
@@ -197,5 +261,75 @@ mod tests {
         let (_, diagnostics) =
             check("Object subclass: Plain\n  class hibernateAfter => \"x\"\n  go => nil");
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    }
+
+    /// The diagnostics when the registry knows `pool_mod` with `start_link` of
+    /// the given arities.
+    fn check_native(src: &str, arities: &[u8]) -> Vec<Diagnostic> {
+        let module = parse_ok(src);
+        let (hierarchy, _) = ClassHierarchy::build_with_options(&module, true);
+        let mut registry = NativeTypeRegistry::new();
+        registry.register_module("pool_mod", Vec::new());
+        registry.register_module_exports(
+            "pool_mod",
+            arities.iter().map(|a| ("start_link".to_string(), *a)),
+        );
+        let mut diagnostics = Vec::new();
+        check_actor_hibernation(&module, &hierarchy, Some(&registry), &mut diagnostics);
+        diagnostics
+    }
+
+    const NATIVE_HEIR: &str = "Actor subclass: Base\n  class hibernateAfter -> Timeout => 0\n  \
+         go => nil\nBase subclass: Pool native: pool_mod\n  size -> Integer => self delegate";
+
+    #[test]
+    fn warns_when_the_backing_module_cannot_take_an_inherited_value() {
+        let diagnostics = check_native(NATIVE_HEIR, &[1]);
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert_eq!(diagnostics[0].severity, Severity::Warning);
+        let message = &diagnostics[0].message;
+        assert!(
+            message.contains("`Pool` inherits `class hibernateAfter` from `Base`"),
+            "{message}"
+        );
+        let hint = diagnostics[0].hint.as_deref().unwrap_or_default();
+        assert!(
+            hint.contains("pool_mod") && hint.contains("#infinity"),
+            "{hint}"
+        );
+    }
+
+    #[test]
+    fn warns_when_the_backing_module_cannot_take_its_own_value() {
+        let diagnostics = check_native(
+            "Actor subclass: Pool native: pool_mod\n  class hibernateAfter -> Timeout => 5000\n  \
+             size -> Integer => self delegate",
+            &[1],
+        );
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert!(
+            diagnostics[0]
+                .message
+                .contains("`Pool` declares `class hibernateAfter`"),
+            "{}",
+            diagnostics[0].message
+        );
+    }
+
+    #[test]
+    fn no_backing_module_warning_without_a_problem_the_compiler_can_see() {
+        // `start_link/2` exists, and nothing is known about the module.
+        for arities in [&[1, 2][..], &[][..]] {
+            let diagnostics = check_native(NATIVE_HEIR, arities);
+            assert!(diagnostics.is_empty(), "{arities:?}: {diagnostics:?}");
+        }
+        // The class turns the inherited value off, or there is none.
+        for src in [
+            format!("{NATIVE_HEIR}\n  class hibernateAfter -> Timeout => #infinity"),
+            "Actor subclass: Pool native: pool_mod\n  size -> Integer => self delegate".to_string(),
+        ] {
+            let diagnostics = check_native(&src, &[1]);
+            assert!(diagnostics.is_empty(), "{src}: {diagnostics:?}");
+        }
     }
 }

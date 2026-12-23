@@ -510,16 +510,43 @@ safe_start_native_class(Facade, Backing, Config, Registration, Link) ->
             end
     end.
 
+%% The class may only have inherited the option, and its author may know nothing of
+%% it (a superclass in another package added it, or a reload did), so the error
+%% names the class that declares it and both ways out.
 -spec hibernate_after_not_supported(module(), module()) -> #beamtalk_error{}.
 hibernate_after_not_supported(Facade, Backing) ->
-    Error = beamtalk_error:new(unsupported_operation, Facade:class_name(), hibernateAfter),
+    Class = Facade:class_name(),
+    Declaring = hibernate_after_declared_by(Class),
+    Origin =
+        case Declaring of
+            Class ->
+                [atom_to_binary(Class), " declares hibernateAfter"];
+            _ ->
+                [atom_to_binary(Class), " inherits hibernateAfter from ", atom_to_binary(Declaring)]
+        end,
+    Error = beamtalk_error:new(unsupported_operation, Class, hibernateAfter),
     Hint = iolist_to_binary([
-        "Export start_link/2 from ",
+        Origin,
+        ", but its backing module ",
         atom_to_binary(Backing),
-        ": start_link(Config, Options) -> gen_server:start_link(?MODULE, Config, Options)."
+        " has no start_link/2 to take the option. Export start_link(Config, Options) -> "
+        "gen_server:start_link(?MODULE, Config, Options), or turn hibernation off in ",
+        atom_to_binary(Class),
+        " with `class hibernateAfter -> Timeout => #infinity`."
     ]),
+    Detailed = beamtalk_error:with_details(
+        beamtalk_error:with_hint(Error, Hint),
+        #{declared_by => Declaring, backing_module => Backing}
+    ),
     %% Raised as itself by `spawn`, not wrapped as a failed start.
-    beamtalk_error:as_config_rejection(beamtalk_error:with_hint(Error, Hint)).
+    beamtalk_error:as_config_rejection(Detailed).
+
+-spec hibernate_after_declared_by(atom()) -> atom().
+hibernate_after_declared_by(Class) ->
+    case beamtalk_class_registry:whereis_class(Class) of
+        undefined -> Class;
+        ClassPid -> beamtalk_hierarchy_docs:find_defining_class_method(ClassPid, hibernateAfter)
+    end.
 
 %% `StartArgs` are the arguments of the backing module's `start_link`, `Config` first.
 -spec start_native(

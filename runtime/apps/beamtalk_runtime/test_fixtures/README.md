@@ -34,6 +34,7 @@ runtime/apps/beamtalk_runtime/test_fixtures/
 ├── hibernating_actor.bt # Actor with `class hibernateAfter`, for every start path (BT-6858)
 ├── hibernating_native_actor.bt # `native:` actor whose backing module takes the option (BT-6858)
 ├── hibernating_native_refused.bt # `native:` actor whose backing module does not (BT-6858)
+├── hibernating_native_heir.bt # The same, but it only inherits the option (BT-6858)
 └── README.md           # This file
 ```
 

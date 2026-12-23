@@ -13,13 +13,15 @@ and class reload like any other.
 The fixtures ask for `0`, so an actor hibernates as soon as its mailbox is empty
 and never waits in the ordinary `gen_server` loop. parked_in/1 can therefore tell
 "hibernates" from "does not" at the first moment the process waits, without a
-sleep. This module is also the backing module of the `native:` fixture.
+sleep. This module is also the backing module of the `native:` fixture, and the
+callback module of a supervisor.
 """.
 
 -behaviour(gen_server).
 
 -include_lib("eunit/include/eunit.hrl").
 -include("beamtalk.hrl").
+-include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
 -export([start_link/1, start_link/2, init/1, handle_call/3, handle_cast/2]).
 
@@ -27,6 +29,7 @@ sleep. This module is also the backing module of the `native:` fixture.
 -define(PLAIN, 'bt@box_actor').
 -define(NATIVE, 'bt@hibernating_native_actor').
 -define(NATIVE_REFUSED, 'bt@hibernating_native_refused').
+-define(NATIVE_HEIR, 'bt@hibernating_native_heir').
 
 %%% ---------------------------------------------------------------------
 %%% Backing gen_server of HibernatingNativeActor
@@ -35,7 +38,11 @@ start_link(Config) -> start_link(Config, []).
 
 start_link(Config, Options) -> gen_server:start_link(?MODULE, Config, Options).
 
-init(Config) -> {ok, maps:get(count, Config, 0)}.
+init({supervise, ChildModule}) ->
+    Start = {beamtalk_supervisor, start_actor_child, [ChildModule, #{}]},
+    {ok, {#{strategy => one_for_one, intensity => 1}, [#{id => child, start => Start}]}};
+init(Config) ->
+    {ok, maps:get(count, Config, 0)}.
 
 handle_call({count, [], _PropCtx}, _From, Count) -> {reply, {ok, Count}, Count}.
 
@@ -48,6 +55,7 @@ setup() ->
     ok = beamtalk_test_class:ensure_fixture_loaded('HibernatingActor', ?HIBERNATING),
     ok = beamtalk_test_class:ensure_fixture_loaded('HibernatingNativeActor', ?NATIVE),
     ok = beamtalk_test_class:ensure_fixture_loaded('HibernatingNativeRefused', ?NATIVE_REFUSED),
+    ok = beamtalk_test_class:ensure_fixture_loaded('HibernatingNativeHeir', ?NATIVE_HEIR),
     ok.
 
 hibernate_test_() ->
@@ -58,6 +66,8 @@ hibernate_test_() ->
         {"no start path of another actor hibernates", fun other_actors_do_not/0},
         {"every start path of a native actor passes it", fun every_native_path_hibernates/0},
         {"a native backing without start_link/2 is refused", fun native_refused/0},
+        {"the refusal names the class that declares it", fun refusal_names_its_origin/0},
+        {"a reload that adds it to a native child", fun reload_adds_it_to_a_native_child/0},
         {"wakes for a message, keeps its state, hibernates again", fun wakes_and_keeps_state/0},
         {"suspend and resume", fun suspend_and_resume/0},
         {"code change", fun code_change_while_hibernating/0},
@@ -106,16 +116,83 @@ native_refused() ->
             {Path, Start()}
         )
      || {Path, Start} <- shared_paths(?NATIVE_REFUSED)
-    ],
-    %% `spawn` raises that error itself, and its hint says what to export.
-    try ?NATIVE_REFUSED:spawn() of
-        Actor -> ?assertEqual(refused, Actor)
-    catch
-        error:#{error := #beamtalk_error{kind = Kind, hint = {beamtalk_string, Hint}}} ->
-            ?assertEqual(unsupported_operation, Kind),
-            ?assertNotEqual(nomatch, binary:match(Hint, <<"start_link/2">>)),
-            ?assertNotEqual(nomatch, binary:match(Hint, <<"beamtalk_test_native_counter">>))
+    ].
+
+%% `spawn` raises the error itself. A class may not know that it inherits the
+%% option, so the hint says where it comes from, and both ways out.
+refusal_names_its_origin() ->
+    [
+        ?assertBtErrorHintContains(
+            unsupported_operation, Class, hibernateAfter, Part, Module:spawn()
+        )
+     || {Class, Module, Origin} <- [
+            {'HibernatingNativeRefused', ?NATIVE_REFUSED,
+                <<"HibernatingNativeRefused declares hibernateAfter">>},
+            {'HibernatingNativeHeir', ?NATIVE_HEIR,
+                <<"HibernatingNativeHeir inherits hibernateAfter from HibernatingActor">>}
+        ],
+        Part <- [
+            Origin,
+            <<"beamtalk_test_native_counter has no start_link/2">>,
+            <<"class hibernateAfter -> Timeout => #infinity">>
+        ]
+    ].
+
+%% The superclass of a running supervised child gets the option by a reload. The
+%% child runs on. Its next restart cannot start, and the supervisor reports why.
+reload_adds_it_to_a_native_child() ->
+    ok = load_superclass_without_the_option(),
+    try
+        {ok, Sup} = supervisor:start_link(?MODULE, {supervise, ?NATIVE_HEIR}),
+        unlink(Sup),
+        [{child, Child, _, _}] = supervisor:which_children(Sup),
+        ok = reload_superclass(),
+        ?assert(is_process_alive(Child)),
+        Reason = restart_failure(Sup, Child),
+        ?assertMatch(
+            #beamtalk_error{
+                kind = unsupported_operation,
+                class = 'HibernatingNativeHeir',
+                selector = hibernateAfter,
+                details = #{declared_by := 'HibernatingActor'}
+            },
+            Reason
+        )
+    after
+        ok = reload_superclass()
     end.
+
+%% Kills `Child`, waits until `Sup` has given up restarting it, and answers the
+%% reason the supervisor logged for the first failed restart.
+restart_failure(Sup, Child) ->
+    beamtalk_test_log:with_capture(error, fun() ->
+        exit(Child, kill),
+        ok = beamtalk_test_wait:dead(Sup),
+        {ok, #{msg := {report, #{report := Report}}}} =
+            beamtalk_test_log:await(fun is_start_error/1, 4000),
+        proplists:get_value(reason, Report)
+    end).
+
+is_start_error(#{msg := {report, #{label := {supervisor, start_error}}}}) -> true;
+is_start_error(_) -> false.
+
+%% HibernatingActor as it was before it declared the option: only what a start of
+%% a subclass asks it.
+load_superclass_without_the_option() ->
+    Forms = [
+        {attribute, 1, module, ?HIBERNATING},
+        {attribute, 1, export, [{'__beamtalk_hibernate_after', 0}]},
+        {function, 1, '__beamtalk_hibernate_after', 0, [{clause, 1, [], [], [{atom, 1, infinity}]}]}
+    ],
+    {ok, ?HIBERNATING, Beam} = compile:forms(Forms),
+    _ = code:purge(?HIBERNATING),
+    {module, ?HIBERNATING} = code:load_binary(?HIBERNATING, "bt6858_before", Beam),
+    ok.
+
+reload_superclass() ->
+    _ = code:purge(?HIBERNATING),
+    {module, ?HIBERNATING} = code:load_file(?HIBERNATING),
+    ok.
 
 wakes_and_keeps_state() ->
     with_actor(fun(Pid) ->
