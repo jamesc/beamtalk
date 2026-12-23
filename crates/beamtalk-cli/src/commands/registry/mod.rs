@@ -14,6 +14,8 @@
 //! module's index-parsing (`RegistryEntry`, `list_all_entries_recovering`,
 //! …) rather than re-implementing the `packages/<name>.toml` format.
 
+use beamtalk_process::outln;
+
 mod assets;
 pub mod cli;
 mod layout;
@@ -75,8 +77,8 @@ pub fn run_site(env: &Env, index: &str, output_dir: &str) -> Result<()> {
         write_detail_page(&output_path, entry)?;
     }
 
-    println!("Generated registry site for {} package(s)", entries.len());
-    println!("  Output: {output_path}/");
+    outln!("Generated registry site for {} package(s)", entries.len());
+    outln!("  Output: {output_path}/");
     Ok(())
 }
 

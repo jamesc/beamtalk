@@ -24,6 +24,7 @@
 //! **DDD Context:** Compilation (CLI surface for the semantic checker).
 
 use beamtalk_cli::env::Env;
+use beamtalk_process::{errln, outln};
 use miette::Result;
 use tracing::{error, info, instrument};
 
@@ -54,7 +55,7 @@ pub fn run_check_json(
         &facts,
         result.as_ref().err().map(ToString::to_string).as_deref(),
     );
-    println!("{report}");
+    outln!("{report}");
     result
 }
 
@@ -204,8 +205,8 @@ pub fn run_check(env: &Env, path: &str, options: &beamtalk_core::CompilerOptions
 
     // Print diagnostic summary at end of the check, matching `build`.
     if !options.suppress_warnings && !diagnostic_summary.is_empty() {
-        eprintln!();
-        eprintln!("{diagnostic_summary}");
+        errln!();
+        errln!("{diagnostic_summary}");
     }
 
     if stub_failed {
@@ -221,7 +222,7 @@ pub fn run_check(env: &Env, path: &str, options: &beamtalk_core::CompilerOptions
         );
     }
 
-    eprintln!("Checked {} file(s) — no errors", file_module_pairs.len());
+    errln!("Checked {} file(s) — no errors", file_module_pairs.len());
     Ok(())
 }
 
