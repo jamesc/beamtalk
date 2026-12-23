@@ -1169,7 +1169,10 @@ dispatch('details', [], #{error := #beamtalk_error{details = Details}}) ->
     %% the original error of a failed start.
     maps:map(
         fun(_Key, Value) -> wrap_detail(Value) end,
-        maps:without([signal_reason, signalled_class, ?BT_START_CAUSE_KEY], Details)
+        maps:without(
+            [signal_reason, signalled_class, ?BT_START_CAUSE_KEY, ?BT_CONFIG_REJECTION_KEY],
+            Details
+        )
     );
 dispatch('details', [], _) ->
     #{};
