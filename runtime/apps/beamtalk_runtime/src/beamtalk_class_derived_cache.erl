@@ -261,6 +261,7 @@ so they share an owner and heir and are lost together.
     invalidate/0,
     pause/0,
     resume/0,
+    is_paused/0,
     delete_module_code/1,
     fetch/2,
     fetch/3,
@@ -722,6 +723,7 @@ advance_memo_generation() ->
         end
     end).
 
+-doc "Whether a load has paused the caches (`pause/0`).".
 -spec is_paused() -> boolean().
 is_paused() ->
     case persistent_term:get(?PAUSES_KEY, undefined) of

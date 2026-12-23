@@ -86,8 +86,7 @@ two_loads(Fixture) ->
 %% A protocol's module registers a class of `beamtalk_protocol_object`, which is not loaded
 %% then, so there is no switch to wait for.
 other_module(#{class := Class, module := Mod}) ->
-    ok = beamtalk_test_module:load(
-        Mod,
+    {Mod, Bin} = beamtalk_test_module:compile(
         io_lib:format(
             "-module(~p).\n"
             "-on_load(on_load/0).\n"
@@ -100,7 +99,8 @@ other_module(#{class := Class, module := Mod}) ->
             [Mod, Class]
         )
     ),
-    ?assert(is_integer(beamtalk_class_derived_cache:generation())).
+    {module, Mod} = code:load_binary(Mod, "", Bin),
+    ?assertNot(beamtalk_class_derived_cache:is_paused()).
 
 %% Answers are cached again soon after a load.
 caches_again() ->
