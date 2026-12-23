@@ -484,10 +484,10 @@ pub(crate) fn is_concrete_leaf_class(class_name: &str, hierarchy: &ClassHierarch
 /// - **Unknown class name** reuses the existing unresolved-class diagnostic
 ///   verbatim (ADR 0100) — same `Warning` severity, same
 ///   [`DiagnosticCategory::UnresolvedClass`] category, and the same
-///   open-world gating (`has_cross_file_classes`) as
-///   [`super::structural_validators::check_unresolved_classes`]: without
-///   cross-file metadata loaded, any class reference might be a
-///   not-yet-seen cross-file dependency, so the check stays silent.
+///   open-world gating (`report_unknown_names`) as
+///   [`super::structural_validators::check_unresolved_classes`]: unless
+///   unknown means undeclared, any class reference might be a not-yet-seen
+///   cross-file dependency, so the check stays silent.
 /// - **Non-leaf class** (has one or more subclasses) is accepted (BT-4319,
 ///   ADR 0107 Phase B): codegen emits a runtime `isKindOf:`-equivalent test.
 ///   An **abstract** class is an `Error` only when no subclass is visible,
@@ -496,18 +496,18 @@ pub(crate) fn is_concrete_leaf_class(class_name: &str, hierarchy: &ClassHierarch
 pub(crate) fn check_type_pattern_classes(
     module: &Module,
     hierarchy: &ClassHierarchy,
-    has_cross_file_classes: bool,
+    report_unknown_names: bool,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     walk_module(module, &mut |expr| {
-        visit_type_pattern_classes(expr, hierarchy, has_cross_file_classes, diagnostics);
+        visit_type_pattern_classes(expr, hierarchy, report_unknown_names, diagnostics);
     });
 }
 
 fn visit_type_pattern_classes(
     expr: &Expression,
     hierarchy: &ClassHierarchy,
-    has_cross_file_classes: bool,
+    report_unknown_names: bool,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let Expression::Match { arms, .. } = expr else {
@@ -515,7 +515,7 @@ fn visit_type_pattern_classes(
     };
 
     for arm in arms {
-        check_pattern_type_classes(&arm.pattern, hierarchy, has_cross_file_classes, diagnostics);
+        check_pattern_type_classes(&arm.pattern, hierarchy, report_unknown_names, diagnostics);
     }
 }
 
@@ -524,42 +524,32 @@ fn visit_type_pattern_classes(
 fn check_pattern_type_classes(
     pattern: &Pattern,
     hierarchy: &ClassHierarchy,
-    has_cross_file_classes: bool,
+    report_unknown_names: bool,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     match pattern {
         Pattern::Type { class, .. } => {
-            validate_type_pattern_class(class, hierarchy, has_cross_file_classes, diagnostics);
+            validate_type_pattern_class(class, hierarchy, report_unknown_names, diagnostics);
         }
         Pattern::Tuple { elements, .. } => {
             for elem in elements {
-                check_pattern_type_classes(elem, hierarchy, has_cross_file_classes, diagnostics);
+                check_pattern_type_classes(elem, hierarchy, report_unknown_names, diagnostics);
             }
         }
         Pattern::List { elements, tail, .. } => {
             for elem in elements {
-                check_pattern_type_classes(elem, hierarchy, has_cross_file_classes, diagnostics);
+                check_pattern_type_classes(elem, hierarchy, report_unknown_names, diagnostics);
             }
             if let Some(tail_pat) = tail {
-                check_pattern_type_classes(
-                    tail_pat,
-                    hierarchy,
-                    has_cross_file_classes,
-                    diagnostics,
-                );
+                check_pattern_type_classes(tail_pat, hierarchy, report_unknown_names, diagnostics);
             }
         }
         Pattern::Array { elements, rest, .. } => {
             for elem in elements {
-                check_pattern_type_classes(elem, hierarchy, has_cross_file_classes, diagnostics);
+                check_pattern_type_classes(elem, hierarchy, report_unknown_names, diagnostics);
             }
             if let Some(rest_pat) = rest {
-                check_pattern_type_classes(
-                    rest_pat,
-                    hierarchy,
-                    has_cross_file_classes,
-                    diagnostics,
-                );
+                check_pattern_type_classes(rest_pat, hierarchy, report_unknown_names, diagnostics);
             }
         }
         Pattern::Map { pairs, .. } => {
@@ -567,7 +557,7 @@ fn check_pattern_type_classes(
                 check_pattern_type_classes(
                     &pair.value,
                     hierarchy,
-                    has_cross_file_classes,
+                    report_unknown_names,
                     diagnostics,
                 );
             }
@@ -577,14 +567,14 @@ fn check_pattern_type_classes(
                 check_pattern_type_classes(
                     &segment.value,
                     hierarchy,
-                    has_cross_file_classes,
+                    report_unknown_names,
                     diagnostics,
                 );
             }
         }
         Pattern::Constructor { keywords, .. } => {
             for (_, binding) in keywords {
-                check_pattern_type_classes(binding, hierarchy, has_cross_file_classes, diagnostics);
+                check_pattern_type_classes(binding, hierarchy, report_unknown_names, diagnostics);
             }
         }
         Pattern::Wildcard(_) | Pattern::Literal(_, _) | Pattern::Variable(_) | Pattern::Nil(_) => {}
@@ -594,7 +584,7 @@ fn check_pattern_type_classes(
 fn validate_type_pattern_class(
     class: &Identifier,
     hierarchy: &ClassHierarchy,
-    has_cross_file_classes: bool,
+    report_unknown_names: bool,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let class_name = class.name.as_str();
@@ -663,9 +653,9 @@ fn validate_type_pattern_class(
     if !hierarchy.has_class(class_name) {
         // Unknown class — reuse the existing unresolved-class diagnostic
         // (ADR 0100) verbatim, gated the same way as
-        // `check_unresolved_classes`: open-world assumption when
-        // cross-file metadata isn't loaded.
-        if has_cross_file_classes {
+        // `check_unresolved_classes`: open-world assumption when the
+        // whole project is not known.
+        if report_unknown_names {
             diagnostics.push(unresolved_class_diagnostic(class_name, class.span));
         }
         return;
