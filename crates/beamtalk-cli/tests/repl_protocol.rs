@@ -2398,6 +2398,40 @@ fn sync(client: &mut ReplClient, project_dir: &std::path::Path) -> Result<String
     Ok(response.summary.expect("summary"))
 }
 
+fn git(repo: &std::path::Path, args: &[&str]) {
+    let status = Command::new("git")
+        .args([
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(repo)
+        .status()
+        .expect("run git");
+    assert!(status.success(), "git {args:?}");
+}
+
+fn create_repository(repo: &std::path::Path) {
+    fs::create_dir_all(repo).expect("create repository");
+    git(repo, &["init", "-q"]);
+}
+
+/// Commit all files of `repo` and tag them `v{version}`.
+fn tag_release(repo: &std::path::Path, version: u32) {
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-q", "-m", "release"]);
+    git(repo, &["tag", "-m", "release", &format!("v{version}")]);
+}
+
+fn file_url(path: &std::path::Path) -> String {
+    let path = path.to_string_lossy().replace('\\', "/");
+    format!("file:///{}", path.trim_start_matches('/'))
+}
+
 /// An actor of a dependency, which answers `version`.
 fn counter_actor(class: &str, version: u32) -> String {
     format!(
@@ -2575,23 +2609,7 @@ fn e2e_sync_fetches_changed_git_dependency() {
     let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
     let app = tmp_dir.path().join("app");
     let repo = tmp_dir.path().join("lib");
-    fs::create_dir_all(&repo).expect("create repository");
-    let git = |args: &[&str]| {
-        let status = Command::new("git")
-            .args([
-                "-c",
-                "user.name=Test",
-                "-c",
-                "user.email=test@example.com",
-                "-c",
-                "commit.gpgsign=false",
-            ])
-            .args(args)
-            .current_dir(&repo)
-            .status()
-            .expect("run git");
-        assert!(status.success(), "git {args:?}");
-    };
+    create_repository(&repo);
     let release = |version: u32| {
         write_package(
             &repo,
@@ -2599,13 +2617,10 @@ fn e2e_sync_fetches_changed_git_dependency() {
             "",
             &[("src/git_counter.bt", counter_actor("GitCounter", version))],
         );
-        git(&["add", "."]);
-        git(&["commit", "-q", "-m", "release"]);
-        git(&["tag", "-m", "release", &format!("v{version}")]);
+        tag_release(&repo, version);
     };
     let pin = |version: u32| {
-        let path = repo.to_string_lossy().replace('\\', "/");
-        let url = format!("file:///{}", path.trim_start_matches('/'));
+        let url = file_url(&repo);
         write_package(
             &app,
             "e2e_git_app",
@@ -2616,7 +2631,6 @@ fn e2e_sync_fetches_changed_git_dependency() {
             )],
         );
     };
-    git(&["init", "-q"]);
     release(1);
     release(2);
     pin(1);
@@ -2651,6 +2665,185 @@ fn e2e_sync_fetches_changed_git_dependency() {
     sync(&mut client, &app).expect("sync the pin when it can be fetched");
     assert_eq!(client.eval("c version").unwrap(), "3");
     assert_eq!(client.eval("c increment").unwrap(), "4");
+}
+
+/// BT-6888: a live edit of a dependency's protocol survives a sync that fails. A new
+/// version replaces it: a warning says where its text is, and it is no change any more.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+fn e2e_sync_reports_replaced_edits_of_a_dependency() {
+    let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+    let app = tmp_dir.path().join("app");
+    let write_lib = |word: &str, last: &str| {
+        write_package(
+            &tmp_dir.path().join("lib"),
+            "e2e_edited",
+            "",
+            &[
+                (
+                    "src/edited_greets.bt",
+                    format!(
+                        "Protocol define: EditedGreets\n  name -> String\n\n  \
+                         greeting -> String => \"{word}\"\n"
+                    ),
+                ),
+                (
+                    "src/edited_last.bt",
+                    format!("Object subclass: EditedLast\n{last}"),
+                ),
+            ],
+        );
+    };
+    write_lib("one", "");
+    write_package(
+        &app,
+        "e2e_edited_app",
+        "e2e_edited = { path = \"../lib\" }\n",
+        &[(
+            "src/edited_user.bt",
+            "Value subclass: EditedUser\n  uses: EditedGreets\n\n  name -> String => \"app\"\n"
+                .to_string(),
+        )],
+    );
+    build_project(&app);
+
+    let manager = ProcessManager::start_library_project(&app, "e2e_edited_app", &[]);
+    let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
+    let state = |client: &mut ReplClient| {
+        [
+            "(((Erlang beamtalk_protocol_registry) protocol_info: #EditedGreets) at: #module) printString",
+            "EditedUser new greeting",
+            "(Workspace changes) size",
+        ]
+        .map(|send| client.eval(send).expect(send))
+    };
+    client
+        .eval("EditedGreets >> greeting => \"live\"")
+        .expect("edit the protocol");
+    let edited = state(&mut client);
+    assert_eq!(edited[1..], ["\"live\"", "1"]);
+
+    write_lib("two", "  broken => ((\n");
+    sync(&mut client, &app).expect_err("sync a broken dependency");
+    assert_eq!(state(&mut client), edited);
+
+    write_lib("two", "");
+    let response = client
+        .send_op(&RequestBuilder::load_project(&app.to_string_lossy(), false))
+        .expect("sync the new version");
+    let warnings = format!("{:?}", response.warnings);
+    assert!(
+        warnings.contains("your edits of EditedGreets"),
+        "{warnings}"
+    );
+    let file = warnings
+        .split("Their text is in ")
+        .nth(1)
+        .and_then(|rest| rest.split_inclusive(".bt").next())
+        .expect("a file with the text");
+    let text = fs::read_to_string(file).expect("read the text");
+    assert!(text.contains("\"live\""), "{text}");
+    let replaced = state(&mut client);
+    assert_ne!(replaced[0], edited[0]);
+    assert_eq!(replaced[1..], ["\"two\"", "0"]);
+}
+
+/// BT-6888: a sync loads a changed rebar3 package that is in use. A process keeps its
+/// code of before, and while it runs code from two versions ago the sync is refused.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+fn e2e_sync_loads_changed_native_package() {
+    let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+    let app = tmp_dir.path().join("app");
+    let repo = |package: &str| tmp_dir.path().join(package);
+    let release = |package: &str, version: u32| {
+        let repo = repo(package);
+        fs::write(
+            repo.join(format!("src/{package}.app.src")),
+            format!(
+                "{{application, {package}, [{{vsn, \"{version}.0.0\"}}, \
+                 {{applications, [kernel, stdlib]}}]}}.\n"
+            ),
+        )
+        .expect("write .app.src");
+        fs::write(
+            repo.join(format!("src/{package}.erl")),
+            format!(
+                "-module({package}).\n-export([version/0, start/0, serving/0, stop/0]).\n\
+                 version() -> {version}.\n\
+                 start() -> register({package}, spawn(fun serve/0)).\n\
+                 serve() ->\n    receive\n        {{version, From}} ->\n            \
+                 From ! {{serving, version()}},\n            serve();\n        \
+                 {{stop, From}} -> From ! stopped\n    end.\n\
+                 serving() -> {package} ! {{version, self()}}, receive {{serving, V}} -> V end.\n\
+                 stop() -> {package} ! {{stop, self()}}, receive stopped -> true end.\n"
+            ),
+        )
+        .expect("write .erl");
+        tag_release(&repo, version);
+    };
+    let pin = |packages: &[(&str, u32)]| {
+        let mut manifest =
+            "[package]\nname = \"e2e_pkg_app\"\nversion = \"0.1.0\"\n\n[native.dependencies]\n"
+                .to_string();
+        for (package, version) in packages {
+            let url = file_url(&repo(package));
+            writeln!(
+                manifest,
+                "{package} = {{ git = \"{url}\", tag = \"v{version}\" }}"
+            )
+            .expect("write to a string");
+        }
+        fs::write(app.join("beamtalk.toml"), manifest).expect("write manifest");
+    };
+    for package in ["e2e_pkg", "e2e_pkg_added"] {
+        create_repository(&repo(package));
+        fs::create_dir_all(repo(package).join("src")).expect("create src");
+        fs::write(repo(package).join("rebar.config"), "{deps, []}.\n").expect("write rebar.config");
+        release(package, 1);
+    }
+    release("e2e_pkg", 2);
+    release("e2e_pkg", 3);
+    write_package(
+        &app,
+        "e2e_pkg_app",
+        "",
+        &[(
+            "src/pkg_app.bt",
+            "Object subclass: PkgApp\n  class version -> Integer => (Erlang e2e_pkg) version\n"
+                .to_string(),
+        )],
+    );
+    pin(&[("e2e_pkg", 1)]);
+    build_project(&app);
+
+    let manager = ProcessManager::start_library_project(&app, "e2e_pkg_app", &[]);
+    let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
+    let versions = |client: &mut ReplClient| {
+        ["PkgApp version", "(Erlang e2e_pkg) serving"].map(|send| client.eval(send).expect(send))
+    };
+    client.eval("(Erlang e2e_pkg) start").expect("start");
+    assert_eq!(versions(&mut client), ["1", "1"]);
+
+    pin(&[("e2e_pkg", 2)]);
+    let summary = sync(&mut client, &app).expect("sync the new version");
+    assert!(
+        summary.ends_with("; dependencies reloaded: e2e_pkg"),
+        "{summary}"
+    );
+    assert_eq!(versions(&mut client), ["2", "1"]);
+
+    pin(&[("e2e_pkg", 3), ("e2e_pkg_added", 1)]);
+    let error = sync(&mut client, &app).expect_err("a process runs version 1");
+    assert!(error.contains("e2e_pkg (module e2e_pkg)"), "{error}");
+    assert_eq!(versions(&mut client), ["2", "1"]);
+
+    client.eval("(Erlang e2e_pkg) stop").expect("stop");
+    sync(&mut client, &app).expect("sync when nothing runs version 1");
+    assert_eq!(client.eval("PkgApp version").unwrap(), "3");
+    assert_eq!(client.eval("(Erlang e2e_pkg_added) version").unwrap(), "1");
 }
 
 /// BT-6524: a source file that declares only `type` aliases (no class or
