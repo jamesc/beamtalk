@@ -135,12 +135,12 @@ class_start_stop_wait_test() ->
     Teardown = beamtalk_test_boot:registry(),
     try
         Name = 'BtTestSupportSelfClass',
-        Pid = beamtalk_test_class:start(Name, #{
+        Class = beamtalk_test_class:start(Name, #{
             superclass => none, module => beamtalk_test_support_dummy_server, meta => #{}
         }),
         ?assertEqual(ok, beamtalk_test_wait:class(Name)),
-        ?assertEqual(ok, beamtalk_test_class:stop(Pid)),
-        ?assertNot(is_process_alive(Pid)),
+        ?assertEqual(Name, Class),
+        ?assertEqual(ok, beamtalk_test_class:stop(Class)),
         ?assertError({class_not_registered, Name}, beamtalk_test_wait:class(Name, 30))
     after
         Teardown()
