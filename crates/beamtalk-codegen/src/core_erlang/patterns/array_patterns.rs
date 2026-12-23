@@ -10,6 +10,7 @@ use crate::core_erlang::util::index_lit;
 use crate::core_erlang::{CodeGenError, CoreErlangGenerator, Result};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
+use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Identifier, MatchArm, Pattern};
 use std::collections::HashSet;
@@ -310,6 +311,69 @@ impl CoreErlangGenerator {
         ])
     }
 
+    /// Extracts an element and compares it with `literal`; a miss runs
+    /// `failure_doc`.
+    fn build_array_literal_element(
+        &mut self,
+        array_var: &str,
+        literal: Document<'static>,
+        one_based: usize,
+        next: Document<'static>,
+        failure_doc: &Document<'static>,
+    ) -> Document<'static> {
+        let elem_var = self.fresh_temp_var("LitElem");
+        let mismatch_var = self.fresh_temp_var("Mismatch");
+        let element = self.runtime_send_call(
+            leaf::var(array_var.to_string()),
+            "at:",
+            vec![index_lit(one_based)],
+        );
+        form::let_in(
+            leaf::var(elem_var.clone()),
+            element,
+            form::case_of(
+                leaf::var(elem_var),
+                [
+                    form::clause([literal], None, next, Layout::Flat),
+                    form::clause(
+                        [leaf::var(mismatch_var)],
+                        None,
+                        failure_doc.clone(),
+                        Layout::Flat,
+                    ),
+                ],
+                Layout::Flat,
+            ),
+            Layout::Flat,
+        )
+    }
+
+    /// The error for an element pattern of a kind that an array pattern in a
+    /// `match:` arm does not take.
+    fn unsupported_array_element(element: &Pattern) -> CodeGenError {
+        let what = match element {
+            Pattern::Tuple { .. } => "A tuple",
+            Pattern::List { .. } => "A list",
+            Pattern::Map { .. } => "A map",
+            Pattern::Binary { .. } => "A binary",
+            Pattern::Constructor { .. } => "A constructor",
+            Pattern::Wildcard(_)
+            | Pattern::Variable(_)
+            | Pattern::Literal(..)
+            | Pattern::Nil(_)
+            | Pattern::Type { .. }
+            | Pattern::Array { .. } => "This",
+        };
+        CodeGenError::UnsupportedFeature {
+            feature: format!(
+                "{what} pattern inside an array pattern is not supported in a match: arm — \
+                 bind the element to a name and match it in the arm's body, e.g. \
+                 '#[x, _] -> x match: [...]'"
+            ),
+            span: Some(element.span()),
+        }
+    }
+
     /// Recursively builds element-extraction `let`-bindings for an array pattern arm.
     ///
     /// Handles nested `Pattern::Array` elements by wrapping the continuation in a
@@ -416,10 +480,26 @@ impl CoreErlangGenerator {
                 failure_doc,
                 already_bound,
             ),
-            elem => Err(CodeGenError::UnsupportedFeature {
-                feature: "Unsupported pattern in Array match arm element".to_string(),
-                span: Some(elem.span()),
-            }),
+            // BT-6724: matched as the same literal is in a top-level arm.
+            elem @ (Pattern::Literal(..) | Pattern::Nil(_)) => {
+                let literal = self.generate_pattern(elem)?;
+                let next = self.build_array_arm_body(
+                    array_var,
+                    elements,
+                    start + 1,
+                    continuation,
+                    failure_doc,
+                    already_bound,
+                )?;
+                Ok(self.build_array_literal_element(
+                    array_var,
+                    literal,
+                    one_based,
+                    next,
+                    failure_doc,
+                ))
+            }
+            unsupported => Err(Self::unsupported_array_element(unsupported)),
         }
     }
 }
