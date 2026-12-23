@@ -320,9 +320,10 @@ not_upgraded_finding(ClassNameBin, ToVersion, #{migrated := Migrated, not_upgrad
     Message = unicode:characters_to_binary(
         io_lib:format(
             "~p instance(s) of ~s not upgraded: the node is at its process limit — they run "
-            "the new code with their old state; reload again when other processes have ended, "
-            "or raise the limit (`erl +P`)",
-            [length(Left), ClassNameBin]
+            "the new code with their old state. To upgrade them, send `~s reload` when other "
+            "processes have ended (a sync skips a file that has not changed), or raise the "
+            "limit (`erl +P`)",
+            [length(Left), ClassNameBin, ClassNameBin]
         )
     ),
     [

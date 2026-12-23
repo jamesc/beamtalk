@@ -7415,8 +7415,11 @@ can fail for them. If that matters, reload while the actor has no backlog.
 
 If the node is at its process limit, a reload may not be able to start the processes
 that upgrade the instances. It then upgrades none of them, suspends none, and reports
-them in an `instances_not_upgraded` finding with `error` severity. They run the new
-methods with their old state until you reload the class again.
+them in an `instances_not_upgraded` finding with `error` severity. They keep answering,
+with the new methods on their **old** state, so a method that reads a field added by the
+reload can fail. To upgrade them, end some processes and send `Counter reload`: it runs
+the migration even though the file has not changed. `:sync` does not, because it skips
+unchanged files.
 
 The migration methods of these instances run at the same time, while the other
 instances are suspended. A `migrateFromVN:` method must therefore not send a
