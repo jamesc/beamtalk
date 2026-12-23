@@ -599,8 +599,7 @@ stop_node(Node, TimeoutMs) ->
                 ok ->
                     0;
                 timeout ->
-                    io:format(
-                        standard_error,
+                    beamtalk_script_harness:write_error(
                         "error: ~ts was asked to stop, but its process (PID ~b) was not seen to exit "
                         "within ~b s. It may still be shutting down: check it, and end it yourself "
                         "if it is stuck. Set RELEASE_STOP_TIMEOUT to wait longer (in seconds).~n",
@@ -609,16 +608,14 @@ stop_node(Node, TimeoutMs) ->
                     1
             end;
         unknown ->
-            io:format(
-                standard_error,
+            beamtalk_script_harness:write_error(
                 "error: ~ts was asked to stop, but it could not be found out which process it is, "
                 "so this did not wait for it to exit. Check that it has stopped.~n",
                 [Node]
             ),
             1;
         not_visible ->
-            io:format(
-                standard_error,
+            beamtalk_script_harness:write_error(
                 "note: ~ts was asked to stop, but its process cannot be seen from here, so "
                 "this did not wait for it to exit~n",
                 [Node]
