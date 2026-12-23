@@ -248,7 +248,10 @@ site_from_json(Map) when is_map(Map) ->
         } ->
             Site#{
                 method => #{
-                    class => Class, selector => Selector, side => decode_side(Side), start => Start
+                    class => Class,
+                    selector => from_null(Selector),
+                    side => decode_side(Side),
+                    start => Start
                 }
             };
         _ ->
@@ -261,7 +264,7 @@ site_method_to_json(undefined) ->
 site_method_to_json(#{class := Class, selector := Selector, side := Side, start := Start}) ->
     #{
         <<"class">> => Class,
-        <<"selector">> => Selector,
+        <<"selector">> => null_or(Selector),
         <<"side">> => side_json(Side),
         <<"start">> => Start
     }.

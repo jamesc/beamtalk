@@ -99,9 +99,8 @@ verbatim.
 %% process. Refuse up front, with the structured `dispatch_error` every other
 %% send back to the running class raises, before any side effect: otherwise
 %% `removeFromSystem` would stop the class's actors and only then fail on
-%% `gen_server:stop/1`. Reached from a class method's `self removeFromSystem`
-%% (the class-object protocol, BT-4252) or a block sending to its own class
-%% (`beamtalk_class_dispatch:class_send_from_own_process/2`).
+%% `gen_server:stop/1`. A class method runs in its caller (ADR 0142), so only
+%% code that the class process itself runs gets here.
 -spec refuse_in_own_class_process(pid(), atom()) -> ok.
 refuse_in_own_class_process(ClassPid, Selector) when ClassPid =:= self() ->
     beamtalk_class_dispatch:handle_class_self_call(Selector);
@@ -210,8 +209,7 @@ current_class(Self) ->
 %% whose wait chain passes a process that monitors the caller for another
 %% reason is probed and times out if it stays busy past the probe; and the
 %% check is one-shot, so a class that starts waiting on the caller after it
-%% can still hold `gen_server:stop/1` until its own class call times out
-%% (60s, `beamtalk_class_dispatch:class_method_call/3`).
+%% can still hold `gen_server:stop/1` until that wait ends.
 %%
 %% `doc:` and the other primitives that message the class use a bounded
 %% `gen_server:call/2` before any side effect, so they already fail rather

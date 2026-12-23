@@ -463,7 +463,7 @@ request_name(Request) -> Request.
 run({register, #{name := Name} = Facts}) ->
     case state_of(Name) of
         {running, Pid} ->
-            case update_running(Facts, Pid) of
+            case update_running(Facts) of
                 {ok, _Fields} -> {ok, Pid};
                 {error, _} = Refused -> Refused
             end;
@@ -488,7 +488,7 @@ run({adopt, Pid, Facts}) ->
     publish_new(Facts, Pid);
 run({update, #{name := Name} = Facts}) ->
     case state_of(Name) of
-        {running, Pid} -> update_running(Facts, Pid);
+        {running, _Pid} -> update_running(Facts);
         _ -> {error, not_running}
     end;
 run({rename, OldName, NewName}) ->
@@ -678,16 +678,14 @@ with_current_superclass(#{superclass := Superclass} = View) ->
 %% Redefinition and edits
 %%--------------------------------------------------------------------
 
--spec update_running(facts(), pid()) -> {ok, [atom()]} | {error, term()}.
-update_running(#{name := Name, module := Module} = Facts, Pid) ->
+-spec update_running(facts()) -> {ok, [atom()]} | {error, term()}.
+update_running(#{name := Name, module := Module} = Facts) ->
     {ok, #{module := OldModule} = Old} = beamtalk_class_facts:current_view(Name),
     case beamtalk_class_registry:validate_class_update(Name, OldModule, #{module => Module}) of
         {error, _} = Refused ->
             Refused;
         ok ->
             New = with_current_superclass(beamtalk_class_facts:view(Facts, Old)),
-            %% Before the row changes, so a send that finds the new row is handled after it.
-            ok = beamtalk_object_class:code_replaced(Pid),
             replace(Facts, Old, New),
             {ok, maps:get(fields, New)}
     end.

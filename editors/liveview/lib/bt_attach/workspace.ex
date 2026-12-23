@@ -1934,7 +1934,7 @@ defmodule BtAttach.Workspace do
   target. A changed or removed method gets its prior body back; an added method
   or a new class is removed; a removed class or a rename is restored; a redefined
   class gets its earlier source back. For a class-level entry, which has no
-  selector, pass its kind (`revert_selector/1`).
+  selector, pass its kind (see `revert_selector/1`).
 
   `side` disambiguates a same-selector instance-side entry from a class-side
   one (ADR 0112, BT-3187) — e.g. an unflushed instance-side patch to `#foo` and
@@ -1971,7 +1971,9 @@ defmodule BtAttach.Workspace do
   What `revert/3` takes as the selector of a `changes/0` row, or `nil` for a kind
   of change that has no undo here.
 
-  A change of a whole class has no selector and is named by its kind.
+  A change of a whole class has no selector, so its kind stands for it. Several can
+  be pending for one name, such as a removed class and a new one of the same name,
+  and each row must undo its own.
   """
   def revert_selector(%{kind: kind})
       when kind in ["new-class", "class-def", "rename-class", "remove-class"],

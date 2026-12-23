@@ -6,11 +6,10 @@
 %%% **DDD Context:** Runtime Context
 
 -moduledoc """
-Crash recovery and self-instantiation for class sends, split out of `beamtalk_class_dispatch` (BT-5047).
+Crash recovery for class sends, split out of `beamtalk_class_dispatch` (BT-5047).
 
 What runs when a class send finds its class process dead (`noproc`) and
-restarts it to retry (`handle_class_crash_recovery/3`) and self-instantiation
-(`handle_self_instantiation/3`). These are cold paths; `class_send_with_recovery/3` stays in `beamtalk_class_dispatch`.
+restarts it to retry (`handle_class_crash_recovery/3`). These are cold paths; `class_send_with_recovery/3` stays in `beamtalk_class_dispatch`.
 """.
 
 -include("beamtalk.hrl").
@@ -19,8 +18,7 @@ restarts it to retry (`handle_class_crash_recovery/3`) and self-instantiation
     handle_class_crash_recovery/3,
     send_by_name/3,
     no_class_error/2,
-    raise_not_recovered/3,
-    handle_self_instantiation/3
+    raise_not_recovered/3
 ]).
 
 -doc "Attempt to recover from a crashed class process and retry the operation.".
@@ -192,76 +190,3 @@ raise_removed(ClassName, Selector) ->
     beamtalk_error:raise(
         beamtalk_error:new(class_not_found, ClassName, Selector, <<"The class was removed">>)
     ).
-
-%%% ============================================================================
-%%% Internal Functions — Self-Instantiation
-%%% ============================================================================
--doc """
-Perform instantiation directly when a class method self-sends new/spawn.
-
-Instead of raising an error when a class method sends new/spawn to itself,
-bypasses gen_server and calls beamtalk_class_instantiation directly. Class
-name, module and abstractness are read from the class's row.
-
-`actor.bt` declares real `class sealed spawn`/`spawnWith:`
-bodies (`beamtalk_actor_ffi:doSpawn/1`, `doSpawnWith/2`), matching the treatment
-given to `new`/`new:`. This function — and the explicit `spawn`/`spawnWith:`
-clauses of `beamtalk_class_dispatch:class_send_plain/5` — deliberately keep routing through `class_self_spawn`/`class_self_new`
-directly rather than falling through to generic inherited class-method
-dispatch: doing so would mean a self-send here reaches the lifted body via
-`gen_server:call(self(), ...)`, which deadlocks — the exact regression this
-routing exists to avoid. Same "keep the shim, the lifted body is
-the dynamic-dispatch definition, not the one every path actually calls"
-choice made for `new`/`new:` — see `beamtalk_actor_ffi:doSpawn/1`'s doc.
-""".
--spec handle_self_instantiation(new | spawn, atom(), list()) -> term().
-handle_self_instantiation(Type, Selector, Args) ->
-    {ClassName, Module, IsAbstract0} = beamtalk_object_class_read:own_class_facts(),
-    case {ClassName, Module, IsAbstract0} of
-        {undefined, _, _} ->
-            %% Fallback: no class row for this process — called from a non-class process.
-            handle_self_instantiation_error(Selector);
-        {_, undefined, _} ->
-            handle_self_instantiation_error(Selector);
-        {_, _, undefined} ->
-            handle_self_instantiation_error(Selector);
-        {CN, Mod, IsAbstract} when is_boolean(IsAbstract) ->
-            case Type of
-                new ->
-                    beamtalk_class_instantiation:class_self_new(CN, Mod, Args);
-                spawn ->
-                    beamtalk_class_instantiation:class_self_spawn(CN, Mod, IsAbstract, Args)
-            end
-    end.
-
--doc """
-Fallback error when the class's row metadata is missing.
-
-Preserves the original selector and names the class from the pid
-reverse index (`self_class_name/0`) for diagnostic purposes.
-""".
--spec handle_self_instantiation_error(atom()) -> no_return().
-handle_self_instantiation_error(Selector) ->
-    ClassName = self_class_name(),
-    Error0 = beamtalk_error:new(instantiation_error, ClassName, Selector),
-    Error1 = beamtalk_error:with_hint(
-        Error0,
-        <<
-            "Self-instantiation requires class metadata in the class row "
-            "(published during class process init). This error indicates the call "
-            "originated from a non-class process or the class was not initialized correctly."
-        >>
-    ),
-    beamtalk_error:raise(Error1).
-
--doc """
-The class name for diagnostics raised from a class process: the one the pid
-reverse index holds for it, or `unknown` for a process that
-never initialised as a class.
-""".
--spec self_class_name() -> atom().
-self_class_name() ->
-    case beamtalk_object_class_read:own_class_name() of
-        undefined -> unknown;
-        ClassName -> ClassName
-    end.

@@ -223,11 +223,9 @@ all_units_already_applied_loop(Body, [{Site, _Entry} | Rest], Shift) ->
     end.
 
 %% A `'rename-class'`/`'rename-method'` entry is only considered fully
-%% flushed once EVERY file it touches (`rename_entry_all_files_to_write/1` /
-%% `rename_method_entry_all_files/1`, folded together into the single
-%% `RenameExpectedFiles` map `run_flush/2` builds, keyed by seq — globally
-%% unique across every entry regardless of kind, so the two kinds' entries
-%% never collide in one map) has committed in the SAME Phase B pass — every
+%% flushed once EVERY file it still had to write (`RenameExpectedFiles`, by seq:
+%% `beamtalk_workspace_flush_rename:rename_expected_files_map/1`) has committed in the
+%% SAME Phase B pass — every
 %% other kind targets exactly one file, so it trivially satisfies this the
 %% moment it appears in `Committed` at all.
 -spec multi_site_entry_fully_committed(

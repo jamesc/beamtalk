@@ -611,8 +611,20 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     {:ok, path}
   end
 
-  # `side` (ADR 0112, BT-3187): the entry's disambiguating side, unused by the stub.
-  def revert(class, _selector, _side), do: {:ok, class}
+  # Records the call and drops the seeded change it names.
+  def revert(class, selector, side) do
+    record({:revert, class, selector, side})
+
+    update(:extra_changes, fn rows ->
+      Enum.reject(
+        rows,
+        &(&1.class == class and Map.get(&1, :side) == side and
+            BtAttach.Workspace.revert_selector(&1) == selector)
+      )
+    end)
+
+    {:ok, class}
+  end
 
   # BT-2598: reload a reverted .bt file from disk into the image. Records the call
   # (so a test can assert the revert reloads) and returns the class name(s) the

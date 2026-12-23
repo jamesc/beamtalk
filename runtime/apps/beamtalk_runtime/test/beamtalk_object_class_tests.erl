@@ -1126,64 +1126,21 @@ qualified_drain_isolates_packages_group() ->
         end)
     ]}.
 
-%%====================================================================
-%% Class method self-call (new/new: on own class)
-%%====================================================================
-
--doc """
-Verify class_send raises a clean instantiation_error when ClassPid =:= self().
-
-A class method calling new: on its own class would deadlock the
-gen_server with a {calling_self,...} OTP error.  The guard added in
-beamtalk_class_dispatch detects this upfront and raises a structured error.
-""".
-class_method_self_call_new_colon_test() ->
-    %% Use self() as ClassPid — triggers the ClassPid =:= self() guard.
-    ?assertBtError(
-        instantiation_error, _, 'new:', beamtalk_class_dispatch:class_send(self(), 'new:', [#{}])
-    ).
-
-class_method_self_call_new_test() ->
-    ?assertBtError(
-        instantiation_error, _, 'new', beamtalk_class_dispatch:class_send(self(), 'new', [])
-    ).
-
-class_method_self_call_spawn_test() ->
-    ?assertBtError(
-        instantiation_error, _, spawn, beamtalk_class_dispatch:class_send(self(), spawn, [])
-    ).
-
-class_method_self_call_spawn_with_test() ->
-    ?assertBtError(
-        instantiation_error,
-        _,
-        'spawnWith:',
-        beamtalk_class_dispatch:class_send(self(), 'spawnWith:', [#{}])
-    ).
-
--doc """
-Verify the error names the class the pid reverse index holds for the process.
-
-`beamtalk_object_class:init/1` records the class process in the reverse index;
-the self-instantiation fallback reads it
-(BT-4892: the registered-name parse was removed). Exercise the error path from
-a process that carries that entry.
-""".
-class_method_self_call_class_name_in_error_test() ->
-    TestClassName = 'SelfCallNameTestClass',
-    Parent = self(),
-    Pid = spawn(fun() ->
-        beamtalk_test_class_row:as_class_process(TestClassName),
-        try
-            beamtalk_class_dispatch:class_send(self(), spawn, [])
-        catch
-            error:ErrorMap ->
-                Parent ! {self_call_error, ErrorMap}
-        end
-    end),
-    ?awaitMessage({self_call_error, ErrorMap}, 2000),
-    ok = beamtalk_class_registry:forget_class_pids(Pid, TestClassName),
-    ?assertBtErrorValue(instantiation_error, TestClassName, spawn, ErrorMap).
+%% A process that is no class has no methods, the sender's own included.
+send_to_a_process_that_is_no_class_test_() ->
+    [
+        {atom_to_list(Selector), fun() ->
+            ?assertBtError(
+                class_not_found,
+                _,
+                Selector,
+                beamtalk_class_dispatch:class_send(self(), Selector, Args)
+            )
+        end}
+     || {Selector, Args} <- [
+            {new, []}, {'new:', [#{}]}, {spawn, []}, {'spawnWith:', [#{}]}, {foo, []}
+        ]
+    ].
 
 %%====================================================================
 %% ADR 0057: apply_class_info/2 superclass correction tests
@@ -1813,7 +1770,7 @@ bt1982_code_change_delegates_group() ->
             %% compiled class_new:/2.
             Result = beamtalk_object_class:new(Pid, [anything]),
             %% The compiled class_new:/2 returns its raw {reply, ...}
-            %% tuple which handle_class_method_call passes back — we just
+            %% tuple which the send passes back — we just
             %% need to confirm the has_class_new_in_chain branch executed
             %% (not the generic field-init path, which would try to treat
             %% `anything` as a map and fail differently).

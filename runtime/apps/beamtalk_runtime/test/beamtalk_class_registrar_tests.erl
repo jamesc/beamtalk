@@ -677,7 +677,7 @@ compiled_class(Prefix) ->
     Module = beamtalk_test_module:meta_module(Module, Meta),
     {Name, Module, (info())#{module => Module, meta => Meta}}.
 
-%% The class process runs the method, while the registrar is about to write the new row.
+%% The method runs while the registrar is about to write the new row.
 send_during_rename() ->
     Old = beamtalk_test_unique:atom("BT5940Moving"),
     New = beamtalk_test_unique:atom("BT5940Moved"),
@@ -693,21 +693,15 @@ send_during_rename() ->
     ?assertEqual(made, call_method(Class)),
     stop([New]).
 
-%% The class is renamed after the class process has read its name, and before it looks the
-%% method up. The registrar does not wait for a class process, so this one can ask it.
+%% The class is renamed after the send has read its name, and before it looks the method up.
 send_across_rename() ->
     Old = beamtalk_test_unique:atom("BT5940Crossing"),
     New = beamtalk_test_unique:atom("BT5940Crossed"),
     {ok, Class} = beamtalk_class_registrar:register(Old, making()),
     ok = meck:new(beamtalk_class_dispatch, [passthrough]),
-    ok = meck:expect(beamtalk_class_dispatch, handle_class_method_call, fun(S, A, Name, M, _) ->
+    ok = meck:expect(beamtalk_class_dispatch, run_class_method, fun(S, A, Name) ->
         Name =:= Old andalso ({ok, Class} = beamtalk_class_registrar:rename(Old, New)),
-        Methods =
-            case beamtalk_class_metadata:lookup_method_records(Name, class) of
-                Records when is_map(Records) -> Records;
-                _ -> #{}
-            end,
-        meck:passthrough([S, A, Name, M, Methods])
+        meck:passthrough([S, A, Name])
     end),
     ?assertEqual(made, call_method(Class)),
     ?assertEqual(New, beamtalk_object_class:class_name(Class)),
@@ -765,16 +759,8 @@ constructing() ->
 making() ->
     (info())#{class_methods => #{make => #{block => fun(_Self) -> made end, arity => 1}}}.
 
-%% As a process-bound send does, so that the method runs in the class process.
 call_method(Class) ->
-    case
-        gen_server:call(
-            Class, {class_method_call, make, [], {undefined, undefined, undefined, undefined}}, 4000
-        )
-    of
-        {ok, Answer} -> Answer;
-        Other -> Other
-    end.
+    beamtalk_class_dispatch:class_send(Class, make, []).
 
 %% As the compiler generates it: the definition carries the metadata.
 on_load_source(Module, Name, Field, Uses) ->

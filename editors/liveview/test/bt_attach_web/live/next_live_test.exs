@@ -30,6 +30,12 @@ defmodule BtAttachWeb.NextLiveTest do
     def subscribe_bindings(_pid), do: {:badrpc, :nodedown}
   end
 
+  defmodule NoUndo do
+    use BtAttachWeb.StubClientOverrides
+
+    def revert(_class, _selector, _side), do: {:error, "Methods edited since would be lost: f"}
+  end
+
   setup %{conn: conn} do
     Application.put_env(:bt_attach, :workspace_client, Stub)
 
@@ -247,6 +253,13 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, "h1", "Counter")
       render_patch(view, "/next/code/Ledger")
       assert has_element?(view, "h1", "Ledger")
+
+      # Not even when an earlier class was loaded meanwhile.
+      {:value, rows} = Stub.browse_classes()
+      counter = Enum.find(rows, &(&1["name"] == "Counter"))
+      Stub.set_browse_classes([%{counter | "name" => "Aardvark"} | rows])
+      send(view.pid, :next_code)
+
       render_patch(view, "/next")
       assert has_element?(view, "h1", "Counter")
     end
@@ -731,7 +744,7 @@ defmodule BtAttachWeb.NextLiveTest do
           class: "Counter",
           selector: "increment",
           side: "instance",
-          kind: "method",
+          kind: "instance",
           intent: "durable",
           flushable: true,
           flushed: false,
@@ -777,6 +790,78 @@ defmodule BtAttachWeb.NextLiveTest do
       assert Stub.last_flush_opts()[:class] == "Old"
     end
 
+    test "Undo takes one change back, after a question", %{conn: conn} do
+      Stub.seed_change_row(row([]))
+      Stub.seed_change_row(row(side: "class"))
+      view = open(conn, "/next/changes")
+
+      undo = element(view, ~s(.change button[phx-value-key="Counter class increment"]), "Undo")
+      assert render(undo) =~ "Its earlier code comes back."
+      render_click(undo)
+
+      assert has_element?(view, ".good", "Undone: Counter class » increment")
+      assert {:revert, "Counter", "increment", "class"} in Stub.calls()
+      refute has_element?(view, ".change", "Counter class » increment")
+      assert has_element?(view, ".change", "Counter » increment")
+    end
+
+    test "undoing an added method says that it is removed", %{conn: conn} do
+      Stub.seed_change_row(row(diff: "+ increment => 2\n+   \n"))
+      view = open(conn, "/next/changes")
+
+      assert view |> element(".change button", "Undo") |> render() =~
+               "The method is removed from the running system."
+    end
+
+    test "the question before an undo says what becomes of the objects", %{conn: conn} do
+      says = %{
+        "new-class" => "its running objects are stopped",
+        "remove-class" => "The objects it had do not",
+        "class-def" => "Objects lose the fields that code does not have",
+        "rename-class" => "Objects keep what is in them"
+      }
+
+      for {kind, _text} <- says,
+          do: Stub.seed_change_row(row(class: kind, selector: "(class)", side: nil, kind: kind))
+
+      Stub.seed_change_row(row([]))
+      view = open(conn, "/next/changes")
+      question = fn name -> view |> element(".change", name) |> render() end
+
+      for {kind, text} <- says do
+        assert question.(kind) =~ text
+        assert question.(kind) =~ "Objects keep" == (kind == "rename-class")
+      end
+
+      assert question.("Counter") =~ "Objects keep what is in them"
+    end
+
+    test "a class both new and redefined has an undo for each", %{conn: conn} do
+      for kind <- ["new-class", "class-def"],
+          do: Stub.seed_change_row(row(selector: "(class)", side: nil, kind: kind))
+
+      Stub.seed_change_row(row(selector: "later", kind: "some-future-kind"))
+      view = open(conn, "/next/changes")
+
+      assert has_element?(view, ".change", "Class redefined")
+      refute has_element?(view, ".change button", ~r/Undo.*later/)
+
+      undo = element(view, ~s(.change button[phx-value-key="Counter instance class-def"]), "Undo")
+      render_click(undo)
+      assert {:revert, "Counter", "class-def", nil} in Stub.calls()
+      assert has_element?(view, ".change", "New class")
+    end
+
+    test "an undo the workspace refuses says why and leaves the change", %{conn: conn} do
+      Application.put_env(:bt_attach, :workspace_client, NoUndo)
+      Stub.seed_change_row(row([]))
+      view = open(conn, "/next/changes")
+
+      view |> element(".change button", "Undo") |> render_click()
+      assert has_element?(view, ".trouble", "would be lost: f")
+      assert has_element?(view, ".change", "Counter » increment")
+    end
+
     test "saving passes on what the workspace warns about", %{conn: conn} do
       Stub.seed_change_row(row([]))
       Stub.put_flush_summary(%{"files" => ["src/a.bt"], "warnings" => ["Ledger kept its own"]})
@@ -794,7 +879,7 @@ defmodule BtAttachWeb.NextLiveTest do
       view = open(conn, "/next/changes")
 
       confirm = fn key ->
-        element(view, ~s(.change button[data-confirm][phx-value-key="#{key}"]))
+        element(view, ~s(.change button[phx-click="save_confirmed"][phx-value-key="#{key}"]))
       end
 
       bump = confirm.("Counter instance bump")
@@ -808,7 +893,7 @@ defmodule BtAttachWeb.NextLiveTest do
       assert render(confirm.("Counter instance clear")) =~ "Counter class » clear"
 
       # A renamed class is saved with everything else that waits in it.
-      class = confirm.("Counter instance (class)")
+      class = confirm.("Counter instance rename-class")
       assert render(class) =~ "Counter » bump"
       assert render(class) =~ "Counter » plain"
       assert render(class) =~ "Counter » clear"
@@ -945,10 +1030,12 @@ defmodule BtAttachWeb.NextLiveTest do
       view |> element(".tab", "Changes") |> render_click()
       assert has_element?(view, ".change")
       refute has_element?(view, "button", "Save to disk")
+      refute has_element?(view, "button", "Undo")
       refute has_element?(view, "button", "Run all tests")
     end
 
     test "is refused when it asks anyway", %{observer: conn} do
+      Stub.seed_change_row(row([]))
       view = open(conn, @increment)
       render_hook(view, "edit", %{"what" => "method"})
       refute has_element?(view, "form.edit")
@@ -958,8 +1045,10 @@ defmodule BtAttachWeb.NextLiveTest do
       view |> element(".tab", "Changes") |> render_click()
       render_hook(view, "save", %{})
       assert has_element?(view, ".trouble")
+      render_hook(view, "undo", %{"key" => "Counter instance increment"})
+      assert has_element?(view, ".change", "Counter » increment")
 
-      refute Enum.any?(Stub.calls(), &match?({:eval, _}, &1))
+      refute Enum.any?(Stub.calls(), &(elem(&1, 0) in [:eval, :revert]))
       assert Stub.last_flush_opts() == nil
     end
   end

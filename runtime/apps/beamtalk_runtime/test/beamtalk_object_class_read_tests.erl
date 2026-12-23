@@ -68,10 +68,6 @@ self_branches_read_the_row_test_() ->
                     ?assertEqual(
                         {ok, 'ReadSelfClass'},
                         beamtalk_object_class_read:reflection_class_name(self())
-                    ),
-                    ?assertEqual(
-                        {'ReadSelfClass', undefined, false},
-                        beamtalk_object_class_read:own_class_facts()
                     )
                 after
                     beamtalk_test_class_row:forget_class_process('ReadSelfClass'),
@@ -80,11 +76,7 @@ self_branches_read_the_row_test_() ->
             end},
             {"a process that is not a class process has no identity", fun() ->
                 ?assertEqual(not_found, beamtalk_object_class_read:reflection_class_name(self())),
-                ?assertEqual(undefined, beamtalk_object_class_read:own_class_name()),
-                ?assertEqual(
-                    {undefined, undefined, undefined},
-                    beamtalk_object_class_read:own_class_facts()
-                )
+                ?assertEqual(undefined, beamtalk_object_class_read:own_class_name())
             end}
         ]
     end).

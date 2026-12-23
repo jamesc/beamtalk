@@ -11,13 +11,13 @@ Session-context and group-leader seeding for class-method dispatch.
 A class method such as `Session current` or `Workspace currentSession` reads the
 caller's session keys (`beamtalk_session_pid`, `beamtalk_session_id`,
 `beamtalk_session_meta`, `beamtalk_entry_group_leader`) from the process
-dictionary, but dispatch hops from the caller to the class gen_server. These
+dictionary, but a constructor can run in another process than its caller. These
 functions mirror the caller's context into the process that runs the method for the
-caller: the class gen_server, or the class's constructor owner
+caller, the class's constructor owner
 (`beamtalk_constructor_owner`, ADR 0167 §4).
 
-* `with_caller/3` runs a fun with the caller's context and pid mirrored: the one way both
-  processes use.
+* `with_caller/3` runs a fun with the caller's context and pid mirrored: what the
+  owner uses.
 * `caller_context/0` is the context a constructor's caller sends.
 * `seed_session_context_from/1` seeds from the context carried in the
   message, adopts the entry group leader and returns a closure that restores the previous
@@ -87,8 +87,8 @@ caller_context() ->
     end.
 
 -doc """
-Seed this process (the class gen_server or a constructor owner) with a session context passed explicitly in the
-class-method-call message, returning a zero-arity restore closure.
+Seed this process (a constructor owner) with a session context passed explicitly in the
+constructor's message, returning a zero-arity restore closure.
 
 ADR 0081: factory class methods like `Session current` /
 `Workspace currentSession` read `beamtalk_session_pid` / `beamtalk_session_id` /
@@ -192,7 +192,7 @@ mid-dispatch would turn every `Console` write in the entry into an error. Fallin
 back to the group leader we already have loses the (undeliverable) output
 instead. `group_leader/2` still raises `badarg` for a non-local pid and the sink
 can exit between the check and the swap, so both the swap and the restore are
-wrapped: losing the output sink must never crash the class gen_server.
+wrapped: losing the output sink must never crash this process.
 """.
 -spec adopt_entry_group_leader(pid() | undefined | term()) -> fun(() -> ok).
 adopt_entry_group_leader(EntryGroupLeader) when

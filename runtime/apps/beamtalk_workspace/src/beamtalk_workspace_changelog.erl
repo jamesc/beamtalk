@@ -972,13 +972,17 @@ survivor_seqs(Entries) ->
 -type shadow_key() ::
     {binary(), binary() | undefined, side() | undefined}
     | {binary(), undefined, kind()}
+    | {binary(), undefined, kind(), {after_rename, non_neg_integer()}}
     | {binary(), binary(), side() | undefined, {after_rename, non_neg_integer()}}
     | {rename, non_neg_integer()}.
 -spec shadow_key(entry()) -> shadow_key().
 shadow_key(#entry{} = E) ->
     case {beamtalk_workspace_kinds:rename(E#entry.kind), E#entry.selector} of
         {none, undefined} ->
-            {E#entry.class, undefined, E#entry.kind};
+            case pending_rename_before(E) of
+                undefined -> {E#entry.class, undefined, E#entry.kind};
+                Seq -> {E#entry.class, undefined, E#entry.kind, {after_rename, Seq}}
+            end;
         {none, Selector} ->
             method_shadow_key(E#entry.class, Selector, entry_side(E), pending_rename_before(E));
         {_Rename, _} ->

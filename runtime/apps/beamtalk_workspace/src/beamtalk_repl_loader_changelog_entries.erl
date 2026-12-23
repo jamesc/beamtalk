@@ -164,7 +164,8 @@ Owns the steps every span-carrying entry kind shares:
      kind's own span and returns the finished entry.
 
 `Text` is what the edit applies to: the file, or, when a pending rename changed the
-method, the file as the rename will leave it (BT-6910). The entry then says which
+method or class header, or moves the file, the file as the rename will leave it
+(BT-6910, BT-6963). The entry then says which
 rename it was made after (`after_rename`), and a flush does not write it before that
 one. That is part of the edit's target, so it is set before anything that can fail:
 an edit that cannot be flushed still replaces the older ones of its method.
@@ -185,13 +186,15 @@ resolve_flushability(Base, ClassNameBin, ReadFailedMsg, ResolveFun) ->
             end
     end.
 
-%% Say which pending rename a method edit is made after, with the file, which is needed
+%% Say which pending rename an edit is made after, with the file, which is needed
 %% to tell whether the rename is still in front of it.
 -spec put_after_rename(map(), binary()) -> map().
-put_after_rename(#{kind := 'class-def'} = Base, _SourceFile) ->
-    Base;
-put_after_rename(#{class := Class, selector := Selector, kind := Kind} = Base, SourceFile) ->
-    Side = maps:get(side, Base, Kind),
+put_after_rename(#{class := Class, kind := Kind} = Base, SourceFile) ->
+    {Selector, Side} =
+        case Kind of
+            'class-def' -> {undefined, undefined};
+            _ -> {maps:get(selector, Base), maps:get(side, Base, Kind)}
+        end,
     case beamtalk_workspace_renamed_text:last_rename(SourceFile, Class, Selector, Side) of
         undefined -> Base;
         Seq -> Base#{after_rename => Seq, source_file => SourceFile}
