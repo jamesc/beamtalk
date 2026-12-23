@@ -370,6 +370,94 @@ pub(crate) fn handle_scan_source_dependencies(request: &Map) -> Term {
     ]))
 }
 
+/// Handle a `find_uses_outside_classes` request (BT-6990): the protocols and type aliases
+/// in `source` that refer to the class `name`. A class rename refuses for these.
+///
+/// Response on success: `#{status => ok, uses => [<<"protocol P">>, <<"type T">>, ...]}`. A
+/// source that does not parse and mentions the class is `declaration_parse_error`.
+pub(crate) fn handle_find_uses_outside_classes(request: &Map) -> Term {
+    use beamtalk_language_service::queries::declaration_uses::find_uses_outside_classes;
+
+    let field = |key: &str| map_get(request, key).and_then(term_to_string);
+    let (Some(source), Some(name)) = (field("source"), field("name")) else {
+        return error_response(&["Missing or invalid 'source' or 'name' field".to_string()]);
+    };
+    match find_uses_outside_classes(&source, &name) {
+        Ok(uses) => Term::from(Map::from([
+            (atom("status"), atom("ok")),
+            (
+                atom("uses"),
+                Term::from(List::from(
+                    uses.iter().map(|u| binary(u)).collect::<Vec<Term>>(),
+                )),
+            ),
+        ])),
+        Err(message) => declaration_parse_error(&message),
+    }
+}
+
+fn declaration_parse_error(message: &str) -> Term {
+    Term::from(Map::from([
+        (atom("status"), atom("error")),
+        (atom("reason"), atom("declaration_parse_error")),
+        (atom("message"), binary(message)),
+    ]))
+}
+
+/// Handle a `find_declaration_uses` request (BT-6990): the uses of a class or a
+/// selector in the declaration of `class_name`, outside its methods. The renames ask
+/// it for the uses the xref index does not hold.
+///
+/// Request fields: `source`, `class_name`, `name` (what is used) and `kind`, `class`
+/// or `selector`.
+///
+/// Response on success: `#{status => ok, start => S, spans => [#{start, end}, ...]}`,
+/// `S` the start of the declaration. For a class each span is the bare name, for a
+/// selector the whole field declaration. Failures have the shape `resolve_class_span`
+/// gives them; a source that does not parse is `declaration_parse_error`.
+pub(crate) fn handle_find_declaration_uses(request: &Map) -> Term {
+    use beamtalk_language_service::queries::declaration_uses::{
+        DeclarationUsesError, find_declaration_references, find_declaration_sends,
+    };
+
+    let field = |key: &str| map_get(request, key).and_then(term_to_string);
+    let (Some(source), Some(class_name), Some(name), Some(kind)) = (
+        field("source"),
+        field("class_name"),
+        field("name"),
+        field("kind"),
+    ) else {
+        return error_response(&[
+            "Missing or invalid 'source', 'class_name', 'name' or 'kind' field".to_string(),
+        ]);
+    };
+    let uses = match kind.as_str() {
+        "class" => find_declaration_references(&source, &class_name, &name),
+        "selector" => find_declaration_sends(&source, &class_name, &name),
+        _ => return error_response(&["'kind' must be class or selector".to_string()]),
+    };
+    match uses {
+        Ok(uses) => Term::from(Map::from([
+            (atom("status"), atom("ok")),
+            (
+                atom("start"),
+                int_term(i32::try_from(uses.start).unwrap_or(i32::MAX)),
+            ),
+            (
+                atom("spans"),
+                Term::from(List::from(
+                    uses.spans
+                        .iter()
+                        .map(|span| span_term(*span))
+                        .collect::<Vec<Term>>(),
+                )),
+            ),
+        ])),
+        Err(DeclarationUsesError::Class(err)) => class_span_error_response(&err),
+        Err(DeclarationUsesError::Unparsed(message)) => declaration_parse_error(&message),
+    }
+}
+
 pub(crate) fn class_span_error_response(
     err: &beamtalk_core::source_analysis::ClassSpanResolveError,
 ) -> Term {

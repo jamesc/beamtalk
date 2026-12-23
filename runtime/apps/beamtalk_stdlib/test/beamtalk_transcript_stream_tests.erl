@@ -239,11 +239,11 @@ subscribe_monitors_and_unsubscribe_demonitors() ->
         end
     end),
     call(Pid, 'subscribe:', [Sub]),
-    {monitored_by, M1} = process_info(Sub, monitored_by),
-    ?assert(lists:member(Pid, M1)),
+    %% The stream's own list: `Sub` learns of the monitor by a signal, which can still be
+    %% on its way when the call has been answered.
+    ?assertEqual({monitors, [{process, Sub}]}, process_info(Pid, monitors)),
     call(Pid, 'unsubscribe:', [Sub]),
-    {monitored_by, M2} = process_info(Sub, monitored_by),
-    ?assertNot(lists:member(Pid, M2)),
+    ?assertEqual({monitors, []}, process_info(Pid, monitors)),
     exit(Sub, kill),
     stop(Pid).
 

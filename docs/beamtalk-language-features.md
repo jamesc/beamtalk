@@ -7744,7 +7744,7 @@ Console writeBytes: (Binary fromBytes: #(104, 105, 10))
 
 `writeBytes:` switches the device to latin1 (a byte pass-through) for the one write and then restores the previous encoding. The switch, write and restore run in a helper process under a node-local lock, so a caller that is killed mid-write cannot leave stdout in latin1 and concurrent `writeBytes:` calls take turns. Text another process prints during the write is written as latin1: code points up to U+00FF come out as single non-UTF-8 bytes, and a code point above U+00FF cannot be encoded, so that other write may fail with an `io_error`. The lock is node-wide, so a device that never answers stalls every `writeBytes:` caller. In the REPL the capture device refuses the switch and re-encodes as UTF-8, so a byte above 0x7F is not written unchanged there: use `writeBytes:` from `beamtalk run` programs and scripts.
 
-**Invalid UTF-8 on input.** Not detected yet. When a stdin line is not valid UTF-8 the BEAM decodes it as latin1 before `Console readLine` sees it, so `0xFF` reads as `ÿ` and the result is a valid but wrong `String`. Strict and lossy decoding of raw input is future work; it needs the raw bytes, which the shared `user` io device does not give. Until then, read input that may not be UTF-8 from a file with `File readBinary:`, where the decode is explicit (`Binary asString` answers an error `Result` naming the bad offset).
+**Invalid UTF-8 on input.** Not detected yet. When a stdin line is not valid UTF-8 the BEAM decodes it as latin1 before `Console readLine` sees it, so `0xFF` reads as `ÿ` and the result is a valid but wrong `String`. This is a limitation of stdin only: the shared `user` io device does not give the raw bytes. Read input that may not be UTF-8 as bytes instead, from a file with `File readBinary:` or from a socket, and decode it explicitly: `Binary asString` answers an error `Result` naming the bad offset, and `Binary asStringLossy` replaces each invalid sequence with U+FFFD and always answers a `String`.
 
 **Windows.** Piped and redirected output is UTF-8 bytes on every platform; the reader decodes it. The console's own code page is a property of the console, not of the process, and Beamtalk does not change it (a deliberate choice for now: no `SetConsoleOutputCP` in the CLI, no `chcp` around the BEAM in the `.cmd` launcher; it will be revisited if a Windows user reports a problem): on a legacy code page (conhost with an OEM page) non-ASCII output can be shown wrongly even though the bytes are right. Run `chcp 65001` first, or use Windows Terminal. Windows PowerShell 5.1 decodes a native command's output with `[Console]::OutputEncoding`, so set `[Console]::OutputEncoding = [Text.UTF8Encoding]::new()` before running `beamtalk run`; PowerShell 7 needs nothing.
 
@@ -7960,13 +7960,18 @@ the refusal is `no_workspace`. Update that send first, then rename.
 
 **`renameTo:` rewrites every in-project reference it can find, immediately, in
 memory** — constructor/message sends, type annotations (including generic
-parameters like `List(Counter)`), superclass declarations, and same-file `>>`
-declarations (via the union of `referencesTo:` and the class's direct
-subclasses). A class live-patched via `>>` since its last full compile is a
+parameters like `List(Counter)`), superclass declarations, the types and default
+values of fields, and same-file `>>` declarations. `referencesTo:` finds those in
+methods, and the compiler those in class declarations. A class live-patched via `>>` since its last full compile is a
 real, accepted residual-risk gap here (`referencesTo:`'s reference-indexing
 channel is unconditionally empty for live patches), the same category of
 accepted risk `removeSelector:`'s dangling senders already carry, just
 concretely named.
+
+A protocol or a `type` alias that uses the class refuses the rename, and the error names
+it: a live rename changes classes only. Rename the class in the files then, for example
+with the editor's Rename Symbol, and run `Workspace sync`. An alias typed at the prompt
+is not checked.
 
 The reference positions come from the compiler's syntax tree, not from a text
 match, so the class's name inside a string literal, a `//` or `///` comment, or
@@ -7994,6 +7999,8 @@ splits the results into two tiers, reported on the resulting ChangeEntry:
   safe to auto-rewrite, not even ones on the class itself).
 - **Candidate (`candidate_sites`, reported for review, never auto-rewritten):**
   every send through an arbitrary-expression receiver, every FFI call site,
+  every field whose default value sends the selector (`self` and `super` have no
+  meaning there, so its receiver is always another object),
   every `self`/`super` send whose owner falls outside the renamed class's
   hierarchy, and — when the selector is overridden anywhere in the subclass
   tree — every `self`/`super` send for that selector regardless of owner.
@@ -8195,6 +8202,8 @@ value, so `nav := SystemNavigation` and `nav actorClasses` work too.
 Body-based queries (`sendersOf:`, `referencesTo:`, `ffiSitesFor:`,
 `methodsMatching:`, `announcementsSentBy:`, `announcementSitesSentBy:`, and the
 selector audits on `SelectorAudit`) scan instance-side and class-side method bodies.
+They don't list uses in a class declaration: its superclass, or the type or default
+value of a field (`field: made = Counter new`).
 `fieldReadersOf:in:` and `fieldWritersOf:in:` scan `aClass` + subclasses on
 instance/class sides. Each result's `#class` field is the class object for an
 instance-side hit and the metaclass object (`Counter class`) for a class-side
@@ -9771,6 +9780,10 @@ Binary fromBytes: #(65, 66)  // => Binary
 ((Binary fromBytes: #(255, 254)) asString) isError                // => true
 ((Binary fromBytes: #(255, 254)) asString) error message          // => "Invalid UTF-8 at byte offset 0"
 
+// Lossy decoding: U+FFFD for each invalid sequence, always a String
+(Binary fromBytes: #(104, 105)) asStringLossy                     // => "hi"
+(Binary fromBytes: #(97, 255, 98)) asStringLossy size             // => 3
+
 // Serialization (class methods)
 etf := Binary serialize: #(1, 2, 3)
 Binary deserialize: etf               // => #(1, 2, 3)
@@ -9807,6 +9820,7 @@ data indexOf: (Binary fromBytes: #(9, 9))  // => nil  // not found
 | `concat:` | byte concatenation, returns Binary | inherited — byte concatenation, returns Binary |
 | `asString` | `Result ok:` String, or `Result error:` with offset | no-op, returns self |
 | `asStringUnchecked` | unchecked cast to String | no-op, returns self |
+| `asStringLossy` | UTF-8 decode, U+FFFD for each invalid sequence | inherited — same decode |
 | `includesSubstring:` | byte-level substring test | grapheme-level substring test |
 | `indexOf:` | 1-based byte index or `nil` | 1-based grapheme index or `nil` |
 

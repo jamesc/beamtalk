@@ -39,6 +39,8 @@ rows() ->
         {'bt@stdlib@binary', asHex, beamtalk_binary, asHex, 'Binary', asHex, instance, [
             [<<"abc">>], [42], [Tagged]
         ]},
+        {'bt@stdlib@binary', asStringLossy, beamtalk_binary, asStringLossy, 'Binary', asStringLossy,
+            instance, [[<<"abc">>], [<<255, 97>>], [42], [Tagged]]},
         {'bt@stdlib@binary', asBase64, beamtalk_binary, asBase64, 'Binary', asBase64, instance, [
             [<<"abc">>], [42], [Tagged]
         ]},

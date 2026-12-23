@@ -181,6 +181,9 @@ function's answer, per the ADR's own steer:
    so the caller (and its ChangeLog bookkeeping) can tell a documented,
    bounded partial application apart from "nothing happened" — it must NOT
    be treated as equivalent to a clean validation-phase abort.
+   After a group that installs its class under a new name, the groups still to
+   install are compiled again, since they may need the new name to be a class
+   (`recompile_after/3`, BT-6990); one that then fails is reported the same way.
 4. **Concurrent-writer detection at install time.** Steps 1-2 only
    guarantee atomicity WITHIN this one call — nothing serializes a batch
    against another eval-worker process concurrently mutating the same class
@@ -638,12 +641,35 @@ install_rewrite_group(Group, Compiled, Rest, DefinitionSite, InstalledRev) ->
             {with_source, NewSourceStr, Compiled}, LoadPath
         )
     of
-        {ok, _ClassNames} ->
-            install_rewrite_groups(Rest, DefinitionSite, [Group | InstalledRev]);
+        {ok, ClassNames} ->
+            Installed = [Group | InstalledRev],
+            case recompile_after(Class, ClassNames, Rest) of
+                {ok, Next} ->
+                    install_rewrite_groups(Next, DefinitionSite, Installed);
+                {error, {validation_failed, [{Failed, Reason} | _]}} ->
+                    {error, {partial_install_failure, Failed, Reason, classes_of(Installed)}}
+            end;
         {error, Reason} ->
-            InstalledClasses = [G#rewrite_class_group.class || G <- lists:reverse(InstalledRev)],
-            {error, {partial_install_failure, Class, Reason, InstalledClasses}}
+            {error, {partial_install_failure, Class, Reason, classes_of(InstalledRev)}}
     end.
+
+%% The groups still to install, compiled against the class just installed when that has
+%% a new name (BT-6990). They were compiled before anything was installed, so that a
+%% rename is refused as a whole; the new name was then no class yet, and a subclass
+%% compiled with an unknown superclass is an Actor, whatever it is.
+-spec recompile_after(binary(), [map()], [{#rewrite_class_group{}, term()}]) ->
+    {ok, [{#rewrite_class_group{}, term()}]}
+    | {error, {validation_failed, [{binary(), term()}]}}.
+recompile_after(Class, ClassNames, Rest) ->
+    Keys = beamtalk_repl_loader_support:class_keys(ClassNames),
+    case Keys =:= [] orelse lists:member(Class, Keys) of
+        true -> {ok, Rest};
+        false -> validate_rewrite_groups([Group || {Group, _Compiled} <- Rest])
+    end.
+
+-spec classes_of([#rewrite_class_group{}]) -> [binary()].
+classes_of(InstalledRev) ->
+    [G#rewrite_class_group.class || G <- lists:reverse(InstalledRev)].
 
 %% Build `rewrite_sites/2`'s success result from the installed groups: split
 %% each group's sites back into "the definition site" (matched by

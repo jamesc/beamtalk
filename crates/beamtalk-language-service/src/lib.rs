@@ -88,7 +88,7 @@ pub use runtime_delegate::{
 pub use value_objects::{
     ByteOffset, CallHierarchyTarget, CodeAction, Completion, CompletionKind, Diagnostic,
     DocumentSymbol, DocumentSymbolKind, HoverInfo, Location, ParameterInfo, Position,
-    SignatureHelp, SignatureInfo, SourceEdit,
+    SemanticToken, SemanticTokenKind, SignatureHelp, SignatureInfo, SourceEdit,
 };
 
 use beamtalk_core::ast::{
@@ -161,6 +161,12 @@ pub trait LanguageService {
     ///
     /// Should respond in <50ms for typical file sizes.
     fn folding_ranges(&self, file: &Utf8PathBuf) -> Vec<Span>;
+
+    /// Returns what each name in a file refers to, for semantic highlighting,
+    /// in source order; see [`crate::queries::semantic_tokens_provider`].
+    ///
+    /// Should respond in <50ms for typical file sizes.
+    fn semantic_tokens(&self, file: &Utf8PathBuf) -> Vec<SemanticToken>;
 
     /// Returns code actions available at the given byte range in a file.
     ///
@@ -263,6 +269,9 @@ struct FileData {
     source: String,
     /// The parsed AST.
     module: Module,
+    /// The class name of every `Name >> selector` header, which `module` loses
+    /// for the extensions folded into their class.
+    extension_targets: Vec<Identifier>,
     /// Parse diagnostics.
     diagnostics: Vec<Diagnostic>,
     /// The parser reported an error, so recovery may have dropped part of
@@ -1095,6 +1104,11 @@ impl SimpleLanguageService {
         let has_parse_errors = diagnostics
             .iter()
             .any(|d| d.severity == beamtalk_core::source_analysis::Severity::Error);
+        let extension_targets = module
+            .method_definitions
+            .iter()
+            .map(|extension| extension.class_name.clone())
+            .collect();
         // A file is one compilation unit for its class (BT-4721): the project
         // index sees same-file extensions as methods of their class. The stored
         // module is folded, so the fold's own diagnostics (an instance-side
@@ -1204,6 +1218,7 @@ impl SimpleLanguageService {
             FileData {
                 source: content,
                 module,
+                extension_targets,
                 diagnostics,
                 has_parse_errors,
                 analysis: AnalysisSlot::default(),
@@ -1739,6 +1754,24 @@ impl LanguageService for SimpleLanguageService {
         crate::queries::folding_range_provider::compute_folding_ranges(
             &file_data.module,
             &file_data.source,
+        )
+    }
+
+    fn semantic_tokens(&self, file: &Utf8PathBuf) -> Vec<SemanticToken> {
+        let Some(file_data) = self.get_file(file) else {
+            return Vec::new();
+        };
+
+        let protocol_registry = self
+            .project_index
+            .protocol_registry_for(file, &file_data.module);
+        crate::queries::semantic_tokens_provider::compute_semantic_tokens(
+            &file_data.module,
+            &file_data.source,
+            &file_data.extension_targets,
+            &self.project_index,
+            &protocol_registry,
+            self.project_index.is_stdlib_file(file),
         )
     }
 
