@@ -577,13 +577,14 @@ remove_method(ClassNameBin, Selector, Side) ->
 
 -doc """
 Give a class an earlier source back, without a ChangeLog entry (undoing a
-`'class-def'` one). `Choose` gets the class's live source and answers the source
-to load and the file it belongs to; nothing else can edit the class in between.
+`'class-def'` one). `Choose` answers the source to load, the file it belongs to
+and what the caller gets back. It runs inside the edit, so nothing else can edit
+a class between its answer and the load.
 """.
 -spec restore_class_source(
     binary(),
-    fun((binary()) -> {ok, binary(), binary() | undefined} | {error, #beamtalk_error{}})
-) -> {ok, binary()} | {error, term()}.
+    fun(() -> {ok, binary(), binary() | undefined, Found} | {error, #beamtalk_error{}})
+) -> {ok, Found} | {error, term()} when Found :: term().
 restore_class_source(ClassNameBin, Choose) ->
     beamtalk_repl_loader_support:edit_module_classes(
         [ClassNameBin],
@@ -591,11 +592,12 @@ restore_class_source(ClassNameBin, Choose) ->
             case beamtalk_workspace_meta:get_class_source(ClassNameBin) of
                 undefined ->
                     {error, beamtalk_repl_errors:class_not_found(ClassNameBin, repl)};
-                Live ->
+                _Live ->
                     maybe
-                        {ok, Source, File} ?= Choose(unicode:characters_to_binary(Live)),
+                        {ok, Source, File, Found} ?= Choose(),
                         {ok, Target} ?= module_target_of_file(ClassNameBin, File),
-                        reload_class_source(ClassNameBin, Source, Target)
+                        {ok, _} ?= reload_class_source(ClassNameBin, Source, Target),
+                        {ok, Found}
                     end
             end
         end,

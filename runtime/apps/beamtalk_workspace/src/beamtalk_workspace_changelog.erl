@@ -637,8 +637,7 @@ find_revert_target(Class, Selector, Side) when is_binary(Class) ->
         end,
         entries()
     ),
-    Candidates = without_later_definitions(SelectorBin, Matching),
-    case lists:reverse(lists:keysort(#entry.seq, Candidates)) of
+    case lists:reverse(lists:keysort(#entry.seq, Matching)) of
         [] ->
             {error, no_entry};
         [#entry{kind = 'new-class'} = Entry | _] ->
@@ -686,22 +685,15 @@ find_revert_target(Class, Selector, Side) when is_binary(Class) ->
     end.
 
 %% Whether a revert selector names `Entry`. An entry of a whole class stores no
-%% selector: `class-def` names a redefinition, and `new-class` any such entry.
+%% selector: `class-def` names a redefinition, and `new-class` any other. So a
+%% redefinition never hides the creation or the rename that came before it.
 -spec names_target(binary(), entry()) -> boolean().
-names_target(<<"class-def">>, #entry{kind = Kind}) -> Kind =:= 'class-def';
-names_target(<<"new-class">>, #entry{selector = Selector}) -> Selector =:= undefined;
-names_target(SelectorBin, #entry{selector = Selector}) -> Selector =:= SelectorBin.
-
-%% Undoing the creation of a class removes the class, however often it was
-%% redefined since, so those redefinitions do not hide the creation.
--spec without_later_definitions(binary(), [entry()]) -> [entry()].
-without_later_definitions(<<"new-class">>, Entries) ->
-    case lists:keymember('new-class', #entry.kind, Entries) of
-        true -> [E || E <- Entries, E#entry.kind =/= 'class-def'];
-        false -> Entries
-    end;
-without_later_definitions(_SelectorBin, Entries) ->
-    Entries.
+names_target(<<"class-def">>, #entry{kind = Kind}) ->
+    Kind =:= 'class-def';
+names_target(<<"new-class">>, #entry{kind = Kind, selector = Selector}) ->
+    Selector =:= undefined andalso Kind =/= 'class-def';
+names_target(SelectorBin, #entry{selector = Selector}) ->
+    Selector =:= SelectorBin.
 
 %% Reconstruct a method's pre-patch state from its on-disk source file when no
 %% `prev_source' was recorded. Distinguishes a *modify* (the selector exists on
