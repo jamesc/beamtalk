@@ -3475,8 +3475,10 @@ define_killed_armed(Name, Sels) ->
             killed(Name, Pid);
         took_effect when IsThere -> ok;
         %% Another command killed the registrar between the row and the hook that kills the class.
-        took_effect -> kill_class(Name);
-        Other -> {register, Other}
+        took_effect ->
+            kill_class(Name);
+        Other ->
+            {register, Other}
     after
         disarm_kills(Name)
     end.
