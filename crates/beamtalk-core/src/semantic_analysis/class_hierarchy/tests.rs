@@ -611,13 +611,13 @@ fn sealed_method_in_grandparent_enforced() {
 }
 #[test]
 fn builtin_sealed_method_override_rejected() {
-    // Object's respondsTo: is sealed in builtins — user class cannot override it
-    let child = make_class_with_sealed_method("MyObj", "Object", "respondsTo:", false);
+    // Object's fieldNames is sealed in builtins — user class cannot override it
+    let child = make_class_with_sealed_method("MyObj", "Object", "fieldNames", false);
     let module = module_with_classes(vec![child]);
     let (h, diags) = ClassHierarchy::build(&module);
     assert_eq!(diags.len(), 1);
     assert!(diags[0].message.contains("sealed method"));
-    assert!(diags[0].message.contains("`respondsTo:`"));
+    assert!(diags[0].message.contains("`fieldNames`"));
     assert!(diags[0].message.contains("`Object`"));
     assert!(h.has_class("MyObj"));
 }

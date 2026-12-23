@@ -1,0 +1,104 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+//! BT-6845: defining a method that the compiler answers itself is a compile
+//! error, however the method gets into a class. `bt6774_hash` covers the parts
+//! that every selector shares (a class in another file, `uses:` spans).
+
+use super::*;
+use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
+use crate::source_analysis::Severity;
+
+/// Method heads for every selector but `hash` and the operators, which have
+/// errors of their own.
+const HEADS: &[(&str, &str)] = &[
+    ("yourself", "yourself"),
+    ("class", "class"),
+    ("isNil", "isNil"),
+    ("notNil", "notNil"),
+    ("respondsTo:", "respondsTo: x"),
+    ("ifNil:", "ifNil: x"),
+    ("ifNotNil:", "ifNotNil: x"),
+    ("ifNil:ifNotNil:", "ifNil: x ifNotNil: y"),
+    ("ifNotNil:ifNil:", "ifNotNil: x ifNil: y"),
+];
+
+fn errors(src: &str, stdlib_mode: bool) -> Vec<String> {
+    let (module, parse_errors) =
+        crate::source_analysis::parse(crate::source_analysis::lex_with_eof(src));
+    assert!(parse_errors.is_empty(), "{src}: {parse_errors:?}");
+    let options = crate::CompilerOptions {
+        stdlib_mode,
+        ..Default::default()
+    };
+    analyse_full(&module, AnalysisContext::default().with_options(&options))
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .map(|d| d.message.to_string())
+        .collect()
+}
+
+#[test]
+fn every_way_of_defining_one_is_refused_once() {
+    for (selector, head) in HEADS {
+        for src in [
+            format!("Object subclass: Tag\n  {head} => 1\n"),
+            format!("Actor subclass: Tag\n  {head} => 1\n"),
+            format!("ProtoObject subclass: Tag\n  {head} => 1\n"),
+            format!("Object subclass: Tag\n  class {head} => 1\n"),
+            format!("Object subclass: Tag\n\nTag >> {head} => 1\n"),
+            format!("Object subclass: Tag\n\nTag class >> {head} => 1\n"),
+            format!("Integer >> {head} => 1\n"),
+            format!("Protocol define: Tagged\n  {head} -> Integer => 1\n"),
+        ] {
+            let found = errors(&src, false);
+            assert!(
+                found.len() == 1
+                    && found[0].starts_with(&format!("`{selector}` cannot be defined"))
+                    && found[0].contains("the compiler answers"),
+                "{src}: {found:#?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_protocol_may_require_one() {
+    for (_, head) in HEADS {
+        let src = format!("Protocol define: Tagged\n  {head} -> Object\n");
+        assert!(errors(&src, false).is_empty(), "{src}");
+    }
+}
+
+#[test]
+fn a_name_that_only_resembles_one_is_allowed() {
+    for head in ["isNil: x", "class: x", "respondsTo", "ifNil", "asYourself"] {
+        let src = format!("Object subclass: Tag\n  {head} => 1\n");
+        let found = errors(&src, false);
+        assert!(found.is_empty(), "{src}: {found:#?}");
+    }
+}
+
+/// The standard library may define them, so this keeps its definitions to the
+/// classes whose answers the compiler gives.
+#[test]
+fn only_the_root_classes_and_nil_define_them_in_the_standard_library() {
+    assert!(errors("Object subclass: Tag\n  isNil => true\n", true).is_empty());
+    let hierarchy = ClassHierarchy::with_builtins();
+    for (selector, _) in HEADS {
+        for (_, info) in hierarchy.iter_classes() {
+            let defines = info
+                .methods
+                .iter()
+                .chain(&info.class_methods)
+                .any(|m| m.selector == *selector);
+            assert!(
+                !defines
+                    || ["ProtoObject", "Object", "UndefinedObject", "Class"].contains(&&*info.name),
+                "{} defines `{selector}`",
+                info.name
+            );
+        }
+    }
+}

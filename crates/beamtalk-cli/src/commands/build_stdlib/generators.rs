@@ -456,7 +456,7 @@ pub(super) fn generate_class_entry(code: &mut String, meta: &ClassMeta) {
         abstract_ = meta.modifiers.is_abstract,
         typed = meta.modifiers.is_typed,
         internal = meta.modifiers.is_internal,
-        is_value = meta.superclass_name == "Value",
+        is_value = meta.is_value_subclass,
         is_native = meta.modifiers.is_native,
         in_caller_constructors = if meta.in_caller_constructors.is_empty() {
             "Vec::new()".to_string()

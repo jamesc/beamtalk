@@ -33,11 +33,13 @@ sealed_methods_test_() ->
         {"builder: class method", fun builder_refuses_a_class_side_override/0},
         {"builder: Value new", fun builder_refuses_new_on_a_value/0},
         {"builder: hash", fun builder_refuses_hash/0},
+        {"builder: what the compiler answers", fun builder_refuses_what_the_compiler_answers/0},
         {"builder: allowed definitions", fun builder_accepts_what_is_not_sealed/0},
         {"builder: a reload just before the lock",
             fun builder_checks_under_the_registration_lock/0},
         {"compiled class is not refused", fun a_compiled_class_still_loads/0},
-        {"compiled class with its own hash", fun a_compiled_class_with_hash_still_loads/0},
+        {"compiled class with its own hash and isNil",
+            fun a_compiled_class_with_answered_selectors_still_loads/0},
         {"reload names the subclass", fun a_reload_that_seals_warns/0},
         {"reload stays quiet", fun a_reload_that_seals_nothing_new_is_quiet/0},
         {"a bootstrap stub is not named", fun a_bootstrap_stub_is_not_named/0}
@@ -124,6 +126,32 @@ assert_hash_refused(State) ->
     ?assertNotEqual(nomatch, binary:match(Hint, <<"cacheKey">>)),
     ?assertEqual(undefined, beamtalk_class_registry:whereis_class(?SUB)).
 
+%% BT-6845: the list is the fixture that `actor_reference_selectors_drift.rs`
+%% checks against what the compiler inlines.
+builder_refuses_what_the_compiler_answers() ->
+    #{<<"answered">> := Answered, <<"not_answered">> := NotAnswered} =
+        beamtalk_test_corpus:load_json_fixture([
+            "runtime",
+            "apps",
+            "beamtalk_runtime",
+            "test",
+            "fixtures",
+            "actor_reference_selectors_conformance.json"
+        ]),
+    Listed = [binary_to_atom(Name) || #{<<"selector">> := Name} <- Answered ++ NotAnswered],
+    ?assertEqual(lists:sort(Listed), lists:sort(beamtalk_sealed_methods:compiler_answered())),
+    Method = fun(_Self) -> 1 end,
+    [
+        ?assertMatch(
+            {error, #beamtalk_error{
+                kind = instantiation_error, details = #{class := ?SUB, selector := Selector}
+            }},
+            beamtalk_class_builder:register(builder('ProtoObject', Methods, ClassMethods))
+        )
+     || Selector <- Listed,
+        {Methods, ClassMethods} <- [{#{Selector => Method}, #{}}, {#{}, #{Selector => Method}}]
+    ].
+
 builder_accepts_what_is_not_sealed() ->
     with_chain(fun() ->
         %% `make` is sealed on the class side only, `foo` on the instance side only.
@@ -160,11 +188,13 @@ a_compiled_class_still_loads() ->
         beamtalk_test_proc:stop(Pid)
     end).
 
-%% A module built before `hash` was refused defines one on both sides.
-a_compiled_class_with_hash_still_loads() ->
+%% A module built before they were refused defines them on both sides.
+a_compiled_class_with_answered_selectors_still_loads() ->
     with_chain(fun() ->
         Method = #{arity => 0},
-        State = builder(?BASE, #{hash => Method}, #{hash => Method}),
+        State = builder(?BASE, #{hash => Method, isNil => Method}, #{
+            hash => Method, isNil => Method
+        }),
         {ok, Pid} = beamtalk_class_builder:register(State#{moduleName => ?SUB}),
         beamtalk_test_proc:stop(Pid)
     end).

@@ -13,6 +13,7 @@
 use std::collections::BTreeSet;
 
 use beamtalk_codegen::core_erlang::{CodegenOptions, generate_module};
+use beamtalk_core::ast::Expression;
 use beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy;
 use beamtalk_core::test_helpers::test_support::parse_source;
 
@@ -31,13 +32,29 @@ fn send_of(selector: &str) -> String {
     }
 }
 
-/// Whether a direct send of `selector` compiles to no runtime send at all.
-fn is_inlined(selector: &str) -> bool {
+/// The parsed module with a send of `selector`.
+fn probe(selector: &str) -> beamtalk_core::ast::Module {
     let source = format!(
         "Object subclass: Probe\n  probe: x => {}\n",
         send_of(selector)
     );
-    let module = parse_source(&source);
+    parse_source(&source)
+}
+
+/// Whether the front end treats `selector` as one that the compiler answers,
+/// which is what refuses a class's own method (BT-6845).
+fn is_answered_by_compiler(selector: &str) -> bool {
+    let module = probe(selector);
+    let send = &module.classes[0].methods[0].body[0].expression;
+    let Expression::MessageSend { selector, .. } = send else {
+        panic!("`{selector}` is not a send: {send:?}");
+    };
+    selector.is_answered_by_compiler()
+}
+
+/// Whether a direct send of `selector` compiles to no runtime send at all.
+fn is_inlined(selector: &str) -> bool {
+    let module = probe(selector);
     let core = generate_module(&module, CodegenOptions::new("probe"))
         .unwrap_or_else(|e| panic!("`{selector}` does not compile: {e}"));
     !core.contains("'beamtalk_message_dispatch':'send'")
@@ -55,12 +72,21 @@ fn inlined_selectors_match_the_runtime_fixture() {
         .collect();
 
     let hierarchy = ClassHierarchy::with_builtins();
-    let inlined: BTreeSet<String> = ["ProtoObject", "Object"]
+    let selectors: BTreeSet<String> = ["ProtoObject", "Object"]
         .iter()
         .flat_map(|class| &hierarchy.get_class(class).expect("builtin class").methods)
         .map(|method| method.selector.to_string())
-        .filter(|selector| is_inlined(selector))
         .collect();
+    let that = |test: fn(&str) -> bool| -> BTreeSet<String> {
+        selectors.iter().filter(|s| test(s)).cloned().collect()
+    };
+    let inlined = that(is_inlined);
+    assert_eq!(
+        inlined,
+        that(is_answered_by_compiler),
+        "the selectors compiled inline (left) differ from \
+         `MessageSelector::is_answered_by_compiler` (right)"
+    );
 
     assert_eq!(
         inlined, listed,

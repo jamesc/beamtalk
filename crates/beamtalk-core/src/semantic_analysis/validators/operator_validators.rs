@@ -40,16 +40,18 @@
 //! signature (`proto_object.bt:50`, `integer.bt:99`, …). Codegen ignores those
 //! bodies for the same reason it ignores every other one. They are exempt.
 //!
-//! ## `hash` (BT-6774)
+//! ## `hash`, `isNil`, `class`, … (BT-6774, BT-6845)
 //!
-//! `hash` is refused for the same reason: a `x hash` send is inlined to
-//! `erlang:phash2/1`, and the keyed containers above never ask an object for
-//! one. A class's own `hash` would only be reached by `perform:`, so one object
-//! would give two answers. `Object>>hash` is also `sealed`, which covers the
-//! paths that never compile a source file (`ClassBuilder`, see
-//! `beamtalk_sealed_methods`).
+//! The compiler answers these itself too
+//! ([`MessageSelector::is_answered_by_compiler`]): `x hash` is inlined to
+//! `erlang:phash2/1`, `x isNil` to a comparison, and so on. A class's own
+//! method would only be reached by `perform:`, so one object would give two
+//! answers. `beamtalk_sealed_methods` refuses the same selectors where no
+//! source file is compiled (`ClassBuilder`).
 
-use crate::ast::{Expression, MessageSelector, MethodDefinition, Module, WellKnownSelector};
+use crate::ast::{
+    ClassDefinition, Expression, MessageSelector, MethodDefinition, Module, WellKnownSelector,
+};
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::source_analysis::{Diagnostic, Span, is_equality_operator};
 
@@ -67,79 +69,109 @@ pub(crate) fn check_non_overridable_operator_methods(
     }
 }
 
-/// Reject a method named `hash`, instance or class side: in a class body, a
-/// standalone `Foo >> hash` (also an extension), or a protocol's provided
-/// method.
+/// Reject a method that the compiler answers itself, instance or class side: in
+/// a class body, a standalone `Foo >> isNil` (also an extension), or a
+/// protocol's provided method. The equality operators have their own error,
+/// [`check_non_overridable_operator_methods`].
 ///
 /// A trait's copy in a using class keeps the protocol's span, so it is reported
 /// at the protocol. When the protocol is not in this module (a dependency built
 /// before the rule), it is reported at the `uses:` line instead.
-pub(crate) fn check_hash_methods(
+///
+/// The standard library's own definitions (`Object`, `UndefinedObject`, …) state
+/// what the compiler answers, so `stdlib_mode` allows them. `hash` has none but
+/// a pragma, and stays refused.
+pub(crate) fn check_compiler_answered_methods(
     module: &Module,
     hierarchy: &ClassHierarchy,
+    stdlib_mode: bool,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
+    let refused = |method: &&MethodDefinition| {
+        !matches!(method.selector, MessageSelector::Binary(_))
+            && method.selector.is_answered_by_compiler()
+            && !is_primitive_declaration(method)
+            && !(stdlib_mode && !is_hash(&method.selector))
+    };
     for protocol in &module.protocols {
-        for method in protocol.provided_methods.iter().filter(|m| is_hash(m)) {
-            diagnostics.push(hash_error(method.head_span(), Some(&protocol.name.name)));
+        for method in protocol.provided_methods.iter().filter(refused) {
+            let provider = Some(protocol.name.name.as_str());
+            diagnostics.push(answered_error(method, method.head_span(), provider));
         }
     }
     for class in &module.classes {
-        let trait_of_hash = hierarchy
-            .get_class(&class.name.name)
-            .and_then(|info| info.methods.iter().find(|m| m.selector == "hash"))
-            .and_then(|m| m.origin.as_ref());
-        for method in class.methods.iter().filter(|m| is_hash(m)) {
-            let Some(origin) = trait_of_hash else {
-                diagnostics.push(hash_error(method.head_span(), None));
+        for method in class.methods.iter().filter(refused) {
+            let Some(origin) = trait_origin(class, method, hierarchy) else {
+                diagnostics.push(answered_error(method, method.head_span(), None));
                 continue;
             };
-            if module.protocols.iter().any(|p| p.name.name == *origin) {
+            if module.protocols.iter().any(|p| p.name.name == origin) {
                 continue;
             }
             let span = class
                 .uses
                 .iter()
-                .find(|u| u.protocol.name == *origin)
+                .find(|u| u.protocol.name == origin)
                 .map_or(class.name.span, |u| u.span);
-            diagnostics.push(hash_error(span, Some(origin)));
+            diagnostics.push(answered_error(method, span, Some(origin)));
         }
-        for method in class.class_methods.iter().filter(|m| is_hash(m)) {
-            diagnostics.push(hash_error(method.head_span(), None));
+        for method in class.class_methods.iter().filter(refused) {
+            diagnostics.push(answered_error(method, method.head_span(), None));
         }
     }
-    for standalone in &module.method_definitions {
-        if is_hash(&standalone.method) {
-            diagnostics.push(hash_error(standalone.method.head_span(), None));
+    for method in module.method_definitions.iter().map(|m| &m.method) {
+        if refused(&method) {
+            diagnostics.push(answered_error(method, method.head_span(), None));
         }
     }
 }
 
-/// Whether `method` defines `hash`. A pragma body declares the built-in
-/// (`Object>>hash`) and is exempt, as for the operators.
-fn is_hash(method: &MethodDefinition) -> bool {
-    matches!(method.selector.well_known(), Some(WellKnownSelector::Hash))
-        && !is_primitive_declaration(method)
+/// The protocol that gave `class` its instance-side `method`, if one did.
+fn trait_origin<'a>(
+    class: &ClassDefinition,
+    method: &MethodDefinition,
+    hierarchy: &'a ClassHierarchy,
+) -> Option<&'a str> {
+    let selector = method.selector.name();
+    hierarchy
+        .get_class(&class.name.name)?
+        .methods
+        .iter()
+        .find(|m| m.selector == selector)?
+        .origin
+        .as_deref()
+}
+
+fn is_hash(selector: &MessageSelector) -> bool {
+    matches!(selector.well_known(), Some(WellKnownSelector::Hash))
 }
 
 /// `protocol` is the one that provides the method, if any, so that the error
 /// names the method to change and not only the class that takes it.
-fn hash_error(span: Span, protocol: Option<&str>) -> Diagnostic {
+fn answered_error(method: &MethodDefinition, span: Span, protocol: Option<&str>) -> Diagnostic {
+    let selector = method.selector.name();
     let provided = protocol
-        .map(|protocol| format!(" (provided by `{protocol} >> hash`)"))
+        .map(|protocol| format!(" (provided by `{protocol} >> {selector}`)"))
         .unwrap_or_default();
+    let (reason, hint) = if is_hash(&method.selector) {
+        (
+            "`x hash` is compiled to Erlang's own `phash2`, and `Dictionary`, `Set` and \
+             `List>>unique` compare values inside the VM"
+                .to_string(),
+            "Give the method a name of its own, such as `cacheKey`, or store the class's \
+             data in one normal form so that equal values are built the same way.",
+        )
+    } else {
+        (
+            format!("the compiler answers `{selector}` itself, without asking the object"),
+            "Give the method a name of its own, and send that one instead.",
+        )
+    };
     Diagnostic::error(
-        format!(
-            "`hash` cannot be defined{provided} — `x hash` is compiled to Erlang's own \
-             `phash2`, and `Dictionary`, `Set` and `List>>unique` compare values inside \
-             the VM, so this method would never be used"
-        ),
+        format!("`{selector}` cannot be defined{provided} — {reason}, so this method would never be used"),
         span,
     )
-    .with_hint(
-        "Give the method a name of its own, such as `cacheKey`, or store the class's \
-         data in one normal form so that equal values are built the same way.",
-    )
+    .with_hint(hint)
 }
 
 /// Emits a diagnostic if `method` declares a non-dispatchable operator with a

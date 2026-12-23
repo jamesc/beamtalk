@@ -1,9 +1,8 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// BT-6700: a superclass's `printString`, `displayString` and `isNil` win over the
+// BT-6700: a superclass's `printString`, `displayString` and `equals:` win over the
 // Object protocol for a ClassBuilder class, as they do for a compiled subclass.
-// `isNil` is sent with `perform:`: a literal `x isNil` send is inlined.
 
 TestCase subclass: ClassBuilderInheritOverrideTest
   field: cls = nil
@@ -19,8 +18,8 @@ TestCase subclass: ClassBuilderInheritOverrideTest
     self assert: built printString equals: "a Bt6700Base"
     self assert: built displayString equals: compiled displayString
     self assert: built displayString equals: "Bt6700"
-    self assert: (built perform: #isNil) equals: (compiled perform: #isNil)
-    self assert: (built perform: #isNil) equals: true
+    self assert: (built equals: 6700) equals: (compiled equals: 6700)
+    self assert: (built equals: 6700) equals: true
 
   testDisplayStringFollowsAnInheritedPrintString =>
     Bt6700PrintOnly classBuilder name: #BT6700Print; superclass: Bt6700PrintOnly; register
