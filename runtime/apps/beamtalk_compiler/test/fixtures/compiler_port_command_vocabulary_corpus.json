@@ -8,6 +8,7 @@
   "version",
   "resolve_completion_type",
   "find_all_sends_in_source",
+  "find_names_in_source",
   "find_field_readers_in_source",
   "find_field_writers_in_source",
   "find_ffi_sites_in_source",

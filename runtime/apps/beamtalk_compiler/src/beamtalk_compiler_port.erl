@@ -24,6 +24,7 @@ verification that BEAM can invoke the Rust compiler via a port.
     compile_expression_trace/4, compile_expression_trace/5,
     resolve_completion_type/3,
     find_all_sends_in_source/2,
+    find_names_in_source/2,
     find_field_readers_in_source/3,
     find_field_writers_in_source/3,
     find_ffi_sites_in_source/5,
@@ -413,6 +414,34 @@ find_all_sends_in_source(_Port, _Source) ->
         #{
             message =>
                 <<"find_all_sends_in_source: source must be a binary">>
+        }
+    ]}.
+
+-doc """
+Find every place in a single method's source that names a class or a sent
+selector.
+
+Returns `{ok, [Name]}' in source order and without overlap, or
+`{error, [Diagnostic]}'. Each `Name' is a map `#{from := non_neg_integer(),
+to := pos_integer(), kind := class | selector, name := binary()}': `from' and
+`to' are 0-based byte offsets (`to' exclusive), and each part of a keyword send
+carries the whole selector. Calls into Erlang are left out.
+""".
+-spec find_names_in_source(port(), binary()) ->
+    {ok, [map()]} | {error, [map()]}.
+find_names_in_source(Port, Source) when is_binary(Source) ->
+    Request = #{
+        command => find_names_in_source,
+        source => Source
+    },
+    port_roundtrip(
+        Port, Request, names, ?PORT_TIMEOUT_MS, fun handle_names_response/1, diag
+    );
+find_names_in_source(_Port, _Source) ->
+    {error, [
+        #{
+            message =>
+                <<"find_names_in_source: source must be a binary">>
         }
     ]}.
 
@@ -1542,6 +1571,7 @@ reply_atoms() ->
         expansion,
         'false',
         fields,
+        from,
         hint,
         instance,
         internal,
@@ -1564,6 +1594,7 @@ reply_atoms() ->
         missing,
         module_name,
         name,
+        names,
         native_modules,
         native_refs,
         new_text,
@@ -1612,6 +1643,7 @@ reply_atoms() ->
         superclass,
         supported,
         target_module,
+        to,
         trailing_core_erlang,
         'true',
         type_alias_definition,
@@ -1935,6 +1967,19 @@ handle_all_sends_response(#{status := error, diagnostics := Diagnostics}) ->
     {error, normalize_diagnostics(Diagnostics)};
 handle_all_sends_response(Other) ->
     unexpected_diag_response("Unexpected all-sends response", Other).
+
+-doc """
+Handle ETF response from a find_names_in_source request.
+Returns `{ok, [Name]}' on success (each `Name' passed through unchanged),
+`{error, [Diagnostic]}' on failure.
+""".
+-spec handle_names_response(map()) -> {ok, [map()]} | {error, [map()]}.
+handle_names_response(#{status := ok, names := Names}) when is_list(Names) ->
+    {ok, Names};
+handle_names_response(#{status := error, diagnostics := Diagnostics}) ->
+    {error, normalize_diagnostics(Diagnostics)};
+handle_names_response(Other) ->
+    unexpected_diag_response("Unexpected names response", Other).
 
 -doc """
 Handle ETF response from a find_announce_sites_in_source request.
