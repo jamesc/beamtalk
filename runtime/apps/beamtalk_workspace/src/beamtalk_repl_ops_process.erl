@@ -56,7 +56,9 @@ the snapshot as `SupervisionTree>>asDictionariesUpTo:` builds it (the
 messages are sent, not re-implemented), in the wire shape
 (`beamtalk_repl_wire:project/1`: binary keys, `null` for `nil`, symbols as
 text): one row per node with `pid`, `registeredName`, `kind`, `class`, `childCount`,
-`isSupervisor` and `parentPid`, at most 500 rows, as `children` (`truncated`
+`isSupervisor` and `parentPid` (`pid` and `parentPid` are the node-local pid text
+`<0.123.0>`, as `children` and `process-info` use, not the `#Pid<0.123.0>` a
+`SupervisionTree` dictionary holds; BT-6921), at most 500 rows, as `children` (`truncated`
 says whether it cut; BT-5821). Only the kept rows are built, but the snapshot
 the rows come from still walks every process in scope. `process-tree` is
 the `default` scope (runtime plumbing filtered); `process-tree-system` is the
@@ -143,7 +145,7 @@ process_tree(Scope, MaxRows) ->
                 Size = beamtalk_message_dispatch:send(Tree, size, []),
                 Rows = beamtalk_message_dispatch:send(Tree, 'asDictionariesUpTo:', [MaxRows]),
                 {value, #{
-                    <<"nodes">> => beamtalk_repl_wire:project(Rows),
+                    <<"nodes">> => [wire_tree_row(R) || R <- beamtalk_repl_wire:project(Rows)],
                     <<"truncated">> => Size > MaxRows
                 }}
             catch
@@ -158,6 +160,16 @@ process_tree(Scope, MaxRows) ->
                         })}
             end
     end.
+
+%% A projected `asDictionaries` row with its pids in the form the process ops
+%% take (BT-6921).
+-spec wire_tree_row(map()) -> map().
+wire_tree_row(#{<<"pid">> := Pid, <<"parentPid">> := Parent} = Row) ->
+    Row#{<<"pid">> := wire_pid(Pid), <<"parentPid">> := wire_pid(Parent)}.
+
+-spec wire_pid(binary() | null) -> binary() | null.
+wire_pid(null) -> null;
+wire_pid(<<"#Pid", Text/binary>>) -> Text.
 
 %% `#{#name => n name, #skewCount => (n shapeSkew ifOk: [:c | c] ifError: [:e | 0])}`.
 -spec node_row(beamtalk_node:t()) -> map().
