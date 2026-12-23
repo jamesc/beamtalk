@@ -324,6 +324,7 @@ Called via `(Erlang beamtalk_workspace_interface_primitives) flush: filter`.
 -spec flush(term()) -> map().
 flush(Filter) ->
     ok = beamtalk_capability:require('flush:', 'Workspace', <<"Workspace flush:">>),
+    ok = check_flush_class(Filter),
     case beamtalk_workspace_flush:flush(Filter) of
         {ok, Summary} -> Summary;
         {error, Err} -> beamtalk_error:raise(Err)
@@ -344,10 +345,31 @@ flush(Filter, ConfirmDestructive) ->
     ok = beamtalk_capability:require(
         'flush:confirmDestructive:', 'Workspace', <<"Workspace flush:confirmDestructive:">>
     ),
+    ok = check_flush_class(Filter),
     case beamtalk_workspace_flush:flush(Filter, ConfirmDestructive) of
         {ok, Summary} -> Summary;
         {error, Err} -> beamtalk_error:raise(Err)
     end.
+
+%% A class given as the filter is there, or has pending entries: the removal of a class, or the
+%% edits made under a name it no longer has, are flushed after the class is gone. A name that is
+%% neither raises `class_not_found`, where the flush would match nothing (BT-6713).
+-spec check_flush_class(term()) -> ok.
+check_flush_class(Filter) when ?IS_CLASS_OBJECT(Filter) ->
+    ClassBin = atom_to_binary(beamtalk_class_object:name(Filter), utf8),
+    HasEntries = lists:any(
+        fun(Entry) -> beamtalk_workspace_changelog:entry_class(Entry) =:= ClassBin end,
+        beamtalk_workspace_changelog:active_entries()
+    ),
+    case HasEntries of
+        true ->
+            ok;
+        false ->
+            _ = beamtalk_refactor_support:argument_class(Filter),
+            ok
+    end;
+check_flush_class(_Filter) ->
+    ok.
 
 -doc """
 Flush every pending durable+flushable ChangeEntry, Tier 1 *and* Tier 2

@@ -230,7 +230,7 @@ superclass_after_rename(ClassObj, Deadline) when ?IS_CLASS_OBJECT(ClassObj) ->
     case superclass_after_rename(beamtalk_class_object:name(ClassObj), Deadline) of
         {ok, Name} ->
             case beamtalk_class_registry:whereis_class(Name) of
-                undefined -> {error, no_superclass_error(Name)};
+                undefined -> {error, beamtalk_refactor_support:class_not_found_error(Name)};
                 _Pid -> {ok, Name}
             end;
         {error, _} = Error ->
@@ -320,11 +320,6 @@ superclass_moved(#{superclass := SuperclassName}, _SuperclassPid) ->
         undefined -> {true, SuperclassName};
         _Registered -> false
     end.
-
-%% The superclass given is a class object, and no class has its name.
--spec no_superclass_error(atom()) -> #beamtalk_error{}.
-no_superclass_error(SuperclassName) ->
-    beamtalk_class_dispatch_recovery:no_class_error(SuperclassName, 'superclass:').
 
 -spec superclass_gone_error(atom()) -> #beamtalk_error{}.
 superclass_gone_error(SuperclassName) ->
