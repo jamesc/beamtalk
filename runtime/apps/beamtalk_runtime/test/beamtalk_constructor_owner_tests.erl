@@ -516,12 +516,14 @@ busy_heir(Class) ->
 threw_not_found(Class) ->
     New = beamtalk_test_unique:atom("Bt6711Threw"),
     Runs = counters:new(1, []),
-    _ =
-        (catch new(Class, fun() ->
+    ?assertError(
+        _,
+        new(Class, fun() ->
             ok = counters:add(Runs, 1, 1),
             _ = beamtalk_class_registrar:rename(Class, New),
             throw(not_found)
-        end)),
+        end)
+    ),
     ?assert(is_pid(beamtalk_class_registry:whereis_class(New))),
     ?assertEqual(1, counters:get(Runs, 1)),
     ok = remove(New).
