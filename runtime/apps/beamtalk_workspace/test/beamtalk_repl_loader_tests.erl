@@ -4058,8 +4058,8 @@ t_load_class_module_multi_class_eval_no_class_def_entry(_Proj) ->
     ok = beamtalk_workspace_changelog:clear(),
     Classes = [#{name => "DefMultiA"}, #{name => "DefMultiB"}],
     PrevSources = #{
-        <<"DefMultiA">> => "Object subclass: DefMultiA\n",
-        <<"DefMultiB">> => "Object subclass: DefMultiB\n"
+        <<"DefMultiA">> => {"Object subclass: DefMultiA\n", nil},
+        <<"DefMultiB">> => {"Object subclass: DefMultiB\n", nil}
     },
     Expression = "Object subclass: DefMultiA\nObject subclass: DefMultiB\n",
     AnyEmitted = beamtalk_repl_loader:emit_class_def_entries(
