@@ -1084,7 +1084,7 @@ undo_of_a_header_after_a_class_rename(Ctx) ->
         Before = pending_seqs(),
         redefine(New, "  field: size = 7"),
         redefine(New, "  field: size = 8"),
-        undo(New, 'new-class', undefined),
+        undo(New, 'class-def', undefined),
         ?assertEqual(6, eval([New, " new size"])),
         ?assertEqual(Before, pending_seqs()),
         #{flushed := 1} = accounted(fun beamtalk_workspace_flush:flush/0),
@@ -1125,7 +1125,7 @@ new_header_of_a_subclass(#{project := Project, unique := U}) ->
         Before = pending_seqs(),
         eval(Definition("New" ++ Super, "4")),
         %% Undoing the later definition keeps the earlier one pending.
-        undo(Sub, 'new-class', undefined),
+        undo(Sub, 'class-def', undefined),
         ?assertEqual(Before, pending_seqs()),
         ?assertEqual(3, eval([Sub, " new y"])),
         eval(Definition("New" ++ Super, "5")),

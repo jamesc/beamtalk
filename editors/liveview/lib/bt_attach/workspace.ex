@@ -1932,8 +1932,9 @@ defmodule BtAttach.Workspace do
   Phase 5 `Workspace changes revert:`, BT-2293). This is the ChangeLog viewer's
   per-entry "revert" action: it undoes the most recent active entry for that
   target. A changed or removed method gets its prior body back; an added method
-  or a new class is removed; a removed class or a rename is restored. For a
-  class-level entry, which has no selector, pass `"new-class"`.
+  or a new class is removed; a removed class or a rename is restored; a redefined
+  class gets its earlier source back. For a class-level entry, which has no
+  selector, pass `"class-def"` for a redefinition and `"new-class"` for the others.
 
   `side` disambiguates a same-selector instance-side entry from a class-side
   one (ADR 0112, BT-3187) — e.g. an unflushed instance-side patch to `#foo` and
@@ -1948,8 +1949,8 @@ defmodule BtAttach.Workspace do
   binaries carried by a `change_history/0` row.
 
   Returns `{:ok, class}` on a successful revert, or `{:error, reason_term}` for
-  an entry that cannot be reverted (no recoverable prior source, or no active
-  entry) / an unreachable workspace.
+  an entry that cannot be reverted (no recoverable prior source, no active entry,
+  or an edit made since would be lost) / an unreachable workspace.
   """
   def revert(class, selector, side \\ nil) when is_binary(class) and is_binary(selector) do
     # `side` is optional on the wire: a row with no recorded side (a new-class
@@ -1965,6 +1966,25 @@ defmodule BtAttach.Workspace do
       other -> edit_error(other)
     end
   end
+
+  @doc """
+  What `revert/3` takes as the selector of a `changes/0` row, or `nil` for a kind
+  of change that has no undo here.
+
+  A new, renamed or removed class has no selector, and only one of these can be
+  the class's latest, so they share a placeholder. A redefinition can be pending
+  beside them and has its own.
+  """
+  def revert_selector(%{kind: kind}) when kind in ["new-class", "rename-class", "remove-class"],
+    do: "new-class"
+
+  def revert_selector(%{kind: "class-def"}), do: "class-def"
+
+  def revert_selector(%{kind: kind, selector: selector})
+      when kind in ["instance", "class", "remove-method", "rename-method"],
+      do: selector
+
+  def revert_selector(_row), do: nil
 
   @doc """
   Reload a `.bt` file from disk into the live image (BT-2598) — the disk→image
