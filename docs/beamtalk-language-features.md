@@ -6763,8 +6763,12 @@ below — `"not flushable (…)"` for an edit that has no file to go to (see
 [Flushability](#flushability--what-flush-writes)), or `"new class not flushed"`
 for an edit of a new class that a filter picked without the class itself.
 
-An edit sent while a flush is running waits until the flush is done. The next flush
-writes it.
+A flush and an edit never run at the same time. An edit sent while a flush is running
+waits, and the next flush writes it; a flush waits for the edits sent before it. That is
+short: 200 changed methods in 50 files take about 60 ms, and each renamed class adds
+about 57 ms or more, because it is compiled under its new path. An edit or a flush sent by
+a class process waits for at most 4.5 seconds and then raises an error that the workspace
+is busy, with nothing changed or written; send it again.
 
 Edits made to a class from `newClass:at:` before its first flush are written with
 it: the file gets the class as you last left it.
