@@ -202,9 +202,10 @@ A test of the timeout path passes a short `change_wait_ms` rather than waiting f
 the default to expire (BT-6081).
 
 **All or none start (BT-6961).** No actor is suspended until every worker exists. If
-the node has no room for one of them, no actor of this reload is upgraded: each keeps
-running with its old state and is reported as `{not_upgraded, Error}`. A later reload
-upgrades it.
+the node has no room for one of them, no actor of this reload is upgraded: each is left
+as it was, with its old state, and is reported as `{not_upgraded, Error}`. A running
+actor runs on; one that an earlier failed migration suspended stays suspended. A later
+reload upgrades both.
 """.
 -spec trigger_code_changes([change()], change_opts()) -> [change_result()].
 trigger_code_changes(Changes, Opts) ->

@@ -7417,9 +7417,11 @@ If the node is at its process limit, a reload may not be able to start the proce
 that upgrade the instances. It then upgrades none of them, suspends none, and reports
 them in an `instances_not_upgraded` finding with `error` severity. They keep answering,
 with the new methods on their **old** state, so a method that reads a field added by the
-reload can fail. To upgrade them, end some processes and send `Counter reload`: it runs
-the migration even though the file has not changed. `:sync` does not, because it skips
-unchanged files.
+reload can fail. An instance that an earlier failed migration suspended stays suspended.
+To upgrade them, end some processes and send `Counter reload`: it runs the migration even
+though the file has not changed. `:sync` does not, because it skips unchanged files.
+`reload` loads the file's version, so flush unsaved edits of the class first
+(`Workspace flush`). A class without a file is upgraded by defining it again.
 
 The migration methods of these instances run at the same time, while the other
 instances are suspended. A `migrateFromVN:` method must therefore not send a

@@ -279,7 +279,7 @@ this is always evaluated, never gated on `reload_findings/4`'s
 - `instances_busy` (BT-6766), a **warning**: the reload stopped waiting for these;
   each is upgraded once it is free.
 - `instances_not_upgraded` (BT-6961), an **error**: the node had no room for the
-  reload's processes. The instances run on with their old state.
+  reload's processes. The instances are left as they were, with their old state.
 """.
 -spec instance_findings(binary(), pos_integer(), migration_outcome()) -> [reload_finding()].
 instance_findings(ClassNameBin, ToVersion, Outcome) ->
@@ -320,9 +320,10 @@ not_upgraded_finding(ClassNameBin, ToVersion, #{migrated := Migrated, not_upgrad
     Message = unicode:characters_to_binary(
         io_lib:format(
             "~p instance(s) of ~s not upgraded: the node is at its process limit — they run "
-            "the new code with their old state. To upgrade them, send `~s reload` when other "
-            "processes have ended (a sync skips a file that has not changed), or raise the "
-            "limit (`erl +P`)",
+            "the new code with their old state (any that were suspended still are). To upgrade "
+            "them, end some processes, flush unsaved edits of the class (a reload takes the "
+            "file's version), and send `~s reload`; a class without a file is defined again. A "
+            "sync skips a file that has not changed",
             [length(Left), ClassNameBin, ClassNameBin]
         )
     ),
