@@ -154,8 +154,8 @@ defmodule BtAttachWeb.NextLiveTest do
     test "going back to /next opens what it opened on, not the class left", %{conn: conn} do
       view = open(conn, "/next")
       assert has_element?(view, "h1", "Counter")
-      render_patch(view, "/next/code/Integer")
-      assert has_element?(view, "h1", "Integer")
+      render_patch(view, "/next/code/Ledger")
+      assert has_element?(view, "h1", "Ledger")
       render_patch(view, "/next")
       assert has_element?(view, "h1", "Counter")
     end
