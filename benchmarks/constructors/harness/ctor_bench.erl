@@ -16,6 +16,7 @@ rows() ->
     [
         {"baseline", 200000, 'class_baseline:', []},
         {"Foo new, literal class: today", 200000, 'class_newLiteral:', []},
+        {"Foo new, literal class: today, again (noise)", 200000, 'class_newLiteral:', []},
         {"Foo new, literal class: ADR", 200000, 'class_protoNewLiteral:', []},
         {"Foo new, class in a variable: today", 100000, 'class_newVariable:c:', [point]},
         {"Foo new, class in a variable: ADR (ordinary class method)", 100000, 'class_makeVariable:c:', [proto]},
@@ -26,23 +27,26 @@ rows() ->
         {"Foo new: #{..}, class in a variable: today", 100000, 'class_newWithVariable:c:', [point]},
         {"Foo new: #{..}, class in a variable: ADR (ordinary class method)", 100000, 'class_makeWithVariable:c:', [proto]},
         {"Foo x: 1 y: 2, literal class: today", 200000, 'class_keywordLiteral:', []},
-        {"spawn + stop, literal class: today", 3000, 'class_spawnLiteral:', []},
-        {"spawn + stop, literal class: ADR, module at the call site", 3000, 'class_protoSpawnByModule:', []},
-        {"spawn + stop, literal class: ADR, class at the call site", 3000, 'class_protoSpawnByClass:', []},
-        {"spawn + stop, class in a variable: today", 3000, 'class_spawnVariable:c:', [counter]},
-        {"spawnWith: + stop, literal class: today", 3000, 'class_spawnWithLiteral:', []},
-        {"spawnWith: + stop, class in a variable: today", 3000, 'class_spawnWithVariable:c:', [counter]}
+        {"spawn + stop, literal class: today", 8000, 'class_spawnLiteral:', []},
+        {"spawn + stop, literal class: today, again (noise)", 8000, 'class_spawnLiteral:', []},
+        {"spawn + stop, literal class: ADR, module at the call site", 8000, 'class_protoSpawnByModule:', []},
+        {"spawn + stop, literal class: ADR, class at the call site", 8000, 'class_protoSpawnByClass:', []},
+        {"spawn + stop, class in a variable: today", 8000, 'class_spawnVariable:c:', [counter]},
+        {"spawnWith: + stop, literal class: today", 8000, 'class_spawnWithLiteral:', []},
+        {"spawnWith: + stop, class in a variable: today", 8000, 'class_spawnWithVariable:c:', [counter]}
     ].
 
-time([Rounds0]) ->
+time([Rounds0 | Only]) ->
     Rounds = list_to_integer(Rounds0),
     boot(),
-    Rows = rows(),
+    [Base | Others] = rows(),
+    Rows = [Base | [R || {L, _, _, _} = R <- Others, Only =:= [] orelse string:find(L, hd(Only)) =/= nomatch]],
     %% A first pass warms the call-site caches and is thrown away. Today's runtime installs
     %% no guard entry for `__allocate`, so it is put beside the one for `new`.
     _ = [measure(R) || R <- Rows],
     Key = 'CbPoint class static calls',
-    #{{?POINT, new, 'CbPoint class'} := Ref} = Calls = persistent_term:get(Key),
+    Ref = class('CbPoint'),
+    Calls = persistent_term:get(Key, #{}),
     persistent_term:put(Key, Calls#{{?POINT, '__allocate', 'CbPoint class'} => Ref}),
     Samples = [{L, measure(R)} || I <- lists:seq(1, Rounds), {L, _, _, _} = R <- order(I, Rows)],
     {BaseMed, BaseMin, BaseRed} = summary("baseline", Samples),

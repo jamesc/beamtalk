@@ -4,7 +4,8 @@
 #
 # Constructor and spawn sends, today and as ADR 0170 proposes (BT-7018).
 #
-#   benchmarks/constructors/run.sh [--layouts N] [ROUNDS]
+#   benchmarks/constructors/run.sh [--layouts N] [ROUNDS [TEXT]]     only rows with TEXT in their label
+#   ... | harness/summary.py                                   one table over the layouts
 #
 # BEAMTALK selects the compiler, as in benchmarks/dispatch-overhead/run.sh.
 set -euo pipefail
@@ -16,6 +17,7 @@ source "$here/../layouts.sh"
 parse_layouts "$@"
 set -- ${ARGS[@]+"${ARGS[@]}"}
 rounds="${1:-15}"
+only="${2:+,\"$2\"}"
 
 if [[ -z "${BEAMTALK:-}" ]]; then
   if command -v beamtalk >/dev/null 2>&1; then BEAMTALK=beamtalk; else BEAMTALK="$repo/dist/bin/beamtalk"; fi
@@ -42,4 +44,4 @@ echo "| send | ns, median | ns, best | reductions |"
 echo "|---|--:|--:|--:|"
 # The rewritten modules come last in -pa, so they are found first.
 exec_erl_layouts "$out/layouts" -pa "${libs[@]}" "$here/beamtalk/_build/dev/ebin" "$out" \
-  -eval "ctor_bench:time([\"$rounds\"]), halt()."
+  -eval "ctor_bench:time([\"$rounds\"$only]), halt()."
