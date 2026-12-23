@@ -688,7 +688,7 @@ defmodule BtAttachWeb.NextLiveTest do
       view = open(conn, "/next/changes")
 
       undo = element(view, ~s(.change button[phx-value-key="Counter class increment"]), "Undo")
-      assert render(undo) =~ "data-confirm"
+      assert render(undo) =~ "Its earlier code comes back."
       render_click(undo)
 
       assert has_element?(view, ".good", "Undone: Counter class » increment")

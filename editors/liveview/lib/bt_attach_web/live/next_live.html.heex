@@ -524,7 +524,7 @@
                 phx-click="undo"
                 phx-value-key={change.key}
                 phx-disable-with="Undoing…"
-                data-confirm={"Undo #{change.name}? The code goes back to what was last saved. Objects keep what is in them."}
+                data-confirm={"Undo #{change.name}? #{change.undoes} Objects keep what is in them."}
               >
                 Undo
               </button>

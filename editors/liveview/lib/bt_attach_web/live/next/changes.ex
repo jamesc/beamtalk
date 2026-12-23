@@ -73,6 +73,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
       lines: diff_lines(row.diff),
       confirm: Map.get(@confirmed, row.kind),
       undo: Workspace.revert_selector(row),
+      undoes: undoes(row.kind),
       side: Map.get(row, :side),
       savable: row.flushable
     }
@@ -110,6 +111,11 @@ defmodule BtAttachWeb.Live.Next.Changes do
   defp what("remove-method"), do: "Method removed"
   defp what("rename-" <> _), do: "Renamed"
   defp what(_kind), do: nil
+
+  defp undoes("new-class"), do: "The class is removed from the running system."
+  defp undoes("remove-" <> _), do: "It comes back."
+  defp undoes("rename-" <> _), do: "It gets its old name back."
+  defp undoes(_kind), do: "Its earlier code comes back."
 
   defp open_path(%{kind: "remove-class"}, _method?, _side), do: nil
   defp open_path(%{kind: "remove-method", class: class}, _method?, _side), do: Paths.class(class)
