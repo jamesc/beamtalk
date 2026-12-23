@@ -1937,6 +1937,7 @@ fn run_native_and_match_validators(
     // to opt out (bootstrap-test compilation uses this).
     validators::check_effect_free_statements(
         module,
+        &result.type_map,
         &mut result.diagnostics,
         cx.skip_module_expression_lint,
     );
