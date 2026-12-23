@@ -1439,7 +1439,8 @@ commit(#prepared{op = move, tmp = Tmp, file = NewPath, old_file = OldPath}) ->
                 true -> ok;
                 false -> file:delete(beamtalk_native_text:to_native(OldPath))
             end;
-        {error, _} = Err -> Err
+        {error, _} = Err ->
+            Err
     end;
 commit(#prepared{op = move_noop}) ->
     ok.

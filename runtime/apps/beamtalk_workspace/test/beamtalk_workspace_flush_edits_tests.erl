@@ -491,7 +491,10 @@ unsaved_class_in_a_linked_project(#{project := Real, unique := U}) ->
                     project_path => list_to_binary(Link),
                     created_at => erlang:system_time(second)
                 }),
-                [linked_case(Label, Dir, Link, U) || {Label, Dir} <- [{"link", Link}, {"real", Real}, {"relative", ""}]]
+                [
+                    linked_case(Label, Dir, Link, U)
+                 || {Label, Dir} <- [{"link", Link}, {"real", Real}, {"relative", ""}]
+                ]
             after
                 ok = application:unset_env(beamtalk_runtime, root_package),
                 ok = file:delete(Link)
@@ -505,7 +508,9 @@ linked_case(Label, Dir, Link, U) ->
     %% The working directory answers the name without the link.
     ok = file:set_cwd(Link),
     try
-        new_class(filename:join([Dir || Dir =/= ""] ++ [File]), class_source(Class, ["  one => 1\n"]))
+        new_class(
+            filename:join([Dir || Dir =/= ""] ++ [File]), class_source(Class, ["  one => 1\n"])
+        )
     after
         ok = file:set_cwd(Cwd)
     end,
@@ -519,7 +524,10 @@ linked_case(Label, Dir, Link, U) ->
      || E <- beamtalk_workspace_changelog:active_entries()
     ],
     [
-        {Label ++ " file", ?_assertEqual([list_to_binary(filename:join(Link, File))], lists:usort(Files))},
+        {
+            Label ++ " file",
+            ?_assertEqual([list_to_binary(filename:join(Link, File))], lists:usort(Files))
+        },
         {Label ++ " module", ?_assertMatch("bt@linked@" ++ _, atom_to_list(Module))},
         check(
             Label,
