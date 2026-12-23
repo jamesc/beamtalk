@@ -117,6 +117,7 @@
 - **Nightly property soak (BT-6456).** A scheduled CI job runs the property tests with a random seed and a large case count (`just test-properties-soak`; see `docs/development/testing-strategy.md`).
 - **Fix: the LiveView IDE's "Compiled …" banner goes away at the next change again (BT-6777).** After a class definition was saved, the banner could stay up through the next unrelated reload when the refresh caused by the save ran before the compile's result arrived.
 - **Fix: a method can be saved on a class that `uses:` a protocol from another file.** The save failed with "unknown protocol", through `>>`, `compile:source:`, the browser, an editor and the MCP `save_method` tool alike, and so did a class typed at the prompt; an editor's check reported the same. They now know the protocols of the project and its dependencies, as `beamtalk build` does (BT-6924).
+- **Fix: saving a method no longer garbles other text in the class.** After any method save, every character above U+007F elsewhere in the class was wrong in the running class and in the source an editor showed (`"é"` became `"Ã©"`). Saving a method from that shown source and flushing wrote the garbled text to the `.bt` file; version 0.9.0 does this too (BT-6924).
 
 ### Runtime
 
