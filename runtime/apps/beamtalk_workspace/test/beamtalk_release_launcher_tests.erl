@@ -671,15 +671,19 @@ kernel_parameter_first_wins_test_() ->
 %% metacharacter it had.
 entry_words_splits_the_users_text_like_launcher_sh_test() ->
     ?assertEqual(
-        ["Echo", "echo:", "x&y|z", "a'b\"c\\d", "%PATH%!PATH!"],
+        [<<"Echo">>, <<"echo:">>, <<"x&y|z">>, <<"a'b\"c\\d">>, <<"%PATH%!PATH!">>],
         beamtalk_release_launcher:entry_words(["Echo echo:  x&y|z\ta'b\"c\\d %PATH%!PATH!"])
     ),
     ?assertEqual(
-        ["Echo", "echo:", "x"],
+        [<<"Echo">>, <<"echo:">>, <<"x">>],
         beamtalk_release_launcher:entry_words(["Echo", "echo:", "x"])
     ),
     ?assertEqual(
-        ["Echo", "echo:", "x"],
+        [<<"Echo">>, <<"echo:">>, <<"x">>],
         beamtalk_release_launcher:entry_words([" Echo echo:", "x "])
+    ),
+    ?assertEqual(
+        [<<"Echo">>, <<"caf\x{E9}"/utf8>>, <<"a", 255, "b">>],
+        beamtalk_release_launcher:entry_words(["Echo caf\x{E9}", {error, "a", <<255, "b">>}])
     ),
     ?assertEqual([], beamtalk_release_launcher:entry_words([])).

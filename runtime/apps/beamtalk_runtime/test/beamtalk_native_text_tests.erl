@@ -30,6 +30,15 @@ from_native_latin1_replaces_a_surrogate_test() ->
 from_native_keeps_a_raw_name_test() ->
     ?assertEqual(<<"bad", 255>>, beamtalk_native_text:from_native(<<"bad", 255>>, utf8)).
 
+%% `init` answers an argument that is not UTF-8 as `{error, Decoded, Rest}`.
+argument_keeps_bytes_that_are_not_utf8_test() ->
+    ?assertEqual(
+        <<16#E9/utf8, 255, 16#C3, 16#A9>>,
+        beamtalk_native_text:argument({error, [16#E9], <<255, 16#C3, 16#A9>>})
+    ),
+    ?assertEqual(<<"a", 16#C3>>, beamtalk_native_text:argument({incomplete, "a", <<16#C3>>})),
+    ?assertEqual(<<"plain">>, beamtalk_native_text:argument("plain")).
+
 from_native_inverts_to_native_test() ->
     Path = <<"caf", 16#C3, 16#A9, "/x">>,
     ?assertEqual(

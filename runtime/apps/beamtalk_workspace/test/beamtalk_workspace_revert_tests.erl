@@ -106,6 +106,16 @@ revert_e2e_test_() ->
             fun revert_of_a_trial_edit_goes_back_to_the_disk_state/1,
             fun revert_modified_class_side_method_restores_prior_body/1,
             fun revert_new_class_removes_the_class/1,
+            %% Edits of a new class before its first flush.
+            fun flush_writes_a_new_class_with_its_edits/1,
+            fun flush_writes_a_new_class_with_its_new_definition/1,
+            fun flush_leaves_out_a_method_added_and_removed_again/1,
+            fun flush_does_not_write_a_method_removed_before_it_was_saved/1,
+            fun edits_of_a_new_class_flush_after_the_class_itself/1,
+            fun edits_of_a_new_class_alone_ask_for_the_class_first/1,
+            fun undoing_an_edit_of_a_new_class_goes_back_to_its_source/1,
+            fun undoing_a_method_added_to_a_new_class_removes_it/1,
+            fun flush_reports_an_edit_it_cannot_write/1,
             %% BT-5942: an edit issued from inside a class process.
             fun class_process_removing_its_own_class_fails_at_once/1,
             fun class_process_removing_another_class_completes/1,
@@ -534,6 +544,174 @@ revert_new_class_removes_the_class(#{tmp := Tmp, unique := U}) ->
         ?_assert(is_pid(LoadedBefore)),
         ?_assertEqual(undefined, LoadedAfter)
     ].
+
+%%====================================================================
+%% Edits of a new class before its first flush: they are recorded against its
+%% source, and a flush writes that source with the edits in it.
+%%====================================================================
+
+flush_writes_a_new_class_with_its_edits(#{tmp := Tmp, unique := U}) ->
+    {Name, Path} = new_class(Tmp, "FreshEdit" ++ U, <<"  f => 1\n\n  gone => 2\n\n  h => 3\n">>),
+    %% The second edit of `f` wins, as it does for a class with a file.
+    ok = edit(Name, <<"f">>, <<"f => 10">>),
+    ok = edit(Name, <<"f">>, <<"f => 11">>),
+    ok = edit(Name, <<"added">>, <<"added => 4">>),
+    %% Taking a method out leaves the blank line that was before it.
+    ok = remove(Name, gone),
+    {ok, Summary} = beamtalk_workspace_flush:flush(),
+    Header = <<"Object subclass: ", Name/binary, "\n">>,
+    [
+        ?_assertEqual(
+            {ok, <<Header/binary, "  f => 11\n\n\n  h => 3\n\n  added => 4\n">>},
+            file:read_file(Path)
+        ),
+        ?_assertMatch(#{newClasses := 1, conflicts := [], skipped := []}, Summary),
+        ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
+    ].
+
+flush_writes_a_new_class_with_its_new_definition(#{tmp := Tmp, unique := U}) ->
+    {Name, Path} = new_class(Tmp, "FreshDef" ++ U, <<"  f => 1\n">>),
+    Definition = <<"Object subclass: ", Name/binary, "\n  field: a = 1\n">>,
+    ok = beamtalk_repl_loader_changelog_entries:emit_class_def_entry(
+        Name, binary_to_list(Definition), "", {<<"sess">>, human}
+    ),
+    ok = edit(Name, <<"f">>, <<"f => 2">>),
+    {ok, Summary} = beamtalk_workspace_flush:flush(),
+    [
+        ?_assertEqual({ok, <<Definition/binary, "  f => 2\n">>}, file:read_file(Path)),
+        ?_assertMatch(#{conflicts := [], skipped := []}, Summary),
+        ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
+    ].
+
+flush_leaves_out_a_method_added_and_removed_again(#{tmp := Tmp, unique := U}) ->
+    {Name, Path} = new_class(Tmp, "FreshUndoAdd" ++ U, <<"  f => 1\n">>),
+    ok = edit(Name, <<"added">>, <<"added => 4">>),
+    ok = remove(Name, added),
+    {ok, Summary} = beamtalk_workspace_flush:flush(),
+    [
+        ?_assertEqual(
+            {ok, <<"Object subclass: ", Name/binary, "\n  f => 1\n">>}, file:read_file(Path)
+        ),
+        ?_assertMatch(#{conflicts := [], skipped := []}, Summary),
+        ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
+    ].
+
+%% The same for a class with a file, and with more than one edit in between.
+flush_does_not_write_a_method_removed_before_it_was_saved(#{tmp := Tmp, unique := U}) ->
+    Name = list_to_binary("SavedUndoAdd" ++ U),
+    {ok, _Pid} = define_project_class(Tmp, Name, <<"  f => 1\n">>),
+    Path = project_class_path(Tmp, Name),
+    Before = file:read_file(Path),
+    ok = edit(Name, <<"added">>, <<"added => 4">>),
+    ok = edit(Name, <<"added">>, <<"added => 5">>),
+    ok = edit(Name, <<"kept">>, <<"kept => 6">>),
+    ok = remove(Name, added),
+    Pending = [
+        beamtalk_workspace_changelog:entry_selector(E)
+     || E <- beamtalk_workspace_changelog:active_entries()
+    ],
+    {ok, _} = beamtalk_workspace_flush:flush(),
+    {ok, Source} = Before,
+    [
+        ?_assertEqual([<<"kept">>], Pending),
+        ?_assertEqual({ok, <<Source/binary, "\n  kept => 6\n">>}, file:read_file(Path))
+    ].
+
+%% A flush can be scoped so that the class goes first and its edits later.
+edits_of_a_new_class_flush_after_the_class_itself(#{tmp := Tmp, unique := U}) ->
+    {Name, Path} = new_class(Tmp, "FreshTwoStep" ++ U, <<"  f => 1\n">>),
+    ok = edit(Name, <<"f">>, <<"f => 2">>),
+    ok = edit(Name, <<"added">>, <<"added => 4">>),
+    {ok, _} = beamtalk_workspace_flush:flush('new-class'),
+    First = file:read_file(Path),
+    {ok, Summary} = beamtalk_workspace_flush:flush(),
+    Header = <<"Object subclass: ", Name/binary, "\n">>,
+    [
+        ?_assertEqual({ok, <<Header/binary, "  f => 1\n">>}, First),
+        ?_assertEqual(
+            {ok, <<Header/binary, "  f => 2\n\n  added => 4\n">>}, file:read_file(Path)
+        ),
+        ?_assertMatch(#{conflicts := [], skipped := []}, Summary)
+    ].
+
+edits_of_a_new_class_alone_ask_for_the_class_first(#{tmp := Tmp, unique := U}) ->
+    {Name, Path} = new_class(Tmp, "FreshAlone" ++ U, <<"  f => 1\n">>),
+    ok = edit(Name, <<"f">>, <<"f => 2">>),
+    {ok, Summary} = beamtalk_workspace_flush:flush_method(Name, <<"f">>, false),
+    [
+        ?_assertMatch(
+            #{flushed := 0, conflicts := [#{reason := <<"new_class_not_flushed">>}]}, Summary
+        ),
+        ?_assertNot(filelib:is_file(Path)),
+        ?_assertEqual(2, length(beamtalk_workspace_changelog:active_entries()))
+    ].
+
+undoing_an_edit_of_a_new_class_goes_back_to_its_source(#{tmp := Tmp, unique := U}) ->
+    {Name, Path} = new_class(Tmp, "FreshUndoEdit" ++ U, <<"  f => 1\n">>),
+    ok = edit(Name, <<"f">>, <<"f => 2">>),
+    Undone = beamtalk_workspace_interface_primitives:revert_method(Name, <<"f">>),
+    {ok, _} = beamtalk_workspace_flush:flush(),
+    [
+        ?_assertMatch({ok, _}, Undone),
+        ?_assertEqual(
+            {ok, <<"Object subclass: ", Name/binary, "\n  f => 1\n">>}, file:read_file(Path)
+        )
+    ].
+
+undoing_a_method_added_to_a_new_class_removes_it(#{tmp := Tmp, unique := U}) ->
+    {Name, Path} = new_class(Tmp, "FreshUndoNew" ++ U, <<"  f => 1\n">>),
+    ok = edit(Name, <<"added">>, <<"added => 4">>),
+    Undone = beamtalk_workspace_interface_primitives:revert_method(Name, <<"added">>),
+    Pid = beamtalk_runtime_api:whereis_class(binary_to_atom(Name, utf8)),
+    Live = beamtalk_runtime_api:local_instance_methods(Pid),
+    {ok, _} = beamtalk_workspace_flush:flush(),
+    [
+        ?_assertMatch({ok, _}, Undone),
+        ?_assertNot(lists:member(added, Live)),
+        ?_assertEqual(
+            {ok, <<"Object subclass: ", Name/binary, "\n  f => 1\n">>}, file:read_file(Path)
+        )
+    ].
+
+flush_reports_an_edit_it_cannot_write(#{tmp := Tmp, unique := U}) ->
+    Name = list_to_binary("NoWay" ++ U),
+    {ok, _Pid} = define_project_class(Tmp, Name, <<"  f => 1\n">>),
+    ok = file:delete(project_class_path(Tmp, Name)),
+    ok = edit(Name, <<"f">>, <<"f => 2">>),
+    ok = edit(Name, <<"f">>, <<"f => 3">>),
+    {ok, Summary} = beamtalk_workspace_flush:flush(),
+    {ok, Other} = beamtalk_workspace_flush:flush(<<"SomeOtherClass">>),
+    [
+        %% One line per method, not per edit.
+        ?_assertMatch(
+            #{
+                flushed := 0,
+                skipped := [
+                    #{class := Name, reason := <<"not flushable (disk_read_failed)">>}
+                ]
+            },
+            Summary
+        ),
+        ?_assertMatch(#{skipped := []}, Other)
+    ].
+
+new_class(Tmp, NameStr, Methods) ->
+    Name = list_to_binary(NameStr),
+    Path = filename:join(Tmp, NameStr ++ ".bt"),
+    Source = <<"Object subclass: ", Name/binary, "\n", Methods/binary>>,
+    {ok, _} = beamtalk_repl_loader_newclass:new_class(Source, list_to_binary(Path)),
+    {Name, Path}.
+
+edit(ClassName, Selector, Source) ->
+    {ok, _} = beamtalk_repl_eval:compile_method(
+        ClassName, Selector, Source, durable, <<"sess">>, human, instance
+    ),
+    ok.
+
+remove(ClassName, Selector) ->
+    Pid = beamtalk_runtime_api:whereis_class(binary_to_atom(ClassName, utf8)),
+    _ = beamtalk_class_refactor:classRemoveSelector(instance_self(ClassName, Pid), Selector),
+    ok.
 
 %%====================================================================
 %% remove_method/3,4 stdlib policy (ADR 0112 Phase 1)

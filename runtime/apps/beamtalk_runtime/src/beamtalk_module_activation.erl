@@ -10,8 +10,8 @@ Unified module discovery, sorting, and activation for Beamtalk.
 
 Every code path that loads compiled Beamtalk modules (stdlib init, workspace
 bootstrap, REPL load-project) needs the same sequence: discover `bt@*.beam`
-files, topologically sort by superclass, load each module, call
-`register_class/0`, and optionally load the OTP `.app` metadata so that
+files, topologically sort by superclass, load each module (calling
+`register_class/0` if the load did not register it), and optionally load the OTP `.app` metadata so that
 `beamtalk_package:all/0` can see the package.
 
 Previously this logic was duplicated across `beamtalk_stdlib`,
@@ -104,7 +104,7 @@ Activate all Beamtalk modules in an ebin directory with options.
 2. Loads any `.app` file found (so `beamtalk_package:all/0` sees it)
 3. Discovers `bt@*.beam` modules (excluding `bt@stdlib@*`)
 4. Topologically sorts by superclass dependency
-5. Loads each module and calls `register_class/0`
+5. Loads each module, and calls `register_class/0` if the load did not register it
 6. Invokes `on_activate` callback for each successfully activated module
 
 Returns `{ok, Errors}` where `Errors` is a (possibly empty) list of

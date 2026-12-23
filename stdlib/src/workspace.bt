@@ -107,7 +107,9 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   ///
   /// Scans the current working directory for a `beamtalk.toml` project
   /// manifest, then finds `.bt` and `.erl` files, compiles changed files
-  /// in dependency order, and returns a result Dictionary.
+  /// in dependency order, and returns a result Dictionary. A dependency that
+  /// changed is built and loaded first; if that fails, nothing is loaded and
+  /// an error that names it is raised.
   ///
   /// The result Dictionary contains:
   ///   - `#summary` — human-readable summary String
@@ -116,6 +118,7 @@ sealed typed Object subclass: Workspace native: beamtalk_workspace_facade
   ///   - `#changedCount` — number of files reloaded
   ///   - `#unchangedCount` — number of unchanged files
   ///   - `#deletedCount` — number of deleted files
+  ///   - `#dependencies` — List of the names of the reloaded dependencies
   ///
   /// ## Examples
   /// <!-- btskip: needs a project on disk -->
