@@ -178,7 +178,7 @@ load_protocol_modules() ->
                             });
                         {error, Reason} ->
                             ?LOG_WARNING(
-                                "Failed to load protocol module ~s: ~p",
+                                "Failed to load protocol module ~ts: ~p",
                                 [format_bt_module(Mod), Reason],
                                 #{
                                     module => Mod,
@@ -229,7 +229,7 @@ discover_and_load_fallback(Dir) ->
                             });
                         {error, Reason} ->
                             ?LOG_WARNING(
-                                "Failed to load module ~s: ~p",
+                                "Failed to load module ~ts: ~p",
                                 [format_bt_module(Mod), Reason],
                                 #{
                                     module => Mod,

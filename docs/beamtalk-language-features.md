@@ -1334,7 +1334,7 @@ aRoute ++ "Bergen" ++ "Voss"   // => Route(stops: #("Oslo", "Bergen", "Voss"))
 "a" ++ "b" ++ "c"              // => "abc"
 ```
 
-A receiver whose class has no `++` raises `does_not_understand`. That includes `nil`, a number, a `Symbol` and a raw `Binary`:
+A receiver whose class has no `++` raises `does_not_understand`, with a hint on how to make text of it. That includes `nil`, a number, a `Symbol` and a raw `Binary`:
 
 ```beamtalk
 nothing := nil
@@ -1342,6 +1342,29 @@ nothing ++ "x"   // => ERROR: UndefinedObject does not understand '++'
 ```
 
 A `String` or `List` on the left takes only its own kind on the right: `"a" ++ aRoute` raises a `type_error`, and there is no reflected method for it.
+
+##### Defining a selector the compiler compiles in place
+
+The compiler compiles some messages in place for the built-in classes: `+ - * /`, `%`, `**`, `++`, the comparisons, `>>`, `ifTrue:`, `whileTrue:`, `repeat`, `value`, `do:`, `inject:into:` and the other collection messages. That is only a faster way to run the built-in method. It applies where the receiver's type is known or has been tested; any other receiver is sent the message, so a class may define these selectors like any other. The same holds for `->`, which no built-in class defines:
+
+```beamtalk
+Value subclass: Angle
+  field: degrees :: Integer = 0
+
+  % other :: Integer -> Angle => Angle degrees: self.degrees % other
+  -> other -> List => #(self.degrees, other)
+```
+
+```beamtalk
+anAngle := Angle degrees: 370
+anAngle % 360         // => Angle(degrees: 10)
+anAngle -> "north"    // => #(370, "north")
+2.5 % 2               // => ERROR: Float does not understand '%'
+```
+
+The exceptions are the equality operators (a compile error to define, [see below](#equality-operators-cannot-be-overridden)), the `nil` tests (`isNil`, `notNil`, `ifNil:`, `ifNotNil:` and their two-armed forms), `class`, `perform:withArguments:timeout:`, and `self error:`: these are compiled in place for every receiver, and a class's own method is not called.
+
+Two limits apply to a block literal passed to such a selector. It must take as many parameters as the built-in method gives it, whatever the receiver is: `r select: [1]` and `r inject: 0 into: [:x | x]` are compile errors. And a block that assigns a captured variable, passed to a collection message other than `do:`, raises `stateful_block_dispatch` if the receiver's class defines its own `inject:into:` or another of these messages.
 
 #### Comparison
 - `<` - Less than: `3 < 5` → `true`
@@ -1469,7 +1492,7 @@ Note: bare `=` is **not** a valid Beamtalk operator — it has no entry in the p
 
 ##### Equality operators cannot be overridden
 
-Unlike the arithmetic (`+ - * /`), concatenation (`++`) and ordering (`< > <= >=`) operators, which are dispatched as messages so a value type can overload them, all four equality operators are lowered directly to the corresponding Erlang BIF at codegen time (ADR 0002). There is no method lookup, so a class-level `=:=` / `=/=` / `==` / `/=` method could never be called. **Declaring one is a compile error** (BT-2997). A *dynamic* send — `x perform: #'==' withArguments: #(y)`, `x respondsTo: #'=='` — works on every receiver (integers, pids, references, value objects, actors): it reaches `ProtoObject`'s declarations, whose bodies are the same BIFs (BT-3919).
+Unlike the arithmetic (`+ - * / % **`), concatenation (`++`) and ordering (`< > <= >=`) operators, which are dispatched as messages so a value type can overload them, all four equality operators are lowered directly to the corresponding Erlang BIF at codegen time (ADR 0002). There is no method lookup, so a class-level `=:=` / `=/=` / `==` / `/=` method could never be called. **Declaring one is a compile error** (BT-2997). A *dynamic* send — `x perform: #'==' withArguments: #(y)`, `x respondsTo: #'=='` — works on every receiver (integers, pids, references, value objects, actors): it reaches `ProtoObject`'s declarations, whose bodies are the same BIFs (BT-3919).
 
 <!-- btskip: does not run as written: '=:=' cannot be overridden — this method can never be called. Per ADR  -->
 ```beamtalk
@@ -7417,6 +7440,16 @@ Messages that were already waiting in its mailbox come first: an Erlang process
 takes them in order, and the request cannot jump the queue. They run the **new**
 methods on the **old** state, so a method that reads a field added by the reload
 can fail for them. If that matters, reload while the actor has no backlog.
+
+If the node is at its process limit, a reload may not be able to start the processes
+that upgrade the instances. It then upgrades none of them, suspends none, and reports
+them in an `instances_not_upgraded` finding with `error` severity. They keep answering,
+with the new methods on their **old** state, so a method that reads a field added by the
+reload can fail. An instance that an earlier failed migration suspended stays suspended.
+To upgrade them, end some processes and send `Counter reload`: it runs the migration even
+though the file has not changed. `:sync` does not, because it skips unchanged files.
+`reload` loads the file's version, so flush unsaved edits of the class first
+(`Workspace flush`). A class without a file is upgraded by defining it again.
 
 The migration methods of these instances run at the same time, while the other
 instances are suspended. A `migrateFromVN:` method must therefore not send a

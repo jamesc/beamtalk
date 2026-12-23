@@ -107,6 +107,26 @@ impl CountedLoopFrame {
 }
 
 impl CoreErlangGenerator {
+    /// The endless loop over the zero-argument fun bound to `block_var`.
+    pub(in crate::core_erlang) fn repeat_loop_doc(&mut self, block_var: &str) -> Document<'static> {
+        let loop_fn = self.fresh_temp_var(threaded_ir::LOOP_FN_STEM);
+        docvec![
+            "letrec ",
+            leaf::fname(loop_fn.clone(), 0),
+            " = fun () -> let _ = ",
+            self.annotate_current_send_call(docvec![
+                "apply ",
+                leaf::var(block_var.to_string()),
+                " ()"
+            ]),
+            " in apply ",
+            leaf::fname(loop_fn.clone(), 0),
+            " () in ",
+            // BT-4392: the loop's entry call carries the send's line.
+            self.annotate_current_send_call(docvec!["apply ", leaf::fname(loop_fn, 0), " ()"]),
+        ]
+    }
+
     pub(in crate::core_erlang) fn generate_repeat(
         &mut self,
         body: &Expression,
