@@ -1593,6 +1593,29 @@ rotation_edit_rotate_flush_sequence() ->
         beamtalk_test_fs:rm_rf(TmpHome)
     end.
 
+%% A `tryCompile:source:` never reaches a file, so it does not hide the durable edit
+%% that no flush can write, nor bring back the older one behind it.
+an_ephemeral_try_does_not_uncover_an_older_edit_test() ->
+    {WsId, TmpHome, OldHome} = beamtalk_test_fs:changelog_workspace(),
+    try
+        {ok, Pid} = beamtalk_workspace_changelog:start_link(#{workspace_id => WsId}),
+        Edit = durable_input(<<"Counter">>, <<"one">>),
+        {ok, _} = beamtalk_workspace_changelog:append(Edit),
+        {ok, Newer} = beamtalk_workspace_changelog:append(Edit#{
+            flushable => false, not_flushable_reason => <<"disk_read_failed">>
+        }),
+        {ok, _} = beamtalk_workspace_changelog:append(Edit#{intent => ephemeral}),
+        ?assertEqual([], beamtalk_workspace_changelog:flushable_pending()),
+        ?assertEqual([Newer], [
+            beamtalk_workspace_changelog:entry_seq(E)
+         || E <- beamtalk_workspace_changelog:unflushable_pending()
+        ]),
+        beamtalk_test_proc:shutdown(Pid)
+    after
+        beamtalk_test_fs:restore_home(OldHome),
+        beamtalk_test_fs:rm_rf(TmpHome)
+    end.
+
 %%====================================================================
 %% Forward-compatibility: unknown enum values must not drop the line
 %%====================================================================

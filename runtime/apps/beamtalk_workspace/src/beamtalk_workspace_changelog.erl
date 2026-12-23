@@ -348,12 +348,11 @@ flush` reports them as skipped, so work that stays in memory is never silent.
 """.
 -spec unflushable_pending() -> [entry()].
 unflushable_pending() ->
-    Active = active_entries(),
-    Survivors = survivor_seqs(Active),
+    Durable = durable_pending(),
+    Survivors = survivor_seqs(Durable),
     [
         E
-     || E <- Active,
-        E#entry.intent =:= durable,
+     || E <- Durable,
         not E#entry.flushable,
         maps:get(shadow_key(E), Survivors) =:= E#entry.seq
     ].
