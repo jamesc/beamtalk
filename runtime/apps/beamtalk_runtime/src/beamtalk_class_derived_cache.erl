@@ -237,6 +237,11 @@ every send takes the slow path, and `fetch/2,3` and `fetch_cold/2,3` compute on
 every call (BT-6629, they used to be unaffected). A class load or reload, which
 is what an upgrade is followed by, creates it.
 
+While a class module's `-on_load` runs, its class's row is published but its new code is not
+current yet, so an answer that asks the module comes from the code being replaced. The cache
+is paused then (`pause/0`, `beamtalk_code_switch`): there is no generation, as after the hot
+upgrade above, so nothing is stored and a hit still costs the same reads (BT-6956).
+
 Facts that also depend on code-loading state (whether a module is loaded)
 are not tracked by this invalidation; callers that cache such facts must
 re-validate them on a hit with `fetch/3` (see
@@ -254,6 +259,8 @@ so they share an owner and heir and are lost together.
 -export([
     new/0,
     invalidate/0,
+    pause/0,
+    resume/0,
     delete_module_code/1,
     fetch/2,
     fetch/3,
@@ -295,6 +302,11 @@ so they share an owner and heir and are lost together.
 %% The lock `advance_memo_generation/0` holds while it advances the memo
 %% generation (see the moduledoc).
 -define(MEMO_GEN_LOCK, beamtalk_class_derived_cache_memo_generation).
+%% The pauses (`pause/0`): an `atomics` array, made once, so it depends on no process. Slot 1
+%% counts them, slot 2 holds the generation to go on from while there are any.
+-define(PAUSES_KEY, {beamtalk_class_derived_cache, pauses}).
+-define(PAUSED_SLOT, 1).
+-define(PAUSED_GEN_SLOT, 2).
 
 -doc """
 Ensure the cache table and generation counter exist (idempotent).
@@ -310,8 +322,13 @@ new() ->
     %% invalidates (`beamtalk_class_metadata:new/0`), which advances it.
     ok =
         case ?DERIVED_CACHE_GENERATION of
-            undefined -> advance_memo_generation();
-            _ -> ok
+            undefined ->
+                case is_paused() of
+                    true -> ok;
+                    false -> advance_memo_generation()
+                end;
+            _ ->
+                ok
         end,
     beamtalk_ets_heir:ensure_shared_table(?TABLE, [
         set, public, named_table, {read_concurrency, true}
@@ -343,6 +360,45 @@ invalidate() ->
     catch
         error:badarg -> ok
     end.
+
+-doc """
+Cache nothing until a matching `resume/0`. Pauses nest.
+
+There is no generation meanwhile, so `fetch` and every per-process memo compute each time. An
+answer whose computation began before the pause is stale on arrival afterwards. The caller
+makes sure that `resume/0` follows. See `beamtalk_code_switch`.
+""".
+-spec pause() -> ok.
+pause() ->
+    with_memo_generation_lock(fun() ->
+        Ref = pauses(),
+        case atomics:add_get(Ref, ?PAUSED_SLOT, 1) of
+            1 ->
+                Gen =
+                    case ?DERIVED_CACHE_GENERATION of
+                        undefined -> 0;
+                        Current -> Current
+                    end,
+                atomics:put(Ref, ?PAUSED_GEN_SLOT, Gen);
+            _ ->
+                ok
+        end,
+        persistent_term:put(?DERIVED_CACHE_GENERATION_KEY, undefined)
+    end).
+
+-doc "End one `pause/0`. After the last one the cache works again, with a new generation.".
+-spec resume() -> ok.
+resume() ->
+    with_memo_generation_lock(fun() ->
+        Ref = pauses(),
+        case atomics:sub_get(Ref, ?PAUSED_SLOT, 1) of
+            0 ->
+                Gen = atomics:get(Ref, ?PAUSED_GEN_SLOT),
+                persistent_term:put(?DERIVED_CACHE_GENERATION_KEY, Gen - 1);
+            _ ->
+                ok
+        end
+    end).
 
 -doc """
 Return the cached value for `Key`, computing it with `Compute` on a miss.
@@ -657,32 +713,57 @@ returns once the new value is visible.
 """.
 -spec advance_memo_generation() -> ok.
 advance_memo_generation() ->
-    {Pid, MRef} = spawn_monitor(fun advance_memo_generation_locked/0),
+    with_memo_generation_lock(fun() ->
+        case {?DERIVED_CACHE_GENERATION, is_paused()} of
+            %% `resume/0` advances it.
+            {undefined, true} -> ok;
+            {undefined, false} -> persistent_term:put(?DERIVED_CACHE_GENERATION_KEY, -1);
+            {Gen, _} -> persistent_term:put(?DERIVED_CACHE_GENERATION_KEY, Gen - 1)
+        end
+    end).
+
+-spec is_paused() -> boolean().
+is_paused() ->
+    case persistent_term:get(?PAUSES_KEY, undefined) of
+        undefined -> false;
+        Ref -> atomics:get(Ref, ?PAUSED_SLOT) > 0
+    end.
+
+%% Called with the lock held, so only one process makes the array.
+-spec pauses() -> atomics:atomics_ref().
+pauses() ->
+    case persistent_term:get(?PAUSES_KEY, undefined) of
+        undefined ->
+            Ref = atomics:new(2, [{signed, true}]),
+            ok = persistent_term:put(?PAUSES_KEY, Ref),
+            Ref;
+        Ref ->
+            Ref
+    end.
+
+%% Run `Change`, which writes the memo generation, in a process that holds the lock.
+-spec with_memo_generation_lock(fun(() -> ok)) -> ok.
+with_memo_generation_lock(Change) ->
+    {Pid, MRef} = spawn_monitor(fun() -> with_memo_generation_locked(Change) end),
     receive
         {'DOWN', MRef, process, Pid, normal} ->
             ok;
         {'DOWN', MRef, process, Pid, Reason} ->
-            %% Never expected; a write that could not advance the generation
+            %% Never expected; a write that could not change the generation
             %% must not return as if it had.
             erlang:error({memo_generation_not_advanced, Reason})
     end.
 
-%% Take the lock (spinning while another advance holds it), then read and
+%% Take the lock (spinning while another change holds it), then read and
 %% put. Exiting releases the lock.
--spec advance_memo_generation_locked() -> ok.
-advance_memo_generation_locked() ->
+-spec with_memo_generation_locked(fun(() -> ok)) -> ok.
+with_memo_generation_locked(Change) ->
     try register(?MEMO_GEN_LOCK, self()) of
-        true ->
-            Next =
-                case ?DERIVED_CACHE_GENERATION of
-                    undefined -> -1;
-                    Gen -> Gen - 1
-                end,
-            persistent_term:put(?DERIVED_CACHE_GENERATION_KEY, Next)
+        true -> Change()
     catch
         error:badarg ->
             erlang:yield(),
-            advance_memo_generation_locked()
+            with_memo_generation_locked(Change)
     end.
 
 -doc """

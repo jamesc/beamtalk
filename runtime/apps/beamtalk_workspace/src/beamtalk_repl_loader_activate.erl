@@ -30,8 +30,8 @@ Module activation for the loader: what follows the load of a compiled class modu
 -endif.
 
 -doc """
-Activate a module this caller has just loaded: flush what was cached from the code it
-replaces, announce its classes, trigger hot reload, and update workspace metadata.
+Activate a module this caller has just loaded: announce its classes, trigger hot
+reload, and update workspace metadata.
 """.
 -spec activate_module(atom(), [map()]) -> ok.
 activate_module(ModuleName, Classes) ->
@@ -130,34 +130,30 @@ transition this mechanism needs to catch.
 """.
 -spec activate_module(atom(), [map()], string() | undefined, [binary()]) -> ok.
 activate_module(ModuleName, Classes, SourcePath, NewlyNonLeafSuperclasses) ->
-    code_is_current(ModuleName, Classes),
+    announce_loaded(ModuleName, Classes),
     trigger_hot_reload(ModuleName, Classes),
     beamtalk_workspace_meta:register_module(ModuleName, SourcePath),
     beamtalk_workspace_meta:update_activity(),
     beamtalk_repl_loader_recheck:spawn_shape_recheck(Classes),
     beamtalk_repl_loader_recheck:spawn_leaf_change_recheck(NewlyNonLeafSuperclasses).
 
-%% The registration in the module's `on_load` flushed the caches and announced
-%% `ClassLoaded` while the version it replaces was still current, so an answer cached since
-%% then, or a subscriber that called the class, may have reached that one. Both are done
-%% again now that the new version is current, the flush first, so that a subscriber finds
-%% the new answers (BT-6923). A protocol's class is not the module's
-%% (`beamtalk_protocol_object` answers for it).
--spec code_is_current(atom(), [map()]) -> ok.
-code_is_current(ModuleName, Classes) ->
-    Names = [
-        ClassName
-     || ClassMap <- Classes,
-        ClassName <- [resolve_class_name(ClassMap)],
-        beamtalk_class_metadata:lookup_module(ClassName) =:= {ok, ModuleName}
-    ],
-    ok = beamtalk_class_metadata:code_replaced(Names),
-    _ = beamtalk_protocol_registry:invalidate_conforms_cache(),
+%% The registration in the module's `on_load` announced `ClassLoaded` while the version it
+%% replaces was still current, so a subscriber that called the class then may have reached
+%% that one. This announcement comes when the new version is current (BT-6923). A
+%% protocol's class is not the module's (`beamtalk_protocol_object` answers for it).
+-spec announce_loaded(atom(), [map()]) -> ok.
+announce_loaded(ModuleName, Classes) ->
     lists:foreach(
-        fun(ClassName) ->
-            beamtalk_class_publish:announce_class_lifecycle('ClassLoaded', ClassName)
+        fun(ClassMap) ->
+            ClassName = resolve_class_name(ClassMap),
+            case beamtalk_class_metadata:lookup_module(ClassName) of
+                {ok, ModuleName} ->
+                    beamtalk_class_publish:announce_class_lifecycle('ClassLoaded', ClassName);
+                _ ->
+                    ok
+            end
         end,
-        Names
+        Classes
     ).
 
 -doc """

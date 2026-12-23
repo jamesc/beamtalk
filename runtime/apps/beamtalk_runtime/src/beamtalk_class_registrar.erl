@@ -188,7 +188,9 @@ define(Operation, ClassName, ClassInfo) ->
     case beamtalk_module_abi:check_class_info_abi(ClassName, ClassInfo) of
         ok ->
             ok = forget_crashed(ClassName),
-            Answer = call({Operation, beamtalk_class_facts:new(ClassName, ClassInfo)}),
+            #{module := Module} = Facts = beamtalk_class_facts:new(ClassName, ClassInfo),
+            ok = beamtalk_code_switch:registering(Module),
+            Answer = call({Operation, Facts}),
             case Answer of
                 {ok, _} -> beamtalk_class_publish:warn_if_unindexed(ClassName, ClassInfo);
                 {error, _} -> ok

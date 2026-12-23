@@ -15,7 +15,7 @@ An edit installs code and records it in several stores. For a single method (`be
 
 1. capture the signature generation (`beamtalk_repl_loader_recheck:capture_signature_generation/1`)
 2. `code:load_binary/3` (`beamtalk_repl_loader_support:load_binary_scoped/4`). **The class is live when this returns**: every generated class module has `register_class/0` as its `on_load`, which `code:load_binary/3` runs synchronously (`beamtalk_repl_loader_activate`, the `activate_module/4` doc)
-3. activate the module (`beamtalk_repl_loader_activate:activate_module/2`): flush what was cached from the replaced code and announce the classes (the load registered them, BT-6923), run `trigger_hot_reload` (suspend, `code_change` and resume every live instance), record the module in `beamtalk_workspace_meta`, spawn the rechecks
+3. activate the module (`beamtalk_repl_loader_activate:activate_module/2`): announce the classes (the load registered them, BT-6923), run `trigger_hot_reload` (suspend, `code_change` and resume every live instance), record the module in `beamtalk_workspace_meta`, spawn the rechecks
 4. store the class source for every class in the module (`store_class_source/2` → `beamtalk_workspace_meta:set_class_source/2`)
 5. emit the ChangeLog entry (`?ENTRIES:emit_change_entry/1`)
 6. autoflush if enabled (`maybe_autoflush/1`)
@@ -207,7 +207,7 @@ An in-process install cannot be made atomic: `code:load_binary/3` has no undo (t
    | `stored` | emit the ChangeLog entry |
    | `logged` | nothing. Autoflush and recheck are best effort and are not repeated |
 
-   **Idempotency, stated.** The rule relies on re-running `activate_module/2` after a job died inside it. It does not register the classes again (BT-6923); its flush, announcement and bookkeeping can be repeated. Hot reload is built for a reloader that died: the suspend/change/resume sequence runs in its own worker, a reload that finds a migration in flight waits behind it, and the next reload re-suspends and retries from the old shape version (`beamtalk_hot_reload`, BT-5084). That is evidence, not proof that a repeat cannot migrate an instance twice, so A1b has a gate: a test that kills a job during hot reload and recovers, with actors alive, and asserts each instance's state migrated exactly once.
+   **Idempotency, stated.** The rule relies on re-running `activate_module/2` after a job died inside it. It does not register the classes again (BT-6923); its announcement and bookkeeping can be repeated. Hot reload is built for a reloader that died: the suspend/change/resume sequence runs in its own worker, a reload that finds a migration in flight waits behind it, and the next reload re-suspends and retries from the old shape version (`beamtalk_hot_reload`, BT-5084). That is evidence, not proof that a repeat cannot migrate an instance twice, so A1b has a gate: a test that kills a job during hot reload and recovers, with actors alive, and asserts each instance's state migrated exactly once.
 3. **A node crash needs no rule:** loaded code is gone with the node, and the stored source is rebuilt from the project files on the next load. (Verify in the first implementation issue that `metadata.json` is not trusted over disk after a crash.)
 4. **Shutdown.** The job supervisor's child spec gives a running job a shutdown period to finish before it is killed. A job killed anyway leaves a journal entry that the next supervisor start replays only if the ETS owner survived; otherwise point 3 applies.
 
