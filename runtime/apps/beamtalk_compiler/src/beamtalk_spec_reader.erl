@@ -683,10 +683,10 @@ resolve_type_with_constraints(Type, _ConstraintMap) ->
 %% variable resolving to a lone `ok`/`error` atom — e.g.
 %% `-spec f(X) -> T when T :: ok, X :: binary().` — gets ADR-0121 treatment
 %% too, not just a directly-literal `-> ok.` return. The union clause calls
-%% the same `resolve_union_with_constraints/3` helper `resolve_type_with_
-%% constraints/2` uses, since union handling is already position-agnostic —
-%% a union's ok/error branches get Result recognition in param position too,
-%% today, unchanged by ADR 0121 — so the two call sites can't drift apart.
+%% the same `resolve_union_with_constraints/4` helper `resolve_type_with_
+%% constraints/2` uses, so the two call sites can't drift apart: a union's
+%% ok/error branches get Result recognition in param position too, and only the
+%% text types in its branches depend on the position it is given.
 -spec resolve_return_type_with_constraints(tuple(), map()) -> binary().
 resolve_return_type_with_constraints({var, _, VarName}, ConstraintMap) ->
     % elp:fixme W0032 maps:find with complex branch logic
@@ -701,11 +701,10 @@ resolve_return_type_with_constraints(RetType, _ConstraintMap) ->
 
 %% Resolve a union type's branches, substituting constrained type variables
 %% inside each before ok/error Result recognition runs. Shared by
-%% `resolve_type_with_constraints/2` (param and non-bounded-fun-return
-%% resolution) and `resolve_return_type_with_constraints/2` (ADR 0121 return
-%% resolution) — union handling doesn't depend on param-vs-return position,
-%% so both route through this one implementation rather than each keeping
-%% its own copy that could silently drift.
+%% `resolve_type_with_constraints/2` (params) and
+%% `resolve_return_type_with_constraints/2` (ADR 0121 return resolution).
+%% ok/error recognition is the same in both; `Position` only selects how the
+%% text types in the branches map (see `map_type/2`).
 -spec resolve_union_with_constraints([tuple()], term(), map(), position()) -> binary().
 resolve_union_with_constraints(Branches, Line, ConstraintMap, Position) ->
     ResolvedBranches = [
