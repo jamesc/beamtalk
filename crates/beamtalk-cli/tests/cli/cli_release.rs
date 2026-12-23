@@ -825,7 +825,7 @@ fn release_strip_beams_removes_debug_info_but_keeps_meta_test() {
 /// Kills and reaps a spawned `bin/<name> foreground` child on drop, so a
 /// test's early `panic!`/`assert!` before its explicit `stop` sequence
 /// cannot leave a zombie process behind (`clippy::zombie_processes`).
-struct ForegroundGuard(std::process::Child);
+pub(crate) struct ForegroundGuard(std::process::Child);
 impl Drop for ForegroundGuard {
     fn drop(&mut self) {
         let _ = self.0.kill();
@@ -1156,7 +1156,7 @@ fn spawn_foreground_and_wait_for_ping(
 /// [`spawn_foreground_and_wait_for_ping`] with `env` added to the
 /// `foreground` and every `ping` (the `RELEASE_DISTRIBUTION=tls` settings,
 /// BT-5233).
-fn spawn_foreground_and_wait_for_ping_with_env(
+pub(crate) fn spawn_foreground_and_wait_for_ping_with_env(
     output_dir: &std::path::Path,
     name: &str,
     node: &str,
@@ -1307,7 +1307,7 @@ fn spawn_foreground_and_wait_for_ping_in(
 /// the shared graceful-shutdown sequence every launcher lifecycle test ends
 /// with. `node` must be the same `RELEASE_NODE` the foreground instance was
 /// started with (see `spawn_foreground_and_wait_for_ping`'s doc comment).
-fn stop_and_wait_for_exit(
+pub(crate) fn stop_and_wait_for_exit(
     foreground: &mut ForegroundGuard,
     output_dir: &std::path::Path,
     name: &str,
@@ -2842,7 +2842,7 @@ fn hostile_args(marks: &std::path::Path) -> Vec<(&'static str, String)> {
     );
     let sh = |tag: &str| format!("mkdir${{IFS}}{posix}/{tag}");
     let cmd = |tag: &str| format!("md;{native}\\{tag}");
-    let mut args = vec![
+    vec![
         ("command substitution", format!("$({})", sh("subst"))),
         ("backticks", format!("`{}`", sh("backtick"))),
         (
@@ -2862,14 +2862,10 @@ fn hostile_args(marks: &std::path::Path) -> Vec<(&'static str, String)> {
         // cmd.exe substitutes active FOR variables inside expanded text.
         ("percent sequences", "%Y-%m-%d_%Z%~dpY".to_string()),
         ("trailing percent", "x%".to_string()),
-    ];
-    // launcher.cmd round-trips the entry through a file in UTF-8, whatever
-    // the console code page. (On POSIX, erl decodes argv by the locale, which
-    // the test environment does not set to UTF-8.)
-    if cfg!(windows) {
-        args.push(("non-ASCII", "日本語-é-€".to_string()));
-    }
-    args
+        // UTF-8 whatever the locale (BT-6926); launcher.cmd round-trips the
+        // entry through a file in UTF-8, whatever the console code page.
+        ("non-ASCII", "日本語-é-€".to_string()),
+    ]
 }
 
 /// What a payload left under `marks`, if anything ran.
