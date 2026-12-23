@@ -878,12 +878,18 @@ killed_workers_are_replaced_test() ->
         Workers = [Changer, Waiter],
         lists:foreach(fun(Worker) -> exit(Worker, kill) end, Workers),
         lists:foreach(fun beamtalk_test_wait:dead/1, Workers),
-        %% The first actor's change ends without a worker, and then is made again.
+        %% The first actor's change ends without a worker, and then is made again. Either
+        %% new worker can get the one turn first.
         First ! release,
-        ?awaitMessage({changing, First}, 3000),
-        First ! release,
-        ?awaitMessage({changing, Second}, 3000),
-        Second ! release,
+        Next =
+            receive
+                {changing, Again} -> Again
+            after 3000 -> error(not_changed_again)
+            end,
+        Next ! release,
+        [Last] = Pids -- [Next],
+        ?awaitMessage({changing, Last}, 3000),
+        Last ! release,
         ?awaitMessage({'DOWN', Mon, process, _, {answer, {ok, 2, []}}}, 3000),
         ?assertEqual([new, new], [gen_server:call(Pid, migrated) || Pid <- Pids])
     after
