@@ -31,6 +31,10 @@ Protocol:
     "beamtalk-specs-module:<module_name>:<erlang_term>" per module
     "beamtalk-specs-result-ok" on success
     "beamtalk-specs-result-error" on failure
+  END: the parent keeps stdin open until it has read the result line, then
+    closes it, and the node exits with 0. If stdin closes earlier, the parent
+    is gone (killed), and with it the project build lock: the node halts at
+    once, without writing what it was compiling (BT-7019).
 """.
 
 -export([main/0]).
@@ -67,34 +71,68 @@ main() ->
     end.
 
 compile_loop() ->
-    case io:get_line("") of
+    Loop = self(),
+    %% How many requests have no result yet.
+    Pending = atomics:new(1, []),
+    spawn_link(fun() -> read_requests(Loop, Pending) end),
+    compile_loop(Pending).
+
+compile_loop(Pending) ->
+    receive
         eof ->
             ok;
-        {error, _} ->
-            ok;
-        Line ->
-            Chars = unicode:characters_to_list(Line),
-            case erl_scan:string(Chars) of
-                {ok, Tokens, _} ->
-                    case erl_parse:parse_term(Tokens) of
-                        {ok, {read_specs, BeamFiles}} ->
-                            handle_read_specs(BeamFiles);
-                        {ok, {OutDir, CoreFiles}} ->
-                            handle_compile(OutDir, CoreFiles, []);
-                        {ok, {OutDir, CoreFiles, ExtraOpts}} ->
-                            handle_compile(OutDir, CoreFiles, ExtraOpts);
-                        {error, _} ->
-                            io:put_chars(standard_error, "Error: Invalid input format\n"),
-                            io:put_chars("beamtalk-compile-result-error\n")
-                    end;
-                {error, _, _} ->
-                    io:put_chars(standard_error, "Error: Invalid input format\n"),
-                    io:put_chars("beamtalk-compile-result-error\n")
-            end,
-            compile_loop()
+        {request, Line} ->
+            ResultLine = handle_request(Line),
+            %% Before the result line: the parent may close stdin once it has it.
+            ok = atomics:sub(Pending, 1, 1),
+            io:put_chars(ResultLine),
+            compile_loop(Pending)
     end.
 
-%% Handle {OutDir, CoreFiles[, ExtraOpts]}: compile and report one line per module.
+%% Reads stdin also while a request is being worked on, to notice at once that
+%% the parent is gone.
+read_requests(Loop, Pending) ->
+    case io:get_line("") of
+        Line when is_binary(Line) ->
+            ok = atomics:add(Pending, 1, 1),
+            Loop ! {request, Line},
+            read_requests(Loop, Pending);
+        _EofOrError ->
+            case atomics:get(Pending, 1) of
+                0 -> Loop ! eof;
+                %% No flush: nobody reads the output any more.
+                _ -> erlang:halt(1, [{flush, false}])
+            end
+    end.
+
+%% Do what one input line asks for and return the result line.
+handle_request(Line) ->
+    Chars = unicode:characters_to_list(Line),
+    case erl_scan:string(Chars) of
+        {ok, Tokens, _} ->
+            case erl_parse:parse_term(Tokens) of
+                {ok, {read_specs, BeamFiles}} ->
+                    case handle_read_specs(BeamFiles) of
+                        ok -> "beamtalk-specs-result-ok\n";
+                        error -> "beamtalk-specs-result-error\n"
+                    end;
+                {ok, {OutDir, CoreFiles}} ->
+                    handle_compile(OutDir, CoreFiles, []);
+                {ok, {OutDir, CoreFiles, ExtraOpts}} ->
+                    handle_compile(OutDir, CoreFiles, ExtraOpts);
+                {error, _} ->
+                    invalid_input()
+            end;
+        {error, _, _} ->
+            invalid_input()
+    end.
+
+invalid_input() ->
+    io:put_chars(standard_error, "Error: Invalid input format\n"),
+    "beamtalk-compile-result-error\n".
+
+%% Handle {OutDir, CoreFiles[, ExtraOpts]}: compile, report one line per module
+%% and return the result line.
 handle_compile(OutDir, CoreFiles, ExtraOpts) ->
     case compile_modules(OutDir, CoreFiles, ExtraOpts) of
         {ok, ModuleNames} ->
@@ -104,9 +142,9 @@ handle_compile(OutDir, CoreFiles, ExtraOpts) ->
                 end,
                 ModuleNames
             ),
-            io:put_chars("beamtalk-compile-result-ok\n");
+            "beamtalk-compile-result-ok\n";
         error ->
-            io:put_chars("beamtalk-compile-result-error\n")
+            "beamtalk-compile-result-error\n"
     end.
 
 %% The `compile' options a caller may add to the fixed set (BT-5993). A closed
@@ -120,7 +158,7 @@ allowed_extra_opts() -> [no_ssa_opt].
 %% where <erlang_term> is a printable Erlang term of the spec list, followed
 %% by an export-only entry for each exported function without a spec
 %% (`beamtalk_spec_reader:add_export_only_entries/2', BT-4574).
-%% Ends with "beamtalk-specs-result-ok" or "beamtalk-specs-result-error".
+-spec handle_read_specs([file:filename()]) -> ok | error.
 handle_read_specs(BeamFiles) ->
     try
         %% `read_specs_batch/1' preserves input order, so each result pairs
@@ -147,7 +185,7 @@ handle_read_specs(BeamFiles) ->
             end,
             Results
         ),
-        io:put_chars("beamtalk-specs-result-ok\n")
+        ok
     catch
         Class:Reason:Stack ->
             io:put_chars(
@@ -157,7 +195,7 @@ handle_read_specs(BeamFiles) ->
                     [Class, Reason, Stack]
                 )
             ),
-            io:put_chars("beamtalk-specs-result-error\n")
+            error
     end.
 
 -ifdef(TEST).
