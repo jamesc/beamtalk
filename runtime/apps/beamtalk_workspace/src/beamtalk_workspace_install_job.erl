@@ -450,12 +450,13 @@ new_job(Subject, Fun) ->
 
 -doc """
 Start the unlinked wrapper that runs `Job` and recovers it if it dies. Its exit
-means the edit is over, recovery included. The caller of `new_job/2` (or the
-process queueing it) starts it; the reply goes to the job's caller.
+with reason `normal` means the edit is over, recovery included, and answered. The
+caller of `new_job/2` (or the process queueing it) starts it, and gets a monitor on
+it that sees every exit; the reply goes to the job's caller.
 """.
--spec start_wrapper(job()) -> pid().
+-spec start_wrapper(job()) -> {pid(), reference()}.
 start_wrapper(Job) ->
-    proc_lib:spawn(?MODULE, wrapper_main, [Job]).
+    proc_lib:spawn_opt(?MODULE, wrapper_main, [Job], [monitor]).
 
 -doc """
 The answer to an edit that never ran because the node is at its process limit
