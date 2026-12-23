@@ -593,12 +593,14 @@ raise_subclass_responsibility(Receiver, DeclaringClass, ClassSide, Selector) ->
         "`~ts` is abstract in ~ts: ~ts must define it",
         [Selector, Declared, Class]
     ),
-    raise(
-        with_hint(
-            Error1,
-            <<"Define the method in the receiver's class, or mark that class `abstract`">>
-        )
-    ).
+    %% Marking the receiver's class abstract is no remedy when it is the class
+    %% that declares the method.
+    Hint =
+        case atom_to_list(Class) =:= lists:flatten(Declared) of
+            true -> <<"Define the method in the receiver's class">>;
+            false -> <<"Define the method in the receiver's class, or mark that class `abstract`">>
+        end,
+    raise(with_hint(Error1, Hint)).
 
 -doc """
 Raise the one `type_error` for a wrong-typed stdlib argument (ADR 0160
