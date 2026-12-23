@@ -15,8 +15,11 @@ someone else edited after the set did is left alone, with the reason. The entrie
 that were undone are retired, so the edits left pending are the others.
 
 The whole set is one edit of the single writer (ADR 0157), so no other edit comes
-in between. Each class is worked out as a whole and loaded once (once more for each
-rename in the set that touched it); when that fails it is left as it was. A set with a saved entry is refused before anything is undone.
+in between. Each class is worked out as a whole and loaded once, or, when renames in
+the set touched it, once for each piece between them. A piece that fails is left as
+it was; the pieces undone before it stay undone. A set with a saved entry is refused
+before anything is undone.
+
 A flush is not an edit and can run meanwhile, so what is saved is looked up again
 for each class, and one that was saved by then is left alone.
 """.
