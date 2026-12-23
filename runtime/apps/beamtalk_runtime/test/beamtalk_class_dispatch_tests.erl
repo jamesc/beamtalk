@@ -13,21 +13,19 @@ Coverage target: ≥ 85% of beamtalk_class_dispatch.erl.
 Test groups:
 
    1. Pure unit tests — class_method_fun_name/1, is_test_execution_selector/1
-   2. handle_class_method_call/5 — found, not_found, test_spawn
+   2. run_class_method/3 — found, not found
    4. unwrap_class_call/1 — ok and error paths
    5. undef classification — module_not_loaded vs method_not_found
    6. class_send/3 — undefined class, unknown selector, new/spawn
-   7. self_class_name/0 — via dictionary/unregistered processes
    8. find_class_method_in_ancestors — chain traversal, depth limits
   10. undef classification extended — local vs inherited hint variants
-  11. invoke_class_method error paths — internal undef, raises, multi-arg dispatch
+  11. class method outcomes — internal undef, raises, multi-arg dispatch
   12. class_send instantiation variants — new:, spawnWith:
-  13. handle_self_instantiation — error paths (new:, spawnWith:)
   14. class_send_with_recovery — noproc crash recovery
   15. metaclass_object_send — no such class
   16. try_class_chain_fallthrough — Class chain dispatch
   18. class_self_send/3 — self-send
-  19. Class-chain sends skip the class process (BT-4073)
+  19. Class sends make no call to the class process (BT-4073, BT-6714)
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -197,15 +195,11 @@ assert_nearest_wins(Size, BaseForm, KidForm, SentForm) ->
             ?assertEqual(base, Send(BasePid, Over)),
             ?assertEqual(base, Send(KidPid, Own)),
             ?assertEqual(kid, Send(KidPid, Over)),
-            Call = fun(Pid, Text) ->
-                gen_server:call(
-                    Pid,
-                    {class_method_call, selector_as(SentForm, Text), [],
-                        beamtalk_class_dispatch:local_session_context()}
-                )
+            Run = fun(Text) ->
+                beamtalk_class_dispatch:run_class_method(selector_as(SentForm, Text), [], KidName)
             end,
-            ?assertEqual({ok, base}, Call(KidPid, Own)),
-            ?assertEqual({ok, kid}, Call(KidPid, Over)),
+            ?assertEqual({ok, base}, Run(Own)),
+            ?assertEqual({ok, kid}, Run(Over)),
             ?assert(
                 beamtalk_class_dispatch:class_understands_class_selector(
                     KidName, selector_as(SentForm, Over)
@@ -324,78 +318,56 @@ is_test_execution_selector_test_() ->
     ].
 
 %%% ============================================================================
-%%% 2. handle_class_method_call/5 — direct tests
+%%% 2. run_class_method/3 — direct tests
 %%% ============================================================================
 
-handle_class_method_call_test_() ->
+%% The reply of the class method `Selector` of a class with the compiled `ClassMethods`.
+run_in_class(ClassName, Module, ClassMethods, Selector, Args) ->
+    {ok, Pid} = beamtalk_object_class:start_link(ClassName, #{
+        superclass => none,
+        module => Module,
+        class_methods => ClassMethods
+    }),
+    beamtalk_test_class:with_class(Pid, fun() ->
+        beamtalk_class_dispatch:run_class_method(Selector, Args, ClassName)
+    end).
+
+run_class_method_test_() ->
     {foreach, fun setup_minimal/0, fun teardown_pids/1, [
-        {"selector not in local methods and not in chain returns not_found",
-            fun test_hcmc_not_found/0},
-        {"selector in local methods, successful return", fun test_hcmc_success/0},
-        {"runAll selector with TestCase class returns test_spawn", fun test_hcmc_test_spawn/0},
-        {"run: selector with TestCase class returns test_spawn", fun test_hcmc_test_spawn_run/0},
-        {"keyword selector with one argument dispatches correctly", fun test_hcmc_keyword_arg/0}
+        {"a class that does not exist has no method", fun test_run_no_class/0},
+        {"a method of the class answers its result", fun test_run_success/0},
+        {"keyword selector with one argument dispatches correctly", fun test_run_keyword_arg/0}
     ]}.
 
-%% Selector absent from both local map and class chain → {error, not_found}.
-%% Class not in hierarchy table so chain immediately returns not_found.
-test_hcmc_not_found() ->
-    Result = beamtalk_class_dispatch:handle_class_method_call(
-        nonExistentSelector,
-        [],
-        'HcmcTestClass',
-        some_module,
-        #{}
-    ),
-    ?assertEqual({error, not_found}, Result).
+test_run_no_class() ->
+    ?assertEqual(
+        no_method,
+        beamtalk_class_dispatch:run_class_method(nonExistentSelector, [], 'HcmcTestClass')
+    ).
 
-%% Selector in local class_methods, module has the function → {reply, {ok, V}}.
-test_hcmc_success() ->
-    LocalMethods = #{testSuccess => <<>>},
-    Result = beamtalk_class_dispatch:handle_class_method_call(
-        testSuccess,
-        [],
-        'HcmcSuccessClass',
-        beamtalk_class_dispatch_test_helper,
-        LocalMethods
-    ),
-    ?assertMatch({reply, {ok, test_success_result}}, Result).
+test_run_success() ->
+    ?assertEqual(
+        {ok, test_success_result},
+        run_in_class(
+            'HcmcSuccessClass',
+            beamtalk_class_dispatch_test_helper,
+            #{testSuccess => <<>>},
+            testSuccess,
+            []
+        )
+    ).
 
-%% runAll selector with ClassName='TestCase' → test_spawn (no erlang:apply call).
-test_hcmc_test_spawn() ->
-    LocalMethods = #{runAll => <<>>},
-    Result = beamtalk_class_dispatch:handle_class_method_call(
-        runAll,
-        [],
-        'TestCase',
-        some_module,
-        LocalMethods
-    ),
-    ?assertEqual(test_spawn, Result).
-
-%% run: selector with ClassName='TestCase' → test_spawn.
-test_hcmc_test_spawn_run() ->
-    LocalMethods = #{'run:' => <<>>},
-    Result = beamtalk_class_dispatch:handle_class_method_call(
-        'run:',
-        [some_test],
-        'TestCase',
-        some_module,
-        LocalMethods
-    ),
-    ?assertEqual(test_spawn, Result).
-
-%% One-argument keyword selector dispatched with correct arity.
-test_hcmc_keyword_arg() ->
-    LocalMethods = #{'testWith:' => <<>>},
-    Result = beamtalk_class_dispatch:handle_class_method_call(
-        'testWith:',
-        [hello],
-        'HcmcKeywordClass',
-        beamtalk_class_dispatch_test_helper,
-        LocalMethods
-    ),
-    ?assertMatch({reply, {ok, {with_arg, hello}}}, Result).
+test_run_keyword_arg() ->
+    ?assertEqual(
+        {ok, {with_arg, hello}},
+        run_in_class(
+            'HcmcKeywordClass',
+            beamtalk_class_dispatch_test_helper,
+            #{'testWith:' => <<>>},
+            'testWith:',
+            [hello]
+        )
+    ).
 
 %%% ============================================================================
 %%% 4. unwrap_class_call/1
@@ -428,17 +400,14 @@ dispatch_undef_test_() ->
         {"method not found returns does_not_understand error", fun test_method_not_found/0}
     ]}.
 
-%% When the class module is not loaded, `{class_method_call, …}` returns
+%% When the class module is not loaded, the method answers
 %% a structured `class_not_found` error instead of a raw Erlang `undef`.
 test_module_not_loaded() ->
     ClassName = 'BT999ModuleNotLoadedTest',
     %% bt999_not_loaded_module_bt999 is deliberately never loaded.
     {ok, Pid} = start_test_class(ClassName, bt999_not_loaded_module_bt999),
     beamtalk_test_class:with_class(Pid, fun() ->
-        Result = gen_server:call(
-            Pid,
-            {class_method_call, ?TEST_SELECTOR, [], beamtalk_class_dispatch:local_session_context()}
-        ),
+        Result = beamtalk_class_dispatch:run_class_method(?TEST_SELECTOR, [], ClassName),
         ?assertMatch({error, #beamtalk_error{kind = class_not_found}}, Result),
         %% The hint must name the receiver class.
         {error, #beamtalk_error{hint = Hint}} = Result,
@@ -446,17 +415,14 @@ test_module_not_loaded() ->
     end).
 
 %% When the module IS loaded but the class method function is absent,
-%% `{class_method_call, …}` returns `does_not_understand` instead of raw undef.
+%% the method answers `does_not_understand` instead of raw undef.
 test_method_not_found() ->
     ClassName = 'BT999MethodNotFoundTest',
     %% `erlang` is always loaded; `erlang:class_bt999_dispatch_test_method/2`
     %% does not exist, so erlang:apply raises undef at the dispatch call site.
     {ok, Pid} = start_test_class(ClassName, erlang),
     beamtalk_test_class:with_class(Pid, fun() ->
-        Result = gen_server:call(
-            Pid,
-            {class_method_call, ?TEST_SELECTOR, [], beamtalk_class_dispatch:local_session_context()}
-        ),
+        Result = beamtalk_class_dispatch:run_class_method(?TEST_SELECTOR, [], ClassName),
         ?assertMatch({error, #beamtalk_error{kind = does_not_understand}}, Result),
         %% The hint must name the selector.
         {error, #beamtalk_error{hint = Hint}} = Result,
@@ -477,14 +443,8 @@ class_send_test_() ->
         {"class_send successful user-defined class method", fun test_class_send_user_method/0},
         {"class_send re-raises a connected Program exit: as a throw",
             fun test_class_send_script_exit_propagates/0},
-        {"class_send leaves the class group leader alone without an entry sink",
-            fun test_class_send_keeps_group_leader_by_default/0},
-        {"class_send adopts the caller's entry group leader for the call",
-            fun test_class_send_adopts_entry_group_leader/0},
-        {"class_send restores the class group leader after the call",
-            fun test_class_send_restores_group_leader/0},
-        {"class_send ignores a dead entry group leader",
-            fun test_class_send_ignores_dead_entry_group_leader/0}
+        {"a class method runs under its caller's group leader",
+            fun test_class_send_keeps_callers_group_leader/0}
     ]}.
 
 %% class_send(undefined, ...) raises class_not_found immediately.
@@ -595,33 +555,35 @@ test_class_send_script_exit_propagates() ->
     end).
 
 %%% ----------------------------------------------------------------------------
-%%% Entry group-leader propagation across the class gen_server hop.
+%%% The entry group leader.
 %%%
-%%% A class gen_server is long-lived, so it keeps the group leader it inherited
-%%% at spawn and a class method's `Console` output misses the calling session's
-%%% IO capture entirely — which is how `beamtalk run … --connect` used to drop
-%%% the entry's output. `beamtalk_repl_eval:do_dispatch/5` publishes its capture
-%%% process as `beamtalk_entry_group_leader`; these tests pin the contract that
-%%% key relies on, from the caller's side.
+%%% A class method runs under its caller's group leader. A constructor owner keeps the one
+%%% it was started with, and adopts the caller's `beamtalk_entry_group_leader` for a call
+%%% (`beamtalk_class_session_tests`, `beamtalk_constructor_owner_tests`).
 %%% ----------------------------------------------------------------------------
 
-%% Start a class whose only method reports the group leader it ran under.
-start_group_leader_probe_class(ClassName) ->
-    beamtalk_object_class:start_link(ClassName, #{
+%% White-box: plants the `beamtalk_entry_group_leader` process-dictionary key, to show that a send to a class method leaves the caller's group leader alone.
+test_class_send_keeps_callers_group_leader() ->
+    Sink = spawn_sink(),
+    {ok, Pid} = beamtalk_object_class:start_link('BT2963CallerGlTest', #{
         superclass => none,
         module => beamtalk_class_dispatch_test_helper,
         class_methods => #{testGroupLeader => <<>>}
-    }).
-
-%% Run `Body(ClassPid)` against a freshly started probe class, always stopping it.
-with_group_leader_probe_class(ClassName, Body) ->
-    {ok, Pid} = start_group_leader_probe_class(ClassName),
+    }),
     beamtalk_test_class:with_class(Pid, fun() ->
-        Body(Pid)
+        put(beamtalk_entry_group_leader, Sink),
+        try
+            ?assertEqual(
+                {group_leader(), Sink},
+                beamtalk_class_dispatch:class_send(Pid, testGroupLeader, [])
+            )
+        after
+            erase(beamtalk_entry_group_leader),
+            Sink ! stop
+        end
     end).
 
-%% A live process to stand in for the IO-capture sink. Idles until told to stop
-%% so it stays a valid group-leader target for the whole test.
+%% A live process to stand in for the IO-capture sink. Idles until told to stop.
 spawn_sink() ->
     spawn(fun Loop() ->
         receive
@@ -629,151 +591,6 @@ spawn_sink() ->
             _ -> Loop()
         end
     end).
-
-%% No `beamtalk_entry_group_leader` seeded (every path except the `run-entry`
-%% op): the class gen_server keeps its own group leader, so nothing about where
-%% existing callers' output goes changes.
-%% White-box: clears the `beamtalk_entry_group_leader` process-dictionary key `class_send` adopts, to test the default.
-test_class_send_keeps_group_leader_by_default() ->
-    erase(beamtalk_entry_group_leader),
-    with_group_leader_probe_class('BT2963DefaultGlTest', fun(Pid) ->
-        {group_leader, ClassGl} = erlang:process_info(Pid, group_leader),
-        ?assertEqual(
-            {ClassGl, undefined},
-            beamtalk_class_dispatch:class_send(Pid, testGroupLeader, [])
-        )
-    end).
-
-%% With the key seeded, the method body runs under the caller's sink — the whole
-%% point, since `Console` resolves `standard_io` to the group leader — and still
-%% sees the key, so a nested class-method call re-propagates it.
-%% White-box: plants the `beamtalk_entry_group_leader` process-dictionary key `class_send` adopts; no public setter.
-test_class_send_adopts_entry_group_leader() ->
-    Sink = spawn_sink(),
-    try
-        put(beamtalk_entry_group_leader, Sink),
-        with_group_leader_probe_class('BT2963AdoptGlTest', fun(Pid) ->
-            ?assertEqual(
-                {Sink, Sink},
-                beamtalk_class_dispatch:class_send(Pid, testGroupLeader, [])
-            )
-        end)
-    after
-        erase(beamtalk_entry_group_leader),
-        Sink ! stop
-    end.
-
-%% The adoption lasts exactly one call: afterwards the class gen_server is back
-%% on its original group leader, so a later call from a *different* session (or
-%% after the sink dies) is unaffected.
-%% White-box: plants the `beamtalk_entry_group_leader` process-dictionary key `class_send` adopts and restores; no public setter.
-test_class_send_restores_group_leader() ->
-    Sink = spawn_sink(),
-    try
-        with_group_leader_probe_class('BT2963RestoreGlTest', fun(Pid) ->
-            {group_leader, Before} = erlang:process_info(Pid, group_leader),
-            put(beamtalk_entry_group_leader, Sink),
-            ?assertEqual(
-                {Sink, Sink},
-                beamtalk_class_dispatch:class_send(Pid, testGroupLeader, [])
-            ),
-            erase(beamtalk_entry_group_leader),
-            ?assertEqual({group_leader, Before}, erlang:process_info(Pid, group_leader)),
-            ?assertEqual(
-                {Before, undefined},
-                beamtalk_class_dispatch:class_send(Pid, testGroupLeader, [])
-            )
-        end)
-    after
-        erase(beamtalk_entry_group_leader),
-        Sink ! stop
-    end.
-
-%% A sink that died before the call (client disconnected mid-dispatch) must not
-%% take the class gen_server down with it: `group_leader/2` raises badarg on a
-%% dead pid, so the swap is skipped and the method runs under the original.
-%% White-box: plants a dead `beamtalk_entry_group_leader` process-dictionary entry to pin that `class_send` ignores it.
-test_class_send_ignores_dead_entry_group_leader() ->
-    Dead = spawn_sink(),
-    Ref = monitor(process, Dead),
-    Dead ! stop,
-    ?awaitMessage({'DOWN', Ref, process, Dead, _}),
-    try
-        put(beamtalk_entry_group_leader, Dead),
-        with_group_leader_probe_class('BT2963DeadGlTest', fun(Pid) ->
-            {group_leader, ClassGl} = erlang:process_info(Pid, group_leader),
-            ?assertEqual(
-                {ClassGl, Dead},
-                beamtalk_class_dispatch:class_send(Pid, testGroupLeader, [])
-            )
-        end)
-    after
-        erase(beamtalk_entry_group_leader)
-    end.
-
-%%% ============================================================================
-%%% 7. self_class_name — the class named in self-instantiation errors
-%%%
-%%% The self-instantiation error path (class_send(self(), spawn, []) when the
-%%% class row has no usable class metadata) names the class from the pid
-%%% reverse index (`beamtalk_object_class_read:own_class_name/0`), or `unknown`. A registered process
-%%% name is NOT consulted (class_name_from_pid/1 used to parse it; BT-4892).
-%%% ============================================================================
-
-self_class_name_test_() ->
-    {foreach, fun setup_minimal/0, fun teardown_pids/1, [
-        {"reverse-index class name is used", fun test_class_name_from_index/0},
-        {"unregistered process yields unknown class name",
-            fun test_class_name_from_unregistered_pid/0},
-        {"registered name is not parsed for the class name",
-            fun test_class_name_ignores_registered_name/0}
-    ]}.
-
-%% A class name in the pid reverse index, but no row (so no module): the
-%% self-instantiation fallback error names that class.
-test_class_name_from_index() ->
-    ClassName = 'BT4892DictNameTestClass',
-    beamtalk_test_class_row:as_class_process(ClassName),
-    try
-        ?assertBtError(
-            instantiation_error, ClassName, beamtalk_class_dispatch:class_send(self(), spawn, [])
-        )
-    after
-        beamtalk_test_class_row:forget_class_process(ClassName)
-    end.
-
-%% An anonymous (unregistered) process with no reverse-index entry:
-%% the class name is `unknown`.
-test_class_name_from_unregistered_pid() ->
-    Parent = self(),
-    spawn(fun() ->
-        try
-            beamtalk_class_dispatch:class_send(self(), spawn, [])
-        catch
-            %% BT-4900: kept hand-written - raises inside a spawned process and reports the error by message
-            error:#{error := Error} ->
-                Parent ! {error_received, Error}
-        end
-    end),
-    receive
-        {error_received, #beamtalk_error{kind = instantiation_error, class = unknown}} ->
-            ok
-    after 5000 ->
-        ?assert(false)
-    end.
-
-%% A process registered as beamtalk_class_<Name> but with no reverse-index
-%% entry is `unknown`: the registered name is no longer parsed.
-test_class_name_ignores_registered_name() ->
-    RegName = beamtalk_class_BT4892RegisteredOnly,
-    register(RegName, self()),
-    try
-        ?assertBtError(
-            instantiation_error, unknown, beamtalk_class_dispatch:class_send(self(), spawn, [])
-        )
-    after
-        unregister(RegName)
-    end.
 
 %%% ============================================================================
 %%% 8. find_class_method_in_ancestors — chain traversal
@@ -788,7 +605,7 @@ class_method_chain_traversal_test_() ->
             fun test_chain_none_termination/0}
     ]}.
 
-%% Register a parent and child class; child's handle_class_method_call
+%% Register a parent and child class; a method of the child
 %% walks to parent and finds the method there.
 test_chain_finds_parent_method() ->
     ParentName = 'BT1085Parent',
@@ -808,16 +625,13 @@ test_chain_finds_parent_method() ->
     {ok, ParentPid} = beamtalk_object_class:start_link(ParentName, ParentInfo),
     {ok, ChildPid} = beamtalk_object_class:start_link(ChildName, ChildInfo),
     beamtalk_test_class:with_class([ChildPid, ParentPid], fun() ->
-        %% handle_class_method_call on child for testSuccess — not in child,
+        %% testSuccess sent to the child — not in child,
         %% walks to parent and invokes beamtalk_class_dispatch_test_helper:class_testSuccess/1.
-        Result = gen_server:call(
-            ChildPid,
-            {class_method_call, testSuccess, [], beamtalk_class_dispatch:local_session_context()}
-        ),
+        Result = beamtalk_class_dispatch:run_class_method(testSuccess, [], ChildName),
         ?assertMatch({ok, test_success_result}, Result)
     end).
 
-%% Selector not found in any ancestor → {error, not_found}.
+%% Selector not found in any ancestor → no_method.
 test_chain_not_found_anywhere() ->
     ClassName = 'BT1085ChainNotFound',
     ClassInfo = #{
@@ -827,12 +641,8 @@ test_chain_not_found_anywhere() ->
     },
     {ok, Pid} = beamtalk_object_class:start_link(ClassName, ClassInfo),
     beamtalk_test_class:with_class(Pid, fun() ->
-        Result = gen_server:call(
-            Pid,
-            {class_method_call, completelyAbsentSelector, [],
-                beamtalk_class_dispatch:local_session_context()}
-        ),
-        ?assertEqual({error, not_found}, Result)
+        Result = beamtalk_class_dispatch:run_class_method(completelyAbsentSelector, [], ClassName),
+        ?assertEqual(no_method, Result)
     end).
 
 %% The ?MAX_HIERARCHY_DEPTH guard terminates runaway chain walks gracefully.
@@ -873,10 +683,10 @@ test_chain_depth_limit() ->
     try
         %% Walk from BT1085Depth0; depth guard fires at depth 21 before
         %% touching the phantom BT1085Depth22.
-        Result = beamtalk_class_dispatch:handle_class_method_call(
-            chainDepthTestSelector, [], hd(Names), bt1085_depth_test_nonexistent, #{}
+        Result = beamtalk_class_dispatch:run_class_method(
+            chainDepthTestSelector, [], hd(Names)
         ),
-        ?assertEqual({error, not_found}, Result)
+        ?assertEqual(no_method, Result)
     after
         lists:foreach(
             fun(P) ->
@@ -891,13 +701,11 @@ test_chain_depth_limit() ->
 test_chain_none_termination() ->
     ClassName = 'BT1085NoChain',
     %% Class not in ETS so superclass_from_ets returns none on first call.
-    Result = beamtalk_class_dispatch:handle_class_method_call(
-        anySelector, [], ClassName, some_module, #{}
-    ),
-    ?assertEqual({error, not_found}, Result).
+    Result = beamtalk_class_dispatch:run_class_method(anySelector, [], ClassName),
+    ?assertEqual(no_method, Result).
 
 %%% ============================================================================
-%%% 10. undef classification — indirect tests via handle_class_method_call
+%%% 10. undef classification — indirect tests via run_class_method
 %%% ============================================================================
 
 undef_classification_extended_test_() ->
@@ -916,11 +724,11 @@ undef_classification_extended_test_() ->
 test_undef_local_module_not_loaded() ->
     ClassName = 'BT1963LocalUndefClass',
     LocalMethods = #{myMethod => <<>>},
-    Result = beamtalk_class_dispatch:handle_class_method_call(
-        myMethod, [], ClassName, bt1963_nonexistent_local_module, LocalMethods
+    Result = run_in_class(
+        ClassName, bt1963_nonexistent_local_module, LocalMethods, myMethod, []
     ),
-    ?assertMatch({reply, {error, #beamtalk_error{kind = class_not_found}}}, Result),
-    {reply, {error, #beamtalk_error{hint = Hint}}} = Result,
+    ?assertMatch({error, #beamtalk_error{kind = class_not_found}}, Result),
+    {error, #beamtalk_error{hint = Hint}} = Result,
     %% Hint should mention the class name but NOT "inherits" (local method).
     ?assert(binary:match(element(2, Hint), atom_to_binary(ClassName, utf8)) =/= nomatch),
     ?assertEqual(nomatch, binary:match(element(2, Hint), <<"inherits">>)).
@@ -930,11 +738,11 @@ test_undef_local_method_not_found() ->
     ClassName = 'BT1963LocalDNUClass',
     %% `erlang` is always loaded but has no class_absentLocalMethod/1.
     LocalMethods = #{absentLocalMethod => <<>>},
-    Result = beamtalk_class_dispatch:handle_class_method_call(
-        absentLocalMethod, [], ClassName, erlang, LocalMethods
+    Result = run_in_class(
+        ClassName, erlang, LocalMethods, absentLocalMethod, []
     ),
-    ?assertMatch({reply, {error, #beamtalk_error{kind = does_not_understand}}}, Result),
-    {reply, {error, #beamtalk_error{hint = Hint}}} = Result,
+    ?assertMatch({error, #beamtalk_error{kind = does_not_understand}}, Result),
+    {error, #beamtalk_error{hint = Hint}} = Result,
     %% Hint should name the selector and NOT mention "inherited".
     ?assert(binary:match(element(2, Hint), <<"absentLocalMethod">>) =/= nomatch),
     ?assertEqual(nomatch, binary:match(element(2, Hint), <<"inherited">>)).
@@ -956,11 +764,7 @@ test_undef_inherited_module_not_loaded() ->
     {ok, ParentPid} = beamtalk_object_class:start_link(ParentName, ParentInfo),
     {ok, ChildPid} = beamtalk_object_class:start_link(ChildName, ChildInfo),
     beamtalk_test_class:with_class([ChildPid, ParentPid], fun() ->
-        Result = gen_server:call(
-            ChildPid,
-            {class_method_call, inheritedSelector, [],
-                beamtalk_class_dispatch:local_session_context()}
-        ),
+        Result = beamtalk_class_dispatch:run_class_method(inheritedSelector, [], ChildName),
         ?assertMatch({error, #beamtalk_error{kind = class_not_found}}, Result),
         {error, #beamtalk_error{hint = Hint}} = Result,
         ?assert(binary:match(element(2, Hint), <<"inherits">>) =/= nomatch)
@@ -984,21 +788,17 @@ test_undef_inherited_method_not_found() ->
     {ok, ParentPid} = beamtalk_object_class:start_link(ParentName, ParentInfo),
     {ok, ChildPid} = beamtalk_object_class:start_link(ChildName, ChildInfo),
     beamtalk_test_class:with_class([ChildPid, ParentPid], fun() ->
-        Result = gen_server:call(
-            ChildPid,
-            {class_method_call, inheritedAbsentSel, [],
-                beamtalk_class_dispatch:local_session_context()}
-        ),
+        Result = beamtalk_class_dispatch:run_class_method(inheritedAbsentSel, [], ChildName),
         ?assertMatch({error, #beamtalk_error{kind = does_not_understand}}, Result),
         {error, #beamtalk_error{hint = Hint}} = Result,
         ?assert(binary:match(element(2, Hint), <<"inherited">>) =/= nomatch)
     end).
 
 %%% ============================================================================
-%%% 11. invoke_class_method error paths
+%%% 11. class method outcomes
 %%% ============================================================================
 
-invoke_class_method_errors_test_() ->
+class_method_outcomes_test_() ->
     {foreach, fun setup_minimal/0, fun teardown_pids/1, [
         {"internal undef in method body returns {error, undef}", fun test_invoke_internal_undef/0},
         {"method that raises error returns {error, Reason}", fun test_invoke_raises_error/0},
@@ -1011,29 +811,25 @@ invoke_class_method_errors_test_() ->
 %% class method that calls a non-existent function internally → {error, undef}.
 test_invoke_internal_undef() ->
     LocalMethods = #{testInternalUndef => <<>>},
-    Result = beamtalk_class_dispatch:handle_class_method_call(
-        testInternalUndef,
-        [],
+    Result = run_in_class(
         'BT1963InternalUndefClass',
         beamtalk_class_dispatch_test_helper,
-        LocalMethods
+        LocalMethods,
+        testInternalUndef,
+        []
     ),
-    ?assertMatch({reply, {error, undef}}, Result).
+    ?assertMatch({error, undef}, Result).
 
 %% class method that raises error(test_deliberate_error) → {error, test_deliberate_error}.
 test_invoke_raises_error() ->
     LocalMethods = #{testRaise => <<>>},
-    Result = beamtalk_class_dispatch:handle_class_method_call(
-        testRaise,
-        [],
-        'BT1963RaiseClass',
-        beamtalk_class_dispatch_test_helper,
-        LocalMethods
+    Result = run_in_class(
+        'BT1963RaiseClass', beamtalk_class_dispatch_test_helper, LocalMethods, testRaise, []
     ),
-    %% BT-4829: the reply carries the wrapped exception with the class
-    %% process's own stacktrace, not the bare reason.
-    ?assertMatch({reply, {error, #{raw_stacktrace := [_ | _]}}}, Result),
-    {reply, {error, Err}} = Result,
+    %% BT-4829: the reply carries the wrapped exception with the
+    %% method's own stacktrace, not the bare reason.
+    ?assertMatch({error, #{raw_stacktrace := [_ | _]}}, Result),
+    {error, Err} = Result,
     ?assertEqual(
         test_deliberate_error, maps:get(reason, (maps:get(error, Err))#beamtalk_error.details)
     ).
@@ -1041,41 +837,41 @@ test_invoke_raises_error() ->
 %% A class method raising the connected `Program exit:` signal
 %% (`throw({beamtalk_script_exit, 7})`) is passed through the apply catch as
 %% `{error, {beamtalk_script_exit, 7}}` — no "method failed" log, ready for
-%% class_send_dispatch/3 to re-raise as a throw.
+%% class_reply/1 to re-raise as a throw.
 test_invoke_script_exit_passthrough() ->
     LocalMethods = #{testScriptExit => <<>>},
-    Result = beamtalk_class_dispatch:handle_class_method_call(
-        testScriptExit,
-        [],
+    Result = run_in_class(
         'BT2691ScriptExitClass',
         beamtalk_class_dispatch_test_helper,
-        LocalMethods
+        LocalMethods,
+        testScriptExit,
+        []
     ),
-    ?assertMatch({reply, {error, {beamtalk_script_exit, 7}}}, Result).
+    ?assertMatch({error, {beamtalk_script_exit, 7}}, Result).
 
 %% Two-argument keyword selector dispatches correctly.
 test_invoke_two_arg_keyword() ->
     LocalMethods = #{'testTwoArgs:and:' => <<>>},
-    Result = beamtalk_class_dispatch:handle_class_method_call(
-        'testTwoArgs:and:',
-        [alpha, beta],
+    Result = run_in_class(
         'BT1963TwoArgClass',
         beamtalk_class_dispatch_test_helper,
-        LocalMethods
+        LocalMethods,
+        'testTwoArgs:and:',
+        [alpha, beta]
     ),
-    ?assertMatch({reply, {ok, {two_args, alpha, beta}}}, Result).
+    ?assertMatch({ok, {two_args, alpha, beta}}, Result).
 
 %% ADR 0110: a foreign `^` (NLR throw) relaying out of a class method replies
 %% `{error, Nlr}` so the caller re-throws it.
 test_invoke_nlr_relay_replies_nlr() ->
-    Result = beamtalk_class_dispatch:handle_class_method_call(
-        testNlrThrow,
-        [],
+    Result = run_in_class(
         'BT3707NlrClass',
         beamtalk_class_dispatch_test_helper,
-        #{testNlrThrow => <<>>}
+        #{testNlrThrow => <<>>},
+        testNlrThrow,
+        []
     ),
-    ?assertEqual({reply, {error, {'$bt_nlr', bt3036_token, nlr_value, nlr_state}}}, Result).
+    ?assertEqual({error, {'$bt_nlr', bt3036_token, nlr_value, nlr_state}}, Result).
 
 %%% ============================================================================
 %%% 12. class_send instantiation variants
@@ -1126,30 +922,6 @@ test_class_send_new_colon() ->
         Result = beamtalk_class_dispatch:class_send(Pid, 'new:', [#{}]),
         ?assert(is_map(Result))
     end).
-
-%%% ============================================================================
-%%% 13. handle_self_instantiation error paths
-%%% ============================================================================
-
-self_instantiation_error_test_() ->
-    {foreach, fun setup_minimal/0, fun teardown_pids/1, [
-        {"self-send new: without process dict raises instantiation_error",
-            fun test_self_instantiation_new_colon_error/0},
-        {"self-send spawnWith: without process dict raises instantiation_error",
-            fun test_self_instantiation_spawn_with_error/0}
-    ]}.
-
-%% class_send(self(), 'new:', [Map]) when process dict has no class metadata
-%% triggers handle_self_instantiation → handle_self_instantiation_error.
-test_self_instantiation_new_colon_error() ->
-    ?assertBtError(instantiation_error, beamtalk_class_dispatch:class_send(self(), 'new:', [#{}])).
-
-%% class_send(self(), 'spawnWith:', [Map]) when process dict has no class metadata
-%% triggers handle_self_instantiation → handle_self_instantiation_error.
-test_self_instantiation_spawn_with_error() ->
-    ?assertBtError(
-        instantiation_error, beamtalk_class_dispatch:class_send(self(), 'spawnWith:', [#{}])
-    ).
 
 %%% ============================================================================
 %%% 14. class_send_with_recovery — noproc crash recovery
@@ -1246,80 +1018,9 @@ test_class_send_unwrap_ok_tuple() ->
     },
     {ok, Pid} = beamtalk_object_class:start_link(ClassName, ClassInfo),
     beamtalk_test_class:with_class(Pid, fun() ->
-        %% class_send routes through class_send_dispatch → class_method_call
-        %% → {ok, test_success_result} → returned as-is.
         Result = beamtalk_class_dispatch:class_send(Pid, testSuccess, []),
         ?assertEqual(test_success_result, Result)
     end).
-
-%% BT-4679: the former class_send_self_instantiation_* tests. Directly invoking class_send
-%% with self() as the ClassPid triggers handle_self_instantiation, which reads the
-%% class's own row (ADR 0158); each row sets up (or leaves out) that identity and expects
-%% an instantiation_error. {Label, Selector, Args, Setup}, where Setup lists
-%% `{identity, Name}` (the pid reverse index names this process `Name`) and
-%% `{row, Name, Module, IsAbstract}` (a row for `Name`; `undefined` leaves a fact unset).
-class_send_self_instantiation_error_test_() ->
-    [
-        {Label, fun() -> class_send_self_instantiation_error_case(Selector, Args, Setup) end}
-     || {Label, Selector, Args, Setup} <- [
-            %% No identity, no row in an eunit worker: instantiation_error.
-            {"missing metadata, new", 'new', [], []},
-            {"missing metadata, new:", 'new:', [#{}], []},
-            {"missing metadata, spawn", spawn, [], []},
-            {"missing metadata, spawnWith:", 'spawnWith:', [#{}], []},
-            %% class name set but module and is_abstract unset: second clause.
-            {"missing module", 'new', [], [
-                {identity, 'BT1981SelfInstMissingModule'},
-                {row, 'BT1981SelfInstMissingModule', undefined, undefined}
-            ]},
-            %% class name and module set but is_abstract unset: third clause.
-            {"missing is_abstract", 'new', [], [
-                {identity, 'BT1981SelfInstNoAbstract'},
-                {row, 'BT1981SelfInstNoAbstract', some_fake_module, undefined}
-            ]},
-            %% is_abstract set to a non-boolean: catch-all final clause.
-            {"corrupt is_abstract", 'new', [], [
-                {identity, 'BT1981SelfInstCorrupt'},
-                {row, 'BT1981SelfInstCorrupt', some_fake_module, not_a_boolean}
-            ]},
-            %% No class name: handle_self_instantiation_error names the class `unknown`.
-            {"unregistered process, no metadata", 'new', [], []}
-        ]
-    ].
-
-class_send_self_instantiation_error_case(Selector, Args, Setup) ->
-    ok = apply_self_class_setup(Setup),
-    try
-        ?assertBtError(
-            instantiation_error, beamtalk_class_dispatch:class_send(self(), Selector, Args)
-        )
-    after
-        clear_self_class_setup(Setup)
-    end.
-
-%% Make this process a class process as far as a reader can tell (see the table above).
-apply_self_class_setup(Setup) ->
-    ok = beamtalk_class_metadata:new(),
-    lists:foreach(
-        fun
-            ({identity, Name}) ->
-                beamtalk_test_class_row:as_class_process(Name);
-            ({row, Name, Module, IsAbstract}) ->
-                beamtalk_test_class_row:insert(Name, Module, [], none, undefined),
-                %% `put_facts/2` takes any term: the corrupt case is a non-boolean.
-                beamtalk_test_class_row:put_facts(Name, #{is_abstract => IsAbstract})
-        end,
-        Setup
-    ).
-
-clear_self_class_setup(Setup) ->
-    lists:foreach(
-        fun
-            ({identity, Name}) -> beamtalk_test_class_row:forget_class_process(Name);
-            ({row, Name, _, _}) -> beamtalk_test_class_row:delete(Name)
-        end,
-        Setup
-    ).
 
 %% is_test_execution_selector branches — exhaustively cover each test selector.
 is_test_execution_selector_exhaustive_test() ->
@@ -1351,7 +1052,7 @@ class_send_dispatch_returns_real_error_test_() ->
 
 test_class_send_dispatch_real_error() ->
     %% beamtalk_class_dispatch_test_helper:class_testRaise/1 does error(test_deliberate_error),
-    %% which invoke_class_method catches and returns as {reply, {error, Err}}.
+    %% which invoke_class_method catches and returns as {error, Err}.
     %% class_send_dispatch then hits the Other-branch → unwrap_class_call → raises.
     ClassName = 'BT1981RealErrorTestClass',
     ClassInfo = #{
@@ -1448,55 +1149,6 @@ test_class_send_test_selector() ->
             beamtalk_class_dispatch:class_send(Pid, runAll, [])
         )
     end).
-
-%% handle_self_instantiation successful type-dispatch branches — fire the
-%% Type=new/Type=spawn cases with a bogus module so instantiation itself
-%% fails, but the dispatch branch executes first.
-class_send_self_instantiation_new_dispatch_test_() ->
-    {foreach, fun setup_runtime/0, fun teardown_runtime/1, [
-        {"handle_self_instantiation Type=new dispatch branch fires",
-            fun test_self_instantiation_new_branch/0},
-        {"handle_self_instantiation Type=spawn dispatch branch fires",
-            fun test_self_instantiation_spawn_branch/0}
-    ]}.
-
-test_self_instantiation_new_branch() ->
-    Setup = [
-        {identity, 'BT1981SelfInstNew'},
-        {row, 'BT1981SelfInstNew', bt1981_nonexistent_module, false}
-    ],
-    ok = apply_self_class_setup(Setup),
-    try
-        %% Dispatch hits Type=new branch → calls class_self_new which will
-        %% itself fail (module doesn't exist), but the branch is covered.
-        _ =
-            (try
-                beamtalk_class_dispatch:class_send(self(), 'new', [])
-            catch
-                _:_ -> ok
-            end),
-        ok
-    after
-        clear_self_class_setup(Setup)
-    end.
-
-test_self_instantiation_spawn_branch() ->
-    Setup = [
-        {identity, 'BT1981SelfInstSpawn'},
-        {row, 'BT1981SelfInstSpawn', bt1981_nonexistent_module, false}
-    ],
-    ok = apply_self_class_setup(Setup),
-    try
-        _ =
-            (try
-                beamtalk_class_dispatch:class_send(self(), spawn, [])
-            catch
-                _:_ -> ok
-            end),
-        ok
-    after
-        clear_self_class_setup(Setup)
-    end.
 
 %%% ============================================================================
 %%% ADR 0084: runtime class-side fun dispatch
@@ -1924,99 +1576,24 @@ class_self_direct_ok_test_() ->
     ]}.
 
 %%====================================================================
-%% BT-3820: not_found fallthrough must not message a stalled class process
+%% BT-3820: a class object is resolved without messaging its class
 %%====================================================================
 
-%% `class_send_dispatch/3` makes one `class_method_call`; on a miss it used to
-%% make two more 5s-timeout `gen_server:call`s (`class_name`, `module_name`) into
-%% the same class process before falling through to the `Class` chain. The fake
-%% class answers the miss and then stops serving its mailbox, so those calls
-%% would time out. With the ETS-backed lookups the send completes (here with the
-%% expected does_not_understand, `Class` not being registered in this test).
-class_send_not_found_fallthrough_does_not_message_stalled_class_test_() ->
-    %% Own fixture (differs from the shared per-test setup): kept as {setup, ...}.
-    {setup,
-        fun() ->
-            beamtalk_test_boot:registry(),
-            beamtalk_class_metadata:new(),
-            {ok, Pid} = test_stall_after_miss_class:start(),
-            beamtalk_class_registry:record_class_pid(Pid, 'StallAfterMissClass'),
-            beamtalk_test_class_row:insert(
-                'StallAfterMissClass', test_stall_after_miss_class, [], 'Object', false
-            ),
-            Pid
-        end,
-        fun(Pid) ->
-            exit(Pid, kill),
-            ok = beamtalk_class_registry:forget_class_pids(Pid, 'StallAfterMissClass'),
-            beamtalk_test_class_row:delete('StallAfterMissClass')
-        end,
-        fun(Pid) ->
-            [
-                {timeout, 20,
-                    ?_test(begin
-                        Result =
-                            try
-                                beamtalk_class_dispatch:class_send(
-                                    Pid, noSuchInheritedSelector, []
-                                ),
-                                returned
-                            catch
-                                Class:Reason -> {Class, Reason}
-                            end,
-                        %% An `error` (does_not_understand), not an `exit` timeout
-                        %% from a call into the stalled class.
-                        ?assertMatch({error, _}, Result),
-                        {error, Reason1} = Result,
-                        ?assertNotEqual(
-                            nomatch,
-                            string:find(
-                                lists:flatten(io_lib:format("~p", [Reason1])), "does_not_understand"
-                            )
-                        )
-                    end)},
-                {timeout, 20,
-                    ?_test(begin
-                        %% resolve_class_object/1 also answers without messaging the class.
-                        {ok, Pid2} = test_stall_after_miss_class:start(),
-                        beamtalk_class_registry:record_class_pid(Pid2, 'StallResolveClass'),
-                        beamtalk_test_class_row:insert(
-                            'StallResolveClass', test_stall_after_miss_class, [], 'Object', false
-                        ),
-                        ok = sys:suspend(Pid2),
-                        RegName = beamtalk_class_registry:registry_name('StallResolveClass'),
-                        try
-                            true = register(RegName, Pid2),
-                            ?assertMatch(
-                                {?BT_CLASS_OBJECT_TAG, 'StallResolveClass'},
-                                beamtalk_class_registry:resolve_class_object('StallResolveClass')
-                            ),
-                            %% The module is read from the published row, never
-                            %% by messaging the (suspended) class.
-                            ?assertEqual(
-                                test_stall_after_miss_class,
-                                beamtalk_class_object:module(
-                                    beamtalk_class_registry:resolve_class_object(
-                                        'StallResolveClass'
-                                    )
-                                )
-                            )
-                        after
-                            try
-                                unregister(RegName)
-                            catch
-                                _:_ -> ok
-                            end,
-                            ok = sys:resume(Pid2),
-                            exit(Pid2, kill),
-                            ok = beamtalk_class_registry:forget_class_pids(
-                                Pid2, 'StallResolveClass'
-                            ),
-                            beamtalk_test_class_row:delete('StallResolveClass')
-                        end
-                    end)}
-            ]
-        end}.
+resolve_class_object_of_suspended_class_test() ->
+    beamtalk_test_boot:registry(),
+    Name = 'StallResolveClass',
+    Pid = start_bt4073_class(Name, none, #{}),
+    ok = sys:suspend(Pid),
+    try
+        ClassObject = beamtalk_class_registry:resolve_class_object(Name),
+        ?assertMatch({?BT_CLASS_OBJECT_TAG, Name}, ClassObject),
+        ?assertEqual(
+            beamtalk_class_dispatch_test_helper, beamtalk_class_object:module(ClassObject)
+        )
+    after
+        ok = sys:resume(Pid),
+        stop_quietly(Pid)
+    end.
 
 %%% ----------------------------------------------------------------------------
 %%% BT-4115: a class method's deliberate `signal:` is relayed to the caller,
@@ -2132,10 +1709,10 @@ class_chain_skip_test_() ->
     {foreach, fun setup_runtime/0, fun teardown_runtime/1, [
         {"Behaviour/Class-chain sends make no gen_server call to a class process",
             fun test_class_chain_send_makes_no_gen_call/0},
-        {"a user class method still runs in the class process",
-            fun test_user_class_method_still_routes_to_class/0},
-        {"an inherited class method still runs in the class process",
-            fun test_inherited_class_method_still_routes_to_class/0},
+        {"a class method without published facts runs in the caller (BT-6714)",
+            fun test_user_class_method_runs_in_caller/0},
+        {"an inherited class method without published facts runs in the caller (BT-6714)",
+            fun test_inherited_class_method_runs_in_caller/0},
         {"a runtime-installed class-method fun shadows the Class chain",
             fun test_runtime_class_fun_shadows_class_chain/0},
         {"ADR 0153: class-side fieldAt:/fieldAt:put:/hasField:/clearField: raise DNU, class survives",
@@ -2181,25 +1758,27 @@ test_class_chain_send_makes_no_gen_call() ->
     ?assertEqual(true, Inherits),
     ?assertEqual(true, IsKind).
 
-test_user_class_method_still_routes_to_class() ->
+test_user_class_method_runs_in_caller() ->
     Pid = start_bt4073_class('BT4073UserMethod', none, #{testSelf => <<>>}),
     try
         {Result, GenCalls} = with_gen_calls_traced([Pid], fun() ->
             beamtalk_class_dispatch:class_send(Pid, testSelf, [])
         end),
-        ?assertEqual(Pid, Result),
-        ?assertMatch([{Pid, {class_method_call, testSelf, [], _}}], GenCalls)
+        ?assertEqual(self(), Result),
+        ?assertEqual([], GenCalls)
     after
         stop_quietly(Pid)
     end.
 
-test_inherited_class_method_still_routes_to_class() ->
+test_inherited_class_method_runs_in_caller() ->
     Parent = start_bt4073_class('BT4073Parent', none, #{testSuccess => <<>>}),
     Child = start_bt4073_class('BT4073Child', 'BT4073Parent', #{}),
     try
-        ?assertEqual(
-            test_success_result, beamtalk_class_dispatch:class_send(Child, testSuccess, [])
-        )
+        {Result, GenCalls} = with_gen_calls_traced([Child, Parent], fun() ->
+            beamtalk_class_dispatch:class_send(Child, testSuccess, [])
+        end),
+        ?assertEqual(test_success_result, Result),
+        ?assertEqual([], GenCalls)
     after
         stop_quietly(Child),
         stop_quietly(Parent)

@@ -2282,8 +2282,8 @@ fn direct_constructors_table() {
             new1: Some(false),
             keyword: None,
         },
-        // `new`/`new:` route through the `{new, _}` handler, which rejects abstract
-        // classes; keyword constructors go through `class_method_call`, which has no
+        // `new`/`new:` of an abstract class are rejected by the runtime; keyword
+        // constructors are ordinary class methods, which have no
         // abstract check — the direct call preserves both paths.
         Row {
             label: "abstract blocks new but not keyword",
