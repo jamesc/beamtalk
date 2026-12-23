@@ -386,6 +386,9 @@ sealed typed Object subclass: SystemNavigation
   /// - `#line` — the 1-based line number within the method source where
   ///   the send appears
   ///
+  /// Only methods are searched: a send in the default value of a field is not
+  /// listed.
+  ///
   /// A method that sends `aSelector` multiple times produces one record per
   /// occurrence. Matches Pharo's `SystemNavigation >> #allSendersOf:`.
   ///
@@ -679,6 +682,9 @@ sealed typed Object subclass: SystemNavigation
   /// occurrence. Class names that appear in type annotations (parameter,
   /// return, or generic parameters such as `List(Counter)`) are also matched.
   /// Matches Pharo's `SystemNavigation >> #allReferencesTo:`.
+  ///
+  /// Only methods are searched: a superclass, or the type or default value of a
+  /// field, is not listed.
   ///
   /// ## Maintained index (ADR 0087, BT-2302)
   ///
