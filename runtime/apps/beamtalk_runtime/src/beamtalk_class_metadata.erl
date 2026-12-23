@@ -12,8 +12,8 @@ Holds the class-lifetime metadata that used to live in three separate
 class-keyed ETS tables (`beamtalk_class_module`, `beamtalk_class_methods`,
 `beamtalk_class_hierarchy`). They were consolidated because they
 shared a key (`ClassName`), a concurrency profile (`set` +
-`{read_concurrency, true}`), a single writer (the class gen_server), and the
-same three lifecycle points (`init`, `update_class`, `terminate`) — and the
+`{read_concurrency, true}`), a single writer, and the
+same three lifecycle points (a start, a redefinition, a removal) — and the
 `Module` field was duplicated across two of them.
 
 ## Row shape
@@ -34,8 +34,8 @@ absence of the others.
 ## Table properties
 
 * Type: `set`, `{keypos, #class_metadata.name}` — one row per class name.
-* Access: `public`, `named_table` — any process reads; written only by the
-  class gen_server via `beamtalk_object_class`.
+* Access: `public`, `named_table` — any process reads; written only by
+  `beamtalk_class_registrar` (ADR 0167 §1).
 * `{read_concurrency, true}` — the hierarchy/module/methods reads are on hot
   dispatch and supervisor-init paths.
 * Heir: created at app start by `beamtalk_runtime_app:start/2` (the
@@ -46,8 +46,8 @@ absence of the others.
 
 ## Publishing a row
 
-`publish/3` writes a class's whole row with one `ets:insert/2` (BT-5908): `init/1`
-and the reload path build the complete row in memory first, so a concurrent
+`publish/3` writes a class's whole row with one `ets:insert/2` (BT-5908): a start
+and a redefinition build the complete row in memory first, so a concurrent
 reader sees the previous row or the new one, never a mix. The per-method records
 and runtime class-method funs sit in their own tables and are ordered around the
 insert (written first, stale entries dropped after). The finer `put_*` writers
@@ -104,12 +104,9 @@ a table deleted between an existence check and the op (teardown/shutdown).
     reparent/3,
     delete_if_owner/2,
     lookup_owner/1,
-    %% BT-6484: whether readers by name see the class (a first start acknowledged).
-    is_acknowledged/1,
-    acknowledged_owner/1,
-    visible_superclass/1,
-    acknowledge/2,
+    is_published/1,
     classes_backing_module/1,
+    crashed/0,
     owners/0,
     lookup_module/1,
     lookup_methods/1,
@@ -248,18 +245,14 @@ a table deleted between an existence check and the op (teardown/shutdown).
     %% because a class-existence guard must not silently default toward
     %% *permitting* instantiation on a lookup miss.
     is_abstract :: boolean() | undefined,
-    %% BT-3826: the class process's reflection state, mirrored here so another
-    %% class process (or anything else) can read it without a blocking
-    %% `gen_server:call` into the owning class. Written only by
-    %% `publish/3` and `publish_update/2`; `undefined` until the owning class publishes it
-    %% (`init/1` publishes before the class is observable as registered).
+    %% BT-3826: the class's reflection facts, which anything reads here without a
+    %% `gen_server:call`. Written only by `publish/3` and `publish_update/2`.
     instance_methods :: [selector()] | undefined,
     instance_variables :: [atom()] | undefined,
     method_return_types :: #{selector() => term()} | undefined,
     class_method_return_types :: #{selector() => term()} | undefined,
-    %% BT-3832: class flags, mirrored from the class process like the
-    %% reflection state above. Written only by `publish/3` and `publish_update/2`; `undefined`
-    %% until the owning class publishes. (`is_abstract` above is the same
+    %% BT-3832: class flags, like the reflection facts above. Written only by `publish/3`
+    %% and `publish_update/2`. (`is_abstract` above is the same
     %% kind of flag, written with the identity fields.)
     is_sealed :: boolean() | undefined,
     is_typed :: boolean() | undefined,
@@ -316,29 +309,17 @@ a table deleted between an existence check and the op (teardown/shutdown).
     %% certified against this row of the defining class, not against the
     %% module's own `__beamtalk_meta/0` (the old code during `-on_load`).
     caller_safe_primitives = #{} :: #{selector() => atom()},
-    %% BT-4262: the class doc (ADR 0033), mirrored from the class process like
-    %% the reflection state above, so `doc` answers without a `gen_server:call`
-    %% into the class (which cannot answer from inside its own process, or
-    %% while it waits on another class). Written only by `publish/3` and `publish_update/2`;
-    %% `undefined` until the owning class publishes it.
+    %% BT-4262: the class doc (ADR 0033), like the reflection facts above. Written only by
+    %% `publish/3` and `publish_update/2`.
     doc :: term(),
-    %% BT-4794: the process that wrote the row with `publish/3` (the class
-    %% process, from `init/1`). A removal of a class whose process is already
+    %% BT-4794: the class process the row belongs to (the `owner` fact of
+    %% `publish/3`). A removal of a class whose process is already
     %% dead (`delete_if_owner/2`) deletes the row only while it still names that
     %% dead pid, so a class rebuilt under the same name in the meantime (its
     %% `publish/3` in `create` mode replaces the row, owner included) is never deleted.
     owner :: pid() | undefined,
-    %% BT-6484: whether the readers by name (`beamtalk_class_registry:ensure_class/1`,
-    %% the `named_*` readers of `beamtalk_object_class_read`) see the class. `false`
-    %% only from a first start (`beamtalk_object_class:start/2`) until the starter has
-    %% had `{ok, Pid}` back and calls `acknowledge/2`: until then the start is not
-    %% linearized, so the class is missing to a reader. Any other row is born `true`:
-    %% a restart, a rename, a reload, a test's `start_link`. A first start that
-    %% replaces the row of a class that already existed (a crashed class's dead row)
-    %% keeps that row's mark, so nothing ever clears a mark once it is set.
-    acknowledged = true :: boolean(),
     %% BT-5161: a module-less (`ClassBuilder`) class's own field defaults
-    %% (`field_defaults` from its `ClassInfo`), mirrored from the class process
+    %% (`field_defaults` from its `ClassInfo`), kept here
     %% so a `self new` in one of its class methods, which runs in the caller
     %% (ADR 0153 §5), builds with them without a `gen_server:call` into the
     %% class. Written only by `publish/3`; `#{}` for a compiled
@@ -380,9 +361,8 @@ a table deleted between an existence check and the op (teardown/shutdown).
     field_defaults := map(),
     %% The explicit `ClassBuilder isConstructible:` value, `undefined` when none.
     is_constructible := boolean() | undefined,
-    %% BT-6484: a first start (`beamtalk_object_class:start/2`) publishes its row
-    %% unacknowledged; absent means `false` (born acknowledged).
-    first_start => boolean(),
+    %% The class process a `create` publishes the row for; absent means the caller.
+    owner => pid(),
     %% The native backing module (ADR 0056), or `none`.
     backing_module := atom(),
     method_records := #{side() => #{selector() => method_record()}},
@@ -506,8 +486,9 @@ and never a row whose reflection fields are still `undefined`.
 
 `Mode`:
 
-* `create` — `init/1`. A full fresh row owned by the caller (a new incarnation of the class).
-* `reload` — `apply_class_info/2`. Starts from the class's existing row, so the
+* `create` — a start or a rename. A full fresh row of the class process the `owner` fact names
+  (the caller, when there is none).
+* `reload` — a redefinition. Starts from the class's existing row, so the
   owner survives; every published field is replaced from `Facts`. A missing row
   is created.
 
@@ -526,24 +507,26 @@ publish(Name, Mode, Facts) ->
     %% BT-6346: the xref inputs go first, like the method records: nothing reads
     %% them until `beamtalk_xref` starts, and a rebuild that finds the class's row
     %% finds them.
+    Base = #class_metadata{owner = Owner} = base_row(Name, Mode, Facts),
     ets:insert(?XREF_INPUTS, {
-        Name, maps:get(method_xref, Facts, []), maps:get(state_var_xref, Facts, []), self()
+        Name, maps:get(method_xref, Facts, []), maps:get(state_var_xref, Facts, []), Owner
     }),
     OldSuperclass = field(Name, #class_metadata.superclass),
     publish_with(
         Name,
+        Owner,
         Mode,
         Facts,
-        fun(HasFuns) -> publish_row(Name, Mode, Facts, HasFuns) end,
+        fun(HasFuns) -> publish_row(Base, Facts, HasFuns) end,
         fun(Row) ->
-            sync_backing_module(Name, maps:get(backing_module, Facts)),
+            sync_backing_module(Name, Owner, maps:get(backing_module, Facts)),
             Superclass = Row#class_metadata.superclass,
             case Mode of
                 create ->
-                    claim_subclass_edge(Name, OldSuperclass, Superclass),
+                    claim_subclass_edge(Name, Owner, OldSuperclass, Superclass),
                     %% BT-4808: entries stamped by an earlier (dead) owner are not this
                     %% class's; the new class's own were written above.
-                    drop_entries_not_owned_by(Name, self());
+                    drop_entries_not_owned_by(Name, Owner);
                 reload ->
                     sync_subclass_index(Name, OldSuperclass, Superclass)
             end
@@ -567,26 +550,34 @@ publish(Name, Mode, Facts) ->
 %%     key install re-reads the memoised verdicts), both after the row landed.
 -spec publish_with(
     class_name(),
+    pid(),
     create | reload | update,
     #{method_records := map(), runtime_funs := map(), atom() => term()},
     fun((boolean()) -> #class_metadata{}),
     fun((#class_metadata{}) -> term())
 ) -> ok.
-publish_with(Name, Mode, #{method_records := Records, runtime_funs := Funs}, BuildRow, AfterInsert) ->
+publish_with(
+    Name,
+    Owner,
+    Mode,
+    #{method_records := Records, runtime_funs := Funs},
+    BuildRow,
+    AfterInsert
+) ->
     InstanceRecords = maps:get(instance, Records),
     ClassRecords = maps:get(class, Records),
     %% BT-4473: a watched selector is raised before its record can be seen.
     beamtalk_default_method:note_overrides(Name, InstanceRecords),
     %% BT-6689: likewise a method that compiled code stands in for.
     beamtalk_inlined_method:note_publish(Name, Records),
-    ok = write_method_records(Name, instance, InstanceRecords),
-    ok = write_method_records(Name, class, ClassRecords),
-    maps:foreach(fun(Sel, Info) -> put_class_method_fun(Name, Sel, Info) end, Funs),
+    ok = write_method_records(Name, Owner, instance, InstanceRecords),
+    ok = write_method_records(Name, Owner, class, ClassRecords),
+    maps:foreach(fun(Sel, Info) -> put_class_method_fun(Name, Owner, Sel, Info) end, Funs),
     HasFuns = map_size(Funs) > 0,
     Row = BuildRow(HasFuns),
     %% BT-3669: raise the compiled-fast-path shadow flag before the gate opens.
     case HasFuns of
-        true -> beamtalk_class_shadow_flags:set(runtime_fun, Name, self());
+        true -> beamtalk_class_shadow_flags:set(runtime_fun, Name, Owner);
         false -> ok
     end,
     insert_row(Row),
@@ -612,8 +603,7 @@ This is the writer for every change after registration that is not a reload:
 `set_method_doc`. It reads the row, replaces the selectors, instance-method
 list, declared fields, return-type maps, flags, doc and runtime-fun gate from
 `Facts`, and inserts the result whole, so a concurrent reader sees the
-previous row or this one, never a mix (the same guarantee `publish/3` gives
-`init/1` and reload). Identity (module, superclass, `is_abstract`, owner) and
+previous row or this one, never a mix (the same guarantee `publish/3` gives). Identity (module, superclass, `is_abstract`, owner) and
 the constructor, constant and process-bound facts are carried over from the
 existing row untouched.
 
@@ -628,11 +618,12 @@ publish_update(Name, Facts) ->
     case row(Name) of
         not_found ->
             ok;
-        {ok, Existing} ->
-            %% The class process is the row's only writer, so `Existing` is
+        {ok, #class_metadata{owner = Owner} = Existing} ->
+            %% The registrar is the row's only writer, so `Existing` is
             %% still current; building on it keeps the missing-row no-op above.
             publish_with(
                 Name,
+                Owner,
                 update,
                 Facts,
                 fun(HasFuns) -> put_reflection_facts(Existing, Facts, HasFuns) end,
@@ -708,24 +699,23 @@ snapshot(Name) ->
             not_found
     end.
 
-%% Make `Name`'s backing-module index rows exactly `{BackingModule, Name, self()}`
+%% Make `Name`'s backing-module index rows exactly `{BackingModule, Name, Owner}`
 %% (none for `none`), after the row has landed. A fresh row is written first,
 %% then stale ones removed, so a concurrent `classes_backing_module/1` never sees
 %% `Name` without a row; at worst it briefly sees it under both its old and new
 %% backing module, which the read side tolerates. A reload that changes or drops
 %% the backing module leaves no stale row behind, and rows an earlier (dead)
 %% owner stamped are replaced by this owner's.
--spec sync_backing_module(class_name(), atom() | none) -> ok.
-sync_backing_module(Name, none) ->
+-spec sync_backing_module(class_name(), pid(), atom() | none) -> ok.
+sync_backing_module(Name, _Owner, none) ->
     _ = ets:match_delete(?BACKING_INDEX, {'_', Name, '_'}),
     ok;
-sync_backing_module(Name, BackingModule) ->
-    Self = self(),
-    ets:insert(?BACKING_INDEX, {BackingModule, Name, Self}),
+sync_backing_module(Name, Owner, BackingModule) ->
+    ets:insert(?BACKING_INDEX, {BackingModule, Name, Owner}),
     _ = ets:select_delete(?BACKING_INDEX, [
         {
             {'$1', Name, '$2'},
-            [{'orelse', {'=/=', '$1', BackingModule}, {'=/=', '$2', Self}}],
+            [{'orelse', {'=/=', '$1', BackingModule}, {'=/=', '$2', Owner}}],
             [true]
         }
     ]),
@@ -763,22 +753,17 @@ classes_backing_module(BackingModule) when is_atom(BackingModule) ->
         error:badarg -> []
     end.
 
--spec publish_row(class_name(), create | reload, publish_facts(), boolean()) -> #class_metadata{}.
-publish_row(Name, Mode, Facts, HasFuns) ->
-    Base =
-        case Mode of
-            create ->
-                #class_metadata{
-                    name = Name,
-                    owner = self(),
-                    acknowledged = born_acknowledged(Name, maps:get(first_start, Facts, false))
-                };
-            reload ->
-                case row(Name) of
-                    {ok, Existing} -> Existing;
-                    not_found -> #class_metadata{name = Name, owner = self()}
-                end
-        end,
+%% A `create` starts from a blank row for the class process that is given; a `reload` keeps
+%% the row, its owner included.
+-spec base_row(class_name(), create | reload, publish_facts()) -> #class_metadata{}.
+base_row(Name, Mode, Facts) ->
+    case Mode =:= reload andalso row(Name) of
+        {ok, #class_metadata{owner = Owner} = Existing} when is_pid(Owner) -> Existing;
+        _ -> #class_metadata{name = Name, owner = maps:get(owner, Facts, self())}
+    end.
+
+-spec publish_row(#class_metadata{}, publish_facts(), boolean()) -> #class_metadata{}.
+publish_row(Base, Facts, HasFuns) ->
     put_reflection_facts(
         Base#class_metadata{
             module = maps:get(module, Facts),
@@ -828,106 +813,21 @@ insert_row(Row) ->
             ok
     end.
 
-%% BT-6484: a row is born acknowledged unless a first start publishes it. A first start
-%% over the row of a class that already existed (a crashed class, whose row survives)
-%% keeps that row's mark: the class was there before this define, so it stays visible.
--spec born_acknowledged(class_name(), boolean()) -> boolean().
-born_acknowledged(_Name, false) ->
-    true;
-born_acknowledged(Name, true) ->
-    is_acknowledged(Name).
-
 -doc """
-Whether the class `Name` exists for a reader by name (BT-6484): it has a row, and the
-row is not that of a first start still waiting for its starter (`acknowledge/2`).
-`false` for a name with no row.
-
-A class's first start (`beamtalk_object_class:start/2`) registers the name before
-`init/1` runs and publishes the row inside `init/1`. Until `start/2` has returned
-`{ok, Pid}` to the starter, the define is not linearized, and a kill inside `init/1`
-makes `beamtalk_class_builder:start_or_update/2` start the class again. So a reader
-treats that class as missing (`beamtalk_class_registry:ensure_class/1`, the `named_*`
-readers of `beamtalk_object_class_read`), the same order as read-then-define. So do
-the chain walks of a send: an unacknowledged ancestor ends the walk as a missing one does
-(`beamtalk_class_dispatch:find_class_side_method/3`, `beamtalk_dispatch:probe_class/2`).
+Whether the class `Name` exists for a reader: it has a row. A class process holds its
+registered name a moment before `beamtalk_class_registrar` publishes the row; until then
+there is no class of that name.
 """.
--spec is_acknowledged(class_name()) -> boolean().
-is_acknowledged(Name) ->
-    field(Name, #class_metadata.acknowledged) =:= true.
-
--doc """
-The owner of `Name`'s row when the row is acknowledged (BT-6512): the class that holds the
-name for readers (`beamtalk_class_registry:current_name/1`). `not_found` for a name with no
-row and for a first start that is not yet acknowledged. One read of the row, so the owner and
-the mark are the same row's.
-""".
--spec acknowledged_owner(class_name()) -> {ok, pid()} | not_found.
-acknowledged_owner(Name) ->
-    case row(Name) of
-        {ok, #class_metadata{owner = Owner, acknowledged = true}} when is_pid(Owner) ->
-            {ok, Owner};
-        _ ->
-            not_found
-    end.
-
--doc """
-One read of the row for a chain walk (BT-6496, BT-6497): `hidden` for a row readers by
-name must not see yet, a first start whose `start/2` has not returned; else the
-superclass as `lookup_superclass/1` answers it.
-""".
--spec visible_superclass(class_name()) -> {ok, superclass()} | not_found | hidden.
-visible_superclass(Name) ->
-    try ets:lookup(?TABLE, Name) of
-        [#class_metadata{acknowledged = false}] -> hidden;
-        [#class_metadata{superclass = undefined}] -> not_found;
-        [#class_metadata{superclass = Super}] -> {ok, Super};
-        [] -> not_found
+-spec is_published(class_name()) -> boolean().
+is_published(Name) ->
+    try
+        ets:member(?TABLE, Name)
     catch
-        error:badarg -> not_found
+        error:badarg -> false
     end.
 
 -doc """
-Mark the row of `Name` acknowledged when `Owner` still owns it and it is not yet
-acknowledged (BT-6484). Two callers race to it, and exactly one wins: the starter of a
-first start, once `start/2` has had `{ok, Owner}` back, and the class process itself,
-right after its `init/1` has returned (`handle_continue/2`), so a starter that dies
-inside the start cannot leave the class invisible. One atomic `ets:select_replace/2` on the row's owner, so a
-row another process has published since is never marked. The mark is never cleared: a
-restart's row is born acknowledged (`publish/3`).
-
-Answers `acknowledged` to the one call that flipped the mark, and `unchanged` when the
-row was already acknowledged, has another owner or is gone; the winner announces the
-class (`beamtalk_object_class`). The flip invalidates the class's derived facts, as a
-row write does: the chain walks of dispatch skip an unacknowledged class, and their
-memoised verdicts must not outlive the flip.
-""".
--spec acknowledge(class_name(), pid()) -> acknowledged | unchanged.
-acknowledge(Name, Owner) when is_pid(Owner) ->
-    Size = record_info(size, class_metadata),
-    Vars = [list_to_atom([$$ | integer_to_list(I)]) || I <- lists:seq(2, Size)],
-    Fields = [class_metadata | Vars],
-    Bound = setelement(
-        #class_metadata.owner,
-        setelement(#class_metadata.name, list_to_tuple(Fields), Name),
-        Owner
-    ),
-    Head = setelement(#class_metadata.acknowledged, Bound, false),
-    Body = setelement(#class_metadata.acknowledged, Bound, true),
-    try ets:select_replace(?TABLE, [{Head, [], [{Body}]}]) of
-        0 ->
-            unchanged;
-        _ ->
-            %% Visibility is a fact the derived cache and the static call keys are
-            %% built from (the chain walks skip an unacknowledged class), so the flip
-            %% invalidates like any row write.
-            invalidate_derived({class, Name}),
-            acknowledged
-    catch
-        error:badarg -> unchanged
-    end.
-
--doc """
-The pid that wrote `Name`'s metadata row (`publish/3`), or `not_found`.
+The class process of `Name`'s metadata row (`publish/3`), or `not_found`.
 """.
 -spec lookup_owner(class_name()) -> {ok, pid()} | not_found.
 lookup_owner(Name) ->
@@ -943,19 +843,28 @@ are loaded and who runs them": `beamtalk_class_registry:all_classes/0` and
 `loaded_class_entries/0` read it, so there is no separate membership list to
 keep in step with the row. A row whose owner crashed (its row is kept for
 recovery) is skipped by liveness, a cheap local `is_process_alive/1`, never a
-message. A first start not yet acknowledged (`acknowledge/2`) is skipped too: it is
-no class yet for any reader (BT-6484).
+message.
 """.
 -spec owners() -> [{class_name(), pid()}].
 owners() ->
+    [Row || {_Name, Pid} = Row <- local_owners(), is_process_alive(Pid)].
+
+-doc """
+Every class whose process has crashed and that was not restarted, as `{Name, DeadPid}`.
+""".
+-spec crashed() -> [{class_name(), pid()}].
+crashed() ->
+    [Row || {_Name, Pid} = Row <- local_owners(), not is_process_alive(Pid)].
+
+-spec local_owners() -> [{class_name(), pid()}].
+local_owners() ->
     Head = erlang:make_tuple(record_info(size, class_metadata), '_', [
         {1, class_metadata},
         {#class_metadata.name, '$1'},
-        {#class_metadata.owner, '$2'},
-        {#class_metadata.acknowledged, true}
+        {#class_metadata.owner, '$2'}
     ]),
     try ets:select(?TABLE, [{Head, [{is_pid, '$2'}], [{{'$1', '$2'}}]}]) of
-        Rows -> [{Name, Pid} || {Name, Pid} <- Rows, node(Pid) =:= node(), is_process_alive(Pid)]
+        Rows -> [Row || {_Name, Pid} = Row <- Rows, node(Pid) =:= node()]
     catch
         error:badarg -> []
     end.
@@ -1020,7 +929,7 @@ delete_if_owner(Name, Owner) when is_pid(Owner) ->
 
 %% Whose entries a teardown drops: those a given class process wrote (BT-4808),
 %% or, for a subclass edge whose old superclass is unknown, any owner's (`'_'`).
-%% The class process's own rename and `terminate/2` use `delete_if_owner/2`.
+%% A rename and a removal use `delete_if_owner/2`.
 -type owner_scope() :: '_' | pid().
 
 -spec drop_dependents(class_name(), pid()) -> ok.
@@ -1140,9 +1049,9 @@ lookup_flag(Name, Flag) ->
         Value -> {ok, Value}
     end.
 
--spec write_method_records(class_name(), side(), #{selector() => method_record()}) -> ok.
-write_method_records(Name, Side, Records) ->
-    Rows = [{{Name, Side, Sel}, Rec, self()} || Sel := Rec <- Records],
+-spec write_method_records(class_name(), pid(), side(), #{selector() => method_record()}) -> ok.
+write_method_records(Name, Owner, Side, Records) ->
+    Rows = [{{Name, Side, Sel}, Rec, Owner} || Sel := Rec <- Records],
     try
         ets:insert(?METHOD_RECORDS, Rows),
         ok
@@ -1280,9 +1189,7 @@ original degrade for the identical case.
 Degrades to the partial merge on a hierarchy cycle (`?MAX_HIERARCHY_DEPTH`
 exceeded), logging a warning naming the cycle point.
 
-Not gated on a first start that has not returned (BT-6484, BT-6496, `visible_superclass/1`): the
-walk reads published rows for tooling and reflection, not for a send or an instantiation,
-so it may include such an ancestor. It never changes what a send does.
+The walk reads published rows for tooling and reflection, not for a send or an instantiation.
 """.
 -spec flatten_ancestor_map(class_name(), fun((class_name()) -> #{atom() => term()})) ->
     #{atom() => term()}.
@@ -1460,12 +1367,8 @@ rename of the superclass changes in its subclasses' rows (BT-6544). Answers
 there is no row or it names another superclass.
 
 The field is replaced in one conditional `ets:select_replace/2`, so a row whose class
-re-parented itself meanwhile is left as it is. Unlike every other writer this one is
-not called by the row's own class alone: the renaming class calls it for each of its
-subclasses, so the subclass is re-pointed when the rename answers, then tells the
-subclass, which calls it again from its own process (`beamtalk_object_class`'s
-`superclass_renamed` cast). A republish by the subclass between the two calls can put
-the old name back for that moment; the second call puts the new one back.
+re-parented itself meanwhile is left as it is. A rename calls it for each
+subclass of the class it moves.
 
 The subclass index gains the new edge before the row changes and loses the old one
 after, so a reader of either superclass's subclasses sees no gap.
@@ -1618,9 +1521,13 @@ gate without the fun present.
 """.
 -spec put_class_method_fun(class_name(), selector(), class_method_fun_info()) -> ok.
 put_class_method_fun(Name, Selector, Info) ->
+    put_class_method_fun(Name, self(), Selector, Info).
+
+-spec put_class_method_fun(class_name(), pid(), selector(), class_method_fun_info()) -> ok.
+put_class_method_fun(Name, Owner, Selector, Info) ->
     new(),
-    %% BT-4808: stamped with the installing class process, like the row.
-    Entry = {{Name, Selector}, Info, self()},
+    %% BT-4808: stamped with the class process, like the row.
+    Entry = {{Name, Selector}, Info, Owner},
     try
         ets:insert(?FUN_TABLE, Entry),
         ok
@@ -1662,7 +1569,7 @@ lookup_constant_class_methods(Name) ->
 -doc """
 Whether `Name` is a module-less class: one built at run time by `ClassBuilder`,
 with no generated module behind it. Such a class registers its own class name
-as its module (`beamtalk_class_builder`'s `moduleName` default, `init/1`'s
+as its module (`beamtalk_class_builder`'s `moduleName` default, `beamtalk_class_facts:new/2`'s
 `module` default), and this reads that published row back. The one runtime
 predicate for it (BT-5161); the compiler reads the same registered value
 through `ClassInfo::registered_module_is_module_less`.
@@ -1730,10 +1637,6 @@ module or a dynamic ancestor) or a hierarchy cycle. `Value`'s fact is `false`
 (its `new:` is the `basicNewWith` router), so `has_class_new_in_chain/2`'s
 "some module in the chain exports `class_new:`", which every Value meets, is
 not this question.
-
-Not gated on a first start that has not returned (BT-6484, BT-6496, `visible_superclass/1`): the
-fact only turns a compile-time shortcut off, and it fails closed (`true`), so an ancestor
-seen early at worst keeps the slower path. It changes no answer a reader sees.
 
 Memoised as `{chain_has_user_new1, Name}` in `beamtalk_class_derived_cache`,
 whose generation counter every class-metadata write bumps (each `publish/3` and `publish_update/2`), so an answer derived before an ancestor's write is
@@ -1985,18 +1888,19 @@ sync_subclass_index(Name, OldSuperclass, NewSuperclass) ->
 %% removed dead owner's row restamps the edge instead of leaving it to the
 %% removal that will no longer claim the row. The new edge is written before
 %% the old one is dropped, so a reader never sees a gap.
--spec claim_subclass_edge(class_name(), superclass() | undefined, superclass() | undefined) -> ok.
-claim_subclass_edge(Name, OldSuperclass, NewSuperclass) ->
-    Self = self(),
+-spec claim_subclass_edge(
+    class_name(), pid(), superclass() | undefined, superclass() | undefined
+) -> ok.
+claim_subclass_edge(Name, Owner, OldSuperclass, NewSuperclass) ->
     case NewSuperclass of
         undefined -> ok;
-        _ -> insert_subclass_edge(NewSuperclass, Name, Self)
+        _ -> insert_subclass_edge(NewSuperclass, Name, Owner)
     end,
     case OldSuperclass of
         undefined ->
             ok;
         NewSuperclass ->
-            delete_subclass_edges_not_owned_by(OldSuperclass, Name, Self);
+            delete_subclass_edges_not_owned_by(OldSuperclass, Name, Owner);
         _ ->
             delete_subclass_edge(OldSuperclass, Name, '_')
     end,

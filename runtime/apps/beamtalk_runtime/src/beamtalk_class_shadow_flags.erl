@@ -23,15 +23,13 @@ class variables.)
 The flags are conservative: a stale `true` only costs the slow path (the
 hierarchy walk is always correct); `runtime_fun` writers set the flag *before* making the
 shadow visible and clear it only *after* the gate is closed.
-BT-4808: the `runtime_fun` flag holds its writer's pid (`set/3`)
+BT-4808: the `runtime_fun` flag holds the class process's pid (`set/3`)
 rather than `true`, so the removal of a dead class erases them only while they
 still name it (`clear_if_owner/3`).
-Concurrency: the `runtime_fun` flag is unlocked and relies on a single writer
-per class. All its writers (`publish`, `publish_update`, `delete_if_owner` in `beamtalk_class_metadata`) run inside
-the class's own `beamtalk_object_class` gen_server, so they never interleave
-(the one cross-process writer, a dead class's removal, only erases that dead
-owner's own value, under the tag lock: `clear_if_owner/3`). A
-future writer outside the class process would need a lock: e.g. a `set` racing
+Concurrency: the `runtime_fun` flag is unlocked and relies on a single writer.
+All its writers (`publish`, `publish_update`, `delete_if_owner` in `beamtalk_class_metadata`) run inside
+`beamtalk_class_registrar`, so they never interleave. A
+future writer outside the registrar would need a lock: e.g. a `set` racing
 a `reset` could have the reset close the gate and then clear the flag just after
 the set raised it (or vice versa), leaving the flag false while the gate is open.
 
@@ -56,14 +54,14 @@ reader's view.
   inherited owner, BT-4270), so `invalidate/1` erases the class's descendants'
   keys too (each under its own tag lock, always taken, after the class's own),
   and a reload that re-parents a class calls it again once the new superclass
-  is published (`beamtalk_object_class:apply_class_info/2`) (BT-4301). For a
+  is published (`beamtalk_class_registrar`) (BT-4301). For a
   descendant this is erase-after-write, not raise-before-visible: between an
   ancestor's row write and the erase, a descendant's static send may still use
   its old key, the same window a reload has for its own new code. No stale
   value outlives the erase.
 - Erasure on every other class-metadata write (`invalidate/1`, ADR 0142 §2,
   BT-4299): under the lock, erase the derived key. Called on reload
-  (`beamtalk_object_class:apply_class_info/2`), a class-side `removeSelector:`,
+  (`beamtalk_class_registrar`), a class-side `removeSelector:`,
   and row removal
   (`beamtalk_class_metadata:delete_if_owner/2`). This does **not** hold the fast path off until the write
   is visible: a concurrent `direct_call_ok/2` or `shadow_free/2` miss
@@ -189,8 +187,8 @@ before the process dies, and harmless to a method that by construction needs
 no class process.
 
 Reload has no `undef` window. A compiled module's `-on_load` hook registers
-the class synchronously (`register_class/0` -> `update_class/2` ->
-`apply_class_info/2`), and the VM keeps the OLD code current until that hook
+the class synchronously (`register_class/0` ->
+`beamtalk_class_registrar:register/2`), and the VM keeps the OLD code current until that hook
 returns. Both of the reload's invalidations therefore erase the class's keys
 while the old code still exports every function a key names, and any install
 after the second one reads the new metadata, in which a dropped method is no
