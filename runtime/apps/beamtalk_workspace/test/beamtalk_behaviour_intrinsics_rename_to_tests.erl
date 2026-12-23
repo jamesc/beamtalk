@@ -274,7 +274,7 @@ rename_to_revert_test_() ->
 rename_to_revert(_Fixture) ->
     _ = beamtalk_class_refactor:classRenameTo(widget_class_object(), 'Bt3278WidgetRenamed'),
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(
-        <<"Bt3278WidgetRenamed">>, <<"new-class">>
+        <<"Bt3278WidgetRenamed">>, <<"rename-class">>
     ),
     [
         ?_assertMatch({ok, _}, RevertResult),
@@ -332,7 +332,7 @@ rename_to_revert_after_flush_is_unsupported(_Fixture) ->
     _ = beamtalk_class_refactor:classRenameTo(widget_class_object(), 'Bt3278WidgetRenamed'),
     {ok, _Summary} = beamtalk_workspace_flush:flush_including_destructive(),
     RevertResult = beamtalk_workspace_interface_primitives:revert_method(
-        <<"Bt3278WidgetRenamed">>, <<"new-class">>
+        <<"Bt3278WidgetRenamed">>, <<"rename-class">>
     ),
     [
         ?_assertMatch({error, #beamtalk_error{}}, RevertResult)
@@ -536,7 +536,7 @@ dynamic_class_rename_revert_inner_busy_is_partial(#{class_obj := ClassObj}) ->
             end),
             try
                 beamtalk_workspace_interface_primitives:revert_method(
-                    <<"Bt3278DynRenamed">>, <<"new-class">>
+                    <<"Bt3278DynRenamed">>, <<"rename-class">>
                 )
             of
                 Result -> {returned, Result}
@@ -641,7 +641,7 @@ dynamic_class_rename_revert_checks_sites_under_lock(#{class_obj := ClassObj}) ->
         Edited,
         fun() ->
             beamtalk_workspace_interface_primitives:revert_method(
-                <<"Bt3278DynRenamed">>, <<"new-class">>
+                <<"Bt3278DynRenamed">>, <<"rename-class">>
             )
         end
     ),
@@ -704,7 +704,7 @@ ordinary_class_rename_revert_checks_sites_under_lock(_Fixture) ->
         Edited,
         fun() ->
             beamtalk_workspace_interface_primitives:revert_method(
-                <<"Bt3278WidgetRenamed">>, <<"new-class">>
+                <<"Bt3278WidgetRenamed">>, <<"rename-class">>
             )
         end
     ),
@@ -887,7 +887,7 @@ rename_revert_refuses_a_class_loaded_under_the_old_name(_Fixture) ->
     %% only the collision check can refuse it.
     {_, TakenPid} = register_dynamic_class('Bt3278Widget'),
     Outcome = beamtalk_workspace_interface_primitives:revert_method(
-        <<"Bt3278WidgetRenamed">>, <<"new-class">>
+        <<"Bt3278WidgetRenamed">>, <<"rename-class">>
     ),
     [
         ?_assertMatch({error, #beamtalk_error{}}, Outcome),
@@ -1138,7 +1138,7 @@ dynamic_class_rename_revert_orders_identity_move_before_reference_rewrite(#{clas
         receive
             go ->
                 Result = beamtalk_workspace_interface_primitives:revert_method(
-                    <<"Bt3278DynRenamed">>, <<"new-class">>
+                    <<"Bt3278DynRenamed">>, <<"rename-class">>
                 ),
                 Self ! {bt3278_revert_reorder_result, Result}
         end
