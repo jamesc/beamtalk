@@ -190,6 +190,10 @@ defmodule BtAttachWeb.Live.Next.Changes do
     end
   end
 
+  @doc "Say what was done elsewhere that is now in the list."
+  def say(socket, text),
+    do: assign(socket, saved: nil, save_error: nil, undone: text, left: [], committed: nil)
+
   # ── Undoing ─────────────────────────────────────────────────────────────────
 
   @doc """

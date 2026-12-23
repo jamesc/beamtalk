@@ -70,6 +70,7 @@ defmodule BtAttachWeb.Live.ClassModals do
   use BtAttachWeb, :html
 
   alias BtAttach.Facade
+  alias BtAttachWeb.Live.ClassNames
   alias BtAttachWeb.Live.Dock
   alias BtAttachWeb.Live.FacadeError
   alias BtAttachWeb.Live.MethodEditor
@@ -97,13 +98,6 @@ defmodule BtAttachWeb.Live.ClassModals do
 
   @doc false
   def rename_key, do: @rename_key
-
-  # Bare PascalCase class-name identifier (BT-2645) — the shape the New Class
-  # modal and the Rename modal's class-rename path both enforce. Defined here
-  # (ahead of every clause below that reads it) rather than beside
-  # `validate_new_class_name/2` further down, since `rename_class/3` also
-  # needs it and module attributes must be set before their first use.
-  @new_class_name_re ~r/^[A-Z][A-Za-z0-9_]*$/
 
   # ── method editor (Wave 3, write-surface ADR 0082) ──────────────────────────
 
@@ -511,7 +505,7 @@ defmodule BtAttachWeb.Live.ClassModals do
   # `confirmDestructive` tier).
   #
   # `new_name` is checked locally against the bare-PascalCase-identifier shape
-  # the New Class modal enforces (`@new_class_name_re`) so a typo gets an
+  # the New Class modal enforces (`ClassNames.valid?/1`) so a typo gets an
   # in-modal message before any round-trip.
   defp rename_class(socket, old_name, new_name) do
     cond do
@@ -522,7 +516,7 @@ defmodule BtAttachWeb.Live.ClassModals do
           rename_error: "Enter a new class name."
         )
 
-      not Regex.match?(@new_class_name_re, new_name) ->
+      not ClassNames.valid?(new_name) ->
         assign(socket,
           rename_open: true,
           rename_new_name: new_name,
@@ -782,8 +776,7 @@ defmodule BtAttachWeb.Live.ClassModals do
     with :ok <- validate_new_class_name(socket, name),
          :ok <- validate_superclass(superclass) do
       source = superclass <> " subclass: " <> name
-      {:ok, path} = derive_class_path(name)
-      dispatch_new_class(socket, name, superclass, source, path)
+      dispatch_new_class(socket, name, superclass, source, ClassNames.source_path(name))
     else
       {:error, message} ->
         # Keep the in-flight field values so the re-rendered modal shows what the
@@ -814,14 +807,14 @@ defmodule BtAttachWeb.Live.ClassModals do
   # syntax) locally, matching the name field rather than relying on the server
   # parser to reject the synthesized source.
   defp validate_superclass(superclass) do
-    if Regex.match?(~r/^[A-Z][A-Za-z0-9_]*$/, superclass),
+    if ClassNames.valid?(superclass),
       do: :ok,
       else:
         {:error, "Superclass must be a class name starting with a capital letter, e.g. `Object`."}
   end
 
   # Validate a new class name locally (BT-2645): non-empty, PascalCase
-  # (`^[A-Z][A-Za-z0-9_]*$`, `@new_class_name_re` above), and not a duplicate
+  # (`ClassNames.valid?/1`), and not a duplicate
   # of an existing class in the browse list. Returns `:ok` or `{:error,
   # message}` for an in-modal error.
 
@@ -830,7 +823,7 @@ defmodule BtAttachWeb.Live.ClassModals do
   # `BtAttachWeb.Live.Dock`'s `flush_destructive/3` (BT-3295) validates a
   # client-controlled `class` value against this same rule before sending it
   # as a `flush` param.
-  def valid_class_name?(name), do: Regex.match?(@new_class_name_re, name)
+  defdelegate valid_class_name?(name), to: ClassNames, as: :valid?
 
   defp validate_new_class_name(socket, name) do
     cond do
@@ -912,55 +905,5 @@ defmodule BtAttachWeb.Live.ClassModals do
     # is on, matching the save path; with autoflush off the working tree is
     # unchanged and the shell-out is skipped.
     |> WorkspaceLive.maybe_refresh_git_after_save()
-  end
-
-  # Derive the in-project `.bt` path for a new class from its name (BT-2293,
-  # BT-2646): `Greeter` → `src/greeter.bt`, `EventStore` → `src/event_store.bt`.
-  # The basename is snake_cased to match the project convention (every file in a
-  # package `src/` is snake_case). The runtime's `newClass:at:` validation
-  # snake_case-normalises both the declared class name and the path basename
-  # (`beamtalk_repl_loader_newclass:validate_new_class/3` via `to_snake_case/1`), so a
-  # snake_case file maps cleanly to the PascalCase class. The name is already
-  # PascalCase-validated by the caller, so this always succeeds; it returns
-  # `{:ok, path}` to keep the call-site explicit.
-  #
-  # The `src/` prefix is assumed — it's the canonical package source dir the
-  # runtime resolves (`resolve_package_module` tries `src/` then `test/`). A
-  # project with a different layout would get a `target_outside_project` error at
-  # creation time (not silently on flush). If per-project source dirs ever land,
-  # this is the spot to read the configured dir instead of hardcoding `src/`.
-  defp derive_class_path(name) do
-    {:ok, "src/" <> to_snake_case(name) <> ".bt"}
-  end
-
-  # Snake-case a PascalCase class name, mirroring the runtime's
-  # `beamtalk_repl_loader_support:to_snake_case/1` EXACTLY so the IDE-derived filename and
-  # the loader's basename normalisation agree (BT-2646). The rule: the first
-  # character is lowercased unconditionally; thereafter an uppercase letter gets a
-  # leading `_` ONLY when the previous character was a lowercase letter. This
-  # collapses acronyms (`HTTPServer` → `httpserver`) rather than splitting every
-  # capital — diverging from the runtime here would make the loader reject or
-  # mis-locate the created file. Digits and other characters pass through verbatim
-  # and do not count as "lowercase" for the boundary test.
-  defp to_snake_case(name) do
-    name
-    |> String.to_charlist()
-    |> snake_chars(false, [])
-  end
-
-  defp snake_chars([], _prev_was_lower?, acc), do: acc |> Enum.reverse() |> List.to_string()
-
-  defp snake_chars([c | rest], prev_was_lower?, acc) when c >= ?A and c <= ?Z do
-    lowered = c + 32
-
-    if prev_was_lower? do
-      snake_chars(rest, false, [lowered, ?_ | acc])
-    else
-      snake_chars(rest, false, [lowered | acc])
-    end
-  end
-
-  defp snake_chars([c | rest], _prev_was_lower?, acc) do
-    snake_chars(rest, c >= ?a and c <= ?z, [c | acc])
   end
 end

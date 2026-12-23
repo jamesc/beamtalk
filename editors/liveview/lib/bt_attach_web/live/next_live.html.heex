@@ -73,6 +73,15 @@
           {label}
         </button>
       </div>
+      <button
+        :if={@role == :owner and @attached}
+        type="button"
+        class="link pad"
+        phx-click="structure"
+        phx-value-what="new-class"
+      >
+        New class
+      </button>
       <p :if={@rows_error} class="trouble" role="alert">{@rows_error}</p>
       <div
         :for={group <- Code.groups(@rows, @class_filter, @class_order, @open_groups)}
@@ -147,6 +156,11 @@
       <div class="in">
         <p :if={not @attached and not @lost and @attach_error == nil} class="mute">Connecting…</p>
 
+        <div :if={@view == :code and match?(%{kind: :new_class}, @form)} class="open new">
+          <h2>New class</h2>
+          <.structure_form form={@form} error={@structure_error} />
+        </div>
+
         <%!-- ── Code: a class ─────────────────────────────────────────── --%>
         <section
           :if={@view == :code and @page == nil and @uses == nil and @attached}
@@ -178,7 +192,34 @@
                 do: "Standard library",
                 else: @page.package || "Dependency"}
             </span>
+            <span :if={@role == :owner and @page.origin == "project"} class="end">
+              <button
+                type="button"
+                class="link"
+                phx-click="structure"
+                phx-value-what="rename-class"
+              >
+                Rename
+              </button>
+              <button
+                type="button"
+                class="link"
+                phx-click="remove"
+                phx-value-what="class"
+                phx-disable-with="Removing…"
+                data-confirm={"Remove the class #{@page.name}? It is gone from the running system at once. Its file stays until you delete it under Changes."}
+              >
+                Remove
+              </button>
+            </span>
           </div>
+          <div :if={match?(%{kind: :rename_class}, @form)} class="open">
+            <.structure_form form={@form} error={@structure_error} />
+          </div>
+          <.trouble :if={@structure_error && !@form && !@method}>{@structure_error}</.trouble>
+          <p :if={Code.note(@edit_note, @page)} class="amber" role="status">
+            {Code.note(@edit_note, @page)}
+          </p>
           <div :if={@page.doc} class="doc">{@page.doc}</div>
           <details class="def">
             <summary>Definition</summary>
@@ -282,6 +323,11 @@
                 running={Code.running_instead(assigns)}
                 draft={Code.draft?(@drafts, @method)}
                 owner={@role == :owner}
+                form={if match?(%{kind: :rename_method}, @form), do: @form}
+                form_error={
+                  if match?(%{kind: :rename_method}, @form) or @form == nil, do: @structure_error
+                }
+                ours={@page.origin == "project"}
               />
             </div>
           </div>

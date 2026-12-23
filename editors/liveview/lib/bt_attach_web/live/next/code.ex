@@ -59,7 +59,11 @@ defmodule BtAttachWeb.Live.Next.Code do
   def load_rows(socket) do
     case Facade.dispatch(:browse_classes, %{}, RequestContext.build(socket)) do
       {:value, rows} when is_list(rows) ->
-        assign(socket, rows: rows, rows_error: nil)
+        # A class that was removed or renamed is not one to go back to.
+        recent =
+          Enum.filter(socket.assigns.recent, fn class -> Enum.any?(rows, &(name(&1) == class)) end)
+
+        assign(socket, rows: rows, rows_error: nil, recent: recent)
 
       other ->
         assign(socket, rows_error: error_text(other))
@@ -347,6 +351,9 @@ defmodule BtAttachWeb.Live.Next.Code do
   defp senders(selector, ctx),
     do: sites(Facade.dispatch(:senders, %{selector: selector}, ctx))
 
+  def count_senders(socket, selector),
+    do: selector |> senders(RequestContext.build(socket)) |> length()
+
   defp implementors(selector, ctx),
     do: sites(Facade.dispatch(:implementors, %{selector: selector}, ctx))
 
@@ -581,7 +588,8 @@ defmodule BtAttachWeb.Live.Next.Code do
           {:saved, class, side, target, accepted(socket, key)}
 
         {:ok, _class, warnings} ->
-          note = %{key: {class, side, target}, text: Enum.join(warnings, " ")}
+          text = Enum.join(["Accepted." | warnings], " ")
+          note = %{key: {class, side, target}, text: text}
           {:saved, class, side, target, socket |> accepted(key) |> assign(:edit_note, note)}
 
         {:error, reason} when elem(reason, 1) == :stale_edit ->
@@ -615,9 +623,12 @@ defmodule BtAttachWeb.Live.Next.Code do
     |> assign(editing: nil, edit_error: nil, edit_note: nil)
   end
 
-  @doc "What the compiler said when `method` was accepted, if that was the last thing done."
+  @doc "What came of the last thing done to the method or class shown, if there is more to say."
+  def note(%{key: {class, nil, nil}, text: text}, %{name: class}), do: text
+
   def note(%{key: {class, side, selector}, text: text}, method)
-      when method.class == class and method.side == side and method.selector == selector,
+      when is_map_key(method, :selector) and method.class == class and method.side == side and
+             method.selector == selector,
       do: text
 
   def note(_note, _method), do: nil

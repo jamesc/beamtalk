@@ -36,6 +36,15 @@ defmodule BtAttachWeb.NextLiveTest do
     def revert(_class, _selector, _side), do: {:error, "Methods edited since would be lost: f"}
   end
 
+  defmodule NoStructure do
+    use BtAttachWeb.StubClientOverrides
+
+    def remove_method(_class, _selector, _side, _author), do: {:error, "It is needed"}
+    def remove_class(_class, _author), do: {:error, "Ledger extends it"}
+    def rename_method(_class, _old, _new, _side, _author), do: {:error, "There is one already"}
+    def rename_class(_class, _new, _author), do: {:error, "That name is taken"}
+  end
+
   # The class lost its own method, and inherits one with the same text.
   defmodule Inherited do
     use BtAttachWeb.StubClientOverrides
@@ -593,6 +602,127 @@ defmodule BtAttachWeb.NextLiveTest do
     end
   end
 
+  describe "classes and methods as such" do
+    test "a new class is created in its own file and opened", %{conn: conn} do
+      view = open(conn, "/next")
+      view |> element(".list button", "New class") |> render_click()
+      form = form(view, "#structure-form", name: " EventStore ", superclass: "Actor")
+      render_submit(form)
+
+      assert has_element?(view, "h1", "EventStore")
+      assert has_element?(view, "[role=status]", "It goes in src/event_store.bt when you save.")
+      assert has_element?(view, ".list .item", "EventStore")
+      refute has_element?(view, "#structure-form")
+    end
+
+    test "what is not a class name never reaches the workspace", %{conn: conn} do
+      view = open(conn, "/next")
+      view |> element(".list button", "New class") |> render_click()
+      submit = &(view |> form("#structure-form", &1) |> render_submit())
+
+      for {name, superclass, why} <- [
+            {"", "Object", "Type a name"},
+            {"counter", "Object", "capital letter"},
+            {"Foo\n  bar => 1", "Object", "capital letter"},
+            {"Foo", "", "the class it extends"},
+            {"Foo", "Object. Bad", "the class it extends"},
+            {"Counter", "Object", "a class Counter already"}
+          ] do
+        submit.(%{name: name, superclass: superclass})
+        assert has_element?(view, "#structure-form .trouble", why)
+      end
+
+      view |> element("#structure-form button", "Cancel") |> render_click()
+      refute has_element?(view, "#structure-form")
+      refute has_element?(view, ".list .item", "Foo")
+    end
+
+    test "a method gets another name", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Rename") |> render_click()
+      assert has_element?(view, "#structure-name[value=increment]")
+      view |> form("#structure-form", name: "bump") |> render_submit()
+
+      assert {:rename_method, "Counter", "increment", "bump", "instance"} in Stub.calls()
+      assert_patch(view, "/next/code/Counter/instance/bump")
+      refute has_element?(view, "#structure-form")
+    end
+
+    test "a rename says how many methods still send the old name", %{conn: conn} do
+      Stub.set_senders("value", [
+        %{"class" => "Ledger", "method" => "post", "class_side" => false}
+      ])
+
+      # The stub's class keeps its methods, so go to one it has.
+      view = open(conn, "/next/code/Counter/instance/value")
+      view |> element("#open-method button", "Rename") |> render_click()
+      view |> form("#structure-form", name: "increment") |> render_submit()
+
+      assert has_element?(
+               view,
+               "#open-method [role=status]",
+               "value is now increment. 1 method still sends value."
+             )
+    end
+
+    test "a method and a class can be removed", %{conn: conn} do
+      view = open(conn, @increment)
+      assert has_element?(view, "#open-method button[data-confirm]", "Remove")
+      view |> element("#open-method button", "Remove") |> render_click()
+      assert {:remove_method, "Counter", "increment", "instance"} in Stub.calls()
+      assert_patch(view, "/next/code/Counter")
+      assert has_element?(view, "[role=status]", "increment is removed.")
+
+      view |> element(".title button", "Remove") |> render_click()
+      assert {:remove_class, "Counter"} in Stub.calls()
+      assert_patch(view, "/next/changes")
+      assert has_element?(view, "[role=status]", "Counter is removed.")
+    end
+
+    test "a class that is gone leaves the recent ones", %{conn: conn} do
+      view = open(conn, "/next/code/Gone")
+      view |> element(".list .item", "Ledger") |> render_click()
+      assert has_element?(view, ".list a", "Gone")
+      send(view.pid, :next_code)
+      refute has_element?(view, ".list a", "Gone")
+    end
+
+    test "a class gets another name", %{conn: conn} do
+      view = open(conn, "/next/code/Counter")
+      view |> element(".title button", "Rename") |> render_click()
+      view |> form("#structure-form", name: "Tally") |> render_submit()
+      assert {:rename_class, "Counter", "Tally"} in Stub.calls()
+      assert_patch(view, "/next/code/Tally")
+    end
+
+    test "a refusal says why and changes nothing", %{conn: conn} do
+      Application.put_env(:bt_attach, :workspace_client, NoStructure)
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Remove") |> render_click()
+      assert has_element?(view, "#open-method .trouble", "It is needed")
+      view |> element("#open-method button", "Rename") |> render_click()
+      refute has_element?(view, ".trouble")
+      view |> form("#structure-form", name: "bump") |> render_submit()
+      assert has_element?(view, "#structure-form .trouble", "There is one already")
+      assert has_element?(view, "#structure-name[value=bump]")
+
+      view = open(conn, "/next/code/Counter")
+      view |> element(".title button", "Remove") |> render_click()
+      assert has_element?(view, ".trouble", "Ledger extends it")
+      view |> element(".title button", "Rename") |> render_click()
+      view |> form("#structure-form", name: "Tally") |> render_submit()
+      assert has_element?(view, "#structure-form .trouble", "That name is taken")
+      assert has_element?(view, "h1", "Counter")
+    end
+
+    test "a class of the standard library offers neither", %{conn: conn} do
+      view = open(conn, "/next/code/Integer")
+      assert has_element?(view, "h1", "Integer")
+      refute has_element?(view, "button", "Rename")
+      refute has_element?(view, "button", "Remove")
+    end
+  end
+
   describe "Objects" do
     test "names and running actors are listed, a named actor once", %{conn: conn} do
       {term, row} = actor("Counter")
@@ -987,6 +1117,8 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".bar", "Look only")
       refute has_element?(view, "#open-method button")
       refute has_element?(view, "button", "New method")
+      refute has_element?(view, "button", "New class")
+      refute has_element?(view, ".title button")
       refute has_element?(view, "#print-form")
 
       view |> element(".tab", "Changes") |> render_click()
@@ -1001,6 +1133,13 @@ defmodule BtAttachWeb.NextLiveTest do
       view = open(conn, @increment)
       render_hook(view, "edit", %{"what" => "method"})
       refute has_element?(view, "form.edit")
+
+      render_hook(view, "structure", %{"what" => "new-class"})
+      refute has_element?(view, "#structure-form")
+      render_hook(view, "remove", %{"what" => "method"})
+      assert has_element?(view, "#open-method .trouble")
+      render_hook(view, "remove", %{"what" => "class"})
+      refute Enum.any?(Stub.calls(), &(elem(&1, 0) in [:remove_method, :remove_class]))
 
       render_hook(view, "print", %{"code" => "3 + 4"})
       render_async(view)
@@ -1017,7 +1156,11 @@ defmodule BtAttachWeb.NextLiveTest do
 
   test "an event with parts missing changes nothing", %{conn: conn} do
     view = open(conn, "/next")
-    for event <- ~w(print send accept find_search commit nonsense), do: render_hook(view, event)
+
+    for event <-
+          ~w(print send accept find_search commit structure structure_submit remove nonsense),
+        do: render_hook(view, event)
+
     assert has_element?(view, "h1", "Counter")
   end
 end
