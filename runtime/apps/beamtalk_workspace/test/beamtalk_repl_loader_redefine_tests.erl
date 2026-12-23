@@ -415,7 +415,9 @@ set_before_a_definition(#{name := N} = Ctx) ->
     Set = seqs(N),
     {_, []} = eval(["Value subclass: ", N, "\n  field: x = 5"]),
     ?assertMatch(
-        {ok, #{reverted := 1, left := [#{selector := nil, reason := <<"it was edited after that">>}]}},
+        {ok, #{
+            reverted := 1, left := [#{selector := nil, reason := <<"it was edited after that">>}]
+        }},
         revert_set(Set)
     ),
     ?assertMatch({10, _}, eval([N, " new double"])).
