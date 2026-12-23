@@ -342,7 +342,9 @@ handle_help_selector(Meta, SelectorArg) when ?IS_METACLASS_OBJECT(Meta) ->
                 {error, Err} ->
                     {error, Err};
                 SelectorAtom ->
-                    while_there(ClassName, fun() -> resolve_class_side_help_method(ClassName, SelectorAtom) end)
+                    while_there(ClassName, fun() ->
+                        resolve_class_side_help_method(ClassName, SelectorAtom)
+                    end)
             end
     end;
 handle_help_selector(ClassArg, SelectorArg) ->
@@ -367,7 +369,9 @@ handle_help_selector(ClassArg, SelectorArg) ->
                         {error, Err} ->
                             {error, Err};
                         SelectorAtom ->
-                            while_there(ClassName, fun() -> resolve_help_method(ClassName, SelectorAtom) end)
+                            while_there(ClassName, fun() ->
+                                resolve_help_method(ClassName, SelectorAtom)
+                            end)
                     end
             end
     end.

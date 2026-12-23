@@ -458,7 +458,9 @@ by_name_readers() ->
         {local_instance_method_infos_safe,
             fun beamtalk_object_class_read:local_instance_method_infos_safe/1, #{}},
         {compiled_method_safe,
-            fun(Class) -> beamtalk_object_class_read:compiled_method_safe(Class, instance, zork) end,
+            fun(Class) ->
+                beamtalk_object_class_read:compiled_method_safe(Class, instance, zork)
+            end,
             nil},
         {is_sealed, fun beamtalk_object_class:is_sealed/1, false},
         {is_abstract, fun beamtalk_object_class:is_abstract/1, false}
