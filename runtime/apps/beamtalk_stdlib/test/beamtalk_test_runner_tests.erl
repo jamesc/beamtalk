@@ -648,10 +648,16 @@ load_synth_module() ->
         "dispatch(testAlpha, _, Self) -> Self;\n"
         "dispatch(testBravo, _, _Self) -> beamtalk_test_case:fail(<<\"intentional failure\">>);\n"
         "dispatch(testCharlie, _, _Self) -> beamtalk_test_case:skip(<<\"intentional skip\">>);\n"
-        %% BT-5189: a test that blocks until killed, announcing its worker.
+        %% BT-5189: a test that blocks until killed, announcing its worker. It answers a
+        %% ping, so the case can show that the test is still running.
         "dispatch(testHang, _, Self) ->\n"
         "    bt_test_runner_hang_probe ! {hang_started, self()},\n"
-        "    receive never -> Self end.\n",
+        "    hang(Self).\n"
+        "hang(Self) ->\n"
+        "    receive\n"
+        "        {ping, From, Ref} -> From ! {hanging, Ref}, hang(Self);\n"
+        "        never -> Self\n"
+        "    end.\n",
     {Mod, Bin} = beamtalk_test_module:compile(Src),
     ok = beamtalk_test_module:load_binary(Mod, Bin),
     ok.
@@ -945,12 +951,20 @@ killed_runner_kills_workers() ->
             after 5000 -> error(hang_test_never_started)
             end,
         WorkerRef = erlang:monitor(process, Worker),
+        %% The test is still running, with the monitor set, when its runner is killed.
+        Ping = make_ref(),
+        Worker ! {ping, self(), Ping},
+        receive
+            {hanging, Ping} -> ok;
+            {'DOWN', WorkerRef, process, Worker, Early} -> error({worker_ended_early, Early})
+        after 5000 -> error(worker_did_not_answer)
+        end,
         exit(Runner, kill),
         receive
-            %% `noproc` too: on a busy machine the VM sometimes answers the monitor with it when
-            %% the worker is killed right after the `monitor` call (about 1 in 14,000 with the
-            %% same processes in plain Erlang, OTP 28). The worker only ends by being killed, so
-            %% either reason says that it is gone.
+            %% `noproc` too: on a busy machine the VM sometimes gives the monitor that reason for
+            %% a process that is killed soon after the `monitor` call (seen with the same
+            %% processes in plain Erlang, OTP 28). The worker answered above, so either reason
+            %% says that it ended with its runner.
             {'DOWN', WorkerRef, process, Worker, Reason} ->
                 ?assert(lists:member(Reason, [killed, noproc]))
         after 5000 -> error(worker_outlived_its_runner)
