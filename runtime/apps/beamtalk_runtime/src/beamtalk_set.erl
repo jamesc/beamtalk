@@ -269,11 +269,8 @@ insert(N, Element, [H | T]) -> [H | insert(N - 1, Element, T)].
 
 -doc "Remove an element from the Set, returning a new Set.".
 -spec remove(t(), term()) -> t().
-remove(?SET(List) = Set, Element) when is_list(List) ->
-    case lists:member(Element, List) of
-        true -> set(filtered(delete(Element, List)));
-        false -> Set
-    end;
+remove(?SET(List), Element) when is_list(List) ->
+    set(filtered(delete(Element, List)));
 remove(?SET(Tuple) = Set, Element) ->
     case find(Element, Tuple, 1, tuple_size(Tuple)) of
         Index when Index < 0 ->
@@ -286,10 +283,11 @@ remove(?SET(Tuple) = Set, Element) ->
             end
     end.
 
-%% `lists:delete/2` compares with `=:=` too, but is a remote call per use.
+%% Stops where the element would be, unlike `lists:delete/2`.
 -spec delete(term(), [term()]) -> [term()].
 delete(Element, [H | T]) when H =:= Element -> T;
-delete(Element, [H | T]) -> [H | delete(Element, T)].
+delete(Element, [H | T]) when H =< Element -> [H | delete(Element, T)];
+delete(_Element, Rest) -> Rest.
 
 %% The stored form of a list taken out of a list: small, unless that one was in
 %% the old form.
