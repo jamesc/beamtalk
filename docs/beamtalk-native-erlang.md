@@ -369,6 +369,8 @@ start_link(Config, Options) ->
 
 Without a `start_link/2`, starting such a class raises an `unsupported_operation` error that names the backing module and the class the option comes from, and the compiler warns when it knows the backing module. Either export `start_link/2`, or turn hibernation off in the class with `class hibernateAfter -> Timeout => #infinity`. Every other class is started with `start_link/1`.
 
+The runtime recognises `start_link/2` by its name and arity only. If your backing module already has a `start_link/2` that takes something else, such as `start_link(Name, Config)`, it is called with the wrong arguments and the start fails with an error that does not mention `hibernateAfter`. Rename that function, or set `#infinity` in the class.
+
 **A reload can add the option.** Running actors are not affected, but the next start is, a restart by a supervisor included: if the backing module has no `start_link/2`, each restart fails with the same error. The supervisor logs it and gives up once it reaches its restart limit. Before you add `hibernateAfter` to a class that has `native:` subclasses, export `start_link/2` from their backing modules.
 
 **Use `{ok, Result}` reply wrapping.** Replies must be `{ok, Value}` or `{error, Reason}`. The `DirectValue` fallback exists for legacy modules but new native actors must use wrapped replies to avoid ambiguity with error tuples.

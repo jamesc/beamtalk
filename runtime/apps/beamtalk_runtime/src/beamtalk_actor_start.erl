@@ -423,8 +423,9 @@ BT-4577: the backing module of a `native:` actor class's facade module
 gen_server).
 
 A `native:` actor compiles to a facade with no `init/1`; its process is the
-backing module's, started by `BackingModule:start_link(Config)` — what the
-facade's own generated `spawn/1` calls. The facade publishes that module as
+backing module's, started by `BackingModule:start_link(Config)`, or by
+`BackingModule:start_link(Config, Options)` for a class with a finite
+`hibernateAfter`, as the facade's own generated `spawn/1` does. The facade publishes that module as
 `backing_module` in `__beamtalk_meta/0`, read here through
 `beamtalk_class_registry:meta_backing_module/1`, so every start path that
 is handed the class's module (`safe_spawn_linked/2`, `safe_spawn_named/5`,
