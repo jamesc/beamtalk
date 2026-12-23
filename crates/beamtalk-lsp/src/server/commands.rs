@@ -5,15 +5,15 @@
 //! validation, and translation of a command invocation into the
 //! corresponding beamtalk-core tool expression.
 
-use beamtalk_core::tool_expr::{FlushFilter, flush_expr, precheck_method_expr};
-use beamtalk_repl_protocol::{Author, AuthorKind, RequestBuilder};
+use beamtalk_core::tool_expr::precheck_method_expr;
+use beamtalk_repl_protocol::{Author, AuthorKind, FlushScope, RequestBuilder};
 
 /// ADR 0082 Phase 3: LSP `workspace/executeCommand` identifiers
-/// surfaced to clients. Each command compiles to a Beamtalk expression
-/// submitted via the workspace's existing `evaluate` REPL op, except
-/// `beamtalk.saveClass`, which sends the `save-class` op (BT-5276), and
-/// `beamtalk.removeMethod`, which sends the `remove-method` op (BT-5802). Keep
-/// the names stable; editors bind to them by string match.
+/// surfaced to clients. Most send a structured operation: `beamtalk.flush*` the
+/// `flush` op, `beamtalk.saveClass` the `save-class` op (BT-5276) and
+/// `beamtalk.removeMethod` the `remove-method` op (BT-5802). The others compile
+/// to a Beamtalk expression for the `evaluate` op. Keep the names stable;
+/// editors bind to them by string match.
 pub(crate) const CMD_FLUSH: &str = "beamtalk.flush";
 pub(crate) const CMD_FLUSH_CLASS: &str = "beamtalk.flush.class";
 pub(crate) const CMD_FLUSH_FILE: &str = "beamtalk.flush.file";
@@ -64,6 +64,10 @@ const LSP_AUTHOR: Author<'static> = Author {
 pub(crate) enum CommandCall {
     /// Evaluate this Beamtalk expression.
     Eval(String),
+    /// The `flush` op: `beamtalk.flush*`. The names travel as text, so a class
+    /// that was removed can be named, as in `:flush` and MCP's `flush`. Holds
+    /// the request.
+    Flush(serde_json::Value),
     /// The `save-class` op (BT-5203, wired to the LSP by BT-5276): `beamtalk.saveClass`.
     SaveClass { source: String, path: String },
     /// The `remove-method` op (BT-5802): `beamtalk.removeMethod`. `if_absent`
@@ -81,6 +85,7 @@ impl CommandCall {
     pub(crate) fn request(&self) -> serde_json::Value {
         match self {
             Self::Eval(expr) => RequestBuilder::eval(expr),
+            Self::Flush(request) => request.clone(),
             Self::SaveClass { source, path } => {
                 RequestBuilder::save_class_by(source, path, LSP_AUTHOR)
             }
@@ -106,15 +111,16 @@ impl CommandCall {
         }
     }
 
-    /// Whether the reply's value may carry `ChangeLog` warnings to surface.
-    pub(crate) fn records_change(&self) -> bool {
-        matches!(self, Self::SaveClass { .. } | Self::RemoveMethod { .. })
+    /// Whether the reply's warnings are in its value, as an operation's are.
+    pub(crate) fn warns_in_value(&self) -> bool {
+        !matches!(self, Self::Eval(_))
     }
 
     /// The op name, for error messages.
     pub(crate) fn op(&self) -> &'static str {
         match self {
             Self::Eval(_) => "eval",
+            Self::Flush(_) => "flush",
             Self::SaveClass { .. } => "save-class",
             Self::RemoveMethod { .. } => "remove-method",
         }
@@ -122,9 +128,9 @@ impl CommandCall {
 }
 
 /// Map a `workspace/executeCommand` invocation to the call it sends:
-/// `beamtalk.saveClass` becomes the `save-class` op, `beamtalk.removeMethod`
-/// the `remove-method` op, every other command the expression from
-/// [`build_command_expression`].
+/// `beamtalk.flush*` becomes the `flush` op, `beamtalk.saveClass` the
+/// `save-class` op, `beamtalk.removeMethod` the `remove-method` op, every other
+/// command the expression from [`build_command_expression`].
 pub(crate) fn build_command_call(
     command: &str,
     arguments: &[serde_json::Value],
@@ -163,51 +169,38 @@ pub(crate) fn build_command_call(
             if_absent,
         });
     }
+    if let Some(request) = flush_request(command, arguments)? {
+        return Ok(CommandCall::Flush(request));
+    }
     build_command_expression(command, arguments).map(CommandCall::Eval)
 }
 
-/// ADR 0082 Phase 3: map a `workspace/executeCommand` invocation
-/// to the Beamtalk expression that compiles to the same effect on the live
-/// workspace. Delegates the actual expression construction to
-/// `beamtalk_core::tool_expr`, the same shared builders `beamtalk-mcp`'s
-/// typed tools call — a single implementation both surfaces call into, so
-/// REPL `:flush` ≡ MCP `flush` ≡ LSP `beamtalk.flush` can't drift apart
-/// (see `beamtalk_core::tool_expr`'s module docs and unit tests for
-/// the enforcing conformance suite).
-///
-/// Returns the expression string on success or a human-readable parameter
-/// error on failure (which the LSP layer surfaces as `invalid_params`).
-pub(crate) fn build_command_expression(
+/// The request of a `beamtalk.flush*` command; `None` for another command.
+fn flush_request(
     command: &str,
     arguments: &[serde_json::Value],
-) -> std::result::Result<String, String> {
+) -> std::result::Result<Option<serde_json::Value>, String> {
+    let request = |scope| Ok(Some(RequestBuilder::flush(scope, false)));
     match command {
         CMD_FLUSH => {
-            // No arguments — `Workspace flush` on the whole pending set.
+            // No arguments: the whole pending set.
             if !arguments.is_empty() {
                 return Err(format!(
                     "{CMD_FLUSH}: expected no arguments, got {}",
                     arguments.len()
                 ));
             }
-            Ok(flush_expr(FlushFilter::None))
+            request(FlushScope::All)
         }
         CMD_FLUSH_CLASS => {
             let class = expect_string_arg(arguments, 0, "class")?;
             validate_class_name(&class)?;
-            // The class is named literally in the expression (no escaping);
-            // validation above prevents any shape that could parse
-            // differently.
-            Ok(flush_expr(FlushFilter::Class(&class)))
+            request(FlushScope::Class(&class))
         }
-        CMD_FLUSH_FILE => {
-            let file = expect_string_arg(arguments, 0, "file")?;
-            Ok(flush_expr(FlushFilter::File(&file)))
-        }
+        CMD_FLUSH_FILE => request(FlushScope::File(&expect_string_arg(arguments, 0, "file")?)),
         CMD_FLUSH_KIND => {
             let kind = expect_string_arg(arguments, 0, "kind")?;
-            // Allow either bare `new-class` or `#'new-class'`. Emit the
-            // quoted-symbol form so hyphenated kinds parse cleanly.
+            // Allow either bare `new-class` or `#'new-class'`.
             let bare = kind.strip_prefix('#').unwrap_or(&kind);
             let bare = bare.trim_matches('\'');
             if bare.is_empty()
@@ -219,8 +212,26 @@ pub(crate) fn build_command_expression(
                     "{CMD_FLUSH_KIND}: 'kind' must be an identifier (letters, digits, '-' or '_'); got '{kind}'"
                 ));
             }
-            Ok(flush_expr(FlushFilter::Kind(bare)))
+            request(FlushScope::Kind(bare))
         }
+        _ => Ok(None),
+    }
+}
+
+/// ADR 0082 Phase 3: map a `workspace/executeCommand` invocation
+/// to the Beamtalk expression that compiles to the same effect on the live
+/// workspace. Delegates the actual expression construction to
+/// `beamtalk_core::tool_expr`, the same shared builders `beamtalk-mcp`'s
+/// typed tools call — a single implementation both surfaces call into (see `beamtalk_core::tool_expr`'s module docs and unit tests for
+/// the enforcing conformance suite).
+///
+/// Returns the expression string on success or a human-readable parameter
+/// error on failure (which the LSP layer surfaces as `invalid_params`).
+pub(crate) fn build_command_expression(
+    command: &str,
+    arguments: &[serde_json::Value],
+) -> std::result::Result<String, String> {
+    match command {
         CMD_PRECHECK_METHOD => {
             let class = expect_string_arg(arguments, 0, "class")?;
             validate_class_name(&class)?;
@@ -278,8 +289,8 @@ pub(in crate::server) fn expect_string_arg(
 }
 /// Validate that a class name argument is a Beamtalk identifier
 /// (`PascalCase`, ASCII-only, underscores OK). Prevents an injection-shaped
-/// argument like `"X. delete Workspace; X"` from being concatenated into the
-/// flush expression. Tight on purpose — Beamtalk class names are a closed
+/// argument like `"X. delete Workspace; X"` from being concatenated into an
+/// expression. Tight on purpose — Beamtalk class names are a closed
 /// alphabet.
 pub(in crate::server) fn validate_class_name(name: &str) -> std::result::Result<(), String> {
     if beamtalk_core::source_analysis::is_valid_class_name(name) {
