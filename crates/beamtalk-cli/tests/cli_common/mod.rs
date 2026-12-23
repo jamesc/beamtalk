@@ -725,3 +725,17 @@ impl Drop for PrivateEpmd {
         eprintln!("warning: the test's epmd on port {} did not stop", self.0);
     }
 }
+
+/// The `bin` directory of the Erlang/OTP on `PATH`, which holds Erlang's own
+/// programs only (`PATH` may reach them through a directory that also holds
+/// `beamtalk`, or through a version manager's shims).
+#[allow(dead_code)] // some test binaries don't call every helper
+pub fn erlang_bin() -> PathBuf {
+    let output = std::process::Command::new("erl")
+        .args(["-noshell", "-eval"])
+        .arg("io:put_chars(code:root_dir()), halt().")
+        .output()
+        .expect("run erl");
+    assert!(output.status.success(), "erl failed: {output:?}");
+    Path::new(String::from_utf8_lossy(&output.stdout).trim()).join("bin")
+}

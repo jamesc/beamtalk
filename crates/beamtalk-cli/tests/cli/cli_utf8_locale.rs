@@ -15,7 +15,7 @@
 #![cfg(unix)]
 
 use crate::cli_common;
-use crate::cli_escript::erlang_bin;
+use crate::cli_common::erlang_bin;
 use crate::cli_release;
 
 use std::ffi::{OsStr, OsString};

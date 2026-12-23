@@ -394,6 +394,7 @@ The compiler server is also notified of the change so its class cache stays curr
 The Beamtalk compiler (`beamtalk-core`, written in Rust) runs as an OTP Port managed by `beamtalk_compiler_server` — a supervised gen_server inside the BEAM node ([ADR 0022](ADR/0022-embedded-compiler-via-otp-port.md)). This replaces the older separate-daemon architecture and provides:
 
 - **Supervised lifecycle** — The compiler port is restarted automatically on crash. No orphaned socket files or manual recovery.
+- **A workspace needs its compiler to start** — If the compiler can't be started, `beamtalk repl`, `beamtalk run .` and the MCP server end with the reason and the path of the program. A running workspace is never stopped for it. A program (`beamtalk run Class selector`, a release) runs without a compiler and logs why.
 - **Cross-platform** — OTP Ports work on all platforms (Linux, macOS, Windows). No Unix-specific IPC.
 - **Stateless port** — The Rust compiler binary is a pure function: source code + metadata in, Core Erlang out. All session state (class cache, known variables) lives in the Erlang gen_server and is injected per request via ETF (Erlang Term Format) over length-prefixed frames.
 

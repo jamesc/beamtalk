@@ -10,11 +10,13 @@ use crate::cli_common::{self, WorkspaceStopGuard, write_run_fixture};
 use std::path::Path;
 use std::time::Duration;
 
-/// `PATH` without the directories that hold a compiler: a node looks there last.
+/// `PATH` without the directories that hold a compiler, where a node looks last. One of
+/// them may be where `erl` is found, so Erlang's own directory comes first.
 fn path_without_compiler() -> std::ffi::OsString {
     let name = format!("beamtalk-compiler-port{}", std::env::consts::EXE_SUFFIX);
     let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::join_paths(std::env::split_paths(&path).filter(|dir| !dir.join(&name).exists()))
+    let others = std::env::split_paths(&path).filter(|dir| !dir.join(&name).exists());
+    std::env::join_paths(std::iter::once(cli_common::erlang_bin()).chain(others))
         .expect("join PATH")
 }
 
