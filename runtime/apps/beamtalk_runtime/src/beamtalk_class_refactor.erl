@@ -704,8 +704,8 @@ ensure_class_renamable(ClassName, #{not_flushable_reason := <<"stdlib">>}) ->
     beamtalk_error:raise(stdlib_rename_refusal_error(ClassName));
 ensure_class_renamable(ClassName, #{not_flushable_reason := <<"dependency:", _/binary>> = Reason}) ->
     beamtalk_error:raise(dependency_rename_refusal_error(ClassName, Reason));
-ensure_class_renamable(_ClassName, _Classification) ->
-    ok.
+ensure_class_renamable(ClassName, _Classification) ->
+    beamtalk_refactor_support:require_not_a_protocol(ClassName, 'renameTo:').
 
 -spec stdlib_rename_refusal_error(atom()) -> #beamtalk_error{}.
 stdlib_rename_refusal_error(ClassName) ->

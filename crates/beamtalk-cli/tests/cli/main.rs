@@ -28,6 +28,7 @@ mod cli_chdir;
 mod cli_check_alias_deps;
 mod cli_closed_pipe;
 mod cli_contract;
+mod cli_dep_without_sources;
 mod cli_deps_build;
 mod cli_deps_outdated;
 mod cli_doc;

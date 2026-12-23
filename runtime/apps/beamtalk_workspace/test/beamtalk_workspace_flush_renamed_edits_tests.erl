@@ -50,9 +50,10 @@ renamed_edits_test_() ->
             fun edits_after_a_class_rename/1,
             fun filtered_class_rename_keeps_live_edits/1,
             fun unwritten_edit_stays_live/1,
-            fun save_during_the_flush_stays_live/1,
+            fun flush_waits_for_a_save/1,
             fun edit_during_a_flush/1,
             fun removal_during_a_flush/1,
+            fun undo_during_a_flush/1,
             fun outside_edit_after_an_edit_during_a_flush/1,
             fun flush_inside_an_edit/1,
             fun flush_that_stops_before_it_writes/1,
@@ -855,16 +856,15 @@ unwritten_edit_stays_live(Ctx) ->
         ?assertMatch([{aa, 8}, {bbb, 5}, {sum, 9}], methods(New, instance))
     end}.
 
-%% A save that is running when the flush has moved the file and wants to compile the class
-%% again: the flush waits for it, and compiles what it installed.
-save_during_the_flush_stays_live(Ctx) ->
+%% A flush sent while a save is running waits for it, and writes it too.
+flush_waits_for_a_save(Ctx) ->
     {setup, fun() -> beamtalk_test_boot:ensure_server(beamtalk_workspace_edit_executor) end,
         fun
             ({started, Pid}) -> beamtalk_test_proc:shutdown(Pid);
             ({running, _}) -> ok
-        end, {"save during the flush", fun() -> save_during_the_flush(Ctx) end}}.
+        end, {"flush waits for a save", fun() -> flush_after_a_running_save(Ctx) end}}.
 
-save_during_the_flush(Ctx) ->
+flush_after_a_running_save(Ctx) ->
     {New, NewPath} = with_class_rename(Ctx, rename_first, instance, {save, aa}),
     Test = self(),
     Save = fun() ->
@@ -898,8 +898,9 @@ save_during_the_flush(Ctx) ->
             ?assertMatch({flushed, {ok, #{flushed := 2, conflicts := []}}}, FlushExit)
     end,
     ?assertEqual([{aa, 6}, {sum, 7}], methods(New, instance)),
-    %% It is still pending, and the next save applies to the moved file.
-    ?assertMatch([_], beamtalk_workspace_changelog:active_entries()),
+    ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+    ?assertEqual(text(New, instance, [{"aa", "6"}, {"sum", caller(instance, "aa")}]), read(NewPath)),
+    %% The next save applies to the moved file.
     step(New, instance, {save, aa}, 7),
     #{flushed := 1, conflicts := []} = accounted(fun beamtalk_workspace_flush:flush/0),
     ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
@@ -997,6 +998,27 @@ removal_during_a_flush(Ctx) ->
             ?assertEqual([], beamtalk_workspace_changelog:active_entries())
         end}
      || Flush <- [save, new_class]
+    ].
+
+%% An undo sent during a flush finds the change written, so it changes nothing: the file
+%% and the class agree, and nothing is pending.
+undo_during_a_flush(Ctx) ->
+    [
+        {sequence_name([Flush, Side]), fun() ->
+            ok = beamtalk_workspace_changelog:clear(),
+            {Class, Path} = prepare_flush(
+                Flush, Ctx#{unique := beamtalk_test_unique:id()}, Side
+            ),
+            Live = methods(Class, Side),
+            {{ok, #{conflicts := []}}, {edited, {error, _}}} = with_writer(fun() ->
+                during_flush(fun() -> revert(Class, Selector, Side) end)
+            end),
+            ?assertEqual(Live, methods(Class, Side)),
+            ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+            load(Path, read(Path)),
+            ?assertEqual(Live, methods(Class, Side))
+        end}
+     || {Flush, Selector} <- [{save, aa}, {new_method, bbb}], Side <- [instance, class]
     ].
 
 %% The file, changed from outside after the flush, is still a conflict for that edit.
