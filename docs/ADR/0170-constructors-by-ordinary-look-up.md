@@ -80,6 +80,8 @@ So the confusion was in the look-up, not in the name. `new/0` keeps its name and
 
 `Dictionary` gets a `class new:` of its own, as `List` has, because its `new:` takes the map as it is.
 
+Classes that cannot be built from a map (primitives and opaque `native:` classes, such as `Queue`) raise what they raise today for `new:`, with the same selector and hint. The compiler publishes that a class is one of them; the shared function checks it before it calls `new/0`, and no direct path is given out for their `new:`. So `Queue new: #{}` stays an error, although `Queue new` works.
+
 ```
 > JobEvents new
 // runs its own `new` with self = JobEvents, and `super new` runs Announcer's
