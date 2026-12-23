@@ -28,7 +28,8 @@ a_child_whose_owner_ended_is_stuck_test() ->
     end).
 
 a_child_that_reads_gets_all_of_it_test() ->
-    with_child("exec cat >/dev/null", fun(Port) ->
+    %% The shell stays, and with it the output that keeps the port open.
+    with_child("cat >/dev/null; :", fun(Port) ->
         ?assertEqual(drained, beamtalk_node_halt:await_children(4000)),
         ?assertEqual({queue_size, 0}, erlang:port_info(Port, queue_size))
     end).
