@@ -69,6 +69,7 @@ each construct the other wait for one another until the call times out.
     owners/1,
     stop_all/1,
     class_gone/1,
+    forget_gone_classes/0,
     stats/0,
     ensure_table/0
 ]).
@@ -158,11 +159,12 @@ ensure(ClassName) ->
 
 -doc """
 Run the constructor `Selector` of the class at `ClassPid` in `Owner` and answer its reply
-(`beamtalk_class_constructor:run/4`). Exits as `gen_server:call/3` does.
+(`beamtalk_class_constructor:run/4`; `moved` when nothing ran). Exits as `gen_server:call/3`
+does.
 """.
 -spec construct(
     pid(), beamtalk_class_constructor:kind(), pid(), {atom(), list()}, timeout()
-) -> {ok, term()} | {error, term()}.
+) -> {ok, term()} | {error, term()} | moved.
 construct(Owner, Kind, ClassPid, {Selector, Args}, Timeout) ->
     gen_server:call(
         Owner,
@@ -204,12 +206,13 @@ waited for. No new owner starts meanwhile: `init/1` sees the mark.
 stop_all(ClassName) ->
     lists:foreach(
         fun(Pid) ->
-            %% One that died meanwhile is as good as stopped.
-            beamtalk_call_failure:tolerate_gone(
-                fun() -> gen_server:stop(Pid, ?CLASS_REMOVED, infinity) end,
-                ok,
-                #{stopping => true}
-            )
+            %% The stop has no time limit, so an exit always says that the owner has ended,
+            %% whatever it died of (a constructor can kill it).
+            try
+                gen_server:stop(Pid, ?CLASS_REMOVED, infinity)
+            catch
+                exit:_ -> ok
+            end
         end,
         owners(ClassName)
     ),
@@ -227,6 +230,21 @@ class_gone(ClassName) ->
         {ok, ClassName} -> ok;
         {ok, NewName} -> move(ClassName, NewName);
         not_found -> retire(ClassName)
+    end.
+
+-doc """
+`class_gone/1` for every class that has an owner or a table here and has lost its row: a new
+registrar does this for the removal that the one before it did not finish.
+""".
+-spec forget_gone_classes() -> ok.
+forget_gone_classes() ->
+    try
+        Owned = ets:match(?TABLE, {{owner, '_'}, '$1'}),
+        Made = ets:match(?TABLE, {{table, '_'}, '$1'}),
+        lists:foreach(fun class_gone/1, lists:usort(lists:append(Owned ++ Made)))
+    catch
+        %% No registry: no class ever had an owner.
+        error:badarg -> ok
     end.
 
 -doc """
@@ -339,9 +357,12 @@ handle_info(_Info, State) ->
 
 terminate(?CLASS_REMOVED, _State) ->
     {ok, ClassName} = owned_class(),
+    %% While this process is still on record as an owner: another owner that ends now leaves the
+    %% tables of a recorded owner alone, and could not delete them.
+    ok = drop_own_tables(ClassName),
     drop_rows(self()),
-    %% The last owner takes the class's tables with it. `stop_all/1` does this again for a
-    %% class that has no owner left.
+    %% The last owner takes the tables of killed owners with it. `stop_all/1` does this again
+    %% for a class that has no owner left.
     case owners(ClassName) of
         [] -> forget(ClassName);
         _ -> ok
@@ -380,7 +401,8 @@ drop_rows(Pid) ->
 -spec retire(class_name()) -> ok.
 retire(ClassName) ->
     case owners(ClassName) of
-        [] -> forget(ClassName);
+        %% The registrar comes here, and waits for nobody.
+        [] -> forget(ClassName, fun beamtalk_ets_heir:drop_later/1);
         Pids -> lists:foreach(fun(Pid) -> gen_server:cast(Pid, class_removed) end, Pids)
     end.
 
@@ -388,6 +410,11 @@ retire(ClassName) ->
 %% class can be defined again meanwhile: a new owner keeps its rows, and those of its tables.
 -spec forget(class_name()) -> ok.
 forget(ClassName) ->
+    forget(ClassName, fun beamtalk_ets_heir:drop/1).
+
+%% `HeirDrop` deletes a table that the heir has.
+-spec forget(class_name(), fun((ets:tid()) -> term())) -> ok.
+forget(ClassName, HeirDrop) ->
     try
         Tids = ets:match(?TABLE, {{table, '$1'}, ClassName}),
         lists:foreach(
@@ -396,7 +423,7 @@ forget(ClassName) ->
                     true ->
                         ok;
                     false ->
-                        ok = drop_table(Tid),
+                        ok = drop_table(Tid, HeirDrop),
                         ets:delete(?TABLE, {table, Tid})
                 end
             end,
@@ -409,13 +436,28 @@ forget(ClassName) ->
         error:badarg -> ok
     end.
 
+-spec drop_own_tables(class_name()) -> ok.
+drop_own_tables(ClassName) ->
+    lists:foreach(
+        fun([Tid]) ->
+            case ets:info(Tid, owner) =:= self() of
+                true ->
+                    true = ets:delete(Tid),
+                    true = ets:delete(?TABLE, {table, Tid});
+                false ->
+                    ok
+            end
+        end,
+        ets:match(?TABLE, {{table, '$1'}, ClassName})
+    ).
+
 -spec is_other_owner(pid() | undefined) -> boolean().
 is_other_owner(Pid) ->
     Pid =/= self() andalso ets:member(?TABLE, {owner, Pid}).
 
 %% A table a constructor gave to another process is that process's.
--spec drop_table(ets:tid()) -> ok.
-drop_table(Tid) ->
+-spec drop_table(ets:tid(), fun((ets:tid()) -> term())) -> ok.
+drop_table(Tid, HeirDrop) ->
     Self = self(),
     case ets:info(Tid, owner) of
         Self ->
@@ -424,7 +466,7 @@ drop_table(Tid) ->
         undefined ->
             ok;
         _ ->
-            _ = beamtalk_ets_heir:drop(Tid),
+            _ = HeirDrop(Tid),
             ok
     end.
 
@@ -473,8 +515,10 @@ adopt_tables(ClassName) ->
         fun(Table) ->
             case ets:info(Table, heir) of
                 none ->
-                    ok = beamtalk_ets_heir:maybe_set_heir(Table),
-                    ets:insert(?TABLE, {{table, ets:info(Table, id)}, ClassName});
+                    %% In this order: an owner killed in between leaves the row of a table that
+                    %% died with it, and not a table that nobody knows of.
+                    ok = record_table(ets:info(Table, id), ClassName),
+                    beamtalk_ets_heir:maybe_set_heir(Table);
                 _ ->
                     ok
             end
@@ -487,6 +531,16 @@ adopt_tables(ClassName) ->
         end,
         ets:match(?TABLE, {{table, '$1'}, ClassName})
     ).
+
+%% A rename moves the owner's row and then the rows of the tables (`move/2`). One that ran since
+%% `ClassName` was read has not seen this table's row, so the name is read again after it.
+-spec record_table(ets:tid(), class_name()) -> ok.
+record_table(Tid, ClassName) ->
+    true = ets:insert(?TABLE, {{table, Tid}, ClassName}),
+    case owned_class() of
+        {ok, ClassName} -> ok;
+        {ok, NewName} -> record_table(Tid, NewName)
+    end.
 
 -spec log_linked_exit(pid() | port(), term()) -> ok.
 log_linked_exit(Pid, Reason) ->
