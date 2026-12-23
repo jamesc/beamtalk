@@ -47,6 +47,7 @@ impl Backend {
             reload_diagnostics: Arc::new(std::sync::Mutex::new(HashMap::new())),
             publish_lock: Arc::new(tokio::sync::Mutex::new(())),
             panicked_files: Arc::default(),
+            semantic_tokens_refresh: Arc::default(),
             #[cfg(test)]
             analysis_probe: Arc::default(),
         };

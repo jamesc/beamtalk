@@ -22,6 +22,7 @@ use crate::ast::{
 use crate::ast_walker::cascade_shared_receiver;
 use crate::semantic_analysis::scope::{BindingKind, Scope};
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
+use ecow::EcoString;
 use std::collections::HashSet;
 
 /// Where a `super` occurrence sits (BT-4258, [`NameResolver::resolve_super`]).
@@ -35,6 +36,35 @@ enum SuperUse {
     Value,
     /// The receiver of a cast: `super foo!` (BT-4318).
     CastReceiver,
+}
+
+/// One occurrence of a variable name in the source and what it resolves to
+/// ([`resolve_variable_names`]).
+///
+/// **DDD Context:** Semantic Analysis - Value Object
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NameOccurrence {
+    /// The name.
+    pub name: EcoString,
+    /// Where the name is written.
+    pub span: Span,
+    /// The kind of binding it resolves to.
+    pub kind: BindingKind,
+    /// This occurrence introduces the binding.
+    pub is_declaration: bool,
+}
+
+/// Every variable name in `module` that resolves to a declared parameter,
+/// local or field, with what it resolves to, by the scoping rules
+/// [`NameResolver`] checks. `self`, `true`, `false`, `nil` and undefined
+/// names are left out. A field's own declaration is not a use of a variable
+/// and is not reported.
+#[must_use]
+pub fn resolve_variable_names(module: &Module) -> Vec<NameOccurrence> {
+    let mut resolver = NameResolver::new();
+    resolver.occurrences = Some(Vec::new());
+    resolver.resolve_module(module);
+    resolver.occurrences.unwrap_or_default()
 }
 
 /// Name resolution domain service.
@@ -56,6 +86,9 @@ pub struct NameResolver {
     /// BT-4665: names of module-level bindings hidden from method bodies while
     /// methods are resolved; used to tailor the `Undefined variable` hint.
     hidden_module_names: HashSet<String>,
+    /// What each variable name resolves to, when [`resolve_variable_names`]
+    /// asks for it; `None` in an ordinary diagnostics run.
+    occurrences: Option<Vec<NameOccurrence>>,
 }
 
 impl NameResolver {
@@ -67,6 +100,44 @@ impl NameResolver {
             diagnostics: Vec::new(),
             builder_class_method_depth: 0,
             hidden_module_names: HashSet::new(),
+            occurrences: None,
+        }
+    }
+
+    /// Defines `name`, written at `span`, in the current scope.
+    fn declare(&mut self, name: &str, span: Span, kind: BindingKind) {
+        self.scope.define(name, span, kind);
+        self.record_occurrence(name, span, true);
+    }
+
+    /// Whether assigning to `name` starts a local that hides a field: a bare
+    /// name reads the field, but only `self.name :=` writes it.
+    ///
+    /// Only answered while recording occurrences. The diagnostics treat such
+    /// an assignment as one to the field, so they never call the local unused.
+    fn starts_recorded_local_over_field(&self, name: &str) -> bool {
+        self.occurrences.is_some()
+            && self
+                .scope
+                .lookup_immut(name)
+                .is_some_and(|binding| binding.kind == BindingKind::InstanceField)
+    }
+
+    /// Records what `name` at `span` resolves to in the current scope.
+    fn record_occurrence(&mut self, name: &str, span: Span, is_declaration: bool) {
+        let Some(occurrences) = &mut self.occurrences else {
+            return;
+        };
+        if name == "self" || Scope::BUILTINS.contains(&name) {
+            return;
+        }
+        if let Some(binding) = self.scope.lookup_immut(name) {
+            occurrences.push(NameOccurrence {
+                name: name.into(),
+                span,
+                kind: binding.kind,
+                is_declaration,
+            });
         }
     }
 
@@ -213,12 +284,16 @@ impl NameResolver {
 
         // Define method parameters
         for param in &method.parameters {
-            self.scope
-                .define(&param.name.name, param.name.span, BindingKind::Parameter);
+            self.declare(&param.name.name, param.name.span, BindingKind::Parameter);
             if param.recovered {
                 // Header already reported as malformed: no "unused" follow-up.
                 let _ = self.scope.lookup(&param.name.name);
             }
+        }
+
+        // `@unchecked(param)` names a parameter without reading it.
+        for param in &method.unchecked_params {
+            self.record_occurrence(&param.name, param.span, false);
         }
 
         // Resolve method body, checking for dead code after early return
@@ -321,6 +396,7 @@ impl NameResolver {
 
         match expr {
             Identifier(id) => {
+                self.record_occurrence(&id.name, id.span, false);
                 // Check if variable is defined in scope
                 if self.scope.lookup(&id.name).is_none() {
                     if expr.is_self() {
@@ -350,13 +426,23 @@ impl NameResolver {
             }
 
             Assignment { target, value, .. } => {
+                if let Identifier(id) = target.as_ref()
+                    && self.starts_recorded_local_over_field(&id.name)
+                {
+                    // The value still reads the field.
+                    self.resolve_expression(value);
+                    self.declare(&id.name, id.span, BindingKind::Local);
+                    return;
+                }
                 // Handle assignment target
                 match target.as_ref() {
                     Identifier(id) => {
                         // Only define if not already in an outer scope
                         // Use lookup_immut: assigning to a variable is not a "read"
                         if self.scope.lookup_immut(&id.name).is_none() {
-                            self.scope.define(&id.name, id.span, BindingKind::Local);
+                            self.declare(&id.name, id.span, BindingKind::Local);
+                        } else {
+                            self.record_occurrence(&id.name, id.span, false);
                         }
                     }
                     _ => {
@@ -519,9 +605,12 @@ impl NameResolver {
                     crate::semantic_analysis::extract_pattern_bindings(pattern);
                 self.diagnostics.extend(pattern_diagnostics);
                 for binding in bindings {
-                    if self.scope.lookup_immut(&binding.name).is_none() {
-                        self.scope
-                            .define(&binding.name, binding.span, BindingKind::Local);
+                    if self.scope.lookup_immut(&binding.name).is_none()
+                        || self.starts_recorded_local_over_field(&binding.name)
+                    {
+                        self.declare(&binding.name, binding.span, BindingKind::Local);
+                    } else {
+                        self.record_occurrence(&binding.name, binding.span, false);
                     }
                 }
                 // Segment sizes count as uses here too (BT-4097).
@@ -537,8 +626,7 @@ impl NameResolver {
         // Define block parameters, checking for shadowing
         for param in &block.parameters {
             self.check_shadowing(&param.name, param.span);
-            self.scope
-                .define(&param.name, param.span, BindingKind::Parameter);
+            self.declare(&param.name, param.span, BindingKind::Parameter);
         }
 
         // Resolve block body, checking for dead code after early return
@@ -609,8 +697,7 @@ impl NameResolver {
         // the receiver parameter is conventionally `self`, which legitimately
         // "shadows" the enclosing method's self here (it IS the class receiver).
         for param in &block.parameters {
-            self.scope
-                .define(&param.name, param.span, BindingKind::Parameter);
+            self.declare(&param.name, param.span, BindingKind::Parameter);
         }
 
         self.resolve_body(&block.body);
@@ -680,10 +767,9 @@ impl NameResolver {
         self.diagnostics.extend(pattern_diagnostics);
 
         for binding in bindings {
-            // Pattern variables use Parameter kind — they're introduced by syntax,
-            // not by explicit assignment (:=), so they're exempt from unused warnings.
-            self.scope
-                .define(&binding.name, binding.span, BindingKind::Parameter);
+            // Not `Local`: they're introduced by syntax, not by explicit
+            // assignment (:=), so they're exempt from unused warnings.
+            self.declare(&binding.name, binding.span, BindingKind::Pattern);
         }
 
         // Resolve binary segment sizes (BT-4097): a size names a parameter, a
@@ -1244,5 +1330,95 @@ mod tests {
             "Expected self-outside-method error, got: {:?}",
             resolver.diagnostics()
         );
+    }
+
+    /// Each occurrence in `src`, as `line:name kind`, `!` marking a
+    /// declaration.
+    fn occurrences(src: &str) -> Vec<String> {
+        let mut found = resolve_variable_names(&parse_bt(src));
+        found.sort_by_key(|o| o.span.start());
+        found
+            .iter()
+            .map(|o| {
+                let line = src[..o.span.start() as usize].matches('\n').count();
+                assert_eq!(&src[o.span.as_range()], o.name.as_str());
+                let mark = if o.is_declaration { "!" } else { "" };
+                format!("{line}:{} {:?}{mark}", o.name, o.kind)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn occurrences_follow_parameters_locals_and_block_scopes() {
+        let src = "Object subclass: Foo\n  run: a =>\n    b := a\n    [:c | b := c]\n    self with: true\n";
+        assert_eq!(
+            occurrences(src),
+            [
+                "1:a Parameter!",
+                "2:b Local!",
+                "2:a Parameter",
+                "3:c Parameter!",
+                "3:b Local",
+                "3:c Parameter",
+            ]
+        );
+    }
+
+    #[test]
+    fn occurrences_leave_out_undefined_names() {
+        let src = "Object subclass: Foo\n  run => missing\n";
+        assert_eq!(occurrences(src), Vec::<String>::new());
+    }
+
+    #[test]
+    fn occurrences_in_a_match_arm_are_pattern_variables() {
+        let src = "Object subclass: Foo\n  run: a =>\n    a match: [{#ok, v} -> v; _ -> a]\n";
+        assert_eq!(
+            occurrences(src),
+            [
+                "1:a Parameter!",
+                "2:a Parameter",
+                "2:v Pattern!",
+                "2:v Pattern",
+                "2:a Parameter",
+            ]
+        );
+    }
+
+    #[test]
+    fn assigning_a_bare_field_name_starts_a_local() {
+        let src =
+            "Value subclass: Foo\n  field: x = 1\n  run =>\n    x := x + 1\n    x\n  other => x\n";
+        assert_eq!(
+            occurrences(src),
+            [
+                "3:x Local!",
+                "3:x InstanceField",
+                "4:x Local",
+                "5:x InstanceField",
+            ]
+        );
+    }
+
+    #[test]
+    fn destructuring_into_a_bare_field_name_starts_a_local() {
+        let src = "Value subclass: Foo\n  field: x = 1\n  run: t =>\n    {x, y} := t\n    x + y\n";
+        assert_eq!(
+            occurrences(src),
+            [
+                "2:t Parameter!",
+                "3:x Local!",
+                "3:y Local!",
+                "3:t Parameter",
+                "4:x Local",
+                "4:y Local",
+            ]
+        );
+    }
+
+    #[test]
+    fn diagnostics_do_not_call_a_local_over_a_field_unused() {
+        let src = "Value subclass: Foo\n  field: x = 1\n  run =>\n    x := 5\n    2\n";
+        assert!(run(src).diagnostics().is_empty());
     }
 }
