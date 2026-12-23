@@ -41,6 +41,7 @@ renamed_edits_test_() ->
             fun flush_after_one_file_failed/1,
             fun flush_after_marking_failed/1,
             fun rename_onto_a_removed_method/1,
+            fun save_again_after_the_rename_alone/1,
             fun edits_and_a_class_rename/1
         ]}}.
 
@@ -408,6 +409,26 @@ rename_onto_a_removed_method(Ctx) ->
             %% Removing the last method leaves the blank line above it.
             Renamed = text(Class, Side, [{"bbb", "1"}]),
             ?assertEqual({ok, <<Renamed/binary, "\n">>}, file:read_file(Path))
+        end}
+     || Side <- [instance, class]
+    ].
+
+%% A filter wrote the rename without the edits made after it. Saving the method once
+%% more then replaces the older edit, like any later save of a method.
+save_again_after_the_rename_alone(Ctx) ->
+    [
+        {atom_to_list(Side), fun() ->
+            {Class, Path} = start(Ctx, Side),
+            step(Class, Side, {rename, aa, bbb}, 0),
+            step(Class, Side, {save, bbb}, 5),
+            {ok, #{flushed := 1}} = beamtalk_workspace_flush:flush('rename-method', true),
+            step(Class, Side, {save, bbb}, 6),
+            #{flushed := 1, conflicts := []} = accounted(fun beamtalk_workspace_flush:flush/0),
+            ?assertEqual(
+                {ok, text(Class, Side, [{"bbb", "6"}, {"sum", caller(Side, "bbb")}])},
+                file:read_file(Path)
+            ),
+            ?assertEqual([], beamtalk_workspace_changelog:active_entries())
         end}
      || Side <- [instance, class]
     ].

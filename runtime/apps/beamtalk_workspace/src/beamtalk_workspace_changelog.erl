@@ -938,9 +938,9 @@ survivor_seqs(Entries) ->
 %%
 %% A rename is never shadowed and shadows nothing (BT-6910): it moves a method and
 %% rewrites its senders, so an edit of the method does not replace it, and it does
-%% not replace an edit. An edit made after a pending rename (`after_rename`) is a
-%% target of its own: it applies to the renamed file, so it neither replaces nor is
-%% replaced by an edit of the same selector made before the rename.
+%% not replace an edit. An edit made after a rename (`after_rename`) is a
+%% target of its own while that rename is pending: it applies to the renamed file, so it
+%% neither replaces nor is replaced by an edit of the same selector made before the rename.
 -type shadow_key() ::
     {binary(), binary() | undefined, side() | undefined}
     | {binary(), undefined, kind()}
@@ -952,10 +952,37 @@ shadow_key(#entry{} = E) ->
         {none, undefined} ->
             {E#entry.class, undefined, E#entry.kind};
         {none, Selector} ->
-            method_shadow_key(E#entry.class, Selector, entry_side(E), E#entry.after_rename);
+            method_shadow_key(E#entry.class, Selector, entry_side(E), pending_rename_before(E));
         {_Rename, _} ->
             {rename, E#entry.seq}
     end.
+
+%% The newest rename still pending that the edit was made after. Once the renames are
+%% written, the edit applies to the file like any other, and a later edit of the same
+%% method replaces it.
+-spec pending_rename_before(entry()) -> non_neg_integer() | undefined.
+pending_rename_before(#entry{after_rename = undefined}) ->
+    undefined;
+pending_rename_before(#entry{after_rename = Seq, source_file = File}) ->
+    case is_pending(Seq) of
+        true ->
+            Seq;
+        false ->
+            Older = [
+                R
+             || is_binary(File),
+                R <- beamtalk_workspace_renamed_text:renames_in(File, active_entries()),
+                R#entry.seq < Seq
+            ],
+            case Older of
+                [] -> undefined;
+                _ -> (lists:last(Older))#entry.seq
+            end
+    end.
+
+-spec is_pending(non_neg_integer()) -> boolean().
+is_pending(Seq) ->
+    lists:any(fun(#entry{seq = S}) -> S =:= Seq end, active_entries()).
 
 -spec method_shadow_key(
     binary(), binary(), side() | undefined, non_neg_integer() | undefined
