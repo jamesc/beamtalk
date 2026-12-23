@@ -27,7 +27,7 @@ single-site class paths share; the loader modules call into this module from
 -export([
     reload_protocol_fanout/3,
     has_users/1,
-    users_of/1,
+    uses_of/1,
     reload_users/2,
     reload_users_of_gone/2,
     reload_protocol_fanout/4,
@@ -173,14 +173,15 @@ has_users(ProtocolInfo) ->
     {Targets, Skipped} = discover_fanout_targets(protocol_atoms_from_info(ProtocolInfo)),
     Targets =/= [] orelse Skipped =/= [].
 
--doc "The loaded classes that use one of these protocols, sorted.".
--spec users_of([binary()]) -> [atom()].
-users_of(Names) ->
-    lists:usort([
-        User
-     || Name <- protocol_atoms_from_info(#{protocols => Names}),
-        User <- beamtalk_protocol_registry:users_of(Name)
-    ]).
+-doc "The loaded classes that use one of these protocols, each with every one it uses.".
+-spec uses_of([binary()]) -> [beamtalk_workspace_meta:stale_use()].
+uses_of(Names) ->
+    [
+        {User, Name}
+     || Name <- Names,
+        {ok, Protocol} <- [beamtalk_repl_errors:safe_to_existing_atom(Name)],
+        User <- beamtalk_protocol_registry:users_of(Protocol)
+    ].
 
 -doc """
 Compile these classes again from the source the workspace has of them and install them,
@@ -235,7 +236,7 @@ reload_users_of_gone(Path, Load) ->
                     ]),
                     ok = beamtalk_refactor_support:note_changelog_result({warning, Text})
                 end,
-                reload_users(users_of(Gone), Gone)
+                reload_users(lists:usort([User || {User, _} <- uses_of(Gone)]), Gone)
             )
     end,
     Result.

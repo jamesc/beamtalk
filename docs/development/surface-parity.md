@@ -606,7 +606,9 @@ the LSP has no eval affordance and is unaffected).
   reload_protocol_fanout/3`, driven by the `beamtalk_protocol_registry`
   users index, BT-3592), two-stage (compile everyone first; install only if
   every compile succeeds) so a rejected edit installs nothing at all and
-  names every failing user with its own diagnostic. A user with no
+  names every failing user with its own diagnostic. A `load-project` (`:sync`,
+  `Workspace sync`, with a session or without) instead loads the protocol and
+  then each user, and reports one that does not compile (BT-6964). A user with no
   workspace-tracked source keeps its old code and is only warned about
   (server-side `?LOG_WARNING`, not yet a REPL-visible warning — see the
   note below). A stage-2 install failure (expected to be rare — every

@@ -93,7 +93,9 @@ and can be queried by other components (e.g., idle monitor).
 %% compile it again, though the file has not changed.
 -type file_mtime() ::
     beamtalk_workspace_project_files:file_stamp()
-    | {load_again, beamtalk_workspace_project_files:file_stamp()}.
+    | {load_again, beamtalk_workspace_project_files:file_stamp(), [stale_use()]}.
+%% A class that still has the methods of an older version of a protocol it uses.
+-type stale_use() :: {Class :: atom(), Protocol :: binary()}.
 -type file_mtimes() :: #{string() => file_mtime()}.
 
 -doc """
@@ -168,7 +170,7 @@ defines the protocol.
     loaded_modules => [atom()]
 }.
 
--export_type([init_metadata/0, metadata/0, file_mtime/0, file_mtimes/0]).
+-export_type([init_metadata/0, metadata/0, file_mtime/0, file_mtimes/0, stale_use/0]).
 
 %%% Public API
 

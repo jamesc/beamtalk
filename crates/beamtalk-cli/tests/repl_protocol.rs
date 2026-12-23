@@ -3013,7 +3013,10 @@ fn e2e_sync_reaches_the_users_of_a_changed_protocol() {
             for file in ["aa_first.bt", "zz_last.bt"] {
                 assert!(report.contains(file), "no error for {file}: {report}");
             }
-            assert!(report.contains("E2eGreets"), "{report}");
+            assert!(
+                report.contains("AaFirst still has the methods of the old E2eGreets; fix it"),
+                "{report}"
+            );
         }
         // The users follow.
         write("src/aa_first.bt", &user("AaFirst", "E2eHello"));
@@ -3026,7 +3029,10 @@ fn e2e_sync_reaches_the_users_of_a_changed_protocol() {
         for _ in 0..2 {
             let report = run_sync(&mut client);
             assert!(report.contains("aa_first.bt"), "{report}");
-            assert!(report.contains("E2eHello"), "{report}");
+            assert!(
+                report.contains("AaFirst still has the methods of the old E2eHello; fix it"),
+                "{report}"
+            );
         }
         write("src/greets.bt", &protocol("E2eHello", "back"));
         let report = run_sync(&mut client);
