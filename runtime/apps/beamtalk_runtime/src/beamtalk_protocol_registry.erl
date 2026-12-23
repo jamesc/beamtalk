@@ -141,6 +141,7 @@ concurrently (e.g. during test teardown).
     init/0,
     register_protocol/1,
     unregister_protocol/1,
+    unregister_protocol/2,
     conforms_to/2,
     protocols_for_class/1,
     required_methods/1,
@@ -355,6 +356,21 @@ unregister_protocol(Module) when is_atom(Module) ->
     %% cache entries even when the removed class's own module defined no
     %% protocol.
     invalidate_conforms_cache().
+
+-doc """
+Unregister protocol `Name`, which `Module` does not define any more, although it is still
+loaded. Left alone when another module has registered the name since.
+""".
+-spec unregister_protocol(atom(), module()) -> ok.
+unregister_protocol(Name, Module) ->
+    case protocol_info(Name) of
+        #{module := Module} ->
+            true = ets:delete(?PROTOCOL_TABLE, Name),
+            ok = notify_compiler_server_removed(Name),
+            invalidate_conforms_cache();
+        _ ->
+            ok
+    end.
 
 -doc """
 Notify the compiler server of a protocol (re-)registration.
