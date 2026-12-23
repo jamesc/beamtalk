@@ -30,6 +30,7 @@ dependency_sync_test_() ->
     {setup, fun boot/0, fun(_) -> ok end,
         {foreach, fun project/0, fun cleanup/1, [
             with(fun changed_code_is_loaded_in_dependency_order/1),
+            with(fun a_loaded_class_is_registered_once/1),
             with(fun unchanged_code_is_left_alone/1),
             with(fun a_rewritten_file_with_the_same_code_is_no_change/1),
             with(fun a_load_that_fails_halfway_restores_the_previous_code/1),
@@ -202,6 +203,15 @@ changed_code_is_loaded_in_dependency_order(Dir) ->
     end),
     ?assertEqual({2, 2, 2}, versions()),
     ?assertEqual([?NATIVE, ?BASE, ?CHILD], Loads).
+
+%% BT-6923. The start of the workspace, in `project/0`, was the first load.
+a_loaded_class_is_registered_once(Dir) ->
+    write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Object', 2),
+    ?assertMatch(
+        {{ok, #{dependencies := [<<"bt6888_a">>]}}, 1},
+        beamtalk_test_registrations:count('Bt6888Base', fun() -> sync(Dir) end)
+    ),
+    ?assertEqual({2, 1, 1}, versions()).
 
 %% The modules loaded during `Fun`, in order.
 traced_loads(Fun) ->

@@ -726,8 +726,7 @@ load_recompiled_method(
     %% Pass the class's on-disk source path (when known) so `code:which/1`
     %% reports a real path — keeping a patched project class classified as a
     %% project class, not "stdlib"/"dynamic".
-    %% BT-5015: activation (`register_class/0`) is part of the install — a
-    %% failure there is reported like a failed load, not as a live patch.
+    %% BT-5015: a class that does not register fails the load.
     %% ADR 0157 A1b: journal the install before the load. If the job dies from
     %% here on, `beamtalk_workspace_install_journal` finishes it from what is
     %% live (the markers it sets below follow the steps of this function).
@@ -751,13 +750,9 @@ load_recompiled_method(
             {module, ModName} ->
                 beamtalk_workspace_install_journal:mark(Journal, loaded),
                 beamtalk_workspace_install_journal:mark(Journal, activating),
-                case beamtalk_repl_loader_activate:activate_module(ModName, Classes) of
-                    ok ->
-                        beamtalk_workspace_install_journal:mark(Journal, activated),
-                        {module, ModName};
-                    {error, _} = ActivateError ->
-                        {activation_failed, ActivateError}
-                end;
+                ok = beamtalk_repl_loader_activate:activate_module(ModName, Classes),
+                beamtalk_workspace_install_journal:mark(Journal, activated),
+                {module, ModName};
             LoadError ->
                 LoadError
         end,
@@ -845,14 +840,13 @@ finish_recompiled_method(
             %% Ordering invariant this relies on: beamtalk_recheck's re-check
             %% needs the compiler port's ambient class cache
             %% (beamtalk_compiler_server's `classes` map) to already reflect
-            %% THIS class's new signature. activate_module/2 above is
-            %% synchronous — it runs the freshly-loaded module's
-            %% register_class/0, which (via beamtalk_object_class:start/2,
-            %% ADR 0050 Phase 4) casts the new metadata to
-            %% beamtalk_compiler_server *before* activate_module returns here
+            %% THIS class's new signature. The load above is
+            %% synchronous — it runs the module's register_class/0, which
+            %% (via beamtalk_class_registrar, ADR 0050 Phase 4) casts the
+            %% new metadata to beamtalk_compiler_server *before* it returns
             %% — so by the time maybe_trigger_recheck's diagnostics/3 call
             %% reaches that same gen_server, the cast is already enqueued
-            %% ahead of it. This holds because activate_module blocks on
+            %% ahead of it. This holds because the load blocks on
             %% class registration; it would break if that registration ever
             %% became async relative to this call site.
             beamtalk_repl_loader_recheck:maybe_trigger_recheck(
@@ -860,11 +854,6 @@ finish_recompiled_method(
             ),
             Result = <<ClassNameBin/binary, ">>", SelectorBin/binary>>,
             {ok, Result, <<>>, AllWarnings ++ ChangeLogWarnings, State};
-        {activation_failed, {error, ActivationReason}} ->
-            beamtalk_repl_loader_recheck:rollback_signature_generation(
-                ClassNameBin, SelectorBin, Side, CaptureOutcome
-            ),
-            {error, ActivationReason, <<>>, AllWarnings, State};
         {error, LoadReason} ->
             %% ADR 0105 Phase 1: the install this capture described
             %% never happened — undo it so the store still reflects the actually

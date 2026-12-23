@@ -246,9 +246,9 @@ and no `beamtalk_class_lifecycle`-style purge of a class's OLD registered
 name — that only applies when a rename changes what name a class is
 registered under, which is `renameTo:`'s own concern (out of scope: this
 function never touches `beamtalk_class_registry`). Per-site xref reindexing
-IS covered, but not via an explicit purge call: `activate_module/4`'s
-`register_class_module/1` → generated `register_class/0` → `beamtalk_object_class:
-update_class/2` → `refresh_xref/2` already purges-then-reregisters a class's
+IS covered, but not via an explicit purge call: the load's `on_load` →
+generated `register_class/0` → `beamtalk_class_registrar:register/2` →
+`refresh_xref/2` already purges-then-reregisters a class's
 xref rows on every ordinary recompile (ADR 0087 Phase 2) — this function's
 job is simply to make sure THAT existing pipeline runs for every rewritten
 site's own class, not just a single primary target, which is exactly the
@@ -256,7 +256,7 @@ site's own class, not just a single primary target, which is exactly the
 Calling `beamtalk_class_lifecycle:purge_compiler_cache/1` additionally here
 would be actively wrong, not merely redundant: it unconditionally drops a
 class's `beamtalk_compiler_server` cache entry, which would immediately
-erase the entry `activate_module/4`'s own `register_class/0` call just
+erase the entry the load's own `register_class/0` call just
 freshly (re-)registered for a same-name class-group.
 """.
 -spec rewrite_sites(rewrite_site() | undefined, [rewrite_site()]) ->
