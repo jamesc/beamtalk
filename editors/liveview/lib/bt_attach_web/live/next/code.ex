@@ -540,6 +540,18 @@ defmodule BtAttachWeb.Live.Next.Code do
     end
   end
 
+  @doc "What was typed for the methods of `class`, and not accepted, goes on under `name`."
+  def rename_drafts(socket, class, name) do
+    socket
+    |> assign(editing: nil, edit_error: nil)
+    |> update(:drafts, fn drafts ->
+      Map.new(drafts, fn
+        {{^class, side, selector}, draft} -> {{name, side, selector}, draft}
+        other -> other
+      end)
+    end)
+  end
+
   @doc "Throw away the text typed under `key`, one of `open_drafts/1`'s."
   def discard_draft(%{assigns: %{drafts: drafts, editing: editing}} = socket, key) do
     kept = Map.reject(drafts, fn {edit, _draft} -> draft_key(edit) == key end)

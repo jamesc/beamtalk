@@ -830,6 +830,37 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, "[role=status]", "increment is removed.")
     end
 
+    test "that a class was removed is not said again on a later visit", %{conn: conn} do
+      view = open(conn, "/next/code/Counter")
+      view |> element("button[phx-value-what=class]", "Remove") |> render_click()
+      assert has_element?(view, "[role=status]", "Counter is removed.")
+      view |> element(".tab", "Code") |> render_click()
+      view |> element(".tab", "Changes") |> render_click()
+      refute has_element?(view, "[role=status]", "Counter is removed.")
+    end
+
+    test "a rename keeps what was typed and not accepted", %{conn: conn} do
+      view = open(conn, "/next/code/Counter/instance/value")
+      view |> element("#open-method button", "Edit") |> render_click()
+      view |> form("#open-method form.edit") |> render_change(%{source: "value => 42"})
+      view |> element(".sel", "increment") |> render_click()
+      view |> element(".sel", "value") |> render_click()
+      view |> element("#open-method button", "Rename") |> render_click()
+      view |> form("#structure-form", name: "increment") |> render_submit()
+      assert has_element?(view, "[role=status]", "What you typed for value")
+      view |> element(".tab", "Changes") |> render_click()
+      assert has_element?(view, ".draft", "Counter » value")
+
+      view = open(conn, "/next/code/Counter/instance/value")
+      view |> element("#open-method button", "Edit") |> render_click()
+      view |> form("#open-method form.edit") |> render_change(%{source: "value => 42"})
+      view |> element("button[phx-value-what=rename-class]") |> render_click()
+      view |> form("#structure-form", name: "Tally") |> render_submit()
+      render_hook(view, "draft", %{"source" => "value => 43"})
+      view |> element(".tab", "Changes") |> render_click()
+      assert has_element?(view, ".draft", "Tally » value")
+    end
+
     test "a rename says so when the senders cannot be read", %{conn: conn} do
       view = open(conn, "/next/code/Counter/instance/value")
       Application.put_env(:bt_attach, :workspace_client, NoSenders)

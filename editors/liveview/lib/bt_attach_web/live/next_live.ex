@@ -165,7 +165,8 @@ defmodule BtAttachWeb.NextLive do
      |> Structure.close()
      |> clear_unread()
      |> read()
-     |> Code.leave_note()}
+     |> Code.leave_note()
+     |> Changes.leave()}
   end
 
   # Without a session nothing can be read, and what the last place showed must not
