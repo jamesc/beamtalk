@@ -43,6 +43,10 @@ redefine_test_() ->
             with_case("an error in the expressions after it", fun then_an_error/1),
             with_case("trace mode with expressions", fun trace_then_expressions/1),
             with_case("an expression before a definition", fun expression_first/1),
+            with_case(
+                "a file with an expression first still loads", fun expression_first_in_a_file/1
+            ),
+            with_case("an assignment after a new class", fun assignment_after_a_new_class/1),
             with_case("a class without a file is replaced", fun without_a_file/1),
             with_case("a text with methods warns that the file is lost", fun whole_class/1),
             with_case("no answer from the compiler", fun compiler_is_gone/1)
@@ -473,6 +477,32 @@ expression_first(#{name := N} = Ctx) ->
     ?assertMatch({1, _}, eval([N, "Bare new one"])),
     ?assertMatch({error, _}, eval([New, " new"])),
     ?assertMatch({error, _}, eval([N, "Named requiredMethods"])).
+
+%% The refusal is about evaluated texts. A file loads as before, also into a class that
+%% is there.
+expression_first_in_a_file(#{name := N} = Ctx) ->
+    Source = ["1 + 1.\nValue subclass: ", N, "\n  field: x = 21\n" ?METHODS],
+    _ = load(Ctx, Source),
+    ?assertMatch({42, _}, eval([N, " new double"])),
+    _ = load(Ctx, Source),
+    ?assertMatch({42, _}, eval([N, " new double"])).
+
+%% `p` keeps its value, for one statement as for several, and an awaited one too.
+assignment_after_a_new_class(#{name := N}) ->
+    [
+        begin
+            Text = bin(["Value subclass: ", N, "\n  one => 1\n\n", Statements]),
+            {ok, Answer, _, _, State} =
+                beamtalk_repl_eval:do_eval(binary_to_list(Text), beamtalk_repl_state:new()),
+            ?assertEqual({Statements, Expected}, {Statements, Answer}),
+            ?assertMatch({ok, 1, _, _, _}, beamtalk_repl_eval:do_eval("p", State))
+        end
+     || {Statements, Expected} <- [
+            {["p := ", N, " new one"], 1},
+            {["p := ", N, " new one.\np + 1"], 2},
+            {["2 + 2.\np := ", N, " new one"], 1}
+        ]
+    ].
 
 text({beamtalk_string, Text}) -> Text;
 text(Text) when is_binary(Text) -> Text.
