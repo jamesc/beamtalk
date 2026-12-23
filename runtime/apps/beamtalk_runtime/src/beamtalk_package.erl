@@ -156,40 +156,21 @@ Returns the package name (binary) for a given class name.
 Extracts the package segment from the BEAM module name (`bt@{pkg}@{class}`)
 via `__beamtalk_meta/0` or from the `.app` class list metadata.
 Returns `nil` if the class is not found or has no package.
-
-Caveat: this calls `beamtalk_object_class:module_name_safe/1` rather than
-`module_name/1` because this function is reachable from inside an ADR 0109
-foreign-process block (directly, or via the unrestricted `Erlang <module>`
-FFI gateway), and an unsafe `gen_server:call` here would risk the same
-deadlock shape a prior fix here addressed. That means the
-`beamtalk_call_failure:tolerate_gone/3` fallback below (dead, unreachable or
-timed-out class process) cannot detect a class process killed via an
-untrappable `kill` signal before `terminate/2` ran — see `module_name_safe/1`'s
-doc for the full explanation.
 """.
 -spec package_name(atom()) -> binary() | nil.
 package_name(ClassName) when is_atom(ClassName) ->
-    %% Strategy 1: Try the class registry to get the module name,
+    %% Strategy 1: Read the module name from the class's row,
     %% then extract from the bt@{pkg}@{class} convention.
-    case beamtalk_class_registry:whereis_class(ClassName) of
-        undefined ->
+    case beamtalk_class_metadata:is_published(ClassName) of
+        false ->
             %% Class not registered — try scanning .app metadata
             package_name_from_app_metadata(ClassName);
-        Pid ->
+        true ->
             case
-                beamtalk_call_failure:tolerate_gone(
-                    fun() -> {ok, beamtalk_object_class:module_name_safe(Pid)} end,
-                    gone,
-                    #{timeout => true}
-                )
+                beamtalk_module_name:package_of(beamtalk_object_class_read:named_module(ClassName))
             of
-                gone ->
-                    package_name_from_app_metadata(ClassName);
-                {ok, ModuleName} ->
-                    case beamtalk_module_name:package_of(ModuleName) of
-                        undefined -> nil;
-                        Pkg -> Pkg
-                    end
+                undefined -> nil;
+                Pkg -> Pkg
             end
     end.
 
@@ -367,12 +348,12 @@ refresh_app_classes(PkgName, AppAtom) ->
                 #{
                     name => Name,
                     module => Mod,
-                    parent => beamtalk_object_class_read:superclass_safe(Pid),
+                    parent => beamtalk_object_class_read:named_superclass(Name),
                     package => AppAtom,
                     kind => object,
                     type_params => []
                 }
-             || {Name, Mod, Pid} <- beamtalk_class_registry:live_class_entries(),
+             || {Name, Mod, _Pid} <- beamtalk_class_registry:live_class_entries(),
                 is_atom(Mod),
                 beamtalk_module_name:package_of(Mod) =:= atom_to_binary(AppAtom, utf8),
                 not lists:member(Name, Known)

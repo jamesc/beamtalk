@@ -601,7 +601,7 @@ print_string({beamtalk_supervisor, _, _, _} = Sup, _Max) ->
     %% a raw Erlang tuple instead of the ADR 0094 kind-headed label — e.g. when
     %% a supervisor appears nested inside a collection being printed (printString
     %% dispatch on the supervisor itself is handled separately, in
-    %% beamtalk_dispatch:invoke_runtime_fun/6).
+    %% beamtalk_dispatch:invoke_runtime_fun/5).
     process_label(Sup);
 print_string({beamtalk_future, Pid}, _Max) when is_pid(Pid) ->
     %% BT-5973: an FFI future handle prints as a Future, not a raw tuple.
@@ -1710,7 +1710,7 @@ superclass chain — superclasses are *other* processes, so the normal
 runtime_instance_method(Class, Selector) ->
     case beamtalk_class_registry:whereis_class(Class) of
         Pid when is_pid(Pid), Pid =/= self() ->
-            runtime_instance_method_external(Class, Pid, Selector);
+            runtime_instance_method_external(Class, Selector);
         Pid when is_pid(Pid) ->
             %% Dispatch is running inside this class gen_server: resolve without a
             %% deadlocking call to self().
@@ -1744,7 +1744,7 @@ runtime_instance_method_in_super(Class, Selector) ->
         {ok, Super} when is_atom(Super), Super =/= none, Super =/= nil ->
             case beamtalk_class_registry:whereis_class(Super) of
                 SuperPid when is_pid(SuperPid), SuperPid =/= self() ->
-                    runtime_instance_method_external(Super, SuperPid, Selector);
+                    runtime_instance_method_external(Super, Selector);
                 _ ->
                     none
             end;
@@ -1753,17 +1753,18 @@ runtime_instance_method_in_super(Class, Selector) ->
     end.
 
 -doc """
-Resolve a fun-backed instance method on `Class` (whose class process is `Pid`,
-not the caller) and its superclass chain.
+Resolve a fun-backed instance method on `Class` (whose class process is not the
+caller) and its superclass chain.
 
 Dispatch only needs the method's block, so this reads the published method
 records through `beamtalk_method_resolver:instance_method_info/2` (cached; no
 `CompiledMethod` construction, no `beamtalk_xref` lookup -- BT-4071). Only a
 class whose reflection is not yet published falls back to the authoritative
-pid-based `beamtalk_object_class:method/2`.
+`beamtalk_method_resolver:resolve_named/2`. A class that was renamed since the caller found it
+is followed to its new name.
 """.
--spec runtime_instance_method_external(atom(), pid(), atom()) -> {ok, fun()} | none.
-runtime_instance_method_external(Class, Pid, Selector) ->
+-spec runtime_instance_method_external(atom(), atom()) -> {ok, fun()} | none.
+runtime_instance_method_external(Class, Selector) ->
     case beamtalk_method_resolver:instance_method_info(Class, Selector) of
         {ok, #{block := Fun}} when is_function(Fun) ->
             {ok, Fun};
@@ -1772,7 +1773,16 @@ runtime_instance_method_external(Class, Pid, Selector) ->
         not_found ->
             none;
         unpublished ->
-            method_fun_from_resolved(beamtalk_object_class:method(Pid, Selector))
+            case beamtalk_method_resolver:resolve_named(Class, Selector) of
+                {ok, Method} ->
+                    method_fun_from_resolved(Method);
+                class_not_found ->
+                    %% The caller found the class, and its row went since.
+                    case beamtalk_class_registry:current_name(Class) of
+                        {ok, Now} -> runtime_instance_method(Now, Selector);
+                        not_found -> none
+                    end
+            end
     end.
 
 -doc "Extract a block fun from a resolved method map, or `none`.".
