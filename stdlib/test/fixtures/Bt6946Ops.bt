@@ -1,0 +1,40 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6946: fixture for user_defined_intrinsic_selector_test.bt: a Value whose
+// own methods have selectors the compiler lowers for the built-in classes.
+
+Value subclass: Bt6946Ops
+
+  class % other => #(#classRem, other)
+
+  class repeat => #classRepeat
+
+  class inject: initial into: block => block value: #classInject value: initial
+
+  class viaSelf: other =>
+    #(self % other, self repeat, self inject: other into: [:a :b | #(a, b)])
+
+  class viaOwnName: other => #(Bt6946Ops % other, Bt6946Ops repeat)
+
+  % other => #(#rem, other)
+
+  ** other => #(#power, other)
+
+  >> other => #(#shift, other)
+
+  -> other => #(#arrow, other)
+
+  repeat => #repeated
+
+  inject: initial into: block => block value: #own value: initial
+
+  viaSelf: other =>
+    #(
+      self % other,
+      self ** other,
+      self >> other,
+      self -> other,
+      self repeat,
+      self inject: other into: [:a :b | #(a, b)]
+    )

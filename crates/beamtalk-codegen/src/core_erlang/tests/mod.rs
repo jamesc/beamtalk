@@ -664,6 +664,7 @@ mod typed_element_sends;
 mod typed_protocol;
 mod typed_sealed;
 mod undefined_function_handler;
+mod unproven_receiver_corpus;
 mod value_immutable_slot_hint_conformance;
 mod value_inherited_target;
 mod value_position_assignment_agreement;

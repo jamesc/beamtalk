@@ -115,7 +115,18 @@ Each position has a test in `crates/beamtalk-core/src/unparse/tests/format_comme
 | `beamtalk run Class selector --connect`, `bin/<name> rpc` | the log of the node it connects to | that node's level |
 | a release's `bin/<name> foreground` | OTP's `default` handler: stdout, or what the release's `sys.config` says | `notice` and above |
 
-`Logger logLevel: #info` in the program shows more (or less), and `Logger logFormat: #json` switches the log to one JSON object per event, which also carries the `metadata:`. Log lines never go to the stdout of the commands in the first row, so piped output and `--format json` stay clean. A closed stderr (`beamtalk run … 2>&1 | head`) ends the log, not the program. Secrets are redacted in the same way in all of them. A release in the foreground logs to stdout because container platforms collect a service's log there.
+`Logger logLevel: #info` in the program shows more (or less). Until it is sent, a log on stderr starts at `#warning` although `Logger logLevel` answers `#notice`, the level of the node. `Transcript` output outside a workspace is a notice, so `Logger logLevel: #warning` or above silences it. `Logger logFormat: #json` switches the log to one JSON object per event, which also carries the `metadata:`. Under `bin/<name> foreground` the release's `sys.config` chooses the format; `logFormat:` changes nothing there. Log lines never go to the stdout of the commands in the first row, so piped output and `--format json` stay clean. A closed stderr (`beamtalk run … 2>&1 | head`) ends the log, not the program. Secrets are redacted in the same way in all of them. A release in the foreground logs to stdout because container platforms collect a service's log there.
+
+**Debug targets:** `Logger enableDebug:` shows the events of one part of the node in that log, whatever the level is, and leaves `Logger logLevel` as it is:
+
+| Target | Shown |
+|---|---|
+| `Logger enableDebug: Counter` | the `Logger` sends in the methods of `Counter`, also after a reload |
+| `Logger enableDebug: myCounter` (an actor) | the `Logger` sends in that process, until it ends |
+| `Logger enableDebug: #user` | every `Logger` send in Beamtalk code |
+| `Logger enableDebug: #runtime`, `#dispatch`, `#supervisor`, … (`Logger debugTargets`) | the runtime, or a part of it |
+
+A target stays on until `Logger disableDebug:` or `Logger disableAllDebug`, even when the session that enabled it is closed. To see what is on, use `Logger activeDebugTargets` or `Logger loggerInfo`. Only the events of a target are built and logged. An active target costs well under a microsecond for each suppressed `Logger` send elsewhere in the node; `Logger logLevel: #debug` builds and writes every one. Secrets are redacted as in any other event.
 
 **`beamtalk run` exit codes (Unix):** 0 on clean exit, SIGINT (Ctrl+C) or SIGTERM (the node shuts down cleanly). 1 when the program raises an uncaught error or the class or selector does not exist. `128 + signal` when the BEAM process is killed by a signal it does not handle (e.g. 137 for SIGKILL, 139 for SIGSEGV). Windows always exits 1 on abnormal termination.
 
