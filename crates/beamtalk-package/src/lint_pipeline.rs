@@ -285,6 +285,8 @@ pub fn parse_package_sources(
             .any(|d| d.severity == Severity::Error);
         parse_diagnostics.extend(fold_diagnostics);
         let mut file_class_infos = ClassHierarchy::extract_class_infos(&module);
+        // The parser may have dropped a declaration it could not read.
+        complete &= !has_parse_errors;
         if has_parse_errors {
             for info in &mut file_class_infos {
                 info.surface_incomplete = true;
@@ -322,7 +324,7 @@ pub fn parse_package_sources(
     }
 
     if !complete {
-        scope.knowledge_scope = KnowledgeScope::ModuleOnly;
+        scope.knowledge_scope = KnowledgeScope::Incomplete;
     }
 
     PackageSources {
@@ -485,7 +487,7 @@ pub fn analyse_package(
     } = sources;
     // A name declared by a dependency nobody read is not an unknown name.
     let knowledge_scope = if dependencies.missing_dependencies {
-        KnowledgeScope::ModuleOnly
+        KnowledgeScope::Incomplete
     } else {
         scope.knowledge_scope
     };
@@ -865,9 +867,12 @@ mod tests {
         assert_eq!(sources.targets.len(), 1);
     }
 
-    /// The unresolved-class messages of a one-class package that names `Gone`.
-    fn unknown_in_one_class_package(missing_dependencies: bool) -> Vec<String> {
-        let (_temp, root) = package_with(&[("a.bt", "Object subclass: A\n  go => Gone new\n")]);
+    /// The unresolved-class messages of a package that names `Gone` in `a.bt`
+    /// and also has `other_files`.
+    fn unknown_in_package(other_files: &[(&str, &str)], missing_dependencies: bool) -> Vec<String> {
+        let mut files = vec![("a.bt", "Object subclass: A\n  go => Gone new\n")];
+        files.extend(other_files);
+        let (_temp, root) = package_with(&files);
         let target = root.join("src").join("a.bt");
         let sources = parse_package_sources(&root, &[target], |f, _, e| panic!("{f}: {e}"));
         let dependencies = DependencyMetadata {
@@ -888,14 +893,23 @@ mod tests {
 
     #[test]
     fn one_class_package_reports_an_unknown_class() {
-        let found = unknown_in_one_class_package(false);
+        let found = unknown_in_package(&[], false);
         assert_eq!(found.len(), 1, "{found:?}");
     }
 
     /// The name may be a class of the dependency that is not there to read.
     #[test]
     fn a_missing_dependency_reports_no_unknown_class() {
-        let found = unknown_in_one_class_package(true);
+        for other_files in [&[][..], &[("b.bt", "Object subclass: B\n")]] {
+            let found = unknown_in_package(other_files, true);
+            assert!(found.is_empty(), "{other_files:?}: {found:?}");
+        }
+    }
+
+    /// The parser drops a class whose header it cannot read.
+    #[test]
+    fn a_package_file_with_parse_errors_reports_no_unknown_class() {
+        let found = unknown_in_package(&[("b.bt", "Collection(E subclass: Gone\n")], false);
         assert!(found.is_empty(), "{found:?}");
     }
 
@@ -903,7 +917,7 @@ mod tests {
     /// package's classes, so the scope must not claim `ProjectComplete`
     /// (MCP `lint` reports the file and carries on; BT-4585 review).
     #[test]
-    fn unreadable_package_file_drops_scope_to_module_only() {
+    fn unreadable_package_file_makes_the_scope_incomplete() {
         let (_temp, root) = package_with(&[("a.bt", "Object subclass: A\n")]);
         // Not UTF-8, so `read_to_string` fails even for root (which
         // bypasses permission bits).
@@ -918,7 +932,7 @@ mod tests {
             vec![(root.join("src").join("b.bt"), false)],
             "the dangling file should be reported as an unreadable non-target"
         );
-        assert_eq!(sources.scope.knowledge_scope, KnowledgeScope::ModuleOnly);
+        assert_eq!(sources.scope.knowledge_scope, KnowledgeScope::Incomplete);
         assert_eq!(sources.targets.len(), 1);
     }
 

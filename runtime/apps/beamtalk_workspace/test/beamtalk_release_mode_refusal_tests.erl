@@ -164,6 +164,7 @@ workspace_ops_refused_in_both_release_variants_test_() ->
             <<"save-native-source">>,
             <<"save-section">>,
             <<"revert-method">>,
+            <<"revert-entries">>,
             <<"flush">>,
             <<"git-stage">>,
             <<"git-unstage">>,

@@ -314,6 +314,22 @@ pub fn beamtalk_run_std() -> std::process::Command {
     cmd
 }
 
+/// Write `files` (path, content) under `dir`.
+#[allow(dead_code)] // some test binaries don't call every helper
+pub fn write_files(dir: &Path, files: &[(&str, &str)]) {
+    for (path, content) in files {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        std::fs::write(path, content).expect("write file");
+    }
+}
+
+/// A `beamtalk.toml` for package `name`, followed by `rest`.
+#[allow(dead_code)] // some test binaries don't call every helper
+pub fn manifest(name: &str, rest: &str) -> String {
+    format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n{rest}")
+}
+
 /// Create a fresh temp directory holding a minimal Beamtalk library project.
 ///
 /// The project has:

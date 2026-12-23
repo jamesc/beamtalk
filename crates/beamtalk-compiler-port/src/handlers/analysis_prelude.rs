@@ -117,6 +117,7 @@ pub(super) fn request_package(
     };
     Ok(PackageContext::new()
         .with_classes(extract_class_hierarchy(request))
+        .with_declared_names(scope.declared_names())
         .with_protocols(extract_protocol_registry(request))
         .with_protocol_defs(defs)
         .with_protocol_sources(sources)

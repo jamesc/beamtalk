@@ -103,10 +103,10 @@ already a wire-shaped JSON value (see the module doc) — or
 handle_term(<<"nav-symbols">>, Params, _Msg, _SessionPid) ->
     case validate_scope(maps:get(<<"scope">>, Params, undefined)) of
         {ok, Scope} ->
-            ClassPids = safe_all_classes(),
+            ClassNames = safe_all_class_names(),
             ClassRows = lists:filtermap(
-                fun(Pid) -> class_to_row(Pid, Scope) end,
-                ClassPids
+                fun(Name) -> class_to_row(Name, Scope) end,
+                ClassNames
             ),
             Sorted = lists:sort(
                 fun(A, B) -> maps:get(<<"name">>, A) =< maps:get(<<"name">>, B) end,
@@ -144,21 +144,20 @@ validate_scope(Other) when is_binary(Other) ->
 validate_scope(_) ->
     {error, <<"`scope` must be a string (`user` or `all`)">>}.
 
--spec safe_all_classes() -> [pid()].
-safe_all_classes() ->
-    %% pg may not be running in odd boot states (e.g. the very early
+-spec safe_all_class_names() -> [atom()].
+safe_all_class_names() ->
+    %% The class tables may not be there in odd boot states (e.g. the very early
     %% workspace startup). Same defensive shape used by `list-classes`.
     try
-        beamtalk_runtime_api:all_classes()
+        beamtalk_runtime_api:all_class_names()
     catch
         _:_ -> []
     end.
 
--spec class_to_row(pid(), all | user) -> {true, map()} | false.
-class_to_row(Pid, Scope) ->
+-spec class_to_row(atom(), all | user) -> {true, map()} | false.
+class_to_row(Name, Scope) ->
     try
-        Name = beamtalk_runtime_api:class_name(Pid),
-        ModName = beamtalk_runtime_api:module_name(Pid),
+        ModName = beamtalk_runtime_api:module_name(Name),
         SourceFile =
             case beamtalk_reflection:source_file_from_module(ModName) of
                 nil -> null;
@@ -179,14 +178,12 @@ class_to_row(Pid, Scope) ->
                 }}
         end
     catch
-        exit:{noproc, _} ->
-            false;
-        exit:{timeout, _} ->
+        error:#{error := #beamtalk_error{kind = class_not_found}} ->
             false;
         Class:Reason ->
             ?LOG_WARNING(
                 "nav-symbols: skipping class ~p: ~p:~p",
-                [Pid, Class, Reason],
+                [Name, Class, Reason],
                 #{domain => [beamtalk, runtime]}
             ),
             false
