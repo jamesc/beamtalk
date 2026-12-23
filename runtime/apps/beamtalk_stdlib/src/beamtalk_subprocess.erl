@@ -90,7 +90,7 @@ this module only exports `start_link/1` and gen_server callbacks.
     executable := binary(),
     args => [binary()],
     env => #{binary() => binary()},
-    clean_env => #{binary() => binary()},
+    cleanEnv => #{binary() => binary()},
     dir => binary()
 }.
 
@@ -145,10 +145,9 @@ openClean(Command, Args, Env, Dir) ->
         executable => Command, args => Args, cleanEnv => Env, dir => Dir
     }).
 
-%% Not `spawnWith:`, which answers a failed start as an `instantiation_error`
-%% that keeps the reason only in its details (BT-6882): the start is linked but
-%% trapped, so it is a `Result error:` that says what failed and does not take
-%% the caller down.
+%% Not `spawnWith:`, which raises a failed start (BT-6882): the start is linked
+%% but trapped, so it is a `Result error:` that says what failed and does not
+%% take the caller down.
 -spec start_result(atom(), map()) -> beamtalk_result:t().
 start_result(Selector, Config) ->
     case beamtalk_actor_start:safe_start_native(?MODULE, Config, none, linked) of
