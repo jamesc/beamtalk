@@ -110,6 +110,8 @@ revert_e2e_test_() ->
             fun revert_of_a_new_class_leaves_another_one_with_its_name/1,
             fun revert_of_an_edit_made_after_a_class_rename_works/1,
             fun revert_of_a_rename_leaves_another_class_with_the_name/1,
+            fun revert_waits_for_a_rename_before_it_looks/1,
+            fun revert_of_a_definition_after_its_superclass_was_renamed_is_refused/1,
             fun revert_of_an_edit_of_a_moved_class_works/1,
             fun revert_of_a_trial_edit_works_after_its_class_got_another_file/1,
             fun revert_added_method_that_is_already_gone_retires_its_entry/1,
@@ -151,6 +153,37 @@ revert_e2e_test_() ->
             fun undoing_a_rename_does_not_undo_a_later_redefinition/1,
             fun undoing_a_removal_leaves_a_later_class_of_that_name/1,
             fun undoing_a_new_class_leaves_the_removal_before_it/1,
+            %% ADR 0169: undoing a set of entries in one step.
+            fun undoing_a_set_goes_back_to_before_its_first_edit/1,
+            fun undoing_a_set_keeps_an_unsaved_edit_made_before_it/1,
+            fun undoing_a_set_keeps_an_unsaved_redefinition_made_before_it/1,
+            fun undoing_a_set_leaves_what_was_edited_after_it/1,
+            fun undoing_a_set_restores_removed_methods_and_removes_added_ones/1,
+            fun undoing_a_set_removes_the_classes_it_created/1,
+            fun undoing_a_set_leaves_a_created_class_that_was_edited_since/1,
+            fun undoing_a_set_brings_a_removed_class_back/1,
+            fun undoing_a_set_brings_back_a_class_it_edited_and_removed/1,
+            fun undoing_a_set_brings_back_a_class_it_redefined_and_removed/1,
+            fun undoing_a_set_brings_a_removed_class_back_with_a_persons_edit/1,
+            fun undoing_a_set_leaves_a_removed_class_whose_file_was_edited/1,
+            fun undoing_a_set_removes_a_superclass_it_extracted/1,
+            fun undoing_a_set_undoes_a_rename_and_the_edits_around_it/1,
+            fun undoing_a_set_undoes_a_selector_rename_and_edits_it_did_not_touch/1,
+            fun undoing_a_set_undoes_a_rename_between_two_edits_of_a_method/1,
+            fun undoing_a_set_leaves_an_edit_whose_earlier_text_a_rename_changed/1,
+            fun undoing_a_set_leaves_edits_from_before_someone_elses_rename/1,
+            fun undoing_a_set_leaves_another_class_that_has_the_name_now/1,
+            fun undoing_a_set_restores_a_method_written_outside_its_class/1,
+            fun undoing_a_set_records_the_restored_signatures/1,
+            fun undoing_a_set_leaves_what_was_saved_meanwhile/1,
+            fun undoing_a_set_undoes_a_redefinition_and_the_edits_around_it/1,
+            fun undoing_a_set_does_not_bring_back_what_was_undone_since/1,
+            fun undoing_a_set_leaves_a_class_loaded_from_its_file_since/1,
+            fun undoing_a_set_goes_back_to_the_file_loaded_before_its_last_redefinition/1,
+            fun undoing_a_set_can_be_retried_after_a_failed_retire/1,
+            fun undoing_a_set_with_a_saved_entry_undoes_nothing/1,
+            fun undoing_a_set_twice_has_nothing_left_to_undo/1,
+            fun undoing_a_set_takes_a_list_of_change_entries/1,
             %% BT-5942: an edit issued from inside a class process.
             fun class_process_removing_its_own_class_fails_at_once/1,
             fun class_process_removing_another_class_completes/1,
@@ -755,6 +788,96 @@ revert_of_a_rename_leaves_another_class_with_the_name(#{tmp := Tmp, unique := U}
         ]
     end).
 
+%% The rename is queued ahead of the undo, and says what it did at its end.
+revert_waits_for_a_rename_before_it_looks(#{tmp := Tmp, unique := U}) ->
+    with_edit_servers(fun() ->
+        [
+            begin
+                {Name, _Path, _Source} = saved_class(Tmp, Tag ++ U),
+                ok = edit(Name, atom_to_binary(Selector), Source),
+                Holder = hold_edits(Name),
+                Rename = queue_edit(fun() ->
+                    _ = beamtalk_selector_refactor:classRenameSelector(
+                        instance_self(Name), Selector, other
+                    )
+                end),
+                Self = self(),
+                Undo = queue_edit(fun() ->
+                    Self !
+                        {undo, Tag,
+                            beamtalk_workspace_interface_primitives:revert_method(
+                                Name, atom_to_binary(Selector), instance
+                            )}
+                end),
+                Holder ! release,
+                ok = await_edit(Rename),
+                ok = await_edit(Undo),
+                Result =
+                    receive
+                        {undo, Tag, R} -> R
+                    after 5000 -> error(no_result)
+                    end,
+                Kinds = pending_kinds(Name),
+                [
+                    ?_assertMatch({Tag, {error, #beamtalk_error{}}}, {Tag, Result}),
+                    ?_assertEqual({Tag, [instance, 'rename-method']}, {Tag, Kinds}),
+                    ?_assertNot(lists:member(Selector, live_methods(Name))),
+                    ?_assert(lists:member(other, live_methods(Name)))
+                ]
+            end
+         || {Tag, Selector, Source} <- [
+                {"RevRetQueuedAdd", added, <<"added => 4">>},
+                {"RevRetQueuedEdit", f, <<"f => 3">>}
+            ]
+        ]
+    end).
+
+%% Keep the edits that come next waiting until the answered process gets `release'.
+hold_edits(Name) ->
+    Self = self(),
+    _ = spawn_link(fun() ->
+        beamtalk_workspace_edit_executor:run(#{keys => [Name]}, fun() ->
+            Self ! {holding, self()},
+            receive
+                release -> ok
+            end
+        end)
+    end),
+    receive
+        {holding, Job} -> Job
+    after 5000 -> error(hold_timeout)
+    end.
+
+%% The earlier definition names the superclass as it was called then.
+revert_of_a_definition_after_its_superclass_was_renamed_is_refused(Ctx) ->
+    #{tmp := Tmp, unique := U} = Ctx,
+    with_edit_servers(fun() ->
+        {Base, Name, _Path, _Source} = class_that_sends_old(Tmp, "RevRetHeader" ++ U),
+        {ok, _} = beamtalk_repl_loader_redefine:redefine(
+            Name, <<Base/binary, " subclass: ", Name/binary, "\n  state: a = 1">>
+        ),
+        NewBase = <<Base/binary, "New">>,
+        _ = beamtalk_class_refactor:classRenameTo(
+            instance_self(Base), binary_to_atom(NewBase, utf8)
+        ),
+        Undo = fun(Class, Kind) ->
+            beamtalk_workspace_interface_primitives:revert_method(Class, Kind)
+        end,
+        Renamed = tracked_source(Name),
+        Refused = Undo(Name, <<"class-def">>),
+        Kept = {tracked_source(Name), pending_kinds(Name)},
+        Then = [Undo(NewBase, <<"rename-class">>), Undo(Name, <<"class-def">>)],
+        {error, #beamtalk_error{message = {beamtalk_string, Message}}} = Refused,
+        [
+            ?_assertMatch({0, _}, binary:match(Renamed, NewBase)),
+            ?_assertMatch({_, _}, binary:match(Message, <<"rename to ", NewBase/binary>>)),
+            ?_assertEqual({Renamed, ['class-def']}, Kept),
+            ?_assertMatch([{ok, _}, {ok, _}], Then),
+            ?_assertEqual(nomatch, binary:match(tracked_source(Name), <<"state: a">>)),
+            ?_assertEqual([], pending_kinds(Name))
+        ]
+    end).
+
 move_class(Tmp, Name) ->
     Target = filename:join(Tmp, "moved_" ++ binary_to_list(Name) ++ ".bt"),
     ok = beamtalk_repl_loader_rewrite:move_class(
@@ -1189,24 +1312,17 @@ undoing_a_redefinition_goes_back_to_the_file_loaded_before_it(#{tmp := Tmp, uniq
         ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
     ].
 
-%% The log cannot be rewritten while a directory is in its place.
 undoing_a_redefinition_can_be_retried_after_a_failed_retire(Ctx) ->
     #{tmp := Tmp, unique := U, workspace_id := WorkspaceId} = Ctx,
     {Name, _Path, Source} = saved_class(Tmp, "RedefRetry" ++ U),
     ok = redefine(Name, <<"  state: a = 1\n">>),
-    Log = filename:join(beamtalk_workspace_changelog_log:changes_dir(WorkspaceId), "changes.jsonl"),
-    {ok, Logged} = file:read_file(Log),
-    ok = file:delete(Log),
-    ok = filelib:ensure_dir(filename:join(Log, "in_the_way")),
-    ok = file:write_file(filename:join(Log, "in_the_way"), <<>>),
     Revert = fun() ->
         beamtalk_workspace_interface_primitives:revert_method(Name, <<"class-def">>)
     end,
-    {error, #beamtalk_error{message = {beamtalk_string, Message}}} = Revert(),
-    Back = tracked_source(Name),
-    Pending = length(beamtalk_workspace_changelog:active_entries()),
-    ok = file:del_dir_r(Log),
-    ok = file:write_file(Log, Logged),
+    {{error, #beamtalk_error{message = {beamtalk_string, Message}}}, Back, Pending} =
+        with_unwritable_log(WorkspaceId, fun() ->
+            {Revert(), tracked_source(Name), length(beamtalk_workspace_changelog:active_entries())}
+        end),
     Retried = Revert(),
     [
         ?_assertNotEqual(nomatch, binary:match(Message, <<"revert the entry again to retry">>)),
@@ -1276,20 +1392,7 @@ undoing_a_redefinition_keeps_the_entry_of_an_edit_queued_behind_it(#{tmp := Tmp,
     with_edit_servers(fun() ->
         {Name, _Path, _Source} = saved_class(Tmp, "RedefQueued" ++ U),
         ok = redefine(Name, <<"  state: a = 1\n">>),
-        Self = self(),
-        _ = spawn_link(fun() ->
-            beamtalk_workspace_edit_executor:run(#{keys => [Name]}, fun() ->
-                Self ! {holding, self()},
-                receive
-                    release -> ok
-                end
-            end)
-        end),
-        Holder =
-            receive
-                {holding, Job} -> Job
-            after 5000 -> error(hold_timeout)
-            end,
+        Holder = hold_edits(Name),
         Undo = queue_edit(fun() ->
             {ok, _} = beamtalk_workspace_interface_primitives:revert_method(Name, <<"class-def">>)
         end),
@@ -1363,7 +1466,7 @@ undo_method_then_redefinition(#{tmp := Tmp, unique := U}, Tag, Body) ->
     Refused = beamtalk_workspace_interface_primitives:revert_method(Name, <<"class-def">>),
     {error, #beamtalk_error{message = {beamtalk_string, Message}}} = Refused,
     [
-        ?_assertNotEqual(nomatch, binary:match(Message, <<"would be lost: g">>)),
+        ?_assertNotEqual(nomatch, binary:match(Message, <<"undone since would come back: g">>)),
         ?_assertNot(lists:member(g, live_methods(Name))),
         ?_assertMatch(
             ['class-def'],
@@ -1538,6 +1641,565 @@ await_edit({Pid, Ref}) ->
     after 5000 -> {error, timeout}
     end.
 
+%%====================================================================
+%% Undoing a set of entries (ADR 0169)
+%%
+%% The set is what an agent did; the other edits are a person's.
+%%====================================================================
+
+undoing_a_set_goes_back_to_before_its_first_edit(#{tmp := Tmp, unique := U}) ->
+    {Name, _Path, Source} = saved_class(Tmp, "SetTwice" ++ U),
+    ok = agent_edit(Name, <<"f">>, <<"f => 2">>),
+    ok = agent_edit(Name, <<"f">>, <<"f => 3">>),
+    ok = edit(Name, <<"other">>, <<"other => 9">>),
+    Result = revert_agent_edits(),
+    [
+        ?_assertEqual({ok, #{reverted => 2, left => []}}, Result),
+        ?_assertEqual(method_in(Source, Name, <<"f">>), live_text(Name, <<"f">>)),
+        ?_assert(lists:member(other, live_methods(Name))),
+        ?_assertEqual([<<"other">>], pending_selectors())
+    ].
+
+undoing_a_set_keeps_an_unsaved_edit_made_before_it(#{tmp := Tmp, unique := U}) ->
+    {Name, Path, _Source} = saved_class(Tmp, "SetAfter" ++ U),
+    ok = edit(Name, <<"f">>, <<"f => 2">>),
+    ok = agent_edit(Name, <<"f">>, <<"f => 3">>),
+    Result = revert_agent_edits(),
+    Live = live_text(Name, <<"f">>),
+    {ok, Flushed} = beamtalk_workspace_flush:flush(),
+    {ok, Saved} = file:read_file(Path),
+    [
+        ?_assertEqual({ok, #{reverted => 1, left => []}}, Result),
+        ?_assertEqual(<<"f => 2">>, Live),
+        ?_assertMatch(#{flushed := 1, conflicts := []}, Flushed),
+        ?_assertEqual(<<"f => 2">>, method_in(Saved, Name, <<"f">>))
+    ].
+
+undoing_a_set_keeps_an_unsaved_redefinition_made_before_it(#{tmp := Tmp, unique := U}) ->
+    {Name, _Path, _Source} = saved_class(Tmp, "SetAfterDef" ++ U),
+    ok = redefine(Name, <<"  f => 5\n">>),
+    ok = agent_edit(Name, <<"f">>, <<"f => 6">>),
+    ok = agent_edit(Name, <<"g">>, <<"g => 6">>),
+    Result = revert_agent_edits(),
+    [
+        ?_assertEqual({ok, #{reverted => 2, left => []}}, Result),
+        ?_assertEqual(<<"f => 5">>, live_text(Name, <<"f">>)),
+        ?_assertEqual([f], live_methods(Name)),
+        ?_assertMatch(
+            ['class-def'],
+            [
+                beamtalk_workspace_changelog:entry_kind(E)
+             || E <- beamtalk_workspace_changelog:active_entries()
+            ]
+        )
+    ].
+
+undoing_a_set_leaves_what_was_edited_after_it(#{tmp := Tmp, unique := U}) ->
+    {Name, _Path, _Source} = saved_class(Tmp, "SetBefore" ++ U),
+    ok = agent_edit(Name, <<"f">>, <<"f => 2">>),
+    ok = agent_edit(Name, <<"g">>, <<"g => 2">>),
+    ok = edit(Name, <<"f">>, <<"f => 3">>),
+    {ok, #{reverted := Reverted, left := Left}} = revert_agent_edits(),
+    [
+        ?_assertEqual(1, Reverted),
+        ?_assertMatch([#{selector := f, reason := <<"it was edited after that">>}], Left),
+        ?_assertEqual(<<"f => 3">>, live_text(Name, <<"f">>)),
+        ?_assertNot(lists:member(g, live_methods(Name)))
+    ].
+
+undoing_a_set_restores_removed_methods_and_removes_added_ones(#{tmp := Tmp, unique := U}) ->
+    {Name, Path, Source} = saved_class(Tmp, "SetMixed" ++ U),
+    ok = as_agent(fun() -> remove(Name, f) end),
+    ok = agent_edit(Name, <<"g">>, <<"g => 2">>),
+    Between = live_methods(Name),
+    Result = revert_agent_edits(),
+    {ok, _} = beamtalk_workspace_flush:flush(),
+    [
+        ?_assertNot(lists:member(f, Between)),
+        ?_assertEqual({ok, #{reverted => 2, left => []}}, Result),
+        ?_assertEqual([f], live_methods(Name)),
+        ?_assertEqual([], beamtalk_workspace_changelog:active_entries()),
+        ?_assertEqual({ok, Source}, file:read_file(Path))
+    ].
+
+undoing_a_set_removes_the_classes_it_created(#{tmp := Tmp, unique := U}) ->
+    {Name, _Path} = as_agent(fun() -> new_class(Tmp, "SetNew" ++ U, <<"  f => 1\n">>) end),
+    ok = agent_edit(Name, <<"f">>, <<"f => 2">>),
+    Result = revert_agent_edits(),
+    [
+        ?_assertEqual({ok, #{reverted => 2, left => []}}, Result),
+        ?_assertEqual(
+            undefined, beamtalk_runtime_api:whereis_class(binary_to_atom(Name, utf8))
+        ),
+        ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
+    ].
+
+undoing_a_set_leaves_a_created_class_that_was_edited_since(#{tmp := Tmp, unique := U}) ->
+    {Name, _Path} = as_agent(fun() -> new_class(Tmp, "SetNewUsed" ++ U, <<"  f => 1\n">>) end),
+    ok = edit(Name, <<"g">>, <<"g => 2">>),
+    {ok, #{reverted := Reverted, left := Left}} = revert_agent_edits(),
+    ClassName = binary_to_atom(Name, utf8),
+    [
+        ?_assertEqual(0, Reverted),
+        ?_assertMatch([#{className := ClassName, selector := nil}], Left),
+        ?_assertEqual([f, g], lists:sort(live_methods(Name)))
+    ].
+
+undoing_a_set_brings_a_removed_class_back(#{tmp := Tmp, unique := U}) ->
+    {Name, _Path, Source} = saved_class(Tmp, "SetGone" ++ U),
+    ok = as_agent(fun() -> remove_class(Name) end),
+    Result = revert_agent_edits(),
+    [
+        ?_assertEqual({ok, #{reverted => 1, left => []}}, Result),
+        ?_assertEqual(Source, tracked_source(Name)),
+        ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
+    ].
+
+undoing_a_set_brings_back_a_class_it_edited_and_removed(#{tmp := Tmp, unique := U}) ->
+    {Name, Path, Source} = saved_class(Tmp, "SetEditGone" ++ U),
+    ok = agent_edit(Name, <<"f">>, <<"f => 2">>),
+    ok = agent_edit(Name, <<"g">>, <<"g => 2">>),
+    ok = as_agent(fun() -> remove_class(Name) end),
+    Result = revert_agent_edits(),
+    [
+        ?_assertEqual({ok, #{reverted => 3, left => []}}, Result),
+        ?_assertEqual(Source, tracked_source(Name)),
+        ?_assertEqual({ok, Source}, file:read_file(Path)),
+        ?_assertEqual([f], live_methods(Name)),
+        ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
+    ].
+
+undoing_a_set_brings_back_a_class_it_redefined_and_removed(#{tmp := Tmp, unique := U}) ->
+    {Name, Path, Source} = saved_class(Tmp, "SetDefGone" ++ U),
+    ok = agent_edit(Name, <<"g">>, <<"g => 2">>),
+    ok = as_agent(fun() -> redefine(Name, <<"  f => 5\n">>) end),
+    ok = as_agent(fun() -> remove_class(Name) end),
+    Result = revert_agent_edits(),
+    [
+        ?_assertEqual({ok, #{reverted => 3, left => []}}, Result),
+        ?_assertEqual([f], live_methods(Name)),
+        ?_assertEqual(
+            list_to_binary(Path), beamtalk_repl_loader_changelog_entries:class_source_file(Name)
+        ),
+        ?_assertEqual(method_in(Source, Name, <<"f">>), live_text(Name, <<"f">>)),
+        ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
+    ].
+
+%% The person's edit was not saved when the agent removed the class.
+undoing_a_set_brings_a_removed_class_back_with_a_persons_edit(#{tmp := Tmp, unique := U}) ->
+    {Name, Path, _Source} = saved_class(Tmp, "SetGoneMine" ++ U),
+    ok = agent_edit(Name, <<"g">>, <<"g => 2">>),
+    ok = edit(Name, <<"f">>, <<"f => 3">>),
+    ok = as_agent(fun() -> remove_class(Name) end),
+    Result = revert_agent_edits(),
+    Methods = live_methods(Name),
+    Live = live_text(Name, <<"f">>),
+    Pending = pending_selectors(),
+    {ok, Flushed} = beamtalk_workspace_flush:flush(),
+    {ok, Saved} = file:read_file(Path),
+    [
+        ?_assertEqual({ok, #{reverted => 2, left => []}}, Result),
+        ?_assertEqual([f], Methods),
+        ?_assertEqual(<<"f => 3">>, Live),
+        ?_assertEqual([<<"f">>], Pending),
+        ?_assertMatch(#{flushed := 1, conflicts := []}, Flushed),
+        ?_assertEqual(<<"f => 3">>, method_in(Saved, Name, <<"f">>))
+    ].
+
+undoing_a_set_leaves_a_removed_class_whose_file_was_edited(#{tmp := Tmp, unique := U}) ->
+    {Name, Path, Source} = saved_class(Tmp, "SetGoneDrift" ++ U),
+    ok = agent_edit(Name, <<"f">>, <<"f => 2">>),
+    ok = as_agent(fun() -> remove_class(Name) end),
+    ok = file:write_file(Path, <<Source/binary, "  h => 8\n">>),
+    Result = revert_agent_edits(),
+    [
+        ?_assertMatch({ok, #{reverted := 0, left := [_, _]}}, Result),
+        ?_assertEqual(
+            undefined, beamtalk_runtime_api:whereis_class(binary_to_atom(Name, utf8))
+        ),
+        ?_assertEqual(2, length(beamtalk_workspace_changelog:active_entries()))
+    ].
+
+%% The first edit of the class is older than the superclass, its new definition is not.
+undoing_a_set_removes_a_superclass_it_extracted(#{tmp := Tmp, unique := U}) ->
+    {Name, _Path, Source} = saved_class(Tmp, "SetSub" ++ U),
+    ok = agent_edit(Name, <<"f">>, <<"f => 2">>),
+    {Base, _BasePath} = as_agent(fun() -> new_class(Tmp, "SetBase" ++ U, <<"  b => 1\n">>) end),
+    ok = as_agent(fun() -> redefine(Name, Base, <<"  f => 2\n">>) end),
+    Result = revert_agent_edits(),
+    [
+        ?_assertEqual({ok, #{reverted => 3, left => []}}, Result),
+        ?_assertEqual(
+            undefined, beamtalk_runtime_api:whereis_class(binary_to_atom(Base, utf8))
+        ),
+        ?_assertEqual(method_in(Source, Name, <<"f">>), live_text(Name, <<"f">>)),
+        ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
+    ].
+
+undoing_a_set_undoes_a_rename_and_the_edits_around_it(#{tmp := Tmp, unique := U}) ->
+    with_edit_servers(fun() ->
+        {Old, _Path, Source} = saved_class(Tmp, "SetOldName" ++ U),
+        New = list_to_binary("SetNewName" ++ U),
+        ok = agent_edit(Old, <<"g">>, <<"g => 2">>),
+        ok = as_agent(fun() ->
+            _ = beamtalk_class_refactor:classRenameTo(
+                instance_self(Old), binary_to_atom(New, utf8)
+            ),
+            ok
+        end),
+        ok = agent_edit(New, <<"h">>, <<"h => 3">>),
+        Result = revert_agent_edits(),
+        [
+            ?_assertEqual({ok, #{reverted => 3, left => []}}, Result),
+            ?_assertEqual([f], live_methods(Old)),
+            ?_assertEqual(
+                method_in(Source, Old, <<"f">>), live_text(Old, <<"f">>)
+            ),
+            ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
+        ]
+    end).
+
+undoing_a_set_undoes_a_selector_rename_and_edits_it_did_not_touch(#{tmp := Tmp, unique := U}) ->
+    with_edit_servers(fun() ->
+        {Name, _Path, Source} = class_with_renamed_greet(Tmp, "SetSelRename" ++ U),
+        ok = agent_edit(Name, <<"other">>, <<"other => 5">>),
+        ok = agent_edit(Name, <<"added">>, <<"added => 6">>),
+        Result = revert_agent_edits(),
+        [
+            ?_assertEqual({ok, #{reverted => 3, left => []}}, Result),
+            ?_assertEqual([greet, other], lists:sort(live_methods(Name))),
+            ?_assertEqual(method_in(Source, Name, <<"other">>), live_text(Name, <<"other">>)),
+            ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
+        ]
+    end).
+
+undoing_a_set_undoes_a_rename_between_two_edits_of_a_method(#{tmp := Tmp, unique := U}) ->
+    with_edit_servers(fun() ->
+        NameStr = "SetSelBetween" ++ U,
+        Name = list_to_binary(NameStr),
+        {_, _Path, Source} = class_with_renamed_greet(Tmp, NameStr, fun() ->
+            ok = agent_edit(Name, <<"other">>, <<"other => 4">>)
+        end),
+        ok = agent_edit(Name, <<"other">>, <<"other => 5">>),
+        Result = revert_agent_edits(),
+        [
+            ?_assertEqual({ok, #{reverted => 3, left => []}}, Result),
+            ?_assertEqual([greet, other], lists:sort(live_methods(Name))),
+            ?_assertEqual(method_in(Source, Name, <<"other">>), live_text(Name, <<"other">>)),
+            ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
+        ]
+    end).
+
+undoing_a_set_leaves_an_edit_whose_earlier_text_a_rename_changed(#{tmp := Tmp, unique := U}) ->
+    with_edit_servers(fun() ->
+        {Name, _Path, _Source} = class_with_renamed_greet(Tmp, "SetSelTouched" ++ U),
+        ok = agent_edit(Name, <<"welcome">>, <<"welcome => 5">>),
+        ClassName = binary_to_atom(Name, utf8),
+        [
+            ?_assertMatch(
+                {ok, #{
+                    reverted := 0,
+                    left := [
+                        #{selector := welcome, reason := <<"the class was edited after it">>},
+                        #{
+                            className := ClassName,
+                            selector := welcome,
+                            reason := <<"what it was before that is not known">>
+                        }
+                    ]
+                }},
+                revert_agent_edits()
+            )
+        ]
+    end).
+
+undoing_a_set_leaves_edits_from_before_someone_elses_rename(#{tmp := Tmp, unique := U}) ->
+    with_edit_servers(fun() ->
+        {Name, _Path, _Source} = saved_class(Tmp, "SetBeforeRename" ++ U),
+        ok = agent_edit(Name, <<"f">>, <<"f => 3">>),
+        ok = agent_edit(Name, <<"added">>, <<"added => 4">>),
+        [
+            beamtalk_selector_refactor:classRenameSelector(instance_self(Name), Old, New)
+         || {Old, New} <- [{f, newF}, {added, newAdded}]
+        ],
+        Live = tracked_source(Name),
+        Kinds = pending_kinds(Name),
+        Result = revert_agent_edits(),
+        [
+            ?_assertMatch({ok, #{reverted := 0, left := [_, _]}}, Result),
+            ?_assertEqual(Live, tracked_source(Name)),
+            ?_assertEqual(Kinds, pending_kinds(Name))
+        ]
+    end).
+
+undoing_a_set_leaves_another_class_that_has_the_name_now(#{tmp := Tmp, unique := U}) ->
+    Rename = fun(Name) ->
+        beamtalk_class_refactor:classRenameTo(
+            instance_self(Name), binary_to_atom(<<Name/binary, "New">>, utf8)
+        )
+    end,
+    with_edit_servers(fun() ->
+        [
+            begin
+                {Name, _Path, _Source} = saved_class(Tmp, Tag ++ U),
+                ok = agent_edit(Name, <<"f">>, <<"f => 3">>),
+                ok = agent_edit(Name, <<"added">>, <<"added => 4">>),
+                _ = Change(Name),
+                ok = load_another_class(Tmp, Name, <<"  f => 7\n">>),
+                Live = tracked_source(Name),
+                Kinds = pending_kinds(Name),
+                Result = revert_agent_edits(),
+                After = {tracked_source(Name), pending_kinds(Name)},
+                Tests = [
+                    ?_assertMatch({Tag, {ok, #{reverted := 0, left := [_, _]}}}, {Tag, Result}),
+                    ?_assertEqual({Tag, {Live, Kinds}}, {Tag, After})
+                ],
+                _ = beamtalk_workspace_changelog:clear(),
+                Tests
+            end
+         || {Tag, Change} <- [
+                {"SetNameRenamed", Rename},
+                {"SetNameRemoved", fun remove_class/1},
+                {"SetNameLoaded", fun(_Name) -> ok end}
+            ]
+        ]
+    end).
+
+class_with_renamed_greet(Tmp, NameStr) ->
+    class_with_renamed_greet(Tmp, NameStr, fun() -> ok end).
+
+class_with_renamed_greet(Tmp, NameStr, BeforeRename) ->
+    Name = list_to_binary(NameStr),
+    {ok, _} = define_project_class(Tmp, Name, <<"\n  greet => 1\n\n  other => 2\n">>),
+    Path = binary_to_list(project_class_path(Tmp, Name)),
+    {ok, Source} = file:read_file(Path),
+    ok = BeforeRename(),
+    ok = as_agent(fun() ->
+        _ = beamtalk_selector_refactor:classRenameSelector(
+            instance_self(Name), greet, welcome
+        ),
+        ok
+    end),
+    {Name, Path, Source}.
+
+%% BT-6940: the recorded text of such a method starts with `Thing >>'.
+undoing_a_set_restores_a_method_written_outside_its_class(#{tmp := Tmp, unique := U}) ->
+    Name = list_to_binary("SetOutside" ++ U),
+    {ok, _Pid} = define_project_class(Tmp, Name, <<"  g => 1\n\n", Name/binary, " >> f => 1\n">>),
+    Path = project_class_path(Tmp, Name),
+    {ok, Source} = file:read_file(Path),
+    ok = agent_edit(Name, <<"f">>, <<"f => 2">>),
+    ok = agent_edit(Name, <<"f">>, <<"f => 3">>),
+    Result = revert_agent_edits(),
+    {ok, _} = beamtalk_workspace_flush:flush(),
+    [
+        ?_assertEqual({ok, #{reverted => 2, left => []}}, Result),
+        ?_assertMatch({match, _}, re:run(tracked_source(Name), <<"f => 1">>)),
+        ?_assertEqual({ok, Source}, file:read_file(Path))
+    ].
+
+%% ADR 0105: the next edit is compared with what an undo put back.
+undoing_a_set_records_the_restored_signatures(#{tmp := Tmp, unique := U}) ->
+    _ = beamtalk_test_boot:ensure_server(beamtalk_workspace_signature_store),
+    Name = list_to_binary("SetSignature" ++ U),
+    {ok, _Pid} = define_project_class(Tmp, Name, <<"  f -> Integer => 1\n">>),
+    Returns = fun(Selector) ->
+        case beamtalk_workspace_signature_store:previous(Name, Selector, instance) of
+            #{return_type := Type} -> Type;
+            Other -> Other
+        end
+    end,
+    ok = agent_edit(Name, <<"f">>, <<"f -> String => \"a\"">>),
+    ok = agent_edit(Name, <<"g">>, <<"g -> String => \"a\"">>),
+    Edited = {Returns(<<"f">>), Returns(<<"g">>)},
+    Result = revert_agent_edits(),
+    Restored = {Returns(<<"f">>), Returns(<<"g">>)},
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_signature_store),
+    [
+        ?_assertEqual({<<"String">>, <<"String">>}, Edited),
+        ?_assertEqual({ok, #{reverted => 2, left => []}}, Result),
+        ?_assertEqual({<<"Integer">>, removed}, Restored)
+    ].
+
+%% A flush does not go through the single writer, so it can save a class after the
+%% set was found to be unsaved.
+undoing_a_set_leaves_what_was_saved_meanwhile(#{tmp := Tmp, unique := U}) ->
+    {Name, _Path, _Source} = saved_class(Tmp, "SetMeanwhile" ++ U),
+    ok = agent_edit(Name, <<"f">>, <<"f => 2">>),
+    Unit = beamtalk_workspace_changelog:active_entries(),
+    {ok, _} = beamtalk_workspace_flush:flush(),
+    Outcome = beamtalk_workspace_revert_set:undo_unit(Unit),
+    [
+        ?_assertMatch({[], [{_, <<"it was saved meanwhile">>}]}, Outcome),
+        ?_assertMatch({match, _}, re:run(live_text(Name, <<"f">>), <<"=> 2">>))
+    ].
+
+%% The reason is the only report of a class that could not be put back.
+undoing_a_set_says_what_went_wrong_test() ->
+    Error = beamtalk_workspace_revert:ensure_revert_error(
+        {compile_error, <<"unexpected end">>}, <<"Thing">>, undefined
+    ),
+    ?assertEqual(
+        <<"revert: could not undo change for Thing: unexpected end">>,
+        beamtalk_workspace_revert_set:message(Error)
+    ).
+
+undoing_a_set_undoes_a_redefinition_and_the_edits_around_it(#{tmp := Tmp, unique := U}) ->
+    {Name, _Path, Source} = saved_class(Tmp, "SetRedef" ++ U),
+    ok = agent_edit(Name, <<"g">>, <<"g => 2">>),
+    ok = as_agent(fun() -> redefine(Name, <<"  state: a = 1\n\n  f => 5\n">>) end),
+    ok = agent_edit(Name, <<"f">>, <<"f => self.a">>),
+    Result = revert_agent_edits(),
+    [
+        ?_assertEqual({ok, #{reverted => 3, left => []}}, Result),
+        ?_assertEqual([f], live_methods(Name)),
+        ?_assertEqual(nomatch, binary:match(tracked_source(Name), <<"state: a">>)),
+        ?_assertEqual(method_in(Source, Name, <<"f">>), live_text(Name, <<"f">>)),
+        ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
+    ].
+
+%% Undoing would leave the running class behind its file.
+undoing_a_set_leaves_a_class_loaded_from_its_file_since(#{tmp := Tmp, unique := U}) ->
+    {Name, Path, _Source} = saved_class(Tmp, "SetLoaded" ++ U),
+    ok = as_agent(fun() -> redefine(Name, <<"  g => 2\n">>) end),
+    ok = file:write_file(Path, <<"Actor subclass: ", Name/binary, "\n  f => 5\n">>),
+    {ok, _} = beamtalk_repl_loader_reload:reload_class_file(Path),
+    {ok, #{reverted := Reverted, left := [#{reason := Reason}]}} = revert_agent_edits(),
+    [
+        ?_assertEqual(0, Reverted),
+        ?_assertNotEqual(nomatch, binary:match(Reason, <<"Load that file">>)),
+        ?_assertEqual(<<"f => 5">>, live_text(Name, <<"f">>))
+    ].
+
+undoing_a_set_goes_back_to_the_file_loaded_before_its_last_redefinition(Ctx) ->
+    #{tmp := Tmp, unique := U} = Ctx,
+    {Name, Path, _Source} = saved_class(Tmp, "SetLoadedBetween" ++ U),
+    ok = as_agent(fun() -> redefine(Name, <<"  g => 2\n">>) end),
+    ok = file:write_file(Path, <<"Actor subclass: ", Name/binary, "\n  f => 5\n">>),
+    {ok, _} = beamtalk_repl_loader_reload:reload_class_file(Path),
+    Loaded = tracked_source(Name),
+    ok = as_agent(fun() -> redefine(Name, <<"  g => 3\n">>) end),
+    Result = revert_agent_edits(),
+    [
+        ?_assertEqual({ok, #{reverted => 2, left => []}}, Result),
+        ?_assertEqual(Loaded, tracked_source(Name)),
+        ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
+    ].
+
+%% An edit from before the redefinition is taken back too, so what is live after the
+%% first try is not the source that the redefinition replaced.
+undoing_a_set_can_be_retried_after_a_failed_retire(Ctx) ->
+    #{tmp := Tmp, unique := U, workspace_id := WorkspaceId} = Ctx,
+    {Name, _Path, _Source} = saved_class(Tmp, "SetRetry" ++ U),
+    ok = agent_edit(Name, <<"g">>, <<"g => 2">>),
+    ok = as_agent(fun() -> redefine(Name, <<"  f => 5\n">>) end),
+    {ok, #{reverted := Reverted, left := Left}} =
+        with_unwritable_log(WorkspaceId, fun revert_agent_edits/0),
+    Retried = revert_agent_edits(),
+    [
+        ?_assertEqual({0, 2}, {Reverted, length(Left)}),
+        ?_assertEqual({ok, #{reverted => 2, left => []}}, Retried),
+        ?_assertEqual([f], live_methods(Name)),
+        ?_assertEqual(<<"f => 1">>, live_text(Name, <<"f">>)),
+        ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
+    ].
+
+%% The agent's definition was made over a method that the person has undone since.
+undoing_a_set_does_not_bring_back_what_was_undone_since(#{tmp := Tmp, unique := U}) ->
+    {Name, _Path, _Source} = saved_class(Tmp, "SetUndone" ++ U),
+    ok = edit(Name, <<"g">>, <<"g => 2">>),
+    ok = as_agent(fun() -> redefine(Name, <<"  state: a = 1\n  g => 2\n">>) end),
+    {ok, _} = beamtalk_workspace_interface_primitives:revert_method(Name, <<"g">>),
+    Result = revert_agent_edits(),
+    [
+        ?_assertMatch({ok, #{reverted := 0, left := [_]}}, Result),
+        ?_assertEqual([], live_methods(Name)),
+        ?_assertEqual([undefined], pending_selectors())
+    ].
+
+undoing_a_set_with_a_saved_entry_undoes_nothing(#{tmp := Tmp, unique := U}) ->
+    {Name, _Path, _Source} = saved_class(Tmp, "SetSaved" ++ U),
+    ok = agent_edit(Name, <<"f">>, <<"f => 2">>),
+    ok = agent_edit(Name, <<"g">>, <<"g => 2">>),
+    {ok, _} = beamtalk_workspace_flush:flush_method(Name, <<"f">>, false),
+    {error, #beamtalk_error{message = {beamtalk_string, Text}}} = revert_agent_edits(),
+    [
+        ?_assertNotEqual(nomatch, binary:match(Text, <<"saved already: ", Name/binary, ">>f.">>)),
+        ?_assertEqual(<<"g => 2">>, live_text(Name, <<"g">>)),
+        ?_assertEqual([<<"g">>], pending_selectors())
+    ].
+
+undoing_a_set_twice_has_nothing_left_to_undo(#{tmp := Tmp, unique := U}) ->
+    {Name, _Path, _Source} = saved_class(Tmp, "SetAgain" ++ U),
+    ok = agent_edit(Name, <<"f">>, <<"f => 2">>),
+    {ok, _} = revert_agent_edits(),
+    [?_assertMatch({error, #beamtalk_error{kind = revert_not_possible}}, revert_agent_edits())].
+
+%% What `Workspace changes revertAll:` calls.
+undoing_a_set_takes_a_list_of_change_entries(#{tmp := Tmp, unique := U}) ->
+    {Name, _Path, _Source} = saved_class(Tmp, "SetValues" ++ U),
+    ok = agent_edit(Name, <<"f">>, <<"f => 2">>),
+    Entries = beamtalk_workspace_changelog_views:change_entries(),
+    RevertAll = fun beamtalk_workspace_interface_primitives:changeLogRevertAll/1,
+    ?assertBtError(type_error, RevertAll([42])),
+    ?assertBtError(type_error, RevertAll(42)),
+    Summary = RevertAll(Entries),
+    [
+        ?_assertEqual(#{reverted => 1, left => []}, Summary),
+        ?_assertNotEqual(<<"f => 2">>, live_text(Name, <<"f">>))
+    ].
+
+agent_edit(ClassName, Selector, Source) ->
+    {ok, _} = beamtalk_repl_eval:compile_method(
+        ClassName, Selector, Source, durable, <<"agent-1">>, agent, instance
+    ),
+    ok.
+
+%% Run `Fun` as a request submitted by an agent does.
+%% White-box: plants the author stamp that such a request records its edits under.
+as_agent(Fun) ->
+    erlang:put('$beamtalk_author_kind', agent),
+    erlang:put('$beamtalk_author', <<"agent-1">>),
+    try
+        Fun()
+    after
+        erlang:erase('$beamtalk_author_kind'),
+        erlang:erase('$beamtalk_author')
+    end.
+
+revert_agent_edits() ->
+    beamtalk_workspace_revert_set:revert_entries([
+        beamtalk_workspace_changelog:entry_seq(E)
+     || E <- beamtalk_workspace_changelog:entries(),
+        beamtalk_workspace_changelog:entry_author_kind(E) =:= agent
+    ]).
+
+pending_selectors() ->
+    [
+        beamtalk_workspace_changelog:entry_selector(E)
+     || E <- beamtalk_workspace_changelog:active_entries()
+    ].
+
+live_text(Name, Selector) ->
+    method_in(tracked_source(Name), Name, Selector).
+
+method_in(Source, Name, Selector) ->
+    beamtalk_workspace_revert:method_text(Source, Name, Selector, instance).
+
+%% Run `Fun` while a directory is in the place of the log, so that it cannot be rewritten.
+with_unwritable_log(WorkspaceId, Fun) ->
+    Log = filename:join(beamtalk_workspace_changelog_log:changes_dir(WorkspaceId), "changes.jsonl"),
+    {ok, Logged} = file:read_file(Log),
+    ok = file:delete(Log),
+    ok = filelib:ensure_dir(filename:join(Log, "in_the_way")),
+    ok = file:write_file(filename:join(Log, "in_the_way"), <<>>),
+    try
+        Fun()
+    after
+        ok = file:del_dir_r(Log),
+        ok = file:write_file(Log, Logged)
+    end.
+
 saved_class(Tmp, NameStr) ->
     Name = list_to_binary(NameStr),
     {ok, _Pid} = define_project_class(Tmp, Name, <<"  f => 1\n">>),
@@ -1548,6 +2210,9 @@ saved_class(Tmp, NameStr) ->
 %% Load a new definition of a class, as evaluating it does: the class has no file then.
 redefine(Name, Body) ->
     [Superclass | _] = binary:split(tracked_source(Name), <<" ">>),
+    redefine(Name, Superclass, Body).
+
+redefine(Name, Superclass, Body) ->
     Source = binary_to_list(<<Superclass/binary, " subclass: ", Name/binary, "\n", Body/binary>>),
     {ok, Binary, Classes, Module} = beamtalk_repl_compiler:compile_file(
         Source, "", false, undefined
@@ -1585,6 +2250,10 @@ edit(ClassName, Selector, Source) ->
     {ok, _} = beamtalk_repl_eval:compile_method(
         ClassName, Selector, Source, durable, <<"sess">>, human, instance
     ),
+    ok.
+
+remove_class(Name) ->
+    _ = beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(binary_to_atom(Name, utf8)),
     ok.
 
 remove(ClassName, Selector) ->

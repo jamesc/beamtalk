@@ -16,7 +16,7 @@ use beamtalk_cli::path_util::normalize_path;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
 use std::collections::HashMap;
-use tracing::{debug, info};
+use tracing::info;
 
 use beamtalk_core::build_layout::BuildLayout;
 use beamtalk_package::manifest;
@@ -413,11 +413,6 @@ fn compile_dependency_with_context(
     let src_dir = dep_root.join("src");
     let source_files = beamtalk_core::file_walker::collect_project_source_files(dep_root)?;
 
-    if source_files.is_empty() {
-        debug!(dep = %dep_name, "No source files found in dependency, skipping compilation");
-        return Ok((ebin_path, HashMap::new()));
-    }
-
     info!(
         dep = %dep_name,
         count = source_files.len(),
@@ -521,11 +516,15 @@ fn compile_dependency_with_context(
         cached_asts,
     )?;
 
-    // Batch compile Core Erlang to BEAM
-    let compiler = crate::beam_compiler::BeamCompiler::new(ebin_path.clone());
-    compiler
-        .compile_batch(&core_files)
-        .wrap_err_with(|| format!("Failed to compile dependency '{dep_name}' to BEAM bytecode"))?;
+    // Batch compile Core Erlang to BEAM. A dependency may have no `.bt` file
+    // (only `native/`, or its last one was removed): there is nothing to
+    // compile then, but the steps after this one still apply (BT-6988).
+    if !core_files.is_empty() {
+        let compiler = crate::beam_compiler::BeamCompiler::new(ebin_path.clone());
+        compiler.compile_batch(&core_files).wrap_err_with(|| {
+            format!("Failed to compile dependency '{dep_name}' to BEAM bytecode")
+        })?;
+    }
 
     // BT-5074: `compile_batch` never removes the beam of a module whose source
     // was deleted, and the release stages this whole directory.
