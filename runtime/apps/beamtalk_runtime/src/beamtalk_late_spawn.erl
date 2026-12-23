@@ -20,8 +20,8 @@ happens when there is no room:
   `again`. Nothing is lost while the server lives.
 
 `Msg` waits for as long as the node is full, so make it data, never a fun of the server's
-module: a process that holds a fun of a module's old code is killed when that code is purged,
-and hot loading would end the server.
+module: a call of a fun of old code fails once that code is purged, and hot loading would end
+the server.
 """.
 
 -include("beamtalk.hrl").

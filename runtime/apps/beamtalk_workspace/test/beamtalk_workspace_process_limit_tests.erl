@@ -89,11 +89,17 @@ edit() ->
     Run = fun(Keys) ->
         beamtalk_workspace_edit_executor:run(#{keys => Keys}, fun() -> Self ! ran end)
     end,
-    {_, Answer} = at_limit(0, fun() -> [<<"Bt6917">>] end, Run),
-    ?assertMatch(
-        {error, #beamtalk_error{kind = resource_error, details = #{reason := system_limit}}},
-        Answer
-    ),
+    %% No room for the wrapper, for its job, for the job's watchdog.
+    [
+        ?assertMatch(
+            {_,
+                {error, #beamtalk_error{
+                    kind = resource_error, details = #{reason := system_limit}
+                }}},
+            at_limit(Free, fun() -> [<<"Bt6917">>] end, Run)
+        )
+     || Free <- [0, 1, 2]
+    ],
     ?assertEqual(Executor, whereis(beamtalk_workspace_edit_executor)),
     receive
         ran -> error(edit_ran)

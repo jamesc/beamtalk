@@ -397,8 +397,7 @@ start_next(#state{queue = Queue} = State) ->
                                     WMon = erlang:monitor(process, Wrapper),
                                     State#state{queue = Rest, running = {Wrapper, WMon}};
                                 system_limit ->
-                                    Err = beamtalk_late_spawn:no_room_error('Workspace', edit),
-                                    Submitter ! {Ref, {refused, Err}, []},
+                                    Submitter ! {Ref, beamtalk_workspace_install_job:no_room(), []},
                                     untrack(Entry),
                                     start_next(State#state{queue = Rest})
                             end;
