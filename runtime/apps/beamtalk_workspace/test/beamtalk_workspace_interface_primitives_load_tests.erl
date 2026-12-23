@@ -65,6 +65,8 @@ primitives_load_test_() ->
             fun move_class_success_updates_source_path/1,
             fun move_class_via_dispatch_success/1,
             fun new_class_success_installs_and_returns_class/1,
+            fun string_arguments_of_compiled_code/1,
+            fun wrong_arguments_of_compiled_code/1,
             fun dependencies_with_real_dependency_returns_populated_map/1,
             fun dependencies_skips_a_dependency_that_fails_to_resolve/1,
             fun start_supervisor_attaches_and_is_idempotent/1,
@@ -85,10 +87,10 @@ suite_setup() ->
     {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
     %% Let the runtime register bootstrap classes before compiling user code.
     ok = beamtalk_test_wait:class('Object'),
-    ok.
+    ok = beamtalk_capability:set(#{mode => workspace, include_compiler => true}).
 
 suite_teardown(_) ->
-    ok.
+    ok = beamtalk_capability:clear().
 
 %% Per-case: an isolated workspace (unique id + temp HOME/project) plus the
 %% changelog and meta gen_servers, with `project_path` pointing at the temp
@@ -251,6 +253,66 @@ move_class_success_updates_source_path(#{tmp := Tmp, unique := U}) ->
         ?_assert(filelib:is_regular(OldPath)),
         ?_assertEqual(false, filelib:is_regular(binary_to_list(NewPath)))
     ].
+
+%% A String that compiled code passes is accepted (BT-6986): by each `Workspace` message
+%% that takes one, sent by a method of a compiled class.
+string_arguments_of_compiled_code(#{tmp := Tmp, unique := U} = Ctx) ->
+    Class = "WiArg" ++ U,
+    New = "WiArgNew" ++ U,
+    [Path, Moved, NewPath] = [
+        filename:join(Tmp, File)
+     || File <- [Class ++ ".bt", Class ++ "_moved.bt", New ++ ".bt"]
+    ],
+    define_project_class(Tmp, list_to_binary(Class)),
+    Self = compiled_caller(Ctx, [
+        ["  load => Workspace load: \"", Path, "\"\n"],
+        ["  move => Workspace moveClass: ", Class, " to: \"", Moved, "\"\n"],
+        ["  add => Workspace newClass: \"Object subclass: ", New, "\" at: \"", NewPath, "\"\n"],
+        ["  flush => Workspace flush: #{#file => \"", NewPath, "\"}\n"]
+    ]),
+    ClassObject = beamtalk_class_object:new(list_to_atom(Class)),
+    [
+        ?_assertEqual([ClassObject], send(Self, load)),
+        ?_assertEqual(ClassObject, send(Self, move)),
+        ?_assertEqual([beamtalk_class_object:new(list_to_atom(New))], send(Self, add)),
+        ?_assertMatch(#{flushed := 1, conflicts := []}, send(Self, flush)),
+        ?_assertEqual([true, false], [filelib:is_file(File) || File <- [NewPath, Moved]])
+    ].
+
+%% An argument that is no String is named by its class.
+wrong_arguments_of_compiled_code(Ctx) ->
+    Self = compiled_caller(Ctx, [
+        "  load: path => Workspace load: path\n",
+        "  move: path => Workspace moveClass: Object to: path\n",
+        "  add: path => Workspace newClass: \"Object subclass: X\" at: path\n"
+    ]),
+    [
+        ?_test(
+            ?assertBtErrorMessageContains(type_error, _, _, Name, send(Self, Selector, [Value]))
+        )
+     || Selector <- ['load:', 'move:', 'add:'],
+        {Name, Value} <- [
+            {<<"got Integer">>, 42},
+            {<<"got Symbol">>, foo},
+            {<<"got UndefinedObject">>, nil},
+            {<<"got Object class">>, beamtalk_class_object:new('Object')}
+        ]
+    ].
+
+%% An instance of a class whose file has `Methods`, compiled and loaded.
+compiled_caller(#{tmp := Tmp, unique := U}, Methods) ->
+    ok = beamtalk_test_boot:boot_real_stdlib('Workspace'),
+    Name = "WiCaller" ++ U,
+    Path = filename:join(Tmp, Name ++ ".bt"),
+    ok = file:write_file(Path, ["Object subclass: ", Name, "\n" | Methods]),
+    {ok, _} = beamtalk_repl_loader_reload:reload_class_file(Path),
+    send(beamtalk_class_object:new(list_to_atom(Name)), new).
+
+send(Receiver, Selector) ->
+    send(Receiver, Selector, []).
+
+send(Receiver, Selector, Args) ->
+    beamtalk_message_dispatch:send(Receiver, Selector, Args).
 
 %% dispatch('moveClass:to:', ...) routes to moveClass/2 — previously
 %% completely uncovered (line 148 of the source).

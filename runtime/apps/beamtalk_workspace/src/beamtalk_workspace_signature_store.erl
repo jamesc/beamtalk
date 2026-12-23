@@ -44,7 +44,7 @@ test-only: it gives tests an explicit full reset without a restart.
 
 -include_lib("kernel/include/logger.hrl").
 
--export([start_link/0, capture/4, previous/3, rollback/4, clear/0]).
+-export([start_link/0, capture/4, previous/3, restored/4, rollback/4, clear/0]).
 
 %% gen_server callbacks
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
@@ -114,6 +114,19 @@ previous(ClassName, Selector, Side) when
     gen_server:call(?MODULE, {previous, ClassName, Selector, Side}).
 
 -doc """
+Record the signature that `{ClassName, Selector, Side}` has now that its class was
+loaded from an earlier source, where no compiled method says what it is.
+`PreviousSignature` is what `previous/3` answered *before* that load. Answers how
+the signature changed, as `capture/4` does.
+""".
+-spec restored(binary(), binary(), side(), maybe_signature()) ->
+    beamtalk_signature_diff:classification().
+restored(ClassName, Selector, Side, PreviousSignature) when
+    is_binary(ClassName), is_binary(Selector), (Side =:= instance orelse Side =:= class)
+->
+    gen_server:call(?MODULE, {restored, ClassName, Selector, Side, PreviousSignature}).
+
+-doc """
 Undo a `capture/4` call whose install/removal turned out to fail, restoring
 `{ClassName, Selector, Side}` to `PreviousSignature` (the first element of the
 `{PreviousSignature, Classification}` pair that `capture/4` returned).
@@ -169,6 +182,14 @@ handle_call({previous, ClassName, Selector, Side}, _From, State = #state{sigs = 
             error -> seed_from_meta(ClassName, Selector, Side)
         end,
     {reply, Prev, State};
+handle_call({restored, ClassName, Selector, Side, Prev}, _From, State = #state{sigs = Sigs}) ->
+    Now =
+        case seed_from_meta(ClassName, Selector, Side) of
+            undefined -> removed;
+            Signature -> Signature
+        end,
+    Key = {ClassName, Selector, Side},
+    {reply, beamtalk_signature_diff:diff(Prev, Now), State#state{sigs = Sigs#{Key => Now}}};
 handle_call({rollback, ClassName, Selector, Side, undefined}, _From, State = #state{sigs = Sigs}) ->
     Key = {ClassName, Selector, Side},
     {reply, ok, State#state{sigs = maps:remove(Key, Sigs)}};

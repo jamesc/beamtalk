@@ -41,6 +41,24 @@ redefine_test_() ->
             ),
             with_case("undo undoes a definition that came first", fun undo_after_another/1),
             with_case("undo leaves a definition that comes after", fun undo_before_another/1),
+            with_case("a set is undone, a method edited since stays", fun set_and_later_method/1),
+            with_case("a set goes back to an unsaved definition", fun set_after_a_definition/1),
+            with_case("a set leaves a definition changed since", fun set_before_a_definition/1),
+            with_case("a set with a method and the field it uses", fun set_with_method/1),
+            with_case(
+                "a set with a field that several methods use", fun set_with_a_shared_field/1
+            ),
+            with_case(
+                "a set without a field that several methods used", fun set_removes_a_shared_field/1
+            ),
+            with_case(
+                "a set with a method that no longer compiles", fun set_with_an_impossible_method/1
+            ),
+            with_case("a set that gave a class a new superclass", fun set_with_a_superclass/1),
+            with_case("a set of definitions no flush writes", fun set_not_flushable/1),
+            with_case("a set with a class comment", fun set_with_comment/1),
+            with_case("a set that added the class comment", fun set_adds_a_comment/1),
+            with_case("a set undoes a definition and a replacement", fun set_with_replacement/1),
             with_case("no difference shown for a doc comment", fun changes_view/1),
             with_case("trace mode answers one step", fun trace_mode/1),
             with_case("expressions after a definition", fun then_expressions/1),
@@ -377,6 +395,189 @@ undo_before_another(#{name := N} = Ctx) ->
     ?assertMatch({5, _}, eval([N, " new x"])),
     ?assertEqual(1, flushed()),
     ?assertEqual(bin(["Value subclass: ", N, "\n  field: x = 5\n" ?METHODS]), read(Path)).
+
+%% `ChangeLog revertAll:` takes a definition as one part of the class, like a method.
+set_and_later_method(#{name := N} = Ctx) ->
+    Path = load(Ctx, ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 1"]),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 2"]),
+    Set = seqs(N),
+    ok = method(N, <<"triple">>, <<"triple => self.x * 3">>),
+    ?assertEqual({ok, #{reverted => 2, left => []}}, revert_set(Set)),
+    ?assertMatch({63, _}, eval([N, " new triple"])),
+    ?assertEqual(1, flushed()),
+    ?assertEqual(
+        bin(["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS "\n  triple => self.x * 3\n"]),
+        read(Path)
+    ).
+
+set_after_a_definition(#{name := N} = Ctx) ->
+    Path = load(Ctx, ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 1"]),
+    [Mine] = seqs(N),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 2"]),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 3"]),
+    ?assertEqual({ok, #{reverted => 2, left => []}}, revert_set(seqs(N) -- [Mine])),
+    ?assertMatch({2, _}, eval([N, " new double"])),
+    ?assertEqual([Mine], seqs(N)),
+    ?assertEqual(1, flushed()),
+    ?assertEqual(bin(["Value subclass: ", N, "\n  field: x = 1\n" ?METHODS]), read(Path)).
+
+set_before_a_definition(#{name := N} = Ctx) ->
+    _ = load(Ctx, ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 1"]),
+    ok = method(N, <<"double">>, <<"double => 0">>),
+    Set = seqs(N),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 5"]),
+    ?assertMatch(
+        {ok, #{
+            reverted := 1, left := [#{selector := nil, reason := <<"it was edited after that">>}]
+        }},
+        revert_set(Set)
+    ),
+    ?assertMatch({10, _}, eval([N, " new double"])).
+
+set_with_method(#{name := N} = Ctx) ->
+    Path = load(Ctx, ["Value subclass: ", N, "\n  field: x = 21\n\n  double => self.x * 2\n"]),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 21\n  field: y = 2"]),
+    ok = method(N, <<"double">>, <<"double => self.x * self.y">>),
+    ?assertEqual({ok, #{reverted => 2, left => []}}, revert_set(seqs(N))),
+    ?assertMatch({42, _}, eval([N, " new double"])),
+    ?assertEqual([], pending(N)),
+    ?assertEqual(read(Path), bin(beamtalk_workspace_meta:get_class_source(N))).
+
+%% Only the class as a whole compiles, no step on the way to it.
+set_with_a_shared_field(#{name := N} = Ctx) ->
+    Path = load(Ctx, [
+        "Value subclass: ",
+        N,
+        "\n  field: x = 21\n\n  double => self.x * 2\n\n"
+        "  triple => self.x * 3\n\n  class four => 4\n"
+    ]),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 21\n  field: y = 2"]),
+    ok = method(N, <<"double">>, <<"double => self.x * self.y">>),
+    ok = method(N, <<"triple">>, <<"triple => self.x + self.y">>),
+    ok = method(N, <<"added">>, <<"added => self.y">>),
+    {ok, _} = beamtalk_repl_eval:compile_method(
+        N, <<"four">>, <<"four => 5">>, durable, <<"t">>, human, class
+    ),
+    ?assertEqual({ok, #{reverted => 5, left => []}}, revert_set(seqs(N))),
+    ?assertMatch({42, _}, eval([N, " new double"])),
+    ?assertMatch({63, _}, eval([N, " new triple"])),
+    ?assertMatch({4, _}, eval([N, " four"])),
+    ?assertMatch({false, _}, eval([N, " new respondsTo: #added"])),
+    ?assertEqual([], pending(N)),
+    ?assertEqual(lines(read(Path)), lines(beamtalk_workspace_meta:get_class_source(N))).
+
+set_removes_a_shared_field(#{name := N} = Ctx) ->
+    Path = load(Ctx, [
+        "Value subclass: ",
+        N,
+        "\n  field: x = 21\n  field: y = 2\n\n"
+        "  double => self.x * self.y\n\n  triple => self.x + self.y\n"
+    ]),
+    ok = method(N, <<"double">>, <<"double => self.x">>),
+    {_, []} = eval([N, " removeSelector: #triple"]),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 21"]),
+    ?assertMatch({ok, #{reverted := 3, left := []}}, revert_set(seqs(N))),
+    ?assertMatch({42, _}, eval([N, " new double"])),
+    ?assertMatch({23, _}, eval([N, " new triple"])),
+    ?assertEqual([], pending(N)),
+    ?assertEqual(lines(read(Path)), lines(beamtalk_workspace_meta:get_class_source(N))).
+
+%% Someone else took the field away that the earlier `triple' uses.
+set_with_an_impossible_method(#{name := N} = Ctx) ->
+    _ = load(Ctx, [
+        "Value subclass: ",
+        N,
+        "\n  field: x = 21\n  field: y = 2\n\n"
+        "  double => self.x * 2\n\n  triple => self.x + self.y\n"
+    ]),
+    ok = method(N, <<"double">>, <<"double => 0">>),
+    ok = method(N, <<"triple">>, <<"triple => 0">>),
+    Set = seqs(N),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 21"]),
+    ?assertMatch(
+        {ok, #{reverted := 1, left := [#{selector := triple, reason := _}]}}, revert_set(Set)
+    ),
+    ?assertMatch({42, _}, eval([N, " new double"])),
+    ?assertMatch({0, _}, eval([N, " new triple"])).
+
+%% The set changed the class before it made the superclass, and after.
+set_with_a_superclass(#{name := N, tmp := Tmp} = Ctx) ->
+    Path = load(Ctx, ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+    Base = <<N/binary, "Base">>,
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 1"]),
+    {ok, _} = beamtalk_repl_loader_newclass:new_class(
+        bin(["Value subclass: ", Base, "\n  base => 1\n"]),
+        bin(filename:join(Tmp, binary_to_list(Base) ++ ".bt"))
+    ),
+    {_, []} = eval([Base, " subclass: ", N, "\n  field: x = 2"]),
+    ?assertMatch({1, _}, eval([N, " new base"])),
+    Set = seqs(N) ++ seqs(Base),
+    ?assertEqual(3, length(Set)),
+    ?assertEqual({ok, #{reverted => length(Set), left => []}}, revert_set(Set)),
+    ?assertEqual([], pending(N) ++ pending(Base)),
+    ?assertEqual(read(Path), bin(beamtalk_workspace_meta:get_class_source(N))),
+    ?assertEqual(undefined, beamtalk_runtime_api:whereis_class(binary_to_atom(Base))).
+
+%% Taking a method out and putting it back moves methods and blank lines.
+lines(Text) ->
+    lists:sort([L || L <- binary:split(bin(Text), <<"\n">>, [global]), L =/= <<>>]).
+
+set_not_flushable(#{name := N} = Ctx) ->
+    _ = load(Ctx, ["Value subclass: ", N, "\n  one => 1\n\n  field: b = 2\n\n  b => self.b\n"]),
+    {_, [_]} = eval(["Value subclass: ", N, "\n  field: b = 3"]),
+    [Mine] = seqs(N),
+    {_, [_]} = eval(["Value subclass: ", N, "\n  field: b = 4"]),
+    {_, [_]} = eval(["Value subclass: ", N, "\n  field: b = 5"]),
+    ?assertEqual({ok, #{reverted => 2, left => []}}, revert_set(seqs(N) -- [Mine])),
+    ?assertMatch({3, _}, eval([N, " new b"])),
+    ?assertEqual([Mine], seqs(N)).
+
+%% A definition typed without the class comment keeps the one there is.
+set_with_comment(#{name := N} = Ctx) ->
+    Text = ["/// Old.\nValue subclass: ", N, "\n  field: x = 21\n" ?METHODS],
+    Path = load(Ctx, Text),
+    {_, []} = eval(["/// New.\nValue subclass: ", N, "\n  field: x = 1"]),
+    ?assertEqual({ok, #{reverted => 1, left => []}}, revert_set(seqs(N))),
+    ?assertEqual(read(Path), bin(beamtalk_workspace_meta:get_class_source(N))),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 1"]),
+    {_, []} = eval(["/// New.\nValue subclass: ", N, "\n  field: x = 2"]),
+    ?assertEqual({ok, #{reverted => 2, left => []}}, revert_set(seqs(N))),
+    ?assertEqual(read(Path), bin(beamtalk_workspace_meta:get_class_source(N))).
+
+%% The comment goes with the edit that added it.
+set_adds_a_comment(#{name := N} = Ctx) ->
+    _ = load(Ctx, ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 1"]),
+    [Mine] = seqs(N),
+    Before = bin(beamtalk_workspace_meta:get_class_source(N)),
+    {_, []} = eval(["/// New.\nValue subclass: ", N, "\n  field: x = 2"]),
+    ?assertEqual({ok, #{reverted => 1, left => []}}, revert_set(seqs(N) -- [Mine])),
+    ?assertEqual(Before, bin(beamtalk_workspace_meta:get_class_source(N))),
+    ?assertEqual([Mine], seqs(N)).
+
+set_with_replacement(#{name := N} = Ctx) ->
+    Path = load(Ctx, ["Value subclass: ", N, "\n  field: x = 21\n" ?METHODS]),
+    {_, []} = eval(["Value subclass: ", N, "\n  field: x = 1"]),
+    {_, _} = eval(["Value subclass: ", N, "\n  only => 7"]),
+    ?assertEqual({ok, #{reverted => 2, left => []}}, revert_set(seqs(N))),
+    ?assertMatch({42, _}, eval([N, " new double"])),
+    ?assertEqual(
+        list_to_binary(Path), beamtalk_repl_loader_changelog_entries:class_source_file(N)
+    ),
+    ?assertEqual([], pending(N)).
+
+revert_set(Seqs) -> beamtalk_workspace_revert_set:revert_entries(Seqs).
+
+seqs(Name) -> lists:sort([beamtalk_workspace_changelog:entry_seq(E) || E <- pending(Name)]).
+
+method(Name, Selector, Source) ->
+    {ok, _} = beamtalk_repl_eval:compile_method(
+        Name, Selector, Source, durable, <<"t">>, human, instance
+    ),
+    ok.
 
 body(Entry) ->
     {ok, Text} = beamtalk_workspace_changelog:read_source_body(Entry),
