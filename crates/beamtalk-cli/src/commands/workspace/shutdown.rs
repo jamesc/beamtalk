@@ -27,7 +27,7 @@ use super::storage::{
 };
 use beamtalk_repl_protocol::handshake::AUTH_REJECTED_PREFIX;
 use beamtalk_repl_protocol::{ReplResponse, RequestBuilder};
-use beamtalk_workspace::pid_liveness::still_same_process;
+use beamtalk_workspace::pid_liveness::{has_ended, still_same_process};
 
 use crate::commands::protocol::ProtocolClient;
 
@@ -239,11 +239,12 @@ impl ExitPolicy {
     };
 }
 
-/// Poll until the recorded process has exited; `false` when it is still that
-/// process, alive, after `timeout`.
+/// Poll until the recorded process has ended and its ports are free; `false`
+/// when it is still that process, not ended, after `timeout`.
 pub(super) fn wait_for_process_exit(info: &NodeInfo, timeout: Duration) -> bool {
     let deadline = std::time::Instant::now() + timeout;
-    while recorded_process_alive(info) {
+    let identified = info.pid != 0 && info.start_time.is_some();
+    while identified && !has_ended(info.pid) && still_same_process(info.pid, info.start_time) {
         if std::time::Instant::now() >= deadline {
             return false;
         }
