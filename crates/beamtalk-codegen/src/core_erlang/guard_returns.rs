@@ -744,10 +744,7 @@ pub(in crate::core_erlang) fn is_boolean_by_construction(expr: &Expression) -> b
         Expression::MessageSend {
             selector: MessageSelector::Binary(op),
             ..
-        } => matches!(
-            structural_binary(op),
-            Some(StructuralBinary::Bif("==" | "=:=" | "/=" | "=/="))
-        ),
+        } => matches!(structural_binary(op), Some(StructuralBinary::Equality(_))),
         _ => false,
     }
 }

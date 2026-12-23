@@ -21,6 +21,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use trait_expansion::ProtocolDefMap;
 
+pub mod actor_hibernation;
 pub mod actor_secrets;
 pub mod actor_spawn;
 pub mod alias_expansion;
@@ -729,7 +730,7 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
         &mut prepared_module,
         &mut result,
         known_vars,
-        native_type_registry,
+        native_type_registry.clone(),
         skip_module_expression_lint,
         current_package,
     );
@@ -740,6 +741,7 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
         &mut result,
         &ValidatorContext {
             written_module,
+            native_type_registry: native_type_registry.as_deref(),
             known_vars,
             stdlib_mode,
             skip_module_expression_lint,
@@ -1645,6 +1647,8 @@ fn analyse_block_contexts(
 struct ValidatorContext<'a> {
     /// The module as the user wrote it, before trait flattening.
     written_module: &'a Module,
+    /// What the Erlang modules the package can call export (ADR 0075).
+    native_type_registry: Option<&'a type_checker::NativeTypeRegistry>,
     known_vars: &'a [&'a str],
     stdlib_mode: bool,
     skip_module_expression_lint: bool,
@@ -1787,6 +1791,13 @@ fn run_class_aware_validators(
     actor_secrets::check_actor_secret_declarations(
         module,
         &result.class_hierarchy,
+        &mut result.diagnostics,
+    );
+    // BT-6858: `class hibernateAfter` declarations
+    actor_hibernation::check_actor_hibernation(
+        module,
+        &result.class_hierarchy,
+        cx.native_type_registry,
         &mut result.diagnostics,
     );
     // BT-6812: `class secretFields` declarations

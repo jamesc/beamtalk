@@ -83,6 +83,7 @@ caller. A job started while the supervisor is restarting runs unsupervised.
     track_caller/1,
     untrack_caller/1,
     start_wrapper/1,
+    no_room/0,
     await/3
 ]).
 -export([start_link/1, wrapper_main/1, job_main/1]).
@@ -227,7 +228,17 @@ wrapper_main(#{caller := Caller, ref := Ref} = Job) ->
     %% The journal table belongs to the job supervisor (heir: the workspace
     %% supervisor). Without one there is no journal: a table owned by this
     %% short-lived process would vanish under later jobs.
-    JobPid = start_job(Job#{wrapper => self()}),
+    case beamtalk_late_spawn:attempt(fun() -> start_job(Job#{wrapper => self()}) end) of
+        {ok, JobPid} ->
+            watch_job(JobPid, Job);
+        system_limit ->
+            untrack_caller(Caller),
+            Caller ! {Ref, no_room(), []},
+            ok
+    end.
+
+-spec watch_job(pid(), job()) -> ok.
+watch_job(JobPid, #{caller := Caller, ref := Ref} = Job) ->
     Mon = erlang:monitor(process, JobPid),
     Reply =
         receive
@@ -300,12 +311,16 @@ job_main(
     ok = beamtalk_refactor_support:begin_changelog_warnings(),
     erlang:put(?CALLER_KEY, Caller),
     track(Caller),
-    ok = start_watchdog(Deadline),
     Result =
-        try
-            {ok, Fun()}
-        catch
-            Class:Reason:Stack -> {raised, Class, Reason, Stack}
+        case beamtalk_late_spawn:attempt(fun() -> start_watchdog(Deadline) end) of
+            {ok, ok} ->
+                try
+                    {ok, Fun()}
+                catch
+                    Class:Reason:Stack -> {raised, Class, Reason, Stack}
+                end;
+            system_limit ->
+                no_room()
         end,
     Wrapper ! {job_result, Ref, Result, beamtalk_refactor_support:end_changelog_warnings()},
     ok.
@@ -435,19 +450,29 @@ new_job(Subject, Fun) ->
 
 -doc """
 Start the unlinked wrapper that runs `Job` and recovers it if it dies. Its exit
-means the edit is over, recovery included. The caller of `new_job/2` (or the
-process queueing it) starts it; the reply goes to the job's caller.
+with reason `normal` means the edit is over, recovery included, and answered. The
+caller of `new_job/2` (or the process queueing it) starts it, and gets a monitor on
+it that sees every exit; the reply goes to the job's caller.
 """.
--spec start_wrapper(job()) -> pid().
+-spec start_wrapper(job()) -> {pid(), reference()}.
 start_wrapper(Job) ->
-    proc_lib:spawn(?MODULE, wrapper_main, [Job]).
+    proc_lib:spawn_opt(?MODULE, wrapper_main, [Job], [monitor]).
+
+-doc """
+The answer to an edit that never ran because the node is at its process limit
+(BT-6917): it needs its wrapper, its job and the job's watchdog.
+""".
+-spec no_room() -> {refused, #beamtalk_error{}}.
+no_room() ->
+    {refused, beamtalk_late_spawn:no_room_error('Workspace', edit)}.
 
 -doc """
 Wait, in the job's caller, for the reply of `Job`. `Mon` monitors `Pid`, whatever
 the caller waits on: the wrapper, or the edit executor that has queued the job.
 Answers `{done, Value}` (the ChangeLog warnings the job queued are queued here
-first) and re-raises what the job raised. `{refused, Error}` is the executor
-refusing an edit it never started. `Pid` going down before any reply raises a
+first) and re-raises what the job raised. `{refused, Error}` is an edit that never
+ran: refused by the executor, or by the wrapper or the job for want of a process
+(`no_room/0`). `Pid` going down before any reply raises a
 structured error: for a wrapper, that the edit stopped; for the executor, that
 the queue stopped.
 """.

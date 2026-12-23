@@ -326,7 +326,7 @@ replay_token_target(Token, ClassName, TestMethodName) ->
             ok;
         {ok, {Class, Selector, _K}, _Choices} ->
             {error,
-                iolist_to_binary(
+                beamtalk_error:chars_to_binary(
                     io_lib:format("The replay token is for ~ts>>~ts, not ~ts>>~ts", [
                         Class, Selector, element(1, Want), element(2, Want)
                     ])
@@ -338,11 +338,7 @@ replay_token_target(Token, ClassName, TestMethodName) ->
 -doc "The message for a replay token `beamtalk_property:decode_token/1` rejected.".
 -spec bad_token_text(term()) -> binary().
 bad_token_text(Reason) ->
-    iolist_to_binary(
-        io_lib:format("Invalid property replay token: ~tp", [
-            beamtalk_value_redaction:redact(Reason)
-        ])
-    ).
+    beamtalk_error:format_text("Invalid property replay token: ~tp", [Reason]).
 
 -spec format_run({[timed_result()], float()}) -> binary().
 format_run({Timed, Duration}) ->
@@ -1742,7 +1738,7 @@ format_results(Results, Duration) ->
         [] ->
             Summary;
         Failed0 ->
-            Lines = [io_lib:format("  FAIL: ~s\n    ~s\n", [M, Msg]) || {M, Msg} <- Failed0],
+            Lines = [io_lib:format("  FAIL: ~ts\n    ~ts\n", [M, Msg]) || {M, Msg} <- Failed0],
             unicode:characters_to_binary([Summary, "\n\n" | Lines])
     end.
 
@@ -2039,7 +2035,7 @@ property_result(#{result := passed}, _Name, _Cases, _Seed, _LimitMs, _Arity) ->
 property_result(#{result := gave_up, discards := Discards, attempts := N}, _, _, _, _, _) ->
     {Reason, Count} = most_discarded(Discards),
     fail(
-        iolist_to_binary(
+        beamtalk_error:chars_to_binary(
             io_lib:format(
                 "property gave up: ~ts discarded ~b of ~b cases (more than 10 per accepted case)",
                 [discard_cause(Reason), Count, N]
@@ -2052,7 +2048,7 @@ property_result(
     #{class := Class, reason := Reason, value := Value0} = Ensure,
     Value = value_text(Value0, Arity),
     fail(
-        iolist_to_binary(
+        beamtalk_error:chars_to_binary(
             io_lib:format(
                 "property ensure: block failed, and shrinking stopped (it ran on ~ts): ~ts",
                 [Value, error_head(Class, Reason)]
@@ -2147,7 +2143,7 @@ arity_error(Selector, Arity, Block) ->
     Error0 = beamtalk_error:new(arity_mismatch, 'TestCase', Selector),
     Error1 = beamtalk_error:with_message(
         Error0,
-        iolist_to_binary(
+        beamtalk_error:chars_to_binary(
             io_lib:format("~ts expects a block of ~b argument(s), got ~ts", [
                 Selector, Arity, beamtalk_primitive:print_string(Block)
             ])
@@ -2165,7 +2161,7 @@ test_selector(Selector) ->
             beamtalk_error:raise(
                 beamtalk_error:with_message(
                     Error0,
-                    iolist_to_binary(
+                    beamtalk_error:chars_to_binary(
                         io_lib:format(
                             "~ts can only be sent from a running test method "
                             "(and not from inside a property's block)",

@@ -872,6 +872,25 @@ maybe_enrich_dnu_hint(#beamtalk_error{class = Class, selector = Selector} = Erro
         <<"' (to wait on an FFI future, use (Erlang beamtalk_future) await: f)">>
     ]),
     Error#beamtalk_error{hint = beamtalk_primitive:string_from_binary(Hint)};
+maybe_enrich_dnu_hint(#beamtalk_error{class = 'Binary', selector = '++'} = Error) ->
+    %% BT-6919: text read from Erlang is often a raw binary, which is not a String.
+    Error#beamtalk_error{
+        hint = beamtalk_primitive:string_from_binary(
+            <<
+                "a Binary is raw bytes, not a String; convert it first with 'asString' "
+                "(answers a Result) or 'asStringUnchecked'"
+            >>
+        )
+    };
+maybe_enrich_dnu_hint(#beamtalk_error{selector = '++'} = Error) ->
+    Error#beamtalk_error{
+        hint = beamtalk_primitive:string_from_binary(
+            <<
+                "'++' joins two Strings or two Lists; to build text from another object, "
+                "send it 'displayString' or use string interpolation (\"{x}\")"
+            >>
+        )
+    };
 maybe_enrich_dnu_hint(#beamtalk_error{class = Class, selector = Selector} = Error) when
     is_atom(Class), is_atom(Selector), Selector =/= undefined
 ->
@@ -921,7 +940,7 @@ for e.g. a selector like `x_λ:`; this is the one place that encodes formatted
 error text. Raises `badarg` rather than returning an `{error, _, _}` tuple, so a
 bad input fails at the call site instead of landing in a message field.
 """.
--spec chars_to_binary(io_lib:chars()) -> binary().
+-spec chars_to_binary(unicode:chardata()) -> binary().
 chars_to_binary(Chars) ->
     case unicode:characters_to_binary(Chars) of
         Bin when is_binary(Bin) -> Bin;

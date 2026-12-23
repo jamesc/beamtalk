@@ -1122,7 +1122,7 @@ evict_class_shadowing_bindings(Entries) ->
                 true ->
                     ets:delete(?WI_BINDINGS_TABLE, Name),
                     ?LOG_WARNING(
-                        "Binding ~s removed: a class of that name was defined",
+                        "Binding ~ts removed: a class of that name was defined",
                         [Name],
                         #{domain => [beamtalk, runtime]}
                     ),

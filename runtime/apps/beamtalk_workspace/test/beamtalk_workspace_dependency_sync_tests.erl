@@ -31,6 +31,7 @@ dependency_sync_test_() ->
     {setup, fun boot/0, fun(_) -> ok end,
         {foreach, fun project/0, fun cleanup/1, [
             with(fun changed_code_is_loaded_in_dependency_order/1),
+            with(fun dependencies_are_activated_in_dependency_order/1),
             with(fun a_loaded_class_is_registered_once/1),
             with(fun unchanged_code_is_left_alone/1),
             with(fun a_rewritten_file_with_the_same_code_is_no_change/1),
@@ -238,6 +239,28 @@ changed_code_is_loaded_in_dependency_order(Dir) ->
     end),
     ?assertEqual({2, 2, 2}, versions()),
     ?assertEqual([?NATIVE, ?BASE, ?CHILD], Loads).
+
+%% BT-6925. `bt6925_a` depends on `bt6925_b`: when its class registers itself, the
+%% superclass must be there.
+dependencies_are_activated_in_dependency_order(Dir) ->
+    [Child, Base] = Modules = ['bt@bt6925_a@child', 'bt@bt6925_b@base'],
+    Registered =
+        "{ok, _} -> true = is_pid(beamtalk_class_registry:whereis_class('Bt6925Base')), ok",
+    write_class(Dir, "bt6925_a", Child, 'Bt6925Child', 'Bt6925Base', 1, Registered),
+    write_class(Dir, "bt6925_b", Base, 'Bt6925Base', 'Object', 1),
+    {ok, #{dependencies := Dependencies} = State} = answer(true),
+    Added = [#{name => N, native_modules => []} || N <- [<<"bt6925_b">>, <<"bt6925_a">>]],
+    meck:expect(beamtalk_compiler, dependency_state, fun(_) ->
+        {ok, State#{dependencies := Dependencies ++ Added}}
+    end),
+    try
+        ?assertEqual([], beamtalk_workspace_bootstrap:activate_dependency_modules(Dir)),
+        ?assertEqual([1, 1], [M:version() || M <- Modules])
+    after
+        ModToClass = beamtalk_workspace_module_removal:module_to_class_name_map(),
+        [beamtalk_workspace_module_removal:remove_class(M, ModToClass) || M <- Modules],
+        [beamtalk_test_module:unload(M) || M <- Modules]
+    end.
 
 %% BT-6923. The start of the workspace, in `project/0`, was the first load.
 a_loaded_class_is_registered_once(Dir) ->

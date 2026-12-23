@@ -298,6 +298,8 @@ expression_roundtrip(Command, Port, Source, ModuleName, KnownVars, Options) ->
 %%     caches (see `beamtalk_compiler_server:inject_ambient/2');
 %%   protocol_sources / protocol_source_paths (ADR 0127 §10a) — the text and the
 %%     `.bt` path of each protocol, for the `uses:` of a class in another file;
+%%   project_root (BT-6925) — the project the workspace runs, whose Erlang modules
+%%     every compile may call;
 %%   known_type_aliases (ADR 0108 Phase 8) — aliases declared in earlier turns.
 %% `constructor_check' (ADR 0167 §4) comes from the application environment, not from
 %% `Options': a development workspace sets it for all its compiles
@@ -324,6 +326,7 @@ add_compile_options(Request0, Options) ->
             {protocol_registry, #{}},
             {protocol_sources, #{}},
             {protocol_source_paths, #{}},
+            {project_root, undefined},
             {known_type_aliases, []}
         ]
     ).
@@ -1803,7 +1806,7 @@ handle_field_response(#{status := ok, lines := Lines}, _Label) when is_list(Line
 handle_field_response(#{status := error, diagnostics := Diagnostics}, _Label) ->
     {error, normalize_diagnostics(Diagnostics)};
 handle_field_response(Other, Label) ->
-    unexpected_diag_response({"Unexpected ~s response", [Label]}, Other).
+    unexpected_diag_response({"Unexpected ~ts response", [Label]}, Other).
 
 -doc """
 Handle ETF response from a find_ffi_sites_in_source request.

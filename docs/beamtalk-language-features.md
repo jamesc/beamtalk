@@ -378,6 +378,35 @@ Every actor has a compiled `format_status/1` that applies the declarations:
 - Declare both methods in the class's own file (in the class body, or as a same-file `SessionStore class >> secretState => ...`). The compiler bakes the list in from that file; a `class >> secretState` in another file is a compile error (cross-file extension methods were removed, ADR 0152).
 - `fieldAt:` and an actor's own accessors answer the real value.
 
+### Hibernating Idle Actors (BT-6858)
+
+An actor that waits keeps the heap its last work left behind, garbage included. A program with many waiting actors can get that memory back: a class asks for its actors to hibernate after being idle for a while.
+
+```beamtalk
+Actor subclass: WaitingWorkflow
+  state: step = 0
+
+  /// Hibernate after five idle seconds.
+  class hibernateAfter -> Timeout => 5000
+
+  advance => self.step := self.step + 1
+
+WaitingWorkflow hibernateAfter
+// => 5000
+Actor hibernateAfter
+// => #infinity
+```
+
+A hibernating actor has had a full garbage collection, and its heap holds only its live data. Any message wakes it, and it keeps its state. The value is OTP's `hibernate_after`: the time restarts with each message, so a busy actor never hibernates.
+
+- **The value** is a literal: a whole number of milliseconds from 0 to 4294967295, or `#infinity` (never), the default. The compiler reads it at compile time, as it does `secretState`, so no user code runs when an actor starts. Anything else, `60 * 1000` included, is a compile error. A subclass inherits the value, and can turn it off with `#infinity`.
+- **What it saves.** 10,000 idle actors that had done some work took 21.0 KiB each, and 1.4 KiB each when hibernating (OTP 28, `runtime/perf/bench_hibernate.escript`). How much you save depends on the garbage your actors leave: an actor with a large live state keeps that state.
+- **What it costs.** In the same measurement the first message to a hibernating actor took about 9 µs instead of 4 µs, and one that did some work about 25 µs instead of 13 µs, since the heap has to grow again. Going into hibernation costs a full collection.
+- **When not to use it.** Leave the default for an actor that gets messages all the time, for a few long-lived actors whose memory does not matter, and for one with a large live state, which every hibernation copies. Don't choose a time shorter than the usual gap between two messages, or the actor pays for hibernating again and again: seconds are a better start than milliseconds.
+- **Every way to start an actor** uses it: `spawn`, `spawnWith:`, the monitored and named variants, `spawnOn:`, a supervisor's children, and the generated `start_link/1,2` that an Erlang or Elixir host calls. A `native:` class that declares or inherits a number needs a backing module that exports `start_link/2`, otherwise it cannot start; see [Native Erlang Integration](beamtalk-native-erlang.md#key-rules).
+- **Reload.** The value is taken when an actor starts, because a running `gen_server` cannot change it. A reload that changes it applies to actors started afterwards, restarts by a supervisor included; running actors keep the value they started with. Replacing the code of a class does not depend on it: hibernating actors are migrated and run the new methods like any other. A migration wakes them, and they hibernate again once they have been idle for the same time.
+- **Everything else wakes it as a message does:** a `continueWith:` step, a timer, the answer of a `PendingCall`, a monitor's `#DOWN`, `sys:suspend`, and looking at the actor with `inspect` or `sys:get_state`. An actor that waits inside a method, for the reply to a send, is not idle and does not hibernate.
+
 ### Secret Fields of a Value (BT-6812)
 
 A `Value` that carries a secret names the field in `class secretFields`. The field's value then shows as `"[redacted]"` wherever an instance is shown:
@@ -1305,7 +1334,7 @@ aRoute ++ "Bergen" ++ "Voss"   // => Route(stops: #("Oslo", "Bergen", "Voss"))
 "a" ++ "b" ++ "c"              // => "abc"
 ```
 
-A receiver whose class has no `++` raises `does_not_understand`. That includes `nil`, a number, a `Symbol` and a raw `Binary`:
+A receiver whose class has no `++` raises `does_not_understand`, with a hint on how to make text of it. That includes `nil`, a number, a `Symbol` and a raw `Binary`:
 
 ```beamtalk
 nothing := nil
@@ -1313,6 +1342,29 @@ nothing ++ "x"   // => ERROR: UndefinedObject does not understand '++'
 ```
 
 A `String` or `List` on the left takes only its own kind on the right: `"a" ++ aRoute` raises a `type_error`, and there is no reflected method for it.
+
+##### Defining a selector the compiler compiles in place
+
+The compiler compiles some messages in place for the built-in classes: `+ - * /`, `%`, `**`, `++`, the comparisons, `>>`, `ifTrue:`, `whileTrue:`, `repeat`, `value`, `do:`, `inject:into:` and the other collection messages. That is only a faster way to run the built-in method. It applies where the receiver's type is known or has been tested; any other receiver is sent the message, so a class may define these selectors like any other. The same holds for `->`, which no built-in class defines:
+
+```beamtalk
+Value subclass: Angle
+  field: degrees :: Integer = 0
+
+  % other :: Integer -> Angle => Angle degrees: self.degrees % other
+  -> other -> List => #(self.degrees, other)
+```
+
+```beamtalk
+anAngle := Angle degrees: 370
+anAngle % 360         // => Angle(degrees: 10)
+anAngle -> "north"    // => #(370, "north")
+2.5 % 2               // => ERROR: Float does not understand '%'
+```
+
+The exceptions are the equality operators (a compile error to define, [see below](#equality-operators-cannot-be-overridden)), the `nil` tests (`isNil`, `notNil`, `ifNil:`, `ifNotNil:` and their two-armed forms), `class`, `perform:withArguments:timeout:`, and `self error:`: these are compiled in place for every receiver, and a class's own method is not called.
+
+Two limits apply to a block literal passed to such a selector. It must take as many parameters as the built-in method gives it, whatever the receiver is: `r select: [1]` and `r inject: 0 into: [:x | x]` are compile errors. And a block that assigns a captured variable, passed to a collection message other than `do:`, raises `stateful_block_dispatch` if the receiver's class defines its own `inject:into:` or another of these messages.
 
 #### Comparison
 - `<` - Less than: `3 < 5` → `true`
@@ -1440,7 +1492,7 @@ Note: bare `=` is **not** a valid Beamtalk operator — it has no entry in the p
 
 ##### Equality operators cannot be overridden
 
-Unlike the arithmetic (`+ - * /`), concatenation (`++`) and ordering (`< > <= >=`) operators, which are dispatched as messages so a value type can overload them, all four equality operators are lowered directly to the corresponding Erlang BIF at codegen time (ADR 0002). There is no method lookup, so a class-level `=:=` / `=/=` / `==` / `/=` method could never be called. **Declaring one is a compile error** (BT-2997). A *dynamic* send — `x perform: #'==' withArguments: #(y)`, `x respondsTo: #'=='` — works on every receiver (integers, pids, references, value objects, actors): it reaches `ProtoObject`'s declarations, whose bodies are the same BIFs (BT-3919).
+Unlike the arithmetic (`+ - * / % **`), concatenation (`++`) and ordering (`< > <= >=`) operators, which are dispatched as messages so a value type can overload them, all four equality operators are lowered directly to the corresponding Erlang BIF at codegen time (ADR 0002). There is no method lookup, so a class-level `=:=` / `=/=` / `==` / `/=` method could never be called. **Declaring one is a compile error** (BT-2997). A *dynamic* send — `x perform: #'==' withArguments: #(y)`, `x respondsTo: #'=='` — works on every receiver (integers, pids, references, value objects, actors): it reaches `ProtoObject`'s declarations, whose bodies are the same BIFs (BT-3919).
 
 <!-- btskip: does not run as written: '=:=' cannot be overridden — this method can never be called. Per ADR  -->
 ```beamtalk
@@ -7386,6 +7438,16 @@ takes them in order, and the request cannot jump the queue. They run the **new**
 methods on the **old** state, so a method that reads a field added by the reload
 can fail for them. If that matters, reload while the actor has no backlog.
 
+If the node is at its process limit, a reload may not be able to start the processes
+that upgrade the instances. It then upgrades none of them, suspends none, and reports
+them in an `instances_not_upgraded` finding with `error` severity. They keep answering,
+with the new methods on their **old** state, so a method that reads a field added by the
+reload can fail. An instance that an earlier failed migration suspended stays suspended.
+To upgrade them, end some processes and send `Counter reload`: it runs the migration even
+though the file has not changed. `:sync` does not, because it skips unchanged files.
+`reload` loads the file's version, so flush unsaved edits of the class first
+(`Workspace flush`). A class without a file is upgraded by defining it again.
+
 The migration methods of these instances run at the same time, while the other
 instances are suspended. A `migrateFromVN:` method must therefore not send a
 message to another instance that is being upgraded and wait for its answer. Two
@@ -7556,7 +7618,7 @@ workspace:
 | `Logger logLevel` / `Logger logLevel: level` | `LogLevel \| #all \| #none` / `Nil` | Read / set the OTP primary log level |
 | `Logger logFormat` / `Logger logFormat: format` | `LogFormat` / `Nil` | Read / set the log output format |
 | `Logger debugTargets` | `List(Symbol)` | Debug targets available to enable |
-| `Logger enableDebug: target` / `Logger disableDebug: target` | `Nil` | Turn debug logging on or off for a target |
+| `Logger enableDebug: target` / `Logger disableDebug: target` | `Nil` | Turn debug logging on or off for a target; see [Debug targets](beamtalk-tooling.md) |
 | `Logger activeDebugTargets` | `List(Symbol)` | Targets with debug logging currently on |
 | `Logger disableAllDebug` | `Nil` | Turn all debug logging off |
 
@@ -9113,8 +9175,8 @@ SystemAnnouncer current when: NodeVersionSkew do: [:e |
   guard: when a node connects, and again whenever a class reloads while
   peers stay connected, this node compares its own `Beamtalk shapeManifest`
   against each connected peer's and announces one event per class whose
-  version differs. A peer too slow to answer is asked again a few times
-  while it stays connected. Only handlers already subscribed get an event,
+  version differs. A peer too slow to answer, or at its process limit, is
+  asked again a few times while it stays connected. Only handlers already subscribed get an event,
   so subscribe before connecting; `aNode shapeSkew` answers the count at any
   time. A skew is announced once per connection: again only if
   the class matches and then skews again, its versions change, or the peer
@@ -9140,9 +9202,9 @@ SystemAnnouncer current when: NodeVersionSkew do: [:e |
   the peer runs a different wire-format version (`localWireVersion` /
   `remoteWireVersion`) or Beamtalk version (`localBeamtalkVersion` /
   `remoteBeamtalkVersion`). A peer too old to report its versions is
-  announced too, with `nil` remote fields. A peer too slow to answer is
-  not: the timeout is logged as a warning, because a slow peer is not
-  evidence of skew.
+  announced too, with `nil` remote fields. A peer too slow to answer, or at
+  its process limit, is not: the failure is logged as a warning, because
+  neither is evidence of skew.
   Like `NodeShapeSkew`, it **never refuses the connection**: a Beamtalk
   version mismatch is the normal state of a rolling upgrade. The
   per-message `wire_version_unsupported` check stays the safety net.

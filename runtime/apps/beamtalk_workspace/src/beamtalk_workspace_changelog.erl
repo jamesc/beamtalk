@@ -1351,6 +1351,7 @@ handle_call(get_sources_dir, _From, State) ->
 handle_call(clear, _From, State) ->
     ets:delete_all_objects(?ETS_TABLE),
     beamtalk_workspace_changelog_log:truncate_log(State),
+    ok = announce_changed(),
     {reply, ok, State#state{rotation_stuck = false}};
 handle_call(_Request, _From, State) ->
     {reply, {error, unknown_request}, State}.
@@ -1426,6 +1427,7 @@ do_append(RawInput, State) ->
             ets:insert(?ETS_TABLE, {Seq, Entry}),
             State1 = State#state{next_seq = Seq + 1},
             State2 = maybe_rotate(State1),
+            ok = announce_changed(),
             {ok, Seq, State2};
         {error, Reason} ->
             {error, append_error(Reason)}
@@ -1538,10 +1540,16 @@ do_mark_flushed(Seqs, Cancelled, State) ->
     case beamtalk_workspace_changelog_log:rewrite_log(Updated, State) of
         ok ->
             lists:foreach(fun(E) -> ets:insert(?ETS_TABLE, {E#entry.seq, E}) end, Updated),
-            ok;
+            announce_changed();
         {error, _} = Err ->
             Err
     end.
+
+%% Tell whoever shows the ChangeLog that it changed, once a reader can see the change (BT-6951).
+%% The `ClassLoaded` of the same edit is no such sign: it comes before the entry is written.
+-spec announce_changed() -> ok.
+announce_changed() ->
+    beamtalk_announcements:system_announce_safe('ChangeLogChanged', #{}).
 
 %%% ----------------------------------------------------------------------------
 %%% Bounded ring + archive rotation
