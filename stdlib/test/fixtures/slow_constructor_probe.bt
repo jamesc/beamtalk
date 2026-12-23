@@ -7,7 +7,7 @@
 
 Object subclass: SlowConstructorProbe
 
-  class new => self pause: #(200)
+  class new => (Erlang erlang) apply: #timer function: #sleep args: #(200)
 
   class new: args => self pause: args
 

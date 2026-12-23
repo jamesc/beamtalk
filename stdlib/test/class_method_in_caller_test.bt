@@ -51,7 +51,7 @@ TestCase subclass: ClassMethodInCallerTest
     self should: [cls perform: #startLink withArguments: #() timeout: 50] raise: #timeout
     self should: [cls perform: #startLink: withArguments: #(#(200)) timeout: 50] raise: #timeout
     // The same pause as an ordinary class method is not cut off.
-    self assert: (cls perform: #pause: withArguments: #(#(200)) timeout: 50) equals: #ok
+    self assert: (cls perform: #pause: withArguments: #(#(200)) timeout: 50) isOk
 
   testInheritedStatelessClassMethodRunsInCaller =>
     self assert: (self pidThrough: InCallerProbeSub) equals: Erlang erlang self
