@@ -30,6 +30,8 @@ dispatch(testExit, [], _Instance) ->
     exit(exit_reason);
 dispatch(testSkip, [], _Instance) ->
     throw({bunit_skip, <<"skip reason">>});
+dispatch(testNonAsciiFail, [], _Instance) ->
+    beamtalk_test_case:fail({beamtalk_string, <<"é日本"/utf8>>});
 dispatch(testAssertFail, [], _Instance) ->
     error(#beamtalk_error{
         kind = assertion_failed, class = 'TestCase', message = <<"assert failed">>

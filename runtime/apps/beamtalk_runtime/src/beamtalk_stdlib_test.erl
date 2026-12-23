@@ -103,11 +103,11 @@ report_results(TestModule, Results) ->
         fun
             ({fail, Location, Expected, Actual}) ->
                 io:format(
-                    "FAIL ~s~n  expected: ~s~n  got:      ~s~n",
+                    "FAIL ~ts~n  expected: ~ts~n  got:      ~ts~n",
                     [Location, Expected, Actual]
                 );
             ({crash, Location, Class, Reason, _Stack}) ->
-                io:format("FAIL ~s~n  crashed:  ~p:~p~n", [
+                io:format("FAIL ~ts~n  crashed:  ~tp:~tp~n", [
                     Location, Class, beamtalk_value_redaction:redact(Reason)
                 ]);
             ({test_failure, Location, Message}) ->
@@ -123,7 +123,7 @@ report_results(TestModule, Results) ->
         Results
     ),
     %% Print structured results line
-    io:format("RESULTS:~s:~p:~p~n", [TestModule, Passed, Failed]),
+    io:format("RESULTS:~ts:~p:~p~n", [TestModule, Passed, Failed]),
     %% Signal EUnit pass/fail
     case Failed of
         0 -> ok;

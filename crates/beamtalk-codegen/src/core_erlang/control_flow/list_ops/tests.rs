@@ -43,7 +43,8 @@ fn test_list_collect_generates_map() {
 fn test_list_inject_into_non_literal_value_type_generates_wrapper() {
     // inject:into: with a non-literal block (variable) outside Actor
     // context (no `State` map to thread) emits inline lists:foldl with an
-    // arg-swap wrapper: fun (Elem, Acc) -> apply Block (Acc, Elem).
+    // arg-swap wrapper for a list, and sends the message with the block as it
+    // is to any other receiver (BT-6946).
     let src = "Value subclass: Srv\n  state: x = 0\n\n  run: items with: block =>\n    items inject: 0 into: block\n";
     let code = codegen(src);
     assert_has(
@@ -55,7 +56,12 @@ fn test_list_inject_into_non_literal_value_type_generates_wrapper() {
     assert_has(
         "Non-literal inject:into: should emit arg-swap wrapper",
         &code,
-        &["fun (Elem, Acc) -> apply"],
+        &["fun (_FoldArg"],
+    );
+    assert_has(
+        "Non-literal inject:into: should be sent to a receiver that is no list",
+        &code,
+        &["'inject:into:', [_"],
     );
     // Should NOT call the runtime helper
     assert_lacks(
@@ -358,14 +364,11 @@ fn test_transform_op_pure_generates_direct_call_table() {
         ),
         (
             // Inline lists:foldl with the block body compiled directly in foldl arg order
-            // (Elem, Acc) — no wrapper function, no runtime helper call.
+            // (Elem, Acc): no runtime helper call, and a wrapper only in the arm that sends.
             "inject:into:",
             "items inject: 0 into: [:acc :item | acc + item]",
-            &["'lists':'foldl'"],
-            &[
-                "'beamtalk_collection':'inject_into'",
-                "fun (Elem, Acc) -> apply",
-            ],
+            &["'lists':'foldl'(_temp"],
+            &["'beamtalk_collection':'inject_into'"],
         ),
         (
             "takeWhile:",
@@ -583,7 +586,7 @@ fn test_actor_non_literal_callable_uses_the_plain_list_op() {
         ("items do: block", "'lists':'foreach'"),
         ("items collect: block", "'lists':'map'"),
         ("items select: block", "'lists':'filter'"),
-        ("items inject: 0 into: block", "fun (Elem, Acc) -> apply"),
+        ("items inject: 0 into: block", "fun (_FoldArg"),
         ("items detect: block", "'beamtalk_list':'detect'"),
         ("items detect: block ifNone: [0]", "'detect:ifNone:'"),
         ("items count: block", "'erlang':'length'"),
@@ -876,7 +879,7 @@ fn test_non_literal_callable_in_expression_position_is_a_plain_value() {
     assert_has(
         "Non-literal inject:into: should use the arg-swap wrapper",
         &code,
-        &["fun (Elem, Acc) -> apply"],
+        &["fun (_FoldArg"],
     );
     assert_lacks(
         "No control-flow tuple should be hoisted",

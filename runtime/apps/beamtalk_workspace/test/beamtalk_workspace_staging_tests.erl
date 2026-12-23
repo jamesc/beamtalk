@@ -45,9 +45,12 @@ stage_commit_and_discard_forget_the_file_test() ->
 
 %% The flush's own staging helpers go through the tracker.
 flush_staging_is_tracked_test() ->
+    beamtalk_test_boot:compiler(),
     with_server(fun(Dir) ->
         Path = filename:join(Dir, "a.bt"),
-        {ok, Tmp} = beamtalk_workspace_flush_support:write_tmp(Path, <<"body">>),
+        {ok, Tmp} = beamtalk_workspace_flush_support:stage(
+            unicode:characters_to_binary(Path), none, <<"type Sign = #plus\n">>, []
+        ),
         ?assertEqual([Tmp], beamtalk_workspace_staging:staged()),
         ok = beamtalk_workspace_flush_support:cleanup_tmps([#prepared{op = write, tmp = Tmp}]),
         ?assertEqual([], beamtalk_workspace_staging:staged()),
@@ -113,10 +116,13 @@ orderly_stop_deletes_staged_files_test() ->
 %% A flush outlives a client killed mid-call; the client (or `git add -A`) must
 %% not find the staging file in `src/` while the node finishes the commit.
 project_file_is_staged_under_build_test() ->
+    beamtalk_test_boot:compiler(),
     with_project(fun(Root) ->
         Path = filename:join([Root, "src", "a.bt"]),
         ok = file:write_file(Path, <<"old">>),
-        {ok, Tmp} = beamtalk_workspace_flush_support:write_tmp(Path, <<"new">>),
+        {ok, Tmp} = beamtalk_workspace_flush_support:stage(
+            unicode:characters_to_binary(Path), <<"old">>, <<"new">>, []
+        ),
         ?assertEqual(
             filename:join([Root, "_build", "flush-staging"]), filename:dirname(Tmp)
         ),

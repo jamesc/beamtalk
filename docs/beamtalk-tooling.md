@@ -48,7 +48,7 @@ beamtalk generate native MyActor # Generate skeleton gen_server from a native: A
 
 For full details on `beamtalk.toml`, dependencies, lockfiles, qualified names, and collision detection, see the [Package Management](beamtalk-packages.md) guide.
 
-**`beamtalk build --escript`** packs the project, all of its dependencies (path, git, registry and native, transitive ones included) and the Beamtalk runtime into one executable file. The machine that runs it needs Erlang/OTP, not Beamtalk. Files in a package's `priv/` cannot be used from inside it: a native library (`.so`, `.dll`, `.dylib`) fails the build, and any other file is a warning that names the package and the file. A link in `priv/` to a directory outside its package fails the build too (except in a path dependency, whose `priv/` the build copies with links followed). Use `beamtalk release` for a program that needs them.
+**`beamtalk build --escript`** packs the project, all of its dependencies (path, git, registry and native, transitive ones included) and the Beamtalk runtime into one executable file. The machine that runs it needs Erlang/OTP, not Beamtalk. Files in a package's `priv/` cannot be used from inside it: a native library (`.so`, `.dll`, `.dylib`) fails the build, and any other file is a warning that names the package and the file. A link in `priv/` to a directory outside its package fails the build too. Use `beamtalk release` for a program that needs them.
 
 ### Project Types
 
@@ -104,7 +104,29 @@ Each position has a test in `crates/beamtalk-core/src/unparse/tests/format_comme
 
 **`beamtalk run .` environment:** service mode starts the workspace node with your shell's environment, so a service reads its configuration the usual way (`PORT=8080 beamtalk run .`), as script mode does. The node does not take `ERL_AFLAGS`, `ERL_FLAGS`, `ERL_ZFLAGS`, `ERL_LIBS`, `ERL_COMPILER_OPTIONS`, `ERL_ROOTDIR` or `ERL_INETRC`, which would change how it boots or compiles. The workspace is persistent, so a client that attaches to it later (you, with its cookie) can read the same variables through `System getEnv:`. Other workspaces (`beamtalk repl`, `beamtalk workspace start`) still get only a short allowlist (`PATH`, `HOME`, locale, temp directories, …). If the project's workspace is already running, `run .` starts the service in it, with that workspace's environment; run `beamtalk workspace stop` first to pass your shell's.
 
-**`beamtalk run` output routing:** Status and progress lines (`Building...`, `Running ClassName>>selector...`, `Connecting to workspace...`, and service mode's `Started <app> v<version> / Supervisor / REPL port` banner) are written to **stderr** in all three run modes — script, connected, and service (`beamtalk run .`). Stdout carries only the dispatched program's own output, keeping it clean for piped/programmatic consumers (`beamtalk run MyApp run | head`). `beamtalk build --escript` follows the same convention for its `Building...` line.
+**`beamtalk run` output routing:** Status and progress lines (`Building...`, `Running ClassName>>selector...`, `Connecting to workspace...`, and service mode's `Started <app> v<version> / Supervisor / REPL port / Logs` banner) are written to **stderr** in all three run modes — script, connected, and service (`beamtalk run .`). Stdout carries only the dispatched program's own output, keeping it clean for piped/programmatic consumers (`beamtalk run MyApp run | head`). `beamtalk build --escript` follows the same convention for its `Building...` line.
+
+**Where log output goes:** `Logger warning:`, `Logger error:`, the runtime's own warnings and OTP's crash reports go to one place per node:
+
+| Command | Log | Shown by default |
+|---|---|---|
+| `beamtalk run Class selector`, `beamtalk test`, an escript, a release's `bin/<name> eval` | stderr | `warning` and above |
+| `beamtalk run .`, `beamtalk repl`, `beamtalk workspace start` | the workspace's `workspace.log` (`beamtalk workspace logs`) | `info` and above (`beamtalk repl --log-level`) |
+| `beamtalk run Class selector --connect`, `bin/<name> rpc` | the log of the node it connects to | that node's level |
+| a release's `bin/<name> foreground` | OTP's `default` handler: stdout, or what the release's `sys.config` says | `notice` and above |
+
+`Logger logLevel: #info` in the program shows more (or less). Until it is sent, a log on stderr starts at `#warning` although `Logger logLevel` answers `#notice`, the level of the node. `Transcript` output outside a workspace is a notice, so `Logger logLevel: #warning` or above silences it. `Logger logFormat: #json` switches the log to one JSON object per event, which also carries the `metadata:`. Under `bin/<name> foreground` the release's `sys.config` chooses the format; `logFormat:` changes nothing there. Log lines never go to the stdout of the commands in the first row, so piped output and `--format json` stay clean. A closed stderr (`beamtalk run … 2>&1 | head`) ends the log, not the program. Secrets are redacted in the same way in all of them. A release in the foreground logs to stdout because container platforms collect a service's log there.
+
+**Debug targets:** `Logger enableDebug:` shows the events of one part of the node in that log, whatever the level is, and leaves `Logger logLevel` as it is:
+
+| Target | Shown |
+|---|---|
+| `Logger enableDebug: Counter` | the `Logger` sends in the methods of `Counter`, also after a reload |
+| `Logger enableDebug: myCounter` (an actor) | the `Logger` sends in that process, until it ends |
+| `Logger enableDebug: #user` | every `Logger` send in Beamtalk code |
+| `Logger enableDebug: #runtime`, `#dispatch`, `#supervisor`, … (`Logger debugTargets`) | the runtime, or a part of it |
+
+A target stays on until `Logger disableDebug:` or `Logger disableAllDebug`, even when the session that enabled it is closed. To see what is on, use `Logger activeDebugTargets` or `Logger loggerInfo`. Only the events of a target are built and logged. An active target costs well under a microsecond for each suppressed `Logger` send elsewhere in the node; `Logger logLevel: #debug` builds and writes every one. Secrets are redacted as in any other event.
 
 **`beamtalk run` exit codes (Unix):** 0 on clean exit, SIGINT (Ctrl+C) or SIGTERM (the node shuts down cleanly). 1 when the program raises an uncaught error or the class or selector does not exist. `128 + signal` when the BEAM process is killed by a signal it does not handle (e.g. 137 for SIGKILL, 139 for SIGSEGV). Windows always exits 1 on abnormal termination.
 
@@ -430,7 +452,7 @@ The release name must not contain `@` (it forms part of the `-sname` flag).
 | Directory | Contents |
 |-----------|----------|
 | `lib/<app>-<vsn>/ebin/` | Compiled `.beam` files for each app in the closure |
-| `lib/<app>-<vsn>/priv/` | An app's `priv/` directory, when it has one, copied from beside its source `ebin/` (dependency `priv/` is staged to `_build/deps/<name>/priv` at build time), so `code:priv_dir/1` resolves |
+| `lib/<app>-<vsn>/priv/` | An app's `priv/` directory, when it has one, copied from beside its source `ebin/` (dependency `priv/` is staged to `_build/deps/<name>/priv` at build time, by the same rule for links), so `code:priv_dir/1` resolves |
 | `erts-<vsn>/` | Bundled Erlang runtime (when `include-erts = true`) |
 | `releases/<vsn>/` | `.rel`, `start.boot`, `sys.config`, `vm.args` |
 | `releases/<vsn>/beamtalk-provenance.json` | OTP/beamtalk versions, `required_otp` range |

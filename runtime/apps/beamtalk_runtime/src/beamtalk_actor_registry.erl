@@ -668,7 +668,7 @@ lower_node_pid(Pid1, Pid2) ->
 Stop the losing side of a resolved `global` name conflict with
 `{shutdown, global_name_conflict}` (ADR 0126 §4) — never `exit(Pid, kill)`,
 which OTP's own default resolver uses and which skips `terminate/2`
-entirely. Runs the (synchronous, blocking) `gen_server:stop/3` in a
+entirely. Runs the (synchronous, blocking) `beamtalk_stop:stop/3` in a
 throwaway process rather than inline: `resolve_global_conflict/3` runs in
 `global`'s resolver process while the name exchange for that node pair waits
 on it, and blocking it for the loser's full `terminate/2` would hold up that
@@ -680,22 +680,28 @@ the winner; `resolve_global_conflict/3` itself never kills (BT-5231). Any
 other failure is swallowed — the resolver's decision (which pid
 wins the name) is already final by the time this runs; a failure to tidily
 stop the loser must never surface back into `global`.
+
+With no room for the throwaway process (the node is at its process limit,
+BT-6917) the stop runs inline. It then does hold up that one name exchange, for
+at most the timeout; the alternative is two actors that both run under the name.
 """.
 -spec stop_global_conflict_loser(pid()) -> ok.
 stop_global_conflict_loser(Loser) ->
-    spawn(fun() ->
-        try
-            gen_server:stop(Loser, {shutdown, global_name_conflict}, ?BT_REMOTE_CALL_TIMEOUT)
-        catch
-            _:_ ->
-                try
-                    exit(Loser, kill)
-                catch
-                    _:_ -> ok
-                end
-        end
-    end),
-    ok.
+    Stop = fun() -> stop_or_kill(Loser) end,
+    case beamtalk_late_spawn:attempt(fun() -> spawn(Stop) end) of
+        {ok, _Pid} -> ok;
+        system_limit -> Stop()
+    end.
+
+-spec stop_or_kill(pid()) -> ok.
+stop_or_kill(Loser) ->
+    try
+        beamtalk_stop:stop(Loser, {shutdown, global_name_conflict}, ?BT_REMOTE_CALL_TIMEOUT)
+    catch
+        _:_ ->
+            true = exit(Loser, kill),
+            ok
+    end.
 
 -doc """
 Read `Pid`'s `'$beamtalk_actor_started_at'` process-dictionary marker

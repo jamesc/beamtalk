@@ -1,0 +1,18 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6919: fixture for user_concat_operator_test.bt: a Value with its own `++`,
+// on both sides, which answers another path.
+
+Value subclass: Bt6919Path
+  field: parts :: List = #()
+
+  class ++ other -> Bt6919Path => Bt6919Path parts: #(other)
+
+  class viaSelf: other -> Bt6919Path => self ++ other
+
+  class viaOwnName: other -> Bt6919Path => Bt6919Path ++ other
+
+  ++ other -> Bt6919Path => Bt6919Path parts: (self.parts add: other)
+
+  twice: other -> Bt6919Path => self ++ other ++ other
