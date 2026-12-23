@@ -24,6 +24,12 @@
 //! beamtalk-mcp --remote ssh://devbox/api --start
 //! ```
 
+// BT-6953: `println!` and `eprintln!` panic when the reader has gone away.
+// Write through `beamtalk_process::console` instead.
+#![warn(clippy::print_stdout, clippy::print_stderr)]
+
+use beamtalk_process::errln;
+
 /// Async TCP client for communicating with a running beamtalk REPL.
 mod client;
 /// MCP server implementation that exposes REPL operations as tools.
@@ -167,6 +173,8 @@ async fn run(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         .with(
             tracing_subscriber::fmt::layer()
                 .with_writer(std::io::stderr)
+                // Its report of a failed write is an `eprintln!` (BT-6953).
+                .log_internal_errors(false)
                 .with_ansi(false),
         )
         .init();
@@ -175,7 +183,7 @@ async fn run(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     // confinement and `--start`, so the home-directory refusal and the
     // confinement apply to the new directory.
     if let Some(Err(e)) = args.change_dir.as_deref().map(beamtalk_env::change_dir) {
-        eprintln!("Error: {e}");
+        errln!("Error: {e}");
         std::process::exit(1);
     }
 
@@ -200,13 +208,13 @@ async fn run(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     let repl_client = client::ReplClient::connect(port, &cookie, workspace_id)
         .await
         .map_err(|e| {
-            eprintln!("Error: {e}");
-            eprintln!();
-            eprintln!("Make sure a beamtalk REPL is running:");
-            eprintln!("  beamtalk repl");
-            eprintln!();
-            eprintln!("Or specify a port directly:");
-            eprintln!("  beamtalk-mcp --port 9876");
+            errln!("Error: {e}");
+            errln!();
+            errln!("Make sure a beamtalk REPL is running:");
+            errln!("  beamtalk repl");
+            errln!();
+            errln!("Or specify a port directly:");
+            errln!("  beamtalk-mcp --port 9876");
             e
         })?;
 
@@ -341,7 +349,7 @@ async fn start_workspace(
         .and_then(|s| s.parse().ok())
         .unwrap_or(120);
 
-    eprintln!("No running workspace found — starting beamtalk workspace...");
+    errln!("No running workspace found — starting beamtalk workspace...");
 
     // The `beamtalk` of this install, beside this binary, not whichever comes
     // first on PATH: another install there would start a workspace of another
@@ -378,7 +386,7 @@ async fn start_workspace(
     wait_for_tcp_ready(port, std::time::Duration::from_secs(tcp_timeout_secs)).await?;
 
     tracing::info!(port, workspace_id = ws_id, "beamtalk workspace ready");
-    eprintln!("Workspace ready on port {port}");
+    errln!("Workspace ready on port {port}");
 
     Ok((port, cookie, Some(ws_id)))
 }

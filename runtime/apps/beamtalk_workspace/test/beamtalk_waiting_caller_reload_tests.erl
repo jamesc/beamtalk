@@ -109,7 +109,7 @@ value({Module, _}) -> Module:new().
 
 class_object(ClassName) ->
     fun(_) ->
-        beamtalk_class_object:new(ClassName, beamtalk_class_registry:whereis_class(ClassName))
+        beamtalk_class_object:new(ClassName)
     end.
 
 %% The actor waits in its own method, so it runs the class's code; the process

@@ -14,6 +14,7 @@
 
 use beamtalk_cli::env::Env;
 use beamtalk_core::compilation::DependencySource;
+use beamtalk_process::outln;
 use camino::Utf8Path;
 use miette::{Result, WrapErr};
 use serde_json::json;
@@ -205,8 +206,8 @@ pub fn to_text(rows: &[Row]) -> String {
 pub fn run(env: &Env, project_root: &Utf8Path, format: OutputFormat, check: bool) -> Result<i32> {
     let rows = compute(env, project_root)?;
     match format {
-        OutputFormat::Json => println!("{}", to_json(&rows)),
-        OutputFormat::Text => println!("{}", to_text(&rows)),
+        OutputFormat::Json => outln!("{}", to_json(&rows)),
+        OutputFormat::Text => outln!("{}", to_text(&rows)),
     }
     Ok(exit_code(&rows, check))
 }

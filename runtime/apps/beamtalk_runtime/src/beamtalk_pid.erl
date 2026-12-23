@@ -83,7 +83,7 @@ A local pid is `erlang:is_process_alive/1`. A remote pid's node is asked
 node cannot tell, the failure is classified by `beamtalk_call_failure`, the
 classification a failed send uses: an unreachable node is `node_down` and no
 answer in time is `timeout`, never "alive" nor "dead" (across a partition the
-actor may well be alive). Any other `erpc` failure, or an answer that is not a
+actor may well be alive). A node at its process limit is a `resource_error`. Any other `erpc` failure, or an answer that is not a
 boolean, is a `runtime_error` whose details name the node and what came back.
 """.
 -spec ask_alive(pid(), atom(), atom()) -> {ok, boolean()} | {error, #beamtalk_error{}}.
@@ -100,6 +100,8 @@ ask_alive(Pid, Class, Selector) ->
                     Selector,
                     <<"The actor's node did not answer in time; it may be partitioned or overloaded">>
                 )};
+        {error, {no_room, FullNode}} ->
+            {error, beamtalk_call_failure:no_room_error(Class, Selector, FullNode)};
         {error, {other, Reason}} ->
             {error, unexpected_answer_error(Class, Selector, node(Pid), Reason)}
     end.

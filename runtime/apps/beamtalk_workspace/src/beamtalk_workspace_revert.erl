@@ -963,8 +963,8 @@ class_object_for(ClassNameBin) ->
             case beamtalk_runtime_api:ensure_class(Atom) of
                 undefined ->
                     nil;
-                ClassPid ->
-                    beamtalk_class_object:new(Atom, ClassPid)
+                _ClassPid ->
+                    beamtalk_class_object:new(Atom)
             end
     end.
 

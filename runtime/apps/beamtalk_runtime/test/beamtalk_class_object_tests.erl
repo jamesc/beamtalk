@@ -6,12 +6,14 @@
 %%% **DDD Context:** Runtime Context
 
 -moduledoc """
-Tests for the tagged class and metaclass object tuples (ADR 0158 D2, BT-5939):
-building, recognising and taking them apart, and the wire terms. The
-pre-BT-5939 shapes are not supported.
+Tests for the tagged class and metaclass object tuples (ADR 0158 D2, ADR 0167 §2):
+building, recognising and taking them apart, what a held one means after a reload, a
+crash, a rename and a removal, and the wire terms. The older `{Tag, Name, Pid}` shape is
+accepted everywhere and never built; the pre-BT-5939 shapes are not supported.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
+-include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 -include("beamtalk.hrl").
 
 -define(NAME, 'BT5939Shape').
@@ -20,12 +22,9 @@ pre-BT-5939 shapes are not supported.
 %% Shape
 %%====================================================================
 
-class_object_is_a_tagged_tuple_that_keeps_the_pid_test() ->
-    Pid = self(),
-    ?assertEqual({?BT_CLASS_OBJECT_TAG, ?NAME, Pid}, beamtalk_class_object:new(?NAME, Pid)),
-    ?assertEqual(
-        {?BT_METACLASS_OBJECT_TAG, ?NAME, Pid}, beamtalk_class_object:new_meta(?NAME, Pid)
-    ).
+class_object_is_its_tag_and_name_test() ->
+    ?assertEqual({?BT_CLASS_OBJECT_TAG, ?NAME}, beamtalk_class_object:new(?NAME)),
+    ?assertEqual({?BT_METACLASS_OBJECT_TAG, ?NAME}, beamtalk_class_object:new_meta(?NAME)).
 
 tag_atoms_are_the_adr_0158_atoms_test() ->
     ?assertEqual('$beamtalk_class', ?BT_CLASS_OBJECT_TAG),
@@ -34,8 +33,8 @@ tag_atoms_are_the_adr_0158_atoms_test() ->
     ?assertEqual('$beamtalk_metaclass_ref', ?BT_METACLASS_REF_TAG).
 
 predicates_tell_class_metaclass_and_actor_apart_test() ->
-    Class = beamtalk_class_object:new(?NAME, self()),
-    Meta = beamtalk_class_object:new_meta(?NAME, self()),
+    Class = beamtalk_class_object:new(?NAME),
+    Meta = beamtalk_class_object:new_meta(?NAME),
     Actor = #beamtalk_object{class = ?NAME, class_mod = some_mod, pid = self()},
     ?assert(beamtalk_class_object:is_class(Class)),
     ?assertNot(beamtalk_class_object:is_class(Meta)),
@@ -56,59 +55,345 @@ an_atom_ending_in_class_is_not_a_class_object_test() ->
     ).
 
 accessors_and_conversions_test() ->
-    Class = beamtalk_class_object:new(?NAME, self()),
+    Class = beamtalk_class_object:new(?NAME),
     Meta = beamtalk_class_object:to_meta(Class),
     ?assertEqual(?NAME, beamtalk_class_object:name(Class)),
     ?assertEqual(?NAME, beamtalk_class_object:name(Meta)),
-    ?assertEqual(self(), beamtalk_class_object:pid(Meta)),
-    ?assertEqual(beamtalk_class_object:new_meta(?NAME, self()), Meta),
+    ?assertEqual(beamtalk_class_object:new_meta(?NAME), Meta),
     %% idempotent in both directions (ADR 0036 self-grounding)
     ?assertEqual(Meta, beamtalk_class_object:to_meta(Meta)),
     ?assertEqual(Class, beamtalk_class_object:to_class(Meta)),
     ?assertEqual(Class, beamtalk_class_object:to_class(Class)),
-    Other = spawn(fun() -> ok end),
-    ?assertEqual(
-        {?BT_CLASS_OBJECT_TAG, ?NAME, Other}, beamtalk_class_object:with_pid(Class, Other)
+    ?assertEqual(<<"BT5939Shape">>, beamtalk_class_object:label(Class)),
+    ?assertEqual(<<"BT5939Shape class">>, beamtalk_class_object:label(Meta)).
+
+%% Both shapes, through every reader: the pid of the older one changes nothing.
+both_shapes_read_the_same_test_() ->
+    [
+        {
+            lists:flatten(io_lib:format("~p: ~p", [Reader, Tag])),
+            ?_assertEqual(
+                beamtalk_class_object:Reader({Tag, ?NAME}),
+                beamtalk_class_object:Reader({Tag, ?NAME, self()})
+            )
+        }
+     || Tag <- [?BT_CLASS_OBJECT_TAG, ?BT_METACLASS_OBJECT_TAG],
+        Reader <- [
+            is_class,
+            is_metaclass,
+            is_class_or_meta,
+            normalise,
+            name,
+            current_name,
+            live_name,
+            module,
+            label,
+            to_meta,
+            to_class
+        ]
+    ].
+
+normalise_leaves_other_terms_alone_test() ->
+    Actor = #beamtalk_object{class = ?NAME, class_mod = some_mod, pid = self()},
+    lists:foreach(
+        fun(Term) -> ?assertEqual(Term, beamtalk_class_object:normalise(Term)) end,
+        [Actor, {a, b, c}, {?BT_CLASS_OBJECT_TAG, ?NAME}, ?NAME, [], #{}, self()]
     ).
 
-classify_receiver_matches_the_tag_test() ->
-    Pid = self(),
-    ?assertEqual(
-        {class, Pid},
-        beamtalk_message_dispatch:classify_receiver(beamtalk_class_object:new(?NAME, Pid))
+classify_receiver_accepts_both_shapes_test_() ->
+    [
+        ?_assertEqual(Expected, beamtalk_message_dispatch:classify_receiver(Receiver))
+     || {Expected, Receiver} <- [
+            {{class, ?NAME}, {?BT_CLASS_OBJECT_TAG, ?NAME}},
+            {{class, ?NAME}, {?BT_CLASS_OBJECT_TAG, ?NAME, self()}},
+            {{class, ?NAME}, {?BT_CLASS_OBJECT_TAG, ?NAME, undefined}},
+            {metaclass, {?BT_METACLASS_OBJECT_TAG, ?NAME}},
+            {metaclass, {?BT_METACLASS_OBJECT_TAG, ?NAME, self()}}
+        ]
+    ].
+
+%%====================================================================
+%% A held class object (ADR 0167 §2, BT-6712)
+%%====================================================================
+
+%% Each test gets a class of its own, `Old`, and a name that no class has, `New`. `who`
+%% answers the generation the class was defined as, and `startLink` is its constructor.
+held_test_() ->
+    {foreach, fun() -> beamtalk_test_boot:boot_real_stdlib('Integer') end, fun(_) -> ok end, [
+        {Title, fun() -> with_names(Test) end}
+     || {Title, Test} <- [
+            {"a reload keeps it equal and answers the new method", fun held_across_reload/2},
+            {"a crash and restart keep it equal, and a send recovers the class",
+                fun held_across_crash/2},
+            {"after a rename every send raises class_not_found and names the new class",
+                fun held_across_rename/2},
+            {"it follows no chain of renames", fun held_across_two_renames/2},
+            {"after a rename it stands for the next class of its name", fun old_name_reused/2},
+            {"after a removal every send raises class_not_found", fun held_across_removal/2},
+            {"a send to a crashed class waits for the removal that is running",
+                fun crashed_during_removal/2},
+            {"after a rename and a removal it raises class_not_found",
+                fun held_across_rename_and_removal/2},
+            {"it stands for a class defined under its name later", fun held_until_defined/2}
+        ]
+    ]}.
+
+held_across_reload(Old, _New) ->
+    ok = define(Old, 1),
+    assert_answers(1, Old, Old),
+    {ok, _} = beamtalk_object_class:update_class(Old, info(2)),
+    assert_answers(2, Old, Old).
+
+held_across_crash(Old, _New) ->
+    Mod = beamtalk_test_unique:atom("bt6712_restartable"),
+    ok = beamtalk_test_module:load(Mod, restartable_source(Mod)),
+    {ok, Pid} = beamtalk_class_registrar:register(Old, #{
+        module => Mod, superclass => 'Object', class_methods => #{}
+    }),
+    try
+        beamtalk_test_proc:kill_and_wait(Pid),
+        [
+            ?assertEqual(restartable, beamtalk_message_dispatch:send(Held, who, []))
+         || Held <- [{?BT_CLASS_OBJECT_TAG, Old}, {?BT_CLASS_OBJECT_TAG, Old, Pid}]
+        ],
+        ?assertNotEqual(Pid, beamtalk_class_registry:whereis_class(Old)),
+        ?assertEqual(
+            beamtalk_class_object:new(Old), beamtalk_class_registry:resolve_class_object(Old)
+        )
+    after
+        ok = remove(Old),
+        ok = beamtalk_test_module:unload(Mod)
+    end.
+
+held_across_rename(Old, New) ->
+    ok = define(Old, 1),
+    ok = rename(Old, New),
+    assert_not_found(Old),
+    assert_answers(1, New, New),
+    %% The held object and the class's name in code are the same: both say where the class went.
+    Hint = beamtalk_primitive:string_from_binary(
+        iolist_to_binary([atom_to_list(Old), " was renamed to ", atom_to_list(New)])
     ),
+    [
+        ?assertError(
+            #{
+                error := #beamtalk_error{
+                    kind = class_not_found,
+                    class = Old,
+                    hint = Hint,
+                    details = #{renamed_to := New}
+                }
+            },
+            Send()
+        )
+     || Send <- [
+            fun() -> beamtalk_message_dispatch:send(beamtalk_class_object:new(Old), who, []) end,
+            fun() -> beamtalk_object_class:class_send(Old, who, []) end
+        ]
+    ].
+
+held_across_two_renames(Old, New) ->
+    Between = beamtalk_test_unique:atom("BT6712Between"),
+    ok = define(Old, 1),
+    ok = rename(Old, Between),
+    ok = rename(Between, New),
+    assert_not_found(Old),
+    assert_not_found(Between),
+    assert_answers(1, New, New).
+
+%% The held object is the new `Old`, never the renamed class or what its name became.
+old_name_reused(Old, New) ->
+    ok = define(Old, 1),
+    ok = rename(Old, New),
+    ok = remove(New),
+    ok = define(New, 3),
+    assert_not_found(Old),
+    ok = define(Old, 2),
+    assert_answers(2, Old, Old),
+    assert_answers(3, New, New),
     ?assertEqual(
-        metaclass,
-        beamtalk_message_dispatch:classify_receiver(beamtalk_class_object:new_meta(?NAME, Pid))
+        beamtalk_class_object:new(Old), beamtalk_class_registry:resolve_class_object(Old)
     ).
+
+held_across_removal(Old, _New) ->
+    ok = define(Old, 1),
+    ok = remove(Old),
+    assert_not_found(Old).
+
+%% Found by the registry model. A send that meets a crashed class restarts it, and a removal
+%% refuses the restart. The class is not gone until the removal returns (BT-6499): a removal
+%% that is given up leaves it there. So the send answers after the removal, by either route.
+crashed_during_removal(Old, _New) ->
+    Mod = beamtalk_test_unique:atom("bt6712_removed"),
+    ok = beamtalk_test_module:load(Mod, restartable_source(Mod)),
+    {ok, Pid} = beamtalk_class_registrar:register(Old, #{
+        module => Mod, superclass => 'Object', class_methods => #{}
+    }),
+    ok = beamtalk_class_monitor:unwatch(Old),
+    ok = beamtalk_class_removal:mark(Old),
+    try
+        beamtalk_test_proc:kill_and_wait(Pid),
+        Senders = [
+            spawn_monitor(fun() ->
+                ?assertBtError(class_not_found, Old, who, Send())
+            end)
+         || Send <- [
+                fun() ->
+                    beamtalk_message_dispatch:send(beamtalk_class_object:new(Old), who, [])
+                end,
+                fun() ->
+                    beamtalk_class_dispatch_recovery:handle_class_crash_recovery(
+                        Pid, who, fun(NewPid) -> {answered_by, NewPid} end
+                    )
+                end
+            ]
+        ],
+        [
+            ok = beamtalk_test_wait:until(fun() ->
+                process_info(Sender, status) =:= {status, waiting} orelse
+                    not is_process_alive(Sender)
+            end)
+         || {Sender, _} <- Senders
+        ],
+        ?assertEqual([true, true], [is_process_alive(Sender) || {Sender, _} <- Senders]),
+        ok = beamtalk_class_removal:unmark(Old),
+        [
+            receive
+                {'DOWN', Ref, process, Sender, Reason} -> ?assertEqual(normal, Reason)
+            after 4000 -> error(no_answer)
+            end
+         || {Sender, Ref} <- Senders
+        ]
+    after
+        ok = beamtalk_class_removal:unmark(Old),
+        {ok, _} = beamtalk_class_registry:restart_class(Old),
+        ok = remove(Old),
+        ok = beamtalk_test_module:unload(Mod)
+    end.
+
+held_across_rename_and_removal(Old, New) ->
+    ok = define(Old, 1),
+    ok = rename(Old, New),
+    ok = remove(New),
+    assert_not_found(Old),
+    assert_not_found(New).
+
+held_until_defined(Old, _New) ->
+    assert_not_found(Old),
+    ok = define(Old, 3),
+    assert_answers(3, Old, Old).
+
+%% Both sides of the object held as `HeldName`, in both shapes: a class method, a constructor
+%% and the class a method sees as `self`, which is the class now named `Name`.
+assert_answers(Generation, HeldName, Name) ->
+    [
+        begin
+            ?assertEqual(Generation, beamtalk_message_dispatch:send(Held, who, [])),
+            ?assertEqual(Generation, beamtalk_message_dispatch:send(Held, who, [], 1000)),
+            ?assertEqual(
+                {made, Generation}, beamtalk_message_dispatch:send(Held, startLink, [])
+            ),
+            ?assertEqual(
+                beamtalk_class_object:new(Name),
+                beamtalk_message_dispatch:send(Held, itself, [])
+            )
+        end
+     || Held <- held(HeldName)
+    ],
+    ok.
+
+assert_not_found(HeldName) ->
+    [
+        ?assertBtError(
+            class_not_found,
+            HeldName,
+            Selector,
+            beamtalk_message_dispatch:send(Held, Selector, [])
+        )
+     || Held <- held(HeldName), Selector <- [who, startLink, name]
+    ],
+    ?assertEqual(
+        nil, beamtalk_message_dispatch:send(beamtalk_class_object:new(HeldName), liveName, [])
+    ).
+
+held(Name) ->
+    Gone = beamtalk_test_proc:dead_pid(),
+    [
+        {?BT_CLASS_OBJECT_TAG, Name},
+        {?BT_CLASS_OBJECT_TAG, Name, Gone},
+        {?BT_METACLASS_OBJECT_TAG, Name},
+        {?BT_METACLASS_OBJECT_TAG, Name, Gone}
+    ].
+
+with_names(Test) ->
+    Old = beamtalk_test_unique:atom("BT6712Old"),
+    New = beamtalk_test_unique:atom("BT6712New"),
+    try
+        Test(Old, New)
+    after
+        [ok = remove(Name) || Name <- [Old, New]]
+    end.
+
+info(Generation) ->
+    #{
+        superclass => none,
+        class_methods => #{
+            who => #{block => fun(_Self) -> Generation end, arity => 1},
+            itself => #{block => fun(Self) -> Self end, arity => 1},
+            startLink => #{block => fun(_Self) -> {made, Generation} end, arity => 1}
+        }
+    }.
+
+define(Name, Generation) ->
+    {ok, _} = beamtalk_class_registrar:register(Name, info(Generation)),
+    ok.
+
+rename(Old, New) ->
+    {ok, _} = beamtalk_class_registrar:rename(Old, New),
+    ok.
+
+remove(Name) ->
+    case beamtalk_class_registry:whereis_class(Name) of
+        undefined -> ok;
+        Pid -> beamtalk_test_proc:stop(Pid)
+    end.
+
+restartable_source(Mod) ->
+    "-module(" ++ atom_to_list(Mod) ++
+        ").\n"
+        "-export(['__beamtalk_meta'/0, class_who/1]).\n"
+        "'__beamtalk_meta'() ->\n"
+        "    #{module_abi => 5,\n"
+        "      class_method_info => #{who => #{arity => 0, return_type => none}}}.\n"
+        "class_who(_ClassSelf) -> restartable.\n".
 
 %%====================================================================
 %% Wire: current terms
 %%====================================================================
 
 wire_encodes_class_and_metaclass_by_name_test() ->
-    Pid = self(),
-    ?assertEqual(
-        {ok, {?BT_CLASS_REF_TAG, ?NAME}},
-        beamtalk_wire:encode(beamtalk_class_object:new(?NAME, Pid))
-    ),
-    ?assertEqual(
-        {ok, {?BT_METACLASS_REF_TAG, ?NAME}},
-        beamtalk_wire:encode(beamtalk_class_object:new_meta(?NAME, Pid))
+    lists:foreach(
+        fun({Ref, Obj}) -> ?assertEqual({ok, {Ref, ?NAME}}, beamtalk_wire:encode(Obj)) end,
+        [
+            {?BT_CLASS_REF_TAG, {?BT_CLASS_OBJECT_TAG, ?NAME}},
+            {?BT_CLASS_REF_TAG, {?BT_CLASS_OBJECT_TAG, ?NAME, self()}},
+            {?BT_METACLASS_REF_TAG, {?BT_METACLASS_OBJECT_TAG, ?NAME}},
+            {?BT_METACLASS_REF_TAG, {?BT_METACLASS_OBJECT_TAG, ?NAME, self()}}
+        ]
     ).
 
 %% The class ref term is unchanged for every peer (ADR 0158 D2).
 class_ref_wire_term_is_unchanged_test() ->
     ?assertEqual(
         {ok, {'$beamtalk_class_ref', ?NAME}},
-        beamtalk_wire:encode(beamtalk_class_object:new(?NAME, self()))
+        beamtalk_wire:encode(beamtalk_class_object:new(?NAME))
     ).
 
 %% The new metaclass term is a plain two-tuple: a peer from before
 %% BT-5939 is not supported (ADR 0158 D2), and `?BT_WIRE_VERSION` is
 %% unchanged.
 metaclass_ref_is_a_plain_two_tuple_and_the_wire_version_is_unchanged_test() ->
-    {ok, Term} = beamtalk_wire:encode(beamtalk_class_object:new_meta(?NAME, self())),
+    {ok, Term} = beamtalk_wire:encode(beamtalk_class_object:new_meta(?NAME)),
     ?assertMatch({?BT_METACLASS_REF_TAG, ?NAME}, Term),
     ?assertEqual(2, tuple_size(Term)),
     ?assertEqual(1, ?BT_WIRE_VERSION).

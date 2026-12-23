@@ -179,6 +179,8 @@ fn run() {
         let _ = tracing_subscriber::fmt()
             .with_env_filter(env_filter)
             .with_writer(std::io::stderr)
+            // Its report of a failed write is an `eprintln!` (BT-6953).
+            .log_internal_errors(false)
             .with_ansi(false)
             .try_init();
     }

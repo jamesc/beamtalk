@@ -15,6 +15,7 @@ use crate::beam_compiler::{BeamCompiler, escape_erlang_string};
 use crate::commands::fixture::FixtureCompiler;
 use crate::commands::util;
 use beamtalk_cli::env::Env;
+use beamtalk_process::{errln, outln};
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
 use std::fmt::Write as _;
@@ -489,12 +490,12 @@ pub fn run_tests(env: &Env, path: &str, opts: &TestRunOptions) -> Result<()> {
     // Find all .btscript test files
     let test_files = find_test_files(&test_path)?;
     if test_files.is_empty() {
-        println!("No .btscript test files found in '{test_path}'");
+        outln!("No .btscript test files found in '{test_path}'");
         return Ok(());
     }
 
     if !opts.quiet {
-        println!("Compiling {} test file(s)...", test_files.len());
+        outln!("Compiling {} test file(s)...", test_files.len());
     }
 
     // BT-3509: `.core` files here are a throwaway intermediate to `.beam`
@@ -560,7 +561,7 @@ pub fn run_tests(env: &Env, path: &str, opts: &TestRunOptions) -> Result<()> {
     // diff harness's snapshot-only mode stops here rather than compiling
     // `.beam` and running the suite. See `util::CoreOutputDir::snapshot_only`.
     if core_output_dir_guard.snapshot_only() {
-        println!(
+        outln!(
             "Snapshotted {} test file(s) to .core only (BEAMTALK_CORE_SNAPSHOT_ONLY=1); \
              skipped .beam compilation and test execution",
             test_files.len()
@@ -624,7 +625,7 @@ pub(crate) fn report_results(
             total_passed += result.passed;
             total_failed += result.failed;
             if result.failed > 0 {
-                println!(
+                outln!(
                     "  {file_stem}: {} tests, {} passed, {} failed ✗",
                     result.passed + result.failed,
                     result.passed,
@@ -634,14 +635,15 @@ pub(crate) fn report_results(
                     failed_details.push(failure.clone());
                 }
             } else if !quiet {
-                println!(
+                outln!(
                     "  {file_stem}: {} tests, {} passed ✓",
-                    result.passed, result.passed
+                    result.passed,
+                    result.passed
                 );
             }
         } else if let Some(failure) = eunit_result.failed_modules.get(&compiled.module_name) {
             total_failed += compiled.assertion_count;
-            println!(
+            outln!(
                 "  {file_stem}: {} tests, 0 passed ✗",
                 compiled.assertion_count
             );
@@ -649,23 +651,24 @@ pub(crate) fn report_results(
         } else {
             total_passed += compiled.assertion_count;
             if !quiet {
-                println!(
+                outln!(
                     "  {file_stem}: {} tests, {} passed ✓",
-                    compiled.assertion_count, compiled.assertion_count
+                    compiled.assertion_count,
+                    compiled.assertion_count
                 );
             }
         }
     }
 
-    println!();
+    outln!();
     if total_failed == 0 {
-        println!("{file_count} file(s), {total_tests} tests, {total_passed} passed, 0 failed");
+        outln!("{file_count} file(s), {total_tests} tests, {total_passed} passed, 0 failed");
     } else {
         for detail in &failed_details {
-            eprintln!("{detail}");
+            errln!("{detail}");
         }
-        eprintln!();
-        eprintln!(
+        errln!();
+        errln!(
             "{file_count} file(s), {total_tests} tests, {total_passed} passed, {total_failed} failed"
         );
         miette::bail!("{total_failed} test(s) failed");
@@ -708,7 +711,7 @@ pub(crate) fn compile_btscript_test_file(
     // Treat warnings as errors
     if !parsed.warnings.is_empty() {
         for warning in &parsed.warnings {
-            eprintln!("⚠️  {test_file}: {warning}");
+            errln!("⚠️  {test_file}: {warning}");
         }
         miette::bail!(
             "{} has {} expression(s) without assertions",
@@ -952,10 +955,10 @@ pub(crate) fn run_all_eunit_tests(
 
     if verbose {
         if !stdout.is_empty() {
-            eprintln!("{stdout}");
+            errln!("{stdout}");
         }
         if !stderr.is_empty() {
-            eprintln!("{stderr}");
+            errln!("{stderr}");
         }
     }
     debug!("EUnit stdout: {}", stdout);

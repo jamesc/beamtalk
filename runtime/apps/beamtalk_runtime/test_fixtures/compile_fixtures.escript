@@ -30,7 +30,7 @@ main([]) ->
     case filelib:is_regular(Beamtalk) of
         true -> ok;
         false ->
-            io:format(standard_error, "beamtalk binary not found at ~s (cargo build may have failed)~n", [Beamtalk]),
+            io:format(standard_error, "beamtalk binary not found at ~ts (cargo build may have failed)~n", [Beamtalk]),
             halt(1)
     end,
 
@@ -48,10 +48,10 @@ main([]) ->
         true -> ok;
         false ->
             io:format(standard_error, "Failed to compile counter.bt (no .beam output)~n"
-                      "  Expected: ~s~n"
-                      "  Beamtalk: ~s~n"
-                      "  Source:   ~s~n"
-                      "  RepoRoot: ~s~n", [CounterBeam, Beamtalk, CounterSrc, RepoRoot]),
+                      "  Expected: ~ts~n"
+                      "  Beamtalk: ~ts~n"
+                      "  Source:   ~ts~n"
+                      "  RepoRoot: ~ts~n", [CounterBeam, Beamtalk, CounterSrc, RepoRoot]),
             halt(1)
     end,
 
@@ -242,10 +242,10 @@ build_local_fixture(Beamtalk, FixturesDir, FixtureBuildDir, RepoRoot, Basename, 
     case filelib:is_regular(Beam) of
         true -> ok;
         false ->
-            io:format(standard_error, "Failed to compile ~s.bt (no .beam output)~n"
-                      "  Expected: ~s~n"
-                      "  Beamtalk: ~s~n"
-                      "  Source:   ~s~n", [Basename, Beam, Beamtalk, Src]),
+            io:format(standard_error, "Failed to compile ~ts.bt (no .beam output)~n"
+                      "  Expected: ~ts~n"
+                      "  Beamtalk: ~ts~n"
+                      "  Source:   ~ts~n", [Basename, Beam, Beamtalk, Src]),
             halt(1)
     end,
     lists:foreach(
@@ -274,7 +274,7 @@ cargo_build_beamtalk() ->
     case collect_port_output(CargoPort, []) of
         {ok, _} -> ok;
         {error, Reason, Output} ->
-            io:format(standard_error, "cargo build failed (~p)~n~s", [Reason, Output]),
+            io:format(standard_error, "cargo build failed (~p)~n~ts", [Reason, Output]),
             halt(1)
     end.
 
@@ -337,7 +337,7 @@ copy_to_build_dirs(RepoRoot, SrcFile, FileName, Profile, App, SubDir) ->
     case filelib:wildcard(Pattern) of
         [] ->
             io:format(standard_error,
-                      "No build directories matched ~s — nowhere to copy ~s~n",
+                      "No build directories matched ~ts — nowhere to copy ~ts~n",
                       [Pattern, FileName]),
             halt(1);
         Dirs ->
@@ -348,7 +348,7 @@ copy_to_build_dirs(RepoRoot, SrcFile, FileName, Profile, App, SubDir) ->
                         ok;
                     {error, Reason} ->
                         io:format(standard_error,
-                                  "Failed to copy ~s to ~s: ~p~n",
+                                  "Failed to copy ~ts to ~ts: ~p~n",
                                   [SrcFile, Dest, Reason]),
                         halt(1)
                 end

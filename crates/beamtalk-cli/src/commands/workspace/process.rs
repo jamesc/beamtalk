@@ -12,6 +12,7 @@
 
 use beamtalk_cli::env::BeamtalkPaths;
 use beamtalk_cli::env::Env;
+use beamtalk_process::errln;
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -261,7 +262,7 @@ fn configure_startup_logging(
             true
         }
         Err(e) => {
-            eprintln!(
+            errln!(
                 "Warning: could not open startup log {}: {e}",
                 startup_log_path.display()
             );
@@ -528,7 +529,7 @@ fn record_unfinished_node(
         .flatten()
         .unwrap_or((0, None));
     if let Err(e) = save_node_info(paths, workspace_id, &node_info) {
-        eprintln!(
+        errln!(
             "warning: could not record the running node (PID {}): {e}",
             node_info.pid
         );

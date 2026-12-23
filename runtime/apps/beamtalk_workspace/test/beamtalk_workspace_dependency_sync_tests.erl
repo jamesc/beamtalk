@@ -31,6 +31,7 @@ dependency_sync_test_() ->
     {setup, fun boot/0, fun(_) -> ok end,
         {foreach, fun project/0, fun cleanup/1, [
             with(fun changed_code_is_loaded_in_dependency_order/1),
+            with(fun dependencies_are_activated_in_dependency_order/1),
             with(fun a_loaded_class_is_registered_once/1),
             with(fun unchanged_code_is_left_alone/1),
             with(fun a_rewritten_file_with_the_same_code_is_no_change/1),
@@ -38,6 +39,7 @@ dependency_sync_test_() ->
             with(fun a_new_module_is_removed_when_a_later_load_fails/1),
             with(fun replaced_edits_are_reported/1),
             with(fun edits_survive_a_failed_load/1),
+            with(fun a_registered_protocol_survives_a_failed_load/1),
             with(fun modules_that_are_gone_are_removed/1),
             with(fun a_dependency_added_later_is_loaded/1),
             with(fun an_unchanged_project_runs_no_build/1),
@@ -239,6 +241,28 @@ changed_code_is_loaded_in_dependency_order(Dir) ->
     ?assertEqual({2, 2, 2}, versions()),
     ?assertEqual([?NATIVE, ?BASE, ?CHILD], Loads).
 
+%% BT-6925. `bt6925_a` depends on `bt6925_b`: when its class registers itself, the
+%% superclass must be there.
+dependencies_are_activated_in_dependency_order(Dir) ->
+    [Child, Base] = Modules = ['bt@bt6925_a@child', 'bt@bt6925_b@base'],
+    Registered =
+        "{ok, _} -> true = is_pid(beamtalk_class_registry:whereis_class('Bt6925Base')), ok",
+    write_class(Dir, "bt6925_a", Child, 'Bt6925Child', 'Bt6925Base', 1, Registered),
+    write_class(Dir, "bt6925_b", Base, 'Bt6925Base', 'Object', 1),
+    {ok, #{dependencies := Dependencies} = State} = answer(true),
+    Added = [#{name => N, native_modules => []} || N <- [<<"bt6925_b">>, <<"bt6925_a">>]],
+    meck:expect(beamtalk_compiler, dependency_state, fun(_) ->
+        {ok, State#{dependencies := Dependencies ++ Added}}
+    end),
+    try
+        ?assertEqual([], beamtalk_workspace_bootstrap:activate_dependency_modules(Dir)),
+        ?assertEqual([1, 1], [M:version() || M <- Modules])
+    after
+        ModToClass = beamtalk_workspace_module_removal:module_to_class_name_map(),
+        [beamtalk_workspace_module_removal:remove_class(M, ModToClass) || M <- Modules],
+        [beamtalk_test_module:unload(M) || M <- Modules]
+    end.
+
 %% BT-6923. The start of the workspace, in `project/0`, was the first load.
 a_loaded_class_is_registered_once(Dir) ->
     write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Object', 2),
@@ -318,6 +342,41 @@ edits_survive_a_failed_load(Dir) ->
     ),
     ?assertMatch({error, #beamtalk_error{kind = dependency_load_failed}}, sync(Dir)),
     ?assertEqual({ok, ?EDIT}, defined_by(<<"Bt6888Base">>)).
+
+%% Both dependencies have a protocol of one name (BT-6949): the one that was registered
+%% still is, though the other one's previous code was loaded again after it.
+a_registered_protocol_survives_a_failed_load(Dir) ->
+    ok = with_workspace(Dir),
+    Declares = fun(Module) ->
+        lists:flatten(
+            io_lib:format(
+                "{ok, _} -> beamtalk_protocol_registry:register_protocol(#{"
+                "name => 'Bt6949Greets', module => ~p, required_methods => [], type_params => []})",
+                [Module]
+            )
+        )
+    end,
+    write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Object', 2, Declares(?BASE)),
+    write_class(Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 2, Declares(?CHILD)),
+    ?assertMatch({ok, _}, sync(Dir)),
+    [
+        beamtalk_workspace_meta:replace_protocol_sources(File, [
+            File#{name => <<"Bt6949Greets">>, source => ""}
+        ])
+     || {Package, Module} <- [{<<"bt6888_a">>, ?BASE}, {<<"bt6888_b">>, ?CHILD}],
+        File <- [#{package => Package, module => Module}]
+    ],
+    Registered = fun() ->
+        maps:get(module, beamtalk_protocol_registry:protocol_info('Bt6949Greets'))
+    end,
+    ?assertEqual(?CHILD, Registered()),
+    write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Object', 3, Declares(?BASE)),
+    write_class(
+        Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 3, "{ok, _} -> {error, broken}"
+    ),
+    ?assertMatch({error, #beamtalk_error{kind = dependency_load_failed}}, sync(Dir)),
+    ?assertEqual(?CHILD, Registered()),
+    [ok = beamtalk_protocol_registry:unregister_protocol(M) || M <- [?BASE, ?CHILD]].
 
 %% A live definition of the base class: another module than the dependency's.
 edit(Dir) ->

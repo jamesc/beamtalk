@@ -203,14 +203,14 @@ proxy_routes_exhaustive() ->
 
 %% BT-4206 / ADR 0158 D2: a `record` class's values are class and metaclass
 %% object tuples, never tagged maps: the class object of each is
-%% `{'$beamtalk_class', Name, Pid}` and its class is its metaclass object.
+%% `{'$beamtalk_class', Name}` and its class is its metaclass object.
 record_classes() ->
     Rows = rows_of(<<"record">>),
     ?assertNotEqual([], Rows),
     lists:foreach(
         fun(#{<<"class">> := ClassBin} = Row) ->
             ClassObj = beamtalk_class_registry:resolve_class_object(class_atom(Row)),
-            ?assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, ClassObj, ClassBin),
+            ?assertMatch({?BT_CLASS_OBJECT_TAG, _}, ClassObj, ClassBin),
             ?assertNot(is_map(ClassObj), ClassBin),
             ?assert(beamtalk_class_object:is_class(ClassObj), ClassBin),
             ?assertEqual(
@@ -251,7 +251,7 @@ reserved_tuples_are_not_tuples() ->
     lists:foreach(
         fun(#{<<"tag">> := TagBin, <<"size">> := Size}) ->
             Tag = binary_to_atom(TagBin, utf8),
-            Sample = reserved_sample(Tag),
+            Sample = reserved_sample(Tag, Size),
             ?assertEqual(Size, tuple_size(Sample)),
             %% BT-5909: a future handle is an FFI-only value with no class; the
             %% runtime no longer awaits it to find one, so `class_of/1` sees a
@@ -442,6 +442,12 @@ is_string_tag(_) -> false.
 reserved_heads() ->
     atoms([T || #{<<"tag">> := T} <- reserved_tuples()]).
 
+reserved_sample(Tag, 3) when Tag =:= ?BT_CLASS_OBJECT_TAG; Tag =:= ?BT_METACLASS_OBJECT_TAG ->
+    %% The older shape of a class object, with its class process.
+    {Tag, 'Integer', beamtalk_class_registry:whereis_class('Integer')};
+reserved_sample(Tag, _Size) ->
+    reserved_sample(Tag).
+
 reserved_sample(beamtalk_string) ->
     {beamtalk_string, <<"s">>};
 reserved_sample(beamtalk_future) ->
@@ -457,7 +463,7 @@ reserved_sample(beamtalk_object) ->
 reserved_sample(?BT_CLASS_OBJECT_TAG) ->
     beamtalk_class_registry:resolve_class_object('Integer');
 reserved_sample(?BT_METACLASS_OBJECT_TAG) ->
-    beamtalk_class_object:new_meta('Integer', beamtalk_class_registry:whereis_class('Integer'));
+    beamtalk_class_object:new_meta('Integer');
 reserved_sample(beamtalk_supervisor) ->
     {beamtalk_supervisor, 'Supervisor', 'bt@stdlib@supervisor', beamtalk_test_proc:dead_pid()}.
 

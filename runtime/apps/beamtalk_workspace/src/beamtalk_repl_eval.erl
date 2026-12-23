@@ -104,9 +104,10 @@ terminate the session; `ok`/`error` are the ordinary value/failure shapes.
 %% What a loaded eval module answers, and which variables it assigns.
 %% Per statement, in order: the variable it assigns and its value's static
 %% class (BT-5833, BT-5834).
+-type assignment() :: beamtalk_repl_compiler:assignment().
 -type statements() ::
-    {result, atom() | none, [atom() | none], [binary() | none]}
-    | {steps, [atom() | none], [binary() | none]}.
+    {result, assignment(), [assignment()], [binary() | none]}
+    | {steps, [assignment()], [binary() | none]}.
 
 %%% Public API
 
@@ -256,7 +257,7 @@ statements(plain, #{
     %% An older port binary reports only `assigned_var'.
     Assignments =
         case {StepAssignments, AssignedVar} of
-            {[], VarName} when VarName =/= none -> [VarName];
+            {[], {var, _}} -> [AssignedVar];
             _ -> StepAssignments
         end,
     {result, AssignedVar, Assignments, StepClasses};
@@ -1477,7 +1478,7 @@ execute_and_process(ModuleName, {steps, StepAssignments, StepClasses}, Bindings,
 %% one step for the whole source instead (BT-5851): the bindings are those the
 %% `^` left, with any future-valued assignment awaited, as for a plain eval.
 -spec step_bindings(
-    [{binary(), term()}], [atom() | none], non_neg_integer() | none, map()
+    [{binary(), term()}], [assignment()], non_neg_integer() | none, map()
 ) ->
     {ok, map()} | {future_rejected, term()}.
 step_bindings(Steps, StepAssignments, _Ran, Bindings) when
@@ -1507,7 +1508,7 @@ eval in statement `Index`, which skipped the statements after it, so their
 variables are not announced (BT-5852). An assignment never holds the `^`
 itself (BT-4312), so the statements before `Index` are exactly those that ran.
 """.
--spec ran_assignments([atom() | none], non_neg_integer() | none) -> [atom() | none].
+-spec ran_assignments([assignment()], non_neg_integer() | none) -> [assignment()].
 ran_assignments(StepAssignments, none) ->
     StepAssignments;
 ran_assignments(StepAssignments, Index) ->
@@ -1516,8 +1517,8 @@ ran_assignments(StepAssignments, Index) ->
 -doc "Process evaluation result: handle rejected futures and assignments.".
 -spec process_eval_result(
     term(),
-    atom() | none,
-    [atom() | none],
+    assignment(),
+    [assignment()],
     [binary() | none],
     map(),
     beamtalk_repl_state:state()
@@ -1554,7 +1555,7 @@ settle_result(Result, AssignedVar, StepAssignments, StepClasses, CleanBindings, 
     NewBindings =
         case AssignedVar of
             none -> CleanBindings;
-            VarName -> CleanBindings#{VarName => Result}
+            {var, VarName} -> CleanBindings#{VarName => Result}
         end,
     announce_assignments(StepAssignments, NewBindings),
     ResultClass =
@@ -1567,7 +1568,7 @@ settle_result(Result, AssignedVar, StepAssignments, StepClasses, CleanBindings, 
 
 %% Await every assigned variable whose binding is a future; the first
 %% rejection is returned instead.
--spec await_assigned([atom() | none], map()) -> {ok, map()} | {future_rejected, term()}.
+-spec await_assigned([assignment()], map()) -> {ok, map()} | {future_rejected, term()}.
 await_assigned(StepAssignments, Bindings) ->
     lists:foldl(
         fun
@@ -1585,8 +1586,13 @@ await_assigned(StepAssignments, Bindings) ->
                 end
         end,
         {ok, Bindings},
-        lists:uniq([V || V <- StepAssignments, V =/= none])
+        assigned_names(StepAssignments)
     ).
+
+%% The variables the statements assign, each once, in the order first assigned.
+-spec assigned_names([assignment()]) -> [atom()].
+assigned_names(StepAssignments) ->
+    lists:uniq([Name || {var, Name} <- StepAssignments]).
 
 %% A rejected future fails the eval: the error is stored in `_error'.
 reject_future({future_rejected, ErrorReason}, CleanBindings, State) ->
@@ -1604,7 +1610,7 @@ ADR 0093 §2: a workspace assignment (`x := ...`) is a BindingChanged system
 event, announced best-effort and fault-isolated (see
 `announce_binding_changed/2`).
 """.
--spec announce_assignments([atom() | none], map()) -> ok.
+-spec announce_assignments([assignment()], map()) -> ok.
 announce_assignments(StepAssignments, Bindings) ->
     lists:foreach(
         fun(VarName) ->
@@ -1613,7 +1619,7 @@ announce_assignments(StepAssignments, Bindings) ->
                 #{} -> ok
             end
         end,
-        lists:uniq([V || V <- StepAssignments, V =/= none])
+        assigned_names(StepAssignments)
     ).
 
 %% One static class per step: an older port binary that reports none leaves
@@ -1724,16 +1730,16 @@ cleanup_module(ModuleName) ->
 Rebuild bindings from awaited trace steps.
 
 `StepAssignments` is the compiler's per-step answer (one entry per step, in
-order, BT-4911): the variable a step assigns, or `none`. Each assigning step's
+order, BT-4911): `{var, Name}` for the variable a step assigns, or `none`. Each assigning step's
 binding is updated with the awaited (resolved) value from the step. This ensures
 that if the RHS was a future the session binding holds the final value, not the
 raw `{beamtalk_future, Pid}` handle stored by the evaluator before awaiting.
 """.
--spec rebuild_bindings_from_steps([{binary(), term()}], [atom() | none], map()) -> map().
+-spec rebuild_bindings_from_steps([{binary(), term()}], [assignment()], map()) -> map().
 rebuild_bindings_from_steps(Steps, StepAssignments, Bindings) ->
     lists:foldl(
         fun
-            ({{_Src, AwaitedVal}, VarName}, Acc) when VarName =/= none ->
+            ({{_Src, AwaitedVal}, {var, VarName}}, Acc) ->
                 Acc#{VarName => AwaitedVal};
             ({_Step, none}, Acc) ->
                 Acc

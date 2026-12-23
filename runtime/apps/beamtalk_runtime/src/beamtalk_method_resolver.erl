@@ -41,7 +41,7 @@ Resolve a compiled method from a class reference.
 Accepts:
 - Class process pid
 - Class name atom (e.g., 'Counter')
-- Class object tuple ({'$beamtalk_class', 'Counter', Pid})
+- Class or metaclass object: the class it stands for now, resolved by name
 
 Returns a CompiledMethod map or nil if the method is not found.
 Raises beamtalk_error for invalid class references.
@@ -52,15 +52,18 @@ resolve(ClassPid, Selector) when is_pid(ClassPid) ->
     resolve_with_hierarchy(ClassPid, Selector);
 %% Metaclass receiver — look up class-side methods of the described
 %% class. The metaclass object holds the *described* class's
-%% pid (see beamtalk_behaviour_intrinsics:classClass/1); we
+%% name (see beamtalk_behaviour_intrinsics:classClass/1); we
 %% read that class's class methods (which walks the metaclass
 %% parallel hierarchy via find_inherited_class_method/2).
-resolve({?BT_METACLASS_OBJECT_TAG, _Name, ClassPid}, Selector) when
-    is_pid(ClassPid)
-->
-    resolve_class_side(ClassPid, Selector);
-resolve({?BT_CLASS_OBJECT_TAG, _Name, ClassPid}, Selector) when is_pid(ClassPid) ->
-    resolve_with_hierarchy(ClassPid, Selector);
+resolve(Meta, Selector) when ?IS_METACLASS_OBJECT(Meta) ->
+    resolve_by_name(
+        fun resolve_class_side/2,
+        beamtalk_class_object:current_name(Meta),
+        Selector,
+        ?RESOLVE_ATTEMPTS
+    );
+resolve(Class, Selector) when ?IS_CLASS_OBJECT(Class) ->
+    resolve(beamtalk_class_object:current_name(Class), Selector);
 resolve(#beamtalk_object{class = ClassTag, pid = ClassPid} = Obj, _Selector) when
     is_atom(ClassTag), is_pid(ClassPid)
 ->
@@ -73,7 +76,7 @@ resolve(#beamtalk_object{class = ClassTag, pid = ClassPid} = Obj, _Selector) whe
     ),
     beamtalk_error:raise(Error2);
 resolve(ClassName, Selector) when is_atom(ClassName) ->
-    resolve_by_name(ClassName, Selector, ?RESOLVE_ATTEMPTS);
+    resolve_by_name(fun resolve_with_hierarchy/2, ClassName, Selector, ?RESOLVE_ATTEMPTS);
 resolve(Other, _Selector) ->
     Class = beamtalk_primitive:class_of(Other),
     Error1 = beamtalk_error:new(type_error, Class, '>>'),
@@ -195,12 +198,14 @@ resolve_with_hierarchy(ClassPid, Selector) ->
 %% the deliberate-stop reason) from a read by pid: the whole name is resolved again,
 %% bounded (`beamtalk_class_registry:call_resolved/4`). A class still gone after the last
 %% attempt is not found, as `undefined` is.
--spec resolve_by_name(atom(), selector(), non_neg_integer()) -> compiled_method() | 'nil'.
-resolve_by_name(ClassName, Selector, Attempts) ->
+-spec resolve_by_name(
+    fun((pid(), selector()) -> compiled_method() | 'nil'), atom(), selector(), non_neg_integer()
+) -> compiled_method() | 'nil'.
+resolve_by_name(Read, ClassName, Selector, Attempts) ->
     case
         beamtalk_class_registry:call_resolved(
             fun() -> beamtalk_class_registry:ensure_available(ClassName) end,
-            fun(Pid) -> resolve_with_hierarchy(Pid, Selector) end,
+            fun(Pid) -> Read(Pid, Selector) end,
             fun(Reason, _Own) -> beamtalk_class_registry:is_gone_reason(Reason) end,
             Attempts
         )

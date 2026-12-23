@@ -891,7 +891,7 @@ jobs:
           rust-cache-save-if: 'false'
           erlang-cache: 'true'
 
-      - name: OS-dependent tests (EUnit, BUnit, beamtalk-exec)
+      - name: OS-dependent tests (EUnit, BUnit, Rust)
         run: just test-os-dependent
 
   # ─── OTP support-window matrix (ADR 0125 §3.1, BT-3572) ────────────────
