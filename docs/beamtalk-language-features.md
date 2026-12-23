@@ -5594,6 +5594,7 @@ This matters in practice: you can call `WebApp supervise` at every entry point o
 - `#terminate_failed` — `supervisor:terminate_child/2` returned a reason other than `not_found`.
 - `#stale_handle` — the supervisor is not running, or exited while the call was under way (killed, stopped, or out of restarts). `details` carries `reason` (`#noproc` for one already gone). No handle call leaks the raw exit.
 - `#node_down` — the handle names a supervisor on another node that cannot be reached (down, partitioned, or too slow to answer). The supervisor may still be running, so this is not a stale handle; `details` carries `node` and `reason` (`#nodedown`, `#noconnection` or `#timeout`). Every supervisor handle call (`args`, `count`, `stop`, the child calls above) reports it the same way, where a local handle would report `#stale_handle`.
+- `#resource_error` — the handle names a supervisor on a node that is at its process limit, so that it could not be asked; `details` carries `node` and `reason` (`#system_limit`).
 
 `isAlive` and `stop` are sealed on `Supervisor` and `DynamicSupervisor`: the runtime answers them on a handle without a method lookup, so overriding either is a compile error. `isAlive` on a remote supervisor asks its node, as it does for an actor, and raises `#node_down` (as above, `reason` `#noconnection` or `#timeout`) when that node cannot answer.
 
@@ -7736,7 +7737,7 @@ Reads of *node* state are per-node queries on `Node` (ADR 0126), not `Workspace`
 selectors. Every one answers a `Result` on every receiver, including
 `Node current`, so a selector has one return type; a peer is reached via `erpc`
 and its failures come back as `Error` values (`node_down`, `timeout`,
-`insecure_distribution`, `remote_code_mismatch`), never raised. They work in every
+`resource_error`, `insecure_distribution`, `remote_code_mismatch`), never raised. They work in every
 boot context, including `beamtalk test`.
 
 | Method | Returns | Description |
@@ -9124,6 +9125,9 @@ the send is sync or async, or on whether tracing is on (BT-5729): a node
 whose connection is gone is `node_down`, a node that does not answer in time
 (a partition the net tick has not noticed yet, or an overloaded node) is
 `timeout`, and a name not registered on a live node is `no_such_process`.
+A node at its process limit has no room for the process that answers a query
+(`isAlive` of a pid, looking up a name, the queries on `Node`): that is a
+`resource_error`, whose `details` name the `node`, and it can pass.
 That holds for a remote pid and for an actor found with `named:on:`, whose
 name is looked up on its node first. Sent through the FFI-only async entry point to an actor on another
 node, `isAlive`, `kill`, `stop`, `stopWith:` and `stopWith:timeout:` wait

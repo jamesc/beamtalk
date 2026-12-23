@@ -110,6 +110,12 @@ erpc_other_erpc_failure_test() ->
         beamtalk_call_failure:erpc(node(), erlang, "bad", [], 1000)
     ).
 
+erpc_no_room_in_the_called_function_test() ->
+    ?assertEqual(
+        {error, {no_room, node()}},
+        beamtalk_call_failure:erpc(node(), erlang, error, [system_limit], 1000)
+    ).
+
 erpc_throw_propagates_test() ->
     ?assertThrow(oops, beamtalk_call_failure:erpc(node(), erlang, throw, [oops], 1000)).
 
@@ -127,7 +133,7 @@ failing_call(Errors) ->
     {Call, fun() -> atomics:get(Left, 1) end}.
 
 a_full_peer_is_asked_again_test() ->
-    {Call, _} = failing_call([{other, {erpc, system_limit}}, {other, system_limit}]),
+    {Call, _} = failing_call([{no_room, 'p@h'}, {no_room, 'p@h'}]),
     ?assertEqual({ok, 3}, beamtalk_call_failure:when_room(node(), Call)).
 
 an_error_that_cannot_pass_is_not_asked_again_test() ->
@@ -142,14 +148,14 @@ an_error_that_cannot_pass_is_not_asked_again_test() ->
 
 a_peer_that_stays_full_is_given_up_test() ->
     beamtalk_test_boot:with_app_env(beamtalk_runtime, remote_call_timeout_ms, 250, fun() ->
-        Full = {other, {erpc, system_limit}},
+        Full = {no_room, 'p@h'},
         {Call, Calls} = failing_call(lists:duplicate(100, Full)),
         ?assertEqual({error, Full}, beamtalk_call_failure:when_room(node(), Call)),
         ?assert(Calls() =< 3)
     end).
 
 a_full_peer_that_has_gone_is_not_asked_again_test() ->
-    Full = {other, {erpc, system_limit}},
+    Full = {no_room, 'p@h'},
     {Call, Calls} = failing_call([Full]),
     ?assertEqual({error, Full}, beamtalk_call_failure:when_room('gone@nowhere.invalid', Call)),
     ?assertEqual(1, Calls()).
