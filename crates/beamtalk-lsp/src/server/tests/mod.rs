@@ -38,6 +38,8 @@
 //! - [`panic_resilience`] — a panic in one request leaves the server usable (BT-5078)
 //! - [`stale_state_recovery`] — preload panics, failed watched batches, the create watcher (BT-5188)
 //! - [`index_freshness`] — watched files, cross-file republish, open/close races (BT-5078)
+//! - [`semantic_tokens`] — `textDocument/semanticTokens/full`: legend, UTF-16
+//!   encoding, refresh
 //! - [`type_hierarchy`] — goto-implementation and
 //!   `prepare_type_hierarchy/supertypes/subtypes`
 //! - [`symbol_unification`] — workspace/document symbol unification
@@ -117,12 +119,21 @@ pub(crate) async fn initialize_service(
     service: &mut tower_lsp::LspService<Backend>,
     project_root: &Path,
 ) {
+    initialize_service_with(service, project_root, serde_json::json!({})).await;
+}
+
+/// [`initialize_service`] for a client that declares `capabilities`.
+pub(crate) async fn initialize_service_with(
+    service: &mut tower_lsp::LspService<Backend>,
+    project_root: &Path,
+    capabilities: serde_json::Value,
+) {
     use tower::{Service, ServiceExt};
 
     let root_uri = Url::from_directory_path(project_root).expect("root uri");
     let init_request = tower_lsp::jsonrpc::Request::build("initialize")
         .params(serde_json::json!({
-            "capabilities": {},
+            "capabilities": capabilities,
             "workspaceFolders": [{"uri": root_uri.to_string(), "name": "project"}],
         }))
         .id(1)
@@ -216,6 +227,7 @@ mod preload_files;
 mod preload_racing;
 mod references;
 mod rename;
+mod semantic_tokens;
 mod stale_state_recovery;
 mod stdlib_ffi_registry;
 mod symbol_unification;

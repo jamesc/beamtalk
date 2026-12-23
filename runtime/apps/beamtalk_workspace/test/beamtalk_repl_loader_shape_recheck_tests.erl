@@ -850,6 +850,8 @@ migrations_that_wait_for_each_other_test_() ->
         [A, B] = [Spawn(), Spawn()],
         _ = beamtalk_message_dispatch:send(A, 'peer:', [B]),
         _ = beamtalk_message_dispatch:send(B, 'peer:', [A]),
+        Hooks = counters:new(1, []),
+        persistent_term:put({?MODULE, hooks_running}, Hooks),
         Reload(
             "",
             [
@@ -858,6 +860,8 @@ migrations_that_wait_for_each_other_test_() ->
                 " askPeer: (old at: #peer).\n    old\n"
             ]
         ),
+        ?assertEqual(2, counters:get(Hooks, 1)),
+        persistent_term:erase({?MODULE, hooks_running}),
         Event = receive_shape_reload_findings_announcement(),
         #{message := Message, pids := Pids} =
             find_finding(instances_suspended, maps:get(findings, Event)),
@@ -872,8 +876,13 @@ migrations_that_wait_for_each_other_test_() ->
         ?assertMatch(#beamtalk_object{}, beamtalk_message_dispatch:send(B, peer, []))
     end).
 
-%% Called from the `LoaderShapeHookMutual` migration: a send with a short timeout.
+%% Called from the `LoaderShapeHookMutual` migration: a send with a short timeout. It waits
+%% until both hooks run: the first actor to be suspended gets its turn at once, and a peer
+%% that is not suspended yet would still answer it.
 askPeer(Peer) ->
+    Hooks = persistent_term:get({?MODULE, hooks_running}),
+    ok = counters:add(Hooks, 1, 1),
+    ok = beamtalk_test_wait:until(fun() -> counters:get(Hooks, 1) >= 2 end, 2000),
     beamtalk_message_dispatch:send(Peer, peer, [], 300).
 
 %% Run `Test(Reload, Spawn)` with version 1 of the actor class `Name` loaded.

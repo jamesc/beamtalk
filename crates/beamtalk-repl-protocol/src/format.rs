@@ -371,7 +371,8 @@ pub fn format_trace_step(step: &serde_json::Value, mode: OutputMode) -> String {
 /// A `flush` result rendered for a person.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlushReport {
-    /// The summary line, then one line per conflict and per skipped entry.
+    /// The conflicts, the summary line, the files written if there are conflicts,
+    /// and one line per skipped entry.
     /// Then a `Warning:` line per warning.
     pub text: String,
     /// Whether any file was left unwritten for a conflict (an external edit,
@@ -403,14 +404,19 @@ pub fn format_flush_result(value: &serde_json::Value) -> FlushReport {
         .get("flushed")
         .and_then(serde_json::Value::as_u64)
         .unwrap_or(0);
-    let files = list("files").len();
+    let files = list("files");
     let conflicts = list("conflicts");
     let skipped = list("skipped");
 
     let mut lines = Vec::new();
     if !conflicts.is_empty() {
         lines.push(format!(
-            "Flush found {} conflict(s); the files below were not written:",
+            "{} {} conflict(s); the files below were not written:",
+            if files.is_empty() {
+                "Flush found"
+            } else {
+                "Partial flush:"
+            },
             conflicts.len()
         ));
         for conflict in conflicts {
@@ -422,8 +428,14 @@ pub fn format_flush_result(value: &serde_json::Value) -> FlushReport {
         }
     }
     lines.push(format!(
-        "Flushed {flushed} change(s) across {files} file(s)"
+        "Flushed {flushed} change(s) across {} file(s)",
+        files.len()
     ));
+    if !conflicts.is_empty() {
+        for file in files.iter().filter_map(serde_json::Value::as_str) {
+            lines.push(format!("  written: {file}"));
+        }
+    }
     for entry in skipped {
         lines.push(format!(
             "  skipped: {} ({})",
@@ -575,10 +587,26 @@ mod tests {
         let report = super::format_flush_result(&value);
         assert!(report.has_conflicts);
         let lines: Vec<&str> = report.text.lines().collect();
-        assert!(lines[0].contains("1 conflict(s)"), "{}", report.text);
-        assert_eq!(lines[1], "  conflict: src/b.bt (external_edit)");
-        assert_eq!(lines[2], "Flushed 1 change(s) across 1 file(s)");
-        assert_eq!(lines[3], "  skipped: Gone (destructive)");
+        assert_eq!(
+            lines,
+            [
+                "Partial flush: 1 conflict(s); the files below were not written:",
+                "  conflict: src/b.bt (external_edit)",
+                "Flushed 1 change(s) across 1 file(s)",
+                "  written: src/a.bt",
+                "  skipped: Gone (destructive)",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_flush_that_wrote_nothing_is_not_partial() {
+        let value = serde_json::json!({
+            "flushed": 0, "files": [], "skipped": [],
+            "conflicts": [{"file": "src/b.bt", "reason": "external_edit", "seqs": [2]}]
+        });
+        let text = super::format_flush_result(&value).text;
+        assert!(text.starts_with("Flush found 1 conflict(s)"), "{text}");
     }
 
     #[test]

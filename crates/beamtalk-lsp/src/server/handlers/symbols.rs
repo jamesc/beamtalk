@@ -1,10 +1,12 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! Document-symbol, folding-range, and workspace-symbol handlers.
+//! Document-symbol, folding-range, semantic-token, and workspace-symbol handlers.
 
 use super::super::Backend;
-use super::super::convert::{path_to_uri, span_to_folding_range, span_to_range, to_lsp_symbol};
+use super::super::convert::{
+    encode_semantic_tokens, path_to_uri, span_to_folding_range, span_to_range, to_lsp_symbol,
+};
 use super::super::nav::{
     class_source_is_stdlib, runtime_class_to_document_symbol, runtime_class_to_workspace_symbol,
 };
@@ -16,8 +18,9 @@ use beamtalk_language_service::{DocumentSymbolKind, LanguageService, NavSymbolCl
 use camino::Utf8PathBuf;
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::{
-    DocumentSymbolParams, DocumentSymbolResponse, FoldingRange, FoldingRangeParams,
-    SymbolInformation, SymbolKind, Url, WorkspaceSymbolParams,
+    DocumentSymbolParams, DocumentSymbolResponse, FoldingRange, FoldingRangeParams, SemanticTokens,
+    SemanticTokensParams, SemanticTokensResult, SymbolInformation, SymbolKind, Url,
+    WorkspaceSymbolParams,
 };
 
 impl Backend {
@@ -179,6 +182,34 @@ impl Backend {
         } else {
             Ok(Some(ranges))
         }
+    }
+
+    /// Returns the semantic tokens of a whole file: what each name refers to.
+    ///
+    /// AST-only, like [`Self::handle_folding_range`]: highlighting describes
+    /// the text in the buffer, which a running workspace does not have. The
+    /// answer depends on the other indexed files (is `Shape` a class or a
+    /// protocol?), so [`Publisher::republish_open`](super::super::publish::Publisher::republish_open)
+    /// asks the client to request again when they change.
+    #[allow(
+        clippy::unused_async,
+        reason = "mirrors the async LanguageServer::semantic_tokens_full signature it's dispatched from"
+    )]
+    pub(in crate::server) async fn handle_semantic_tokens_full(
+        &self,
+        params: SemanticTokensParams,
+    ) -> Result<Option<SemanticTokensResult>> {
+        let Some(path) = self.resolve_path_for_uri(&params.text_document.uri) else {
+            return Ok(None);
+        };
+        let svc = self.service.read_recover();
+        let Some(source) = svc.file_source(&path) else {
+            return Ok(None);
+        };
+        Ok(Some(SemanticTokensResult::Tokens(SemanticTokens {
+            result_id: None,
+            data: encode_semantic_tokens(&svc.semantic_tokens(&path), &source),
+        })))
     }
 
     /// Returns workspace-wide class symbols matching the query.

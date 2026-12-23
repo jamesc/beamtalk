@@ -179,3 +179,74 @@ fn check_reports_bt_errors_when_native_compile_fails() {
             ),
         );
 }
+
+/// BT-6909: a binary that Erlang returned is a raw `Binary`, so passing it back
+/// inside a list is no reason for the `ffi-nested-string` hint. Lines whose list
+/// holds a Beamtalk `String` still get it, among them a returned charlist, which
+/// the boundary converts to a `String`.
+#[test]
+fn returned_binaries_nested_in_an_argument_give_no_string_hint() {
+    let project = cli_common::fixture_project();
+    std::fs::create_dir_all(project.path().join("native")).unwrap();
+    std::fs::write(
+        project.path().join("native/probe_text.erl"),
+        "%% Copyright 2026 James Casey\n\
+         %% SPDX-License-Identifier: Apache-2.0\n\
+         -module(probe_text).\n\
+         -export([bin/0, chardata/0, str/0, bins/0, strs/0, take/1]).\n\
+         \n\
+         -spec bin() -> binary().\n\
+         bin() -> <<\"b\">>.\n\
+         -spec chardata() -> unicode:chardata().\n\
+         chardata() -> <<\"c\">>.\n\
+         -spec str() -> string().\n\
+         str() -> \"s\".\n\
+         -spec bins() -> [binary()].\n\
+         bins() -> [<<\"b\">>].\n\
+         -spec strs() -> [string()].\n\
+         strs() -> [\"s\"].\n\
+         -spec take(term()) -> nil.\n\
+         take(_) -> nil.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project.path().join("src/ProbeText.bt"),
+        "// Copyright 2026 James Casey\n\
+         // SPDX-License-Identifier: Apache-2.0\n\
+         \n\
+         Object subclass: ProbeText\n\
+         \n\
+         \x20\x20silent =>\n\
+         \x20\x20\x20\x20u := Erlang unicode characters_to_binary: \"é\"\n\
+         \x20\x20\x20\x20Erlang erlang list_to_binary: #(#(u))\n\
+         \x20\x20\x20\x20Erlang probe_text take: #((Erlang probe_text) bin)\n\
+         \x20\x20\x20\x20Erlang probe_text take: #((Erlang probe_text) chardata)\n\
+         \x20\x20\x20\x20Erlang probe_text take: (Erlang probe_text) bins\n\
+         \x20\x20\x20\x20Erlang probe_text take: (Erlang probe_text) strs\n\
+         \n\
+         \x20\x20hinted =>\n\
+         \x20\x20\x20\x20Erlang probe_text take: #(\"literal\")\n\
+         \x20\x20\x20\x20Erlang probe_text take: #((Erlang probe_text) str)\n",
+    )
+    .unwrap();
+
+    let output = cli_common::beamtalk()
+        .current_dir(project.path())
+        .arg("check")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    // The header of each diagnostic's source excerpt: `[…/ProbeText.bt:16:30]`.
+    let mut lines: Vec<&str> = stderr
+        .split("ProbeText.bt:")
+        .skip(1)
+        .filter_map(|rest| rest.split(':').next())
+        .collect();
+    lines.dedup();
+    assert_eq!(lines, ["15", "16"], "{stderr}");
+    assert_eq!(
+        stderr.matches("as tagged Beamtalk Strings").count(),
+        2,
+        "{stderr}"
+    );
+}

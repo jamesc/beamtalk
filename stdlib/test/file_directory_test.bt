@@ -239,6 +239,44 @@ TestCase subclass: FileDirectoryTest
     @expect type
     self should: [File absolutePath: 42] raise: #type_error
 
+  testParentDirectory =>
+    self assert: (File parentDirectory: "/a/b/c.txt") equals: "/a/b"
+    self assert: (File parentDirectory: "a/b/") equals: "a"
+    self assert: (File parentDirectory: "a//b") equals: "a"
+    self assert: (File parentDirectory: "/a") equals: "/"
+    self assert: (File parentDirectory: "/") equals: "/"
+    self assert: (File parentDirectory: "//") equals: "/"
+    self assert: (File parentDirectory: "a.txt") equals: "."
+    self assert: (File parentDirectory: "") equals: "."
+    self assert: (File parentDirectory: "a/..") equals: "a"
+    self assert: (File parentDirectory: "höhe/ä.txt") equals: "höhe"
+
+  testFileName =>
+    self assert: (File fileName: "/a/b/c.txt") equals: "c.txt"
+    self assert: (File fileName: "a/b//") equals: "b"
+    self assert: (File fileName: "a.txt") equals: "a.txt"
+    self assert: (File fileName: "/") equals: ""
+    self assert: (File fileName: "") equals: ""
+    self assert: (File fileName: "a/..") equals: ".."
+    self assert: (File fileName: "höhe/ä.txt") equals: "ä.txt"
+
+  testExtension =>
+    self assert: (File extension: "/a/b.c/d.txt") equals: ".txt"
+    self assert: (File extension: "a.tar.gz") equals: ".gz"
+    self assert: (File extension: "a.d/") equals: ".d"
+    self assert: (File extension: "a.d/b") equals: ""
+    self assert: (File extension: ".bashrc") equals: ""
+    self assert: (File extension: ".a.txt") equals: ".txt"
+    self assert: (File extension: "a.") equals: "."
+    self assert: (File extension: "a/..") equals: ""
+    self assert: (File extension: "/") equals: ""
+
+  testPathPartsOnWindows =>
+    System osFamily =:= "win32" ifFalse: [self skip: "Windows only"]
+    self assert: (File parentDirectory: "C:\\a\\b.txt") equals: "C:\\a"
+    self assert: (File parentDirectory: "C:\\a") equals: "C:\\"
+    self assert: (File fileName: "C:\\a\\b.txt") equals: "b.txt"
+
   testCwd =>
     cwd := File cwd
     self assert: (cwd size > 0)

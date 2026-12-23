@@ -59,8 +59,10 @@
 %%            test cases the nodes ran with the surefire XML of a `rebar3 eunit` run
 %%            made with BEAMTALK_EUNIT_SUREFIRE_DIR=DIR (same count, same names),
 %%            and a mismatch fails the run. The result and times are also written to
-%%            `_build/isolation/groups-summary.md` for the CI job summary.
-%%            Shadow only: `just test-runtime` still runs `rebar3 eunit` (BT-6084).
+%%            `_build/isolation/groups-summary.md` for the CI job summary, and each
+%%            node's output to `_build/isolation/group_I/node.log`. This is
+%%            `just test-runtime` on Linux and macOS (BT-6084); the nightly also
+%%            runs the suite in one node (`just test-runtime-one-node`).
 %%
 %% The suites are the modules `runtime/rebar.config.script` computes for
 %% `rebar3 eunit` (`beamtalk_eunit_modules`, derived from `eunit_tests`,
@@ -82,9 +84,11 @@
 -mode(compile).
 
 -define(NODE_TIMEOUT_MS, 900000).
-%% A node group runs about a quarter of the suite: it never takes longer than the
-%% serial run (about 11 minutes), and this leaves room for a slow runner.
--define(GROUP_TIMEOUT_MS, 1800000).
+%% A node group runs about a quarter of the suite, in 3 to 6 minutes on a CI runner
+%% (2026-12-23), so 12 minutes is enough for four groups or more and is below the limit
+%% of `test-runtime`: a node that hangs is reported with its output, not cut off with the
+%% job. Fewer groups (a machine with fewer cores) are larger and get more, up to 30.
+group_timeout_ms(Groups) -> min(30, max(12, 48 div Groups)) * 60000.
 
 main(Args) ->
     {Mode, Opts} = parse_args(Args),
@@ -368,7 +372,7 @@ await_group(I, Pid, MRef, N) ->
 
 run_group(I, N, Mods, Paths) ->
     Tag = "group_" ++ integer_to_list(I),
-    Rs = run_node(Mods, Paths, Tag, #{cwd => true, timeout_ms => ?GROUP_TIMEOUT_MS}),
+    Rs = run_node(Mods, Paths, Tag, #{cwd => true, timeout_ms => group_timeout_ms(N)}),
     leak_report(report_dir(Tag), Mods),
     [R#{group => I, groups => N} || R <- Rs].
 
@@ -385,7 +389,7 @@ repro_lines(#{module := M, group := I, groups := N}) ->
         "  ~s: group ~b of ~b\n"
         "    rerun the group:  just test-isolation groups --groups ~b --group ~b\n"
         "    rerun the module: just test-isolation alone --only ~s\n"
-        "    its files:        runtime/_build/isolation/group_~b/ (cwd/ holds what the node wrote)\n",
+        "    its files:        runtime/_build/isolation/group_~b/ (node.log; cwd/ holds what the node wrote)\n",
         [M, I, N, N, I, M, I]
     );
 repro_lines(#{module := M}) ->
@@ -493,7 +497,7 @@ write_summary(N, Groups, Results, ElapsedMs, PrepMs, Check) ->
      || {I, Mods} <- Groups
     ],
     Md = [
-        io_lib:format("### EUnit node groups (shadow)~n~n", []),
+        "### EUnit node groups\n\n",
         io_lib:format(
             "~b groups at once, ~b modules, ~b tests, ~b modules failed, **wall time ~.1fs** "
             "(plus ~.1fs for the one rebar3 start that compiles the test build)~n~n",
@@ -671,6 +675,7 @@ run_node(Mods, Paths, Tag, Opts) ->
     T0 = erlang:monotonic_time(millisecond),
     {_Status, Out} = cmd("erl", Args, node_env(), Cwd, maps:get(timeout_ms, Opts, ?NODE_TIMEOUT_MS)),
     Wall = erlang:monotonic_time(millisecond) - T0,
+    ok = file:write_file(filename:join(Dir, "node.log"), Out),
     Rs = [collect(M, Dir, Out, Wall, length(Mods)) || M <- Mods],
     case Mods of
         [Only] -> [leak_verdict(Dir, Only, R) || R <- Rs];
@@ -872,7 +877,11 @@ report(Mode, Seed, Results, ElapsedMs, Check) ->
             io:format("~n===== failure detail =====~n"),
             [io:format("~n--- ~s ---~n~s~n", [M, D]) || #{module := M, detail := D} <- Failed],
             Mode =:= groups andalso
-                io:format("~n===== where the failures ran =====~n~s", [[repro_lines(R) || R <- Failed]]),
+                io:format(
+                    "~n===== where the failures ran =====~n~s"
+                    "  the suite in one node: just test-runtime-one-node~n~s",
+                    [[repro_lines(R) || R <- Failed], annotations(Failed)]
+                ),
             Mode =/= groups andalso Mode =/= culprit andalso
                 io:format("~n===== reproduce locally (from runtime/) =====~n~s", [order_repro(Mode, Seed, Failed)]),
             io:format(
@@ -887,6 +896,19 @@ report(Mode, Seed, Results, ElapsedMs, Check) ->
                 ]
             ),
             halt(1)
+    end.
+
+%% Under GitHub Actions, one `::error::` annotation per failed module, as
+%% eunit-failure-summary.sh writes one per failed test of a `rebar3 eunit` run.
+annotations(Failed) ->
+    case os:getenv("GITHUB_ACTIONS") of
+        Off when Off =:= false; Off =:= "" ->
+            [];
+        _ ->
+            [
+                io_lib:format("::error title=EUnit failed::~s (group ~b of ~b)~n", [M, I, N])
+             || #{module := M, group := I, groups := N} <- Failed
+            ]
     end.
 
 %%% ── helpers ──────────────────────────────────────────────────────────────

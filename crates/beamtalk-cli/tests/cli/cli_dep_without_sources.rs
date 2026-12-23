@@ -5,8 +5,7 @@
 //! must not load, run or go into a release, and it still is an OTP application
 //! a release can stage. The build used to skip such a dependency altogether.
 
-use crate::cli_common::{self, git};
-use crate::cli_escript::{manifest, write_files};
+use crate::cli_common::{self, git, manifest, write_files};
 
 use std::path::Path;
 use std::process::Output;

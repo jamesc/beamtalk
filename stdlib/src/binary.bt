@@ -331,6 +331,20 @@ sealed typed Collection subclass: Binary native: beamtalk_binary
   /// ```
   asStringUnchecked -> String => @primitive
 
+  /// Decode these bytes as UTF-8, writing U+FFFD (the replacement character)
+  /// for each invalid sequence, so the answer is always a valid String.
+  ///
+  /// One U+FFFD replaces one "maximal subpart" of an ill-formed sequence
+  /// (the Unicode and WHATWG rule, as web browsers decode). Valid UTF-8 comes
+  /// back unchanged. Use `asString` to reject bad input instead.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Binary fromBytes: #(104, 105)) asStringLossy           // => "hi"
+  /// (Binary fromBytes: #(97, 255, 98)) asStringLossy size   // => 3
+  /// ```
+  asStringLossy -> String => self delegate
+
   // === Encoding ===
 
   /// Encode as a standard (RFC 4648 §4) base64 string, with `=` padding.

@@ -131,6 +131,7 @@ pub mod build_stdlib;
 pub mod check;
 pub mod clean;
 pub(crate) mod cookie_env;
+pub(crate) mod dead_temps;
 pub mod deps;
 pub(crate) mod dir_lock;
 pub mod doc;
