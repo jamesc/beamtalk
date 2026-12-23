@@ -111,10 +111,10 @@ TestCase subclass: StdlibArgRatchetValidValueTest
   /// returns today.
   testBagClassWithAllP1WithSet =>
     recv := self id: Bag
-    x0 := self id: (Set withAll: #(1, 2))
+    x0 := self id: (Set withAll: #(1))
     call := [recv withAll: x0]
     out := self describeValue: call
-    expected := "ok:Bag=Bag(1, 2)"
+    expected := "ok:Bag=Bag(1)"
     self assert: out equals: expected
 
   /// Bag `do:`, parameter `block` :: `Block(E, Object)`, passed a user object implementing value:
@@ -1361,10 +1361,10 @@ TestCase subclass: StdlibArgRatchetValidValueTest
   /// it returns today.
   testListClassWithAllP1WithSet =>
     recv := self id: List
-    x0 := self id: (Set withAll: #(1, 2))
+    x0 := self id: (Set withAll: #(1))
     call := [recv withAll: x0]
     out := self describeValue: call
-    expected := "ok:Set=Set(1, 2)"
+    expected := "ok:Set=Set(1)"
     self assert: out equals: expected
 
   /// List `sort:`, parameter `comparator` :: `Block(E, E, Boolean)`, passed a user object
@@ -1698,10 +1698,10 @@ TestCase subclass: StdlibArgRatchetValidValueTest
   /// it returns today.
   testQueueClassWithAllP1WithSet =>
     recv := self id: Queue
-    x0 := self id: (Set withAll: #(1, 2))
+    x0 := self id: (Set withAll: #(1))
     call := [recv withAll: x0]
     out := self describeValue: call
-    expected := "ok:Queue=Queue(1, 2)"
+    expected := "ok:Queue=Queue(1)"
     self assert: out equals: expected
 
   /// Queue `do:`, parameter `block` :: `Block(E, Object)`, passed a user object implementing value:

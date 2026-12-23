@@ -1,0 +1,34 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7015: in a class's own `class new`, `self` is the class, however `new` is
+// sent and whether or not a subclass inherits it. (`Value` seals `new`, so only
+// `Object` classes have one of their own.)
+
+TestCase subclass: ClassNewSelfTest
+
+  testSelfSend =>
+    self assert: ClassNewSelf new equals: 42
+    self assert: (ClassNewSelf perform: #new) equals: 42
+
+  testSelfSendThroughAVariable =>
+    #{ClassNewSelf => 42, ClassNewSelfSub => 43}
+      keysAndValuesDo: [:class :expected | self assert: class new equals: expected]
+
+  testInheritedNewSendsToTheSubclass =>
+    self assert: ClassNewSelfSub new equals: 43
+    self assert: (ClassNewSelfSub perform: #new) equals: 43
+
+  testSuperNewKeepsTheReceiver =>
+    self assert: ClassNewSelfSuper new equals: #(50, 50)
+
+  testReceiverIsTheClass =>
+    self assert: ClassNewReceiver new equals: #(ClassNewReceiver, ClassNewReceiver class)
+    self assert: ClassNewReceiverSub new equals: #(ClassNewReceiverSub, ClassNewReceiverSub class)
+
+  testSelfSendInABlock =>
+    self assert: ClassNewBlock new equals: #(11, 22)
+    self assert: (ClassNewBlock new: 3) equals: #(30)
+
+  testSuperNewWithoutAnInheritedNewIsNotUnderstood =>
+    self should: [ClassNewNoSuper new] raise: #does_not_understand
