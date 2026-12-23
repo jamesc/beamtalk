@@ -917,6 +917,22 @@ fn release_launcher_eval_adopts_program_exit_code_test() {
         .expect("spawn bin/<name> eval");
     cli_common::assert_log_main_output(&logged);
 
+    // BT-7004: with no stdin the entry reads end of input, and what it prints
+    // after that is not lost.
+    let after_a_read = isolated_launcher(&output_dir, "cli_subprocess_fixture", "l1read")
+        .args(["eval", "LogMain goAfterALine"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("spawn bin/<name> eval");
+    let printed = String::from_utf8_lossy(&after_a_read.stdout);
+    let stderr = String::from_utf8_lossy(&after_a_read.stderr);
+    assert_eq!(
+        printed.lines().collect::<Vec<_>>(),
+        ["done"; 20],
+        "stderr:\n{stderr}"
+    );
+    assert_eq!(after_a_read.status.code(), Some(3), "stderr:\n{stderr}");
+
     // BT-6954: and so do a debug target's events.
     let traced = isolated_launcher(&output_dir, "cli_subprocess_fixture", "l1trace")
         .args(["eval", "LogMain goTraced"])

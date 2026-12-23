@@ -251,16 +251,20 @@
           <.trouble :if={@method && not Code.listed?(@page, @method)}>
             {@page.name} has no method {@method.selector}. It may have been removed or renamed.
           </.trouble>
-          <% typing = match?(%{key: {_, _, s}} when is_binary(s), @editing) %>
           <div
             :if={
               @method && not Code.listed?(@page, @method) &&
-                (typing or Code.draft?(@drafts, @method))
+                (Code.method_edit(@editing) || Code.draft?(@drafts, @method))
             }
             class="open"
           >
-            <.editor :if={typing} editing={@editing} error={@edit_error} moved={false} />
-            <div :if={!typing and @role == :owner} class="line">
+            <.editor
+              :if={Code.method_edit(@editing)}
+              editing={@editing}
+              error={@edit_error}
+              moved={false}
+            />
+            <div :if={!Code.method_edit(@editing) and @role == :owner} class="line">
               <button type="button" class="btn" phx-click="edit" phx-value-what="method">
                 Go on editing
               </button>
@@ -289,7 +293,7 @@
             >
               <.method
                 method={@method}
-                editing={match?(%{key: {_, _, s}} when is_binary(s), @editing) && @editing}
+                editing={Code.method_edit(@editing)}
                 error={@edit_error}
                 note={Code.note(@edit_note, @method)}
                 moved={Code.moved_on?(assigns)}
@@ -512,7 +516,7 @@
           <p :if={@changes == [] and @changes_error == nil} class="mute">
             Everything that runs is on disk.
           </p>
-          <p :if={@saved} role="status" class="good">{@saved}</p>
+          <p :if={@saved || @undone} role="status" class="good">{@saved || @undone}</p>
           <.trouble :if={@save_error}>{@save_error}</.trouble>
           <.trouble :if={@changes_error}>{@changes_error}</.trouble>
 
@@ -530,6 +534,17 @@
                 <span class="mute small">{change.by}</span>
               </button>
               <.link :if={change.to} patch={change.to} class="link">Open</.link>
+              <button
+                :if={change.undo && @role == :owner}
+                type="button"
+                class="link"
+                phx-click="undo"
+                phx-value-key={change.key}
+                phx-disable-with="Undoing…"
+                data-confirm={"Undo #{change.name}? #{change.undoes}"}
+              >
+                Undo
+              </button>
               <button
                 :if={change.confirm && @role == :owner}
                 type="button"

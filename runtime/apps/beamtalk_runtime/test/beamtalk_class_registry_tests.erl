@@ -1696,17 +1696,22 @@ bt1982_restart_class_recovers_dead_process_test_() ->
             ]
         end}.
 
-%% class_name_for_pid returns not_found when the pid table does not exist.
+%% class_name_for_pid returns not_found when the pid table does not exist. The rows of the
+%% live classes are put back (BT-7002): a class without one is asked for its name by every
+%% read by pid, which then waits for the registrar (`beamtalk_object_class_read:await_name/1`).
 bt1982_class_name_for_pid_no_table_test() ->
-    case ets:info(beamtalk_class_pids) of
-        undefined -> ok;
+    _ = beamtalk_test_boot:registry(),
+    {ok, Pid} = beamtalk_object_class:start('BT7002Kept', #{superclass => none}),
+    {_, Saved} = beamtalk_test_class_row:save_class_pids(),
+    try
         %% White-box on purpose: drops the pid table to reach the no-table branch.
-        _ -> ets:delete(beamtalk_class_pids)
+        true = ets:delete(beamtalk_class_pids),
+        ?assertEqual(not_found, beamtalk_class_registry:class_name_for_pid(Pid))
+    after
+        ok = beamtalk_test_class_row:restore_class_pids({owned, Saved})
     end,
-    ?assertEqual(
-        not_found, beamtalk_class_registry:class_name_for_pid(self())
-    ),
-    beamtalk_class_registry:ensure_pid_table().
+    ?assertEqual({ok, 'BT7002Kept'}, beamtalk_class_registry:class_name_for_pid(Pid)),
+    ok = beamtalk_test_class:stop(Pid).
 
 %% get_method_return_type walks to superclass via hierarchy lookup when the
 %% class is registered but process exit during call produces `not_found` —

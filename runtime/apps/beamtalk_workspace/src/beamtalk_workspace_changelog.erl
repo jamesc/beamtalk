@@ -450,7 +450,8 @@ mark_flushed(Seqs, Written) when is_list(Seqs), is_map(Written) ->
 Retire the entries with the given sequence numbers without writing anything to
 disk (BT-5084): like `mark_flushed/1` they drop out of the active view, but they
 are marked `cancelled`, so history does not report them as flushed. Used when a
-class that was created in this session and never flushed is removed.
+class that was created in this session and never flushed is removed, and when an
+undo leaves nothing to write.
 """.
 -spec retire_entries([non_neg_integer()]) -> ok | {error, term()}.
 retire_entries([]) ->
@@ -619,13 +620,11 @@ must be restored. Returns:
 
 `Class` is the unsuffixed display name as a binary; `Selector` is an atom or a
 binary (an atom is converted to a binary so the comparison matches the entry's
-recorded selector). A `new-class` entry has `selector = undefined`; pass the
-new-class selector placeholder atom `'new-class'` (or the binary `<<"new-class">>`)
-to reach it — `find_revert_target(Class, 'new-class')` resolves the class's
-new-class entry and yields a `{remove, Entry}` outcome. A `'remove-class'` entry
-also has `selector = undefined` (ADR 0113: "no method-level target"), so the same
-placeholder reaches it too — whichever of a class's `new-class`/`remove-class`
-entries has the higher `seq` wins, matching the general highest-seq-candidate rule.
+recorded selector). An entry of a whole class has `selector = undefined`; pass its
+kind (`'new-class'`, `'class-def'`, `'remove-class'` or `'rename-class'`, or the
+binary) to reach it. Each kind names only its own entries: when a class was removed
+and another was then created with its name, both are pending, and undoing one must
+not pick the other.
 
 `find_revert_target/2` matches candidates on `(Class, Selector)` only — the
 highest-seq active candidate wins regardless of side. Use `find_revert_target/3`
@@ -732,13 +731,12 @@ find_revert_target(Class, Selector, Side) when is_binary(Class) ->
     end.
 
 %% Whether a revert selector names `Entry`. An entry of a whole class stores no
-%% selector: `class-def` names a redefinition, and `new-class` any other. So a
-%% redefinition never hides the creation or the rename that came before it.
+%% selector, so its kind names it. Several kinds can be pending for one class name
+%% (a class is removed, then another is created with its name), and none of them
+%% may stand in for another.
 -spec names_target(binary(), entry()) -> boolean().
-names_target(<<"class-def">>, #entry{kind = Kind}) ->
-    Kind =:= 'class-def';
-names_target(<<"new-class">>, #entry{kind = Kind, selector = Selector}) ->
-    Selector =:= undefined andalso Kind =/= 'class-def';
+names_target(KindBin, #entry{kind = Kind, selector = undefined}) ->
+    atom_to_binary(Kind, utf8) =:= KindBin;
 names_target(SelectorBin, #entry{selector = Selector}) ->
     Selector =:= SelectorBin.
 
@@ -1637,9 +1635,10 @@ append_removal(Input, State) ->
             {reply, Err, State}
     end.
 
-%% The seqs of a class's active entries that a removal retires: all of them
-%% (the `'new-class'`, later `'class-def'` and method patches) when the class
-%% has a pending `'new-class'`, none otherwise. Renames are left alone.
+%% The seqs of a class's active entries that a removal retires: the pending
+%% `'new-class'` and what came after it (`'class-def'`, method patches), none
+%% without one. Entries from before it are of an earlier class of that name, such as
+%% its pending removal, and stay. Renames are left alone.
 -spec pending_new_class_seqs(binary()) -> [non_neg_integer()].
 pending_new_class_seqs(ClassNameBin) ->
     Pending = [
@@ -1648,9 +1647,9 @@ pending_new_class_seqs(ClassNameBin) ->
         E#entry.class =:= ClassNameBin,
         not lists:member(E#entry.kind, ['rename-class', 'rename-method'])
     ],
-    case lists:any(fun(E) -> E#entry.kind =:= 'new-class' end, Pending) of
-        true -> [E#entry.seq || E <- Pending];
-        false -> []
+    case [E#entry.seq || E <- Pending, E#entry.kind =:= 'new-class'] of
+        [] -> [];
+        Created -> [E#entry.seq || E <- Pending, E#entry.seq >= lists:max(Created)]
     end.
 
 %% Mark each given seq's entry as flushed. Updates ETS in-place and rewrites the
