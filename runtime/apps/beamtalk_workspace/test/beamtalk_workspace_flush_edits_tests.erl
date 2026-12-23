@@ -182,7 +182,9 @@ new_method_goes_to_the_end_of_the_class_body(Ctx) ->
                 "\ntype Sign = #plus | #minus\n"},
             {field_only, "  field: size :: Integer = 0\n", "\ntype Sign = #plus | #minus\n", "\n",
                 "\ntype Sign = #plus | #minus\n"},
-            {empty_class, "", "type Sign = #plus | #minus\n", "", "\ntype Sign = #plus | #minus\n"}
+            {empty_class, "", "type Sign = #plus | #minus\n", "", "\ntype Sign = #plus | #minus\n"},
+            {empty_class_and_long_extension, "", "CLASS >> three =>\n    a := 2\n    a + 1\n", "",
+                "\nCLASS >> three =>\n    a := 2\n    a + 1\n"}
         ]
     ].
 

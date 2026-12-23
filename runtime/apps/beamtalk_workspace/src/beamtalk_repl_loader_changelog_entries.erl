@@ -46,7 +46,8 @@ fails. Each entry kind passes its own span resolver as a fun.
     method_source_binary/1,
     patch_side/1,
     match_trailing_newline/2,
-    sibling_method_indent/1
+    sibling_method_indent/1,
+    sibling_method_indent/2
 ]).
 
 %% Exported for tests only (BT-4903): no production caller.
@@ -888,8 +889,8 @@ resolve_span_entry(Base, ClassNameBin, SelectorBin, Side, SourceFile, DiskSource
 %% unavailable, downgrade to memory-only rather than store a column-0 body that
 %% flush would insert un-indented.
 -spec new_method_entry(map(), binary(), binary()) -> map().
-new_method_entry(#{source := Canonical} = Base, SourceFile, DiskSource) ->
-    BaseIndent = sibling_method_indent(DiskSource),
+new_method_entry(#{source := Canonical, class := Class} = Base, SourceFile, DiskSource) ->
+    BaseIndent = sibling_method_indent(DiskSource, Class),
     %% Reshape via the compiler port: it re-lays-out the canonical body at the
     %% target indent (re-breaking width-sensitive lines, which a pure whitespace
     %% shift cannot), so the stored body is byte-identical to what
@@ -926,6 +927,15 @@ new_method_entry(#{source := Canonical} = Base, SourceFile, DiskSource) ->
 sibling_method_indent(DiskSource) ->
     Lines = binary:split(DiskSource, <<"\n">>, [global]),
     sibling_method_indent_lines(Lines).
+
+%% As `sibling_method_indent/1`, without looking at what follows the body of `Class`:
+%% an extension or a type alias there has its own indentation (BT-6940).
+-spec sibling_method_indent(binary(), binary()) -> binary().
+sibling_method_indent(DiskSource, Class) ->
+    case beamtalk_compiler:resolve_method_insertion(DiskSource, Class) of
+        {ok, Offset} -> sibling_method_indent(binary:part(DiskSource, 0, Offset));
+        {error, _, _} -> sibling_method_indent(DiskSource)
+    end.
 
 -spec sibling_method_indent_lines([binary()]) -> binary().
 sibling_method_indent_lines([]) ->

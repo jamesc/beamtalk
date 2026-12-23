@@ -76,6 +76,7 @@ flush_test_() ->
         fun filter_by_binary_class_name/1,
         fun append_into_empty_file/1,
         fun splice_that_would_break_the_file_is_conflict/1,
+        fun flush_without_the_compiler_writes_nothing/1,
         fun new_class_that_does_not_parse_is_conflict/1,
         fun splice_into_a_broken_file_is_written/1,
         fun mixed_span_and_appended_method_in_one_file/1,
@@ -1568,6 +1569,44 @@ splice_that_would_break_the_file_is_conflict(#{proj_dir := ProjDir}) ->
         ?_assertEqual({ok, Original}, file:read_file(File)),
         ?_assertNot(entry_flushed(Seq)),
         ?_assertNot(has_staging_file(File))
+    ].
+
+%% Without the compiler a flush cannot tell whether the file stays whole: it says so,
+%% writes nothing and keeps the edit for the next flush.
+flush_without_the_compiler_writes_nothing(#{proj_dir := ProjDir}) ->
+    File = filename:join([ProjDir, "src", "counter.bt"]),
+    Original = <<"Object subclass: Counter\n  value => 0\n">>,
+    ok = file:write_file(File, Original),
+    {S, E, Old} = locate(Original, <<"value => 0\n">>),
+    {ok, Seq} = beamtalk_workspace_changelog:append(
+        method_input(
+            <<"Counter">>, <<"value">>, <<"value => 1\n">>, Old, list_to_binary(File), S, E
+        )
+    ),
+    ok = beamtalk_test_boot:no_compiler(),
+    Result =
+        try
+            beamtalk_workspace_flush:flush()
+        after
+            ok = beamtalk_test_boot:compiler()
+        end,
+    {ok, After} = file:read_file(File),
+    Pending = not entry_flushed(Seq),
+    {error, #beamtalk_error{message = {beamtalk_string, Message}}} = Result,
+    {ok, Retry} = beamtalk_workspace_flush:flush(),
+    [
+        ?_assertMatch({error, #beamtalk_error{kind = flush_io_error}}, Result),
+        ?_assertNotEqual(
+            nomatch,
+            string:find(
+                Message,
+                <<"Compiler server is not available. Nothing was written; the edits are still pending">>
+            )
+        ),
+        ?_assertEqual(Original, After),
+        ?_assert(Pending),
+        ?_assertNot(has_staging_file(File)),
+        ?_assertEqual(1, maps:get(flushed, Retry))
     ].
 
 %% The same for a new class: no file is made.
