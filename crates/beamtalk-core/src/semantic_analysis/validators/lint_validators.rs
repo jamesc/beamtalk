@@ -390,6 +390,14 @@ impl ComputingClass {
             _ => None,
         }
     }
+
+    /// Whether this class has the operator `op`.
+    fn defines(self, op: &str) -> bool {
+        match self {
+            Self::Number => OperatorFamily::of(op).is_some() || op == "**",
+            Self::String | Self::Symbol => OperatorFamily::of(op) == Some(OperatorFamily::Ordering),
+        }
+    }
 }
 
 /// Whether `receiver op argument` only computes a value: both operands are
@@ -406,13 +414,26 @@ fn is_pure_operator(
     let Some(class) = class_of(receiver) else {
         return false;
     };
-    let defined = match class {
-        ComputingClass::Number => OperatorFamily::of(op).is_some() || op == "**",
-        ComputingClass::String | ComputingClass::Symbol => {
-            OperatorFamily::of(op) == Some(OperatorFamily::Ordering)
-        }
+    class.defines(op) && class_of(argument) == Some(class)
+}
+
+/// Whether `receiver op argument`, sent to a number, may run an operator of a
+/// user class, which can do anything: the receiver is a `Number` (a user class
+/// can extend it), or the argument may be of a class that a built-in number
+/// hands the operation over to (ADR 0116).
+pub(crate) fn number_may_run_user_operator(
+    receiver: &Expression,
+    op: &str,
+    argument: &Expression,
+    types: &TypeMap,
+) -> bool {
+    let is_built_in = |ty: &InferredType| ComputingClass::of(ty) == Some(ComputingClass::Number);
+    let Some(receiver_ty) = types.get(receiver.span()) else {
+        return false;
     };
-    defined && class_of(argument) == Some(class)
+    ComputingClass::Number.defines(op)
+        && (receiver_ty.selector_class() == Some("Number")
+            || (is_built_in(receiver_ty) && !types.get(argument.span()).is_some_and(is_built_in)))
 }
 
 /// Returns a short description of the expression kind for diagnostic messages.
@@ -1371,7 +1392,7 @@ mod tests {
         "+", "-", "*", "/", "%", "**", "<", ">", "<=", ">=", ">>", "->", "++",
     ];
 
-    /// The "pure expression" lints for `statement` in a method whose parameters
+    /// The "pure expression" and "result is discarded" findings for `statement` in a method whose parameters
     /// are `n :: Integer`, `s :: String`, `t :: Tracer` (it writes a field in every
     /// one of [`OWN_OPERATORS`]), `m :: Number` and an untyped `u`.
     fn pure_expression_lints(statement: &str) -> Vec<String> {
@@ -1386,7 +1407,10 @@ mod tests {
         crate::semantic_analysis::analyse(&module)
             .diagnostics
             .iter()
-            .filter(|d| d.message.contains("this pure expression has no effect"))
+            .filter(|d| {
+                d.message.contains("this pure expression has no effect")
+                    || d.category == Some(DiagnosticCategory::DiscardedUpdate)
+            })
             .map(|d| format!("{:?}", d.severity))
             .collect()
     }
@@ -1423,7 +1447,13 @@ mod tests {
                 ("u", "n"),
                 ("n", "t"),
                 ("n", "u"),
+                ("m", "u"),
+                ("2.5", "u"),
             ] {
+                // `%` is never handed over, so a number's unused result is one.
+                if op == "%" && matches!(left, "m" | "n" | "2.5") {
+                    continue;
+                }
                 let statement = format!("{left} {op} {right}");
                 let lints = pure_expression_lints(&statement);
                 assert!(lints.is_empty(), "{statement}: {lints:?}");
