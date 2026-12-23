@@ -12,9 +12,8 @@ TestCase subclass: ClassNewSelfTest
     self assert: (ClassNewSelf perform: #new) equals: 42
 
   testSelfSendThroughAVariable =>
-    #(#(ClassNewSelf, 42), #(ClassNewSelfSub, 43)) do: [:pair |
-      class := pair first
-      self assert: class new equals: pair last
+    #{ClassNewSelf => 42, ClassNewSelfSub => 43} keysAndValuesDo: [:class :expected |
+      self assert: class new equals: expected
     ]
 
   testInheritedNewSendsToTheSubclass =>
