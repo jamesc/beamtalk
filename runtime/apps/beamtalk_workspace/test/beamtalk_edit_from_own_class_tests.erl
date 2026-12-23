@@ -111,9 +111,11 @@ setup() ->
     ok = beamtalk_workspace_callback:register(beamtalk_workspace_callback_impl),
     ChangelogWs = beamtalk_test_fs:start_changelog_workspace(),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
+    %% A directory of its own: a rename reads every source file of the project.
+    ProjDir = beamtalk_test_fs:tmp_dir("own_class"),
     {ok, Meta} = beamtalk_workspace_meta:start_link(#{
         workspace_id => <<"own_class_ws">>,
-        project_path => list_to_binary(beamtalk_test_fs:base_dir()),
+        project_path => list_to_binary(ProjDir),
         created_at => erlang:system_time(second),
         mode => run
     }),
@@ -121,10 +123,11 @@ setup() ->
     beamtalk_test_proc:stop_registered(beamtalk_workspace_install_job_sup),
     {ok, Sup} = beamtalk_workspace_install_job_sup:start_link(),
     {ok, Executor} = beamtalk_workspace_edit_executor:start_link(),
-    #{changelog_ws => ChangelogWs, servers => [Executor, Sup, Meta]}.
+    #{changelog_ws => ChangelogWs, proj_dir => ProjDir, servers => [Executor, Sup, Meta]}.
 
-teardown(#{changelog_ws := ChangelogWs, servers := Servers}) ->
+teardown(#{changelog_ws := ChangelogWs, proj_dir := ProjDir, servers := Servers}) ->
     lists:foreach(fun beamtalk_test_proc:shutdown/1, Servers),
+    beamtalk_test_fs:rm_rf(ProjDir),
     beamtalk_test_fs:stop_changelog_workspace(ChangelogWs),
     ok = beamtalk_workspace_callback:unregister(),
     ok = beamtalk_capability:clear().
