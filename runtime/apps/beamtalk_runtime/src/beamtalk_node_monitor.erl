@@ -73,7 +73,8 @@ round, a few times, at least `?RELOAD_RETRY_MS` apart, and otherwise left
 as it was: one only momentarily unregistered (its process restarting),
 one a `ClassRemoved` named that does not yet read as gone (the removal is
 still tearing down), one whose read raised, and every class of a batch
-the peer did not answer in time. A connect-time check also clears any
+the peer did not answer in time, or had no room for a process to answer
+(BT-6962). A connect-time check also clears any
 tallied class that is not in both manifests, which catches a removal whose
 event was missed (BT-5729).
 
@@ -203,8 +204,8 @@ compares it with this node's. On a mismatch it announces one
 function, say) is announced too, with `nil` remote fields: that is the
 rolling-upgrade case the event exists for. A read that **times out** is
 only logged as a warning, not announced: a slow peer is not evidence of
-skew (BT-5240). Nor is a peer that dropped during the read. The connection
-is never refused.
+skew (BT-5240). Nor is a peer that dropped during the read, or one at its
+process limit (BT-6962). The connection is never refused.
 """.
 
 -include("beamtalk.hrl").
@@ -270,7 +271,7 @@ is never refused.
 %% How many more reload rounds may re-read a class that a round could not
 %% settle (BT-5729, see `check_shape_skew_on_reload/4`): unsettled here,
 %% removed and not yet read as gone, unreadable, or in a batch the peer did
-%% not answer in time. A retry round starts no sooner than
+%% not answer in time or had no room to answer. A retry round starts no sooner than
 %% `?RELOAD_RETRY_MS` after the round that asked for it, so a removal's
 %% teardown has time to finish between them, unless a newer change to the
 %% class moves it back into `pending` sooner (`note_class_change/4`, BT-5823):
@@ -280,9 +281,10 @@ is never refused.
 -define(RELOAD_RETRY_MS, 100).
 
 %% How many more times a connect-time check fetches the manifest of a peer
-%% that did not answer in time (BT-6792, see `check_shape_skew_on_connect/3`).
-%% Each fetch already waits out the remote-call timeout, so no pause is
-%% added between them.
+%% that did not answer in time (BT-6792, see `check_shape_skew_on_connect/3`),
+%% or had no room to answer (BT-6962). Each fetch already waits out the
+%% remote-call timeout (`beamtalk_call_failure:when_room/2` for a full peer), so
+%% no pause is added between them.
 -define(CONNECT_RETRIES, 3).
 
 %% The most classes one reload round reads from a peer in one `erpc`, so a
@@ -1323,7 +1325,8 @@ was restarting. Once the comparison has run, it tells the monitor
 (`connect_check_done`), which takes the connection's baseline as in place;
 a check that could not read the peer does not.
 
-A peer that does not answer within the remote-call timeout is asked again,
+A peer that does not answer within the remote-call timeout, or has no room
+for a process to answer for that long (BT-6962), is asked again,
 up to `?CONNECT_RETRIES` times while it stays connected (BT-6792): no later
 event would re-check the classes, so one slow answer would hide a skew until
 the peer reconnects. Both manifests are read afresh. The stamp stays the
@@ -1344,7 +1347,8 @@ check_shape_skew_on_connect(PeerNode, Gen, Stamp) ->
 check_shape_skew_on_connect(PeerNode, Gen, Stamp, Retries) ->
     try
         LocalManifest = beamtalk_release:shape_manifest(),
-        case beamtalk_node:remote_shape_manifest(PeerNode) of
+        Fetch = fun() -> beamtalk_node:remote_shape_manifest(PeerNode) end,
+        case beamtalk_call_failure:when_room(PeerNode, Fetch) of
             {ok, RemoteManifest} ->
                 maps:foreach(
                     fun(ClassName, LocalEntry) ->
@@ -1371,8 +1375,10 @@ check_shape_skew_on_connect(PeerNode, Gen, Stamp, Retries) ->
                 %% After its results, from the same process, so they are
                 %% in place first.
                 gen_server:cast(?MODULE, {connect_check_done, PeerNode, Gen});
-            {error, #beamtalk_error{kind = timeout} = FetchReason} when Retries > 0 ->
-                ?LOG_WARNING("Peer shape manifest fetch on connect timed out", #{
+            {error, #beamtalk_error{kind = Kind} = FetchReason} when
+                Retries > 0, (Kind =:= timeout orelse Kind =:= resource_error)
+            ->
+                ?LOG_WARNING("Peer did not answer the shape manifest fetch on connect in time", #{
                     domain => [beamtalk, runtime],
                     node => PeerNode,
                     reason => FetchReason,
@@ -1425,7 +1431,8 @@ A class a `ClassRemoved` put in the set that does not read as `absent` is
 retried too (and compared, if `present`): `removeFromSystem` announces
 before it drops the registry row and the process unregisters last, so a
 round can find it `present` or `not_project` part-way through. So is
-every class of a batch the peer did not answer in time. Retries go back
+every class of a batch the peer did not answer in time, or had no room to
+answer. Retries go back
 to the monitor (`reload_retry`) and last `?RELOAD_RETRIES` rounds; then
 the tally keeps its result.
 """.
@@ -1640,9 +1647,11 @@ Fault-isolated like the shape check.
 -spec check_version_skew_on_connect(node(), reference()) -> ok.
 check_version_skew_on_connect(PeerNode, Gen) ->
     try
-        Read = beamtalk_call_failure:erpc(
-            PeerNode, beamtalk_version, dist_versions, [], ?BT_REMOTE_CALL_TIMEOUT
-        ),
+        Read = beamtalk_call_failure:when_room(PeerNode, fun() ->
+            beamtalk_call_failure:erpc(
+                PeerNode, beamtalk_version, dist_versions, [], ?BT_REMOTE_CALL_TIMEOUT
+            )
+        end),
         case version_read_outcome(Read) of
             {remote, Remote} ->
                 announce_version_skew(PeerNode, Gen, Remote);
@@ -1691,8 +1700,8 @@ How a connect-time `dist_versions` read counts for `NodeVersionSkew`
 - `unknown` — the peer answered with an error, or with something that is
   not a version pair: most likely too old to export the function. That is
   real skew, announced with `nil` remote fields.
-- `skip` — the read timed out, or the peer dropped during it. Neither is
-  evidence of skew, so nothing is announced; the failure is only logged.
+- `skip` — the read timed out, the peer dropped during it, or the peer had no
+  room for a process to answer (BT-6962). None is evidence of skew, so nothing is announced; the failure is only logged.
 """.
 -spec version_read_outcome({ok, term()} | {error, beamtalk_call_failure:erpc_error()}) ->
     {remote, {integer(), binary()}} | unknown | skip.
@@ -1704,6 +1713,11 @@ version_read_outcome({error, timeout}) ->
     skip;
 version_read_outcome({error, {node_down, _}}) ->
     skip;
+version_read_outcome({error, Failure}) ->
+    case beamtalk_call_failure:no_room(Failure) of
+        true -> skip;
+        false -> unknown
+    end;
 version_read_outcome(_Other) ->
     unknown.
 
@@ -1752,8 +1766,9 @@ cannot say whether it is gone. Any other failure is logged the same way
 goes unreachable mid-reload-check doesn't look identical to "checked, no
 skew found" when debugging a missed announcement.
 
-Answers the classes to retry: every class of a call that timed out (an
-unreachable peer is not retried: its `nodedown` is on the way).
+Answers the classes to retry: every class of a call that timed out, or that the
+peer had no room to answer (an unreachable peer is not retried: its `nodedown`
+is on the way).
 """.
 -spec check_peer_classes(
     node(), reference(), integer(), [{atom(), beamtalk_release_shapes:shape_entry()}]
@@ -1761,7 +1776,7 @@ unreachable peer is not retried: its `nodedown` is on the way).
 check_peer_classes(PeerNode, Gen, Stamp, LocalEntries) ->
     ClassNames = [ClassName || {ClassName, _} <- LocalEntries],
     IsState = fun(State) -> State =:= absent orelse State =:= unknown orelse is_map(State) end,
-    case
+    Read = fun() ->
         beamtalk_call_failure:erpc(
             PeerNode,
             ?MODULE,
@@ -1773,7 +1788,8 @@ check_peer_classes(PeerNode, Gen, Stamp, LocalEntries) ->
                     lists:all(IsState, States)
             end
         )
-    of
+    end,
+    case beamtalk_call_failure:when_room(PeerNode, Read) of
         {ok, RemoteStates} ->
             Absent = lists:filtermap(
                 fun
@@ -1809,25 +1825,32 @@ check_peer_classes(PeerNode, Gen, Stamp, LocalEntries) ->
                 end,
                 LocalEntries
             );
-        {error, timeout} ->
-            log_peer_class_fetch_failure(PeerNode, ClassNames, timeout),
-            ClassNames;
         {error, Reason} ->
             log_peer_class_fetch_failure(PeerNode, ClassNames, Reason),
-            []
+            case may_pass(Reason) of
+                true -> ClassNames;
+                false -> []
+            end
     end.
+
+%% Whether a later call to the same peer may answer. A peer that has gone may not: its
+%% next connection has checks of its own.
+-spec may_pass(beamtalk_call_failure:erpc_error()) -> boolean().
+may_pass(timeout) -> true;
+may_pass(Reason) -> beamtalk_call_failure:no_room(Reason).
 
 -doc """
 The per-class fallback of `check_peer_classes/4`, for a peer too old to
 answer `class_shape_states/1`: read `PeerNode`'s entry for `ClassName`
 alone and compare it. No entry (`undefined`) is left alone: such a peer
-cannot confirm the class is gone. Answers `retry` when the call timed out.
+cannot confirm the class is gone. Answers `retry` when the call timed out, or the
+peer had no room to answer.
 """.
 -spec check_one_peer_class(
     node(), reference(), integer(), atom(), beamtalk_release_shapes:shape_entry()
 ) -> ok | retry.
 check_one_peer_class(PeerNode, Gen, Stamp, ClassName, LocalEntry) ->
-    case
+    Read = fun() ->
         beamtalk_call_failure:erpc(
             PeerNode,
             beamtalk_release_shapes,
@@ -1836,16 +1859,18 @@ check_one_peer_class(PeerNode, Gen, Stamp, ClassName, LocalEntry) ->
             ?BT_REMOTE_CALL_TIMEOUT,
             fun(Entry) -> Entry =:= undefined orelse is_map(Entry) end
         )
-    of
+    end,
+    case beamtalk_call_failure:when_room(PeerNode, Read) of
         {ok, RemoteEntry} when is_map(RemoteEntry) ->
             compare_peer_class(PeerNode, Gen, Stamp, ClassName, LocalEntry, RemoteEntry);
         {ok, undefined} ->
             ok;
-        {error, timeout} ->
-            log_peer_class_fetch_failure(PeerNode, [ClassName], timeout),
-            retry;
         {error, Reason} ->
-            log_peer_class_fetch_failure(PeerNode, [ClassName], Reason)
+            log_peer_class_fetch_failure(PeerNode, [ClassName], Reason),
+            case may_pass(Reason) of
+                true -> retry;
+                false -> ok
+            end
     end.
 
 -doc """
