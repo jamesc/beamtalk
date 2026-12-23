@@ -29,6 +29,7 @@ Extracted from `beamtalk_object_class` for single-responsibility.
 -export([
     whereis_class/1,
     all_classes/0,
+    all_class_names/0,
     live_class_entries/0,
     user_classes/0,
     class_object_from_pid/1,
@@ -511,6 +512,11 @@ node that loads its module, so the owners are exactly this node's classes.
 -spec all_classes() -> [pid()].
 all_classes() ->
     [Pid || {_Name, Pid} <- loaded_class_entries()].
+
+-doc "The names of the classes `all_classes/0` lists.".
+-spec all_class_names() -> [class_name()].
+all_class_names() ->
+    [Name || {Name, _Pid} <- loaded_class_entries()].
 
 -doc """
 Fetch all live class entries from the registry.

@@ -1,0 +1,18 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Every constructor takes 200 ms, and the compiler can't prove that it creates
+// nothing, so each runs in the class's constructor owner (ADR 0167 §4). Fixture
+// for class_method_in_caller_test.bt.
+
+Object subclass: SlowConstructorProbe
+
+  class new => (Erlang erlang) apply: #timer function: #sleep args: #(200)
+
+  class new: args => self pause: args
+
+  class startLink => self pause: #(200)
+
+  class startLink: args => self pause: args
+
+  class pause: args => (Erlang erlang) apply: #timer function: #sleep args: args

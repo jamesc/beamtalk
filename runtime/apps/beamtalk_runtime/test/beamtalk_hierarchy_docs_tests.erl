@@ -16,7 +16,7 @@ Covers all four public functions:
   unregistered-superclass terminal paths, and the `max_depth_exceeded`
   cycle-detection path.
 - `find_defining_class_method/2` — same edge paths for the class-side walk.
-- `collect_flattened_methods/2` — the root-class path, multi-level
+- `collect_flattened_methods/1` — the root-class path, multi-level
   superclass inheritance chain, and the `max_depth_exceeded` cycle path.
 
 The `metaclass_method_doc/1` tests run without any runtime process.
@@ -78,7 +78,7 @@ metaclass_method_doc_empty_binary_test() ->
 
 hierarchy_docs_test_() ->
     {setup, fun setup/0, fun teardown/1, fun(
-        {PidA, PidB, PidC, PidD, PidE, PidF, PidG, _PidH, PidX, _PidY}
+        {PidA, PidB, PidC, PidD, _PidE, _PidF, _PidG, _PidH, PidX, _PidY}
     ) ->
         [
             {"find_defining_class: root class (no superclass) returns own name", fun() ->
@@ -113,11 +113,11 @@ hierarchy_docs_test_() ->
             {"collect_flattened_methods: root class with no methods returns empty map", fun() ->
                 ?assertEqual(
                     #{},
-                    beamtalk_hierarchy_docs:collect_flattened_methods(?ROOT_E, PidE)
+                    beamtalk_hierarchy_docs:collect_flattened_methods(?ROOT_E)
                 )
             end},
             {"collect_flattened_methods: root class methods tagged with defining class", fun() ->
-                Result = beamtalk_hierarchy_docs:collect_flattened_methods(?ROOT_F, PidF),
+                Result = beamtalk_hierarchy_docs:collect_flattened_methods(?ROOT_F),
                 ?assertMatch(#{fakeMethod := {?ROOT_F, _}}, Result)
             end},
             {
@@ -125,7 +125,7 @@ hierarchy_docs_test_() ->
                 "class",
                 fun() ->
                     Result = beamtalk_hierarchy_docs:collect_flattened_methods(
-                        ?SUBCLASS_G, PidG
+                        ?SUBCLASS_G
                     ),
                     ?assertMatch(
                         #{
@@ -154,7 +154,7 @@ hierarchy_docs_test_() ->
                 fun() ->
                     ?assertMatch(
                         #{cycleMethod := {?CYCLE_X, _}},
-                        beamtalk_hierarchy_docs:collect_flattened_methods(?CYCLE_X, PidX)
+                        beamtalk_hierarchy_docs:collect_flattened_methods(?CYCLE_X)
                     )
                 end}
         ]

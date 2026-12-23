@@ -66,8 +66,8 @@ browse_native_source(ClassName, Selector) ->
     case beamtalk_runtime_api:ensure_class(ClassName) of
         undefined ->
             beamtalk_repl_ops_browse_support:not_found_error(<<"browse-native-source">>, ClassName);
-        ClassPid ->
-            ModName = beamtalk_runtime_api:module_name(ClassPid),
+        _Registered ->
+            ModName = beamtalk_runtime_api:module_name(ClassName),
             NativeMeta = native_meta_of(ModName),
             case beamtalk_class_registry:meta_backing_module(NativeMeta) of
                 none ->
@@ -507,8 +507,8 @@ delegate_rows_for_class_name(ClassName, Module) ->
         case beamtalk_runtime_api:ensure_class(ClassName) of
             undefined ->
                 [];
-            Pid ->
-                ModName = beamtalk_runtime_api:module_name(Pid),
+            _Registered ->
+                ModName = beamtalk_runtime_api:module_name(ClassName),
                 case beamtalk_class_registry:meta_backing_module(native_meta_of(ModName)) of
                     Module ->
                         Exports = beamtalk_module_activation:safe_module_exports(ModName),
