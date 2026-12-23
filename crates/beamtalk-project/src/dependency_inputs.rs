@@ -119,6 +119,7 @@ fn mode_of(meta: &std::fs::Metadata) -> u32 {
 
 /// `path` as text; one that is not UTF-8 with its odd bytes escaped, so that
 /// two such names stay apart.
+#[allow(clippy::unnecessary_debug_formatting)] // it escapes, `display()` would not
 fn text_of(path: &Path) -> String {
     path.to_str()
         .map_or_else(|| format!("{path:?}"), str::to_string)
@@ -410,7 +411,7 @@ fn all_files(root: &Utf8Path, name: &str) -> PackageFiles {
         files: PackageFiles::new(),
         entries: MAX_PRIV_ENTRIES,
     };
-    walk.visit(&root.as_std_path().join(name), PathBuf::from(name), &[]);
+    walk.visit(&root.as_std_path().join(name), name, &[]);
     walk.files
 }
 
@@ -425,7 +426,7 @@ struct Walk {
 impl Walk {
     /// List `path` as `name`, and what is in it. `above` are the canonical
     /// directories it was reached through.
-    fn visit(&mut self, path: &Path, name: PathBuf, above: &[PathBuf]) {
+    fn visit(&mut self, path: &Path, name: &str, above: &[PathBuf]) {
         let Some(stamp) = FileStamp::of(path) else {
             return;
         };
@@ -434,8 +435,7 @@ impl Walk {
         };
         self.entries = entries;
         let is_link = stamp.link.is_some();
-        // `/` whatever the platform, as the other names in the record.
-        self.files.insert(text_of(&name).replace('\\', "/"), stamp);
+        self.files.insert(name.to_string(), stamp);
         if !path.is_dir() {
             return;
         }
@@ -453,7 +453,8 @@ impl Walk {
         }
         let above = [above, &[here]].concat();
         for entry in path.read_dir().into_iter().flatten().flatten() {
-            self.visit(&entry.path(), name.join(entry.file_name()), &above);
+            let file_name = text_of(Path::new(&entry.file_name()));
+            self.visit(&entry.path(), &format!("{name}/{file_name}"), &above);
         }
     }
 }
@@ -583,7 +584,7 @@ mod tests {
             }),
             ("a lockfile appears", |f| f.write("app/beamtalk.lock", "")),
             ("a priv/ file is edited", |f| {
-                f.write("lib/priv/a.txt", "edited")
+                f.write("lib/priv/a.txt", "edited");
             }),
             ("a compiled dependency is gone", |f| {
                 fs::remove_dir_all(f.top.join("app/_build/deps/base")).unwrap();
@@ -667,11 +668,11 @@ mod tests {
     #[test]
     fn a_changed_mode_or_link_in_priv_counts_as_changed() {
         use std::os::unix::fs::{PermissionsExt, symlink};
-        type Change = fn(&Fixture);
-        let relink = |f: &Fixture, link: &str, target: &str| {
+        fn relink(f: &Fixture, link: &str, target: &str) {
             fs::remove_file(f.top.join(link)).unwrap();
             symlink(target, f.top.join(link)).unwrap();
-        };
+        }
+        type Change = fn(&Fixture);
         let changes: [(&str, Change); 6] = [
             ("nothing", |_| {}),
             ("the mode of a file", |f| {
@@ -688,10 +689,10 @@ mod tests {
                 f.write("lib/assets/one.txt", "edited");
             }),
             ("the target of a file link", |f| {
-                f.write("lib/marker", "");
+                relink(f, "lib/priv/one", "../assets/two.txt");
             }),
             ("the target of a directory link", |f| {
-                f.write("lib/marker_dir", "");
+                relink(f, "lib/priv/dir", "../other");
             }),
         ];
         for (what, change) in changes {
@@ -709,11 +710,6 @@ mod tests {
             fixture.build();
             assert!(!lib_changed(&fixture), "{what}: just built");
             change(&fixture);
-            if fixture.top.join("lib/marker").exists() {
-                relink(&fixture, "lib/priv/one", "../assets/two.txt");
-            } else if fixture.top.join("lib/marker_dir").exists() {
-                relink(&fixture, "lib/priv/dir", "../other");
-            }
             assert_eq!(lib_changed(&fixture), what != "nothing", "{what}");
         }
     }
