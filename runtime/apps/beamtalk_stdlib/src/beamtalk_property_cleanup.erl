@@ -23,22 +23,31 @@ of its own. A process that was already running keeps its group leader, and so
 does what it starts, except while it runs on the case's behalf under the
 caller's group leader (a class method in the class's process).
 
-The mark forwards I/O requests to the group leader it replaces. It lives until
-`release/1`, or until the process that made it dies (a test killed at its
-deadline), when it releases itself.
+The mark forwards I/O requests to the group leader it replaces. It is released
+by `release/1`, or by itself when the process that made it dies (a test killed
+at its deadline). A released mark keeps forwarding, for a write already on its
+way to it and for an announcement handler that runs under it later, and ends
+once it has been idle and no process carries it.
 
 ## What is released
 
 A process of the case that holds a registered name, local or `global`, and is a
 Beamtalk actor or supervisor, is stopped. A supervisor of the case is stopped
 instead of a named child of it, which it would otherwise restart. Every other
-process of the case is left running, with the group leader the mark replaced.
+process of the case is left running, with the group leader the mark replaced,
+on this node and on connected ones.
 """.
 
 -export([new_mark/0, release/1]).
+%% Called on connected nodes.
+-export([hand_back/2]).
 
 %% How long one leftover process gets to stop before it is killed.
 -define(STOP_TIMEOUT_MS, 5000).
+%% How long a released mark waits for another write before it ends.
+-define(DEFAULT_IDLE_MS, 5000).
+%% How long a connected node gets to hand back its processes.
+-define(REMOTE_TIMEOUT_MS, 1000).
 %% A process of the case may spawn while the others are handed back.
 -define(HAND_BACK_PASSES, 10).
 
@@ -50,37 +59,57 @@ with `group_leader(Mark, self())` before it runs any user code.
 new_mark() ->
     Owner = self(),
     Original = group_leader(),
+    Idle = application:get_env(beamtalk_stdlib, property_mark_idle_ms, ?DEFAULT_IDLE_MS),
     spawn(fun() ->
         Ref = erlang:monitor(process, Owner),
-        forward(Original, Ref)
+        forward(Original, Ref, Idle)
     end).
 
--doc "Stop what `Mark`'s case left under a name, and end the mark.".
+-doc "Stop what `Mark`'s case left under a name, and release the mark.".
 -spec release(pid()) -> ok.
 release(Mark) ->
     case erlang:process_info(Mark, group_leader) of
         {group_leader, Original} ->
             release(Mark, Original),
-            exit(Mark, kill),
+            Mark ! released,
             ok;
-        %% Already released.
+        %% Already ended.
         undefined ->
             ok
     end.
 
-forward(Original, OwnerRef) ->
+forward(Original, OwnerRef, Idle) ->
     receive
         {io_request, _, _, _} = Request ->
             Original ! Request,
-            forward(Original, OwnerRef);
+            forward(Original, OwnerRef, Idle);
+        released ->
+            erlang:demonitor(OwnerRef, [flush]),
+            linger(Original, Idle);
         {'DOWN', OwnerRef, process, _, _} ->
             %% Released from another process: a stopping actor may still write
             %% through this one.
             Mark = self(),
             _ = spawn(fun() -> release(Mark) end),
-            forward(Original, OwnerRef);
+            forward(Original, OwnerRef, Idle);
         _ ->
-            forward(Original, OwnerRef)
+            forward(Original, OwnerRef, Idle)
+    end.
+
+linger(Original, Idle) ->
+    receive
+        {io_request, _, _, _} = Request ->
+            Original ! Request,
+            linger(Original, Idle);
+        _ ->
+            linger(Original, Idle)
+    after Idle ->
+        %% A handler that ran under the mark since the release may have started
+        %% a process with it.
+        case hand_back(self(), Original) of
+            0 -> ok;
+            _ -> linger(Original, Idle)
+        end
     end.
 
 -spec release(pid(), pid()) -> ok.
@@ -89,7 +118,10 @@ release(Mark, Original) ->
     Targets = lists:usort([target(Pid, Mark) || {_, Pid} <- Held, is_beamtalk_process(Pid)]),
     lists:foreach(fun stop/1, Targets),
     lists:foreach(fun release_global/1, Held),
-    hand_back(Mark, Original, ?HAND_BACK_PASSES).
+    _ = hand_back(Mark, Original),
+    %% A process started on another node (`spawnOn:`) carries the mark too.
+    _ = erpc:multicall(nodes(), ?MODULE, hand_back, [Mark, Original], ?REMOTE_TIMEOUT_MS),
+    ok.
 
 local_names() ->
     [{{local, N}, P} || N <- erlang:registered(), P <- [erlang:whereis(N)], is_pid(P)].
@@ -162,14 +194,20 @@ release_global({{global, Name}, Pid}) ->
 release_global({{local, _}, _}) ->
     ok.
 
-%% Give what the case leaves running the group leader the mark replaced, so that
-%% it can still write once the mark is gone.
-hand_back(_Mark, _Original, 0) ->
-    ok;
-hand_back(Mark, Original, Passes) ->
+-doc """
+Give the processes of this node that carry `Mark` the group leader it replaced,
+so that they can still write once the mark is gone. Answers how many there were.
+""".
+-spec hand_back(pid(), pid()) -> non_neg_integer().
+hand_back(Mark, Original) ->
+    hand_back(Mark, Original, ?HAND_BACK_PASSES, 0).
+
+hand_back(_Mark, _Original, 0, Count) ->
+    Count;
+hand_back(Mark, Original, Passes, Count) ->
     case [P || P <- erlang:processes(), marked(P, Mark)] of
         [] ->
-            ok;
+            Count;
         Left ->
             lists:foreach(
                 fun(P) ->
@@ -182,5 +220,5 @@ hand_back(Mark, Original, Passes) ->
                 end,
                 Left
             ),
-            hand_back(Mark, Original, Passes - 1)
+            hand_back(Mark, Original, Passes - 1, Count + length(Left))
     end.
