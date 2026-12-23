@@ -360,6 +360,9 @@ load_compiled_module_locked(Binary, ClassNames, ModuleName, Source, SourcePath, 
     },
     case beamtalk_repl_loader_support:install_step(Step, #{}) of
         {ok, _Warnings} ->
+            ok = beamtalk_repl_loader_support:track_declared_protocols(
+                ModuleName, Source, SourcePath
+            ),
             {ok, ClassNames, State};
         {error, Reason} ->
             {error, Reason, State}

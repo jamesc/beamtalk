@@ -32,8 +32,9 @@ defmodule BtAttach.FacadeTest do
     def nodes, do: record({:nodes}) && {:ok, []}
     def flush(opts \\ []), do: record({:flush, opts}) && {:ok, %{}}
 
-    def save_method(c, s, src, side, author),
-      do: record({:save, c, s, src, side, author}) && {:ok, c}
+    # The author last, as in every authored op below: the audit tests read it there.
+    def save_method(c, s, src, side, author, base \\ nil),
+      do: record({:save, c, s, src, side, base, author}) && {:ok, c}
 
     def load_source(pid, src), do: record({:load_source, pid, src}) && {:ok, [], []}
 

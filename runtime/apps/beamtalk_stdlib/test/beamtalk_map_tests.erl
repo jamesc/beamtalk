@@ -187,11 +187,11 @@ print_string_sorted_keys_test() ->
 dictionary_class_test() ->
     ok = beamtalk_test_boot:boot_real_stdlib('Dictionary'),
     ?assertMatch(
-        {?BT_CLASS_OBJECT_TAG, 'Dictionary', _},
+        {?BT_CLASS_OBJECT_TAG, 'Dictionary'},
         'bt@stdlib@dictionary':dispatch('class', [], #{a => 1})
     ),
     ?assertMatch(
-        {?BT_CLASS_OBJECT_TAG, 'Dictionary', _}, 'bt@stdlib@dictionary':dispatch('class', [], #{})
+        {?BT_CLASS_OBJECT_TAG, 'Dictionary'}, 'bt@stdlib@dictionary':dispatch('class', [], #{})
     ).
 
 dictionary_keys_test() ->

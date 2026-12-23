@@ -53,11 +53,7 @@ build_child_spec(ClassObj, Mode) when ?IS_CLASS_OBJECT(ClassObj) ->
     %% A bare class, actor or supervisor alike (ADR 0135 §3): its
     %% `supervisionSpec`, then `childSpec`. A bare nested supervisor
     %% is therefore an anonymous child, like any other.
-    %% BT-5274: a child class from another node is this node's class.
-    ChildClassPid = beamtalk_class_object:pid(
-        beamtalk_wire:ensure_local_class_object(ClassObj, 'supervisionSpec')
-    ),
-    BtSpec = beamtalk_object_class:class_send(ChildClassPid, 'supervisionSpec', []),
+    BtSpec = beamtalk_message_dispatch:send(ClassObj, 'supervisionSpec', []),
     spec_to_otp(beamtalk_message_dispatch:send(BtSpec, 'childSpec', []), Mode);
 build_child_spec(ClassObj, Mode) when
     is_tuple(ClassObj), element(1, ClassObj) =:= beamtalk_object
@@ -123,11 +119,8 @@ spec_to_otp(BtSpec, Mode) ->
     %% 0090); read the elements as an ordered list via beamtalk_tagged_map.
     StartBtArray = maps:get(start, BtSpec),
     StartElems = beamtalk_tagged_map:array_to_list(StartBtArray),
-    %% BT-5274: a child class from another node (a `SupervisionSpec` built
-    %% from a peer's class object) is this node's class.
-    ClassObj = beamtalk_wire:ensure_local_class_object(lists:nth(1, StartElems)),
-    ChildModule = beamtalk_class_object:module(ClassObj),
-    ChildClass = beamtalk_class_object:name(ClassObj),
+    {ChildClass, ChildModule} =
+        beamtalk_refactor_support:current_name_and_module(lists:nth(1, StartElems)),
     OtpStart =
         case beamtalk_supervisor:is_supervisor(ChildClass) of
             true ->

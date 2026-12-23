@@ -25,6 +25,8 @@ visible peer (`connected/1`), with this node as the other end of its connection.
 %% Called on the peer.
 -export([
     promotion/0,
+    caches_resume/0,
+    class_on_load/0,
     class_process/0,
     constructor_owner/0,
     child_start/0,
@@ -92,6 +94,12 @@ process_limit_test_() ->
                         {"a reload's check of a full peer is made when it has room", fun() ->
                             full_peer_on_reload(VisibleNode)
                         end}
+                    ] ++
+                    [
+                        {"asking a full peer for " ++ Title, fun() ->
+                            full_peer_answer(VisibleNode, Ask, Kind)
+                        end}
+                     || {Title, Kind, Ask} <- requests()
                     ]
             end}}.
 
@@ -99,6 +107,8 @@ process_limit_test_() ->
 alone() ->
     [
         {"a cache hit answers, and keys are promoted again afterwards", promotion},
+        {"a pause of the caches ends", caches_resume},
+        {"a class that is loaded is refused, and can be loaded later", class_on_load},
         {"a class process that needs a helper answers an error and lives on", class_process},
         {"a constructor whose owner cannot start says that it did not run", constructor_owner},
         {"child_start_failed names the limit in its details", child_start},
@@ -152,6 +162,57 @@ await_promoted(Key, Fetch) ->
         value = Fetch(Key),
         persistent_term:get({beamtalk_class_derived_cache, warm, Key}, undefined) =/= undefined
     end).
+
+%% A class load pauses the caches, and nobody would end the pause later (BT-6956).
+caches_resume() ->
+    Resume = fun(ok) -> outcome(fun(ok) -> beamtalk_class_derived_cache:resume() end, ok) end,
+    {ok, Outcome} = at_limit(0, fun beamtalk_class_derived_cache:pause/0, Resume),
+    ?assertEqual(ok, Outcome()),
+    ?assertNot(beamtalk_class_derived_cache:is_paused()),
+    ?assert(is_integer(beamtalk_class_derived_cache:generation())),
+    ok.
+
+%% There is room for the process that runs the `-on_load`, and not for the one that watches it.
+class_on_load() ->
+    Setup = fun() ->
+        Name = beamtalk_test_unique:atom("Bt6956Limit"),
+        Mod = beamtalk_test_unique:atom("bt6956_limit"),
+        {Mod, Beam} = beamtalk_test_module:compile(
+            io_lib:format(
+                "-module(~p).\n"
+                "-on_load(register_class/0).\n"
+                "-export([register_class/0]).\n"
+                "register_class() ->\n"
+                "    Answer = beamtalk_class_builder:register(#{className => ~p,\n"
+                "        superclassRef => none, moduleName => ~p,\n"
+                "        fieldSpecs => #{}, methodSpecs => #{}}),\n"
+                "    ~p ! {~p, Answer},\n"
+                "    ok.\n",
+                [Mod, Name, Mod, ?MODULE, Name]
+            )
+        ),
+        {Name, Mod, Beam}
+    end,
+    Load = fun({Name, Mod, Beam}) ->
+        {module, Mod} = code:load_binary(Mod, "", Beam),
+        receive
+            {Name, Answer} -> Answer
+        after 1000 -> error(not_registered)
+        end
+    end,
+    true = register(?MODULE, self()),
+    {{Name, Mod, _} = Class, Refused} = at_limit(1, Setup, Load),
+    ?assertMatch(
+        {error, #beamtalk_error{
+            kind = resource_error, class = Name, details = #{reason := system_limit}
+        }},
+        Refused
+    ),
+    ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
+    ?assertNot(beamtalk_class_derived_cache:is_paused()),
+    true = code:delete(Mod),
+    ?assertMatch({ok, _}, Load(Class)),
+    ok.
 
 class_process() ->
     %% A class whose module is not loaded: each request waits for the load in a helper.
@@ -544,12 +605,96 @@ full_peer_on_reload(Peer) ->
     end),
     await_skew(Peer, 0).
 
+%% BT-6969: every request that needs a process on the peer: `{Title, Kind, Ask}`.
+requests() ->
+    Node = fun(Peer) -> #{?BT_CLASS_TAG_KEY => 'Node', name => Peer} end,
+    Ref = fun(Peer) -> {registered, bt6969_no_such_name, Peer} end,
+    Raised = fun(Fun) -> result(beamtalk_result:tryDo(Fun)) end,
+    Supervisor = fun(Pid) -> {beamtalk_supervisor, 'Supervisor', supervisor, Pid} end,
+    [
+        {"its shape manifest", resource_error, fun(Peer, _) ->
+            result(beamtalk_node:shapeManifest(Node(Peer)))
+        end},
+        {"its actors", resource_error, fun(Peer, _) ->
+            result(beamtalk_node:actors(Node(Peer)))
+        end},
+        {"its supervision tree", resource_error, fun(Peer, _) ->
+            beamtalk_process_navigation:on(Node(Peer))
+        end},
+        {"a named actor", resource_error, fun(Peer, _) ->
+            beamtalk_actor_remote:remote_named(Peer, 'Actor', bt6969_no_such_name)
+        end},
+        {"its named actors", resource_error, fun(Peer, _) ->
+            beamtalk_actor_remote:remote_all_registered(Peer)
+        end},
+        {"the actor behind a name", resource_error, fun(Peer, _) ->
+            beamtalk_actor_send:resolve_proxy_or_error(Ref(Peer), increment)
+        end},
+        {"an unregistration", resource_error, fun(Peer, _) ->
+            Raised(fun() ->
+                beamtalk_actor_ffi:unregister(#beamtalk_object{
+                    class = 'Actor', class_mod = beamtalk_actor, pid = Ref(Peer)
+                })
+            end)
+        end},
+        {"the liveness of a pid", resource_error, fun(_, Pid) ->
+            beamtalk_pid:ask_alive(Pid, 'Pid', isAlive)
+        end},
+        {"the liveness of a supervisor", resource_error, fun(_, Pid) ->
+            Raised(fun() -> beamtalk_supervisor:isAlive(Supervisor(Pid)) end)
+        end},
+        {"a supervisor's args", resource_error, fun(_, Pid) ->
+            beamtalk_supervisor:args(Supervisor(Pid))
+        end},
+        %% The kind of any failed spawn.
+        {"a new actor", instantiation_error, fun(Peer, _) ->
+            beamtalk_actor_remote:remote_spawn(Peer, 'Bt6969NoSuchClass', undefined, 'spawnOn:')
+        end}
+    ].
+
+result(#{isOk := false, errReason := #{error := Error}}) -> {error, Error};
+result(#{isOk := true}) -> {ok, answered}.
+
+full_peer_answer(Peer, Ask, Kind) ->
+    Pid = erpc:call(Peer, erlang, whereis, [init]),
+    Error = while_kept_full(Peer, fun() -> refusal(fun() -> Ask(Peer, Pid) end) end),
+    ?assertMatch(#beamtalk_error{kind = Kind, details = #{reason := system_limit}}, Error),
+    _ = Kind =:= resource_error andalso ?assertMatch(#{node := Peer}, Error#beamtalk_error.details),
+    ok.
+
+%% The peer has room for a moment when one of its processes ends, and answers: there is no
+%% such name or class. Ask again then.
+refusal(Ask) ->
+    Answer = Ask(),
+    case Answer of
+        {error, #beamtalk_error{kind = Kind} = Error} ->
+            case lists:member(Kind, [class_not_found, name_not_registered, no_such_process]) of
+                true -> refusal(Ask);
+                false -> Error
+            end;
+        {ok, _} ->
+            refusal(Ask)
+    end.
+
 class_version_1() ->
     cart_version(1).
 
 %% Run `Fun` while `Peer` has no free process slot, until the peer has refused `Checks` of
 %% the processes that `Fun` makes this node start.
 while_full(Peer, Checks, Fun) ->
+    while_kept_full(Peer, fun() ->
+        _ = erlang:trace_pattern({erpc, call, 5}, [{'_', [], [{exception_trace}]}], []),
+        _ = erlang:trace(new_processes, true, [call]),
+        try
+            Fun(),
+            await_refused(Checks, [])
+        after
+            _ = erlang:trace(all, false, [call]),
+            _ = erlang:trace_pattern({erpc, call, 5}, false, [])
+        end
+    end).
+
+while_kept_full(Peer, Fun) ->
     Keeper = erpc:call(Peer, ?MODULE, keep_full, []),
     beamtalk_test_wait:until(fun() ->
         beamtalk_call_failure:no_room(
@@ -559,18 +704,13 @@ while_full(Peer, Checks, Fun) ->
             end
         )
     end),
-    _ = erlang:trace_pattern({erpc, call, 5}, [{'_', [], [{exception_trace}]}], []),
-    _ = erlang:trace(new_processes, true, [call]),
     try
-        Fun(),
-        await_refused(Checks, [])
+        Fun()
     after
-        _ = erlang:trace(all, false, [call]),
-        _ = erlang:trace_pattern({erpc, call, 5}, false, [])
-    end,
-    Ref = monitor(process, Keeper),
-    Keeper ! free,
-    ?awaitMessage({'DOWN', Ref, process, _, _}).
+        Ref = monitor(process, Keeper),
+        Keeper ! free,
+        ?awaitMessage({'DOWN', Ref, process, _, _})
+    end.
 
 await_refused(0, _Seen) ->
     ok;

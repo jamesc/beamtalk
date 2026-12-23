@@ -639,6 +639,89 @@ a_passing_evaluation_leaves_an_empty_mailbox_test() ->
     ?assertMatch(#{outcome := pass}, evaluate_isolated(?P:byte(), Check, 5000)),
     ?assertEqual([], flush_mailbox()).
 
+%% BT-6930: what a case leaves running gets the group leader the case's mark
+%% replaced. The mark still forwards a write sent to it after the release, then
+%% ends.
+released_case_hands_its_processes_back_test() ->
+    with_mark_idle(fun() ->
+        Parent = self(),
+        Check = fun(_) ->
+            Left = spawn(fun wait_for_stop/0),
+            Parent ! {left, Left},
+            true
+        end,
+        #{case_mark := Mark} = Evaluation = evaluate_isolated(?P:byte(), Check, 5000),
+        Left =
+            receive
+                {left, Pid} -> Pid
+            end,
+        ?assertEqual({group_leader, Mark}, process_info(Left, group_leader)),
+        MarkRef = monitor(process, Mark),
+        ok = ?P:after_case(Evaluation, undefined),
+        ?assertEqual({group_leader, group_leader()}, process_info(Left, group_leader)),
+        ?assertEqual(ok, io:put_chars(Mark, <<>>)),
+        receive
+            {'DOWN', MarkRef, process, Mark, Reason} -> ?assertEqual(normal, Reason)
+        end,
+        Left ! stop
+    end).
+
+%% A mark whose owner dies (a test killed at its deadline) releases itself.
+mark_of_a_dead_owner_releases_itself_test() ->
+    with_mark_idle(fun() ->
+        Parent = self(),
+        {Owner, OwnerRef} = spawn_monitor(fun() ->
+            Parent ! {mark, beamtalk_property_cleanup:new_mark()},
+            wait_for_stop()
+        end),
+        Mark =
+            receive
+                {mark, M} -> M
+            end,
+        MarkRef = monitor(process, Mark),
+        exit(Owner, kill),
+        receive
+            {'DOWN', OwnerRef, process, Owner, _} -> ok
+        end,
+        receive
+            {'DOWN', MarkRef, process, Mark, _} -> ok
+        end
+    end).
+
+%% A process the case started on another node carries the mark too.
+released_case_hands_back_processes_on_other_nodes_test_() ->
+    {timeout, 60, fun hands_back_processes_on_other_nodes/0}.
+
+hands_back_processes_on_other_nodes() ->
+    {ok, Peer, Node} = beamtalk_dist_test_helper:start_peer("bt6930"),
+    try
+        Parent = self(),
+        Check = fun(_) ->
+            Parent ! {left, spawn(Node, timer, sleep, [infinity])},
+            true
+        end,
+        Evaluation = evaluate_isolated(?P:byte(), Check, 30000),
+        Left =
+            receive
+                {left, Pid} -> Pid
+            end,
+        ok = ?P:after_case(Evaluation, undefined),
+        Expected = {group_leader, group_leader()},
+        ok = beamtalk_test_wait:until(fun() ->
+            rpc:call(Node, erlang, process_info, [Left, group_leader]) =:= Expected
+        end)
+    after
+        beamtalk_dist_test_helper:stop_peer(Peer)
+    end.
+
+with_mark_idle(Fun) ->
+    beamtalk_test_boot:with_app_env(beamtalk_stdlib, property_mark_idle_ms, 500, Fun).
+
+wait_for_stop() ->
+    receive
+        stop -> ok
+    end.
+
 evaluate_isolated(G, Check, LimitMs) ->
     ?P:evaluate_isolated(G, Check, ?P:fresh_source(1), LimitMs).
 

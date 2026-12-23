@@ -82,7 +82,7 @@ test_resolve_with_class_tuple() ->
     %% Class objects have 'ClassName class' as their tag
     IntegerPid = beamtalk_class_registry:whereis_class('Integer'),
     ?assertNotEqual(undefined, IntegerPid),
-    ClassObj = {?BT_CLASS_OBJECT_TAG, 'Integer', IntegerPid},
+    ClassObj = {?BT_CLASS_OBJECT_TAG, 'Integer'},
     Result = beamtalk_method_resolver:resolve(ClassObj, '+'),
     ?assertMatch(#{'__selector__' := '+'}, Result).
 
@@ -106,7 +106,7 @@ test_resolve_with_metaclass() ->
     NavPid = beamtalk_class_registry:whereis_class('SystemNavigation'),
     ?assertNotEqual(undefined, NavPid),
     MetaObj = beamtalk_class_object:new_meta(
-        beamtalk_object_class_read:class_name_safe(NavPid), NavPid
+        beamtalk_object_class_read:class_name_safe(NavPid)
     ),
     Result = beamtalk_method_resolver:resolve(MetaObj, 'allClasses'),
     ?assertMatch(#{'__selector__' := 'allClasses'}, Result).
@@ -115,7 +115,7 @@ test_resolve_with_metaclass_missing() ->
     NavPid = beamtalk_class_registry:whereis_class('SystemNavigation'),
     ?assertNotEqual(undefined, NavPid),
     MetaObj = beamtalk_class_object:new_meta(
-        beamtalk_object_class_read:class_name_safe(NavPid), NavPid
+        beamtalk_object_class_read:class_name_safe(NavPid)
     ),
     Result = beamtalk_method_resolver:resolve(
         MetaObj, 'classSideSelectorThatDoesNotExistXyzzy'
