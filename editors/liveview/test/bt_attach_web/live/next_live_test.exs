@@ -1013,6 +1013,15 @@ defmodule BtAttachWeb.NextLiveTest do
       refute render(undo) =~ "Objects keep"
     end
 
+    test "a person's own class stays when only the agent's method in it goes", %{conn: conn} do
+      mine = [kind: "new-class", selector: "(class)", side: nil, agent_seqs: [4]]
+      Stub.seed_change_row(row([class: "Ledger"] ++ mine))
+      undo = conn |> open("/next/changes") |> element("button", "Undo the agent's changes")
+
+      assert render(undo) =~ "Objects keep what is in them"
+      refute render(undo) =~ "Ledger"
+    end
+
     test "a cut list offers no undo of the agent's changes", %{conn: conn} do
       Stub.seed_change_row(row(author_kind: "agent", agent_seqs: [4]))
       Stub.set_changes_truncated(true)
