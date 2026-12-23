@@ -120,7 +120,7 @@ spawn() -> beamtalk_actor_start:spawn_instance('Counter', 'bt@app@counter', #{},
 
 - `Counter spawn` with a literal class compiles as today, to a call of that function.
 - An abstract actor's functions call one raising function instead, so the normal path pays for no check. The dynamic route checks for abstract as today.
-- A `native:` actor uses the same entry, which knows about backing modules. Its monitored forms raise from there.
+- A `native:` actor uses the same entry, which knows about backing modules. Its monitored forms raise from there. It never links to the caller, as decided for all started actors (BT-6706, ADR 0167 §3).
 - `new/0,1` of an actor become one call to a runtime function that raises.
 
 ### 4. Erlang callers
@@ -154,12 +154,14 @@ Most of the change is in the runtime, so classes compiled before get the correct
 
 A module from a newer compiler in an older running node is the hard direction. The proposal is to **ship in two releases**:
 
-1. **Release N** has the runtime side: the look-up, `spawn_instance`, the shared check-and-merge, and a `module_abi` check that accepts **6 and 7**. The compiler still emits today's modules, with 6.
-2. **Release N+1** has the compiler side and emits 7.
+1. **Release N** has the runtime side: the look-up, `spawn_instance`, the shared check-and-merge, and a `module_abi` check that accepts **7 and 8**. The compiler still emits modules with 7.
+2. **Release N+1** has the compiler side and emits 8.
 
-Then neighbouring releases load each other's modules in both directions. A runtime older than N refuses a module with 7 with a clear `abi_mismatch`, by the check it has now, and keeps the running class. Without the new number it would accept the module, and `spawn` would fail with `undef`.
+The numbers count from 0.10.0. `module_abi` is 6 on main today; BT-6714 raises it to 7 before 0.10.0, for another reason. **Release N must come after that change**: a range that reached back to 6 would accept modules that the runtime after BT-6714 cannot run.
 
-An exact 7 would make the new runtime refuse every existing module, so the check becomes a range. The compiler, the runtime and the upgrade check of `beamtalk release` take it from one place, with a test that the values agree, as there is for the number today. A `beamtalk release` upgrade restarts the node (ADR 0125 §2), so there runtime and modules change together.
+Then neighbouring releases load each other's modules in both directions. A runtime older than N refuses a module with 8 with a clear `abi_mismatch`, by the check it has now, and keeps the running class. Without the new number it would accept the module, and `spawn` would fail with `undef`.
+
+An exact 8 would make the new runtime refuse every existing module, so the check becomes a range. The compiler, the runtime and the upgrade check of `beamtalk release` take it from one place, with a test that the values agree, as there is for the number today. A `beamtalk release` upgrade restarts the node (ADR 0125 §2), so there runtime and modules change together.
 
 ### Fit with ADR 0167 §4 and stage 3
 
@@ -312,7 +314,7 @@ Simpler, and enough if modules only ever move forward together with the runtime.
 
 ### Negative
 - Two releases instead of one.
-- While modules with 6 are accepted, the runtime functions they call must stay: `class_self_new/3`, `class_self_new_declared/3`, `new_declared/4`, `class_self_spawn*`, `resolve_is_abstract_or_raise/2`, `safe_spawn*`. The deciding *rules* go; the *entry points* do not. A test has to pin that list.
+- While modules with 7 are accepted, the runtime functions they call must stay: `class_self_new/3`, `class_self_new_declared/3`, `new_declared/4`, `class_self_spawn*`, `resolve_is_abstract_or_raise/2`, `safe_spawn*`. The deciding *rules* go; the *entry points* do not. A test has to pin that list.
 - The design relies on `Value new` and `new:` being sealed. Opening them later means alternative C.
 - The name `new/0` still has two bodies, depending on the class. Only Erlang callers can meet the second one.
 - A direct Erlang call still ignores an inherited constructor.
@@ -328,14 +330,14 @@ Sizes are S, M, L as used for issues. Every step passes the full test suites by 
 
 **Step 0 (S): prove the riskiest part first.** On a branch, one `Value` and one actor through the real compiler and runtime: the guard key is given out by the look-up of §2 and taken back on a reload and on an extension. Stop here if `benchmarks/constructors` shows a literal row slower than main.
 
-**Release N, runtime**
+**Release N, runtime** (after BT-6714's change to `module_abi`)
 1. (M) `spawn_instance/4`, the shared check-and-merge, one raising function. The ABI range, in the loader and in `release/upgrade.rs`.
 2. (M) All look-ups of `new` through the one rule. Places that read or probe a module's constructor today and have to change: `beamtalk_class_dispatch`, `beamtalk_class_shadow_flags:static_call_ref/4`, `beamtalk_class_instantiation` (among them `compute_is_constructible`, which knows actors by an exported `spawn/0`), `beamtalk_class_dispatch_caller:module_gone/2`, `beamtalk_value_shape`, `beamtalk_shape_migration`, `beamtalk_test_case`. A line in `just lint-banned-patterns` then keeps direct calls and probes of a module's `new` to one runtime module. This step fixes BT-6859 by itself.
 
 **Release N+1, compiler**
 
 3. (S) Thin spawn functions: `gen_server/spawn.rs`, `native_facade.rs`, `actor_codegen.rs`.
-4. (M) `new/0` always generated, thin `new/1`, the guard for literal `new:`, `MODULE_ABI` 7: `value_type_codegen`, `dispatch_codegen/class_send.rs`, `class_meta.rs`. `Dictionary class new:` comes with step 2, in the standard library.
+4. (M) `new/0` always generated, thin `new/1`, the guard for literal `new:`, `MODULE_ABI` 8: `value_type_codegen`, `dispatch_codegen/class_send.rs`, `class_meta.rs`. `Dictionary class new:` comes with step 2, in the standard library.
 5. (S) Delete the rules that nothing reads any more: `inherits_user_class_new`, `chain_has_user_new1`, `has_class_new_in_chain`, the `instantiate` kind of `beamtalk_class_constructor`. `defines_user_class_new0` and the compiler's chain query stay for the `Object` error.
 
 Conditions for steps 2 and 4:
@@ -347,7 +349,7 @@ Conditions for steps 2 and 4:
 
 No source has to change. Erlang code can stay as it is; `beamtalk_native_api:send/3` is still the better call, because it sees inherited constructors.
 
-A `native:` actor started with a literal class is no longer linked to the caller, if question 5 is accepted.
+A `native:` actor started with a literal class is no longer linked to the caller, as BT-6706 decided for every started actor.
 
 ## Open Questions for the Owner
 
@@ -355,10 +357,9 @@ A `native:` actor started with a literal class is no longer linked to the caller
 2. **Without a separately named allocator, although BT-7018 proposes one?** Recommended: yes, leave it out, as long as `Value new` and `new:` stay sealed. It fixes nothing more, and new call sites would be slow on classes compiled before. If you expect to open `Value new`, choose C now.
 3. **Two releases, with `module_abi` as a range?** Recommended: yes. It is the only way found here in which a running node can also load modules from the next compiler. One release is simpler, but then such a module is refused.
 4. **May `spawn` with a literal class cost one reduction more (119 instead of 118)?** Recommended: yes. No time difference could be measured. If not, the call site calls the runtime function directly, at 118, and the thin function stays for Erlang.
-5. **Should `spawn` of a `native:` actor link to the caller?** Today a literal class links and a class in a variable does not. Recommended: never link, as for other actors. A supervisor is the way to tie an actor's life to something else.
-6. **Before or after stage 3 of ADR 0167 (BT-6716)?** Recommended: independent, but better before. It removes the rules for `new` that stage 3 would otherwise have to handle.
+5. **Before or after stage 3 of ADR 0167 (BT-6716)?** Recommended: independent, but better before. It removes the rules for `new` that stage 3 would otherwise have to handle.
 
 ## References
-- Related issues: BT-7018; BT-4029, BT-4479, BT-4588, BT-4738, BT-7015, BT-6859; BT-5986, BT-6058; BT-6714, BT-6716
+- Related issues: BT-7018; BT-4029, BT-4479, BT-4588, BT-4738, BT-7015, BT-6859; BT-5986, BT-6058; BT-6706, BT-6714, BT-6716
 - Related ADRs: ADR 0013, ADR 0125, ADR 0129 §6, ADR 0153, ADR 0166 §6a, ADR 0167 §4
 - Measurements and prototype: `benchmarks/constructors/`
