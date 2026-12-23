@@ -98,7 +98,7 @@ revert_in_edit(Seqs) ->
         [] when Set =:= [] ->
             {error, ?REVERT:revert_state_error(<<"revertAll: nothing to undo">>)};
         [] ->
-            {Undone, Left} = undo_units(units(Set), {[], []}),
+            {Undone, Left} = undo_units(units(Set)),
             {ok, #{reverted => length(Undone), left => left(Left)}};
         Saved ->
             {error, saved_error(Saved)}
@@ -152,16 +152,42 @@ split_at(Renames, Edits) ->
     end,
     maps:values(maps:groups_from_list(Piece, Edits)).
 
--spec undo_units([[entry()]], outcome()) -> outcome().
-undo_units(Units, Outcome) ->
-    lists:foldl(
-        fun(Unit, {Undone, Left}) ->
-            {MoreUndone, MoreLeft} = undo_unit(Unit),
-            {MoreUndone ++ Undone, MoreLeft ++ Left}
+-spec undo_units([[entry()]]) -> outcome().
+undo_units(Units) ->
+    Step = fun(Unit, {Undone, Left}) ->
+        case undo_unit(Unit) of
+            {[], UnitLeft} -> {refused, UnitLeft};
+            {UnitUndone, UnitLeft} -> {done, {UnitUndone ++ Undone, UnitLeft ++ Left}}
+        end
+    end,
+    {{Undone, Left}, Refused} = in_rounds(Step, Units, {[], []}),
+    {Undone, Refused ++ Left}.
+
+%% Take `Step` with each of `Items`, and again with those it refused, for as long as a
+%% round gets one done: what is undone can make room for what was refused before it, such
+%% as a superclass once its subclass has the old one back. Answers what is left of it.
+-spec in_rounds(
+    fun(([entry()], State) -> {done, State} | {refused, [{entry(), binary()}]}),
+    [[entry()]],
+    State
+) -> {State, [{entry(), binary()}]}.
+in_rounds(Step, Items, State) ->
+    {NewState, Refused} = lists:foldl(
+        fun(Item, {Acc, AccRefused}) ->
+            case Step(Item, Acc) of
+                {done, Next} -> {Next, AccRefused};
+                {refused, Left} -> {Acc, [{Item, Left} | AccRefused]}
+            end
         end,
-        Outcome,
-        Units
-    ).
+        {State, []},
+        Items
+    ),
+    case length(Refused) of
+        N when N =:= 0; N =:= length(Items) ->
+            {NewState, lists:append([Left || {_Item, Left} <- Refused])};
+        _ ->
+            in_rounds(Step, lists:reverse([Item || {Item, _Left} <- Refused]), NewState)
+    end.
 
 %% A unit that cannot be undone leaves the others to go on.
 -spec undo_unit([entry()]) -> outcome().
@@ -180,11 +206,13 @@ undo_unit([First | _] = Unit) ->
 -spec undo_rename(entry()) -> outcome().
 undo_rename(Rename) ->
     ClassNameBin = ?LOG:entry_class(Rename),
-    case later_than(Rename, ClassNameBin, [Rename]) of
-        [] ->
+    case {later_than(Rename, ClassNameBin, [Rename]), ?REVERT:check_name_not_taken(Rename, [])} of
+        {[], ok} ->
             _ = ?REVERT:revert_rename_entry(ClassNameBin, Rename),
             {[Rename], []};
-        [_ | _] ->
+        {[], {error, Error}} ->
+            leave([Rename], message(Error));
+        {[_ | _], _} ->
             leave([Rename], <<"the class was edited after it">>)
     end.
 
@@ -219,11 +247,14 @@ undo_whole('class-def', ClassNameBin, Before, Covered) ->
         {error, Error} -> leave(Before ++ Covered, message(Error))
     end;
 undo_whole('new-class', ClassNameBin, [], [New | _] = Covered) ->
-    case [E || E <- pending(ClassNameBin), ?LOG:entry_seq(E) < ?LOG:entry_seq(New)] of
-        [] ->
+    Earlier = [E || E <- pending(ClassNameBin), ?LOG:entry_seq(E) < ?LOG:entry_seq(New)],
+    case {Earlier, ?REVERT:check_name_not_taken(New, Covered)} of
+        {[], ok} ->
             _ = ?REVERT:remove_reverted_class(ClassNameBin),
             {Covered, []};
-        [_ | _] ->
+        {[], {error, Error}} ->
+            leave(Covered, message(Error));
+        {[_ | _], _} ->
             leave(Covered, <<"the class has unsaved changes from before it was created">>)
     end;
 undo_whole('remove-class', ClassNameBin, Before, [Removal]) ->
@@ -247,7 +278,16 @@ replacements([First | Later]) ->
 %% `Covered`, which `Source` undoes already.
 -spec undo_parts(binary(), [entry()], binary(), home(), [entry()]) -> outcome().
 undo_parts(ClassNameBin, Edits, Source, Home, Covered) ->
-    {Target, UndoneEdits, Left} = take_back(ClassNameBin, Edits, Source, Covered),
+    CompileHome =
+        case removal(Covered) of
+            none -> Home;
+            {ok, Removed} -> {undefined, removed_file(Removed, Home)}
+        end,
+    Compiles = fun(Text) ->
+        beamtalk_repl_loader_methods:check_class_source(ClassNameBin, Text, CompileHome)
+    end,
+    {Target, UndoneEdits, Left} =
+        take_back_compiling(ClassNameBin, Edits, Source, Covered, Compiles),
     case UndoneEdits ++ Covered of
         [] ->
             {[], Left};
@@ -277,14 +317,45 @@ undo_parts(ClassNameBin, Edits, Source, Home, Covered) ->
             end
     end.
 
+%% `take_back/4' with a result that compiles, going by `Compiles'. A step on the way to it
+%% need not: two methods that use a field the set added go back together with it. When
+%% the whole does not compile, the parts go back one by one, as many as can.
+-spec take_back_compiling(
+    binary(), [entry()], binary(), [entry()], fun((binary()) -> ok | {error, term()})
+) -> {binary(), [entry()], [{entry(), binary()}]}.
+take_back_compiling(ClassNameBin, Edits, Source, Covered, Compiles) ->
+    {Target, Undone, _Left} = All = take_back(ClassNameBin, Edits, Source, Covered),
+    case Undone =:= [] orelse Compiles(Target) of
+        {error, _} ->
+            Step = fun(Part, {Text, PartsUndone}) ->
+                case take_back(ClassNameBin, Part, Text, Covered) of
+                    {_, [], PartLeft} ->
+                        {refused, PartLeft};
+                    {Next, Part1, []} ->
+                        case Compiles(Next) of
+                            ok ->
+                                {done, {Next, Part1 ++ PartsUndone}};
+                            {error, Reason} ->
+                                Error = ?REVERT:ensure_revert_error(
+                                    Reason, ClassNameBin, undefined
+                                ),
+                                {_, PartLeft} = leave(Part, message(Error)),
+                                {refused, PartLeft}
+                        end
+                end
+            end,
+            {{Text, PartsUndone}, Left} =
+                in_rounds(Step, maps:values(per_part(Edits)), {Source, []}),
+            {Text, PartsUndone, Left};
+        _ ->
+            All
+    end.
+
 %% `Source` without the edits `Edits` of single parts, those taken back, and those that
 %% could not be, with the reason. The class's definition is one part, without a selector.
 -spec take_back(binary(), [entry()], binary(), [entry()]) ->
     {binary(), [entry()], [{entry(), binary()}]}.
 take_back(ClassNameBin, Edits, Source, Covered) ->
-    PerPart = maps:groups_from_list(
-        fun(E) -> {?LOG:entry_selector(E), ?LOG:entry_side(E)} end, Edits
-    ),
     maps:fold(
         fun(_Part, Group, {Acc, AccUndone, AccLeft}) ->
             Es = by_seq(Group),
@@ -294,8 +365,12 @@ take_back(ClassNameBin, Edits, Source, Covered) ->
             end
         end,
         {Source, [], []},
-        PerPart
+        per_part(Edits)
     ).
+
+-spec per_part([entry()]) -> #{{binary() | undefined, atom()} => [entry()]}.
+per_part(Edits) ->
+    maps:groups_from_list(fun(E) -> {?LOG:entry_selector(E), ?LOG:entry_side(E)} end, Edits).
 
 %% The entry that removed the class, if the set's last change of the whole class did.
 -spec removal([entry()]) -> {ok, entry()} | none.
@@ -393,10 +468,16 @@ undo_part(ClassNameBin, [First | _] = Edits, Source, Covered) ->
         not is_part_edit(E) orelse is_edit_of(E, Selector, Side)
     ],
     Result =
-        case {Later, is_definition_edit(First)} of
-            {[_ | _], _} -> {left, <<"it was edited after that">>};
-            {[], true} -> undo_definition(ClassNameBin, Edits, Source);
-            {[], false} -> undo_method(ClassNameBin, First, Source)
+        case {Later, ?REVERT:check_name_not_taken(First, Edits ++ Covered)} of
+            {[_ | _], _} ->
+                {left, <<"it was edited after that">>};
+            {[], {error, _} = Taken} ->
+                Taken;
+            {[], ok} ->
+                case is_definition_edit(First) of
+                    true -> undo_definition(ClassNameBin, Edits, Source);
+                    false -> undo_method(ClassNameBin, First, Source)
+                end
         end,
     case Result of
         {error, Reason} ->
@@ -414,7 +495,14 @@ undo_method(ClassNameBin, First, Source) ->
         absent ->
             beamtalk_repl_loader_methods:without_method(ClassNameBin, Source, Selector, Side);
         {ok, Body} ->
-            beamtalk_repl_loader_methods:with_method(ClassNameBin, Source, Selector, Side, Body);
+            case
+                beamtalk_repl_loader_methods:with_method(
+                    ClassNameBin, Source, Selector, Side, Body
+                )
+            of
+                {ok, _} = Ok -> Ok;
+                {error, _Reason, Message} -> {error, {compile_error, Message}}
+            end;
         unknown ->
             {left, ?UNKNOWN}
     end.

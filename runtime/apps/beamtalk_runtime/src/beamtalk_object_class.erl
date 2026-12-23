@@ -246,24 +246,24 @@ new(ClassPid, Args) ->
     beamtalk_class_dispatch_caller:construct(ClassPid, instantiate, Selector, Args, default).
 
 -doc "Get the class's own instance-method selectors, from its row (BT-6240).".
--spec methods(pid()) -> [selector()].
-methods(ClassPid) ->
-    beamtalk_object_class_read:instance_methods_safe(ClassPid).
+-spec methods(beamtalk_object_class_read:class_ref()) -> [selector()].
+methods(Class) ->
+    beamtalk_object_class_read:instance_methods_safe(Class).
 
 -doc "Get local class-side method selectors (not inherited), from the class row.".
--spec local_class_methods(pid()) -> [selector()].
-local_class_methods(ClassPid) ->
-    beamtalk_object_class_read:local_class_method_selectors_safe(ClassPid).
+-spec local_class_methods(beamtalk_object_class_read:class_ref()) -> [selector()].
+local_class_methods(Class) ->
+    beamtalk_object_class_read:local_class_method_selectors_safe(Class).
 
 -doc "Get local instance-side method selectors (not inherited), from the class row.".
--spec local_instance_methods(pid()) -> [selector()].
-local_instance_methods(ClassPid) ->
-    beamtalk_object_class_read:instance_methods_safe(ClassPid).
+-spec local_instance_methods(beamtalk_object_class_read:class_ref()) -> [selector()].
+local_instance_methods(Class) ->
+    beamtalk_object_class_read:instance_methods_safe(Class).
 
 -doc "Get the superclass name, from the class row.".
--spec superclass(pid()) -> class_name() | none.
-superclass(ClassPid) ->
-    beamtalk_object_class_read:superclass_safe(ClassPid).
+-spec superclass(beamtalk_object_class_read:class_ref()) -> class_name() | none.
+superclass(Class) ->
+    beamtalk_object_class_read:superclass_safe(Class).
 
 -doc """
 Get the class name.
@@ -278,15 +278,18 @@ class_name(ClassPid) ->
 -doc """
 Get the module name, from the class row (`undefined` for a class with none).
 
-Exits `noproc` for a class with no row (a removed class), the contract
-`module_name_safe/1`'s doc describes.
+A name with no row (a removed or renamed class) raises `class_not_found`; a pid with no row
+exits `noproc`, the contract `module_name_safe/1`'s doc describes.
 """.
--spec module_name(pid()) -> atom().
-module_name(ClassPid) ->
-    beamtalk_object_class_read:module_safe(ClassPid).
+-spec module_name(beamtalk_object_class_read:class_ref()) -> atom().
+module_name(Class) ->
+    beamtalk_object_class_read:module_safe(Class).
 
 -doc """
 Get the module name, preferring a deadlock-safe metadata lookup.
+
+Given a class name, it reads the row and raises `class_not_found` when there is none. The rest
+of this doc is about a pid.
 
 A class process serves no `module_name` call (BT-6240); the module is a fact of
 the class row. Before that, a `gen_server:call(ClassPid, module_name)` only
@@ -316,9 +319,9 @@ deliberate stop (`gen_server:stop`, supervisor shutdown) still runs
 `terminate/2`'s removal teardown first, which clears both ETS rows, so this
 function then exits `noproc`, the contract a removed class has always had.
 """.
--spec module_name_safe(pid()) -> atom().
-module_name_safe(ClassPid) ->
-    module_name(ClassPid).
+-spec module_name_safe(beamtalk_object_class_read:class_ref()) -> atom().
+module_name_safe(Class) ->
+    module_name(Class).
 
 -doc """
 Send a message to a class object synchronously (ADR 0013 Phase 1).
@@ -423,9 +426,9 @@ method(ClassRef, Selector) ->
 -doc """
 Check if a class is internal (ADR 0071). Message-free; see `class_flag/2`.
 """.
--spec is_internal(pid()) -> boolean().
-is_internal(ClassPid) ->
-    class_flag(ClassPid, is_internal).
+-spec is_internal(beamtalk_object_class_read:class_ref()) -> boolean().
+is_internal(Class) ->
+    class_flag(Class, is_internal).
 
 -doc """
 Check if a class has a method (does not walk hierarchy).
@@ -434,9 +437,9 @@ then falls back to the module's has_method/1. The fallback is needed for
 abstract/value-type classes (e.g., Behaviour) where @primitive methods appear
 in the compiled module but may not be tracked in the gen_server instance_methods.
 """.
--spec has_method(pid(), selector()) -> boolean().
-has_method(ClassPid, Selector) ->
-    probe_local_method(ClassPid, Selector, false, fun(_ModuleName) -> has_method end).
+-spec has_method(beamtalk_object_class_read:class_ref(), selector()) -> boolean().
+has_method(Class, Selector) ->
+    probe_local_method(Class, Selector, false, fun(_ModuleName) -> has_method end).
 
 -doc """
 Check if a class has a method **locally** — like `has_method/2`, but never
@@ -463,9 +466,9 @@ runtime class) — correctness is unaffected (a class's `has_method/1` is
 always a superset of what it should answer locally), only the O(depth²)
 compounding for such a class isn't avoided.
 """.
--spec has_method_local(pid(), selector()) -> boolean().
-has_method_local(ClassPid, Selector) ->
-    probe_local_method(ClassPid, Selector, true, fun(ModuleName) ->
+-spec has_method_local(beamtalk_object_class_read:class_ref(), selector()) -> boolean().
+has_method_local(Class, Selector) ->
+    probe_local_method(Class, Selector, true, fun(ModuleName) ->
         case erlang:function_exported(ModuleName, has_method_local, 1) of
             true -> has_method_local;
             false -> has_method
@@ -482,21 +485,20 @@ has_method_local(ClassPid, Selector) ->
 %% module — only `has_method_local/2` needs it loaded up front, since it must
 %% see whether the newer `has_method_local/1` export exists before deciding
 %% which function to probe.
--spec probe_local_method(pid(), selector(), boolean(), fun((atom()) -> atom())) ->
-    boolean().
-probe_local_method(ClassPid, Selector, EnsureLoaded, ResolveFun) ->
-    case local_method_defined(ClassPid, Selector) of
+-spec probe_local_method(
+    beamtalk_object_class_read:class_ref(), selector(), boolean(), fun((atom()) -> atom())
+) -> boolean().
+probe_local_method(Class, Selector, EnsureLoaded, ResolveFun) ->
+    case local_method_defined(Class, Selector) of
         false ->
-            case module_name_safe(ClassPid) of
+            case module_name_safe(Class) of
                 undefined ->
                     false;
                 ModuleName ->
                     case EnsureLoaded of
                         true ->
                             _ = beamtalk_primitive:ensure_class_module_loaded(
-                                fun() ->
-                                    beamtalk_object_class_read:class_name_or_undefined(ClassPid)
-                                end,
+                                fun() -> name_or_undefined(Class) end,
                                 ModuleName
                             );
                         false ->
@@ -524,15 +526,19 @@ probe_local_method(ClassPid, Selector, EnsureLoaded, ResolveFun) ->
             true
     end.
 
+-spec name_or_undefined(beamtalk_object_class_read:class_ref()) -> class_name() | undefined.
+name_or_undefined(ClassName) when is_atom(ClassName) -> ClassName;
+name_or_undefined(ClassPid) -> beamtalk_object_class_read:class_name_or_undefined(ClassPid).
+
 %% Does the class's own instance-method table (compiled or hot-patched) hold
 %% `Selector`? Answered from the published selector list (BT-3826): the old
 %% `gen_server:call(ClassPid, {method, Selector})` made every dispatch-chain
 %% probe a blocking call into the probed class, which a class handler running
 %% `Foo canUnderstand:` / protocol conformance must not do. The class process no
 %% longer serves that call (BT-6240); a pid with no row exits `noproc`.
--spec local_method_defined(pid(), selector()) -> boolean().
-local_method_defined(ClassPid, Selector) ->
-    lists:member(Selector, beamtalk_object_class_read:instance_methods_safe(ClassPid)).
+-spec local_method_defined(beamtalk_object_class_read:class_ref(), selector()) -> boolean().
+local_method_defined(Class, Selector) ->
+    lists:member(Selector, beamtalk_object_class_read:instance_methods_safe(Class)).
 
 -doc """
 Remove a class-side runtime fun (a ClassBuilder `classMethods:` fun, BT-4438).
@@ -552,36 +558,36 @@ remove_class_method(ClassPid, Selector) ->
     end.
 
 -doc "Get instance variable names, from the class row.".
--spec instance_variables(pid()) -> [atom()].
-instance_variables(ClassPid) ->
-    beamtalk_object_class_read:instance_variables_safe(ClassPid).
+-spec instance_variables(beamtalk_object_class_read:class_ref()) -> [atom()].
+instance_variables(Class) ->
+    beamtalk_object_class_read:instance_variables_safe(Class).
 
 -doc "Check if a class is sealed (cannot be subclassed). Message-free; see `class_flag/2`.".
--spec is_sealed(pid()) -> boolean().
-is_sealed(ClassPid) ->
-    class_flag(ClassPid, is_sealed).
+-spec is_sealed(beamtalk_object_class_read:class_ref()) -> boolean().
+is_sealed(Class) ->
+    class_flag(Class, is_sealed).
 
 -doc """
 Return the class's declared shape version (ADR 0123 §1) — the compiled
 `shapeVersion: N` header clause or the `ClassBuilder shapeVersion:` builder
-keyword, default `1`. Backs `Behaviour >> shapeVersion`
-(`beamtalk_behaviour_intrinsics:classShapeVersion/1`), which runs in the caller
-and passes the pid of the class its object's name holds now. Message-free; see `class_flag/2`.
+keyword, default `1`. `Behaviour >> shapeVersion`
+(`beamtalk_behaviour_intrinsics:classShapeVersion/1`) reads the same flag through a class
+object. Message-free; see `class_flag/2`.
 """.
--spec shape_version(pid()) -> pos_integer().
-shape_version(ClassPid) ->
-    class_flag(ClassPid, shape_version).
+-spec shape_version(beamtalk_object_class_read:class_ref()) -> pos_integer().
+shape_version(Class) ->
+    class_flag(Class, shape_version).
 
 -doc "Check if a class is typed (all fields and methods require type annotations). Message-free; see `class_flag/2`.".
--spec is_typed(pid()) -> boolean().
-is_typed(ClassPid) ->
-    class_flag(ClassPid, is_typed).
+-spec is_typed(beamtalk_object_class_read:class_ref()) -> boolean().
+is_typed(Class) ->
+    class_flag(Class, is_typed).
 
 -doc "Check if a class is abstract (cannot be instantiated). Message-free; see `class_flag/2`.".
--spec is_abstract(pid()) -> boolean().
-is_abstract(ClassPid) ->
+-spec is_abstract(beamtalk_object_class_read:class_ref()) -> boolean().
+is_abstract(Class) ->
     beamtalk_object_class_read:read_published(
-        ClassPid, fun beamtalk_class_metadata:lookup_is_abstract/1, is_abstract
+        Class, fun beamtalk_class_metadata:lookup_is_abstract/1, is_abstract
     ).
 
 -doc """
@@ -592,11 +598,11 @@ Answered on demand, nothing cached (BT-6237): the explicit
 `ClassBuilder isConstructible:` value in the class row, else what the module
 says (`beamtalk_class_instantiation:is_constructible/2`).
 """.
--spec is_constructible(pid()) -> boolean().
-is_constructible(ClassPid) ->
-    not is_abstract(ClassPid) andalso
+-spec is_constructible(beamtalk_object_class_read:class_ref()) -> boolean().
+is_constructible(Class) ->
+    not is_abstract(Class) andalso
         beamtalk_class_instantiation:is_constructible(
-            beamtalk_object_class_read:class_name_safe(ClassPid), module_name_safe(ClassPid)
+            beamtalk_object_class_read:class_name_safe(Class), module_name_safe(Class)
         ).
 
 -doc """
@@ -606,10 +612,12 @@ The row is the only store for the flag (BT-6240): a pid with no row exits `nopro
 (`beamtalk_object_class_read:read_published/3`). A class process never makes a
 blocking call into another class process while handling a call (BT-3820/BT-3832).
 """.
--spec class_flag(pid(), is_sealed | is_typed | is_internal | shape_version) -> term().
-class_flag(ClassPid, Flag) ->
+-spec class_flag(
+    beamtalk_object_class_read:class_ref(), is_sealed | is_typed | is_internal | shape_version
+) -> term().
+class_flag(Class, Flag) ->
     beamtalk_object_class_read:read_published(
-        ClassPid, fun(ClassName) -> beamtalk_class_metadata:lookup_flag(ClassName, Flag) end, Flag
+        Class, fun(ClassName) -> beamtalk_class_metadata:lookup_flag(ClassName, Flag) end, Flag
     ).
 
 %%====================================================================

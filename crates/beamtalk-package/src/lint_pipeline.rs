@@ -147,6 +147,9 @@ pub fn lint_erl_file(path: &Utf8Path) -> std::io::Result<Vec<ErlangLintDiagnosti
 /// by whichever resolver the surface uses (see the module docs).
 #[derive(Debug, Default)]
 pub struct DependencyMetadata {
+    /// Whether some dependency's classes could not be read, so the package is
+    /// not analysed as [`KnowledgeScope::ProjectComplete`].
+    pub missing_dependencies: bool,
     /// Every class the dependencies define, trait provisions flattened.
     pub class_infos: Vec<ClassInfo>,
     /// Every protocol they declare, stamped with its package.
@@ -480,6 +483,12 @@ pub fn analyse_package(
         trait_users,
         targets,
     } = sources;
+    // A name declared by a dependency nobody read is not an unknown name.
+    let knowledge_scope = if dependencies.missing_dependencies {
+        KnowledgeScope::ModuleOnly
+    } else {
+        scope.knowledge_scope
+    };
     let current_package = scope.package_name.as_deref();
 
     // The package's own carried protocols first, then the dependencies' —
@@ -564,7 +573,7 @@ pub fn analyse_package(
             target.parse_diagnostics,
             ProjectDiagnosticContext {
                 options: beamtalk_core::CompilerOptions {
-                    knowledge_scope: scope.knowledge_scope,
+                    knowledge_scope,
                     current_package: current_package.map(str::to_string),
                     known_packages: scope.known_packages.clone(),
                     stdlib_mode: package::is_under_stdlib_src_dir(target.path.as_std_path()),
@@ -854,6 +863,40 @@ mod tests {
             KnowledgeScope::ProjectComplete
         );
         assert_eq!(sources.targets.len(), 1);
+    }
+
+    /// The unresolved-class messages of a one-class package that names `Gone`.
+    fn unknown_in_one_class_package(missing_dependencies: bool) -> Vec<String> {
+        let (_temp, root) = package_with(&[("a.bt", "Object subclass: A\n  go => Gone new\n")]);
+        let target = root.join("src").join("a.bt");
+        let sources = parse_package_sources(&root, &[target], |f, _, e| panic!("{f}: {e}"));
+        let dependencies = DependencyMetadata {
+            missing_dependencies,
+            ..DependencyMetadata::default()
+        };
+        let mut found = Vec::new();
+        analyse_package(sources, dependencies, None, |file| {
+            found.extend(
+                file.diagnostics
+                    .iter()
+                    .filter(|d| d.message.contains("Unresolved class"))
+                    .map(|d| d.message.to_string()),
+            );
+        });
+        found
+    }
+
+    #[test]
+    fn one_class_package_reports_an_unknown_class() {
+        let found = unknown_in_one_class_package(false);
+        assert_eq!(found.len(), 1, "{found:?}");
+    }
+
+    /// The name may be a class of the dependency that is not there to read.
+    #[test]
+    fn a_missing_dependency_reports_no_unknown_class() {
+        let found = unknown_in_one_class_package(true);
+        assert!(found.is_empty(), "{found:?}");
     }
 
     /// An unreadable package file leaves Pass 1 without some of the

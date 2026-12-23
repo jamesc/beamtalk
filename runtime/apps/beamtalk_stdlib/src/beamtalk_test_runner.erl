@@ -769,34 +769,16 @@ discover_methods_via_registry(ClassName) ->
 -doc """
 Check whether a class's source file matches the given path.
 
-Looks up the class in the registry, reads its module's beamtalk_source
+Takes the module from the class's row, reads its beamtalk_source
 attribute, and checks if the stored path ends with FilePath.
 Returns false if the class is not registered or has no source attribute.
-
-Caveat: this is reachable from inside an ADR 0109 foreign-process block
-(directly, or via the unrestricted `Erlang <module>` FFI gateway), so it
-resolves the module via `beamtalk_object_class:module_name_safe/1` rather
-than an unsafe `gen_server:call`-based precheck. That means the
-`noproc`/`timeout` catches below cannot detect a class process killed via an
-untrappable `kill` signal before `terminate/2` ran — see
-`module_name_safe/1`'s doc for the full explanation.
 """.
 -spec class_source_matches(atom(), binary()) -> boolean().
 class_source_matches(ClassName, FilePath) ->
-    case beamtalk_class_registry:whereis_class(ClassName) of
-        undefined ->
-            false;
-        ClassPid ->
-            try
-                ModuleName = beamtalk_object_class:module_name_safe(ClassPid),
-                case beamtalk_reflection:source_file_from_module(ModuleName) of
-                    nil -> false;
-                    StoredPath -> path_suffix_match(StoredPath, FilePath)
-                end
-            catch
-                exit:{noproc, _} -> false;
-                exit:{timeout, _} -> false
-            end
+    ModuleName = beamtalk_object_class_read:named_module(ClassName),
+    case beamtalk_reflection:source_file_from_module(ModuleName) of
+        nil -> false;
+        StoredPath -> path_suffix_match(StoredPath, FilePath)
     end.
 
 -doc """
@@ -955,7 +937,7 @@ partition_classes(Classes) ->
 -doc """
 Check whether a class declares `serial => true`.
 
-Sends the `serial` class method message to the class process.
+Sends `serial` to the class.
 Returns `false` if the class is not registered or doesn't respond.
 """.
 -spec is_serial(atom()) -> boolean().
@@ -963,9 +945,9 @@ is_serial(ClassName) ->
     case beamtalk_class_registry:whereis_class(ClassName) of
         undefined ->
             false;
-        ClassPid ->
+        _Registered ->
             try
-                beamtalk_object_class:class_send(ClassPid, serial, []) =:= true
+                beamtalk_object_class:class_send(ClassName, serial, []) =:= true
             catch
                 _:_ -> false
             end

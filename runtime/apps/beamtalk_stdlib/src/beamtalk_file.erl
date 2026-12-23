@@ -1126,11 +1126,11 @@ So this always returns a pid. `beamtalk_file_handle_registry:owner()` keeps
 
 Tier 2 reaches back one gen_server hop at most. A `File open:mode:`, static or
 dynamic, runs in whatever process issued it and reads *that* process's
-mirrored caller. Say an actor with no session sends to `Logger`, which opens a
-file: if `Logger` has class variables, the actor's send reaches it through its
-class gen_server, the File call runs there with the actor mirrored in, and the
-actor owns the handle; if `Logger` is stateless, its method runs in the actor
-and `self()` is the actor.
+mirrored caller. Say an actor with no session uses `Logger`, which opens a file:
+if a class method of `Logger` opens it, that method runs in the actor and
+`self()` is the actor; if a constructor of `Logger` opens it and runs in the
+class's constructor owner, the File call runs there with the actor mirrored in,
+and the actor owns the handle as well.
 """.
 -spec resolve_owner() -> pid().
 resolve_owner() ->

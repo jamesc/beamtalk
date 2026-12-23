@@ -159,7 +159,13 @@ defmodule BtAttachWeb.NextLive do
         list_open: false
       )
 
-    {:noreply, socket |> Find.close() |> Structure.close() |> clear_unread() |> read()}
+    {:noreply,
+     socket
+     |> Find.close()
+     |> Structure.close()
+     |> clear_unread()
+     |> read()
+     |> Code.leave_note()}
   end
 
   # Without a session nothing can be read, and what the last place showed must not
@@ -592,9 +598,7 @@ defmodule BtAttachWeb.NextLive do
       {@method.signature}
     </p>
     <p :if={@method.source == nil and @method.error == nil} class="mute">
-      {if @method.derived,
-        do: "The compiler wrote this one, so there is no source to show.",
-        else: "The running system has no source for this one."}
+      {no_source(@method)}
     </p>
     <p :if={@method.native && !@editing} class="mute">
       The work is done in Erlang. The old screen shows that code.
@@ -771,6 +775,12 @@ defmodule BtAttachWeb.NextLive do
 
   defp structure_hint(:rename_method),
     do: "Sends to self and super are changed too, others are not. On disk when you save it."
+
+  defp no_source(%{derived: true}),
+    do: "The compiler wrote this one, so there is no source to show."
+
+  defp no_source(%{version: nil}), do: "Its source could not be read. Try again."
+  defp no_source(_method), do: "The running system has no source for this one."
 
   defp moved_on_text(%{version: nil}),
     do: "Could not read the code that runs now, so it may differ from what you started from."

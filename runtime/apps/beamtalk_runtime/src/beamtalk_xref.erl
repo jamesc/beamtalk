@@ -1320,27 +1320,22 @@ loaded_unindexed_classes() ->
 unindexed_method_bearing(Entries, Indexed) ->
     [
         Name
-     || {Name, Pid} <- Entries,
+     || {Name, _Pid} <- Entries,
         not sets:is_element(Name, Indexed),
-        class_defines_methods(Pid)
+        class_defines_methods(Name)
     ].
 
 -doc """
-Whether the class behind `Pid` defines at least one method (instance- or
+Whether the class `Name` defines at least one method (instance- or
 class-side). Used so empty base/protocol classes are not flagged as unindexed
 (they have nothing to index).
 
-A dead or unresponsive class process counts as "no methods" — a class we cannot
-interrogate has no methods we can count.
+A class that is gone counts as "no methods".
 """.
--spec class_defines_methods(pid()) -> boolean().
-class_defines_methods(Pid) ->
-    try
-        beamtalk_object_class_read:instance_methods_safe(Pid) =/= [] orelse
-            beamtalk_object_class_read:local_class_method_selectors_safe(Pid) =/= []
-    catch
-        _:_ -> false
-    end.
+-spec class_defines_methods(class_name()) -> boolean().
+class_defines_methods(Name) ->
+    beamtalk_object_class_read:named_selectors(instance_selectors, Name) =/= [] orelse
+        beamtalk_object_class_read:named_selectors(class_selectors, Name) =/= [].
 
 -doc """
 The set of class names that currently have at least one row in the methods

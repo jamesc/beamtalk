@@ -923,7 +923,7 @@ test_invoke_method_module_undefined_continues() ->
 
 %% A module-less class holding `sel` as a runtime value fun (`fun(Self)`, ADR
 %% 0038 / 0084): `lookup/5` runs it inline in the caller's process
-%% (`invoke_runtime_fun/6`).
+%% (`invoke_runtime_fun/5`).
 with_runtime_fun_class(ClassName, Fun, Body) ->
     {ok, Pid} = beamtalk_object_class:start_link(ClassName, #{
         module => undefined,

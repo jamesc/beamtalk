@@ -170,8 +170,7 @@ overriding(Subclasses, Side, Selector) ->
 stdlib_class(Class) ->
     case beamtalk_class_metadata:lookup_module(Class) of
         {ok, Module} when is_atom(Module) ->
-            beamtalk_module_name:is_stdlib_module(Module) orelse
-                beamtalk_class_registry:is_bootstrap_stub_module(Module);
+            beamtalk_class_registry:is_builtin_module(Module);
         _ ->
             false
     end.
