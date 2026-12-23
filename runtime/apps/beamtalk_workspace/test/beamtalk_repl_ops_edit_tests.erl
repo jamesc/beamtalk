@@ -67,8 +67,7 @@ edit_ops_test_() ->
         {"collect_changelog_warnings returns the queue and cleans up after a raise",
             fun collect_changelog_warnings_returns_queued_and_cleans_up/0},
         {"revert-entries undoes a set and says what it left alone", fun revert_entries_op/0},
-        {"revert-entries refuses anything but a list of numbers",
-            fun revert_entries_bad_seqs/0},
+        {"revert-entries refuses anything but a list of numbers", fun revert_entries_bad_seqs/0},
         {"revert-method rejects an unrecognised side", fun revert_bad_side/0},
         {"reload-file refuses absolute, escaping and non-.bt paths", fun reload_file_bad_paths/0},
         {"reload-file of a missing file is a structured error", fun reload_file_missing/0},
@@ -666,7 +665,11 @@ revert_entries_op() ->
             <<"author_kind">> => Kind
         })
     end,
-    Save(<<"editOpsSetAdded">>, <<"1">>, <<"agent">>),
+    %% `v` goes back to an unsaved edit: what a class defined from a string had
+    %% before its first one is not recorded.
+    Save(<<"v">>, <<"5">>, <<"human">>),
+    Before = version(Name, <<"instance">>, <<"v">>),
+    Save(<<"v">>, <<"6">>, <<"agent">>),
     Save(<<"editOpsSetKept">>, <<"1">>, <<"agent">>),
     Save(<<"editOpsSetKept">>, <<"2">>, <<"human">>),
     {value, #{<<"entries">> := Entries}} = request(<<"changes">>, #{}),
@@ -688,7 +691,7 @@ revert_entries_op() ->
         }},
         request(<<"revert-entries">>, #{<<"seqs">> => Seqs})
     ),
-    ?assertEqual(<<"none">>, version(Name, <<"instance">>, <<"editOpsSetAdded">>)),
+    ?assertEqual(Before, version(Name, <<"instance">>, <<"v">>)),
     ?assertNotEqual(<<"none">>, version(Name, <<"instance">>, <<"editOpsSetKept">>)).
 
 revert_entries_bad_seqs() ->
