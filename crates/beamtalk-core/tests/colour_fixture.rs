@@ -31,6 +31,7 @@ const SOURCES: &[&str] = &[
     "\"a tuple { {a, b} } and a map { #{#k => 1} }\"",
     "\"nested {\"in {x} side\"} out\"",
     "\"over\n  two {x\n  + 1} lines\"",
+    "\"last {x\n// a {comment}\n} line\"",
     "// a comment with \"a quote\n\"a string with // slashes\"",
     "x := 42. y := -7. z := 3.14. w := 1.5e-3. h := 16rFF. n := -2.5",
     "a-1 b - 1 a -1",

@@ -13,7 +13,9 @@
 //! fixture `tests/fixtures/colour_cases.json`, which `tests/colour_fixture.rs`
 //! generates.
 
-use super::{Span, Token, TokenKind, Trivia, lex_with_eof};
+use super::lexer::lex_with_short_spans;
+use super::{Span, Token, TokenKind, Trivia};
+use std::collections::HashMap;
 
 /// The colour of one [`ColourSpan`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -107,57 +109,54 @@ pub fn colour_spans(source: &str) -> Vec<ColourSpan> {
     let mut end = 0;
     let mut previous: Option<Token> = None;
     // The end of the file is a token too: the last comment belongs to it.
-    for token in lex_with_eof(source) {
+    let (tokens, short_spans) = lex_with_short_spans(source);
+    let whole_of: HashMap<u32, Span> = short_spans
+        .iter()
+        .map(|short| (short.span.start(), short.whole))
+        .collect();
+    for token in tokens {
         let span = token.span();
-        // A string's error token can point inside a literal already passed.
-        if span.start() >= end {
-            colour_gap(source, end, previous.as_ref(), &token, &mut spans);
-            if let Some(class) = class_of(&token, previous.as_ref()) {
-                push(&mut spans, span.start(), span.end(), class);
-            }
+        let whole = match token.kind() {
+            TokenKind::Error(_) => whole_of.get(&span.start()).copied().unwrap_or(span),
+            _ => span,
+        };
+        let trailing = previous.as_ref().map_or(&[][..], Token::trailing_trivia);
+        let leading = token.leading_trivia();
+        let leading_at = whole.start().saturating_sub(trivia_len(leading));
+        colour_comments(trailing, end, &mut spans);
+        colour_uncovered(source, end + trivia_len(trailing), leading_at, &mut spans);
+        colour_comments(leading, leading_at, &mut spans);
+        if let Some(class) = class_of(&token, previous.as_ref()) {
+            push(&mut spans, span.start(), span.end(), class);
         }
-        end = end.max(span.end());
+        end = whole.end();
         previous = Some(token);
     }
     spans
 }
 
-/// Between two tokens are the trivia they carry, and what no token covers: a
-/// brace of an interpolation, or the rest of what the lexer gave up on (a string
-/// with an unknown escape), which has no colour.
-fn colour_gap(
-    source: &str,
-    start: u32,
-    previous: Option<&Token>,
-    next: &Token,
-    spans: &mut Vec<ColourSpan>,
-) {
-    let trailing = previous.map_or(&[][..], Token::trailing_trivia);
-    let leading = next.leading_trivia();
-    let leading_at = next.span().start().saturating_sub(trivia_len(leading));
-    let closes_interpolation = matches!(
-        next.kind(),
-        TokenKind::StringSegment(_) | TokenKind::StringEnd(_)
-    );
-    // What follows the last token of an interpolation is before its `}`. What
-    // follows a string the lexer gave up on is after the rest of that string.
-    let (trailing_at, uncovered) = if closes_interpolation {
-        (start, start + trivia_len(trailing)..leading_at)
-    } else {
-        let at = leading_at.saturating_sub(trivia_len(trailing)).max(start);
-        (at, start..at)
-    };
-
-    colour_comments(trailing, trailing_at, spans);
-    let after_error = previous.is_some_and(|p| matches!(p.kind(), TokenKind::Error(_)));
-    if closes_interpolation || !after_error {
-        let range = uncovered.start as usize..uncovered.end as usize;
-        for (i, _) in source.get(range).unwrap_or("").match_indices(['{', '}']) {
-            let brace = uncovered.start + u32::try_from(i).unwrap_or(u32::MAX);
-            push(spans, brace, brace + 1, ColourClass::Interpolation);
+/// What neither a token nor its trivia covers: the braces of an interpolation,
+/// and what stands on lines of its own before the closing one.
+fn colour_uncovered(source: &str, start: u32, end: u32, spans: &mut Vec<ColourSpan>) {
+    let mut at = start;
+    let mut rest = source.get(start as usize..end as usize).unwrap_or("");
+    while let Some(first) = rest.chars().next() {
+        let (length, class) = if rest.starts_with("//") {
+            let line = rest.find('\n').unwrap_or(rest.len());
+            (line, Some(ColourClass::Comment))
+        } else if matches!(first, '{' | '}') {
+            (1, Some(ColourClass::Interpolation))
+        } else {
+            (first.len_utf8(), None)
+        };
+        let (text, after) = rest.split_at(length);
+        let next = at + byte_len(text);
+        if let Some(class) = class {
+            push(spans, at, next, class);
         }
+        at = next;
+        rest = after;
     }
-    colour_comments(leading, leading_at, spans);
 }
 
 fn colour_comments(trivia: &[Trivia], mut at: u32, spans: &mut Vec<ColourSpan>) {
@@ -297,6 +296,64 @@ mod tests {
                     source.matches(brace).count(),
                     "{source}: {colours:?}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn a_comment_around_an_unknown_escape_is_where_it_is_written() {
+        for (source, comment) in [
+            ("// note\n\"\\q\"", "// note"),
+            ("// a\n\"é\\q\"", "// a"),
+            ("\"{\"\\q\" // é\n}\"", "// é"),
+            ("\"\\q\" // a\n// a\n\"é\\q // a\"", "// a"),
+        ] {
+            let spans = colour_spans(source);
+            let comments: Vec<_> = spans
+                .iter()
+                .filter(|c| c.class == ColourClass::Comment)
+                .map(|c| &source[c.span.start() as usize..c.span.end() as usize])
+                .collect();
+            assert!(!comments.is_empty(), "{source}");
+            assert!(
+                comments.iter().all(|c| *c == comment),
+                "{source}: {comments:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_comment_on_the_last_line_of_an_interpolation_is_a_comment() {
+        assert_eq!(
+            colours("\"{x\n// {a}\n}\""),
+            [
+                ("\"", ColourClass::String),
+                ("{", ColourClass::Interpolation),
+                ("x", ColourClass::Name),
+                ("// {a}", ColourClass::Comment),
+                ("}", ColourClass::Interpolation),
+                ("\"", ColourClass::String),
+            ]
+        );
+    }
+
+    /// Every way to put a few awkward pieces one after another.
+    #[test]
+    fn spans_are_in_order_and_whole_characters_whatever_the_source() {
+        const PIECES: [&str; 10] = ["\"", "\\q", "{", "}", "// é", "\n", " ", "x", "é", "§"];
+        for n in 0..PIECES.len().pow(5) {
+            let source: String = (0..5)
+                .map(|place| PIECES[n / PIECES.len().pow(place) % PIECES.len()])
+                .collect();
+            let mut end = 0;
+            for c in colour_spans(&source) {
+                let (from, to) = (c.span.start() as usize, c.span.end() as usize);
+                assert!(from >= end, "{source:?}");
+                let text = source.get(from..to).unwrap_or_else(|| panic!("{source:?}"));
+                if c.class == ColourClass::Comment {
+                    assert!(text.starts_with("//"), "{source:?}: {text:?}");
+                }
+                end = to;
             }
         }
     }

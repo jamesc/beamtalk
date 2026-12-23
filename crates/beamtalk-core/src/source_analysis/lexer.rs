@@ -51,6 +51,8 @@ pub struct Lexer<'src> {
     pending_tokens: Vec<Token>,
     /// Override span for the current token (used for `StringStart`).
     override_span: Option<Span>,
+    /// See [`ShortSpan`].
+    short_spans: Vec<ShortSpan>,
     /// How many string interpolations this lexer is nested inside: each
     /// interpolation body is lexed by a sub-lexer, so it is bounded by
     /// [`MAX_NESTING_DEPTH`] (BT-5181).
@@ -335,6 +337,7 @@ impl<'src> Lexer<'src> {
             pending_trivia: Vec::new(),
             pending_tokens: Vec::new(),
             override_span: None,
+            short_spans: Vec::new(),
             interpolation_depth: 0,
             fence: source.len(),
             definition_headers: None,
@@ -601,10 +604,11 @@ impl<'src> Lexer<'src> {
             Some(c) => self.lex_token_kind(c, start),
         };
 
-        let span = self
-            .override_span
-            .take()
-            .unwrap_or_else(|| self.span_from(start));
+        let whole = self.span_from(start);
+        let span = self.override_span.take().unwrap_or(whole);
+        if span != whole && matches!(kind, TokenKind::Error(_)) {
+            self.short_spans.push(ShortSpan { span, whole });
+        }
 
         // Collect trailing trivia (whitespace on same line, up to newline)
         self.collect_trailing_trivia();
@@ -1297,8 +1301,8 @@ impl<'src> Lexer<'src> {
                 ));
             } else {
                 let expr_source = self.text_for(Span::new(interp.0, interp.1));
-                let sub_lexer = self.sub_lexer(expr_source, interp.0);
-                for sub_token in sub_lexer {
+                let mut sub_lexer = self.sub_lexer(expr_source, interp.0);
+                for sub_token in sub_lexer.by_ref() {
                     let adjusted_span = Span::new(
                         sub_token.span().start() + interp.0,
                         sub_token.span().end() + interp.0,
@@ -1312,6 +1316,12 @@ impl<'src> Lexer<'src> {
                         trailing,
                     ));
                 }
+                let moved = |span: Span| Span::new(span.start() + interp.0, span.end() + interp.0);
+                self.short_spans
+                    .extend(sub_lexer.short_spans.iter().map(|short| ShortSpan {
+                        span: moved(short.span),
+                        whole: moved(short.whole),
+                    }));
             }
         }
 
@@ -1686,6 +1696,20 @@ pub(crate) const STRICT_EQUALITY_SELECTOR: &str = "=:=";
 /// Convenience function to lex source into a vector of tokens including EOF.
 #[must_use]
 pub fn lex_with_eof(source: &str) -> Vec<Token> {
+    lex_with_short_spans(source).0
+}
+
+/// An error token whose span is only the part at fault, the `\q` of `"a \q b"`,
+/// and the whole text the lexer read for it.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ShortSpan {
+    pub(super) span: Span,
+    pub(super) whole: Span,
+}
+
+/// [`lex_with_eof`], with the error tokens that cover less than was read for them.
+/// Only with these can the place of a token's trivia be told from its span.
+pub(super) fn lex_with_short_spans(source: &str) -> (Vec<Token>, Vec<ShortSpan>) {
     let mut lexer = Lexer::new(source);
     let mut tokens = Vec::new();
     loop {
@@ -1696,7 +1720,7 @@ pub fn lex_with_eof(source: &str) -> Vec<Token> {
             break;
         }
     }
-    tokens
+    (tokens, lexer.short_spans)
 }
 
 #[cfg(test)]
