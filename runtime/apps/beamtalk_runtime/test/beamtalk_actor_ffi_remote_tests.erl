@@ -28,14 +28,14 @@ name — so no peer node is required.
 %% A registered class object, so `class_self_to_name_and_module/1` succeeds
 %% and the failure under test is the one after it.
 with_class_self(Fun) ->
-    Pid = beamtalk_test_class:start(?CLASS, #{
+    Class = beamtalk_test_class:start(?CLASS, #{
         name => ?CLASS,
         module => test_counter,
         superclass => 'Actor',
         instance_methods => #{},
         class_methods => #{}
     }),
-    beamtalk_test_class:with_class(Pid, fun() ->
+    beamtalk_test_class:with_class(Class, fun() ->
         Fun({?BT_CLASS_OBJECT_TAG, 'Bt5795Remote'})
     end).
 

@@ -826,6 +826,7 @@
       "incrementBy:",
       "decrement",
       "decrementBy:",
+      "compareAndSet:to:",
       "value",
       "reset",
       "delete",
@@ -852,6 +853,11 @@
         "selector": "decrementBy:",
         "signature": "decrementBy: n",
         "doc": "Atomically subtract N. Returns the new value.\n\n## Examples\n```beamtalk\nc decrementBy: 3    // => -3\n```"
+      },
+      {
+        "selector": "compareAndSet:to:",
+        "signature": "compareAndSet: expected to: newValue",
+        "doc": "Atomically set the value to `newValue` if it is `expected`. Returns whether\nit was; if not, the counter is unchanged.\n\nOf several processes that try the same step at once, exactly one gets\n`true`, so a counter can pick the one that does a piece of work. Raises\n`argument_error` if `newValue` doesn't fit in a signed 64-bit integer.\n\n## Examples\n```beamtalk\nc := AtomicCounter new: #docCompareAndSet\nc compareAndSet: 0 to: 1    // => true\nc compareAndSet: 0 to: 2    // => false\nc value                     // => 1\nc delete\n```"
       },
       {
         "selector": "value",
@@ -2634,7 +2640,11 @@
       "flush",
       "readLine",
       "readLine:",
-      "readAll"
+      "readAll",
+      "isTerminal",
+      "isErrorTerminal",
+      "isInputTerminal",
+      "columns"
     ],
     "method_details": [
       {
@@ -2689,6 +2699,30 @@
         "selector": "readAll",
         "signature": "readAll",
         "doc": "Read everything left on stdin as one `String`.\n\nUse it for a program that consumes piped input as a whole (a filter, a\nparser) instead of joining `readLine` results: it reads in large chunks\nand is several times faster. Line endings are kept. Returns `\"\"` when\nstdin is already at end of input or closed (e.g. under the REPL). It can\nfollow `readLine`, and answers what that left. Raises a `#beamtalk_error`\non a genuine mid-stream read failure.\n\n## Examples\n```beamtalk\n// Under `beamtalk run`; returns \"\" when stdin is closed.\nConsole readAll\n// => _\n```",
+        "class_side": true
+      },
+      {
+        "selector": "isTerminal",
+        "signature": "isTerminal",
+        "doc": "Test whether stdout goes to a terminal, not to a pipe or a file.\n\nAsk it before writing colours, progress lines or a layout of columns.\nstdout, stderr and stdin can each be redirected alone, so each has its own\nquestion: this one, `isErrorTerminal` and `isInputTerminal`.\n\nThe answer is about this process's own streams. In a REPL and under\n`beamtalk run --connect` the code runs in the workspace's node, which cannot\nknow the caller's terminal: `isTerminal`, `isErrorTerminal` and\n`isInputTerminal` answer `false` there, and `columns` answers `nil`.\n\n## Examples\n```beamtalk\nesc := (Character value: 27) asString\nred := [:text | Console isTerminal ifTrue: [esc ++ \"[31m\" ++ text ++ esc ++ \"[0m\"] ifFalse: [text]]\nConsole printLine: (red value: \"failed\")    // => nil\n```",
+        "class_side": true
+      },
+      {
+        "selector": "isErrorTerminal",
+        "signature": "isErrorTerminal",
+        "doc": "Test whether stderr goes to a terminal. See `isTerminal`.\n\n## Examples\n```beamtalk\nConsole isErrorTerminal\n// => _\n```",
+        "class_side": true
+      },
+      {
+        "selector": "isInputTerminal",
+        "signature": "isInputTerminal",
+        "doc": "Test whether stdin is a terminal, so that a person can answer a question.\nSee `isTerminal`.\n\nOn Windows an escript that is started as `escript name < NUL`, without its\n`.cmd` file, answers `true`.\n\n## Examples\n```beamtalk\nConsole isInputTerminal\n// => _\n```",
+        "class_side": true
+      },
+      {
+        "selector": "columns",
+        "signature": "columns",
+        "doc": "Return the width in characters of the terminal that stdout goes to, or of\nstderr's if stdout is redirected. `nil` when neither goes to a terminal, or\nwhen the terminal doesn't tell. A changed window size shows in the next call.\n\n## Examples\n```beamtalk\nwidth := Console columns ifNil: [80]\nwidth > 0    // => true\n```",
         "class_side": true
       }
     ],
@@ -4497,6 +4531,53 @@
     "superclass": "Announcement",
     "doc": "FlushCompleted — system event announced when `Workspace flush` finishes (ADR 0093).\n\nPublished on `SystemAnnouncer current` from the workspace flush pipeline\nafter a flush has fully written one or more `.bt` source files to disk\n(Phase B renames complete). It is the only flush-completion push: the\nlegacy `beamtalk_flush_events` broadcast was retired. `files` holds the\nabsolute path of each flushed source file.\nEditor-facing consumers (LSP, LiveView) subscribe to realign open buffers\nwith the new on-disk state.\n\n## Examples\n```beamtalk\nSystemAnnouncer current when: FlushCompleted do: [:e |\n  e files do: [:path | Transcript showCr: path]\n]\n```",
     "methods": [],
+    "is_sealed": true,
+    "is_abstract": false
+  },
+  {
+    "name": "FlushResult",
+    "superclass": "Value",
+    "doc": "FlushResult — What one `Workspace flush` wrote, left out and could not write\n(ADR 0082).\n\nAnswered by `Workspace flush` and the other flush messages. A flush was\nclean when `conflicts` is empty.\n\n## Examples\n```beamtalk\n(FlushResult new: #{#files => #(\"src/counter.bt\")}) files   // => #(\"src/counter.bt\")\nFlushResult new conflicts isEmpty   // => true\n```",
+    "methods": [
+      "flushed",
+      "files",
+      "newClasses",
+      "removedClasses",
+      "skipped",
+      "conflicts"
+    ],
+    "method_details": [
+      {
+        "selector": "flushed",
+        "signature": "flushed",
+        "doc": "The number of changes written to disk.\n\n## Examples\n```beamtalk\nFlushResult new flushed   // => 0\n```"
+      },
+      {
+        "selector": "files",
+        "signature": "files",
+        "doc": "The paths of the files written or removed.\n\n## Examples\n```beamtalk\nFlushResult new files   // => #()\n```"
+      },
+      {
+        "selector": "newClasses",
+        "signature": "newClasses",
+        "doc": "How many of the `flushed` changes are new classes.\n\n## Examples\n```beamtalk\nFlushResult new newClasses   // => 0\n```"
+      },
+      {
+        "selector": "removedClasses",
+        "signature": "removedClasses",
+        "doc": "How many of the `flushed` changes are removed classes.\n\n## Examples\n```beamtalk\nFlushResult new removedClasses   // => 0\n```"
+      },
+      {
+        "selector": "skipped",
+        "signature": "skipped",
+        "doc": "The changes this flush left out, which are still only in memory. Each is a\nDictionary with `#seq`, `#class` and `#reason`, a String such as\n`\"destructive\"`.\n\n## Examples\n```beamtalk\nFlushResult new skipped   // => #()\n```"
+      },
+      {
+        "selector": "conflicts",
+        "signature": "conflicts",
+        "doc": "The conflicts, one Dictionary for each file, with `#file`, `#seqs` (the\nchanges that stay pending), `#reason`, a String such as `\"external_edit\"`,\nand `#detail`, what to do about it.\n\n## Examples\n```beamtalk\nFlushResult new conflicts   // => #()\n```"
+      }
+    ],
     "is_sealed": true,
     "is_abstract": false
   },
@@ -6908,7 +6989,7 @@
       {
         "selector": "open:args:env:dir:notify:",
         "signature": "open: command args: args env: env dir: dir notify: notify",
-        "doc": "Open a subprocess with environment and working directory, delivering lines to `notify`.\n\n## Examples\n```beamtalk\nproc := (ReactiveSubprocess\n  open: \"make\" args: #(\"test\")\n  env: #{#\"CI\" => #\"true\"} dir: \"/tmp\"\n  notify: delegate) unwrap\n```",
+        "doc": "Open a subprocess with environment and working directory, delivering lines to `notify`.\n\n## Examples\n```beamtalk\nproc := (ReactiveSubprocess\n  open: \"make\" args: #(\"test\")\n  env: #{#\"CI\" => #\"true\"} dir: \"/tmp\"\n  notify: delegate) unwrap\n```\n\nA `nil` value in `env` removes that variable from the child's environment.",
         "class_side": true
       },
       {
@@ -8059,7 +8140,7 @@
   {
     "name": "Subprocess",
     "superclass": "Actor",
-    "doc": "Subprocess — Actor for interactive bidirectional communication with OS processes.\n\nBacked by `beamtalk_subprocess.erl` (hand-written gen_server). State — port,\nstdout/stderr queues, exitCode, portClosed flag — lives entirely in the Erlang\ngen_server; there are no Beamtalk-level state: declarations.\n\n## Basic usage\n\n```beamtalk\nagent := (Subprocess open: \"echo\" args: #(\"hello\")) unwrap\nline := agent readLine.   // => \"hello\"\nagent exitCode.           // => 0\nagent close.\n```\n\n## Arguments are not shell syntax\n\nNo shell reads the arguments: each element of the list reaches the program\nas one argument, whatever it contains.\n\n```beamtalk\nagent := (Subprocess open: \"echo\" args: #(\"a & b\", \"$HOME\")) unwrap\nagent readLine.   // => \"a & b $HOME\"\nagent close.\n```\n\nOn Windows this also holds for a `.cmd` or `.bat` file (give the name with\nits extension): spaces, `\"`, `&`, `|`, `^` and `%VAR%` in an argument stay\ntext. An argument with a line break cannot be passed to a batch file, so the\nprogram is not started. Starting a shell yourself (`sh -c`, `cmd /c`) gives\nthis up: its command line is shell syntax. Use `OS run:` for that on\nWindows, since `cmd` does not understand how a quote in an argument is\nescaped.\n\n## Environment and working directory\n\n```beamtalk\nagent := Subprocess open: \"make\" args: #(\"test\")\n  env: #{#\"CI\" => #\"true\"}\n  dir: \"/path/to/project\"\n```\n\n## Options of `spawnWith:`\n\n`spawnWith:` takes a Dictionary with the Symbol keys `executable`\n(required), `args`, `env` or `cleanEnv`, and `dir`. Any other key is an\n`argument_error`, so a misspelt `cleanEnv` does not start the program with\nthe whole environment.\n\n## A clean environment\n\n`env:` adds variables to the ones this node was started with, so the child\ncan read all of them, secrets included. `cleanEnv:` gives the child only the\nvariables you pass:\n\n```beamtalk\nagent := (Subprocess open: \"/usr/bin/env\" args: #()\n  cleanEnv: #{\"GREETING\" => \"hello\"} dir: \"/\") unwrap\nagent readLine.   // => \"GREETING=hello\"\nagent close.\n```\n\nNothing is added for you, so pass what the program needs. Usually that is\nsome of `PATH`, `HOME`, `TMPDIR` and `LANG`. On Windows many programs fail\nwithout `SystemRoot`, which is not passed through either:\n\n```beamtalk\nenv := #{\"PATH\" => (System getEnv: \"PATH\"), \"HOME\" => (System getEnv: \"HOME\")}.   // => _\n```\n\nWithout a `PATH`, a bare command name is looked up in the operating system's\ndefault (`/bin` and `/usr/bin` on Linux and macOS). Windows also searches its\nsystem directories and then this node's `PATH`. An absolute path always\nworks.\n\n## A program that cannot be started\n\nEvery `open:…` answers an error `Result` that names the program and why it\nwas not started: it was not found, it is not executable, or `dir:` cannot be\nused. The arguments and environment are never in the error.\n\n```beamtalk\nfailed := Subprocess open: \"no-such-program\" args: #()\nfailed isError.   // => true\nfailed error message.\n// => \"cannot start 'no-such-program': program not found\"\n```\n\nA bare name is looked up in the `PATH` the program is given: the one in\n`env:` or `cleanEnv:`, else the one this node has.\n\n`OS run:` is different: it starts a shell, not the program, and does not\nreport a program the shell could not start.\n\n## Streaming stdout\n\n```beamtalk\nagent lines do: [:line | Transcript show: line]\n```\n\n@see ReactiveSubprocess (for push-mode async delivery)\n@see OS (for simple one-shot commands via run:)",
+    "doc": "Subprocess — Actor for interactive bidirectional communication with OS processes.\n\nBacked by `beamtalk_subprocess.erl` (hand-written gen_server). State — port,\nstdout/stderr queues, exitCode, portClosed flag — lives entirely in the Erlang\ngen_server; there are no Beamtalk-level state: declarations.\n\n## Basic usage\n\n```beamtalk\nagent := (Subprocess open: \"echo\" args: #(\"hello\")) unwrap\nline := agent readLine.   // => \"hello\"\nagent exitCode.           // => 0\nagent close.\n```\n\n## Arguments are not shell syntax\n\nNo shell reads the arguments: each element of the list reaches the program\nas one argument, whatever it contains.\n\n```beamtalk\nagent := (Subprocess open: \"echo\" args: #(\"a & b\", \"$HOME\")) unwrap\nagent readLine.   // => \"a & b $HOME\"\nagent close.\n```\n\nOn Windows this also holds for a `.cmd` or `.bat` file (give the name with\nits extension): spaces, `\"`, `&`, `|`, `^` and `%VAR%` in an argument stay\ntext. An argument with a line break cannot be passed to a batch file, so the\nprogram is not started. Starting a shell yourself (`sh -c`, `cmd /c`) gives\nthis up: its command line is shell syntax. Use `OS run:` for that on\nWindows, since `cmd` does not understand how a quote in an argument is\nescaped.\n\n## Environment and working directory\n\n```beamtalk\nagent := Subprocess open: \"make\" args: #(\"test\")\n  env: #{#\"CI\" => #\"true\"}\n  dir: \"/path/to/project\"\n```\n\n## Options of `spawnWith:`\n\n`spawnWith:` takes a Dictionary with the Symbol keys `executable`\n(required), `args`, `env` or `cleanEnv`, and `dir`. Any other key is an\n`argument_error`, so a misspelt `cleanEnv` does not start the program with\nthe whole environment.\n\n## A clean environment\n\n`env:` adds variables to the ones this node was started with, so the child\ncan read all of them, secrets included. `cleanEnv:` gives the child only the\nvariables you pass:\n\n```beamtalk\nagent := (Subprocess open: \"/usr/bin/env\" args: #()\n  cleanEnv: #{\"GREETING\" => \"hello\"} dir: \"/\") unwrap\nagent readLine.   // => \"GREETING=hello\"\nagent close.\n```\n\nTo leave out only a few of them, give each a `nil` value in `env:`. The\nchild does not have the variable at all, unlike one set to `\"\"`. (`cleanEnv:`\ninherits nothing, so it refuses `nil`.)\n\n```beamtalk\nagent := (Subprocess open: \"/usr/bin/env\" args: #()\n  env: #{\"HOME\" => nil} dir: \"/\") unwrap\nagent lines asList anySatisfy: [:line | line startsWith: \"HOME=\"]   // => false\nagent close.\n```\n\nNothing is added for you, so pass what the program needs. Usually that is\nsome of `PATH`, `HOME`, `TMPDIR` and `LANG`. On Windows many programs fail\nwithout `SystemRoot`, which is not passed through either:\n\n```beamtalk\nenv := #{\"PATH\" => (System getEnv: \"PATH\"), \"HOME\" => (System getEnv: \"HOME\")}.   // => _\n```\n\nWithout a `PATH`, a bare command name is looked up in the operating system's\ndefault (`/bin` and `/usr/bin` on Linux and macOS). Windows also searches its\nsystem directories and then this node's `PATH`. An absolute path always\nworks.\n\n## A program that cannot be started\n\nEvery `open:…` answers an error `Result` that names the program and why it\nwas not started: it was not found, it is not executable, or `dir:` cannot be\nused. The arguments and environment are never in the error.\n\n```beamtalk\nfailed := Subprocess open: \"no-such-program\" args: #()\nfailed isError.   // => true\nfailed error message.\n// => \"cannot start 'no-such-program': program not found\"\n```\n\nA bare name is looked up in the `PATH` the program is given: the one in\n`env:` or `cleanEnv:`, else the one this node has.\n\n`OS run:` is different: it starts a shell, not the program, and does not\nreport a program the shell could not start.\n\n## Streaming stdout\n\n```beamtalk\nagent lines do: [:line | Transcript show: line]\n```\n\n@see ReactiveSubprocess (for push-mode async delivery)\n@see OS (for simple one-shot commands via run:)",
     "methods": [
       "writeLine:",
       "readLine",
@@ -8720,6 +8801,7 @@
       "pid",
       "uniqueId",
       "uptime",
+      "maxOpenFiles",
       "halt",
       "halt:"
     ],
@@ -8794,6 +8876,12 @@
         "selector": "uptime",
         "signature": "uptime",
         "doc": "How long the node has been up.\n\nMeasured on the monotonic clock from the start of the runtime system, so\na change to the wall clock does not move it. To millisecond precision.\n\n## Examples\n```beamtalk\nSystem uptime isNegative\n// => false\n```",
+        "class_side": true
+      },
+      {
+        "selector": "maxOpenFiles",
+        "signature": "maxOpenFiles",
+        "doc": "Return how many files this process may have open at once, or `nil` where\nthe platform doesn't say (Windows) (class method).\n\nSockets, pipes and what the node itself has open count too. On Unix this is\nthe limit the node started under (`ulimit -n`).\n\n## Examples\n```beamtalk\nSystem maxOpenFiles    // => _\n```",
         "class_side": true
       },
       {
@@ -9479,12 +9567,12 @@
       {
         "selector": "cancel",
         "signature": "cancel",
-        "doc": "Cancel this timer. Returns true if the timer was active, false if already done.\nFor a one-shot timer, true means it had not fired yet; a repeating timer\nstops. A message timer's message sent just before `cancel` may still be\nin the target's mailbox, so tag messages with a `Reference new`\n(`{#tick, ref}`) when a stale one matters.\n\n## Examples\n```beamtalk\nt := Timer after: 10000 do: [Transcript showCr: \"never\"]\nt cancel    // => true\nt cancel    // => false\n```"
+        "doc": "Cancel this timer. Answers true if this stopped a firing that had not\nstarted, false if there was nothing left to stop. A repeating timer\ncancelled while its block runs answers true: the block finishes and does\nnot run again. A one-shot whose block has started answers false.\n\nA message timer's message sent just before `cancel` may still be in the\ntarget's mailbox, so tag messages with a `Reference new` (`{#tick, ref}`)\nwhen a stale one matters.\n\n## Examples\n```beamtalk\nt := Timer after: 10000 do: [Transcript showCr: \"never\"]\nt cancel    // => true\nt cancel    // => false\n```"
       },
       {
         "selector": "isActive",
         "signature": "isActive",
-        "doc": "True if this timer is still scheduled to fire.\n\n## Examples\n```beamtalk\nt := Timer after: 10000 do: [Transcript showCr: \"never\"]\nt isActive    // => true\nt cancel      // => true\nt isActive    // => false\n```"
+        "doc": "True if this timer is still scheduled to fire, or is running its block.\nFalse once cancelled, also while a last tick is still running.\n\n## Examples\n```beamtalk\nt := Timer after: 10000 do: [Transcript showCr: \"never\"]\nt isActive    // => true\nt cancel      // => true\nt isActive    // => false\n```"
       },
       {
         "selector": "printString",
@@ -10328,7 +10416,7 @@
       {
         "selector": "flush",
         "signature": "flush",
-        "doc": "Flush every pending durable Tier 1 change to disk (ADR 0082 Phase 2;\ndestructive tiering ADR 0113 Phase 2).\n\nWrites each pending Tier 1 ChangeLog entry's patched body back to its\nsource file via byte-span splice (trivia-preserving — no AST reprint),\natomically (`<file>.tmp` + atomic rename), with external-edit conflict\ndetection. Tier 1 covers every entry that edits a still-existing file:\npatches, `newClass:at:` creations, and `removeSelector:` removals (ADR\n0112) — excising a recorded span leaves the file in place, the same\nmechanical shape as a patch.\n\nA pending Tier 2 entry (`removeFromSystem`'s `#'remove-class'`, ADR\n0113) is **not** applied here — it deletes a file, and reaching that\ntier always requires an explicit `confirmDestructive` gesture (see\n`flushIncludingDestructive` / `flush:confirmDestructive:` below). It is\ninstead reported in `skipped` with `#reason => #destructive`.\n\nReturns a `FlushResult` summary recording what was written, what was\nskipped, and what conflicted:\n  - `flushed` (Integer) — number of durable entries written\n  - `files` (List of String) — files touched (written or removed)\n  - `newClasses` (Integer) — subset of `flushed` for new-class entries\n  - `removedClasses` (Integer) — subset of `flushed` for remove-class entries\n  - `skipped` (List) — pending entries left out of this flush, e.g.\n    `#{#seq => ..., #class => ..., #reason => #destructive}`\n  - `conflicts` (List) — per-file conflict descriptors (`#external_edit`,\n    `#target_exists`, `#span_out_of_range`, `#result_does_not_parse`, ...). A\n    non-empty list means the listed entries remain pending and require manual\n    reconciliation.\n\nQuiet on success; loud only on conflicts and structured errors.\n\n## Examples\n```beamtalk\nWorkspace flush          // => _  // a flush summary\n```",
+        "doc": "Flush every pending durable Tier 1 change to disk (ADR 0082 Phase 2;\ndestructive tiering ADR 0113 Phase 2).\n\nWrites each pending Tier 1 ChangeLog entry's patched body back to its\nsource file via byte-span splice (trivia-preserving — no AST reprint),\natomically (`<file>.tmp` + atomic rename), with external-edit conflict\ndetection. Tier 1 covers every entry that edits a still-existing file:\npatches, `newClass:at:` creations, and `removeSelector:` removals (ADR\n0112) — excising a recorded span leaves the file in place, the same\nmechanical shape as a patch.\n\nA pending Tier 2 entry (`removeFromSystem`'s `#'remove-class'`, ADR\n0113) is **not** applied here — it deletes a file, and reaching that\ntier always requires an explicit `confirmDestructive` gesture (see\n`flushIncludingDestructive` / `flush:confirmDestructive:` below). It is\ninstead reported in `skipped` with `#reason => \"destructive\"`.\n\nReturns a `FlushResult` summary recording what was written, what was\nskipped, and what conflicted:\n  - `flushed` (Integer) — number of durable entries written\n  - `files` (List of String) — files touched (written or removed)\n  - `newClasses` (Integer) — subset of `flushed` for new-class entries\n  - `removedClasses` (Integer) — subset of `flushed` for remove-class entries\n  - `skipped` (List) — pending entries left out of this flush, e.g.\n    `#{#seq => ..., #class => ..., #reason => \"destructive\"}`\n  - `conflicts` (List) — per-file conflict descriptors, with a `#reason` such as\n    `\"external_edit\"`, `\"target_exists\"` or `\"span_out_of_range\"`. A\n    non-empty list means the listed entries remain pending and require manual\n    reconciliation.\n\nQuiet on success; loud only on conflicts and structured errors.\n\n## Examples\n```beamtalk\nWorkspace flush          // => _  // a flush summary\n```",
         "class_side": true
       },
       {

@@ -838,6 +838,71 @@ fn test_cross_file_alias_reference_emits_user_type_in_generated_core_erlang() {
     );
 }
 
+/// BT-6671: aliases of two other files with one Erlang `-type` are an error in
+/// the class that uses both, naming the aliases and their files (it reached
+/// `erlc` as a duplicate `-type`). A class that uses one of them compiles.
+#[test]
+fn colliding_alias_type_names_are_reported_where_both_are_used() {
+    let temp = TempDir::new().unwrap();
+    let project_path = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+    let src_path = project_path.join("src");
+    let build_dir = project_path.join("_build/dev/ebin");
+    fs::create_dir_all(&src_path).unwrap();
+    fs::create_dir_all(&build_dir).unwrap();
+    let files = [
+        ("a", "type MyType = Integer\n"),
+        ("b", "type My_type = String\n"),
+        (
+            "c",
+            "Object subclass: C\n  one: x :: MyType => x\n  two: x :: My_type => x\n",
+        ),
+        ("d", "Object subclass: D\n  one: x :: MyType => x\n"),
+        ("e", "Object subclass: E\n  two: x :: My_type => x\n"),
+    ];
+    let source_files: Vec<Utf8PathBuf> = files
+        .iter()
+        .map(|(name, source)| {
+            let path = src_path.join(format!("{name}.bt"));
+            write_test_file(&path, source);
+            path
+        })
+        .collect();
+    let (class_module_index, class_superclass_index, all_class_infos, _cached_asts) =
+        build_class_module_index(&source_files, Some(&src_path), "test_pkg").unwrap();
+    let ctx = CompileContext {
+        hierarchy: ClassHierarchyContext {
+            class_module_index,
+            class_superclass_index,
+            package: beamtalk_core::semantic_analysis::PackageContext::new()
+                .with_classes(all_class_infos)
+                .with_aliases(collect_project_alias_infos(&source_files, "test_pkg"))
+                .into_shared(),
+        },
+        ..CompileContext::default()
+    };
+    let compile = |name: &str| {
+        let module = format!("bt@test_pkg@{name}");
+        compile_file(
+            &src_path.join(format!("{name}.bt")),
+            &module,
+            &build_dir.join(format!("{module}.core")),
+            &default_options(),
+            &ctx,
+            None,
+        )
+    };
+
+    let error = format!("{:?}", compile("c").expect_err("both aliases are used"));
+    // Miette may wrap the message.
+    let error = error.split_whitespace().collect::<Vec<_>>().join(" ");
+    for part in ["`MyType`", "`My_type`", "a.bt", "b.bt", "`my_type()`"] {
+        assert!(error.contains(part), "missing {part}: {error}");
+    }
+    for name in ["d", "e"] {
+        compile(name).unwrap_or_else(|e| panic!("{name}.bt uses one alias: {e:?}"));
+    }
+}
+
 /// BT-3668: `build_class_index` flattens a cross-file trait's provided methods
 /// into the `ClassInfo` of the class that `uses:` it — on a cold build and on
 /// a second build where Pass 1 serves every file from its cache (no

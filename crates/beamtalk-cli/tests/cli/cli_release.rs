@@ -14,40 +14,9 @@ use std::process::Command;
 
 use crate::cli_common;
 
+use cli_common::{add_reader_actor, make_releasable};
 use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
-
-/// Turn the shared library fixture into a releasable service: an
-/// `[application]` section naming a root supervisor, plus that supervisor
-/// class. Returns the release name/version declared in its manifest.
-fn make_releasable(project: &std::path::Path) {
-    std::fs::write(
-        project.join("beamtalk.toml"),
-        "# Copyright 2026 James Casey\n\
-         # SPDX-License-Identifier: Apache-2.0\n\
-         \n\
-         [package]\n\
-         name = \"cli_subprocess_fixture\"\n\
-         version = \"0.1.0\"\n\
-         \n\
-         [application]\n\
-         supervisor = \"FixtureSup\"\n\
-         \n\
-         [dependencies]\n",
-    )
-    .expect("write beamtalk.toml");
-
-    std::fs::write(
-        project.join("src/FixtureSup.bt"),
-        "// Copyright 2026 James Casey\n\
-         // SPDX-License-Identifier: Apache-2.0\n\
-         \n\
-         Supervisor subclass: FixtureSup\n\
-         \n\
-         \x20\x20childSpecs => #()\n",
-    )
-    .expect("write src/FixtureSup.bt");
-}
 
 /// A releasable fixture project at a long path (see
 /// [`cli_common::long_path_dir`]), so an error quoting a path under it
@@ -1066,12 +1035,16 @@ fn add_quitter_classes(project: &std::path::Path) {
 /// `foreground`, the program owns the node. An actor's `Program exit: 3`
 /// stops the node gracefully with status 3 (instead of restarting the actor),
 /// and `System halt: 4` halts it with status 4.
+///
+/// BT-7008: an actor of it that reads stdin gets end of input, and what the
+/// program prints and logs afterwards arrives.
 #[test]
 fn release_foreground_actor_program_exit_and_system_halt_test() {
     let project = cli_common::fixture_project();
     let output_dir = project.path().join("dist");
     make_releasable(project.path());
     add_quitter_classes(project.path());
+    add_reader_actor(project.path());
     cli_common::beamtalk()
         .current_dir(project.path())
         .args(["release", "--output"])
@@ -1118,6 +1091,15 @@ fn release_foreground_actor_program_exit_and_system_halt_test() {
             Some(expected_status),
             "`{entry}` should end the foreground node with status {expected_status}"
         );
+        let mut stdout = String::new();
+        std::io::Read::read_to_string(
+            &mut foreground.0.stdout.take().expect("piped stdout"),
+            &mut stdout,
+        )
+        .expect("read the node's stdout");
+        for printed in ["line nil", "rest \"\"", "logged after the read"] {
+            assert!(stdout.contains(printed), "no `{printed}` in:\n{stdout}");
+        }
     }
 }
 
@@ -1388,6 +1370,24 @@ fn stop_and_wait_for_exit_in(
         String::from_utf8_lossy(&stop.stdout),
         String::from_utf8_lossy(&stop.stderr)
     );
+
+    // BT-6907: on every platform `stop` finds the node's process to wait for.
+    let stop_stderr = String::from_utf8_lossy(&stop.stderr);
+    assert!(
+        !stop_stderr.contains("cannot be seen from here"),
+        "stop did not wait: {stop_stderr}"
+    );
+    // BT-6907: `stop` returned, so the node (which the launcher `exec`s on
+    // Unix) has already exited, and normally.
+    #[cfg(unix)]
+    {
+        let status = foreground.0.try_wait().expect("poll foreground");
+        assert_eq!(
+            status.map(|s| s.code()),
+            Some(Some(0)),
+            "the node had not exited with status 0 when `stop` returned"
+        );
+    }
 
     let stop_deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
     let mut stopped = false;
@@ -1681,6 +1681,106 @@ fn release_launcher_foreground_ping_eval_rpc_stop_lifecycle_test() {
         !log.contains("before") && !log.contains("after"),
         "log:\n{log}"
     );
+}
+
+/// BT-6907: a node with output queued for a child that stopped reading it
+/// still exits, with status 255 because the output is lost; so does `eval`'s
+/// own node. `stop` does not
+/// say that the node has stopped before that: given too short a limit it fails
+/// and names the process.
+#[cfg(unix)]
+#[test]
+fn release_stop_ends_a_node_with_a_full_port_test() {
+    use std::io::Write;
+    let project = cli_common::fixture_project();
+    let output_dir = project.path().join("dist");
+    build_release_fixture(project.path(), &output_dir);
+
+    let name = "cli_subprocess_fixture";
+    let cookie = format!("bt6907_test_cookie_{}", std::process::id());
+    let node = format!("bt6907_node_{}", std::process::id());
+    let mut foreground = spawn_foreground_and_wait_for_ping(&output_dir, name, &node, &cookie);
+    let launcher = |verb: &str| {
+        let mut cmd = launcher_command(&output_dir, name);
+        cmd.arg(verb)
+            .env("RELEASE_NODE", &node)
+            .env("RELEASE_COOKIE", &cookie);
+        cmd
+    };
+
+    // `spawn`, so that the port does not close with the shell.
+    let mut console = launcher("remote_console")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn bin/<name> remote_console");
+    console
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(
+            b"Shell = self().\n\
+              spawn(fun() -> \
+                Port = open_port({spawn_executable, \"/bin/sleep\"}, [{args, [\"120\"]}]), \
+                true = port_command(Port, binary:copy(<<\"x\">>, 1000000), [nosuspend]), \
+                Shell ! {queued, element(2, erlang:port_info(Port, queue_size)) > 0}, \
+                receive never -> ok end \
+              end).\n\
+              receive {queued, true} -> list_to_atom(\"port_\" ++ \"full\") after 30000 -> no end.\n",
+        )
+        .expect("feed remote_console");
+    let console = console.wait_with_output().expect("remote_console output");
+    let text = String::from_utf8_lossy(&console.stdout);
+    assert!(text.contains("port_full"), "no full port: {text}");
+
+    let stop = launcher("stop")
+        .env("RELEASE_STOP_TIMEOUT", "1")
+        .output()
+        .expect("spawn bin/<name> stop");
+    let stderr = String::from_utf8_lossy(&stop.stderr);
+    assert_eq!(stop.status.code(), Some(1), "stderr={stderr}");
+    let pid = foreground.0.id();
+    assert!(
+        stderr.contains(&format!("(PID {pid}) was not seen to exit within 1 s")),
+        "stderr={stderr}"
+    );
+
+    assert_eq!(exit_code_within_a_minute(&mut foreground), Some(255));
+
+    // `eval` runs in a node of its own, which does not load `vm.args`. The flags
+    // give it a full port before it runs the entry.
+    let full_port = r#"-eval 'S = self(), spawn(fun() ->
+        P = open_port({spawn_executable, "/bin/sleep"}, [{args, ["120"]}]),
+        true = port_command(P, binary:copy(<<0>>, 1000000), [nosuspend]),
+        S ! {queued, element(2, erlang:port_info(P, queue_size)) > 0},
+        timer:sleep(infinity)
+    end), receive {queued, true} -> ok end.'"#;
+    let mut eval = ForegroundGuard(
+        launcher("eval")
+            .arg("Beamtalk releaseInfo")
+            .env("ERL_AFLAGS", full_port.replace('\n', " "))
+            .spawn()
+            .expect("spawn bin/<name> eval"),
+    );
+    assert_eq!(exit_code_within_a_minute(&mut eval), Some(255));
+}
+
+/// The exit status of `node`, which must end well before the 120 s its full
+/// port's reader lives.
+#[cfg(unix)]
+fn exit_code_within_a_minute(node: &mut ForegroundGuard) -> Option<i32> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
+    loop {
+        if let Some(status) = node.0.try_wait().expect("poll the node") {
+            return status.code();
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the full port kept the node alive"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100)); // sleep: poll for exit
+    }
 }
 
 /// BT-5406 / BT-5408: `ping` answers only once the release has booted, so an

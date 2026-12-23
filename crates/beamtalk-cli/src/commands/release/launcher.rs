@@ -101,7 +101,8 @@ fn render_template(
     // "__RELEASE_VSN__"`) would otherwise have its own already-substituted
     // occurrence corrupted by a later `.replace()` in the chain.
     let utf8_flags = beamtalk_process::erl::utf8_boot_flags();
-    let placeholders: [(&str, &str); 11] = [
+    let halt_flush_flags = beamtalk_process::erl::HALT_FLUSH_ARGS.join(" ");
+    let placeholders: [(&str, &str); 12] = [
         // A literal TAB for `launcher.cmd`'s `RELEASE_COOKIE` check (BT-5107).
         ("__TAB__", "\t"),
         // The cookie handoff names come from `cookie_env`, the one source
@@ -113,6 +114,8 @@ fn render_template(
         // UTF-8 arguments, names and output for the client verbs, which do
         // not load `vm.args` (BT-6926).
         ("__UTF8_FLAGS__", &utf8_flags),
+        // The limit on the final halt, for the same reason (BT-6907).
+        ("__HALT_FLUSH_FLAGS__", &halt_flush_flags),
         // `launcher.cmd`'s `eval` and `rpc` run an entry that may read stdin (BT-7004).
         ("__PROBE_STDIN__", beamtalk_process::erl::PROBE_STDIN_CMD),
         ("__RELEASE_NAME__", release_name),
@@ -1585,6 +1588,31 @@ mod tests {
         }
         // `foreground` is the node itself: it starts epmd for the others.
         assert!(!run("foreground", "0").contains("-start_epmd"));
+    }
+
+    /// BT-7008: `foreground` gives the node an empty stdin, with and without
+    /// TLS. Under `-noinput` the first read would end its stdout.
+    /// `cli_release::release_foreground_actor_program_exit_and_system_halt_test`
+    /// runs the first.
+    #[test]
+    fn foreground_starts_the_node_with_an_empty_stdin() {
+        let (root, _temp) = write_scripts(true);
+        for (script, start, empty) in [
+            (
+                "bin/orders",
+                "-noshell -boot \"$CONFIG_DIR/start\"",
+                "vm.args\" </dev/null",
+            ),
+            (
+                "bin/orders.cmd",
+                "-noshell -boot \"%CONFIG_DIR%\\start\"",
+                "vm.args\" <nul",
+            ),
+        ] {
+            let text = std::fs::read_to_string(root.join(script).as_std_path()).unwrap();
+            assert_eq!(text.matches(start).count(), 2, "{text}");
+            assert_eq!(text.matches(empty).count(), 2, "{text}");
+        }
     }
 
     /// BT-5264: `launcher.cmd` makes the same check for the same four verbs.

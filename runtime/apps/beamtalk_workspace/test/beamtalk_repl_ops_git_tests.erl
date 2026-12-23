@@ -176,9 +176,25 @@ mutations(#{top := Top}) ->
     ?assertMatch(
         [#{<<"index">> := <<"unmodified">>, <<"worktree">> := <<"modified">>}], status_files()
     ),
+    {value, #{<<"version">> := Version}} =
+        request(<<"git-diff">>, #{<<"path">> => <<"src/counter.bt">>}),
+    lists:foreach(
+        fun({Shown, Kind}) ->
+            ?assertMatch(
+                {error, #beamtalk_error{kind = Kind}},
+                request(<<"git-revert-file">>, #{
+                    <<"path">> => <<"src/counter.bt">>, <<"shown">> => Shown
+                })
+            )
+        end,
+        %% `null` is the version of a cut diff: it never means "discard anyway".
+        [{<<"another">>, stale_diff}, {null, invalid_argument}, {<<>>, invalid_argument}]
+    ),
     ?assertEqual(
         {value, #{<<"path">> => <<"src/counter.bt">>}},
-        request(<<"git-revert-file">>, #{<<"path">> => <<"src/counter.bt">>})
+        request(<<"git-revert-file">>, #{
+            <<"path">> => <<"src/counter.bt">>, <<"shown">> => Version
+        })
     ),
     ?assertEqual(<<"original\n">>, read(Top)),
     ?assertEqual([], status_files()).

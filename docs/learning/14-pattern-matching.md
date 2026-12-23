@@ -226,6 +226,23 @@ block that must evaluate to `true` for the arm to fire:
     self assert: result equals: "ascending"
 ```
 
+An element can be a literal, which matches only an equal value:
+
+```beamtalk
+command := #["move", 3]
+command match: [
+  #["stop", _] -> 0;
+  #["move", steps] -> steps;
+  _ -> -1
+]
+// => 3
+```
+
+An element is a variable, `_`, a literal, `nil`, a type pattern such as
+`n :: Integer` (`_ :: True` for a boolean), or another array pattern. To match a
+tuple, list, map or `Result` element, bind it to a name and match that name in
+the arm's body.
+
 ### Nested patterns
 
 Patterns can nest — match arrays within arrays:
@@ -382,6 +399,7 @@ expr match: [
   x -> result;                     — variable capture
   x when: [guard] -> result;       — guarded match
   #[a, b] -> result;               — array pattern
+  #["add", n] -> result;           — array pattern with a literal
   #[#[a, b], c] -> result;         — nested pattern
   #{#key => v} -> result;          — map pattern
   Result ok: v -> result;          — constructor pattern
