@@ -36,7 +36,6 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     track_protocol_source/3,
     track_module_protocols/2,
     with_ambient_protocol_sources/1,
-    ambient_protocol_sources/0,
     class_name_atoms/1,
     is_stdlib_path/1,
     load_binary_scoped/4,
