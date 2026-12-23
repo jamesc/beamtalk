@@ -763,10 +763,9 @@ Phase A/B pass is undesigned, so it is refused rather than silently raced.
 
 Two `'rename-method'` entries sharing a file are deliberately NOT a collision
 here (unlike class rename, which guards rename-vs-rename because a move can
-race another move's own unlink) — their confirmed sites simply merge into one
-splice via `group_units_by_file/1`, the same way multiple ordinary patches
-against one file already merge via `group_by_file/1`. There is no move/unlink
-step for a method rename to race.
+race another move's own unlink) — `phase_a_rename_methods/2` applies them in the
+order they were made. There is no move/unlink step for a method rename to race.
+Edits made after a rename are not in `OrdinaryGroups`; they are written with it.
 """.
 -spec check_no_rename_method_file_collisions([term()], sets:set(binary()), [{binary(), [term()]}]) ->
     ok | {conflict, [map()]}.

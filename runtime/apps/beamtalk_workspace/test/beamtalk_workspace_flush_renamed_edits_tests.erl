@@ -9,8 +9,8 @@ the same methods (BT-6910, ADR 0082, ADR 0114).
 
 `sequences/1` generates every valid sequence of adding, patching, removing and
 renaming over two method names (three steps on the instance side, two on the class
-side), so each pair of edits occurs in each order, on each side. Every sequence is made on a class loaded from a real `.bt` file and flushed,
-and must keep these rules:
+side), so each pair of edits occurs in each order, on each side. Every sequence is made on a
+class loaded from a real `.bt` file and flushed, and must keep these rules:
 
   - no entry is marked flushed without being written: after each flush, an entry is
     marked, or the flush names it as skipped or in conflict;
@@ -37,7 +37,8 @@ renamed_edits_test_() ->
             fun undo_goes_back_through_the_rename/1,
             fun undo_of_the_rename_is_refused/1,
             fun older_version_is_not_written/1,
-            fun retry_of_a_written_rename/1
+            fun retry_of_a_written_rename/1,
+            fun edits_and_a_class_rename/1
         ]}}.
 
 suite_setup() ->
@@ -328,6 +329,84 @@ retry_of_a_written_rename(Ctx) ->
             accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
         ?assertEqual({ok, Renamed}, file:read_file(Path))
     end}.
+
+%%====================================================================
+%% Class renames
+%%====================================================================
+
+%% Each kind of edit before a class rename: a plain flush writes the edit and names
+%% the rename, and a destructive one then writes the rename. An edit made after the
+%% rename has no place in the file yet; every flush says so and keeps it pending.
+edits_and_a_class_rename(Ctx) ->
+    [
+        {lists:flatten(io_lib:format("~p ~p ~0p", [Order, Side, Edit])), fun() ->
+            class_rename_case(Ctx, Order, Side, Edit)
+        end}
+     || Order <- [edit_first, rename_first],
+        Side <- [instance, class],
+        Edit <- [{save, aa}, {save, bbb}, {remove, aa}]
+    ] ++
+        [
+            {lists:flatten(io_lib:format("~p ~p both renames", [Order, Side])), fun() ->
+                both_renames_case(Ctx, Order, Side)
+            end}
+         || Order <- [edit_first, rename_first], Side <- [instance, class]
+        ].
+
+class_rename_case(Ctx, edit_first, Side, Edit) ->
+    {New, NewPath} = with_class_rename(Ctx, edit_first, Side, Edit),
+    Live = methods(New, Side),
+    #{flushed := 1, skipped := [#{reason := <<"destructive">>}]} =
+        accounted(fun beamtalk_workspace_flush:flush/0),
+    #{flushed := 1, skipped := [], conflicts := []} =
+        accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+    ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+    ?assertEqual(Live, methods(New, Side)),
+    {ok, Text} = file:read_file(NewPath),
+    load(NewPath, Text),
+    ?assertEqual(Live, methods(New, Side));
+class_rename_case(Ctx, rename_first, Side, Edit) ->
+    {_New, _NewPath} = with_class_rename(Ctx, rename_first, Side, Edit),
+    #{flushed := 0} = accounted(fun beamtalk_workspace_flush:flush/0),
+    #{flushed := 1, skipped := [#{reason := <<"not flushable (", _/binary>>}]} =
+        accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+    ?assertMatch([_], beamtalk_workspace_changelog:active_entries()).
+
+%% Both renames change the same file, so they cannot be written at once (ADR 0114).
+%% The conflict says so and nothing is marked; a method rename that was
+%% made first can be flushed first.
+both_renames_case(Ctx, Order, Side) ->
+    {New, NewPath} = with_class_rename(Ctx, Order, Side, {rename, aa, bbb}),
+    #{flushed := 0, conflicts := [#{reason := <<"mixed_rename_method_and_pending_edit">>}]} =
+        accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+    case Order of
+        rename_first ->
+            ok;
+        edit_first ->
+            {ok, #{flushed := 1}} = beamtalk_workspace_flush:flush('rename-method', true),
+            #{flushed := 1, conflicts := []} =
+                accounted(fun beamtalk_workspace_flush:flush_including_destructive/0),
+            ?assertEqual(
+                {ok, text(New, Side, [{"bbb", "1"}, {"sum", caller(Side, "bbb")}])},
+                file:read_file(NewPath)
+            )
+    end.
+
+with_class_rename(#{project := Project, unique := U}, Order, Side, Edit) ->
+    beamtalk_workspace_changelog:clear(),
+    Old = "Old" ++ U ++ "x" ++ beamtalk_test_unique:id(),
+    New = "New" ++ Old,
+    load(filename:join(Project, Old ++ ".bt"), start_text(Old, Side)),
+    Rename = fun() -> eval([Old, " renameTo: #", New]) end,
+    case Order of
+        edit_first ->
+            step(Old, Side, Edit, 5),
+            Rename();
+        rename_first ->
+            Rename(),
+            step(New, Side, Edit, 5)
+    end,
+    {New, filename:join(Project, New ++ ".bt")}.
 
 %%====================================================================
 %% Helpers
