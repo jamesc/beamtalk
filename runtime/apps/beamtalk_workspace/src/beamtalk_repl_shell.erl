@@ -869,7 +869,9 @@ code_change(_OldVsn, State, _Extra) ->
 %% session (ADR 0081: primitives that read it, `Session current` /
 %% `Workspace currentSession`, see this session), and take the worker slot. The
 %% worker sends `{eval_result, self(), Result}` back to the shell. `Reply` is who
-%% the result is for (a `gen_server` caller or `{async, Subscriber}`).
+%% the result is for (a `gen_server` caller or `{async, Subscriber}`). With no room
+%% for a worker (the node is at its process limit, BT-6917) `Reply` gets that error
+%% and the session stays idle, its bindings kept.
 -spec start_eval(
     fun((fun(() -> term())) -> {pid(), reference()}),
     binary() | number() | undefined,
@@ -877,18 +879,27 @@ code_change(_OldVsn, State, _Extra) ->
     beamtalk_repl_state:state(),
     term(),
     fun(() -> term())
-) -> {noreply, {binary(), beamtalk_repl_state:state(), {pid(), reference(), term()}}}.
+) ->
+    {noreply, {binary(), beamtalk_repl_state:state(), {pid(), reference(), term()} | undefined}}.
 start_eval(Spawn, RunningId, SessionId, State, Reply, Run) ->
     put(?RUNNING_ID_KEY, RunningId),
     Self = self(),
     SessionMeta = beamtalk_repl_state:get_client_meta(State),
     touch_unattached(),
-    {WorkerPid, MonRef} = Spawn(fun() ->
+    Work = fun() ->
         seed_session_context(Self, SessionId, SessionMeta),
         Result = Run(),
         Self ! {eval_result, self(), Result}
-    end),
-    {noreply, {SessionId, State, {WorkerPid, MonRef, Reply}}}.
+    end,
+    case beamtalk_late_spawn:attempt(fun() -> Spawn(Work) end) of
+        {ok, {WorkerPid, MonRef}} ->
+            {noreply, {SessionId, State, {WorkerPid, MonRef, Reply}}};
+        system_limit ->
+            put(?RUNNING_ID_KEY, undefined),
+            Err = beamtalk_late_spawn:no_room_error('REPL', eval),
+            reply_eval(Reply, {eval_error, Err, <<>>, []}),
+            {noreply, {SessionId, State, undefined}}
+    end.
 
 %% Refuse a request that arrived while an eval is running, in the shape its
 %% caller expects: `sync` (eval / eval_trace) and `codegen` are `gen_server` calls

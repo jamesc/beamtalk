@@ -2300,6 +2300,23 @@ opted_in_duplicate_id_is_refused_test() ->
         exit(Pid, kill)
     end.
 
+%% BT-6917: the job itself is tested at a real limit in
+%% `beamtalk_workspace_process_limit_tests`.
+opted_in_request_without_room_for_a_job_is_refused_test() ->
+    meck:new(beamtalk_repl_jobs, [passthrough]),
+    try
+        meck:expect(beamtalk_repl_jobs, start, fun(_, _, _, _, _) -> {error, system_limit} end),
+        {[{text, Bin}], State} = beamtalk_ws_handler:websocket_handle(
+            {text, op_json(<<"describe">>, #{})}, jobs_state()
+        ),
+        Reply = json:decode(Bin),
+        ?assertEqual(<<"req-1">>, maps:get(<<"id">>, Reply)),
+        ?assertEqual(<<"resource_error">>, maps:get(<<"error_kind">>, Reply, undefined)),
+        ?assertEqual(#{}, State#ws_state.jobs)
+    after
+        meck:unload(beamtalk_repl_jobs)
+    end.
+
 interrupting_a_job_answers_interrupted_test() ->
     Session = self(),
     {ok, Msg} = beamtalk_repl_protocol:decode(op_json(<<"describe">>, #{})),
