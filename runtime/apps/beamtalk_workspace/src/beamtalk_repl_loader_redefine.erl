@@ -85,7 +85,11 @@ redefine(ClassName, Definition) ->
                 class => ClassName,
                 kind => 'class-def'
             },
-            {ok, Warnings} ?= install(ClassName, Merged, #{log => Log}),
+            {ok, Warnings} ?=
+                case install(ClassName, Merged, #{log => Log}) of
+                    {error, Reason} -> {error, explain(Reason, ClassName, Missing)};
+                    Installed -> Installed
+                end,
             ok = beamtalk_repl_loader_methods:maybe_autoflush(durable),
             {ok, #{
                 methods => Methods,
@@ -170,13 +174,76 @@ install(ClassName, Merged, LogStep) ->
             end;
         {ok, protocol_definition, _, _} ->
             {error, {compile_error, <<ClassName/binary, " is not defined by its source">>}};
-        {error, {compile_error, Message}} when is_binary(Message) ->
-            %% The lines are those of the whole class, not of the text that was typed.
-            {error,
-                {compile_error,
-                    <<ClassName/binary,
-                        " does not compile with this definition, so nothing changed. "
-                        "Lines are counted in the text of its file.\n", Message/binary>>}};
         {error, _} = Error ->
             Error
     end.
+
+%% A compile error of the class with its new definition, for the user. The usual one
+%% is a method that uses a field which is gone: name those methods.
+-spec explain(term(), binary(), [binary()]) -> term().
+explain({compile_error, Message}, ClassName, Missing) when is_binary(Message) ->
+    Removed = [
+        Field
+     || <<"field ", Field/binary>> <- Missing,
+        binary:match(Message, <<"unknown field `", Field/binary, "`">>) =/= nomatch
+    ],
+    Why =
+        case Removed of
+            [] ->
+                %% The lines are those of the whole class, not of the text that was typed.
+                [<<"Lines are counted in the text of its file.\n">>, Message];
+            _ ->
+                [
+                    lists:join(<<", ">>, [
+                        [<<"the field `">>, F, <<"` is used by ">>, users(ClassName, F)]
+                     || F <- Removed
+                    ]),
+                    <<
+                        ". Change those methods first, or change the class in its file and "
+                        "load it.\n"
+                    >>,
+                    Message
+                ]
+        end,
+    {compile_error,
+        iolist_to_binary([
+            ClassName, <<" does not compile with this definition, so nothing changed: ">>, Why
+        ])};
+explain(Reason, _ClassName, _Missing) ->
+    Reason.
+
+%% The live methods of the class that read or write `Field`, for a message.
+-spec users(binary(), binary()) -> iodata().
+users(ClassName, Field) ->
+    ClassPid = beamtalk_runtime_api:whereis_class(binary_to_existing_atom(ClassName, utf8)),
+    Sides = [
+        {instance, <<>>, beamtalk_runtime_api:local_instance_methods(ClassPid)},
+        {class, <<"class ">>, beamtalk_runtime_api:local_class_methods(ClassPid)}
+    ],
+    Users = [
+        [<<"`">>, Prefix, atom_to_binary(Selector, utf8), <<"`">>]
+     || {Side, Prefix, Selectors} <- Sides,
+        Selector <- lists:sort(Selectors),
+        uses_field(beamtalk_runtime_api:compiled_method(ClassPid, Side, Selector), Field)
+    ],
+    case Users of
+        [] -> <<"its methods">>;
+        _ -> lists:join(<<", ">>, Users)
+    end.
+
+-spec uses_field(term(), binary()) -> boolean().
+uses_field(#{'__source__' := Source}, Field) when is_binary(Source) ->
+    lists:any(
+        fun(Find) ->
+            case Find(Source, Field) of
+                {ok, [_ | _]} -> true;
+                _ -> false
+            end
+        end,
+        [
+            fun beamtalk_compiler:find_field_readers_in_source/2,
+            fun beamtalk_compiler:find_field_writers_in_source/2
+        ]
+    );
+uses_field(_Method, _Field) ->
+    false.

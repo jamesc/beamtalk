@@ -40,9 +40,9 @@ redefine_test_() ->
             with_case("a class without a file is replaced", fun without_a_file/1)
         ]}}.
 
-%% One EUnit case per scenario, with time for the compiles in it.
+%% One EUnit case per scenario.
 with_case(Name, Fun) ->
-    fun(Ctx) -> {Name, {timeout, 60, fun() -> Fun(Ctx) end}} end.
+    fun(Ctx) -> {Name, fun() -> Fun(Ctx) end} end.
 
 suite_setup() ->
     beamtalk_test_boot:compiler(),
@@ -123,7 +123,7 @@ header_parts_survive(#{name := N} = Ctx) ->
     Path = load(Ctx, [Header, "  field: x :: Integer = 21\n" ?METHODS]),
     Text = maps:get(<<"definition">>, browse(N)),
     ?assertEqual(bin([Header, "  field: x :: Integer = 21"]), Text),
-    {_, _} = eval(binary:replace(Text, <<"21">>, <<"22">>)),
+    {_, _} = eval(binary:replace(Text, <<"= 21">>, <<"= 22">>)),
     ?assertEqual(1, flushed()),
     ?assertEqual(bin([Header, "  field: x :: Integer = 22\n" ?METHODS]), read(Path)).
 
@@ -218,7 +218,8 @@ removed_field_in_use(#{name := N} = Ctx) ->
         "Value subclass: ", N, "\n  field: y = 1"
     ]),
     ?assertMatch({match, _}, re:run(Message, "so nothing changed")),
-    ?assertMatch({match, _}, re:run(Message, "Line 4: unknown field `x`")),
+    ?assertMatch({match, _}, re:run(Message, "the field `x` is used by `double`, `x`\\.")),
+    ?assertMatch({match, _}, re:run(Message, "Change those methods first")),
     ?assertMatch({42, _}, eval([N, " new double"])),
     ?assertEqual([], pending(N)).
 
@@ -278,9 +279,10 @@ file_is_gone(#{name := N} = Ctx) ->
 %%====================================================================
 
 undo(#{name := N} = Ctx) ->
-    Source = ["/// Old.\nValue subclass: ", N, "\n  field: x = 21\n" ?METHODS],
+    Source = ["/// Old.\ninternal Value subclass: ", N, "\n  field: x = 21\n" ?METHODS],
     Path = load(Ctx, Source),
-    {_, []} = eval(["/// New.\nValue subclass: ", N, "\n  field: x = 1\n  field: y"]),
+    {Answer, []} = eval(["/// New.\nValue subclass: ", N, "\n  field: x\n  field: y"]),
+    ?assertMatch({match, _}, re:run(Answer, "left out: internal, default value of x$")),
     {ok, _} = revert(N),
     ?assertMatch({42, _}, eval([N, " new double"])),
     ?assertEqual(<<"Old.">>, maps:get(<<"comment">>, browse(N))),

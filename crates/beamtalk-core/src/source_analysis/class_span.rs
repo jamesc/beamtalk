@@ -210,6 +210,10 @@ pub struct ClassDefinitionSource {
 
 /// The definition of `class` as `source` writes it. See
 /// [`ClassDefinitionSource`].
+///
+/// # Errors
+///
+/// When `source` does not define `class`, or defines it more than once.
 pub fn class_definition_source(
     source: &str,
     class: &str,
@@ -285,6 +289,11 @@ pub struct ClassDefinitionReplacement {
 /// text [`class_of_definition_only`] accepts for that class. Its methods stay
 /// (BT-6973). A `///` comment above the class is replaced only when `definition`
 /// has one.
+///
+/// # Errors
+///
+/// When `source` or `definition` does not define `class`, or defines it more than
+/// once.
 pub fn replace_class_definition(
     source: &str,
     class: &str,
