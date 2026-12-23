@@ -1574,18 +1574,7 @@ remove_class(ClassName, RunsIn, Target, Author) ->
                 %% so it is the removal of a class that is not there.
                 beamtalk_refactor_support:raise_class_not_found(ClassName);
             _Stopped ->
-                %% Fully unload the BEAM module: soft_purge removes old-slot code of
-                %% a prior reload, delete moves current code to the old slot, and a
-                %% second purge frees it. Actors are stopped, so no process runs old
-                %% code. BT-3895: a ClassBuilder class has no module behind it, so
-                %% `delete_module_code/2` accepts "no current code".
-                ok = ensure_code_step(
-                    ClassName, Module, soft_purge_before_delete, code:soft_purge(Module)
-                ),
-                ok = delete_module_code(ClassName, Module),
-                ok = ensure_code_step(
-                    ClassName, Module, soft_purge_after_delete, code:soft_purge(Module)
-                ),
+                ok = unload_module(ClassName, Module),
                 case beamtalk_class_registry:whereis_class(ClassName) of
                     Defined when is_pid(Defined) ->
                         %% BT-6493: a define registered the class after its rows were
@@ -2592,6 +2581,26 @@ atom_to_class_object(ClassName) ->
         ClassObj ->
             ClassObj
     end.
+
+-doc """
+Fully unload the module of a removed class: `soft_purge` removes the old-slot code of a
+prior reload, delete moves the current code to the old slot, and a second purge frees it.
+The actors are stopped, so no process runs old code. A `ClassBuilder` class has no module
+behind it, so `delete_module_code/2` accepts "no current code" (BT-3895).
+
+A protocol whose file is gone, or declares something else now, is no longer registered but
+still has its class object. That one runs in the module all protocols share, which is never
+unloaded (BT-6993).
+""".
+-spec unload_module(atom(), module()) -> ok.
+unload_module(_ClassName, beamtalk_protocol_object) ->
+    ok;
+unload_module(ClassName, Module) ->
+    ok = ensure_code_step(
+        ClassName, Module, soft_purge_before_delete, code:soft_purge(Module)
+    ),
+    ok = delete_module_code(ClassName, Module),
+    ensure_code_step(ClassName, Module, soft_purge_after_delete, code:soft_purge(Module)).
 
 -doc """
 Notify workspace layer that a class was successfully removed.

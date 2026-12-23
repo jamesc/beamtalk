@@ -31,6 +31,9 @@ guard_test_() ->
                 refused_by(Builtin, answers_refusal(fun remove_method/1))
             end},
             {"a protocol of the project is removed alone", fun remove_own_protocol/0},
+            {"a protocol that is no longer registered is removed alone",
+                fun remove_unregistered_protocol/0},
+            {"a protocol goes with its deleted file", fun() -> remove_with_file(Tmp) end},
             {"a protocol of the project is not renamed or moved", fun() ->
                 rename_own_protocol(Tmp)
             end},
@@ -148,6 +151,28 @@ remove_own_protocol() ->
     {ok, _} = eval("Protocol define: Bt6993Own\n  other -> String"),
     ?assertMatch({ok, [other]}, eval("Bt6993Own requiredMethods")),
     ?assertEqual({ok, nil}, eval("Bt6993Own removeFromSystem")).
+
+%% Such as one whose file declares another protocol now.
+remove_unregistered_protocol() ->
+    {ok, _} = eval("Protocol define: Bt6993Left\n  name -> String"),
+    #{module := Module} = beamtalk_protocol_registry:protocol_info('Bt6993Left'),
+    ok = beamtalk_protocol_registry:unregister_protocol(Module),
+    ?assertEqual({ok, nil}, eval("Bt6993Left removeFromSystem")),
+    ?assertEqual(undefined, beamtalk_class_registry:whereis_class('Bt6993Left')),
+    ?assert(erlang:module_loaded(beamtalk_protocol_object)),
+    ?assertMatch({ok, [_ | _]}, eval("Printable requiredMethods")).
+
+%% As a sync does when the file is gone.
+remove_with_file(Tmp) ->
+    ok = load(Tmp, "Bt6993Gone"),
+    #{module := Module} = beamtalk_protocol_registry:protocol_info('Bt6993Gone'),
+    ok = beamtalk_workspace_module_removal:remove_class(
+        Module, beamtalk_workspace_module_removal:module_to_class_name_map()
+    ),
+    ?assertEqual(undefined, beamtalk_class_registry:whereis_class('Bt6993Gone')),
+    ?assertNot(beamtalk_protocol_registry:is_protocol('Bt6993Gone')),
+    ?assertNot(erlang:module_loaded(Module)),
+    ?assertMatch({ok, [_ | _]}, eval("Printable requiredMethods")).
 
 %% Neither one typed in nor one with a file in the project, which has a new name or
 %% file only after an edit of that file.
