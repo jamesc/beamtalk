@@ -59,9 +59,11 @@ an entry that is not pending was kept, every pending one was (BT-5791). Entry ke
 ## `info`
 
 `{value, #{<<"version">> => VersionReport, <<"node">> => _,
-<<"workspace_id">> => _, <<"settings">> => #{<<"autoflush">> => Bool}}}`.
+<<"workspace_id">> => _, <<"settings">> => #{<<"autoflush">> => Bool},
+<<"project">> => #{<<"name">> => _} | null}}`.
 `VersionReport` is `beamtalk_version:get/0` (`runtime_version`,
-`protocol_version`, `otp_release`, `erts_version`) with binary keys.
+`protocol_version`, `otp_release`, `erts_version`) with binary keys. `project` is
+`null` in a workspace without a package.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
@@ -103,7 +105,8 @@ handle_term(<<"info">>, _Params, _Msg, _SessionPid) ->
         <<"workspace_id">> => workspace_id(),
         <<"settings">> => #{
             <<"autoflush">> => autoflush_setting()
-        }
+        },
+        <<"project">> => project()
     }}.
 
 -spec dirty_methods() -> #{binary() => [binary()]}.
@@ -319,6 +322,13 @@ workspace_id() ->
     case beamtalk_workspace_meta:get_metadata() of
         {ok, Meta} -> maps:get(workspace_id, Meta, <<>>);
         {error, _} -> <<>>
+    end.
+
+-spec project() -> map() | null.
+project() ->
+    case beamtalk_workspace_meta:get_package_name() of
+        undefined -> null;
+        Name -> #{<<"name">> => Name}
     end.
 
 %% A workspace without the meta server (run mode) has no setting: `false`,

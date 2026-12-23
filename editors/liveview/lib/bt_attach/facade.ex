@@ -65,6 +65,8 @@ defmodule BtAttach.Facade do
     # (an in-memory-only save leaves the working tree untouched). Pure settings
     # read — runs no user code — so it is `:read`, safe for the Observer role.
     autoflush: :read,
+    # The project's name, for `/next`.
+    project: :read,
     # BT-2598: reload a `.bt` file from disk into the live image after a
     # content-mutating git op (revert) so image == disk (BT-2585). It re-installs
     # code via hot redefinition, so it is `:change` — Owner-only, like `save`.
@@ -265,6 +267,7 @@ defmodule BtAttach.Facade do
     rename_method: ["rename-method"],
     flush: ["flush"],
     autoflush: ["info"],
+    project: ["info"],
     reload: ["reload-file"],
     inspect: ["inspect", "process-info", "children"],
     bindings: :local,
@@ -690,6 +693,9 @@ defmodule BtAttach.Facade do
   # `{:ok, _}` tuple — the client defaults a degraded read to `false`), so the
   # caller can branch on it without unwrapping.
   defp invoke(:autoflush, _params, _ctx), do: client().autoflush()
+
+  # `nil` when there is no project or the workspace does not say, never an error.
+  defp invoke(:project, _params, _ctx), do: client().project()
 
   # `side` is the editor tab's side (BT-5421); a payload without one is the
   # instance side. The ChangeLog author is the signed-in user in `ctx`, never a

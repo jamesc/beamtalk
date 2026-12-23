@@ -186,10 +186,11 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 ::highlight(bt-keyword) { color: var(--kw); }
 ::highlight(bt-return) { color: var(--self); }
 ::highlight(bt-reserved) { color: var(--self); }
+::highlight(bt-directive) { color: var(--kw); }
 ::highlight(bt-global) { color: var(--type); }
 .tok-comment { color: var(--mute); }
 .tok-string, .tok-symbol { color: var(--str); }
-.tok-keyword { color: var(--kw); }
+.tok-keyword, .tok-directive { color: var(--kw); }
 .tok-return, .tok-reserved { color: var(--self); }
 .tok-global { color: var(--type); }
 
