@@ -124,8 +124,9 @@ NOT_GREEN_ANYWHERE = (f"{SHA}: not green for: beam on OTP 28, runtime on OTP 28,
 NOT_GREEN_ON_28 = f"{SHA}: not green for: beam on OTP 28, runtime on OTP 28, dialyzer on OTP 28\n"
 
 
-def wf_run(workflow, run_id, event="push", status="completed"):
-    return {"id": run_id, "path": f".github/workflows/{workflow}", "event": event, "status": status}
+def wf_run(workflow, run_id, event="push", status="completed", conclusion="success"):
+    return {"id": run_id, "path": f".github/workflows/{workflow}", "event": event, "status": status,
+            "conclusion": conclusion}
 
 
 class OtpWindowCommand(unittest.TestCase):
@@ -149,8 +150,15 @@ class OtpWindowCommand(unittest.TestCase):
                 code = g.main(["otp-window-green", "o/r", SHA, toml])
             return code, out.getvalue(), Path(github_output).read_text()
 
-    def assertDrive(self, runs, jobs_by_run, green, stdout):
-        self.assertEqual(self.drive(runs, jobs_by_run), (0, stdout, f"green={green}\n"))
+    def assertDrive(self, runs, jobs_by_run, green, stdout, ci_passed=False):
+        """`ci_passed`: a green ci.yml run is among `runs`, so the warning about its absence is not printed."""
+        warning = "" if ci_passed or jobs_by_run is None else g.NO_CI_RUN.format(sha=SHA) + "\n"
+        self.assertEqual(self.drive(runs, jobs_by_run), (0, warning + stdout, f"green={green}\n"))
+
+    def test_a_push_run_a_newer_merge_replaced_is_not_a_tested_commit(self):
+        # It ends as `cancelled` with no job: the warning says how to test the commit.
+        self.assertDrive([wf_run("ci.yml", 1, conclusion="cancelled")], {1: []}, "false", NOT_GREEN_ANYWHERE)
+        self.assertIn("gh workflow run ci.yml --ref", g.NO_CI_RUN)
 
     def test_every_suite_green_on_both_majors_from_one_run(self):
         self.assertDrive([wf_run("otp-window.yml", 1)], {1: all_jobs([28, 29])}, "true",
@@ -159,14 +167,15 @@ class OtpWindowCommand(unittest.TestCase):
     def test_the_window_can_be_assembled_from_two_runs(self):
         runs = [wf_run("ci.yml", 1), wf_run("nightly.yml", 2)]
         jobs = {1: all_jobs([29], prefix="test"), 2: all_jobs([28], prefix="nightly / otp-window")}
-        self.assertDrive(runs, jobs, "true", f"{SHA}: every suite is green on OTP 28, 29\n")
+        self.assertDrive(runs, jobs, "true", f"{SHA}: every suite is green on OTP 28, 29\n", ci_passed=True)
 
     def test_a_red_leg_is_named(self):
         self.assertDrive([wf_run("otp-window.yml", 1)], {1: all_jobs([28, 29], dialyzer28="failure")}, "false",
                          f"{SHA}: not green for: dialyzer on OTP 28\n")
 
     def test_a_push_run_alone_leaves_the_older_major_unproven(self):
-        self.assertDrive([wf_run("ci.yml", 1)], {1: all_jobs([29], prefix="test")}, "false", NOT_GREEN_ON_28)
+        self.assertDrive([wf_run("ci.yml", 1)], {1: all_jobs([29], prefix="test")}, "false", NOT_GREEN_ON_28,
+                         ci_passed=True)
 
     def test_runs_that_do_not_count_prove_nothing(self):
         every_leg = {1: all_jobs([28, 29], prefix="test")}

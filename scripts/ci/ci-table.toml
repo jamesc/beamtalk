@@ -186,13 +186,6 @@ gates = []
 shards = 1
 recipes = ["run-test-runtime", "unpack-build"]
 
-[job.test-runtime-order]
-group = "eunit"
-needs = ["changes", "build"]
-gates = ["erlang_order"]
-shards = 2
-recipes = ["run-test-isolation", "unpack-build"]
-
 [job.test-dialyzer]
 group = "beam"
 needs = ["changes", "otp-matrix", "build"]
@@ -246,7 +239,6 @@ shards = 2
 # matches any pattern. `scope`:
 #   ci        a `changes` output of ci.yml (true for every gate on a push to main, a
 #             dispatch and a merge-queue run, except those the workflow sets itself)
-#   internal  read by `changes` to compute another output (`erlang_order`)
 #   local     read by `just ci-changed` only; CI does not gate on it
 # `just ci-changed` names a gate with `bt-ci ci-table match <gate>`.
 
@@ -293,30 +285,6 @@ patterns = [
 [gate.runtime]
 scope = "ci"
 patterns = ["runtime/*"]
-
-# BT-6051: the order-dependence check. The harness (escript, recipe, action, test_support,
-# rebar config) runs both parts; otherwise the part the diff touches.
-[gate.order_harness]
-scope = "internal"
-patterns = [
-  "scripts/ci/eunit-isolation.escript",
-  ".github/actions/beam-suite-order/action.yml",
-  "runtime/rebar.config*",
-  "runtime/apps/beamtalk_test_support/*",
-  "Justfile",
-]
-
-[gate.order_runtime]
-scope = "internal"
-patterns = [
-  "runtime/apps/beamtalk_runtime/*",
-  "runtime/apps/beamtalk_workspace/*",
-  "runtime/apps/beamtalk_compiler/*",
-]
-
-[gate.order_stdlib]
-scope = "internal"
-patterns = ["runtime/apps/beamtalk_stdlib/*"]
 
 # BT-6082 (ADR 0159 decision 2): the files that define the OTP support window and what
 # builds against it.

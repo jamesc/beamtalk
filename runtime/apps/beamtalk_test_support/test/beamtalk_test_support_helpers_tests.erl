@@ -172,7 +172,7 @@ remove_since_removes_only_later_classes_test() ->
         ?assertEqual([], beamtalk_test_class:live_names() -- Before),
         ?assertEqual(KeptPid, beamtalk_class_registry:whereis_class(Kept))
     after
-        beamtalk_test_class:stop(Kept),
+        lists:foreach(fun beamtalk_test_class:stop/1, [Child, Parent, Kept]),
         ok = beamtalk_capability:clear()
     end.
 
