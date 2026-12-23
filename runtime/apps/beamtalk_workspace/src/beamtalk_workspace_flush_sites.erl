@@ -20,6 +20,7 @@ already-applied detection. Moved verbatim out of `beamtalk_workspace_flush`
 -export([
     all_units_already_applied/2,
     apply_site_units/2,
+    apply_splices/2,
     multi_site_entry_fully_committed/3,
     prepare_splice/2
 ]).
@@ -263,15 +264,33 @@ prepare_splice(File, Entries) ->
                     Err
             end;
         {error, Reason} ->
-            {conflict,
-                beamtalk_workspace_flush_support:conflict_map(
-                    File,
-                    <<"source_file_unreadable">>,
-                    Entries,
-                    iolist_to_binary([
-                        <<"Could not read source file: ">>, atom_to_binary(Reason, utf8)
-                    ])
-                )}
+            {conflict, unreadable_file_conflict(File, Entries, Reason)}
+    end.
+
+%% No file to splice into. When its class is new and was left out of this flush
+%% (a filter picked only the method edits), say so: the edits need it first.
+-spec unreadable_file_conflict(binary(), [term()], atom()) -> map().
+unreadable_file_conflict(File, Entries, Reason) ->
+    case beamtalk_workspace_changelog:pending_new_class_source(File) of
+        {ok, _} when Reason =:= enoent ->
+            beamtalk_workspace_flush_support:conflict_map(
+                File,
+                <<"new_class_not_flushed">>,
+                Entries,
+                <<
+                    "The class is new and has no file yet; flush the class itself "
+                    "first, or everything at once"
+                >>
+            );
+        _ ->
+            beamtalk_workspace_flush_support:conflict_map(
+                File,
+                <<"source_file_unreadable">>,
+                Entries,
+                iolist_to_binary([
+                    <<"Could not read source file: ">>, atom_to_binary(Reason, utf8)
+                ])
+            )
     end.
 
 %% Apply each entry's splice to Body. Entries are applied in *descending* span
