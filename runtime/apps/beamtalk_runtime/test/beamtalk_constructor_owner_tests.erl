@@ -555,10 +555,9 @@ moved_while_loading(Class, Owner) ->
     ?assertEqual({ok, New}, beamtalk_class_metadata:lookup_module(Class)),
     %% One that waits in the caller, and one that is already in the owner.
     Sender = run(fun() -> send(Class, 'new:', [tag]) end),
-    ClassPid = beamtalk_class_registry:whereis_class(Class),
     InOwner = run(fun() ->
         beamtalk_constructor_owner:construct(
-            Owner, instantiate, ClassPid, {'new:', [tag]}, 4000
+            Owner, instantiate, {'new:', [tag]}, 4000
         )
     end),
     [
