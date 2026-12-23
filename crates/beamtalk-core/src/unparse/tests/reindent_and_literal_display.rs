@@ -10,6 +10,35 @@ use super::common::*;
 // --- escape_string_literal ---
 
 #[test]
+fn is_method_of_source_compares_the_method_not_its_layout() {
+    use crate::source_analysis::MethodSide::{Class, Instance};
+
+    let source = "Object subclass: Other\n  twice => 3\n\n\
+        Object subclass: Thing\n\
+        \x20   /// Take.\n    take: n =>\n        n > 1   ifTrue: [^1].\n        n\n\n\
+        \x20   twice => 2\n    class make => self new\n\n\
+        Thing class >> late => 1\n";
+    let same = |selector: &str, side, text: &str| {
+        is_method_of_source(source, "Thing", selector, side, text).expect("method should resolve")
+    };
+    let take = "/// Take.\ntake: n =>\n  n > 1 ifTrue: [^1]\n  n\n";
+    assert!(same("take:", Instance, take));
+    assert!(!same("take:", Instance, &take.replace("Take", "Give")));
+    assert!(!same("take:", Instance, &take.replace("^1", "^2")));
+    assert!(!same("take:", Instance, &take.replace("/// Take.\n", "")));
+    // `twice => 3` is in the file, but in another class.
+    assert!(!same("twice", Instance, "twice => 3"));
+    assert!(same("twice", Instance, "twice => 2"));
+    assert!(same("make", Class, "class make => self new"));
+    assert!(same("late", Class, "late => 1"));
+    assert!(!same("twice", Instance, "twice => ("));
+    assert!(matches!(
+        is_method_of_source(source, "Thing", "gone", Instance, "gone => 1"),
+        Err(crate::source_analysis::SpanResolveError::SelectorNotFound { .. })
+    ));
+}
+
+#[test]
 fn escape_string_literal_plain_string_unchanged() {
     assert_eq!(escape_string_literal("hello"), "hello");
 }
