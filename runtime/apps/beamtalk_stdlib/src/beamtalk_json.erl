@@ -293,7 +293,7 @@ raise_no_json(Value) ->
         'Json',
         undefined,
         <<
-            "Only collections, String, Symbol, Integer, Float, Boolean, and nil "
+            "Only collections (except Tuple), String, Symbol, Integer, Float, Boolean, and nil "
             "convert to JSON natively; implement asJson to give this class "
             "a JSON representation"
         >>,
