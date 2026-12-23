@@ -114,6 +114,10 @@ call_inherited_class_method_direct(ClassName, FunName, ClassSelf, ExtraArgs, Dep
 %% reason with no structured error (a hand-written gen_server's own) is kept.
 -spec actor_child_start_error(module(), term()) -> term().
 
+actor_child_start_error(_ChildModule, #beamtalk_error{kind = unknown_field} = Error) ->
+    %% The actor's own check of its arguments, in `init/1`
+    %% (`beamtalk_class_instantiation:check_spawn_args/5`).
+    {initialize_failed, Error};
 actor_child_start_error(_ChildModule, #beamtalk_error{} = Error) ->
     Error;
 actor_child_start_error(ChildModule, timeout) ->

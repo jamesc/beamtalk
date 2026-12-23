@@ -196,6 +196,17 @@ TestCase subclass: SpawnFailureReasonTest
     self assertCustomCause: (pool startChild: #{#port => 1} name: #bt6835_child) error
     pool stop
 
+  // BT-6936: an unknown field is the pool child's failed start, named or not.
+  testPoolChildWithAnUnknownField =>
+    pool := Bt6835FailingPool spawn
+    options := #{#bogus => 1}
+    #((pool startChild: options) error, (pool startChild: options name: #bt6936_child) error)
+      do: [:e |
+        self assert: e kind equals: #child_start_failed
+        self assert: e reason kind equals: #unknown_field
+      ]
+    pool stop
+
   testSupervisorInitialize =>
     e :: Dynamic := Bt3994FailingInitSup supervise error
     self assert: e reason message equals: "bt3994 initialize failed"
