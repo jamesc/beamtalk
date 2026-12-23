@@ -470,7 +470,7 @@ finish in time (`register_global/2`, BT-5192) stops the process and is
 `{error, {register_timeout, Name}}`. `Link = unlinked` drops the start link
 before exits stop being trapped (`maybe_unlink_started/2`).
 
-The backing `start_link/1` must link the new process to its caller, as
+The backing `start_link` must link the new process to its caller, as
 `gen_server:start_link/3` does (ADR 0056): that link is what a supervisor
 restarts on.
 """.
@@ -637,7 +637,7 @@ no table (ADR 0150: no registry). After setting its monitor it hibernates into
 `native_stop_observer_wait/3`, so it holds no reference into this module's code
 (a code purge cannot kill it) and keeps a minimal heap for the actor's whole
 life. Nothing is done when the announcement bus is not running, as for a
-compiled actor. A non-pid argument (a backing `start_link/1` that answered
+compiled actor. A non-pid argument (a backing `start_link` that answered
 `{ok, NotAPid}`) is ignored: announcing never fails a start that succeeded.
 
 The class is the one the process scan reports for the pid

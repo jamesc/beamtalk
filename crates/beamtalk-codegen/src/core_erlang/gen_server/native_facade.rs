@@ -29,7 +29,8 @@ impl CoreErlangGenerator {
     ///
     /// Instead of a full `gen_server` module with `init`/`handle_cast`/`handle_call`/etc.,
     /// this generates a lightweight facade that:
-    /// - `spawn/1` starts `BackingModule:start_link(Config)` through
+    /// - `spawn/1` starts `BackingModule:start_link(Config)` (or `start_link(Config, Options)`
+    ///   for a class with a finite `hibernateAfter`) through
     ///   `beamtalk_actor:safe_spawn_linked/2` and wraps as `#beamtalk_object{}`
     /// - `spawn/0` calls `spawn/1` with an empty map
     /// - `has_method/1` returns true for all declared selectors
