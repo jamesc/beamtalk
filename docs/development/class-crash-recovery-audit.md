@@ -1,6 +1,6 @@
 # Class crash recovery audit (BT-6241, phase 1)
 
-Status: audit only. No code is removed. The owner decided (2026-12-14) to keep lazy recovery and remove `beamtalk_class_monitor`, behind the gate in this audit.
+Status: audit only, from before `beamtalk_class_registrar` (ADR 0167 §1): `start_or_update` is now `beamtalk_class_registrar:register/2`, and a class process starts without calling anybody. No code is removed. The owner decided (2026-12-14) to keep lazy recovery and remove `beamtalk_class_monitor`, behind the gate in this audit.
 
 ## Summary
 

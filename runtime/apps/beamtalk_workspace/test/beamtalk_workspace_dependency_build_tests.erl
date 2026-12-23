@@ -1,0 +1,73 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
+-module(beamtalk_workspace_dependency_build_tests).
+
+%%% **DDD Context:** Workspace Context
+
+-moduledoc "Running the command that builds a project's dependencies (BT-6888).".
+
+-include_lib("eunit/include/eunit.hrl").
+
+run_test_() ->
+    case os:type() of
+        {unix, _} ->
+            {foreach, fun() -> beamtalk_test_fs:tmp_dir("bt6888_build") end,
+                fun beamtalk_test_fs:rm_rf/1, [
+                    fun succeeds/1,
+                    fun answers_what_a_failed_build_printed/1,
+                    fun keeps_the_end_of_a_long_output/1,
+                    fun gives_up_on_a_build_that_hangs/1,
+                    fun answers_a_command_that_cannot_start/1
+                ]};
+        _ ->
+            []
+    end.
+
+%% A command that runs `Script`.
+command(Dir, Script) ->
+    File = filename:join(Dir, "beamtalk"),
+    ok = file:write_file(File, ["#!/bin/sh\n", Script, "\n"]),
+    ok = file:change_mode(File, 8#755),
+    File.
+
+succeeds(Dir) ->
+    Cli = command(Dir, "echo noise; echo \"$@\" > args"),
+    [
+        ?_assertEqual(ok, beamtalk_workspace_dependency_build:run(Cli, Dir)),
+        %% Run in the project's directory.
+        ?_assertEqual({ok, <<"deps build\n">>}, file:read_file(filename:join(Dir, "args")))
+    ].
+
+answers_what_a_failed_build_printed(Dir) ->
+    Cli = command(Dir, "echo 'out'; echo \"wrong: caf\\303\\251\" >&2; exit 1"),
+    {error, Output} = beamtalk_workspace_dependency_build:run(Cli, Dir),
+    [?_assertMatch(<<"out\nwrong", _/binary>>, Output), ?_assert(is_binary(Output))].
+
+keeps_the_end_of_a_long_output(Dir) ->
+    Cli = command(Dir, "head -c 100000 /dev/zero | tr '\\0' x; echo; echo the reason; exit 1"),
+    {error, Output} = beamtalk_workspace_dependency_build:run(Cli, Dir),
+    [
+        ?_assertEqual(nomatch, string:find(Output, "not finish")),
+        ?_assertEqual(<<"the reason">>, lists:last(binary:split(Output, <<"\n">>, [global]))),
+        ?_assert(byte_size(Output) =< 16384)
+    ].
+
+gives_up_on_a_build_that_hangs(Dir) ->
+    Cli = command(Dir, "read forever"),
+    {error, Output} = beamtalk_workspace_dependency_build:run(Cli, Dir, 20),
+    [
+        ?_assertEqual(<<"the build did not finish in time">>, Output),
+        ?_assertEqual(nothing, receive_any())
+    ].
+
+%% The port's messages do not stay in the caller's mailbox.
+receive_any() ->
+    receive
+        Message -> Message
+    after 0 -> nothing
+    end.
+
+answers_a_command_that_cannot_start(Dir) ->
+    {error, Output} = beamtalk_workspace_dependency_build:run(filename:join(Dir, "none"), Dir),
+    ?_assertNotEqual(nomatch, string:find(Output, "could not be started")).

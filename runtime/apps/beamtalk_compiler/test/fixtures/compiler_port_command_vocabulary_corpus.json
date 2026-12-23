@@ -23,5 +23,6 @@
   "module_name_for_path",
   "scan_source_dependencies",
   "project_alias_declarations",
-  "check_min_beamtalk"
+  "check_min_beamtalk",
+  "dependency_state"
 ]

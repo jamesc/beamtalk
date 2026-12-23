@@ -241,6 +241,22 @@ fn setup_build_environment_inner(
     info!(count = source_files.len(), "Found source files");
     debug!("Building {} file(s)", source_files.len());
 
+    environment_for(path, source_files, create_single_file_build_dir)
+}
+
+/// [`setup_build_environment`] for `beamtalk deps build`, which compiles none of
+/// the project's own files, so there may be none.
+pub(crate) fn setup_dependency_build_environment(path: &str) -> Result<BuildEnvironment> {
+    let source_files =
+        beamtalk_core::file_walker::collect_project_source_files(Utf8Path::new(path))?;
+    environment_for(path, source_files, false)
+}
+
+fn environment_for(
+    path: &str,
+    source_files: Vec<Utf8PathBuf>,
+    create_single_file_build_dir: bool,
+) -> Result<BuildEnvironment> {
     // Determine project root (for directory input, use the path; for file input, use parent)
     let project_root = project_root_of(path);
 

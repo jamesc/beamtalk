@@ -415,14 +415,6 @@ reads_during_a_slow_write_return_the_old_row_without_waiting_test_() ->
                 ?assertEqual([oldMethod], maps:get(methods, Before)),
                 ?assertEqual(<<"Old doc.">>, maps:get(doc, Before)),
                 ok = sys:suspend(Pid),
-                _Writer = spawn_link(fun() ->
-                    Self ! {write_done, gen_server:call(Pid, {update_class, New}, 30000)}
-                end),
-                %% The write is queued behind the suspended process, not applied.
-                ok = beamtalk_test_wait:until(fun() ->
-                    {message_queue_len, N} = erlang:process_info(Pid, message_queue_len),
-                    N >= 1
-                end),
                 %% Read in a spawned process and wait ~1 s for it: a reader that still
                 %% calls the suspended class fails here, by name, long before the 5 s
                 %% `gen_server:call` timeout (or EUnit's) would fire.
@@ -434,12 +426,8 @@ reads_during_a_slow_write_return_the_old_row_without_waiting_test_() ->
                     after 1000 -> error(reader_waited_on_the_class_process)
                     end,
                 ?assertEqual(Before, During),
-                receive
-                    {write_done, _} -> ?assert(false)
-                after 0 -> ok
-                end,
-                ok = sys:resume(Pid),
-                ?awaitMessage({write_done, _}),
+                %% ADR 0167 §1: nor does a write wait for the class process.
+                {ok, _} = beamtalk_object_class:update_class(Name, New),
                 After = Reads(),
                 ?assertEqual([newMethod], maps:get(methods, After)),
                 ?assertEqual([newMethod], maps:get(api_methods, After)),

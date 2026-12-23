@@ -14,7 +14,7 @@ notification to the compiler server, in call order.
 
 Captured for a value class, an actor class, and a class with class methods and
 return types, at registration, after a hot reload (`update_class/2`) and after a
-doc update (the `{set_doc, _}` call, a later change that is not a reload).
+doc update (`beamtalk_class_registrar:set_doc/2`, a later change that is not a reload).
 BT-6239: the third phase used to be a hot-patch (`put_method/4`), which is gone;
 the doc update takes its place as the one whole-row `publish_update` writer a
 test can reach without a runtime fun, so the traces are re-recorded for it. The
@@ -124,13 +124,13 @@ class_side_info() ->
 %% Registration, hot reload, doc update for one class; returns the three traces.
 run(Name, Info, ReloadInfo) ->
     reset(),
-    {ok, Pid} = beamtalk_object_class:start_link(Name, Info),
+    {ok, _Pid} = beamtalk_object_class:start_link(Name, Info),
     Registered = trace(Name),
     reset(),
     {ok, _} = beamtalk_object_class:update_class(Name, ReloadInfo),
     Reloaded = trace(Name),
     reset(),
-    ok = gen_server:call(Pid, {set_doc, <<"Updated doc.">>}),
+    ok = beamtalk_class_registrar:set_doc(Name, <<"Updated doc.">>),
     Patched = trace(Name),
     {Registered, Reloaded, Patched}.
 

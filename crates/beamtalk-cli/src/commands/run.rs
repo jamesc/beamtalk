@@ -382,11 +382,8 @@ fn run_script(
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());
 
-    if let Some(compiler_port) = beamtalk_cli::compiler_port::compiler_port_binary(env) {
-        cmd.env(
-            beamtalk_cli::compiler_port::COMPILER_PORT_BIN_ENV,
-            compiler_port,
-        );
+    for (name, binary) in beamtalk_cli::compiler_port::node_binaries(env) {
+        cmd.env(name, binary);
     }
 
     let mut child = cmd

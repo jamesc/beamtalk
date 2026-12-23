@@ -145,6 +145,6 @@ update_class_crash_test_() ->
             Name = ?NAME('Reload'),
             {ok, Pid} = beamtalk_object_class:start(Name, class_info()),
             beamtalk_test_proc:kill_and_wait(Pid),
-            ?assertMatch({ok, _}, beamtalk_class_builder:start_or_update(Name, class_info()))
+            ?assertMatch({ok, _}, beamtalk_class_registrar:register(Name, class_info()))
         end}
     ]}.

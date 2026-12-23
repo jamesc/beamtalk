@@ -35,11 +35,11 @@ erlc -o "$out" "$here/boot_bench.erl"
 
 echo "# boot bench: $("$BEAMTALK" --version), otp $(erl -noshell -eval 'io:format("~s",[erlang:system_info(otp_release)]),halt().'), $runs runs"
 [[ -n "${BOOT_BENCH_LOAD:-}" ]] && echo "# loading: $BOOT_BENCH_LOAD"
-printf 'start_ms\tclasses\tprocesses\tinit_sum_ms\tload_ms\tloaded_modules\n'
+printf 'start_ms\tclasses\tprocesses\tregistrar_ms\tload_ms\tloaded_modules\n'
 results="$out/results.tsv"
 for _ in $(seq "$runs"); do
   BEAMTALK_NO_FILE_LOG=1 erl -noshell -pa "${paths[@]}" "$out" -eval 'boot_bench:run().' | tail -1 | tee -a "$results"
 done
 
 median() { sort -n | awk '{a[NR]=$1} END {print (NR % 2 ? a[(NR+1)/2] : (a[NR/2] + a[NR/2+1]) / 2)}'; }
-echo "median start_ms $(cut -f1 "$results" | median), init_sum_ms $(cut -f4 "$results" | median), load_ms $(cut -f5 "$results" | median)"
+echo "median start_ms $(cut -f1 "$results" | median), registrar_ms $(cut -f4 "$results" | median), load_ms $(cut -f5 "$results" | median)"

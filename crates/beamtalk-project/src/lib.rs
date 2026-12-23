@@ -8,7 +8,8 @@
 //! Shared project/workspace discovery logic for Beamtalk tooling (CLI, LSP, etc.):
 //! project roots, package source files, `[dependencies]` parsing
 //! ([`dependencies`]), the on-disk dependency graph ([`dependency_graph`]), the
-//! dependency alias-expansion helpers ([`dependency_aliases`]) and the
+//! dependency alias-expansion helpers ([`dependency_aliases`]), the record of what
+//! the compiled dependencies were built from ([`dependency_inputs`]) and the
 //! `min-beamtalk` check ([`min_beamtalk`]).
 //!
 //! A standalone crate (ADR 0117 Decision step 2) depending only on
@@ -18,6 +19,7 @@
 pub mod dependencies;
 pub mod dependency_aliases;
 pub mod dependency_graph;
+pub mod dependency_inputs;
 pub mod min_beamtalk;
 pub mod package;
 pub mod package_class_names;

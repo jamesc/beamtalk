@@ -87,7 +87,7 @@ whatever the writing process's dictionary holds.
 -spec new_class(binary() | string(), binary() | string(), beamtalk_refactor_support:author()) ->
     {ok, [beamtalk_class_object:class_object()]} | {error, #beamtalk_error{}}.
 new_class(Source, TargetPath, Author) when is_binary(Source) ->
-    new_class(binary_to_list(Source), TargetPath, Author);
+    new_class(beamtalk_repl_loader_support:source_text(Source), TargetPath, Author);
 new_class(Source, TargetPath, Author) when is_binary(TargetPath) ->
     new_class(Source, beamtalk_native_text:to_native(TargetPath), Author);
 new_class(Source, TargetPath, Author) when is_list(Source), is_list(TargetPath) ->
@@ -146,7 +146,7 @@ see that function's doc.
 -spec revert_remove_class(binary() | string(), binary() | string()) ->
     {ok, [beamtalk_class_object:class_object()]} | {error, #beamtalk_error{}}.
 revert_remove_class(Source, TargetPath) when is_binary(Source) ->
-    revert_remove_class(binary_to_list(Source), TargetPath);
+    revert_remove_class(beamtalk_repl_loader_support:source_text(Source), TargetPath);
 revert_remove_class(Source, TargetPath) when is_binary(TargetPath) ->
     revert_remove_class(Source, beamtalk_native_text:to_native(TargetPath));
 revert_remove_class(Source, TargetPath) when is_list(Source), is_list(TargetPath) ->
@@ -286,7 +286,7 @@ new_class_install(Source, TargetPath, AbsPath, Binary, ClassNames, ModuleName, D
                         emit => fun() ->
                             ?ENTRIES:emit_new_class_entry(
                                 DeclaredName,
-                                list_to_binary(Source),
+                                beamtalk_repl_loader_support:encode_source(Source),
                                 beamtalk_native_text:from_native(AbsPath),
                                 Author
                             )
