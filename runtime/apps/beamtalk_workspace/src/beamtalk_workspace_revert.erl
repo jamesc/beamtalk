@@ -414,12 +414,12 @@ refuse_when_name_was_taken(Entry) ->
         E
      || E <- beamtalk_workspace_changelog:entries(),
         beamtalk_workspace_changelog:changed_code_since(E, Seq),
-        is_other_class(E, ClassNameBin)
+        is_other_class(E, ClassNameBin),
+        not is_move(E)
     ],
-    case lists:partition(fun is_move/1, Since) of
-        {[], []} -> refuse_when_in_another_file(Entry);
-        {[_ | _], []} -> ok;
-        {_, [_ | _]} -> beamtalk_error:raise(name_was_taken_error(Entry))
+    case Since of
+        [] -> refuse_when_in_another_file(Entry);
+        [_ | _] -> beamtalk_error:raise(name_was_taken_error(Entry))
     end.
 
 %% Whether a rename left the name as it was and only moved the file.
@@ -435,10 +435,40 @@ refuse_when_in_another_file(Entry) ->
     ClassNameBin = beamtalk_workspace_changelog:entry_class(Entry),
     Recorded = beamtalk_workspace_changelog:entry_source_file(Entry),
     Now = beamtalk_repl_loader_changelog_entries:class_source_file(ClassNameBin),
-    case is_binary(Recorded) andalso is_binary(Now) andalso Recorded =/= Now of
+    InAnother =
+        is_binary(Recorded) andalso is_binary(Now) andalso
+            not lists:member(Now, files_since(Recorded)),
+    case InAnother of
         true -> beamtalk_error:raise(name_was_taken_error(Entry));
         false -> ok
     end.
+
+%% `File` and where renames and moves put it, one after the other. One from before the
+%% change counts too: until it is saved the class keeps its file, and a change made by
+%% then is recorded with that.
+-spec files_since(binary()) -> [binary()].
+files_since(File) ->
+    Renames = [
+        E
+     || E <- beamtalk_workspace_changelog:entries(),
+        beamtalk_workspace_changelog:entry_kind(E) =:= 'rename-class',
+        not beamtalk_workspace_changelog:entry_cancelled(E)
+    ],
+    files_since([File], Renames, []).
+
+-spec files_since([binary()], [beamtalk_workspace_changelog:entry()], [binary()]) -> [binary()].
+files_since([], _Renames, Found) ->
+    Found;
+files_since([File | Files], Renames, Found) ->
+    Next = [
+        New
+     || R <- Renames,
+        beamtalk_workspace_changelog:entry_old_path(R) =:= File,
+        New <- [beamtalk_workspace_flush_rename:resolve_new_path(R)],
+        is_binary(New),
+        not lists:member(New, [File | Files] ++ Found)
+    ],
+    files_since(Next ++ Files, Renames, [File | Found]).
 
 -spec name_was_taken_error(beamtalk_workspace_changelog:entry()) -> #beamtalk_error{}.
 name_was_taken_error(Entry) ->
