@@ -718,25 +718,18 @@ fn workspace_binding_send(core: &Core) {
     );
 }
 
-/// A cascade to `Transcript` resolves the class once and sends every message
-/// to that one receiver.
+/// A cascade to `Transcript` binds the class literal once and sends every
+/// message to that one receiver; nothing is looked up (ADR 0167 §2).
 fn workspace_binding_cascade(core: &Core) {
     let run = core.dispatch_clause("run");
-    assert_has(
-        run,
-        "call 'persistent_term':'get'('Transcript class static calls', ~{}~) of <~{{'class_ref', 'Transcript class'} := _ClassRef@",
-        "the cascade receiver is the cached class reference",
-    );
-    assert_has(
-        run,
-        "call 'beamtalk_error':'new'('class_not_found', 'Transcript')",
-        "an unresolvable class raises class_not_found",
-    );
     assert_eq!(
-        run.matches("'class_ref'('Transcript')").count(),
+        run.matches("{'$beamtalk_class', 'Transcript'}").count(),
         1,
-        "the cascade resolves its receiver once, not per message"
+        "the cascade receiver is the class literal, bound once, not per message"
     );
+    for lookup in ["'whereis'", "'persistent_term'", "'class_not_found'"] {
+        assert_lacks(run, lookup, "the receiver is not looked up");
+    }
     for selector in ["show:", "cr"] {
         assert_has(
             run,

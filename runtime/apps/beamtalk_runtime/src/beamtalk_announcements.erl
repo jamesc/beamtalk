@@ -2274,13 +2274,14 @@ Called from `Subscription isActive`.
 Subscribe on behalf of the calling process and return a Subscription handle.
 Common implementation for `whenDo`, `whenSendTo`, and `whenDoOnce`.
 Ensures the gen_server is running (auto-starts if needed, e.g. in BUnit tests
-where the full runtime app may not be started).
+where the full runtime app may not be started). A class object that names no class raises
+`class_not_found`: such a subscription could never be told anything.
 """.
 -spec subscribe_and_wrap(announcer() | system_announcer(), term(), handler(), boolean()) ->
     subscription().
 subscribe_and_wrap(Announcer, ClassRef, Handler, OnceFlag) ->
     ensure_started(),
-    Class = class_name(ClassRef),
+    Class = subscribed_class(ClassRef),
     AnnouncerRef = announcer_ref(Announcer),
     case subscribe(AnnouncerRef, Class, self(), Handler, OnceFlag) of
         {ok, SubRef} ->
@@ -2309,6 +2310,13 @@ ensure_started() ->
         _Pid ->
             ok
     end.
+
+-spec subscribed_class(term()) -> atom().
+subscribed_class(ClassRef) when ?IS_CLASS_OBJECT(ClassRef) ->
+    {Class, _Module} = beamtalk_refactor_support:argument_class(ClassRef),
+    Class;
+subscribed_class(ClassRef) ->
+    class_name(ClassRef).
 
 -doc """
 Extract the class name atom from a class reference. A class reference may be:

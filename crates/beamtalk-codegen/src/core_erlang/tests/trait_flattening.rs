@@ -476,13 +476,13 @@ fn dependency_package_provision_maps_to_its_file_and_compiles_beside_a_same_name
         code.contains("{'file', \"deps/json/src/runs.bt\"}") && code.contains("[4,"),
         "expected `run:` annotated with the dependency file, line 4, got:\n{code}"
     );
-    // Sends to a class reference resolve through the runtime's name-keyed class
-    // registry (`beamtalk_class_<Name>`), package-qualified or not — so qualifying the
+    // A send to a class literal goes to the class of that bare name,
+    // package-qualified or not — so qualifying the
     // provision's reference changes what the *compiler* resolves it to, not
-    // the emitted lookup. (A per-package runtime registry is a separate ADR
+    // the emitted send. (A per-package runtime registry is a separate ADR
     // 0070 concern.)
     assert!(
-        code.contains("'whereis'('beamtalk_class_Parser')"),
+        code.contains("'class_send'('Parser', "),
         "expected the provision's `Parser` send to still compile, got:\n{code}"
     );
 }

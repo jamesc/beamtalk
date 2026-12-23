@@ -51,7 +51,13 @@ use beamtalk_core::semantic_analysis::class_hierarchy::{ClassInfo, DeclaredType}
 /// threaded: an old caller that passes `State` to a new callee, or a new
 /// caller that reads the cell after an old callee, would see a cell that is
 /// behind, silently. The gate refuses the older module at load instead.
-pub(super) const MODULE_ABI: i64 = 5;
+///
+/// `6` is ADR 0167's class object without a pid. A module of ABI `5` builds
+/// `{'$beamtalk_class', Name, Pid}`, which no reader takes for a class any more,
+/// and calls `beamtalk_class_shadow_flags:class_ref/1`, which is gone. The
+/// delegate form of `beamtalk_erlang_proxy:ffi_call_raised` lost a slot that
+/// only held `none` (BT-5770).
+pub(super) const MODULE_ABI: i64 = 6;
 
 /// ADR 0098 Phase 3: producing-toolchain identity baked into a module's
 /// `__beamtalk_meta/0` map so a *loaded* module is self-describing — consumers

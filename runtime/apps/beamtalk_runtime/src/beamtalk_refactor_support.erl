@@ -59,6 +59,8 @@ verbatim.
     raise_class_not_found/1,
     class_not_found_error/1,
     current_name_and_module/1,
+    argument_class/1,
+    argument_class_pid/1,
     current_class/1,
     current_class_pid/1,
     require_class_responsive/3,
@@ -132,13 +134,34 @@ raise_class_not_found(ClassName) ->
 -spec class_not_found_error(atom()) -> #beamtalk_error{}.
 class_not_found_error(ClassName) ->
     beamtalk_error:with_message(
-        beamtalk_error:new(class_not_found, ClassName),
+        beamtalk_class_dispatch_recovery:no_class_error(ClassName, undefined),
         iolist_to_binary([<<"Class not found: '">>, atom_to_binary(ClassName, utf8), <<"'">>])
     ).
 
-%% The name and the module of the class a class object stands for now, from its row: what an
-%% FFI shim that takes a class as an argument works on. `class_not_found` when none holds
-%% the name.
+%% The name and the module of the class a class object given as an argument names, from its row.
+%% `class_not_found` when no class has the name, also after a rename: the argument is what the
+%% code says, and `Foo` fails once `Foo` is called `Bar` (ADR 0167 §2).
+-spec argument_class(beamtalk_class_object:t()) -> {atom(), module()}.
+argument_class(ClassObject) ->
+    ClassName = beamtalk_class_object:name(ClassObject),
+    case beamtalk_class_metadata:lookup_module(ClassName) of
+        {ok, Module} -> {ClassName, Module};
+        not_found -> raise_class_not_found(ClassName)
+    end.
+
+%% The pid of the class a class object given as an argument names, by the rule of
+%% `argument_class/1`.
+-spec argument_class_pid(beamtalk_class_object:t()) -> pid().
+argument_class_pid(ClassObject) ->
+    ClassName = beamtalk_class_object:name(ClassObject),
+    case beamtalk_class_registry:ensure_class(ClassName) of
+        undefined -> raise_class_not_found(ClassName);
+        ClassPid -> ClassPid
+    end.
+
+%% The name and the module of the class that the receiver of a send under way stands for now,
+%% from its row: what an FFI shim behind a class-side message works on. The send found the class
+%% by its name, so a rename since is followed. `class_not_found` when none holds the name.
 -spec current_name_and_module(beamtalk_class_object:t()) -> {atom(), module()}.
 current_name_and_module(Self) ->
     ClassName = beamtalk_class_object:current_name(Self),
