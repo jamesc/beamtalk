@@ -33,6 +33,7 @@
 
 pub mod epmd_pin;
 pub mod program;
+mod stdin;
 
 use std::ffi::OsStr;
 use std::ops::{Deref, DerefMut};
@@ -47,6 +48,7 @@ pub use epmd_pin::{
     resolve_epmd_address,
 };
 pub use program::{erl_program, find_on_path, spawn_failure, spawn_failure_message, which};
+pub use stdin::{PROBE_STDIN_CMD, STDIN_REDIRECTED_ENV, mark_redirected_stdin};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt as _;

@@ -758,6 +758,8 @@ if "!ENTRY_W!"=="!ENTRY!" goto :usage
 if /I "%VERB%"=="rpc" goto :rpc_entry
 call :lib_pa_args
 call :minimal_boot_args
+__PROBE_STDIN__
+__PROBE_STDIN__
 "%ERL%" -noshell %BOOT_ARGS% %PA_ARGS% ^
     -config "%CONFIG_DIR%\sys" -beamtalk_workspace console false ^
     -eval "beamtalk_release_launcher:eval_main()." ^
