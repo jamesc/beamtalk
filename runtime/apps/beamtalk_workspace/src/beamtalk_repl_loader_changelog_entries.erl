@@ -1140,7 +1140,8 @@ class_source_file(ClassNameBin) ->
 %%
 %% `flushable' requires the file to resolve to an absolute path inside the active
 %% project source tree (per workspace metadata `project_path'). Files outside it
-%% are a dependency; a workspace with no project path treats all paths as
+%% are a dependency, as are those in its `_build`; a workspace with no project path treats
+%% all paths as
 %% non-flushable (nothing to flush into). The path in the answer starts with the project
 %% path, as the paths of compiled classes do, whichever name of the file was asked for.
 -spec classify_source_file(binary()) ->
@@ -1152,13 +1153,24 @@ classify_source_file(SourceFile) ->
         {ok, #{project_path := ProjectPath}} when is_binary(ProjectPath) ->
             ProjectRoot = filename:absname(beamtalk_native_text:to_native(ProjectPath)),
             case beamtalk_workspace_file:path_from(ProjectRoot, AbsPath) of
-                {ok, ProjectFile} -> {flushable, ProjectFile};
-                false -> {not_flushable, dependency_reason(SourceFile)}
+                {ok, ProjectFile} ->
+                    case is_build_file(ProjectRoot, ProjectFile) of
+                        true -> {not_flushable, dependency_reason(SourceFile)};
+                        false -> {flushable, ProjectFile}
+                    end;
+                false ->
+                    {not_flushable, dependency_reason(SourceFile)}
             end;
         _ ->
             %% No project context — cannot flush into a tree we do not know.
             {not_flushable, dependency_reason(SourceFile)}
     end.
+
+%% Below `_build` lie the checkouts of git dependencies (`_build/deps`). They are not the
+%% project's own files, and the next fetch replaces them (BT-6970).
+-spec is_build_file(string(), string()) -> boolean().
+is_build_file(ProjectRoot, ProjectFile) ->
+    lists:prefix(filename:split(filename:join(ProjectRoot, "_build")), filename:split(ProjectFile)).
 
 -spec dependency_reason(binary()) -> binary().
 dependency_reason(SourceFile) ->
