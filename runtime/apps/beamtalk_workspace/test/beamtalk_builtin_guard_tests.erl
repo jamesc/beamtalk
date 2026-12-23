@@ -80,7 +80,16 @@ teardown({_, Tmp}) ->
 
 builtin_list(Builtin) ->
     ?assertEqual([], ['Integer', 'Class', 'Printable', 'Comparable'] -- Builtin),
-    ?assertEqual([], beamtalk_protocol_registry:all_protocol_names() -- Builtin).
+    %% Other suites leave protocols of their own in the node.
+    Standard = [
+        Name
+     || Name <- beamtalk_protocol_registry:all_protocol_names(),
+        beamtalk_class_registry:is_builtin_module(
+            beamtalk_protocol_registry:defining_module(Name, undefined)
+        )
+    ],
+    ?assertNotEqual([], Standard),
+    ?assertEqual([], Standard -- Builtin).
 
 %% `Refused` asserts for one name that the operation is refused.
 refused_by(Builtin, Refused) ->
