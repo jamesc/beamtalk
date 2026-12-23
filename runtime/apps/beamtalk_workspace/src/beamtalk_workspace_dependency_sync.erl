@@ -411,8 +411,16 @@ registered_protocols() ->
 %% registered its own.
 -spec still_tracked([{atom(), module()}]) -> [{atom(), module()}].
 still_tracked(Protocols) ->
-    Tracked = #{M => true || #{module := M} <- beamtalk_workspace_meta:all_protocol_sources()},
-    [Protocol || {_Name, Module} = Protocol <- Protocols, is_map_key(Module, Tracked)].
+    Tracked =
+        #{
+            {Name, Module} => true
+         || #{name := Name, module := Module} <- beamtalk_workspace_meta:all_protocol_sources()
+        },
+    [
+        Protocol
+     || {Name, Module} = Protocol <- Protocols,
+        is_map_key({atom_to_binary(Name), Module}, Tracked)
+    ].
 
 %% A protocol also has a class, which keeps its module when the protocol is edited.
 -spec defining_module(atom()) -> [module()].
@@ -582,8 +590,12 @@ changed_file(Previous, #code{module = Module, file = File} = Code) ->
     {ok, {Module, Md5}} = beam_lib:md5(Binary),
     New = Code#code{binary = Binary, md5 = Md5, source = source_path(Code)},
     case Previous of
-        #code{md5 = Md5, error = undefined} ->
-            %% Written again with the same code.
+        #code{md5 = Md5, error = undefined, source = Source} ->
+            %% Written again with the same code, but the dependency can be in another
+            %% directory now.
+            ok = beamtalk_repl_loader_support:move_file_protocols(
+                Module, Source, New#code.source
+            ),
             ets:insert(?TABLE, New),
             false;
         undefined ->

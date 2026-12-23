@@ -20,8 +20,21 @@ Split out of `beamtalk_workspace_project_sync` (BT-5048) as the leaf below `beam
     scan_bt_file/1,
     scan_bt_source/2,
     extract_bt_class_infos/1,
-    get_file_mtime/1
+    get_file_mtime/1,
+    file_stamp/1,
+    is_current/2,
+    settled_stamp/1
 ]).
+
+%% A file can change again within the second that its time tells (BT-6964).
+-define(RECENT_SECONDS, 2).
+
+-doc """
+Which version of a file was loaded: its modification time, with a hash of the content
+while the file can still change without another time.
+""".
+-type file_stamp() :: calendar:datetime() | {recent, calendar:datetime(), binary()}.
+-export_type([file_stamp/0]).
 
 -doc "Recursively find all .bt files in a directory.".
 -spec find_bt_files(string()) -> [string()].
@@ -133,4 +146,45 @@ get_file_mtime(Path) ->
     case filelib:last_modified(Path) of
         0 -> {{0, 0, 0}, {0, 0, 0}};
         Mtime -> Mtime
+    end.
+
+-doc "The stamp of the file at `Path`, to compare with `is_current/2` later.".
+-spec file_stamp(string()) -> file_stamp().
+file_stamp(Path) ->
+    Mtime = get_file_mtime(Path),
+    case is_recent(Mtime) of
+        true -> {recent, Mtime, content_hash(Path)};
+        false -> Mtime
+    end.
+
+-doc "Whether the file at `Path` is still the version that `Stamp` was taken of.".
+-spec is_current(string(), file_stamp()) -> boolean().
+is_current(Path, {recent, Mtime, Hash}) ->
+    get_file_mtime(Path) =:= Mtime andalso content_hash(Path) =:= Hash;
+is_current(Path, Mtime) ->
+    get_file_mtime(Path) =:= Mtime.
+
+-doc """
+What to keep of `Stamp` once the file was found to be current: the time is enough from
+the moment that every change gives the file another one. Ask before `is_current/2`.
+""".
+-spec settled_stamp(file_stamp()) -> file_stamp().
+settled_stamp({recent, Mtime, _Hash} = Stamp) ->
+    case is_recent(Mtime) of
+        true -> Stamp;
+        false -> Mtime
+    end;
+settled_stamp(Mtime) ->
+    Mtime.
+
+-spec is_recent(calendar:datetime()) -> boolean().
+is_recent(Mtime) ->
+    Now = calendar:datetime_to_gregorian_seconds(calendar:local_time()),
+    calendar:datetime_to_gregorian_seconds(Mtime) > Now - ?RECENT_SECONDS.
+
+-spec content_hash(string()) -> binary().
+content_hash(Path) ->
+    case file:read_file(Path) of
+        {ok, Content} -> crypto:hash(sha256, Content);
+        {error, _} -> <<>>
     end.

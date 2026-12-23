@@ -3545,7 +3545,10 @@ Editing a loaded protocol file's provisions and reloading it
 (`ProtocolName reload`) atomically recompiles and
 hot-swaps every loaded, source-backed user together — all-or-nothing: if any
 user's recompile fails against the edited protocol, nothing installs and the
-error names the failing user (ADR 0127 §11).
+error names the failing user (ADR 0127 §11). `:sync` brings the workspace to what
+is on disk instead: it loads the changed protocol, then every class that uses it.
+A class that no longer compiles keeps its old methods, is reported as an error and
+is tried again at the next sync.
 
 At the REPL, `Describable >> summary => …` adds or replaces a provision in the
 protocol's own source, and `Describable removeSelector: #summary` removes one.

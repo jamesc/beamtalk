@@ -103,6 +103,7 @@
   "undefined",
   "unknown_selector",
   "unresolved_class",
+  "uses",
   "verdict",
   "version",
   "warnings"

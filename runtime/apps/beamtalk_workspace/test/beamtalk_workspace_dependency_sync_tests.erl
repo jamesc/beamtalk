@@ -40,6 +40,7 @@ dependency_sync_test_() ->
             with(fun replaced_edits_are_reported/1),
             with(fun edits_survive_a_failed_load/1),
             with(fun a_registered_protocol_survives_a_failed_load/1),
+            with(fun a_protocol_that_moved_leaves_the_others_registered/1),
             with(fun modules_that_are_gone_are_removed/1),
             with(fun a_dependency_added_later_is_loaded/1),
             with(fun an_unchanged_project_runs_no_build/1),
@@ -57,6 +58,7 @@ dependency_sync_test_() ->
             with(fun an_added_package_that_does_not_start_is_refused/1),
             with(fun two_syncs_do_not_interleave/1),
             with(fun a_stopped_sync_leaves_the_project_to_be_compiled/1),
+            with(fun a_stopped_sync_leaves_the_users_of_a_protocol_to_be_compiled/1),
             with(fun a_native_file_that_failed_is_compiled_again/1),
             with(fun a_native_file_that_never_loaded_is_not_unloaded/1),
             with(fun an_unsaved_edit_that_failed_is_compiled_again/1),
@@ -347,15 +349,7 @@ edits_survive_a_failed_load(Dir) ->
 %% still is, though the other one's previous code was loaded again after it.
 a_registered_protocol_survives_a_failed_load(Dir) ->
     ok = with_workspace(Dir),
-    Declares = fun(Module) ->
-        lists:flatten(
-            io_lib:format(
-                "{ok, _} -> beamtalk_protocol_registry:register_protocol(#{"
-                "name => 'Bt6949Greets', module => ~p, required_methods => [], type_params => []})",
-                [Module]
-            )
-        )
-    end,
+    Declares = fun(Module) -> declares(Module, ['Bt6949Greets']) end,
     write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Object', 2, Declares(?BASE)),
     write_class(Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 2, Declares(?CHILD)),
     ?assertMatch({ok, _}, sync(Dir)),
@@ -377,6 +371,63 @@ a_registered_protocol_survives_a_failed_load(Dir) ->
     ?assertMatch({error, #beamtalk_error{kind = dependency_load_failed}}, sync(Dir)),
     ?assertEqual(?CHILD, Registered()),
     [ok = beamtalk_protocol_registry:unregister_protocol(M) || M <- [?BASE, ?CHILD]].
+
+%% BT-6964: both packages have one protocol, the second's is registered, and another
+%% protocol moves from the first package to the second. Its old module is not to be
+%% activated for it: that would register the first package's protocol of the shared name.
+a_protocol_that_moved_leaves_the_others_registered(Dir) ->
+    ok = with_workspace(Dir),
+    Track = fun(Package, Module, Names) ->
+        File = #{package => Package, module => Module},
+        beamtalk_workspace_meta:replace_protocol_sources(File, [
+            File#{name => atom_to_binary(Name), source => ""}
+         || Name <- Names
+        ])
+    end,
+    Registered = fun(Name) -> maps:get(module, beamtalk_protocol_registry:protocol_info(Name)) end,
+    Write = fun(Version, OfBase, OfChild) ->
+        write_class(
+            Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Object', Version, declares(?BASE, OfBase)
+        ),
+        write_class(
+            Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', Version, declares(?CHILD, OfChild)
+        )
+    end,
+    Write(2, ['Bt6964Shared', 'Bt6964Moves'], ['Bt6964Shared']),
+    ?assertMatch({ok, _}, sync(Dir)),
+    ?assertEqual({?CHILD, ?BASE}, {Registered('Bt6964Shared'), Registered('Bt6964Moves')}),
+    Write(3, ['Bt6964Shared'], ['Bt6964Shared', 'Bt6964Moves']),
+    meck:new(beamtalk_repl_loader_support, [passthrough]),
+    try
+        %% These modules carry no protocol text of their own.
+        meck:expect(beamtalk_repl_loader_support, track_module_protocols, fun
+            (?BASE, _, _) ->
+                _ = Track(<<"bt6888_a">>, ?BASE, ['Bt6964Shared']),
+                ok;
+            (?CHILD, _, _) ->
+                _ = Track(<<"bt6888_b">>, ?CHILD, ['Bt6964Shared', 'Bt6964Moves']),
+                ok
+        end),
+        ?assertMatch({ok, _}, sync(Dir))
+    after
+        meck:unload(beamtalk_repl_loader_support)
+    end,
+    ?assertEqual({?CHILD, ?CHILD}, {Registered('Bt6964Shared'), Registered('Bt6964Moves')}),
+    [ok = beamtalk_protocol_registry:unregister_protocol(M) || M <- [?BASE, ?CHILD]].
+
+%% The clause with which `write_class/7` registers protocols too.
+declares(Module, Names) ->
+    lists:flatten([
+        "{ok, _} -> ",
+        lists:join(", ", [
+            io_lib:format(
+                "ok = beamtalk_protocol_registry:register_protocol(#{"
+                "name => ~p, module => ~p, required_methods => [], type_params => []})",
+                [Name, Module]
+            )
+         || Name <- Names
+        ])
+    ]).
 
 %% A live definition of the base class: another module than the dependency's.
 edit(Dir) ->
@@ -700,6 +751,61 @@ a_stopped_sync_leaves_the_project_to_be_compiled(Dir) ->
     ?assertEqual([{File, disk}], compiled()),
     {ok, _} = sync(Dir),
     ?assertEqual([], compiled()).
+
+%% BT-6964: the sync stops when the changed file is loaded, or the deleted one is gone, and
+%% the class that uses the protocol is not compiled yet.
+a_stopped_sync_leaves_the_users_of_a_protocol_to_be_compiled(Dir) ->
+    ok = with_workspace(Dir),
+    Executor = beamtalk_test_boot:ensure_server(beamtalk_workspace_edit_executor),
+    [Greets, User] = [
+        filename:join([Dir, "src", Name])
+     || Name <- ["bt6964_greets.bt", "bt6964_user.bt"]
+    ],
+    Write = fun(Protocol) ->
+        ok = file:write_file(
+            Greets, ["Protocol define: ", Protocol, "\n  greeting -> Integer => 1\n"]
+        )
+    end,
+    StopAtUser = fun() ->
+        meck:expect(beamtalk_repl_loader_reload, reload_class_file, fun(Path, Session, Options) ->
+            Path =:= User andalso exit(self(), kill),
+            meck:passthrough([Path, Session, Options])
+        end),
+        {Pid, Ref} = spawn_monitor(fun() -> sync(Dir) end),
+        receive
+            {'DOWN', Ref, process, Pid, Reason} -> ?assertEqual(killed, Reason)
+        end,
+        meck:delete(beamtalk_repl_loader_reload, reload_class_file, 3)
+    end,
+    Errors = fun() ->
+        {ok, #{errors := Found}} = sync(Dir),
+        [{Path, Message} || #{<<"path">> := Path, <<"message">> := Message} <- Found]
+    end,
+    try
+        ok = file:write_file(User, "Value subclass: Bt6964User\n  uses: Bt6964Greets\n"),
+        Write("Bt6964Greets"),
+        ?assertEqual([], Errors()),
+        lists:foreach(
+            fun(Change) ->
+                Change(),
+                ok = StopAtUser(),
+                [{Path, Message}] = Errors(),
+                ?assertEqual(User, beamtalk_native_text:to_native(Path)),
+                Old = "Bt6964User still has the methods of the old Bt6964Greets",
+                ?assertNotEqual(nomatch, string:find(Message, Old)),
+                %% The protocol is back.
+                Write("Bt6964Greets"),
+                ?assertEqual([], Errors())
+            end,
+            [fun() -> Write("Bt6964Hello") end, fun() -> ok = file:delete(Greets) end]
+        ),
+        ?assertEqual([], beamtalk_workspace_meta:stale_uses())
+    after
+        ok = file:delete(User),
+        file:delete(Greets),
+        sync(Dir),
+        beamtalk_test_boot:stop_server(Executor)
+    end.
 
 compiled() ->
     receive

@@ -153,10 +153,16 @@ reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName, Opt
     beamtalk_repl_loader_support:run_edit_of(
         reload_subject(ExpectedClassName, Path),
         fun() ->
-            beamtalk_repl_loader_support:with_load_wait(LoadWait, fun() ->
+            Load = fun() ->
                 reload_compile_and_load_locked(
                     Source, Path, ModuleNameOverride, ExpectedClassName, BatchOpts
                 )
+            end,
+            beamtalk_repl_loader_support:with_load_wait(LoadWait, fun() ->
+                case beamtalk_repl_loader_support:take_users_later(BatchOpts) of
+                    {true, _} -> Load();
+                    {false, _} -> beamtalk_repl_loader_protocol:reload_users_of_gone(Path, Load)
+                end
             end)
         end,
         fun(Refusal) -> {error, Refusal} end
@@ -176,7 +182,8 @@ reload_compile_and_load_locked(Source, Path, ModuleNameOverride, ExpectedClassNa
     %% protocol's OLD provisions until it, too, recompiles. See
     %% `reload_protocol_fanout/3`'s own doc for the two-stage atomicity this
     %% routes through instead of `install_reload_result/2` directly.
-    PrebuiltIndexes = maps:merge(beamtalk_repl_compiler:build_class_indexes(), BatchOpts),
+    {_UsersLater, CompileOpts} = beamtalk_repl_loader_support:take_users_later(BatchOpts),
+    PrebuiltIndexes = maps:merge(beamtalk_repl_compiler:build_class_indexes(), CompileOpts),
     case
         compile_reload_source(Source, Path, ModuleNameOverride, ExpectedClassName, PrebuiltIndexes)
     of
