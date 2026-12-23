@@ -41,7 +41,8 @@ module_source() ->
     "-module(" ++ atom_to_list(?MOD) ++
         ").\n"
         "-export(['__beamtalk_meta'/0]).\n"
-        "'__beamtalk_meta'() -> #{module_abi => " ++ integer_to_list(beamtalk_module_abi:abi()) ++ "}.\n".
+        "'__beamtalk_meta'() -> #{module_abi => " ++ integer_to_list(beamtalk_module_abi:abi()) ++
+        "}.\n".
 
 class_info() ->
     #{module => ?MOD, superclass => 'Object', instance_methods => #{}, class_methods => #{}}.
