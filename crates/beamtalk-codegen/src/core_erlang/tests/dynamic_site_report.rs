@@ -84,6 +84,63 @@ fn untyped_receiver_reports_untyped() {
 }
 
 #[test]
+fn untyped_send_counts_the_selectors_implementors() {
+    // BT-6615. `frobnicate` has one implementor, and an override makes `twirl`
+    // two; `zork` has none. `Sub` inherits `frobnicate` without adding one.
+    let src = concat!(
+        "Object subclass: Caller\n",
+        "  run: x => x frobnicate\n",
+        "  go: x => x twirl\n",
+        "  no: x => x zork\n\n",
+        "Object subclass: Base\n",
+        "  frobnicate => 1\n",
+        "  twirl => 2\n\n",
+        "Base subclass: Sub\n",
+        "  twirl => 3\n",
+    );
+    for (selector, expected) in [
+        ("frobnicate", "reason: untyped; implementors: 1 — Base)"),
+        ("twirl", "reason: untyped; implementors: 2)"),
+        ("zork", "reason: untyped; implementors: 0)"),
+    ] {
+        let hint = hint_for(src, selector);
+        assert!(hint.ends_with(expected), "{hint}");
+    }
+}
+
+#[test]
+fn untyped_send_counts_class_side_and_field_accessor_implementors() {
+    // BT-6615: a class-side method is an implementor of its own, and so is the
+    // accessor a `Value` class gets for a field.
+    let src = concat!(
+        "Object subclass: Caller\n",
+        "  run: x => x frobnicate\n",
+        "  go: x => x heft\n\n",
+        "Object subclass: Factory\n",
+        "  class frobnicate => 1\n\n",
+        "Value subclass: Parcel\n",
+        "  field: heft :: Integer = 0\n",
+    );
+    for (selector, expected) in [
+        ("frobnicate", "implementors: 1 — Factory class)"),
+        ("heft", "implementors: 1 — Parcel)"),
+    ] {
+        let hint = hint_for(src, selector);
+        assert!(hint.ends_with(expected), "{hint}");
+    }
+}
+
+#[test]
+fn only_untyped_sends_count_implementors() {
+    // BT-6615: a send that stays dynamic for another reason says no count.
+    let hint = hint_for(
+        "Object subclass: Caller\n  run: o :: Object => o frobnicate\n",
+        "frobnicate",
+    );
+    assert!(!hint.contains("implementors"), "{hint}");
+}
+
+#[test]
 fn routed_builtin_send_is_converted() {
     // BT-4294: a built-in with a single route (`Dictionary`: the untagged-map
     // guard -> bt@stdlib@dictionary) takes the representation-guarded direct
