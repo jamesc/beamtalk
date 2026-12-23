@@ -358,6 +358,17 @@ examples() ->
         {<<"save-class">>, <<"save-class">>, {value, #{<<"path">> => <<"src/Greeter.bt">>}}},
         {<<"revert-method">>, <<"revert-method">>,
             {value, #{<<"class">> => <<"Counter">>, <<"selector">> => <<"increment">>}}},
+        {<<"revert-entries">>, <<"revert-entries">>,
+            {value, #{
+                <<"reverted">> => 3,
+                <<"left">> => [
+                    #{
+                        <<"class">> => <<"Counter">>,
+                        <<"selector">> => <<"increment">>,
+                        <<"reason">> => <<"it was edited after that">>
+                    }
+                ]
+            }}},
         {<<"reload-file">>, <<"reload-file">>,
             {value, #{<<"classes">> => [<<"Counter">>, <<"Greeter">>]}}},
         %% BT-5204: workspace state. Each `{value, Map}` is the wire projection

@@ -840,6 +840,11 @@ class_removed_while_docs_are_read_test_() ->
                 Gone},
             {"method_doc_signature_resolved/3", compiled_method_safe, 3,
                 fun(Pid) -> beamtalk_repl_docs:method_doc_signature_resolved(Pid, false, alpha) end,
+                {null, null}},
+            {"method_doc_signature_resolved/3 by name", compiled_method_safe, 3,
+                fun(_Pid) ->
+                    beamtalk_repl_docs:method_doc_signature_resolved(?GONE_CLASS, false, alpha)
+                end,
                 {null, null}}
         ]
     ]}.

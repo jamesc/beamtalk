@@ -707,11 +707,6 @@
    "display": "Result error: parse_error error in 'parse:radix:' on Integer\nHint: not a base-10 integer",
    "status": "ok"
   },
-  "Integer>>% #0 on 5 ~ user numeric type with the ADR 0116 hooks": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
   "Integer>>* #0 on 5 ~ user numeric type with the ADR 0116 hooks": {
    "class": "ArgRatchetNumber",
    "display": "ArgRatchetNumber(amount: 15)",

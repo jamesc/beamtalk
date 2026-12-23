@@ -140,7 +140,7 @@ What is added is undoing a **set of entries** in one step: a Beamtalk message fi
 | The edits were saved, all or some | Refuses the whole set, names the saved ones and points to Git; the unsaved ones can still be undone one by one |
 | The turn is still running | Refuses until it is stopped |
 | The workspace restarted | Unsaved edits are already gone; nothing to undo |
-| The undo itself | Recorded as the person's edits, with no turn |
+| The undo itself | Retires the entries it reverses and records no new one |
 
 - **Undo restores code, not state.** Money moved between accounts stays moved, and the screen says so.
 - **An edit made from an out-of-date copy is refused.** With two editors side by side this becomes routine, and `save-method` overwrites silently today. It gains an optional version of the method the edit started from, a value that every read and every save returns. The IDE always sends it, and a hosted agent's connection must. A mismatch is refused, and the screen shows what changed.

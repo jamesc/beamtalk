@@ -259,8 +259,8 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_event("cancel_edit", _params, socket), do: {:noreply, Code.cancel_edit(socket)}
 
-  def handle_event("accept", %{"source" => source}, socket) do
-    case Code.accept(socket, source) do
+  def handle_event("accept", %{"source" => source} = params, socket) do
+    case Code.accept(socket, source, params["over"]) do
       {:saved, class, side, selector, socket} ->
         {:noreply,
          socket
@@ -367,6 +367,7 @@ defmodule BtAttachWeb.NextLive do
     do: {:noreply, Changes.save_confirmed(socket, key)}
 
   def handle_event("undo", %{"key" => key}, socket), do: {:noreply, Changes.undo(socket, key)}
+  def handle_event("undo_agent", _params, socket), do: {:noreply, Changes.undo_agent(socket)}
 
   def handle_event("toggle_file", %{"path" => path}, socket) when is_binary(path),
     do: {:noreply, Changes.toggle_file(socket, path)}
@@ -491,7 +492,13 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_info(:next_code, socket) do
     socket = socket |> assign(:code_stale, false) |> Code.load_rows() |> Changes.load()
-    {:noreply, if(socket.assigns.view == :code, do: read(socket), else: socket)}
+
+    case socket.assigns.view do
+      :code -> {:noreply, read(socket)}
+      # A save made elsewhere takes changes off the list and puts files under Git.
+      :changes -> {:noreply, Changes.load_git(socket)}
+      :objects -> {:noreply, socket}
+    end
   end
 
   def handle_info({:object_changed, pid, _slots}, socket),
@@ -541,7 +548,7 @@ defmodule BtAttachWeb.NextLive do
   attr :editing, :any, required: true
   attr :error, :string, required: true
   attr :note, :string, required: true
-  attr :moved, :boolean, required: true
+  attr :running, :any, required: true
   attr :draft, :boolean, required: true
   attr :owner, :boolean, required: true
 
@@ -550,7 +557,7 @@ defmodule BtAttachWeb.NextLive do
   defp method(assigns) do
     ~H"""
     <div :if={@method.doc && !@editing} class="doc">{@method.doc}</div>
-    <.editor :if={@editing} editing={@editing} error={@error} moved={@moved} />
+    <.editor :if={@editing} editing={@editing} error={@error} running={@running} />
     <.code
       :if={@method.source && !@editing}
       lines={@method.lines}
@@ -560,9 +567,7 @@ defmodule BtAttachWeb.NextLive do
       {@method.signature}
     </p>
     <p :if={@method.source == nil and @method.error == nil} class="mute">
-      {if @method.derived,
-        do: "The compiler wrote this one, so there is no source to show.",
-        else: "The running system has no source for this one."}
+      {no_source(@method)}
     </p>
     <p :if={@method.native && !@editing} class="mute">
       The work is done in Erlang. The old screen shows that code.
@@ -598,7 +603,8 @@ defmodule BtAttachWeb.NextLive do
 
   attr :editing, :map, required: true
   attr :error, :string, required: true
-  attr :moved, :boolean, required: true
+  # What runs now, when that is not what the edit started from; else nil.
+  attr :running, :any, default: nil
 
   defp editor(assigns) do
     ~H"""
@@ -610,9 +616,6 @@ defmodule BtAttachWeb.NextLive do
       phx-hook="KeyboardShortcuts"
       data-shortcuts={Jason.encode!(%{"mod+s" => "submit"})}
     >
-      <p :if={@moved} class="amber" role="status">
-        The running code changed while you were typing. Accepting replaces it with yours.
-      </p>
       <div
         id={"edit-cm-#{@editing.rev}"}
         class="cm-wrap"
@@ -633,8 +636,27 @@ defmodule BtAttachWeb.NextLive do
         <div id={"edit-host-#{@editing.rev}"} class="cm-host" phx-update="ignore"></div>
       </div>
       <.trouble :if={@error}>Not accepted, the old code is still running. {@error}</.trouble>
+      <div :if={@running} class="running" role="status">
+        <p class="amber">{moved_on_text(@running)}</p>
+        <.code :if={@running.lines != []} lines={@running.lines} label="The code that runs now" />
+      </div>
       <div class="line">
-        <button type="submit" class="btn go" phx-disable-with="Accepting…">
+        <button
+          :if={@running && @running.version}
+          type="submit"
+          class="btn go"
+          name="over"
+          value={@running.version}
+          phx-disable-with="Accepting…"
+        >
+          {if @running.lines == [], do: "Put it back with mine", else: "Replace it with mine"}
+        </button>
+        <button
+          :if={!@running || !@running.version}
+          type="submit"
+          class="btn go"
+          phx-disable-with="Accepting…"
+        >
           Accept <kbd>⌘S</kbd>
         </button>
         <button type="button" class="btn" phx-click="cancel_edit">Cancel</button>
@@ -643,6 +665,21 @@ defmodule BtAttachWeb.NextLive do
     </form>
     """
   end
+
+  defp no_source(%{derived: true}),
+    do: "The compiler wrote this one, so there is no source to show."
+
+  defp no_source(%{version: nil}), do: "Its source could not be read. Try again."
+  defp no_source(_method), do: "The running system has no source for this one."
+
+  defp moved_on_text(%{version: nil}),
+    do: "Could not read the code that runs now, so it may differ from what you started from."
+
+  defp moved_on_text(%{lines: []}),
+    do: "The method was removed while you were typing. Yours is not accepted."
+
+  defp moved_on_text(_running),
+    do: "The method changed while you were typing. Yours is not accepted. Running now:"
 
   attr :drafts, :list, required: true, doc: "`Code.open_drafts/1`"
 

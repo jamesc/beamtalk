@@ -2,8 +2,8 @@
 
 The Beamtalk Language Service bounded context: the IDE-facing query API
 (completions, hover, signature help, diagnostics, go-to-definition,
-find-references, document symbols, folding ranges, code actions, call/type
-hierarchy) built on top of `beamtalk-core`'s Compilation context (`ast`,
+find-references, document symbols, folding ranges, semantic tokens, code
+actions, call/type hierarchy) built on top of `beamtalk-core`'s Compilation context (`ast`,
 `source_analysis`, `semantic_analysis`, `unparse`, `compilation`).
 
 Depends on `beamtalk-core`, never the reverse — see

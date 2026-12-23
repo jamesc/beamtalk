@@ -88,7 +88,7 @@ pub use runtime_delegate::{
 pub use value_objects::{
     ByteOffset, CallHierarchyTarget, CodeAction, Completion, CompletionKind, Diagnostic,
     DocumentSymbol, DocumentSymbolKind, HoverInfo, Location, ParameterInfo, Position,
-    SignatureHelp, SignatureInfo, SourceEdit,
+    SemanticToken, SemanticTokenKind, SignatureHelp, SignatureInfo, SourceEdit,
 };
 
 use beamtalk_core::ast::{
@@ -162,6 +162,12 @@ pub trait LanguageService {
     /// Should respond in <50ms for typical file sizes.
     fn folding_ranges(&self, file: &Utf8PathBuf) -> Vec<Span>;
 
+    /// Returns what each name in a file refers to, for semantic highlighting,
+    /// in source order; see [`crate::queries::semantic_tokens_provider`].
+    ///
+    /// Should respond in <50ms for typical file sizes.
+    fn semantic_tokens(&self, file: &Utf8PathBuf) -> Vec<SemanticToken>;
+
     /// Returns code actions available at the given byte range in a file.
     ///
     /// Returns "Add annotation: -> `ClassName`" quick-fixes for unannotated
@@ -207,10 +213,11 @@ pub struct SimpleLanguageService {
     /// file under no registered root (no manifest, unreadable manifest) is
     /// never checked.
     root_qualifier_packages: Vec<(Utf8PathBuf, std::collections::HashSet<String>)>,
-    /// Every package root with a readable manifest, and whether all its
-    /// dependencies are on disk. Only a file in a package that has them all can
-    /// be diagnosed as project-complete: a loose file, or one in a folder with
-    /// no manifest, has no project to know, as in `beamtalk build`.
+    /// Every package root, and whether all its dependencies are on disk (not
+    /// known when its manifest cannot be read, so `false`). Only a file in a
+    /// package that has them all can be diagnosed as project-complete: a loose
+    /// file, or one in a folder with no manifest, has no project to know, as in
+    /// `beamtalk build`.
     package_roots: Vec<(Utf8PathBuf, bool)>,
     /// Whether workspace preload has completed with full coverage.
     ///
@@ -219,8 +226,8 @@ pub struct SimpleLanguageService {
     /// project file's classes, so the receiver-knowledge classifier may
     /// treat missing parents as genuinely unresolved rather than
     /// not-yet-seen. Set by the LSP server after `preload_workspace_source_files`
-    /// finishes within its file budget; stays `false` if the budget was
-    /// exhausted (coverage would be partial).
+    /// finishes; stays `false` if its file budget ran out or it could not read
+    /// something (coverage would be partial).
     project_complete: bool,
     /// Per-category diagnostic severity overrides from the workspace's
     /// `beamtalk.toml` `[diagnostics]` section (ADR 0100 Rule 3).
@@ -263,6 +270,9 @@ struct FileData {
     source: String,
     /// The parsed AST.
     module: Module,
+    /// The class name of every `Name >> selector` header, which `module` loses
+    /// for the extensions folded into their class.
+    extension_targets: Vec<Identifier>,
     /// Parse diagnostics.
     diagnostics: Vec<Diagnostic>,
     /// The parser reported an error, so recovery may have dropped part of
@@ -383,27 +393,41 @@ impl SimpleLanguageService {
         self.package_roots = package_roots;
     }
 
-    /// Whether `file`'s whole project is indexed: the preload covered
-    /// everything and the file is in a package whose dependencies are all on
-    /// disk. A dependency checkout that is not registered itself does not
-    /// inherit the consumer's answer.
-    fn knows_project_of(&self, file: &camino::Utf8Path) -> bool {
-        self.project_complete
-            && project_index::most_specific_root(&self.package_roots, file).is_some_and(
-                |(root, all_dependencies)| {
-                    *all_dependencies
-                        && (!project_index::is_dependency_checkout_file(file)
-                            || project_index::is_dependency_checkout_file(root))
-                },
-            )
+    /// How completely `file`'s project is indexed: `ProjectComplete` when the
+    /// preload covered everything, every indexed file parses and the file is in
+    /// a package whose dependencies are all on disk, `Incomplete` for a file in
+    /// a package that lacks one of these, `ModuleOnly` for a file in no known package. A dependency
+    /// checkout that is not registered itself does not inherit the consumer's
+    /// answer.
+    fn knowledge_scope_of(
+        &self,
+        file: &camino::Utf8Path,
+    ) -> beamtalk_core::semantic_analysis::KnowledgeScope {
+        use beamtalk_core::semantic_analysis::KnowledgeScope;
+        match project_index::most_specific_root(&self.package_roots, file) {
+            Some((root, all_dependencies))
+                if !project_index::is_dependency_checkout_file(file)
+                    || project_index::is_dependency_checkout_file(root) =>
+            {
+                // The parser may have dropped a declaration from a file with
+                // parse errors.
+                let every_file_parses = self.files.values().all(|data| !data.has_parse_errors);
+                if self.project_complete && *all_dependencies && every_file_parses {
+                    KnowledgeScope::ProjectComplete
+                } else {
+                    KnowledgeScope::Incomplete
+                }
+            }
+            _ => KnowledgeScope::ModuleOnly,
+        }
     }
 
     /// Declare that workspace preload completed with full coverage.
     ///
     /// After this, diagnostics of a file in a package
     /// ([`Self::set_package_roots`]) run with `KnowledgeScope::ProjectComplete`.
-    /// Only call when the preload walked every project source file — a
-    /// budget-exhausted preload must NOT claim completeness, or the
+    /// Only call when the preload read every project source file — a
+    /// partial preload must NOT claim completeness, or the
     /// receiver-knowledge classifier would mistake unseen files for
     /// genuinely-unresolved classes.
     pub fn set_project_complete(&mut self, complete: bool) {
@@ -1095,6 +1119,11 @@ impl SimpleLanguageService {
         let has_parse_errors = diagnostics
             .iter()
             .any(|d| d.severity == beamtalk_core::source_analysis::Severity::Error);
+        let extension_targets = module
+            .method_definitions
+            .iter()
+            .map(|extension| extension.class_name.clone())
+            .collect();
         // A file is one compilation unit for its class (BT-4721): the project
         // index sees same-file extensions as methods of their class. The stored
         // module is folded, so the fold's own diagnostics (an instance-side
@@ -1204,6 +1233,7 @@ impl SimpleLanguageService {
             FileData {
                 source: content,
                 module,
+                extension_targets,
                 diagnostics,
                 has_parse_errors,
                 analysis: AnalysisSlot::default(),
@@ -1298,10 +1328,7 @@ impl LanguageService for SimpleLanguageService {
                 // After a full-coverage workspace preload the
                 // ProjectIndex holds every project file's classes, so the
                 // injected knowledge is project-complete.
-                if self.knows_project_of(file) {
-                    options.knowledge_scope =
-                        beamtalk_core::semantic_analysis::KnowledgeScope::ProjectComplete;
-                }
+                options.knowledge_scope = self.knowledge_scope_of(file);
                 // BT-4022: project-known Erlang modules (hex-dep/native
                 // ebins + own `native/*.erl`, set by the LSP server at
                 // startup) so the `unresolved_ffi` check agrees with
@@ -1739,6 +1766,24 @@ impl LanguageService for SimpleLanguageService {
         crate::queries::folding_range_provider::compute_folding_ranges(
             &file_data.module,
             &file_data.source,
+        )
+    }
+
+    fn semantic_tokens(&self, file: &Utf8PathBuf) -> Vec<SemanticToken> {
+        let Some(file_data) = self.get_file(file) else {
+            return Vec::new();
+        };
+
+        let protocol_registry = self
+            .project_index
+            .protocol_registry_for(file, &file_data.module);
+        crate::queries::semantic_tokens_provider::compute_semantic_tokens(
+            &file_data.module,
+            &file_data.source,
+            &file_data.extension_targets,
+            &self.project_index,
+            &protocol_registry,
+            self.project_index.is_stdlib_file(file),
         )
     }
 

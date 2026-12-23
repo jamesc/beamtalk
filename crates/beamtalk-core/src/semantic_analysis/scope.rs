@@ -44,6 +44,9 @@ pub enum BindingKind {
     Local,
     /// Method or block parameter
     Parameter,
+    /// Variable a match arm's pattern binds. Not a [`Self::Local`]: syntax
+    /// introduces it, not `:=`, so it is exempt from unused warnings.
+    Pattern,
     /// Instance field (self.field)
     InstanceField,
     /// Class-level binding

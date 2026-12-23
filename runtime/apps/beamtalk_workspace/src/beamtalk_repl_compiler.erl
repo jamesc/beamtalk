@@ -377,17 +377,16 @@ bt@gang_of_four@singleton@app_logger) instead of guessing bt@gang_of_four@app_lo
 """.
 -spec build_class_module_index() -> #{binary() => binary()}.
 build_class_module_index() ->
-    ClassPids =
+    ClassNames =
         try
-            beamtalk_runtime_api:all_classes()
+            beamtalk_runtime_api:all_class_names()
         catch
             _:_ -> []
         end,
     lists:foldl(
-        fun(Pid, Acc) ->
+        fun(ClassName, Acc) ->
             try
-                ClassName = beamtalk_runtime_api:class_name(Pid),
-                ModuleName = beamtalk_runtime_api:module_name(Pid),
+                ModuleName = beamtalk_runtime_api:module_name(ClassName),
                 case {ClassName, ModuleName} of
                     {CN, MN} when is_atom(CN), is_atom(MN) ->
                         Acc#{atom_to_binary(CN, utf8) => atom_to_binary(MN, utf8)};
@@ -399,7 +398,7 @@ build_class_module_index() ->
             end
         end,
         #{},
-        ClassPids
+        ClassNames
     ).
 
 -doc """

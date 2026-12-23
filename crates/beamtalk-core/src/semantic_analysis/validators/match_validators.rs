@@ -655,7 +655,7 @@ fn validate_type_pattern_class(
         // (ADR 0100) verbatim, gated the same way as
         // `check_unresolved_classes`: open-world assumption when the
         // whole project is not known.
-        if report_unknown_names {
+        if report_unknown_names && !hierarchy.is_declared(class_name) {
             diagnostics.push(unresolved_class_diagnostic(class_name, class.span));
         }
         return;

@@ -664,7 +664,7 @@ resolve_type_with_constraints({var, _, VarName}, ConstraintMap) ->
         error -> <<"Dynamic">>
     end;
 resolve_type_with_constraints({type, Line, union, Branches}, ConstraintMap) ->
-    resolve_union_with_constraints(Branches, Line, ConstraintMap);
+    resolve_union_with_constraints(Branches, Line, ConstraintMap, param);
 resolve_type_with_constraints(Type, _ConstraintMap) ->
     map_type(Type).
 
@@ -683,10 +683,10 @@ resolve_type_with_constraints(Type, _ConstraintMap) ->
 %% variable resolving to a lone `ok`/`error` atom — e.g.
 %% `-spec f(X) -> T when T :: ok, X :: binary().` — gets ADR-0121 treatment
 %% too, not just a directly-literal `-> ok.` return. The union clause calls
-%% the same `resolve_union_with_constraints/3` helper `resolve_type_with_
-%% constraints/2` uses, since union handling is already position-agnostic —
-%% a union's ok/error branches get Result recognition in param position too,
-%% today, unchanged by ADR 0121 — so the two call sites can't drift apart.
+%% the same `resolve_union_with_constraints/4` helper `resolve_type_with_
+%% constraints/2` uses, so the two call sites can't drift apart: a union's
+%% ok/error branches get Result recognition in param position too, and only the
+%% text types in its branches depend on the position it is given.
 -spec resolve_return_type_with_constraints(tuple(), map()) -> binary().
 resolve_return_type_with_constraints({var, _, VarName}, ConstraintMap) ->
     % elp:fixme W0032 maps:find with complex branch logic
@@ -695,28 +695,27 @@ resolve_return_type_with_constraints({var, _, VarName}, ConstraintMap) ->
         error -> <<"Dynamic">>
     end;
 resolve_return_type_with_constraints({type, Line, union, Branches}, ConstraintMap) ->
-    resolve_union_with_constraints(Branches, Line, ConstraintMap);
+    resolve_union_with_constraints(Branches, Line, ConstraintMap, result);
 resolve_return_type_with_constraints(RetType, _ConstraintMap) ->
     map_return_type(RetType).
 
 %% Resolve a union type's branches, substituting constrained type variables
 %% inside each before ok/error Result recognition runs. Shared by
-%% `resolve_type_with_constraints/2` (param and non-bounded-fun-return
-%% resolution) and `resolve_return_type_with_constraints/2` (ADR 0121 return
-%% resolution) — union handling doesn't depend on param-vs-return position,
-%% so both route through this one implementation rather than each keeping
-%% its own copy that could silently drift.
--spec resolve_union_with_constraints([tuple()], term(), map()) -> binary().
-resolve_union_with_constraints(Branches, Line, ConstraintMap) ->
+%% `resolve_type_with_constraints/2` (params) and
+%% `resolve_return_type_with_constraints/2` (ADR 0121 return resolution).
+%% ok/error recognition is the same in both; `Position` only selects how the
+%% text types in the branches map (see `map_type/2`).
+-spec resolve_union_with_constraints([tuple()], term(), map(), position()) -> binary().
+resolve_union_with_constraints(Branches, Line, ConstraintMap, Position) ->
     ResolvedBranches = [
         resolve_branch_with_constraints(B, ConstraintMap)
      || B <- Branches
     ],
-    map_union(ResolvedBranches, Line).
+    map_union(ResolvedBranches, Line, Position).
 
 %% Resolve a single union branch, substituting constrained type variables
 %% inside tuple elements. This preserves the abstract form structure so
-%% that map_union/2 can pattern-match on ok/error tuples.
+%% that map_union/3 can pattern-match on ok/error tuples.
 -spec resolve_branch_with_constraints(tuple(), map()) -> tuple().
 resolve_branch_with_constraints({var, Line, VarName}, ConstraintMap) ->
     % elp:fixme W0032 maps:find with complex branch logic
@@ -823,24 +822,25 @@ well_known_opaque_class(_Mod, _Type, _Arity) -> error.
 
 %% Try to resolve a user_type via the local type registry.
 %% Returns the mapped Beamtalk type or <<"Dynamic">> if not resolvable.
--spec resolve_user_type(atom(), [tuple()]) -> binary().
-resolve_user_type(beamtalk_object, []) ->
+-spec resolve_user_type(atom(), [tuple()], position()) -> binary().
+resolve_user_type(beamtalk_object, [], _Position) ->
     %% beamtalk_object() is the runtime representation of any Beamtalk object.
     %% It's defined as tuple() in beamtalk.hrl, but in the BT type system it
     %% corresponds to Object (the root class), not the generic Tuple type.
     <<"Object">>;
-resolve_user_type(Name, Args) ->
+resolve_user_type(Name, Args, Position) ->
     Arity = length(Args),
     OpaqueSet = get(beamtalk_opaque_set),
     case well_known_opaque_class(get(beamtalk_spec_module), Name, Arity) of
         {ok, Class} ->
             Class;
         error ->
-            resolve_user_type_unknown(Name, Arity, OpaqueSet)
+            resolve_user_type_unknown(Name, Arity, OpaqueSet, Position)
     end.
 
--spec resolve_user_type_unknown(atom(), non_neg_integer(), sets:set() | undefined) -> binary().
-resolve_user_type_unknown(Name, Arity, OpaqueSet) ->
+-spec resolve_user_type_unknown(atom(), non_neg_integer(), sets:set() | undefined, position()) ->
+    binary().
+resolve_user_type_unknown(Name, Arity, OpaqueSet, Position) ->
     case OpaqueSet =/= undefined andalso sets:is_element({Name, Arity}, OpaqueSet) of
         true ->
             <<"Dynamic">>;
@@ -857,7 +857,7 @@ resolve_user_type_unknown(Name, Arity, OpaqueSet) ->
                         {ok, TypeBody} ->
                             put(beamtalk_type_depth, Depth + 1),
                             try
-                                map_type(TypeBody)
+                                map_type(TypeBody, Position)
                             after
                                 put(beamtalk_type_depth, Depth)
                             end;
@@ -871,22 +871,22 @@ resolve_user_type_unknown(Name, Arity, OpaqueSet) ->
 
 %% Try to resolve a remote_type by loading the remote module's beam file.
 %% Returns the mapped Beamtalk type or <<"Dynamic">> if not resolvable.
--spec resolve_remote_type(atom(), atom(), [tuple()]) -> binary().
-resolve_remote_type(beamtalk_class_object, TypeName, []) when
+-spec resolve_remote_type(atom(), atom(), [tuple()], position()) -> binary().
+resolve_remote_type(beamtalk_class_object, TypeName, [], _Position) when
     TypeName =:= class_object; TypeName =:= metaclass_object; TypeName =:= t
 ->
     %% BT-5939: a class or metaclass object is a Beamtalk object (the root
     %% class), not a generic `Tuple', exactly as `beamtalk_object()' is.
     <<"Object">>;
-resolve_remote_type(Mod, TypeName, Args) ->
+resolve_remote_type(Mod, TypeName, Args, Position) ->
     Arity = length(Args),
     case well_known_opaque_class(Mod, TypeName, Arity) of
         {ok, Class} -> Class;
-        error -> resolve_remote_type_from_registry(Mod, TypeName, Args)
+        error -> resolve_remote_type_from_registry(Mod, TypeName, Args, Position)
     end.
 
--spec resolve_remote_type_from_registry(atom(), atom(), [tuple()]) -> binary().
-resolve_remote_type_from_registry(Mod, TypeName, Args) ->
+-spec resolve_remote_type_from_registry(atom(), atom(), [tuple()], position()) -> binary().
+resolve_remote_type_from_registry(Mod, TypeName, Args, Position) ->
     Arity = length(Args),
     Depth =
         case get(beamtalk_type_depth) of
@@ -908,23 +908,25 @@ resolve_remote_type_from_registry(Mod, TypeName, Args) ->
                     %% directly; `beam_lib:chunks/2` accepts a binary or path.
                     case code:get_object_code(Mod) of
                         {_, Bin, _} ->
-                            resolve_remote_type_from_beam(Bin, Mod, TypeName, Arity, Depth);
+                            resolve_remote_type_from_beam(
+                                Bin, Mod, TypeName, Arity, Depth, Position
+                            );
                         error ->
                             <<"Dynamic">>
                     end;
                 cover_compiled ->
                     <<"Dynamic">>;
                 BeamFile ->
-                    resolve_remote_type_from_beam(BeamFile, Mod, TypeName, Arity, Depth)
+                    resolve_remote_type_from_beam(BeamFile, Mod, TypeName, Arity, Depth, Position)
             end;
         false ->
             <<"Dynamic">>
     end.
 
 -spec resolve_remote_type_from_beam(
-    file:filename_all() | binary(), atom(), atom(), non_neg_integer(), non_neg_integer()
+    file:filename_all() | binary(), atom(), atom(), non_neg_integer(), non_neg_integer(), position()
 ) -> binary().
-resolve_remote_type_from_beam(BeamRef, Mod, TypeName, Arity, Depth) ->
+resolve_remote_type_from_beam(BeamRef, Mod, TypeName, Arity, Depth, Position) ->
     case remote_module_artifacts(Mod, BeamRef) of
         {ok, RemoteOpaqueSet, RemoteRegistry} ->
             case sets:is_element({TypeName, Arity}, RemoteOpaqueSet) of
@@ -942,7 +944,7 @@ resolve_remote_type_from_beam(BeamRef, Mod, TypeName, Arity, Depth) ->
                             put(beamtalk_spec_module, Mod),
                             put(beamtalk_type_depth, Depth + 1),
                             try
-                                map_type(TypeBody)
+                                map_type(TypeBody, Position)
                             after
                                 put(beamtalk_type_registry, OldRegistry),
                                 put(beamtalk_opaque_set, OldOpaqueSet),
@@ -1002,6 +1004,9 @@ compute_remote_artifacts(BeamRef) ->
             error
     end.
 
+%% Where a type sits relative to the FFI boundary, see `map_type/2`.
+-type position() :: param | result | nested_result.
+
 -doc """
 Map an Erlang abstract type to a Beamtalk type name.
 
@@ -1011,33 +1016,49 @@ read_specs/1), user_type and remote_type references are resolved
 instead of falling back to Dynamic.
 """.
 -spec map_type(tuple()) -> binary().
+map_type(Type) ->
+    map_type(Type, param).
+
+%% `Position` says which side of the FFI boundary the type is on, because the
+%% boundary (`beamtalk_erlang_proxy`) treats text differently on each:
+%%
+%%   - `param`: a top-level String argument is unwrapped to its bytes, so
+%%     `binary()` and `string()` both accept a String.
+%%   - `result`: a returned binary stays a raw `Binary`; a returned charlist
+%%     is converted to a `String`. Holds for the whole result and for the
+%%     payload of a `Result`.
+%%   - `nested_result`: a value inside a returned list, tuple or map. The
+%%     conversion is shallow, so a charlist there stays a `List`.
+-spec map_type(tuple(), position()) -> binary().
 %% Basic types
-map_type({type, _, integer, []}) ->
+map_type({type, _, integer, []}, _Position) ->
     <<"Integer">>;
-map_type({type, _, non_neg_integer, []}) ->
+map_type({type, _, non_neg_integer, []}, _Position) ->
     <<"Integer">>;
-map_type({type, _, pos_integer, []}) ->
+map_type({type, _, pos_integer, []}, _Position) ->
     <<"Integer">>;
-map_type({type, _, neg_integer, []}) ->
+map_type({type, _, neg_integer, []}, _Position) ->
     <<"Integer">>;
-map_type({type, _, float, []}) ->
+map_type({type, _, float, []}, _Position) ->
     <<"Float">>;
-map_type({type, _, number, []}) ->
+map_type({type, _, number, []}, _Position) ->
     <<"Number">>;
-map_type({type, _, binary, _}) ->
+map_type({type, _, binary, _}, param) ->
     <<"String | Binary">>;
-map_type({type, _, boolean, []}) ->
+map_type({type, _, binary, _}, _Position) ->
+    <<"Binary">>;
+map_type({type, _, boolean, []}, _Position) ->
     <<"Boolean">>;
-map_type({type, _, atom, []}) ->
+map_type({type, _, atom, []}, _Position) ->
     <<"Symbol">>;
-map_type({type, _, pid, []}) ->
+map_type({type, _, pid, []}, _Position) ->
     <<"Pid">>;
-map_type({type, _, reference, []}) ->
+map_type({type, _, reference, []}, _Position) ->
     <<"Reference">>;
-map_type({type, _, 'fun', _}) ->
+map_type({type, _, 'fun', _}, _Position) ->
     <<"Block">>;
 %% List types
-map_type({type, _, list, []}) ->
+map_type({type, _, list, []}, _Position) ->
     <<"List">>;
 %% `[char()]` / `nonempty_list(char())` are the expanded forms of
 %% `string()` / `nonempty_string()` (a charlist is a list of char codes) —
@@ -1045,53 +1066,53 @@ map_type({type, _, list, []}) ->
 %% `string()` alias. Map them identically to `string()` (`String | List`)
 %% rather than falling through to the generic element-carrying clause below,
 %% which would otherwise produce the misleading `List(Integer)`.
-map_type({type, _, list, [{type, _, char, []}]}) ->
-    <<"String | List">>;
-map_type({type, _, nonempty_list, [{type, _, char, []}]}) ->
-    <<"String | List">>;
-map_type({type, _, list, [ElemType]}) ->
+map_type({type, _, list, [{type, _, char, []}]}, Position) ->
+    charlist_type(Position);
+map_type({type, _, nonempty_list, [{type, _, char, []}]}, Position) ->
+    charlist_type(Position);
+map_type({type, _, list, [ElemType]}, Position) ->
     %% ADR 0075 amendment: carry the element type so iterating an
     %% FFI-typed list binds block params to the element type instead of Dynamic.
     %% A Dynamic element collapses back to bare `List` to avoid `List(Dynamic)`.
-    wrap_collection_type(<<"List">>, [map_type(ElemType)]);
-map_type({type, _, nonempty_list, [ElemType]}) ->
-    wrap_collection_type(<<"List">>, [map_type(ElemType)]);
-map_type({type, _, nonempty_list, _}) ->
+    wrap_collection_type(<<"List">>, [map_type(ElemType, nested(Position))]);
+map_type({type, _, nonempty_list, [ElemType]}, Position) ->
+    wrap_collection_type(<<"List">>, [map_type(ElemType, nested(Position))]);
+map_type({type, _, nonempty_list, _}, _Position) ->
     <<"List">>;
 %% Tuple types
 %% Untyped `tuple()` (unknown arity) — abstract form is `{type, _, tuple, any}`.
-map_type({type, _, tuple, any}) ->
+map_type({type, _, tuple, any}, _Position) ->
     <<"Tuple">>;
 %% `{beamtalk_string, binary()}` (`beamtalk_string:t()`) is how a String is
 %% represented (the routing fixture's reserved `beamtalk_string` 2-tuple tag,
 %% BT-4173): a String, not a Tuple, as a tagged map is its class rather than
 %% a Dictionary (BT-4510).
-map_type({type, _, tuple, [{atom, _, beamtalk_string}, {type, _, binary, _}]}) ->
+map_type({type, _, tuple, [{atom, _, beamtalk_string}, {type, _, binary, _}]}, _Position) ->
     <<"String">>;
 %% Typed tuple `{T1, ..., Tn}` — carry positional element types so
 %% `aTuple at: <literal int>` can infer the element type at that index
 %% (ADR 0075 amendment). All-Dynamic elements collapse to bare `Tuple`.
-map_type({type, _, tuple, Elements}) when is_list(Elements) ->
-    wrap_collection_type(<<"Tuple">>, [map_type(E) || E <- Elements]);
-map_type({type, _, tuple, _}) ->
+map_type({type, _, tuple, Elements}, Position) when is_list(Elements) ->
+    wrap_collection_type(<<"Tuple">>, [map_type(E, nested(Position)) || E <- Elements]);
+map_type({type, _, tuple, _}, _Position) ->
     <<"Tuple">>;
 %% Map types — check for Beamtalk tagged maps first, then map `:=` / `=>`
 %% fields with atom keys to a map shape (ADR 0147). A typed map with
 %% '$beamtalk_class' := ClassName is a Beamtalk object, not a Dictionary.
 %% E.g., beamtalk_result:t() defines #{'$beamtalk_class' := 'Result', ...}.
-map_type({type, _, map, Fields}) when is_list(Fields) ->
+map_type({type, _, map, Fields}, Position) when is_list(Fields) ->
     case extract_beamtalk_class(Fields) of
         {ok, ClassName} -> atom_to_binary(ClassName, utf8);
-        error -> map_shape(Fields)
+        error -> map_shape(Fields, nested(Position))
     end;
-map_type({type, _, map, _}) ->
+map_type({type, _, map, _}, _Position) ->
     <<"Dictionary">>;
 %% Literal atoms
-map_type({atom, _, true}) ->
+map_type({atom, _, true}, _Position) ->
     <<"True">>;
-map_type({atom, _, false}) ->
+map_type({atom, _, false}, _Position) ->
     <<"False">>;
-map_type({atom, _, nil}) ->
+map_type({atom, _, nil}, _Position) ->
     <<"Nil">>;
 %% `undefined` is deliberately NOT mapped to `Nil`. Beamtalk's canonical
 %% Nil is the `nil` atom (class `UndefinedObject`); `undefined` is a distinct
@@ -1102,26 +1123,26 @@ map_type({atom, _, nil}) ->
 %% and inside a small pure-atom union it narrows to the singleton `#undefined`
 %% (see `singleton_binary/1`) — the honest type for the runtime value. Mapping it
 %% to `Nil` would be unsound.
-map_type({atom, _, _}) ->
+map_type({atom, _, _}, _Position) ->
     <<"Symbol">>;
 %% Catch-all types that map to Dynamic
-map_type({type, _, term, []}) ->
+map_type({type, _, term, []}, _Position) ->
     <<"Dynamic">>;
-map_type({type, _, any, []}) ->
+map_type({type, _, any, []}, _Position) ->
     <<"Dynamic">>;
-map_type({type, _, no_return, []}) ->
+map_type({type, _, no_return, []}, _Position) ->
     <<"Dynamic">>;
-map_type({type, _, iodata, []}) ->
+map_type({type, _, iodata, []}, _Position) ->
     <<"Dynamic">>;
-map_type({type, _, iolist, []}) ->
+map_type({type, _, iolist, []}, _Position) ->
     <<"Dynamic">>;
-map_type({type, _, node, []}) ->
+map_type({type, _, node, []}, _Position) ->
     <<"Symbol">>;
-map_type({type, _, module, []}) ->
+map_type({type, _, module, []}, _Position) ->
     <<"Symbol">>;
-map_type({type, _, char, []}) ->
+map_type({type, _, char, []}, _Position) ->
     <<"Integer">>;
-map_type({type, _, byte, []}) ->
+map_type({type, _, byte, []}, _Position) ->
     <<"Integer">>;
 %% Classic Erlang `string()` / `nonempty_string()` (charlist) specs
 %% are common on stdlib functions (e.g. `os:putenv/2`, whose `env_var_name()`
@@ -1129,36 +1150,50 @@ map_type({type, _, byte, []}) ->
 %% runtime on modern OTP. Map to `String | List` (mirroring the `binary()` ->
 %% `String | Binary` treatment above) instead of `List` only, so a
 %% Beamtalk binary-backed String argument type-checks against these params.
-map_type({type, _, string, []}) ->
-    <<"String | List">>;
-map_type({type, _, nonempty_string, []}) ->
-    <<"String | List">>;
+%% In a result the same union covers the boundary's charlist conversion
+%% (see `charlist_type/1`).
+map_type({type, _, string, []}, Position) ->
+    charlist_type(Position);
+map_type({type, _, nonempty_string, []}, Position) ->
+    charlist_type(Position);
 %% Union types — recognize ok/error patterns as Result(T, E)
-map_type({type, Line, union, Branches}) ->
-    map_union(Branches, Line);
+map_type({type, Line, union, Branches}, Position) ->
+    map_union(Branches, Line, Position);
 %% Range type (e.g., 1..10)
-map_type({type, _, range, _}) ->
+map_type({type, _, range, _}, _Position) ->
     <<"Integer">>;
 %% Remote types (e.g., sets:set()) — resolve via beam file when possible
-map_type({remote_type, _, [{atom, _, Mod}, {atom, _, TypeName}, Args]}) ->
-    resolve_remote_type(Mod, TypeName, Args);
-map_type({remote_type, _, _}) ->
+map_type({remote_type, _, [{atom, _, Mod}, {atom, _, TypeName}, Args]}, Position) ->
+    resolve_remote_type(Mod, TypeName, Args, Position);
+map_type({remote_type, _, _}, _Position) ->
     <<"Dynamic">>;
 %% User-defined types — resolve via local type registry when possible
-map_type({user_type, _, Name, Args}) ->
-    resolve_user_type(Name, Args);
+map_type({user_type, _, Name, Args}, Position) ->
+    resolve_user_type(Name, Args, Position);
 %% Annotated types — unwrap the annotation
-map_type({ann_type, _, [_Var, Type]}) ->
-    map_type(Type);
+map_type({ann_type, _, [_Var, Type]}, Position) ->
+    map_type(Type, Position);
 %% Type variables — unconstrained maps to Dynamic
-map_type({var, _, _}) ->
+map_type({var, _, _}, _Position) ->
     <<"Dynamic">>;
 %% Integer literals/singletons
-map_type({integer, _, _}) ->
+map_type({integer, _, _}, _Position) ->
     <<"Integer">>;
 %% Anything else
-map_type(_) ->
+map_type(_, _Position) ->
     <<"Dynamic">>.
+
+%% The position of a value inside a collection at `Position`.
+-spec nested(position()) -> position().
+nested(param) -> param;
+nested(_Result) -> nested_result.
+
+%% A charlist (`string()` and its expanded forms). The boundary converts a
+%% returned one to a String unless it is empty or not printable, but only at
+%% the top level of the result.
+-spec charlist_type(position()) -> binary().
+charlist_type(nested_result) -> <<"List">>;
+charlist_type(_Position) -> <<"String | List">>.
 
 %% Return-type entry point (ADR 0121, BT-3498) — the only call sites that may
 %% trigger ADR-0076 ok/error-atom Result recognition for a *lone* (non-union)
@@ -1168,23 +1203,23 @@ map_type(_) ->
 %% function clause's top-level return type routes through here.
 -spec map_return_type(tuple()) -> binary().
 map_return_type({atom, _, ok} = RetType) ->
-    map_union_result([RetType]);
+    map_union_result([RetType], result);
 map_return_type({atom, _, error} = RetType) ->
-    map_union_result([RetType]);
+    map_union_result([RetType], result);
 map_return_type({ann_type, _, [_Var, {atom, _, ok} = RetType]}) ->
     %% An annotated bare atom in return position (e.g. `-spec f() -> Result ::
     %% ok.`) — map_type/1's own {ann_type, ...} clause unwraps the annotation
     %% and recurses into map_type/1, not map_return_type/1, so without this
     %% clause the annotation would bypass ADR-0121 Result recognition entirely
     %% and fall through to the catch-all below, mapping to Symbol instead.
-    map_union_result([RetType]);
+    map_union_result([RetType], result);
 map_return_type({ann_type, _, [_Var, {atom, _, error} = RetType]}) ->
-    map_union_result([RetType]);
+    map_union_result([RetType], result);
 map_return_type(RetType) ->
     %% Covers the union case too: map_type/1's own union clause already
-    %% dispatches to map_union/2, so a separate union clause here would only
+    %% dispatches to map_union/3, so a separate union clause here would only
     %% duplicate that routing.
-    map_type(RetType).
+    map_type(RetType, result).
 
 -doc """
 Map the field list of an untagged Erlang map type to a Beamtalk map shape
@@ -1199,9 +1234,11 @@ Map the field list of an untagged Erlang map type to a Beamtalk map shape
 The shape string is parsed on the Rust side by `DeclaredType::parse`; the
 shared fixture `test/fixtures/ffi_map_shape_conformance.json` pins both halves.
 """.
--spec map_shape([tuple()]) -> binary().
-map_shape(Fields) ->
-    {Entries, Open} = lists:foldl(fun shape_field/2, {[], false}, Fields),
+-spec map_shape([tuple()], position()) -> binary().
+map_shape(Fields, Position) ->
+    {Entries, Open} = lists:foldl(
+        fun(Field, Acc) -> shape_field(Field, Position, Acc) end, {[], false}, Fields
+    ),
     case lists:reverse(Entries) of
         [] ->
             <<"Dictionary">>;
@@ -1215,9 +1252,9 @@ map_shape(Fields) ->
             iolist_to_binary([<<"#{">>, lists:join(<<", ">>, Parts), <<"}">>])
     end.
 
--spec shape_field(tuple(), {[{binary(), binary()}], boolean()}) ->
+-spec shape_field(tuple(), position(), {[{binary(), binary()}], boolean()}) ->
     {[{binary(), binary()}], boolean()}.
-shape_field({type, _, Kind, [{atom, _, Atom}, ValType]}, {Entries, Open}) when
+shape_field({type, _, Kind, [{atom, _, Atom}, ValType]}, Position, {Entries, Open}) when
     Kind =:= map_field_exact; Kind =:= map_field_assoc
 ->
     case shape_key(Atom) of
@@ -1231,13 +1268,13 @@ shape_field({type, _, Kind, [{atom, _, Atom}, ValType]}, {Entries, Open}) when
                             map_field_assoc -> <<"?">>;
                             map_field_exact -> <<>>
                         end,
-                    Text = iolist_to_binary([Optional, Key, <<" => ">>, map_type(ValType)]),
+                    Text = iolist_to_binary([Optional, Key, <<" => ">>, map_type(ValType, Position)]),
                     {[{Key, Text} | Entries], Open}
             end;
         error ->
             {Entries, true}
     end;
-shape_field(_Other, {Entries, _Open}) ->
+shape_field(_Other, _Position, {Entries, _Open}) ->
     {Entries, true}.
 
 %% The symbol spelling of an atom key as the Rust shape parser reads it:
@@ -1308,8 +1345,8 @@ Dispatch order:
      `#beamtalk_error{}` reason), whatever `E` is: see
      `format_result_type/2` (BT-4023).
 """.
--spec map_union([tuple()], term()) -> binary().
-map_union(Branches, _Line) ->
+-spec map_union([tuple()], term(), position()) -> binary().
+map_union(Branches, _Line, Position) ->
     %% A pure-atom enumeration that contains atoms beyond `ok`/`error`
     %% (e.g. the log levels `emergency | … | error | … | none`) is a genuine
     %% enum, not a Result — even though it contains the bare atom `error`. Let the
@@ -1323,10 +1360,10 @@ map_union(Branches, _Line) ->
         {ok, Members} ->
             case has_non_result_atom(Branches) of
                 true -> iolist_to_binary(lists:join(<<" | ">>, Members));
-                false -> map_union_result(Branches)
+                false -> map_union_result(Branches, Position)
             end;
         not_singleton_union ->
-            map_union_result(Branches)
+            map_union_result(Branches, Position)
     end.
 
 %% Whether a union of plain literal atoms contains an atom other than `ok`/`error`.
@@ -1342,28 +1379,28 @@ has_non_result_atom(Branches) ->
 %% Map a union via ADR-0076 ok/error Result recognition, falling back to a
 %% branch-by-branch standard mapping (including the singleton-union enumeration
 %% for pure ok/error-free atom unions).
--spec map_union_result([tuple()]) -> binary().
-map_union_result(Branches) ->
+-spec map_union_result([tuple()], position()) -> binary().
+map_union_result(Branches, Position) ->
     {OkTypes, ErrTypes, OtherBranches} = classify_union_branches(Branches),
     case {OkTypes, ErrTypes} of
         {[], []} ->
-            %% No ok/error branches — standard union. `map_union/2` already tried
+            %% No ok/error branches — standard union. `map_union/3` already tried
             %% the narrow pure-atom singleton enumeration first
             %% and only delegates here when the union is *not* such an enum, so a
             %% re-check would always be `not_singleton_union`. Map each branch via
             %% map_type: a lone atom keeps its `Symbol` mapping; mixed unions map
             %% each member.
-            join_types([map_type(B) || B <- Branches]);
+            join_types([map_type(B, Position) || B <- Branches]);
         _ ->
             %% At least one ok or error branch — emit Result(T, <Exception class>).
             %% The error branches' reason types never become the error type:
             %% see format_result_type/2.
-            ResultType = format_result_type(resolve_ok_type(OkTypes), ErrTypes),
+            ResultType = format_result_type(resolve_ok_type(OkTypes, Position), ErrTypes),
             case OtherBranches of
                 [] ->
                     ResultType;
                 _ ->
-                    join_types([ResultType | [map_type(B) || B <- OtherBranches]])
+                    join_types([ResultType | [map_type(B, Position) || B <- OtherBranches]])
             end
     end.
 
@@ -1451,19 +1488,19 @@ classify_union_branches([Branch | Rest], OkAcc, ErrAcc, OtherAcc) ->
     end.
 
 %% Determine the ok type from classified ok branches.
--spec resolve_ok_type([tuple() | nil]) -> binary().
-resolve_ok_type([]) ->
+-spec resolve_ok_type([tuple() | nil], position()) -> binary().
+resolve_ok_type([], _Position) ->
     <<"Dynamic">>;
-resolve_ok_type([nil]) ->
+resolve_ok_type([nil], _Position) ->
     <<"Nil">>;
-resolve_ok_type([Type]) ->
-    map_type(Type);
-resolve_ok_type(Types) ->
+resolve_ok_type([Type], Position) ->
+    map_type(Type, Position);
+resolve_ok_type(Types, Position) ->
     %% Multiple ok branches — union their inner types
     join_types([
         case T of
             nil -> <<"Nil">>;
-            _ -> map_type(T)
+            _ -> map_type(T, Position)
         end
      || T <- Types
     ]).
