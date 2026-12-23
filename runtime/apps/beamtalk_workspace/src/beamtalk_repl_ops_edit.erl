@@ -55,14 +55,19 @@ Term-returning handler for the editing ops.
 
 * `save-method` (`class`, `selector`, `source`; optional `side` =
   `instance` (the default) | `class`, `author`, `author_kind` = `human` |
-  `agent`) → `{value, #{<<"class">> => _,
-  <<"selector">> => _}}`, plus `<<"warnings">>` (a list of Strings) when the
+  `agent`, `base_version`) → `{value, #{<<"class">> => _,
+  <<"selector">> => _, <<"version">> => _}}`, plus `<<"warnings">>` (a list of Strings) when the
   ChangeLog entry could not be recorded, so `flush` will not write it. The
   patch is durable: installed in memory and logged
   as a keepable ChangeLog entry. Without `author` the author is the one the
   calling process is stamped with (`repl` / `human` when nothing stamps it).
   An `author` over 256 bytes is cut to at most 256 bytes on a character
   boundary; one that is not a String is refused (`invalid_argument`).
+  `base_version` is the `version` that `browse-method-source` or an earlier
+  `save-method` answered for the source the edit started from, `"none"` for a
+  method that is new. When the running method has another version, nothing is
+  installed and the error is `stale_edit` (ADR 0169). Without it the save
+  replaces whatever runs.
 * `save-class` (`source`, `path`; optional `author`, `author_kind` as for
   `save-method`) → `{value, #{<<"path">> => _}}`, plus `<<"warnings">>` when the
   ChangeLog entry could not be recorded.
@@ -517,27 +522,92 @@ project_bt_path(Path) ->
 -spec save_method(binary(), binary(), binary(), instance | class, map()) ->
     beamtalk_repl_ops:op_result().
 save_method(Class, Selector, Source, Side, Params) ->
-    case author(<<"save-method">>, Params) of
-        {ok, {Author, AuthorKind}} ->
+    case {author(<<"save-method">>, Params), base_version(Params)} of
+        {{ok, {Author, AuthorKind}}, {ok, BaseVersion}} ->
             %% A failed ChangeLog append for a patch that is already live is queued
             %% as a warning (BT-5084), not raised: collect it and return it, as
             %% `save-class` does, so the caller learns `flush` will not write it.
             {Result, Warnings} = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
-                beamtalk_repl_eval:compile_method(
-                    Class, Selector, Source, durable, Author, AuthorKind, Side
-                )
+                save_from_version(BaseVersion, Class, Selector, Side, fun() ->
+                    beamtalk_repl_eval:compile_method(
+                        Class, Selector, Source, durable, Author, AuthorKind, Side
+                    )
+                end)
             end),
             case Result of
-                {ok, ClassName} ->
+                {ok, ClassName, Version} ->
+                    Saved = #{<<"class">> => ClassName, <<"selector">> => Selector},
                     {value,
                         beamtalk_repl_ops:with_warnings(
-                            #{<<"class">> => ClassName, <<"selector">> => Selector}, Warnings
+                            case Version of
+                                unknown -> Saved;
+                                _ -> Saved#{<<"version">> => Version}
+                            end,
+                            Warnings
                         )};
                 {error, Reason} ->
                     {error, beamtalk_repl_errors:ensure_structured_error(Reason)}
             end;
-        {error, _} = Err ->
+        {{error, _} = Err, _} ->
+            Err;
+        {_, {error, _} = Err} ->
             Err
+    end.
+
+%% Compare, save and read the new version as one edit of the single writer (ADR
+%% 0157), so that no other edit lands in between. The install inside runs inline.
+-spec save_from_version(
+    binary() | any, binary(), binary(), instance | class, fun(
+        () -> {ok, binary()} | {error, term()}
+    )
+) -> {ok, binary(), binary() | unknown} | {error, term()}.
+save_from_version(BaseVersion, Class, Selector, Side, Save) ->
+    beamtalk_repl_loader_support:edit_module_classes(
+        [Class],
+        fun() ->
+            case beamtalk_repl_ops_browse:method_version(Class, Side, Selector) of
+                %% The check that was asked for cannot be made.
+                unknown when BaseVersion =/= any ->
+                    {error, beamtalk_repl_errors:class_not_found(Class, repl)};
+                Current when BaseVersion =:= any; Current =:= BaseVersion ->
+                    case Save() of
+                        {ok, ClassName} ->
+                            {ok, ClassName,
+                                beamtalk_repl_ops_browse:method_version(Class, Side, Selector)};
+                        {error, _} = Err ->
+                            Err
+                    end;
+                _Other ->
+                    {error, stale_edit_error(Class, Selector)}
+            end
+        end,
+        fun(Busy) -> {error, Busy} end
+    ).
+
+-spec stale_edit_error(binary(), binary()) -> #beamtalk_error{}.
+stale_edit_error(Class, Selector) ->
+    beamtalk_repl_errors:make(
+        stale_edit,
+        'Workspace',
+        <<Class/binary, ">>", Selector/binary, " has changed since this edit was started">>,
+        <<"Nothing was saved. Read the method again and make the edit on what runs now.">>
+    ).
+
+-spec base_version(map()) -> {ok, binary() | any} | {error, #beamtalk_error{}}.
+base_version(Params) ->
+    case maps:get(<<"base_version">>, Params, null) of
+        null ->
+            {ok, any};
+        Version when is_binary(Version), Version =/= <<>> ->
+            {ok, Version};
+        _ ->
+            {error,
+                beamtalk_repl_errors:make(
+                    invalid_argument,
+                    'Workspace',
+                    <<"save-method: base_version must be a non-empty String">>,
+                    <<"Pass the version that browse-method-source answered, or omit it.">>
+                )}
     end.
 
 %% `save-class` records a `new-class` ChangeLog entry for the request's author,

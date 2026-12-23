@@ -92,6 +92,7 @@ is the per-case teardown, run in the calling process after the worker is gone.
     evaluate/3,
     evaluate/4,
     evaluate_isolated/4,
+    after_case/2,
     assume/1,
     signature/1,
     check/3,
@@ -204,7 +205,10 @@ is the per-case teardown, run in the calling process after the worker is gone.
     alternatives => [alternative()],
     value := term(),
     %% False when no value was made (a discard or a raise during generation).
-    has_value := boolean()
+    has_value := boolean(),
+    %% The group leader of the case's processes, from `evaluate_isolated/4` only;
+    %% `after_case/2` releases it.
+    case_mark => pid()
 }.
 -type alternative() :: {non_neg_integer(), non_neg_integer(), all | [non_neg_integer()]}.
 -type property_name() :: {Class :: binary(), Selector :: binary(), K :: pos_integer()}.
@@ -1013,6 +1017,9 @@ the case linked to the worker gets the exit signal, and so does the worker's
 registered name and process dictionary. The call returns only once the worker is
 gone.
 
+The worker and all it starts carry the case's mark as their group leader
+(`case_mark` in the evaluation). `after_case/2` releases it.
+
 An evaluation still running after `LimitMs` is killed and fails as `timeout`:
 the failure's `kind` is `timeout`, with the limit in `limit_ms` and `phase` (`check`
 or `generate`). A hang in the check keeps the choices generated before it, so the
@@ -1027,7 +1034,11 @@ evaluate_isolated(G, Check, Source0, LimitMs) when is_integer(LimitMs), LimitMs 
     Parent = self(),
     Ref = make_ref(),
     Deadline = erlang:monotonic_time(millisecond) + LimitMs,
+    %% Every process the case starts inherits this group leader, which is how
+    %% `after_case/2` knows them (BT-6930).
+    Mark = beamtalk_property_cleanup:new_mark(),
     {Worker, Mon} = spawn_monitor(fun() ->
+        true = group_leader(Mark, self()),
         %% The watcher starts before any user code, so there is no gap in which
         %% a killed caller leaves the worker running (BT-5189): a test killed at
         %% its own deadline leaves no hung worker behind.
@@ -1042,12 +1053,14 @@ evaluate_isolated(G, Check, Source0, LimitMs) when is_integer(LimitMs), LimitMs 
         end
     end),
     {Evaluation, State} = await_worker(Ref, Worker, Mon, Deadline, LimitMs, undefined),
-    case stop_worker(Ref, Worker, Mon, State) of
-        %% A result sent as the limit expired beats a timeout (as in
-        %% `beamtalk_test_case:run_test_method/5`).
-        {late, Late} when State =:= timeout -> Late;
-        _ -> Evaluation
-    end.
+    Final =
+        case stop_worker(Ref, Worker, Mon, State) of
+            %% A result sent as the limit expired beats a timeout (as in
+            %% `beamtalk_test_case:run_test_method/5`).
+            {late, Late} when State =:= timeout -> Late;
+            _ -> Evaluation
+        end,
+    Final#{case_mark => Mark}.
 
 await_worker(Ref, Worker, Mon, Deadline, LimitMs, Partial) ->
     Left = max(0, Deadline - erlang:monotonic_time(millisecond)),
@@ -1233,7 +1246,7 @@ check(G, Check, Opts) ->
         check => Check,
         base => maps:get(base_seed, Opts, 0),
         cases => maps:get(cases, Opts, 100),
-        evaluate => with_ensure(evaluator(Opts), maps:get(ensure, Opts, undefined)),
+        evaluate => with_after_case(evaluator(Opts), maps:get(ensure, Opts, undefined)),
         on_event => maps:get(on_event, Opts, fun(_) -> ok end),
         opts => Opts
     },
@@ -1250,31 +1263,48 @@ evaluator(#{case_limit_ms := LimitMs}) ->
 evaluator(_Opts) ->
     fun evaluate/3.
 
-with_ensure(Eval, undefined) ->
-    Eval;
-with_ensure(Eval, Ensure) when is_function(Ensure, 1) ->
+with_after_case(Eval, Ensure) ->
     fun(G, Check, Source) ->
         Evaluation = Eval(G, Check, Source),
-        case maps:get(has_value, Evaluation, true) of
-            false ->
-                ok;
-            true ->
-                Value = maps:get(value, Evaluation),
-                try
-                    Ensure(Value)
-                catch
-                    Class:Reason:Stack ->
-                        throw(
-                            {?ENSURE_FAILED, #{
-                                class => Class,
-                                reason => Reason,
-                                stacktrace => Stack,
-                                value => Value
-                            }}
-                        )
-                end
+        try
+            after_case(Evaluation, Ensure)
+        catch
+            Class:Reason:Stack ->
+                throw(
+                    {?ENSURE_FAILED, #{
+                        class => Class,
+                        reason => Reason,
+                        stacktrace => Stack,
+                        value => maps:get(value, Evaluation)
+                    }}
+                )
         end,
         Evaluation
+    end.
+
+-doc """
+The teardown of one case, once its worker is gone: run `Ensure` on the value the
+case made, if it made one, then stop the named actors the case left behind
+(`beamtalk_property_cleanup`, BT-6930). `ensure:` runs first, so that it still
+finds them. An exception of `Ensure` passes through, after the actors are stopped.
+""".
+-spec after_case(evaluation(), fun((term()) -> term()) | undefined) -> ok.
+after_case(Evaluation, Ensure) ->
+    try
+        case {Ensure, maps:get(has_value, Evaluation, true)} of
+            {undefined, _} ->
+                ok;
+            {_, false} ->
+                ok;
+            {_, true} ->
+                _ = Ensure(maps:get(value, Evaluation)),
+                ok
+        end
+    after
+        case Evaluation of
+            #{case_mark := Mark} -> beamtalk_property_cleanup:release(Mark);
+            _ -> ok
+        end
     end.
 
 run_cases(#{cases := Cases}, I, Passed, Discards) when Passed >= Cases ->
