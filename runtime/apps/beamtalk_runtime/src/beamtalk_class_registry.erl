@@ -45,6 +45,7 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     clear_pending_load_errors_by_names/1,
     validate_class_update/3,
     is_stdlib_module/1,
+    is_bootstrap_stub_module/1,
     class_name_for_module/1,
     module_to_class_map/0,
     inherits_from/2,
@@ -71,6 +72,7 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     ensure_pending_errors_table/0,
     record_class_pid/2,
     class_name_for_pid/1,
+    renamed_from/2,
     removed_class_name/1,
     forget_class_pids/2,
     forget_dead_incarnations/1,
@@ -79,6 +81,7 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     move_class_pids/3,
     mark_renaming/2,
     clear_renaming/2,
+    unfinished_renames/0,
     await_rename/1,
     await_rename/2,
     rename_wait_deadline/0,
@@ -1204,6 +1207,17 @@ clear_renaming(ClassName, Pid) ->
     beamtalk_class_removal:wake({rename, ClassName}).
 
 -doc """
+The marks of renames that a killed registrar left (`mark_renaming/2`), as
+`{OldName, DeadPid}`. The next registrar finishes them.
+""".
+-spec unfinished_renames() -> [{class_name(), pid()}].
+unfinished_renames() ->
+    [
+        Mark
+     || {_Name, Pid} = Mark <- ets:tab2list(beamtalk_class_renaming), not is_process_alive(Pid)
+    ].
+
+-doc """
 Whether a rename of `ClassName` is in flight (`mark_renaming/2`, by a live process). Never
 blocks.
 """.
@@ -1265,6 +1279,26 @@ class_name_for_pid(Pid) ->
         [] -> not_found
     catch
         error:badarg -> not_found
+    end.
+
+-doc """
+The name that the class at `Pid` has now, when it is not `ClassName`, the name it had when it
+was resolved.
+
+For a send that found no row, or no method, under `ClassName`. A rename writes the class's new
+name here before it drops the old row, so when the rename is why the row was missing this
+answers `{ok, NewName}`, and the send goes on under that name. `no`: the class has not been
+renamed, and what was read stands.
+
+Not handled, as in `beamtalk_behaviour_intrinsics`' reads through a class object: two renames
+that move the class off the name and back onto it between the read of the row and this one.
+""".
+-spec renamed_from(class_name(), pid()) -> {ok, class_name()} | no.
+renamed_from(ClassName, Pid) ->
+    case class_name_for_pid(Pid) of
+        {ok, ClassName} -> no;
+        {ok, _NewName} = Renamed -> Renamed;
+        not_found -> no
     end.
 
 %% How many dead incarnations of one class keep their reverse-index row for

@@ -187,14 +187,7 @@ A class whose process died is restarted first. The answer is
 """.
 -spec rename(class_name(), class_name()) -> {ok, pid()} | {error, term()}.
 rename(OldName, NewName) ->
-    case change_running(OldName, fun() -> beamtalk_class_registrar:rename(OldName, NewName) end) of
-        {ok, _} = Renamed ->
-            %% ADR 0167 §4: what the class's constructors made follows it.
-            ok = beamtalk_constructor_owner:class_gone(OldName),
-            Renamed;
-        {error, _} = Failed ->
-            Failed
-    end.
+    change_running(OldName, fun() -> beamtalk_class_registrar:rename(OldName, NewName) end).
 
 %% How often a change of a running class is asked again when the class died before the
 %% registrar got to it, over the restarts that its restart limit allows.
@@ -809,15 +802,16 @@ dispatch_class_method(Selector, Args, From, State) ->
         {reply, Result} ->
             {reply, Result, State};
         test_spawn ->
-            beamtalk_test_case:spawn_test_execution(
-                Selector,
-                Args,
-                ClassName,
-                Module,
-                selector_map(instance_selectors, ClassName),
-                From
-            ),
-            {noreply, State};
+            FlatMethods = selector_map(instance_selectors, ClassName),
+            Start = fun() ->
+                beamtalk_test_case:spawn_test_execution(
+                    Selector, Args, ClassName, Module, FlatMethods, From
+                )
+            end,
+            case beamtalk_late_spawn:attempt(Start) of
+                {ok, _Runner} -> {noreply, State};
+                system_limit -> {reply, {error, system_limit}, State}
+            end;
         {error, not_found} ->
             case beamtalk_object_class_read:own_class_name() of
                 ClassName ->

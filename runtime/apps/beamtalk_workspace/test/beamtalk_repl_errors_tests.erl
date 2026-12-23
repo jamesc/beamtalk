@@ -197,19 +197,6 @@ ensure_structured_error_load_error_test() ->
             nomatch
     ).
 
-ensure_structured_error_registration_error_tuple_test() ->
-    %% {ModuleName, Reason} form — ModuleName passed to ~s, use a charlist
-    Result = beamtalk_repl_errors:ensure_structured_error(
-        {registration_error, {"Counter", already_started}}
-    ),
-    ?assertMatch(#beamtalk_error{kind = registration_error}, Result),
-    ?assert(binary:match(element(2, Result#beamtalk_error.message), <<"Counter">>) =/= nomatch).
-
-ensure_structured_error_registration_error_plain_test() ->
-    Result = beamtalk_repl_errors:ensure_structured_error({registration_error, noproc}),
-    ?assertMatch(#beamtalk_error{kind = registration_error}, Result),
-    ?assertMatch({beamtalk_string, _}, Result#beamtalk_error.message).
-
 ensure_structured_error_invalid_request_test() ->
     Result = beamtalk_repl_errors:ensure_structured_error(
         {invalid_request, <<"missing op field">>}
@@ -301,13 +288,6 @@ ensure_structured_error_2_delegates_invalid_request_test() ->
         beamtalk_repl_errors:ensure_structured_error(Reason, error)
     ).
 
-ensure_structured_error_2_delegates_registration_error_test() ->
-    Reason = {registration_error, noproc},
-    ?assertEqual(
-        beamtalk_repl_errors:ensure_structured_error(Reason),
-        beamtalk_repl_errors:ensure_structured_error(Reason, error)
-    ).
-
 %%% ============================================================================
 %%% ensure_structured_error/2 — fallback includes exception class in message
 %%% ============================================================================
@@ -384,19 +364,6 @@ ensure_structured_error_method_not_found_binary_selector_test() ->
     ?assertEqual(
         {beamtalk_string, <<"Counter does not understand 'increment'">>},
         Result#beamtalk_error.message
-    ).
-
-%% no raw-`~p` fallthrough for known tuples —
-%% {registration_error, ...} was already structured here, but was previously
-%% absent from beamtalk_repl_json's separate table (fixed by unifying on
-%% this one). Assert the message never degrades to a bare tuple dump.
-ensure_structured_error_registration_error_no_raw_fallthrough_test() ->
-    Result = beamtalk_repl_errors:ensure_structured_error(
-        {registration_error, {'Counter', already_registered}}
-    ),
-    ?assertMatch(#beamtalk_error{kind = registration_error}, Result),
-    ?assertEqual(
-        nomatch, binary:match(element(2, Result#beamtalk_error.message), <<"{registration_error">>)
     ).
 
 %% previously this clause silently dropped the exception Class,

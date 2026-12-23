@@ -99,6 +99,7 @@ a table deleted between an existence check and the op (teardown/shutdown).
 -export([
     new/0,
     flush_derived/0,
+    code_replaced/1,
     publish/3,
     %% BT-6544: a rename of the superclass re-points its subclasses' rows.
     reparent/3,
@@ -972,6 +973,20 @@ defining-method owner read `whereis_class`). A row write goes through
 -spec flush_derived() -> ok.
 flush_derived() ->
     ok = beamtalk_class_derived_cache:invalidate().
+
+-doc """
+Drop what was derived for `Names` while the code they had before was still current.
+
+A module registers its classes from its `on_load`, so the rows and the flush that follows
+them land before its code replaces the previous version. An answer derived in between may
+come from that version: a class's method is also looked up with its module's `has_method/1`,
+and a static call key needs an export. Whoever loads a module calls this once it is current
+(BT-6923).
+""".
+-spec code_replaced([class_name()]) -> ok.
+code_replaced(Names) ->
+    ok = flush_derived(),
+    lists:foreach(fun beamtalk_class_shadow_flags:invalidate/1, Names).
 
 %% The one place this module drops facts derived from the rows (BT-4064, BT-4299,
 %% BT-4316): every writer calls it after its write has landed, none flushes by

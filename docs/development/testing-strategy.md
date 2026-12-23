@@ -942,7 +942,8 @@ exception in `architecture-principles.md` rests on that. A model module exports 
 #### What a model is, and where each property runs
 
 A model is three things: an abstract **state** small enough to read (for the class registry, a map
-from class name to its selectors, plus the set of classes that are `down`), generated
+from class name to its selectors, plus the set of classes that are `down` and the tables their
+constructors made), generated
 **commands** that call the runtime's public functions by name (a pid changes when a class
 restarts), and a **postcondition** per command that says what the call may answer in the model's
 state. `next_state/3` moves the model along; the runtime moves itself; the property fails when an
@@ -997,9 +998,18 @@ that error (not `not_registered`) and `update_class/2` answers `class_unavailabl
 restart-limit reason. What `define` of a down class answers is undecided (BT-6471) and `remove` of
 one leaves its restart history behind (BT-6470, a bug), so the model generates neither.
 
-**The serialization points.** The runtime is atomic in two places only: a class process's mailbox
-(its `gen_server` handles one call at a time) and atomic name registration (two processes cannot
-both register one name). Everything else is a sequence of steps that another process can
+**The registrar and the constructor owners.** Every write of a class (define, redefine, rename,
+document, remove) is one request to `beamtalk_class_registrar`, and a row is one insert, so no reader
+sees a row that mixes two writes. A write that is in flight when the registrar dies answers `registrar_down`,
+and the caller makes it again; the next registrar finishes a rename that was cut off and has every
+live class watched. What a constructor made in the class's constructor owner survives a crash of the owner,
+follows a rename and goes with the class. The registry model kills both processes and checks all of
+this (`beamtalk_class_registry_model_tests`, BT-6711). Its `BT-6711` notes list the
+windows that need a kill at an exact moment and are not fixed.
+
+**The serialization points.** The runtime is atomic in three places only: the class registrar's
+mailbox, a class process's mailbox (a `gen_server` handles one call at a time) and atomic name
+registration (two processes cannot both register one name). Everything else is a sequence of steps that another process can
 interleave with. A race comes from an operation that **spans two** serialization points: start,
 then update (the class died between them); resolve the name to a pid, then call the pid (the
 class was restarted between them). Each point alone is linearizable; the pair is not.
@@ -1778,6 +1788,19 @@ run-only form, since the plain recipe would build what the job downloaded):
 **Doctests are a build step.** nextest and a directly run test binary do not run them, and `cargo test
 --doc` needs the full target directory. `just test-doctests` runs them for every package (so the
 integration packages too). The CI `build` job runs it; `test-rust-shard 1` still runs it for a local run.
+
+**One commit throughout.** The client, the workspace node and the test binaries each carry the
+commit they were built from, and the node refuses a client of another one (BT-6937). So:
+
+- `build-rust` (and so `just build`, `build-stdlib` and every `test-*` that depends on them) ends by
+  running `build-bins`, which refreshes `target/plain/debug`; `coverage-build` runs it too.
+- The plain `test-rust*` and `test-cli-slow` recipes run `build-erlang` first, because some of their
+  tests start a workspace node.
+- `pack-rust-tests` writes the version into the archive. A run-only recipe whose archived tests talk
+  to a node (`run-test-rust`, `-rust-shard`, `-cli-slow`, `-repl-protocol`, `-parity`,
+  `-integration`, `-mcp`) stops before running anything when the runtime build is from another
+  commit, and names the commands: `just build` and `just pack-rust-tests`. `just build` does not
+  repack the archive.
 
 **`just ci`** runs `build` and `pack-build` once, then each group's run-only recipes. The Rust group's
 recipes extract the archive into their own private directory under `target/` (never over the checkout,

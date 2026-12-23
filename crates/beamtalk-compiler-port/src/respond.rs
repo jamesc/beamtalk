@@ -12,6 +12,9 @@ use beamtalk_etf::{atom, binary_from_str as binary};
 use eetf::{List, Map, Term};
 
 use crate::diagnostics::{DiagInfo, Warning};
+use beamtalk_core::semantic_analysis::protocol_source::{
+    ProtocolSourceMap, provision_report_target,
+};
 
 // ---------------------------------------------------------------------------
 // Response term construction helpers
@@ -604,31 +607,16 @@ pub(crate) fn format_codegen_error(
 
 /// Build a response map for compile-time diagnostic errors.
 /// Each diagnostic entry includes `message`, `line` (1-based), and optionally `hint`.
+/// `protocol_sources` are the protocols the request carried (see
+/// [`diagnostic_response`]).
 pub(crate) fn diagnostic_error_response(
     diagnostics: &[&beamtalk_core::source_analysis::Diagnostic],
     source: &str,
+    protocol_sources: &ProtocolSourceMap,
 ) -> Term {
-    let diag_terms: Vec<Term> = diagnostics
-        .iter()
-        .map(|d| {
-            let line = d.span.line_number(source);
-            let line_term = Term::from(eetf::FixInteger::from(
-                i32::try_from(line).unwrap_or(i32::MAX),
-            ));
-            let mut map: std::collections::HashMap<Term, Term> = std::collections::HashMap::from([
-                (atom("message"), binary(d.message.as_ref())),
-                (atom("line"), line_term),
-            ]);
-            if let Some(ref hint) = d.hint {
-                map.insert(atom("hint"), binary(hint.as_ref()));
-            }
-            Term::from(Map::from(map))
-        })
-        .collect();
-    Term::from(Map::from([
-        (atom("status"), atom("error")),
-        (atom("diagnostics"), Term::from(List::from(diag_terms))),
-    ]))
+    diagnostic_response(diagnostics, protocol_sources, |span| {
+        span.line_number(source)
+    })
 }
 
 /// Build a `compile_method` diagnostic response with method-relative line numbers
@@ -647,23 +635,47 @@ pub(crate) fn compile_method_diagnostic_response(
     diagnostics: &[&beamtalk_core::source_analysis::Diagnostic],
     merged_class_source: &str,
     patched_method_span: Option<beamtalk_core::source_analysis::Span>,
+    protocol_sources: &ProtocolSourceMap,
+) -> Term {
+    diagnostic_response(diagnostics, protocol_sources, |span| {
+        let abs_line = span.line_number(merged_class_source);
+        match patched_method_span {
+            Some(ms) if ms.contains(span) => {
+                let method_start_line = ms.line_number(merged_class_source);
+                abs_line.saturating_sub(method_start_line).saturating_add(1)
+            }
+            _ => abs_line,
+        }
+    })
+}
+
+/// The error response for `diagnostics`, whose lines in the request's own source
+/// `line_of` finds.
+///
+/// The span of an error in a method that a protocol of another file provides is an
+/// offset into that file (ADR 0127 §3), so its line is found there and the message
+/// names the file.
+fn diagnostic_response(
+    diagnostics: &[&beamtalk_core::source_analysis::Diagnostic],
+    protocol_sources: &ProtocolSourceMap,
+    line_of: impl Fn(beamtalk_core::source_analysis::Span) -> u32,
 ) -> Term {
     let diag_terms: Vec<Term> = diagnostics
         .iter()
         .map(|d| {
-            let abs_line = d.span.line_number(merged_class_source);
-            let line = match patched_method_span {
-                Some(ms) if ms.contains(d.span) => {
-                    let method_start_line = ms.line_number(merged_class_source);
-                    abs_line.saturating_sub(method_start_line).saturating_add(1)
-                }
-                _ => abs_line,
+            let (message, line) = match provision_report_target(d, protocol_sources) {
+                // No text: a protocol of the request's own source.
+                Some((file, text)) if !text.is_empty() => (
+                    format!("{} (in {file})", d.message),
+                    d.span.line_number(text),
+                ),
+                _ => (d.message.to_string(), line_of(d.span)),
             };
             let line_term = Term::from(eetf::FixInteger::from(
                 i32::try_from(line).unwrap_or(i32::MAX),
             ));
             let mut map: std::collections::HashMap<Term, Term> = std::collections::HashMap::from([
-                (atom("message"), binary(d.message.as_ref())),
+                (atom("message"), binary(&message)),
                 (atom("line"), line_term),
             ]);
             if let Some(ref hint) = d.hint {

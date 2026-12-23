@@ -4238,6 +4238,8 @@ fn an_ensure_protected_block_evaluating_a_returning_block_value_is_rejected() {
         // A parameter that is only forwarded, never evaluated here.
         "Object subclass: CvA\n  class ap: b => b value\n\n  class fwd: blk =>\n    t := 0\n    [t := 1. CvA ap: blk] ensure: [t printString]\n    5\n",
         "Value subclass: Vt\n  ap: b => b value\n\n  fwd: blk =>\n    t := 0\n    [t := 1. self ap: blk] ensure: [t printString]\n    5\n",
+        // BT-6946: `->` is always sent, so its operand is forwarded the same way.
+        "Object subclass: CvA\n  class fwd: blk to: r =>\n    t := 0\n    [t := 1. r -> blk] ensure: [t printString]\n    5\n",
         "Actor subclass: Ac\n  state: blk = nil\n\n  doThen =>\n    t := 0\n    [t := 1. self.blk value] ensure: [t printString]\n    5\n",
     ] {
         let errors = analysis_errors(src, &[]);

@@ -71,8 +71,8 @@ Otherwise runs two stages, per the ADR's "all-or-nothing" requirement:
    but NOTHING is installed yet, mirroring `beamtalk_repl_loader_rewrite:rewrite_sites/2`'s own
    compile-then-install split. A user with no tracked source (no backing
    file, or a class the workspace never loaded from one) is not a failure:
-   it is recorded under `skipped` and warned about via `?LOG_WARNING`, per
-   the ADR's "users without workspace source keep their old code" allowance.
+   the edit's reply warns about it, per the ADR's "users without workspace
+   source keep their old code" allowance.
    If ANY user's recompile fails, the whole reload is rejected —
    `{error, #beamtalk_error{}}` naming every failing user with its own
    diagnostic — and nothing from this call installs, not even the protocol
@@ -184,10 +184,11 @@ fanout_users(
     %% source for this same name until stage 2 installs the new
     %% one) so a fan-out user using more than one protocol still
     %% resolves every OTHER one it needs, not just the one being
-    %% reloaded — see `with_ambient_protocol_sources/1`'s doc.
+    %% reloaded — see `beamtalk_repl_compiler:with_image_context/1`.
+    #{protocol_sources := TrackedSources, protocol_source_paths := TrackedPaths} =
+        beamtalk_repl_compiler:with_image_context(#{}),
     ProtocolSources = maps:merge(
-        beamtalk_repl_loader_support:ambient_protocol_sources(),
-        build_protocol_sources_map(ProtocolAtoms, Source)
+        TrackedSources, build_protocol_sources_map(ProtocolAtoms, Source)
     ),
     %% BT-4828: this reload's protocol(s) live at `Path`; every other
     %% tracked protocol keeps the path it was loaded from.
@@ -196,18 +197,21 @@ fanout_users(
     ProtocolSourcePaths =
         case Path of
             "" ->
-                maps:without(ProtocolNames, beamtalk_workspace_meta:all_protocol_source_paths());
+                maps:without(ProtocolNames, TrackedPaths);
             _ ->
-                maps:merge(
-                    beamtalk_workspace_meta:all_protocol_source_paths(),
-                    maps:from_list([{Name, Path} || Name <- ProtocolNames])
-                )
+                PathBin = beamtalk_repl_loader_support:source_path_binary(Path),
+                maps:merge(TrackedPaths, maps:from_keys(ProtocolNames, PathBin))
         end,
     FanoutOpts = BatchOpts#{protocol_source_paths => ProtocolSourcePaths},
-    warn_skipped_fanout_users(ProtocolAtoms, SkippedNameBins),
     case compile_fanout_users(TargetAtoms, ProtocolSources, FanoutOpts) of
         {ok, CompiledUsers} ->
-            install_protocol_fanout(ProtocolResult, Path, Source, CompiledUsers);
+            case install_protocol_fanout(ProtocolResult, Path, Source, CompiledUsers) of
+                {ok, _} = Installed ->
+                    ok = warn_skipped_fanout_users(ProtocolNames, SkippedNameBins),
+                    Installed;
+                {error, _} = Error ->
+                    Error
+            end;
         {error, Failures} ->
             {error, protocol_reload_rejected_error(ProtocolAtoms, Failures)}
     end.
@@ -266,30 +270,34 @@ partition_by_stored_source(UserAtoms) ->
 %% never matched, not a correctness risk.
 -spec build_protocol_sources_map([atom()], string()) -> #{binary() => binary()}.
 build_protocol_sources_map(ProtocolAtoms, Source) ->
-    SourceBin = unicode:characters_to_binary(Source),
+    SourceBin = beamtalk_repl_loader_support:encode_source(Source),
     maps:from_list([
         {atom_to_binary(ProtocolAtom, utf8), SourceBin}
      || ProtocolAtom <- ProtocolAtoms
     ]).
 
-%% Best-effort warning for every fan-out user this reload will leave on its
-%% old code because it has no workspace-tracked source (ADR 0127 §11's "users
-%% without workspace source keep their old code" allowance). Never fails the
-%% reload — a class with no source to recompile from was ALREADY going to
-%% keep running its old (still perfectly valid) code either way.
--spec warn_skipped_fanout_users([atom()], [binary()]) -> ok.
-warn_skipped_fanout_users(_ProtocolAtoms, []) ->
+%% Say which users an installed reload left on their old code because the workspace
+%% has no source of them (ADR 0127 §11's "users without workspace source keep their
+%% old code" allowance), as for the classes of a dependency. The warning goes to the
+%% reply of the edit.
+-spec warn_skipped_fanout_users([binary()], [binary()]) -> ok.
+warn_skipped_fanout_users(_ProtocolNames, []) ->
     ok;
-warn_skipped_fanout_users(ProtocolAtoms, SkippedNameBins) ->
-    ?LOG_WARNING(
-        "Protocol reload: ~p user(s) of ~p have no workspace-tracked source and keep their old code",
-        [length(SkippedNameBins), ProtocolAtoms],
-        #{
-            domain => [beamtalk, runtime],
-            skipped_users => SkippedNameBins,
-            protocols => ProtocolAtoms
-        }
-    ).
+warn_skipped_fanout_users(ProtocolNames, SkippedNameBins) ->
+    Text = iolist_to_binary([
+        "The change of ",
+        lists:join(", ", ProtocolNames),
+        " does not reach these classes, which the workspace cannot compile again "
+        "(the classes of a dependency, for example): ",
+        lists:join(", ", SkippedNameBins),
+        ". They keep the old methods"
+    ]),
+    ?LOG_WARNING("~ts", [Text], #{
+        domain => [beamtalk, runtime],
+        skipped_users => SkippedNameBins,
+        protocols => ProtocolNames
+    }),
+    beamtalk_refactor_support:note_changelog_result({warning, Text}).
 
 %% Stage 1: compile (never install) every fan-out target from its own
 %% tracked source, with `protocol_sources` context. All-or-nothing — a
@@ -509,18 +517,15 @@ rollback_one_install({ClassAtom, Path, _ClassNames}, OldProtocolSources, Context
             %% diagnostic, leaving it stuck on its new (post-reload) code
             %% while its siblings correctly roll back — exactly the
             %% half-applied state the two-stage design exists to prevent.
-            PrebuiltIndexes = maps:merge(
-                beamtalk_repl_compiler:build_class_indexes(),
-                #{
-                    protocol_sources => maps:merge(
-                        beamtalk_repl_loader_support:ambient_protocol_sources(),
-                        filter_defined(OldProtocolSources)
-                    ),
-                    %% As the forward compile passes them, so a cross-file
-                    %% protocol's methods keep its own file (BT-4828).
-                    protocol_source_paths => beamtalk_workspace_meta:all_protocol_source_paths()
-                }
-            ),
+            #{protocol_sources := TrackedSources} =
+                Indexes = beamtalk_repl_compiler:with_image_context(
+                    beamtalk_repl_compiler:build_class_indexes()
+                ),
+            PrebuiltIndexes = Indexes#{
+                protocol_sources := maps:merge(
+                    TrackedSources, filter_defined(OldProtocolSources)
+                )
+            },
             case
                 beamtalk_repl_loader_reload:compile_reload_source_by_path(
                     UserSource, Path, ClassAtom, PrebuiltIndexes
@@ -546,7 +551,7 @@ rollback_one_install({ClassAtom, Path, _ClassNames}, OldProtocolSources, Context
 -spec filter_defined(#{binary() => string() | undefined}) -> #{binary() => binary()}.
 filter_defined(Sources) ->
     maps:from_list([
-        {NameBin, unicode:characters_to_binary(Source)}
+        {NameBin, beamtalk_repl_loader_support:encode_source(Source)}
      || {NameBin, Source} <- maps:to_list(Sources), Source =/= undefined
     ]).
 
@@ -870,8 +875,8 @@ protocol_edit_target(ProtocolBin, SelectorBin, Verb) ->
     end.
 
 %% Splice `MethodSource` into the protocol's `Source` (as text): replace the
-%% same-selector provision in place, or append after a blank line — the same
-%% convention `Workspace flush` uses for a brand-new method. The result is
+%% same-selector provision in place, or insert it at the end of the protocol's
+%% body, where `Workspace flush` puts a brand-new method. The result is
 %% only ever a candidate: `apply_protocol_edit/5` compiles it before anything
 %% is installed, and the selector is re-resolved on it here so a body declaring
 %% a different selector than asked for is rejected loudly.
@@ -879,24 +884,8 @@ protocol_edit_target(ProtocolBin, SelectorBin, Verb) ->
     {ok, string()} | {error, term()}.
 patched_protocol_source(Source, ProtocolBin, SelectorBin, MethodSource) ->
     SourceBin = unicode:characters_to_binary(Source),
-    {Span, Indent, PrevSource} =
-        case beamtalk_compiler:resolve_method_span(SourceBin, ProtocolBin, SelectorBin, instance) of
-            {ok, S, Prev} -> {S, beamtalk_workspace_reshape:leading_ws(Prev), Prev};
-            {error, _, _} -> {undefined, ?ENTRIES:sibling_method_indent(SourceBin), undefined}
-        end,
-    case beamtalk_compiler:reindent_method_source(MethodSource, Indent) of
-        {ok, Reindented} ->
-            NewBin =
-                case Span of
-                    undefined ->
-                        Trimmed = beamtalk_workspace_reshape:strip_trailing_newlines(SourceBin),
-                        Added = beamtalk_workspace_reshape:ensure_trailing_newline(Reindented),
-                        <<Trimmed/binary, "\n\n", Added/binary>>;
-                    _ ->
-                        beamtalk_workspace_span:splice(
-                            SourceBin, Span, ?ENTRIES:match_trailing_newline(Reindented, PrevSource)
-                        )
-                end,
+    case splice_provision(SourceBin, ProtocolBin, SelectorBin, MethodSource) of
+        {ok, NewBin} ->
             case
                 beamtalk_compiler:resolve_method_span(NewBin, ProtocolBin, SelectorBin, instance)
             of
@@ -910,6 +899,26 @@ patched_protocol_source(Source, ProtocolBin, SelectorBin, MethodSource) ->
             end;
         {error, _Reason, Msg} ->
             {error, {compile_error, Msg}}
+    end.
+
+-spec splice_provision(binary(), binary(), binary(), binary()) ->
+    {ok, binary()} | {error, atom(), binary()}.
+splice_provision(Source, ProtocolBin, SelectorBin, MethodSource) ->
+    case beamtalk_compiler:resolve_method_span(Source, ProtocolBin, SelectorBin, instance) of
+        {ok, Span, PrevSource} ->
+            maybe
+                {ok, Shaped} ?=
+                    beamtalk_compiler:reshape_method_source(MethodSource, PrevSource, undefined),
+                New = ?ENTRIES:match_trailing_newline(Shaped, PrevSource),
+                {ok, beamtalk_workspace_span:splice(Source, Span, New)}
+            end;
+        {error, _, _} ->
+            Indent = ?ENTRIES:sibling_method_indent(Source),
+            maybe
+                {ok, Offset} ?= beamtalk_compiler:resolve_method_insertion(Source, ProtocolBin),
+                {ok, Shaped} ?= beamtalk_compiler:reindent_method_source(MethodSource, Indent),
+                {ok, beamtalk_workspace_reshape:insert_method(Source, Offset, Shaped)}
+            end
     end.
 
 %% Compile the edited protocol source and run it through the atomic fan-out
@@ -929,9 +938,7 @@ patched_protocol_source(Source, ProtocolBin, SelectorBin, MethodSource) ->
     binary()
 ) -> ok | {error, term()}.
 apply_protocol_edit(ProtocolBin, Path, NewSource, Captures, SelectorBin) ->
-    PrebuiltIndexes = beamtalk_repl_loader_support:with_ambient_protocol_sources(
-        beamtalk_repl_compiler:build_class_indexes()
-    ),
+    PrebuiltIndexes = beamtalk_repl_compiler:build_class_indexes(),
     Result =
         case
             beamtalk_repl_loader_reload:compile_reload_source_by_path(

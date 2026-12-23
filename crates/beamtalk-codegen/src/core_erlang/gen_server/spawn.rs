@@ -141,17 +141,17 @@ impl SpawnVariant {
     }
 }
 
-/// Raises `SpawnErr2`, the error of a start that failed with `Reason`, with the
+/// Raises `error_var`, the error of a start that failed with `Reason`, with the
 /// original error recorded on it for `Exception>>reason`. Shared with the
 /// `native:` facade.
-pub(super) fn raise_start_failure_doc() -> Document<'static> {
+pub(super) fn raise_start_failure_doc(error_var: &'static str) -> Document<'static> {
     form::call(
         "beamtalk_error",
         "raise",
         [form::call(
             "beamtalk_error",
             "with_start_cause",
-            [leaf::var("SpawnErr2"), leaf::var("Reason")],
+            [leaf::var(error_var), leaf::var("Reason")],
         )],
     )
 }
@@ -212,7 +212,7 @@ impl CoreErlangGenerator {
                                         ],
                                         line()
                                     ),
-                                    raise_start_failure_doc(),
+                                    raise_start_failure_doc("SpawnErr2"),
                                 ]
                             ),
                         ]
