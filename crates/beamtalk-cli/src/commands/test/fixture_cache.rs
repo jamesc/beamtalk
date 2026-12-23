@@ -304,7 +304,8 @@ mod tests {
             key(&|options, _| options.current_package = Some("mine".into())),
             key(&|options, _| options.known_packages = Some(["dep".into()].into())),
             key(&|options, _| {
-                options.known_erlang_modules = KnownErlangModules::enabled(["native".into()].into())
+                options.known_erlang_modules =
+                    KnownErlangModules::enabled(["native".into()].into());
             }),
             key(&|_, ctx| ctx.native_type_registry = Some(Arc::new(NativeTypeRegistry::new()))),
         ];
