@@ -89,7 +89,7 @@ pub(crate) fn handle_diagnostics(request: &Map) -> Term {
         // only when a fingerprint changed. The buffer is its whole file, so
         // the saved copy's own aliases give way to the buffer's.
         let source_path = map_get(request, "source_path").and_then(term_to_string);
-        let scope = RequestScope::for_source(source_path.as_deref(), None);
+        let scope = RequestScope::for_source(source_path.as_deref(), None).in_workspace(request);
         let package = match request_package(request, &scope, SourceExtent::WholeFile) {
             Ok(package) => package,
             Err(resp) => return resp,
