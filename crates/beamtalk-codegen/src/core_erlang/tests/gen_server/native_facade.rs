@@ -317,7 +317,9 @@ fn test_native_facade_spawn_raises_instantiation_error_with_reason() {
             "<{'error', Reason}> when 'true' ->",
             "'instantiation_error'",
             "'reason' => Reason",
-            "call 'beamtalk_error':'with_start_cause'(SpawnErr2, Reason)",
+            "call 'beamtalk_error':'with_start_cause'(SpawnErr3, Reason)",
+            "call 'beamtalk_error':'is_config_rejection'(Reason)",
+            "call 'beamtalk_error':'raise'(Reason)",
         ],
     );
 }

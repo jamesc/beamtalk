@@ -69,7 +69,7 @@ so a read can tell a removal that removed the class from one that raised after i
 -define(WAITERS, beamtalk_class_removal_waiters).
 %% The key of a class's row-dropped generation in `?TABLE` (`row_dropped/1`, BT-6518).
 -define(DROPPED(ClassName), {row_dropped, ClassName}).
-%% A removal waits this long for a restart in flight; a restart whose `init/1`
+%% A removal waits this long for a restart in flight; a restart that
 %% hangs longer is left to stop itself (`changed_since/2` after `start/2`). The
 %% `class_restart_await` entry of `fifo_lock_timeout_ms` overrides it (tests).
 -define(AWAIT_RESTARTS_MS, 5000).

@@ -136,7 +136,7 @@ ETS-only for keys not already promoted, which costs speed, never correctness.
 ## Invalidation
 
 Every write that can change a class's `module`, `superclass` or published
-method records — `beamtalk_class_metadata:publish/3` (class `init/1`, hot
+method records — `beamtalk_class_metadata:publish/3` (registration, hot
 reload, redefinition, rename), `publish_update/2` (instance-side method
 records, every `beamtalk_class_publish:publish_reflection/1`: `remove_class_method`;
 instance variables, which the `declared_fields` memo reads) and
@@ -305,7 +305,7 @@ same process, at the same time, and with the same heir as the metadata table.
 -spec new() -> ok.
 new() ->
     ensure_generation(),
-    %% Only when missing: `new/0` runs in every class's `init/1`, and an
+    %% Only when missing: `new/0` runs in every publish, and an
     %% advance flushes every memo on the node. A recreated metadata table
     %% invalidates (`beamtalk_class_metadata:new/0`), which advances it.
     ok =

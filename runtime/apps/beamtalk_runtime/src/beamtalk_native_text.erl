@@ -18,9 +18,12 @@ a list of code points, so a UTF-8 binary converts with
 and `binary_to_list/1` hands the OS the UTF-8 bytes as Latin-1 code points. In
 a Latin-1 VM (no UTF-8 locale) the list holds the raw bytes instead, so the
 UTF-8 bytes go in unchanged.
+
+Every Beamtalk launcher boots a Unicode VM (`+fnu`, BT-6926), so the Latin-1
+branch is for a node somebody else starts.
 """.
 
--export([to_native/1, from_native/1, from_native/2]).
+-export([to_native/1, from_native/1, from_native/2, argument/1]).
 
 -doc "Convert a UTF-8 binary to a string in the VM's native name encoding.".
 -spec to_native(binary()) -> string().
@@ -67,6 +70,20 @@ from_native(Name, utf8) ->
         _ ->
             unicode:characters_to_binary([replace_non_scalar(C) || C <- Name])
     end.
+
+-doc """
+A program argument, as `init:get_plain_arguments/0` or an escript's `main/1`
+gives it, as the bytes the operating system passed.
+
+In a Unicode VM OTP answers an argument that is not valid UTF-8 as
+`{error, Decoded, Rest}` instead of a string. Its bytes are kept, and
+`beamtalk_script_harness` then refuses the argument with a structured error.
+""".
+-spec argument(string() | {error | incomplete, string(), iodata()}) -> binary().
+argument({Tag, Decoded, Rest}) when Tag =:= error; Tag =:= incomplete ->
+    iolist_to_binary([from_native(Decoded), Rest]);
+argument(Arg) ->
+    from_native(Arg).
 
 -spec replace_non_scalar(char()) -> char().
 replace_non_scalar(C) when C >= 16#D800, C =< 16#DFFF -> 16#FFFD;

@@ -33,6 +33,57 @@ TestCase subclass: NativeActorSpawnFailureTest
     (Erlang erlang) unlink: c pid
     c stop
 
+  // BT-6933: only what the backing marks as a rejection of the caller's options
+  // is raised as itself.
+  testRejectedOptionsRaiseTheRejection =>
+    self
+      should: [Bt4577NativeCounter spawnWith: #{#initFailure => #rejectOptions}]
+      raise: #argument_error
+
+  testArgumentErrorRaisedInInitIsAFailedStart =>
+    error := [Bt4577NativeCounter spawnWith: #{#initFailure => #raiseArgumentError}]
+      on: InstantiationError
+      do: [:e | e]
+    self assert: error reason kind equals: #argument_error
+    self assert: (error printString includesSubstring: "argument_error")
+
+  testSubprocessSpawnWithRefusesUnknownOptions =>
+    self
+      assertSpawnWithRefuses: "#clean_env"
+      in: [Subprocess spawnWith: #{#executable => "echo", #clean_env => #{}}]
+    self
+      assertSpawnWithRefuses: "#cleanEvn"
+      in: [Subprocess spawnWith: #{#executable => "echo", #cleanEvn => #{}}]
+
+  testReactiveSubprocessSpawnWithRefusesUnknownOptions =>
+    delegate := StubDelegate spawn
+    self
+      assertSpawnWithRefuses: "#clean_env"
+      in: [
+        ReactiveSubprocess spawnWith: #{
+          #executable => "echo",
+          #notify => delegate,
+          #clean_env => #{}
+        }
+      ]
+
+  testSubprocessSpawnWithRefusesAWrongType =>
+    delegate := StubDelegate spawn
+    self
+      should: [Subprocess spawnWith: #{#executable => "echo", #cleanEnv => 42}]
+      raise: #type_error
+    self
+      should: [
+        ReactiveSubprocess spawnWith: #{#executable => "echo", #notify => delegate, #cleanEnv => 42}
+      ]
+      raise: #type_error
+
+  assertSpawnWithRefuses: key in: aBlock =>
+    error := aBlock on: Error do: [:e | e]
+    self assert: error kind equals: #argument_error
+    self assert: (error message includesSubstring: key)
+    self assert: (error message includesSubstring: "#cleanEnv")
+
   testSubprocessOpenWithBadEnvAnswersError =>
     result := Subprocess open: "sh" args: #() env: #{"A" => 42} dir: "/"
     self assert: result isError

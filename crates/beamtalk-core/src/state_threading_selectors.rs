@@ -739,14 +739,16 @@ fn is_loop_selector(name: &str) -> bool {
 // ─── Structurally lowered binary selectors (shared leaf, BT-4020) ───────────
 
 /// How the compiler lowers a binary selector structurally, i.e. without
-/// dispatching it as a message.
+/// dispatching it as a message (`++` dispatches for a receiver that is neither
+/// a List nor a String).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StructuralBinary {
     /// `>>`: method lookup (`generate_message_send`).
     MethodLookup,
     /// `**`: `beamtalk_primitive:power/2` (`generate_power_op`).
     Power,
-    /// `++`: list/string concatenation (`generate_concat_op`).
+    /// `++`: list/string concatenation, and a message send to any other
+    /// receiver (`generate_concat_op`, BT-6919).
     Concat,
     /// Remainder and the equality/identity operators (ADR 0002): a bare Erlang BIF.
     Bif(&'static str),
@@ -754,7 +756,7 @@ pub enum StructuralBinary {
 
 /// The one table of structurally lowered binary selectors. Both lowering sites
 /// (`generate_message_send` for `>>`, `generate_binary_op` for the rest) and
-/// [`is_structurally_lowered_binary`] key off it.
+/// codegen's `is_structurally_lowered_binary` key off it.
 #[must_use]
 pub fn structural_binary(op: &str) -> Option<StructuralBinary> {
     match op {

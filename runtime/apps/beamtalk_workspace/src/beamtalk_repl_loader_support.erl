@@ -34,6 +34,7 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     not_purged_error/3,
     track_protocol_source/2,
     track_protocol_source/3,
+    track_module_protocols/2,
     with_ambient_protocol_sources/1,
     class_name_atoms/1,
     is_stdlib_path/1,
@@ -45,6 +46,9 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     install_protocol/3,
     load_failure/3,
     store_class_source/2,
+    decode_source/1,
+    source_text/1,
+    encode_source/1,
     class_keys/1,
     module_class_keys/1,
     edit_module_classes/2,
@@ -120,6 +124,8 @@ load_class_binary(ModuleName, LoadPath, Binary, Classes, Journal) ->
     %% notes the superclasses losing leaf status before the load. `scoped`:
     %% `load_binary_scoped/4` alone (a protocol has no superclass link).
     load => class | scoped,
+    %% The module's file (`code:which/1`). Default: the step's `source_path`.
+    load_path => string(),
     %% The error for a load that failed with a reason nothing parked in the
     %% pending-load-error table. Default: `{load_error, Reason}`.
     on_load_error => fun((term()) -> term())
@@ -145,7 +151,9 @@ parked for these classes, else `on_load_error`'s answer (`load_failure/3`).
 -spec install_step(beamtalk_workspace_install_journal:step(), install_opts()) ->
     {ok, [binary()]} | {error, term()}.
 install_step(#{module := Module, classes := Classes, binary := Binary} = Step, Opts) ->
-    LoadPath = source_path_or_empty(maps:get(source_path, Step, undefined)),
+    LoadPath = maps:get(
+        load_path, Opts, source_path_or_empty(maps:get(source_path, Step, undefined))
+    ),
     %% Remote calls (`?MODULE:`): the loader tests gate these two with `meck`,
     %% which only sees a call that goes through the module's external entry.
     Load =
@@ -451,6 +459,35 @@ store_class_source(Name, Source) ->
         fun beamtalk_error:raise/1
     ).
 
+-doc """
+The text of a source file or a Beamtalk String as the loaders and
+`beamtalk_workspace_meta` hold it: a list of code points. `{error, _}` for bytes that
+are not UTF-8.
+
+Every tracked source has this one form, whether it came from a file or from an edit.
+Taking a file's bytes for characters garbled every character above U+007F in a class
+as soon as one of its methods was edited (BT-6888).
+""".
+-spec decode_source(binary()) -> {ok, string()} | {error, binary()}.
+decode_source(Binary) ->
+    case unicode:characters_to_list(Binary) of
+        Source when is_list(Source) -> {ok, Source};
+        _ -> {error, <<"it is not valid UTF-8">>}
+    end.
+
+-doc "`decode_source/1`, with bytes that are not UTF-8 taken as Latin-1.".
+-spec source_text(binary()) -> string().
+source_text(Binary) ->
+    case decode_source(Binary) of
+        {ok, Source} -> Source;
+        {error, _} -> binary_to_list(Binary)
+    end.
+
+-doc "The UTF-8 bytes of a source held as `decode_source/1` answers it.".
+-spec encode_source(string()) -> binary().
+encode_source(Source) ->
+    <<_/binary>> = unicode:characters_to_binary(Source).
+
 -doc "The class keys for a loader's `[#{name := _}]` class list.".
 -spec class_keys([map()]) -> [binary()].
 class_keys(Classes) ->
@@ -748,32 +785,32 @@ class_name_atoms(Classes) ->
 safe_atom_result({ok, Atom}) -> {true, Atom};
 safe_atom_result({error, badarg}) -> false.
 
--doc """
-Merge the ambient `protocol_sources` context (ADR 0127 §10a / BT-3593) into
-`Indexes` — every protocol source `beamtalk_workspace_meta` has tracked so
-far this session (`all_protocol_sources/0`), keeping any entry `Indexes`
-already carries (a caller's own value always wins over the ambient default,
-same convention `class_hierarchy`/`protocol_registry` follow elsewhere in
-this file).
+-doc "`beamtalk_workspace_meta:all_protocol_sources/0` as a compile's `protocol_sources`.".
+-spec ambient_protocol_sources() -> #{binary() => binary()}.
+ambient_protocol_sources() ->
+    maps:map(
+        fun(_Name, Source) -> encode_source(Source) end,
+        beamtalk_workspace_meta:all_protocol_sources()
+    ).
 
-Without this, a class in one file `uses:`ing a protocol defined in a
-DIFFERENT file only resolves within the compile-time-known
-`class_superclass_index`/`class_module_index` indexes above — never the
-protocol's own full AST, which `trait_expansion::expand_module` needs to
-flatten provided methods. `protocol_registry` (injected unconditionally by
-`beamtalk_compiler_server` itself, see its own doc) is signature-only and
-cannot substitute for this.
+-doc """
+`Options` with the text and path of every protocol the workspace has tracked
+(ADR 0127 §10a / BT-3593), except for a key `Options` has already. Called through
+`beamtalk_repl_compiler:with_image_context/1`, which says who needs it and why.
 """.
 -spec with_ambient_protocol_sources(map()) -> map().
-with_ambient_protocol_sources(Indexes) ->
+with_ambient_protocol_sources(Options) ->
     maps:merge(
         #{
-            protocol_sources => beamtalk_workspace_meta:all_protocol_sources(),
+            protocol_sources => ambient_protocol_sources(),
             %% BT-4828: the paths ride beside the texts, so codegen can
             %% attribute a cross-file protocol's methods to its own file.
-            protocol_source_paths => beamtalk_workspace_meta:all_protocol_source_paths()
+            protocol_source_paths => maps:map(
+                fun(_Name, Path) -> beamtalk_native_text:from_native(Path) end,
+                beamtalk_workspace_meta:all_protocol_source_paths()
+            )
         },
-        Indexes
+        Options
     ).
 
 %% Record this file's protocol source(s) (ADR 0127 §10a / BT-3593) so a
@@ -786,6 +823,38 @@ with_ambient_protocol_sources(Indexes) ->
 -spec track_protocol_source(map(), string()) -> ok.
 track_protocol_source(ProtocolInfo, Source) ->
     track_protocol_source(ProtocolInfo, Source, undefined).
+
+-doc """
+Track the source of the protocols `Module` defines, for a module that was loaded
+from its compiled file: a class that `uses:` one compiles against that source,
+whoever loaded the protocol. A module without protocols is left alone.
+
+The text is the file's as it is now. When it was edited after the build, it is newer
+than the loaded code until the next sync, as is the class source that the workspace
+stores at startup.
+""".
+-spec track_module_protocols(module(), file:filename() | undefined) -> ok.
+track_module_protocols(_Module, undefined) ->
+    ok;
+track_module_protocols(Module, SourcePath) ->
+    Protocols = [
+        atom_to_binary(Name)
+     || Name <- beamtalk_protocol_registry:all_protocol_names(),
+        #{module := M} <- [beamtalk_protocol_registry:protocol_info(Name)],
+        M =:= Module
+    ],
+    case Protocols =/= [] andalso file:read_file(SourcePath) of
+        {ok, Source} ->
+            track_protocol_source(#{protocols => Protocols}, source_text(Source), SourcePath);
+        false ->
+            ok;
+        {error, Reason} ->
+            ?LOG_WARNING(
+                "Source of protocol module ~p not read: ~p",
+                [Module, Reason],
+                #{domain => [beamtalk, runtime]}
+            )
+    end.
 
 %% BT-4828: also records the protocol file's path (`undefined` for a
 %% REPL-defined protocol) so it can ride to codegen beside the source.

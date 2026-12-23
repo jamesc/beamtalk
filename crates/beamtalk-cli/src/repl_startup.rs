@@ -298,7 +298,7 @@ pub fn startup_prelude(port: u16, bind_addr: Option<Ipv4Addr>, log_level: &str) 
          application:set_env(beamtalk_runtime, log_level, {log_level}), \
          {{ok, _}} = application:ensure_all_started(beamtalk_workspace), \
          {{ok, Cwd}} = file:get_cwd(), \
-         ProjectPath = case os:getenv(\"BEAMTALK_WORKSPACE_PROJECT_PATH\") of false -> list_to_binary(Cwd); Pp -> list_to_binary(Pp) end, \
+         ProjectPath = beamtalk_native_text:from_native(os:getenv(\"BEAMTALK_WORKSPACE_PROJECT_PATH\", Cwd)), \
          {{ok, _}} = beamtalk_workspace_sup:start_link(#{{ \
              mode => workspace, \
              workspace_id => beamtalk_workspace_meta:new_foreground_id(), \

@@ -1203,7 +1203,7 @@ Binary operators follow standard math precedence (highest to lowest):
 #### Additive
 - `+` - Addition: `3 + 4` → `7`
 - `-` - Subtraction: `10 - 3` → `7`
-- `++` - String concatenation: `"Hello" ++ " World"` → `"Hello World"`
+- `++` - Concatenation of two Strings or two Lists: `"Hello" ++ " World"` → `"Hello World"`; a class can define its own (see [Overloading `++`](#overloading-))
 
 ##### The type of a number operation
 
@@ -1287,6 +1287,32 @@ A type author who commits to number-on-the-left arithmetic at all typically impl
 ```
 
 This is receiver-dispatch's mirror image, not a new arithmetic mechanism: no `generality`/coercion tower, no `perform:`-based reflective retry — each reflected method is an ordinary, fully-typed method, so static typing (covariant-return refinement) and compile-time DNU checking work on it exactly as they do on `+`/`-`/`*`/`/` themselves. A type that never implements number-on-the-left arithmetic pays no cost for it: a statically-typed call site (`total + delta`, both operands' types known at compile time) compiles to the identical bare arithmetic instruction whether or not this mechanism exists. The comparison operators (`< > <= >=`) take the same convention, with their hooks above; see [Comparison](#comparison). See [ADR 0116](ADR/0116-number-on-the-left-arithmetic-coercion.md) for the full double-dispatch design, the rejected alternatives (a Smalltalk-style `generality` tower, `perform:`-based retry), and the zero-cost measurement for the statically-typed case.
+
+##### Overloading `++`
+
+`++` is a message to its receiver, like `+ - * /`. `String` and `List` define it (sealed, and compiled in place), and a class of your own can define it too, on the instance or the class side. The receiver decides at run time, so it does not matter whether its type is known. In a chain, the answer of each step is the receiver of the next:
+
+```beamtalk
+Value subclass: Route
+  field: stops :: List = #()
+
+  ++ stop -> Route => Route stops: (self.stops add: stop)
+```
+
+```beamtalk
+aRoute := Route stops: #("Oslo")
+aRoute ++ "Bergen" ++ "Voss"   // => Route(stops: #("Oslo", "Bergen", "Voss"))
+"a" ++ "b" ++ "c"              // => "abc"
+```
+
+A receiver whose class has no `++` raises `does_not_understand`. That includes `nil`, a number, a `Symbol` and a raw `Binary`:
+
+```beamtalk
+nothing := nil
+nothing ++ "x"   // => ERROR: UndefinedObject does not understand '++'
+```
+
+A `String` or `List` on the left takes only its own kind on the right: `"a" ++ aRoute` raises a `type_error`, and there is no reflected method for it.
 
 #### Comparison
 - `<` - Less than: `3 < 5` → `true`
@@ -1414,7 +1440,7 @@ Note: bare `=` is **not** a valid Beamtalk operator — it has no entry in the p
 
 ##### Equality operators cannot be overridden
 
-Unlike the arithmetic (`+ - * /`) and ordering (`< > <= >=`) operators, which are dispatched as messages so a value type can overload them, all four equality operators are lowered directly to the corresponding Erlang BIF at codegen time (ADR 0002). There is no method lookup, so a class-level `=:=` / `=/=` / `==` / `/=` method could never be called. **Declaring one is a compile error** (BT-2997). A *dynamic* send — `x perform: #'==' withArguments: #(y)`, `x respondsTo: #'=='` — works on every receiver (integers, pids, references, value objects, actors): it reaches `ProtoObject`'s declarations, whose bodies are the same BIFs (BT-3919).
+Unlike the arithmetic (`+ - * /`), concatenation (`++`) and ordering (`< > <= >=`) operators, which are dispatched as messages so a value type can overload them, all four equality operators are lowered directly to the corresponding Erlang BIF at codegen time (ADR 0002). There is no method lookup, so a class-level `=:=` / `=/=` / `==` / `/=` method could never be called. **Declaring one is a compile error** (BT-2997). A *dynamic* send — `x perform: #'==' withArguments: #(y)`, `x respondsTo: #'=='` — works on every receiver (integers, pids, references, value objects, actors): it reaches `ProtoObject`'s declarations, whose bodies are the same BIFs (BT-3919).
 
 <!-- btskip: does not run as written: '=:=' cannot be overridden — this method can never be called. Per ADR  -->
 ```beamtalk
@@ -6670,10 +6696,15 @@ audit trail is exhaustive on purpose.
 `Workspace flush` returns a `FlushResult` summary with `#flushed`, `#files`,
 `#newClasses`, `#removedClasses`, `#skipped`, and `#conflicts`. A non-empty
 `#conflicts` list means the listed entries remain pending and require manual
-reconciliation; a non-empty `#skipped` list means a pending destructive
-(Tier 2) entry was withheld — see
+reconciliation. A non-empty `#skipped` list names durable work that is still only
+in memory, each entry with its `#reason`: `"destructive"` for a pending
+destructive (Tier 2) entry — see
 [Destructive flush](#destructive-flush--flushincludingdestructive-and-confirmdestructive-adr-0113)
-below.
+below — or `"not flushable (…)"` for an edit that has no file to go to (see
+[Flushability](#flushability--what-flush-writes)).
+
+Edits made to a class from `newClass:at:` before its first flush are written with
+it: the file gets the class as you last left it.
 
 #### Targeted flush
 
@@ -6808,7 +6839,7 @@ name is resolved in this order:
    `ClassBuilder` class) reads the same way: the kill removes the class and the rename
    record that led to it (BT-6559).
 
-**Known gap (BT-6561).** A `ClassBuilder` subclass define waits for a rename of its superclass that is in progress and then names the renamed class. A define that read the old superclass name in the instant before the rename began, and finishes just after the rename, can still name the old superclass; if another class later takes that name, the subclass inherits from it. Define the subclass again after the rename to fix it.
+A subclass that is defined while its superclass is being renamed becomes a subclass of the renamed class.
 
 Because dispatch always walks the class chain live (ADR 0032 — no flattened
 method-table cache), removing an overriding method instantly re-exposes
@@ -6918,8 +6949,10 @@ Ephemeral patches via `tryCompile:source:` are never autoflushed.
 
 A class is **flushable** iff its `sourceFile` is non-nil **and** lies inside the
 current project's source tree. `Workspace flush` writes only entries where
-`intent = durable AND flushable = true`. Other entries are reported under
-`#conflicts` (for external-edit / target-exists errors) or simply skipped:
+`intent = durable AND flushable = true`. Other entries are reported: under
+`#conflicts` for external-edit / target-exists errors, or, for a durable edit
+that cannot be written, under `#skipped` with the reason in brackets
+(`"not flushable (dynamic)"`):
 
 - **Stdlib classes** (`Integer`, `String`, ...) — read-only in the workspace.
   `compile:source:`, `tryCompile:source:` and `>>` on a stdlib class raise
@@ -7587,6 +7620,15 @@ Node current actors unwrap size
 ### Text and bytes (`Console`)
 
 Text is UTF-8. Every launcher (`beamtalk run`, `beamtalk test`, releases, the escript) boots the node with `-kernel standard_io_encoding unicode`, so `Console printLine: "café"` writes the UTF-8 bytes `63 61 66 c3 a9` to a pipe, a file or a terminal alike, and `Console readLine` decodes UTF-8 from stdin. `String` is text; `Binary` is bytes. Files are byte-oriented: `File readBinary:` / `writeBinary:` move bytes unchanged, and decoding to a `String` is an explicit, checked step (`File readAll:` and `Binary asString` answer an error `Result` for invalid UTF-8). `Binary split:` cuts bytes at a separator without decoding them. File names follow the same rule: `File listDirectory:` and `File readLink:` answer an error `Result` carrying the raw bytes for a name that is not valid UTF-8, never a shortened list. `File isFile:` and `isDirectory:` follow symbolic links; `File isSymlink:`, `readLink:`, `entryType:` and `info:` look at the link itself (`info:` answers a `FileInfo` with `type`, `size`, `isExecutable`, `mode`, `inode` and `device`). `File makeLink:to:` (hard) and `makeSymlink:to:` create links; the first argument is the new name. `File delete:`, `deleteAll:` and `rename:to:` act on a link itself and never on its target, unless the path is written with a trailing `/`, which names what the link points at (`deleteAll: "link/"` then deletes the target's contents). A path names the file whose name is the UTF-8 bytes of the `String`, whatever the locale, so non-ASCII names work under `LANG=C`.
+
+**Arguments, environment variables and file names.** These are UTF-8 too, whatever the locale: every launcher boots the node with `+fnu`, so a program started with no locale (`LC_ALL=C`, a minimal container, cron, ssh) gets the same text as one started in a UTF-8 terminal. Bytes that are not valid UTF-8:
+
+- A program argument cannot be a `String`, so the program ends with `invalid_argument` ("Program argument is not valid UTF-8") and exit status 1 before `main:` runs. `beamtalk run` refuses it itself, with exit status 2.
+- An environment variable is read as Latin-1: the bytes `61 ff` answer `"aÿ"`.
+- A file name is an error `Result` carrying the bytes, as above.
+- The current directory must have a UTF-8 path. In one that has not, Erlang/OTP fails while it starts, prints an error report and does not exit. The same happens to any Erlang program in a UTF-8 locale.
+
+On macOS and Windows Erlang uses Unicode for these by default, so there the locale never mattered.
 
 **Reading input.** `Console readLine` answers one line of stdin with its newline stripped, or `nil` at end of input. `Console readAll` answers everything left on stdin as one `String`, line endings kept, or `""` at end of input. Use `readAll` for a program that consumes piped input as a whole (a filter, a parser): it reads through the same io server in large chunks, several times faster than joining `readLine` results, and it can follow `readLine` calls, answering what they left. Under the REPL stdin is closed, so `readLine` answers `nil` and `readAll` answers `""`.
 
