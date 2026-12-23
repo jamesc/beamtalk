@@ -161,7 +161,7 @@ execute_tests_run_single_not_found_test() ->
 test_case_setup() ->
     beamtalk_test_boot:registry(),
     beamtalk_class_shadow_flags:mark_ready(),
-    {ok, _} = beamtalk_bootstrap:start_link(),
+    ok = beamtalk_test_boot:bootstrap(),
     beamtalk_test_boot:boot_real_stdlib('Integer'),
     ok.
 

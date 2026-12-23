@@ -1943,7 +1943,7 @@ class_of_table_test_() ->
 bootstrap_setup() ->
     beamtalk_test_boot:registry(),
     beamtalk_class_shadow_flags:mark_ready(),
-    {ok, _} = beamtalk_bootstrap:start_link(),
+    ok = beamtalk_test_boot:bootstrap(),
     beamtalk_test_boot:boot_real_stdlib('Integer'),
     ok.
 

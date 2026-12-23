@@ -826,7 +826,7 @@ new_on_primitive_not_double_wrapped_group() ->
         fun() ->
             StopOwners = setup(),
             %% Need stdlib loaded for primitive class modules
-            beamtalk_test_boot:ensure_server(beamtalk_bootstrap),
+            ok = beamtalk_test_boot:bootstrap(),
             ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
             StopOwners
         end,
