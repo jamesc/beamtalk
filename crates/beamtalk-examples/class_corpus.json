@@ -52,6 +52,7 @@
       "isSupervisor",
       "secretState",
       "secretSelectors",
+      "hibernateAfter",
       "supervisionSpec"
     ],
     "method_details": [
@@ -318,6 +319,12 @@
         "selector": "secretSelectors",
         "signature": "secretSelectors",
         "doc": "Messages whose arguments and replies are redacted in the formatted\nstatus, sys log and crash report.\n\nOverride with a literal list of selectors. The compiler reads the list\nat compile time. A send of a listed selector keeps its selector in\n`sys:get_status`'s logged events and in a crash report's last message,\nbut its arguments, and the reply to it, show as `\"[redacted]\"`. A\nsubclass's list adds to its superclass's. Defaults to `#()`.\n\nA plain message (`aServer pid send: msg`) has no selector. List\n`#handleInfo:` to redact every plain message the server receives: only a\nmessage that is a bare symbol, the leading symbol of a tuple, or the class\nname of a Value still shows.\n\n## Examples\n```beamtalk\nActor secretSelectors              // => #()\n// In a subclass:\n// class secretSelectors -> List(Symbol) => #(#create:boundTo:, #handleInfo:)\n```",
+        "class_side": true
+      },
+      {
+        "selector": "hibernateAfter",
+        "signature": "hibernateAfter",
+        "doc": "How long an actor of this class may be idle before it hibernates.\n\nOverride with a literal: a whole number of milliseconds (at most\n4294967295) or `#infinity`. The compiler reads it at compile time, and\nanything else is a compile error. Defaults to `#infinity`, which is never.\nA subclass inherits its superclass's value.\n\nA hibernating actor has had a full garbage collection, and its heap holds\nonly its live data. The next message wakes it, and it answers as before.\nUse it for a class with many actors that wait for a long time. Don't use\nit for a busy actor, or with a time shorter than the usual gap between\ntwo messages: each hibernation costs a full collection, and the first\nmessage after it has to grow the heap again.\n\nThe value is taken when an actor starts. A reload that changes it applies\nto the actors started after the reload. A `native:` class needs a\nbacking module that exports `start_link/2`.\n\n## Examples\n```beamtalk\nActor hibernateAfter               // => #infinity\n// In a subclass:\n// class hibernateAfter -> Timeout => 5000\n```",
         "class_side": true
       },
       {
