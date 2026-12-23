@@ -126,7 +126,7 @@ c1 increment
 _unwritten := Workspace flush
 // => _
 
-Erlang maps get: #flushed with: _unwritten
+_unwritten flushed
 // => 0
 
 _leftOut := (Erlang maps get: #skipped with: _unwritten) first
@@ -245,15 +245,21 @@ _flushResult := Workspace flush
 // => _
 
 // The summary reports exactly one method written, no conflicts, no skips.
-// FlushResult is a tagged map; access fields via maps:get/2 over the FFI.
-Erlang maps get: #flushed with: _flushResult
+_flushResult flushed
 // => 1
 
-(Erlang maps get: #conflicts with: _flushResult) isEmpty
+_flushResult conflicts isEmpty
 // => true
 
-(Erlang maps get: #files with: _flushResult) size
+_flushResult files size
 // => 1
+
+// Printing it shows what was written (BT-6914).
+_flushResult printString includesSubstring: "[redacted]"
+// => false
+
+_flushResult files first =:= _flushPath
+// => true
 
 // The on-disk file now carries the patched body. Outside the span it is
 // byte-identical to the original (the splice is trivia-preserving). We
@@ -329,7 +335,7 @@ _conflictFlush := Workspace flush
 
 // flush() returns a FlushResult — never raises on a normal conflict (ADR 0082
 // §"Conflict detection"); the conflict is reported in the `conflicts` field.
-_conflicts := Erlang maps get: #conflicts with: _conflictFlush
+_conflicts := _conflictFlush conflicts
 // => _
 
 _conflicts isEmpty
@@ -339,11 +345,11 @@ _conflicts isEmpty
 _conflictDesc := _conflicts first
 // => _
 
-Erlang maps get: #reason with: _conflictDesc
+_conflictDesc at: #reason
 // => "external_edit"
 
 // Nothing was written: the Phase A failure aborted the whole flush.
-Erlang maps get: #flushed with: _conflictFlush
+_conflictFlush flushed
 // => 0
 
 // The entry remains in the active view for retry / discard.
@@ -396,13 +402,13 @@ _newClassInput := #{ #class => "FreshlyMade", #kind => #'new-class', #source => 
 _newClassFlush := Workspace flush
 // => _
 
-Erlang maps get: #flushed with: _newClassFlush
+_newClassFlush flushed
 // => 1
 
-Erlang maps get: #newClasses with: _newClassFlush
+_newClassFlush newClasses
 // => 1
 
-(Erlang maps get: #conflicts with: _newClassFlush) isEmpty
+_newClassFlush conflicts isEmpty
 // => true
 
 // The file is now on disk with the recorded source.
@@ -426,7 +432,7 @@ Workspace changes isEmpty
 _emptyKindsFlush := Workspace changes flushKinds: #( #instance )
 // => _
 
-Erlang maps get: #flushed with: _emptyKindsFlush
+_emptyKindsFlush flushed
 // => 0
 
 // ===========================================================================
