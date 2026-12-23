@@ -29,6 +29,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.FacadeError
   alias BtAttachWeb.Live.Next.Changes
   alias BtAttachWeb.Live.Next.Code
+  alias BtAttachWeb.Live.Next.Files
   alias BtAttachWeb.Live.Next.Find
   alias BtAttachWeb.Live.Next.Objects
   alias BtAttachWeb.Live.Next.Paths
@@ -79,6 +80,7 @@ defmodule BtAttachWeb.NextLive do
       |> assign(Code.init_assigns())
       |> assign(Objects.init_assigns())
       |> assign(Changes.init_assigns())
+      |> assign(Files.init_assigns())
       |> assign(Find.init_assigns())
       |> assign(Structure.init_assigns())
       |> assign(tests())
@@ -345,6 +347,8 @@ defmodule BtAttachWeb.NextLive do
     end
   end
 
+  def handle_event("stop_object", _params, socket), do: {:noreply, Objects.stop(socket)}
+
   def handle_event("system_processes", _params, socket) do
     {:noreply, socket |> update(:system_processes, &(not &1)) |> Objects.load_processes()}
   end
@@ -366,6 +370,14 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_event("undo", %{"key" => key}, socket), do: {:noreply, Changes.undo(socket, key)}
   def handle_event("undo_agent", _params, socket), do: {:noreply, Changes.undo_agent(socket)}
+
+  def handle_event("show_file", %{"path" => path}, socket) when is_binary(path),
+    do: {:noreply, Files.toggle(socket, path)}
+
+  def handle_event("discard_file", %{"path" => path}, socket) when is_binary(path),
+    do: {:noreply, Files.discard(socket, path)}
+
+  def handle_event("commits", _params, socket), do: {:noreply, Files.toggle_commits(socket)}
 
   def handle_event("toggle_file", %{"path" => path}, socket) when is_binary(path),
     do: {:noreply, Changes.toggle_file(socket, path)}

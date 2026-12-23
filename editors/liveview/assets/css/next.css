@@ -237,6 +237,8 @@ a.slot:hover { background: var(--side); }
 .block > .link { display: flex; }
 .file { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 36px; overflow-wrap: anywhere; }
 .file input { width: 18px; height: 18px; accent-color: var(--amberink); }
+.line > .file { flex: 1; min-width: 200px; }
+.shown { padding: 2px 0 12px; }
 #commit-form { padding-top: 8px; }
 .failed { padding-top: 8px; }
 .failed p { white-space: pre-wrap; overflow-wrap: anywhere; }

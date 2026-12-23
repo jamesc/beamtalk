@@ -12,6 +12,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
   alias BtAttach.Facade
   alias BtAttach.Workspace
   alias BtAttachWeb.Live.Next.Code
+  alias BtAttachWeb.Live.Next.Files
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.SourceLines
   alias BtAttachWeb.Live.RequestContext
@@ -78,6 +79,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
       confirm: Map.get(@confirmed, row.kind),
       undo: Workspace.revert_selector(row),
       kind: row.kind,
+      source_file: Map.get(row, :source_file),
       undoes: undoes(row.kind, lines),
       side: Map.get(row, :side),
       savable: row.flushable,
@@ -146,13 +148,18 @@ defmodule BtAttachWeb.Live.Next.Changes do
 
   @doc """
   A unified diff as lines for `Next.Components.diff/1`, without its file headers.
+  The workspace writes `gap`, a space, between the marker and the line; Git does not.
   """
-  def diff_lines(diff) do
-    for %{kind: kind, marker: marker, content: text} <- UnifiedDiff.parse(diff), kind != :meta do
-      # The workspace writes a marker and a space in front of every line.
-      text = String.replace_prefix(text, " ", "")
-      %{kind: kind, marker: marker, text: text, indent: SourceLines.indent(text)}
-    end
+  def diff_lines(diff, gap \\ " ") do
+    lines =
+      for %{kind: kind, marker: marker, content: text} <- UnifiedDiff.parse(diff),
+          kind != :meta do
+        text = String.replace_prefix(text, gap, "")
+        %{kind: kind, marker: marker, text: text, indent: SourceLines.indent(text)}
+      end
+
+    # A hunk's header stands for the lines left out before it; nothing is before the first.
+    Enum.drop_while(lines, &(&1.kind == :hunk))
   end
 
   def toggle(socket, key) do
@@ -321,7 +328,14 @@ defmodule BtAttachWeb.Live.Next.Changes do
           rows =
             for %{path: path, index: index, worktree: worktree} <- files, index != :ignored do
               staged = index not in [:unmodified, :untracked, nil]
-              %{path: path, in: staged, more: staged and worktree not in [:unmodified, nil]}
+
+              %{
+                path: path,
+                in: staged,
+                more: staged and worktree not in [:unmodified, nil],
+                # Git can bring back only a file it knows.
+                discard: worktree not in [:unmodified, :untracked, :ignored, nil]
+              }
             end
 
           %{branch: status.branch, files: rows, cut: Map.get(status, :truncated) == true}
@@ -330,7 +344,7 @@ defmodule BtAttachWeb.Live.Next.Changes do
           {:none, Code.error_text(other)}
       end
 
-    assign(socket, :git, git)
+    socket |> assign(:git, git) |> Files.again()
   end
 
   @doc "Put `path` into the next commit, or take it out."

@@ -23,7 +23,7 @@ defmodule BtAttachWeb.Live.MethodEditor.Refresh do
   # `:def` doc block, never the editable definition body, so a concurrent
   # edit during another session's flush is not clobbered. A revert is the
   # safe exception — blocked under pending edits for the reverted path
-  # (`path_has_pending_edits?/2`, BT-2598 d2), so no in-progress edit can be
+  # (`PendingFile.touched?/3`, BT-2598 d2), so no in-progress edit can be
   # lost. A dirty tab is left untouched all the same (defence in depth);
   # method tabs and tabs outside `reloaded` pass through and are handled by
   # the refresh that follows. Public: `BtAttachWeb.Live.Dock`'s

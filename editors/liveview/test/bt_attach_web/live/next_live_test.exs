@@ -779,6 +779,20 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".send .outcome", "stub-result")
     end
 
+    test "an actor is stopped after a question", %{conn: conn} do
+      {term, row} = actor("Counter")
+      Stub.put_bindings([{"c", term}, {"n", 1}])
+      Stub.put_actors([row])
+      refute has_element?(open(conn, "/next/objects/n"), "button", "Stop it")
+
+      view = open(conn, "/next/objects/c")
+      stop = element(view, "button", "Stop it")
+      assert render(stop) =~ "What it holds is lost"
+      render_click(stop)
+      assert {:kill_actor, term} in Stub.calls()
+      assert has_element?(view, "p", "not there any more")
+    end
+
     test "an actor without a name can be looked at, not written to", %{conn: conn} do
       {_, row} = actor("Counter")
       Stub.put_actors([row])
@@ -1081,6 +1095,73 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".good", "Committed 1 file")
     end
 
+    defp git_file(path, index, worktree) do
+      file = %{path: path, index: index, worktree: worktree}
+      Stub.set_git_status({:ok, %{branch: "main", truncated: false, files: [file]}})
+    end
+
+    test "a file shows what changed in it, in the commit and since", %{conn: conn} do
+      git_file("src/counter.bt", :modified, :modified)
+      hunk = "@@ -1 +1 @@\n"
+      Stub.set_git_diff({:ok, %{staged: hunk <> "+one\n", worktree: hunk <> "+  two\n"}})
+      view = open(conn, "/next/changes")
+
+      view |> element("button", "What changed in src/counter.bt") |> render_click()
+      assert has_element?(view, ".shown", "In the next commit")
+      assert has_element?(view, ".shown .add", "one")
+      assert view |> element(".shown .add", "two") |> render() =~ "--i:2"
+      refute has_element?(view, ".shown", "Further down")
+
+      # Once it is committed there is nothing left to show.
+      Stub.set_git_status({:ok, %{branch: "main", files: []}})
+      view |> element(".tab", "Changes") |> render_click()
+      refute has_element?(view, ".shown")
+    end
+
+    test "discarding a file loads it again", %{conn: conn} do
+      git_file("src/counter.bt", :unmodified, :modified)
+      view = open(conn, "/next/changes")
+      discard = element(view, "button", "Discard what changed in src/counter.bt")
+      assert render(discard) =~ "since the last commit"
+      render_click(discard)
+
+      assert {:git_revert_file, "src/counter.bt"} in Stub.calls()
+      assert {:reload_file, "src/counter.bt"} in Stub.calls()
+      assert has_element?(view, ".good", "is thrown away")
+
+      Stub.set_reload_file({:error, :no})
+      render_click(discard)
+      assert has_element?(view, ".trouble", "It could not be loaded again")
+    end
+
+    test "a file with changes that are not on disk is not discarded", %{conn: conn} do
+      git_file("src/gone.bt", :unmodified, :modified)
+      # The class is removed, so only the change knows its file.
+      removed = [class: "Gone", selector: "(class)", kind: "remove-class", diff: nil]
+      Stub.seed_change_row(row(removed ++ [source_file: "/work/bank/src/gone.bt"]))
+      view = open(conn, "/next/changes")
+      view |> element("button", "Discard") |> render_click()
+
+      assert has_element?(view, ".trouble", "Save or undo them first")
+      refute {:git_revert_file, "src/gone.bt"} in Stub.calls()
+    end
+
+    test "a new file has nothing to compare and cannot be discarded", %{conn: conn} do
+      git_file("notes.md", :unmodified, :untracked)
+      view = open(conn, "/next/changes")
+      refute has_element?(view, "button", "Discard")
+      view |> element("button", "What changed in notes.md") |> render_click()
+      assert has_element?(view, ".shown", "Nothing to compare")
+    end
+
+    test "the commits before are shown when asked for", %{conn: conn} do
+      Stub.set_git_log({:ok, [%{short_sha: "abc1234", subject: "Count by two", author: "Ada"}]})
+      view = open(conn, "/next/changes")
+      refute render(view) =~ "abc1234"
+      view |> element("button", "Commits before this") |> render_click()
+      assert has_element?(view, ".slot", "Count by two")
+    end
+
     test "outside a repository there is no commit, and it says why", %{conn: conn} do
       Stub.set_git_status({:error, :not_a_repo})
       view = open(conn, "/next/changes")
@@ -1160,6 +1241,19 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, "button", "Save to disk")
       refute has_element?(view, "button", "Undo")
       refute has_element?(view, "button", "Run all tests")
+    end
+
+    test "sees what changed in a file and the commits, but discards nothing", %{observer: conn} do
+      git_file("src/counter.bt", :unmodified, :modified)
+      view = open(conn, "/next/changes")
+      refute has_element?(view, "button", "Discard")
+      view |> element("button", "What changed in src/counter.bt") |> render_click()
+      assert has_element?(view, ".shown")
+      view |> element("button", "Commits before this") |> render_click()
+
+      render_hook(view, "discard_file", %{"path" => "src/counter.bt"})
+      assert has_element?(view, ".trouble")
+      refute {:git_revert_file, "src/counter.bt"} in Stub.calls()
     end
 
     test "is refused when it asks anyway", %{observer: conn} do

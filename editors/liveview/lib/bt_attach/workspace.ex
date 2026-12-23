@@ -2749,6 +2749,7 @@ defmodule BtAttach.Workspace do
       flushed: Map.get(entry, :flushed, false) == true,
       author_kind: to_string(Map.get(entry, :authorKind, "")),
       diff: present_diff(Map.get(entry, :diff)),
+      source_file: Map.get(entry, :sourceFile),
       # ADR 0112 (BT-3187): "instance"/"class", or nil for a sideless
       # (new-class) entry. Threaded back into `revert/3` by the ChangeLog
       # viewer's per-row revert button so a same-selector instance-side/

@@ -264,6 +264,16 @@ defmodule BtAttachWeb.Live.Next.Objects do
       else: text
   end
 
+  @doc "Stop the actor on the page."
+  def stop(%{assigns: %{object: %{actor: true, path: path}, watched: term}} = socket) do
+    case Facade.dispatch(:kill, %{term: term}, RequestContext.build(socket)) do
+      :ok -> socket |> watch(nil) |> load() |> assign(:object, %{path: path, gone: true})
+      other -> update(socket, :object, &%{&1 | note: "It still runs: " <> Code.error_text(other)})
+    end
+  end
+
+  def stop(socket), do: socket
+
   # ── Following an actor ──────────────────────────────────────────────────────
 
   defp watch(%{assigns: %{watched: watched}} = socket, term) do
