@@ -372,10 +372,9 @@ receiver(Class, class) -> Class ++ " class".
 
 class_object(Class, Side) ->
     Name = list_to_atom(Class),
-    Pid = beamtalk_runtime_api:whereis_class(Name),
     case Side of
-        instance -> beamtalk_class_object:new(Name, Pid);
-        class -> beamtalk_class_object:new_meta(Name, Pid)
+        instance -> beamtalk_class_object:new(Name);
+        class -> beamtalk_class_object:new_meta(Name)
     end.
 
 eval(Expression) ->

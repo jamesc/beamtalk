@@ -32,7 +32,7 @@ on who the callee is. Each caller maps `other` to its own error:
 -include("beamtalk.hrl").
 
 -export([classify/2, unreachable_node/2, erpc/5, erpc/6, tolerate_gone/2, tolerate_gone/3]).
--export([when_room/2, no_room/1]).
+-export([when_room/2, no_room/1, no_room_error/3]).
 -export([remote_call_timeout/0, without_arguments/1, callee_reason/1]).
 
 %% The pause between two calls to a peer that is at its process limit.
@@ -101,7 +101,7 @@ callee_reason({Why, Stacktrace}) when length(Stacktrace) > 0 ->
 callee_reason(Why) ->
     without_arguments(Why).
 
--type erpc_error() :: {node_down, node()} | timeout | {other, term()}.
+-type erpc_error() :: {node_down, node()} | timeout | {no_room, node()} | {other, term()}.
 
 -doc """
 The timeout (ms) of a bounded call to a peer node (`?BT_REMOTE_CALL_TIMEOUT`):
@@ -120,6 +120,9 @@ remote-call sites supply only their own error builder.
 - `{ok, Value}` — the remote call returned `Value`.
 - `{error, {node_down, Node}}` — `{erpc, noconnection}`.
 - `{error, timeout}` — `{erpc, timeout}`.
+- `{error, {no_room, Node}}` — `Node` is at its process limit (BT-6969): it refused the
+  call (`{erpc, system_limit}`), or the called function failed for want of a process.
+  `no_room_error/3` is the error for a user.
 - `{error, {other, Reason}}` — every other `erpc` failure: `{erpc, R}` becomes
   `{other, {erpc, R}}`; a remote error or exit (`{exception, R, _}` /
   `exit:{exception, R}`) becomes `{other, R}`, and an exit signal that killed
@@ -137,6 +140,10 @@ erpc(Node, M, F, A, Timeout) ->
     try erpc:call(Node, M, F, A, Timeout) of
         Value -> {ok, Value}
     catch
+        error:{erpc, system_limit} ->
+            {error, {no_room, Node}};
+        error:{exception, system_limit, _Stack} ->
+            {error, {no_room, Node}};
         error:{erpc, _} = Erpc ->
             case classify(error, Erpc) of
                 {unreachable, noconnection} -> {error, {node_down, Node}};
@@ -216,10 +223,18 @@ Whether a failed remote call says that the peer had no room for a process: an
 `erpc_error()`, or the `#beamtalk_error{}` made of one. It can pass, unlike `undef`.
 """.
 -spec no_room(term()) -> boolean().
-no_room({other, {erpc, system_limit}}) -> true;
-no_room({other, system_limit}) -> true;
+no_room({no_room, _Node}) -> true;
 no_room(#beamtalk_error{kind = resource_error, details = #{reason := system_limit}}) -> true;
 no_room(_) -> false.
+
+-doc "The error for a request that `Node`, a peer at its process limit, had no room for.".
+-spec no_room_error(atom(), atom(), node()) -> #beamtalk_error{}.
+no_room_error(Class, Selector, Node) ->
+    Error = beamtalk_error:with_message(
+        beamtalk_late_spawn:no_room_error(Class, Selector),
+        <<"the peer node is at its process limit">>
+    ),
+    beamtalk_error:with_details(Error, #{node => Node, reason => system_limit}).
 
 -type gone_opts() :: #{
     stopping => boolean(),

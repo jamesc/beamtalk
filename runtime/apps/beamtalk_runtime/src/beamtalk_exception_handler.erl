@@ -235,9 +235,9 @@ matches_class(ClassName, #{?BT_CLASS_TAG_KEY := _, error := Error}) when is_atom
     matches_class_name(ClassName, Error);
 matches_class(Filter, #{?BT_CLASS_TAG_KEY := _, error := Error}) ->
     matches_class(Filter, Error);
-matches_class({?BT_CLASS_OBJECT_TAG, ClassName, _Pid}, Error) ->
-    matches_class_name(ClassName, Error);
-matches_class({?BT_METACLASS_OBJECT_TAG, _Name, _Pid}, Error) ->
+matches_class(Class, Error) when ?IS_CLASS_OBJECT(Class) ->
+    matches_class_name(beamtalk_class_object:name(Class), Error);
+matches_class(Meta, Error) when ?IS_METACLASS_OBJECT(Meta) ->
     %% `on: Foo class do:` filters on the metaclass, which no error is an instance of.
     matches_class_name('Metaclass', Error);
 matches_class(ClassName, Error) when is_atom(ClassName) ->
@@ -1584,8 +1584,8 @@ Called by `Exception signal: "msg"` or `MyCustomError signal: "msg"`.
 Extracts the class name from the ClassSelf record and delegates to signal_message/2.
 """.
 -spec class_signal_message(term(), beamtalk_class_object:t() | atom() | term()) -> no_return().
-class_signal_message(Message, {?BT_CLASS_OBJECT_TAG, ClassName, _Pid}) ->
-    signal_message(Message, ClassName);
+class_signal_message(Message, ClassSelf) when ?IS_CLASS_OBJECT(ClassSelf) ->
+    signal_message(Message, beamtalk_class_object:name(ClassSelf));
 class_signal_message(Message, ClassName) when ?IS_CLASS_NAME_ATOM(ClassName) ->
     %% BT-4115: a class-literal send (`Error signal: m`) raises in the caller
     %% and passes the class-name atom, used as-is.
@@ -1603,8 +1603,8 @@ cross-process propagation.
 """.
 -spec class_signal_message_reason(term(), term(), beamtalk_class_object:t() | term()) ->
     no_return().
-class_signal_message_reason(Message, Reason, {?BT_CLASS_OBJECT_TAG, ClassName, _Pid}) ->
-    signal_message(Message, ClassName, #{signal_reason => Reason});
+class_signal_message_reason(Message, Reason, ClassSelf) when ?IS_CLASS_OBJECT(ClassSelf) ->
+    signal_message(Message, beamtalk_class_object:name(ClassSelf), #{signal_reason => Reason});
 class_signal_message_reason(Message, Reason, ClassName) when ?IS_CLASS_NAME_ATOM(ClassName) ->
     %% BT-4115: class-literal send raised in the caller (see class_signal_message/2).
     signal_message(Message, ClassName, #{signal_reason => Reason});
@@ -1618,8 +1618,8 @@ Called by `Exception signal` or `MyCustomError signal`.
 Extracts the class name from the ClassSelf record and delegates to signal_from_class/1.
 """.
 -spec class_signal(beamtalk_class_object:t() | atom() | term()) -> no_return().
-class_signal({?BT_CLASS_OBJECT_TAG, ClassName, _Pid}) ->
-    signal_from_class(ClassName);
+class_signal(ClassSelf) when ?IS_CLASS_OBJECT(ClassSelf) ->
+    signal_from_class(beamtalk_class_object:name(ClassSelf));
 class_signal(ClassName) when ?IS_CLASS_NAME_ATOM(ClassName) ->
     %% BT-4115: class-literal send raised in the caller (see class_signal_message/2).
     signal_from_class(ClassName);

@@ -110,14 +110,14 @@ process_bound_selectors_test_() ->
                 beamtalk_class_metadata:lookup_process_bound_selectors('Object')
             )
         end},
-        {"class_send_plain/4's dedicated selector clauses are in the generated list", fun() ->
-            assert_pinned(class_send_plain, head_atoms(class_send_plain, 4, 2))
+        {"class_send_plain/5's dedicated selector clauses are in the generated list", fun() ->
+            assert_pinned(class_send_plain, head_atoms(class_send_plain, 5, 3))
         end},
         {"handle_metaclass_self_call/2's clauses are in the generated list", fun() ->
             assert_pinned(handle_metaclass_self_call, head_atoms(handle_metaclass_self_call, 2, 1))
         end},
-        {"class_send/4's Supervisor routing selectors start in the caller", fun() ->
-            Routed = guard_atoms(class_send, 4, 'Selector'),
+        {"class_send_to/5's Supervisor routing selectors start in the caller", fun() ->
+            Routed = guard_atoms(class_send_to, 5, 'Selector'),
             ?assertEqual(lists:sort(started_in_caller()), Routed)
         end},
         {"the spawn family, supervise and the test run selectors are not in the generated list",
@@ -159,18 +159,18 @@ execution_mode_has_one_input() ->
     }),
     try
         [
-            ?assertEqual({S, decline}, {S, beamtalk_class_dispatch:in_caller_owner(Pid, S)})
+            ?assertEqual({S, decline}, {S, beamtalk_class_dispatch:in_caller_owner(Name, S)})
          || S <- Generated
         ],
         ?assertMatch(
             {owner, Name, _, _, Name, _, class_testSelf},
-            beamtalk_class_dispatch:in_caller_owner(Pid, testSelf)
+            beamtalk_class_dispatch:in_caller_owner(Name, testSelf)
         ),
         ?assertEqual(self(), beamtalk_class_dispatch:class_send(Pid, testSelf, [])),
         ok = beamtalk_test_class_row:put_facts(Name, #{process_bound_selectors => []}),
         [
             ?assertMatch({S, {owner, Name, _, _, Name, _, _}}, {
-                S, beamtalk_class_dispatch:in_caller_owner(Pid, S)
+                S, beamtalk_class_dispatch:in_caller_owner(Name, S)
             })
          || S <- Generated
         ]

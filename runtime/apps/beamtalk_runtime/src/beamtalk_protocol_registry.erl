@@ -141,6 +141,7 @@ concurrently (e.g. during test teardown).
     init/0,
     register_protocol/1,
     unregister_protocol/1,
+    unregister_protocol/2,
     conforms_to/2,
     protocols_for_class/1,
     required_methods/1,
@@ -355,6 +356,21 @@ unregister_protocol(Module) when is_atom(Module) ->
     %% cache entries even when the removed class's own module defined no
     %% protocol.
     invalidate_conforms_cache().
+
+-doc """
+Unregister protocol `Name`, which `Module` does not define any more, although it is still
+loaded. Left alone when another module has registered the name since.
+""".
+-spec unregister_protocol(atom(), module()) -> ok.
+unregister_protocol(Name, Module) ->
+    case protocol_info(Name) of
+        #{module := Module} ->
+            true = ets:delete(?PROTOCOL_TABLE, Name),
+            ok = notify_compiler_server_removed(Name),
+            invalidate_conforms_cache();
+        _ ->
+            ok
+    end.
 
 -doc """
 Notify the compiler server of a protocol (re-)registration.
@@ -855,12 +871,13 @@ resolve_class_object_safe(Name) ->
         case beamtalk_class_registry:resolve_class_object(Name) of
             undefined ->
                 undefined;
-            {?BT_CLASS_OBJECT_TAG, _, Pid} = Obj ->
-                %% A class object carries no module, so resolving it no longer
-                %% touches the class process. Probe it, so a class that exits
-                %% between the `whereis` and here is still dropped.
-                _ = beamtalk_object_class:module_name_safe(Pid),
-                Obj
+            Obj ->
+                %% Resolving a class object touches no class process. Ask for its
+                %% row, so a class removed since it was resolved is still dropped.
+                case beamtalk_class_object:module(Obj) of
+                    undefined -> undefined;
+                    _Module -> Obj
+                end
         end
     catch
         %% noproc/timeout, or the class process dying mid-call (exits with its

@@ -789,6 +789,11 @@ current_module_of(ClassName) ->
     ?assert(is_pid(Pid)),
     beamtalk_object_class:module_name(Pid).
 
+%% The tracked source of protocol `Name`.
+protocol_source(Name) ->
+    #{source := Source} = beamtalk_repl_loader_support:live_protocol_source(Name),
+    Source.
+
 %% The live `__source__' of a method, as the IDE reads it back after a save
 %% (same channel `browse_method_source' uses: a `{method, Selector}' class call).
 stored_method_source(ClassName, Selector) ->
@@ -1211,7 +1216,7 @@ t_two_protocol_reloads(Proj) ->
     ),
     ?assertMatch({ok, _}, First),
     ?assertMatch({ok, _}, Second),
-    Tracked = maps:get(list_to_binary(ProtoName), beamtalk_workspace_meta:all_protocol_sources()),
+    Tracked = protocol_source(list_to_binary(ProtoName)),
     UserGreet = stored_method_source(list_to_atom(UserName), greet),
     [Version] = [V || V <- [<<"v1">>, <<"v2">>], binary:match(UserGreet, V) =/= nomatch],
     ?assertNotEqual(nomatch, binary:match(unicode:characters_to_binary(Tracked), Version)).
@@ -1483,7 +1488,7 @@ t_protocol_edit_entry_points_busy_are_structured(Proj) ->
     {ok, _, State1} = beamtalk_repl_loader:handle_load(
         PPath, State0, beamtalk_repl_compiler:build_class_indexes()
     ),
-    Source = maps:get(PBin, beamtalk_workspace_meta:all_protocol_sources()),
+    Source = protocol_source(PBin),
     with_refusing_executor(fun() ->
         ?assertMatch(
             {error, #beamtalk_error{kind = load_error}, <<>>, [], _},
@@ -1497,7 +1502,7 @@ t_protocol_edit_entry_points_busy_are_structured(Proj) ->
         )
     end),
     %% Nothing changed.
-    ?assertEqual(Source, maps:get(PBin, beamtalk_workspace_meta:all_protocol_sources())).
+    ?assertEqual(Source, protocol_source(PBin)).
 
 %% BT-5789: a protocol reload while the edit executor refuses the edit answers
 %% a structured error in its own result shape, and nothing is recorded.
@@ -1514,7 +1519,7 @@ t_protocol_reload_busy_is_structured(Proj) ->
     {ok, _, _State1} = beamtalk_repl_loader:handle_load(
         PPath, State0, beamtalk_repl_compiler:build_class_indexes()
     ),
-    Source = maps:get(PBin, beamtalk_workspace_meta:all_protocol_sources()),
+    Source = protocol_source(PBin),
     ok = file:write_file(
         PPath,
         list_to_binary("Protocol define: " ++ PName ++ "\n  greet -> String => \"v1\"\n")
@@ -1525,7 +1530,7 @@ t_protocol_reload_busy_is_structured(Proj) ->
             beamtalk_repl_loader_reload:reload_class_file(PPath)
         )
     end),
-    ?assertEqual(Source, maps:get(PBin, beamtalk_workspace_meta:all_protocol_sources())).
+    ?assertEqual(Source, protocol_source(PBin)).
 
 %% BT-5743: a save waits for an edit of a class of its module that is running
 %% (here a class the module "gains"), rather than running with it held
@@ -2538,7 +2543,7 @@ kill_path_protocol_load(Proj, Point) ->
     ?assertEqual([], beamtalk_workspace_install_journal:entries()),
     ?assert(is_pid(beamtalk_class_registry:whereis_class(NameAtom))),
     ?assertEqual(
-        Source, unicode:characters_to_binary(beamtalk_workspace_meta:get_protocol_source(NameBin))
+        Source, unicode:characters_to_binary(protocol_source(NameBin))
     ),
     ?assertEqual([], class_changelog_entries(NameBin)).
 
@@ -2563,7 +2568,7 @@ kill_path_protocol_reload(Proj, Point) ->
     ?assertEqual([], beamtalk_workspace_install_journal:entries()),
     ?assert(is_pid(beamtalk_class_registry:whereis_class(NameAtom))),
     ?assertEqual(
-        New, unicode:characters_to_binary(beamtalk_workspace_meta:get_protocol_source(NameBin))
+        New, unicode:characters_to_binary(protocol_source(NameBin))
     ).
 
 %% Rename a method through the multi-site rewrite. Its batch ChangeLog entry is

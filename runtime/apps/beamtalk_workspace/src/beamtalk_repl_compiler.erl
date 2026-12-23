@@ -13,12 +13,15 @@ including expression compilation, file compilation, and codegen display.
 Uses the beamtalk_compiler OTP application (ADR 0022) exclusively.
 """.
 
+%% The session variable a statement assigns. Tagged, because any atom can be a
+%% variable's name: `none := 3' must not read as "assigns nothing" (BT-6947).
+-type assignment() :: {var, atom()} | none.
 -type expression_info() :: #{
-    assigned_var := atom() | none,
-    step_assignments := [atom() | none],
+    assigned_var := assignment(),
+    step_assignments := [assignment()],
     step_classes := [binary() | none]
 }.
--export_type([expression_info/0]).
+-export_type([assignment/0, expression_info/0]).
 
 -export([
     compile_expression/3,
@@ -778,12 +781,12 @@ decode_expression_info(#{
         step_classes => Classes
     }.
 
--spec binding_name(binary() | none) -> atom() | none.
+-spec binding_name(binary() | none) -> assignment().
 binding_name(none) ->
     none;
 binding_name(Name) when is_binary(Name) ->
     % elp:fixme W0023 intentional atom creation
-    binary_to_atom(Name, utf8).
+    {var, binary_to_atom(Name, utf8)}.
 
 %% Compile file via beamtalk_compiler OTP app (port backend).
 compile_file_via_port(Source, Path, StdlibMode, ModuleNameOverride) ->

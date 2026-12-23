@@ -39,6 +39,7 @@ dependency_sync_test_() ->
             with(fun a_new_module_is_removed_when_a_later_load_fails/1),
             with(fun replaced_edits_are_reported/1),
             with(fun edits_survive_a_failed_load/1),
+            with(fun a_registered_protocol_survives_a_failed_load/1),
             with(fun modules_that_are_gone_are_removed/1),
             with(fun a_dependency_added_later_is_loaded/1),
             with(fun an_unchanged_project_runs_no_build/1),
@@ -341,6 +342,41 @@ edits_survive_a_failed_load(Dir) ->
     ),
     ?assertMatch({error, #beamtalk_error{kind = dependency_load_failed}}, sync(Dir)),
     ?assertEqual({ok, ?EDIT}, defined_by(<<"Bt6888Base">>)).
+
+%% Both dependencies have a protocol of one name (BT-6949): the one that was registered
+%% still is, though the other one's previous code was loaded again after it.
+a_registered_protocol_survives_a_failed_load(Dir) ->
+    ok = with_workspace(Dir),
+    Declares = fun(Module) ->
+        lists:flatten(
+            io_lib:format(
+                "{ok, _} -> beamtalk_protocol_registry:register_protocol(#{"
+                "name => 'Bt6949Greets', module => ~p, required_methods => [], type_params => []})",
+                [Module]
+            )
+        )
+    end,
+    write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Object', 2, Declares(?BASE)),
+    write_class(Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 2, Declares(?CHILD)),
+    ?assertMatch({ok, _}, sync(Dir)),
+    [
+        beamtalk_workspace_meta:replace_protocol_sources(File, [
+            File#{name => <<"Bt6949Greets">>, source => ""}
+        ])
+     || {Package, Module} <- [{<<"bt6888_a">>, ?BASE}, {<<"bt6888_b">>, ?CHILD}],
+        File <- [#{package => Package, module => Module}]
+    ],
+    Registered = fun() ->
+        maps:get(module, beamtalk_protocol_registry:protocol_info('Bt6949Greets'))
+    end,
+    ?assertEqual(?CHILD, Registered()),
+    write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Object', 3, Declares(?BASE)),
+    write_class(
+        Dir, "bt6888_b", ?CHILD, 'Bt6888Child', 'Bt6888Base', 3, "{ok, _} -> {error, broken}"
+    ),
+    ?assertMatch({error, #beamtalk_error{kind = dependency_load_failed}}, sync(Dir)),
+    ?assertEqual(?CHILD, Registered()),
+    [ok = beamtalk_protocol_registry:unregister_protocol(M) || M <- [?BASE, ?CHILD]].
 
 %% A live definition of the base class: another module than the dependency's.
 edit(Dir) ->

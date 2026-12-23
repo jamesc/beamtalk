@@ -100,16 +100,20 @@ recovery_test_() ->
         {"(a) Beamtalk classNamed: answers the class, not nil", fun() ->
             Name = ?NAME('ClassNamed'),
             _ = crashed_class(Name),
-            ?assertMatch(
-                {_, Name, Pid} when is_pid(Pid),
+            ?assertEqual(
+                beamtalk_class_object:new(Name),
                 beamtalk_stdlib:dispatch('classNamed:', [Name], undefined)
-            )
+            ),
+            ?assert(is_pid(beamtalk_class_registry:whereis_class(Name)))
         end},
         {"(a) resolve_class_object answers a live class object", fun() ->
             Name = ?NAME('Resolve'),
             _ = crashed_class(Name),
-            {_, Name, Pid} = beamtalk_class_registry:resolve_class_object(Name),
-            ?assert(is_process_alive(Pid))
+            ?assertEqual(
+                beamtalk_class_object:new(Name),
+                beamtalk_class_registry:resolve_class_object(Name)
+            ),
+            ?assert(is_process_alive(beamtalk_class_registry:whereis_class(Name)))
         end},
         {"(b) a send through a held pid recovers and succeeds", fun() ->
             Name = ?NAME('Held'),
@@ -171,8 +175,8 @@ recovery_test_() ->
             _ = crashed_class(Name),
             Parent = self(),
             _ = spawn_link(fun() ->
-                %% What `beamtalk_supervisor:start_child_via_class_method/4` sets: the
-                %% spawn-context key, but no class identity (it is no class process).
+                %% White-box: what `beamtalk_supervisor:start_child_via_class_method/4` sets:
+                %% the spawn-context key, but no class identity (it is no class process).
                 put(?BT_SUPERVISOR_SPAWN_CONTEXT_KEY, true),
                 Parent ! {factory, beamtalk_class_registry:ensure_class(Name)}
             end),
@@ -744,7 +748,7 @@ restart_limit_test_() ->
                 undefined,
                 <<"restart limit">>,
                 beamtalk_class_refactor:classRenameTo(
-                    {?BT_CLASS_OBJECT_TAG, Old, OldPid}, New, {<<"test">>, human}
+                    {?BT_CLASS_OBJECT_TAG, Old}, New, {<<"test">>, human}
                 )
             ),
             ?assert(is_process_alive(OldPid))

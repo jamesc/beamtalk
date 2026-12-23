@@ -122,6 +122,16 @@ class Selection(unittest.TestCase):
                    and not os_tests.ci_table.gate_matches(table, "os_dependent", [p.relative_to(ROOT).as_posix()])]
         self.assertEqual(sorted(missing), [], "its tests run there, but a change to it does not start the job")
 
+    def test_the_gate_names_the_rust_files_that_are_run(self):
+        table = os_tests.ci_table.load(ROOT)
+        gated = {p for p in table["gate"]["os_dependent"]["patterns"] if p.startswith("crates/")}
+        run = set()
+        for args in os_tests.RUST_TESTS:
+            crate = "crates/" + args[1]
+            modules = [a.removesuffix("::").replace("::", "/") for a in args if a.endswith("::")]
+            run |= {f"{crate}/src/{m}.rs" for m in modules} or {crate + "/*"}
+        self.assertEqual(gated, run)
+
     def test_copies_left_by_a_killed_run_are_not_selected(self):
         with tempfile.TemporaryDirectory() as tmp:
             left = Path(tmp) / os_tests.BUNIT_RUN_DIR
