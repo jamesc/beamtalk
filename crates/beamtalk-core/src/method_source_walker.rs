@@ -1056,14 +1056,15 @@ fn class_references(module: &Module) -> Vec<(String, Span)> {
 
 /// Collects every class reference in `expr` — expression-position
 /// `ClassReference`s, the class names in `match:` arm and destructuring
-/// patterns, and those in the types of locals and block parameters — walking with the shared
-/// [`crate::ast_walker::walk_expression_and_patterns`]. Hits within one call
-/// are left in source order.
+/// patterns, and those in the types of locals and block parameters — walking
+/// with the shared [`crate::ast_walker::walk_expression_and_patterns`]. Hits
+/// within one call are left in source order.
 fn collect_all_references(expr: &Expression, hits: &mut Vec<(String, Span)>) {
     let first_new = hits.len();
     crate::ast_walker::walk_expression_and_patterns(expr, &mut |node| match node {
-        WalkNode::Expr(Expression::ClassReference { name, span, .. }) => {
-            hits.push((name.name.to_string(), *span));
+        // The name alone: the span of `json@Parser` starts at its package.
+        WalkNode::Expr(Expression::ClassReference { name, .. }) => {
+            hits.push((name.name.to_string(), name.span));
         }
         WalkNode::Pattern(Pattern::Constructor { class, .. } | Pattern::Type { class, .. }) => {
             hits.push((class.name.to_string(), class.span));
@@ -1328,6 +1329,17 @@ mod tests {
         assert_eq!(texts("m => \"é {self size} {x foo}\""), ["size", "foo"]);
         assert_eq!(texts("m => x foo; bar: 1; baz"), ["foo", "bar:", "baz"]);
         assert_eq!(texts("m => x |> foo |> bar: 1"), ["foo", "bar:"]);
+    }
+
+    #[test]
+    fn a_class_named_with_its_package_is_found_by_its_own_name() {
+        assert_eq!(
+            names("m => json@Parser new"),
+            [
+                ("Parser", NameKind::Class, "Parser".to_string()),
+                ("new", NameKind::Selector, "new".to_string()),
+            ]
+        );
     }
 
     #[test]
