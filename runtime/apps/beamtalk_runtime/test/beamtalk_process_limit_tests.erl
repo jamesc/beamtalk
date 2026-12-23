@@ -24,6 +24,7 @@ holds only what a test puts there.
 %% Called on the peer.
 -export([
     promotion/0,
+    caches_resume/0,
     class_process/0,
     constructor_owner/0,
     child_start/0,
@@ -50,6 +51,7 @@ process_limit_test_() ->
                     end}
                  || {Title, Test} <- [
                         {"a cache hit answers, and keys are promoted again afterwards", promotion},
+                        {"a pause of the caches ends", caches_resume},
                         {"a class process that needs a helper answers an error and lives on",
                             class_process},
                         {"a constructor whose owner cannot start says that it did not run",
@@ -87,6 +89,15 @@ await_promoted(Key, Fetch) ->
         value = Fetch(Key),
         persistent_term:get({beamtalk_class_derived_cache, warm, Key}, undefined) =/= undefined
     end).
+
+%% A class load pauses the caches, and nobody would end the pause later (BT-6956).
+caches_resume() ->
+    Resume = fun(ok) -> outcome(fun(ok) -> beamtalk_class_derived_cache:resume() end, ok) end,
+    {ok, Outcome} = at_limit(0, fun beamtalk_class_derived_cache:pause/0, Resume),
+    ?assertEqual(ok, Outcome()),
+    ?assertNot(beamtalk_class_derived_cache:is_paused()),
+    ?assert(is_integer(beamtalk_class_derived_cache:generation())),
+    ok.
 
 class_process() ->
     %% A class whose module is not loaded: each request waits for the load in a helper.

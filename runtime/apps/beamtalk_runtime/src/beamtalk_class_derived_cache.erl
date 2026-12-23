@@ -368,10 +368,14 @@ Cache nothing until a matching `resume/0`. Pauses nest.
 There is no generation meanwhile, so `fetch` and every per-process memo compute each time. An
 answer whose computation began before the pause is stale on arrival afterwards. The caller
 makes sure that `resume/0` follows. See `beamtalk_code_switch`.
+
+`pause/0` and `resume/0` take the lock in the calling process: a helper could not start at the
+node's process limit, and the pause would never end. A process can have only one name, so
+call them from one that has none.
 """.
 -spec pause() -> ok.
 pause() ->
-    with_memo_generation_lock(fun() ->
+    holding_memo_generation_lock(fun() ->
         Ref = pauses(),
         case atomics:add_get(Ref, ?PAUSED_SLOT, 1) of
             1 ->
@@ -390,7 +394,7 @@ pause() ->
 -doc "End one `pause/0`. After the last one the cache works again, with a new generation.".
 -spec resume() -> ok.
 resume() ->
-    with_memo_generation_lock(fun() ->
+    holding_memo_generation_lock(fun() ->
         Ref = pauses(),
         case atomics:sub_get(Ref, ?PAUSED_SLOT, 1) of
             0 ->
@@ -756,8 +760,15 @@ with_memo_generation_lock(Change) ->
             erlang:error({memo_generation_not_advanced, Reason})
     end.
 
+%% The same in the calling process. The name is freed also when the process is killed meanwhile.
+-spec holding_memo_generation_lock(fun(() -> ok)) -> ok.
+holding_memo_generation_lock(Change) ->
+    ok = with_memo_generation_locked(Change),
+    true = unregister(?MEMO_GEN_LOCK),
+    ok.
+
 %% Take the lock (spinning while another change holds it), then read and
-%% put. Exiting releases the lock.
+%% put. The process holds the lock until it exits or gives up the name.
 -spec with_memo_generation_locked(fun(() -> ok)) -> ok.
 with_memo_generation_locked(Change) ->
     try register(?MEMO_GEN_LOCK, self()) of
