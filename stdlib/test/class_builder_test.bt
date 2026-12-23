@@ -26,6 +26,14 @@ TestCase subclass: ClassBuilderTest
   testMissingSuperclassRejected =>
     self should: [Object classBuilder register] raise: #missing_parameter
 
+  // BT-6713: a class literal is a constant, so `register` checks the superclass.
+  testUnknownSuperclassRejected =>
+    @expect unresolved_class
+    self
+      should: [Object classBuilder name: #CBNoSuper; superclass: CBNoSuchSuperclass; register]
+      raise: #class_not_found
+    self assert: (Beamtalk classNamed: #CBNoSuper) isNil
+
   // BT-2258: register returns a usable class object that answers reflection
   // messages without the "terminated" error the wrapper used to produce.
   testRegisterReturnsUsableClassObject =>

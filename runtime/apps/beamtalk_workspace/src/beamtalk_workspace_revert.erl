@@ -28,7 +28,8 @@ external-drift check and the structured revert errors.
     revert_rename_entry/2,
     retire_reverted_entries/3,
     undo_source/1,
-    check_not_loaded_since/1,
+    replacement_to_undo_from/1,
+    check_not_loaded_since/3,
     live_source/1,
     method_text/4,
     rewrote/3,
@@ -415,9 +416,10 @@ revert_removal(ClassNameBin, SelectorAtom, Entry) ->
 
 -doc """
 Undo every pending replacement of a class by a whole new text: load the source it
-had before the first of them, and retire them. A change of its header and fields that
-was pending before that is part of the source and stays pending. Live objects are treated as for any other new
-definition of their class.
+had before the first of them, and retire them. When its file was loaded between two of
+them, that is the source from after the load, so that the class is not behind its file.
+A change of its header and fields that was pending before that is part of the source and
+stays pending. Live objects are treated as for any other new definition of their class.
 
 A method edited after the redefinition has its own ChangeLog entry. When going
 back would lose such an edit, the undo is refused with its name, because the edit
@@ -469,21 +471,23 @@ restore_replaced_class(ClassNameBin) ->
     | {error, #beamtalk_error{}}.
 earlier_definition(ClassNameBin) ->
     maybe
-        {ok, First} ?= first_replacement(ClassNameBin),
-        ok ?= check_not_loaded_since(ClassNameBin),
-        {ok, Earlier, {_Module, File} = Home} ?= undo_source(First),
+        {ok, [First | _] = Replacements} ?= pending_replacements(ClassNameBin),
+        Start = replacement_to_undo_from(Replacements),
+        {ok, Earlier, {_Module, File} = Home} ?= undo_source(Start),
+        ok ?= check_not_loaded_since(ClassNameBin, Earlier, File),
         Live = live_source(ClassNameBin),
-        Touched = touched_by_going_back(First, File),
-        [] ?= [E || E <- Touched, not is_edit_of_same_class(E)],
+        [] ?= [E || E <- touched_by_going_back(First, File), not is_edit_of_same_class(E)],
+        Touched = touched_by_going_back(Start, File),
         {Undone, Edited} = lists:partition(
             fun beamtalk_workspace_changelog:entry_cancelled/1, Touched
         ),
         {edited, []} ?= {edited, different_methods(Edited, Live, Earlier)},
         {undone, []} ?= {undone, different_methods(Undone, Live, Earlier)},
-        {ok, Earlier, Home, [
-            beamtalk_workspace_changelog:entry_seq(E)
-         || E <- [First | Touched], is_pending(E)
-        ]}
+        {ok, Earlier, Home,
+            lists:usort([
+                beamtalk_workspace_changelog:entry_seq(E)
+             || E <- Replacements ++ Touched, is_pending(E)
+            ])}
     else
         {edited, Methods} -> {error, later_edits_error(ClassNameBin, Methods)};
         {undone, Methods} -> {error, undone_since_error(ClassNameBin, Methods)};
@@ -499,16 +503,36 @@ undo_source(Entry) ->
         {error, _} -> {error, no_prior_body_error()}
     end.
 
+%% The last of a class's replacements that took its file away, or the first when none
+%% did. The ones before it were made over by loading the file.
+-spec replacement_to_undo_from([beamtalk_workspace_changelog:entry(), ...]) ->
+    beamtalk_workspace_changelog:entry().
+replacement_to_undo_from([First | _] = Replacements) ->
+    HadFile = fun(E) -> beamtalk_workspace_changelog:entry_undo_source_file(E) =/= undefined end,
+    case lists:filter(HadFile, Replacements) of
+        [] -> First;
+        [_ | _] = Taken -> lists:last(Taken)
+    end.
+
 %% A replaced class has no file. When it has one, that was loaded since, and going back
-%% would leave the running class behind its file.
--spec check_not_loaded_since(binary()) -> ok | {error, #beamtalk_error{}}.
-check_not_loaded_since(ClassNameBin) ->
+%% to `Source` would leave the running class behind its file. A class that has `Source`
+%% and `File` already is not behind: an undo that could not retire its entries left it so.
+-spec check_not_loaded_since(binary(), binary(), binary() | undefined) ->
+    ok | {error, #beamtalk_error{}}.
+check_not_loaded_since(ClassNameBin, Source, File) ->
     case beamtalk_repl_loader_changelog_entries:class_source_file(ClassNameBin) of
         nil ->
             ok;
-        File ->
-            {error,
-                revert_state_error(
+        Loaded ->
+            case Loaded =:= File andalso live_source(ClassNameBin) =:= Source of
+                true -> ok;
+                false -> {error, loaded_since_error(ClassNameBin, Loaded)}
+            end
+    end.
+
+-spec loaded_since_error(binary(), binary()) -> #beamtalk_error{}.
+loaded_since_error(ClassNameBin, File) ->
+    revert_state_error(
                     iolist_to_binary([
                         <<"revert: cannot undo the new definition of ">>,
                         ClassNameBin,
@@ -516,14 +540,13 @@ check_not_loaded_since(ClassNameBin) ->
                         File,
                         <<" since, so it is as its file says">>
                     ])
-                )}
-    end.
+                ).
 
-%% The first pending replacement of a class: a change of its header and fields has a
-%% file. It may have been undone since the caller found it.
--spec first_replacement(binary()) ->
-    {ok, beamtalk_workspace_changelog:entry()} | {error, #beamtalk_error{}}.
-first_replacement(ClassNameBin) ->
+%% The pending replacements of a class, oldest first: a change of its header and fields
+%% has a file. They may have been undone since the caller found one.
+-spec pending_replacements(binary()) ->
+    {ok, [beamtalk_workspace_changelog:entry(), ...]} | {error, #beamtalk_error{}}.
+pending_replacements(ClassNameBin) ->
     Pending = [
         {beamtalk_workspace_changelog:entry_seq(E), E}
      || E <- beamtalk_workspace_changelog:active_entries(),
@@ -532,8 +555,8 @@ first_replacement(ClassNameBin) ->
         beamtalk_workspace_changelog:entry_source_file(E) =:= undefined
     ],
     case lists:keysort(1, Pending) of
-        [{_Seq, First} | _] ->
-            {ok, First};
+        [_ | _] = Sorted ->
+            {ok, [E || {_Seq, E} <- Sorted]};
         [] ->
             {error,
                 revert_state_error(

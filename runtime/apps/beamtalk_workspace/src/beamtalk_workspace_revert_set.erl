@@ -208,10 +208,12 @@ undo_class(ClassNameBin, Unit) ->
 %% Undo the set's whole-class entry, the first of `Covered`, and the `Before`
 %% entries made ahead of it.
 -spec undo_whole(atom(), binary(), [entry()], [entry()]) -> outcome().
-undo_whole('class-def', ClassNameBin, Before, [Redefinition | _] = Covered) ->
+undo_whole('class-def', ClassNameBin, Before, Covered) ->
     maybe
-        ok ?= ?REVERT:check_not_loaded_since(ClassNameBin),
-        {ok, Source, Home} ?= ?REVERT:undo_source(Redefinition),
+        {ok, Source, {_Module, File} = Home} ?=
+            ?REVERT:undo_source(?REVERT:replacement_to_undo_from(replacements(Covered))),
+        {Target, _, _} = take_back(ClassNameBin, Before, Source, Covered),
+        ok ?= ?REVERT:check_not_loaded_since(ClassNameBin, Target, File),
         undo_parts(ClassNameBin, Before, Source, Home, Covered)
     else
         {error, Error} -> leave(Before ++ Covered, message(Error))
@@ -233,6 +235,12 @@ undo_whole('remove-class', ClassNameBin, Before, [Removal]) ->
     end;
 undo_whole(_Kind, _ClassNameBin, Before, Covered) ->
     leave(Before ++ Covered, <<"the class was removed and created again; undo those one by one">>).
+
+%% The replacements of the class at the start of `Covered`, up to its removal.
+-spec replacements([entry(), ...]) -> [entry(), ...].
+replacements([First | Later]) ->
+    Same = lists:takewhile(fun(E) -> is_definition(E) orelse is_method_edit(E) end, Later),
+    [First | [E || E <- Same, is_definition(E), not is_definition_edit(E)]].
 
 %% Take the edits `Edits` of the class's methods and definition back in `Source`, load
 %% the result as the class's source, in the module and file `Home`, and retire them with
@@ -651,8 +659,11 @@ is_method_edit(Entry) ->
 %% without a file replaced the whole class.
 -spec is_definition_edit(entry()) -> boolean().
 is_definition_edit(Entry) ->
-    ?LOG:entry_kind(Entry) =:= 'class-def' andalso
-        is_binary(?LOG:entry_source_file(Entry)).
+    is_definition(Entry) andalso is_binary(?LOG:entry_source_file(Entry)).
+
+-spec is_definition(entry()) -> boolean().
+is_definition(Entry) ->
+    ?LOG:entry_kind(Entry) =:= 'class-def'.
 
 %% An edit of one part of a class, which leaves the others as they are.
 -spec is_part_edit(entry()) -> boolean().
