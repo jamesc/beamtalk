@@ -166,7 +166,7 @@ open_with_env(Key, Selector, Command, Args, Env, Dir, Notify) when
     ),
     EnvMap = maps:without([?BT_CLASS_TAG_KEY], Env),
     BinEnv = beamtalk_subprocess_port:normalize_env(
-        'ReactiveSubprocess', EnvMap, Selector, undefined
+        'ReactiveSubprocess', Key, EnvMap, Selector, undefined
     ),
     start_subprocess(
         #{
