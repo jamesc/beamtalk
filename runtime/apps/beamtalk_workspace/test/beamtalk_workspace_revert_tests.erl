@@ -150,6 +150,7 @@ revert_e2e_test_() ->
             fun undoing_a_set_brings_a_removed_class_back/1,
             fun undoing_a_set_undoes_a_rename_and_the_edits_around_it/1,
             fun undoing_a_set_undoes_a_selector_rename_and_edits_it_did_not_touch/1,
+            fun undoing_a_set_undoes_a_rename_between_two_edits_of_a_method/1,
             fun undoing_a_set_leaves_an_edit_whose_earlier_text_a_rename_changed/1,
             fun undoing_a_set_restores_a_method_written_outside_its_class/1,
             fun undoing_a_set_records_the_restored_signatures/1,
@@ -1327,6 +1328,23 @@ undoing_a_set_undoes_a_selector_rename_and_edits_it_did_not_touch(#{tmp := Tmp, 
         ]
     end).
 
+undoing_a_set_undoes_a_rename_between_two_edits_of_a_method(#{tmp := Tmp, unique := U}) ->
+    with_edit_servers(fun() ->
+        NameStr = "SetSelBetween" ++ U,
+        Name = list_to_binary(NameStr),
+        {_, _Path, Source} = class_with_renamed_greet(Tmp, NameStr, fun() ->
+            ok = agent_edit(Name, <<"other">>, <<"other => 4">>)
+        end),
+        ok = agent_edit(Name, <<"other">>, <<"other => 5">>),
+        Result = revert_agent_edits(),
+        [
+            ?_assertEqual({ok, #{reverted => 3, left => []}}, Result),
+            ?_assertEqual([greet, other], lists:sort(live_methods(Name))),
+            ?_assertEqual(method_in(Source, Name, <<"other">>), live_text(Name, <<"other">>)),
+            ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
+        ]
+    end).
+
 undoing_a_set_leaves_an_edit_whose_earlier_text_a_rename_changed(#{tmp := Tmp, unique := U}) ->
     with_edit_servers(fun() ->
         {Name, _Path, _Source} = class_with_renamed_greet(Tmp, "SetSelTouched" ++ U),
@@ -1351,10 +1369,14 @@ undoing_a_set_leaves_an_edit_whose_earlier_text_a_rename_changed(#{tmp := Tmp, u
     end).
 
 class_with_renamed_greet(Tmp, NameStr) ->
+    class_with_renamed_greet(Tmp, NameStr, fun() -> ok end).
+
+class_with_renamed_greet(Tmp, NameStr, BeforeRename) ->
     Name = list_to_binary(NameStr),
     {ok, Pid} = define_project_class(Tmp, Name, <<"\n  greet => 1\n\n  other => 2\n">>),
     Path = binary_to_list(project_class_path(Tmp, Name)),
     {ok, Source} = file:read_file(Path),
+    ok = BeforeRename(),
     ok = as_agent(fun() ->
         _ = beamtalk_selector_refactor:classRenameSelector(
             instance_self(Name, Pid), greet, welcome

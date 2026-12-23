@@ -15,8 +15,8 @@ someone else edited after the set did is left alone, with the reason. The entrie
 that were undone are retired, so the edits left pending are the others.
 
 The whole set is one edit of the single writer (ADR 0157), so no other edit comes
-in between. Each class is worked out as a whole and loaded once; when that fails it
-is left as it was. A set with a saved entry is refused before anything is undone.
+in between. Each class is worked out as a whole and loaded once (once more for each
+rename in the set that touched it); when that fails it is left as it was. A set with a saved entry is refused before anything is undone.
 A flush is not an edit and can run meanwhile, so what is saved is looked up again
 for each class, and one that was saved by then is left alone.
 """.
@@ -109,15 +109,35 @@ entries_with(Seqs) ->
         lists:member(?LOG:entry_seq(E), Seqs)
     ].
 
-%% What is undone together: one class, or one rename. Newest first by where each
-%% starts, so that a rename is undone after the edits made under the new name and
-%% before those made under the old one.
+%% What is undone together: one rename, or the edits of one class between two renames
+%% that touched it. Newest first, so that a rename is undone after the edits made
+%% since it and before the earlier ones.
 -spec units([entry()]) -> [[entry()]].
 units(Set) ->
     {Renames, Edits} = lists:partition(fun is_rename/1, Set),
     PerClass = maps:groups_from_list(fun ?LOG:entry_class/1, Edits),
-    Units = [[R] || R <- Renames] ++ [by_seq(Es) || Es <- maps:values(PerClass)],
+    Units =
+        [[R] || R <- Renames] ++
+            [
+                Unit
+             || ClassNameBin := Es <- PerClass,
+                Unit <- split_at(renames_of(ClassNameBin, Renames), by_seq(Es))
+            ],
     lists:sort(fun([A | _], [B | _]) -> ?LOG:entry_seq(A) >= ?LOG:entry_seq(B) end, Units).
+
+%% The `Renames` that touched a class, its own or one that rewrote it.
+-spec renames_of(binary(), [entry()]) -> [entry()].
+renames_of(ClassNameBin, Renames) ->
+    Seqs = [?LOG:entry_seq(E) || E <- edits_of(ClassNameBin)],
+    [R || R <- Renames, lists:member(?LOG:entry_seq(R), Seqs)].
+
+%% `Edits`, oldest first, in the pieces that `Renames` cut them into.
+-spec split_at([entry()], [entry()]) -> [[entry()]].
+split_at(Renames, Edits) ->
+    Piece = fun(E) ->
+        length([R || R <- Renames, ?LOG:entry_seq(R) < ?LOG:entry_seq(E)])
+    end,
+    maps:values(maps:groups_from_list(Piece, Edits)).
 
 -spec undo_units([[entry()]], outcome()) -> outcome().
 undo_units(Units, Outcome) ->
@@ -155,7 +175,7 @@ undo_rename(Rename) ->
             leave([Rename], <<"the class was edited after it">>)
     end.
 
-%% The last creation, removal or redefinition of the class by the set decides: undoing
+%% The first creation, removal or redefinition of the class by the set decides: undoing
 %% it undoes what the set did to the class afterwards.
 -spec undo_class(binary(), [entry()]) -> outcome().
 undo_class(ClassNameBin, Unit) ->
