@@ -1635,7 +1635,9 @@ fn binary_send_dispatches_to_self_admits_an_own_class_reference() {
     assert!(binary_send_dispatches_to_self(&class_side, &own, "++"));
     assert!(binary_send_dispatches_to_self(&class_side, &self_id, "+"));
     assert!(!binary_send_dispatches_to_self(&class_side, &own, "=="));
+    // `C >> #x` is a direct lookup; `self >> #x` is a message (BT-6946).
     assert!(!binary_send_dispatches_to_self(&class_side, &own, ">>"));
+    assert!(binary_send_dispatches_to_self(&class_side, &self_id, ">>"));
     assert!(!binary_send_dispatches_to_self(
         &class_side,
         &class_ref("D", None),

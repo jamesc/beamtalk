@@ -1486,18 +1486,7 @@ impl CoreErlangGenerator {
             ")",
         ];
 
-        let loop_fn = self.fresh_temp_var(threaded_ir::LOOP_FN_STEM);
-        let tier1_loop = docvec![
-            "letrec ",
-            leaf::fname(loop_fn.clone(), 0),
-            " = fun () -> let _ = ",
-            self.annotate_current_send_call(docvec!["apply ", Document::Str(self_var), " ()"]),
-            " in apply ",
-            leaf::fname(loop_fn.clone(), 0),
-            " () in ",
-            // BT-4392: the loop's entry call carries the send's line.
-            self.annotate_current_send_call(docvec!["apply ", leaf::fname(loop_fn, 0), " ()"]),
-        ];
+        let tier1_loop = self.repeat_loop_doc(self_var);
 
         let stateful_error = self.generate_stateful_block_dispatch_error(
             "repeat",
