@@ -407,10 +407,18 @@ def cargo_target_dir():
 
 
 def install_plain_bins(debug):
-    """Copy the plain binaries from the debug directory DEBUG to `plain_dir()`."""
+    """Copy the plain binaries from the debug directory DEBUG to `plain_dir()`.
+
+    Each file is replaced, never written into: `just ci` runs `lint` (which reaches this
+    through `coverage-build`) beside the suites executing the old copy, and writing into a
+    running binary fails with ETXTBSY. A running process keeps the old file.
+    """
     plain_dir().mkdir(parents=True, exist_ok=True)
     for b in BUNDLE_BINS:
-        shutil.copy2(debug / f"{b}{EXE}", plain_dir() / f"{b}{EXE}")
+        name = f"{b}{EXE}"
+        staged = plain_dir() / f".{name}.{os.getpid()}.tmp"
+        shutil.copy2(debug / name, staged)
+        os.replace(staged, plain_dir() / name)
 
 
 def beamtalk_exe():

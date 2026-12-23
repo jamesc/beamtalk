@@ -571,7 +571,7 @@ class JustfileBuildSources(unittest.TestCase):
     def test_a_plain_recipe_whose_tests_start_a_node_builds_the_runtime(self):
         for name in ("test-rust", "test-rust-crate", "test-rust-shard", "test-rust-platform",
                      "test-rust-platform-shard", "test-cli-slow", "test-repl-protocol",
-                     "test-parity", "test-integration", "test-mcp", "test-runtime"):
+                     "test-parity", "test-integration", "test-mcp", "test-runtime", "test-one"):
             self.assertIn("build-erlang", self.reaches(name), name)
 
 
@@ -630,6 +630,26 @@ class CargoTargetDir(unittest.TestCase):
                     mock.patch.dict(os.environ, {"CARGO_TARGET_DIR": str(elsewhere)}):
                 self.assertEqual(j.cmd_build_bins(None), 0)
                 self.assertEqual(j.beamtalk_exe().read_text(), "new")
+
+    def test_a_copy_a_suite_is_running_is_replaced_not_written_over(self):
+        # `just ci` runs `lint` (which reaches `build-bins`) beside the suites that execute
+        # the plain copy: writing into that file fails with ETXTBSY. A hard link stands for
+        # the running process's hold on the old file.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp, "root")
+            debug = root / "target/debug"
+            debug.mkdir(parents=True)
+            for b in j.BUNDLE_BINS:
+                (debug / f"{b}{j.EXE}").write_text("new")
+            with mock.patch.object(j, "ROOT", root):
+                j.plain_dir().mkdir(parents=True)
+                j.beamtalk_exe().write_text("old")
+                held = Path(tmp, "held")
+                os.link(j.beamtalk_exe(), held)
+                j.install_plain_bins(debug)
+                self.assertEqual((j.beamtalk_exe().read_text(), held.read_text()), ("new", "old"))
+                self.assertEqual(sorted(p.name for p in j.plain_dir().iterdir()),
+                                 sorted(f"{b}{j.EXE}" for b in j.BUNDLE_BINS))
 
     def test_the_target_dir_defaults_to_the_checkout_and_resolves_relative_to_it(self):
         with mock.patch.dict(os.environ, {}, clear=True):

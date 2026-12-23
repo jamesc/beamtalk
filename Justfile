@@ -2642,7 +2642,7 @@ perf: build-stdlib
     @echo "✅ Performance benchmarks complete"
 
 # Run a specific Rust test by name
-test-one TEST:
+test-one TEST: build-erlang
     @echo "🧪 Running test: {{TEST}}"
     cargo test --all-targets {{TEST}}
 
