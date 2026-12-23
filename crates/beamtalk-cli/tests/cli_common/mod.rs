@@ -642,6 +642,17 @@ pub fn mise_dirs_of_real_home() -> Vec<(&'static str, std::ffi::OsString)> {
     .collect()
 }
 
+#[allow(dead_code)] // some test binaries don't call every helper
+pub fn write_run_fixture(project: &std::path::Path, name: &str, source: &str) {
+    std::fs::write(
+        project.join(format!("src/{name}.bt")),
+        format!(
+            "// Copyright 2026 James Casey\n// SPDX-License-Identifier: Apache-2.0\n\n{source}"
+        ),
+    )
+    .unwrap();
+}
+
 /// Stops the fixture project's workspace (or the named one) on drop, so a
 /// failed assertion in the test body doesn't leak a detached BEAM node
 /// between test runs.

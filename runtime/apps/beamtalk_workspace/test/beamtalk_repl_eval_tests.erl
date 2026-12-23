@@ -666,6 +666,29 @@ compile_expr_noproc_with_env_test() ->
     Result = beamtalk_repl_compiler:compile_expression_via_port("hello", test_mod2, #{x => 1}),
     ?assertMatch({error, <<"Compiler not available", _/binary>>}, Result).
 
+%% BT-6928: where a compiler is expected, the error says why there is none, and
+%% the next compile works once it can start.
+compile_expr_names_why_the_compiler_is_gone_test_() ->
+    [fun compile_expr_names_why_the_compiler_is_gone/0 || {unix, _} <- [os:type()]].
+
+compile_expr_names_why_the_compiler_is_gone() ->
+    Compile = fun() ->
+        beamtalk_repl_compiler:compile_expression_via_port("1+2", test_mod, #{})
+    end,
+    ok = beamtalk_capability:set(#{
+        mode => workspace, include_compiler => true, node_owning => false
+    }),
+    try
+        beamtalk_test_boot:with_compiler_script("exit 3", fun(Path) ->
+            {error, Text} = Compile(),
+            ?assertNotEqual(nomatch, string:find(Text, Path)),
+            ?assertNotEqual(nomatch, string:find(Text, "ended at once"))
+        end),
+        ?assertMatch({ok, _, _, _}, Compile())
+    after
+        ok = beamtalk_capability:clear()
+    end.
+
 %% ===================================================================
 %% compile_file_via_port catch clauses
 %% ===================================================================

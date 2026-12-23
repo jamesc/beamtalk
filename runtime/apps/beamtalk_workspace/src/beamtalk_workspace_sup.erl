@@ -205,13 +205,17 @@ init(Config) ->
             %% ADR 0167 §4: only a class compiled in a development workspace gets the check of
             %% constructors that run in the caller, like the development builds it starts from.
             ok = application:set_env(beamtalk_compiler, constructor_check, Mode =:= workspace),
-            case application:ensure_all_started(beamtalk_compiler) of
-                {ok, _} ->
+            case beamtalk_workspace_compiler:start() of
+                ok ->
                     ok;
-                {error, Reason} ->
-                    ?LOG_ERROR("Failed to start beamtalk_compiler app", #{
-                        reason => Reason, domain => [beamtalk, runtime]
-                    })
+                {error, Error} when Mode =:= workspace ->
+                    error(Error);
+                {error, Error} ->
+                    ?LOG_ERROR(
+                        "Running without a compiler: ~ts",
+                        [beamtalk_error:format_safe(Error)],
+                        #{domain => [beamtalk, runtime]}
+                    )
             end
     end,
 
