@@ -121,8 +121,9 @@ so it runs for ALL spawn paths — direct, supervised, and named.
 A `native:` actor's facade module (ADR 0056) has no `init/1`. Its own
 `spawn/0,1`, and the paths above that are handed the facade (a supervised
 child, `spawnAs:`, a remote `spawnOn:`), all start
-`BackingModule:start_link/1` with exits trapped (`safe_start_native/4`,
-BT-4577, BT-6743), through `safe_spawn_linked/2`, `safe_spawn_named/5` or, for
+`BackingModule:start_link/1` (`start_link/2` for a class with a finite
+`hibernateAfter`) with exits trapped (`beamtalk_actor_start`, BT-4577,
+BT-6743), through `safe_spawn_linked/2`, `safe_spawn_named/5` or, for
 an unlinked anonymous start, `safe_spawn/2` (BT-6753). There is no Beamtalk
 `initialize` to await.
 
@@ -410,7 +411,10 @@ decode/encode helpers and the pending-action helpers.
 %% Lifecycle start/stop (called from compiled actor init/terminate, BT-4997)
 -export([lifecycle_started/1, lifecycle_stopped/2]).
 %% Actor spawn options (BT-4997): the opt-in `actor_min_heap_size` setting.
--export([spawn_options/0, gen_start_options/0, refresh_spawn_options/0]).
+-export([spawn_options/0, gen_start_options/1, refresh_spawn_options/0]).
+%% `class hibernateAfter` (BT-6858): read by every start path, and by a generated
+%% `start_link/1,2` and `'__beamtalk_hibernate_after'/0`.
+-export([hibernate_after/1, hibernate_options/1]).
 %% Compatibility for a `.beam` built before BT-4997 (generated init/terminate
 %% called this): not called by current generated code.
 -export([maybe_execute_telemetry/3]).
@@ -424,7 +428,7 @@ Args are passed to the module's init/1 callback.
 """.
 -spec start_link(module(), term()) -> {ok, pid()} | {error, term()}.
 start_link(Module, Args) ->
-    gen_server:start_link(Module, Args, []).
+    gen_server:start_link(Module, Args, hibernate_options(Module)).
 
 -doc """
 Start a registered actor as part of a supervision tree.
@@ -432,7 +436,7 @@ Name can be {local, Name}, {global, GlobalName}, or {via, Module, ViaName}.
 """.
 -spec start_link(term(), module(), term()) -> {ok, pid()} | {error, term()}.
 start_link(Name, Module, Args) ->
-    gen_server:start_link(Name, Module, Args, []).
+    gen_server:start_link(Name, Module, Args, hibernate_options(Module)).
 
 -doc """
 BT-3992: called by an actor's `init/1` on its initial state (generated
@@ -567,7 +571,9 @@ safe_spawn(Module, InitArgs) ->
                         {error, Reason} -> {error, Reason}
                     end;
                 Backing ->
-                    beamtalk_actor_start:safe_start_native(Backing, InitArgs, none, unlinked)
+                    beamtalk_actor_start:safe_start_native_class(
+                        Module, Backing, InitArgs, none, unlinked
+                    )
             end
     end.
 
@@ -657,12 +663,12 @@ safe_spawn_linked(Module, InitArgs) ->
     case beamtalk_actor_start:native_backing_module(Module) of
         none ->
             beamtalk_actor_start:start_link_and_await(
-                fun(Args) -> gen_server:start_link(Module, Args, gen_start_options()) end,
+                fun(Args) -> gen_server:start_link(Module, Args, gen_start_options(Module)) end,
                 InitArgs,
                 linked
             );
         Backing ->
-            beamtalk_actor_start:safe_start_native(Backing, InitArgs, none, linked)
+            beamtalk_actor_start:safe_start_native_class(Module, Backing, InitArgs, none, linked)
     end.
 
 %%% Message Send Helpers
@@ -1478,15 +1484,60 @@ spawn_options() ->
     persistent_term:get(?PT_SPAWN_OPTIONS, []).
 
 -doc """
-`spawn_options/0` in the form `gen_server:start*` takes: `[]` when there is
-nothing to add, else `[{spawn_opt, Options}]`.
+The options `gen_server:start*` takes for an actor of the compiled class module
+`Module`: `spawn_options/0` as `{spawn_opt, Options}`, and `hibernate_options/1`.
+`[]` when there is nothing to add.
 """.
--spec gen_start_options() -> [{spawn_opt, [{min_heap_size, pos_integer()}]}].
-gen_start_options() ->
+-spec gen_start_options(module()) ->
+    [{spawn_opt, [{min_heap_size, pos_integer()}]} | {hibernate_after, non_neg_integer()}].
+gen_start_options(Module) ->
+    HibernateOptions = hibernate_options(Module),
     case spawn_options() of
-        [] -> [];
-        SpawnOptions -> [{spawn_opt, SpawnOptions}]
+        [] -> HibernateOptions;
+        SpawnOptions -> [{spawn_opt, SpawnOptions} | HibernateOptions]
     end.
+
+-doc """
+`hibernate_after/1` as `gen_server` start options (also what
+`gen_server:enter_loop/5` takes): `[]` for a class that never hibernates, which
+leaves its start as it was.
+""".
+-spec hibernate_options(module()) -> [{hibernate_after, non_neg_integer()}].
+hibernate_options(Module) ->
+    case hibernate_after(Module) of
+        infinity -> [];
+        Milliseconds -> [{hibernate_after, Milliseconds}]
+    end.
+
+-doc """
+The idle time after which an actor of the class module `Module` hibernates
+(BT-6858): its `class hibernateAfter`, own or inherited, or `infinity`.
+
+The compiler reads the declaration and bakes it into the module's
+`'__beamtalk_hibernate_after'/0`, so no user code runs while an actor starts. A
+class without one of its own asks its superclass's module through this function.
+A module without that function (a hand-written `gen_server`, or a class compiled
+before BT-6858) answers `infinity`.
+
+`gen_server` takes the value when the process starts and has no way to change it
+later, so a reload that changes it applies to the actors started after it.
+""".
+-spec hibernate_after(module()) -> timeout().
+hibernate_after(Module) ->
+    case declares_hibernate_after(Module) of
+        true -> Module:'__beamtalk_hibernate_after'();
+        false -> infinity
+    end.
+
+%% The module may not be loaded yet, for the first start of its class. The code server
+%% is asked only when the function is not found.
+-spec declares_hibernate_after(module()) -> boolean().
+declares_hibernate_after(Module) ->
+    erlang:function_exported(Module, '__beamtalk_hibernate_after', 0) orelse
+        begin
+            _ = code:ensure_loaded(Module),
+            erlang:function_exported(Module, '__beamtalk_hibernate_after', 0)
+        end.
 
 -doc """
 Recompute the actor spawn options from the application env

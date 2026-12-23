@@ -40,6 +40,7 @@ before the split.
     native_stop_observer_wait/3,
     safe_spawn_named/5,
     safe_start_native/4,
+    safe_start_native_class/5,
     start_link_and_await/3,
     start_monitor_and_await/3,
     start_unlinked/1
@@ -275,11 +276,12 @@ async_init_and_loop(Module, InitArgs) ->
     %% in `$ancestors` (crash reports, and inherited by `proc_lib` children);
     %% `enter_loop` has no public way to pass the parent, so this is deliberate.
     put('$ancestors', [self() | get('$ancestors')]),
+    HibernateOptions = beamtalk_actor:hibernate_options(Module),
     case Module:init(InitArgs) of
         {ok, State} ->
-            gen_server:enter_loop(Module, [], State, self(), infinity);
+            gen_server:enter_loop(Module, HibernateOptions, State, self(), infinity);
         {ok, State, Action} ->
-            gen_server:enter_loop(Module, [], State, self(), Action);
+            gen_server:enter_loop(Module, HibernateOptions, State, self(), Action);
         {stop, Reason} ->
             exit(Reason);
         ignore ->
@@ -298,7 +300,7 @@ async_init_and_loop(Module, InitArgs) ->
 
 start_monitor_and_await(Module, InitArgs, Mode) ->
     {AckArgs, AckRef} = with_init_ack(InitArgs),
-    case gen_server:start_monitor(Module, AckArgs, beamtalk_actor:gen_start_options()) of
+    case gen_server:start_monitor(Module, AckArgs, beamtalk_actor:gen_start_options(Module)) of
         {ok, {Pid, MonRef}} -> await_initialize_or_kill_unlinked(Pid, MonRef, AckRef, Mode);
         {error, Reason} -> {error, Reason};
         ignore -> {error, ignore}
@@ -370,7 +372,7 @@ function's doc for why the caller cannot do it after.
 safe_spawn_named(Scope, Link, Name, Module, InitArgs) ->
     case native_backing_module(Module) of
         none -> safe_spawn_gen_named(Scope, Link, Name, Module, InitArgs);
-        Backing -> safe_start_native(Backing, InitArgs, {Scope, Name}, Link)
+        Backing -> safe_start_native_class(Module, Backing, InitArgs, {Scope, Name}, Link)
     end.
 
 %% `safe_spawn_named/5` for a compiled (non-`native:`) actor module.
@@ -380,7 +382,9 @@ safe_spawn_named(Scope, Link, Name, Module, InitArgs) ->
 safe_spawn_gen_named(local, Link, Name, Module, InitArgs) ->
     start_link_and_await(
         fun(Args) ->
-            gen_server:start_link({local, Name}, Module, Args, beamtalk_actor:gen_start_options())
+            gen_server:start_link(
+                {local, Name}, Module, Args, beamtalk_actor:gen_start_options(Module)
+            )
         end,
         InitArgs,
         Link
@@ -389,7 +393,7 @@ safe_spawn_gen_named(global, Link, Name, Module, InitArgs) ->
     case
         start_link_and_await(
             fun(Args) ->
-                gen_server:start_link(Module, Args, beamtalk_actor:gen_start_options())
+                gen_server:start_link(Module, Args, beamtalk_actor:gen_start_options(Module))
             end,
             InitArgs,
             Link
@@ -419,8 +423,9 @@ BT-4577: the backing module of a `native:` actor class's facade module
 gen_server).
 
 A `native:` actor compiles to a facade with no `init/1`; its process is the
-backing module's, started by `BackingModule:start_link(Config)` — what the
-facade's own generated `spawn/1` calls. The facade publishes that module as
+backing module's, started by `BackingModule:start_link(Config)`, or by
+`BackingModule:start_link(Config, Options)` for a class with a finite
+`hibernateAfter`, as the facade's own generated `spawn/1` does. The facade publishes that module as
 `backing_module` in `__beamtalk_meta/0`, read here through
 `beamtalk_class_registry:meta_backing_module/1`, so every start path that
 is handed the class's module (`safe_spawn_linked/2`, `safe_spawn_named/5`,
@@ -465,7 +470,7 @@ finish in time (`register_global/2`, BT-5192) stops the process and is
 `{error, {register_timeout, Name}}`. `Link = unlinked` drops the start link
 before exits stop being trapped (`maybe_unlink_started/2`).
 
-The backing `start_link/1` must link the new process to its caller, as
+The backing `start_link` must link the new process to its caller, as
 `gen_server:start_link/3` does (ADR 0056): that link is what a supervisor
 restarts on.
 """.
@@ -473,15 +478,91 @@ restarts on.
     module(), term(), none | {local | global, atom()}, beamtalk_actor:link_mode()
 ) ->
     {ok, pid()} | {error, term()}.
-safe_start_native(_Backing, Config, _Registration, _Link) when not is_map(Config) ->
+safe_start_native(Backing, Config, Registration, Link) ->
+    start_native(Backing, [Config], Config, Registration, Link).
+
+-doc """
+`safe_start_native/4` for the class whose facade module is `Facade`: also passes
+on what the class asks for with `class hibernateAfter` (BT-6858).
+
+Only the backing module calls `gen_server:start_link`, so only it can pass the
+option. A class that asks to hibernate is therefore started with
+`BackingModule:start_link(Config, Options)`, where `Options` is the `gen_server`
+start option list, `[{hibernate_after, Milliseconds}]`. If the backing module
+does not export `start_link/2` the start is refused, since the declaration would
+otherwise be ignored without a word. Every other class starts with
+`start_link/1`, whether or not a `start_link/2` exists.
+""".
+-spec safe_start_native_class(
+    module(), module(), term(), none | {local | global, atom()}, beamtalk_actor:link_mode()
+) ->
+    {ok, pid()} | {error, term()}.
+safe_start_native_class(Facade, Backing, Config, Registration, Link) ->
+    case beamtalk_actor:hibernate_options(Facade) of
+        [] ->
+            safe_start_native(Backing, Config, Registration, Link);
+        Options ->
+            _ = code:ensure_loaded(Backing),
+            case erlang:function_exported(Backing, start_link, 2) of
+                true ->
+                    start_native(Backing, [Config, Options], Config, Registration, Link);
+                false ->
+                    {error, hibernate_after_not_supported(Facade, Backing)}
+            end
+    end.
+
+%% The class may only have inherited the option, and its author may know nothing of
+%% it (a superclass in another package added it, or a reload did), so the error
+%% names the class that declares it and both ways out.
+-spec hibernate_after_not_supported(module(), module()) -> #beamtalk_error{}.
+hibernate_after_not_supported(Facade, Backing) ->
+    Class = Facade:class_name(),
+    Declaring = hibernate_after_declared_by(Class),
+    Origin =
+        case Declaring of
+            Class ->
+                [atom_to_binary(Class), " declares hibernateAfter"];
+            _ ->
+                [atom_to_binary(Class), " inherits hibernateAfter from ", atom_to_binary(Declaring)]
+        end,
+    Error = beamtalk_error:new(unsupported_operation, Class, hibernateAfter),
+    Hint = iolist_to_binary([
+        Origin,
+        ", but its backing module ",
+        atom_to_binary(Backing),
+        " has no start_link/2 to take the option. Export start_link(Config, Options) -> "
+        "gen_server:start_link(?MODULE, Config, Options), or turn hibernation off in ",
+        atom_to_binary(Class),
+        " with `class hibernateAfter -> Timeout => #infinity`."
+    ]),
+    Detailed = beamtalk_error:with_details(
+        beamtalk_error:with_hint(Error, Hint),
+        #{declared_by => Declaring, backing_module => Backing}
+    ),
+    %% Raised as itself by `spawn`, not wrapped as a failed start.
+    beamtalk_error:as_config_rejection(Detailed).
+
+-spec hibernate_after_declared_by(atom()) -> atom().
+hibernate_after_declared_by(Class) ->
+    case beamtalk_class_registry:whereis_class(Class) of
+        undefined -> Class;
+        ClassPid -> beamtalk_hierarchy_docs:find_defining_class_method(ClassPid, hibernateAfter)
+    end.
+
+%% `StartArgs` are the arguments of the backing module's `start_link`, `Config` first.
+-spec start_native(
+    module(), [term()], term(), none | {local | global, atom()}, beamtalk_actor:link_mode()
+) ->
+    {ok, pid()} | {error, term()}.
+start_native(_Backing, _StartArgs, Config, _Registration, _Link) when not is_map(Config) ->
     {error,
         beamtalk_error:with_hint(
             beamtalk_error:new(type_error, 'Actor', 'spawnWith:'),
             <<"spawnWith: expects a Dictionary argument">>
         )};
-safe_start_native(Backing, Config, Registration, Link) ->
+start_native(Backing, StartArgs, _Config, Registration, Link) ->
     case name_holder(Registration) of
-        undefined -> start_native_trapped(Backing, Config, Registration, Link);
+        undefined -> start_native_trapped(Backing, StartArgs, Registration, Link);
         Holder -> {error, {already_started, Holder}}
     end.
 
@@ -512,14 +593,14 @@ name_holder({global, Name}) ->
     end.
 
 -spec start_native_trapped(
-    module(), map(), none | {local | global, atom()}, beamtalk_actor:link_mode()
+    module(), [term()], none | {local | global, atom()}, beamtalk_actor:link_mode()
 ) ->
     {ok, pid()} | {error, term()}.
 
-start_native_trapped(Backing, Config, Registration, Link) ->
+start_native_trapped(Backing, StartArgs, Registration, Link) ->
     trapping_exits(fun() ->
         Result =
-            try Backing:start_link(Config) of
+            try erlang:apply(Backing, start_link, StartArgs) of
                 {ok, Pid} when is_pid(Pid) -> register_native_started(Registration, Pid);
                 {error, Reason} -> {error, start_failure(Backing, Reason)};
                 ignore -> {error, ignore};
@@ -537,7 +618,7 @@ start_native_trapped(Backing, Config, Registration, Link) ->
         Result
     end).
 
-%% BT-6768: the reason is printed and logged, and can hold `Config`.
+%% BT-6768: the reason is printed and logged, and can hold the start arguments.
 -spec start_failure(module(), term()) -> term().
 start_failure(Backing, Reason) ->
     beamtalk_actor_redaction:redact_start_failure(Backing, Reason).
@@ -556,7 +637,7 @@ no table (ADR 0150: no registry). After setting its monitor it hibernates into
 `native_stop_observer_wait/3`, so it holds no reference into this module's code
 (a code purge cannot kill it) and keeps a minimal heap for the actor's whole
 life. Nothing is done when the announcement bus is not running, as for a
-compiled actor. A non-pid argument (a backing `start_link/1` that answered
+compiled actor. A non-pid argument (a backing `start_link` that answered
 `{ok, NotAPid}`) is ignored: announcing never fails a start that succeeded.
 
 The class is the one the process scan reports for the pid

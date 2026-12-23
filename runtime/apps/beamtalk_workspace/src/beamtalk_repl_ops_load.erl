@@ -356,7 +356,7 @@ finish_native_write(_Module, ModuleBin, ErlPath, SourceFileBin, Source, CompileR
             case Errors of
                 [] ->
                     ?LOG_INFO(
-                        "save-native-source: wrote + reloaded native module ~s",
+                        "save-native-source: wrote + reloaded native module ~ts",
                         [ModuleBin],
                         #{domain => [beamtalk, runtime]}
                     ),

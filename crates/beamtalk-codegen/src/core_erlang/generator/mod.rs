@@ -35,7 +35,7 @@ use crate::core_erlang::primitive_bindings::PrimitiveBindingTable;
 use crate::core_erlang::sequencing;
 use crate::core_erlang::threaded_ir::VersionCounter;
 use crate::core_erlang::variable_context::VariableContext;
-use beamtalk_cerl_doc::{Document, INDENT, docvec, leaf, line, nest};
+use beamtalk_cerl_doc::{Document, INDENT, docvec, form, leaf, line, nest};
 use beamtalk_core::source_analysis::Diagnostic;
 use ecow::EcoString;
 
@@ -772,16 +772,28 @@ impl CoreErlangGenerator {
         generator
     }
 
+    /// The `gen_server` start options this module's class asks for with
+    /// `class hibernateAfter`, read by the runtime at each start (BT-6858).
+    fn hibernate_options_doc(&self) -> Document<'static> {
+        form::call(
+            "beamtalk_actor",
+            "hibernate_options",
+            [leaf::atom(self.module_name.to_string())],
+        )
+    }
+
     /// Generates the `start_link/1` function for supervised `gen_server` startup.
     ///
     /// This is the standard OTP entry point for starting a supervised `gen_server`.
-    /// It calls `gen_server:start_link/3` directly with the provided init args.
+    /// It calls `gen_server:start_link/3` directly with the provided init args and the
+    /// options the class asks for (`class hibernateAfter`, BT-6858).
     ///
     /// # Generated Code
     ///
     /// ```erlang
     /// 'start_link'/1 = fun (InitArgs) ->
-    ///     call 'gen_server':'start_link'('module_name', InitArgs, [])
+    ///     call 'gen_server':'start_link'('module_name', InitArgs,
+    ///         call 'beamtalk_actor':'hibernate_options'('module_name'))
     /// ```
     pub(in crate::core_erlang) fn generate_start_link_doc(&self) -> Document<'static> {
         docvec![
@@ -790,11 +802,15 @@ impl CoreErlangGenerator {
                 INDENT,
                 docvec![
                     line(),
-                    docvec![
-                        "call 'gen_server':'start_link'(",
-                        leaf::atom(self.module_name.to_string()),
-                        ", InitArgs, [])",
-                    ],
+                    form::call(
+                        "gen_server",
+                        "start_link",
+                        [
+                            leaf::atom(self.module_name.to_string()),
+                            leaf::var("InitArgs"),
+                            self.hibernate_options_doc(),
+                        ],
+                    ),
                 ]
             ),
             "\n\n",
@@ -811,7 +827,8 @@ impl CoreErlangGenerator {
     ///
     /// ```erlang
     /// 'start_link'/2 = fun (ServerName, InitArgs) ->
-    ///     call 'gen_server':'start_link'(ServerName, 'module_name', InitArgs, [])
+    ///     call 'gen_server':'start_link'(ServerName, 'module_name', InitArgs,
+    ///         call 'beamtalk_actor':'hibernate_options'('module_name'))
     /// ```
     pub(in crate::core_erlang) fn generate_start_link_named_doc(&self) -> Document<'static> {
         docvec![
@@ -820,11 +837,16 @@ impl CoreErlangGenerator {
                 INDENT,
                 docvec![
                     line(),
-                    docvec![
-                        "call 'gen_server':'start_link'(ServerName, ",
-                        leaf::atom(self.module_name.to_string()),
-                        ", InitArgs, [])",
-                    ],
+                    form::call(
+                        "gen_server",
+                        "start_link",
+                        [
+                            leaf::var("ServerName"),
+                            leaf::atom(self.module_name.to_string()),
+                            leaf::var("InitArgs"),
+                            self.hibernate_options_doc(),
+                        ],
+                    ),
                 ]
             ),
             "\n\n",

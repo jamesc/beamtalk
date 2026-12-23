@@ -100,6 +100,21 @@ fn escript_logs_warnings_and_errors_to_stderr_bt_6934() {
         .assert()
         .success();
     cli_common::assert_log_main_output(&run_escript(project.path(), &[]));
+
+    // BT-6954
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .args([
+            "build",
+            "--escript",
+            "--entry",
+            "LogMain goTraced",
+            "-o",
+            "out",
+        ])
+        .assert()
+        .success();
+    cli_common::assert_log_main_traced(&run_escript(project.path(), &[]));
 }
 
 /// A path dependency, the one it depends on in turn, and the `native/*.erl`
@@ -421,10 +436,8 @@ fn escript_build_warns_about_priv_data_files_bt_6911() {
         .assert()
         .success()
         .stderr(contains("warning: these packages have files in priv/"))
-        .stderr(contains("  certs:\n"))
-        .stderr(contains("cacerts.pem"))
-        .stderr(contains("  app:\n"))
-        .stderr(contains("own.txt"));
+        .stderr(contains("  certs:\n    priv/cacerts.pem\n"))
+        .stderr(contains("  app:\n    priv/own.txt\n"));
     assert_prints(&run_escript(&app, &[]), "3\n");
 }
 

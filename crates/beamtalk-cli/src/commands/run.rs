@@ -946,7 +946,7 @@ fn ensure_otp_app_in_workspace(
          case Result of \
              {{ok, []}} -> io:format(\"already~n\"), halt(0); \
              {{ok, _}} -> io:format(\"started~n\"), halt(0); \
-             _ -> io:format(\"error: ~p~n\", [Result]), halt(1) \
+             _ -> io:format(\"error: ~tp~n\", [Result]), halt(1) \
          end."
     );
 

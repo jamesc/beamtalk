@@ -2693,7 +2693,7 @@ refuse_if_supervised(ClassName, Module, ActorPids) ->
             Error0 = beamtalk_error:new(runtime_error, ClassName),
             Error1 = beamtalk_error:with_message(
                 Error0,
-                iolist_to_binary(
+                beamtalk_error:chars_to_binary(
                     io_lib:format(
                         "Cannot remove class '~ts'; supervisor ~ts holds a child of it (~ts)",
                         [ClassName, SupStr, child_label(Id)]
@@ -2727,7 +2727,7 @@ refuse_if_caller_is_instance(ClassName, ActorPids) ->
             Error0 = beamtalk_error:new(runtime_error, ClassName),
             Error1 = beamtalk_error:with_message(
                 Error0,
-                iolist_to_binary(
+                beamtalk_error:chars_to_binary(
                     io_lib:format(
                         "Cannot remove class '~ts' from one of its own instances", [ClassName]
                     )

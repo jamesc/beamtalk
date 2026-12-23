@@ -85,9 +85,11 @@ use beamtalk_core::compilation::load_diagnostics_table_for_root;
 use beamtalk_core::semantic_analysis::ProjectAnalysisContext;
 use beamtalk_core::semantic_analysis::alias_registry::{AliasInfo, AliasRegistry};
 use beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry;
+use beamtalk_etf::{map_get, term_to_string};
 use beamtalk_project::dependencies::parse_manifest_dependencies;
 use beamtalk_project::dependency_graph::discover_dependency_graph;
 use camino::{Utf8Path, Utf8PathBuf};
+use eetf::Map;
 
 use crate::registry::load_native_type_registry_from;
 
@@ -185,6 +187,26 @@ impl RequestScope {
             },
             own_file: source_path.and_then(|path| beamtalk_core::paths::canonicalize(path).ok()),
         }
+    }
+
+    /// This scope with the Erlang modules of the project the workspace runs, the
+    /// request's `project_root` (BT-6925): its own `native/`, its dependencies' and
+    /// its rebar3 packages. The workspace has them all on its code path, so an
+    /// `Erlang` send to one is no unknown module, wherever it is compiled: at the
+    /// prompt, which belongs to no file, or in a file of a dependency, whose own
+    /// project knows its dependencies only once it was built by itself.
+    pub(crate) fn in_workspace(mut self, request: &Map) -> Self {
+        if let Some(root) = map_get(request, "project_root").and_then(term_to_string) {
+            let modules = beamtalk_core::ffi_type_specs::collect_project_known_erlang_modules(
+                Utf8Path::new(&root),
+            );
+            let analysis = match &mut self.project {
+                Some(project) => &mut project.analysis_project,
+                None => &mut self.legacy_project,
+            };
+            analysis.known_erlang_modules.extend_modules(modules);
+        }
+        self
     }
 
     /// The `[diagnostics]` table: the project's own, else the port cwd's.

@@ -52,6 +52,7 @@
       "isSupervisor",
       "secretState",
       "secretSelectors",
+      "hibernateAfter",
       "supervisionSpec"
     ],
     "method_details": [
@@ -318,6 +319,12 @@
         "selector": "secretSelectors",
         "signature": "secretSelectors",
         "doc": "Messages whose arguments and replies are redacted in the formatted\nstatus, sys log and crash report.\n\nOverride with a literal list of selectors. The compiler reads the list\nat compile time. A send of a listed selector keeps its selector in\n`sys:get_status`'s logged events and in a crash report's last message,\nbut its arguments, and the reply to it, show as `\"[redacted]\"`. A\nsubclass's list adds to its superclass's. Defaults to `#()`.\n\nA plain message (`aServer pid send: msg`) has no selector. List\n`#handleInfo:` to redact every plain message the server receives: only a\nmessage that is a bare symbol, the leading symbol of a tuple, or the class\nname of a Value still shows.\n\n## Examples\n```beamtalk\nActor secretSelectors              // => #()\n// In a subclass:\n// class secretSelectors -> List(Symbol) => #(#create:boundTo:, #handleInfo:)\n```",
+        "class_side": true
+      },
+      {
+        "selector": "hibernateAfter",
+        "signature": "hibernateAfter",
+        "doc": "How long an actor of this class may be idle before it hibernates.\n\nOverride with a literal: a whole number of milliseconds (at most\n4294967295) or `#infinity`. The compiler reads it at compile time, and\nanything else is a compile error. Defaults to `#infinity`, which is never.\nA subclass inherits its superclass's value.\n\nA hibernating actor has had a full garbage collection, and its heap holds\nonly its live data. The next message wakes it, and it answers as before.\nUse it for a class with many actors that wait for a long time. Don't use\nit for a busy actor, or with a time shorter than the usual gap between\ntwo messages: each hibernation costs a full collection, and the first\nmessage after it has to grow the heap again.\n\nThe value is taken when an actor starts. A reload that changes it applies\nto the actors started after the reload. A `native:` class needs a\nbacking module that exports `start_link/2`.\n\n## Examples\n```beamtalk\nActor hibernateAfter               // => #infinity\n// In a subclass:\n// class hibernateAfter -> Timeout => 5000\n```",
         "class_side": true
       },
       {
@@ -5510,7 +5517,7 @@
       {
         "selector": "enableDebug:",
         "signature": "enableDebug: target",
-        "doc": "Enable debug logging for a subsystem, class, or actor instance.\n\nAccepts symbols (#actor, #compiler, ...), class references (Counter),\nor actor instances (myCounter).\n\n## Examples\n```beamtalk\nLogger enableDebug: #actor\nLogger enableDebug: Counter\nLogger enableDebug: myCounter\n```",
+        "doc": "Enable debug logging for a subsystem, class, or actor instance.\n\nThe target's events of every level go to the log (a workspace's log file or\na program's stderr), whatever `logLevel` is. `logLevel` does not change,\nand nothing else is logged at a lower level.\n\n- A symbol from `debugTargets`: `#user` is every `Logger` send in Beamtalk\n  code, `#runtime` the whole runtime, `#dispatch` and the like a part of it.\n- A class (`Counter`): the `Logger` sends in its methods. The target is the\n  class name, so a reload of the class keeps it.\n- An actor (`myCounter`): the `Logger` sends in its process. The target goes\n  away with the process, so a restarted actor is not one.\n\nA target stays on until `disableDebug:` or `disableAllDebug`, also when the\nprocess or session that enabled it is gone. `activeDebugTargets` and\n`loggerInfo` show what is on.\n\n## Examples\n```beamtalk\nLogger enableDebug: #actor\nLogger enableDebug: Counter\nLogger enableDebug: myCounter\n```",
         "class_side": true
       },
       {
@@ -5768,7 +5775,7 @@
   {
     "name": "NodeVersionSkew",
     "superclass": "Announcement",
-    "doc": "NodeVersionSkew — system event announced when a newly connected peer runs\na different wire-format or Beamtalk version (ADR 0126 §5.3, Amendment\n(BT-5193) D3).\n\nPublished on `SystemAnnouncer current` by the runtime's\n`beamtalk_node_monitor` once per connect, alongside `NodeShapeSkew`. A\npeer too old to report its versions is announced too, with `nil` remote\nfields. A peer too slow to answer is not: the timeout is only logged, as\nit is not evidence of skew. The connection is never\nrefused: a Beamtalk version mismatch is the normal state of a rolling\nupgrade (ADR 0125). The per-message wire-version check\n(`wire_version_unsupported`, ADR 0126 §5.2) stays the safety net.\n\n## Examples\n```beamtalk\nSystemAnnouncer current when: NodeVersionSkew do: [:e |\n  Transcript showCr: e node name asString ++ \" runs \"\n    ++ e remoteBeamtalkVersion printString\n]\n```",
+    "doc": "NodeVersionSkew — system event announced when a newly connected peer runs\na different wire-format or Beamtalk version (ADR 0126 §5.3, Amendment\n(BT-5193) D3).\n\nPublished on `SystemAnnouncer current` by the runtime's\n`beamtalk_node_monitor` once per connect, alongside `NodeShapeSkew`. A\npeer too old to report its versions is announced too, with `nil` remote\nfields. A peer too slow to answer, or at its process limit, is not: the\nfailure is only logged, as it is not evidence of skew. The connection is\nnever refused: a Beamtalk version mismatch is the normal state of a rolling\nupgrade (ADR 0125). The per-message wire-version check\n(`wire_version_unsupported`, ADR 0126 §5.2) stays the safety net.\n\n## Examples\n```beamtalk\nSystemAnnouncer current when: NodeVersionSkew do: [:e |\n  Transcript showCr: e node name asString ++ \" runs \"\n    ++ e remoteBeamtalkVersion printString\n]\n```",
     "methods": [],
     "is_sealed": true,
     "is_abstract": false
