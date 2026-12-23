@@ -132,7 +132,7 @@ pub use supervisor_kind_writeback::apply_supervisor_kind_writeback;
 pub use type_checker::{
     ClassCoverage, CoverageReport, DynamicEntry, DynamicReason, InferredType, MethodReturnKey,
     NarrowingEntry, TypeChecker, TypeMap, TypeProvenance, infer_method_return_types, infer_types,
-    infer_types_and_returns, is_generic_type_param,
+    infer_types_and_returns, is_generic_type_param, type_keyword_class,
 };
 
 pub use validators::check_testcase_assertion_comments;

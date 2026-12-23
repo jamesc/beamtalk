@@ -132,6 +132,34 @@ Object subclass: Drawer
     );
 }
 
+/// `Nil` names the class `UndefinedObject`; `Never` and `Dynamic` name no
+/// class, and `nil` is spelled like the literal.
+#[test]
+fn type_keywords() {
+    let source = "\
+Object subclass: Foo
+  a: x :: Integer | Nil -> Nil => nil
+  b: x :: Dynamic -> Never => x
+  c: x :: Integer | nil => x
+";
+    assert_eq!(
+        tokens(source),
+        [
+            "0:Object class*",
+            "0:Foo class!",
+            "1:x parameter!",
+            "1:Integer class*",
+            "1:Nil class*",
+            "1:Nil class*",
+            "2:x parameter!",
+            "2:x parameter",
+            "3:x parameter!",
+            "3:Integer class*",
+            "3:x parameter",
+        ]
+    );
+}
+
 /// No standard-library source is indexed here.
 #[test]
 fn a_standard_library_alias() {

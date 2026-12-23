@@ -20,7 +20,8 @@
 //! A name that resolves to nothing gets no token, so the editor keeps the
 //! colour its grammar gave it. The same goes for keywords, literals, selectors,
 //! `self`, package qualifiers and the type keywords that name no class
-//! (`Never`, `Dynamic`).
+//! (`Never`, `Dynamic`). `nil`, `true` and `false` written as types are spelled
+//! like the literals and keep their colour; `Nil` is marked as the class it names.
 //!
 //! # Delta and range requests
 //!
@@ -42,6 +43,7 @@ use beamtalk_core::ast_walker::{
 };
 use beamtalk_core::semantic_analysis::{
     BindingKind, ClassHierarchy, ProtocolRegistry, is_generic_type_param, resolve_variable_names,
+    type_keyword_class,
 };
 use beamtalk_core::source_analysis::Span;
 use ecow::EcoString;
@@ -110,6 +112,16 @@ impl Names<'_> {
         let found = self.look_up(name);
         self.resolved.borrow_mut().insert(name.clone(), found);
         found
+    }
+
+    /// [`Self::resolve`] for a name in type position, where a keyword such as
+    /// `Nil` names a class under another name.
+    fn resolve_type(&self, name: &EcoString) -> Option<(SemanticTokenKind, bool)> {
+        match type_keyword_class(name) {
+            Some(_) if name.starts_with(char::is_lowercase) => None,
+            Some(class) => self.resolve(&class.into()),
+            None => self.resolve(name),
+        }
     }
 
     fn look_up(&self, name: &str) -> Option<(SemanticTokenKind, bool)> {
@@ -371,8 +383,12 @@ impl Collector<'_> {
                     SemanticTokenKind::TypeParameter,
                     Flags::default(),
                 );
-            } else {
-                self.type_reference(name);
+            } else if let Some((kind, default_library)) = self.names.resolve_type(&name.name) {
+                let flags = Flags {
+                    declaration: false,
+                    default_library,
+                };
+                self.push(&name.name, name.span, kind, flags);
             }
         }
         for_each_type_child(annotation, &mut |child| {
