@@ -169,7 +169,7 @@ fn generate_erlang_stub(
     writeln!(out).unwrap();
 
     // Exports
-    writeln!(out, "-export([start_link/1]).").unwrap();
+    writeln!(out, "-export([start_link/1, start_link/2]).").unwrap();
     writeln!(
         out,
         "-export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2])."
@@ -185,7 +185,22 @@ fn generate_erlang_stub(
     )
     .unwrap();
     writeln!(out, "start_link(Config) ->").unwrap();
-    writeln!(out, "    gen_server:start_link(?MODULE, Config, []).").unwrap();
+    writeln!(out, "    start_link(Config, []).").unwrap();
+    writeln!(out).unwrap();
+    // The runtime calls start_link/2 for a class that declares or inherits
+    // `class hibernateAfter` (BT-6858), and refuses the start without it.
+    writeln!(
+        out,
+        "-doc \"Start with gen_server start options; used when {class_name} sets hibernateAfter.\"."
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "-spec start_link(map(), [gen_server:start_opt()]) -> {{ok, pid()}} | {{error, term()}}."
+    )
+    .unwrap();
+    writeln!(out, "start_link(Config, Options) ->").unwrap();
+    writeln!(out, "    gen_server:start_link(?MODULE, Config, Options).").unwrap();
     writeln!(out).unwrap();
 
     // init/1
@@ -379,7 +394,11 @@ Actor subclass: MyActor native: my_actor
         let output = generate_erlang_stub(&class, "my_actor", &delegates);
 
         assert!(output.contains("start_link(Config) ->"));
-        assert!(output.contains("gen_server:start_link(?MODULE, Config, [])."));
+        assert!(output.contains("    start_link(Config, [])."));
+        assert!(output.contains("-export([start_link/1, start_link/2])."));
+        assert!(output.contains(
+            "start_link(Config, Options) ->\n    gen_server:start_link(?MODULE, Config, Options)."
+        ));
         assert!(output.contains("init(_Config) ->"));
     }
 

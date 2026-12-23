@@ -294,7 +294,7 @@ The two sides of a native actor follow different rules:
 
 - **Class methods compile normally.** A class method with a Beamtalk body (like `connect:` above) runs on the class side as for any other class, so put Beamtalk logic there.
 
-Every start path reaches the backing module's `start_link/1`. That covers `spawn`, `spawnWith:`, `spawnAs:`, `spawnWith:as:`, and supervisor children declared with `supervisionSpec` (plain, `withArgs:`, `withName:`, or a `DynamicSupervisor` pool). The runtime looks the backing module up from the facade's class metadata. A named start registers the process just after `start_link/1` returns, because the backing `start_link/1` takes no name. A name that is already taken is refused before `start_link/1` runs. The backing `start_link/1` must link the new process to its caller, as `gen_server:start_link/3` does: that link is what a supervisor restarts on.
+Every start path reaches the backing module's `start_link/1`, or its `start_link/2` for a class that asks to [hibernate](#key-rules). That covers `spawn`, `spawnWith:`, `spawnAs:`, `spawnWith:as:`, and supervisor children declared with `supervisionSpec` (plain, `withArgs:`, `withName:`, or a `DynamicSupervisor` pool). The runtime looks the backing module up from the facade's class metadata. A named start registers the process just after `start_link/1` returns, because the backing `start_link/1` takes no name. A name that is already taken is refused before `start_link/1` runs. The backing `start_link/1` must link the new process to its caller, as `gen_server:start_link/3` does: that link is what a supervisor restarts on.
 
 The result is that callers interact with `DatabasePool` using standard Beamtalk message sends — they never see the Erlang gen_server behind it:
 
@@ -529,13 +529,18 @@ This reads `database_pool.bt` in the current directory, or `src/database_pool.bt
 
 -moduledoc "Backing gen_server for the DatabasePool native Actor.".
 
--export([start_link/1]).
+-export([start_link/1, start_link/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
 -doc "Start and link the DatabasePool gen_server.".
 -spec start_link(map()) -> {ok, pid()} | {error, term()}.
 start_link(Config) ->
-    gen_server:start_link(?MODULE, Config, []).
+    start_link(Config, []).
+
+-doc "Start with gen_server start options; used when DatabasePool sets hibernateAfter.".
+-spec start_link(map(), [gen_server:start_opt()]) -> {ok, pid()} | {error, term()}.
+start_link(Config, Options) ->
+    gen_server:start_link(?MODULE, Config, Options).
 
 -doc "Initialise the server state from Config.".
 -spec init(map()) -> {ok, map()}.
@@ -798,11 +803,14 @@ Edit `native/kv_store.erl`:
 -module(kv_store).
 -behaviour(gen_server).
 
--export([start_link/1]).
+-export([start_link/1, start_link/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
 start_link(Config) ->
-    gen_server:start_link(?MODULE, Config, []).
+    start_link(Config, []).
+
+start_link(Config, Options) ->
+    gen_server:start_link(?MODULE, Config, Options).
 
 init(Config) ->
     Name = maps:get(name, Config, undefined),
