@@ -541,7 +541,8 @@ defmodule BtAttachWeb.StubWorkspaceClient do
       end)
       |> Enum.reverse()
 
-    {:ok, derived ++ get(:extra_changes), get(:changes_truncated) == true}
+    rows = BtAttach.Workspace.mark_buried(derived ++ get(:extra_changes))
+    {:ok, rows, get(:changes_truncated) == true}
   end
 
   @doc "Test helper: make `change_history/0` report the workspace cut the list (BT-5791)."
@@ -629,16 +630,19 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     {:ok, path}
   end
 
-  # Records the call and drops the seeded change it names.
+  # Records the call and drops the newest seeded change it names.
   def revert(class, selector, side) do
     record({:revert, class, selector, side})
 
     update(:extra_changes, fn rows ->
-      Enum.reject(
-        rows,
-        &(&1.class == class and Map.get(&1, :side) == side and
-            BtAttach.Workspace.revert_selector(&1) == selector)
-      )
+      {before, rest} =
+        Enum.split_while(
+          rows,
+          &(&1.class != class or Map.get(&1, :side) != side or
+              BtAttach.Workspace.revert_selector(&1) != selector)
+        )
+
+      before ++ Enum.drop(rest, 1)
     end)
 
     {:ok, class}
