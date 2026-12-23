@@ -829,6 +829,7 @@ impl CoreErlangGenerator {
             // metadata at runtime, so inherited fields stay accepted).
             "    let CheckedArgs = ",
             super::errors::check_init_args_call_doc(
+                "check_init_args",
                 leaf::atom(class_name.clone()),
                 "new:",
                 leaf::var("DefaultState".to_string()),

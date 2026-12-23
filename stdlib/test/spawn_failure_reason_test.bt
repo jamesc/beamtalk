@@ -6,6 +6,8 @@
 // exception object if a Beamtalk error was raised, otherwise the Erlang term.
 //
 // Fixtures: stdlib/test/fixtures/bt6835*.bt
+//           stdlib/test/fixtures/bt6936*.bt
+//           stdlib/test/fixtures/uninitialized_state_actor.bt
 //           stdlib/test/fixtures/secret_api_token.bt
 //           stdlib/test/fixtures/bt4577native_counter.bt
 //           stdlib/test/fixtures/bt3994failing_init_sup.bt
@@ -75,6 +77,15 @@ TestCase subclass: SpawnFailureReasonTest
       includesSubstring: "Bt6835CustomErrorStart>>open"
     )
 
+  // BT-6936: also when `initialize` raises in its own body, not in a method it calls.
+  testReasonHasTheStackTraceOfARaiseInInitialize =>
+    e := self raisedBy: [Bt6835PlainErrorStart spawn]
+    self assert: (e reason stackTrace first printString
+      includesSubstring: "(bt6835plain_error_start.bt)"
+    )
+    // The hint shows frames, not the trace as the VM keeps it.
+    self assert: (e hint includesSubstring: "bt6835plain_error_start,dispatch,")
+
   testReasonOfAnErrorFromACallToErlangIsTheException =>
     // The call out to Erlang already made an exception of the `badarg`.
     e := self raisedBy: [Bt6835BadargStart spawn]
@@ -89,6 +100,55 @@ TestCase subclass: SpawnFailureReasonTest
   testReasonIsNotInDetails =>
     e := self raisedBy: [Bt6835CustomErrorStart spawn]
     self assert: e details equals: #{}
+
+  // === An unknown field ===
+  // BT-6936: the caller's mistake is raised as itself, one in the class's own code is a
+  // failed start.
+  testUnknownFieldGivenByTheCallerIsRaisedAsItself =>
+    options := Dictionary new at: #bogus put: 1
+    #(
+      [Bt6835PlainErrorStart spawnWith: options],
+      [Bt6835PlainErrorStart spawnMonitoredWith: options],
+      [Bt6835PlainErrorStart spawnMeWith: options]
+    )
+      do: [:spawn |
+        e := self raisedBy: spawn
+        self assert: e kind equals: #unknown_field
+        self assert: e errorClass equals: #Bt6835PlainErrorStart
+        self assert: (e details at: #key) equals: #bogus
+        self deny: (e details includesKey: #config_rejection)
+      ]
+    named := (Bt6835PlainErrorStart spawnWith: options as: #bt6936_name) error
+    self assert: named kind equals: #unknown_field
+    self assert: (named details at: #key) equals: #bogus
+
+  testUnknownFieldInInitializeIsAFailedStart =>
+    self
+      assertUnknownField: #ValuePoint
+      causes: (self raisedBy: [Bt6936UnknownFieldStart spawn])
+    self
+      assertUnknownField: #ValuePoint
+      causes: (self raisedBy: [Bt6936UnknownFieldStart spawnMonitored])
+    self
+      assertUnknownField: #ValuePoint
+      causes: (Bt6936UnknownFieldStart spawnAs: #bt6936_name) error
+    // `Counter` rejects the key as its caller's mistake, and that caller is `initialize`.
+    self
+      assertUnknownField: #Counter
+      causes: (self raisedBy: [Bt6936UnknownFieldStart spawnWith: #{#how => #actor}])
+
+  testUnknownFieldInAFieldDefaultIsAFailedStart =>
+    self assertUnknownField: #ValuePoint causes: (self raisedBy: [Bt6936UnknownFieldDefault spawn])
+
+  // === A field that initialize left unset ===
+  testReasonOfAnUninitializedFieldIsAStructuredError =>
+    @expect all
+    e := self raisedBy: [UninitializedStateActor spawn]
+    self assert: e class equals: InstantiationError
+    self assertUninitialized: e
+    named := (UninitializedStateActor spawnAs: #bt6936_name) error
+    self assertUninitialized: named
+    self assert: (named hint includesSubstring: "spawn failed: UninitializedStateError in")
 
   // === Text ===
   testTextDoesNotRepeatTheOriginalErrorOfANestedSpawn =>
@@ -156,6 +216,16 @@ TestCase subclass: SpawnFailureReasonTest
     self assertCustom: (spawn value: Bt6835CustomErrorStart) error
     self assertPlain: (spawn value: Bt6835PlainErrorStart) error
     self assertErlang: (spawn value: Bt6835ErlangErrorStart) error
+
+  assertUnknownField: className causes: e =>
+    self assert: e class equals: InstantiationError
+    self assert: e reason kind equals: #unknown_field
+    self assert: e reason errorClass equals: className
+
+  assertUninitialized: e =>
+    self assert: e reason kind equals: #uninitialized_state_error
+    self assert: e reason errorClass equals: #UninitializedStateActor
+    self assert: (e hint includesSubstring: "field 'connection' (:: String) was not initialized")
 
   assertCustom: e =>
     self assert: e class equals: InstantiationError

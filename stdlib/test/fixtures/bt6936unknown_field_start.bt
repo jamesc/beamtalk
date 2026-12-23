@@ -1,0 +1,12 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Fixture for spawn_failure_reason_test.bt (BT-6936): an `initialize` that itself gives
+// an unknown key to another class. `how` picks the kind of class.
+
+Bt6835FailingStart subclass: Bt6936UnknownFieldStart
+  state: how = #value
+
+  initialize =>
+    options := Dictionary new at: #bogus put: 1
+    self.how =:= #actor ifTrue: [Counter spawnWith: options] ifFalse: [ValuePoint new: options]
