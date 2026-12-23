@@ -161,7 +161,7 @@ make_interval(From, To, Step) ->
 
 %% A Set takes the generic branch: no clause of its own.
 make_set(Elements) ->
-    #{'$beamtalk_class' => 'Set', elements => Elements}.
+    beamtalk_set:from_list(Elements).
 
 to_list_stepped_interval_test() ->
     ?assertEqual([1, 4, 7, 10], beamtalk_collection:to_list(make_interval(1, 11, 3))),

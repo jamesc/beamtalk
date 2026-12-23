@@ -144,6 +144,7 @@ const RESOURCE_FREE_FFI: &[(&str, &str)] = &[
     ("beamtalk_process_ops", "makeRef"),
     ("beamtalk_queue", "new"),
     ("beamtalk_random", "new"),
+    ("beamtalk_set", "new"),
     // Pure OTP functions.
     ("erlang", "make_ref"),
     ("erlang", "phash2"),

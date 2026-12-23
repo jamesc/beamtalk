@@ -1,0 +1,73 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// FlushResult — What one `Workspace flush` wrote, left out and could not write
+/// (ADR 0082).
+///
+/// Answered by `Workspace flush` and the other flush messages. A flush was
+/// clean when `conflicts` is empty.
+///
+/// ## Examples
+/// ```beamtalk
+/// (FlushResult new: #{#files => #("src/counter.bt")}) files   // => #("src/counter.bt")
+/// FlushResult new conflicts isEmpty   // => true
+/// ```
+sealed typed Value subclass: FlushResult
+  field: flushed :: Integer = 0
+  field: files :: List(String) = #()
+  field: newClasses :: Integer = 0
+  field: removedClasses :: Integer = 0
+  field: skipped :: List(Dictionary) = #()
+  field: conflicts :: List(Dictionary) = #()
+
+  /// The number of changes written to disk.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// FlushResult new flushed   // => 0
+  /// ```
+  flushed -> Integer => self.flushed
+
+  /// The paths of the files written or removed.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// FlushResult new files   // => #()
+  /// ```
+  files -> List(String) => self.files
+
+  /// How many of the `flushed` changes are new classes.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// FlushResult new newClasses   // => 0
+  /// ```
+  newClasses -> Integer => self.newClasses
+
+  /// How many of the `flushed` changes are removed classes.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// FlushResult new removedClasses   // => 0
+  /// ```
+  removedClasses -> Integer => self.removedClasses
+
+  /// The changes this flush left out, which are still only in memory. Each is a
+  /// Dictionary with `#seq`, `#class` and `#reason`, a String such as
+  /// `"destructive"`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// FlushResult new skipped   // => #()
+  /// ```
+  skipped -> List(Dictionary) => self.skipped
+
+  /// The conflicts, one Dictionary for each file, with `#file`, `#seqs` (the
+  /// changes that stay pending), `#reason`, a String such as `"external_edit"`,
+  /// and `#detail`, what to do about it.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// FlushResult new conflicts   // => #()
+  /// ```
+  conflicts -> List(Dictionary) => self.conflicts

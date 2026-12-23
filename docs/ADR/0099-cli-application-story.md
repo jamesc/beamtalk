@@ -438,6 +438,13 @@ While the service starts there is no session to end, though, so a
 `Program exit: N` that escapes the start stops the node, and the CLI exits `N`.
 The policy of the running service is unchanged.
 
+### Amendment to the `Console` surface (BT-6935): terminal detection
+
+`Console isInteractive` was deferred above until there was a robust check. OTP 28
+has one (`io:getopts/1`, `prim_tty:isatty/1`, `io:columns/1`), so `Console`
+answers for each stream: `isTerminal`, `isErrorTerminal`, `isInputTerminal` and
+`columns`. In a shared workspace they answer `false` and `nil`.
+
 ### Amendment to ADR 0061
 
 ADR 0061 fixed the entry point at two positional tokens (`ClassName` + a unary
