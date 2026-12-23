@@ -13,33 +13,43 @@ the metadata the compiler server types later code with.
 A module's `on_load` updates the live class before the module is current: a call
 to `Module:'__beamtalk_meta'/0` then reaches the version being replaced, or
 nothing if there is none. Loads that do not go through the workspace loader or
-`beamtalk_module_activation` (a release upgrade, `code:load_file/1`) register once
-only, so nothing repairs a wrong read afterwards.
+`beamtalk_module_activation` (a release upgrade, `code:load_file/1`) registered once
+only, so nothing repaired a wrong read afterwards. Now every load registers once.
 
 Version 1 of each class uses no protocol; version 2 uses `Comparable` and adds the
 method `added`.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk_module_abi.hrl").
 
 -define(PROTOCOL, 'Comparable').
 
 live_class_metadata_test_() ->
-    {setup, fun start/0, fun stop/1, [
-        {Name, fun() -> with_class(Fun) end}
-     || {Name, Fun} <- [
-            {"code:load_binary/3", fun load_binary/1},
-            {"code:load_file/1", fun load_file/1},
-            {"a release upgrade", fun release_upgrade/1},
-            {"activation of an unloaded module", fun activate_unloaded/1},
-            {"activation of another package's class", fun activate_other_package/1},
-            {":reload", fun reload/1},
-            {":sync", fun sync/1},
-            {"an inline redefinition", fun redefine_inline/1},
-            {"compile:source:", fun compile_source/1},
-            {">>", fun patch/1}
-        ]
-    ]}.
+    {setup, fun start/0, fun stop/1,
+        [
+            {Name, fun() -> with_class(Fun) end}
+         || {Name, Fun} <- [
+                {"code:load_binary/3", fun load_binary/1},
+                {"code:load_file/1", fun load_file/1},
+                {"a release upgrade", fun release_upgrade/1},
+                {"activation of an unloaded module", fun activate_unloaded/1},
+                {"activation of another package's class", fun activate_other_package/1},
+                {"a subscriber of ClassLoaded", fun announce_the_new_code/1}
+            ]
+        ] ++
+            [
+                {Name, fun() -> with_class(fun(Fixture) -> registers_twice(Fun, Fixture) end) end}
+             || {Name, Fun} <- [
+                    {":load", fun load/1},
+                    {":load of a protocol", fun load_protocol/1},
+                    {":reload", fun reload/1},
+                    {":sync", fun sync/1},
+                    {"an inline redefinition", fun redefine_inline/1},
+                    {"compile:source:", fun compile_source/1},
+                    {">>", fun patch/1}
+                ]
+            ]}.
 
 fixture_opts() ->
     #{
@@ -121,6 +131,125 @@ activate_other_package(#{dir := Dir, class := Class} = Fixture) ->
 %%====================================================================
 %% Workspace edits
 %%====================================================================
+
+%% Each of these is a first load and one more load of the class, and a load
+%% registers it once (BT-6923).
+registers_twice(Edits, #{class := Class} = Fixture) ->
+    {_, Count} = beamtalk_test_registrations:count(
+        binary_to_atom(Class), fun() -> Edits(Fixture) end
+    ),
+    ?assertEqual(2, Count).
+
+load(#{path := Path} = Fixture) ->
+    load_source(Path, source(Fixture, v1)),
+    assert_v1(Fixture),
+    load_source(Path, source(Fixture, v2)),
+    assert_v2(Fixture).
+
+load_protocol(#{class := Name, path := Path}) ->
+    Protocol = fun(Selector) ->
+        <<"Protocol define: ", Name/binary, "\n  ", Selector/binary, " -> String\n">>
+    end,
+    Required = fun() ->
+        #{required_methods := Methods} =
+            beamtalk_protocol_registry:protocol_info(binary_to_atom(Name)),
+        [Selector || #{selector := Selector} <- Methods]
+    end,
+    load_source(Path, Protocol(<<"first">>)),
+    ?assertEqual([first], Required()),
+    load_source(Path, Protocol(<<"second">>)),
+    ?assertEqual([second], Required()).
+
+load_source(Path, Source) ->
+    ok = file:write_file(Path, Source),
+    ?assertMatch(
+        {ok, _, _},
+        beamtalk_repl_loader:handle_load(
+            Path, beamtalk_repl_state:new(), beamtalk_repl_compiler:build_class_indexes()
+        )
+    ).
+
+%% The registration in the `on_load` announces the class while the old version is
+%% still current. This module's `on_load` waits until a subscriber has called it, so
+%% the subscriber finds the old version then and has its answers cached, and needs the
+%% flush and the announcement that follow the load.
+announce_the_new_code(#{class := ClassBin}) ->
+    Class = binary_to_atom(ClassBin),
+    Mod = binary_to_atom(<<"bt@live_meta@", (string:lowercase(ClassBin))/binary>>),
+    Protocol = binary_to_atom(<<ClassBin/binary, "Protocol">>),
+    ok = beamtalk_protocol_registry:register_protocol(#{
+        name => Protocol, required_methods => [#{selector => gone, arity => 0}], type_params => []
+    }),
+    %% Conformance and the owner of a method are cached.
+    Answers = fun() ->
+        {
+            Mod:version(),
+            beamtalk_protocol_registry:conforms_to(Class, Protocol),
+            beamtalk_dispatch:method_owner(Class, gone)
+        }
+    end,
+    ok = install_announced(Mod, Class, 1),
+    Test = self(),
+    {ok, Sub} = beamtalk_announcements:subscribe(
+        'ClassLoaded',
+        Test,
+        fun(#{className := Loaded}) ->
+            case Loaded of
+                Class ->
+                    Test ! {called, Answers()},
+                    [Loader ! called || Loader <- [whereis(Mod)], is_pid(Loader)];
+                _ ->
+                    ok
+            end
+        end,
+        false
+    ),
+    try
+        ok = install_announced(Mod, Class, 2),
+        ?assertEqual({1, true, {ok, Class, Mod}}, receive_answers()),
+        ?assertEqual({2, false, none}, receive_answers()),
+        ?assertEqual({2, false, none}, Answers())
+    after
+        ok = beamtalk_protocol_registry:unregister_protocol(Protocol),
+        ok = beamtalk_announcements:unsubscribe(Sub),
+        {ok, _} = beamtalk_runtime_api:remove_class_from_system(Class),
+        beamtalk_test_module:unload(Mod)
+    end.
+
+receive_answers() ->
+    receive
+        {called, Answers} -> Answers
+    after 2000 -> none
+    end.
+
+install_announced(Mod, Class, Version) ->
+    {Mod, Binary} = beamtalk_test_module:compile(
+        io_lib:format(
+            "-module(~p).\n"
+            "-on_load(register_class/0).\n"
+            "-export([register_class/0, version/0, has_method/1, dispatch/4]).\n"
+            "version() -> ~p.\n"
+            "has_method(Selector) -> version() =:= 1 andalso Selector =:= gone.\n"
+            "dispatch(_, _, _, _) -> ok.\n"
+            "register_class() ->\n"
+            "    true = register(~p, self()),\n"
+            "    {ok, _} = beamtalk_class_builder:register(#{\n"
+            "        className => ~p, superclassRef => 'Object', moduleName => ~p,\n"
+            "        meta => #{class => ~p, superclass => 'Object', kind => object,\n"
+            "                  module_abi => ~p}}),\n"
+            "    version() =:= 1 orelse receive called -> ok end,\n"
+            "    ok.\n",
+            [Mod, Version, Mod, Class, Mod, Class, ?BT_MODULE_ABI]
+        )
+    ),
+    Step = #{
+        module => Mod,
+        classes => [#{name => atom_to_binary(Class), superclass => "Object"}],
+        binary => Binary,
+        sources => []
+    },
+    {ok, []} = beamtalk_repl_loader_support:install_step(Step, #{}),
+    ok.
 
 reload(#{path := Path} = Fixture) ->
     ok = file:write_file(Path, source(Fixture, v1)),

@@ -6,7 +6,7 @@
 %%% **DDD Context:** Workspace Context
 
 -moduledoc """
-Module activation for the loader: loading a compiled class module into the class registry and driving the hot-reload cascade (`register_class_module/1`, `trigger_hot_reload/2`, descendant reload, suspended-actor findings). Moved verbatim out of `beamtalk_repl_loader` (BT-4907).
+Module activation for the loader: what follows the load of a compiled class module, and the hot-reload cascade (`trigger_hot_reload/2`, descendant reload, suspended-actor findings). Moved verbatim out of `beamtalk_repl_loader` (BT-4907).
 """.
 
 -include_lib("kernel/include/logger.hrl").
@@ -17,7 +17,6 @@ Module activation for the loader: loading a compiled class module into the class
     activate_module/2,
     activate_module/3,
     activate_module/4,
-    register_class_module/1,
     report_late_suspended/3
 ]).
 
@@ -31,28 +30,26 @@ Module activation for the loader: loading a compiled class module into the class
 -endif.
 
 -doc """
-Activate a loaded module: register classes, trigger hot reload,
-and update workspace metadata.
+Activate a module this caller has just loaded: flush what was cached from the code it
+replaces, announce its classes, trigger hot reload, and update workspace metadata.
 """.
--spec activate_module(atom(), [map()]) -> ok | {error, #beamtalk_error{}}.
+-spec activate_module(atom(), [map()]) -> ok.
 activate_module(ModuleName, Classes) ->
     activate_module(ModuleName, Classes, undefined).
 
 -doc """
 Activate a loaded module with an optional source path for workspace metadata.
 
-BT-5015: returns `{error, #beamtalk_error{kind = registration_error}}` when
-`register_class/0` fails, before hot reload, workspace bookkeeping and rechecks.
-The module is already loaded by then and is deliberately **not** purged here: on
-a reload the previous code is already replaced, so deleting the module would
-take down a live class. Callers report the error and skip their own
-bookkeeping (source tracking, ChangeLog); `beamtalk_repl_eval` purges a freshly
-defined protocol module itself.
+It does not register the classes: the load did, in the module's `on_load`
+(`register_class/0`), and a load whose registration failed is a failed load
+(BT-5015, BT-6923). So every caller, the crash recovery of
+`beamtalk_workspace_install_journal` included, must have seen `ModuleName` load.
+
 Passing SourcePath ensures the source file is recorded in workspace_meta so that
 new VS Code sessions (which have an empty session tracker) can still navigate to source.
 
 ADR 0105 Phase 2: `spawn_shape_recheck/1` fires last, after
-`register_class_module/1` has installed the new `register_class/0` (which is what
+the load has registered the classes (which is what
 refreshes the compiler port's ambient class-hierarchy cache — see
 `beamtalk_recheck:trigger_shape/2`'s moduledoc) — so a shape-change re-check
 always sees the *new* shape when it recompiles a candidate dependent. Runs
@@ -105,7 +102,7 @@ leaf-change detection `activate_module/4` (below) accepts — see that
 function's doc for why the detection has to happen in the *caller*, before
 `code:load_binary/3`, not here.
 """.
--spec activate_module(atom(), [map()], string() | undefined) -> ok | {error, #beamtalk_error{}}.
+-spec activate_module(atom(), [map()], string() | undefined) -> ok.
 activate_module(ModuleName, Classes, SourcePath) ->
     activate_module(ModuleName, Classes, SourcePath, []).
 
@@ -118,10 +115,8 @@ against `Classes` *before* its own `code:load_binary/3` call (not passed as
 carries `'on_load' = [{register_class, 0}]` (`actor_codegen.rs`),
 and `code:load_binary/3` runs a module's `on_load` function **synchronously,
 before returning** — so by the time *any* `activate_module/*` arity could
-inspect the hierarchy, the calling `register_class/0` (registering the new
-subclass link) has already run, even though `activate_module/3`'s own
-`register_class_module/1` call (a redundant, harmless second invocation of the
-same idempotent `register_class/0`) has not. This is exactly why
+inspect the hierarchy, `register_class/0` has already registered the new
+subclass link. This is exactly why
 `prime_shape_capture/1` (ADR 0105 Phase 2's shape-generation seed) already
 has to run before `code:load_binary/3` too — same ordering hazard, same
 fix shape. Only call sites that can introduce a genuinely new class
@@ -133,61 +128,37 @@ declared superclass) pass `[]` via the `activate_module/2,3` arities
 instead, which is correct, not a gap: neither path can ever produce a
 transition this mechanism needs to catch.
 """.
--spec activate_module(atom(), [map()], string() | undefined, [binary()]) ->
-    ok | {error, #beamtalk_error{}}.
+-spec activate_module(atom(), [map()], string() | undefined, [binary()]) -> ok.
 activate_module(ModuleName, Classes, SourcePath, NewlyNonLeafSuperclasses) ->
-    case register_class_module(ModuleName) of
-        ok ->
-            trigger_hot_reload(ModuleName, Classes),
-            beamtalk_workspace_meta:register_module(ModuleName, SourcePath),
-            beamtalk_workspace_meta:update_activity(),
-            beamtalk_repl_loader_recheck:spawn_shape_recheck(Classes),
-            beamtalk_repl_loader_recheck:spawn_leaf_change_recheck(NewlyNonLeafSuperclasses);
-        {error, _} = Error ->
-            %% BT-5015: no hot reload, module registration or recheck for a
-            %% class that did not register.
-            Error
-    end.
+    code_is_current(ModuleName, Classes),
+    trigger_hot_reload(ModuleName, Classes),
+    beamtalk_workspace_meta:register_module(ModuleName, SourcePath),
+    beamtalk_workspace_meta:update_activity(),
+    beamtalk_repl_loader_recheck:spawn_shape_recheck(Classes),
+    beamtalk_repl_loader_recheck:spawn_leaf_change_recheck(NewlyNonLeafSuperclasses).
 
--doc """
-Register a loaded module's classes by calling its `register_class/0`.
-
-BT-5015: a module that exports no `register_class/0` registers nothing (`ok`).
-Any other failure — a raise, or an `{error, _}` return — is logged at ERROR and
-returned as a structured `registration_error`, so the load fails instead of
-reporting a class that never registered (bad superclass, name collision,
-registry error) as loaded. Nothing is tolerated: `code:load_binary/3` already ran
-this same function as the module's `on_load`, so a failure here is a real one.
-""".
--spec register_class_module(atom()) -> ok | {error, #beamtalk_error{}}.
-register_class_module(ModuleName) ->
-    case erlang:function_exported(ModuleName, register_class, 0) of
-        true ->
-            try ModuleName:register_class() of
-                {error, RegReason} ->
-                    registration_failed(ModuleName, RegReason, undefined);
-                _Ok ->
-                    ok
-            catch
-                Class:Reason:Stacktrace ->
-                    registration_failed(ModuleName, Reason, {Class, Stacktrace})
-            end;
-        false ->
-            ok
-    end.
-
--spec registration_failed(atom(), term(), undefined | {atom(), list()}) ->
-    {error, #beamtalk_error{}}.
-registration_failed(ModuleName, Reason, Raised) ->
-    ?LOG_ERROR(
-        "register_class/0 failed for ~p: ~p",
-        [ModuleName, Reason],
-        #{domain => [beamtalk, runtime], module => ModuleName, raised => Raised}
-    ),
-    {error,
-        beamtalk_repl_errors:ensure_structured_error(
-            {registration_error, {ModuleName, Reason}}
-        )}.
+%% The registration in the module's `on_load` flushed the caches and announced
+%% `ClassLoaded` while the version it replaces was still current, so an answer cached since
+%% then, or a subscriber that called the class, may have reached that one. Both are done
+%% again now that the new version is current, the flush first, so that a subscriber finds
+%% the new answers (BT-6923). A protocol's class is not the module's
+%% (`beamtalk_protocol_object` answers for it).
+-spec code_is_current(atom(), [map()]) -> ok.
+code_is_current(ModuleName, Classes) ->
+    Names = [
+        ClassName
+     || ClassMap <- Classes,
+        ClassName <- [resolve_class_name(ClassMap)],
+        beamtalk_class_metadata:lookup_module(ClassName) =:= {ok, ModuleName}
+    ],
+    ok = beamtalk_class_metadata:code_replaced(Names),
+    _ = beamtalk_protocol_registry:invalidate_conforms_cache(),
+    lists:foreach(
+        fun(ClassName) ->
+            beamtalk_class_publish:announce_class_lifecycle('ClassLoaded', ClassName)
+        end,
+        Names
+    ).
 
 -doc """
 Trigger hot reload for existing actors after module reload.

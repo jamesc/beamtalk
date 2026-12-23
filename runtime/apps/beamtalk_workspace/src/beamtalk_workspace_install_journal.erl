@@ -110,7 +110,6 @@ step that carries its own post-load work (`sources`, `track`, `log`).
     discarded
     | rolled_forward
     | superseded
-    | {activation_failed, term()}
     | {failed, term()}.
 
 %%% Public API
@@ -206,12 +205,10 @@ sources, write its ChangeLog entry, and mark each point as it is reached.
 `Load` is given the journal id so a load that learns something recovery needs
 (`note/3`) before the module is live can record it.
 
-Answers `{ok, Warnings}`, `{load_error, Reason}` (nothing took effect) or
-`{activation_failed, {error, Reason}}` (the module is live but its activation
-failed: no store and no ChangeLog entry, as `rule/2` does for a recovered one).
+Answers `{ok, Warnings}` or `{load_error, Reason}` (nothing took effect).
 """.
 -spec install(step(), fun((id()) -> {ok, [binary()]} | {error, term()})) ->
-    {ok, [binary()]} | {load_error, term()} | {activation_failed, {error, term()}}.
+    {ok, [binary()]} | {load_error, term()}.
 install(Step0, Load) ->
     Journal = open(Step0),
     try
@@ -220,17 +217,13 @@ install(Step0, Load) ->
                 Step = maps:put(newly_non_leaf, NewlyNonLeaf, Step0),
                 ?MODULE:mark(Journal, loaded),
                 ?MODULE:mark(Journal, activating),
-                case activate(Step) of
-                    ok ->
-                        ?MODULE:mark(Journal, activated),
-                        ok = store_sources(Step),
-                        ?MODULE:mark(Journal, stored),
-                        Warnings = log_change(Step),
-                        ?MODULE:mark(Journal, logged),
-                        {ok, Warnings};
-                    {error, _} = ActivateError ->
-                        {activation_failed, ActivateError}
-                end;
+                ok = activate(Step),
+                ?MODULE:mark(Journal, activated),
+                ok = store_sources(Step),
+                ?MODULE:mark(Journal, stored),
+                Warnings = log_change(Step),
+                ?MODULE:mark(Journal, logged),
+                {ok, Warnings};
             {error, Reason} ->
                 {load_error, Reason}
         end
@@ -335,8 +328,7 @@ guarded_rule(Marker, #{module := Module, md5 := Md5} = Step) ->
 %%                      otherwise nothing took effect: roll the signature
 %%                      generation back and drop the entry
 %%   loaded|activating  the class is live: run `activate_module/2` once, then
-%%                      store and log; an activation error is a failed
-%%                      activation (BT-5015): no store, no ChangeLog, roll back
+%%                      store and log
 %%   activated          store, then log
 %%   stored             log
 %%   logged             nothing (autoflush and recheck are best effort and are
@@ -347,20 +339,9 @@ rule(journaled, #{module := Module, md5 := Md5} = Step) ->
         Md5 -> rule(loaded, Step);
         _ -> discard(Step)
     end;
-rule(Marker, #{module := Module} = Step) when
-    Marker =:= loaded; Marker =:= activating
-->
-    case activate(Step) of
-        ok ->
-            rule(activated, Step);
-        {error, Reason} ->
-            rollback_signature(Step),
-            ?LOG_ERROR(
-                "Install recovery: activation failed after the load",
-                #{module => Module, reason => Reason, domain => [beamtalk, runtime]}
-            ),
-            {activation_failed, Reason}
-    end;
+rule(Marker, Step) when Marker =:= loaded; Marker =:= activating ->
+    ok = activate(Step),
+    rule(activated, Step);
 rule(activated, Step) ->
     ok = store_sources(Step),
     rule(stored, Step);
@@ -377,7 +358,7 @@ rule(logged, _Step) ->
 
 %% `activate_module/4` as the install path called it: the one place that knows
 %% the arguments, so the forward path and recovery cannot differ.
--spec activate(step()) -> ok | {error, #beamtalk_error{}}.
+-spec activate(step()) -> ok.
 activate(#{module := Module, classes := Classes} = Step) ->
     beamtalk_repl_loader_activate:activate_module(
         Module,
