@@ -204,6 +204,21 @@ impl RequestScope {
         }
     }
 
+    /// The package that declares the file at `path`, when it is not the
+    /// request's own. `None` for a request with no project too: nothing says
+    /// which package is its own then, and a protocol without a package answers
+    /// any `uses:` qualifier.
+    pub(crate) fn foreign_package(&self, path: &str) -> Option<String> {
+        let own = self
+            .project
+            .as_ref()?
+            .analysis_project
+            .package_name
+            .as_ref();
+        let package = beamtalk_project::package::read_package_name(&find_project_root(path)?)?;
+        (Some(&package) != own).then_some(package)
+    }
+
     /// The request's session aliases merged with every project alias
     /// ([`merge_aliases`]: session wins, then project-first). For a request
     /// whose source is only *part* of its file (a `compile_method` patch
