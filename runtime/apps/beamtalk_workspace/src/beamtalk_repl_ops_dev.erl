@@ -1314,8 +1314,9 @@ shows its generated signature instead of a blank tooltip.
 method_ws_entry(ClassName, ClassSide, Selector) ->
     Info = beamtalk_xref:method_info(ClassName, ClassSide, Selector),
     {Line, SourceStatus, _Provenance} = beamtalk_repl_ops_browse:info_fields(Info),
+    %% `row_doc_signature/4` still takes the class's pid.
     {Doc, Signature} = beamtalk_repl_ops_browse:row_doc_signature(
-        ClassName, ClassSide, Selector, SourceStatus
+        beamtalk_runtime_api:whereis_class(ClassName), ClassSide, Selector, SourceStatus
     ),
     #{
         <<"name">> => atom_to_binary(Selector, utf8),

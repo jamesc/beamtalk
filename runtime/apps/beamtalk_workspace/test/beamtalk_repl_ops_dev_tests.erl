@@ -1873,6 +1873,8 @@ methods_op_tags_synthetic_source_status() ->
     ByName = maps:from_list([{maps:get(<<"name">>, M), M} || M <- Methods]),
     RenderRow = maps:get(<<"render">>, ByName),
     ?assertEqual(<<"synthetic">>, maps:get(<<"source_status">>, RenderRow)),
+    %% A synthetic row carries its signature for the hover.
+    ?assertEqual(<<"render">>, maps:get(<<"signature">>, RenderRow)),
     %% `resize` carries no xref row at all — the honest "no source" default,
     %% never mistaken for `synthetic`.
     ResizeRow = maps:get(<<"resize">>, ByName),
