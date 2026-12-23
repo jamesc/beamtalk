@@ -694,10 +694,9 @@ abstract Object subclass: Behaviour
   /// site and re-registering it under the new name.
   ///
   /// Site discovery is the union of `SystemNavigation referencesTo:
-  /// self` (body/type-annotation references) and
-  /// `direct_subclasses:` (superclass-declaration references) — the one
-  /// reference kind `referencesTo:` doesn't cover — reusing already-shipped
-  /// xref infrastructure rather than a new query (ADR 0087). This primitive
+  /// self` (references in methods, ADR 0087) and what the compiler finds in
+  /// class declarations, which `referencesTo:` doesn't cover: superclasses, and
+  /// the types and default values of fields. This primitive
   /// is in-memory only; flushing the rename to disk (file move, on-disk
   /// reference rewrite) is a separate operation (`Workspace
   /// flushIncludingDestructive`).
@@ -708,6 +707,8 @@ abstract Object subclass: Behaviour
   /// xref index only covers in-project source, so site discovery for either
   /// could never be complete. A dynamic (`ClassBuilder`) class is allowed:
   /// it has no external file-based referents beyond what's already indexed.
+  /// A class that a protocol or a `type` alias uses is refused too, and the
+  /// error names the place: this rewrites classes only.
   ///
   /// ## Examples
   /// <!-- btskip: illustrative: a loaded fixture class is a dependency and cannot be renamed -->
@@ -740,7 +741,8 @@ abstract Object subclass: Behaviour
   /// subclasses, AND ONLY when no override of `aSelector` exists anywhere
   /// in that subclass tree, is auto-rewritten. Everything else — an
   /// arbitrary-receiver send (the common external-caller case), an
-  /// unrelated class sharing the selector name, or every self/super site
+  /// unrelated class sharing the selector name, a send in the default value of
+  /// a field, or every self/super site
   /// when an override exists anywhere — is reported as a `candidate_sites`
   /// entry on the resulting ChangeLog entry for human/agent review, never
   /// rewritten automatically.

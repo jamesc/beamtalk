@@ -236,7 +236,7 @@
             <h2>
               {if elem(@editing.key, 1) == "class", do: "New class method", else: "New method"}
             </h2>
-            <.editor editing={@editing} error={@edit_error} moved={false} />
+            <.editor editing={@editing} error={@edit_error} />
           </div>
 
           <div :if={@page.subclasses != []} class="sec">
@@ -262,7 +262,7 @@
               :if={Code.method_edit(@editing)}
               editing={@editing}
               error={@edit_error}
-              moved={false}
+              running={Code.running_instead(assigns)}
             />
             <div :if={!Code.method_edit(@editing) and @role == :owner} class="line">
               <button type="button" class="btn" phx-click="edit" phx-value-what="method">
@@ -296,7 +296,7 @@
                 editing={Code.method_edit(@editing)}
                 error={@edit_error}
                 note={Code.note(@edit_note, @method)}
-                moved={Code.moved_on?(assigns)}
+                running={Code.running_instead(assigns)}
                 draft={Code.draft?(@drafts, @method)}
                 owner={@role == :owner}
               />
