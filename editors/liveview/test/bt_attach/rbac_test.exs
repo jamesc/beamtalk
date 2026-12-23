@@ -19,7 +19,7 @@ defmodule BtAttach.RbacTest do
     }
   }
 
-  # Execute + admin ops Observer must never reach; read ops Observer may.
+  # Change, save and admin ops Observer must never reach; read ops Observer may.
   @owner_ops ~w(eval save flush reload kill run_tests cancel_tests)a
   @read_ops ~w(autoflush inspect bindings actors complete subscribe_transcript)a
 

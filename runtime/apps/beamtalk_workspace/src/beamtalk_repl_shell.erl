@@ -345,7 +345,8 @@ leave_call(SessionPid, Request) ->
 -doc """
 Like `leave/2`, but on a session nobody joined as well. That one ends only when no
 other client was ever attached: a `resume` binds a second one, which may be
-disconnected right now and come back. Otherwise `ClientPid` is just disconnected, as
+disconnected right now and come back. A client's own reconnect by `resume` counts as
+another one too, because the shell cannot tell the two apart. Otherwise `ClientPid` is just disconnected, as
 if its socket had closed, and the idle countdown decides. For a client that may not
 stop what others use.
 """.
