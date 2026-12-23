@@ -148,6 +148,11 @@ revert_e2e_test_() ->
             fun undoing_a_set_removes_the_classes_it_created/1,
             fun undoing_a_set_leaves_a_created_class_that_was_edited_since/1,
             fun undoing_a_set_brings_a_removed_class_back/1,
+            fun undoing_a_set_brings_back_a_class_it_edited_and_removed/1,
+            fun undoing_a_set_brings_back_a_class_it_redefined_and_removed/1,
+            fun undoing_a_set_brings_a_removed_class_back_with_a_persons_edit/1,
+            fun undoing_a_set_leaves_a_removed_class_whose_file_was_edited/1,
+            fun undoing_a_set_removes_a_superclass_it_extracted/1,
             fun undoing_a_set_undoes_a_rename_and_the_edits_around_it/1,
             fun undoing_a_set_undoes_a_selector_rename_and_edits_it_did_not_touch/1,
             fun undoing_a_set_undoes_a_rename_between_two_edits_of_a_method/1,
@@ -1279,14 +1284,89 @@ undoing_a_set_leaves_a_created_class_that_was_edited_since(#{tmp := Tmp, unique 
 
 undoing_a_set_brings_a_removed_class_back(#{tmp := Tmp, unique := U}) ->
     {Name, _Path, Source} = saved_class(Tmp, "SetGone" ++ U),
-    ok = as_agent(fun() ->
-        _ = beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(binary_to_atom(Name, utf8)),
-        ok
-    end),
+    ok = as_agent(fun() -> remove_class(Name) end),
     Result = revert_agent_edits(),
     [
         ?_assertEqual({ok, #{reverted => 1, left => []}}, Result),
         ?_assertEqual(Source, tracked_source(Name)),
+        ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
+    ].
+
+undoing_a_set_brings_back_a_class_it_edited_and_removed(#{tmp := Tmp, unique := U}) ->
+    {Name, Path, Source} = saved_class(Tmp, "SetEditGone" ++ U),
+    ok = agent_edit(Name, <<"f">>, <<"f => 2">>),
+    ok = agent_edit(Name, <<"g">>, <<"g => 2">>),
+    ok = as_agent(fun() -> remove_class(Name) end),
+    Result = revert_agent_edits(),
+    [
+        ?_assertEqual({ok, #{reverted => 3, left => []}}, Result),
+        ?_assertEqual(Source, tracked_source(Name)),
+        ?_assertEqual({ok, Source}, file:read_file(Path)),
+        ?_assertEqual([f], live_methods(Name)),
+        ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
+    ].
+
+undoing_a_set_brings_back_a_class_it_redefined_and_removed(#{tmp := Tmp, unique := U}) ->
+    {Name, Path, Source} = saved_class(Tmp, "SetDefGone" ++ U),
+    ok = agent_edit(Name, <<"g">>, <<"g => 2">>),
+    ok = as_agent(fun() -> redefine(Name, Path, <<"  f => 5\n">>) end),
+    ok = as_agent(fun() -> remove_class(Name) end),
+    Result = revert_agent_edits(),
+    [
+        ?_assertEqual({ok, #{reverted => 3, left => []}}, Result),
+        ?_assertEqual([f], live_methods(Name)),
+        ?_assertEqual(method_in(Source, Name, <<"f">>), live_text(Name, <<"f">>)),
+        ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
+    ].
+
+%% The person's edit was not saved when the agent removed the class.
+undoing_a_set_brings_a_removed_class_back_with_a_persons_edit(#{tmp := Tmp, unique := U}) ->
+    {Name, Path, _Source} = saved_class(Tmp, "SetGoneMine" ++ U),
+    ok = agent_edit(Name, <<"g">>, <<"g => 2">>),
+    ok = edit(Name, <<"f">>, <<"f => 3">>),
+    ok = as_agent(fun() -> remove_class(Name) end),
+    Result = revert_agent_edits(),
+    Methods = live_methods(Name),
+    Live = live_text(Name, <<"f">>),
+    Pending = pending_selectors(),
+    {ok, Flushed} = beamtalk_workspace_flush:flush(),
+    {ok, Saved} = file:read_file(Path),
+    [
+        ?_assertEqual({ok, #{reverted => 2, left => []}}, Result),
+        ?_assertEqual([f], Methods),
+        ?_assertEqual(<<"f => 3">>, Live),
+        ?_assertEqual([<<"f">>], Pending),
+        ?_assertMatch(#{flushed := 1, conflicts := []}, Flushed),
+        ?_assertEqual(<<"f => 3">>, method_in(Saved, Name, <<"f">>))
+    ].
+
+undoing_a_set_leaves_a_removed_class_whose_file_was_edited(#{tmp := Tmp, unique := U}) ->
+    {Name, Path, Source} = saved_class(Tmp, "SetGoneDrift" ++ U),
+    ok = agent_edit(Name, <<"f">>, <<"f => 2">>),
+    ok = as_agent(fun() -> remove_class(Name) end),
+    ok = file:write_file(Path, <<Source/binary, "  h => 8\n">>),
+    Result = revert_agent_edits(),
+    [
+        ?_assertMatch({ok, #{reverted := 0, left := [_, _]}}, Result),
+        ?_assertEqual(
+            undefined, beamtalk_runtime_api:whereis_class(binary_to_atom(Name, utf8))
+        ),
+        ?_assertEqual(2, length(beamtalk_workspace_changelog:active_entries()))
+    ].
+
+%% The first edit of the class is older than the superclass, its new definition is not.
+undoing_a_set_removes_a_superclass_it_extracted(#{tmp := Tmp, unique := U}) ->
+    {Name, Path, Source} = saved_class(Tmp, "SetSub" ++ U),
+    ok = agent_edit(Name, <<"f">>, <<"f => 2">>),
+    {Base, _BasePath} = as_agent(fun() -> new_class(Tmp, "SetBase" ++ U, <<"  b => 1\n">>) end),
+    ok = as_agent(fun() -> redefine(Name, Base, Path, <<"  f => 2\n">>) end),
+    Result = revert_agent_edits(),
+    [
+        ?_assertEqual({ok, #{reverted => 3, left => []}}, Result),
+        ?_assertEqual(
+            undefined, beamtalk_runtime_api:whereis_class(binary_to_atom(Base, utf8))
+        ),
+        ?_assertEqual(method_in(Source, Name, <<"f">>), live_text(Name, <<"f">>)),
         ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
     ].
 
@@ -1554,6 +1634,9 @@ saved_class(Tmp, NameStr) ->
 %% for what is typed there: `Path` is "" then.
 redefine(Name, Path, Body) ->
     [Superclass | _] = binary:split(tracked_source(Name), <<" ">>),
+    redefine(Name, Superclass, Path, Body).
+
+redefine(Name, Superclass, Path, Body) ->
     Source = binary_to_list(<<Superclass/binary, " subclass: ", Name/binary, "\n", Body/binary>>),
     {ok, Binary, Classes, Module} = beamtalk_repl_compiler:compile_file(
         Source, Path, false, undefined
@@ -1591,6 +1674,10 @@ edit(ClassName, Selector, Source) ->
     {ok, _} = beamtalk_repl_eval:compile_method(
         ClassName, Selector, Source, durable, <<"sess">>, human, instance
     ),
+    ok.
+
+remove_class(Name) ->
+    _ = beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(binary_to_atom(Name, utf8)),
     ok.
 
 remove(ClassName, Selector) ->

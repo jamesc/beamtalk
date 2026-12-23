@@ -114,7 +114,9 @@ entries_with(Seqs) ->
 
 %% What is undone together: one rename, or the edits of one class between two renames
 %% that touched it. Newest first, so that a rename is undone after the edits made
-%% since it and before the earlier ones.
+%% since it and before the earlier ones. What was done to the class as a whole gives
+%% a unit its place: a class that got a new superclass goes back before that
+%% superclass is removed.
 -spec units([entry()]) -> [[entry()]].
 units(Set) ->
     {Renames, Edits} = lists:partition(fun is_rename/1, Set),
@@ -126,7 +128,14 @@ units(Set) ->
              || ClassNameBin := Es <- PerClass,
                 Unit <- split_at(renames_of(ClassNameBin, Renames), by_seq(Es))
             ],
-    lists:sort(fun([A | _], [B | _]) -> ?LOG:entry_seq(A) >= ?LOG:entry_seq(B) end, Units).
+    lists:sort(fun(A, B) -> place(A) >= place(B) end, Units).
+
+-spec place([entry()]) -> non_neg_integer().
+place([First | _] = Unit) ->
+    case lists:dropwhile(fun is_method_edit/1, Unit) of
+        [] -> ?LOG:entry_seq(First);
+        [Whole | _] -> ?LOG:entry_seq(Whole)
+    end.
 
 %% The `Renames` that touched a class, its own or one that rewrote it.
 -spec renames_of(binary(), [entry()]) -> [entry()].
@@ -214,13 +223,7 @@ undo_whole('new-class', ClassNameBin, [], [New | _] = Covered) ->
 undo_whole('remove-class', ClassNameBin, Before, [Removal]) ->
     case ?LOG:find_revert_target(ClassNameBin, 'remove-class') of
         {reinstall_class, Source, Removal} ->
-            _ = ?REVERT:reinstall_reverted_class(ClassNameBin, Source, Removal),
-            {Undone, Left} =
-                case Before of
-                    [] -> {[], []};
-                    _ -> undo_class(ClassNameBin, Before)
-                end,
-            {[Removal | Undone], Left};
+            undo_methods(ClassNameBin, Before, Source, ?SAME_HOME, [Removal]);
         _ ->
             leave(Before ++ [Removal], message(?REVERT:no_prior_body_error()))
     end;
@@ -232,28 +235,20 @@ undo_whole(_Kind, _ClassNameBin, Before, Covered) ->
 %% `Source` undoes already.
 -spec undo_methods(binary(), [entry()], binary(), home(), [entry()]) -> outcome().
 undo_methods(ClassNameBin, Edits, Source, Home, Covered) ->
-    PerMethod = maps:groups_from_list(
-        fun(E) -> {?LOG:entry_selector(E), ?LOG:entry_side(E)} end, Edits
-    ),
-    {Target, Undone, Left} = maps:fold(
-        fun(_Method, Group, {Acc, AccUndone, AccLeft}) ->
-            Es = by_seq(Group),
-            case undo_method(ClassNameBin, Es, Acc, Covered) of
-                {ok, Next} -> {Next, Es ++ AccUndone, AccLeft};
-                {left, Reason} -> {Acc, AccUndone, [{E, Reason} || E <- Es] ++ AccLeft}
-            end
-        end,
-        {Source, Covered, []},
-        PerMethod
-    ),
-    case Undone of
+    {Target, UndoneEdits, Left} = take_back(ClassNameBin, Edits, Source, Covered),
+    case UndoneEdits ++ Covered of
         [] ->
             {[], Left};
-        [_ | _] ->
+        [_ | _] = Undone ->
             Load = fun() ->
-                beamtalk_repl_loader_methods:restore_class_source(ClassNameBin, fun() ->
-                    {ok, Target, Home, ok}
-                end)
+                case removal(Covered) of
+                    none ->
+                        beamtalk_repl_loader_methods:restore_class_source(ClassNameBin, fun() ->
+                            {ok, Target, Home, ok}
+                        end);
+                    {ok, Removal} ->
+                        reinstall(ClassNameBin, Target, Removal)
+                end
             end,
             Methods = lists:usort([
                 {?LOG:entry_selector(E), ?LOG:entry_side(E)}
@@ -268,6 +263,102 @@ undo_methods(ClassNameBin, Edits, Source, Home, Covered) ->
                     Error = ?REVERT:ensure_revert_error(Reason, ClassNameBin, undefined),
                     {[], [{E, message(Error)} || E <- Undone] ++ Left}
             end
+    end.
+
+%% `Source` without the method edits `Edits`, those taken back, and those that could
+%% not be, with the reason.
+-spec take_back(binary(), [entry()], binary(), [entry()]) ->
+    {binary(), [entry()], [{entry(), binary()}]}.
+take_back(ClassNameBin, Edits, Source, Covered) ->
+    PerMethod = maps:groups_from_list(
+        fun(E) -> {?LOG:entry_selector(E), ?LOG:entry_side(E)} end, Edits
+    ),
+    maps:fold(
+        fun(_Method, Group, {Acc, AccUndone, AccLeft}) ->
+            Es = by_seq(Group),
+            case undo_method(ClassNameBin, Es, Acc, Covered) of
+                {ok, Next} -> {Next, Es ++ AccUndone, AccLeft};
+                {left, Reason} -> {Acc, AccUndone, [{E, Reason} || E <- Es] ++ AccLeft}
+            end
+        end,
+        {Source, [], []},
+        PerMethod
+    ).
+
+%% The entry that removed the class, if the set's last change of the whole class did.
+-spec removal([entry()]) -> {ok, entry()} | none.
+removal(Covered) ->
+    case lists:dropwhile(fun is_method_edit/1, lists:reverse(Covered)) of
+        [Last | _] ->
+            case ?LOG:entry_kind(Last) of
+                'remove-class' -> {ok, Last};
+                _ -> none
+            end;
+        [] ->
+            none
+    end.
+
+%% Bring a removed class back with `Source`. Unsaved edits from before the removal
+%% are not in its file, so they are no sign that someone else changed it. Taking an
+%% edit back moves blank lines, so where the code is the same the file's text counts.
+-spec reinstall(binary(), binary(), entry()) -> {ok, ok}.
+reinstall(ClassNameBin, Source, Removal) ->
+    Saved = as_in_file(Removal, saved_source(ClassNameBin, Removal)),
+    Text = as_in_file(Removal, Source),
+    _ = ?REVERT:reinstall_reverted_class(ClassNameBin, Text, Saved, Removal),
+    {ok, ok}.
+
+%% The text of the removed class's file when it differs from `Source` in blank lines
+%% only, else `Source`.
+-spec as_in_file(entry(), binary()) -> binary().
+as_in_file(Removal, Source) ->
+    case read_file(?LOG:entry_source_file(Removal)) of
+        {ok, Text} ->
+            case code_lines(Text) =:= code_lines(Source) of
+                true -> Text;
+                false -> Source
+            end;
+        {error, _} ->
+            Source
+    end.
+
+-spec read_file(binary() | undefined) -> {ok, binary()} | {error, term()}.
+read_file(undefined) -> {error, no_file};
+read_file(Path) -> file:read_file(beamtalk_native_text:to_native(Path)).
+
+-spec code_lines(binary()) -> [binary()].
+code_lines(Text) ->
+    [Line || Line <- binary:split(Text, <<"\n">>, [global]), string:trim(Line) =/= <<>>].
+
+%% What the file of a removed class says, unless someone edited the file: the source
+%% at the removal without the edits that were not saved by then.
+-spec saved_source(binary(), entry()) -> binary().
+saved_source(ClassNameBin, Removal) ->
+    Unsaved = by_seq([
+        E
+     || E <- pending(ClassNameBin), ?LOG:entry_seq(E) < ?LOG:entry_seq(Removal)
+    ]),
+    {Edits, Later} = lists:splitwith(fun is_method_edit/1, Unsaved),
+    Source =
+        case [?LOG:entry_kind(E) || E <- Later] of
+            ['class-def' | _] -> source_before(hd(Later));
+            _ -> source_at_removal(ClassNameBin)
+        end,
+    {Saved, _Undone, _Left} = take_back(ClassNameBin, Edits, Source, [Removal | Later]),
+    Saved.
+
+-spec source_before(entry()) -> binary().
+source_before(Definition) ->
+    case ?REVERT:undo_source(Definition) of
+        {ok, Source, _Home} -> Source;
+        {error, Error} -> beamtalk_error:raise(Error)
+    end.
+
+-spec source_at_removal(binary()) -> binary().
+source_at_removal(ClassNameBin) ->
+    case ?LOG:find_revert_target(ClassNameBin, 'remove-class') of
+        {reinstall_class, Source, _Removal} -> Source;
+        _ -> beamtalk_error:raise(?REVERT:no_prior_body_error())
     end.
 
 %% `Source` with one method as it was before the set's first edit of it.
