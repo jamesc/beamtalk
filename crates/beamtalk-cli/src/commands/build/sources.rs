@@ -189,7 +189,7 @@ pub(crate) fn compile_to_beam(
     what: &str,
     build_dir: &Utf8Path,
     core_files: &[Utf8PathBuf],
-    optimize_beam: bool,
+    beam_profile: BeamProfile,
     changed_count: usize,
     unchanged_count: usize,
     total_files: usize,
@@ -210,12 +210,7 @@ pub(crate) fn compile_to_beam(
     let beam_count = if core_files.is_empty() {
         0
     } else {
-        let compiler =
-            BeamCompiler::new(build_dir.to_path_buf()).with_beam_profile(if optimize_beam {
-                BeamProfile::Optimized
-            } else {
-                BeamProfile::Dev
-            });
+        let compiler = BeamCompiler::new(build_dir.to_path_buf()).with_beam_profile(beam_profile);
         let beam_files = compiler
             .compile_batch(core_files)
             .wrap_err("Failed to compile Core Erlang to BEAM")?;

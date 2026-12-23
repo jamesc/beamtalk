@@ -19,7 +19,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, Result};
 use std::sync::Arc;
 
-use crate::beam_compiler::{BeamCompiler, BeamProfile, ClassHierarchyContext, CompileContext};
+use crate::beam_compiler::{BeamCompiler, ClassHierarchyContext, CompileContext};
 use crate::commands::build::compile_loop::{CollectCore, CompileSession, compile_package_sources};
 use std::collections::HashMap;
 
@@ -188,20 +188,6 @@ impl FixtureCompiler<'_> {
         (options, ctx)
     }
 
-    /// The compiler for this scope's Core Erlang. A package's fixtures and
-    /// test files get the profile its sources get: the development one unless
-    /// `--optimize` is given (BT-5993, BT-6869).
-    pub(crate) fn beam_compiler(&self) -> BeamCompiler {
-        let profile = match self.scope {
-            FixtureScope::Package {
-                optimize_beam: false,
-                ..
-            } => BeamProfile::Dev,
-            FixtureScope::Package { .. } | FixtureScope::Bootstrap { .. } => BeamProfile::Optimized,
-        };
-        BeamCompiler::new(self.output_dir.to_owned()).with_beam_profile(profile)
-    }
-
     /// Compile `source_path` to `{output_dir}/{module_name}.core` (no BEAM step,
     /// so callers can batch several files into one `erlc` start-up).
     pub(crate) fn generate_core_file(
@@ -235,7 +221,7 @@ impl FixtureCompiler<'_> {
             .generate_core_file(fixture_path, &module_name)
             .wrap_err_with(|| format!("Failed to compile fixture '{fixture_path}'"))?;
         if !self.snapshot_only {
-            self.beam_compiler()
+            BeamCompiler::new(self.output_dir.to_owned())
                 .compile_batch(&[core_file])
                 .wrap_err_with(|| format!("Failed to compile fixture BEAM for '{fixture_path}'"))?;
         }

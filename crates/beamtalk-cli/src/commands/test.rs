@@ -14,7 +14,7 @@
 //!
 //! Part of ADR 0014 (Beamtalk Test Framework), Phase 2.
 
-use crate::beam_compiler::ClassHierarchyContext;
+use crate::beam_compiler::{BeamCompiler, ClassHierarchyContext};
 use beamtalk_cli::env::Env;
 use beamtalk_core::file_walker::FileWalker;
 use beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry;
@@ -650,8 +650,7 @@ fn discover_and_compile_doc_tests(
         // Batch compile Core Erlang files to BEAM — not in snapshot-only
         // mode (BT-3887), which stops at the `.core` files written above.
         if !core_files.is_empty() && !snapshot_only {
-            fixtures
-                .beam_compiler()
+            BeamCompiler::new(build_dir.to_owned())
                 .compile_batch(&core_files)
                 .wrap_err_with(|| {
                     format!(
@@ -1418,10 +1417,7 @@ fn discover_and_compile_tests(pipeline: &mut TestPipeline) -> Result<()> {
     // Skipped in snapshot-only mode (BT-3887): no `.beam` is ever read from
     // it, and `run_tests` returns right after this function anyway.
     if !pending_test_cores.is_empty() && !pipeline.snapshot_only {
-        // The profile does not depend on the file, nor on its hierarchy.
-        pipeline
-            .fixture_compiler(&ClassHierarchyContext::default(), None)
-            .beam_compiler()
+        BeamCompiler::new(pipeline.build_dir.clone())
             .compile_batch(&pending_test_cores)
             .wrap_err("Failed to compile test file BEAM files")?;
     }

@@ -29,7 +29,7 @@ use std::fs;
 use tracing::info;
 
 use super::canonical_path;
-use crate::beam_compiler::CompileContext;
+use crate::beam_compiler::{BeamProfile, CompileContext};
 use crate::commands::build::compile_loop::SourceUnit;
 use crate::commands::build::{
     BuildGraphEdges, CachedAst, IncrementalCompile, SurfaceInputs, analysis_surface,
@@ -107,6 +107,8 @@ pub(super) fn provide_fixtures(
                 options: &options,
                 compile_ctx: &compile_ctx,
                 edges: &edges,
+                // Test files are compiled fully optimised too.
+                beam_profile: BeamProfile::Optimized,
             },
             &mut changes,
             &mut sources.asts,
