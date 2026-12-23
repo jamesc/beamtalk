@@ -47,15 +47,19 @@
 %% than a map with `source_file = undefined`) is the ADR's documented
 %% `sites[0] = null` case: a dynamic (ClassBuilder) class being renamed has no
 %% backing file for its own declaration site to point at.
+%% `class` is the class the site is in, which `source_file` cannot say for a
+%% class without a file. Absent in an entry of an older build.
 -type site() :: #{
+    class => binary() | undefined,
     source_file := binary() | undefined,
     span := span() | undefined,
     source_ref := binary() | undefined,
     prev_source_ref := binary() | undefined,
     %% BT-6910: the method that holds the site, and where in the text `span` was
     %% taken from that method started. A `'rename-method'` flush finds the site
-    %% through it, so an edit elsewhere in the file does not move the site away.
-    %% Absent for a `'rename-class'` site.
+    %% through it, so an edit elsewhere in the file does not move the site away. A
+    %% site in a class header has no selector and no side. Absent in a `'rename-class'`
+    %% entry of an older build.
     method => site_method(),
     %% BT-6910: a flush wrote this site and then failed on another file of the same
     %% `'rename-method'` entry. The next flush leaves it alone.
@@ -63,7 +67,10 @@
 }.
 
 -type site_method() :: #{
-    class := binary(), selector := binary(), side := side(), start := non_neg_integer()
+    class := binary(),
+    selector := binary() | undefined,
+    side := side() | undefined,
+    start := non_neg_integer()
 }.
 
 %% ADR 0114: one reported-but-never-rewritten sender in a
@@ -92,6 +99,15 @@
     %% the deleted text, so there is no new body to store).
     source_ref :: binary() | undefined,
     prev_source_ref :: binary() | undefined,
+    %% `'class-def'`-only — the class's whole live source before it was
+    %% redefined, which `revert:` goes back to. `prev_source_ref` cannot say it:
+    %% it holds the part of the file that a flush replaces.
+    undo_source_ref :: binary() | undefined,
+    %% The file of the class before it was redefined. A definition typed at the
+    %% REPL cuts the class loose from its file, so `source_file` cannot say it.
+    undo_source_file :: binary() | undefined,
+    %% The module it had then, which names its package too.
+    undo_module :: binary() | undefined,
     source_file :: binary() | undefined,
     span :: span() | undefined,
     %% ADR 0114: `'rename-class'`-only — the pre-rename class name.
@@ -140,8 +156,12 @@
     %% class was removed, BT-5016) rather than by writing it to disk: nothing
     %% reached disk, so history must not report it as flushed (BT-5084).
     cancelled = false :: boolean(),
-    %% BT-6910: the seq of the `'rename-method'` entry this method edit was made
-    %% after, when that rename was still pending and changed what the edit applies
+    %% The `seq` the next entry was to get when this one was cancelled, so that what
+    %% was undone can be put in order with the entries. `undefined` when it was not
+    %% cancelled, or an older build did it.
+    cancelled_at :: non_neg_integer() | undefined,
+    %% BT-6910: the seq of the rename entry (of a method, or of a class) this edit was
+    %% made after, when that rename was still pending and changed what the edit applies
     %% to. `span` and `prev_source_ref` then refer to the file as the rename leaves
     %% it, and a flush writes the edit with the rename or after it, never before.
     after_rename = undefined :: non_neg_integer() | undefined,

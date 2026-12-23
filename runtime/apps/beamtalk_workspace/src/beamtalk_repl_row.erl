@@ -46,6 +46,10 @@ class_source_file(ClassName) ->
 -doc """
 Source origin badge (`project` / `dependency` / `stdlib`) of a *class*. An
 unknown class reads as `project`.
+
+The module that defines the class decides, see
+`beamtalk_repl_ops_browse_origin:origin_module/2`: every protocol runs in the same
+module, which tells nothing about where it comes from (BT-6975).
 """.
 -spec source_origin_of(atom()) -> binary().
 source_origin_of(ClassName) ->
@@ -53,7 +57,9 @@ source_origin_of(ClassName) ->
         undefined ->
             <<"project">>;
         ClassPid ->
-            ModName = beamtalk_object_class:module_name_safe(ClassPid),
+            ModName = beamtalk_repl_ops_browse_origin:origin_module(
+                ClassName, beamtalk_object_class:module_name_safe(ClassPid)
+            ),
             beamtalk_repl_ops_browse_origin:source_origin_of(ModName, source_file_of(ModName))
     end.
 

@@ -432,12 +432,13 @@ prune_source_members(Members) ->
 source_refs(Entries) ->
     lists:flatten([refs_of(E) || E <- Entries]).
 
-%% Both refs are optional (`source_ref` is `undefined` for a `'remove-method'`
+%% Every ref is optional (`source_ref` is `undefined` for a `'remove-method'`
 %% entry; `prev_source_ref` is `undefined` for e.g. a `new-class` entry or a
-%% brand-new-method patch) — only the ones actually present are archived.
+%% brand-new-method patch; `undo_source_ref` is a `'class-def'` entry's) — only
+%% the ones actually present are archived.
 -spec refs_of(#entry{}) -> [binary()].
-refs_of(#entry{source_ref = SR, prev_source_ref = PR}) ->
-    [Ref || Ref <- [SR, PR], Ref =/= undefined].
+refs_of(#entry{source_ref = SR, prev_source_ref = PR, undo_source_ref = UR}) ->
+    [Ref || Ref <- [SR, PR, UR], Ref =/= undefined].
 
 %% Build erl_tar member list {NameInArchive, AbsolutePath} for refs that exist.
 -spec collect_source_members([binary()], string()) -> [{string(), string()}].

@@ -123,7 +123,8 @@ flush_test_() ->
         fun rename_method_candidate_sites_are_never_written/1,
         fun rename_method_external_edit_on_confirmed_site_aborts_whole_batch/1,
         fun rename_method_mixed_with_ordinary_patch_is_conflict/1,
-        fun rename_method_mixed_with_rename_class_is_conflict/1,
+        fun rename_method_after_rename_class_in_one_file/1,
+        fun rename_class_after_rename_method_in_one_file_is_conflict/1,
         fun rename_method_two_entries_merge_in_same_file/1,
         %% flushKinds:/flush: surface for rename-class/
         %% rename-method — classify_kind/1 and filter_entries/2's
@@ -255,6 +256,14 @@ compile_project_class(Path, Source) ->
     {ok, _ClassNames} = beamtalk_repl_loader_reload:reload_class_file(Path),
     ok.
 
+%% The live source of a renamed class, as `renameTo:` leaves it. The flush compiles
+%% the class again from it.
+record_renamed_source(New, OldSource, Old) ->
+    beamtalk_workspace_meta:set_class_source(
+        New,
+        binary_to_list(iolist_to_binary(string:replace(OldSource, Old, New)))
+    ).
+
 %% THE root-cause regression test. Before the fix, `beamtalk_repl_loader:
 %% class_source_file/1` for the renamed class (`Bar`) still returns
 %% `OldPath` after a successful `flush_including_destructive/0` — the
@@ -277,6 +286,7 @@ rename_class_move_commit_refreshes_stale_source_attribute(#{proj_dir := ProjDir}
             <<"Bar">>, <<"Foo">>, list_to_binary(OldPath), list_to_binary(NewPath), [DeclSite]
         )
     ),
+    ok = record_renamed_source(<<"Bar">>, OldSource, "Foo"),
     {ok, Summary} = beamtalk_workspace_flush:flush_including_destructive(),
     PostSourceFile = beamtalk_repl_loader_changelog_entries:class_source_file(<<"Bar">>),
     [
@@ -316,6 +326,7 @@ rename_class_sequential_rename_after_flush_succeeds(#{proj_dir := ProjDir}) ->
             <<"Bar">>, <<"Foo">>, list_to_binary(OldPath1), list_to_binary(NewPath1), [DeclSite1]
         )
     ),
+    ok = record_renamed_source(<<"Bar">>, OldSource, "Foo"),
     {ok, Summary1} = beamtalk_workspace_flush:flush_including_destructive(),
     %% The class's REAL current sourceFile — correct (NewPath1) after the
     %% fix, stale (OldPath1, already deleted) without it. Coerced to `<<>>`
@@ -336,6 +347,7 @@ rename_class_sequential_rename_after_flush_succeeds(#{proj_dir := ProjDir}) ->
     {ok, _Seq2} = beamtalk_workspace_changelog:append(
         rename_class_input(<<"Baz">>, <<"Bar">>, OldPath2, list_to_binary(NewPath2), [DeclSite2])
     ),
+    ok = record_renamed_source(<<"Baz">>, OldSource, "Foo"),
     {ok, Summary2} = beamtalk_workspace_flush:flush_including_destructive(),
     [
         ?_assertEqual(1, maps:get(flushed, Summary1)),
@@ -3268,60 +3280,96 @@ rename_method_mixed_with_ordinary_patch_is_conflict(#{proj_dir := ProjDir}) ->
         ?_assertNot(entry_flushed(PatchSeq))
     ].
 
-%% Collision guard, the OTHER branch: a `'rename-method'` entry's own
-%% confirmed-site file collides with a pending `'rename-class'` entry's
-%% touched file (not merely an ordinary patch) — verifies the `OtherFiles`
-%% union in `run_flush/2` actually reaches the rename-class side, not just
-%% the ordinary-patch side `rename_method_mixed_with_ordinary_patch_is_
-%% conflict/1` already covers. Mirrors a real scenario: `Widget.bt`
-%% references `Counter` (a pending class rename's reference site) AND
-%% separately has its own method being renamed.
-rename_method_mixed_with_rename_class_is_conflict(#{proj_dir := ProjDir}) ->
-    OldPath = filename:join([ProjDir, "src", "counter.bt"]),
-    NewPath = filename:join([ProjDir, "src", "accumulator.bt"]),
-    RefPath = filename:join([ProjDir, "src", "widget.bt"]),
-    OldSource = <<"Object subclass: Counter\n">>,
-    RefSource = <<
-        "Object subclass: Widget\n"
-        "  bump => Counter new\n"
-        "  poke => 1\n"
-    >>,
-    ok = file:write_file(OldPath, OldSource),
-    ok = file:write_file(RefPath, RefSource),
-    {DeclStart, DeclEnd, _} = locate(OldSource, <<"Counter">>),
-    DeclSite = rename_site(
-        list_to_binary(OldPath), DeclStart, DeclEnd, <<"Accumulator">>, <<"Counter">>
-    ),
-    {RefStart, RefEnd, _} = locate(RefSource, <<"Counter new">>),
-    RefSite = rename_site(
-        list_to_binary(RefPath), RefStart, RefEnd, <<"Accumulator new">>, <<"Counter new">>
-    ),
-    {ok, ClassRenameSeq} = beamtalk_workspace_changelog:append(
-        rename_class_input(
-            <<"Accumulator">>,
-            <<"Counter">>,
-            list_to_binary(OldPath),
-            list_to_binary(NewPath),
-            [DeclSite, RefSite]
-        )
-    ),
-    {PokeStart, PokeEnd, _} = locate(RefSource, <<"poke">>),
-    PokeSite = rename_site(list_to_binary(RefPath), PokeStart, PokeEnd, <<"poked">>, <<"poke">>),
-    {ok, MethodRenameSeq} = beamtalk_workspace_changelog:append(
-        rename_method_input(<<"Widget">>, <<"poked">>, <<"poke">>, instance, [PokeSite], [])
-    ),
+%% A `'rename-method'` entry and a `'rename-class'` entry rewrite the same file:
+%% `widget.bt` names `Counter`, a class being renamed, and has a method of its own
+%% being renamed. The class rename first: both are written, in that order (BT-6963).
+rename_method_after_rename_class_in_one_file(#{proj_dir := ProjDir}) ->
+    #{class := AppendClass, method := AppendMethod, ref := RefPath, old := OldPath, new := NewPath} =
+        two_renames_in_one_file(ProjDir),
+    RefSource = widget_source(<<"Counter">>, <<"poke">>),
+    ClassRenameSeq = AppendClass(RefSource),
+    %% Its offsets are those of the text the class rename leaves.
+    MethodRenameSeq = AppendMethod(widget_source(<<"Accumulator">>, <<"poke">>)),
     {ok, Summary} = beamtalk_workspace_flush:flush_including_destructive(),
-    Conflicts = maps:get(conflicts, Summary),
+    [
+        ?_assertEqual(2, maps:get(flushed, Summary)),
+        ?_assertEqual([], maps:get(conflicts, Summary)),
+        ?_assertEqual(false, filelib:is_regular(OldPath)),
+        ?_assertEqual({ok, <<"Object subclass: Accumulator\n">>}, file:read_file(NewPath)),
+        ?_assertEqual(
+            {ok, widget_source(<<"Accumulator">>, <<"poked">>)}, file:read_file(RefPath)
+        ),
+        ?_assert(entry_flushed(ClassRenameSeq)),
+        ?_assert(entry_flushed(MethodRenameSeq))
+    ].
+
+%% The method rename first: it has to be flushed before the class rename, and nothing
+%% is written.
+rename_class_after_rename_method_in_one_file_is_conflict(#{proj_dir := ProjDir}) ->
+    #{class := AppendClass, method := AppendMethod, ref := RefPath, old := OldPath, new := NewPath} =
+        two_renames_in_one_file(ProjDir),
+    RefSource = widget_source(<<"Counter">>, <<"poke">>),
+    MethodRenameSeq = AppendMethod(RefSource),
+    ClassRenameSeq = AppendClass(widget_source(<<"Counter">>, <<"poked">>)),
+    {ok, Summary} = beamtalk_workspace_flush:flush_including_destructive(),
     [
         ?_assertEqual(0, maps:get(flushed, Summary)),
-        ?_assert(length(Conflicts) >= 1),
-        ?_assertEqual(<<"mixed_rename_method_and_pending_edit">>, maps:get(reason, hd(Conflicts))),
-        ?_assertEqual({ok, OldSource}, file:read_file(OldPath)),
+        ?_assertMatch(
+            [#{reason := <<"mixed_rename_method_and_pending_edit">>}], maps:get(conflicts, Summary)
+        ),
+        ?_assertEqual({ok, <<"Object subclass: Counter\n">>}, file:read_file(OldPath)),
         ?_assertEqual({ok, RefSource}, file:read_file(RefPath)),
         ?_assertEqual(false, filelib:is_regular(NewPath)),
         ?_assertNot(entry_flushed(ClassRenameSeq)),
         ?_assertNot(entry_flushed(MethodRenameSeq))
     ].
+
+widget_source(Counter, Poke) ->
+    <<"Object subclass: Widget\n  bump => ", Counter/binary, " new\n  ", Poke/binary, " => 1\n">>.
+
+%% The files, and a function per rename that appends it as found in the given text of
+%% `widget.bt` and answers its seq.
+two_renames_in_one_file(ProjDir) ->
+    [OldPath, NewPath, RefPath] = [
+        list_to_binary(filename:join([ProjDir, "src", F]))
+     || F <- ["counter.bt", "accumulator.bt", "widget.bt"]
+    ],
+    OldSource = <<"Object subclass: Counter\n">>,
+    ok = file:write_file(OldPath, OldSource),
+    ok = file:write_file(RefPath, widget_source(<<"Counter">>, <<"poke">>)),
+    Site = fun(File, Text, New, Old) ->
+        {Start, End, _} = locate(Text, Old),
+        rename_site(File, Start, End, New, Old)
+    end,
+    Append = fun(Input) ->
+        {ok, Seq} = beamtalk_workspace_changelog:append(Input),
+        Seq
+    end,
+    #{
+        old => OldPath,
+        new => NewPath,
+        ref => RefPath,
+        class => fun(RefText) ->
+            Append(
+                rename_class_input(<<"Accumulator">>, <<"Counter">>, OldPath, NewPath, [
+                    Site(OldPath, OldSource, <<"Accumulator">>, <<"Counter">>),
+                    Site(RefPath, RefText, <<"Accumulator new">>, <<"Counter new">>)
+                ])
+            )
+        end,
+        method => fun(RefText) ->
+            Append(
+                rename_method_input(
+                    <<"Widget">>,
+                    <<"poked">>,
+                    <<"poke">>,
+                    instance,
+                    [Site(RefPath, RefText, <<"poked">>, <<"poke">>)],
+                    []
+                )
+            )
+        end
+    }.
 
 %% Two DIFFERENT `'rename-method'` entries whose confirmed sites both land in
 %% the same file are NOT a collision (unlike `'rename-class'`, which guards

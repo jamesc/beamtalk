@@ -51,12 +51,16 @@ Each `changes.jsonl` line is a JSON object with these fields (ADR 0082,
 | `side`                 | `"instance"`\|`"class"`\|null                               | ADR 0112: explicit only for `"remove-method"`/`"rename-method"` (ADR 0114); legacy `"instance"`/`"class"`-kind entries derive it from `kind` (`entry_side/1`); always null for `"remove-class"`/`"rename-class"` (no method-level target) |
 | `source_ref`           | string \| null                                              | null for `"remove-method"`/`"remove-class"`/`"rename-class"`/`"rename-method"` (nothing replaces the deleted text; a multi-site entry's per-site bodies live under `sites` instead) |
 | `prev_source_ref`      | string \| null                                              | null for `new-class`; the removed class's full prior source for `"remove-class"`; null for `"rename-class"`/`"rename-method"` (superseded by `sites`) |
+| `undo_source_ref`      | string, or absent                                           | `"class-def"`-only: the class's whole live source before it was redefined, for `revert:` |
+| `undo_source_file`     | string, or absent                                           | `"class-def"`-only: the class's file before it was redefined, for `revert:` |
+| `undo_module`          | string, or absent                                           | `"class-def"`-only: the class's module before it was redefined, for `revert:` |
+| `cancelled_at`         | integer, or absent                                          | the `seq` the next entry was to get when this one was undone or dropped (`cancelled`) |
 | `sourceFile`           | string \| null                                              | null for stdlib/dynamic; also null for `"rename-class"`/`"rename-method"` (ambiguous for a multi-file entry — see `sites`) |
 | `span`                 | `{start,end}` \| null                                       | null for `new-class` and `"remove-class"` (no byte range within a whole-file removal); the excised span for `"remove-method"` (a future flush-excise step); null for `"rename-class"`/`"rename-method"` (see `sites`) |
 | `old_class`            | string \| null                                              | ADR 0114: `"rename-class"`-only — the pre-rename class name |
 | `old_selector`         | string \| null                                              | ADR 0114: `"rename-method"`-only — the pre-rename selector (`selector` holds the new one) |
 | `old_path`/`new_path`  | string \| null                                              | ADR 0114: `"rename-class"`-only — the file path before/after a rename that also moves the backing file; null for a dynamic class |
-| `sites`                | `[{sourceFile,span,source_ref,prev_source_ref}\|null,...] \| null` | ADR 0114: `"rename-class"`/`"rename-method"`-only — `sites[0]` is the definition/declaration site (`null` only for a dynamic class with no backing file), `sites[1..]` are every other rewritten reference. A `"rename-method"` site also has `method` (`{class,selector,side,start}`): the method that holds it and where that method started; `written` is true once a flush that then failed on another file wrote it (BT-6910) |
+| `sites`                | `[{class,sourceFile,span,source_ref,prev_source_ref}\|null,...] \| null` | ADR 0114: `"rename-class"`/`"rename-method"`-only — `sites[0]` is the definition/declaration site (`null` only for a dynamic class with no backing file), `sites[1..]` are every other rewritten reference. A `"rename-method"` site also has `method` (`{class,selector,side,start}`): the method that holds it and where that method started; `written` is true once a flush that then failed on another file wrote it (BT-6910) |
 | `candidate_sites`      | `[{sourceFile,span},...] \| null`                           | ADR 0114: `"rename-method"`-only — reported, never auto-rewritten senders; no `source_ref`/`prev_source_ref` since nothing here is ever spliced |
 | `after_rename`         | integer \| null                                             | BT-6910: the `seq` of the `"rename-method"` entry this method edit was made after, when that rename was pending and had changed the method; `span`/`prev_source_ref` then refer to the renamed file |
 | `intent`               | `"durable"`\|`"ephemeral"`                                  | |
@@ -142,13 +146,18 @@ release nodes do not start a workspace, so this code is a no-op there.
     entry_side/1,
     entry_author_kind/1,
     entry_source_file/1,
+    entry_undo_source_file/1,
     entry_span/1,
     %% The `remove-class` op reports whether its entry can be flushed (BT-5728).
     entry_flushable/1,
+    entry_flushed/1,
+    entry_cancelled/1,
+    changed_code_since/2,
     entry_not_flushable_reason/1,
     read_source_body/1,
     source_body_path/1,
     read_prev_source_body/1,
+    read_undo_source/1,
     %% ADR 0114: reads a `site()`'s own ref directly, for
     %% `beamtalk_workspace_flush`'s multi-site rename-class splice — see this
     %% function's own doc for why it cannot reuse `read_source_body/1`/
@@ -184,12 +193,10 @@ release nodes do not start a workspace, so this code is a no-op there.
 -ifdef(TEST).
 -export([
     rotation_stuck/0,
-    entry_cancelled/1,
     size/0,
     epoch/0,
     entry_intent/1,
     entry_author/1,
-    entry_flushed/1,
     entry_is_orphan/1,
     entry_is_prior_epoch/1,
     entry_source_ref/1,
@@ -219,6 +226,10 @@ release nodes do not start a workspace, so this code is a no-op there.
     side => side(),
     source => binary() | undefined,
     prev_source => binary() | undefined,
+    %% A ref from `store_site_body/1`, not a body.
+    undo_source_ref => binary() | undefined,
+    undo_source_file => binary() | undefined,
+    undo_module => binary() | undefined,
     source_file => binary() | undefined,
     span => span() | undefined,
     not_flushable_reason => binary() | undefined,
@@ -348,6 +359,7 @@ flush` reports them as skipped, so work that stays in memory is never silent.
 """.
 -spec unflushable_pending() -> [entry()].
 unflushable_pending() ->
+    %% A trial edit made since does not stand in for the durable one before it.
     Durable = durable_pending(),
     Survivors = survivor_seqs(Durable),
     [
@@ -367,11 +379,13 @@ flushed before the edits are.
 """.
 -spec current_source(binary()) -> {ok, binary()} | {error, term()}.
 current_source(File) ->
-    case file:read_file(beamtalk_native_text:to_native(File)) of
+    Path = beamtalk_native_text:to_native(File),
+    case file:read_file(Path) of
         {error, enoent} ->
             case pending_new_class_source(File) of
                 {ok, _} = Ok -> Ok;
-                error -> {error, enoent}
+                %% A flush may have written the class between the two reads.
+                error -> file:read_file(Path)
             end;
         Result ->
             Result
@@ -541,9 +555,6 @@ rotation_stuck() ->
     #state{rotation_stuck = Stuck} = sys:get_state(?MODULE),
     Stuck.
 
--spec entry_cancelled(entry()) -> boolean().
-entry_cancelled(#entry{cancelled = V}) -> V.
-
 -doc "The epoch assigned to entries appended in this session.".
 -spec epoch() -> non_neg_integer().
 epoch() ->
@@ -630,6 +641,7 @@ whichever has the higher `seq` — would be selected.
     | {reinstall_class, binary(), entry()}
     | {redefine_class, binary(), entry()}
     | {revert_rename, entry()}
+    | restore_class
     | {error, no_entry | no_prev_source}.
 find_revert_target(Class, Selector) ->
     find_revert_target(Class, Selector, undefined).
@@ -649,17 +661,14 @@ side-agnostic behavior (used by callers, such as `revert_method/2`'s
     | {reinstall_class, binary(), entry()}
     | {redefine_class, binary(), entry()}
     | {revert_rename, entry()}
+    | restore_class
     | {error, no_entry | no_prev_source}.
 find_revert_target(Class, Selector, Side) when is_binary(Class) ->
     SelectorBin = revert_selector_binary(Selector),
-    %% A `new-class` entry records `selector = undefined`; callers reach it with
-    %% the `new-class` placeholder selector, which we map back to `undefined` so
-    %% the candidate filter matches the stored value.
-    MatchSelector = match_selector(SelectorBin),
-    Candidates = lists:filter(
+    Matching = lists:filter(
         fun(E) ->
             E#entry.class =:= Class andalso
-                E#entry.selector =:= MatchSelector andalso
+                names_target(SelectorBin, E) andalso
                 (Side =:= undefined orelse entry_side(E) =:= Side) andalso
                 (not E#entry.prior_epoch) andalso
                 (not E#entry.orphan) andalso
@@ -667,7 +676,7 @@ find_revert_target(Class, Selector, Side) when is_binary(Class) ->
         end,
         entries()
     ),
-    case lists:reverse(lists:keysort(#entry.seq, without_undone(Candidates))) of
+    case lists:reverse(lists:keysort(#entry.seq, without_undone(Matching))) of
         [] ->
             {error, no_entry};
         [#entry{kind = 'new-class'} = Entry | _] ->
@@ -704,6 +713,9 @@ find_revert_target(Class, Selector, Side) when is_binary(Class) ->
                 {ok, Body} -> {redefine_class, Body, Entry};
                 {error, _} -> {error, no_prev_source}
             end;
+        [#entry{kind = 'class-def'} | _] ->
+            %% A whole new text replaced the class.
+            restore_class;
         [#entry{prev_source_ref = undefined} = Entry | _] ->
             %% No recorded prior body. Either the method existed on disk before
             %% the patch (a modify, whose unflushed disk body IS its pre-patch
@@ -718,6 +730,17 @@ find_revert_target(Class, Selector, Side) when is_binary(Class) ->
                 {error, _} -> recover_prev_from_disk(Entry)
             end
     end.
+
+%% Whether a revert selector names `Entry`. An entry of a whole class stores no
+%% selector: `class-def` names a redefinition, and `new-class` any other. So a
+%% redefinition never hides the creation or the rename that came before it.
+-spec names_target(binary(), entry()) -> boolean().
+names_target(<<"class-def">>, #entry{kind = Kind}) ->
+    Kind =:= 'class-def';
+names_target(<<"new-class">>, #entry{kind = Kind, selector = Selector}) ->
+    Selector =:= undefined andalso Kind =/= 'class-def';
+names_target(SelectorBin, #entry{selector = Selector}) ->
+    Selector =:= SelectorBin.
 
 -doc """
 `Entries` without the edits made after a pending rename that were undone since
@@ -760,13 +783,6 @@ edit_bodies(#entry{prev_source_ref = PrevRef} = Entry) ->
         {{ok, Old}, {ok, New}} -> {ok, Old, New};
         _ -> error
     end.
-
-%% Map a revert selector binary to the value stored on the matching entry: the
-%% `new-class` placeholder resolves to `undefined` (a new-class entry stores no
-%% selector); any other selector matches verbatim.
--spec match_selector(binary()) -> binary() | undefined.
-match_selector(<<"new-class">>) -> undefined;
-match_selector(SelectorBin) -> SelectorBin.
 
 %% Reconstruct a method's pre-patch state from its on-disk source file when no
 %% `prev_source' was recorded. Distinguishes a *modify* (the selector exists on
@@ -951,13 +967,17 @@ survivor_seqs(Entries) ->
 -type shadow_key() ::
     {binary(), binary() | undefined, side() | undefined}
     | {binary(), undefined, kind()}
+    | {binary(), undefined, kind(), {after_rename, non_neg_integer()}}
     | {binary(), binary(), side() | undefined, {after_rename, non_neg_integer()}}
     | {rename, non_neg_integer()}.
 -spec shadow_key(entry()) -> shadow_key().
 shadow_key(#entry{} = E) ->
     case {beamtalk_workspace_kinds:rename(E#entry.kind), E#entry.selector} of
         {none, undefined} ->
-            {E#entry.class, undefined, E#entry.kind};
+            case pending_rename_before(E) of
+                undefined -> {E#entry.class, undefined, E#entry.kind};
+                Seq -> {E#entry.class, undefined, E#entry.kind, {after_rename, Seq}}
+            end;
         {none, Selector} ->
             method_shadow_key(E#entry.class, Selector, entry_side(E), pending_rename_before(E));
         {_Rename, _} ->
@@ -1187,13 +1207,32 @@ entry_is_orphan(#entry{orphan = V}) -> V.
 entry_is_prior_epoch(#entry{prior_epoch = V}) -> V.
 -endif.
 
--ifdef(TEST).
+-doc "Whether an entry was undone or dropped, so that nothing of it is live or on disk.".
+-spec entry_cancelled(entry()) -> boolean().
+entry_cancelled(#entry{cancelled = V}) -> V.
+
+-doc """
+Whether `Entry` changed the running code since the entry numbered `Seq` was made:
+it was made after that and stands, or it was made before and undone after. What was
+both made and undone since then changed nothing.
+""".
+-spec changed_code_since(entry(), non_neg_integer()) -> boolean().
+changed_code_since(#entry{seq = Made, cancelled = Cancelled}, Seq) when Made > Seq ->
+    not Cancelled;
+changed_code_since(#entry{seq = Made, cancelled_at = Undone}, Seq) when is_integer(Undone) ->
+    Made < Seq andalso Undone > Seq;
+changed_code_since(_Entry, _Seq) ->
+    false.
+
 -spec entry_flushed(entry()) -> boolean().
 entry_flushed(#entry{flushed = V}) -> V.
--endif.
 
 -spec entry_source_file(entry()) -> binary() | undefined.
 entry_source_file(#entry{source_file = V}) -> V.
+
+%% The file the class had before a `'class-def'` entry's whole new text replaced it.
+-spec entry_undo_source_file(entry()) -> binary() | undefined.
+entry_undo_source_file(#entry{undo_source_file = V}) -> V.
 
 -doc """
 The seq of the pending method rename this edit was made after, or `undefined`
@@ -1307,6 +1346,19 @@ source_file_path(Ref) ->
     case gen_server:call(?MODULE, get_sources_dir) of
         {ok, SourcesDir} -> {ok, filename:join(SourcesDir, binary_to_list(Ref))};
         undefined -> {error, no_workspace}
+    end.
+
+-doc """
+Read the whole class source a `'class-def'` entry's redefinition replaced, and
+the module and file the class had then (`undefined` for a class without a file).
+`{error, _}` for every other kind, and for an entry of an older build.
+""".
+-spec read_undo_source(entry()) ->
+    {ok, binary(), {binary() | undefined, binary() | undefined}} | {error, term()}.
+read_undo_source(#entry{undo_source_ref = Ref, undo_source_file = File, undo_module = Module}) ->
+    case read_site_body(Ref) of
+        {ok, Body} -> {ok, Body, {Module, File}};
+        {error, _} = Error -> Error
     end.
 
 -doc """
@@ -1496,6 +1548,9 @@ do_append(RawInput, State) ->
         side = maps:get(side, Input, undefined),
         source_ref = SourceRef,
         prev_source_ref = PrevSourceRef,
+        undo_source_ref = maps:get(undo_source_ref, Input, undefined),
+        undo_source_file = maps:get(undo_source_file, Input, undefined),
+        undo_module = maps:get(undo_module, Input, undefined),
         source_file = maps:get(source_file, Input, undefined),
         span = maps:get(span, Input, undefined),
         old_class = maps:get(old_class, Input, undefined),
@@ -1615,8 +1670,14 @@ do_mark_flushed(Seqs, Written, Cancelled, State) ->
     Updated = lists:map(
         fun(E) ->
             case sets:is_element(E#entry.seq, SeqSet) of
-                true -> E#entry{flushed = true, cancelled = Cancelled orelse E#entry.cancelled};
-                false -> written_sites(E, maps:get(E#entry.seq, Written, []))
+                true when Cancelled, not E#entry.cancelled ->
+                    E#entry{
+                        flushed = true, cancelled = true, cancelled_at = State#state.next_seq
+                    };
+                true ->
+                    E#entry{flushed = true};
+                false ->
+                    written_sites(E, maps:get(E#entry.seq, Written, []))
             end
         end,
         All

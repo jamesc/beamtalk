@@ -506,10 +506,10 @@ handle_list_classes(Params) ->
     end.
 
 %% One `list-classes` row: the browser's `class_row/2` narrowed to the fields
-%% list-classes has always carried (`comment` is its `doc`). `source_file` and
-%% `source_origin` are list-classes' own, resolved from the class's raw module:
-%% the browser's row resolves them from `origin_module/2`, which differs for a
-%% protocol class, and this op's response must not change. Falls back to an
+%% list-classes has always carried (`comment` is its `doc`). `source_file` is
+%% list-classes' own, resolved from the class's raw module, so it is null for a
+%% protocol. `source_origin` and the filter take the module that defines the class,
+%% as the browser does: every protocol has the same raw module (BT-6975). Falls back to an
 %% empty `Loaded` tracker via `beamtalk_repl_modules:get_actor_count/2`.
 -spec list_classes_row(pid(), term(), term()) -> {true, map()} | false.
 list_classes_row(Pid, Loaded, Filter) ->
@@ -520,7 +520,8 @@ list_classes_row(Pid, Loaded, Filter) ->
             try
                 Name = binary_to_existing_atom(maps:get(<<"name">>, Row), utf8),
                 ModName = beamtalk_runtime_api:module_name(Pid),
-                case should_include_class(Name, none, ModName, Filter) of
+                DefinedIn = beamtalk_repl_ops_browse_origin:origin_module(Name, ModName),
+                case should_include_class(Name, none, DefinedIn, Filter) of
                     false ->
                         false;
                     true ->
@@ -543,9 +544,7 @@ list_classes_row(Pid, Loaded, Filter) ->
                             %% stdlib/project/dependency classification for the VS Code
                             %% Workspace Explorer's class filter (ADR 0096).
                             <<"source_origin">> =>
-                                beamtalk_repl_ops_browse_origin:source_origin_of(
-                                    ModName, SourceFile
-                                )
+                                beamtalk_repl_row:source_origin_of(Name)
                         }}
                 end
             catch
@@ -1430,9 +1429,9 @@ Uses the pre-validated filter from validate_list_classes_filter/1.
 should_include_class(_Name, _Super, _ModName, undefined) ->
     true;
 should_include_class(_Name, _Super, ModName, <<"stdlib">>) ->
-    beamtalk_class_registry:is_stdlib_module(ModName);
+    beamtalk_class_registry:is_builtin_module(ModName);
 should_include_class(_Name, _Super, ModName, <<"user">>) ->
-    not beamtalk_class_registry:is_stdlib_module(ModName);
+    not beamtalk_class_registry:is_builtin_module(ModName);
 should_include_class(Name, _Super, _ModName, {superclass, FilterAtom}) ->
     beamtalk_runtime_api:inherits_from(Name, FilterAtom).
 
