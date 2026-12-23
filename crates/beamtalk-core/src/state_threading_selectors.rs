@@ -743,15 +743,31 @@ fn is_loop_selector(name: &str) -> bool {
 /// a List nor a String).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StructuralBinary {
-    /// `>>`: method lookup (`generate_message_send`).
+    /// `>>`: a direct method lookup for a class name (`generate_message_send`),
+    /// a message send to any other receiver (BT-6946).
     MethodLookup,
-    /// `**`: `beamtalk_primitive:power/2` (`generate_power_op`).
+    /// `**`: `beamtalk_primitive:power/2` for a number, and a message send to
+    /// any other receiver (`generate_power_op`, BT-6946).
     Power,
+    /// `%`: `erlang:rem/2` for an `Integer`, and a message send to any other
+    /// receiver (`generate_remainder_op`, BT-6946).
+    Remainder,
     /// `++`: list/string concatenation, and a message send to any other
     /// receiver (`generate_concat_op`, BT-6919).
     Concat,
-    /// Remainder and the equality/identity operators (ADR 0002): a bare Erlang BIF.
-    Bif(&'static str),
+    /// The equality/identity operators (ADR 0002): a bare Erlang BIF.
+    Equality(&'static str),
+}
+
+impl StructuralBinary {
+    /// Whether the lowering applies whatever the receiver is, so the operator
+    /// is never a message. Only equality is: every other lowering is a fast arm
+    /// for the built-in receivers, and any other receiver is sent the message
+    /// (BT-6919, BT-6946).
+    #[must_use]
+    pub fn ignores_receiver(self) -> bool {
+        matches!(self, Self::Equality(_))
+    }
 }
 
 /// The one table of structurally lowered binary selectors. Both lowering sites
@@ -763,11 +779,11 @@ pub fn structural_binary(op: &str) -> Option<StructuralBinary> {
         ">>" => Some(StructuralBinary::MethodLookup),
         "**" => Some(StructuralBinary::Power),
         "++" => Some(StructuralBinary::Concat),
-        "%" => Some(StructuralBinary::Bif("rem")),
-        "==" => Some(StructuralBinary::Bif("==")),
-        "=:=" => Some(StructuralBinary::Bif("=:=")), // Strict equality (ADR 0002)
-        "/=" => Some(StructuralBinary::Bif("/=")),   // Loose inequality (ADR 0002)
-        "=/=" => Some(StructuralBinary::Bif("=/=")), // Strict inequality (ADR 0002)
+        "%" => Some(StructuralBinary::Remainder),
+        "==" => Some(StructuralBinary::Equality("==")),
+        "=:=" => Some(StructuralBinary::Equality("=:=")), // Strict equality (ADR 0002)
+        "/=" => Some(StructuralBinary::Equality("/=")),   // Loose inequality (ADR 0002)
+        "=/=" => Some(StructuralBinary::Equality("=/=")), // Strict inequality (ADR 0002)
         _ => None,
     }
 }
@@ -1438,7 +1454,7 @@ mod tests {
     #[test]
     fn structurally_lowered_binary_selectors_are_the_one_table() {
         assert_eq!(structural_binary("**"), Some(StructuralBinary::Power));
-        assert_eq!(structural_binary("%"), Some(StructuralBinary::Bif("rem")));
+        assert_eq!(structural_binary("%"), Some(StructuralBinary::Remainder));
         assert_eq!(structural_binary("+"), None);
         assert_eq!(structural_binary("<"), None);
     }

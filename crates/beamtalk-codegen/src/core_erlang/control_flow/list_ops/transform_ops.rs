@@ -6,7 +6,6 @@
 
 use super::super::super::intrinsics::validate_block_arity_exact;
 use super::super::super::{CodeGenError, CoreErlangGenerator, Result};
-use super::super::ThreadingPlan;
 use super::fold_driver::FoldOp;
 use crate::core_erlang::carrier::{Lowered, ThreadedCarrier};
 use beamtalk_cerl_doc::docvec;
@@ -217,25 +216,25 @@ impl CoreErlangGenerator {
                 .generate_list_inject_with_mutations(receiver, initial, body_block, guard_selector)
                 .map(Lowered::Carrier);
         }
-        // Pure-block fast path — emit inline lists:foldl instead of
-        // calling beamtalk_collection:inject_into at runtime.
-        // This eliminates: (1) the runtime function call overhead, (2) the to_list
-        // indirection when receiver is already a list.
+        // Pure-block fast path for a list: inline `lists:foldl`. Any other
+        // receiver is sent the message, like every other list op (BT-6946), so
+        // a class's own `inject:into:` runs and the rest reach `Collection`'s.
         //
         // lists:foldl calls Fun(Elem, Acc) but Beamtalk convention is Block(Acc, Elem).
         // For literal blocks, we compile the body directly with swapped parameter order
-        // (Elem, Acc) to avoid any wrapper overhead. For non-literal callables, we fall
-        // back to beamtalk_collection:inject_into which handles arg swapping at runtime.
+        // (Elem, Acc) to avoid any wrapper overhead. A non-literal callable is wrapped
+        // to swap its arguments, in the list arm only.
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
-        let safe_list_var = self.fresh_temp_var("temp");
         let init_var = self.fresh_temp_var("temp");
         let init_code = self.expression_doc(initial)?;
-        let lambda_var = self.fresh_temp_var("temp");
+        // The callable as bound ahead of the receiver test: a literal block in
+        // foldl's parameter order, anything else as it is.
+        let callable_var = self.fresh_temp_var("temp");
 
         // Generate the foldl fun: for literal blocks, compile body with swapped
         // parameter order; for non-literal, use runtime arg-swap wrapper.
-        let foldl_fun_doc = if let Expression::Block(body_block) = body {
+        let (callable_doc, foldl_fun, send_fun) = if let Expression::Block(body_block) = body {
             // Literal block: compile directly with foldl parameter order (Elem, Acc).
             // Block params: [0] = acc, [1] = elem (Beamtalk convention)
             // Foldl fun params: (Elem, Acc) (Erlang convention)
@@ -254,7 +253,7 @@ impl CoreErlangGenerator {
             // conditional with a block-local write) must not leak out. It is an
             // actor closure (ADR 0137 §3): it reads the cell, and the call to
             // `lists:foldl` is the bracket.
-            self.with_actor_closure(|this| {
+            let fun = self.with_actor_closure(|this| {
                 let body_doc = this.with_closed_fun_scope(|this| {
                     // Bind in swapped order: foldl's first param is Elem, second is Acc
                     if let Some(param) = body_block.parameters.get(1) {
@@ -272,46 +271,72 @@ impl CoreErlangGenerator {
                     body_doc,
                     Layout::Flat,
                 ))
-            })?
+            })?;
+            let as_sent = self.swapped_fold_callable_doc(&callable_var);
+            (fun, leaf::var(callable_var.clone()), as_sent)
         } else {
-            // Non-literal callable: wrap to swap args at runtime.
-            let body_var = self.fresh_temp_var("temp");
-            let body_code =
+            let callable =
                 self.non_literal_callable_doc(body, Construct::InjectInto.selector(), 2)?;
-            let swapped = form::fun_of(
-                [leaf::var("Elem"), leaf::var("Acc")],
-                self.annotate_current_send_call(docvec![
-                    "apply ",
-                    leaf::var(body_var.clone()),
-                    " (Acc, Elem)"
-                ]),
-                Layout::Flat,
+            // ADR 0160 §2a: the inlined fold never reaches the callee's own
+            // guard, so its callable is checked in the list arm. The check is
+            // keyed on the declaring class (`Collection`) and names
+            // `class_of(receiver)`, as the callee prologue does.
+            let swapped = self.swapped_fold_callable_doc(&callable_var);
+            let checked = self.with_call_site_arg_checks(
+                "Collection",
+                Construct::InjectInto.selector(),
+                Some(&list_var),
+                &[(1, &callable_var)],
+                swapped,
             );
-            // ADR 0160 §2a: `inject:into:` converts any receiver with
-            // `to_list`, so no class is proven here (Rule 1) and the inlined
-            // fold never reaches the callee's own guard. The check is keyed on
-            // the declaring class (`Collection`) and names `class_of(receiver)`,
-            // as the callee prologue does. It runs where the callable is bound,
-            // before the fold starts (the receiver, `initial` and the callable
-            // are all evaluated by then).
-            docvec![
-                form::let_prefix(leaf::var(body_var.clone()), body_code),
-                self.with_call_site_arg_checks(
-                    "Collection",
-                    Construct::InjectInto.selector(),
-                    Some(&list_var),
-                    &[(1, &body_var)],
-                    swapped,
-                ),
-            ]
+            (callable, checked, leaf::var(callable_var.clone()))
         };
+        let fold = form::call(
+            "lists",
+            "foldl",
+            [
+                foldl_fun,
+                leaf::var(init_var.clone()),
+                leaf::var(list_var.clone()),
+            ],
+        );
+        let send = self.runtime_send_call(
+            leaf::var(list_var.clone()),
+            Construct::InjectInto.selector(),
+            vec![leaf::var(init_var.clone()), send_fun],
+        );
 
         Ok(Lowered::Value(docvec![
-            super::list_recv_to_safe_list_doc(recv_code, None, list_var, safe_list_var.clone()),
-            form::let_prefix(leaf::var(init_var.clone()), init_code),
-            form::let_prefix(leaf::var(lambda_var.clone()), foldl_fun_doc),
-            ThreadingPlan::foldl_expr_doc(&lambda_var, leaf::var(init_var), &safe_list_var),
+            form::let_prefix(leaf::var(list_var.clone()), recv_code),
+            form::let_prefix(leaf::var(init_var), init_code),
+            form::let_prefix(leaf::var(callable_var), callable_doc),
+            Self::type_test_case(
+                form::call("erlang", "is_list", [leaf::var(list_var)]),
+                fold,
+                send
+            ),
         ]))
+    }
+
+    /// `fun (Acc, Elem) -> apply Callable (Elem, Acc)`: the two-argument
+    /// callable bound to `callable_var` with its parameters swapped, between
+    /// `inject:into:`'s order and `lists:foldl/3`'s.
+    fn swapped_fold_callable_doc(&mut self, callable_var: &str) -> Document<'static> {
+        let first = self.fresh_temp_var("FoldArg");
+        let second = self.fresh_temp_var("FoldArg");
+        form::fun_of(
+            [leaf::var(first.clone()), leaf::var(second.clone())],
+            self.annotate_current_send_call(docvec![
+                "apply ",
+                leaf::var(callable_var.to_string()),
+                " (",
+                leaf::var(second),
+                ", ",
+                leaf::var(first),
+                ")"
+            ]),
+            Layout::Flat,
+        )
     }
 
     pub(in crate::core_erlang) fn generate_list_inject_with_mutations(

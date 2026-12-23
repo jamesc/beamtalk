@@ -398,9 +398,9 @@ pub(super) fn is_actor_self_send(ctx: &ShapeCtx<'_>, expr: &Expression) -> bool 
 ///
 /// Excludes self-sends with selectors that are intercepted by handlers before
 /// `try_handle_self_dispatch` in `generate_message_send`:
-/// - Structurally lowered binary operators (`>>`, `**`, `++`, `%`, `==`, `=:=`,
-///   `/=`, `=/=`); every other binary selector sent to `self` (`+`, `-`, `<`,
-///   user-defined ones) IS a dispatching self-send (BT-3985,
+/// - The equality operators (`==`, `=:=`, `/=`, `=/=`), lowered whatever the
+///   receiver is; every other binary selector sent to `self` (`+`, `<`, `++`,
+///   `%`, user-defined ones) IS a dispatching self-send (BT-3985,
 ///   [`binary_self_send_dispatches`])
 /// - `asType:` (compile-time erasure)
 /// - `ProtoObject` messages (`class`, `perform:`, `perform:withArguments:`)
@@ -408,7 +408,8 @@ pub(super) fn is_actor_self_send(ctx: &ShapeCtx<'_>, expr: &Expression) -> bool 
 /// - Nil protocol (`isNil`, `notNil`, `ifNil:`, etc.)
 /// - Identity (`yourself`, `hash`)
 /// - Error signaling (`error:`)
-/// - Block evaluation (`value`, `value:`, `repeat`, `whileTrue:`, etc.)
+/// - Block evaluation (`value`, `value:`, `whileTrue:`, etc.); not `repeat`,
+///   a send to an actor's `self`, which is never a block (BT-6946)
 pub(super) fn is_dispatching_actor_self_send(ctx: &ShapeCtx<'_>, expr: &Expression) -> bool {
     if !is_actor_self_send(ctx, expr) {
         return false;
@@ -466,7 +467,10 @@ pub(super) fn binary_send_dispatches_to_self(
         return ctx.in_class_method
             || (ctx.context == CodeGenContext::Actor && !ctx.in_cell_closure);
     }
+    // `C >> #x` on a class name is a direct method lookup, not a send.
     is_own_class_reference(ctx, receiver)
+        && super::operators::structural_binary(op)
+            != Some(super::operators::StructuralBinary::MethodLookup)
 }
 
 /// The selector half of [`is_dispatching_actor_self_send`]'s check —
@@ -492,7 +496,8 @@ pub(super) fn binary_send_dispatches_to_self(
 /// - Nil protocol (`isNil`, `notNil`, `ifNil:`, etc.)
 /// - Identity (`yourself`, `hash`)
 /// - Error signaling (`error:`)
-/// - Block evaluation (`value`, `value:`, `repeat`, `whileTrue:`, etc.)
+/// - Block evaluation (`value`, `value:`, `whileTrue:`, etc.); not `repeat`,
+///   a send to an actor's `self`, which is never a block (BT-6946)
 pub(super) fn selector_dispatches_via_self(selector: &MessageSelector) -> bool {
     // Binary selectors: excluded for cascades only — a standalone binary
     // self-send is decided by `binary_self_send_dispatches` (see the doc).
@@ -508,7 +513,7 @@ pub(super) fn selector_dispatches_via_self(selector: &MessageSelector) -> bool {
     // (`isNil`/`notNil`/`ifNil:`/`ifNotNil:`/`ifNil:ifNotNil:`/
     // `ifNotNil:ifNil:`), exception handling (`on:do:`, `ensure:`),
     // block application (`value`/`value:`/`value:value:`/
-    // `value:value:value:`), block loops (`repeat`/`whileTrue:`/
+    // `value:value:value:`), block loops (`whileTrue:`/
     // `whileFalse:`), object identity (`hash`) and error signaling
     // (`error:`).
     //
@@ -539,7 +544,6 @@ pub(super) fn selector_dispatches_via_self(selector: &MessageSelector) -> bool {
                 | WellKnownSelector::ValueValueValue
                 | WellKnownSelector::WhileTrue
                 | WellKnownSelector::WhileFalse
-                | WellKnownSelector::Repeat
                 | WellKnownSelector::Ensure
                 | WellKnownSelector::Hash
                 | WellKnownSelector::Error
