@@ -2571,7 +2571,7 @@
       {
         "selector": "asJson",
         "signature": "asJson",
-        "doc": "What `Json generate:` writes for this collection: the array of its elements, in\nthe order of `asList`.\n\nEvery element is written out, so a large `Interval`, or a `Bag` that counts one\nelement very often, gives a long array. Write `aBag counts`, or a Dictionary with\n`from` and `to`, where the short form is wanted. A `Dictionary` is written as an\nobject. A subclass overrides `asJson` to choose another form.\n\n## Examples\n```beamtalk\n(1 to: 3) asJson                               // => #(1, 2, 3)\nJson generate: #[1, #[2, 3]]                   // => \"[1,[2,3]]\"\nJson generate: (Bag withAll: #(\"a\", \"a\"))      // => \"[\"\"a\"\",\"\"a\"\"]\"\n```"
+        "doc": "What `Json generate:` writes for this collection: the array of its elements, in\nthe order of `asList`.\n\nEvery element is written out, so a large `Interval`, or a `Bag` that counts one\nelement very often, gives a long array. Write `aBag counts`, or a Dictionary with\n`from` and `to`, where the short form is wanted. A `Dictionary` is written as an\nobject. A subclass overrides `asJson` to choose another form.\n\nIt reads all elements, so for a collection that never ends it does not finish, as\nwith `asList`.\n\n## Examples\n```beamtalk\n(1 to: 3) asJson                               // => #(1, 2, 3)\nJson generate: #[1, #[2, 3]]                   // => \"[1,[2,3]]\"\nJson generate: (Bag withAll: #(\"a\", \"a\"))      // => \"[\"\"a\"\",\"\"a\"\"]\"\n```"
       },
       {
         "selector": "asString",

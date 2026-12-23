@@ -540,6 +540,9 @@ abstract typed Value subclass: Collection(E)
   /// `from` and `to`, where the short form is wanted. A `Dictionary` is written as an
   /// object. A subclass overrides `asJson` to choose another form.
   ///
+  /// It reads all elements, so for a collection that never ends it does not finish, as
+  /// with `asList`.
+  ///
   /// ## Examples
   /// ```beamtalk
   /// (1 to: 3) asJson                               // => #(1, 2, 3)
