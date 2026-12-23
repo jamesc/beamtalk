@@ -469,8 +469,9 @@ no_room() ->
 Wait, in the job's caller, for the reply of `Job`. `Mon` monitors `Pid`, whatever
 the caller waits on: the wrapper, or the edit executor that has queued the job.
 Answers `{done, Value}` (the ChangeLog warnings the job queued are queued here
-first) and re-raises what the job raised. `{refused, Error}` is the executor
-refusing an edit it never started. `Pid` going down before any reply raises a
+first) and re-raises what the job raised. `{refused, Error}` is an edit that never
+ran: refused by the executor, or by the wrapper or the job for want of a process
+(`no_room/0`). `Pid` going down before any reply raises a
 structured error: for a wrapper, that the edit stopped; for the executor, that
 the queue stopped.
 """.

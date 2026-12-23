@@ -50,6 +50,7 @@ use super::release::assembly::{ebin_files, priv_dirs};
 use super::release::closure::{
     AppClosure, StagedApp, compute_app_closure, is_runtime_app, stage_native_apps,
 };
+use super::util::to_forward_slash;
 
 /// Build a single-file escript for the project at `project_root`.
 ///
@@ -250,7 +251,8 @@ fn escript_closure(
 /// A native library is an error: loading one from an archive always fails. Any
 /// other file is a warning, because only the author knows whether the program
 /// opens it (`certifi`, for one, compiles its `priv/cacerts.pem` into a
-/// module). The files are listed, so the author can judge.
+/// module). The files are listed, so the author can judge: by their path in
+/// the package, with `/` on every platform, under the package's name.
 fn check_priv_dirs(apps: &[StagedApp], options: &beamtalk_core::CompilerOptions) -> Result<()> {
     let mut libraries = String::new();
     let mut others = String::new();
@@ -260,9 +262,13 @@ fn check_priv_dirs(apps: &[StagedApp], options: &beamtalk_core::CompilerOptions)
         let mut seen = HashSet::new();
         for (dir, kind) in priv_dirs(app) {
             let (_, package) = resolve_priv_dir(&dir, kind)?;
-            collect_files(&dir, &package, &mut budget, &mut files, &mut seen)?;
+            let mut found = Vec::new();
+            collect_files(&dir, &package, &mut budget, &mut found, &mut seen)?;
+            files.extend(found.iter().map(|file| path_in_package(&dir, file)));
         }
         files.sort();
+        // Two `priv/` sources of one application can hold the same path.
+        files.dedup();
         let (native, rest): (Vec<_>, Vec<_>) =
             files.into_iter().partition(|f| is_native_library(f));
         list_files(&mut libraries, &app.name, &native);
@@ -290,6 +296,13 @@ fn check_priv_dirs(apps: &[StagedApp], options: &beamtalk_core::CompilerOptions)
         eprint!("warning: {message}");
     }
     Ok(())
+}
+
+/// `file`, found under the `priv/` directory `dir`, as `priv/<path>` with `/`
+/// separators.
+fn path_in_package(dir: &Utf8Path, file: &Utf8Path) -> Utf8PathBuf {
+    let relative = file.strip_prefix(dir).unwrap_or(file);
+    to_forward_slash(Utf8Path::new("priv").join(relative).as_str()).into()
 }
 
 /// Whether `file` is a shared library by its name (`x.so`, `x.so.1`, `x.dll`,
@@ -940,7 +953,8 @@ mod tests {
         ] {
             let err = priv_error(&["data.txt", library], &options).expect("an error");
             assert!(err.contains("  pkg:\n"), "got: {err}");
-            assert!(err.contains(library), "got: {err}");
+            let line = format!("\n    priv/{library}\n");
+            assert!(err.contains(&line), "got: {err}");
             assert!(!err.contains("data.txt"), "got: {err}");
         }
     }
@@ -962,7 +976,7 @@ mod tests {
 
         let options = beamtalk_core::CompilerOptions::default();
         let err = check_priv_dirs(&[app], &options).unwrap_err().to_string();
-        assert!(err.contains("priv/lib/nif.so"), "got: {err}");
+        assert!(err.contains("\n    priv/lib/nif.so\n"), "got: {err}");
     }
 
     /// A directory link that leaves the package is an error whatever it leads
@@ -1028,7 +1042,8 @@ mod tests {
         assert_eq!(priv_error(&files, &options), None);
         let err = priv_error(&files, &strict).expect("an error");
         for file in files {
-            assert!(err.contains(file), "got: {err}");
+            let line = format!("\n    priv/{file}\n");
+            assert!(err.contains(&line), "got: {err}");
         }
         assert_eq!(priv_error(&[], &strict), None, "an empty priv/");
     }
