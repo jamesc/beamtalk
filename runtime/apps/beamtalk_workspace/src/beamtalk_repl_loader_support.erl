@@ -43,6 +43,7 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     track_declared_protocols/3,
     forget_module_protocols/1,
     forget_file_protocols/2,
+    move_file_protocols/3,
     with_ambient_protocol_sources/1,
     class_name_atoms/1,
     is_stdlib_path/1,
@@ -1013,6 +1014,25 @@ forget_file_protocols(_Module, undefined) ->
 forget_file_protocols(Module, Path) ->
     File = #{package => beamtalk_module_name:package_of(Module), module => Module, path => Path},
     hand_over(beamtalk_workspace_meta:replace_protocol_sources(File, [])).
+
+-doc """
+The dependency's file at `Old` is at `New` now, with the same text: so are its protocols,
+one with a live edit included. `Module` is what the file was compiled to.
+""".
+-spec move_file_protocols(module(), string() | undefined, string() | undefined) -> ok.
+move_file_protocols(_Module, Old, New) when Old =:= New; Old =:= undefined; New =:= undefined ->
+    ok;
+move_file_protocols(Module, Old, New) ->
+    Package = beamtalk_module_name:package_of(Module),
+    Moved = [
+        P#{path := New}
+     || #{package := Of, path := Path} = P <- beamtalk_workspace_meta:all_protocol_sources(),
+        Of =:= Package,
+        Path =:= Old
+    ],
+    File = #{package => Package, module => Module, path => Old},
+    _ = beamtalk_workspace_meta:replace_protocol_sources(File, Moved),
+    ok.
 
 %% The registry has one protocol of a name. Where that was one of `Dropped`, which are
 %% gone, and another package has one too, that one is registered in its place (BT-6949).

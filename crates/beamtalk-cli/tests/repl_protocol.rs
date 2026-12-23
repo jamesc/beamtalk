@@ -2902,15 +2902,39 @@ fn e2e_protocols_follow_their_files() {
     sync_own(&mut client, "Value subclass: Greets\n");
     expect_greeting(&mut client, "one");
 
-    // The first dependency is in another directory, and the old one is gone.
-    write_dependency("moved", "e2e_one", protocol("E2eGreets", "moved"));
-    let two = tmp_dir.path().join("two/beamtalk.toml");
-    let manifest = fs::read_to_string(&two).expect("read manifest");
-    fs::write(&two, manifest.replace("../one", "../moved")).expect("write manifest");
-    fs::remove_dir_all(tmp_dir.path().join("one")).expect("remove the old directory");
+    // The first dependency is in another directory with the same text, and the old one is
+    // gone. A live edit is still one of that package's protocol.
+    let move_first = |from: &str, to: &str, word: &str| {
+        write_dependency(to, "e2e_one", protocol("E2eGreets", word));
+        let two = tmp_dir.path().join("two/beamtalk.toml");
+        let manifest = fs::read_to_string(&two).expect("read manifest");
+        let manifest = manifest.replace(&format!("../{from}"), &format!("../{to}"));
+        fs::write(&two, manifest).expect("write manifest");
+        fs::remove_dir_all(tmp_dir.path().join(from)).expect("remove the old directory");
+    };
+    let expect_one_text_of_each = |client: &mut ReplClient| {
+        assert_eq!(
+            client
+                .eval("((Erlang beamtalk_workspace_meta) all_protocol_sources) size")
+                .unwrap(),
+            "3"
+        );
+    };
+    move_first("one", "same", "one");
+    write_app("same", "Value subclass: Greets\n");
+    sync(&mut client, &app).expect("sync the moved dependency");
+    client
+        .eval("E2eGreets >> greeting => \"live\"")
+        .expect("edit the protocol of the moved dependency");
+    expect_greeting(&mut client, "live");
+    expect_one_text_of_each(&mut client);
+
+    // It moves again, with another text.
+    move_first("same", "moved", "moved");
     write_app("moved", "Value subclass: Greets\n");
     sync(&mut client, &app).expect("sync the moved dependency");
     expect_greeting(&mut client, "moved");
+    expect_one_text_of_each(&mut client);
 
     // Its file has another protocol.
     write_dependency("moved", "e2e_one", protocol("E2eWaves", "wave"));
