@@ -116,8 +116,9 @@ needs the same clean `{ok, _} | {error, #beamtalk_error{}}` contract that
 `beamtalk_repl_eval:compile_method/6` and `new_class/2` already offer, so this
 wrapper catches the wrapped error and returns it directly. The `Selector` is
 the method-name binary carried by a `Workspace changes` row; for a class-level
-entry (which has no selector) pass the `<<"new-class">>` placeholder, which
-`find_revert_target/3` resolves to the class's own entry.
+entry (which has no selector) pass its kind (`<<"new-class">>`, `<<"class-def">>`,
+`<<"remove-class">>` or `<<"rename-class">>`), which `find_revert_target/3`
+resolves to the class's own entry of that kind.
 
 `Side` disambiguates a same-selector instance-side entry from a class-side one
 (e.g. an unflushed instance-side patch to `#foo` and a later class-side
@@ -236,16 +237,14 @@ extract_revert_target_from_map(M) ->
         ->
             {ok, atom_to_binary(ClassAtom, utf8), SelectorAtom, Side};
         {ClassAtom, nil} when is_atom(ClassAtom), ClassAtom =/= nil, ClassAtom =/= undefined ->
+            %% An entry of a whole class carries `selector = nil`: its kind names it
+            %% (`find_revert_target/3`). It is always sideless, so `Side` is
+            %% `undefined` here regardless of what the map carried.
             Target =
                 case maps:get(kind, M, undefined) of
-                    'class-def' -> 'class-def';
+                    Kind when is_atom(Kind), Kind =/= nil, Kind =/= undefined -> Kind;
                     _ -> 'new-class'
                 end,
-            %% A new-class entry carries `selector = nil` (it has no selector). Map
-            %% it to the `'new-class'` placeholder so `do_revert`/`find_revert_target`
-            %% resolve the class's new-class entry and remove the class.
-            %% A new-class entry is always sideless, so `Side` is `undefined` here
-            %% regardless of what the map carried.
             {ok, atom_to_binary(ClassAtom, utf8), Target, undefined};
         _ ->
             {error,

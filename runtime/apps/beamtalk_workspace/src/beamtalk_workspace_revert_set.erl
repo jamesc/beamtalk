@@ -181,7 +181,7 @@ undo_whole('new-class', ClassNameBin, [], [New | _] = Covered) ->
             leave(Covered, <<"the class has unsaved changes from before it was created">>)
     end;
 undo_whole('remove-class', ClassNameBin, Before, [Removal]) ->
-    case ?LOG:find_revert_target(ClassNameBin, 'new-class') of
+    case ?LOG:find_revert_target(ClassNameBin, 'remove-class') of
         {reinstall_class, Source, Removal} ->
             _ = ?REVERT:reinstall_reverted_class(ClassNameBin, Source, Removal),
             {Undone, Left} =
