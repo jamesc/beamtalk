@@ -97,7 +97,7 @@ send_before_row() ->
     Definer = define(Name, info(none, #{foo => fun(_Self) -> foo end})),
     Registrar = held(),
     ?assertNot(beamtalk_class_metadata:is_published(Name)),
-    ?assertEqual({value, class_not_found}, answer(send(Name, foo))),
+    ?assertBtError(class_not_found, class_send(Name, foo)),
     Registrar ! release,
     ?assertMatch({ok, _}, answer(Definer)),
     ?assertEqual({value, foo}, answer(send(Name, foo))),
@@ -218,7 +218,7 @@ start_before_row(Sel) ->
     hold_at(publish_class, 5, Name),
     Loader = run(fun() -> beamtalk_test_module:load_binary(Module, Bin) end),
     Registrar = held(),
-    ?assertEqual({value, class_not_found}, answer(send(Name, Sel))),
+    ?assertBtError(class_not_found, class_send(Name, Sel)),
     Registrar ! release,
     ?assertEqual({value, ok}, answer(Loader)),
     ?assertEqual(Module, started(answer(send(Name, Sel)))),
@@ -522,16 +522,9 @@ info(Superclass, ClassMethods) ->
 define(Name, Info) ->
     run_raw(fun() -> beamtalk_class_registrar:register(Name, Info) end).
 
-%% What generated code does for `Name selector`; `class_not_found` when no class has the name.
+%% What generated code does for `Name selector`, in a process of its own.
 send(Name, Selector) ->
-    run(fun() ->
-        try
-            class_send(Name, Selector)
-        catch
-            error:#{error := #beamtalk_error{kind = class_not_found, class = Name}} ->
-                class_not_found
-        end
-    end).
+    run(fun() -> class_send(Name, Selector) end).
 
 class_send(Name, Selector) ->
     beamtalk_object_class:class_send(Name, Selector, []).
