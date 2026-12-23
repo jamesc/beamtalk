@@ -46,6 +46,15 @@ typed Collection(E) subclass: Bag(E)
 
   // === Accessing ===
 
+  /// How often each element occurs, as a Dictionary.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Bag withAll: #("a", "b", "a")) counts                  // => #{"a" => 2, "b" => 1}
+  /// Json generate: (Bag withAll: #("a", "a")) counts        // => "\{""a"":2}"
+  /// ```
+  counts -> Dictionary(E, Integer) => self.counts
+
   /// Total number of element occurrences (sum of all counts).
   ///
   /// ## Examples

@@ -1727,7 +1727,7 @@ Common uses:
     - The whole body is one FFI call with only literals or the method's own parameters as arguments (`class new => (Erlang erlang) make_ref`), or `self delegate` on a `native:` class. For `new:`, `startLink` and `startLink:` it can also forward to one of the class's own class methods, whose body is such a call or its selector primitive (`class new: elements => self withAll: elements`).
     - The Erlang function is on the compiler's list of functions known to create nothing (`make_ref`, some of `lists` and `maps`, and the functions behind the stdlib constructors below). An Erlang function that is not on the list, one of your own included, keeps the constructor in the constructor owner.
 
-    In the stdlib these are `Reference new`, `Random new`, `Queue new`, `List new:`, `Set new`, `Set new:`, `Array new:`, `Tuple new:` and `AtomicCounter new:`. A constructor that the compiler cannot prove only costs a message to the constructor owner.
+    In the stdlib these are `Reference new`, `Random new`, `Queue new`, `List new:`, `Set new`, `Set new:`, `Array new`, `Array new:`, `Tuple new:` and `AtomicCounter new:`. A constructor that the compiler cannot prove only costs a message to the constructor owner.
 
     **The development check.** The proof rests on a list that can be wrong, and code that a proven constructor reaches (the `asList` of its argument, or a field default of a `Value`) can still create something. So a build without `--optimize`, and a class compiled in the REPL's workspace, checks each constructor that runs in the caller, and a `Value`'s generated `new` whose field defaults run code. When one leaves a link, a port, a monitor or an ETS table with the calling process, a warning is logged with the class, the selector and what was left; in a workspace it is in `workspace.log`. The fix is the same as for `class-method-process-resource` below: create the resource in an Actor. `beamtalk release`, an escript and `--optimize` builds contain no check. Timers are not checked, and because the ETS count is of the whole node, a table made by another process at the same moment can make the check name a table that the caller already owned.
 
@@ -10473,6 +10473,15 @@ s asList
 ```
 
 If you need immediate side effects, use the eager collection method (`List do:`) or call a terminal operation right away.
+
+### JSON of a Collection
+
+`Json generate:` writes a collection as the array of its elements, in the order of `asList`; a `Dictionary` becomes an object. The rule is a method, `Collection>>asJson`, so your own `Collection` subclass follows it, and overrides `asJson` where another form fits better (a sorted map would answer a Dictionary). All elements are written out: `(1 to: 1000000)` gives a million numbers, and a `Bag` repeats each element as often as it occurs; write `aBag counts` for the short form. A `Tuple` and a `Stream` have no JSON form and raise a `type_error`: a Stream may never end, so send it `take:` first. For the same reason, a `Collection` of your own that never ends needs its own `asJson`.
+
+```beamtalk
+Json generate: #[1, (Queue withAll: #(2, 3))]  // => "[1,[2,3]]"
+Json generate: (Stream from: 1)                // => ERROR: type_error
+```
 
 ### JsonMapping — Declarative JSON Field Mapping
 

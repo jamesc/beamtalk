@@ -140,6 +140,8 @@ shape_migration_test_() ->
                 fun test_pack_unpack_nested_value_round_trip/0},
             {"pack/1 passes a builtin Array field through as a raw term",
                 fun test_pack_passthrough_builtin_array_field/0},
+            {"an Array where a Value is declared keeps its elements",
+                fun test_pack_array_in_value_field_round_trip/0},
             {"unpack/1 rejects an envelope nested past the recursion depth limit",
                 fun test_unpack_rejects_excessive_nesting/0}
         ]
@@ -622,6 +624,22 @@ test_pack_passthrough_builtin_array_field() ->
     {ok, {beamtalk_shape, 'ShapeBox', 1, PackedFields}} = beamtalk_shape_migration:pack(Instance),
     %% Bit-for-bit unchanged — not re-tagged, not re-versioned.
     ?assertEqual(History, maps:get(history, PackedFields)).
+
+%% The tier of a field comes from its declared type (here a Value, as `Collection`
+%% is), so the class of the value has to say that it is an Array.
+test_pack_array_in_value_field_round_trip() ->
+    Array = #{'$beamtalk_class' => 'Array', data => #{0 => 1, 1 => 2}},
+    Instance = #{'$beamtalk_class' => 'ShapeUnionBox', origin => Array},
+    lists:foreach(
+        fun(Pack) ->
+            {ok, {beamtalk_shape, 'ShapeUnionBox', _, Fields} = Envelope} = Pack(Instance),
+            ?assertEqual(Array, maps:get(origin, Fields)),
+            ?assertEqual({ok, Instance}, beamtalk_shape_migration:unpack(Envelope)),
+            {ok, ArrayEnvelope} = Pack(Array),
+            ?assertEqual({ok, Array}, beamtalk_shape_migration:unpack(ArrayEnvelope))
+        end,
+        [fun beamtalk_shape_migration:pack/1, fun beamtalk_shape_migration:pack_wire/1]
+    ).
 
 %% unpack/1 recurses on any {beamtalk_shape, ...} value it finds inside a
 %% field dictionary, regardless of the outer class's own declared field
