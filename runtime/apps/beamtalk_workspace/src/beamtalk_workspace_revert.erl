@@ -763,10 +763,11 @@ ensure_revert_error(Reason, ClassNameBin, SelectorAtom) ->
 
 -spec install_revert_patch(binary(), atom(), binary(), instance | class) -> term().
 install_revert_patch(ClassNameBin, SelectorAtom, PrevBody, Side) ->
-    %% Reverts are durable, human-authored patches that re-install the prior
+    %% Reverts are durable patches of whoever reverts that re-install the prior
     %% source on the original side. The install chokepoint emits the new
     %% ChangeEntry; the original entry is left in place for audit (ADR 0082,
     %% "Undo": revert is itself a patch, not a log mutation).
+    {_Author, Kind} = beamtalk_refactor_support:current_author_context(),
     case
         beamtalk_repl_eval:compile_method(
             ClassNameBin,
@@ -774,7 +775,7 @@ install_revert_patch(ClassNameBin, SelectorAtom, PrevBody, Side) ->
             bare_method(ClassNameBin, SelectorAtom, PrevBody),
             durable,
             <<"repl/revert">>,
-            human,
+            Kind,
             Side
         )
     of

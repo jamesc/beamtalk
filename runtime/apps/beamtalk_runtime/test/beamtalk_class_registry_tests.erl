@@ -78,14 +78,28 @@ class_registered_name_matches_shared_fixture_test() ->
     ]),
     ?assert(length(Cases) > 0),
     lists:foreach(
-        fun(#{<<"class">> := Class, <<"registered">> := Registered, <<"tag">> := Tag}) ->
+        fun(
+            #{
+                <<"class">> := Class,
+                <<"registered">> := Registered,
+                <<"tag">> := Tag,
+                <<"class_object">> := ClassObject,
+                <<"metaclass_object">> := MetaclassObject
+            }
+        ) ->
             Name = binary_to_atom(Class, utf8),
             ?assertEqual(
                 binary_to_atom(Registered, utf8), beamtalk_class_registry:registry_name(Name)
             ),
             ?assertEqual(
                 binary_to_atom(Tag, utf8), beamtalk_class_registry:class_object_tag(Name)
-            )
+            ),
+            %% The class and metaclass objects: the terms a literal compiles to (ADR 0167 §2).
+            ToTuple = fun(Atoms) -> list_to_tuple([binary_to_atom(A, utf8) || A <- Atoms]) end,
+            ?assertEqual(ToTuple(ClassObject), beamtalk_class_object:new(Name)),
+            ?assertEqual(ToTuple(MetaclassObject), beamtalk_class_object:new_meta(Name)),
+            ?assert(beamtalk_class_object:is_class(ToTuple(ClassObject))),
+            ?assert(beamtalk_class_object:is_metaclass(ToTuple(MetaclassObject)))
         end,
         Cases
     ).

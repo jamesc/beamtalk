@@ -168,8 +168,14 @@ compiled_meta(_, _) ->
 abi_mismatch_error(ClassName, Module, Found) ->
     {Reported, Declared} =
         case Found of
+            {ok, Value} when is_integer(Value), Value < ?BT_MODULE_ABI ->
+                {Value,
+                    io_lib:format("module_abi ~p (compiled by an older beamtalk compiler)", [Value])};
+            {ok, Value} when is_integer(Value) ->
+                {Value,
+                    io_lib:format("module_abi ~p (compiled by a newer beamtalk compiler)", [Value])};
             {ok, Value} ->
-                {Value, io_lib:format("module_abi ~p", [Value])};
+                {Value, io_lib:format("module_abi ~0p", [Value])};
             error ->
                 {missing, "no module_abi entry (compiled by an older beamtalk compiler)"};
             {invalid, Why} ->
@@ -193,9 +199,8 @@ abi_mismatch_error(ClassName, Module, Found) ->
     beamtalk_error:with_hint(
         Error2,
         <<
-            "Recompile the package with the compiler that matches this runtime. A module's "
-            "module_abi must equal the runtime's; modules built before ADR 0153 (class variables "
-            "removed) declare none. If the module is newer than the runtime, update the runtime."
+            "Recompile the package, and every package it depends on, with the beamtalk version of "
+            "this runtime. If the module was compiled by a newer beamtalk, update the runtime."
         >>
     ).
 

@@ -3313,90 +3313,38 @@ fn test_self_call_error_branch_tier2_self_send_breadcrumb() {
     );
 }
 
-/// BT-4295 / BT-4756: a user-class literal reads its reference from the
-/// class's static call map (one atom-keyed `persistent_term:get`); only a miss
-/// reaches the runtime, which does the `whereis` and module lookup and
-/// installs the entry. The compiled code itself no longer calls `whereis` or
-/// `module_name_safe/1`, and it still raises `class_not_found` for a class the
-/// runtime reports as undefined.
+/// A class literal is the class object itself, `{'$beamtalk_class', Name}`
+/// (ADR 0167 §2, BT-6713), for a user class and a stdlib class alike: nothing
+/// is looked up, and nothing is raised for a class that is not there.
 #[test]
-fn test_class_literal_reads_static_call_map() {
-    let mut generator = CoreErlangGenerator::new("bt@my_app@main");
-    let doc = generator.generate_class_reference("Point");
-    let output = doc.to_pretty_string();
-    assert_has(
-        "class literal must read its {class_ref, Tag} entry",
-        &output,
-        &[
-            "case call 'persistent_term':'get'('Point class static calls', ~{}~) of <~{{'class_ref', 'Point class'} := ",
-        ],
-    );
-    assert_has(
-        "a miss must ask the runtime, which installs the entry.",
-        &output,
-        &["call 'beamtalk_class_shadow_flags':'class_ref'('Point')"],
-    );
-    assert_has(
-        "a missing class must still raise class_not_found.",
-        &output,
-        &["'class_not_found', 'Point'"],
-    );
-    for gone in ["whereis", "module_name_safe", "{'beamtalk_object'"] {
-        assert_lacks(
-            &format!("the compiled literal must not contain `{gone}`"),
-            &output,
-            &[gone],
-        );
-    }
-}
-
-/// BT-4411: a literal naming a built-in whose routing-fixture row pins its
-/// own module (`String`) builds the class object straight from the run-time
-/// `whereis` result (`{'$beamtalk_class', 'String', Pid}`, no module slot,
-/// ADR 0158 D2); `class_not_found` is unchanged and there is no
-/// `module_name_safe/1` lookup.
-#[test]
-fn test_builtin_class_literal_bakes_pinned_module() {
-    let mut generator = CoreErlangGenerator::new("bt@my_app@main");
-    let output = generator
-        .generate_class_reference("String")
-        .to_pretty_string();
-    let shape = regex::Regex::new(
-        r"(?s)case call 'erlang':'whereis'\('beamtalk_class_String'\) of\s*<'undefined'> when 'true' -> .*'class_not_found', 'String'.*<[\w@]+> when 'true' -> \{'\$beamtalk_class', 'String'\}\s*end",
-    )
-    .unwrap();
-    assert!(
-        shape.is_match(&output),
-        "unexpected String literal shape. Got:\n{output}"
-    );
-    assert_lacks(
-        "a pinned built-in must not look its module up.",
-        &output,
-        &["module_name_safe"],
-    );
-}
-
-/// BT-4411: only a fixture row whose `target_module` *is* the class's own
-/// module is baked. `ErlangModule` routes to `beamtalk_erlang_proxy`, which is
-/// not its class module, so its literal keeps the run-time lookup, as does
-/// every built-in without a target module (`Character`, `Boolean`) (BT-4756:
-/// the run-time lookup is the static call map's miss path).
-#[test]
-fn test_builtin_class_literal_without_own_pinned_module_keeps_lookup() {
-    for class in ["ErlangModule", "Character", "Boolean", "Object"] {
+fn test_class_literal_is_the_class_object() {
+    for class in ["Point", "String", "ErlangModule", "Object", "Missing"] {
         let mut generator = CoreErlangGenerator::new("bt@my_app@main");
         let output = generator.generate_class_reference(class).to_pretty_string();
-        assert_has(
-            &format!("{class} must read its reference from the static call map"),
-            &output,
-            &["{'class_ref', "],
-        );
-        assert_lacks(
-            &format!("{class} must read its reference from the static call map"),
-            &output,
-            &["whereis"],
-        );
+        assert_eq!(output, format!("{{'$beamtalk_class', '{class}'}}"));
     }
+}
+
+/// `Foo class` is the metaclass object, as constant as the literal, and a
+/// package-qualified name gives the same one. A computed receiver still asks
+/// the runtime for its class.
+#[test]
+fn test_class_of_a_class_literal_is_the_metaclass_object() {
+    let code =
+        codegen_source("Object subclass: Probe\n  meta => Point class\n\n  other: x => x class\n");
+    let meta = &code[code.find("'meta'/1 = fun").expect("meta compiled")..];
+    let (meta, other) = meta.split_at(meta.find("'other:'/2 = fun").expect("other compiled"));
+    assert_has(
+        "a literal's class",
+        meta,
+        &["{'$beamtalk_metaclass', 'Point'}"],
+    );
+    assert_lacks("a literal's class", meta, &["'class_of_object'"]);
+    assert_has(
+        "a computed receiver's class",
+        other,
+        &["'class_of_object'("],
+    );
 }
 
 /// BT-4411: every fixture row with a `target_module` that names a stdlib
@@ -3440,21 +3388,7 @@ fn test_qualified_class_reference_uses_canonical_tag() {
         .generate_expression(&expr)
         .unwrap()
         .to_pretty_string();
-    assert_has(
-        "qualified reference must look up the bare class name.",
-        &output,
-        &["'beamtalk_class_shadow_flags':'class_ref'('Parser')"],
-    );
-    assert_has(
-        "qualified reference must carry the canonical tag.",
-        &output,
-        &["{'class_ref', 'Parser class'}"],
-    );
-    assert_lacks(
-        "no package-qualified tag may be emitted.",
-        &output,
-        &["json@Parser"],
-    );
+    assert_eq!(output, "{'$beamtalk_class', 'Parser'}");
 }
 
 /// BT-4074: an `on: json@ParseError do:` filter takes the name-only fast
@@ -3496,8 +3430,8 @@ fn test_qualified_receiver_message_send_table() {
     #[allow(clippy::type_complexity)]
     let cases: Vec<(&str, &str, &str, MessageSelector, Vec<Expression>, &str)> = vec![
         (
-            // Should look up by short class name in the class registry...
-            "class method call looks up the short class name",
+            // Should name the class by its short name...
+            "class method call names the class by its short name",
             "json",
             "Parser",
             MessageSelector::Keyword(vec![KeywordPart::new("parse:", Span::new(12, 18))]),
@@ -3505,7 +3439,7 @@ fn test_qualified_receiver_message_send_table() {
                 "input",
                 Span::new(19, 24),
             ))],
-            "'erlang':'whereis'('beamtalk_class_Parser')",
+            "'class_send'('Parser', 'parse:', [",
         ),
         (
             // ...and dispatch via class_send.
@@ -3959,7 +3893,7 @@ fn test_explicit_own_class_send_cases_on_the_receiver_tag() {
             "'class_who:', 'Base class'} := ",
             "'static_call_target'(",
             ":'class_who:'(_StaticSelf",
-            "'class_send'(_ClassPid",
+            "'class_send'('Base', 'who:', [",
         ],
     );
     assert_eq!(
@@ -4646,11 +4580,8 @@ fn test_direct_constructor_codegen_table() {
             flags: (false, false),
             selector: MessageSelector::Unary("new".into()),
             arguments: vec![],
-            has: &[
-                "'erlang':'whereis'('beamtalk_class_Pt')",
-                "'beamtalk_object_class':'class_send'",
-            ],
-            lacks: &[":'new'()"],
+            has: &["call 'beamtalk_object_class':'class_send'('Pt', 'new', [])"],
+            lacks: &[":'new'()", "whereis"],
             counts: &[],
         },
         // `Pt x: 1 y: 2` on an eligible Value uses the generic guarded direct-call shape
@@ -4660,7 +4591,7 @@ fn test_direct_constructor_codegen_table() {
         // class reference; a miss asks the runtime, which installs it only while the guard
         // holds. The direct call is the case's last arm, in tail position, passed the
         // key's value as `ClassSelf`; no `try` wraps it. The hit path calls nothing else:
-        // no flag read, no `function_exported/3`, no `whereis` outside the fallback.
+        // no flag read, no `function_exported/3`, no `whereis`.
         DirectCtorCase {
             label: "eligible keyword constructor calls class_x:y:/3 behind a static call key",
             keyword: Some("x:y:"),
@@ -4678,11 +4609,16 @@ fn test_direct_constructor_codegen_table() {
                 "<_> when 'true' -> call 'beamtalk_class_shadow_flags':'static_call_target'({'bt@test@pt', 'class_x:y:', 'Pt class'}, 'Pt', 'x:y:', 3)",
                 "<_> when 'true' -> call 'bt@test@pt':'class_x:y:'(_StaticSelf",
                 // a declined key falls back to class_send
-                "of <'false'> when 'true' -> let _ClassPid",
-                "'beamtalk_object_class':'class_send'(",
+                "of <'false'> when 'true' -> call 'beamtalk_object_class':'class_send'('Pt', 'x:y:', [",
             ],
             // no `nil` class self (BT-4037); the hit path is the key read only
-            lacks: &["'nil'", "direct_call_ok", "function_exported", "try "],
+            lacks: &[
+                "'nil'",
+                "direct_call_ok",
+                "function_exported",
+                "try ",
+                "whereis",
+            ],
             counts: &[("call 'bt@test@pt':'class_x:y:'(", 1)],
         },
         // Static `new:` keeps the `class_send` fallback even when eligible — the chain

@@ -1486,7 +1486,9 @@ build-github-extension:
     npm ci --quiet
     npm run build
 
-# Tokenizer tests for the Chrome extension, run against the VS Code grammar
+# Tokenizer tests for the Chrome extension, run against the VS Code grammar. Also
+# holds that grammar and the LiveView IDE's browser tokenizer to the colours the
+# compiler's lexer gives (crates/beamtalk-core/tests/fixtures/colour_cases.json).
 [working-directory: 'editors/github-chrome']
 test-github-extension:
     @{{py}} -I ../../scripts/ci/just_recipes.py unix-only test-github-extension echo "🔍 Running GitHub Chrome extension tokenizer tests..." --and npm ci --quiet --and npm test --and echo "✅ GitHub Chrome extension tokenizer tests passed"

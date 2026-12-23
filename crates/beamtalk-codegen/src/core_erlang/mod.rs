@@ -557,146 +557,45 @@ impl CoreErlangGenerator {
 
     /// Generates code for a standalone `ClassReference`.
     ///
-    /// ADR 0019 Phase 3: In workspace mode, checks REPL bindings first for
-    /// convenience names (Transcript, Beamtalk, Workspace), then falls back
-    /// to class registry lookup. In batch mode, goes directly to the registry.
+    /// The class object is its tag and name, so the reference is the literal
+    /// `{'$beamtalk_class', 'Foo'}` (ADR 0167 §2): no process, table or
+    /// `persistent_term` is read, and a class that is missing, or was renamed,
+    /// fails where a message is sent to it (`class_not_found`), as a class held
+    /// in a variable does.
+    ///
+    /// A REPL top-level expression resolves the name first: the session map
+    /// (locals and `bind:as:` entries, ADR 0129 §7), then the class registry,
+    /// so typing the name of a class that is not there raises
+    /// `class_not_found` at the prompt.
     ///
     /// A package-qualified reference (`pkg@Foo`, ADR 0070) compiles exactly
-    /// like `Foo`: the registry lookup is by bare name, and the class object
-    /// carries the canonical `{'$beamtalk_class', 'Foo', Pid}` shape so it compares equal to every
-    /// runtime-built class object for the same class (BT-4074). Package-aware
+    /// like `Foo`: the class object carries the bare name, so it compares equal
+    /// to every other class object for the same class (BT-4074). Package-aware
     /// registry disambiguation is a future phase.
     pub(in crate::core_erlang) fn generate_class_reference(
         &mut self,
         class_name: &str,
     ) -> Document<'static> {
-        // ADR 0129 §7: REPL top-level expressions resolve a name through the
-        // session map (locals and `bind:as:` entries) before the class registry.
-        // Methods and batch-compiled code use the registry only, so a missing
-        // class raises `class_not_found` identically everywhere (§10).
-        if self.context == CodeGenContext::Repl {
-            let class_pid_var = self.fresh_var("ClassPid");
-            let state_var = self.current_state_var();
-            let error_doc = self.class_not_found_error_doc(class_name);
-
-            return docvec![
-                "case call 'maps':'find'(",
-                leaf::atom(class_name.to_string()),
-                ", ",
-                leaf::var(state_var),
-                ") of ",
-                "<{'ok', _BindingVal}> when 'true' -> _BindingVal ",
-                "<'error'> when 'true' -> ",
-                "case ",
-                Self::registered_class_pid_doc(class_name),
-                " of ",
-                error_doc,
-                Self::class_object_from_registry_clause(&class_pid_var, class_name),
-                "end end",
-            ];
+        if self.context != CodeGenContext::Repl {
+            return Self::class_object_tuple_doc(class_name);
         }
-
-        if self.pinned_builtin_class_module(class_name).is_some() {
-            let class_pid_var = self.fresh_var("ClassPid");
-            let object_clause = Self::class_object_from_registry_clause(&class_pid_var, class_name);
-            let error_doc = self.class_not_found_error_doc(class_name);
-            return docvec![
-                "case ",
-                Self::registered_class_pid_doc(class_name),
-                " of ",
-                error_doc,
-                object_clause,
-                "end",
-            ];
-        }
-
-        // BT-4756: read the class reference from the class's static call map
-        // (one atom-keyed `persistent_term:get`), as a static class send reads
-        // its target. A miss asks the runtime, which does the `whereis` +
-        // `module_name_safe/1` lookup and installs the entry; an unregistered
-        // class answers `undefined` (negative verdicts are never cached,
-        // ADR 0142 §2) and raises `class_not_found` as before.
-        let ref_var = self.fresh_var("ClassRef");
-        let miss_var = self.fresh_var("ClassRef");
+        let state_var = self.current_state_var();
         let error_doc = self.class_not_found_error_doc(class_name);
         docvec![
-            "case call 'persistent_term':'get'(",
-            leaf::atom(util::static_calls_key(class_name)),
-            ", ~{}~) of <~{",
-            Self::class_ref_key_doc(class_name),
-            " := ",
-            leaf::var(ref_var.clone()),
-            "}~> when 'true' -> ",
-            leaf::var(ref_var),
-            " <_> when 'true' -> case call 'beamtalk_class_shadow_flags':'class_ref'(",
+            "case call 'maps':'find'(",
             leaf::atom(class_name.to_string()),
-            ") of ",
-            error_doc,
-            "<",
-            leaf::var(miss_var.clone()),
-            "> when 'true' -> ",
-            leaf::var(miss_var),
-            " end end",
-        ]
-    }
-
-    /// BT-4756: `{'class_ref', '<Name> class'}`, the class literal's key in
-    /// the class's static call map
-    /// (`beamtalk_class_shadow_flags:static_call_key()`). Spelled by the
-    /// runtime in `class_ref/1`;
-    /// `GuardedStaticCallTest>>testClassLiteralInstallsItsReferenceUnderTheRuntimesKey`
-    /// fails if the two differ.
-    fn class_ref_key_doc(class_name: &str) -> Document<'static> {
-        docvec![
-            "{",
-            leaf::atom("class_ref".to_string()),
             ", ",
-            leaf::atom(util::metaclass_tag(class_name)),
-            "}",
-        ]
-    }
-
-    /// BT-4411: whether a built-in class literal's routing-fixture row pins a
-    /// compile-time module (the class object no longer carries it, ADR 0158
-    /// D2; the pin only selects the direct `whereis` path), when its row pins one ([`routing::pinned_class_module`]) and that
-    /// module is the class's own compiled module (the one
-    /// `module_name_safe/1` would read at run time). `None` for every other
-    /// class, and for a name declared by more than one package
-    /// ([`Self::is_shadowed_class`]): those keep the run-time module lookup.
-    fn pinned_builtin_class_module(&self, class_name: &str) -> Option<&'static str> {
-        if self.is_shadowed_class(class_name) {
-            return None;
-        }
-        let module = routing::pinned_class_module(class_name)?;
-        (self.compiled_module_name(class_name) == module).then_some(module)
-    }
-
-    /// BT-4723: like [`Self::registered_class_pid_doc`], but an unregistered
-    /// class yields its own name atom instead of `undefined`, so
-    /// `beamtalk_class_dispatch:class_send/4` names the class in the
-    /// `class_not_found` error rather than `'unknown'`:
-    ///
-    /// ```erlang
-    /// case call 'erlang':'whereis'('beamtalk_class_Foo') of
-    ///   <'undefined'> when 'true' -> 'Foo'
-    ///   <ClassPid> when 'true' -> ClassPid
-    /// end
-    /// ```
-    pub(in crate::core_erlang) fn registered_class_pid_or_name_doc(
-        &mut self,
-        class_name: &str,
-    ) -> Document<'static> {
-        let pid_var = self.fresh_var("RegPid");
-        docvec![
+            leaf::var(state_var),
+            ") of ",
+            "<{'ok', _BindingVal}> when 'true' -> _BindingVal ",
+            "<'error'> when 'true' -> ",
             "case ",
             Self::registered_class_pid_doc(class_name),
-            " of <'undefined'> when 'true' -> ",
-            leaf::atom(class_name.to_string()),
-            " <",
-            leaf::var(pid_var.clone()),
-            "> when 'true' -> ",
-            leaf::var(pid_var),
-            " end",
+            " of ",
+            error_doc,
+            "<_> when 'true' -> ",
+            Self::class_object_tuple_doc(class_name),
+            " end end",
         ]
     }
 
@@ -706,13 +605,14 @@ impl CoreErlangGenerator {
     /// BT-4295: the registered name is built at compile time
     /// ([`util::class_registered_name`], pinned to
     /// `beamtalk_class_registry:registry_name/1` by the shared conformance
-    /// fixture), so a class reference costs one `erlang:whereis/1` instead of
+    /// fixture), so the lookup costs one `erlang:whereis/1` instead of
     /// `whereis_class/1`'s per-use `binary_to_atom`. Only the *name* is
     /// compile-time: the pid is looked up on every use, never baked, so a
-    /// restarted class process is found (ADR 0025 amendment §3). The module
-    /// stays a run-time lookup for user classes, so a REPL redefinition into a
-    /// new module is seen; a stdlib built-in whose routing-fixture row pins its
-    /// own module bakes it (BT-4411), since a stdlib class cannot be redefined.
+    /// restarted class process is found (ADR 0025 amendment §3).
+    ///
+    /// A class literal does not use it (ADR 0167 §2). Its users are the sites
+    /// that ask whether the class is there: a REPL prompt's class name, an
+    /// `on:do:` filter, the `isKindOf:` fast paths and a typed `class` send.
     pub(in crate::core_erlang) fn registered_class_pid_doc(class_name: &str) -> Document<'static> {
         docvec![
             "call 'erlang':'whereis'(",
@@ -776,11 +676,10 @@ impl CoreErlangGenerator {
     /// ```
     ///
     /// The registry check stays, so an undefined class raises
-    /// `class_not_found` exactly as [`Self::generate_class_reference`] does;
-    /// only the `module_name_safe/1` ETS reads and the class-object tuple are
-    /// dropped. Returns `None` where the full class object is still needed:
-    /// a REPL top-level expression (a session binding may shadow the name,
-    /// ADR 0129 §7). A package-qualified reference resolves by its bare name
+    /// `class_not_found` when the `on:do:` is reached, not only when an
+    /// exception has to be matched against it. Returns `None` for a REPL
+    /// top-level expression, where a session binding may shadow the name
+    /// (ADR 0129 §7; [`Self::generate_class_reference`]). A package-qualified reference resolves by its bare name
     /// like any other (BT-4074).
     pub(in crate::core_erlang) fn class_name_only_reference(
         &mut self,
@@ -805,23 +704,6 @@ impl CoreErlangGenerator {
         ])
     }
 
-    /// Builds the `<ClassPid> when 'true' -> {'$beamtalk_class',
-    /// 'Name'}` case clause shared by the registry-resolved branches of
-    /// [`Self::generate_class_reference`] above. The class object carries no
-    /// module (ADR 0158 D2), so no `module_name_safe/1` lookup is needed.
-    pub(in crate::core_erlang) fn class_object_from_registry_clause(
-        class_pid_var: &str,
-        class_name: &str,
-    ) -> Document<'static> {
-        docvec![
-            "<",
-            leaf::var(class_pid_var.to_string()),
-            "> when 'true' -> ",
-            Self::class_object_tuple_doc(class_name),
-            " ",
-        ]
-    }
-
     /// `{'$beamtalk_class', 'Name'}`: the class object for `class_name`
     /// (ADR 0158 D2, ADR 0167 §2), the shape `beamtalk_class_object` builds at
     /// run time (tag and class name atom; no pid, no module slot, no `" class"`
@@ -831,13 +713,22 @@ impl CoreErlangGenerator {
     /// (`generate_typed_class_of`) and the guarded class direct call
     /// (`guarded_class_direct_call_doc`).
     pub(in crate::core_erlang) fn class_object_tuple_doc(class_name: &str) -> Document<'static> {
-        docvec![
-            "{",
+        form::tuple([
             leaf::atom(sentinel_tags::CLASS_OBJECT),
-            ", ",
             leaf::atom(class_name.to_string()),
-            "}",
-        ]
+        ])
+    }
+
+    /// `{'$beamtalk_metaclass', 'Name'}`: the metaclass object of `class_name`,
+    /// what `Name class` answers (ADR 0167 §2). See
+    /// [`Self::class_object_tuple_doc`].
+    pub(in crate::core_erlang) fn metaclass_object_tuple_doc(
+        class_name: &str,
+    ) -> Document<'static> {
+        form::tuple([
+            leaf::atom(sentinel_tags::METACLASS_OBJECT),
+            leaf::atom(class_name.to_string()),
+        ])
     }
 
     /// Generates Core Erlang code that raises a `class_not_found` error for undefined classes.

@@ -569,7 +569,8 @@ fn two_branch_tail_with_a_non_tail_conditional_keeps_its_frame() {
 
 #[test]
 fn two_branch_tail_with_a_class_reference_keeps_its_frame() {
-    // A class reference is a registry lookup that raises `class_not_found`;
+    // At the REPL prompt a class reference is a registry lookup that raises
+    // `class_not_found`, so the rewrite does not take one as a plain value;
     // the helper evaluates both values before sending, which would move that
     // error ahead of the receiver's own `does_not_understand`.
     let code = codegen_checked(

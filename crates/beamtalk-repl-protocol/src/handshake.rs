@@ -460,6 +460,9 @@ pub struct AuthHandshake {
     /// The server's `auth_ok` echoed `"request_jobs": true`: it will serve
     /// this connection's requests as jobs. Only ever true after an opt-in.
     request_jobs_granted: bool,
+    /// The access classes to ask for (ADR 0169 Decision 3); `None` asks for
+    /// none by name and gets every class.
+    access: Option<Vec<String>>,
     /// `(nonce, challenge)` when the workspace must prove its identity
     /// before the cookie is sent (BT-5188).
     identity: Option<(String, String)>,
@@ -477,6 +480,7 @@ impl std::fmt::Debug for AuthHandshake {
             .field("join", &self.join)
             .field("request_jobs", &self.request_jobs)
             .field("request_jobs_granted", &self.request_jobs_granted)
+            .field("access", &self.access)
             .field("identity_check", &self.identity.is_some())
             .finish()
     }
@@ -496,6 +500,7 @@ impl AuthHandshake {
             join: false,
             request_jobs: false,
             request_jobs_granted: false,
+            access: None,
             identity: None,
         }
     }
@@ -516,6 +521,15 @@ impl AuthHandshake {
     #[must_use]
     pub fn with_request_jobs(mut self) -> Self {
         self.request_jobs = true;
+        self
+    }
+
+    /// Hold only these access classes (`"read"`, `"change"`, `"save"`,
+    /// `"admin"`) on this connection: the server refuses an op of any other
+    /// class. Without it the connection holds them all.
+    #[must_use]
+    pub fn with_access(mut self, classes: &[String]) -> Self {
+        self.access = Some(classes.to_vec());
         self
     }
 
@@ -558,6 +572,9 @@ impl AuthHandshake {
         }
         if self.request_jobs {
             auth["request_jobs"] = Value::Bool(true);
+        }
+        if let Some(classes) = &self.access {
+            auth["access"] = Value::from(classes.clone());
         }
         let text =
             serde_json::to_string(&auth).map_err(|e| format!("failed to serialise auth: {e}"))?;
@@ -1265,6 +1282,26 @@ mod tests {
         }
         handshake.on_value(&ack).expect("auth_ok");
         handshake.request_jobs_granted()
+    }
+
+    /// ADR 0169 Decision 3: the classes a client asks for reach the `auth`
+    /// frame, and a client that asks for none sends no `access` at all.
+    #[test]
+    fn auth_frame_carries_the_access_asked_for() {
+        let auth = |mut h: AuthHandshake| {
+            let Ok(AuthStep::Send(text)) = h.on_frame(r#"{"op":"auth-required"}"#) else {
+                panic!("expected the auth frame");
+            };
+            serde_json::from_str::<Value>(&text).unwrap()
+        };
+        let plain = AuthHandshake::new("c", "mcp", None);
+        assert!(auth(plain).get("access").is_none());
+        let narrow = AuthHandshake::new("c", "mcp", None)
+            .with_access(&["read".to_string(), "change".to_string()]);
+        assert_eq!(
+            auth(narrow)["access"],
+            serde_json::json!(["read", "change"])
+        );
     }
 
     #[test]
