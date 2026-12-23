@@ -19,10 +19,10 @@ read a Linux `stat` line by the rule in
 
 -export([identify/1, await_exit/3]).
 -ifdef(TEST).
--export([proc_stat/1]).
+-export([proc_stat/1, proc_look/1, ps_look/1, tasklist_look/2, await_exit_look/3]).
 -endif.
 
--export_type([identity/0]).
+-export_type([identity/0, look/0]).
 
 %% Equal for two looks at one process, different for a later process with the
 %% same pid: its start time or, on Windows, the name of its program.
@@ -30,56 +30,91 @@ read a Linux `stat` line by the rule in
 
 -define(POLL_MS, 100).
 
+%% What one look at a pid tells. `unknown`: the look itself failed.
+-type look() :: {running, identity()} | not_found | unknown.
+
 -doc """
-The running process with this pid, or `not_found`. An exited process that its
-parent has not collected yet (a zombie) is `not_found`: it holds no port or
-file any more, and in a container it may never be collected. So is a process
-this one is not allowed to see, or one in another PID namespace.
+The running process with this pid, `not_found`, or `unknown` when it could not
+be looked up. An exited process that its parent has not collected yet (a
+zombie) is `not_found`: it holds no port or file any more, and in a container
+it may never be collected. So is a process this one is not allowed to see, or
+one in another PID namespace.
 """.
--spec identify(pos_integer()) -> {running, identity()} | not_found.
+-spec identify(pos_integer()) -> look().
 identify(Pid) ->
     identify(os:type(), integer_to_list(Pid)).
 
 identify({unix, linux}, Pid) ->
-    case file:read_file("/proc/" ++ Pid ++ "/stat") of
-        {ok, Stat} ->
-            case proc_stat(Stat) of
-                {State, _} when State =:= <<"Z">>; State =:= <<"X">> -> not_found;
-                {_, StartTime} -> {running, StartTime};
-                malformed -> not_found
-            end;
-        {error, _} ->
-            not_found
-    end;
+    proc_look(file:read_file("/proc/" ++ Pid ++ "/stat"));
 identify({unix, _}, Pid) ->
     %% The start time is printed as local time; a fixed zone and locale make
     %% it the same for every caller.
-    Out = os:cmd("LC_ALL=C TZ=UTC0 ps -o stat=,lstart= -p " ++ Pid ++ " 2>/dev/null"),
-    case string:lexemes(Out, " \n") of
-        [] -> not_found;
-        [[$Z | _] | _] -> not_found;
-        [_State | StartTime] -> {running, lists:flatten(lists:join(" ", StartTime))}
-    end;
+    ps_look(os:cmd("LC_ALL=C TZ=UTC0 ps -o stat=,lstart= -p " ++ Pid ++ " 2>&1; echo \"exit $?\""));
 identify({win32, _}, Pid) ->
-    %% One line, `"erl.exe","1234",...`, or a message in the system's language.
-    Out = os:cmd("tasklist /FI \"PID eq " ++ Pid ++ "\" /FO CSV /NH 2>nul"),
-    case string:split(Out, "\",\"" ++ Pid ++ "\",") of
-        [Program, _] -> {running, string:trim(Program)};
-        _ -> not_found
+    tasklist_look(
+        Pid, os:cmd("tasklist /FI \"PID eq " ++ Pid ++ "\" /FO CSV /NH 2>nul && echo listed")
+    ).
+
+-spec proc_look({ok, binary()} | {error, term()}) -> look().
+proc_look({ok, Stat}) ->
+    case proc_stat(Stat) of
+        {State, _} when State =:= <<"Z">>; State =:= <<"X">> -> not_found;
+        {_, StartTime} -> {running, StartTime};
+        malformed -> unknown
+    end;
+%% `esrch`: it exited between the open and the read.
+proc_look({error, Gone}) when Gone =:= enoent; Gone =:= esrch ->
+    not_found;
+proc_look({error, _}) ->
+    unknown.
+
+%% `ps` prints nothing and exits with 1 when there is no such process.
+-spec ps_look(string()) -> look().
+ps_look(Out) ->
+    case string:lexemes(Out, " \n") of
+        ["exit", "1"] ->
+            not_found;
+        Words ->
+            case lists:split(max(0, length(Words) - 2), Words) of
+                {[[$Z | _] | _], ["exit", "0"]} -> not_found;
+                {[_State | [_ | _] = Start], ["exit", "0"]} -> {running, lists:append(lists:join(" ", Start))};
+                _ -> unknown
+            end
     end.
 
--doc "Wait until the process `identify/1` found has exited, at most `TimeoutMs`.".
+%% One line, `"erl.exe","1234",...`, or a message in the system's language,
+%% then `listed` if `tasklist` succeeded.
+-spec tasklist_look(string(), string()) -> look().
+tasklist_look(Pid, Out) ->
+    case string:split(Out, "\",\"" ++ Pid ++ "\",") of
+        [Program, _] ->
+            {running, string:trim(Program)};
+        [_] ->
+            case lists:suffix("listed", string:trim(Out)) of
+                true -> not_found;
+                false -> unknown
+            end
+    end.
+
+-doc """
+Wait until the process `identify/1` found has exited, at most `TimeoutMs`. A
+look that fails does not count as an exit.
+""".
 -spec await_exit(pos_integer(), identity(), non_neg_integer()) -> ok | timeout.
 await_exit(Pid, Identity, TimeoutMs) ->
-    await_exit_until(Pid, Identity, erlang:monotonic_time(millisecond) + TimeoutMs).
+    await_exit_look(fun() -> identify(Pid) end, Identity, TimeoutMs).
 
-await_exit_until(Pid, Identity, Deadline) ->
-    case identify(Pid) of
-        {running, Identity} ->
+-spec await_exit_look(fun(() -> look()), identity(), non_neg_integer()) -> ok | timeout.
+await_exit_look(Look, Identity, TimeoutMs) ->
+    await_exit_until(Look, Identity, erlang:monotonic_time(millisecond) + TimeoutMs).
+
+await_exit_until(Look, Identity, Deadline) ->
+    case Look() of
+        Seen when Seen =:= {running, Identity}; Seen =:= unknown ->
             case Deadline - erlang:monotonic_time(millisecond) of
                 Left when Left > 0 ->
                     timer:sleep(min(Left, ?POLL_MS)),
-                    await_exit_until(Pid, Identity, Deadline);
+                    await_exit_until(Look, Identity, Deadline);
                 _ ->
                     timeout
             end;

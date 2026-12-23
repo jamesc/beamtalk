@@ -1702,7 +1702,8 @@ fn release_launcher_foreground_ping_eval_rpc_stop_lifecycle_test() {
 }
 
 /// BT-6907: a node with output queued for a child that stopped reading it
-/// still exits, with status 255 because the output is lost. `stop` does not
+/// still exits, with status 255 because the output is lost; so does `eval`'s
+/// own node. `stop` does not
 /// say that the node has stopped before that: given too short a limit it fails
 /// and names the process.
 #[cfg(unix)]
@@ -1763,19 +1764,41 @@ fn release_stop_ends_a_node_with_a_full_port_test() {
         "stderr={stderr}"
     );
 
-    // Well before the child itself ends.
+    assert_eq!(exit_code_within_a_minute(&mut foreground), Some(255));
+
+    // `eval` runs in a node of its own, which does not load `vm.args`. The flags
+    // give it a full port before it runs the entry.
+    let full_port = r#"-eval "S = self(), spawn(fun() ->
+        P = open_port({spawn_executable, \"/bin/sleep\"}, [{args, [\"120\"]}]),
+        true = port_command(P, binary:copy(<<0>>, 1000000), [nosuspend]),
+        S ! {queued, element(2, erlang:port_info(P, queue_size)) > 0},
+        timer:sleep(infinity)
+    end), receive {queued, true} -> ok end.""#;
+    let mut eval = ForegroundGuard(
+        launcher("eval")
+            .arg("Beamtalk releaseInfo")
+            .env("ERL_AFLAGS", full_port.replace('\n', " "))
+            .spawn()
+            .expect("spawn bin/<name> eval"),
+    );
+    assert_eq!(exit_code_within_a_minute(&mut eval), Some(255));
+}
+
+/// The exit status of `node`, which must end well before the 120 s its full
+/// port's reader lives.
+#[cfg(unix)]
+fn exit_code_within_a_minute(node: &mut ForegroundGuard) -> Option<i32> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
-    let status = loop {
-        if let Some(status) = foreground.0.try_wait().expect("poll foreground") {
-            break status;
+    loop {
+        if let Some(status) = node.0.try_wait().expect("poll the node") {
+            return status.code();
         }
         assert!(
             std::time::Instant::now() < deadline,
             "the full port kept the node alive"
         );
         std::thread::sleep(std::time::Duration::from_millis(100)); // sleep: poll for exit
-    };
-    assert_eq!(status.code(), Some(255), "{status:?}");
+    }
 }
 
 /// BT-5406 / BT-5408: `ping` answers only once the release has booted, so an

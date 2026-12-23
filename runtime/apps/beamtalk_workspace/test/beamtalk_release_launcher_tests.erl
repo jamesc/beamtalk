@@ -48,9 +48,20 @@ stop_timeout_ms_test() ->
 stop_target_test() ->
     Target = fun beamtalk_release_launcher:stop_target/3,
     ?assertEqual({7, "a"}, Target(7, {running, "a"}, {running, "a"})),
-    ?assertEqual({7, "a"}, Target(7, {running, "a"}, {badrpc, undef})),
+    Undef = {badrpc, {'EXIT', {undef, [{beamtalk_os_process, identify, [7], []}]}}},
+    ?assertEqual({7, "a"}, Target(7, {running, "a"}, Undef)),
     ?assertEqual(not_visible, Target(1, {running, "a"}, {running, "b"})),
-    ?assertEqual(not_visible, Target(7, not_found, {running, "a"})).
+    ?assertEqual(not_visible, Target(7, not_found, {running, "a"})),
+    %% A failed look or call says nothing about the process.
+    [
+        ?assertEqual(unknown, Target(7, Here, There))
+     || {Here, There} <- [
+            {{running, "a"}, {badrpc, timeout}},
+            {{running, "a"}, {badrpc, nodedown}},
+            {{running, "a"}, unknown},
+            {unknown, {running, "a"}}
+        ]
+    ].
 
 %% BT-5744: `ping` against a node on an older release, which has no
 %% `boot_complete/0` (the call is `undef` there), judges it by its

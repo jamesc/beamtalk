@@ -25,6 +25,35 @@ identify_is_stable_for_this_process_test() ->
 identify_unused_pid_test() ->
     ?assertEqual(not_found, beamtalk_os_process:identify(99999999)).
 
+%% Only a positive "no such process" is one: a look that failed is `unknown`.
+a_failed_look_is_not_an_exit_test() ->
+    Proc = fun beamtalk_os_process:proc_look/1,
+    [?assertEqual(not_found, Proc({error, E})) || E <- [enoent, esrch]],
+    [?assertEqual(unknown, Proc(R)) || R <- [{error, emfile}, {error, enomem}, {ok, <<>>}]],
+    Ps = fun beamtalk_os_process:ps_look/1,
+    ?assertEqual(
+        {running, "Wed Dec 23 10:00:00 2026"}, Ps("Ss   Wed Dec 23 10:00:00 2026\nexit 0\n")
+    ),
+    [?assertEqual(not_found, Ps(Out)) || Out <- ["exit 1\n", "Z Wed Dec 23 10:00:00 2026\nexit 0\n"]],
+    [?assertEqual(unknown, Ps(Out)) || Out <- ["", "sh: ps: not found\nexit 127\n", "exit 0\n"]],
+    Tasks = fun(Out) -> beamtalk_os_process:tasklist_look("12", Out) end,
+    ?assertEqual({running, "\"erl.exe"}, Tasks("\"erl.exe\",\"12\",\"Console\"\r\nlisted\r\n")),
+    ?assertEqual(not_found, Tasks("INFO: No tasks are running.\r\nlisted\r\n")),
+    [?assertEqual(unknown, Tasks(Out)) || Out <- ["", "ERROR: Not found.\r\n"]].
+
+await_exit_goes_on_after_a_failed_look_test() ->
+    Looks = [unknown, {running, "a"}, unknown, not_found],
+    [self() ! {look, Look} || Look <- Looks],
+    Next = fun() ->
+        receive
+            {look, Look} -> Look
+        after 0 -> error(looked_again)
+        end
+    end,
+    ?assertEqual(ok, beamtalk_os_process:await_exit_look(Next, "a", 4000)),
+    ?assertError(looked_again, Next()),
+    ?assertEqual(timeout, beamtalk_os_process:await_exit_look(fun() -> unknown end, "a", 0)).
+
 await_exit_times_out_while_the_process_runs_test() ->
     Pid = list_to_integer(os:getpid()),
     {running, Identity} = beamtalk_os_process:identify(Pid),

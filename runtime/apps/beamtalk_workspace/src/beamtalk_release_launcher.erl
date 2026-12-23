@@ -568,7 +568,8 @@ ping_readiness(NodeStr, Other) ->
 target over distribution — a graceful shutdown that runs the supervision
 tree down, unlike `System halt:` (ADR 0099 §3) — and returns once the target's
 operating-system process has exited, so its name and ports are free (BT-6907).
-Halts with 1 if it is still running after `stop_timeout_ms/1`.
+Halts with 1 if it is still running after `stop_timeout_ms/1`, or if the node
+did not say which process it is.
 """.
 -spec stop_client_main() -> no_return().
 stop_client_main() ->
@@ -602,7 +603,7 @@ stop_node(Node, TimeoutMs) ->
                     rpc:call(Node, beamtalk_os_process, identify, [Pid], ?STOP_QUERY_TIMEOUT_MS)
                 );
             {badrpc, _} ->
-                not_visible
+                unknown
         end,
     _ = rpc:call(Node, init, stop, []),
     case Target of
@@ -620,6 +621,14 @@ stop_node(Node, TimeoutMs) ->
                     ),
                     1
             end;
+        unknown ->
+            io:format(
+                standard_error,
+                "error: ~ts was asked to stop, but it could not be found out which process it is, "
+                "so this did not wait for it to exit. Check that it has stopped.~n",
+                [Node]
+            ),
+            1;
         not_visible ->
             io:format(
                 standard_error,
@@ -655,16 +664,19 @@ stop_timeout_error(Value) ->
 The process `stop` waits for, given the target node's pid and what this VM and
 the target each see under it. `not_visible` when this VM sees none, or another
 process: the target then runs in another PID namespace (a sidecar container)
-or on another host. A target from before BT-6907 has no answer (`{badrpc, _}`);
-what this VM sees is then trusted.
+or on another host. A target from before BT-6907 has no such function
+(`undef`); what this VM sees is then trusted. `unknown` when a look or the call
+failed.
 """.
--spec stop_target(pos_integer(), Seen, Seen | {badrpc, term()}) ->
-    {pos_integer(), beamtalk_os_process:identity()} | not_visible
+-spec stop_target(pos_integer(), Look, Look | {badrpc, term()}) ->
+    {pos_integer(), beamtalk_os_process:identity()} | not_visible | unknown
 when
-    Seen :: {running, beamtalk_os_process:identity()} | not_found.
+    Look :: beamtalk_os_process:look().
+stop_target(_Pid, not_found, _There) -> not_visible;
 stop_target(Pid, {running, Identity}, {running, Identity}) -> {Pid, Identity};
-stop_target(Pid, {running, Identity}, {badrpc, _}) -> {Pid, Identity};
-stop_target(_Pid, _Here, _There) -> not_visible.
+stop_target(_Pid, {running, _}, {running, _}) -> not_visible;
+stop_target(Pid, {running, Identity}, {badrpc, {'EXIT', {undef, _}}}) -> {Pid, Identity};
+stop_target(_Pid, _Here, _There) -> unknown.
 
 %%% ============================================================================
 %%% RELEASE_DISTRIBUTION=tls — check the opt-in before any node starts
