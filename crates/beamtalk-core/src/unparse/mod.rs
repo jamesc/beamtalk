@@ -171,23 +171,94 @@ fn class_prefix(method: &MethodDefinition) -> Document<'static> {
 /// corpus round-trip test would catch it if any such method existed.
 #[must_use]
 pub fn reindent_method_source(base_indent: &str, source: &str) -> String {
-    let (method, diags) = parse_method(lex_with_eof(source));
-    let Some(method) = method.filter(|_| !diags.iter().any(|d| d.severity == Severity::Error))
-    else {
+    let Some(method) = parse_clean_method(source) else {
         return shift_method_indent(base_indent, source);
     };
+    lay_out_method(
+        base_indent,
+        &method,
+        class_prefix(&method),
+        EmitLeadingComments::No,
+        source,
+    )
+}
 
+/// Re-lays-out the method in `source` as a drop-in for `replaced`, the text of
+/// the definition it replaces in a file (ADR 0082).
+///
+/// The result has the indentation of `replaced`, and its form: a definition
+/// written outside the class body as `Counter >> increment => ...` keeps that
+/// header (BT-6940). Written as a bare method, it would end up outside the class.
+///
+/// `source` can be either form too, so with an empty `replaced` this gives the
+/// bare method of any definition.
+///
+/// `None` when a header is needed but `source` does not parse, so there is no
+/// selector to put it in front of. Otherwise such a source is only shifted, as in
+/// [`reindent_method_source`].
+#[must_use]
+pub fn reshape_method_source(replaced: &str, source: &str) -> Option<String> {
+    let base_indent = &replaced[..leading_ws_len(replaced)];
+    let own_form = parse_standalone_method(source);
+    let method = match own_form {
+        Some(standalone) => {
+            // The side is in the header this drops, so it goes on the method.
+            let mut method = standalone.method;
+            method.is_class_method = standalone.is_class_method;
+            Some(method)
+        }
+        None => parse_clean_method(source),
+    };
+    match (parse_standalone_method(replaced), method) {
+        (Some(standalone), Some(method)) => Some(lay_out_method(
+            base_indent,
+            &method,
+            standalone_method_prefix(&standalone),
+            EmitLeadingComments::NoStandalone,
+            source,
+        )),
+        (Some(_), None) => None,
+        (None, Some(method)) => Some(lay_out_method(
+            base_indent,
+            &method,
+            class_prefix(&method),
+            EmitLeadingComments::No,
+            source,
+        )),
+        (None, None) => Some(shift_method_indent(base_indent, source)),
+    }
+}
+
+/// `source` as one method definition without parse errors.
+fn parse_clean_method(source: &str) -> Option<MethodDefinition> {
+    let (method, diags) = parse_method(lex_with_eof(source));
+    method.filter(|_| !diags.iter().any(|d| d.severity == Severity::Error))
+}
+
+/// `source` as one `Class >> selector => ...` definition without parse errors.
+fn parse_standalone_method(source: &str) -> Option<StandaloneMethodDefinition> {
+    let (mut module, diags) = parse(lex_with_eof(source));
+    if module.method_definitions.len() != 1 || diags.iter().any(|d| d.severity == Severity::Error) {
+        return None;
+    }
+    module.method_definitions.pop()
+}
+
+/// Renders `method` at `base_indent`, with the trailing-newline state of `source`.
+fn lay_out_method(
+    base_indent: &str,
+    method: &MethodDefinition,
+    prefix: Document<'static>,
+    emit_leading: EmitLeadingComments,
+    source: &str,
+) -> String {
     // The indent costs one column per char (spaces/tabs are single-column
     // here); reducing the budget by it makes break decisions as if rendered at
     // the indent, and the limit measured from column 0 (BT-6375) allows for it.
     let indent = base_indent.chars().count();
     let rendered = with_base_indent(indent, || {
         render_indented(
-            &unparse_method_definition_inner(
-                &method,
-                class_prefix(&method),
-                EmitLeadingComments::No,
-            ),
+            &unparse_method_definition_inner(method, prefix, emit_leading),
             indent,
         )
     });
