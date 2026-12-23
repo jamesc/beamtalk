@@ -1382,7 +1382,7 @@ fake_supervisor_class(Name, Module) ->
     ClassPid = spawn(fun() ->
         %% A class object reaches its class by name.
         true = register(beamtalk_class_registry:registry_name(Name), self()),
-        ok = beamtalk_test_class_row:insert(Name, Module, undefined, 'Supervisor', undefined),
+        ok = beamtalk_test_class_row:insert(Name, Module, [], 'Supervisor', false),
         ok = beamtalk_test_class_row:as_class_process(Name),
         ok = beamtalk_test_class_row:shadow_class_method(Name, supervisionSpec, fun(_Self) ->
             ClassObj
