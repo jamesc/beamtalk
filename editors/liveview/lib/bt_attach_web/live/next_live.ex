@@ -443,8 +443,10 @@ defmodule BtAttachWeb.NextLive do
      if(ours? and socket.assigns.view == :objects, do: Objects.refresh(socket), else: socket)}
   end
 
+  # An edit is in the ChangeLog only after its `ClassLoaded`, and an undo or a save
+  # may load no class at all, so both kinds of news count (BT-6951).
   def handle_info({:beamtalk_announcement, _ref, change, _handler, _event}, socket)
-      when change in [:ClassLoaded, :ClassRemoved] do
+      when change in [:ClassLoaded, :ClassRemoved, :ChangeLogChanged] do
     if socket.assigns.code_stale do
       {:noreply, socket}
     else
