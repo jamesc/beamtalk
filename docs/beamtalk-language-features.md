@@ -7742,7 +7742,17 @@ Text is UTF-8. Every launcher (`beamtalk run`, `beamtalk test`, releases, the es
 
 On macOS and Windows Erlang uses Unicode for these by default, so there the locale never mattered.
 
-**Reading input.** `Console readLine` answers one line of stdin with its newline stripped, or `nil` at end of input. `Console readAll` answers everything left on stdin as one `String`, line endings kept, or `""` at end of input. Use `readAll` for a program that consumes piped input as a whole (a filter, a parser): it reads through the same io server in large chunks, several times faster than joining `readLine` results, and it can follow `readLine` calls, answering what they left. Under the REPL stdin is closed, so `readLine` answers `nil` and `readAll` answers `""`. So do they in a program started without an input (`< /dev/null`, `< NUL`, a scheduled task) by `beamtalk run`, as an escript, or by a release's `eval` or `rpc`, and always under `beamtalk test`. On Windows, start an escript by its `.cmd` file for that: with `escript name < NUL`, what the program prints after its first read is lost.
+**Reading input.** `Console readLine` answers one line of stdin with its newline stripped, or `nil` at end of input. `Console readAll` answers everything left on stdin as one `String`, line endings kept, or `""` at end of input. Use `readAll` for a program that consumes piped input as a whole (a filter, a parser): it reads through the same io server in large chunks, several times faster than joining `readLine` results, and it can follow `readLine` calls, answering what they left. Under the REPL stdin is closed, so `readLine` answers `nil` and `readAll` answers `""`. So do they in a release started with `foreground`, and in a program started without an input (`< /dev/null`, `< NUL`, a scheduled task) by `beamtalk run`, as an escript, or by a release's `eval` or `rpc`, and always under `beamtalk test`. On Windows, start an escript by its `.cmd` file for that: with `escript name < NUL`, what the program prints after its first read is lost.
+
+**Asking for a terminal.** `Console isTerminal`, `isErrorTerminal` and `isInputTerminal` answer whether stdout, stderr and stdin are a terminal rather than a pipe or a file; each can be redirected alone. `Console columns` answers the width of the terminal the program writes to, or `nil` without one. Use them to write colours or progress lines for a person only, and to ask a question only when someone can answer:
+
+```beamtalk
+esc := (Character value: 27) asString
+bold := [:text | Console isTerminal ifTrue: [esc ++ "[1m" ++ text ++ esc ++ "[0m"] ifFalse: [text]]
+Console printLine: (bold value: "done")
+```
+
+They answer for the program's own streams under `beamtalk run`, as an escript and in a release. A release started with `foreground` has an empty stdin, so `isInputTerminal` is `false` there. Code in a REPL or under `beamtalk run --connect` runs in the workspace's node, which cannot know the caller's terminal: the three answer `false` and `columns` answers `nil`.
 
 **Writing bytes.** `Console print:` and `printLine:` write *text*, so a `Binary` that is not valid UTF-8 cannot go through them. Use `Console writeBytes:` for an image, gzip data or a binary protocol: it writes the `Binary` to stdout unchanged, whatever its byte values, and returns `nil`. A `String` is a `Binary`, so `writeBytes:` writes its UTF-8 bytes; any other value raises `type_error`. There is no byte path for stderr.
 
@@ -10841,6 +10851,7 @@ c increment                    // atomically add 1, return new value
 c incrementBy: 5               // atomically add N, return new value
 c decrement                    // atomically subtract 1, return new value
 c decrementBy: 3               // atomically subtract N, return new value
+c compareAndSet: 7 to: 8       // atomically set 8 if the value is 7, return whether it was
 c value                        // instantaneous read; may observe a stale value under concurrent updates or reset
 c reset                        // set to 0, return nil (not atomic with concurrent increments/decrements)
 c delete                       // delete the counter, return nil

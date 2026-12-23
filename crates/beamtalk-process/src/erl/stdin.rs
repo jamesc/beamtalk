@@ -28,8 +28,9 @@ pub fn mark_redirected_stdin(cmd: &mut Command) {
     let _ = cmd;
 }
 
-/// Start a node with the null device as its stdin, and say so. Its first `-eval`
-/// must begin with [`END_NULL_STDIN_FRAGMENT`] if it runs code of the user.
+/// Start a node with the null device as its stdin, and say so. The runtime ends
+/// the input when it starts; a node that runs code of the user before that must
+/// begin its first `-eval` with [`END_NULL_STDIN_FRAGMENT`].
 pub fn null_stdin(cmd: &mut Command) {
     cmd.stdin(Stdio::null());
     #[cfg(windows)]

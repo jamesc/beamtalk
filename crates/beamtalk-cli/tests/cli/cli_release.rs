@@ -14,40 +14,9 @@ use std::process::Command;
 
 use crate::cli_common;
 
+use cli_common::{add_reader_actor, make_releasable};
 use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
-
-/// Turn the shared library fixture into a releasable service: an
-/// `[application]` section naming a root supervisor, plus that supervisor
-/// class. Returns the release name/version declared in its manifest.
-fn make_releasable(project: &std::path::Path) {
-    std::fs::write(
-        project.join("beamtalk.toml"),
-        "# Copyright 2026 James Casey\n\
-         # SPDX-License-Identifier: Apache-2.0\n\
-         \n\
-         [package]\n\
-         name = \"cli_subprocess_fixture\"\n\
-         version = \"0.1.0\"\n\
-         \n\
-         [application]\n\
-         supervisor = \"FixtureSup\"\n\
-         \n\
-         [dependencies]\n",
-    )
-    .expect("write beamtalk.toml");
-
-    std::fs::write(
-        project.join("src/FixtureSup.bt"),
-        "// Copyright 2026 James Casey\n\
-         // SPDX-License-Identifier: Apache-2.0\n\
-         \n\
-         Supervisor subclass: FixtureSup\n\
-         \n\
-         \x20\x20childSpecs => #()\n",
-    )
-    .expect("write src/FixtureSup.bt");
-}
 
 /// A releasable fixture project at a long path (see
 /// [`cli_common::long_path_dir`]), so an error quoting a path under it
@@ -1066,12 +1035,16 @@ fn add_quitter_classes(project: &std::path::Path) {
 /// `foreground`, the program owns the node. An actor's `Program exit: 3`
 /// stops the node gracefully with status 3 (instead of restarting the actor),
 /// and `System halt: 4` halts it with status 4.
+///
+/// BT-7008: an actor of it that reads stdin gets end of input, and what the
+/// program prints and logs afterwards arrives.
 #[test]
 fn release_foreground_actor_program_exit_and_system_halt_test() {
     let project = cli_common::fixture_project();
     let output_dir = project.path().join("dist");
     make_releasable(project.path());
     add_quitter_classes(project.path());
+    add_reader_actor(project.path());
     cli_common::beamtalk()
         .current_dir(project.path())
         .args(["release", "--output"])
@@ -1118,6 +1091,15 @@ fn release_foreground_actor_program_exit_and_system_halt_test() {
             Some(expected_status),
             "`{entry}` should end the foreground node with status {expected_status}"
         );
+        let mut stdout = String::new();
+        std::io::Read::read_to_string(
+            &mut foreground.0.stdout.take().expect("piped stdout"),
+            &mut stdout,
+        )
+        .expect("read the node's stdout");
+        for printed in ["line nil", "rest \"\"", "logged after the read"] {
+            assert!(stdout.contains(printed), "no `{printed}` in:\n{stdout}");
+        }
     }
 }
 
