@@ -197,7 +197,7 @@ value_not_understood(Selector, Args, Self) ->
             Module:dispatch(?DNU_SELECTOR, [Selector, Args], Self);
         none ->
             beamtalk_error:raise(beamtalk_error:does_not_understand(Class, Selector));
-        {runtime_fun, _, _} = Override ->
+        {runtime_fun, _} = Override ->
             case act_on_outcome(Override, ?DNU_SELECTOR, [Selector, Args], Self, #{}, Class) of
                 {reply, Result, _State} -> Result;
                 {error, Error} -> beamtalk_exception_handler:reraise(Error)
@@ -207,12 +207,12 @@ value_not_understood(Selector, Args, Self) ->
 %% The definer of `ClassName`'s `doesNotUnderstand:args:`, or `none` when that
 %% is `ProtoObject`'s raising default (or the class is not registered).
 -spec dnu_override(class_name()) ->
-    {owner, class_name(), module()} | {runtime_fun, class_name(), pid()} | none.
+    {owner, class_name(), module()} | {runtime_fun, class_name()} | none.
 dnu_override(ClassName) ->
     case resolve_owner(ClassName, ?DNU_SELECTOR) of
         {owner, 'ProtoObject', _Module} -> none;
         {owner, _, _} = Owner -> Owner;
-        {runtime_fun, _, _} = Fun -> Fun;
+        {runtime_fun, _} = Fun -> Fun;
         _ -> none
     end.
 

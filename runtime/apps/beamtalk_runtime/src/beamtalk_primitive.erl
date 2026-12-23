@@ -601,7 +601,7 @@ print_string({beamtalk_supervisor, _, _, _} = Sup, _Max) ->
     %% a raw Erlang tuple instead of the ADR 0094 kind-headed label — e.g. when
     %% a supervisor appears nested inside a collection being printed (printString
     %% dispatch on the supervisor itself is handled separately, in
-    %% beamtalk_dispatch:invoke_runtime_fun/6).
+    %% beamtalk_dispatch:invoke_runtime_fun/5).
     process_label(Sup);
 print_string({beamtalk_future, Pid}, _Max) when is_pid(Pid) ->
     %% BT-5973: an FFI future handle prints as a Future, not a raw tuple.
