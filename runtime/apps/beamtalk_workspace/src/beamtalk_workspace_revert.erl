@@ -509,14 +509,14 @@ check_not_loaded_since(ClassNameBin, Source, File) ->
 -spec loaded_since_error(binary(), binary()) -> #beamtalk_error{}.
 loaded_since_error(ClassNameBin, File) ->
     revert_state_error(
-                    iolist_to_binary([
-                        <<"revert: cannot undo the new definition of ">>,
-                        ClassNameBin,
-                        <<": the class was loaded from ">>,
-                        File,
-                        <<" since, so it is as its file says">>
-                    ])
-                ).
+        iolist_to_binary([
+            <<"revert: cannot undo the new definition of ">>,
+            ClassNameBin,
+            <<": the class was loaded from ">>,
+            File,
+            <<" since, so it is as its file says">>
+        ])
+    ).
 
 %% The pending replacements of a class, oldest first: a change of its header and fields
 %% has a file. They may have been undone since the caller found one.
