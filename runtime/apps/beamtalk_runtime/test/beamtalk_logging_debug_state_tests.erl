@@ -47,6 +47,7 @@ debug_state_test_() ->
         {"two targets, one disabled", fun two_targets/0},
         {"two subsystems that share modules", fun overlapping_subsystems/0},
         {"logLevel: while a target is active", fun level_change_while_active/0},
+        {"logLevel: and enableDebug: at once", fun level_change_races_a_target/0},
         {"primary filters see a target's events", fun primary_filters_run/0},
         {"the enabling process may die", fun target_outlives_its_process/0}
     ]}.
@@ -304,6 +305,39 @@ reset_levels() ->
     beamtalk_logging_config:disableAllDebug(),
     ok = logger:set_primary_config(level, notice),
     ok = logger:update_handler_config(beamtalk_file_log, level, info).
+
+%% Whichever comes first, the log then has the new level, and is open exactly
+%% while the target is active.
+level_change_races_a_target() ->
+    beamtalk_logging_config:disableAllDebug(),
+    A = class_ref('A'),
+    try
+        lists:foreach(
+            fun(Round) ->
+                Level = lists:nth(1 + Round rem 2, [error, warning]),
+                at_once(
+                    fun() -> beamtalk_logging_config:logLevel(Level) end,
+                    fun() -> beamtalk_logging_config:enableDebug(A) end
+                ),
+                ?assertMatch(#{level := debug}, log_config()),
+                at_once(
+                    fun() -> beamtalk_logging_config:logLevel(notice) end,
+                    fun() -> beamtalk_logging_config:disableDebug(A) end
+                ),
+                ?assertMatch(#{level := notice, filters := []}, log_config())
+            end,
+            lists:seq(1, 300)
+        )
+    after
+        reset_levels()
+    end.
+
+at_once(A, B) ->
+    {Pid, Ref} = spawn_monitor(fun() -> nil = A() end),
+    nil = B(),
+    receive
+        {'DOWN', Ref, process, Pid, Reason} -> ?assertEqual(normal, Reason)
+    end.
 
 log_config() ->
     {ok, Config} = logger:get_handler_config(beamtalk_file_log),
