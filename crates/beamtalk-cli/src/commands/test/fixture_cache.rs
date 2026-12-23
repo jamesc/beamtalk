@@ -254,3 +254,63 @@ fn build_worker_hash() -> String {
     let hashes: Vec<Option<String>> = modules.iter().map(|path| content_hash_of(path)).collect();
     sha256_hex(format!("{hashes:?}").as_bytes())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::beam_compiler::ClassHierarchyContext;
+    use crate::commands::fixture::FixtureScope;
+    use beamtalk_core::CompilerOptions;
+    use beamtalk_core::ffi_type_specs::KnownErlangModules;
+    use beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry;
+    use std::sync::Arc;
+
+    /// What no name in a fixture's source leads to must be in every key: the
+    /// FFI signatures, the project's Erlang modules, and what the manifest
+    /// says of packages.
+    #[test]
+    fn a_changed_shared_input_changes_the_key_of_every_fixture() {
+        let hierarchy = ClassHierarchyContext::default();
+        let known_erlang_modules = KnownErlangModules::default();
+        let compiler = FixtureCompiler {
+            output_dir: Utf8Path::new("out"),
+            warnings_as_errors: false,
+            snapshot_only: false,
+            native_type_registry: None,
+            scope: FixtureScope::Package {
+                hierarchy: &hierarchy,
+                current_package: None,
+                known_erlang_modules: &known_erlang_modules,
+                suppress_warnings: false,
+                optimize_beam: false,
+            },
+        };
+        let key = |change: &dyn Fn(&mut CompilerOptions, &mut CompileContext<'_>)| {
+            let (mut options, mut ctx) = compiler.compile_inputs(Utf8Path::new("a.bt"));
+            change(&mut options, &mut ctx);
+            let none = HashMap::new();
+            let surface = SurfaceInputs {
+                class_infos: &[],
+                protocol_infos: &[],
+                alias_infos: &[],
+                class_superclass_index: &none,
+                class_module_index: &none,
+            };
+            fixture_edges(&options, &ctx, &surface, &FixtureSources::default()).stub_inputs_hash
+        };
+
+        let keys = [
+            key(&|_, _| {}),
+            key(&|options, _| options.current_package = Some("mine".into())),
+            key(&|options, _| options.known_packages = Some(["dep".into()].into())),
+            key(&|options, _| {
+                options.known_erlang_modules = KnownErlangModules::enabled(["native".into()].into())
+            }),
+            key(&|_, ctx| ctx.native_type_registry = Some(Arc::new(NativeTypeRegistry::new()))),
+        ];
+
+        assert_eq!(keys[0], key(&|_, _| {}), "the same inputs, the same key");
+        let distinct: std::collections::HashSet<&String> = keys.iter().collect();
+        assert_eq!(distinct.len(), keys.len(), "{keys:?}");
+    }
+}

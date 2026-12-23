@@ -962,11 +962,7 @@ pub fn run_tests(
         test_path,
         test_files,
         build_dir,
-        matches!(
-            core_output_dir_guard,
-            util::CoreOutputDir::Persistent { .. }
-        ),
-        core_output_dir_guard.snapshot_only(),
+        &core_output_dir_guard,
         &package_build_options(warnings, optimize),
         jobs,
     )?;
@@ -1137,8 +1133,7 @@ fn initialize_pipeline(
     test_path: Utf8PathBuf,
     test_files: Vec<Utf8PathBuf>,
     build_dir: Utf8PathBuf,
-    keeps_cores: bool,
-    snapshot_only: bool,
+    core_output: &util::CoreOutputDir,
     build_options: &beamtalk_core::CompilerOptions,
     jobs: usize,
 ) -> Result<TestPipeline> {
@@ -1198,8 +1193,8 @@ fn initialize_pipeline(
         test_path,
         test_files,
         build_dir,
-        keeps_cores,
-        snapshot_only,
+        keeps_cores: matches!(core_output, util::CoreOutputDir::Persistent { .. }),
+        snapshot_only: core_output.snapshot_only(),
         native_type_registry,
         known_erlang_modules,
         warnings_as_errors: build_options.warnings_as_errors,
