@@ -106,11 +106,11 @@ fn an_actor_that_reads_stdin_does_not_stop_the_start_bt_7008() {
     let project = cli_common::fixture_project();
     cli_common::make_releasable(project.path());
     cli_common::add_reader_actor(project.path());
-    let (name, _stop) = create_named_workspace(&project, "bt7008");
-    for args in [
-        &["repl", "--foreground"][..],
-        &["workspace", "attach", &name][..],
-    ] {
+    let _stop = cli_common::WorkspaceStopGuard {
+        project_dir: project.path().to_path_buf(),
+        name: None,
+    };
+    for args in [&["repl", "--foreground"][..], &["repl"][..]] {
         let out = cli_common::beamtalk()
             .current_dir(project.path())
             .args(args)
