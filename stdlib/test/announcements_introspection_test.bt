@@ -26,6 +26,14 @@ TestCase subclass: AnnouncementsIntrospectionTest
     nodes := self.announcer subscribersOf: ParentEvent
     self assert: nodes isEmpty
 
+  testSubscribersOfRaisesForAMissingClass =>
+    @expect unresolved_class
+    self should: [self.announcer subscribersOf: NoSuchEvent] raise: #class_not_found
+    @expect unresolved_class
+    self
+      should: [(AnnouncementNavigation of: self.announcer) subscribersOf: NoSuchEvent]
+      raise: #class_not_found
+
   // Helper: subscribe a no-op block to IntrospectionEvent, get the first
   // SubscriptionNode, yield it to aBlock, then unsubscribe.
   withTestNode: aBlock =>
