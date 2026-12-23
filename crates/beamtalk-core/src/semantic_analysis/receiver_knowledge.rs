@@ -37,14 +37,24 @@ pub enum KnowledgeScope {
     /// Only the current module (plus whatever was injected) is known.
     /// Today's conservative rules apply unchanged. This is the default for
     /// isolated single-file analysis, the REPL/compiler-port, and any
-    /// context that has not walked the whole project.
+    /// context that has not walked the whole project. Handing over other
+    /// classes anyway (the port, with the workspace's live ones) says the view
+    /// reaches past the module, so a name in none of them is reported.
     #[default]
     ModuleOnly,
+    /// The orchestrator looked for the whole project and knows that some of it
+    /// is missing: a dependency not on disk, a file that cannot be read. A name
+    /// nobody declares may be declared there, so none is reported as unknown,
+    /// however many classes are in view.
+    Incomplete,
     /// The orchestrator walked the entire project: every project file's
     /// classes are present in the hierarchy (protocols ride the same channel as
-    /// they land), and so are the dependencies'. A name none of them declares
-    /// is unknown, even when the project has no other class, so claim this
-    /// only for a file that belongs to the project walked.
+    /// they land), and so are the dependencies'; one whose definition is not
+    /// there yet is named in
+    /// [`PackageContext::with_declared_names`](super::PackageContext::with_declared_names).
+    /// A name none of them declares is unknown, even when the project has no
+    /// other class, so claim this only for a file that belongs to the project
+    /// walked.
     ProjectComplete,
 }
 

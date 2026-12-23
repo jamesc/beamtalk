@@ -120,7 +120,7 @@ jobs:
           # Logs can be huge; keep the tail so the evidence fits in context.
           tail -n 3000 triage/logs/failed-jobs.log > triage/logs/failed-jobs.tail.log || true
           gh run list --repo "${REPO}" --workflow "${WORKFLOW}" --branch main \
-            --json databaseId,headSha,conclusion,event,createdAt,url --limit 40 \
+            --json databaseId,headSha,conclusion,event,createdAt,url --limit 100 \
             > triage/main-runs.json || true
           find triage -type f | sort
 

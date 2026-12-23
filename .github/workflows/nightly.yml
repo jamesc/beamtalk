@@ -450,10 +450,9 @@ jobs:
   # pollutes a failing one with `just test-isolation culprit <module>`. It does
   # not gate `publish-nightly` (the distribution builds are independent).
   #
-  # `eunit-isolation` calls the composite action ci.yml's `test-runtime-order`
-  # (reverse order, the part of the suite a PR touches) also calls, so a mode is
-  # defined once (BT-6051); a PR therefore meets `reverse` before merge, and the
-  # night still runs all three on the whole suite.
+  # This is the only run of these orders: a pull request no longer runs `reverse`
+  # (owner decision 2026-12-23), so an order dependency shows here first, in a red
+  # Nightly that ci-triage.yml files.
   #
   # `eunit-one-node` runs the suite as `rebar3 eunit` does, in one node and one fixed
   # order (BT-6084). `just test-runtime`, on a pull request and in the otp-window
@@ -474,8 +473,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # The same action ci.yml's test-runtime-order runs on a PR (BT-6051), on the
-      # whole suite here.
       - uses: ./.github/actions/beam-suite-order
         with:
           mode: ${{ matrix.mode }}

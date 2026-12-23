@@ -154,39 +154,41 @@ split_at(Renames, Edits) ->
 
 -spec undo_units([[entry()]]) -> outcome().
 undo_units(Units) ->
-    Step = fun(Unit, {Undone, Left}) ->
+    Step = fun(Unit, Undone) ->
         case undo_unit(Unit) of
-            {[], UnitLeft} -> {refused, UnitLeft};
-            {UnitUndone, UnitLeft} -> {done, {UnitUndone ++ Undone, UnitLeft ++ Left}}
+            {[], Left} -> {refused, Left};
+            {UnitUndone, Left} -> {done, UnitUndone ++ Undone, Left}
         end
     end,
-    {{Undone, Left}, Refused} = in_rounds(Step, Units, {[], []}),
-    {Undone, Refused ++ Left}.
+    in_rounds(Step, Units, []).
 
-%% Take `Step` with each of `Items`, and again with those it refused, for as long as a
-%% round gets one done: what is undone can make room for what was refused before it, such
-%% as a superclass once its subclass has the old one back. Answers what is left of it.
+%% Take `Step` with each of `Items`, and again with what it left of them, for as long as
+%% a round gets something done: what is undone can make room for what was left before it,
+%% such as a superclass once its subclass has the old one back. Answers what is left.
 -spec in_rounds(
-    fun(([entry()], State) -> {done, State} | {refused, [{entry(), binary()}]}),
+    fun(
+        ([entry()], State) ->
+            {done, State, [{entry(), binary()}]} | {refused, [{entry(), binary()}]}
+    ),
     [[entry()]],
     State
 ) -> {State, [{entry(), binary()}]}.
 in_rounds(Step, Items, State) ->
-    {NewState, Refused} = lists:foldl(
-        fun(Item, {Acc, AccRefused}) ->
+    {NewState, Lefts, AnyDone} = lists:foldl(
+        fun(Item, {Acc, AccLefts, AccDone}) ->
             case Step(Item, Acc) of
-                {done, Next} -> {Next, AccRefused};
-                {refused, Left} -> {Acc, [{Item, Left} | AccRefused]}
+                {done, Next, Left} -> {Next, [Left | AccLefts], true};
+                {refused, Left} -> {Acc, [Left | AccLefts], AccDone}
             end
         end,
-        {State, []},
+        {State, [], false},
         Items
     ),
-    case length(Refused) of
-        N when N =:= 0; N =:= length(Items) ->
-            {NewState, lists:append([Left || {_Item, Left} <- Refused])};
-        _ ->
-            in_rounds(Step, lists:reverse([Item || {Item, _Left} <- Refused]), NewState)
+    case [Left || [_ | _] = Left <- lists:reverse(Lefts)] of
+        [_ | _] = Again when AnyDone ->
+            in_rounds(Step, [by_seq([E || {E, _Reason} <- Left]) || Left <- Again], NewState);
+        Rest ->
+            {NewState, lists:append(Rest)}
     end.
 
 %% A unit that cannot be undone leaves the others to go on.
@@ -334,7 +336,7 @@ take_back_compiling(ClassNameBin, Edits, Source, Covered, Compiles) ->
                     {Next, Part1, []} ->
                         case Compiles(Next) of
                             ok ->
-                                {done, {Next, Part1 ++ PartsUndone}};
+                                {done, {Next, Part1 ++ PartsUndone}, []};
                             {error, Reason} ->
                                 Error = ?REVERT:ensure_revert_error(
                                     Reason, ClassNameBin, undefined

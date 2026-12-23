@@ -3,6 +3,7 @@
 
 //! `collect_preload_files` and `preload_workspace_source_files` tests: stdlib-vs-user classification, src/test walking, dependency src dirs, and multi-root file-priority ordering.
 
+use super::nested_package_root::write_package_with_dep;
 use super::*;
 
 #[test]
@@ -298,5 +299,49 @@ fn collect_preload_files_prioritizes_user_files_across_multi_root_workspace() {
         "root_b user file must be walked before root_a dep file (got AppB at {app_b_pos}, DepA at {dep_a_pos})"
     );
 
+    let _ = fs::remove_dir_all(&temp);
+}
+
+/// BT-7014: a file that cannot be read may declare any name, so the project is
+/// not known in full, whichever part of it the file is in.
+#[test]
+fn collect_preload_files_is_partial_when_a_file_cannot_be_read() {
+    for unreadable in ["src/gone.bt", "test/gone.bt", "_build/deps/dep/src/gone.bt"] {
+        let temp = unique_temp_dir("beamtalk_lsp_preload_unreadable");
+        write_package_with_dep(&temp, "pkg", "App", "Dep");
+        let load = || {
+            collect_preload_files(PreloadConfig {
+                roots: vec![temp.clone()],
+                stdlib_dirs: vec![],
+            })
+        };
+        let whole = load();
+        assert!(!whole.partial);
+
+        let path = temp.join(unreadable);
+        fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        fs::write(&path, [0xff, 0xfe, 0xfd]).expect("write");
+        let loaded = load();
+        assert!(loaded.partial, "{unreadable}");
+        assert_eq!(loaded.user_files.len(), whole.user_files.len());
+        let _ = fs::remove_dir_all(&temp);
+    }
+}
+
+/// A walk that fails part of the way keeps what it can read.
+#[cfg(unix)]
+#[test]
+fn collect_preload_files_is_partial_when_a_walk_fails() {
+    let temp = unique_temp_dir("beamtalk_lsp_preload_walk_fails");
+    let src = temp.join("src");
+    fs::create_dir_all(&src).expect("mkdir");
+    fs::write(src.join("a.bt"), "Object subclass: A\n").expect("write");
+    std::os::unix::fs::symlink(temp.join("nowhere.bt"), src.join("gone.bt")).expect("symlink");
+    let loaded = collect_preload_files(PreloadConfig {
+        roots: vec![temp.clone()],
+        stdlib_dirs: vec![],
+    });
+    assert!(loaded.partial);
+    assert_eq!(loaded.user_files.len(), 1);
     let _ = fs::remove_dir_all(&temp);
 }

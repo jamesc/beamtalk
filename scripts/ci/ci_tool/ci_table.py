@@ -10,9 +10,8 @@ here:
   bt-ci ci-table shards          JSON {job: [1..N]} for each sharded job (ci.yml's
                                  `changes` job emits it; the matrices are fromJSON of it)
   bt-ci ci-table count JOB       a job's shard count (the Justfile's `linux_rust_shards`)
-  bt-ci ci-table gates           changed paths on stdin -> `name=true|false` per `ci` path gate,
-                                 and `erlang_order=both|runtime|stdlib|none` (`--all`: every
-                                 gate true; `--set NAME=VALUE` overrides)
+  bt-ci ci-table gates           changed paths on stdin -> `name=true|false` per `ci` path gate
+                                 (`--all`: every gate true; `--set NAME=VALUE` overrides)
   bt-ci ci-table match GATE      changed paths on stdin -> true|false for one gate (`just
                                  ci-changed`'s skips; a failure prints nothing and exits non-zero)
   bt-ci ci-table check [ROOT]    the table agrees with ci.yml, the other workflows that run
@@ -36,10 +35,9 @@ TABLE = Path("scripts/ci/ci-table.toml")
 # judges the rest. Neither has a row.
 PLUMBING = {"changes", ci_ok.JOB}
 # `changes` outputs the table does not compute: `code` is `bt-ci code-filter`'s, `corpus` is
-# scripts/ci/corpus-gate.sh's, `erlang_order` is `gates`' combination of the `internal`
-# gates, `shards` is the matrix table itself.
-OTHER_OUTPUTS = {"code", "corpus", "erlang_order", "shards"}
-SCOPES = {"ci", "internal", "local"}
+# scripts/ci/corpus-gate.sh's, `shards` is the matrix table itself.
+OTHER_OUTPUTS = {"code", "corpus", "shards"}
+SCOPES = {"ci", "local"}
 SHARDS_OUTPUT = "shards"
 BUILD_JOB = "build"
 
@@ -75,28 +73,14 @@ def gate_matches(table: Table, gate: str, paths: Iterable[str]) -> bool:
     return any(fnmatch.fnmatchcase(p, pat) for p in paths for pat in patterns)
 
 
-def erlang_order(table: Table, paths: list[str] | None) -> str:
-    """Which part of the EUnit suite `test-runtime-order` runs (BT-6051): `both`, `runtime`,
-    `stdlib` or `none`. The harness gate runs both; otherwise the part the diff touches."""
-    if paths is None or gate_matches(table, "order_harness", paths):
-        return "both"
-    runtime = gate_matches(table, "order_runtime", paths)
-    stdlib = gate_matches(table, "order_stdlib", paths)
-    if runtime and stdlib:
-        return "both"
-    return "runtime" if runtime else "stdlib" if stdlib else "none"
-
-
 def gate_values(table: Table, paths: Iterable[str] | None, overrides: Mapping[str, str]) -> dict[str, str]:
-    """`name -> value` for every `ci` gate (`"true"|"false"`) and `erlang_order`; `paths=None`
-    means every gate true (`erlang_order`: both)."""
+    """`name -> value` for every `ci` gate (`"true"|"false"`); `paths=None` means every gate true."""
     listed = list(paths) if paths is not None else None
     values = {
         name: "true" if listed is None or gate_matches(table, name, listed) else "false"
         for name, gate in table["gate"].items()
         if gate["scope"] == "ci"
     }
-    values["erlang_order"] = erlang_order(table, listed)
     values.update(overrides)
     return values
 
