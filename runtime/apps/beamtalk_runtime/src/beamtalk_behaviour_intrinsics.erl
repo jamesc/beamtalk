@@ -1941,8 +1941,8 @@ classUsedProtocols(Self) ->
 Return the class this metaclass describes.
 
 ADR 0036: Backs `@primitive "metaclassThisClass"` in metaclass.bt.
-A metaclass object carries the class pid; we retrieve its name and return
-the class object. Example: `Counter class class thisClass == Counter`.
+A metaclass object holds the name of its class; the answer is the class object
+of the class that name stands for now. Example: `Counter class class thisClass == Counter`.
 """.
 -spec metaclassThisClass(beamtalk_class_object:t()) -> beamtalk_class_object:t() | 'nil'.
 metaclassThisClass(Self) ->

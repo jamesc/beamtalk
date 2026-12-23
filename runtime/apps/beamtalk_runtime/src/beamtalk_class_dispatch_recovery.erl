@@ -80,7 +80,9 @@ Resolve the class object that holds `HeldName`, which no process has, and answer
    the limit's error, and a class that exists but cannot be reached now raises
    `class_unavailable`.
 2. When no class holds the name, the rename record is read (`current_name/1`), as a read
-   through the object does, and the class it leads to is resolved the same way.
+   through the object does, and the class it leads to is resolved the same way. The record is
+   read again once that class is found: when it leads elsewhere by then, the class moved on
+   and its name may be another class's, so the send resolves again.
 3. With no such record the send raises `class_not_found` for the held name.
 """.
 -spec send_by_name(
@@ -98,17 +100,30 @@ send_by_name(HeldName, Selector, Send) ->
 ) -> term().
 send_by_name(HeldName, ClassName, Selector, Send, Left) ->
     case beamtalk_class_registry:recover_class(ClassName) of
-        {ok, ClassPid} ->
+        {ok, ClassPid} when ClassName =:= HeldName ->
             Send(ClassPid, ClassName);
+        {ok, ClassPid} ->
+            %% Found through the record, in two steps. In between, the class can have moved on
+            %% and another one can have taken `ClassName`, which this object never stood for.
+            case beamtalk_class_registry:current_name(HeldName) of
+                {ok, ClassName} -> Send(ClassPid, ClassName);
+                _Moved -> follow_record(HeldName, Selector, Send, Left)
+            end;
         {error, Reason} when
             Reason =:= not_registered; element(1, Reason) =:= no_module_for_class
         ->
-            case Left > 0 andalso beamtalk_class_registry:current_name(HeldName) of
-                {ok, Current} -> send_by_name(HeldName, Current, Selector, Send, Left - 1);
-                _NoneOrTooMany -> raise_no_class(HeldName, Selector)
-            end;
+            follow_record(HeldName, Selector, Send, Left);
         {error, Reason} ->
             raise_not_recovered(ClassName, Selector, Reason)
+    end.
+
+-spec follow_record(
+    atom(), beamtalk_class_dispatch:selector(), fun((pid(), atom()) -> term()), non_neg_integer()
+) -> term().
+follow_record(HeldName, Selector, Send, Left) ->
+    case Left > 0 andalso beamtalk_class_registry:current_name(HeldName) of
+        {ok, Current} -> send_by_name(HeldName, Current, Selector, Send, Left - 1);
+        _NoneOrTooMany -> raise_no_class(HeldName, Selector)
     end.
 
 -spec raise_no_class(atom(), beamtalk_class_dispatch:selector()) -> no_return().

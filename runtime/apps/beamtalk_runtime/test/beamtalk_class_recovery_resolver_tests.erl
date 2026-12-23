@@ -175,8 +175,8 @@ recovery_test_() ->
             _ = crashed_class(Name),
             Parent = self(),
             _ = spawn_link(fun() ->
-                %% What `beamtalk_supervisor:start_child_via_class_method/4` sets: the
-                %% spawn-context key, but no class identity (it is no class process).
+                %% White-box: what `beamtalk_supervisor:start_child_via_class_method/4` sets:
+                %% the spawn-context key, but no class identity (it is no class process).
                 put(?BT_SUPERVISOR_SPAWN_CONTEXT_KEY, true),
                 Parent ! {factory, beamtalk_class_registry:ensure_class(Name)}
             end),

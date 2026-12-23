@@ -129,6 +129,8 @@ held_test_() ->
                 fun held_across_rename/2},
             {"it follows a chain of renames", fun held_across_two_renames/2},
             {"a new class of the old name wins over the rename", fun old_name_reused/2},
+            {"a name the class moved off while a send followed it is not answered",
+                fun name_reused_during_send/2},
             {"after a removal every send raises class_not_found", fun held_across_removal/2},
             {"after a rename and a removal it raises class_not_found",
                 fun held_across_rename_and_removal/2},
@@ -189,6 +191,33 @@ old_name_reused(Old, New) ->
     ?assertEqual(
         beamtalk_class_object:new(Old), beamtalk_class_registry:resolve_class_object(Old)
     ).
+
+%% Found by the registry model. A send through `Old` reads the rename record, which leads to
+%% `New`. Before it asks for `New`, a new `Old` is defined and `New` becomes another class,
+%% which the held object never stood for: the send answers as the new `Old`.
+name_reused_during_send(Old, New) ->
+    ok = define(Old, 1),
+    ok = rename(Old, New),
+    Self = self(),
+    ok = meck:new(beamtalk_class_registry, [passthrough, no_link]),
+    try
+        ok = meck:expect(beamtalk_class_registry, recover_class, fun(Name) ->
+            case Name =:= New andalso self() =:= Self andalso get(?FUNCTION_NAME) =:= undefined of
+                true ->
+                    _ = put(?FUNCTION_NAME, true),
+                    ok = define(Old, 2),
+                    ok = remove(New),
+                    ok = define(New, 3);
+                false ->
+                    ok
+            end,
+            meck:passthrough([Name])
+        end),
+        ?assertEqual(2, beamtalk_message_dispatch:send(beamtalk_class_object:new(Old), who, [])),
+        ?assertEqual(true, erase(?FUNCTION_NAME))
+    after
+        meck:unload(beamtalk_class_registry)
+    end.
 
 held_across_removal(Old, _New) ->
     ok = define(Old, 1),

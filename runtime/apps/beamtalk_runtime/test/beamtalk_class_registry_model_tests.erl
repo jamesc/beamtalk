@@ -92,6 +92,23 @@ judged by: the class that holds the name; else the class the rename record leads
 `class_not_found`. So a send and a read through one object mean the same class. What the
 constructor makes belongs to that class (`made` in the state).
 
+## A send to a class that moves on
+
+Finding the class and sending to it are two steps, for a send as for a read
+(`beamtalk_behaviour_intrinsics:held_read/3`). From the second on the message is on its way to that
+class, and the class answers with the definition it has when it gets there. So a send to `D` that
+overlaps `D renameTo: #E` *and* a redefinition of `E` may be answered by the new `E`, an answer `D`
+never had. It was so before class objects lost their pid (the same case fails on the build before
+BT-6712). `send/3`, `construct/1`, `send_held/2` and `construct_held/1` answer `moved_on` then, which
+only the parallel property accepts:
+
+- the name stood for its own class at the start, and stands for a class of another name *and* another
+  definition at the end. After a rename alone the answer is judged as any other; or
+- the rename record led to the class at the start (a held object), and leads elsewhere at the end.
+
+The lookup itself does not send to a class that a held object has left (`name_reused_during_send` in
+`beamtalk_class_object_tests`, which this model found).
+
 The model catches these mutations (each run to a failing property): a new registrar that repairs
 nothing and a constructor's table without the heir (both properties, within 250 cases); two row
 inserts instead of one and a doc edit made outside the registrar (the parallel property, within some
@@ -2509,9 +2526,10 @@ next_state_up(S = #{classes := C}, R, {call, M, define_killed, [N, Sels]}) ->
         #{N := _} ->
             next_state_up(S, R, {call, M, redefine, [N, Sels]});
         _ ->
-            next_state_up(
-                next_state_up(S, R, {call, M, define, [N, Sels]}), R, {call, M, kill, [N]}
-            )
+            %% A module-less class is there and gone again within the command. A read of a
+            %% subclass that overlaps it may have met the class, so the history has it.
+            Defined = note_history(S, next_state_up(S, R, {call, M, define, [N, Sels]})),
+            next_state_up(Defined, R, {call, M, kill, [N]})
     end;
 next_state_up(S = #{classes := C, stale := St, patched := P}, _R, {call, _, redefine, [N, Sels]}) ->
     case C of
@@ -2648,6 +2666,11 @@ postcondition(#{classes := C, stale := St}, {call, _, set_doc, [N]}, R) ->
     end;
 postcondition(S, {call, _, row, [N]}, R) ->
     row_is(S, N, R);
+%% The class the send went to moved on while it was under way (`moved_on/3`).
+postcondition(_S, {call, _, F, _}, moved_on) when
+    F =:= send; F =:= construct; F =:= send_held; F =:= construct_held
+->
+    ?M:concurrent();
 postcondition(S, {call, _, construct, [N]}, R) ->
     case view(S) of
         #{N := down} -> R =:= down;
@@ -3304,6 +3327,7 @@ found_nothing(Answer) ->
         false,
         registrar_down,
         {recover, {error, unregistered_alive}},
+        unregistered_alive,
         {ok, false},
         {ok, []}
     ]).
@@ -3444,7 +3468,11 @@ define_killed_armed(Name, Sels) ->
     Info = info(Name, Sels),
     try write(doc_of(Info), fun() -> beamtalk_class_registrar:register(Name, Info) end) of
         {ok, _Pid} when IsThere -> ok;
-        {ok, Pid} -> killed(Name, Pid);
+        {ok, Pid} ->
+            %% Another command killed the registrar right after the row, so the define was made
+            %% again and only updated the class: the hook, on a first define, has not run.
+            ok = take_kill(Name),
+            killed(Name, Pid);
         took_effect when IsThere -> ok;
         %% Another command killed the registrar between the row and the hook that kills the class.
         took_effect -> kill_class(Name);
@@ -3878,9 +3906,7 @@ after_removal(Name, Ask) ->
 %% itself, so a stale map shows as an answer the class does not give.
 send(Name, Sel, Via) ->
     excluding(Name, [exhaust_send], fun() ->
-        unless_killed_twice(Name, fun() ->
-            asked(fun() -> send_class(Name, Sel, Via) end)
-        end)
+        answered(Name, fun() -> send_class(Name, Sel, Via) end)
     end).
 
 send_class(Name, Sel, Via) ->
@@ -3895,6 +3921,33 @@ send_class(Name, Sel, Via) ->
             end
     catch
         error:Raised -> raised_send(Raised)
+    end.
+
+%% The answer of a send to the class that `Name` stands for, or `moved_on`.
+answered(Name, Send) ->
+    Before = stands_for(Name),
+    Answer = unless_killed_twice(Name, fun() -> asked(Send) end),
+    case moved_on(Name, Before, stands_for(Name)) of
+        true -> moved_on;
+        false -> Answer
+    end.
+
+moved_on(_Name, not_found, _After) -> false;
+moved_on(Name, {Name, _}, not_found) -> false;
+moved_on(Name, {Name, Was}, {Now, Is}) -> Now =/= Name andalso Is =/= Was;
+moved_on(_Name, {Followed, _}, {Followed, _}) -> false;
+moved_on(_Name, {_Followed, _}, _After) -> true.
+
+%% The name and the definition of the class that `Name` stands for.
+stands_for(Name) ->
+    case beamtalk_class_registry:current_name(Name) of
+        {ok, Now} ->
+            case beamtalk_class_metadata:snapshot(Now) of
+                {ok, Found} -> {Now, row_facts(Now, Found)};
+                not_found -> not_found
+            end;
+        not_found ->
+            not_found
     end.
 
 send_dynamic(Obj, Sel) ->
@@ -3916,6 +3969,15 @@ raised_send(#{
     }
 }) ->
     registrar_down;
+%% The class is between its two names, because the registrar that renamed it died. As for
+%% `recover_class/1`, the send is made again once the next registrar has finished the rename
+%% (`asked/1`), and it is wrong with a registrar that nothing happened to.
+raised_send(#{
+    error := #beamtalk_error{
+        kind = class_unavailable, details = #{reason := unregistered_alive}
+    }
+}) ->
+    unregistered_alive;
 raised_send(Other) ->
     erlang:error(Other).
 
@@ -4076,7 +4138,7 @@ to_held(Obj, Send) ->
     Name = beamtalk_class_object:name(Obj),
     excluding(Name, [exhaust_send], fun() ->
         await_crash_removal(Obj),
-        unless_killed_twice(Name, fun() -> asked(Send) end)
+        answered(Name, Send)
     end).
 
 %% `{ok, Answer}` or `class_not_found`; any other exit or error fails the case.
@@ -4198,7 +4260,7 @@ set_doc(Name) ->
 %% constructor owner and makes a table there: `{made, Table, Key}`.
 construct(Name) ->
     excluding(Name, [exhaust_send], fun() ->
-        unless_killed_twice(Name, fun() -> asked(fun() -> construct_once(Name) end) end)
+        answered(Name, fun() -> construct_once(Name) end)
     end).
 
 construct_once(Name) ->
