@@ -140,6 +140,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     entry_side/1,
     entry_author_kind/1,
     entry_source_file/1,
+    entry_undo_source_file/1,
     entry_span/1,
     %% The `remove-class` op reports whether its entry can be flushed (BT-5728).
     entry_flushable/1,
@@ -1112,6 +1113,10 @@ entry_flushed(#entry{flushed = V}) -> V.
 
 -spec entry_source_file(entry()) -> binary() | undefined.
 entry_source_file(#entry{source_file = V}) -> V.
+
+%% The file the class had before a `'class-def'` entry's whole new text replaced it.
+-spec entry_undo_source_file(entry()) -> binary() | undefined.
+entry_undo_source_file(#entry{undo_source_file = V}) -> V.
 
 -spec entry_span(entry()) -> span() | undefined.
 entry_span(#entry{span = V}) -> V.
