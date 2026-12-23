@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7015: a class-side `new` that answers its receiver.
+Object subclass: ClassNewReceiver
+
+  class new => #(self, self class)

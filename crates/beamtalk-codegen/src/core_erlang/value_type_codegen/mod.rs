@@ -730,8 +730,11 @@ impl CoreErlangGenerator {
     ///
     /// Two cases:
     /// 1. Body is `@primitive "selector"` — inline the BIF call directly.
-    /// 2. Body is an FFI call (ADR 0055) — delegate to the compiled
-    ///    `class_new/1` function with `undefined` for `ClassSelf`.
+    /// 2. Any other body — call the compiled `class_new/1` with this class as
+    ///    `ClassSelf`. `new/0` only ever stands for `new` sent to this class: a
+    ///    subclass that inherits the method runs `class_new/1` through the
+    ///    class-side lookup, with itself as the receiver
+    ///    (`beamtalk_class_dispatch:inherited_class_new/1`).
     fn generate_delegating_new(&mut self, class: &ClassDefinition) -> Result<Document<'static>> {
         let class_name = self.class_name().clone();
 
@@ -779,15 +782,14 @@ impl CoreErlangGenerator {
                 "\n",
             ])
         } else {
-            // ADR 0055 FFI path: delegate to the compiled class_new/1 function.
-            // class_new/1 is generated from the `class sealed new => (Erlang M) fn`
-            // method body. `ClassSelf` is unused for Object subclasses.
             let module_name = self.module_name.clone();
             Ok(docvec![
                 "'new'/0 = fun () ->\n",
                 "    call ",
                 leaf::atom(module_name),
-                ":'class_new'('undefined')\n",
+                ":'class_new'(",
+                Self::class_object_tuple_doc(&class_name),
+                ")\n",
                 "\n",
             ])
         }
