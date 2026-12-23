@@ -18,10 +18,23 @@ construction and cross-reference table reset. Replaces the per-file
     release_xref/0,
     assert_error_response/1,
     fake_self/2,
+    install_wrapper/1,
     inject_shell_worker/4,
     inject_shell_worker/5,
     backdate_workspace_activity/2
 ]).
+
+-doc "The process that watches the install job `JobPid` (BT-6965).".
+-spec install_wrapper(pid()) -> pid().
+install_wrapper(JobPid) ->
+    {monitored_by, Watchers} = process_info(JobPid, monitored_by),
+    [Wrapper] = [
+        P
+     || P <- Watchers,
+        is_pid(P),
+        {beamtalk_workspace_install_job, wrapper_main, _} <- [proc_lib:translate_initial_call(P)]
+    ],
+    Wrapper.
 
 -doc """
 Install a stand-in eval worker in a `beamtalk_repl_shell` (BT-6066).

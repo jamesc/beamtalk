@@ -401,7 +401,9 @@ examples() ->
                         <<"oldSelector">> => null
                     }
                 ],
-                <<"truncated">> => false
+                <<"truncated">> => false,
+                <<"pending_truncated">> => false,
+                <<"dirty">> => #{<<"Counter">> => [<<"increment">>]}
             }}},
         {<<"info">>, <<"info">>,
             {value, #{

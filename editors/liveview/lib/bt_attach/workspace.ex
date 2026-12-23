@@ -2304,20 +2304,16 @@ defmodule BtAttach.Workspace do
   exact `Workspace changes` predicate) and render display rows newest-first.
 
   Returns `{:ok, rows, truncated}`: the list of row maps, and whether the
-  pending view itself may be cut (BT-5791), so the Changes pane can say so.
-  The workspace keeps pending (`active`) entries before any other when it cuts
-  the history, so a cut loses a pending change only when every entry it kept is
-  pending; a cut that kept any flushed or prior-epoch entry kept every pending
-  one, and `truncated` is then false. Returns
+  pending view itself may be cut (BT-5791), so the Changes pane can say so: the
+  reply's `pending_truncated`. Returns
   `{:error, reason}` if the workspace is unreachable or returns an unexpected
   shape.
   """
   def change_history do
     case dispatch_browse("changes", %{}) do
       {:value, %{"entries" => entries} = reply} when is_list(entries) ->
-        parsed = Enum.map(entries, &entry_from_wire/1)
-        cut = Map.get(reply, "truncated", false) == true
-        {:ok, pending_rows(parsed), cut and pending_cut?(parsed)}
+        rows = entries |> Enum.map(&entry_from_wire/1) |> pending_rows()
+        {:ok, rows, Map.get(reply, "pending_truncated") == true}
 
       {:error, _reason} = error ->
         error
@@ -2341,11 +2337,6 @@ defmodule BtAttach.Workspace do
       {atom, null_to_nil(value)}
     end
   end
-
-  # Only meaningful for a cut reply: the workspace kept pending entries first, so
-  # the pending view lost something only when no non-pending entry was kept.
-  defp pending_cut?([]), do: false
-  defp pending_cut?(entries), do: Enum.all?(entries, &(Map.get(&1, :active) == true))
 
   defp null_to_nil(:null), do: nil
   defp null_to_nil(value), do: value
