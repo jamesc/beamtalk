@@ -62,7 +62,7 @@ cls class           // => Counter class  // metaclass object
 
 A class method runs in its caller, so killing the class's process does not interrupt it or run it again. A constructor whose constructor owner is killed while it runs raises `class_unavailable` and is not run again (it may have done part of its work).
 
-A class whose restart limit is spent is *down*: it exists but has no process (ADR 0162). Every read or send that reaches it raises the restart-limit error (kind `class_not_found`, detail `restart_limit`), including a send or `respondsTo:` on a subclass of a down class, whose lookup walks up to it. A send that cannot reach the class for another reason (the class is being renamed or reloaded, or is killed as fast as it restarts) raises `class_unavailable` with the reason in its details; `class_not_found` means the class is gone. One exception remains: a send whose class is killed again inside the restart it is waiting for, kill after kill, can still raise `class_not_found` (BT-6505).
+A send to a class is answered from the class's table row, so a class whose process was killed answers as before. A send that overlaps a rename of its class can raise `class_not_found` for the old name.
 
 ## Concurrency
 
