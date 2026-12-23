@@ -245,7 +245,20 @@ isErrorTerminal() ->
 -doc "Whether `readLine` reads from a terminal.".
 -spec isInputTerminal() -> boolean().
 isInputTerminal() ->
-    device_option(standard_io, stdin, false) =:= true andalso not beamtalk_null_stdin:is_null().
+    device_option(standard_io, stdin, false) =:= true andalso
+        not is_null_stdin(node(group_leader())).
+
+%% The device can be another node's: under a release's `rpc` it is the client's.
+%% That node may be plain Erlang, which knows nothing of the null device.
+-spec is_null_stdin(node()) -> boolean().
+is_null_stdin(Node) when Node =:= node() ->
+    beamtalk_null_stdin:is_null();
+is_null_stdin(Node) ->
+    try
+        erpc:call(Node, beamtalk_null_stdin, is_null, [], 5000)
+    catch
+        _:_ -> false
+    end.
 
 -doc """
 The width of the terminal that stdout goes to, or else stderr; `nil` when
