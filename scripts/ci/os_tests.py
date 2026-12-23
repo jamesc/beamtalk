@@ -31,6 +31,16 @@ from ci_tool import ci_table  # noqa: E402
 # own `fixtures/` compiles those alone (seconds instead of minutes).
 BUNIT_RUN_DIR = "stdlib/test/os_dependent_run"
 
+# The Rust tests, as `cargo test` arguments: beamtalk-exec, and the code that tells
+# whether a workspace node's process is alive and ends it (BT-6944). The gate names
+# the source files that hold them; `test_os_tests.py` checks the two agree.
+RUST_TESTS = (
+    ("-p", "beamtalk-exec"),
+    ("-p", "beamtalk-workspace", "--lib", "pid_liveness::"),
+    ("-p", "beamtalk-cli", "--bin", "beamtalk", "--",
+     *(f"commands::workspace::{module}::" for module in ("cli", "node_state", "process", "shutdown"))),
+)
+
 BINS = ("beamtalk", "beamtalk-compiler-port", "beamtalk-exec")
 
 
@@ -108,8 +118,9 @@ def main(argv=None):
         stage(f"EUnit ({len(modules)} modules)", lambda: j.run(
             ["rebar3", "eunit", "--cover=false", "--module=" + ",".join(modules)], cwd=j.RUNTIME))
         stage(f"BUnit ({len(tests)} files)", lambda: bunit(tests, fixtures))
-        stage("cargo test -p beamtalk-exec", lambda: j.run(
-            ["cargo", "test", "-p", "beamtalk-exec", "--quiet"], cwd=j.ROOT))
+        for args in RUST_TESTS:
+            stage(f"cargo test {' '.join(args[:2])}", lambda args=args: j.run(
+                ["cargo", "test", "--quiet", *args], cwd=j.ROOT))
     if failed:
         j.out(f"❌ failed: {', '.join(failed)}")
         return 1

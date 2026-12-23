@@ -13,8 +13,8 @@
 /// Check whether a process is alive by PID.
 ///
 /// On Unix: uses `kill(pid, 0)` — signal 0 tests process existence without
-/// sending a signal. On Linux a zombie (exited, not yet reaped by its
-/// parent) also counts as dead: it runs no code and holds no sockets or
+/// sending a signal. On Linux and macOS a zombie (exited, not yet reaped by
+/// its parent) counts as dead, although `kill` succeeds for it: it runs no code and holds no sockets or
 /// epmd registration. A detached BEAM node is re-parented to PID 1, and in
 /// a container whose PID 1 does not reap orphans a killed or stopped node
 /// stays a zombie for good, which made a crashed workspace look alive
@@ -85,20 +85,61 @@ fn stat_is_dead(stat: &str) -> bool {
     matches!(field(stat, 3), Some("Z" | "X")) || field(stat, 23) == Some("0")
 }
 
-/// Whether `pid` is a zombie, dead or exiting task, per
-/// [`stat_is_dead`]. Always `false` off Linux, or when the state cannot be
-/// read.
+/// Whether `pid`, which `kill(pid, 0)` found, is a zombie, dead or exiting
+/// task. `false` when the state cannot be read, and always on Unixes other
+/// than Linux and macOS.
+///
+/// On Linux, per [`stat_is_dead`]. On macOS, `proc_pidinfo` finds no process
+/// (`ESRCH`) once it has begun to exit, while `kill` still succeeds for the
+/// zombie. [`proc_start_time`] reads the same call, so a process never looks
+/// alive here and gone there (BT-6944).
 #[cfg(unix)]
 fn is_zombie(pid: u32) -> bool {
     #[cfg(target_os = "linux")]
     {
         std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| stat_is_dead(&stat))
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        macos_bsdinfo(pid).is_err_and(|err| err.raw_os_error() == Some(libc::ESRCH))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let _ = pid;
         false
     }
+}
+
+/// `proc_pidinfo(PROC_PIDTBSDINFO)` of a running process. A zombie is not
+/// found (`ESRCH`): only a non-zero `arg` would look those up.
+#[cfg(target_os = "macos")]
+fn macos_bsdinfo(pid: u32) -> std::io::Result<libc::proc_bsdinfo> {
+    use std::io::{Error, ErrorKind};
+
+    let pid = i32::try_from(pid).map_err(|err| Error::new(ErrorKind::InvalidInput, err))?;
+    // SAFETY: `proc_bsdinfo` is a plain C struct of integers and byte
+    // arrays, for which all-zero is a valid value.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = i32::try_from(std::mem::size_of::<libc::proc_bsdinfo>())
+        .map_err(|err| Error::new(ErrorKind::InvalidInput, err))?;
+    // SAFETY: `info` is a valid, writable `proc_bsdinfo` of `size` bytes,
+    // the buffer `PROC_PIDTBSDINFO` fills.
+    let written = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            (&raw mut info).cast::<libc::c_void>(),
+            size,
+        )
+    };
+    if written <= 0 {
+        return Err(Error::last_os_error());
+    }
+    if written != size {
+        return Err(ErrorKind::InvalidData.into());
+    }
+    Ok(info)
 }
 
 /// Read the process start time for the given PID.
@@ -184,25 +225,7 @@ pub fn proc_start_time(pid: u32) -> Option<u64> {
 
     #[cfg(target_os = "macos")]
     {
-        let pid = i32::try_from(pid).ok()?;
-        // SAFETY: `proc_bsdinfo` is a plain C struct of integers and byte
-        // arrays, for which all-zero is a valid value.
-        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-        let size = i32::try_from(std::mem::size_of::<libc::proc_bsdinfo>()).ok()?;
-        // SAFETY: `info` is a valid, writable `proc_bsdinfo` of `size` bytes,
-        // the buffer `PROC_PIDTBSDINFO` fills.
-        let written = unsafe {
-            libc::proc_pidinfo(
-                pid,
-                libc::PROC_PIDTBSDINFO,
-                0,
-                (&raw mut info).cast::<libc::c_void>(),
-                size,
-            )
-        };
-        if written != size {
-            return None;
-        }
+        let info = macos_bsdinfo(pid).ok()?;
         info.pbi_start_tvsec
             .checked_mul(1_000_000)?
             .checked_add(info.pbi_start_tvusec)
@@ -411,10 +434,10 @@ mod tests {
         assert!(!is_process_alive(u32::MAX));
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn an_unreaped_exited_child_is_not_alive() {
-        // BT-5401/BT-5398: an exited process its parent has not reaped is a
+        // BT-5401/BT-5398/BT-6944: an exited process its parent has not reaped is a
         // zombie, and `kill(pid, 0)` still succeeds for it.
         let mut child = std::process::Command::new("true").spawn().unwrap();
         let pid = child.id();

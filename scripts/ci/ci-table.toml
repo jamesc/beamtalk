@@ -355,7 +355,7 @@ patterns = [
 ]
 
 # BT-6871, BT-6879: code whose behaviour depends on the operating system (files, subprocesses,
-# console, paths, the exec helper) and its tests. It says when `just test-os-dependent` runs
+# console, paths, the exec helper, ending a workspace node) and its tests. It says when `just test-os-dependent` runs
 # and, through the test files and fixtures it matches, what that runs (scripts/ci/os_tests.py,
 # listed below so that a change to the job runs it). ci.yml is not listed: most changes to
 # it are to other jobs. Nor are the stdlib's `.bt` classes for these: their methods hand
@@ -364,6 +364,11 @@ patterns = [
 scope = "ci"
 patterns = [
   "crates/beamtalk-exec/*",
+  "crates/beamtalk-workspace/src/pid_liveness.rs",
+  "crates/beamtalk-cli/src/commands/workspace/cli.rs",
+  "crates/beamtalk-cli/src/commands/workspace/node_state.rs",
+  "crates/beamtalk-cli/src/commands/workspace/process.rs",
+  "crates/beamtalk-cli/src/commands/workspace/shutdown.rs",
   "runtime/apps/beamtalk_stdlib/src/beamtalk_file*",
   "runtime/apps/beamtalk_stdlib/src/beamtalk_*subprocess*",
   "runtime/apps/beamtalk_stdlib/src/beamtalk_exec_port.erl",

@@ -1286,7 +1286,7 @@ mod tests {
     /// BT-6202: a node killed with `kill -9` that its parent has not reaped is
     /// a zombie. `list --format json` and `status` must say `stale` with no
     /// pid and no port, never `unresponsive` with the dead pid.
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     #[test]
     fn killed_unreaped_workspace_node_is_stale_with_no_pid() {
         use super::super::lifecycle::{WorkspaceStatus, list_workspaces, workspace_status};
@@ -1327,9 +1327,7 @@ mod tests {
         // SAFETY: kill(2) on a child this test spawned.
         assert_eq!(unsafe { libc::kill(pid.cast_signed(), libc::SIGKILL) }, 0);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while std::fs::read_to_string(format!("/proc/{pid}/stat"))
-            .is_ok_and(|s| !s.contains(") Z "))
-        {
+        while beamtalk_workspace::pid_liveness::is_process_alive(pid) {
             assert!(std::time::Instant::now() < deadline, "child never died");
             std::thread::yield_now();
         }
