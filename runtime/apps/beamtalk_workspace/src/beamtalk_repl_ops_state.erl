@@ -44,7 +44,9 @@ entries are in the summary, which is `{value, Summary}`:
 
 ## `changes`
 
-`{value, #{<<"entries">> => [Entry], <<"truncated">> => boolean()}}`: at
+`{value, #{<<"entries">> => [Entry], <<"truncated">> => boolean(), <<"dirty">>
+=> #{Class => [Selector]}}}`. `dirty` is `Workspace changes dirtyMethods`, never
+cut. `entries` is at
 most 500 ChangeLog entries, oldest first, with the `active` / `shadowed` /
 `clean` flags a client uses to pick the pending view. Past 500, pending
 (active) entries are kept first, then the newest others; `truncated` says
@@ -86,7 +88,8 @@ handle_term(<<"changes">>, _Params, _Msg, _SessionPid) ->
     {Entries, Truncated} = beamtalk_workspace_changelog_views:change_entries(?MAX_CHANGES),
     {value, #{
         <<"entries">> => [wire(E) || E <- Entries],
-        <<"truncated">> => Truncated
+        <<"truncated">> => Truncated,
+        <<"dirty">> => dirty_methods()
     }};
 handle_term(<<"info">>, _Params, _Msg, _SessionPid) ->
     {value, #{
@@ -97,6 +100,14 @@ handle_term(<<"info">>, _Params, _Msg, _SessionPid) ->
             <<"autoflush">> => autoflush_setting()
         }
     }}.
+
+-spec dirty_methods() -> #{binary() => [binary()]}.
+dirty_methods() ->
+    #{
+        atom_to_binary(Class, utf8) =>
+            lists:sort([atom_to_binary(S, utf8) || S <- beamtalk_set:as_list(Selectors)])
+     || Class := Selectors <- beamtalk_workspace_changelog_views:dirtyMethods()
+    }.
 
 %%====================================================================
 %% flush

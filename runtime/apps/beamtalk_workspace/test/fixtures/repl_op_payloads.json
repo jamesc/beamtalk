@@ -848,7 +848,12 @@
               "oldSelector": null
             }
           ],
-          "truncated": false
+          "truncated": false,
+          "dirty": {
+            "Counter": [
+              "increment"
+            ]
+          }
         }
       }
     },

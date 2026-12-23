@@ -1355,8 +1355,8 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `rename_class` | Rename a class in the running system (ADR 0114): wraps `renameTo:`, auto-rewriting in-project cross-file references |
 | `rename_method` | Rename a method on a class (ADR 0114): wraps `renameSelector:to:` (instance-side only), auto-rewriting only structurally-safe self/super sends |
 | `flush` | Write pending durable changes to disk (ADR 0082): wraps `Workspace flush` (optional `class` / `file` / `kind` argument selects a subset). Pass `confirm_destructive: true` to include Tier 2 entries (`remove-class`/`rename-class`/`rename-method` — file deletion or multi-file rewrite) |
-| `list_changes` | Wraps `Workspace changes` — serialised view of the pending ChangeLog |
-| `dirty_methods` | Wraps `Workspace changes dirtyMethods` — per-class set of dirty selectors |
+| `list_changes` | The pending changes of `Workspace changes`, as a JSON array: class, selector, kind, who made it and its diff. Runs no code, so `read` access is enough |
+| `dirty_methods` | The per-class dirty selectors of `Workspace changes dirtyMethods`, as a JSON object. Runs no code, so `read` access is enough |
 | `enable_tracing` | Enable detailed trace event capture for actor dispatch (also switches on the opt-in `[beamtalk, actor, dispatch, *]` telemetry events, BT-4113) |
 | `disable_tracing` | Disable trace event capture (aggregate stats keep recording until `disable_stats`) |
 | `profile` | Profile one expression: run `code` once and return `{value, wall_ms, methods: [{class, selector, calls, total_us, mean_us, errors}]}`, the top `top` (default 10) methods by total time. Turns the stats on for the run only. The first thing to use to find what is slow, instead of `enable_tracing` + `evaluate` + `actor_stats` (BT-6061) |
