@@ -221,7 +221,12 @@ method_delta(#entry{kind = Kind, selector = Selector, source_file = File} = E) w
     (Kind =:= instance orelse Kind =:= class), is_binary(Selector), is_binary(File)
 ->
     try
-        case {beamtalk_workspace_changelog:read_source_body(E), file:read_file(File)} of
+        case
+            {
+                beamtalk_workspace_changelog:read_source_body(E),
+                beamtalk_workspace_changelog:current_source(File)
+            }
+        of
             {{ok, MemBody}, {ok, DiskSource}} ->
                 body_delta(disk_method_body(DiskSource, E#entry.class, Selector, Kind), MemBody);
             _ ->
@@ -237,7 +242,12 @@ method_delta(#entry{kind = 'class-def', source_file = File} = E) when is_binary(
     %% redefinition of an *existing* class always has a prior on-disk body to
     %% diff against (unlike `'new-class'`, which never does).
     try
-        case {beamtalk_workspace_changelog:read_source_body(E), file:read_file(File)} of
+        case
+            {
+                beamtalk_workspace_changelog:read_source_body(E),
+                beamtalk_workspace_changelog:current_source(File)
+            }
+        of
             {{ok, MemBody}, {ok, DiskSource}} ->
                 body_delta(disk_class_body(DiskSource, E#entry.class), MemBody);
             _ ->

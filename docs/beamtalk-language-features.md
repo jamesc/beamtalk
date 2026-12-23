@@ -1203,7 +1203,7 @@ Binary operators follow standard math precedence (highest to lowest):
 #### Additive
 - `+` - Addition: `3 + 4` → `7`
 - `-` - Subtraction: `10 - 3` → `7`
-- `++` - String concatenation: `"Hello" ++ " World"` → `"Hello World"`
+- `++` - Concatenation of two Strings or two Lists: `"Hello" ++ " World"` → `"Hello World"`; a class can define its own (see [Overloading `++`](#overloading-))
 
 ##### The type of a number operation
 
@@ -1287,6 +1287,32 @@ A type author who commits to number-on-the-left arithmetic at all typically impl
 ```
 
 This is receiver-dispatch's mirror image, not a new arithmetic mechanism: no `generality`/coercion tower, no `perform:`-based reflective retry — each reflected method is an ordinary, fully-typed method, so static typing (covariant-return refinement) and compile-time DNU checking work on it exactly as they do on `+`/`-`/`*`/`/` themselves. A type that never implements number-on-the-left arithmetic pays no cost for it: a statically-typed call site (`total + delta`, both operands' types known at compile time) compiles to the identical bare arithmetic instruction whether or not this mechanism exists. The comparison operators (`< > <= >=`) take the same convention, with their hooks above; see [Comparison](#comparison). See [ADR 0116](ADR/0116-number-on-the-left-arithmetic-coercion.md) for the full double-dispatch design, the rejected alternatives (a Smalltalk-style `generality` tower, `perform:`-based retry), and the zero-cost measurement for the statically-typed case.
+
+##### Overloading `++`
+
+`++` is a message to its receiver, like `+ - * /`. `String` and `List` define it (sealed, and compiled in place), and a class of your own can define it too, on the instance or the class side. The receiver decides at run time, so it does not matter whether its type is known. In a chain, the answer of each step is the receiver of the next:
+
+```beamtalk
+Value subclass: Route
+  field: stops :: List = #()
+
+  ++ stop -> Route => Route stops: (self.stops add: stop)
+```
+
+```beamtalk
+aRoute := Route stops: #("Oslo")
+aRoute ++ "Bergen" ++ "Voss"   // => Route(stops: #("Oslo", "Bergen", "Voss"))
+"a" ++ "b" ++ "c"              // => "abc"
+```
+
+A receiver whose class has no `++` raises `does_not_understand`. That includes `nil`, a number, a `Symbol` and a raw `Binary`:
+
+```beamtalk
+nothing := nil
+nothing ++ "x"   // => ERROR: UndefinedObject does not understand '++'
+```
+
+A `String` or `List` on the left takes only its own kind on the right: `"a" ++ aRoute` raises a `type_error`, and there is no reflected method for it.
 
 #### Comparison
 - `<` - Less than: `3 < 5` → `true`
@@ -1414,7 +1440,7 @@ Note: bare `=` is **not** a valid Beamtalk operator — it has no entry in the p
 
 ##### Equality operators cannot be overridden
 
-Unlike the arithmetic (`+ - * /`) and ordering (`< > <= >=`) operators, which are dispatched as messages so a value type can overload them, all four equality operators are lowered directly to the corresponding Erlang BIF at codegen time (ADR 0002). There is no method lookup, so a class-level `=:=` / `=/=` / `==` / `/=` method could never be called. **Declaring one is a compile error** (BT-2997). A *dynamic* send — `x perform: #'==' withArguments: #(y)`, `x respondsTo: #'=='` — works on every receiver (integers, pids, references, value objects, actors): it reaches `ProtoObject`'s declarations, whose bodies are the same BIFs (BT-3919).
+Unlike the arithmetic (`+ - * /`), concatenation (`++`) and ordering (`< > <= >=`) operators, which are dispatched as messages so a value type can overload them, all four equality operators are lowered directly to the corresponding Erlang BIF at codegen time (ADR 0002). There is no method lookup, so a class-level `=:=` / `=/=` / `==` / `/=` method could never be called. **Declaring one is a compile error** (BT-2997). A *dynamic* send — `x perform: #'==' withArguments: #(y)`, `x respondsTo: #'=='` — works on every receiver (integers, pids, references, value objects, actors): it reaches `ProtoObject`'s declarations, whose bodies are the same BIFs (BT-3919).
 
 <!-- btskip: does not run as written: '=:=' cannot be overridden — this method can never be called. Per ADR  -->
 ```beamtalk
@@ -6670,10 +6696,15 @@ audit trail is exhaustive on purpose.
 `Workspace flush` returns a `FlushResult` summary with `#flushed`, `#files`,
 `#newClasses`, `#removedClasses`, `#skipped`, and `#conflicts`. A non-empty
 `#conflicts` list means the listed entries remain pending and require manual
-reconciliation; a non-empty `#skipped` list means a pending destructive
-(Tier 2) entry was withheld — see
+reconciliation. A non-empty `#skipped` list names durable work that is still only
+in memory, each entry with its `#reason`: `"destructive"` for a pending
+destructive (Tier 2) entry — see
 [Destructive flush](#destructive-flush--flushincludingdestructive-and-confirmdestructive-adr-0113)
-below.
+below — or `"not flushable (…)"` for an edit that has no file to go to (see
+[Flushability](#flushability--what-flush-writes)).
+
+Edits made to a class from `newClass:at:` before its first flush are written with
+it: the file gets the class as you last left it.
 
 #### Targeted flush
 
@@ -6918,8 +6949,10 @@ Ephemeral patches via `tryCompile:source:` are never autoflushed.
 
 A class is **flushable** iff its `sourceFile` is non-nil **and** lies inside the
 current project's source tree. `Workspace flush` writes only entries where
-`intent = durable AND flushable = true`. Other entries are reported under
-`#conflicts` (for external-edit / target-exists errors) or simply skipped:
+`intent = durable AND flushable = true`. Other entries are reported: under
+`#conflicts` for external-edit / target-exists errors, or, for a durable edit
+that cannot be written, under `#skipped` with the reason in brackets
+(`"not flushable (dynamic)"`):
 
 - **Stdlib classes** (`Integer`, `String`, ...) — read-only in the workspace.
   `compile:source:`, `tryCompile:source:` and `>>` on a stdlib class raise

@@ -39,12 +39,18 @@ redaction_test_() ->
 %% A child that takes its input and prints nothing: an echo would be output,
 %% which `Subprocess` keeps in its state until it is read.
 start_sink(Module) ->
-    Notify = #beamtalk_object{class = 'Actor', class_mod = none, pid = self()},
-    {ok, Pid} = Module:start(#{
-        executable => <<"/bin/sh">>,
-        args => [<<"-c">>, <<"exec cat >/dev/null">>],
-        notify => Notify
-    }),
+    Base = #{executable => <<"/bin/sh">>, args => [<<"-c">>, <<"exec cat >/dev/null">>]},
+    %% `notify` is `ReactiveSubprocess`'s alone; `Subprocess` refuses it.
+    Config =
+        case Module of
+            beamtalk_subprocess ->
+                Base;
+            beamtalk_reactive_subprocess ->
+                Base#{
+                    notify => #beamtalk_object{class = 'Actor', class_mod = none, pid = self()}
+                }
+        end,
+    {ok, Pid} = Module:start(Config),
     Pid.
 
 write(Pid) ->

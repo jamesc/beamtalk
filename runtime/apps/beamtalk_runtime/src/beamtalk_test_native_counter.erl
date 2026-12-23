@@ -32,9 +32,18 @@ init(#{initFailure := crash}) ->
     error(init_failure_requested);
 init(#{initFailure := ignore}) ->
     ignore;
+%% BT-6933: a rejection of the caller's options, and an `argument_error` that
+%% some code inside `init/1` raised, which is a failed start like any other.
+init(#{initFailure := rejectOptions}) ->
+    {stop, beamtalk_error:as_config_rejection(argument_error())};
+init(#{initFailure := raiseArgumentError}) ->
+    beamtalk_error:raise(argument_error());
 init(Config) ->
     InitialValue = maps:get(initial, Config, 0),
     {ok, #{value => InitialValue}}.
+
+argument_error() ->
+    beamtalk_error:new(argument_error, 'Bt4577NativeCounter', 'spawnWith:').
 
 %% Strip propagated context from 3-tuple messages (ADR 0069 Phase 2b)
 handle_call({Selector, Args, PropCtx}, From, State) when is_map(PropCtx) ->

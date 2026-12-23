@@ -544,13 +544,7 @@ compile_rewrite_group(#rewrite_class_group{
 }) ->
     LoadPath = beamtalk_repl_loader_support:source_path_or_empty(SourcePath),
     NewSourceStr = unicode:characters_to_list(NewSourceBin),
-    %% ADR 0127 §10a (BT-3650): same ambient `protocol_sources` merge
-    %% `reload_compile_and_load/4` and `reload_protocol_fanout/3` do, so a
-    %% rewritten class whose `uses:` names a protocol from a different,
-    %% already-loaded file doesn't report "unknown protocol".
-    PrebuiltIndexes = beamtalk_repl_loader_support:with_ambient_protocol_sources(
-        beamtalk_repl_compiler:build_class_indexes()
-    ),
+    PrebuiltIndexes = beamtalk_repl_compiler:build_class_indexes(),
     beamtalk_repl_loader_reload:compile_reload_source(
         NewSourceStr, LoadPath, ModuleNameOverride, undefined, PrebuiltIndexes
     ).

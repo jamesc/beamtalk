@@ -164,8 +164,9 @@ start_result(Selector, Config) ->
                 {error, Err#beamtalk_error{selector = Selector}}
             );
         {error, Reason} ->
-            Err0 = beamtalk_error:new(runtime_error, 'Subprocess', Selector),
-            Err = beamtalk_error:with_details(Err0, #{reason => Reason}),
+            Err = beamtalk_subprocess_port:start_crashed(
+                'Subprocess', Selector, "Failed to start subprocess", Reason
+            ),
             beamtalk_result:from_tagged_tuple({error, Err})
     end.
 
@@ -184,7 +185,7 @@ field has its `$beamtalk_class` key stripped if present.
 -spec init(config()) -> {ok, map()} | {stop, term()}.
 init(Config) ->
     ok = beamtalk_logging_config:set_domain(stdlib),
-    try beamtalk_subprocess_port:validate_config('Subprocess', cleanEnv, Config) of
+    try beamtalk_subprocess_port:validate_config('Subprocess', [], Config) of
         #{executable := Executable, args := Args} = ValidConfig ->
             Options = maps:with([env, clean_env, dir], ValidConfig),
             Port = beamtalk_exec_port:open(),
@@ -192,9 +193,9 @@ init(Config) ->
             beamtalk_exec_port:start_child(Port, ChildId, Executable, Args, Options),
             start_state(Executable, Port, ChildId, Options)
     catch
-        %% A bad `spawnWith:` config reaches the caller as a structured error,
-        %% not a bare tuple.
-        error:#{error := #beamtalk_error{} = Err} -> {stop, Err}
+        %% A bad `spawnWith:` config is the caller's error, not a failed start.
+        error:#{error := #beamtalk_error{} = Err} ->
+            {stop, beamtalk_error:as_config_rejection(Err)}
     end.
 
 start_state(Executable, Port, ChildId, Options) ->
