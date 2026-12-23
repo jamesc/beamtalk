@@ -24,6 +24,9 @@ before the program runs. It takes two answers to know the null device:
   `.cmd`) can tell a console from the rest, and sets
   `BEAMTALK_STDIN_REDIRECTED=1` when stdin is not one.
 
+`escript name < NUL` without the generated `.cmd` has nothing to set the
+variable, so it still loses its output after a read (BT-7009).
+
 The defect is OTP's, in `prim_tty`: it is in 28.5, and was still in the
 `maint-28`, `maint` and `master` branches in December 2026. Once the oldest
 supported OTP reads the null device as end of input, this module, its callers
