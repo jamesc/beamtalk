@@ -1835,6 +1835,11 @@ defmodule BtAttach.Workspace do
   BT-5728). Both are required (BT-5805): a caller that left the author out
   would record an anonymous `"liveview"` edit.
 
+  `base_version` is the `"version"` that `browse_method_source/3` answered for the
+  source the edit started from, or `"none"` for a new method. The workspace then
+  refuses the save when something else runs now (error kind `stale_edit`, ADR
+  0169). With `nil` the save replaces whatever runs.
+
   Returns:
 
     * success → `{:ok, class}` where `class` is the class-name binary the install
@@ -1852,10 +1857,12 @@ defmodule BtAttach.Workspace do
         selector,
         source,
         side,
-        author
+        author,
+        base_version \\ nil
       )
       when is_binary(class) and is_binary(selector) and is_binary(source) and
-             side in ["instance", "class"] and is_binary(author) do
+             side in ["instance", "class"] and is_binary(author) and
+             (is_nil(base_version) or is_binary(base_version)) do
     params = %{
       "class" => class,
       "selector" => selector,
@@ -1865,7 +1872,7 @@ defmodule BtAttach.Workspace do
       "author_kind" => "human"
     }
 
-    case dispatch_browse("save-method", params) do
+    case dispatch_browse("save-method", maybe_put_param(params, "base_version", base_version)) do
       {:value, %{"class" => class_bin, "warnings" => [_ | _] = warnings}} ->
         {:ok, to_string(class_bin), Enum.map(warnings, &to_string/1)}
 

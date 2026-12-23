@@ -399,7 +399,14 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   # ── Write-surface: save / flush / changes ─────────────────────────────────
 
-  def save_method(class, selector, source, side \\ "instance", _author \\ "liveview") do
+  def save_method(
+        class,
+        selector,
+        source,
+        side \\ "instance",
+        _author \\ "liveview",
+        _base_version \\ nil
+      ) do
     record({:save, class, selector, side})
 
     update(:changes, fn changes ->

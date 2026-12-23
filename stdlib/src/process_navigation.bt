@@ -99,7 +99,8 @@ typed Value subclass: ProcessNavigation
   /// `aNode` without TLS distribution answers `Result error:` with
   /// `kind = insecure_distribution`, without attempting the network. An
   /// unreachable node answers `kind = node_down`; a node that does not
-  /// respond in time answers `kind = timeout`.
+  /// respond in time answers `kind = timeout`, and one at its process limit
+  /// `kind = resource_error`.
   ///
   /// ## Examples
   /// ```beamtalk

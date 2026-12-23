@@ -5594,6 +5594,7 @@ This matters in practice: you can call `WebApp supervise` at every entry point o
 - `#terminate_failed` — `supervisor:terminate_child/2` returned a reason other than `not_found`.
 - `#stale_handle` — the supervisor is not running, or exited while the call was under way (killed, stopped, or out of restarts). `details` carries `reason` (`#noproc` for one already gone). No handle call leaks the raw exit.
 - `#node_down` — the handle names a supervisor on another node that cannot be reached (down, partitioned, or too slow to answer). The supervisor may still be running, so this is not a stale handle; `details` carries `node` and `reason` (`#nodedown`, `#noconnection` or `#timeout`). Every supervisor handle call (`args`, `count`, `stop`, the child calls above) reports it the same way, where a local handle would report `#stale_handle`.
+- `#resource_error` — the handle names a supervisor on a node that is at its process limit, so that it could not be asked; `details` carries `node` and `reason` (`#system_limit`).
 
 `isAlive` and `stop` are sealed on `Supervisor` and `DynamicSupervisor`: the runtime answers them on a handle without a method lookup, so overriding either is a compile error. `isAlive` on a remote supervisor asks its node, as it does for an actor, and raises `#node_down` (as above, `reason` `#noconnection` or `#timeout`) when that node cannot answer.
 
@@ -5787,7 +5788,7 @@ Under the hood this maps directly to OTP's process registry (`erlang:register/2`
 
 | Method | Kind | Returns | Semantics |
 |--------|------|---------|-----------|
-| `Class spawnAs: name` | class-side | `Result(Self, Error)` | Atomic spawn + register. Equivalent to `gen_server:start_link({local, Name}, ...)` — the name is registered during process startup. |
+| `Class spawnAs: name` | class-side | `Result(Self, Error)` | Atomic spawn + register: the name is registered during process startup, as by `gen_server:start_link({local, Name}, ...)`, but the new actor is then unlinked from the caller, so it outlives the process that started it. |
 | `Class spawnWith: initArgs as: name` | class-side | `Result(Self, Error)` | Same as `spawnAs:` but with initialization arguments. |
 | `Class named: name` | class-side | `Result(Self, Error)` | Look up a registered actor. `Self` resolves to the receiver class at the call site, so `Counter named:` returns a `Counter`. |
 | `Actor allRegistered` | class-side | `List(Actor)` | Enumerates currently-registered Beamtalk actors. Excludes raw OTP-registered processes (`kernel_sup`, `logger`, …). |
@@ -5896,8 +5897,8 @@ Registration is local (per-node) by default. `spawnAs: name scope: #global`, `na
 
 | Beamtalk | BEAM |
 |----------|------|
-| `Class spawnAs: #foo` | `gen_server:start_link({local, foo}, Module, #{})` |
-| `Class spawnWith: args as: #foo` | `gen_server:start_link({local, foo}, Module, args)` |
+| `Class spawnAs: #foo` | `gen_server:start_link({local, foo}, Module, #{})`, then `unlink` |
+| `Class spawnWith: args as: #foo` | `gen_server:start_link({local, foo}, Module, args)`, then `unlink` |
 | `actor registerAs: #foo` | `erlang:register(foo, Pid)` |
 | `actor unregister` | Beamtalk-wrapped idempotent `erlang:unregister(foo)` — Beamtalk catches the `badarg` raw Erlang raises when the name is absent and returns `ok`, so repeated/unnecessary unregisters are safe |
 | `Class named: #foo` | `erlang:whereis(foo)` + Beamtalk class check via `'$beamtalk_actor'` process-dict marker |
@@ -7736,7 +7737,7 @@ Reads of *node* state are per-node queries on `Node` (ADR 0126), not `Workspace`
 selectors. Every one answers a `Result` on every receiver, including
 `Node current`, so a selector has one return type; a peer is reached via `erpc`
 and its failures come back as `Error` values (`node_down`, `timeout`,
-`insecure_distribution`, `remote_code_mismatch`), never raised. They work in every
+`resource_error`, `insecure_distribution`, `remote_code_mismatch`), never raised. They work in every
 boot context, including `beamtalk test`.
 
 | Method | Returns | Description |
@@ -9124,6 +9125,9 @@ the send is sync or async, or on whether tracing is on (BT-5729): a node
 whose connection is gone is `node_down`, a node that does not answer in time
 (a partition the net tick has not noticed yet, or an overloaded node) is
 `timeout`, and a name not registered on a live node is `no_such_process`.
+A node at its process limit has no room for the process that answers a query
+(`isAlive` of a pid, looking up a name, the queries on `Node`): that is a
+`resource_error`, whose `details` name the `node`, and it can pass.
 That holds for a remote pid and for an actor found with `named:on:`, whose
 name is looked up on its node first. Sent through the FFI-only async entry point to an actor on another
 node, `isAlive`, `kill`, `stop`, `stopWith:` and `stopWith:timeout:` wait
@@ -10911,7 +10915,21 @@ TestCase subclass: ListLawsTest
 
 A case **fails** when the block raises (a failed `assert:`, `does_not_understand`, any error) or answers `false`; any other answer passes, so a block can end on an assertion or on a plain Boolean. `self assume: cond` discards the case instead of failing it; discards from `assume:` and `filter:` are counted together, and a property that discards more than 10 cases per accepted case fails with a message naming which one. `forAll:and:check:` takes two Arbitraries; use `Arbitrary tuple:` for more. `class propertyCases` sets the case count per selector, and `class propertyCaseLimits` (default 1,000 ms) the deadline for one case, so a case that hangs fails at that case with a replay token.
 
-**`setUp` runs once per property test, not once per case.** A case that changes shared state (an actor made in `setUp`, a registered name, a table, a file) must reset it at its start, inside the block, or build what it needs there. Each case runs in its own worker process, which is killed when the case ends, so linked processes and ports are cleaned up. `forAll:check:ensure:` takes a third block that runs after every case (and every shrink), in the test process, with the generated value, for what a kill does not reach: an unlinked actor, a registered name or a file.
+**`setUp` runs once per property test, not once per case.** A case that changes shared state (an actor made in `setUp`, a registered name, a table, a file) must reset it at its start, inside the block, or build what it needs there. Each case runs in its own worker process, which is killed when the case ends, so linked processes and ports are cleaned up. `spawn` and `spawnAs:` don't link the actor they start, so a kill does not reach it. An unnamed one is left running. A named one (`spawnAs:`, `registerAs:`, a `Supervisor`) that the case started is stopped after the case, so that the next case can take the name. `forAll:check:ensure:` takes a third block that runs after every case (and every shrink), in the test process, with the generated value, for the rest of what a kill does not reach: an unnamed actor, a file, or a name the case gave to a process it did not start. It runs before the named actors are stopped.
+
+"Started by the case" means started by the case's process, or by one that it started, `Parallel` and `fork` included. A class method the case calls, or an announcement handler it triggers, runs on the case's behalf, so what it starts before the case ends counts too. A case that starts something asynchronously must wait for it: what a handler starts after the case has ended is not stopped. An actor that another longer-lived actor or server (one made in `setUp`, or already running) starts for the case stays, as does one started on another node. A lazily started singleton that the case is the first to use is stopped too, so keep no reference to it outside the case.
+
+```beamtalk
+TestCase subclass: NamedActorPropertyTest
+
+  testEachCaseCanTakeTheName =>
+    self forAll: Arbitrary integer check: [:n |
+      (Counter spawnAs: #prop_counter) isOk
+    ]
+
+(NamedActorPropertyTest run: #testEachCaseCanTakeTheName)
+// => _
+```
 
 ```beamtalk
 TestCase subclass: FileRoundTripTest

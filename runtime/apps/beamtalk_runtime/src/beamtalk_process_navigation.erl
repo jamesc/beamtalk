@@ -292,8 +292,8 @@ guaranteed to behave like an ordinary local call).
 
 Returns `{ok, [node_map()]}`, or `{error, #beamtalk_error{}}` with
 `kind = node_down` (unreachable), `kind = timeout` (no answer within
-`?REMOTE_SNAPSHOT_TIMEOUT`), or `kind = insecure_distribution` (refused by
-policy).
+`?REMOTE_SNAPSHOT_TIMEOUT`), `kind = resource_error` (the node is at its process
+limit), or `kind = insecure_distribution` (refused by policy).
 """.
 -spec on(beamtalk_node:t()) -> {ok, [node_map()]} | {error, #beamtalk_error{}}.
 on(Node) ->
@@ -355,6 +355,8 @@ remote_default_snapshot(Name, Limit) ->
             {error, on_node_down_error(Name)};
         {error, timeout} ->
             {error, on_timeout_error(Name)};
+        {error, {no_room, _}} ->
+            {error, beamtalk_call_failure:no_room_error('ProcessNavigation', 'on:', Name)};
         {error, {other, Reason}} ->
             {error, on_error(Name, Reason)}
     end.
@@ -629,7 +631,6 @@ infra_deny_list() ->
             beamtalk_bootstrap,
             beamtalk_stdlib,
             beamtalk_trace_store,
-            beamtalk_subprocess_sup,
             beamtalk_reactive_subprocess_sup,
             %% Class gen_servers moved under a supervisor; keep them
             %% (and their recovery monitor) out of the default snapshot, as

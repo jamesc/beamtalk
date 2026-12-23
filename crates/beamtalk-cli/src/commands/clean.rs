@@ -24,6 +24,7 @@
 //! - `--dry-run`: list what would be removed without deleting anything.
 
 use beamtalk_cli::env::Env;
+use beamtalk_process::{errln, outln};
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{Context, IntoDiagnostic, Result};
 use tracing::{debug, info};
@@ -115,9 +116,9 @@ fn clean_all_holding(
             continue;
         }
         match remove_path(&path) {
-            Ok(()) => println!("Removed {path}"),
+            Ok(()) => outln!("Removed {path}"),
             Err(e) => {
-                eprintln!("Warning: failed to remove {path}: {e}");
+                errln!("Warning: failed to remove {path}: {e}");
                 first_error.get_or_insert(e);
             }
         }
@@ -153,7 +154,7 @@ fn remove_empty_build_root(build_root: &Utf8Path) {
     for attempt in 1..=attempts {
         match std::fs::remove_dir(build_root) {
             Ok(()) => {
-                println!("Removed {build_root}");
+                outln!("Removed {build_root}");
                 return;
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
@@ -211,16 +212,16 @@ fn clean_with_layout(layout: &BuildLayout, scope: CleanScope, dry_run: bool) -> 
         .collect();
 
     if existing.is_empty() {
-        println!("Nothing to clean (no build artifacts found under {build_root}).");
+        outln!("Nothing to clean (no build artifacts found under {build_root}).");
         return Ok(());
     }
 
     if dry_run {
-        println!("Would remove the following build artifacts:");
+        outln!("Would remove the following build artifacts:");
         for target in existing {
-            println!("  {target}");
+            outln!("  {target}");
         }
-        println!("(dry run — nothing was deleted)");
+        outln!("(dry run — nothing was deleted)");
         return Ok(());
     }
 
@@ -231,9 +232,9 @@ fn clean_with_layout(layout: &BuildLayout, scope: CleanScope, dry_run: bool) -> 
     for target in existing {
         debug!("Removing build artifact: {target}");
         match remove_path(target) {
-            Ok(()) => println!("Removed {target}"),
+            Ok(()) => outln!("Removed {target}"),
             Err(e) => {
-                eprintln!("Warning: failed to remove {target}: {e}");
+                errln!("Warning: failed to remove {target}: {e}");
                 if first_error.is_none() {
                     first_error = Some(e);
                 }

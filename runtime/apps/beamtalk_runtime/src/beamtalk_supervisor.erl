@@ -139,8 +139,9 @@ functions that call OTP APIs from the caller's process context.
 -type global_child_ignored() :: {name_held, node()} | registration_timeout.
 
 %% `{exited, Why}`: it exited, with `Why`, while the call was under way.
+%% `no_room`: its node is at its process limit, so it could not be asked (BT-6969).
 -type supervisor_unavailable() ::
-    dead | {exited, term()} | {unreachable, nodedown | noconnection | timeout}.
+    dead | {exited, term()} | {unreachable, nodedown | noconnection | timeout} | no_room.
 %% One `supervisor:which_children/1` entry.
 -type which_child() :: {
     term(), pid() | restarting | undefined, worker | supervisor, [module()] | dynamic
@@ -969,8 +970,9 @@ process's dictionary; from outside it reads the supervisor's
 ADR 0135), `{error, #beamtalk_error{kind = stale_handle}}` when the
 supervisor is not running, and `{error, #beamtalk_error{kind =
 node_down}}` when a remote supervisor's node cannot be reached (down,
-partitioned or too slow to answer, BT-3984): that says nothing about whether
-the supervisor is running, so it is not reported as a stale handle.
+partitioned or too slow to answer, BT-3984), or `kind = resource_error` when that node is
+at its process limit: that says nothing about whether the supervisor is running, so it is
+not reported as a stale handle.
 """.
 -spec args(term()) -> {ok, term()} | {error, #beamtalk_error{}}.
 args({beamtalk_supervisor, _ClassName, _Module, Pid} = Self) ->
@@ -1000,7 +1002,8 @@ configured_flags(Pid) when is_pid(Pid) ->
 %% Read one key from a supervisor's process dictionary, wherever it runs:
 %% `dead` when the process is not running, `{unreachable, Why}` when its node
 %% cannot be reached (`classify_call_failure/2`), so a slow or partitioned
-%% remote supervisor is not mistaken for a dead one (BT-3984).
+%% remote supervisor is not mistaken for a dead one (BT-3984), and `no_room` when its
+%% node is at its process limit.
 -spec sup_dictionary_value(pid(), term()) ->
     {ok, term()} | undefined | supervisor_unavailable().
 sup_dictionary_value(Pid, Key) when Pid =:= self() ->
@@ -1011,18 +1014,16 @@ sup_dictionary_value(Pid, Key) when Pid =:= self() ->
 sup_dictionary_value(Pid, Key) when node(Pid) =:= node() ->
     beamtalk_process_dictionary:read(Pid, Key);
 sup_dictionary_value(Pid, Key) ->
-    try
-        erpc:call(
+    case
+        beamtalk_call_failure:erpc(
             node(Pid), erlang, process_info, [Pid, {dictionary, Key}], ?BT_REMOTE_CALL_TIMEOUT
         )
     of
-        Info -> beamtalk_process_dictionary:from_info(Info)
-    catch
-        Class:Reason ->
-            case classify_call_failure(Class, Reason) of
-                {unreachable, _} = Unreachable -> Unreachable;
-                _ -> dead
-            end
+        {ok, Info} -> beamtalk_process_dictionary:from_info(Info);
+        {error, {node_down, _}} -> {unreachable, noconnection};
+        {error, timeout} -> {unreachable, timeout};
+        {error, {no_room, _}} -> no_room;
+        {error, {other, _}} -> dead
     end.
 
 -doc """
@@ -1791,7 +1792,7 @@ one's node is asked, as for actors (`beamtalk_pid:probe_alive/1`, BT-5192).
 When that node cannot tell, it raises the `node_down` every other handle call
 raises for an unreachable supervisor
 (`beamtalk_supervisor_errors:supervisor_unavailable_error/3`, `reason`
-`#noconnection` or `#timeout`).
+`#noconnection` or `#timeout`), or a `resource_error` for a node at its process limit.
 """.
 -spec isAlive(term()) -> boolean().
 isAlive({beamtalk_supervisor, undefined, _Module, _Pid}) ->
@@ -1804,6 +1805,8 @@ isAlive({beamtalk_supervisor, ClassName, _Module, Pid} = Self) when is_pid(Pid) 
             raise_unavailable(Self, {unreachable, noconnection});
         {error, timeout} ->
             raise_unavailable(Self, {unreachable, timeout});
+        {error, {no_room, _}} ->
+            raise_unavailable(Self, no_room);
         {error, {other, Reason}} ->
             beamtalk_error:raise(
                 beamtalk_pid:unexpected_answer_error(ClassName, isAlive, node(Pid), Reason)
