@@ -108,6 +108,8 @@ defmodule BtAttachWeb.NextLive do
       |> assign(attached: true, attach_error: nil, lost: false)
       |> assign(session_id: session_id, session_pid: pid, watched: nil)
       |> WorkspaceSession.monitor(pid)
+      # A run that the lost session started must not report to this one.
+      |> TestRunner.stop_for_rebind()
       |> Code.load_rows()
       |> Changes.load()
     else

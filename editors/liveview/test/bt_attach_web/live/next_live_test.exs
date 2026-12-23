@@ -106,6 +106,13 @@ defmodule BtAttachWeb.NextLiveTest do
      }}
   end
 
+  # A test run that does not end by itself.
+  defmodule EndlessTests do
+    use BtAttachWeb.StubClientOverrides
+
+    def run_tests(_class, _run), do: Process.sleep(:infinity)
+  end
+
   @increment "/next/code/Counter/instance/increment"
 
   describe "getting in" do
@@ -680,10 +687,19 @@ defmodule BtAttachWeb.NextLiveTest do
       assert Stub.last_flush_opts()[:class] == "Old"
     end
 
+    test "saving passes on what the workspace warns about", %{conn: conn} do
+      Stub.seed_change_row(row([]))
+      Stub.put_flush_summary(%{"files" => ["src/a.bt"], "warnings" => ["Ledger kept its own"]})
+      view = open(conn, "/next/changes")
+      view |> element("button", "Save to disk") |> render_click()
+      assert has_element?(view, ".good", "1 file written. Warning: Ledger kept its own")
+    end
+
     test "confirming one change names every change it applies", %{conn: conn} do
       Stub.seed_change_row(row(kind: "rename-method", selector: "bump"))
       Stub.seed_change_row(row(kind: "rename-method", selector: "clear"))
       Stub.seed_change_row(row(kind: "rename-method", selector: "clear", side: "class"))
+      Stub.seed_change_row(row(selector: "plain"))
       Stub.seed_change_row(row(kind: "rename-class", selector: "(class)"))
       view = open(conn, "/next/changes")
 
@@ -704,6 +720,7 @@ defmodule BtAttachWeb.NextLiveTest do
       # A renamed class is saved with everything else that waits in it.
       class = confirm.("Counter instance (class)")
       assert render(class) =~ "Counter » bump"
+      assert render(class) =~ "Counter » plain"
       assert render(class) =~ "Counter » clear"
       render_click(class)
       refute Stub.last_flush_opts()[:selector]
@@ -760,6 +777,28 @@ defmodule BtAttachWeb.NextLiveTest do
              )
 
       assert has_element?(view, ".failed", "boom")
+    end
+
+    test "a failure that belongs to no class is no link", %{conn: conn} do
+      failure = %{"name" => "setUpOnce", "class" => "", "status" => "fail", "error" => "boom"}
+      Stub.set_run_tests({:ok, %{"total" => 1, "failed" => 1, "tests" => [failure]}})
+      view = open(conn, "/next/changes")
+      view |> element("button", "Run all tests") |> render_click()
+      render_async(view)
+      assert has_element?(view, ".failed", "setUpOnce")
+      refute has_element?(view, ".failed a")
+    end
+
+    test "tests of a session that died are stopped by Connect again", %{conn: conn} do
+      Application.put_env(:bt_attach, :workspace_client, EndlessTests)
+      view = open(conn, "/next/changes")
+      view |> element("button", "Run all tests") |> render_click()
+      assert has_element?(view, "button", "Stop")
+
+      lose_session(view)
+      view |> element(".banner button") |> render_click()
+      refute has_element?(view, ".banner")
+      assert has_element?(view, "button:not([disabled])", "Run all tests")
     end
   end
 

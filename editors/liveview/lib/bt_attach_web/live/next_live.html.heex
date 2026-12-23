@@ -600,11 +600,13 @@
               class="failed"
             >
               <.link
+                :if={test["class"] not in [nil, ""]}
                 patch={Paths.method(test["class"], "instance", test["name"])}
                 class="link mono"
               >
                 {test["class"]} » {test["name"]}
               </.link>
+              <span :if={test["class"] in [nil, ""]} class="mono">{test["name"]}</span>
               <p class="mono small">{test["detail"]}</p>
             </div>
           </div>
