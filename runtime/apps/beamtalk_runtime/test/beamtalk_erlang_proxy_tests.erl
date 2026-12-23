@@ -229,7 +229,7 @@ erlang_proxy_class_test() ->
     ErlangObj = #{'$beamtalk_class' => 'Erlang'},
     Result = beamtalk_primitive:send(ErlangObj, 'class', []),
     %% BT-6604: a class object, not the bare class-name atom.
-    ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Erlang', _}, Result).
+    ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Erlang'}, Result).
 
 erlang_proxy_print_string_test() ->
     ok = boot_erlang_class(),

@@ -418,7 +418,14 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   # ── Write-surface: save / flush / changes ─────────────────────────────────
 
-  def save_method(class, selector, source, side \\ "instance", author \\ "liveview") do
+  def save_method(
+        class,
+        selector,
+        source,
+        side \\ "instance",
+        author \\ "liveview",
+        _base_version \\ nil
+      ) do
     case get(:save_result) do
       nil -> save_method_ok(class, selector, source, side, author)
       refusal -> record({:save, class, selector, side}) && refusal

@@ -27,7 +27,7 @@
 %% Class tag key of every value-type map and actor state map.
 -define(BT_CLASS_TAG_KEY, '$beamtalk_class').
 
-%% First element of a class object, `{BT_CLASS_OBJECT_TAG, Name, Pid}`.
+%% First element of a class object, `{BT_CLASS_OBJECT_TAG, Name}`.
 -define(BT_CLASS_OBJECT_TAG, '$beamtalk_class').
 
 %% First element of a metaclass object.

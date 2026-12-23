@@ -80,7 +80,7 @@ native_api_test_() ->
         {"class_named answers the class object a class reference evaluates to", fun() ->
             {ok, Class} = ?API:class_named('Result'),
             ?assertEqual(beamtalk_class_registry:resolve_class_object('Result'), Class),
-            ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Result', _}, Class)
+            ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Result'}, Class)
         end},
         {"class_named of an unloaded class is a class_not_found error", fun() ->
             ?assertMatch(

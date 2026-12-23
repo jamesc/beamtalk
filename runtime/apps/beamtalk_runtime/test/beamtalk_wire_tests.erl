@@ -84,6 +84,8 @@ beamtalk_wire_test_() ->
                 fun test_not_serialisable_hint_has_index_path/0},
             {"not_serialisable hint names the field path when HandleScoped is in a builtin-collection field",
                 fun test_not_serialisable_hint_has_field_path/0},
+            {"not_serialisable hint names a field outside Latin-1",
+                fun test_not_serialisable_hint_has_non_latin1_field_path/0},
             {"not_serialisable hint names the key path when HandleScoped is a dict value",
                 fun test_not_serialisable_hint_has_key_path/0},
             {"not_serialisable hint names the nlr_value path when HandleScoped is an NLR Value slot",
@@ -234,7 +236,7 @@ test_class_object_rewrite_round_trip() ->
     %% since beamtalk_behaviour_intrinsics:atom_to_class_object/1, the
     %% pre-existing equivalent, is not exported (the finding's own gap).
     ClassObj = beamtalk_class_registry:resolve_class_object('ShapeHazardWorker'),
-    ?assertMatch({?BT_CLASS_OBJECT_TAG, 'ShapeHazardWorker', _}, ClassObj),
+    ?assertMatch({?BT_CLASS_OBJECT_TAG, 'ShapeHazardWorker'}, ClassObj),
 
     {ok, Encoded} = beamtalk_wire:encode(ClassObj),
     ?assertEqual({'$beamtalk_class_ref', 'ShapeHazardWorker'}, Encoded),
@@ -440,6 +442,16 @@ test_not_serialisable_hint_has_field_path() ->
     {error, #beamtalk_error{hint = Hint}} = beamtalk_wire:encode(Array),
     ?assertMatch({beamtalk_string, _}, Hint),
     ?assert(binary:match(element(2, Hint), <<".data">>) =/= nomatch).
+
+test_not_serialisable_hint_has_non_latin1_field_path() ->
+    Array = #{
+        '$beamtalk_class' => 'Array',
+        'x_λ' => #{'$beamtalk_class' => 'ShapeHandleBox'}
+    },
+    {error, #beamtalk_error{hint = Hint}} = beamtalk_wire:encode(Array),
+    ?assert(
+        binary:match(element(2, Hint), <<"ShapeHandleBox at <value>.x_λ is"/utf8>>) =/= nomatch
+    ).
 
 test_not_serialisable_hint_has_key_path() ->
     %% HandleScoped as a value in an untagged map (Dictionary) →

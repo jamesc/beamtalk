@@ -611,14 +611,13 @@ remove_class_method(ClassNameBin, SelectorBin, Side) ->
                             %% live — re-check known dependents (mirrors the
                             %% install success path in load_recompiled_method/8,
                             %% including that function's ordering-invariant
-                            %% comment: reload_class_without_method above ran
-                            %% through reload_compile_and_load's synchronous
-                            %% activate_module/3 call before returning here, so
-                            %% the compiler port's ambient class cache already
+                            %% comment: reload_class_without_method above loaded
+                            %% the class synchronously, and the load registered it,
+                            %% so the compiler port's ambient class cache already
                             %% reflects this removal by the time
                             %% maybe_trigger_recheck's diagnostics/3 call reaches
                             %% it — same invariant, same fragility if that
-                            %% registration path ever becomes async).
+                            %% registration ever becomes async).
                             beamtalk_repl_loader_recheck:maybe_trigger_recheck(
                                 ClassNameBin, SelectorBin, Side, RemovalCapture
                             ),

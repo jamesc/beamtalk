@@ -245,10 +245,11 @@ pub(crate) fn handle_build_class_module_index_in_source(request: &Map) -> Term {
 /// - `source` (binary): the `.bt` file's source text
 ///
 /// Response: `#{status => ok, classes => [#{name => <<"C">>, superclass =>
-/// <<"S">>}, ...], native_refs => [<<"mod">>, ...]}`. Every declared class is
+/// <<"S">>}, ...], protocols => [<<"P">>, ...], native_refs => [<<"mod">>, ...]}`. Every declared class is
 /// listed in source order. `superclass` is absent for a root class and for a
 /// package-qualified superclass (`json@Parser subclass: X` names another
 /// package's class, which never orders against this project's files).
+/// `protocols` has the name of every declared protocol (BT-6949).
 /// `native_refs` is the sorted, deduplicated union of `native: module`
 /// class-header backing modules and `Erlang module` FFI receivers.
 /// Parse errors are tolerated: whatever parsed still contributes.
@@ -294,11 +295,17 @@ pub(crate) fn handle_scan_source_dependencies(request: &Map) -> Term {
             });
         }
     });
+    let protocols: Vec<Term> = module
+        .protocols
+        .iter()
+        .map(|protocol| binary(&protocol.name.name))
+        .collect();
     let native_refs: Vec<Term> = native_refs.iter().map(|m| binary(m)).collect();
 
     Term::from(Map::from([
         (atom("status"), atom("ok")),
         (atom("classes"), Term::from(List::from(classes))),
+        (atom("protocols"), Term::from(List::from(protocols))),
         (atom("native_refs"), Term::from(List::from(native_refs))),
     ]))
 }

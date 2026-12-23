@@ -247,7 +247,7 @@ When called on a metaclass object (Foo class methods), returns
 user-defined class methods instead of instance methods.
 """.
 -spec classLocalMethods(beamtalk_class_object:t()) -> [atom()].
-classLocalMethods(Self = {?BT_METACLASS_OBJECT_TAG, _Name, _ClassPid}) ->
+classLocalMethods(Self) when ?IS_METACLASS_OBJECT(Self) ->
     %% Metaclass receiver — return user-defined class methods.
     held_fact(class_selectors, Self);
 classLocalMethods(Self) ->
@@ -270,14 +270,14 @@ A rename racing the read is followed: the read answers for the class under its n
 """.
 %% Reads the receiver's superclass by name (BT-6468): a class that is gone answers `[]`.
 -spec classAllSuperclasses(beamtalk_class_object:t()) -> [beamtalk_class_object:t()].
-classAllSuperclasses(Self = {?BT_METACLASS_OBJECT_TAG, _Name, _ClassPid}) ->
+classAllSuperclasses(Self) when ?IS_METACLASS_OBJECT(Self) ->
     %% walk the parallel metaclass hierarchy (returns metaclass objects).
     %% Reads the receiver's superclass by name (BT-6468), never by its held pid.
     MetaSupers = held_by_name(Self, fun(ClassName) ->
         walk_superclasses(
             ClassName,
-            fun(CN, CPid, Acc) ->
-                MetaObj = beamtalk_class_object:new_meta(CN, CPid),
+            fun(CN, _CPid, Acc) ->
+                MetaObj = beamtalk_class_object:new_meta(CN),
                 {cont, [MetaObj | Acc]}
             end,
             []
@@ -289,8 +289,8 @@ classAllSuperclasses(Self = {?BT_METACLASS_OBJECT_TAG, _Name, _ClassPid}) ->
     %% walk_hierarchy/3 returns the initial accumulator in that case.
     InstanceSupers = walk_hierarchy(
         'Class',
-        fun(CN, CPid, Acc) ->
-            ClassObj = beamtalk_class_object:new(CN, CPid),
+        fun(CN, _CPid, Acc) ->
+            ClassObj = beamtalk_class_object:new(CN),
             {cont, [ClassObj | Acc]}
         end,
         []
@@ -301,8 +301,8 @@ classAllSuperclasses(Self) ->
     Supers = held_by_name(Self, fun(ClassName) ->
         walk_superclasses(
             ClassName,
-            fun(CN, CPid, Acc) ->
-                ClassObj = beamtalk_class_object:new(CN, CPid),
+            fun(CN, _CPid, Acc) ->
+                ClassObj = beamtalk_class_object:new(CN),
                 {cont, [ClassObj | Acc]}
             end,
             []
@@ -325,7 +325,7 @@ the hierarchy collecting user-defined class methods at each level instead
 of instance methods.
 """.
 -spec classMethods(beamtalk_class_object:t()) -> [atom()].
-classMethods(Self = {?BT_METACLASS_OBJECT_TAG, _Name, _ClassPid}) ->
+classMethods(Self) when ?IS_METACLASS_OBJECT(Self) ->
     %% Metaclass receiver — collect class methods up the hierarchy.
     all_selectors(class_selectors, Self);
 classMethods(Self) ->
@@ -762,7 +762,7 @@ A rename racing the read is followed: the read answers for the class under its n
 (`held_read/3`, BT-6519).
 """.
 -spec classIncludesSelector(beamtalk_class_object:t(), atom()) -> boolean().
-classIncludesSelector(Self = {?BT_METACLASS_OBJECT_TAG, _Name, _ClassPid}, Selector) ->
+classIncludesSelector(Self, Selector) when ?IS_METACLASS_OBJECT(Self) ->
     %% BT-4438: a class-side ADR 0084 runtime fun is a local class method too,
     %% and the row's class selectors list it.
     lists:member(Selector, held_fact(class_selectors, Self));
@@ -789,7 +789,7 @@ classIncludesSelector(Self, Selector) ->
 %% before this is asked. A rename racing the read is followed: the read answers for the class
 %% under its new name (`held_read/3`, BT-6519).
 -spec compiled_includes_selector(beamtalk_class_object:t(), atom()) -> boolean().
-compiled_includes_selector(Self = {?BT_METACLASS_OBJECT_TAG, _Name, _ClassPid}, Selector) ->
+compiled_includes_selector(Self, Selector) when ?IS_METACLASS_OBJECT(Self) ->
     held_by_name(Self, fun(ClassName) ->
         lists:member(Selector, named_fact_or_empty(class_selectors, ClassName)) andalso
             case meta_for_module(beamtalk_object_class_read:named_module(ClassName)) of
@@ -831,13 +831,13 @@ className(Self) ->
 Return the metaclass object for the receiver.
 
 ADR 0036: Replaces the sentinel atom with a real metaclass object
-(`{'$beamtalk_metaclass', Name, Pid}`). Wraps the same class pid but dispatches
+(`{'$beamtalk_metaclass', Name}`), which dispatches
 through the 'Metaclass' chain. No new gen_server process — virtual tag approach
 from ADR 0013 continues.
 
 Idempotent: on a metaclass object (i.e., `Metaclass class class`) it returns the
 same metaclass object. This enables `Metaclass class class == Metaclass class`
-(Erlang structural `==` compares the tag, name and pid).
+(Erlang structural `==` compares the tag and the name).
 """.
 -spec classClass(beamtalk_class_object:t()) -> beamtalk_class_object:t().
 classClass(Self) ->
@@ -877,8 +877,7 @@ registry builds for its name — the answer is `inherits_from/2` on names
 | metaclass `C class` | class `A`  | `inherits_from('Class', A)`    |
 
 Anything else — an argument that is not a canonical class or metaclass object
-(a protocol, a stale class object from a dead class process, a
-package-qualified tag, a non-class value), a receiver whose class is not
+(a protocol, a class object whose name no class holds, a non-class value), a receiver whose class is not
 registered, a future — takes the original route,
 `includesBehaviour:` sent to `class_of_object(Receiver)`, so its answer
 (or error) is unchanged.
@@ -900,9 +899,9 @@ a future), deciding the table above costs four cache lookups plus two
 `C` against a given behaviour object is a function of `(C, Behaviour)` and the
 class table alone, so it is memoised in `beamtalk_class_derived_cache` under
 `{is_kind_of, C, Behaviour}` — one lookup per call. Only decided answers
-(both sides canonical) are cached, together with the two class pids, and a
+(both sides canonical) are cached, together with the pids of the two classes, and a
 hit is used only while both pids are alive: the same liveness rule
-`canonical_class_object/1` applies, so a class process killed without a
+`beamtalk_primitive:canonical_class/1` applies, so a class process killed without a
 restart still falls back to the send. Every class write (definition, reload,
 restart) bumps the cache generation, which drops the entry, exactly as it
 drops the `inherits_from/2` and class-object entries it was derived from.
@@ -1196,12 +1195,13 @@ instance_is_kind_of(_C, Receiver, Behaviour) ->
 -spec decide_instance_is_kind_of(atom(), beamtalk_class_object:t()) ->
     {cache, {kind_of, boolean(), pid(), pid()}} | {nocache, undecided}.
 decide_instance_is_kind_of(C, Behaviour) ->
-    BPid = beamtalk_class_object:pid(Behaviour),
-    case {canonical_class_object(C), behaviour_side(Behaviour)} of
-        {{?BT_CLASS_OBJECT_TAG, _, CPid}, {class, A}} ->
-            {cache, {kind_of, beamtalk_class_derived_cache:inherits_from(C, A), CPid, BPid}};
-        {{?BT_CLASS_OBJECT_TAG, _, CPid}, {meta, _}} ->
-            {cache, {kind_of, false, CPid, BPid}};
+    A = beamtalk_class_object:name(Behaviour),
+    case {beamtalk_primitive:canonical_class(C), beamtalk_primitive:canonical_class(A)} of
+        {{_, CPid}, {_, APid}} ->
+            Answer =
+                beamtalk_class_object:is_class(Behaviour) andalso
+                    beamtalk_class_derived_cache:inherits_from(C, A),
+            {cache, {kind_of, Answer, CPid, APid}};
         _ ->
             {nocache, undecided}
     end.
@@ -1214,68 +1214,46 @@ kind_of_pids_alive({kind_of, _, CPid, BPid}) ->
 -spec is_kind_of_by_send(term(), term()) -> term().
 is_kind_of_by_send(Receiver, Behaviour) ->
     beamtalk_message_dispatch:send(
-        beamtalk_primitive:class_of_object(Receiver), 'includesBehaviour:', [Behaviour]
+        beamtalk_primitive:class_of_object(Receiver),
+        'includesBehaviour:',
+        [beamtalk_class_object:normalise(Behaviour)]
     ).
 
 %% Which behaviour `class_of_object(Receiver)` is: `{instance, C}` for an
 %% ordinary instance, whose class `C` is named by the receiver alone;
 %% `{meta, Name}` for a class object or metaclass whose class is the
 %% canonical metaclass of a live registered class; `other` otherwise (a
-%% future, a stale or non-canonical class object).
+%% future, a class object whose name no class holds).
 -spec receiver_class_side(term()) -> {instance | meta, atom()} | other.
 receiver_class_side({beamtalk_future, _}) ->
     other;
-receiver_class_side({?BT_METACLASS_OBJECT_TAG, Name, Pid}) ->
-    %% class_of_object/1 of a metaclass is the metaclass itself.
-    canonical_meta(Name, Pid);
-receiver_class_side({?BT_CLASS_OBJECT_TAG, Name, Pid}) ->
-    %% A class object: its class is the metaclass on the same pid.
-    canonical_meta(Name, Pid);
+receiver_class_side(Receiver) when ?IS_CLASS_OBJECT(Receiver); ?IS_METACLASS_OBJECT(Receiver) ->
+    %% A class object's class is the metaclass of that name, and class_of_object/1 of a
+    %% metaclass is the metaclass itself.
+    registered_side(meta, Receiver);
 receiver_class_side(#beamtalk_object{class = Tag}) ->
     {instance, Tag};
 receiver_class_side(Receiver) ->
     {instance, beamtalk_primitive:class_of(Receiver)}.
 
-%% `{class, Name}` when `Behaviour` is `==` to the registry's class object
-%% for its name, `{meta, Name}` when it is that class's metaclass object.
+%% `{class, Name}` for the class object, `{meta, Name}` for the metaclass object, of a class
+%% that is registered under the name the object holds. A name that no class holds is `other`,
+%% also when the class was renamed: `isKindOf:` compares class objects as `==` does, by name.
 -spec behaviour_side(term()) -> {class | meta, atom()} | other.
-behaviour_side({?BT_METACLASS_OBJECT_TAG, Name, Pid}) ->
-    canonical_meta(Name, Pid);
-behaviour_side({?BT_CLASS_OBJECT_TAG, Name, _Pid} = Behaviour) ->
-    case canonical_class_object(Name) of
-        Behaviour -> {class, Name};
-        _ -> other
-    end;
+behaviour_side(Behaviour) when ?IS_CLASS_OBJECT(Behaviour) ->
+    registered_side(class, Behaviour);
+behaviour_side(Behaviour) when ?IS_METACLASS_OBJECT(Behaviour) ->
+    registered_side(meta, Behaviour);
 behaviour_side(_) ->
     other.
 
-%% `{meta, Name}` when `Pid` is the live class `Name`'s process.
--spec canonical_meta(atom(), term()) -> {meta, atom()} | other.
-canonical_meta(Name, Pid) when is_atom(Name), is_pid(Pid) ->
-    case canonical_class_object(Name) of
-        {?BT_CLASS_OBJECT_TAG, Name, Pid} -> {meta, Name};
-        _ -> other
-    end;
-canonical_meta(_, _) ->
-    other.
-
-%% `beamtalk_class_registry:resolve_class_object/1` — the tuple a class
-%% reference, `class_of_object/1` and `classAllSuperclasses/1` all build —
-%% memoised. A class (re)start rewrites its metadata row, which invalidates
-%% the entry; the liveness check covers a class process killed without a
-%% restart (its registered name is gone, so the registry answers `undefined`).
--spec canonical_class_object(atom()) -> beamtalk_class_object:t() | undefined.
-canonical_class_object(Name) ->
-    beamtalk_class_derived_cache:fetch(
-        {class_object, Name},
-        fun() ->
-            case beamtalk_class_registry:resolve_class_object(Name) of
-                undefined -> {nocache, undefined};
-                Obj -> {cache, Obj}
-            end
-        end,
-        fun({?BT_CLASS_OBJECT_TAG, _Name, Pid}) -> is_process_alive(Pid) end
-    ).
+-spec registered_side(class | meta, beamtalk_class_object:t()) -> {class | meta, atom()} | other.
+registered_side(Side, Object) ->
+    Name = beamtalk_class_object:name(Object),
+    case beamtalk_primitive:canonical_class(Name) of
+        {_ClassObj, _Pid} -> {Side, Name};
+        undefined -> other
+    end.
 
 -doc """
 Return the class documentation string, or nil if none set.
@@ -1871,22 +1849,15 @@ The registered name of the class behind a class or metaclass object, or `nil`
 once that class has been removed (`Behaviour liveName`, BT-6291, ADR of
 SystemNavigation native wrappers D8).
 
-Never sends a message to the class process: it reads the pid's reverse-index
-row (`beamtalk_object_class_read:class_name_or_undefined/1`, pure ETS), which
-`terminate/2` deletes on a deliberate removal. Like `className/1` (which
-reads the object's current name, BT-6479) it cannot exit; unlike it, it answers `nil`
-for a removed class, from the moment the removal drops the class's row. A crashed class keeps its row until it is removed, so it still
-answers its name (BT-4552). Called directly, a class object whose pid is on
-another node answers `nil` (the row table is node-local; BT-5192). A message
-send never gets there: dispatch resolves a foreign class object by name on
-this node first (ADR 0126 §5). A metaclass answers its class's name, without
-` class`.
+Never sends a message to the class process: `beamtalk_class_object:live_name/1` reads
+the class rows. Like `className/1` it follows a rename and cannot exit; unlike it, it
+answers `nil` for a removed class, from the moment the removal drops the class's row. A
+crashed class keeps its row until it is removed, so it still answers its name (BT-4552).
+A metaclass answers its class's name, without ` class`.
 """.
 -spec classLiveName(beamtalk_class_object:t()) -> atom() | 'nil'.
 classLiveName(Self) ->
-    %% Not through `held_read/3`: this asks the process the object holds, by pid, for the
-    %% name it runs under now (ADR 0126 §5), so no name is resolved that a rename could move.
-    beamtalk_object_class_read:live_name(beamtalk_class_object:pid(Self)).
+    beamtalk_class_object:live_name(Self).
 
 -doc """
 Run the whole `migrateFromVN:` chain from `FromVersion` to this class's
@@ -1970,8 +1941,8 @@ classUsedProtocols(Self) ->
 Return the class this metaclass describes.
 
 ADR 0036: Backs `@primitive "metaclassThisClass"` in metaclass.bt.
-A metaclass object carries the class pid; we retrieve its name and return
-the class object. Example: `Counter class class thisClass == Counter`.
+A metaclass object holds the name of its class; the answer is the class object
+of the class that name stands for now. Example: `Counter class class thisClass == Counter`.
 """.
 -spec metaclassThisClass(beamtalk_class_object:t()) -> beamtalk_class_object:t() | 'nil'.
 metaclassThisClass(Self) ->
@@ -2693,7 +2664,7 @@ refuse_if_supervised(ClassName, Module, ActorPids) ->
             Error0 = beamtalk_error:new(runtime_error, ClassName),
             Error1 = beamtalk_error:with_message(
                 Error0,
-                iolist_to_binary(
+                beamtalk_error:chars_to_binary(
                     io_lib:format(
                         "Cannot remove class '~ts'; supervisor ~ts holds a child of it (~ts)",
                         [ClassName, SupStr, child_label(Id)]
@@ -2727,7 +2698,7 @@ refuse_if_caller_is_instance(ClassName, ActorPids) ->
             Error0 = beamtalk_error:new(runtime_error, ClassName),
             Error1 = beamtalk_error:with_message(
                 Error0,
-                iolist_to_binary(
+                beamtalk_error:chars_to_binary(
                     io_lib:format(
                         "Cannot remove class '~ts' from one of its own instances", [ClassName]
                     )

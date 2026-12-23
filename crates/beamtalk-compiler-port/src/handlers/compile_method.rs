@@ -197,7 +197,8 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
     let scope = crate::project_context::RequestScope::for_source(
         source_path.as_deref().filter(|_| !stdlib_mode),
         None,
-    );
+    )
+    .in_workspace(request);
     // A patch carries only its class, not the file's `type` declarations,
     // so the file's own on-disk aliases stay in scope.
     let package = match request_package(request, &scope, SourceExtent::Part) {

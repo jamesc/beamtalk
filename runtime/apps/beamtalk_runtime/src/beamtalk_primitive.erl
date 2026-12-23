@@ -27,6 +27,7 @@ See also: docs/internal/design-self-as-object.md Section 3.3
     deep_unwrap_strings/1,
     deep_tag_strings/1,
     class_of_object/1,
+    canonical_class/1,
     class_of_object_by_name/1,
     send/3,
     responds_to/2,
@@ -155,11 +156,11 @@ class_of(X) when is_map(X) ->
 class_of(X) when is_tuple(X), tuple_size(X) >= 2, element(1, X) =:= beamtalk_object ->
     % Extract class field from #beamtalk_object{}
     element(2, X);
-class_of({?BT_CLASS_OBJECT_TAG, Name, _Pid}) ->
+class_of(X) when ?IS_CLASS_OBJECT(X) ->
     % A class object's class is its metaclass, named by the opaque class-side
     % key (`'Foo class'`), as before ADR 0158 D2 moved the tag into the tuple.
-    beamtalk_class_registry:class_object_tag(Name);
-class_of({?BT_METACLASS_OBJECT_TAG, _Name, _Pid}) ->
+    beamtalk_class_registry:class_object_tag(beamtalk_class_object:name(X));
+class_of(X) when ?IS_METACLASS_OBJECT(X) ->
     'Metaclass';
 class_of(X) when is_tuple(X), tuple_size(X) =:= 4, element(1, X) =:= beamtalk_supervisor ->
     % Extract class name from {beamtalk_supervisor, ClassName, Module, Pid}
@@ -353,19 +354,19 @@ deep_tag_strings(Other) ->
 -doc """
 Return the class of any value as a first-class class object.
 
-ADR 0036: For class objects (`{'$beamtalk_class', Name, Pid}`) returns a real
-metaclass object (`{'$beamtalk_metaclass', Name, Pid}`) instead of the sentinel
+ADR 0036: For class objects (`{'$beamtalk_class', Name}`) returns a real
+metaclass object (`{'$beamtalk_metaclass', Name}`) instead of the sentinel
 atom 'Metaclass'. For metaclass objects, returns the same struct (idempotent) to
 enable the self-grounding invariant: `Metaclass class class == Metaclass class`.
 """.
 -spec class_of_object(term()) -> tuple() | atom().
-class_of_object({?BT_METACLASS_OBJECT_TAG, _Name, _Pid} = Meta) ->
+class_of_object(Meta) when ?IS_METACLASS_OBJECT(Meta) ->
     %% ADR 0036 self-grounding: class of a metaclass object is itself (idempotent).
     %% This ensures `Metaclass class class == Metaclass class` holds via structural
     %% equality.
-    Meta;
-class_of_object({?BT_CLASS_OBJECT_TAG, _Name, _Pid} = Class) ->
-    %% ADR 0036: class of a class object → real metaclass object (same name, same pid).
+    beamtalk_class_object:normalise(Meta);
+class_of_object(Class) when ?IS_CLASS_OBJECT(Class) ->
+    %% ADR 0036: class of a class object → real metaclass object (same name).
     beamtalk_class_object:to_meta(Class);
 class_of_object(#beamtalk_object{class = ClassName}) ->
     class_of_object_inner(ClassName);
@@ -380,11 +381,9 @@ class_of_object_inner(ClassName) ->
 -doc """
 Return a class object given a class name atom.
 
-The class object (tag + module + pid) is memoised in
-`beamtalk_class_derived_cache`: `obj class` on a Value used to
-rebuild it on every call — a `whereis` plus two atom constructions
-(`registry_name/1`, `class_object_tag/1`) — at ~25 red / 44 words per call
-(vs-elixir bench row 12a). A warm call is now one counter read, one ETS
+The class object is memoised in `beamtalk_class_derived_cache` with the class
+process it was derived from (`{class_object, Name}`, shared with
+`beamtalk_behaviour_intrinsics`): a warm call is one counter read, one ETS
 read and a liveness check on the cached pid.
 
 Every metadata write (load, hot reload / redefinition, removal) flushes
@@ -395,6 +394,18 @@ still the class.
 """.
 -spec class_of_object_by_name(atom()) -> tuple() | atom().
 class_of_object_by_name(ClassName) ->
+    case canonical_class(ClassName) of
+        {ClassObj, _Pid} -> ClassObj;
+        undefined -> ClassName
+    end.
+
+-doc """
+The class object of the class `ClassName` and the live process the class has now, or
+`undefined` when no such class is registered. The one memo behind
+`class_of_object_by_name/1` and `isKindOf:` (`beamtalk_behaviour_intrinsics`).
+""".
+-spec canonical_class(atom()) -> {beamtalk_class_object:class_object(), pid()} | undefined.
+canonical_class(ClassName) ->
     beamtalk_class_derived_cache:fetch(
         {class_object, ClassName},
         fun() -> resolve_class_object(ClassName) end,
@@ -402,7 +413,7 @@ class_of_object_by_name(ClassName) ->
     ).
 
 -doc """
-Uncached derivation behind `class_of_object_by_name/1`.
+Uncached derivation behind `canonical_class/1`.
 
 Resolves the module via the `beamtalk_class_metadata` ETS table
 (populated unconditionally alongside the class's own identity at
@@ -427,24 +438,25 @@ uncached.
 Only answers for a registered class (one with a metadata row) are cached,
 so probing arbitrary names cannot grow the table.
 """.
--spec resolve_class_object(atom()) -> {cache | nocache, tuple() | atom()}.
+-spec resolve_class_object(atom()) ->
+    {cache | nocache, {beamtalk_class_object:class_object(), pid()} | undefined}.
 resolve_class_object(ClassName) ->
     case beamtalk_class_registry:ensure_class(ClassName) of
         undefined ->
-            {nocache, ClassName};
+            {nocache, undefined};
         Pid when is_pid(Pid) ->
             %% The class object carries no module (ADR 0158 D2); the cache still
             %% holds only a registered class (one with a metadata row).
             case beamtalk_class_metadata:lookup_module(ClassName) of
                 {ok, _Module} ->
-                    {cache, beamtalk_class_object:new(ClassName, Pid)};
+                    {cache, {beamtalk_class_object:new(ClassName), Pid}};
                 not_found ->
-                    {nocache, beamtalk_class_object:new(ClassName, Pid)}
+                    {nocache, {beamtalk_class_object:new(ClassName), Pid}}
             end
     end.
 
 -doc """
-Whether a cached `class_of_object_by_name/1` answer is still current.
+Whether a cached `canonical_class/1` answer is still current.
 
 Only class objects are ever cached (unregistered names answer `nocache`),
 and a cached pid that is still alive is still the class — anything that
@@ -453,7 +465,7 @@ removal) either rewrites the metadata row (flushing the cache) or kills
 the old pid. Anything else forces a re-derive.
 """.
 -spec valid_class_object(term()) -> boolean().
-valid_class_object({?BT_CLASS_OBJECT_TAG, _, Pid}) when is_pid(Pid) ->
+valid_class_object({_ClassObj, Pid}) when is_pid(Pid) ->
     is_process_alive(Pid);
 valid_class_object(_) ->
     false.
@@ -573,12 +585,8 @@ print_string(X, Max) when is_list(X) ->
     beamtalk_value_print:with_scope(fun() ->
         iolist_to_binary(beamtalk_list_shape:render(X, fun print_string/2, Max))
     end);
-print_string({?BT_METACLASS_OBJECT_TAG, Name, _Pid}, _Max) ->
-    %% ADR 0036: Metaclass objects display as "ClassName class" (e.g. "Integer class").
-    iolist_to_binary([atom_to_binary(Name, utf8), <<" class">>]);
-print_string({?BT_CLASS_OBJECT_TAG, Name, _Pid}, _Max) ->
-    %% Class object — bare class name (ADR 0094).
-    atom_to_binary(Name, utf8);
+print_string(X, _Max) when ?IS_CLASS_OBJECT(X); ?IS_METACLASS_OBJECT(X) ->
+    beamtalk_class_object:label(X);
 print_string(#beamtalk_object{} = Obj, _Max) ->
     %% ADR 0094: live actor instances render kind-headed and positional,
     %% e.g. `Actor(Counter, 0.123.0)`. Derived directly from the tuple.
@@ -742,10 +750,8 @@ display_string_1(X) when is_atom(X) -> erlang:atom_to_binary(X, utf8);
 display_string_1(X) when is_list(X) ->
     %% An improper list prints its tail, `#(1 | 2)` (BT-6740).
     iolist_to_binary(beamtalk_list_shape:render(X, fun display_element/1));
-display_string_1({?BT_METACLASS_OBJECT_TAG, Name, _Pid}) ->
-    iolist_to_binary([atom_to_binary(Name, utf8), <<" class">>]);
-display_string_1({?BT_CLASS_OBJECT_TAG, Name, _Pid}) ->
-    atom_to_binary(Name, utf8);
+display_string_1(X) when ?IS_CLASS_OBJECT(X); ?IS_METACLASS_OBJECT(X) ->
+    beamtalk_class_object:label(X);
 display_string_1(#beamtalk_object{} = Obj) ->
     %% ADR 0094: displayString for actors delegates to printString;
     %% BT-5894: an override is honoured, bounded, label on failure.
@@ -915,10 +921,12 @@ is_pid_alive_safe(Pid) ->
 
 -doc "Send a message to any value (actor or primitive).".
 -spec send(term(), atom(), list()) -> term().
-send({?BT_METACLASS_OBJECT_TAG, _Name, Pid} = Self, Selector, Args) ->
+send(Self, Selector, Args) when ?IS_METACLASS_OBJECT(Self) ->
     %% ADR 0036: Route metaclass objects through the Metaclass dispatch chain.
     %% Must be matched before the generic tuple clauses below.
-    beamtalk_class_dispatch:metaclass_send(Pid, Selector, Args, Self);
+    beamtalk_class_dispatch:metaclass_object_send(
+        beamtalk_class_object:name(Self), Selector, Args
+    );
 send(#beamtalk_object{} = Actor, Selector, Args) ->
     %% BT-6770: an actor send is the dispatcher's, so its reply is unwrapped and
     %% a failed call is a structured error without the arguments. A bare
@@ -1070,14 +1078,14 @@ The previous approach (Mod:has_method/1) only checked locally-defined methods,
 causing inherited methods (e.g. 'class' from ProtoObject) to return false.
 """.
 -spec responds_to(term(), atom()) -> boolean().
-responds_to({?BT_CLASS_OBJECT_TAG, Name, _Pid}, Selector) ->
+responds_to(X, Selector) when ?IS_CLASS_OBJECT(X) ->
     %% Class objects (e.g., Counter as a value) are instances
     %% of 'Class', so fall back to the Class -> Behaviour -> Object hierarchy
     %% for generic protocol — but first check the class's OWN class-side
     %% methods (class_understands_class_selector/2), since those
     %% are not reachable via the generic 'Class' walk.
-    class_responds_to(Name, Selector);
-responds_to({?BT_METACLASS_OBJECT_TAG, _Name, _Pid}, Selector) ->
+    class_responds_to(beamtalk_class_object:name(X), Selector);
+responds_to(X, Selector) when ?IS_METACLASS_OBJECT(X) ->
     beamtalk_dispatch:responds_to(Selector, 'Metaclass');
 responds_to(#beamtalk_object{class = ClassName}, Selector) ->
     beamtalk_dispatch:responds_to(Selector, ClassName);
@@ -1176,8 +1184,7 @@ reflected_perform(Self, Module, Selector, Args) ->
 %% reaches belong to an inherited class (`Object`, `Class`, `Metaclass`), whose
 %% module does not know the receiver's own methods.
 -spec reflects_by_send(term()) -> boolean().
-reflects_by_send({?BT_CLASS_OBJECT_TAG, _, _}) -> true;
-reflects_by_send({?BT_METACLASS_OBJECT_TAG, _, _}) -> true;
+reflects_by_send(X) when ?IS_CLASS_OBJECT(X); ?IS_METACLASS_OBJECT(X) -> true;
 reflects_by_send({beamtalk_supervisor, _, _, _}) -> true;
 reflects_by_send({beamtalk_future, Pid}) -> is_pid(Pid);
 reflects_by_send(_) -> false.
