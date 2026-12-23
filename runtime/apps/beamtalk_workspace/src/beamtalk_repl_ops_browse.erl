@@ -72,6 +72,8 @@ See `docs/ADR/0096-system-browser-data-source.md`.
 -include_lib("kernel/include/logger.hrl").
 
 -export([handle/4, handle_term/4, describe_ops/0]).
+%% For `save-method`'s check that an edit started from what runs now.
+-export([method_version/3]).
 
 %% `info_fields/1` (method_info() -> {Line, SourceStatus, Provenance}),
 %% `row_doc_signature/4` (the synthetic-only doc/signature
@@ -189,6 +191,9 @@ handle_term(<<"browse-alias-source">>, Params, _Msg, _SessionPid) ->
 -spec describe_ops() -> map().
 describe_ops() ->
     beamtalk_repl_op_table:describe_for(?MODULE).
+
+%% The version of a method that a class does not have itself.
+-define(NO_METHOD_VERSION, <<"none">>).
 
 %%% ====================================================================
 %%% Op 1 — browse-classes
@@ -464,11 +469,19 @@ browse_method_source(ClassName, ClassSide, Selector) ->
         undefined ->
             beamtalk_repl_ops_browse_support:not_found_error(<<"browse-method-source">>, ClassName);
         ClassPid ->
-            {Line, SourceStatus, Provenance} = info_fields(
+            {Line, InfoStatus, Provenance} = info_fields(
                 beamtalk_xref:method_info(ClassName, ClassSide, Selector)
             ),
-            {Source, Doc, Signature} =
-                method_text_fields(ClassPid, ClassSide, Selector, SourceStatus),
+            {SourceStatus, {Source, Doc, Signature, Version}} =
+                case provision_source(ClassName, ClassSide, Selector) of
+                    {ok, Provision} ->
+                        {indexed, {Provision, null, null, version_of_source(Provision)}};
+                    none ->
+                        {InfoStatus,
+                            method_text_fields(
+                                ClassName, ClassPid, ClassSide, Selector, InfoStatus
+                            )}
+                end,
             SourceFile = source_file_for_class(ClassName),
             ModName = beamtalk_runtime_api:module_name(ClassPid),
             SourceOrigin = beamtalk_repl_ops_browse_origin:source_origin_of(ModName, SourceFile),
@@ -477,6 +490,10 @@ browse_method_source(ClassName, ClassSide, Selector) ->
                 <<"side">> => side_to_binary(ClassSide),
                 <<"selector">> => atom_to_binary(Selector, utf8),
                 <<"source">> => Source,
+                %% What `save-method` takes as `base_version`. It is made from the
+                %% same read as `source`, so an edit between two reads cannot give
+                %% the old text the new version.
+                <<"version">> => Version,
                 %% True when this is a `self delegate` method (ADR 0056)
                 %% on a native-backed class — the real implementation lives in a
                 %% `handle_call` clause of the backing module, reachable via
@@ -514,10 +531,12 @@ browse_method_source(ClassName, ClassSide, Selector) ->
 %% read: source/doc/signature are all null, and the source_status says why — the
 %% browser shows "no source (runtime method)" rather than an empty pane (ADR
 %% 0096).
--spec method_text_fields(pid(), boolean(), atom(), beamtalk_xref:source_status()) ->
-    {binary() | null, binary() | null, binary() | null}.
-method_text_fields(_ClassPid, _ClassSide, _Selector, unindexed_runtime_fun) ->
-    {null, null, null};
+%%
+%% The fourth field is the version of the class's own method, or of having none.
+-spec method_text_fields(atom(), pid(), boolean(), atom(), beamtalk_xref:source_status()) ->
+    {binary() | null, binary() | null, binary() | null, binary()}.
+method_text_fields(_ClassName, _ClassPid, _ClassSide, _Selector, unindexed_runtime_fun) ->
+    {null, null, null, ?NO_METHOD_VERSION};
 %% Synthetic methods (compiler-injected value-type
 %% auto-accessors) carry no editable user source. `source` stays null so the
 %% browser badges them read-only with no `[source]` jump. (The actor
@@ -530,26 +549,103 @@ method_text_fields(_ClassPid, _ClassSide, _Selector, unindexed_runtime_fun) ->
 %% the method's real curated docs (a value accessor shows its generated
 %% signature) instead of a blank pane. Reusing the `help:` resolver guarantees
 %% the browser and `:help` agree.
-method_text_fields(ClassPid, ClassSide, Selector, synthetic) ->
+method_text_fields(_ClassName, ClassPid, ClassSide, Selector, synthetic) ->
     {Doc, Signature} =
         beamtalk_repl_docs:method_doc_signature_resolved(ClassPid, ClassSide, Selector),
-    {null, Doc, Signature};
-method_text_fields(ClassPid, ClassSide, Selector, _SourceStatus) ->
+    {null, Doc, Signature, ?NO_METHOD_VERSION};
+method_text_fields(ClassName, ClassPid, ClassSide, Selector, _SourceStatus) ->
+    case read_method(ClassPid, ClassSide, Selector) of
+        MethodObj when is_map(MethodObj) ->
+            {
+                method_field(MethodObj, '__source__'),
+                method_field(MethodObj, '__doc__'),
+                method_field(MethodObj, '__signature__'),
+                version_of(ClassName, MethodObj)
+            };
+        _ ->
+            {null, null, null, ?NO_METHOD_VERSION}
+    end.
+
+-spec read_method(pid(), boolean(), atom()) -> term().
+read_method(ClassPid, ClassSide, Selector) ->
     Side =
         case ClassSide of
             true -> class;
             false -> instance
         end,
     Read = fun() -> beamtalk_runtime_api:compiled_method(ClassPid, Side, Selector) end,
-    case beamtalk_repl_ops_browse_support:safe_class_read(Read) of
-        MethodObj when is_map(MethodObj) ->
-            {
-                method_field(MethodObj, '__source__'),
-                method_field(MethodObj, '__doc__'),
-                method_field(MethodObj, '__signature__')
-            };
-        _ ->
-            {null, null, null}
+    beamtalk_repl_ops_browse_support:safe_class_read(Read).
+
+-doc """
+The version of the source `ClassName` itself runs for `Selector` now, `<<"none">>`
+when it has no such method (an inherited one does not count), or `unknown` when
+the class is not loaded. It is the `version` that `browse-method-source` answers.
+For a protocol it is the version of the method it provides.
+""".
+-spec method_version(binary(), instance | class, binary()) -> binary() | unknown.
+method_version(ClassNameBin, Side, SelectorBin) ->
+    case beamtalk_repl_errors:safe_to_existing_atom(ClassNameBin) of
+        {ok, ClassName} ->
+            case
+                {
+                    beamtalk_runtime_api:ensure_class(ClassName),
+                    beamtalk_repl_errors:safe_to_existing_atom(SelectorBin)
+                }
+            of
+                {undefined, _} ->
+                    unknown;
+                {_ClassPid, {error, _}} ->
+                    ?NO_METHOD_VERSION;
+                {ClassPid, {ok, Selector}} ->
+                    case provision_source(ClassName, Side =:= class, Selector) of
+                        {ok, Provision} ->
+                            version_of_source(Provision);
+                        none ->
+                            version_of(ClassName, read_method(ClassPid, Side =:= class, Selector))
+                    end
+            end;
+        {error, _} ->
+            unknown
+    end.
+
+%% The class-side read walks the superclasses, so an inherited method can come
+%% back; a save makes a new method here, not a new version of that one.
+-spec version_of(atom(), term()) -> binary().
+version_of(ClassName, #{'__defining_class__' := ClassName} = MethodObj) ->
+    case method_field(MethodObj, '__source__') of
+        null ->
+            ?NO_METHOD_VERSION;
+        Source ->
+            version_of_source(Source)
+    end;
+version_of(_ClassName, _MethodObj) ->
+    ?NO_METHOD_VERSION.
+
+-spec version_of_source(binary()) -> binary().
+version_of_source(Source) ->
+    <<Prefix:8/binary, _/binary>> = crypto:hash(sha256, Source),
+    binary:encode_hex(Prefix, lowercase).
+
+%% The text of a method that a protocol provides. Its class object has no methods:
+%% they live in the protocol's source, which is what `save-method` patches.
+-spec provision_source(atom(), boolean(), atom()) -> {ok, binary()} | none.
+provision_source(_Name, true, _Selector) ->
+    none;
+provision_source(Name, false, Selector) ->
+    NameBin = atom_to_binary(Name, utf8),
+    maybe
+        true ?= beamtalk_runtime_api:is_protocol(Name),
+        #{source := Source} ?= beamtalk_repl_loader_support:live_protocol_source(NameBin),
+        {ok, _Span, Text} ?=
+            beamtalk_compiler:resolve_method_span(
+                unicode:characters_to_binary(Source),
+                NameBin,
+                atom_to_binary(Selector, utf8),
+                instance
+            ),
+        {ok, string:trim(Text)}
+    else
+        _ -> none
     end.
 
 %% A CompiledMethod text field (`__source__` / `__doc__` / `__signature__`):

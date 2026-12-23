@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6930: a supervisor with a named actor child, for Bt6452PropertyFixture.
+
+Supervisor subclass: Bt6930Supervisor
+
+  childSpecs => #((Bt6452Tally supervisionSpec withName: #bt6930_child))

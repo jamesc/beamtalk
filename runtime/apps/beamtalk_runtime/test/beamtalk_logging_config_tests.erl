@@ -224,7 +224,7 @@ disableDebug_domain_target_removes() ->
 enableDebug_class_reference_succeeds() ->
     beamtalk_logging_config:disableAllDebug(),
     %% Create a class reference (class object): class name ends with " class"
-    ClassRef = {?BT_CLASS_OBJECT_TAG, 'TestClass', self()},
+    ClassRef = {?BT_CLASS_OBJECT_TAG, 'TestClass'},
     ?assertEqual(nil, beamtalk_logging_config:enableDebug(ClassRef)),
     Active = beamtalk_logging_config:activeDebugTargets(),
     ?assert(lists:member({class, 'TestClass'}, Active)),
@@ -232,7 +232,7 @@ enableDebug_class_reference_succeeds() ->
 
 disableDebug_class_reference_removes() ->
     beamtalk_logging_config:disableAllDebug(),
-    ClassRef = {?BT_CLASS_OBJECT_TAG, 'TestClass', self()},
+    ClassRef = {?BT_CLASS_OBJECT_TAG, 'TestClass'},
     beamtalk_logging_config:enableDebug(ClassRef),
     ?assert(lists:member({class, 'TestClass'}, beamtalk_logging_config:activeDebugTargets())),
     beamtalk_logging_config:disableDebug(ClassRef),
@@ -279,7 +279,7 @@ activeDebugTargets_includes_class_and_actor() ->
     beamtalk_logging_config:disableAllDebug(),
     %% Enable a subsystem, a class, and an actor
     beamtalk_logging_config:enableDebug(actor),
-    ClassRef = {?BT_CLASS_OBJECT_TAG, 'MyClass', self()},
+    ClassRef = {?BT_CLASS_OBJECT_TAG, 'MyClass'},
     beamtalk_logging_config:enableDebug(ClassRef),
     Pid = spawn(fun() ->
         receive
@@ -301,7 +301,7 @@ enableDebug_invalid_type_returns_error() ->
 
 disableAllDebug_clears_class_and_actor() ->
     beamtalk_logging_config:disableAllDebug(),
-    ClassRef = {?BT_CLASS_OBJECT_TAG, 'Foo', self()},
+    ClassRef = {?BT_CLASS_OBJECT_TAG, 'Foo'},
     beamtalk_logging_config:enableDebug(ClassRef),
     Pid = spawn(fun() ->
         receive
@@ -318,7 +318,7 @@ disableAllDebug_clears_class_and_actor() ->
 
 loggerInfo_includes_class_and_actor() ->
     beamtalk_logging_config:disableAllDebug(),
-    ClassRef = {?BT_CLASS_OBJECT_TAG, 'Widget', self()},
+    ClassRef = {?BT_CLASS_OBJECT_TAG, 'Widget'},
     beamtalk_logging_config:enableDebug(ClassRef),
     Pid = spawn(fun() ->
         receive
@@ -660,7 +660,7 @@ disableDebug_actor_not_in_table_succeeds() ->
 
 disableDebug_class_not_in_table_succeeds() ->
     beamtalk_logging_config:disableAllDebug(),
-    ClassRef = {?BT_CLASS_OBJECT_TAG, 'NeverEnabled', self()},
+    ClassRef = {?BT_CLASS_OBJECT_TAG, 'NeverEnabled'},
     ?assertEqual(nil, beamtalk_logging_config:disableDebug(ClassRef)).
 
 %%====================================================================

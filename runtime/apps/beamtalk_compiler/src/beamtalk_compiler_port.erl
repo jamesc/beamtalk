@@ -90,7 +90,7 @@ verification that BEAM can invoke the Rust compiler via a port.
     | {ok, protocol_definition, map()}
     | {ok, type_alias_definition, map()}
     | {error, [map()]}.
--export_type([warning/0, expression_info/0, expression_result/0]).
+-export_type([warning/0, expression_info/0, expression_result/0, source_scan/0]).
 
 -type transport_failure() :: malformed | exited | timeout | unavailable.
 -type shape() :: diag | port | unknown | fun((transport_failure()) -> term()).
@@ -296,8 +296,11 @@ expression_roundtrip(Command, Port, Source, ModuleName, KnownVars, Options) ->
 %%     cross-directory module names;
 %%   class_hierarchy (ADR 0050 Phase 4) / protocol_registry — the ambient
 %%     caches (see `beamtalk_compiler_server:inject_ambient/2');
-%%   protocol_sources / protocol_source_paths (ADR 0127 §10a) — the text and the
-%%     `.bt` path of each protocol, for the `uses:` of a class in another file;
+%%   protocol_sources (ADR 0127 §10a) — the text, the `.bt` path and the dependency of
+%%     each protocol, for the `uses:` of a class in another file;
+%%   project_root (BT-6925) — the project the workspace runs, whose Erlang modules
+%%     every compile may call, and whose dependencies' order decides between
+%%     protocols of one name (BT-6949);
 %%   known_type_aliases (ADR 0108 Phase 8) — aliases declared in earlier turns.
 %% `constructor_check' (ADR 0167 §4) comes from the application environment, not from
 %% `Options': a development workspace sets it for all its compiles
@@ -322,8 +325,8 @@ add_compile_options(Request0, Options) ->
             {class_module_index, #{}},
             {class_hierarchy, #{}},
             {protocol_registry, #{}},
-            {protocol_sources, #{}},
-            {protocol_source_paths, #{}},
+            {protocol_sources, []},
+            {project_root, undefined},
             {known_type_aliases, []}
         ]
     ).
@@ -1089,22 +1092,28 @@ handle_class_state_field_defaults_response(#{status := error, reason := _} = Res
 handle_class_state_field_defaults_response(Other) ->
     unexpected_port_response("Unexpected class-state-field-defaults response", Other).
 
+-doc "What `scan_source_dependencies/2` reports of a source file.".
+-type source_scan() :: #{
+    classes := [map()], protocols := [binary()], native_refs := [binary()]
+}.
+
 -doc """
 Parse `Source' with the real grammar and report what the load-project
 ordering and native-module dependency scan need (BT-4861): every declared
-class with its (unqualified) superclass, and every Erlang module the file
+class with its (unqualified) superclass, the name of every declared protocol
+(BT-6949), and every Erlang module the file
 references via a `native: module' class header or an `Erlang module' FFI
 receiver. Unlike the whole-file regexes this replaces, nothing inside a `///'
 doc comment or a string literal is reported, and a file declaring several
 classes reports all of them.
 
 Returns `{ok, #{classes := [#{name := binary(), superclass => binary()}],
-native_refs := [binary()]}}'. `superclass' is absent for a root class and for
+protocols := [binary()], native_refs := [binary()]}}'. `superclass' is absent for a root class and for
 a package-qualified superclass. Transport failures return
 `{error, port_error, Message}'.
 """.
 -spec scan_source_dependencies(port(), binary()) ->
-    {ok, #{classes := [map()], native_refs := [binary()]}} | {error, atom(), binary()}.
+    {ok, source_scan()} | {error, atom(), binary()}.
 scan_source_dependencies(Port, Source) when is_binary(Source) ->
     port_roundtrip(
         Port,
@@ -1118,11 +1127,11 @@ scan_source_dependencies(_Port, _Source) ->
     {error, bad_argument, <<"scan_source_dependencies: source must be a binary">>}.
 
 -spec handle_scan_source_dependencies_response(term()) ->
-    {ok, #{classes := [map()], native_refs := [binary()]}} | {error, atom(), binary()}.
+    {ok, source_scan()} | {error, atom(), binary()}.
 handle_scan_source_dependencies_response(
-    #{status := ok, classes := Classes, native_refs := NativeRefs}
-) when is_list(Classes), is_list(NativeRefs) ->
-    {ok, #{classes => Classes, native_refs => NativeRefs}};
+    #{status := ok, classes := Classes, protocols := Protocols, native_refs := NativeRefs}
+) when is_list(Classes), is_list(Protocols), is_list(NativeRefs) ->
+    {ok, #{classes => Classes, protocols => Protocols, native_refs => NativeRefs}};
 handle_scan_source_dependencies_response(#{status := error, reason := Reason} = Resp) ->
     Message = maps:get(message, Resp, atom_to_binary(Reason, utf8)),
     {error, Reason, Message};
@@ -1803,7 +1812,7 @@ handle_field_response(#{status := ok, lines := Lines}, _Label) when is_list(Line
 handle_field_response(#{status := error, diagnostics := Diagnostics}, _Label) ->
     {error, normalize_diagnostics(Diagnostics)};
 handle_field_response(Other, Label) ->
-    unexpected_diag_response({"Unexpected ~s response", [Label]}, Other).
+    unexpected_diag_response({"Unexpected ~ts response", [Label]}, Other).
 
 -doc """
 Handle ETF response from a find_ffi_sites_in_source request.

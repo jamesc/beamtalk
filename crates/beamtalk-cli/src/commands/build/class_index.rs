@@ -4,6 +4,7 @@
 //! Pass 1: class-to-module index construction, dependency-index merging, and
 //! cross-file protocol/alias collection.
 
+use beamtalk_process::errln;
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::Result;
 use std::collections::{HashMap, HashSet};
@@ -794,7 +795,7 @@ impl Pass1Index {
             if let Some(existing) = self.class_module_index.get(class_name)
                 && existing != module_name
             {
-                eprintln!(
+                errln!(
                     "Warning: class '{class_name}' is defined in both '{existing}' and \
                          '{module_name}'; using '{module_name}' for cross-file dispatch"
                 );

@@ -1242,7 +1242,7 @@ fn probe_otp_version() -> Option<String> {
     // combinations emit ERTS startup lines before `io:format`, and a value
     // polluted by that noise would never match a recorded stamp — turning every
     // build into a full rebuild.
-    let probe = "io:format(\"otp-version:~s-~s~n\", [erlang:system_info(otp_release), erlang:system_info(version)]), halt().";
+    let probe = "io:format(\"otp-version:~ts-~ts~n\", [erlang:system_info(otp_release), erlang:system_info(version)]), halt().";
     let mut cmd = beamtalk_process::erl::ErlCommand::eval_probe(
         &beamtalk_process::erl::Env::from_process(),
         probe,
@@ -1343,10 +1343,10 @@ fn probe_otp_installation() -> Result<OtpDiscovery> {
     // applications (`public_key`, `syntax_tools`, `runtime_tools`, ...) with
     // no second `erl` start.
     let probe = format!(
-        "io:format(\"otp-version:~s-~s~n\", [erlang:system_info(otp_release), erlang:system_info(version)]), \
+        "io:format(\"otp-version:~ts-~ts~n\", [erlang:system_info(otp_release), erlang:system_info(version)]), \
          lists:foreach(fun(App) -> case code:lib_dir(App) of {{error,_}} -> ok; Dir -> io:format(\"~ts~n\", [filename:join(Dir, \"ebin\")]) end end, [{apps_atom_list}]), \
          lists:foreach(fun(Dir) -> io:format(\"known-ebin:~ts~n\", [Dir]) end, filelib:wildcard(filename:join(code:lib_dir(), \"*/ebin\"))), \
-         lists:foreach(fun(M) -> io:format(\"known-mod:~s~n\", [M]) end, erlang:pre_loaded()), halt()."
+         lists:foreach(fun(M) -> io:format(\"known-mod:~ts~n\", [M]) end, erlang:pre_loaded()), halt()."
     );
 
     let mut cmd = beamtalk_process::erl::ErlCommand::eval_probe(

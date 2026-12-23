@@ -205,7 +205,7 @@ run_method_rejects_non_atom_test_name_test() ->
         'TestRunner',
         'run:method:',
         beamtalk_test_runner:run(
-            {?BT_CLASS_OBJECT_TAG, 'Test', self()}, <<"not_an_atom">>
+            {?BT_CLASS_OBJECT_TAG, 'Test'}, <<"not_an_atom">>
         )
     ).
 
@@ -698,7 +698,7 @@ register_extra_class(Name) ->
 
 %% A class-reference tuple for the synthetic class (element 2 = 'Name class').
 synth_class_ref() ->
-    {?BT_CLASS_OBJECT_TAG, 'BtTestRunnerSynthTest', self()}.
+    {?BT_CLASS_OBJECT_TAG, 'BtTestRunnerSynthTest'}.
 
 live_execution_test_() ->
     {setup, fun live_setup/0, fun live_teardown/1, fun(_) ->

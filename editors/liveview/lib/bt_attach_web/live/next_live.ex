@@ -71,6 +71,7 @@ defmodule BtAttachWeb.NextLive do
         session_pid: nil,
         list_open: false,
         code_stale: false,
+        loading: false,
         running: nil,
         run: nil
       )
@@ -108,6 +109,8 @@ defmodule BtAttachWeb.NextLive do
       |> assign(attached: true, attach_error: nil, lost: false)
       |> assign(session_id: session_id, session_pid: pid, watched: nil)
       |> WorkspaceSession.monitor(pid)
+      # A run that the lost session started must not report to this one.
+      |> TestRunner.stop_for_rebind()
       |> Code.load_rows()
       |> Changes.load()
     else
@@ -182,7 +185,16 @@ defmodule BtAttachWeb.NextLive do
   defp read(%{assigns: %{rows: rows, page: page}} = socket, :home, _params) do
     shown = page && Enum.find(rows, &(&1["name"] == page.name))
 
-    case if(shown, do: page.name, else: Code.first_class(rows)) do
+    class =
+      cond do
+        shown -> page.name
+        # While the project loads, its first class is not known yet.
+        socket.assigns.loading -> nil
+        Code.unloaded_project?(rows) -> nil
+        true -> Code.first_class(rows)
+      end
+
+    case class do
       nil -> socket |> assign(page: nil, method: nil, uses: nil) |> title("Code")
       class -> read(socket, :class, %{"class" => class})
     end
@@ -311,6 +323,13 @@ defmodule BtAttachWeb.NextLive do
 
   # Objects
 
+  def handle_event("load_project", _params, socket),
+    do:
+      {:noreply,
+       socket
+       |> run(:print, "Workspace sync")
+       |> then(&assign(&1, :loading, &1.assigns.running == :print))}
+
   def handle_event("print", %{"code" => code}, socket) when is_binary(code),
     do: {:noreply, run(socket, :print, code)}
 
@@ -417,18 +436,29 @@ defmodule BtAttachWeb.NextLive do
       end
 
     socket = assign(socket, :running, nil)
-    {:noreply, if(socket.assigns.view == :objects, do: Objects.refresh(socket), else: socket)}
+
+    cond do
+      socket.assigns.loading -> {:noreply, loaded(socket)}
+      socket.assigns.view == :objects -> {:noreply, Objects.refresh(socket)}
+      true -> {:noreply, socket}
+    end
   end
 
   def handle_async(:run, {:exit, reason}, socket) do
     Logger.error("evaluation task crashed: #{inspect(reason)}", domain: [:beamtalk, :liveview])
 
     {:noreply,
-     assign(socket, running: nil, run: %{code: "", error: "The evaluation ended unexpectedly."})}
+     assign(socket,
+       running: nil,
+       loading: false,
+       run: %{code: "", error: "The evaluation ended unexpectedly."}
+     )}
   end
 
   def handle_async(name, result, socket) when name in [:test_op, :test_discover],
     do: TestRunner.handle_async(name, result, socket)
+
+  defp loaded(socket), do: socket |> assign(:loading, false) |> Code.load_rows() |> read()
 
   # ── Live updates ────────────────────────────────────────────────────────────
 
@@ -470,7 +500,15 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_info({:DOWN, ref, :process, _pid, _reason}, socket) do
     if ref == socket.assigns[:session_monitor],
-      do: {:noreply, assign(socket, attached: false, lost: true, session_pid: nil, running: nil)},
+      do:
+        {:noreply,
+         assign(socket,
+           attached: false,
+           lost: true,
+           session_pid: nil,
+           running: nil,
+           loading: false
+         )},
       else: {:noreply, socket}
   end
 

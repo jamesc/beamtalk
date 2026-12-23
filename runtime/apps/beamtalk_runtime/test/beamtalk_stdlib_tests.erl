@@ -249,7 +249,7 @@ beamtalk_all_classes_test() ->
 
     %% All entries should be class objects
     lists:foreach(
-        fun(C) -> ?assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, C) end,
+        fun(C) -> ?assertMatch({?BT_CLASS_OBJECT_TAG, _}, C) end,
         Classes
     ),
 
@@ -271,12 +271,9 @@ beamtalk_class_named_found_test() ->
     Result = beamtalk_stdlib:dispatch('classNamed:', ['Integer'], 'Beamtalk'),
 
     %% Should return a wrapped class object
-    ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Integer', _Pid}, Result),
+    ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Integer'}, Result),
 
-    %% Extract the pid and verify it's the Integer class
-    {?BT_CLASS_OBJECT_TAG, 'Integer', Pid} = Result,
-    ?assert(is_pid(Pid)),
-    ?assertEqual('Integer', beamtalk_object_class:class_name(Pid)).
+    ?assertEqual('Integer', beamtalk_message_dispatch:send(Result, name, [])).
 
 beamtalk_class_named_not_found_test() ->
     %% Look up a non-existent class

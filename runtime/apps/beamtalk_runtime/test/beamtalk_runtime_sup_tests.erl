@@ -34,17 +34,17 @@ supervisor_intensity_test() ->
 children_count_test() ->
     {ok, {_SupFlags, ChildSpecs}} = beamtalk_runtime_sup:init([]),
 
-    %% Should have exactly 16 children: ets_heir, xref, constructor_owner_sup, class_sup, class_monitor,
-    %% class_registrar, bootstrap, announcements, debug_actor_watcher, stdlib, subprocess_sup,
+    %% Should have exactly 15 children: ets_heir, xref, constructor_owner_sup, class_sup, class_monitor,
+    %% class_registrar, bootstrap, announcements, debug_actor_watcher, stdlib,
     %% reactive_subprocess_sup, trace_store, object_watch, file_handle_registry,
     %% node_monitor
-    ?assertEqual(16, length(ChildSpecs)).
+    ?assertEqual(15, length(ChildSpecs)).
 
 children_ids_test() ->
     {ok, {_SupFlags, ChildSpecs}} = beamtalk_runtime_sup:init([]),
 
     %% Children should include xref (first non-pg child, ADR 0087), bootstrap,
-    %% stdlib, subprocess_sup, reactive_subprocess_sup, trace_store
+    %% stdlib, reactive_subprocess_sup, trace_store
     Ids = [maps:get(id, Spec) || Spec <- ChildSpecs],
     ?assert(lists:member(beamtalk_ets_heir, Ids)),
     ?assert(lists:member(beamtalk_xref, Ids)),
@@ -58,7 +58,7 @@ children_ids_test() ->
     ?assert(lists:member(beamtalk_stdlib, Ids)),
     ?assertNot(lists:member(beamtalk_object_instances, Ids)),
     ?assertNot(lists:member(beamtalk_actor_registry, Ids)),
-    ?assert(lists:member(beamtalk_subprocess_sup, Ids)),
+    ?assertNot(lists:member(beamtalk_subprocess_sup, Ids)),
     ?assert(lists:member(beamtalk_reactive_subprocess_sup, Ids)),
     ?assert(lists:member(beamtalk_trace_store, Ids)),
     ?assert(lists:member(beamtalk_object_watch, Ids)),
@@ -70,8 +70,8 @@ children_are_workers_test() ->
     {ok, {_SupFlags, ChildSpecs}} = beamtalk_runtime_sup:init([]),
 
     %% ets_heir, xref (workers); constructor_owner_sup, class_sup (supervisors); class_monitor,
-    %% class_registrar, bootstrap, announcements, stdlib are workers; subprocess_sup and
-    %% reactive_subprocess_sup are supervisors; trace_store, object_watch,
+    %% class_registrar, bootstrap, announcements, stdlib are workers;
+    %% reactive_subprocess_sup is a supervisor; trace_store, object_watch,
     %% file_handle_registry, and node_monitor are workers.
     Types = [maps:get(type, Spec) || Spec <- ChildSpecs],
     ?assertEqual(
@@ -87,7 +87,6 @@ children_are_workers_test() ->
             worker,
             worker,
             supervisor,
-            supervisor,
             worker,
             worker,
             worker,
@@ -102,7 +101,7 @@ children_are_permanent_test() ->
     %% All children should have permanent restart
     RestartTypes = [maps:get(restart, Spec) || Spec <- ChildSpecs],
     ?assertEqual(
-        lists:duplicate(16, permanent),
+        lists:duplicate(15, permanent),
         RestartTypes
     ).
 
@@ -115,7 +114,7 @@ children_ordered_correctly_test() ->
     {ok, {_SupFlags, ChildSpecs}} = beamtalk_runtime_sup:init([]),
 
     %% Verify ordering: ets_heir -> xref -> constructor_owner_sup -> class_sup -> class_monitor -> class_registrar -> bootstrap -> announcements -> debug_actor_watcher -> stdlib
-    %% -> subprocess_sup -> reactive_subprocess_sup -> trace_store -> object_watch
+    %% -> reactive_subprocess_sup -> trace_store -> object_watch
     %% -> file_handle_registry -> node_monitor
     Ids = [maps:get(id, Spec) || Spec <- ChildSpecs],
     ?assertEqual(
@@ -130,7 +129,6 @@ children_ordered_correctly_test() ->
             beamtalk_announcements,
             beamtalk_debug_actor_watcher,
             beamtalk_stdlib,
-            beamtalk_subprocess_sup,
             beamtalk_reactive_subprocess_sup,
             beamtalk_trace_store,
             beamtalk_object_watch,
@@ -194,17 +192,6 @@ stdlib_child_spec_test() ->
     ?assertEqual(worker, maps:get(type, StdlibSpec)),
     ?assertEqual([beamtalk_stdlib], maps:get(modules, StdlibSpec)).
 
-subprocess_sup_child_spec_test() ->
-    {ok, {_SupFlags, ChildSpecs}} = beamtalk_runtime_sup:init([]),
-
-    SubprocessSupSpec = child_spec(beamtalk_subprocess_sup, ChildSpecs),
-    ?assertEqual(beamtalk_subprocess_sup, maps:get(id, SubprocessSupSpec)),
-    ?assertEqual({beamtalk_subprocess_sup, start_link, []}, maps:get(start, SubprocessSupSpec)),
-    ?assertEqual(permanent, maps:get(restart, SubprocessSupSpec)),
-    ?assertEqual(5000, maps:get(shutdown, SubprocessSupSpec)),
-    ?assertEqual(supervisor, maps:get(type, SubprocessSupSpec)),
-    ?assertEqual([beamtalk_subprocess_sup], maps:get(modules, SubprocessSupSpec)).
-
 reactive_subprocess_sup_child_spec_test() ->
     {ok, {_SupFlags, ChildSpecs}} = beamtalk_runtime_sup:init([]),
 
@@ -223,7 +210,7 @@ reactive_subprocess_sup_child_spec_test() ->
 init_returns_proper_format_test() ->
     Result = beamtalk_runtime_sup:init([]),
     ?assertMatch(
-        {ok, {#{strategy := one_for_one}, [_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _]}}, Result
+        {ok, {#{strategy := one_for_one}, [_, _, _, _, _, _, _, _, _, _, _, _, _, _, _]}}, Result
     ).
 
 %%% Behavioral tests
@@ -267,7 +254,6 @@ all_children_alive_test() ->
             beamtalk_announcements,
             beamtalk_debug_actor_watcher,
             beamtalk_stdlib,
-            beamtalk_subprocess_sup,
             beamtalk_reactive_subprocess_sup,
             beamtalk_trace_store,
             beamtalk_object_watch,
