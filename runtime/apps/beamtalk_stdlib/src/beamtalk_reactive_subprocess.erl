@@ -297,7 +297,7 @@ server does not wait for the helper. Without one the server's own start is the
 only answer, so it is confirmed here and a program that does not start fails
 it.
 """.
--spec init(config()) -> {ok, map()} | {ok, map(), {continue, term()}} | {stop, term()}.
+-spec init(config()) -> {ok, map()} | {ok, map(), {continue, term()}} | {stop | error, term()}.
 init(Config) ->
     beamtalk_logging_config:set_domain(stdlib),
     try validated_config(Config) of
@@ -332,7 +332,7 @@ validated_config(Config) ->
 open_port_and_start(Valid, Notify, Config) ->
     case beamtalk_subprocess_port:open_exec('ReactiveSubprocess') of
         {ok, Port} -> start_on_port(Port, Valid, Notify, Config);
-        {error, Missing} -> {stop, Missing}
+        {error, Missing} -> {error, Missing}
     end.
 
 start_on_port(Port, #{executable := Executable, args := Args} = Valid, Notify, Config) ->

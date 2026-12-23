@@ -474,13 +474,10 @@ fn escript_that_starts_programs_says_what_it_needs_bt_6927() {
     let output = run_escript(&app, &[]);
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    let lines: Vec<&str> = stdout.lines().collect();
-    assert_eq!(lines[0], "shell", "{stdout}{stderr}");
-    assert_eq!(lines.len(), 3, "{stdout}{stderr}");
-    for line in &lines[1..] {
-        assert!(line.contains("needs Beamtalk on this machine"), "{stdout}");
-    }
-    assert!(!stderr.contains("exec_not_found"), "{stderr}");
+    assert!(stdout.starts_with("shell\n"), "{stdout}{stderr}");
+    let refused = stdout.matches("needs Beamtalk on this machine").count();
+    assert_eq!(refused, 2, "{stdout}{stderr}");
+    assert_eq!(stderr, "", "no crash report");
 }
 
 /// Accept one HTTP request on a free loopback port and answer it with `body`.
