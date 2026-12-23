@@ -39,6 +39,10 @@ Every filter fun registered with `logger` is an external fun
     log/3,
     set_domain/1,
     transcript_domain/0,
+    log_to_stderr/0,
+    admit_beamtalk_events/0,
+    ignore_forwarded_events/0,
+    not_forwarded/2,
     install_transcript_handler/0,
     flush_transcript/0,
     logLevel/0,
@@ -72,6 +76,11 @@ Every filter fun registered with `logger` is an external fun
 -define(TRANSCRIPT_HANDLER, beamtalk_transcript_log).
 -define(TRANSCRIPT_DEFAULT_FILTER, beamtalk_transcript_domain).
 -define(TRANSCRIPT_DOMAIN, [beamtalk, user, transcript]).
+
+%% The ids of the filters OTP gives its stock `default` handler.
+-define(STOCK_FILTERS, [remote_gl, domain, no_domain]).
+%% Lets Beamtalk's events through OTP's stock default handler.
+-define(BEAMTALK_DEFAULT_FILTER, beamtalk_domain).
 
 -define(VALID_LEVELS, [
     emergency, alert, critical, error, warning, notice, info, debug, all, none
@@ -169,6 +178,119 @@ transcript_domain() ->
     ?TRANSCRIPT_DOMAIN.
 
 -doc """
+Make `standard_error` the log of a program that runs in the foreground and
+ends with it: `beamtalk run Class method`, `beamtalk test`, an escript and a
+release's `eval` (BT-6934). Such a node has no log file, so an event that is
+not written here is lost.
+
+Every event of level `warning` and above is written, whatever its domain;
+`Logger logLevel:` moves that level. Stdout is the program's own output and
+never gets a log line. The launchers call this first, before any application
+starts, so a failing start is reported too.
+
+This replaces OTP's `default` handler under the same id. OTP does not allow
+changing the device of an existing handler, and its stock filters drop every
+event that carries a domain other than its own, which all of Beamtalk's do.
+
+A configuration someone chose wins (a release's `sys.config`, `ERL_FLAGS`): its
+level, filters and formatter are kept, and a `default` handler that is absent
+or does not write to stdout is left alone.
+
+When the reader of stderr goes away (`2>&1 | head -1`), the handler is removed
+at the next event, and the program runs on (`beamtalk_stderr_handler`).
+""".
+-spec log_to_stderr() -> ok.
+log_to_stderr() ->
+    case logger:get_handler_config(default) of
+        {ok, #{module := logger_std_h, config := #{type := standard_io}} = Config} ->
+            ok = logger:remove_handler(default),
+            ok = logger:add_handler(
+                default,
+                beamtalk_stderr_handler,
+                (program_log_config(Config))#{config := #{type => standard_error}}
+            );
+        _ ->
+            ok
+    end.
+
+%% `Config` with OTP's stock level, filters and formatter, whichever it still
+%% has, replaced by those of a program's log.
+-spec program_log_config(logger:handler_config()) -> logger:handler_config().
+program_log_config(#{level := all} = Config) ->
+    program_log_config(Config#{level := warning});
+program_log_config(#{formatter := {logger_formatter, #{legacy_header := true}}} = Config) ->
+    program_log_config(Config#{formatter := stderr_text_formatter()});
+program_log_config(#{filters := Filters} = Config) ->
+    case has_stock_filters(Config) of
+        true ->
+            Kept = [F || {Id, _} = F <- Filters, not lists:member(Id, ?STOCK_FILTERS)],
+            Config#{filter_default := log, filters := Kept};
+        false ->
+            Config
+    end.
+
+%% Whether a handler has the filters OTP gives `default`: they pass only events
+%% without a domain or with OTP's own.
+-spec has_stock_filters(logger:handler_config()) -> boolean().
+has_stock_filters(#{filter_default := stop, filters := Filters}) ->
+    case lists:keyfind(domain, 1, Filters) of
+        {domain, {_, {log, super, [otp, sasl]}}} -> true;
+        _ -> false
+    end;
+has_stock_filters(_) ->
+    false.
+
+-doc """
+Let Beamtalk's events through OTP's stock `default` handler (BT-6934), for a
+node whose log is that handler, such as a release in the foreground.
+
+The stock filters pass only events without a domain or with OTP's own, so
+`Logger error:` and the runtime's warnings were dropped. They also stop an
+event of a process that a caller on another node started (`bin/<name> rpc`),
+which OTP sends to that caller's node instead; a node's log must hold what
+happens on the node, as the workspace's log file does, so that filter goes. A
+handler with other filters (a `sys.config` that chose its own) is left as it is.
+""".
+-spec admit_beamtalk_events() -> ok.
+admit_beamtalk_events() ->
+    case logger:get_handler_config(default) of
+        {ok, Config} ->
+            case has_stock_filters(Config) of
+                true ->
+                    _ = logger:remove_handler_filter(default, remote_gl),
+                    _ = logger:add_handler_filter(
+                        default,
+                        ?BEAMTALK_DEFAULT_FILTER,
+                        {fun logger_filters:domain/2, {log, sub, [beamtalk]}}
+                    ),
+                    ok;
+                false ->
+                    ok
+            end;
+        {error, _} ->
+            ok
+    end.
+
+-doc """
+Keep the events of another node off this node's `default` handler, for a thin
+client such as `bin/<name> rpc` (BT-6934).
+
+OTP also sends an event to the node of the process's group leader, and does so
+before the primary filters of the node it happened on have redacted it. The
+client's stdout is the entry's output, and the node it calls has the redacted
+event in its own log (`admit_beamtalk_events/0`).
+""".
+-spec ignore_forwarded_events() -> ok.
+ignore_forwarded_events() ->
+    _ = logger:add_handler_filter(default, forwarded, {fun ?MODULE:not_forwarded/2, []}),
+    ok.
+
+-doc "The filter of `ignore_forwarded_events/0`.".
+-spec not_forwarded(logger:log_event(), term()) -> logger:filter_return().
+not_forwarded(#{meta := #{pid := Pid}}, _) when node(Pid) =/= node() -> stop;
+not_forwarded(_, _) -> ignore.
+
+-doc """
 Install the `beamtalk_transcript_log` handler and the default-handler filter
 that keeps transcript events off the default handler (ADR 0129 §5).
 
@@ -250,12 +372,12 @@ logLevel(Level) when is_atom(Level) ->
     case lists:member(Level, ?VALID_LEVELS) of
         true ->
             ok = logger:set_primary_config(level, Level),
-            %% Also update the file handler level if it exists, so that
+            %% The node's log has a level of its own: move it too, so that
             %% `Logger logLevel: #debug` makes debug messages visible.
-            case logger:get_handler_config(beamtalk_file_log) of
-                {ok, _} -> logger:update_handler_config(beamtalk_file_log, level, Level);
-                _ -> ok
-            end,
+            lists:foreach(
+                fun({Id, _}) -> logger:update_handler_config(Id, level, Level) end,
+                log_handlers()
+            ),
             nil;
         false ->
             beamtalk_error:with_message(
@@ -278,38 +400,36 @@ logLevel(Level) ->
 -doc """
 Return the current log format as an atom (`text` or `json`).
 
-Inspects the formatter configured on the `beamtalk_file_log` handler.
-Returns `text` if the handler uses `logger_formatter` (the OTP default),
-`json` if it uses `beamtalk_json_formatter`, or `text` if no file
-handler is installed.
+Inspects the formatter of the node's log: the workspace's log file, or the
+stderr of a foreground program (`log_to_stderr/0`). Returns `json` if it uses
+`beamtalk_json_formatter`, and `text` otherwise or if the node has neither.
 """.
 -spec logFormat() -> text | json.
 logFormat() ->
-    case logger:get_handler_config(beamtalk_file_log) of
-        {ok, #{formatter := {beamtalk_json_formatter, _}}} ->
+    case log_handlers() of
+        [{_, #{formatter := {beamtalk_json_formatter, _}}} | _] ->
             json;
         _ ->
             text
     end.
 
 -doc """
-Switch the log format on the `beamtalk_file_log` handler.
+Switch the format of the node's log: the workspace's log file, or the stderr
+of a foreground program (`log_to_stderr/0`).
 
-`text` configures `logger_formatter` with the default template.
+`text` configures `logger_formatter`.
 `json` configures `beamtalk_json_formatter` for structured JSON output.
 Returns `nil` on success or a `#beamtalk_error{}` for an invalid format.
 """.
 -spec logFormat(atom()) -> nil | #beamtalk_error{}.
-logFormat(text) ->
-    Formatter =
-        {logger_formatter, #{
-            template => [time, " [", level, "] ", mfa, " ", msg, "\n"],
-            single_line => true
-        }},
-    apply_format(Formatter);
-logFormat(json) ->
-    Formatter = {beamtalk_json_formatter, #{}},
-    apply_format(Formatter);
+logFormat(Format) when Format =:= text; Format =:= json ->
+    lists:foreach(
+        fun({Id, _}) ->
+            ok = logger:update_handler_config(Id, formatter, formatter(Id, Format))
+        end,
+        log_handlers()
+    ),
+    nil;
 logFormat(Format) when is_atom(Format) ->
     beamtalk_error:with_message(
         beamtalk_error:new(type_error, 'Logger', logFormat),
@@ -570,17 +690,41 @@ logger_info_bin() ->
 %% Internal helpers — format switching
 %%====================================================================
 
--doc "Apply a formatter config to the beamtalk_file_log handler.".
--spec apply_format({module(), map()}) -> nil | #beamtalk_error{}.
-apply_format(Formatter) ->
-    case logger:get_handler_config(beamtalk_file_log) of
-        {ok, _} ->
-            ok = logger:update_handler_config(beamtalk_file_log, formatter, Formatter),
-            nil;
-        {error, _} ->
-            %% No file handler installed — nothing to switch, succeed silently.
-            nil
+-doc """
+The handlers that are this node's log, with their configuration: the
+workspace's log file and the `default` handler once it writes to stderr
+(`log_to_stderr/0`, or a release's `sys.config`). Empty when there is neither.
+""".
+-spec log_handlers() -> [{logger:handler_id(), logger:handler_config()}].
+log_handlers() ->
+    File =
+        case logger:get_handler_config(beamtalk_file_log) of
+            {ok, FileConfig} -> [{beamtalk_file_log, FileConfig}];
+            {error, _} -> []
+        end,
+    case logger:get_handler_config(default) of
+        {ok, #{config := #{type := standard_error}} = Config} -> File ++ [{default, Config}];
+        _ -> File
     end.
+
+-spec formatter(logger:handler_id(), text | json) -> {module(), map()}.
+formatter(_Id, json) ->
+    {beamtalk_json_formatter, #{}};
+formatter(default, text) ->
+    stderr_text_formatter();
+formatter(_Id, text) ->
+    {logger_formatter, #{
+        template => [time, " [", level, "] ", mfa, " ", msg, "\n"],
+        single_line => true
+    }}.
+
+%% For a person at a terminal: a crash report keeps its lines.
+-spec stderr_text_formatter() -> {module(), map()}.
+stderr_text_formatter() ->
+    {logger_formatter, #{
+        template => [time, " [", level, "] ", msg, "\n"],
+        single_line => false
+    }}.
 
 %%====================================================================
 %% Internal helpers — target type detection
@@ -836,6 +980,8 @@ find_log_file() ->
             case logger:get_handler_config(default) of
                 {ok, #{config := #{file := File}}} ->
                     beamtalk_native_text:from_native(File);
+                {ok, #{config := #{type := standard_error}}} ->
+                    <<"(standard_error)">>;
                 _ ->
                     <<"(standard_io)">>
             end

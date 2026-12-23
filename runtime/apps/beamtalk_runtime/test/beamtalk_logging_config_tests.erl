@@ -1127,3 +1127,206 @@ log_non_string_message_formats_cleanly_test() ->
             ?assertEqual(<<"42">>, iolist_to_binary(io_lib:format(Format, Args)))
         end
     end).
+
+%%====================================================================
+%% The default handler as the node's log (BT-6934)
+%%====================================================================
+
+%% `Fun` runs with OTP's stock default handler, not the test sys.config's.
+with_stock_default_handler(Fun) ->
+    {ok, Saved} = logger:get_handler_config(default),
+    ok = logger:remove_handler(default),
+    ok = logger:add_handler(default, logger_std_h, #{
+        filter_default => stop,
+        filters => [
+            {remote_gl, {fun logger_filters:remote_gl/2, stop}},
+            {domain, {fun logger_filters:domain/2, {log, super, [otp, sasl]}}},
+            {no_domain, {fun logger_filters:domain/2, {log, undefined, []}}}
+        ]
+    }),
+    try
+        Fun()
+    after
+        _ = logger:remove_handler(default),
+        ok = logger:add_handler(default, logger_std_h, Saved)
+    end.
+
+%% Whether the default handler writes an event of `Level` with `Meta`: its own
+%% level, then its filters, as `logger_backend` applies them: one `stop` drops
+%% the event, whatever the filters before it said.
+default_handler_writes(Level, Meta) ->
+    {ok, #{level := Floor, filters := Filters, filter_default := Default}} =
+        logger:get_handler_config(default),
+    Event = #{
+        level => Level, msg => {string, "x"}, meta => maps:merge(#{gl => group_leader()}, Meta)
+    },
+    logger:compare_levels(Level, Floor) =/= lt andalso filtered(Filters, Event, Default).
+
+filtered([], _Event, Default) ->
+    Default =:= log;
+filtered([{_Id, {Fun, Arg}} | Rest], Event, Default) ->
+    case Fun(Event, Arg) of
+        stop -> false;
+        ignore -> filtered(Rest, Event, Default);
+        #{} -> filtered(Rest, Event, log)
+    end.
+
+%% A pid of a node that is not this one, as in an event that crossed nodes.
+remote_pid() ->
+    binary_to_term(<<131, 88, 119, 11, "other@other", 1:32, 0:32, 1:32>>).
+
+log_to_stderr_writes_warnings_of_every_domain_test() ->
+    with_stock_default_handler(fun() ->
+        ?assertNot(default_handler_writes(error, #{domain => [beamtalk, user]})),
+        ok = beamtalk_logging_config:log_to_stderr(),
+        {ok, #{config := #{type := Device}}} = logger:get_handler_config(default),
+        ?assertEqual(standard_error, Device),
+        [
+            ?assert(default_handler_writes(Level, Meta))
+         || Level <- [warning, error],
+            Meta <- [
+                #{},
+                #{domain => [beamtalk, user]},
+                #{domain => [beamtalk, runtime]},
+                #{domain => [otp]},
+                #{domain => [some_library]}
+            ]
+        ],
+        ?assertNot(default_handler_writes(info, #{domain => [beamtalk, user]})),
+        ?assertNot(default_handler_writes(notice, #{domain => [otp]})),
+        ?assert(
+            default_handler_writes(error, #{domain => [beamtalk, user], gl => remote_pid()})
+        )
+    end).
+
+%% What a `sys.config` or `ERL_FLAGS` chose is kept; only stdout is not a log.
+log_to_stderr_keeps_a_chosen_configuration_test() ->
+    with_stock_default_handler(fun() ->
+        Chosen = #{
+            level => error,
+            filter_default => log,
+            filters => [{only_app, {fun logger_filters:domain/2, {stop, not_equal, [my_app]}}}],
+            formatter => {beamtalk_json_formatter, #{}}
+        },
+        ok = logger:update_handler_config(default, Chosen),
+        ok = beamtalk_logging_config:log_to_stderr(),
+        {ok, #{config := #{type := Device}} = Config} = logger:get_handler_config(default),
+        ?assertEqual(standard_error, Device),
+        ?assertEqual(Chosen, maps:with(maps:keys(Chosen), Config)),
+        ok = logger:remove_handler(default),
+        ok = beamtalk_logging_config:log_to_stderr(),
+        ?assertMatch({error, _}, logger:get_handler_config(default)),
+        %% `with_stock_default_handler/1` restores the handler.
+        ok
+    end).
+
+%% The process behind the handler dies when stderr cannot be written. An event
+%% that meets it dead must not raise in the process that logs, nor go through
+%% OTP's report of a failed handler, which raises there if stderr is closed.
+log_to_stderr_survives_the_death_of_its_handler_test() ->
+    with_stock_default_handler(fun() ->
+        ok = beamtalk_logging_config:log_to_stderr(),
+        {ok, #{module := Module, config := #{olp := {_, Pid, _}}} = Config} =
+            logger_config:get(logger, default),
+        %% Other settings still go through to OTP's handler.
+        ok = logger:update_handler_config(default, level, error),
+        ?assertMatch({ok, #{module := Module, level := error}}, logger:get_handler_config(default)),
+        beamtalk_test_proc:kill_and_wait(Pid),
+        Event = #{level => error, msg => {string, "x"}, meta => #{time => 0}},
+        ?assertEqual(ok, Module:log(Event, Config)),
+        ?assertMatch({error, _}, logger:get_handler_config(default)),
+        ?assertEqual(ok, Module:log(Event, Config))
+    end).
+
+%% The handler writes in a process of its own, and `erlang:halt/1` does not wait
+%% for that: a program's last events are only written if the flush does.
+flush_loggers_waits_for_the_stderr_handler_test() ->
+    with_stock_default_handler(fun() ->
+        ok = beamtalk_logging_config:log_to_stderr(),
+        Handler = whereis(logger_std_h_default),
+        true = erlang:suspend_process(Handler),
+        logger:warning("written before the node halts"),
+        {Flusher, Ref} = spawn_monitor(fun beamtalk_script_harness:flush_loggers/0),
+        %% The event, and behind it the flush.
+        beamtalk_test_wait:until(fun() ->
+            erlang:process_info(Handler, message_queue_len) =:= {message_queue_len, 2}
+        end),
+        ?assert(is_process_alive(Flusher)),
+        true = erlang:resume_process(Handler),
+        receive
+            {'DOWN', Ref, process, Flusher, Reason} -> ?assertEqual(normal, Reason)
+        end
+    end).
+
+%% The launchers call it before the runtime starts, but either order works.
+log_to_stderr_leaves_transcript_events_to_their_handler_test_() ->
+    Transcript = #{domain => beamtalk_logging_config:transcript_domain()},
+    Steps = [
+        fun beamtalk_logging_config:log_to_stderr/0,
+        fun beamtalk_logging_config:install_transcript_handler/0
+    ],
+    [
+        fun() ->
+            with_stock_default_handler(fun() ->
+                [ok = Step() || Step <- Order],
+                ?assertNot(default_handler_writes(error, Transcript)),
+                ?assert(default_handler_writes(error, #{domain => [beamtalk, user]}))
+            end)
+        end
+     || Order <- [Steps, lists:reverse(Steps)]
+    ].
+
+stderr_log_follows_logLevel_and_logFormat_test() ->
+    OrigLevel = beamtalk_logging_config:logLevel(),
+    with_stock_default_handler(fun() ->
+        ok = beamtalk_logging_config:log_to_stderr(),
+        try
+            nil = beamtalk_logging_config:logLevel(info),
+            ?assert(default_handler_writes(info, #{domain => [beamtalk, user]})),
+            nil = beamtalk_logging_config:logLevel(error),
+            ?assertNot(default_handler_writes(warning, #{domain => [beamtalk, user]})),
+            nil = beamtalk_logging_config:logFormat(json),
+            ?assertEqual(json, beamtalk_logging_config:logFormat()),
+            nil = beamtalk_logging_config:logFormat(text),
+            ?assertEqual(text, beamtalk_logging_config:logFormat()),
+            {beamtalk_string, Info} = beamtalk_logging_config:loggerInfo(),
+            ?assertNotEqual(nomatch, binary:match(Info, <<"(standard_error)">>))
+        after
+            beamtalk_logging_config:logLevel(OrigLevel)
+        end
+    end).
+
+%% A release in the foreground logs through OTP's default handler.
+stock_default_handler_admits_beamtalk_events_test() ->
+    with_stock_default_handler(fun() ->
+        ok = beamtalk_logging_config:admit_beamtalk_events(),
+        ok = beamtalk_logging_config:install_transcript_handler(),
+        ?assert(default_handler_writes(warning, #{domain => [beamtalk, user]})),
+        ?assert(default_handler_writes(warning, #{domain => [beamtalk, runtime]})),
+        ?assertNot(
+            default_handler_writes(error, #{domain => beamtalk_logging_config:transcript_domain()})
+        ),
+        ?assertNot(default_handler_writes(error, #{domain => [some_library]})),
+        %% `bin/<name> rpc`: the process's group leader is on the caller's node.
+        ?assert(
+            default_handler_writes(error, #{domain => [beamtalk, user], gl => remote_pid()})
+        )
+    end).
+
+%% OTP forwards an event to the caller's node before it is redacted.
+forwarded_events_are_ignored_test() ->
+    with_stock_default_handler(fun() ->
+        ?assert(default_handler_writes(error, #{domain => [otp], pid => remote_pid()})),
+        ok = beamtalk_logging_config:ignore_forwarded_events(),
+        ?assertNot(default_handler_writes(error, #{domain => [otp], pid => remote_pid()})),
+        ?assert(default_handler_writes(error, #{domain => [otp], pid => self()}))
+    end).
+
+%% A `sys.config` that chose its own filters keeps them.
+chosen_filters_are_left_alone_test() ->
+    with_stock_default_handler(fun() ->
+        Only = {only_app, {fun logger_filters:domain/2, {log, sub, [my_app]}}},
+        ok = logger:update_handler_config(default, filters, [Only]),
+        ok = beamtalk_logging_config:admit_beamtalk_events(),
+        ?assertMatch({ok, #{filters := [Only]}}, logger:get_handler_config(default))
+    end).
