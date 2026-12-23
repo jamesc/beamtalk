@@ -10,7 +10,8 @@ Actor subclass: HibernatingReload
 
   class hibernateAfter -> Timeout => #infinity
 
-  class migrateFromV1: old :: Dictionary -> Dictionary => old at: #migrated put: true
+  class migrateFromV1: old :: Dictionary -> Dictionary =>
+    old at: #migrated put: true
 
   increment => self.count := self.count + 1
 

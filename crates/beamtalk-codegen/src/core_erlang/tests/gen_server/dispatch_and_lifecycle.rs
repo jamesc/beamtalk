@@ -621,9 +621,8 @@ fn test_hibernate_after_defaults_to_infinity() {
 
 #[test]
 fn test_hibernate_after_bakes_the_declared_literal() {
-    let code = codegen(
-        "Base subclass: Waiter\n  class hibernateAfter -> Timeout => 5000\n  go => nil\n",
-    );
+    let code =
+        codegen("Base subclass: Waiter\n  class hibernateAfter -> Timeout => 5000\n  go => nil\n");
     assert!(
         code.contains("'__beamtalk_hibernate_after'/0 = fun () ->\n    5000"),
         "The declared literal wins over the superclass's. Got:\n{code}"

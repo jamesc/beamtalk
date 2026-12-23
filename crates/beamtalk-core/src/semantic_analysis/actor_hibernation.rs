@@ -60,10 +60,9 @@ pub fn declared_hibernate_after(module: &Module, class: &ClassDefinition) -> Hib
         Expression::Literal(Literal::Symbol(name), _) if name == "infinity" => {
             HibernateAfter::Infinity
         }
-        Expression::Literal(Literal::Integer(ms), span) => u32::try_from(*ms).map_or(
-            HibernateAfter::Invalid(*span),
-            HibernateAfter::Milliseconds,
-        ),
+        Expression::Literal(Literal::Integer(ms), span) => {
+            u32::try_from(*ms).map_or(HibernateAfter::Invalid(*span), HibernateAfter::Milliseconds)
+        }
         other => HibernateAfter::Invalid(other.span()),
     }
 }

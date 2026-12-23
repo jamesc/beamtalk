@@ -382,7 +382,9 @@ safe_spawn_named(Scope, Link, Name, Module, InitArgs) ->
 safe_spawn_gen_named(local, Link, Name, Module, InitArgs) ->
     start_link_and_await(
         fun(Args) ->
-            gen_server:start_link({local, Name}, Module, Args, beamtalk_actor:gen_start_options(Module))
+            gen_server:start_link(
+                {local, Name}, Module, Args, beamtalk_actor:gen_start_options(Module)
+            )
         end,
         InitArgs,
         Link

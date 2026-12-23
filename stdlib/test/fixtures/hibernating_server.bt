@@ -27,7 +27,5 @@ Server subclass: HibernatingServer
   log => self.log
 
   handleInfo: msg =>
-    answer := self.call isNil
-      ifTrue: [nil]
-      ifFalse: [self.call answerIn: msg]
+    answer := self.call isNil ifTrue: [nil] ifFalse: [self.call answerIn: msg]
     self.log := self.log add: (answer isNil ifTrue: [msg] ifFalse: [answer unwrap])
