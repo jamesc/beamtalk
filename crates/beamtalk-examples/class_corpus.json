@@ -2634,7 +2634,11 @@
       "flush",
       "readLine",
       "readLine:",
-      "readAll"
+      "readAll",
+      "isTerminal",
+      "isErrorTerminal",
+      "isInputTerminal",
+      "columns"
     ],
     "method_details": [
       {
@@ -2689,6 +2693,30 @@
         "selector": "readAll",
         "signature": "readAll",
         "doc": "Read everything left on stdin as one `String`.\n\nUse it for a program that consumes piped input as a whole (a filter, a\nparser) instead of joining `readLine` results: it reads in large chunks\nand is several times faster. Line endings are kept. Returns `\"\"` when\nstdin is already at end of input or closed (e.g. under the REPL). It can\nfollow `readLine`, and answers what that left. Raises a `#beamtalk_error`\non a genuine mid-stream read failure.\n\n## Examples\n```beamtalk\n// Under `beamtalk run`; returns \"\" when stdin is closed.\nConsole readAll\n// => _\n```",
+        "class_side": true
+      },
+      {
+        "selector": "isTerminal",
+        "signature": "isTerminal",
+        "doc": "Test whether stdout goes to a terminal, not to a pipe or a file.\n\nAsk it before writing colours, progress lines or a layout of columns.\nstdout, stderr and stdin can each be redirected alone, so each has its own\nquestion: this one, `isErrorTerminal` and `isInputTerminal`.\n\nThe answer is about this process's own streams. In a REPL and under\n`beamtalk run --connect` the code runs in the workspace's node, which cannot\nknow the caller's terminal: `isTerminal`, `isErrorTerminal` and\n`isInputTerminal` answer `false` there, and `columns` answers `nil`.\n\n## Examples\n```beamtalk\nesc := (Character value: 27) asString\nred := [:text | Console isTerminal ifTrue: [esc ++ \"[31m\" ++ text ++ esc ++ \"[0m\"] ifFalse: [text]]\nConsole printLine: (red value: \"failed\")    // => nil\n```",
+        "class_side": true
+      },
+      {
+        "selector": "isErrorTerminal",
+        "signature": "isErrorTerminal",
+        "doc": "Test whether stderr goes to a terminal. See `isTerminal`.\n\n## Examples\n```beamtalk\nConsole isErrorTerminal\n// => _\n```",
+        "class_side": true
+      },
+      {
+        "selector": "isInputTerminal",
+        "signature": "isInputTerminal",
+        "doc": "Test whether stdin is a terminal, so that a person can answer a question.\nSee `isTerminal`.\n\nOn Windows an escript that is started as `escript name < NUL`, without its\n`.cmd` file, answers `true`.\n\n## Examples\n```beamtalk\nConsole isInputTerminal\n// => _\n```",
+        "class_side": true
+      },
+      {
+        "selector": "columns",
+        "signature": "columns",
+        "doc": "Return the width in characters of the terminal that stdout goes to, or of\nstderr's if stdout is redirected. `nil` when neither goes to a terminal, or\nwhen the terminal doesn't tell. A changed window size shows in the next call.\n\n## Examples\n```beamtalk\nwidth := Console columns ifNil: [80]\nwidth > 0    // => true\n```",
         "class_side": true
       }
     ],
@@ -8765,7 +8793,7 @@
       {
         "selector": "maxOpenFiles",
         "signature": "maxOpenFiles",
-        "doc": "Return how many files this process may have open at once, or `nil` where\nthe platform doesn't say (Windows) (class method).\n\nSockets, pipes and what the node itself has open count too. On Unix this is\nthe limit the node started under (`ulimit -n`).\n\n## Examples\n```beamtalk\nSystem maxOpenFiles    // => 1024\n```",
+        "doc": "Return how many files this process may have open at once, or `nil` where\nthe platform doesn't say (Windows) (class method).\n\nSockets, pipes and what the node itself has open count too. On Unix this is\nthe limit the node started under (`ulimit -n`).\n\n## Examples\n```beamtalk\nSystem maxOpenFiles    // => _\n```",
         "class_side": true
       },
       {

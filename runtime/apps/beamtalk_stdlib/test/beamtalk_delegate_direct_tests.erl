@@ -128,7 +128,11 @@ exempt() ->
             {'bt@stdlib@file', class_openHandles}
         ],
         global_state_or_blocking => [
+            {'bt@stdlib@console', class_columns},
             {'bt@stdlib@console', class_flush},
+            {'bt@stdlib@console', class_isErrorTerminal},
+            {'bt@stdlib@console', class_isInputTerminal},
+            {'bt@stdlib@console', class_isTerminal},
             {'bt@stdlib@console', class_readAll},
             {'bt@stdlib@console', class_readLine},
             {'bt@stdlib@console', 'class_readLine:'},

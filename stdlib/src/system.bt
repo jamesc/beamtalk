@@ -162,9 +162,8 @@ sealed typed Object subclass: System native: beamtalk_system
   /// the limit the node started under (`ulimit -n`).
   ///
   /// ## Examples
-  /// <!-- btskip: depends on the machine or the clock, so the expected value is illustrative -->
   /// ```beamtalk
-  /// System maxOpenFiles    // => 1024
+  /// System maxOpenFiles    // => _
   /// ```
   class maxOpenFiles -> Integer | Nil => self delegate
 

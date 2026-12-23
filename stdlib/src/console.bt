@@ -179,12 +179,10 @@ sealed typed Object subclass: Console native: beamtalk_console
   /// `isInputTerminal` answer `false` there, and `columns` answers `nil`.
   ///
   /// ## Examples
-  /// <!-- btskip: depends on the machine or the clock, so the expected value is illustrative -->
   /// ```beamtalk
   /// esc := (Character value: 27) asString
   /// red := [:text | Console isTerminal ifTrue: [esc ++ "[31m" ++ text ++ esc ++ "[0m"] ifFalse: [text]]
-  /// Console printLine: (red value: "failed")    // red on a terminal only
-  /// Console isTerminal    // => true
+  /// Console printLine: (red value: "failed")    // => nil
   /// ```
   class isTerminal -> Boolean => self delegate
 
@@ -215,9 +213,8 @@ sealed typed Object subclass: Console native: beamtalk_console
   /// when the terminal doesn't tell. A changed window size shows in the next call.
   ///
   /// ## Examples
-  /// <!-- btskip: depends on the machine or the clock, so the expected value is illustrative -->
   /// ```beamtalk
-  /// Console columns ifNil: [80]
-  /// Console columns    // => 120
+  /// width := Console columns ifNil: [80]
+  /// width > 0    // => true
   /// ```
   class columns -> Integer | Nil => self delegate

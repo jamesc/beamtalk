@@ -547,6 +547,28 @@ stderr_write_failure_on_unix_keeps_the_posix_reason_test_() ->
      || Reason <- [epipe, enospc]
     ].
 
+%% BT-6935: Windows takes the null device for a terminal, but one without a width.
+shows_output_test_() ->
+    [
+        ?_assertEqual(Expected, beamtalk_console:shows_output(OsType, IsTty, Columns))
+     || {OsType, IsTty, Columns, Expected} <- [
+            {{unix, linux}, true, 80, true},
+            {{unix, linux}, true, nil, true},
+            {{unix, linux}, false, 80, false},
+            {{unix, linux}, ebadf, nil, false},
+            {{win32, nt}, true, 80, true},
+            {{win32, nt}, true, nil, false},
+            {{win32, nt}, false, 80, false}
+        ]
+    ].
+
+%% BT-6935: a REPL captures output with a device that knows no terminal.
+a_capturing_device_is_no_terminal_test() ->
+    with_mock_gl({error, enotsup}, fun() ->
+        ?assertEqual(false, beamtalk_console:isTerminal()),
+        ?assertEqual(false, beamtalk_console:isInputTerminal())
+    end).
+
 closed_device_unknown_reason_returns_false_test() ->
     ?assertEqual(false, beamtalk_console:closed_device(badarg)).
 
