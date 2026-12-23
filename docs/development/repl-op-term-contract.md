@@ -137,11 +137,15 @@ payload (a tagged map). Consumers discriminate on `EventClass`. The `transcript`
 stream is line-rate and stays bespoke on the `TranscriptStream` actor (ADR 0093
 §5) — it is *not* on the bus.
 
+`ChangeLogChanged` (no fields) means that a write to the ChangeLog can now be read. An edit
+announces `ClassLoaded` before its ChangeLog entry is written, so read the ChangeLog on
+`ChangeLogChanged`. The WebSocket sends no frame for it.
+
 | Stream | Announcement class(es) | Native push message |
 |--------|------------------------|---------------------|
 | `transcript` | _(bespoke, not on the bus)_ | `{transcript_output, Text :: binary()}` |
 | `actors` | `ActorSpawned`, `ActorStopped` | `{beamtalk_announcement, SubRef, Class, Handler, Event}` |
-| `classes` | `ClassLoaded`, `ClassRemoved` | `{beamtalk_announcement, SubRef, Class, Handler, Event}` |
+| `classes` | `ClassLoaded`, `ClassRemoved`, `ChangeLogChanged` | `{beamtalk_announcement, SubRef, Class, Handler, Event}` |
 | `bindings` | `BindingChanged` | `{beamtalk_announcement, SubRef, 'BindingChanged', Handler, Event}` |
 | `flush` | `FlushCompleted` | `{beamtalk_announcement, SubRef, 'FlushCompleted', Handler, Event}` |
 
