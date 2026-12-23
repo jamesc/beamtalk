@@ -1,0 +1,146 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6947: any name the parser allows can be a session variable. The names
+// here are atoms that Erlang code uses as markers: a variable called `none`
+// could not be read back, because `none` also meant "assigns nothing".
+
+none := 3
+// => 3
+
+none + 1
+// => 4
+
+undefined := 3
+// => 3
+
+undefined + 1
+// => 4
+
+nothing := 3
+// => 3
+
+nothing + 1
+// => 4
+
+null := 3
+// => 3
+
+null + 1
+// => 4
+
+ok := 3
+// => 3
+
+ok + 1
+// => 4
+
+error := 3
+// => 3
+
+error + 1
+// => 4
+
+value := 3
+// => 3
+
+value + 1
+// => 4
+
+result := 3
+// => 3
+
+result + 1
+// => 4
+
+state := 3
+// => 3
+
+state + 1
+// => 4
+
+badarg := 3
+// => 3
+
+badarg + 1
+// => 4
+
+noreply := 3
+// => 3
+
+noreply + 1
+// => 4
+
+reply := 3
+// => 3
+
+reply + 1
+// => 4
+
+stop := 3
+// => 3
+
+stop + 1
+// => 4
+
+normal := 3
+// => 3
+
+normal + 1
+// => 4
+
+infinity := 3
+// => 3
+
+infinity + 1
+// => 4
+
+timeout := 3
+// => 3
+
+timeout + 1
+// => 4
+
+eof := 3
+// => 3
+
+eof + 1
+// => 4
+
+var := 3
+// => 3
+
+var + 1
+// => 4
+
+assign := 3
+// => 3
+
+assign + 1
+// => 4
+
+steps := 3
+// => 3
+
+steps + 1
+// => 4
+
+trace := 3
+// => 3
+
+trace + 1
+// => 4
+
+plain := 3
+// => 3
+
+plain + 1
+// => 4
+
+// A statement that is not the last one binds too.
+none := 10. other := 1
+// => 1
+
+none
+// => 10
+
