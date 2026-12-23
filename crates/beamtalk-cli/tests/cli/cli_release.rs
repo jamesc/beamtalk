@@ -1389,6 +1389,12 @@ fn stop_and_wait_for_exit_in(
         String::from_utf8_lossy(&stop.stderr)
     );
 
+    // BT-6907: on every platform `stop` finds the node's process to wait for.
+    let stop_stderr = String::from_utf8_lossy(&stop.stderr);
+    assert!(
+        !stop_stderr.contains("cannot be seen from here"),
+        "stop did not wait: {stop_stderr}"
+    );
     // BT-6907: `stop` returned, so the node (which the launcher `exec`s on
     // Unix) has already exited, and normally.
     #[cfg(unix)]
