@@ -926,3 +926,57 @@ fn test_runs_subclass_of_dependency_test_base_class() {
         .success()
         .stdout(contains("FromDepTest: 2 tests, 2 passed"));
 }
+
+/// Runs `beamtalk` with `args` in `project`, with a UTF-8 locale and with
+/// `LC_ALL=C`, and returns both outputs (stdout, then stderr).
+#[cfg(unix)]
+fn outputs_in_two_locales(project: &std::path::Path, args: &[&str]) -> [String; 2] {
+    ["C.UTF-8", "C"].map(|locale| {
+        let output = cli_common::beamtalk()
+            .current_dir(project)
+            .env("LC_ALL", locale)
+            .args(args)
+            .output()
+            .unwrap();
+        String::from_utf8([output.stdout, output.stderr].concat()).expect("UTF-8")
+    })
+}
+
+/// BT-6945: the text of a failure reaches the user as it is, as text and as
+/// JSON, whatever the locale. It used to be encoded as UTF-8 twice.
+#[cfg(unix)]
+#[test]
+fn test_failure_keeps_non_ascii_text_bt_6945() {
+    let project = cli_common::fixture_project();
+    write_bt(
+        project.path(),
+        "test/accent_test.bt",
+        "TestCase subclass: AccentTest\n  testText => self assert: \"é日本\" equals: \"è\"\n",
+    );
+    for args in [&["test"][..], &["test", "--format", "json"]] {
+        for output in outputs_in_two_locales(project.path(), args) {
+            assert!(
+                output.contains("Expected è, got é日本"),
+                "{args:?}: {output}"
+            );
+        }
+    }
+}
+
+/// BT-6945: as above for `test-script`: the expression, both values and the
+/// text of a crash.
+#[cfg(unix)]
+#[test]
+fn test_script_failure_keeps_non_ascii_text_bt_6945() {
+    let project = cli_common::fixture_project();
+    write_bt(
+        project.path(),
+        "accent.btscript",
+        "\"é日本\"\n// => è\n\nError signal: \"ü語\"\n// => 1\n",
+    );
+    for output in outputs_in_two_locales(project.path(), &["test-script", "accent.btscript"]) {
+        for text in ["`\"é日本\"`", "expected: è\n", "got:      é日本\n", "ü語"] {
+            assert!(output.contains(text), "no {text}: {output}");
+        }
+    }
+}

@@ -426,7 +426,8 @@ sealed typed Object subclass: SelectorAudit
   /// - `equals:` — sent by `beamtalk_equality` from `includes:`, `indexOf:`
   ///   and `assert:equals:`.
   /// - `supervisionPolicy` / `secretState` / `secretSelectors` /
-  ///   `secretFields` — class-side hooks the runtime queries on a class.
+  ///   `secretFields` / `hibernateAfter` — class-side hooks the runtime
+  ///   queries on a class.
   /// - `isSupervisor` — kept for compatibility; not a runtime call (BT-6408).
   ///   `SupervisionSpec` sends it from Beamtalk source.
   ///
@@ -440,7 +441,8 @@ sealed typed Object subclass: SelectorAudit
       #initialize, #terminate:, #doesNotUnderstand:args:, #printString, #displayString, #inspect,
       #handleInfo:, #onLinkedExit:reason:, #asJson, #childSpecs, #strategy, #maxRestarts,
       #restartWindow, #childClass, #maxChildren, #childShutdown, #supervisionSpec, #equals:,
-      #supervisionPolicy, #isSupervisor, #secretState, #secretSelectors, #secretFields
+      #supervisionPolicy, #isSupervisor, #secretState, #secretSelectors, #secretFields,
+      #hibernateAfter
     )
 
   /// Append a `#{#class, #selector}` record for every locally-defined selector

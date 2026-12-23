@@ -166,6 +166,13 @@ execute_tests_runall_with_failure_test() ->
     ?assert(is_binary(Result)),
     ?assertNotEqual(nomatch, binary:match(Result, <<"failed">>)).
 
+%% BT-6945: the message stays as it is; it used to be encoded as UTF-8 twice.
+execute_tests_failure_keeps_non_ascii_text_test() ->
+    Result = beamtalk_test_case:execute_tests(
+        runAll, [], 'FakeTest', tc_run_helper, #{testNonAsciiFail => {'FakeTest', {}}}
+    ),
+    ?assertNotEqual(nomatch, binary:match(Result, <<"é日本"/utf8>>)).
+
 execute_tests_runall_with_skip_test() ->
     %% testSkip skips, testPass passes — exercises the skip branch of format_results
     FlatMethods = #{
