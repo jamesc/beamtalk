@@ -35,6 +35,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.SourceLines
   alias BtAttachWeb.Live.Next.Structure
+  alias BtAttachWeb.Live.Next.Workspace, as: Work
   alias BtAttachWeb.Live.RequestContext
   alias BtAttachWeb.Live.SystemBrowser
   alias BtAttachWeb.Live.TestRunner
@@ -76,9 +77,9 @@ defmodule BtAttachWeb.NextLive do
         code_stale: false,
         loading: false,
         synced: false,
-        running: nil,
-        run: nil
+        running: nil
       )
+      |> assign(Work.init_assigns())
       |> assign(Code.init_assigns())
       |> assign(Objects.init_assigns())
       |> assign(Changes.init_assigns())
@@ -352,7 +353,23 @@ defmodule BtAttachWeb.NextLive do
        |> then(&assign(&1, :loading, &1.assigns.running == :load))}
 
   def handle_event("print", %{"code" => code}, socket) when is_binary(code),
-    do: {:noreply, run(socket, :print, code)}
+    do: {:noreply, socket |> run(:print, code) |> push_event("work_set", %{text: ""})}
+
+  def handle_event("work_fold", _params, socket),
+    do: {:noreply, update(socket, :work_open, &(not &1))}
+
+  def handle_event("work_side", _params, socket),
+    do: {:noreply, update(socket, :work_side, &if(&1 == "bottom", do: "right", else: "bottom"))}
+
+  def handle_event("work_clear", _params, socket),
+    do: {:noreply, assign(socket, entries: [], entries_dropped: 0)}
+
+  def handle_event("work_again", %{"id" => id}, socket) do
+    case Enum.find(socket.assigns.entries, &(to_string(&1.id) == id)) do
+      nil -> {:noreply, socket}
+      entry -> {:noreply, push_event(socket, "work_set", %{text: entry.code})}
+    end
+  end
 
   def handle_event("send", %{"message" => message}, socket) when is_binary(message) do
     case socket.assigns.object do
@@ -370,7 +387,7 @@ defmodule BtAttachWeb.NextLive do
       when running != nil and is_pid(pid) do
     case Facade.dispatch(:interrupt, %{session_pid: pid}, RequestContext.build(socket)) do
       :ok -> {:noreply, socket}
-      other -> {:noreply, assign(socket, :run, %{code: "", error: Code.error_text(other)})}
+      other -> {:noreply, Work.add(socket, %{code: "", error: Code.error_text(other)})}
     end
   end
 
@@ -446,7 +463,7 @@ defmodule BtAttachWeb.NextLive do
             {:synced, {code, {:ok, Workspace.render_term(term)}, output, warnings}}
 
           {:ok, term, output, warnings} ->
-            {code, {:ok, Workspace.render_term(term)}, output, warnings}
+            {{code, Work.object(term)}, {:ok, Workspace.render_term(term)}, output, warnings}
 
           {:error, _reason, output, warnings} = error ->
             {code, {:error, FacadeError.render_eval_error(error)}, output, warnings}
@@ -464,9 +481,12 @@ defmodule BtAttachWeb.NextLive do
   def handle_async(:run, {:ok, {:synced, outcome}}, socket),
     do: handle_async(:run, {:ok, outcome}, assign(socket, :synced, true))
 
-  def handle_async(:run, {:ok, {code, result, output, warnings}}, socket) do
+  def handle_async(:run, {:ok, {ran, result, output, warnings}}, socket) do
+    {code, object} = with code when is_binary(code) <- ran, do: {code, nil}
+
     outcome = %{
       code: code,
+      object: object,
       value: with({:ok, value} <- result, do: value, else: (_ -> nil)),
       error: with({:error, error} <- result, do: error, else: (_ -> nil)),
       output: if(is_binary(output) and output != "", do: output),
@@ -480,8 +500,12 @@ defmodule BtAttachWeb.NextLive do
             do: assign(socket, :sent, %{outcome | code: message}),
             else: socket
 
+        # Loading the project is not something the person wrote.
+        :load when outcome.error == nil ->
+          socket
+
         _print ->
-          assign(socket, :run, outcome)
+          Work.add(socket, outcome)
       end
 
     socket = assign(socket, :running, nil)
@@ -497,11 +521,9 @@ defmodule BtAttachWeb.NextLive do
     Logger.error("evaluation task crashed: #{inspect(reason)}", domain: [:beamtalk, :liveview])
 
     {:noreply,
-     assign(socket,
-       running: nil,
-       loading: false,
-       run: %{code: "", error: "The evaluation ended unexpectedly."}
-     )}
+     socket
+     |> assign(running: nil, loading: false)
+     |> Work.add(%{code: "", error: "The evaluation ended unexpectedly."})}
   end
 
   def handle_async(name, result, socket) when name in [:test_op, :test_discover],

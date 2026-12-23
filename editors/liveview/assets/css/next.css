@@ -115,7 +115,32 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 .list { overflow-y: auto; padding: 16px 10px; background: var(--side); border-right: 1px solid var(--line); }
 .page { overflow-y: auto; padding: 24px 30px 48px; }
 .in { max-width: 880px; margin: 0 auto; }
-.run { grid-column: 1 / -1; padding: 8px 20px; border-top: 1px solid var(--line); background: var(--lift); }
+
+/* The Workspace panel, beside every view */
+.work { grid-column: 1 / -1; min-height: 0; display: flex; flex-direction: column; background: var(--lift); border-top: 1px solid var(--edge); height: 44vh; }
+.work.folded { height: auto; }
+.work-bar { flex: none; display: flex; align-items: center; gap: 4px 16px; min-height: 40px; padding: 0 20px; }
+.work-bar .last { flex: 1; min-width: 0; color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-in { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.work-in[hidden] { display: none; }
+.work-log { flex: 1; min-height: 0; overflow-y: auto; padding: 0 20px 10px; }
+.entry { padding: 8px 0 10px; border-top: 1px solid var(--line); }
+.entry-code { display: flex; gap: 16px; align-items: start; }
+.entry-code .bt-code { flex: 1; min-width: 0; }
+.entry-code .again { flex: none; min-height: 23px; font-size: 12.5px; }
+.entry .out, .entry .value, .entry .bad, .entry .amber { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.entry .link { min-height: 0; }
+.work-form { flex: none; display: flex; gap: 12px; align-items: end; padding: 10px 20px 14px; border-top: 1px solid var(--line); }
+.work-form .cm-wrap { flex: 1; min-width: 0; }
+.work .cm-wrap .cm-content { min-height: 66px; }
+.work-form .cm-scroller { max-height: 40vh; overflow-y: auto; }
+@media (min-width: 1200px) {
+  .body.right { grid-template: minmax(0, 1fr) / 288px minmax(0, 1fr) 460px; }
+  .body.right.changes { grid-template-columns: minmax(0, 1fr) 460px; }
+  .body.right > .work { grid-column: -2 / -1; grid-row: 1; height: auto; border-top: 0; border-left: 1px solid var(--edge); }
+  .body.right .work-form { flex-direction: column; align-items: stretch; }
+}
+@media (max-width: 1199px) { .wide { display: none; } }
 
 /* The list on the left */
 .list .group { padding-top: 14px; }

@@ -118,6 +118,19 @@ export const CmEditor = {
     if (this.el.dataset.wrap === "true") extensions.push(wrapUnderIndent())
     if (placeholderText) extensions.push(placeholderExt(placeholderText))
     if (this.inlineResults) extensions.push(inlineResultsField)
+    // The Workspace panel of /next (BT-7041): ⌘/Ctrl-Enter runs. Bound here and
+    // ahead of the default keymap, which would put a blank line in instead.
+    if (this.el.dataset.run === "true") {
+      const run = () => (this.el.closest("form").requestSubmit(), true)
+      extensions.unshift(keymap.of([{ key: "Mod-Enter", run }]))
+      this.handleEvent("work_set", ({ text }) => {
+        this.view.dispatch({
+          changes: { from: 0, to: this.view.state.doc.length, insert: text },
+          selection: { anchor: text.length },
+        })
+        this.view.focus()
+      })
+    }
     // Backend-driven autocomplete (BT-2544): candidates come from the live image
     // via the `complete` LiveView event. Read-only editors never complete.
     if (autocomplete && !readOnly) {
