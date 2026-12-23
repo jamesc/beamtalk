@@ -68,7 +68,7 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
     find_class_super_method/2,
     handle_class_self_call/2,
     try_class_chain_fallthrough/3,
-    await_removal/1,
+    require_not_removed/3,
     class_method_call_timeout/1,
     class_reply/1,
     class_send_with_recovery/3,
@@ -141,7 +141,8 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
 -type class_side_found() :: {method, class_name(), module()} | not_found.
 
 -doc """
-Send a message to a class object synchronously (ADR 0013 Phase 1).
+Send a message to a class object synchronously (ADR 0013 Phase 1). The receiver is the class's
+name (a class literal in compiled code, `class_object_send/4`) or its process.
 
 Dispatches messages to the class gen_server, translating the Beamtalk
 message protocol ({Selector, Args}) to the class process message format.
@@ -201,12 +202,9 @@ own route.
 class_send(undefined, Selector, _Args, _Timeout) ->
     Error = beamtalk_error:new(class_not_found, unknown, Selector),
     beamtalk_error:raise(Error);
-%% BT-4723: generated code passes the class's own name when its registry
-%% lookup found no process, so the error names the class.
-class_send(ClassName, Selector, _Args, _Timeout) when is_atom(ClassName) ->
-    beamtalk_error:raise(
-        beamtalk_class_dispatch_recovery:no_class_error(ClassName, Selector, undefined)
-    );
+%% A send to a class literal: compiled code passes the name, which is all the class object holds.
+class_send(ClassName, Selector, Args, Timeout) when is_atom(ClassName) ->
+    class_object_send(ClassName, Selector, Args, Timeout);
 %% BT-6291: `Behaviour liveName` answers from the pid's reverse-index row and
 %% never reaches the class process, so it must not take the generic route: a
 %% removed class has no process to answer, and that route would raise
@@ -1477,7 +1475,8 @@ retry_after_class_exit(_ClassPid, undefined, _Generation, Selector, _Args, _Time
     raise_class_gone(unknown, Selector);
 retry_after_class_exit(ClassPid, ClassName, Generation, Selector, Args, Timeout) ->
     ok = require_not_removed(ClassName, Generation, Selector),
-    case beamtalk_class_registry:recover_class(ClassName) of
+    Recover = fun() -> beamtalk_class_registry:recover_class(ClassName) end,
+    case beamtalk_class_registry:after_removal(ClassName, Recover) of
         {ok, NewPid} when NewPid =/= ClassPid ->
             %% A removal can begin between the check and the resolve, and the resolve then
             %% answers the process being stopped: check again.
@@ -1502,9 +1501,6 @@ retry_after_class_exit(ClassPid, ClassName, Generation, Selector, Args, Timeout)
             %% BT-6495: the class still exists, so `class_not_found` would be wrong.
             beamtalk_class_dispatch_recovery:raise_not_recovered(ClassName, Selector, Reason);
         _NotRestarted ->
-            %% A removal can mark the class between the first check and the resolve
-            %% (BT-6499): the class is gone once the removal returns.
-            ok = require_not_removed(ClassName, Generation, Selector),
             raise_class_gone(ClassName, Selector)
     end.
 
@@ -1545,31 +1541,23 @@ raise_class_unavailable(ClassName, Selector, Reason) ->
     ),
     beamtalk_error:raise(beamtalk_error:with_details(Error0, #{reason => Reason})).
 
--spec require_not_removed(class_name(), non_neg_integer(), selector()) -> ok.
+%% Raise `class_not_found` when a removal has taken `ClassName` since `Generation` was read. One
+%% that is running is waited for (BT-6499): the class still has its row until the removal
+%% returns, and one that is given up leaves the class there (BT-6713). A removal that is still
+%% running after the wait counts as done.
+-spec require_not_removed(class_name(), integer(), selector()) -> ok.
 require_not_removed(ClassName, Generation, Selector) ->
     case beamtalk_class_removal:changed_since(ClassName, Generation) of
         true ->
-            ok = await_removal(ClassName),
-            raise_class_gone(ClassName, Selector);
+            _ = beamtalk_class_registry:await_removal(ClassName),
+            case
+                beamtalk_class_removal:removed_since(ClassName, Generation) orelse
+                    beamtalk_class_removal:in_progress(ClassName)
+            of
+                true -> raise_class_gone(ClassName, Selector);
+                false -> ok
+            end;
         false ->
-            ok
-    end.
-
-%% BT-6499: a class whose removal is in flight still has its row, so `class_not_found` is
-%% answered once the removal returns, never at its mark (a read after the answer would
-%% otherwise still find the class). A class process does not wait: the removal may be
-%% stopping it, and the wait would last to the deadline. Nor does the class's constructor
-%% owner, which a removal stops too.
--spec await_removal(class_name()) -> ok.
-await_removal(ClassName) ->
-    case
-        beamtalk_class_registry:in_class_process() orelse
-            beamtalk_constructor_owner:is_owner_of(ClassName)
-    of
-        false ->
-            _ = beamtalk_class_removal:await(ClassName),
-            ok;
-        true ->
             ok
     end.
 
@@ -1856,11 +1844,12 @@ local_session_context() ->
 %% that author too. A process with session metadata already carries its own.
 -spec session_meta_with_author() -> map() | undefined.
 session_meta_with_author() ->
-    Meta = get(beamtalk_session_meta),
-    case beamtalk_refactor_support:session_author() of
-        undefined -> Meta;
-        Author when is_map(Meta) -> Meta#{author => Author};
-        Author -> #{author => Author}
+    case {beamtalk_refactor_support:session_author(), get(beamtalk_session_meta)} of
+        {undefined, Meta} -> Meta;
+        %% Its kind says already that it is an agent's (ADR 0169).
+        {_Author, #{kind := <<"mcp">>} = Meta} -> Meta;
+        {Author, Meta} when is_map(Meta) -> Meta#{author => Author};
+        {Author, _NoMeta} -> #{author => Author}
     end.
 
 -doc """

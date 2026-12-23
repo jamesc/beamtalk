@@ -2100,6 +2100,52 @@ with_session_author_test() ->
         erase(beamtalk_session_meta)
     end.
 
+%% ADR 0169: code evaluated on an MCP connection edits as an agent, any other
+%% session as a person. The same in a forked block, in an actor the session
+%% messages and in a class method that runs in its class process.
+%% White-box: plants the `beamtalk_session_meta` process-dictionary entry `current_author_context/0` reads.
+mcp_session_edits_as_an_agent_test_() ->
+    [
+        ?_test(begin
+            put(beamtalk_session_meta, Meta),
+            Self = self(),
+            Report = fun() ->
+                Self ! {author, beamtalk_refactor_support:current_author_context()}
+            end,
+            try
+                ?assertEqual(Expected, beamtalk_refactor_support:current_author_context()),
+                spawn(beamtalk_refactor_support:with_session_author(Report)),
+                ?assertEqual(Expected, reported_author()),
+                Ctx = beamtalk_actor_send:get_propagated_ctx(),
+                spawn(fun() ->
+                    ok = beamtalk_actor:restore_propagated_ctx(Ctx),
+                    Report()
+                end),
+                ?assertEqual(Expected, reported_author()),
+                {_, _, ClassMeta, _} = beamtalk_class_dispatch:local_session_context(),
+                spawn(fun() ->
+                    put(beamtalk_session_meta, ClassMeta),
+                    Report()
+                end),
+                ?assertEqual(Expected, reported_author())
+            after
+                erase(beamtalk_session_meta)
+            end
+        end)
+     || {Meta, Expected} <- [
+            {#{kind => <<"mcp">>}, {<<"mcp">>, agent}},
+            {#{kind => <<"mcp">>, author => <<"bob">>}, {<<"bob">>, agent}},
+            {#{kind => <<"repl">>}, {<<"repl">>, human}},
+            {#{kind => <<"liveview">>, author => <<"alice">>}, {<<"alice">>, human}}
+        ]
+    ].
+
+reported_author() ->
+    receive
+        {author, Author} -> Author
+    after 5000 -> error(no_author_reported)
+    end.
+
 %%% ============================================================================
 %%% restore_propagated_ctx tests
 %%% ============================================================================

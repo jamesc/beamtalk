@@ -698,7 +698,7 @@ handle_load_tests() ->
     %% closes). Delegates to the shared `sync_project/2` with include_tests=true,
     %% scoped to the workspace cwd (the project root, as `Workspace sync` assumes).
     %% Compiles + loads user test code (mutating the image), so the facade gates
-    %% it `:execute` (Owner-only), mirroring `run_tests`/`eval`.
+    %% it `change` (Owner-only), mirroring `run_tests`/`eval`.
     %%
     %% No `session_pid` is threaded: this op is workspace-global (like `list-tests`
     %% / `test-all`), and the dist-attached caller passes its OWN pid as the

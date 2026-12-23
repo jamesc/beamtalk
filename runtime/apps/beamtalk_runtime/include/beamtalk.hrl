@@ -69,17 +69,13 @@
 %%
 %% A class object is `{?BT_CLASS_OBJECT_TAG, Name}` and a metaclass object
 %% `{?BT_METACLASS_OBJECT_TAG, Name}`: an explicit tuple tag and the class name (never
-%% a name with a suffix, never a process; ADR 0167 §2). The guards also accept the
-%% older `{Tag, Name, Pid}`, which a module compiled by an earlier release or a peer
-%% node running one can still hand over; its pid is never read. Build them and take
+%% a name with a suffix, never a process; ADR 0167 §2). Build them and take
 %% them apart with `beamtalk_class_object`; the guard macros are for function heads.
--define(IS_CLASS_OBJECT_SIZE(X), (tuple_size(X) =:= 2 orelse tuple_size(X) =:= 3)).
 -define(IS_CLASS_OBJECT(X),
-    (is_tuple(X) andalso ?IS_CLASS_OBJECT_SIZE(X) andalso element(1, X) =:= ?BT_CLASS_OBJECT_TAG)
+    (is_tuple(X) andalso tuple_size(X) =:= 2 andalso element(1, X) =:= ?BT_CLASS_OBJECT_TAG)
 ).
 -define(IS_METACLASS_OBJECT(X),
-    (is_tuple(X) andalso ?IS_CLASS_OBJECT_SIZE(X) andalso
-        element(1, X) =:= ?BT_METACLASS_OBJECT_TAG)
+    (is_tuple(X) andalso tuple_size(X) =:= 2 andalso element(1, X) =:= ?BT_METACLASS_OBJECT_TAG)
 ).
 
 %% @doc Structured error record for runtime errors.

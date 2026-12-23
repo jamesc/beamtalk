@@ -60,7 +60,7 @@ text): one row per node with `pid`, `registeredName`, `kind`, `class`, `childCou
 says whether it cut; BT-5821). Only the kept rows are built, but the snapshot
 the rows come from still walks every process in scope. `process-tree` is
 the `default` scope (runtime plumbing filtered); `process-tree-system` is the
-`system` scope, everything on the node, so its access class is `execute`, not
+`system` scope, everything on the node, so its access class is `change`, not
 `read` (ADR 0092). A `#beamtalk_error{}` raised by the walk is the answer; any
 other raise (an unexpected crash, such as a helper bug; the walk itself
 gives a partial tree, never a raise, when a supervisor exits mid-walk) is

@@ -41,13 +41,14 @@ plain map shaped the same way) carrying at least `className` (Symbol) and
   - a `'remove-class'` removal — recompiles and reinstalls the whole class
     from `prev_source_ref`, reusing the `newClass:at:` install path (ADR 0113);
   - a `'rename-class'`/`'rename-method'` — restores every rewritten site
-    (ADR 0114).
-
-  - a `'class-def'` (a whole class redefined) — gives the class back the source it
-    had before the first pending redefinition, methods included, and retires the
-    redefinitions. Refused while a method edited since then would be lost by it.
-
-Undoing a `'new-class'` removes the class, however often it was redefined since.
+    (ADR 0114);
+  - a `'class-def'` of a class that has a file — puts the old header and fields
+    back, keeps the methods, and retires the class's pending `'class-def'`
+    entries (BT-6973);
+  - a `'class-def'` of a class that a whole new text replaced — gives the class
+    back the source and the file it had before the first pending replacement, methods
+    included, and retires what was defined since. Refused while a method edited since
+    then would be lost by it.
 
 Returns the class object, or `nil` when a `'new-class'` entry is reverted.
 
@@ -306,7 +307,9 @@ do_revert(ClassNameBin, SelectorAtom, TargetSide) ->
             %% prior source — a class-level target, not a single-method patch.
             reinstall_reverted_class(ClassNameBin, PrevBody, Entry);
         restore_class ->
-            revert_class_definition(ClassNameBin);
+            restore_replaced_class(ClassNameBin);
+        {redefine_class, _PrevDefinition, _Entry} ->
+            revert_class_def(ClassNameBin, SelectorAtom, TargetSide);
         {revert_rename, Entry} ->
             %% A `'rename-class'`/`'rename-method'` revert (ADR 0114): a
             %% multi-site target, not a single prior body — undo
@@ -394,8 +397,9 @@ revert_removal(ClassNameBin, SelectorAtom, Entry) ->
     end.
 
 -doc """
-Undo every pending redefinition of a class: load the source it had before the
-first of them, and retire them. Live objects are treated as for any other new
+Undo every pending replacement of a class by a whole new text: load the source it
+had before the first of them, and retire them. A change of its header and fields that
+was pending before that is part of the source and stays pending. Live objects are treated as for any other new
 definition of their class.
 
 A method edited after the redefinition has its own ChangeLog entry. When going
@@ -405,8 +409,8 @@ that says what the earlier source says, does not stand in the way: its entries a
 retired with the redefinitions. A class created, removed or renamed since is
 refused as well, and so is one that a rename elsewhere rewrote.
 """.
--spec revert_class_definition(binary()) -> term().
-revert_class_definition(ClassNameBin) ->
+-spec restore_replaced_class(binary()) -> term().
+restore_replaced_class(ClassNameBin) ->
     %% The entries are chosen and retired inside the edit: one queued behind it is
     %% live when it ends, so its entry must stay pending.
     Undone = beamtalk_repl_loader_support:edit_module_classes(
@@ -446,7 +450,7 @@ revert_class_definition(ClassNameBin) ->
     | {error, #beamtalk_error{}}.
 earlier_definition(ClassNameBin) ->
     maybe
-        {ok, First} ?= first_redefinition(ClassNameBin),
+        {ok, First} ?= first_replacement(ClassNameBin),
         {ok, Earlier, {_Module, File} = Home} ?= undo_source(First),
         Live = live_source(ClassNameBin),
         Touched = touched_by_going_back(First, File),
@@ -473,16 +477,17 @@ undo_source(Entry) ->
         {error, _} -> {error, no_prior_body_error()}
     end.
 
-%% The first pending redefinition of a class. A flush may have written it since
-%% the caller found it.
--spec first_redefinition(binary()) ->
+%% The first pending replacement of a class: a change of its header and fields has a
+%% file. It may have been undone since the caller found it.
+-spec first_replacement(binary()) ->
     {ok, beamtalk_workspace_changelog:entry()} | {error, #beamtalk_error{}}.
-first_redefinition(ClassNameBin) ->
+first_replacement(ClassNameBin) ->
     Pending = [
         {beamtalk_workspace_changelog:entry_seq(E), E}
      || E <- beamtalk_workspace_changelog:active_entries(),
         beamtalk_workspace_changelog:entry_class(E) =:= ClassNameBin,
-        beamtalk_workspace_changelog:entry_kind(E) =:= 'class-def'
+        is_definition(E),
+        beamtalk_workspace_changelog:entry_source_file(E) =:= undefined
     ],
     case lists:keysort(1, Pending) of
         [{_Seq, First} | _] ->
@@ -786,6 +791,68 @@ check_no_external_drift(SourceFile, PrevBody, ClassNameBin) ->
                 )}
     end.
 
+-doc """
+Undo the change of a class's header and fields (BT-6973). A flushable entry records
+the definition the file has, as a method patch does, so this undoes every pending
+`'class-def'` entry of the class and retires them all: nothing is left to flush, and
+an earlier `'new-class'` entry can be undone next. An entry that a flush does not
+write records the definition it replaced, so only that one is undone.
+""".
+-spec revert_class_def(binary(), atom(), instance | class | undefined) -> term().
+revert_class_def(ClassNameBin, SelectorAtom, TargetSide) ->
+    Target = fun() -> class_def_target(ClassNameBin, SelectorAtom, TargetSide) end,
+    Retire = fun(Seqs) ->
+        retire_entries(
+            ClassNameBin,
+            Seqs,
+            <<
+                " has its old definition back, but the ChangeLog entry could not be "
+                "retired (ChangeLog unreachable); it may still show as pending"
+            >>
+        )
+    end,
+    case beamtalk_repl_loader_redefine:revert(ClassNameBin, Target, Retire) of
+        {ok, _Seqs, ok} -> class_object_for(ClassNameBin);
+        {ok, _Seqs, {error, Error}} -> beamtalk_error:raise(Error);
+        {error, Reason} -> beamtalk_error:raise(ensure_revert_error(Reason, ClassNameBin, undefined))
+    end.
+
+%% What to undo, looked up again inside the edit.
+-spec class_def_target(binary(), atom(), instance | class | undefined) ->
+    {ok, beamtalk_repl_loader_redefine:target()} | {error, term()}.
+class_def_target(ClassNameBin, SelectorAtom, TargetSide) ->
+    maybe
+        {redefine_class, Previous, Entry} ?=
+            beamtalk_workspace_changelog:find_revert_target(ClassNameBin, SelectorAtom, TargetSide),
+        {ok, Definition} ?= beamtalk_workspace_changelog:read_source_body(Entry),
+        Undone =
+            case beamtalk_workspace_changelog:entry_flushable(Entry) of
+                true ->
+                    [
+                        E
+                     || E <- beamtalk_workspace_changelog:active_entries(),
+                        beamtalk_workspace_changelog:entry_class(E) =:= ClassNameBin,
+                        is_definition(E)
+                    ];
+                false ->
+                    [Entry]
+            end,
+        {ok, #{
+            definition => Definition,
+            previous => Previous,
+            seqs => [beamtalk_workspace_changelog:entry_seq(E) || E <- Undone]
+        }}
+    else
+        _ ->
+            {error,
+                revert_state_error(<<
+                    "revert: the definition of ",
+                    ClassNameBin/binary,
+                    " was saved, undone or changed in the meantime, or its recorded text "
+                    "could not be read. Look at the pending changes and try again"
+                >>)}
+    end.
+
 -spec retire_reverted_remove_class_entry(binary(), beamtalk_workspace_changelog:entry()) ->
     term().
 retire_reverted_remove_class_entry(ClassNameBin, Entry) ->
@@ -919,10 +986,11 @@ ensure_revert_error(Reason, ClassNameBin, SelectorAtom) ->
 
 -spec install_revert_patch(binary(), atom(), binary(), instance | class) -> term().
 install_revert_patch(ClassNameBin, SelectorAtom, PrevBody, Side) ->
-    %% Reverts are durable, human-authored patches that re-install the prior
+    %% Reverts are durable patches of whoever reverts that re-install the prior
     %% source on the original side. The install chokepoint emits the new
     %% ChangeEntry; the original entry is left in place for audit (ADR 0082,
     %% "Undo": revert is itself a patch, not a log mutation).
+    {_Author, Kind} = beamtalk_refactor_support:current_author_context(),
     case
         beamtalk_repl_eval:compile_method(
             ClassNameBin,
@@ -930,7 +998,7 @@ install_revert_patch(ClassNameBin, SelectorAtom, PrevBody, Side) ->
             bare_method(ClassNameBin, SelectorAtom, PrevBody),
             durable,
             <<"repl/revert">>,
-            human,
+            Kind,
             Side
         )
     of

@@ -35,6 +35,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               # git panel results, so a test can exercise the post-save refresh
               # gate and the async git load without a real workspace node.
               autoflush: false,
+              project: nil,
               # BT-5204: the opts of the most recent `flush/1`, so a test can
               # assert the scope and confirmation the caller sent.
               last_flush_opts: nil,
@@ -579,9 +580,15 @@ defmodule BtAttachWeb.StubWorkspaceClient do
        },
        node: "stub@localhost",
        workspace_id: "stub",
-       settings: %{autoflush: autoflush()}
+       settings: %{autoflush: autoflush()},
+       project: project()
      }}
   end
+
+  def project, do: get(:project)
+
+  @doc "Test helper: set the workspace's project, or `nil` for none."
+  def set_project(project), do: put(:project, project)
 
   @doc "Test helper: set the simulated `autoflush` flag."
   def set_autoflush(flag) when is_boolean(flag), do: put(:autoflush, flag)

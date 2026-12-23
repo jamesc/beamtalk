@@ -67,6 +67,7 @@ caller. A job started while the supervisor is restarting runs unsupervised.
 
 -export([
     in_job/0,
+    wrapper/0,
     in_edit/0,
     mark_edit/0,
     unmark_edit/0,
@@ -83,15 +84,18 @@ caller. A job started while the supervisor is restarting runs unsupervised.
     track_caller/1,
     untrack_caller/1,
     start_wrapper/1,
+    start_recovery/2,
+    answer_lost/3,
     no_room/0,
     await/3
 ]).
--export([start_link/1, wrapper_main/1, job_main/1]).
+-export([start_link/1, wrapper_main/1, recovery_main/2, job_main/1]).
 
 -export_type([job/0]).
 
 -define(IN_JOB_KEY, '$beamtalk_install_job').
 -define(CALLER_KEY, '$beamtalk_install_job_caller').
+-define(WRAPPER_KEY, '$beamtalk_install_job_wrapper').
 %% Set in a process that runs an edit's body itself, outside a job: a class
 %% process the edit executor has granted its slot, or the wrapper finishing a
 %% dead job's install.
@@ -126,6 +130,11 @@ caller. A job started while the supervisor is restarting runs unsupervised.
 -spec in_job() -> boolean().
 in_job() ->
     erlang:get(?IN_JOB_KEY) =:= true.
+
+-doc "The process that watches the calling install job and recovers what it leaves.".
+-spec wrapper() -> pid().
+wrapper() ->
+    erlang:get(?WRAPPER_KEY).
 
 -doc """
 Whether the calling process already runs inside an edit of the single writer
@@ -269,12 +278,36 @@ forward(Ref, {result, Result, Warnings}, _Outcomes) ->
 forward(Ref, {died, Reason}, Outcomes) ->
     {Ref, {died, Reason, Outcomes}, []}.
 
+-doc false.
+%% The wrapper's last part, without the wrapper (`start_recovery/2`).
+-spec recovery_main(job() | undefined, term()) -> ok.
+recovery_main(undefined, _Reason) ->
+    _ = recover_all(erlang:group_leader()),
+    ok;
+recovery_main(#{group_leader := GroupLeader} = Job, Reason) ->
+    answer_lost(Job, Reason, recover_all(GroupLeader)).
+
+-spec recover_all(pid()) -> [term()].
+recover_all(GroupLeader) ->
+    Owners = beamtalk_workspace_install_journal:adopt(),
+    lists:append([recover_job(Owner, #{group_leader => GroupLeader}) || Owner <- Owners]).
+
+-doc """
+Tell the caller of `Job` that its wrapper was killed (`Reason`), and what the recovery of
+the job came to.
+""".
+-spec answer_lost(job(), term(), [term()]) -> ok.
+answer_lost(#{caller := Caller, ref := Ref}, Reason, Outcomes) ->
+    untrack_caller(Caller),
+    Caller ! forward(Ref, {died, {wrapper, Reason}}, Outcomes),
+    ok.
+
 %% Run the journal's rule for what `JobPid` left, as the caller of the job did:
 %% same group leader, so its output goes where the caller's would. The author of
 %% a ChangeLog entry the rule writes is not restored here: the journal's `emit`
 %% funs close over it. The job may also have finished by raising half-way
 %% through an install; the rule finishes that the same way.
--spec recover_job(pid(), job()) -> [term()].
+-spec recover_job(pid(), #{group_leader := pid(), _ => _}) -> [term()].
 recover_job(JobPid, #{group_leader := GroupLeader}) ->
     case beamtalk_workspace_install_journal:has_entries(JobPid) of
         false ->
@@ -305,6 +338,7 @@ job_main(
     ok = limit_heap(HeapMb),
     erlang:group_leader(GroupLeader, self()),
     erlang:put(?IN_JOB_KEY, true),
+    erlang:put(?WRAPPER_KEY, Wrapper),
     %% The job collects the ChangeLog warnings it queues for the caller (its own
     %% marker, not a copy of the caller's); `await/3` hands them to the caller
     %% only if the caller is collecting.
@@ -459,6 +493,16 @@ start_wrapper(Job) ->
     proc_lib:spawn_opt(?MODULE, wrapper_main, [Job], [monitor]).
 
 -doc """
+Finish `Job` once its wrapper was killed (`Reason`) and nothing sees to its journal
+entries any more: an unlinked process, monitored as in `start_wrapper/1`, that recovers
+what dead jobs left in the journal and answers the job's caller. It can be started again
+if it is killed too. `undefined`: for a restarted executor, with no caller to answer.
+""".
+-spec start_recovery(job() | undefined, term()) -> {pid(), reference()}.
+start_recovery(Job, Reason) ->
+    proc_lib:spawn_opt(?MODULE, recovery_main, [Job, Reason], [monitor]).
+
+-doc """
 The answer to an edit that never ran because the node is at its process limit
 (BT-6917): it needs its wrapper, its job and the job's watchdog.
 """.
@@ -596,6 +640,15 @@ job_died_error(#{max_heap_mb := Mb} = Job, killed) when Mb > 0 ->
             <<"`. ">>,
             ?CHECK_SOURCE_HINT
         ])
+    );
+job_died_error(Job, {wrapper, _}) ->
+    %% Only the job's watcher is known to have died; the job itself may have finished.
+    error_with(
+        iolist_to_binary([
+            edit_of(Job),
+            <<" lost the process that reports its result">>
+        ]),
+        <<"It is not known whether the edit succeeded. ", ?CHECK_SOURCE_HINT/binary>>
     );
 job_died_error(Job, Reason) ->
     error_with(

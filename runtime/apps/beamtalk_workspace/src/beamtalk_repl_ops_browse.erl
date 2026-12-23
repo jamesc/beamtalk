@@ -467,17 +467,16 @@ take_protocol(Row) ->
 %% Fetches one method's source, image-accurate. Source comes from the live class
 %% object's stored method source (`{method, Sel}` / `{class_method, Sel}` →
 %% `__source__`) — the patch-aware per-method text. source_status from
-%% xref. `disk_differs` compares the image body against a live re-read of the
-%% on-disk class source (`current_disk_source/2`).
+%% xref. `disk_differs` compares the image's method with the one in the file as it
+%% is now (`disk_text/3`).
 -spec browse_method_source(atom(), boolean(), atom()) -> beamtalk_repl_ops:op_result().
 browse_method_source(ClassName, ClassSide, Selector) ->
     case beamtalk_runtime_api:ensure_class(ClassName) of
         undefined ->
             beamtalk_repl_ops_browse_support:not_found_error(<<"browse-method-source">>, ClassName);
         ClassPid ->
-            {Line, InfoStatus, Provenance} = info_fields(
-                beamtalk_xref:method_info(ClassName, ClassSide, Selector)
-            ),
+            Info = beamtalk_xref:method_info(ClassName, ClassSide, Selector),
+            {Line, InfoStatus, Provenance} = info_fields(Info),
             {SourceStatus, {Source, Doc, Signature, Version}} =
                 case provision_source(ClassName, ClassSide, Selector) of
                     {ok, Provision} ->
@@ -528,7 +527,9 @@ browse_method_source(ClassName, ClassSide, Selector) ->
                 ),
                 <<"source_origin">> => SourceOrigin,
                 <<"package">> => beamtalk_repl_ops_browse_origin:package_of(ModName, SourceOrigin),
-                <<"disk_differs">> => disk_differs(SourceFile, ClassName, Source)
+                <<"disk_differs">> => disk_differs(
+                    Source, Version, disk_text(ClassName, SourceFile, Info), ClassSide, Selector
+                )
             }}
     end.
 
@@ -701,13 +702,14 @@ method_field(MethodObj, Key) ->
 %%% Op 4 — browse-class-definition
 %%% ====================================================================
 
-%% The class-definition pane: class header, state slots, and full comment. State
-%% is field reflection (ADR 0035) — names, types, and default expressions, no
-%% user code. The definition string is the class skeleton (`typed Super
-%% subclass: Name` + `field:`/`state:` slots per ADR 0067), method bodies
-%% excluded (Pharo convention), synthesized from reflection for every loaded
-%% class. File-less (ClassBuilder) and stdlib classes keep the skeleton;
-%% `origin = runtime` (not the definition) is what flags no disk source.
+%% The class-definition pane: class header, state slots, and full comment, no
+%% method bodies (Pharo convention) and no user code run. The definition is the
+%% text of the class's source: all of the header and each field with its default
+%% (BT-6973). The compiled class keeps neither the text of a default nor every
+%% header clause, so a class without a source (ClassBuilder, stdlib) gets a skeleton
+%% built from reflection, and its fields say with `has_default` that they have a
+%% default whose text is not known. `origin = runtime` (not the definition) is what
+%% flags no disk source.
 -spec browse_class_definition(atom()) -> beamtalk_repl_ops:op_result().
 browse_class_definition(ClassName) ->
     case beamtalk_runtime_api:ensure_class(ClassName) of
@@ -743,15 +745,19 @@ browse_class_definition(ClassName) ->
             IsAbstract = beamtalk_repl_ops_browse_support:safe_bool(fun() ->
                 beamtalk_runtime_api:is_abstract(ClassPid)
             end),
-            State = state_slots(ClassPid, Meta),
-            %% `IsSealed`/`IsAbstract` are threaded into the skeleton
-            %% itself (see `class_definition_text/7`), not just the sibling
-            %% `sealed`/`abstract` reflection fields below — closing the round-trip
-            %% gap left by covering only `typed`, `field:`/`state:`, and `::` type
-            %% annotations previously.
-            Definition = class_definition_text(
-                ClassName, Super, State, IsTyped, IsSealed, IsAbstract, Meta
-            ),
+            Slots = state_slots(ClassPid, Meta),
+            {Definition, State} =
+                case source_definition(ClassName, SourceFile, Slots) of
+                    {ok, Text, SourceSlots} ->
+                        {Text, SourceSlots};
+                    none ->
+                        {
+                            class_definition_text(
+                                ClassName, Super, Slots, IsTyped, IsSealed, IsAbstract, Meta
+                            ),
+                            Slots
+                        }
+                end,
             {value, #{
                 <<"class">> => atom_to_binary(ClassName, utf8),
                 <<"superclass">> => beamtalk_repl_ops_browse_support:atom_or_null(Super),
@@ -765,9 +771,8 @@ browse_class_definition(ClassName) ->
                         beamtalk_class_registry:meta_backing_module(Meta)
                     ),
                 %% Reflected class modifiers for the IDE's editor-header
-                %% modifier badges. The synthesized `definition` skeleton
-                %% above also carries these as leading modifier keywords (round-
-                %% trip safety for the `:def` tab's resubmit path), but these fields
+                %% modifier badges. The `definition` above also carries these as
+                %% leading modifier keywords, but these fields
                 %% remain the badge source of truth — same runtime reflection op 1
                 %% (`browse-classes`) uses, not a string parse of `definition`.
                 <<"sealed">> => IsSealed,
@@ -784,13 +789,7 @@ browse_class_definition(ClassName) ->
                 <<"origin">> => beamtalk_repl_ops_browse_origin:origin_of(SourceFile),
                 <<"source_origin">> => SourceOrigin,
                 <<"package">> => beamtalk_repl_ops_browse_origin:package_of(ModName, SourceOrigin),
-                %% The definition pane renders a *synthesized* class skeleton
-                %% (header + state slots), not the verbatim on-disk class source
-                %% — so a substring diff against the disk store would be unsound
-                %% (false positives on formatting/syntax). With no separate
-                %% image-side class-source snapshot to diff, the honest answer is
-                %% `null` ("nothing to compare", ADR 0096). A precise class-level
-                %% diff is future work; the per-method `disk_differs` (op 3) is
+                %% Not computed: `null` (ADR 0096). The per-method `disk_differs` (op 3) is
                 %% the live-patch signal the browser relies on today.
                 <<"disk_differs">> => class_definition_disk_differs(SourceFile)
             }}
@@ -802,6 +801,36 @@ browse_class_definition(ClassName) ->
 -spec class_definition_disk_differs(binary() | null) -> null.
 class_definition_disk_differs(_SourceFile) ->
     null.
+
+%% The definition as the class's source has it, and the slots with the text of their
+%% defaults. The source is the one the live class was made from, else the file as it
+%% is now. `none` without a source, or with one whose fields are not those of the
+%% live class (the file was edited since the class was loaded).
+-spec source_definition(atom(), binary() | null, [map()]) -> {ok, binary(), [map()]} | none.
+source_definition(ClassName, SourceFile, Slots) ->
+    Source =
+        case disk_source(ClassName) of
+            undefined -> current_disk_source(SourceFile, ClassName);
+            Tracked -> Tracked
+        end,
+    case is_binary(Source) andalso beamtalk_compiler:class_definition_source(Source, ClassName) of
+        {ok, Text, Fields} ->
+            Defaults = maps:from_list(Fields),
+            SlotNames = [Name || #{<<"name">> := Name} <- Slots],
+            case lists:sort(SlotNames) =:= lists:sort(maps:keys(Defaults)) of
+                true -> {ok, Text, [with_source_default(Slot, Defaults) || Slot <- Slots]};
+                false -> none
+            end;
+        _ ->
+            none
+    end.
+
+-spec with_source_default(map(), #{binary() => binary() | none}) -> map().
+with_source_default(#{<<"name">> := Name} = Slot, Defaults) ->
+    case maps:get(Name, Defaults) of
+        none -> Slot#{<<"default">> => null, <<"has_default">> => false};
+        Text -> Slot#{<<"default">> => Text, <<"has_default">> => true}
+    end.
 
 %% State slots: field names (ADR 0035 reflection) paired with their default
 %% expression text where the live class object carries one, and their declared
@@ -828,10 +857,13 @@ state_slots(ClassPid, Meta) ->
             _ -> #{}
         end,
     FieldTypes = maps:get(field_types, Meta, #{}),
+    HasDefault = maps:get(field_has_default, Meta, #{}),
     [
         #{
             <<"name">> => atom_to_binary(F, utf8),
             <<"default">> => default_text(maps:get(F, DefaultsMap, undefined)),
+            <<"has_default">> =>
+                maps:get(F, HasDefault, false) orelse is_map_key(F, DefaultsMap),
             <<"type">> => field_type_text(maps:get(F, FieldTypes, undefined))
         }
      || F <- FieldList
@@ -855,8 +887,8 @@ default_text(Value) ->
     %% io_lib, never by sending the value a user `printOn:` / `displayString`.
     beamtalk_error:term_text(Value).
 
-%% Synthesize the class-definition skeleton: header + state slots, method bodies
-%% excluded. Derived purely from the loaded class' reflected superclass + state
+%% Synthesize the class-definition skeleton of a class whose source is not at hand
+%% (`source_definition/3`): header + state slots, method bodies excluded. Derived purely from the loaded class' reflected superclass + state
 %% (ADR 0035), so it is available for *every* loaded class — file-backed user
 %% classes, stdlib classes (whose BEAM carries no `beamtalk_source` attribute, so
 %% `source_file_of` is null), and file-less ClassBuilder classes alike. The
@@ -873,9 +905,7 @@ default_text(Value) ->
 %% header prefix).
 %%
 %% `abstract `/`sealed ` are prepended the same way when `IsAbstract`/
-%% `IsSealed`, closing the round-trip gap `add_class_def_flushability/2`'s doc
-%% used to describe — the cockpit `:def` tab's resubmitted skeleton no longer
-%% silently drops these modifiers on a redefine + flush. The parser
+%% `IsSealed`. The parser
 %% (`parse_class_definition`) accepts `abstract`/`sealed`/`typed`/`internal` in
 %% ANY order (a `while` loop over identifier tokens, each just setting a flag —
 %% see `crates/beamtalk-core/src/source_analysis/parser/declarations.rs`), so a
@@ -912,8 +942,7 @@ class_definition_text(ClassName, Super, State, IsTyped, IsSealed, IsAbstract, Me
 %% (whose skeleton emission this module doesn't (yet) synthesize) — round-
 %% tripping the compiler's own `'shape_version'` meta key (omitted when the
 %% class is at the implicit default, version 1, mirroring
-%% `class_meta.rs`'s `handle_scope`-pattern omission) so a `Workspace flush`
-%% resubmit of the skeleton doesn't silently drop a declared version.
+%% `class_meta.rs`'s `handle_scope`-pattern omission).
 -spec shape_version_line(map()) -> iolist().
 shape_version_line(#{shape_version := N}) when is_integer(N), N > 0 ->
     [<<"\n  shapeVersion: ">>, integer_to_binary(N)];
@@ -1043,38 +1072,73 @@ method_row(#{selector := Selector, side := Side}) ->
         <<"side">> => atom_to_binary(Side, utf8)
     }.
 
-%% disk_differs (browse-method-source, op 3): true when the live per-method
-%% source is absent from the *current* on-disk class source — the signature of
-%% an unflushed live `>>` patch (ADR 0082). null when there is no static source
-%% to compare (file-less class, or a sourceless runtime method whose source is
-%% itself null). Heuristic: the disk store is whole-class source text and
-%% contains method bodies, so a patched body that no longer matches the disk
-%% text reads as `differs`; a whitespace-only reformat could read as a false
-%% positive, which is acceptable for a "you may be viewing unflushed state" cue.
-%% The class-definition pane (op 4) does NOT use this — see
-%% `class_definition_disk_differs/1`.
+%% disk_differs (browse-method-source, op 3): true when the live method is not the one
+%% in its file, the sign of an unflushed live `>>` patch (ADR 0082), or when the file
+%% has no such method. The methods are compared, not their text: the image keeps a
+%% method without the indentation it has in the class body (BT-6972).
 %%
-%% The comparison source is a *live re-read* of the on-disk class
-%% file (`current_disk_source/2`), not the load-time snapshot held in
-%% `beamtalk_workspace_meta`. The snapshot goes stale under out-of-band writes
-%% (an external editor, or another session flushing the file) and is mutated by
-%% in-memory `>>` patches (`load_recompiled_method/7` appends the patched body
-%% to it), both of which let `disk_differs` under-report divergence. Reading the
-%% file each browse keeps the signal pinned to the actual disk state; the
-%% snapshot remains the fallback when no source file is on record or the read
-%% fails. `SourceFile` is threaded in from the caller (already resolved there)
-%% so the divergence diff does not re-derive it with another class-process call.
--spec disk_differs(binary() | null, atom(), binary() | null) -> boolean() | null.
-disk_differs(_SourceFile, _ClassName, null) ->
+%% null when there is nothing to compare: no source for the method, no file and no
+%% snapshot, a method the class only inherits, or a file that defines it twice.
+%% The class-definition pane (op 4) does NOT use this, see
+%% `class_definition_disk_differs/1`.
+-spec disk_differs(
+    binary() | null, binary(), {atom(), binary()} | undefined, boolean(), atom()
+) -> boolean() | null.
+disk_differs(null, _Version, _Disk, _ClassSide, _Selector) ->
     null;
-disk_differs(SourceFile, ClassName, ImageText) when is_binary(ImageText) ->
-    case current_disk_source(SourceFile, ClassName) of
-        undefined ->
-            null;
-        DiskSource when is_binary(DiskSource) ->
-            %% The image text is a fragment of the whole-class disk source; it
-            %% "differs" when the disk source does not contain it verbatim.
-            binary:match(DiskSource, ImageText) =:= nomatch
+disk_differs(_ImageText, ?NO_METHOD_VERSION, _Disk, _ClassSide, _Selector) ->
+    null;
+disk_differs(_ImageText, _Version, undefined, _ClassSide, _Selector) ->
+    null;
+disk_differs(ImageText, _Version, {Owner, DiskText}, ClassSide, Selector) ->
+    Side =
+        case ClassSide of
+            true -> class;
+            false -> instance
+        end,
+    case beamtalk_compiler:is_method_of_source(DiskText, Owner, Selector, Side, ImageText) of
+        {ok, Same} ->
+            not Same;
+        {error, Absent, _Message} when Absent =:= class_not_found; Absent =:= selector_not_found ->
+            true;
+        {error, _Reason, _Message} ->
+            null
+    end.
+
+%% The current text of the file that defines the method, with the class or protocol
+%% it is a method of there. A method that a class gets from a protocol it `uses:` is
+%% in the protocol's file.
+%%
+%% The file is read again each time: the snapshot in `beamtalk_workspace_meta` goes
+%% stale when the file is written outside this workspace, and an in-memory `>>` patch
+%% changes it. For a class the snapshot is the fallback without a file or when the read
+%% fails; a protocol then has nothing to compare.
+-spec disk_text(atom(), binary() | null, beamtalk_xref:method_info() | undefined) ->
+    {atom(), binary()} | undefined.
+disk_text(_ClassName, _SourceFile, #{provenance := protocol, origin := Protocol}) when
+    is_atom(Protocol)
+->
+    protocol_disk_text(Protocol);
+disk_text(ClassName, SourceFile, _Info) ->
+    case beamtalk_runtime_api:is_protocol(ClassName) of
+        true ->
+            protocol_disk_text(ClassName);
+        false ->
+            case current_disk_source(SourceFile, ClassName) of
+                undefined -> undefined;
+                Text -> {ClassName, Text}
+            end
+    end.
+
+-spec protocol_disk_text(atom()) -> {atom(), binary()} | undefined.
+protocol_disk_text(Protocol) ->
+    maybe
+        #{path := Path} ?=
+            beamtalk_repl_loader_support:live_protocol_source(atom_to_binary(Protocol, utf8)),
+        {ok, Text} ?= file:read_file(Path),
+        {Protocol, Text}
+    else
+        _ -> undefined
     end.
 
 %% The class' current on-disk source for the divergence diff. Prefer a

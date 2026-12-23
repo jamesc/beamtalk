@@ -46,7 +46,7 @@ See: ADR 0028 §1 (Module Proxy Pattern)
     direct_call/4,
     dispatch/3,
     ffi_call_raised/8,
-    ffi_call_raised/10,
+    ffi_call_raised/9,
     has_method/1,
     native_call/4,
     native_call/5,
@@ -305,7 +305,7 @@ the proxy path when its frame is cut off.
 A binary argument (BT-4759) makes a `badarg` retry once with the binary as a
 charlist, here, exactly as on the proxy path (the retry result is coerced the
 same way); a map argument (BT-4770) retries with nested Strings deep-unwrapped.
-Compiled call sites call `/8`, or `/10` for a `self delegate` call site. A tagged `String` (what a
+Compiled call sites call `/8`, or `/9` for a `self delegate` call site. A tagged `String` (what a
 Beamtalk `String` is at run time) fails the call site's `is_binary` guard and
 takes `direct_call/4`, which unwraps it.
 """.
@@ -313,18 +313,13 @@ takes `direct_call/4`, which unwraps it.
     error | exit | throw, term(), list(), atom(), atom(), list(), coercion_mode(), term()
 ) -> term().
 ffi_call_raised(Class, Reason, Stack, Module, FunName, Args, Mode, Site) ->
-    ffi_call_raised(Class, Reason, Stack, Module, FunName, Args, Mode, Site, none, none).
+    ffi_call_raised(Class, Reason, Stack, Module, FunName, Args, Mode, Site, none).
 
 -doc """
 `ffi_call_raised/8` for a `self delegate` call site (BT-4765).
 
 `Context` is the `{Class, Selector}` that `native_call/5` would have been given,
-so a wrapped error reads `Class>>selector` exactly as on the proxy path. The
-ninth argument is always `none`: it was the class-variable snapshot slot, which
-ADR 0153 emptied. Every module the ABI gate (`beamtalk_module_abi`) admits passes
-`none` there, and the slot goes at the next `module_abi` change (BT-5770). The
-`/9` form, which only pre-ADR-0153 modules called, is gone: the gate refuses
-those modules before they can run.
+so a wrapped error reads `Class>>selector` exactly as on the proxy path.
 """.
 -spec ffi_call_raised(
     error | exit | throw,
@@ -335,10 +330,9 @@ those modules before they can run.
     list(),
     coercion_mode(),
     term(),
-    none,
     error_context()
 ) -> term().
-ffi_call_raised(Class, Reason, Stack, Module, FunName, Args, Mode, Site, none, Context) when
+ffi_call_raised(Class, Reason, Stack, Module, FunName, Args, Mode, Site, Context) when
     Mode =:= stock; Mode =:= beamtalk
 ->
     classify_ffi_exception(
@@ -587,7 +581,7 @@ classify_ffi_exception(
 -doc """
 `classify_ffi_exception/9` with a separate attribution stack: `AttrStack` is
 what `raised_in_beamtalk_code/2` walks, `Stack` is what a re-raise carries.
-`ffi_call_raised/8` and `/10` pass only the callee's frames, since a direct call has
+`ffi_call_raised/8` and `/9` pass only the callee's frames, since a direct call has
 no proxy frame between the callee and the compiled Beamtalk caller.
 """.
 -spec classify_ffi_exception(
@@ -1165,8 +1159,11 @@ coerce_arg(Arg) when is_binary(Arg) ->
     end;
 coerce_arg(Arg) when ?IS_CLASS_OBJECT(Arg); ?IS_METACLASS_OBJECT(Arg) ->
     %% A class or metaclass object is handed to Erlang as its class process,
-    %% as it was when it was an actor-shaped record.
-    case beamtalk_class_registry:whereis_class(beamtalk_class_object:current_name(Arg)) of
+    %% as it was when it was an actor-shaped record. With no class of that name the call
+    %% raises `class_not_found`, also after a rename (ADR 0167 §2). A class that is there but
+    %% whose process is down goes as the object.
+    {ClassName, _Module} = beamtalk_refactor_support:argument_class(Arg),
+    case beamtalk_class_registry:whereis_class(ClassName) of
         undefined -> Arg;
         ClassPid -> ClassPid
     end;
@@ -1321,11 +1318,13 @@ coerce_ffi_result(_Module, [], _Mode) ->
     [];
 coerce_ffi_result(_Module, Result, _Mode) when is_atom(Result), Result =/= ok, Result =/= error ->
     Result;
-coerce_ffi_result(_Module, Obj, _Mode) when ?IS_CLASS_OBJECT(Obj); ?IS_METACLASS_OBJECT(Obj) ->
-    %% Top level only (the coercion stays shallow, see above). One nested in a returned
-    %% container is this node's class of that name in every send and read all the same; only
-    %% `==` tells the two shapes apart. `beamtalk_result:from_tagged_tuple/1` does the same
-    %% for an `{ok, _}` payload.
+coerce_ffi_result(_Module, {Tag, _, _} = Obj, _Mode) when
+    Tag =:= ?BT_CLASS_OBJECT_TAG; Tag =:= ?BT_METACLASS_OBJECT_TAG
+->
+    %% The class object of a peer on an earlier release (`beamtalk_class_object`). Top level
+    %% only (the coercion stays shallow, see above): one nested in a returned container stays
+    %% a plain tuple. `beamtalk_result:from_tagged_tuple/1` does the same for an `{ok, _}`
+    %% payload.
     beamtalk_class_object:normalise(Obj);
 coerce_ffi_result(_Module, Result, _Mode) when
     is_tuple(Result),

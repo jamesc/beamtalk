@@ -73,6 +73,7 @@ defmodule BtAttachWeb.NextLive do
         list_open: false,
         code_stale: false,
         loading: false,
+        synced: false,
         running: nil,
         run: nil
       )
@@ -107,7 +108,7 @@ defmodule BtAttachWeb.NextLive do
       WorkspaceSession.attach_client(pid)
 
       socket
-      |> assign(attached: true, attach_error: nil, lost: false)
+      |> assign(attached: true, attach_error: nil, lost: false, synced: false)
       |> assign(session_id: session_id, session_pid: pid, watched: nil)
       |> WorkspaceSession.monitor(pid)
       # A run that the lost session started must not report to this one.
@@ -178,13 +179,11 @@ defmodule BtAttachWeb.NextLive do
 
   # `/next` keeps the class it opened on: another class being loaded is no reason
   # to move the reader, nor to bring Back somewhere else.
-  defp read(%{assigns: %{rows: rows, home: home}} = socket, :home, _params) do
+  defp read(%{assigns: %{rows: rows, home: home} = a} = socket, :home, _params) do
     class =
       cond do
         Enum.any?(rows, &(&1["name"] == home)) -> home
-        # While the project loads, its first class is not known yet.
-        socket.assigns.loading -> nil
-        Code.unloaded_project?(rows) -> nil
+        unloaded?(a.loading, a.synced, a.project, rows) -> nil
         true -> Code.first_class(rows)
       end
 
@@ -322,8 +321,8 @@ defmodule BtAttachWeb.NextLive do
     do:
       {:noreply,
        socket
-       |> run(:print, "Workspace sync")
-       |> then(&assign(&1, :loading, &1.assigns.running == :print))}
+       |> run(:load, "Workspace sync")
+       |> then(&assign(&1, :loading, &1.assigns.running == :load))}
 
   def handle_event("print", %{"code" => code}, socket) when is_binary(code),
     do: {:noreply, run(socket, :print, code)}
@@ -396,6 +395,10 @@ defmodule BtAttachWeb.NextLive do
       |> assign(:running, kind)
       |> start_async(:run, fn ->
         case Facade.dispatch(:eval, %{session_pid: pid, code: code}, ctx) do
+          # Every file of the project is loaded, which only a sync can say.
+          {:ok, %{errors: [], unchangedCount: _} = term, output, warnings} when kind == :load ->
+            {:synced, {code, {:ok, Workspace.render_term(term)}, output, warnings}}
+
           {:ok, term, output, warnings} ->
             {code, {:ok, Workspace.render_term(term)}, output, warnings}
 
@@ -412,6 +415,9 @@ defmodule BtAttachWeb.NextLive do
   defp run(socket, _kind, _code), do: socket
 
   @impl true
+  def handle_async(:run, {:ok, {:synced, outcome}}, socket),
+    do: handle_async(:run, {:ok, outcome}, assign(socket, :synced, true))
+
   def handle_async(:run, {:ok, {code, result, output, warnings}}, socket) do
     outcome = %{
       code: code,
@@ -455,7 +461,8 @@ defmodule BtAttachWeb.NextLive do
   def handle_async(name, result, socket) when name in [:test_op, :test_discover],
     do: TestRunner.handle_async(name, result, socket)
 
-  defp loaded(socket), do: socket |> assign(:loading, false) |> Code.load_rows() |> read()
+  defp loaded(socket),
+    do: socket |> assign(:loading, false) |> Code.load_rows() |> read()
 
   # ── Live updates ────────────────────────────────────────────────────────────
 
@@ -703,11 +710,9 @@ defmodule BtAttachWeb.NextLive do
   defp test_summary(results),
     do: "#{results["failed"]} of #{Changes.count(results["total"], "test")} failed."
 
-  defp project(rows) do
-    Enum.find_value(rows, "Beamtalk", fn row ->
-      if row["source_origin"] == "project" and is_binary(row["package"]), do: row["package"]
-    end)
-  end
+  # Once all its files are loaded, a project without a class from a file has none.
+  defp unloaded?(loading, synced, project, rows),
+    do: loading or (not synced and Code.unloaded_project?(project, rows))
 
   defp test_line(results), do: TestRunner.format_test_duration(results["duration"])
 

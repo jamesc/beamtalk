@@ -650,7 +650,7 @@ startSupervisor(ClassArg) ->
         true ->
             ok
     end,
-    {ClassName, Module} = beamtalk_refactor_support:current_name_and_module(ClassArg),
+    {ClassName, Module} = beamtalk_refactor_support:argument_class(ClassArg),
     case beamtalk_supervisor:is_supervisor(ClassName) of
         false ->
             NameBin = atom_to_binary(ClassName, utf8),
@@ -761,7 +761,7 @@ stopSupervisor(ClassArg) ->
         true ->
             ok
     end,
-    {ClassName, _Module} = beamtalk_refactor_support:current_name_and_module(ClassArg),
+    {ClassName, _Module} = beamtalk_refactor_support:argument_class(ClassArg),
     case beamtalk_supervisor:is_supervisor(ClassName) of
         false ->
             raise_stop_supervisor_type_error(
