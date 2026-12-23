@@ -122,6 +122,7 @@ that the Behaviour/Class libraries can rely on.
     remove_class_recorded/2,
     %% Programmatic class removal by name (for workspace/MCP unload)
     classRemoveFromSystemByName/1,
+    remove_class_unrecorded/1,
     %% ADR 0040 Phase 2 — class-based reload
     classSourceFile/1,
     classReload/1,
@@ -277,7 +278,7 @@ classAllSuperclasses(Self) when ?IS_METACLASS_OBJECT(Self) ->
     MetaSupers = held_by_name(Self, fun(ClassName) ->
         walk_superclasses(
             ClassName,
-            fun(CN, _CPid, Acc) ->
+            fun(CN, Acc) ->
                 MetaObj = beamtalk_class_object:new_meta(CN),
                 {cont, [MetaObj | Acc]}
             end,
@@ -290,7 +291,7 @@ classAllSuperclasses(Self) when ?IS_METACLASS_OBJECT(Self) ->
     %% walk_hierarchy/3 returns the initial accumulator in that case.
     InstanceSupers = walk_hierarchy(
         'Class',
-        fun(CN, _CPid, Acc) ->
+        fun(CN, Acc) ->
             ClassObj = beamtalk_class_object:new(CN),
             {cont, [ClassObj | Acc]}
         end,
@@ -302,7 +303,7 @@ classAllSuperclasses(Self) ->
     Supers = held_by_name(Self, fun(ClassName) ->
         walk_superclasses(
             ClassName,
-            fun(CN, _CPid, Acc) ->
+            fun(CN, Acc) ->
                 ClassObj = beamtalk_class_object:new(CN),
                 {cont, [ClassObj | Acc]}
             end,
@@ -343,8 +344,8 @@ to avoid an extra gen_server:call needed to re-fetch the class name from a pid.
 classCanUnderstandFromName(ClassName, Selector) ->
     walk_hierarchy(
         ClassName,
-        fun(_CN, CPid, _Acc) ->
-            case beamtalk_object_class:has_method(CPid, Selector) of
+        fun(CN, _Acc) ->
+            case beamtalk_object_class:has_method(CN, Selector) of
                 true -> {halt, true};
                 false -> {cont, false}
             end
@@ -367,10 +368,10 @@ from a class's own method the fold would otherwise bypass.
 selectorProviderFromName(ClassName, Selector) ->
     walk_hierarchy(
         ClassName,
-        fun(CN, CPid, _Acc) ->
-            case defines_selector_locally(CN, CPid, Selector) of
+        fun(CN, _Acc) ->
+            case defines_selector_locally(CN, Selector) of
                 true ->
-                    Module = beamtalk_object_class:module_name_safe(CPid),
+                    Module = beamtalk_object_class:module_name_safe(CN),
                     case
                         is_stdlib_module_name(Module) orelse
                             is_stdlib_trait_provision(Module, Selector)
@@ -395,8 +396,8 @@ A stdlib forwarder (`TimeoutProxy`, `ErlangModule`) counts, as a user proxy does
 overridesDoesNotUnderstandFromName(ClassName) ->
     walk_hierarchy(
         ClassName,
-        fun(CN, CPid, _Acc) ->
-            case defines_selector_locally(CN, CPid, 'doesNotUnderstand:args:') of
+        fun(CN, _Acc) ->
+            case defines_selector_locally(CN, 'doesNotUnderstand:args:') of
                 true -> {halt, CN =/= 'ProtoObject'};
                 false -> {cont, false}
             end
@@ -410,11 +411,11 @@ overridesDoesNotUnderstandFromName(ClassName) ->
 %% that probe for a module without `has_method_local/1` (a value class compiled
 %% before BT-4260), so it would credit an inherited stdlib method to the
 %% user's subclass.
--spec defines_selector_locally(atom(), pid(), atom()) -> boolean().
-defines_selector_locally(ClassName, ClassPid, Selector) ->
+-spec defines_selector_locally(atom(), atom()) -> boolean().
+defines_selector_locally(ClassName, Selector) ->
     case beamtalk_class_metadata:lookup_instance_methods(ClassName) of
         {ok, Selectors} -> lists:member(Selector, Selectors);
-        not_found -> beamtalk_object_class:has_method_local(ClassPid, Selector)
+        not_found -> beamtalk_object_class:has_method_local(ClassName, Selector)
     end.
 
 %% A provision of a stdlib protocol (`uses: Enumerable`) is flattened into the
@@ -445,8 +446,8 @@ meta (dynamic, older build) counts as `false`.
 overridesCollectionSelectorFromName(ClassName) ->
     walk_hierarchy(
         ClassName,
-        fun(_CN, CPid, _Acc) ->
-            Module = beamtalk_object_class:module_name_safe(CPid),
+        fun(CN, _Acc) ->
+            Module = beamtalk_object_class:module_name_safe(CN),
             case is_stdlib_module_name(Module) of
                 true ->
                     {cont, false};
@@ -479,8 +480,8 @@ speciesConstructionOverriddenFromName(ClassName, Selector) ->
         reached_through_collection(ClassName, Selector) andalso
         walk_hierarchy(
             ClassName,
-            fun(_CN, CPid, _Acc) ->
-                Module = beamtalk_object_class:module_name_safe(CPid),
+            fun(CN, _Acc) ->
+                Module = beamtalk_object_class:module_name_safe(CN),
                 case is_stdlib_module_name(Module) of
                     true ->
                         {cont, false};
@@ -509,7 +510,7 @@ speciesDependentThroughCollectionFromName(ClassName, Selector) ->
         reached_through_collection(ClassName, Selector) andalso
         walk_hierarchy(
             ClassName,
-            fun(CN, _CPid, Acc) -> {cont, Acc orelse CN =:= 'Bag'} end,
+            fun(CN, Acc) -> {cont, Acc orelse CN =:= 'Bag'} end,
             false
         ).
 
@@ -542,10 +543,10 @@ foldsOverDoFromName(ClassName, Selector) ->
     beamtalk_class_registry:inherits_from(ClassName, 'Collection') orelse
         walk_hierarchy(
             ClassName,
-            fun(CN, CPid, _Acc) ->
-                case defines_selector_locally(CN, CPid, Selector) of
+            fun(CN, _Acc) ->
+                case defines_selector_locally(CN, Selector) of
                     true ->
-                        Module = beamtalk_object_class:module_name_safe(CPid),
+                        Module = beamtalk_object_class:module_name_safe(CN),
                         {halt,
                             is_stdlib_trait_provision(Module, Selector) orelse
                                 stdlib_uses_enumerable(Module)};
@@ -575,10 +576,10 @@ stdlib_uses_enumerable(Module) ->
 reached_through_collection(ClassName, Selector) ->
     walk_hierarchy(
         ClassName,
-        fun(CN, CPid, _Acc) ->
-            case defines_selector_locally(CN, CPid, Selector) of
+        fun(CN, _Acc) ->
+            case defines_selector_locally(CN, Selector) of
                 true ->
-                    Module = beamtalk_object_class:module_name_safe(CPid),
+                    Module = beamtalk_object_class:module_name_safe(CN),
                     {halt, not is_stdlib_trait_provision(Module, Selector)};
                 false ->
                     {cont, false}
@@ -607,7 +608,7 @@ classAllFieldNames(Self) ->
 -spec all_named_field_names(atom()) -> [atom()].
 all_named_field_names(ClassName) ->
     Own = named_fields(ClassName),
-    walk_superclasses(ClassName, fun collect_fields/3, []) ++ Own.
+    walk_superclasses(ClassName, fun collect_fields/2, []) ++ Own.
 
 -doc """
 Same as `classAllFieldNames/1`, taking a class name directly instead of an
@@ -619,12 +620,12 @@ needs the flattened field set for a class it never has a
 """.
 -spec classAllFieldNamesByName(atom()) -> [atom()].
 classAllFieldNamesByName(ClassName) ->
-    walk_hierarchy(ClassName, fun collect_fields/3, []).
+    walk_hierarchy(ClassName, fun collect_fields/2, []).
 
 %% One level of a field-name walk: the level's own fields go before the more-derived ones.
--spec collect_fields(atom(), pid(), [atom()]) -> {cont, [atom()]}.
-collect_fields(_CN, CPid, Acc) ->
-    {cont, row_fact(fields, CPid) ++ Acc}.
+-spec collect_fields(atom(), [atom()]) -> {cont, [atom()]}.
+collect_fields(ClassName, Acc) ->
+    {cont, row_fact(fields, ClassName) ++ Acc}.
 
 -doc """
 Return the flattened field name → declared type map, including
@@ -646,7 +647,7 @@ contribute no entries at their level (same `not_available` degrade as
 """.
 -spec classAllFieldTypesByName(atom()) -> #{atom() => beamtalk_meta_type:repr()}.
 classAllFieldTypesByName(ClassName) ->
-    flattened_meta_map(ClassName, field_types, fun(_Pid) -> #{} end).
+    flattened_meta_map(ClassName, field_types, fun(_CN) -> #{} end).
 
 -doc """
 Return the flattened field name → has-default boolean map, including
@@ -661,7 +662,7 @@ still absent after the chain) from "declared with a default" (falls back to
 """.
 -spec classAllFieldHasDefaultByName(atom()) -> #{atom() => boolean()}.
 classAllFieldHasDefaultByName(ClassName) ->
-    flattened_meta_map(ClassName, field_has_default, fun(_Pid) -> #{} end).
+    flattened_meta_map(ClassName, field_has_default, fun(_CN) -> #{} end).
 
 -doc """
 Return the field name -> kind (`'eager'` | `'late'`) map declared in this
@@ -1357,12 +1358,17 @@ A rename racing the read is followed: the read answers for the class under its n
 classDocForMethod(Self, Selector) ->
     %% By name (BT-6479): a class that is gone has no method to document.
     Method = held_by_name(Self, fun(ClassName) ->
-        ClassPid = beamtalk_class_registry:ensure_class(ClassName),
-        is_pid(ClassPid) andalso beamtalk_method_resolver:resolve(ClassPid, Selector)
+        case beamtalk_class_registry:ensure_class(ClassName) of
+            undefined ->
+                nil;
+            _Registered ->
+                case beamtalk_method_resolver:resolve_named(ClassName, Selector) of
+                    {ok, Found} -> Found;
+                    class_not_found -> nil
+                end
+        end
     end),
     case Method of
-        false ->
-            nil;
         nil ->
             nil;
         MethodObj when is_map(MethodObj) ->
@@ -1437,7 +1443,20 @@ classRemoveFromSystemByName(ClassName) ->
     ),
     nil.
 
--spec remove_class_by_name_recorded(atom(), beamtalk_refactor_support:author()) ->
+-doc """
+`classRemoveFromSystemByName/1` for a class whose source is gone already, which a sync
+found: nobody removed it in the workspace, so it gets no ChangeLog entry (BT-6970). An
+entry would have the next flush delete the file, should it be back by then.
+""".
+-spec remove_class_unrecorded(atom()) -> 'nil'.
+remove_class_unrecorded(ClassName) ->
+    _ = remove_class_by_name_recorded(ClassName, unrecorded),
+    nil.
+
+%% Who removes a class, for its ChangeLog entry, or `unrecorded` for no entry.
+-type remover() :: beamtalk_refactor_support:author() | unrecorded.
+
+-spec remove_class_by_name_recorded(atom(), remover()) ->
     non_neg_integer() | undefined.
 remove_class_by_name_recorded(ClassName, Author) ->
     ok = beamtalk_refactor_support:refuse_in_own_constructor(ClassName, removeFromSystem),
@@ -1452,12 +1471,12 @@ remove_class_by_name_recorded(ClassName, Author) ->
         remove_from_system_locked(ClassName, Author)
     end).
 
--spec remove_from_system_locked(atom(), beamtalk_refactor_support:author()) ->
+-spec remove_from_system_locked(atom(), remover()) ->
     non_neg_integer() | undefined.
 remove_from_system_locked(ClassName, Author) ->
     remove_recovered(ClassName, beamtalk_class_registry:recover_class(ClassName), Author).
 
--spec remove_recovered(atom(), {ok, pid()} | {error, term()}, beamtalk_refactor_support:author()) ->
+-spec remove_recovered(atom(), {ok, pid()} | {error, term()}, remover()) ->
     non_neg_integer() | undefined.
 remove_recovered(ClassName, Recovered, Author) ->
     case Recovered of
@@ -1471,7 +1490,7 @@ remove_recovered(ClassName, Recovered, Author) ->
             ok = beamtalk_refactor_support:require_class_responsive(
                 ClassPid, ClassName, removeFromSystem
             ),
-            Module = beamtalk_object_class:module_name_safe(ClassPid),
+            Module = beamtalk_object_class:module_name_safe(ClassName),
             remove_class(ClassName, Module, {live, ClassPid}, Author)
     end.
 
@@ -1506,7 +1525,7 @@ teardown announced `ClassRemoved`, so it is announced once per removed class. Th
 does not unload the BEAM module, so a class built from a module (not a module-less
 `ClassBuilder` class, the one the racing teardown serves) can leave it loaded then.
 """.
--spec remove_class(atom(), atom(), {live, pid()} | down, beamtalk_refactor_support:author()) ->
+-spec remove_class(atom(), atom(), {live, pid()} | down, remover()) ->
     non_neg_integer() | undefined.
 remove_class(ClassName, RunsIn, Target, Author) ->
     Module = beamtalk_protocol_registry:defining_module(ClassName, RunsIn),
@@ -1580,9 +1599,7 @@ remove_class(ClassName, RunsIn, Target, Author) ->
                         %% compiler cache, workspace class_sources), then notify the
                         %% workspace and REPL.
                         ok = announce_removal(Target, ClassName, Module),
-                        beamtalk_refactor_support:log_class_removal(
-                            ClassNameBin, RemovalSnapshot, Author
-                        )
+                        record_removal(ClassNameBin, RemovalSnapshot, Author)
                 end
         end
     of
@@ -1602,12 +1619,18 @@ remove_class(ClassName, RunsIn, Target, Author) ->
 %% still holds (BT-6497). The mark refuses every restart, this one's too: a revived class that
 %% died since has its dead rows removed as a down class's are. Every other answer is the
 %% first pass's.
--spec rerun_removal(atom(), beamtalk_refactor_support:author()) -> non_neg_integer() | undefined.
+-spec rerun_removal(atom(), remover()) -> non_neg_integer() | undefined.
 rerun_removal(ClassName, Author) ->
     case beamtalk_class_registry:recover_class(ClassName) of
         {error, {class_being_removed, _}} -> remove_down_class(ClassName, Author);
         Recovered -> remove_recovered(ClassName, Recovered, Author)
     end.
+
+-spec record_removal(binary(), map(), remover()) -> non_neg_integer() | undefined.
+record_removal(_ClassNameBin, _Snapshot, unrecorded) ->
+    undefined;
+record_removal(ClassNameBin, Snapshot, Author) ->
+    beamtalk_refactor_support:log_class_removal(ClassNameBin, Snapshot, Author).
 
 %% Stop the class gen_server (`beamtalk_class_registrar` removes what it held) or, for a
 %% down class, remove its dead registration without announcing it. `{alive, Pid}` says the
@@ -1696,7 +1719,7 @@ require_removable(ClassName, Module) ->
 spent (BT-6480). The class is removed, not refused with the restart-limit error (BT-6254),
 which stays for operations that need it running.
 """.
--spec remove_down_class(atom(), beamtalk_refactor_support:author()) ->
+-spec remove_down_class(atom(), remover()) ->
     non_neg_integer() | undefined.
 remove_down_class(ClassName, Author) ->
     Module = beamtalk_object_class_read:named_module(ClassName),
@@ -1741,7 +1764,7 @@ classReload(Self) ->
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, reload),
     ok = beamtalk_refactor_support:require_class_capability(reload, ClassName, <<"reload">>),
     ModuleName = beamtalk_protocol_registry:defining_module(
-        ClassName, beamtalk_object_class:module_name_safe(ClassPid)
+        ClassName, beamtalk_object_class:module_name_safe(ClassName)
     ),
     SourceFile = beamtalk_reflection:source_file_from_module(ModuleName),
     case SourceFile of
@@ -1819,7 +1842,7 @@ classReload(Self) ->
 Return the class's declared shape version — the compiled `shapeVersion: N`
 header clause or the `ClassBuilder shapeVersion:` builder keyword, default
 `1` (ADR 0123 §1). Reads the `shape_version` flag of the row the class publishes
-(`beamtalk_object_class:shape_version/1`), not `__beamtalk_meta/0`
+(`beamtalk_class_metadata:lookup_flag/2`), not `__beamtalk_meta/0`
 directly — same as `classDoc`/`classIsSealed`-shaped reflection above: the
 registrar publishes it from meta-then-ClassInfo (see `beamtalk_class_facts:new/2`), so this
 answers correctly for a compiled class *and* a `ClassBuilder`-registered dynamic one
@@ -1832,8 +1855,13 @@ read is followed: the read answers for the class under its new name (`held_read/
 classShapeVersion(Self) ->
     held_read(Self, fun(ClassName) ->
         case beamtalk_class_registry:ensure_class(ClassName) of
-            undefined -> gone;
-            ClassPid -> {ok, beamtalk_object_class:shape_version(ClassPid)}
+            undefined ->
+                gone;
+            _Registered ->
+                case beamtalk_class_metadata:lookup_flag(ClassName, shape_version) of
+                    {ok, _Version} = Found -> Found;
+                    not_found -> gone
+                end
         end
     end).
 
@@ -1999,8 +2027,8 @@ metaclassAllMethods(Self) ->
     ClassMethods = metaclassClassMethods(Self),
     BehaviourMethodsOrdset = walk_hierarchy(
         'Class',
-        fun(_CN, CPid, A) ->
-            {cont, ordsets:union(A, ordsets:from_list(row_fact(instance_selectors, CPid)))}
+        fun(CN, A) ->
+            {cont, ordsets:union(A, ordsets:from_list(row_fact(instance_selectors, CN)))}
         end,
         ordsets:new()
     ),
@@ -2025,8 +2053,8 @@ metaclassClassMethods(Self) ->
         Own = ordsets:from_list(named_fact_or_empty(class_selectors, ClassName)),
         Acc = walk_superclasses(
             ClassName,
-            fun(_CN, CPid, A) ->
-                Selectors = beamtalk_object_class_read:local_class_method_selectors_safe(CPid),
+            fun(CN, A) ->
+                Selectors = beamtalk_object_class_read:local_class_method_selectors_safe(CN),
                 {cont, ordsets:union(A, ordsets:from_list(Selectors))}
             end,
             Own
@@ -2090,17 +2118,17 @@ it on every install, removal and reload, while the compiled module's
 `__beamtalk_meta/0` is frozen at compile time and so omits a method put on a
 live class, or still lists one taken off. `methods`, `allMethods`,
 `includesSelector:` and `canUnderstand:`/`respondsTo:` therefore all read through
-here rather than each choosing between the two sources. A class with no row yet
-falls back to the class process, as the `beamtalk_object_class_read` readers do.
+here rather than each choosing between the two sources. A class with no row raises
+`class_not_found`.
 `__beamtalk_meta/0` stays the source only for what the row does not carry
 (`field_types`, `field_kinds`, the override flags).
 """.
--spec row_fact(instance_selectors | fields, pid()) ->
+-spec row_fact(instance_selectors | fields, atom()) ->
     [atom()] | atom().
-row_fact(instance_selectors, ClassPid) ->
-    beamtalk_object_class_read:instance_methods_safe(ClassPid);
-row_fact(fields, ClassPid) ->
-    beamtalk_object_class_read:instance_variables_safe(ClassPid).
+row_fact(instance_selectors, ClassName) ->
+    beamtalk_object_class_read:instance_methods_safe(ClassName);
+row_fact(fields, ClassName) ->
+    beamtalk_object_class_read:instance_variables_safe(ClassName).
 
 %% The selectors of the class the class object `Self` stands for (BT-6432), read by name
 %% through `held_read/2`: the name is resolved now (`beamtalk_class_object:current_name/1`),
@@ -2282,7 +2310,7 @@ all_named_selectors(Kind, ClassName) ->
             OwnSet = ordsets:from_list(Own),
             Acc = walk_superclasses(
                 ClassName,
-                fun(CN, _CPid, A) ->
+                fun(CN, A) ->
                     {cont, ordsets:union(A, ordsets:from_list(ancestor_selectors(Kind, CN)))}
                 end,
                 OwnSet
@@ -2340,7 +2368,7 @@ meta_for_module(Module) ->
 %% here, where the walk raises the restart-limit error. A class nobody holds
 %% answers `#{}` as well. A killed class on the chain
 %% is restarted by the walk, as every walk does.
--spec flattened_meta_map(atom(), atom(), fun((pid()) -> map())) -> map().
+-spec flattened_meta_map(atom(), atom(), fun((atom()) -> map())) -> map().
 flattened_meta_map(ClassName, Key, Fallback) ->
     case
         beamtalk_class_restart_limit:catch_down(fun() ->
@@ -2352,28 +2380,28 @@ flattened_meta_map(ClassName, Key, Fallback) ->
     end.
 
 %% One level of a flattened per-field map walk (`field_types`, `field_has_default`,
-%% `field_kinds`): the level's own map from its `__beamtalk_meta/0` (`Fallback(ClassPid)` for
+%% `field_kinds`): the level's own map from its `__beamtalk_meta/0` (`Fallback(ClassName)` for
 %% a level with none), under the more-derived levels' entries, which win a conflict. The walk
 %% is `walk_hierarchy/3` (or `walk_superclasses/3`), so each level is the live class that holds
 %% its name and a rename of an ancestor is followed (BT-6533).
 %% `beamtalk_class_metadata:flatten_ancestor_map/2` walks names only, for the build-time
 %% flatteners that read metas from disk: it ends a live walk at a renamed ancestor.
--spec collect_meta_map(atom(), fun((pid()) -> map())) ->
-    fun((atom(), pid(), map()) -> {cont, map()}).
+-spec collect_meta_map(atom(), fun((atom()) -> map())) ->
+    fun((atom(), map()) -> {cont, map()}).
 collect_meta_map(Key, Fallback) ->
-    fun(_CN, ClassPid, Acc) ->
+    fun(ClassName, Acc) ->
         Own =
-            case meta_for_module(beamtalk_object_class:module_name_safe(ClassPid)) of
+            case meta_for_module(beamtalk_object_class:module_name_safe(ClassName)) of
                 {ok, Meta} -> maps:get(Key, Meta, #{});
-                not_available -> Fallback(ClassPid)
+                not_available -> Fallback(ClassName)
             end,
         {cont, maps:merge(Own, Acc)}
     end.
 
 %% ClassBuilder has no `late` slots: a level with no meta reports every field eager.
--spec eager_field_kinds(pid()) -> #{atom() => eager}.
-eager_field_kinds(ClassPid) ->
-    maps:from_list([{F, eager} || F <- row_fact(fields, ClassPid)]).
+-spec eager_field_kinds(atom()) -> #{atom() => eager}.
+eager_field_kinds(ClassName) ->
+    maps:from_list([{F, eager} || F <- row_fact(fields, ClassName)]).
 
 %% Re-resolve attempts for one `walk_hierarchy/3` step (BT-6431).
 -define(WALK_STEP_ATTEMPTS, 3).
@@ -2381,7 +2409,7 @@ eager_field_kinds(ClassPid) ->
 -doc """
 Generic fold over the superclass chain starting from ClassName.
 
-Fun receives (ClassName, ClassPid, Acc) and returns:
+Fun receives (ClassName, Acc) and returns:
   {cont, NewAcc}   — continue walking to superclass
   {halt, Result}   — stop and return Result immediately
 
@@ -2403,8 +2431,8 @@ with the accumulator folded so far, as an unregistered class does. An ancestor t
 renamed during the walk, or was renamed since a subclass recorded its name, is followed
 to its new name (BT-6533), so the walk never ends early at a class that is still there.
 `ClassName` itself is a name: a class renamed away from it is not followed.
-A `Fun` must read only the class pid it is given: an exit from a call to any other process
-is not retried.
+A `Fun` reads the class it is given from its row. The `class_not_found` such a read raises
+when that class went away since it was found is retried; every other exception is the caller's.
 
 The walk itself (depth guard, cycle warning, advance-to-superclass)
 is `beamtalk_hierarchy:walk_or_warn/4`; this function supplies only the
@@ -2415,7 +2443,7 @@ This is also why `{cycle, LastNode}` carries `LastNode` back to
 the caller — it's the only way to recover the partial `Acc` folded up to
 that point, since it rode along inside the node the whole time.
 """.
--spec walk_hierarchy(atom() | none, fun((atom(), pid(), Acc) -> {cont, Acc} | {halt, Result}), Acc) ->
+-spec walk_hierarchy(atom() | none, fun((atom(), Acc) -> {cont, Acc} | {halt, Result}), Acc) ->
     Acc | Result.
 walk_hierarchy(ClassName, Fun, Acc) ->
     walk_chain(ClassName, Fun, Acc, named).
@@ -2423,7 +2451,7 @@ walk_hierarchy(ClassName, Fun, Acc) ->
 %% `walk_hierarchy/3` from the superclass of the class named `ClassName` (read by name;
 %% nothing for a root class or a name with no row). Every level is an ancestor, so a rename
 %% of the first one is followed too (`walk_step/5`).
--spec walk_superclasses(atom(), fun((atom(), pid(), Acc) -> {cont, Acc} | {halt, Result}), Acc) ->
+-spec walk_superclasses(atom(), fun((atom(), Acc) -> {cont, Acc} | {halt, Result}), Acc) ->
     Acc | Result.
 walk_superclasses(ClassName, Fun, Acc) ->
     walk_chain(named_superclass(ClassName), Fun, Acc, ancestor).
@@ -2435,7 +2463,7 @@ walk_superclasses(ClassName, Fun, Acc) ->
 -type walk_start() :: named | ancestor.
 
 -spec walk_chain(
-    atom() | none, fun((atom(), pid(), Acc) -> {cont, Acc} | {halt, Result}), Acc, walk_start()
+    atom() | none, fun((atom(), Acc) -> {cont, Acc} | {halt, Result}), Acc, walk_start()
 ) ->
     Acc | Result.
 walk_chain(none, _Fun, Acc, _Start) ->
@@ -2465,17 +2493,14 @@ walk_chain(ClassName, Fun, Acc, Start) ->
 rename_hops(named) -> 0;
 rename_hops(ancestor) -> ?HELD_READ_ATTEMPTS.
 
-%% BT-6431: one step of `walk_hierarchy/3`. The class can be killed or removed
-%% between the lookup and the read by pid (`noproc`, `killed`, or a deliberate stop).
-%% Re-resolve a bounded number of times (`beamtalk_class_registry:call_resolved/4`), as
-%% `update_class/2` does (BT-6419): the lookup restarts a killed class and answers
-%% `undefined` for a removed one. An exit of a call to any other process passes through. A
-%% class that is down (restart limit spent) is not gone: `ensure_available/1` raises the
+%% One step of `walk_hierarchy/3`. The class can lose its row (a removal, a rename) between the
+%% look-up and a read of it: the step then looks it up again, a bounded number of times. A class
+%% that is down (restart limit spent) is not gone: `ensure_available/1` raises the
 %% restart-limit error (BT-6490), for every caller.
 %%
 %% BT-6533: each level is resolved by name (`walk_class/1`). While a rename of the class is
 %% in flight, the class still holds the old name (its row is in place) but no longer has it
-%% registered; the walk visits the row's live owner under the old name, as a walk before the
+%% registered; the walk reads the row under the old name, as a walk before the
 %% rename would. An ancestor (a superclass named in a subclass's row) is the class wherever it
 %% has moved. A finished rename has re-pointed the subclass's row (BT-6544), but a walk that
 %% read the old name from that row just before can look it up just after the rename dropped
@@ -2484,69 +2509,68 @@ rename_hops(ancestor) -> ?HELD_READ_ATTEMPTS.
 %% the step follows the rename record to the new name
 %% (`beamtalk_class_registry:current_name/1`, `Hops` times at most) and visits the class
 %% there, so the walk answers for the whole chain under the ancestor's old name or its new
-%% one, never a partial chain. A level that is still unavailable after that (no class holds
+%% one, never a partial chain. A class that lost its row after the step had found it is followed
+%% as well, the first one included: the walk had reached it under that name. A level that is
+%% still unavailable after that (no class holds
 %% the name, or a removal took it) ends the walk with the accumulator.
 -spec walk_step(
     atom(),
-    fun((atom(), pid(), Acc) -> {cont, Acc} | {halt, Result}),
+    fun((atom(), Acc) -> {cont, Acc} | {halt, Result}),
     Acc,
     non_neg_integer(),
     non_neg_integer()
 ) ->
     {found, {result, Acc | Result}} | {next, {atom(), Acc, ancestor}}.
 walk_step(ClassName, Fun, Acc, Attempts, Hops) ->
-    Step = fun(ClassPid) ->
-        case Fun(ClassName, ClassPid, Acc) of
-            {halt, Result} ->
-                {found, {result, Result}};
-            {cont, NewAcc} ->
-                %% deadlock-safe metadata lookup, same source
-                %% dispatch reads, instead of a separate gen_server:call.
-                case beamtalk_object_class_read:superclass_safe(ClassPid) of
-                    none -> {found, {result, NewAcc}};
-                    Super -> {next, {Super, NewAcc, ancestor}}
-                end
-        end
-    end,
-    Retryable = fun(Reason, Own) -> Own andalso beamtalk_class_registry:is_gone_reason(Reason) end,
-    Resolve = fun() -> walk_class(ClassName) end,
-    case beamtalk_class_registry:call_resolved(Resolve, Step, Retryable, Attempts) of
-        {ok, Found} ->
-            Found;
-        {exit, _Reason, Exit, Stack} ->
-            erlang:raise(exit, Exit, Stack);
-        _UndefinedOrExhausted when Hops > 0 ->
+    case walk_finds(ClassName) of
+        true ->
+            try
+                walk_visit(ClassName, Fun, Acc)
+            catch
+                error:#{error := #beamtalk_error{kind = class_not_found, class = ClassName}} ->
+                    case Attempts of
+                        0 -> {found, {result, Acc}};
+                        _ -> walk_step(ClassName, Fun, Acc, Attempts - 1, max(Hops, 1))
+                    end
+            end;
+        false when Hops > 0 ->
             case beamtalk_class_registry:current_name(ClassName) of
                 {ok, Renamed} when Renamed =/= ClassName ->
                     walk_step(Renamed, Fun, Acc, Attempts, Hops - 1);
                 _ ->
                     {found, {result, Acc}}
             end;
-        _UndefinedOrExhausted ->
+        false ->
             {found, {result, Acc}}
     end.
 
-%% The class a walk visits under `ClassName` (BT-6533): the class's process when the name
-%% is available (`ensure_available_for_row/1`, which restarts a killed class and raises for
-%% one that is down), else the live owner of the row under the name: a class
-%% being renamed away, which has unregistered the name and still holds it for readers until
-%% it drops the row (`beamtalk_class_registry:current_name/1`). The class answers by pid for
-%% the old name and the new one alike, so the step reads it as before the rename.
--spec walk_class(atom()) -> pid() | undefined.
-walk_class(ClassName) ->
+-spec walk_visit(atom(), fun((atom(), Acc) -> {cont, Acc} | {halt, Result}), Acc) ->
+    {found, {result, Acc | Result}} | {next, {atom(), Acc, ancestor}}.
+walk_visit(ClassName, Fun, Acc) ->
+    case Fun(ClassName, Acc) of
+        {halt, Result} ->
+            {found, {result, Result}};
+        {cont, NewAcc} ->
+            case beamtalk_object_class_read:superclass_safe(ClassName) of
+                none -> {found, {result, NewAcc}};
+                Super -> {next, {Super, NewAcc, ancestor}}
+            end
+    end.
+
+%% Whether a walk finds a class under `ClassName` (BT-6533): the name is available
+%% (`ensure_available_for_row/1`, which restarts a killed class and raises for one that is
+%% down), or a class that is being renamed away has unregistered the name and still holds its
+%% row for readers, until the rename drops it (`beamtalk_class_registry:current_name/1`).
+-spec walk_finds(atom()) -> boolean().
+walk_finds(ClassName) ->
     case beamtalk_class_registry:ensure_available_for_row(ClassName) of
         undefined ->
             case beamtalk_class_metadata:lookup_owner(ClassName) of
-                {ok, Owner} ->
-                    case is_process_alive(Owner) of
-                        true -> Owner;
-                        false -> undefined
-                    end;
-                not_found ->
-                    undefined
+                {ok, Owner} -> is_process_alive(Owner);
+                not_found -> false
             end;
-        Pid ->
-            Pid
+        _Pid ->
+            true
     end.
 
 -doc """

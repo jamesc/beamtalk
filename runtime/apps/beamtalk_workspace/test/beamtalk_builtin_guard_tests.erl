@@ -12,17 +12,27 @@ that removes a protocol of the project leaves the others alone (BT-6993).
 
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
+-include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
 guard_test_() ->
     {setup, fun setup/0, fun teardown/1, fun({Builtin, Tmp}) ->
         [
             {"the list holds classes and protocols", fun() -> builtin_list(Builtin) end},
-            {"none is removed", {timeout, 60, fun() -> refused_by(Builtin, fun remove/1) end}},
-            {"none is renamed", {timeout, 60, fun() -> refused_by(Builtin, fun rename/1) end}},
-            {"none is moved", {timeout, 60, fun() -> refused_by(Builtin, fun move/1) end}},
-            {"no method is compiled", fun() -> refused_by(Builtin, fun compile/1) end},
-            {"no method is checked", fun() -> refused_by(Builtin, fun precheck/1) end},
-            {"no method is removed", fun() -> refused_by(Builtin, fun remove_method/1) end},
+            {"none is removed",
+                {timeout, 60, fun() -> refused_by(Builtin, fun remove_refused/1) end}},
+            {"none is renamed",
+                {timeout, 60, fun() -> refused_by(Builtin, fun rename_refused/1) end}},
+            {"none is moved",
+                {timeout, 60, fun() -> refused_by(Builtin, answers_refusal(fun move/1)) end}},
+            {"no method is compiled", fun() ->
+                refused_by(Builtin, answers_refusal(fun compile/1))
+            end},
+            {"no method is checked", fun() ->
+                refused_by(Builtin, answers_refusal(fun precheck/1))
+            end},
+            {"no method is removed", fun() ->
+                refused_by(Builtin, answers_refusal(fun remove_method/1))
+            end},
             {"a protocol of the project is removed alone", fun remove_own_protocol/0},
             {"a protocol of the project is not renamed or moved", fun() ->
                 rename_own_protocol(Tmp)
@@ -73,27 +83,44 @@ builtin_list(Builtin) ->
     ?assertEqual([], ['Integer', 'Class', 'Printable', 'Comparable'] -- Builtin),
     ?assertEqual([], beamtalk_protocol_registry:all_protocol_names() -- Builtin).
 
-%% Refused, and refused as a part of the standard library.
-refused_by(Builtin, Operation) ->
+%% `Refused` asserts for one name that the operation is refused.
+refused_by(Builtin, Refused) ->
     Kept = [{Name, beamtalk_class_registry:whereis_class(Name)} || Name <- Builtin],
-    ?assertEqual([], [
-        {Name, Answer}
-     || Name <- Builtin, Answer <- [Operation(Name)], not refusal(Answer)
-    ]),
+    [Refused(Name) || Name <- Builtin],
     ?assertEqual(
         Kept, [{Name, beamtalk_class_registry:whereis_class(Name)} || Name <- Builtin]
     ).
 
-refusal({error, #beamtalk_error{kind = runtime_error, message = Message}}) ->
-    string:find(text(Message), "stdlib") =/= nomatch;
-refusal(_) ->
-    false.
+answers_refusal(Operation) ->
+    fun(Name) -> assert_refusal(Operation(Name), "stdlib") end.
 
-remove(Name) ->
-    raised(fun() -> beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Name) end).
+assert_refusal(Answer, Needle) ->
+    ?assertMatch({error, #beamtalk_error{kind = runtime_error}}, Answer),
+    {error, #beamtalk_error{message = Message}} = Answer,
+    ?assertNotEqual(nomatch, string:find(text(Message), Needle)).
 
-rename(Name) ->
-    raised(fun() -> beamtalk_class_refactor:classRenameTo(object(Name), 'Bt6993Renamed') end).
+remove_refused(Name) ->
+    ?assertBtErrorMessageContains(
+        runtime_error,
+        Name,
+        _,
+        <<"stdlib">>,
+        beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Name)
+    ).
+
+rename_refused(Name) ->
+    rename_refused(Name, <<"stdlib">>).
+
+rename_refused(Name, Needle) ->
+    ?assertBtErrorMessageContains(
+        runtime_error,
+        Name,
+        _,
+        Needle,
+        beamtalk_class_refactor:classRenameTo(
+            beamtalk_class_registry:resolve_class_object(Name), 'Bt6993Renamed'
+        )
+    ).
 
 move(Name) ->
     beamtalk_repl_loader_rewrite:move_class(Name, <<"src/moved.bt">>).
@@ -132,11 +159,11 @@ rename_own_protocol(Tmp) ->
     ok = load(Tmp, "Bt6993Filed"),
     [
         begin
-            {error, #beamtalk_error{kind = runtime_error, message = Message}} = Operation(Name),
-            ?assertNotEqual(nomatch, string:find(text(Message), "is a protocol")),
+            rename_refused(Name, <<"is a protocol">>),
+            assert_refusal(move(Name), "is a protocol"),
             ?assertMatch({ok, [name]}, eval(atom_to_list(Name) ++ " requiredMethods"))
         end
-     || Name <- ['Bt6993Stays', 'Bt6993Filed'], Operation <- [fun rename/1, fun move/1]
+     || Name <- ['Bt6993Stays', 'Bt6993Filed']
     ],
     ?assertEqual({ok, nil}, eval("Bt6993Stays removeFromSystem")),
     ?assertEqual({ok, nil}, eval("Bt6993Filed removeFromSystem")).
@@ -166,16 +193,6 @@ load(Tmp, Name) ->
         Path, beamtalk_repl_state:new(), beamtalk_repl_compiler:build_class_indexes()
     ),
     ok.
-
-object(Name) ->
-    beamtalk_class_registry:resolve_class_object(Name).
-
-raised(Fun) ->
-    try
-        {ok, Fun()}
-    catch
-        error:#{error := Error} -> {error, Error}
-    end.
 
 eval(Text) ->
     case beamtalk_repl_eval:do_eval(Text, beamtalk_repl_state:new()) of

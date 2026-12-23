@@ -46,6 +46,9 @@ module_to_class_name_map() ->
 Remove the class `Module` defines from the system, and forget the module.
 `ModToClass` is `module_to_class_name_map/0`, made once per batch.
 
+This is no edit of the user, so the ChangeLog gets no entry (BT-6970). Edits of the class
+that are not written yet stay pending.
+
 A refusal (BT-4936, e.g. the class is supervised) leaves the class loaded and the
 module registered.
 """.
@@ -56,7 +59,7 @@ remove_class(Module, ModToClass) ->
             {ok, ClassNameBin} ?= maps:find(Module, ModToClass),
             {ok, ClassName} ?= beamtalk_repl_errors:safe_to_existing_atom(ClassNameBin),
             {error, #beamtalk_error{kind = Kind} = Reason} ?=
-                beamtalk_runtime_api:remove_class_from_system(ClassName),
+                beamtalk_runtime_api:remove_class_unrecorded(ClassName),
             %% Already gone: nothing left to keep registered.
             true ?= Kind =/= class_not_found,
             ?LOG_WARNING(

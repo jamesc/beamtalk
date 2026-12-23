@@ -376,8 +376,7 @@ process (BT-3786): `{TestMethods, FlatMethods, Module}`.
   inherited below `TestCase`) to `true`, for setUp/tearDown and
   setUpOnce/tearDownOnce detection.
 - `TestMethods` is the sorted `test*` subset of those selectors.
-- `Module` is the module the class process was compiled with, read with the
-  deadlock-safe `beamtalk_object_class:module_name_safe/1`; for a class that
+- `Module` is the class's module, from its row; for a class that
   is not registered it falls back to `resolve_module/1`'s naming convention.
 
 Used by `beamtalk_test_runner`.
@@ -386,9 +385,9 @@ Used by `beamtalk_test_runner`.
 class_test_plan(ClassName) ->
     FlatMethods = maps:from_keys(test_class_selectors(ClassName), true),
     Module =
-        case beamtalk_class_registry:whereis_class(ClassName) of
-            undefined -> resolve_module(ClassName);
-            ClassPid -> beamtalk_object_class:module_name_safe(ClassPid)
+        case beamtalk_class_metadata:is_published(ClassName) of
+            true -> beamtalk_object_class_read:named_module(ClassName);
+            false -> resolve_module(ClassName)
         end,
     {discover_test_methods(FlatMethods), FlatMethods, Module}.
 
@@ -421,14 +420,14 @@ test_class_selectors(ClassName) ->
     Selectors = beamtalk_behaviour_intrinsics:walk_hierarchy(
         ClassName,
         fun
-            ('TestCase', _ClassPid, Acc) ->
+            ('TestCase', Acc) ->
                 {halt, Acc};
-            (_Name, ClassPid, Acc) ->
+            (Name, Acc) ->
                 {cont,
                     ordsets:union(
                         Acc,
                         ordsets:from_list(
-                            beamtalk_object_class_read:instance_methods_safe(ClassPid)
+                            beamtalk_object_class_read:instance_methods_safe(Name)
                         )
                     )}
         end,
@@ -1409,8 +1408,8 @@ class_setting(ClassName, Setting, MethodName, Default) ->
     case beamtalk_class_registry:whereis_class(ClassName) of
         undefined ->
             Default;
-        ClassPid ->
-            try beamtalk_object_class:class_send(ClassPid, Setting, []) of
+        _Registered ->
+            try beamtalk_object_class:class_send(ClassName, Setting, []) of
                 Raised -> resolve_class_setting(Raised, MethodName, Default, ?MAX_RECEIVE_AFTER_MS)
             catch
                 Class:Reason ->
