@@ -26,6 +26,9 @@
 //   SplitDrag         — drags a cockpit divider to resize stacked panels
 //                       (class/method, bindings/inspector) or a side column's
 //                       width; persists the size to localStorage (BT-2576)
+//   NextPage          — the page of `/next` (ADR 0169): paints and copies the code
+//                       shown in it, and starts each new page at its top
+//   NextFind          — arrow keys in `/next`'s "Go to anything"
 //
 // The Workspace dock and method editor (later Phase 1 issues) build on these.
 
@@ -38,6 +41,8 @@ import { OmniSearch } from "./omni_search"
 import { WindowDrag } from "./window_drag"
 import { SplitDrag } from "./split_drag"
 import { ScrollToSelected } from "./scroll_to_selected"
+import { NextPage } from "./next_page"
+import { NextFind } from "./next_find"
 
 export const Hooks = {
   CmEditor,
@@ -49,4 +54,6 @@ export const Hooks = {
   WindowDrag,
   SplitDrag,
   ScrollToSelected,
+  NextPage,
+  NextFind,
 }
