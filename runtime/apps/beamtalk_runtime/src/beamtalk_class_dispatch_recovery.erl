@@ -9,9 +9,8 @@
 Crash recovery and self-instantiation for class sends, split out of `beamtalk_class_dispatch` (BT-5047).
 
 What runs when a class send finds its class process dead (`noproc`) and
-restarts it to retry (`handle_class_crash_recovery/3`) and the metaclass self-instantiation paths
-(`handle_self_instantiation/3`, `handle_metaclass_self_call/2`). These are
-cold paths; `class_send_with_recovery/3` stays in `beamtalk_class_dispatch`.
+restarts it to retry (`handle_class_crash_recovery/3`) and self-instantiation
+(`handle_self_instantiation/3`). These are cold paths; `class_send_with_recovery/3` stays in `beamtalk_class_dispatch`.
 """.
 
 -include("beamtalk.hrl").
@@ -21,7 +20,6 @@ cold paths; `class_send_with_recovery/3` stays in `beamtalk_class_dispatch`.
     send_by_name/3,
     no_class_error/2,
     raise_not_recovered/3,
-    handle_metaclass_self_call/2,
     handle_self_instantiation/3
 ]).
 
@@ -208,8 +206,7 @@ name, module and abstractness are read from the class's row.
 `actor.bt` declares real `class sealed spawn`/`spawnWith:`
 bodies (`beamtalk_actor_ffi:doSpawn/1`, `doSpawnWith/2`), matching the treatment
 given to `new`/`new:`. This function — and the explicit `spawn`/`spawnWith:`
-clauses of `beamtalk_class_dispatch:class_send_plain/5`, and `handle_metaclass_self_call/2` below
-— deliberately keep routing through `class_self_spawn`/`class_self_new`
+clauses of `beamtalk_class_dispatch:class_send_plain/5` — deliberately keep routing through `class_self_spawn`/`class_self_new`
 directly rather than falling through to generic inherited class-method
 dispatch: doing so would mean a self-send here reaches the lifted body via
 `gen_server:call(self(), ...)`, which deadlocks — the exact regression this
@@ -235,75 +232,6 @@ handle_self_instantiation(Type, Selector, Args) ->
                 spawn ->
                     beamtalk_class_instantiation:class_self_spawn(CN, Mod, IsAbstract, Args)
             end
-    end.
-
--doc """
-Handle `self class <selector>` self-calls from within a class method.
-
-The class gen_server cannot `gen_server:call(self(), ...)` — the metaclass
-dispatch path would deadlock. Short-circuit the spawn/new family to the same
-helpers used by `self new` and `self spawnAs:`, and raise a
-clear, structured error for any other selector so callers see a useful
-diagnostic rather than an opaque `calling_self` timeout.
-""".
--spec handle_metaclass_self_call(beamtalk_class_dispatch:selector(), list()) -> term().
-handle_metaclass_self_call('new', []) ->
-    handle_self_instantiation(new, 'new', []);
-handle_metaclass_self_call('new:', [Map]) ->
-    handle_self_instantiation(new, 'new:', [Map]);
-handle_metaclass_self_call(spawn, []) ->
-    handle_self_instantiation(spawn, spawn, []);
-handle_metaclass_self_call('spawnWith:', [Map]) ->
-    handle_self_instantiation(spawn, 'spawnWith:', [Map]);
-handle_metaclass_self_call('spawnAs:', [Name]) ->
-    handle_metaclass_self_named_spawn('spawnAs:', #{}, Name);
-handle_metaclass_self_call('spawnWith:as:', [InitArgs, Name]) ->
-    handle_metaclass_self_named_spawn('spawnWith:as:', InitArgs, Name);
-handle_metaclass_self_call(Selector, _Args) ->
-    ClassName = self_class_name(),
-    Error0 = beamtalk_error:new(dispatch_error, ClassName, Selector),
-    Error1 = beamtalk_error:with_hint(
-        Error0,
-        beamtalk_error:chars_to_binary(
-            io_lib:format(
-                "'self class ~ts' inside a class method of '~ts' would deadlock "
-                "(gen_server:call to self). Only spawn/new selectors can be "
-                "short-circuited from the class process. Send this message "
-                "from outside the class, or use `self ~ts` directly if the "
-                "method is defined on the instance side.",
-                [Selector, ClassName, Selector]
-            )
-        )
-    ),
-    beamtalk_error:raise(Error1).
-
--doc """
-Perform a named spawn directly from within a class method.
-
-Mirrors `handle_self_instantiation/3` but routes to `class_self_spawn_as` /
-`class_self_spawn_with`, which return a Beamtalk `Result` rather than raising.
-""".
--spec handle_metaclass_self_named_spawn('spawnAs:' | 'spawnWith:as:', term(), term()) -> term().
-handle_metaclass_self_named_spawn(Selector, InitArgs, Name) ->
-    {ClassName, Module, IsAbstract0} = beamtalk_object_class_read:own_class_facts(),
-    case {ClassName, Module, IsAbstract0} of
-        {CN, Mod, IsAbstract} when
-            is_atom(CN),
-            is_atom(Mod),
-            is_boolean(IsAbstract),
-            CN =/= undefined,
-            Mod =/= undefined
-        ->
-            case Selector of
-                'spawnAs:' ->
-                    beamtalk_class_instantiation:class_self_spawn_as(CN, Mod, IsAbstract, Name);
-                'spawnWith:as:' ->
-                    beamtalk_class_instantiation:class_self_spawn_with(
-                        CN, Mod, IsAbstract, InitArgs, Name
-                    )
-            end;
-        _ ->
-            handle_self_instantiation_error(Selector)
     end.
 
 -doc """

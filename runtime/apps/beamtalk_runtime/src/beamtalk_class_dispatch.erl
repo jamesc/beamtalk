@@ -380,9 +380,8 @@ class_send_plain(ClassPid, _ClassName, 'spawnWith:', [Map], Timeout) ->
 %%
 %%     File open: p mode: #read do: [:h | File exists: q]
 %%
-%% Report it the way `handle_metaclass_self_call/2` already reports
-%% the metaclass equivalent. No working path changes: the alternative was an
-%% exit, not a successful call.
+%% Report it as an error that names the class. No working path changes: the
+%% alternative was an exit, not a successful call.
 class_send_plain(ClassPid, ClassName, Selector, Args, Timeout) ->
     %% ADR 0142 §2 (BT-4300), ADR 0153 §5: a class method sent a selector
     %% that is not process-bound runs in the caller, an ADR 0084 runtime fun
@@ -1433,7 +1432,7 @@ class_method_call(ClassPid, Selector, Args, Timeout) ->
     Generation = removal_generation(Name),
     {LivePid, Reply} =
         try
-            {ClassPid, class_process_call(ClassPid, class_method_call, Selector, Args, Timeout)}
+            {ClassPid, class_process_call(ClassPid, Selector, Args, Timeout)}
         catch
             exit:{timeout, {gen_server, call, [ClassPid | _]}} ->
                 raise_class_timeout(ClassPid, Selector, Timeout);
@@ -1482,7 +1481,7 @@ retry_after_class_exit(ClassPid, ClassName, Generation, Selector, Args, Timeout)
             %% answers the process being stopped: check again.
             ok = require_not_removed(ClassName, Generation, Selector),
             try
-                {NewPid, class_process_call(NewPid, class_method_call, Selector, Args, Timeout)}
+                {NewPid, class_process_call(NewPid, Selector, Args, Timeout)}
             catch
                 exit:{timeout, {gen_server, call, [NewPid | _]}} ->
                     raise_class_timeout(NewPid, Selector, Timeout);
@@ -1573,20 +1572,17 @@ raise_class_gone(ClassName, Selector) ->
     ).
 
 -doc """
-The one `gen_server:call` that asks a class process to run a class method:
-`Tag` is `class_method_call` (`Target sel`) or `metaclass_method_call`
-(`Target class sel`), which the class process answers identically
+The one `gen_server:call` that asks a class process to run a class method
 (`beamtalk_object_class:handle_call/3`). ADR 0081: the caller's session context
 travels in the message instead of the class gen_server copying our whole process
 dictionary via `process_info/2`. A timeout leaves as the raw `gen_server:call`
-exit; `class_method_call/4` translates it (BT-4556), the metaclass send does not.
+exit; `class_method_call/4` translates it (BT-4556).
 """.
--spec class_process_call(
-    pid(), class_method_call | metaclass_method_call, selector(), list(), timeout()
-) ->
-    term().
-class_process_call(ClassPid, Tag, Selector, Args, Timeout) ->
-    gen_server:call(ClassPid, {Tag, Selector, Args, local_session_context()}, Timeout).
+-spec class_process_call(pid(), selector(), list(), timeout()) -> term().
+class_process_call(ClassPid, Selector, Args, Timeout) ->
+    gen_server:call(
+        ClassPid, {class_method_call, Selector, Args, local_session_context()}, Timeout
+    ).
 
 -doc """
 BT-5021: the bound of a constructor or a `spawn` send. Either may start an actor, whose
@@ -1673,8 +1669,7 @@ class_method_result(_ClassPid, _Selector, _Args, Reply) ->
 -doc """
 Interpret a class method's reply other than `{error, not_found}` (which each
 send answers its own way: the `Class` chain for a class send, the `Metaclass`
-chain for a metaclass send). Shared by both, so a method raises the same value
-whichever tag asked.
+chain for a metaclass send).
 """.
 -spec class_reply(term()) -> term().
 class_reply({ok, Result}) ->
@@ -1706,101 +1701,79 @@ class_reply(Other) ->
     unwrap_class_call(Other).
 
 -doc """
-Send a message to a metaclass object (ADR 0036).
+Send a message to a metaclass object (ADR 0036): `{'$beamtalk_metaclass', Name}`, the
+metaclass of the class `Name`, resolved by name as `class_object_send/4` resolves a class
+object.
 
-Routes messages on metaclass objects (`{'$beamtalk_metaclass', Name}`) through:
-  1. `{metaclass_method_call, Selector, Args, SessionCtx}` to the class
-     gen_server via `gen_server:call/2` — resolves user-defined class methods
-     (e.g. `withAll:`) via the superclass chain (ADR-0036 Phase 2). `SessionCtx`
-     carries the caller's session context explicitly.
-  2. Fallthrough to `beamtalk_dispatch:lookup/5` starting at 'Metaclass', which
-     walks the Metaclass → Class → Behaviour → Object → ProtoObject chain for
-     built-in messages (`new`, `class`, etc.).
+A selector that a class method of `Name` defines, its own or inherited, is the class send
+`Name Selector`: `x class class withAll: y` makes the same collection as `x class withAll: y`.
+Any other selector is answered by the `Metaclass` chain (`Metaclass`, `Class`, `Behaviour`,
+`Object`, `ProtoObject`) with the metaclass object as the receiver.
 
-The process is the described class's (virtual tag approach, ADR 0013), resolved by name
-as `class_object_send/4` resolves it, and the receiver the methods see is the metaclass
-object of the class that answers.
+Both run in the caller, like a class send (ADR 0142, ADR 0167): `beamtalk_class_dispatch_caller`
+says which class sends have a route of their own. The class process is asked nothing.
+
+`liveName` is answered from the class rows (BT-6291), so a removed class's metaclass answers
+`nil`.
 """.
 -spec metaclass_object_send(class_name(), selector(), list()) -> term().
-%% `self class <msg>` inside a class method can reach `metaclass_send_to/4` with
-%% Pid =:= self() (the class gen_server calling itself). A plain
-%% gen_server:call on the instantiation selectors would deadlock; short-circuit
-%% the spawn/new family via the process-dictionary-backed helpers used by
-%% `self new` / `self spawnAs:`, and raise a clear error for everything else.
-%% BT-6291: `liveName` is answered from the class rows, as for a class
-%% object (`class_object_send/4`), so a removed class's metaclass answers `nil`. It sends
-%% no message, so `self class liveName` inside the class's own process answers too.
 metaclass_object_send(HeldName, 'liveName', []) ->
     beamtalk_class_object:live_name(beamtalk_class_object:new_meta(HeldName));
 metaclass_object_send(HeldName, Selector, Args) ->
     case beamtalk_class_registry:whereis_class(HeldName) of
         ClassPid when is_pid(ClassPid) ->
-            metaclass_send_to(ClassPid, HeldName, Selector, Args);
+            metaclass_send_to(ClassPid, Selector, Args);
         undefined ->
             beamtalk_class_dispatch_recovery:send_by_name(HeldName, Selector, fun(ClassPid) ->
-                metaclass_send_to(ClassPid, HeldName, Selector, Args)
+                metaclass_send_to(ClassPid, Selector, Args)
             end)
     end.
 
--spec metaclass_send_to(pid(), class_name(), selector(), list()) -> term().
-metaclass_send_to(ClassPid, _ClassName, Selector, Args) when ClassPid =:= self() ->
-    beamtalk_class_dispatch_recovery:handle_metaclass_self_call(Selector, Args);
-metaclass_send_to(ClassPid, ClassName, Selector, Args) ->
-    %% Wrap in crash recovery, same as class_send.
-    class_send_with_recovery(ClassPid, Selector, fun(P) ->
-        %% The class can have been renamed when the recovery calls this again.
-        Name =
-            case indexed_name(P) of
-                undefined -> ClassName;
-                Current -> Current
-            end,
-        metaclass_send_dispatch(P, Selector, Args, beamtalk_class_object:new_meta(Name))
-    end).
-
--doc "Dispatch a metaclass method call (the main logic for `metaclass_object_send/3`).".
--spec metaclass_send_dispatch(
-    pid(), atom(), list(), beamtalk_class_object:metaclass_object()
-) -> term().
-metaclass_send_dispatch(Pid, Selector, Args, Self) ->
-    %% ADR-0036 Phase 2: Use metaclass_method_call so that
-    %% `self species withAll: x` and similar dynamic class-side sends find
-    %% user-defined class methods (e.g. `withAll:`) via the proper handler.
-    %% Falls through to the Metaclass chain for built-in messages (`new`, `class`, etc.).
-    %% Carry the caller's session context explicitly (see
-    %% class_send_dispatch/3) so the class gen_server need not copy our dictionary.
-    Outcome =
-        case beamtalk_class_constructor:is_constructor(Selector) of
-            true ->
+-spec metaclass_send_to(pid(), selector(), list()) -> term().
+metaclass_send_to(ClassPid0, Selector, Args) ->
+    %% The class is live, and published, before its row is asked who answers.
+    {ClassPid, ClassName} = beamtalk_class_dispatch_caller:started_live_class(
+        ClassPid0, Selector, class_method_call_timeout(Selector)
+    ),
+    case beamtalk_class_constructor:is_constructor(Selector) of
+        true ->
+            case
                 beamtalk_class_dispatch_caller:construct(
-                    Pid, class_method, Selector, Args, default
-                );
-            false ->
-                class_process_call(Pid, metaclass_method_call, Selector, Args, 60000)
-        end,
-    case Outcome of
-        {error, not_found} ->
-            case beamtalk_dispatch:lookup(Selector, Args, Self, #{}, 'Metaclass') of
-                {reply, Result, _NewState} ->
-                    Result;
-                {error, #beamtalk_error{kind = does_not_understand}} ->
-                    ClassName = beamtalk_class_object:name(Self),
-                    Error = beamtalk_error:new(
-                        does_not_understand,
-                        ClassName,
-                        Selector,
-                        <<"Metaclass does not understand this message">>
-                    ),
-                    beamtalk_error:raise(Error);
-                {error, #beamtalk_error{kind = class_not_found}} ->
-                    %% 'Metaclass' process not registered — graceful fallback.
-                    Error = beamtalk_error:new(does_not_understand, 'Metaclass', Selector),
-                    beamtalk_error:raise(Error);
-                {error, Error} ->
-                    %% A real error from a method in the chain. Wrap idempotently.
-                    beamtalk_exception_handler:reraise(Error)
+                    ClassPid, class_method, Selector, Args, default
+                )
+            of
+                {error, not_found} -> metaclass_chain_send(ClassName, Selector, Args);
+                Reply -> class_reply(Reply)
             end;
-        Reply ->
-            class_reply(Reply)
+        false ->
+            case class_method_owner(ClassPid, ClassName, Selector, default) of
+                {class_chain, _} -> metaclass_chain_send(ClassName, Selector, Args);
+                _ClassMethod -> class_send_to(ClassPid, ClassName, Selector, Args, default)
+            end
+    end.
+
+%% A send that no class method answers: the `Metaclass` chain, or `does_not_understand`.
+-spec metaclass_chain_send(class_name(), selector(), list()) -> term().
+metaclass_chain_send(ClassName, Selector, Args) ->
+    Self = beamtalk_class_object:new_meta(ClassName),
+    case beamtalk_dispatch:lookup(Selector, Args, Self, #{}, 'Metaclass') of
+        {reply, Result, _NewState} ->
+            Result;
+        {error, #beamtalk_error{kind = does_not_understand}} ->
+            Error = beamtalk_error:new(
+                does_not_understand,
+                ClassName,
+                Selector,
+                <<"Metaclass does not understand this message">>
+            ),
+            beamtalk_error:raise(Error);
+        {error, #beamtalk_error{kind = class_not_found}} ->
+            %% 'Metaclass' process not registered — graceful fallback.
+            Error = beamtalk_error:new(does_not_understand, 'Metaclass', Selector),
+            beamtalk_error:raise(Error);
+        {error, Error} ->
+            %% A real error from a method in the chain. Wrap idempotently.
+            beamtalk_exception_handler:reraise(Error)
     end.
 
 -doc """
@@ -1876,13 +1849,9 @@ to avoid gen_server deadlock.
 ADR 0032 Phase 1: Receives local class_methods (not flattened table).
 Walks the superclass chain if the method is not found locally.
 
-A class method is read back by both `class_method_call` (an ordinary
-`Target sel` send) and `metaclass_method_call` (`Target class sel`), which
-both funnel through this same function
-(`beamtalk_object_class:dispatch_class_method/5`). Past the local table, the
-superclass chain is walked by `find_class_side_method/3`.
+Past the local table, the superclass chain is walked by `find_class_side_method/3`.
 
-Scope: this covers *external* sends (`Target sel` / `Target class sel`). A
+Scope: this covers *external* sends (`Target sel`). A
 `self someSelector` send from inside another class method of the same
 class — `class_self_send/3` / `class_self_dispatch_local/4`, above —
 walks the same chain through `find_class_side_method/3`.

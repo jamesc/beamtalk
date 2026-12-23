@@ -451,12 +451,11 @@ restore_replaced_class(ClassNameBin) ->
 earlier_definition(ClassNameBin) ->
     maybe
         {ok, First} ?= first_replacement(ClassNameBin),
+        ok ?= check_not_loaded_since(ClassNameBin),
         {ok, Earlier, {_Module, File} = Home} ?= undo_source(First),
         Live = live_source(ClassNameBin),
         Touched = touched_by_going_back(First, File),
         [] ?= [E || E <- Touched, not is_edit_of_same_class(E)],
-        {definition_saved, []} ?=
-            {definition_saved, [E || E <- Touched, is_definition(E), not is_pending(E)]},
         [] ?= lists:usort(lists:append([lost_edit(E, Live, Earlier) || E <- Touched])),
         {ok, Earlier, Home, [
             beamtalk_workspace_changelog:entry_seq(E)
@@ -465,7 +464,6 @@ earlier_definition(ClassNameBin) ->
     else
         [Label | _] = Lost when is_binary(Label) -> {error, later_edits_error(ClassNameBin, Lost)};
         [_ | _] -> {error, no_longer_same_class_error(ClassNameBin)};
-        {definition_saved, _} -> {error, definition_saved_error(ClassNameBin)};
         {error, _} = Error -> Error
     end.
 
@@ -475,6 +473,26 @@ undo_source(Entry) ->
     case beamtalk_workspace_changelog:read_undo_source(Entry) of
         {ok, _, _} = Found -> Found;
         {error, _} -> {error, no_prior_body_error()}
+    end.
+
+%% A replaced class has no file. When it has one, that was loaded since, and going back
+%% would leave the running class behind its file.
+-spec check_not_loaded_since(binary()) -> ok | {error, #beamtalk_error{}}.
+check_not_loaded_since(ClassNameBin) ->
+    case beamtalk_repl_loader_changelog_entries:class_source_file(ClassNameBin) of
+        nil ->
+            ok;
+        File ->
+            {error,
+                revert_state_error(
+                    iolist_to_binary([
+                        <<"revert: cannot undo the new definition of ">>,
+                        ClassNameBin,
+                        <<": the class was loaded from ">>,
+                        File,
+                        <<" since, so it is as its file says">>
+                    ])
+                )}
     end.
 
 %% The first pending replacement of a class: a change of its header and fields has a
@@ -593,16 +611,6 @@ no_longer_same_class_error(ClassNameBin) ->
                 "something it uses was made or undone. Undo that first, or define the "
                 "class again as it should be"
             >>
-        ])
-    ).
-
--spec definition_saved_error(binary()) -> #beamtalk_error{}.
-definition_saved_error(ClassNameBin) ->
-    revert_state_error(
-        iolist_to_binary([
-            <<"revert: cannot undo the new definition of ">>,
-            ClassNameBin,
-            <<": a later one is saved already. Undo that with Git">>
         ])
     ).
 
@@ -812,9 +820,12 @@ revert_class_def(ClassNameBin, SelectorAtom, TargetSide) ->
         )
     end,
     case beamtalk_repl_loader_redefine:revert(ClassNameBin, Target, Retire) of
-        {ok, _Seqs, ok} -> class_object_for(ClassNameBin);
-        {ok, _Seqs, {error, Error}} -> beamtalk_error:raise(Error);
-        {error, Reason} -> beamtalk_error:raise(ensure_revert_error(Reason, ClassNameBin, undefined))
+        {ok, _Seqs, ok} ->
+            class_object_for(ClassNameBin);
+        {ok, _Seqs, {error, Error}} ->
+            beamtalk_error:raise(Error);
+        {error, Reason} ->
+            beamtalk_error:raise(ensure_revert_error(Reason, ClassNameBin, undefined))
     end.
 
 %% What to undo, looked up again inside the edit.
