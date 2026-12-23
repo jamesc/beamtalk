@@ -11,9 +11,6 @@
     session_id :: binary() | undefined,
     session_pid :: pid() | undefined,
     session_mon :: reference() | undefined,
-    %% Whether this connection took over a session that another one may still use
-    %% (`resume`). Its `close` stops that session, unlike that of a joined one.
-    resumed = false :: boolean(),
     authenticated = false :: boolean(),
     peer :: term(),
     %% Pending eval request for streaming output correlation.

@@ -41,6 +41,8 @@ join_test_() ->
         fun close_against_a_busy_joined_shell_does_not_stop_it/1,
         fun close_op_on_the_websocket_closes_the_socket_of_a_joined_session/1,
         fun close_op_on_the_websocket_closes_the_socket_of_a_plain_session/1,
+        fun read_only_close_leaves_a_session_that_another_client_resumed/1,
+        fun read_only_close_ends_a_session_nobody_else_uses/1,
         fun untargeted_interrupt_stops_a_synchronous_eval_on_a_joined_session/1,
         fun close_on_joined_session_only_disconnects_caller/1,
         fun close_on_unjoined_session_stops_it/1,
@@ -488,8 +490,11 @@ ws_state_for(S, Id) ->
     }.
 
 ws_close_frames(S, Id) ->
+    ws_close_frames_in(ws_state_for(S, Id)).
+
+ws_close_frames_in(State) ->
     Json = iolist_to_binary(json:encode(#{<<"op">> => <<"close">>, <<"id">> => <<"c-9">>})),
-    {Frames, _State} = beamtalk_ws_handler:websocket_handle({text, Json}, ws_state_for(S, Id)),
+    {Frames, _State} = beamtalk_ws_handler:websocket_handle({text, Json}, State),
     Frames.
 
 close_op_on_the_websocket_closes_the_socket_of_a_joined_session(_) ->
@@ -505,6 +510,33 @@ close_op_on_the_websocket_closes_the_socket_of_a_joined_session(_) ->
             ?assertEqual({ok, 1}, beamtalk_repl_shell:connections(S)),
             disconnect(B)
         end}.
+
+%% `resume` attaches a second client and does not join, whichever of the two came
+%% first and whichever closes.
+read_only_close_leaves_a_session_that_another_client_resumed(_) ->
+    {"`close` without `change` access only leaves a session another client is attached to", fun() ->
+            S = new_session(<<"j-28">>),
+            Other = new_client(),
+            ok = beamtalk_repl_shell:attach(S, self()),
+            ok = beamtalk_repl_shell:attach(S, Other),
+            Frames = ws_close_frames_in((ws_state_for(S, <<"j-28">>))#ws_state{grant = [read]}),
+            ?assertMatch([{text, _}, {close, 1000, _}], Frames),
+            ?assertEqual({ok, 1}, beamtalk_repl_shell:connections(S)),
+            disconnect(Other)
+        end}.
+
+read_only_close_ends_a_session_nobody_else_uses(_) ->
+    {"`close` without `change` access ends the session of its only client", fun() ->
+        S = new_session(<<"j-29">>),
+        Mon = erlang:monitor(process, S),
+        ok = beamtalk_repl_shell:attach(S, self()),
+        Frames = ws_close_frames_in((ws_state_for(S, <<"j-29">>))#ws_state{grant = [read]}),
+        ?assertMatch([{text, _}, {close, 1000, _}], Frames),
+        receive
+            {'DOWN', Mon, process, S, normal} -> ok
+        after 5000 -> ?assert(false)
+        end
+    end}.
 
 close_op_on_the_websocket_closes_the_socket_of_a_plain_session(_) ->
     {"`close` on a session nobody joined still stops it, and closes the socket", fun() ->

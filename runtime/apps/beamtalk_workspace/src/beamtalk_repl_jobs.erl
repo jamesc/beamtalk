@@ -28,7 +28,7 @@ A job that waits on an edit job (A1/A2) is only the waiter: killing it does not
 stop the edit (`beamtalk_workspace_install_job`).
 """.
 
--export([start/3, start/4, start/5, interrupt/2, survives_owner/1]).
+-export([start/3, start/4, start/5, interrupt/2, interrupt_job/1, survives_owner/1]).
 
 -doc """
 Start `Work` as a job for request `Id` of session `SessionPid`, owned by the
@@ -133,25 +133,23 @@ interrupt(SessionPid, Id) ->
         [] ->
             not_found;
         Pids ->
-            lists:foreach(
-                fun(Pid) ->
-                    Landed = beamtalk_workspace_install_job:interrupt(Pid) =:= committed,
-                    %% The owner spawned the job, so it is the job's parent. The
-                    %% verdict is queued before the kill, so when the kill ends
-                    %% the job it is in the owner's mailbox before the `'DOWN'`.
-                    %% A job that ends by itself between the lookup above and
-                    %% this send has already answered: the verdict is then stale
-                    %% and the owner drops it (see `interrupt/2`).
-                    case erlang:process_info(Pid, parent) of
-                        {parent, Owner} -> Owner ! {request_job_interrupted, Pid, Landed};
-                        _ -> ok
-                    end,
-                    exit(Pid, kill)
-                end,
-                Pids
-            ),
-            ok
+            lists:foreach(fun interrupt_job/1, Pids)
     end.
+
+-doc "`interrupt/2` for the one job `Pid`, whatever ids it is registered under.".
+-spec interrupt_job(pid()) -> ok.
+interrupt_job(Pid) ->
+    Landed = beamtalk_workspace_install_job:interrupt(Pid) =:= committed,
+    %% The owner spawned the job, so it is the job's parent. The verdict is queued
+    %% before the kill, so when the kill ends the job it is in the owner's mailbox
+    %% before the `'DOWN'`. A job that ended by itself before this send has already
+    %% answered: the verdict is then stale and the owner drops it (see `interrupt/2`).
+    case erlang:process_info(Pid, parent) of
+        {parent, Owner} -> Owner ! {request_job_interrupted, Pid, Landed};
+        _ -> ok
+    end,
+    exit(Pid, kill),
+    ok.
 
 %% A job dies with its owner however the owner dies (a crash or a brutal kill
 %% runs no `terminate/3`), so it never lingers registered with no one to answer.

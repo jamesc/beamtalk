@@ -1074,18 +1074,15 @@ read_only_connection_may_leave_and_stop_its_own_request_test_() ->
     State = (authed_state())#ws_state{
         grant = [read],
         session_pid = beamtalk_test_proc:dead_pid(),
-        jobs = #{self() => {make_ref(), Job}}
+        jobs = #{beamtalk_test_proc:dead_pid() => {make_ref(), Job}}
     },
-    RefusedIn = fun(In, Op, Params) ->
-        {Frames, _} = beamtalk_ws_handler:websocket_handle({text, op_json(Op, Params)}, In),
+    Refused = fun(Op, Params) ->
+        {Frames, _} = beamtalk_ws_handler:websocket_handle({text, op_json(Op, Params)}, State),
         Text = iolist_to_binary(json:encode(first_text(Frames))),
         binary:match(Text, <<"access, which this connection does not hold">>) =/= nomatch
     end,
-    Refused = fun(Op, Params) -> RefusedIn(State, Op, Params) end,
     [
         ?_assertNot(Refused(<<"close">>, #{})),
-        %% A resumed session can still be the one another client works in.
-        ?_assert(RefusedIn(State#ws_state{resumed = true}, <<"close">>, #{})),
         ?_assertNot(Refused(<<"interrupt">>, #{<<"target">> => JobId})),
         ?_assert(Refused(<<"close">>, #{<<"session">> => <<"sess-2">>})),
         ?_assert(Refused(<<"interrupt">>, #{})),
@@ -2184,7 +2181,6 @@ resume_alive_session() ->
     {Frames, State} = beamtalk_ws_handler:websocket_handle({text, Json}, unauth_state()),
     ?assert(State#ws_state.authenticated),
     ?assertEqual(<<"resume-me">>, State#ws_state.session_id),
-    ?assert(State#ws_state.resumed),
     ?assertEqual(Pid, State#ws_state.session_pid),
     ?assert(has_frame_with(Frames, <<"op">>, <<"session-started">>)).
 
@@ -2594,6 +2590,34 @@ interrupting_a_job_answers_interrupted_with_the_mailbox_in_arrival_order_test() 
     [Bin] = [B || {text, B} <- Frames],
     ?assertEqual(<<"interrupted">>, maps:get(<<"error_kind">>, json:decode(Bin), undefined)),
     ?assertEqual(#{}, State2#ws_state.jobs).
+
+%% Two jobs of one session can go by the same id, one of them by its `run` id.
+interrupting_an_own_request_leaves_another_connections_job_of_that_name_test() ->
+    Session = self(),
+    Wait = fun() ->
+        receive
+            never -> ok
+        end
+    end,
+    Request = op_json(<<"describe">>, #{<<"id">> => <<"same">>}),
+    {ok, Msg} = beamtalk_repl_protocol:decode(Request),
+    {ok, Own, OwnRef} = beamtalk_repl_jobs:start(Session, <<"same">>, Wait),
+    {ok, Other, OtherRef} = beamtalk_repl_jobs:start(Session, <<"other">>, [<<"same">>], Wait),
+    State = (jobs_state())#ws_state{
+        grant = [read], session_pid = Session, jobs = #{Own => {OwnRef, Msg}}
+    },
+    {[{text, Reply}], _} = beamtalk_ws_handler:websocket_handle(
+        {text, op_json(<<"interrupt">>, #{<<"target">> => <<"same">>})}, State
+    ),
+    ?assertEqual([<<"done">>], maps:get(<<"status">>, json:decode(iolist_to_binary(Reply)))),
+    receive
+        {'DOWN', OwnRef, process, Own, killed} -> ok
+    end,
+    ?assert(is_process_alive(Other)),
+    ok = beamtalk_repl_jobs:interrupt_job(Other),
+    receive
+        {'DOWN', OtherRef, process, Other, killed} -> ok
+    end.
 
 %% A verdict that reaches the owner after the job's reply and `'DOWN'`: the job
 %% finished by itself while `interrupt/2` was looking it up (BT-6414). The reply

@@ -39,6 +39,7 @@ bindings while sharing access to actors and loaded modules.
     attach/2,
     join/2,
     leave/2,
+    leave_or_end/2,
     connections/2,
     lifecycle_state/2,
     session_idle_seconds/0,
@@ -328,8 +329,11 @@ turned into a stop of a session other shells share.
 -spec leave(pid(), pid()) ->
     left | ended | not_joined | not_connected | gone | {error, unavailable}.
 leave(SessionPid, ClientPid) when is_pid(SessionPid), is_pid(ClientPid) ->
+    leave_call(SessionPid, {leave, ClientPid}).
+
+leave_call(SessionPid, Request) ->
     try
-        gen_server:call(SessionPid, {leave, ClientPid}, control_timeout())
+        gen_server:call(SessionPid, Request, control_timeout())
     catch
         %% It did not answer (busy in a long call): it is alive, and must not be
         %% stopped as if the caller had asked for that.
@@ -337,6 +341,16 @@ leave(SessionPid, ClientPid) when is_pid(SessionPid), is_pid(ClientPid) ->
         %% Any other exit means the shell is gone: nothing is left to leave or stop.
         exit:_ -> gone
     end.
+
+-doc """
+Like `leave/2`, but on a session nobody joined as well: `ClientPid` is only
+disconnected while another client is attached (a `resume` binds a second one), and
+the session ends when it was the only one. For a client that may not stop what
+others use.
+""".
+-spec leave_or_end(pid(), pid()) -> left | ended | not_connected | gone | {error, unavailable}.
+leave_or_end(SessionPid, ClientPid) when is_pid(SessionPid), is_pid(ClientPid) ->
+    leave_call(SessionPid, {leave_or_end, ClientPid}).
 
 -doc """
 The number of shells currently connected to this session (BT-5768). Answered in
@@ -660,19 +674,12 @@ handle_call({join, ClientPid}, _From, FullState) ->
     put(?LIFECYCLE_KEY, (lifecycle())#{joined => true}),
     {reply, {ok, connection_count()}, FullState};
 handle_call({leave, ClientPid}, _From, FullState) ->
-    #{clients := Clients, joined := Joined} = lifecycle(),
-    case {Joined, [R || {R, P} <- maps:to_list(Clients), P =:= ClientPid]} of
-        {true, [Ref]} ->
-            erlang:demonitor(Ref, [flush]),
-            case detach_client(Ref) of
-                last_joined_gone -> {stop, normal, ended, FullState};
-                _ -> {reply, left, FullState}
-            end;
-        {true, []} ->
-            {reply, not_connected, FullState};
-        _ ->
-            {reply, not_joined, FullState}
+    case lifecycle() of
+        #{joined := true} -> leave_client(ClientPid, FullState);
+        _ -> {reply, not_joined, FullState}
     end;
+handle_call({leave_or_end, ClientPid}, _From, FullState) ->
+    leave_client(ClientPid, FullState);
 handle_call(connections, _From, FullState) ->
     {reply, {ok, connection_count()}, FullState};
 handle_call(get_session_id, _From, {SessionId, State, Worker}) ->
@@ -976,6 +983,20 @@ touch_unattached() ->
             schedule_idle_timeout();
         _ ->
             ok
+    end.
+
+%% Disconnect one client; the session ends with its last one.
+leave_client(ClientPid, FullState) ->
+    #{clients := Clients} = lifecycle(),
+    case [R || R := P <- Clients, P =:= ClientPid] of
+        [_Ref] when map_size(Clients) =:= 1 ->
+            {stop, normal, ended, FullState};
+        [Ref] ->
+            erlang:demonitor(Ref, [flush]),
+            _ = detach_client(Ref),
+            {reply, left, FullState};
+        [] ->
+            {reply, not_connected, FullState}
     end.
 
 -spec attach_client(pid()) -> ok.

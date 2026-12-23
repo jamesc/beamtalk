@@ -1012,27 +1012,31 @@ check_access(Op, Msg, State) ->
         false -> beamtalk_repl_ops:check_access(Op, State#ws_state.grant)
     end.
 
-%% A `close` of the session this connection started or joined, and an `interrupt`
-%% that names a request this connection has running, touch nobody else. A client that
-%% may only read still has to be able to leave, or its session lingers until the idle
-%% bound. A resumed session can be another client's as well, and `close` stops it.
-concerns_own_connection(<<"close">>, Msg, #ws_state{resumed = Resumed}) ->
-    not Resumed andalso beamtalk_repl_protocol:get_session(Msg) =:= undefined;
+%% A `close` of this connection's own session, and an `interrupt` that names a
+%% request this connection has running, touch nobody else. A client that may only
+%% read still has to be able to leave, or its session lingers until the idle bound.
+concerns_own_connection(<<"close">>, Msg, _State) ->
+    beamtalk_repl_protocol:get_session(Msg) =:= undefined;
 concerns_own_connection(<<"interrupt">>, Msg, State) ->
-    interrupts_own_job(Msg, State);
+    own_job(Msg, State) =/= none;
 concerns_own_connection(_Op, _Msg, _State) ->
     false.
 
-interrupts_own_job(Msg, #ws_state{jobs = Jobs}) ->
+%% The running request of this connection that an `interrupt` names.
+-spec own_job(term(), #ws_state{}) -> {ok, pid()} | none.
+own_job(Msg, #ws_state{jobs = Jobs}) ->
     Target = maps:get(<<"target">>, beamtalk_repl_protocol:get_params(Msg), undefined),
-    beamtalk_repl_protocol:get_session(Msg) =:= undefined andalso
-        Target =/= undefined andalso
-        lists:any(
-            fun({_MonRef, Job}) ->
-                Job =/= undefined andalso beamtalk_repl_protocol:get_id(Job) =:= Target
-            end,
-            maps:values(Jobs)
-        ).
+    Named = [
+        Pid
+     || Pid := {_MonRef, Job} <- Jobs,
+        Target =/= undefined,
+        Job =/= undefined,
+        beamtalk_repl_protocol:get_id(Job) =:= Target
+    ],
+    case {beamtalk_repl_protocol:get_session(Msg), Named} of
+        {undefined, [Pid | _]} -> {ok, Pid};
+        _ -> none
+    end.
 
 dispatch_protocol_op(<<"eval">>, Msg, SessionPid, State) ->
     %% Streaming eval through the op layer (BT-5728):
@@ -1063,16 +1067,15 @@ dispatch_protocol_op(<<"close">>, Msg, SessionPid, State) ->
         _Other -> default_protocol_op(Msg, SessionPid, State)
     end;
 dispatch_protocol_op(<<"interrupt">>, Msg, SessionPid, State) ->
-    case interrupts_own_job(Msg, State) of
-        true ->
-            %% Only that request: when it has just ended by itself, the general path
-            %% would go on to the session's evaluation, which can be another client's.
+    case own_job(Msg, State) of
+        {ok, Job} ->
+            %% Only that request: the general path takes every job of the session with
+            %% this id, or its evaluation, and those can be another client's.
             with_capability(<<"interrupt">>, Msg, State, fun() ->
-                #{<<"target">> := Target} = beamtalk_repl_protocol:get_params(Msg),
-                _ = beamtalk_repl_jobs:interrupt(SessionPid, Target),
+                ok = beamtalk_repl_jobs:interrupt_job(Job),
                 {[{text, beamtalk_repl_ops:encode({status, ok}, Msg)}], State}
             end);
-        false ->
+        none ->
             default_protocol_op(Msg, SessionPid, State)
     end;
 dispatch_protocol_op(_Op, Msg, SessionPid, State) ->
@@ -1192,11 +1195,7 @@ and the shell lives on (BT-5768). A socket left bound there could keep evaluatin
 in a session that no longer counts it as a connection.
 """.
 close_own_session(Msg, SessionPid, State) ->
-    try
-        beamtalk_repl_ops:dispatch(
-            <<"close">>, beamtalk_repl_protocol:get_params(Msg), Msg, SessionPid
-        )
-    of
+    try close_as_granted(Msg, SessionPid, State) of
         {status, ok} = Result ->
             {
                 [
@@ -1219,6 +1218,18 @@ close_own_session(Msg, SessionPid, State) ->
             }),
             Err = beamtalk_repl_errors:ensure_structured_error(Reason, Class),
             {[{text, beamtalk_repl_json:encode_error(Err, Msg)}], State}
+    end.
+
+%% `close` stops a session that nobody joined, also under a client that resumed it.
+%% A connection that may not change the running system only leaves it then.
+close_as_granted(Msg, SessionPid, #ws_state{grant = Grant}) ->
+    case lists:member(change, Grant) of
+        true ->
+            beamtalk_repl_ops:dispatch(
+                <<"close">>, beamtalk_repl_protocol:get_params(Msg), Msg, SessionPid
+            );
+        false ->
+            beamtalk_repl_ops_session:leave_session(SessionPid)
     end.
 
 -doc """
@@ -1355,7 +1366,6 @@ start_or_resume_session(ResumeId, Meta, State) when is_binary(ResumeId) ->
                         session_id = ResumeId,
                         session_pid = Pid,
                         session_mon = MonRef,
-                        resumed = true,
                         actor_feed = ActorFeed
                     }};
                 false ->
