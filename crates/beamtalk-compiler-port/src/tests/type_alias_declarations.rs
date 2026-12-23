@@ -366,3 +366,62 @@ fn type_alias_declaration_reports_recursion() {
         "a non-recursive alias says so"
     );
 }
+
+/// What an expression typed at the prompt of a workspace at `root` warns about.
+fn prompt_warnings(root: &std::path::Path, source: &str) -> Vec<String> {
+    let mut request = compile_expression_request(source);
+    request
+        .map
+        .insert(atom("project_root"), binary(&root.to_string_lossy()));
+    let response = handle_compile_expression(&request);
+    assert_eq!(
+        response_status(&response).as_deref(),
+        Some("ok"),
+        "{response:?}"
+    );
+    response_warning_messages(&response)
+}
+
+/// BT-7053: the prompt knows the `type` names of the project the workspace runs.
+#[test]
+fn an_expression_at_the_prompt_has_the_project_aliases() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    std::fs::write(
+        root.join("beamtalk.toml"),
+        "[package]\nname = \"p\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    let types = root.join("src/types.bt");
+    std::fs::write(&types, "type Num = Number | String\n").unwrap();
+    let sends = "Object subclass: Sink\n  \
+         class one: x :: Num -> Integer => 1\n  \
+         class many: xs :: List(Num) -> Integer => 1\n  \
+         class run -> Integer =>\n    \
+         Sink many: #(3)\n    \
+         Sink one: true\n";
+
+    let warnings = prompt_warnings(root, sends);
+    assert!(
+        !warnings.iter().any(|w| w.contains("many:")),
+        "{warnings:?}"
+    );
+    assert!(warnings.iter().any(|w| w.contains("one:")), "{warnings:?}");
+
+    // A changed alias counts once its file is loaded.
+    std::fs::write(&types, "type Num = Boolean\n").unwrap();
+    let load = Map::from([
+        (atom("command"), atom("compile")),
+        (atom("source"), binary("type Num = Boolean\n")),
+        (atom("source_path"), binary(&types.to_string_lossy())),
+        (atom("project_root"), binary(&root.to_string_lossy())),
+    ]);
+    handle_compile(&load);
+    let warnings = prompt_warnings(root, sends);
+    assert!(warnings.iter().any(|w| w.contains("many:")), "{warnings:?}");
+    assert!(!warnings.iter().any(|w| w.contains("one:")), "{warnings:?}");
+
+    // The prompt can still declare the name anew.
+    prompt_warnings(root, "type Num = Integer");
+}

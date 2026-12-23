@@ -10301,7 +10301,7 @@ File open: "data.csv" do: [:handle |
 // handle closed automatically when block exits
 ```
 
-**Cross-process constraint:** File-backed Streams must be consumed by the same process that created them (BEAM file handles are process-local). To pass file data to an actor, materialize first: `(File lines: "data.csv") unwrap take: 100` returns a List that can be sent safely. Collection-backed Streams have no such restriction.
+**Across processes:** another process can consume a file-backed Stream while the process that created it is alive, but only one process at a time. To hand the data on without that dependency, materialize first: `(File lines: "data.csv") unwrap take: 100` returns a List. Collection-backed Streams have no such restriction.
 
 #### File I/O and Directory Operations
 

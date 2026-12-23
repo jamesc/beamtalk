@@ -213,6 +213,12 @@ impl RequestScope {
             let is_own = beamtalk_core::paths::canonicalize(&root)
                 .is_ok_and(|root| self.own_root().is_some_and(|own| own == root));
             if !is_own {
+                // A file from outside the project (a dependency's) that is
+                // loaded can change what [`Self::aliases`] answers at the prompt.
+                if self.own_file.is_some() {
+                    let batch = map_get(request, "project_batch").and_then(term_to_string);
+                    project_context_for_source(root.as_str(), batch.as_deref());
+                }
                 let analysis = match &mut self.project {
                     Some(project) => &mut project.analysis_project,
                     None => &mut self.legacy_project,
@@ -300,7 +306,14 @@ impl RequestScope {
                 session_aliases,
                 project.aliases.iter().map(|alias| &alias.info),
             ),
-            None => session_aliases,
+            // Text that belongs to no file, such as an expression typed at the
+            // prompt, has the aliases of the project the workspace runs.
+            None => match self.workspace_root.as_deref().and_then(loaded_aliases) {
+                Some(project) => {
+                    merge_aliases(session_aliases, project.iter().map(|alias| &alias.info))
+                }
+                None => session_aliases,
+            },
         }
     }
 
@@ -827,6 +840,17 @@ fn project_context_for_source(
         }
     }
     resolve_project_context(root, batch)
+}
+
+/// The aliases of the project at `root` as its files were last loaded: the
+/// memoized scan, without looking at the files again, because this runs for every
+/// line typed at the prompt. Loading a file checks them ([`resolve_project_context`]).
+fn loaded_aliases(root: &Utf8Path) -> Option<Vec<ProjectAlias>> {
+    let root = find_project_root(root.as_str())?;
+    if let Some(entry) = cache_lock().get(&root) {
+        return Some(entry.context.aliases.clone());
+    }
+    resolve_project_context(root, None).map(|context| context.aliases)
 }
 
 /// Resolve `root`'s scope against its current fingerprints — reusing the

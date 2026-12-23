@@ -38,9 +38,9 @@ All methods are class-side — `Console` has no instances.
 ## Unread input (BT-6631)
 
 `linesDo:` reads a stdin that is a regular file in chunks of a megabyte, so it
-holds input past the line its block is running with. That input stays in the calling process (its process
-dictionary), where `readLine`, `readLine:`, `readAll` and `linesDo:` take it
-before they ask the device. So a block may read the next line itself, and a
+holds input past the line its block is running with. That input stays in the
+calling process (its process dictionary), where `readLine`, `readLine:`,
+`readAll` and `linesDo:` take it before they ask the device. So a block may read the next line itself, and a
 block that ends the loop early (`^`, an exception) loses nothing. Another
 process that reads stdin does not see it.
 
