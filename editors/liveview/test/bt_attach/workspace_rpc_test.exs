@@ -1723,7 +1723,8 @@ defmodule BtAttach.WorkspaceRpcTest do
       },
       "node" => "workspace@host",
       "workspace_id" => "ws-1",
-      "settings" => %{"autoflush" => true}
+      "settings" => %{"autoflush" => true},
+      "project" => %{"name" => "bank", "loaded" => false}
     }
 
     test "info/0 dispatches `info` and keeps the version report's atom keys" do
@@ -1747,8 +1748,23 @@ defmodule BtAttach.WorkspaceRpcTest do
                },
                node: "workspace@host",
                workspace_id: "ws-1",
-               settings: %{autoflush: true}
+               settings: %{autoflush: true},
+               project: %{name: "bank", loaded: false}
              }
+    end
+
+    test "project/0 answers the project, or nil when there is none or it cannot be told" do
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:value, @info}))
+      assert Workspace.project() == %{name: "bank", loaded: false}
+
+      for reply <- [
+            {:value, %{@info | "project" => nil}},
+            {:value, Map.delete(@info, "project")},
+            {:badrpc, :mock_scripted}
+          ] do
+        mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, reply))
+        assert Workspace.project() == nil
+      end
     end
 
     test "info/0 surfaces a badrpc, an operation error and an odd reply" do
