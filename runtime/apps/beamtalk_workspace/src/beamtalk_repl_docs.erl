@@ -131,6 +131,8 @@ format_class_docs(ClassName) ->
                 exit:{timeout, _} ->
                     {error, {class_not_found, ClassName}};
                 exit:{noproc, _} ->
+                    {error, {class_not_found, ClassName}};
+                error:#{error := #beamtalk_error{kind = class_not_found}} ->
                     {error, {class_not_found, ClassName}}
             end
     end.
@@ -165,6 +167,8 @@ format_method_doc(ClassName, SelectorBin) ->
                         exit:{timeout, _} ->
                             {error, {class_not_found, ClassName}};
                         exit:{noproc, _} ->
+                            {error, {class_not_found, ClassName}};
+                        error:#{error := #beamtalk_error{kind = class_not_found}} ->
                             {error, {class_not_found, ClassName}}
                     end
             end
@@ -202,6 +206,8 @@ format_method_doc_class_side(ClassName, SelectorBin) ->
                         exit:{timeout, _} ->
                             {error, {class_not_found, ClassName}};
                         exit:{noproc, _} ->
+                            {error, {class_not_found, ClassName}};
+                        error:#{error := #beamtalk_error{kind = class_not_found}} ->
                             {error, {class_not_found, ClassName}}
                     end
             end
@@ -379,7 +385,8 @@ method_doc_signature_resolved(ClassPid, ClassSide, Selector) ->
             {null, null}
     catch
         exit:{timeout, _} -> {null, null};
-        exit:{noproc, _} -> {null, null}
+        exit:{noproc, _} -> {null, null};
+        error:#{error := #beamtalk_error{kind = class_not_found}} -> {null, null}
     end.
 
 -spec doc_to_null(binary() | none) -> binary() | null.
