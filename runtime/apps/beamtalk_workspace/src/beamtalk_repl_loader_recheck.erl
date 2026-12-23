@@ -32,6 +32,7 @@ loader only for `normalize_class_source_key/1`.
     capture_signature_generation/1,
     rollback_signature_generation/4,
     maybe_trigger_recheck/4,
+    recheck_restored/3,
     %% ADR 0105 Phase 2: shape capture before load, shape re-check after.
     prime_shape_capture/1,
     spawn_shape_recheck/1,
@@ -168,6 +169,68 @@ maybe_trigger_recheck(ClassNameBin, SelectorBin, Side, CaptureOutcome) ->
         classification => Classification,
         prev_own_findings => PrevOwnFindings
     }).
+
+-doc """
+Run `Load`, which loads a class from an earlier source, and then do for each of the
+`Methods` that this put back what an edit of the method does: record its signature,
+and re-check the dependents if that changed. Best-effort, like the rest of it.
+""".
+-spec recheck_restored(binary(), [{binary(), instance | class}], fun(() -> Loaded)) ->
+    Loaded
+when
+    Loaded :: {ok, term()} | {error, term()}.
+recheck_restored(ClassNameBin, Methods, Load) ->
+    Before = [
+        {SelectorBin, Side, signature_before(ClassNameBin, SelectorBin, Side)}
+     || {SelectorBin, Side} <- Methods
+    ],
+    Loaded = Load(),
+    case Loaded of
+        {ok, _} ->
+            lists:foreach(
+                fun({SelectorBin, Side, Prev}) ->
+                    Outcome = capture_restored(ClassNameBin, SelectorBin, Side, Prev),
+                    maybe_trigger_recheck(ClassNameBin, SelectorBin, Side, Outcome)
+                end,
+                Before
+            );
+        {error, _} ->
+            ok
+    end,
+    Loaded.
+
+-spec signature_before(binary(), binary(), instance | class) ->
+    {ok, beamtalk_workspace_signature_store:maybe_signature()} | unknown.
+signature_before(ClassNameBin, SelectorBin, Side) ->
+    beamtalk_workspace_best_effort:run(
+        fun() ->
+            {ok, beamtalk_workspace_signature_store:previous(ClassNameBin, SelectorBin, Side)}
+        end,
+        unknown,
+        "Failed to read a method signature before a restore (restore proceeding)",
+        #{class => ClassNameBin, selector => SelectorBin}
+    ).
+
+-spec capture_restored(
+    binary(),
+    binary(),
+    instance | class,
+    {ok, beamtalk_workspace_signature_store:maybe_signature()} | unknown
+) -> capture_outcome().
+capture_restored(_ClassNameBin, _SelectorBin, _Side, unknown) ->
+    not_captured;
+capture_restored(ClassNameBin, SelectorBin, Side, {ok, Prev}) ->
+    beamtalk_workspace_best_effort:run(
+        fun() ->
+            Classification = beamtalk_workspace_signature_store:restored(
+                ClassNameBin, SelectorBin, Side, Prev
+            ),
+            {captured, Prev, Classification}
+        end,
+        not_captured,
+        "Failed to record a restored method signature (already restored)",
+        #{class => ClassNameBin, selector => SelectorBin}
+    ).
 
 %% Best-effort wrapper around `beamtalk_workspace_findings_store:clear_owner/1`
 %% (ADR 0105 Phase 1) — the store is REPL-mode-only (see

@@ -856,7 +856,8 @@ Flushed 1 change(s) across 1 file(s)
 If `flush` detects an external edit on a target file the offending entries stay
 pending and surface under the result's `#conflicts` field. Recover with
 `Workspace changes revert: anEntry` (undo one change, e.g. by re-installing a
-method's prior body), `Workspace changes clear` (drop the pending ChangeLog
+method's prior body), `Workspace changes revertAll: entries` (undo several in one
+step; it leaves alone what someone else edited since), `Workspace changes clear` (drop the pending ChangeLog
 entries — note already-installed patches remain live until workspace restart; use `revert:` if
 you also want to roll back the in-memory method body), or reconcile the file by
 hand and retry `:flush`.
