@@ -25,6 +25,8 @@ visible peer (`connected/1`), with this node as the other end of its connection.
 %% Called on the peer.
 -export([
     promotion/0,
+    caches_resume/0,
+    class_on_load/0,
     class_process/0,
     constructor_owner/0,
     child_start/0,
@@ -99,6 +101,8 @@ process_limit_test_() ->
 alone() ->
     [
         {"a cache hit answers, and keys are promoted again afterwards", promotion},
+        {"a pause of the caches ends", caches_resume},
+        {"a class that is loaded is refused, and can be loaded later", class_on_load},
         {"a class process that needs a helper answers an error and lives on", class_process},
         {"a constructor whose owner cannot start says that it did not run", constructor_owner},
         {"child_start_failed names the limit in its details", child_start},
@@ -152,6 +156,57 @@ await_promoted(Key, Fetch) ->
         value = Fetch(Key),
         persistent_term:get({beamtalk_class_derived_cache, warm, Key}, undefined) =/= undefined
     end).
+
+%% A class load pauses the caches, and nobody would end the pause later (BT-6956).
+caches_resume() ->
+    Resume = fun(ok) -> outcome(fun(ok) -> beamtalk_class_derived_cache:resume() end, ok) end,
+    {ok, Outcome} = at_limit(0, fun beamtalk_class_derived_cache:pause/0, Resume),
+    ?assertEqual(ok, Outcome()),
+    ?assertNot(beamtalk_class_derived_cache:is_paused()),
+    ?assert(is_integer(beamtalk_class_derived_cache:generation())),
+    ok.
+
+%% There is room for the process that runs the `-on_load`, and not for the one that watches it.
+class_on_load() ->
+    Setup = fun() ->
+        Name = beamtalk_test_unique:atom("Bt6956Limit"),
+        Mod = beamtalk_test_unique:atom("bt6956_limit"),
+        {Mod, Beam} = beamtalk_test_module:compile(
+            io_lib:format(
+                "-module(~p).\n"
+                "-on_load(register_class/0).\n"
+                "-export([register_class/0]).\n"
+                "register_class() ->\n"
+                "    Answer = beamtalk_class_builder:register(#{className => ~p,\n"
+                "        superclassRef => none, moduleName => ~p,\n"
+                "        fieldSpecs => #{}, methodSpecs => #{}}),\n"
+                "    ~p ! {~p, Answer},\n"
+                "    ok.\n",
+                [Mod, Name, Mod, ?MODULE, Name]
+            )
+        ),
+        {Name, Mod, Beam}
+    end,
+    Load = fun({Name, Mod, Beam}) ->
+        {module, Mod} = code:load_binary(Mod, "", Beam),
+        receive
+            {Name, Answer} -> Answer
+        after 1000 -> error(not_registered)
+        end
+    end,
+    true = register(?MODULE, self()),
+    {{Name, Mod, _} = Class, Refused} = at_limit(1, Setup, Load),
+    ?assertMatch(
+        {error, #beamtalk_error{
+            kind = resource_error, class = Name, details = #{reason := system_limit}
+        }},
+        Refused
+    ),
+    ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
+    ?assertNot(beamtalk_class_derived_cache:is_paused()),
+    true = code:delete(Mod),
+    ?assertMatch({ok, _}, Load(Class)),
+    ok.
 
 class_process() ->
     %% A class whose module is not loaded: each request waits for the load in a helper.

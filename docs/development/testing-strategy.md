@@ -2173,7 +2173,7 @@ nightly).
 ### The OS-dependent tests on macOS (BT-6871, BT-6879)
 
 `ci.yml`'s `test-macos-os` job runs `just test-os-dependent` on `macos-15`. It runs on a pull request that changes a path of `[gate.os_dependent]`
-in `scripts/ci/ci-table.toml` (files, subprocesses, console, paths, the exec helper, and
+in `scripts/ci/ci-table.toml` (files, subprocesses, console, paths, the exec helper, ending a workspace node, and
 their tests), and never on a push to `main`: the pull request has run it, and the
 nightly runs everything on every platform. A failure makes `ci-ok` fail; a skip does not.
 
@@ -2184,7 +2184,8 @@ The same patterns are the list of what it runs (`scripts/ci/os_tests.py`):
   with only the fixtures they match. A run compiles every fixture it can see, so the
   whole fixture directory would cost minutes where these cost seconds. A test that needs
   another fixture fails to compile: add the fixture to the gate;
-* `cargo test -p beamtalk-exec`.
+* the Rust tests of `RUST_TESTS` in `os_tests.py`: beamtalk-exec, and the code that
+  tells whether a workspace node's process is alive and ends it (BT-6944).
 
 It does not run on Windows: there the same recipe took 10m18s with warm caches, over
 the 10 minute limit for this job (BUnit 106 s against 9 s on macOS). Windows runs
