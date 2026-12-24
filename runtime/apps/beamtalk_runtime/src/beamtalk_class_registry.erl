@@ -43,6 +43,7 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     drain_class_warnings_by_names/1,
     record_pending_load_error/2,
     drain_pending_load_errors_by_names/1,
+    pending_load_error/1,
     clear_pending_load_errors_by_names/1,
     validate_class_update/3,
     is_stdlib_module/1,
@@ -632,6 +633,19 @@ record_pending_load_error(ClassName, Error) ->
     ensure_pending_errors_table(),
     ets:insert(beamtalk_pending_load_errors, {ClassName, Error}),
     ok.
+
+-doc """
+The error parked for `ClassName` by the last load that was refused, left in place. A load that
+passes the `module_abi` gate clears it.
+""".
+-spec pending_load_error(atom()) -> {ok, #beamtalk_error{}} | none.
+pending_load_error(ClassName) ->
+    try ets:lookup(beamtalk_pending_load_errors, ClassName) of
+        [{_, Error}] -> {ok, Error};
+        [] -> none
+    catch
+        error:badarg -> none
+    end.
 
 -doc """
 Drain pending load errors for the given class names.

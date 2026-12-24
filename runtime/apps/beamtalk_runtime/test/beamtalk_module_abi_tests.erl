@@ -65,7 +65,7 @@ teardown(PendingTable) ->
     ).
 
 class_names() ->
-    ['BT5950OldSuper', 'BT5950NewSub', 'BT5950NewSuper', 'BT5950OldSub'] ++
+    ['BT5950OldSuper', 'BT5950NewSub', 'BT5950NewSuper', 'BT5950OldSub', 'BT5950Refused'] ++
         [
             'BT3713AbiOldMissing',
             'BT3713AbiOldZero',
@@ -79,6 +79,7 @@ class_names() ->
 modules() ->
     [
         'bt@bt5950_old_super',
+        'bt@bt5950_refused',
         'bt@bt5950_new_sub',
         'bt@bt5950_new_super',
         'bt@bt5950_old_sub',
@@ -293,6 +294,25 @@ registration_test_() ->
 mixed_mode_test_() ->
     {setup, fun setup/0, fun teardown/1, fun(_) ->
         [
+            {"a send to a class whose module was refused names the refusal and the remedy", fun() ->
+                    Mod = 'bt@bt5950_refused',
+                    Hint = fun() ->
+                        #beamtalk_error{kind = class_not_found, hint = {beamtalk_string, Text}} =
+                            beamtalk_class_dispatch:no_class_error('BT5950Refused', foo),
+                        Text
+                    end,
+                    Old = subclass_binary(Mod, 'BT5950Refused', 'Object', ", module_abi => 6"),
+                    ?assertMatch({error, on_load_failure}, load(Mod, Old)),
+                    [
+                        ?assertNotEqual(nomatch, binary:match(Hint(), Part))
+                     || Part <- [<<"module_abi 6">>, <<"beamtalk clean --all">>]
+                    ],
+                    %% A load that is accepted ends it: the class is there, and a removal later is
+                    %% not blamed on the refusal.
+                    New = subclass_binary(Mod, 'BT5950Refused', 'Object', current_abi_entry()),
+                    ?assertMatch({module, Mod}, load(Mod, New)),
+                    ?assertEqual(nomatch, binary:match(Hint(), <<"refused">>))
+                end},
             {"an old superclass is refused and never joins its new subclass's chain", fun() ->
                 Super = 'bt@bt5950_old_super',
                 Sub = 'bt@bt5950_new_sub',
