@@ -241,7 +241,7 @@ class_send_plain(ClassName, 'new:', [Arg], Timeout) ->
             end)
     end;
 %% ADR 0167 §3: the actor is started by the caller, as a static `Counter spawn` is, and is not
-%% linked to it. (A static spawn of a `native:` class does link its actor to the caller.)
+%% linked to it. The same holds for a `native:` class (BT-6743).
 class_send_plain(ClassName, spawn, [], Timeout) ->
     beamtalk_class_dispatch_caller:spawn_actor(ClassName, spawn, [], Timeout);
 class_send_plain(ClassName, 'spawnWith:', [Map], Timeout) ->
