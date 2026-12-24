@@ -674,18 +674,18 @@ fn qualified_spawn_pins_only_the_usual_module_of_a_known_class() {
             );
         }
     }
-    // The class of another package than the one that is asked for, and a class of a
-    // dependency that the index of a build does not cover.
-    for (unit, entries) in [
-        (PROMPT, [("RnX", "bt@other@rn_x")]),
-        ("bt@other@main", [("RnY", "bt@other@rn_y")]),
-    ] {
-        let pinned = rn_x_spawn_in(unit, Some("pkg"), &entries);
-        assert!(
-            pinned.contains("call 'bt@pkg@rn_x':'spawn'("),
-            "{unit}, {entries:?}. Got:\n{pinned}"
-        );
+    // The renamed class may have the module of the package's name, whatever module the class
+    // itself is in.
+    for module in ["bt@rn_x", "bt@pkg@sub@rn_x"] {
+        let looked_up = rn_x_spawn_in(PROMPT, Some("pkg"), &[("RnX", module)]);
+        assert!(looked_up.contains(&lookup), "{module}. Got:\n{looked_up}");
     }
+    // A class of a dependency that the index of a build does not cover.
+    let pinned = rn_x_spawn_in("bt@other@main", Some("pkg"), &[("RnY", "bt@other@rn_y")]);
+    assert!(
+        pinned.contains("call 'bt@pkg@rn_x':'spawn'("),
+        "Got:\n{pinned}"
+    );
 }
 
 /// `RnY` compiled into the module it had as `RnX`: everything the class says

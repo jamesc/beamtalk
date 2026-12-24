@@ -422,9 +422,10 @@ impl CoreErlangGenerator {
     /// [`Self::is_class_module_uncertain`] for `package@class_name`.
     ///
     /// An expression at the prompt is in no package, and its index has every
-    /// loaded class under that unit's own key. A miss is a guess there, and in
-    /// a unit of the package itself. In any other unit it is a class of a
-    /// dependency that the index does not cover, whose derived name is right.
+    /// loaded class under that unit's own key. Only a class that is in the very
+    /// module the qualified name gives is certain there. In a unit of a
+    /// package, a class of a dependency can be missing from the index; its
+    /// derived name is right.
     fn is_qualified_class_module_uncertain(&self, package: &str, class_name: &str) -> bool {
         let registry = self.class_module_registry();
         if registry.is_empty()
@@ -434,23 +435,18 @@ impl CoreErlangGenerator {
         {
             return false;
         }
+        let own = self.own_package_id();
+        if !self.module_name.starts_with("bt@") {
+            let named =
+                beamtalk_core::ast::resolve_qualified_module_name(class_name, Some(package));
+            return registry
+                .module_for_class(&own, class_name)
+                .is_none_or(|module| module.as_str() != named);
+        }
         let target = beamtalk_core::semantic_analysis::PackageId::Package(package.to_string());
-        let at_prompt = !self.module_name.starts_with("bt@");
-        let module = registry.module_for_class(&target, class_name).or_else(|| {
-            at_prompt
-                .then(|| registry.module_for_class(&self.own_package_id(), class_name))
-                .flatten()
-        });
-        match module {
-            Some(module) => {
-                let in_package = module
-                    .as_str()
-                    .strip_prefix("bt@")
-                    .and_then(|rest| rest.split_once('@'))
-                    .is_some_and(|(of, _)| of == package);
-                in_package && !is_usual_module(module.as_str(), class_name)
-            }
-            None => at_prompt || self.own_package_id() == target,
+        match registry.module_for_class(&target, class_name) {
+            Some(module) => !is_usual_module(module.as_str(), class_name),
+            None => own == target,
         }
     }
 
