@@ -5,4 +5,5 @@
 
 SpecTestActorPermanent subclass: SpecTestActorOwnSpec
 
-  class supervisionSpec -> SupervisionSpec => super supervisionSpec withShutdown: 1234
+  class supervisionSpec -> SupervisionSpec =>
+    super supervisionSpec withShutdown: 1234

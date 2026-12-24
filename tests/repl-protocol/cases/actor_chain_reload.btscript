@@ -304,5 +304,9 @@ IcServer removeSelector: #onLinkedExit:reason:
 _server log
 // => ["#server","#low","#normal"]
 
+// A class that stays is re-checked with every later change in this session's image.
+#(IcLow, IcMid, IcTop, IcOther, IcLeaf, IcBetween, IcBase, IcLowServer, IcServer, IcLowSup, IcSup, IcNotes, IcLowField, IcField, IcTermSup, IcLowTerm, IcTerm) do: [:each | each removeFromSystem]
+// => _
+
 Workspace changes clear
 // => _

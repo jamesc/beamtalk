@@ -42,10 +42,13 @@ TestCase subclass: SupervisionSpecTest
     self assert: spec restart equals: #transient
 
   // === BT-7119: the policy and the spec are inherited ===
-
   testInheritedPolicyReachesTheSpec =>
-    self assert: SpecTestActorInherits supervisionSpec restart equals: #permanent
-    self assert: SpecTestActorInheritsTwice supervisionSpec restart equals: #permanent
+    self
+      assert: SpecTestActorInherits supervisionSpec restart
+      equals: #permanent
+    self
+      assert: SpecTestActorInheritsTwice supervisionSpec restart
+      equals: #permanent
     self
       assert: SpecTestActorInheritsTwice supervisionSpec actorClass
       equals: SpecTestActorInheritsTwice
@@ -73,9 +76,7 @@ TestCase subclass: SupervisionSpecTest
     [
       first :: SpecTestActorInheritsTwice := (sup which: SpecTestActorInheritsTwice) unwrap
       first kill
-      50 timesRepeat: [
-        (self restarted: sup from: first) ifFalse: [Timer sleep: 20]
-      ]
+      50 timesRepeat: [(self restarted: sup from: first) ifFalse: [Timer sleep: 20]]
       self assert: (self restarted: sup from: first)
     ] ensure: [sup stop]
 

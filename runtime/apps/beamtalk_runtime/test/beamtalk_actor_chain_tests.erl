@@ -8,7 +8,7 @@
 -moduledoc """
 EUnit tests for `beamtalk_actor_chain` on classes that are not in the class table.
 What it answers for a chain of real classes, and how that follows a reload, is in
-`tests/repl-protocol/cases/repl_actor_chain.btscript`.
+`tests/repl-protocol/cases/actor_chain_reload.btscript`.
 """.
 
 -include_lib("eunit/include/eunit.hrl").

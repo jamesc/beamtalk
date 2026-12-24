@@ -6,7 +6,4 @@
 Supervisor subclass: SpecTestInheritingSup
 
   childSpecs =>
-    #(
-      SpecTestActorInheritsTwice,
-      SpecTestActorInherits supervisionSpec withId: #named
-    )
+    #(SpecTestActorInheritsTwice, SpecTestActorInherits supervisionSpec withId: #named)
