@@ -584,10 +584,7 @@ conforms_to_invalidated_by_put_class_method_test() ->
 -doc """
 Class removal (`beamtalk_class_lifecycle:class_removed/2`, the single
 teardown path `classRemoveFromSystemByName/1` drives) must invalidate a stale
-cached `true` for the removed class — proven the same way as the base-case
-test above: the cache still answers `true` immediately after the process
-dies (nothing has flushed it yet), and only flips to `false` once
-`class_removed/2` runs.
+cached `true` for the removed class.
 """.
 conforms_to_invalidated_by_class_removal_test() ->
     rt_setup(),
@@ -598,11 +595,10 @@ conforms_to_invalidated_by_class_removal_test() ->
     }),
     {ok, Pid} = start_class_with_ping('BT3222RemovalClass'),
     ?assert(beamtalk_protocol_registry:conforms_to('BT3222RemovalClass', 'BT3222RemovalProto')),
-    beamtalk_test_class_teardown:stop_class_process(Pid),
-    %% Not yet flushed — still cached `true`.
-    ?assert(beamtalk_protocol_registry:conforms_to('BT3222RemovalClass', 'BT3222RemovalProto')),
+    ok = beamtalk_test_class_row:delete('BT3222RemovalClass'),
     ok = beamtalk_class_lifecycle:class_removed('BT3222RemovalClass', bt3222_removal_class_mod),
-    ?assertNot(beamtalk_protocol_registry:conforms_to('BT3222RemovalClass', 'BT3222RemovalProto')).
+    ?assertNot(beamtalk_protocol_registry:conforms_to('BT3222RemovalClass', 'BT3222RemovalProto')),
+    beamtalk_test_class_teardown:stop_class_process(Pid).
 
 -doc """
 A `compute_conforms_to/2` result that finishes *after* a concurrent

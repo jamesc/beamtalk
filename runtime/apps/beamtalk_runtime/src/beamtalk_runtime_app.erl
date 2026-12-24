@@ -119,11 +119,11 @@ This holds because class_of_object/1 is idempotent for metaclass objects.
 """.
 -spec verify_metaclass_self_grounding() -> ok.
 verify_metaclass_self_grounding() ->
-    case beamtalk_class_registry:whereis_class('Metaclass') of
-        undefined ->
+    case beamtalk_class_registry:class_exists('Metaclass') of
+        false ->
             %% Metaclass not registered — bootstrap may not have run yet.
             ok;
-        _MetaclassPid ->
+        true ->
             MetaclassRef = beamtalk_class_object:new('Metaclass'),
             %% MetaclassClass is "Metaclass class" (tag='Metaclass')
             MetaclassClass = beamtalk_primitive:class_of_object(MetaclassRef),
@@ -158,4 +158,28 @@ stop(_State) ->
     %% tree, and removing the filter would let their crash reports through
     %% raw. It ignores every other event, and installing it again on the
     %% next start is a no-op.
-    ok.
+    %%
+    %% BT-6929: the program's applications have stopped, so what they wrote is
+    %% queued; `init` halts after this and would wait for a stuck child for ever.
+    case stop_status() of
+        {ok, Code} -> beamtalk_node_halt:halt_if_stuck(Code);
+        none -> ok
+    end.
+
+%% The status a stopping node ends with, if nothing else limits the wait for a child.
+%% `beamtalk run` and escripts have no such limit, so a stop that the program did not
+%% ask for (SIGTERM) counts too: OTP ends it with 0. A workspace node or a release has
+%% `+zhft`, which reports what was lost with status 255.
+-spec stop_status() -> {ok, 0..255} | none.
+stop_status() ->
+    case {beamtalk_script_harness:stop_requested(), beamtalk_capability:recorded()} of
+        {{ok, Code}, _} ->
+            {ok, Code};
+        {none, {ok, #{mode := run, node_owning := true}}} ->
+            case init:get_status() of
+                {stopping, _} -> {ok, 0};
+                _ -> none
+            end;
+        {none, _} ->
+            none
+    end.

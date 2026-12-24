@@ -97,6 +97,11 @@ pub fn run_lint(
         &dependency_stubs,
     );
     super::build::render_stub_reports(&resolved_registry.reports, Some(format));
+    // Without some types, `lint` reports calls that are fine and misses ones
+    // that are not, so there is no verdict to give.
+    resolved_registry
+        .require_complete()
+        .map_err(|message| miette::miette!("{message}\nNothing was checked."))?;
     let native_type_registry = resolved_registry.registry.map(std::sync::Arc::new);
 
     // Pass 2: analyse each file with cross-file class context.
@@ -1556,7 +1561,8 @@ mod tests {
         // No `_build/` directory exists yet — the cold-cache case.
         assert!(!layout.type_cache_dir().exists());
 
-        let Some(registry) = crate::commands::build::extract_type_specs(&layout, true, false)
+        let Some(registry) =
+            crate::commands::build::extract_type_specs(&layout, true, false).registry
         else {
             // OTP `.beam` discovery is environment-dependent (e.g. a sandbox
             // with no OTP install on disk); skip rather than false-fail.

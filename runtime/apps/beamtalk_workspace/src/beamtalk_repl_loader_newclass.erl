@@ -480,7 +480,7 @@ validate_new_class(DeclaredName, TargetPath, Loaded) ->
 class_loaded(ClassNameBin) ->
     case beamtalk_repl_errors:safe_to_existing_atom(ClassNameBin) of
         {ok, ClassName} ->
-            is_pid(beamtalk_class_registry:whereis_class(ClassName));
+            beamtalk_class_registry:class_exists(ClassName);
         {error, _} ->
             %% Name has never been interned as an atom, so it cannot be a loaded
             %% class — safe to treat as not loaded.

@@ -17,6 +17,7 @@
 use std::collections::HashMap;
 
 use beamtalk_core::compilation::ffi_stubs::StubFileLoad;
+use beamtalk_core::ffi_type_specs::{ExtractedTypeSpecs, missing_types_message};
 use beamtalk_core::semantic_analysis::type_checker::{NativeTypeRegistry, TypeProvenance};
 use beamtalk_core::source_analysis::{Diagnostic, Span};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -75,13 +76,28 @@ pub struct ResolvedTypeRegistry {
     /// each source file's incremental cache key (BT-4393), so adding, editing
     /// or removing a stub recompiles the package instead of replaying
     /// diagnostics computed against the old stubs.
+    ///
+    /// `failures` count too: diagnostics computed without some types are not
+    /// replayed once those types can be read.
     pub stub_inputs_hash: String,
+    /// [`ExtractedTypeSpecs::failures`].
+    pub failures: Vec<String>,
 }
 
 impl ResolvedTypeRegistry {
     /// Every stub-tier diagnostic, in merge order.
     pub fn diagnostics(&self) -> impl Iterator<Item = &Diagnostic> {
         self.reports.iter().flat_map(StubReport::diagnostics)
+    }
+
+    /// An error if some types could not be read: for a caller whose whole
+    /// answer is the verdict of the check, such as `beamtalk lint`.
+    ///
+    /// # Errors
+    ///
+    /// The groups of modules without types, each with its reason.
+    pub fn require_complete(&self) -> Result<(), String> {
+        missing_types_message(&self.failures).map_or(Ok(()), Err)
     }
 }
 
@@ -135,9 +151,13 @@ impl StubLayer {
 #[must_use]
 pub fn resolve_package_type_registry(
     package_root: &Utf8Path,
-    auto_extract: Option<NativeTypeRegistry>,
+    extracted: ExtractedTypeSpecs,
     dependency_stubs: &[DependencyStubsDir],
 ) -> ResolvedTypeRegistry {
+    let ExtractedTypeSpecs {
+        registry: auto_extract,
+        failures,
+    } = extracted;
     let dependency_layer = load_dependency_stub_registries(
         dependency_stubs,
         distribution_stubs_dir().as_deref(),
@@ -147,12 +167,14 @@ pub fn resolve_package_type_registry(
     if dependency_layer.is_none() && project_layer.is_none() {
         return ResolvedTypeRegistry {
             registry: auto_extract,
+            stub_inputs_hash: inputs_hash(&failures),
+            failures,
             ..ResolvedTypeRegistry::default()
         };
     }
     let mut merged = auto_extract.unwrap_or_default();
     let mut reports = Vec::new();
-    let mut stub_inputs = Vec::new();
+    let mut stub_inputs = failures.clone();
     for layer in [dependency_layer, project_layer].into_iter().flatten() {
         merged.apply_overrides(layer.registry);
         reports.extend(layer.reports);
@@ -161,7 +183,8 @@ pub fn resolve_package_type_registry(
     ResolvedTypeRegistry {
         registry: Some(merged),
         reports,
-        stub_inputs_hash: stub_inputs_hash(&stub_inputs),
+        stub_inputs_hash: inputs_hash(&stub_inputs),
+        failures,
     }
 }
 
@@ -187,14 +210,17 @@ pub fn lint_type_registry(
 ) -> ResolvedTypeRegistry {
     if let Some(root) = package_root {
         let layout = beamtalk_core::build_layout::BuildLayout::new(root);
-        let auto_extract = crate::native_type_specs::extract_project_type_specs(&layout);
-        resolve_package_type_registry(root, auto_extract, dependency_stubs)
+        let extracted = crate::native_type_specs::extract_project_type_specs(&layout);
+        resolve_package_type_registry(root, extracted, dependency_stubs)
     } else if source_files
         .iter()
         .any(|f| beamtalk_project::package::is_under_stdlib_dir(f.as_std_path()))
     {
+        let ExtractedTypeSpecs { registry, failures } =
+            crate::native_type_specs::extract_stdlib_type_specs();
         ResolvedTypeRegistry {
-            registry: crate::native_type_specs::extract_stdlib_type_specs(),
+            registry,
+            failures,
             ..ResolvedTypeRegistry::default()
         }
     } else {
@@ -202,10 +228,11 @@ pub fn lint_type_registry(
     }
 }
 
-/// Hash of the stub-file fingerprint lines (see [`StubLayer::inputs`]);
+/// Hash of what a registry was read from (see
+/// [`ResolvedTypeRegistry::stub_inputs_hash`]);
 /// empty when there are none, so a project without stubs keeps its cache
 /// keys unchanged.
-fn stub_inputs_hash(inputs: &[String]) -> String {
+fn inputs_hash(inputs: &[String]) -> String {
     if inputs.is_empty() {
         return String::new();
     }
@@ -422,4 +449,33 @@ fn load_stub_registry_from_dir(
         reports: load.files.into_iter().map(StubReport::File).collect(),
         inputs,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Diagnostics computed without some types must not be replayed from the
+    /// build cache once the types are there.
+    #[test]
+    fn missing_types_change_the_input_hash() {
+        let root = tempfile::tempdir().unwrap();
+        let root = Utf8Path::from_path(root.path()).unwrap();
+        let resolve = |failures: &[&str]| {
+            let extracted = ExtractedTypeSpecs {
+                registry: Some(NativeTypeRegistry::new()),
+                failures: failures.iter().map(ToString::to_string).collect(),
+            };
+            resolve_package_type_registry(root, extracted, &[])
+        };
+
+        let complete = resolve(&[]);
+        assert_eq!(complete.stub_inputs_hash, "");
+        assert_eq!(complete.require_complete(), Ok(()));
+
+        let partial = resolve(&["Erlang/OTP: no erl"]);
+        assert_ne!(partial.stub_inputs_hash, "");
+        let message = partial.require_complete().unwrap_err();
+        assert!(message.contains("Erlang/OTP: no erl"), "{message}");
+    }
 }

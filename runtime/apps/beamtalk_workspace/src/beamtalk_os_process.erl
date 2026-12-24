@@ -11,10 +11,9 @@ Watch an operating-system process this VM did not start, until it has exited.
 A node's distribution closes well before its process ends, so only the process
 itself tells when a stopped node is gone (BT-6907). A pid can be given to
 another process once its owner has exited, so `await_exit/3` waits for a pid
-*and* the identity `identify/1` gave for it. The CLI's `pid_liveness` (Rust),
-which a release does not ship, asks another question: whether a node is dead,
-which it is before its ports are free. Both read a Linux `stat` line by the rule
-in `tests/conformance/proc_stat_conformance.json`.
+*and* the identity `identify/1` gave for it. The CLI, which a release does not
+ship, asks the same with `pid_liveness::has_ended` (Rust). Both read a Linux
+`stat` line by the rule in `tests/conformance/proc_stat_conformance.json`.
 """.
 
 -export([identify/1, await_exit/3]).

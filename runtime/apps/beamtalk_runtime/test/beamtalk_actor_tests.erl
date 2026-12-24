@@ -3839,7 +3839,6 @@ pid_class_name_native_backing_module_test() ->
     beamtalk_class_metadata:new(),
     Live = 'Bt4657LiveClass',
     Other = 'Bt4657OtherLiveClass',
-    Stale = 'Bt4657StaleClass',
     Backing = ?MODULE,
     Pid = proc_lib:spawn(?MODULE, init, [x]),
     %% A helper the backing module starts with proc_lib is not its gen_server.
@@ -3858,8 +3857,6 @@ pid_class_name_native_backing_module_test() ->
     beamtalk_class_registry:record_class_pid(LivePid, Live),
     beamtalk_class_registry:record_class_pid(OtherPid, Other),
     try
-        %% A stale row (class process gone) is ignored.
-        ok = beamtalk_test_class_row:put_backing_module(Stale, Backing),
         ok = beamtalk_test_class_row:put_backing_module(Live, Backing),
         ?assertEqual(Live, beamtalk_actor_registry:pid_class_name(Pid)),
         ?assertEqual(nil, beamtalk_actor_registry:pid_class_name(Helper)),

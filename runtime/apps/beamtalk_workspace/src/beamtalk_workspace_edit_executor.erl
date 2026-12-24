@@ -45,7 +45,19 @@ The executor adds the queue:
 **Re-entrant edits (ADR 0157, "Re-entrant edits").** An edit submitted from a
 process that is in an edit already (an install job, or the wrapper finishing a
 dead job's install) runs inline: a nested edit cannot wait for the queue its
-own job holds. A class process (a process-bound selector body, BT-5942) cannot
+own job holds.
+
+An edit submitted by a constructor owner, while it runs a constructor that an edit waits
+for, cannot wait for the queue either (BT-6714). It starts at once, as a job of its own, so it
+is recovered like any other. The queue goes on when both are over, also when the outer edit
+gives up its wait for the constructor first. Only the edit that runs now is an outer edit: once
+it is over, the owner's edit queues.
+
+An edit that calls any other process, an actor say, whose method submits an edit is not
+seen: that edit queues behind the one that waits for it. The outer edit's call ends it
+when it times out; a call without a timeout ends with the job's deadline
+(`install_job_deadline_ms`, five minutes by default). The outer edit then fails, and the
+inner one runs. A class process (a process-bound selector body, BT-5942) cannot
 wait for a job that calls back into it, so it takes the executor's slot for the
 edit and runs the body itself, in its own process; the slot is released when the
 body returns, raises, or the process dies. It waits at most
@@ -122,6 +134,8 @@ process-dictionary queue, as with `beamtalk_workspace_install_job`. The ADR's
     %% if the wrapper is killed. For a slot: the class process, without an entry.
     %% `#lost{}`: the process that recovers.
     running = undefined :: undefined | {pid(), reference(), #entry{} | #lost{} | undefined},
+    %% The wrappers of edits that `running` waits for, with their monitors.
+    nested = #{} :: #{pid() => {reference(), #entry{}}},
     %% Monitors of jobs left by a previous executor or a killed wrapper; nothing
     %% starts until gone. `room`: waiting for `recover_lost`, to try again.
     draining = [] :: [reference() | room],
@@ -327,19 +341,25 @@ init([]) ->
 -spec handle_call(term(), gen_server:from(), #state{}) ->
     {reply, term(), #state{}}.
 handle_call({submit, Job, #{wait := Wait} = Ctx}, {Submitter, _}, State) ->
-    case Wait =:= no_wait andalso busy(State) of
+    case is_nested(Job, State) of
         true ->
-            {reply, {refused, busy_error(Ctx)}, State};
+            Entry = #entry{job = Job, ctx = Ctx, submitter = Submitter, mon = make_ref()},
+            {reply, ok, start_nested(Entry, State)};
         false ->
-            Entry = #entry{
-                job = Job,
-                ctx = Ctx,
-                submitter = Submitter,
-                mon = erlang:monitor(process, Submitter),
-                timer = start_timer(Wait, Job)
-            },
-            Queue = queue:in(Entry, State#state.queue),
-            {reply, ok, start_next(State#state{queue = Queue})}
+            case Wait =:= no_wait andalso busy(State) of
+                true ->
+                    {reply, {refused, busy_error(Ctx)}, State};
+                false ->
+                    Entry = #entry{
+                        job = Job,
+                        ctx = Ctx,
+                        submitter = Submitter,
+                        mon = erlang:monitor(process, Submitter),
+                        timer = start_timer(Wait, Job)
+                    },
+                    Queue = queue:in(Entry, State#state.queue),
+                    {reply, ok, start_next(State#state{queue = Queue})}
+            end
     end;
 handle_call({acquire, #{wait := Wait} = Ctx}, {Submitter, _} = From, State) ->
     case Wait =:= no_wait andalso busy(State) of
@@ -388,6 +408,11 @@ handle_info(
 handle_info({'DOWN', Mon, process, _Pid, _}, #state{running = {_, Mon, _}} = State) ->
     %% The wrapper is gone: the edit, recovery included, is over.
     {noreply, start_next(State#state{running = undefined})};
+handle_info({'DOWN', _Mon, process, Pid, Reason}, #state{nested = Nested} = State) when
+    is_map_key(Pid, Nested)
+->
+    {{_, Entry}, Left} = maps:take(Pid, Nested),
+    {noreply, start_next(nested_over(Entry, Reason, State#state{nested = Left}))};
 handle_info({'DOWN', Mon, process, _Pid, _}, #state{draining = Draining} = State) ->
     case lists:member(Mon, Draining) of
         true ->
@@ -405,14 +430,64 @@ handle_info(_Info, State) ->
 %%% Internal
 
 -spec busy(#state{}) -> boolean().
-busy(#state{running = Running, draining = Draining, queue = Queue}) ->
-    Running =/= undefined orelse Draining =/= [] orelse not queue:is_empty(Queue).
+busy(#state{running = Running, nested = Nested, draining = Draining, queue = Queue}) ->
+    Running =/= undefined orelse map_size(Nested) > 0 orelse Draining =/= [] orelse
+        not queue:is_empty(Queue).
+
+%% Whether an edit that is not over waits for this one (`waiting_edit/0` of
+%% `beamtalk_workspace_install_job`). A restarted executor knows the edits it found by their
+%% jobs only: while it waits for those, a wrapper that is alive is one of them.
+-spec is_nested(beamtalk_workspace_install_job:job(), #state{}) -> boolean().
+is_nested(#{outer := none}, _State) ->
+    false;
+is_nested(#{outer := #{pid := Outer}}, #state{running = {Outer, _, _}}) ->
+    true;
+is_nested(#{outer := #{pid := Outer}}, #state{nested = Nested, draining = Draining}) ->
+    is_map_key(Outer, Nested) orelse (Draining =/= [] andalso is_process_alive(Outer)).
+
+-spec start_nested(#entry{}, #state{}) -> #state{}.
+start_nested(Entry, #state{nested = Nested} = State) ->
+    case start_wrapper(Entry) of
+        {ok, {Wrapper, Mon}} -> State#state{nested = Nested#{Wrapper => {Mon, Entry}}};
+        system_limit -> State
+    end.
+
+%% The outer edit waits for the submitter, so a killed wrapper is answered for at once. What
+%% its job left is recovered before the next edit, as after a killed wrapper of `running`.
+-spec nested_over(#entry{}, term(), #state{}) -> #state{}.
+nested_over(_Entry, normal, State) ->
+    State;
+nested_over(#entry{job = Job}, Reason, #state{lost = Lost} = State) ->
+    ok = beamtalk_workspace_install_job:answer_lost(Job, Reason, []),
+    State#state{
+        draining = orphan_monitors(),
+        lost =
+            case Lost of
+                undefined -> #lost{};
+                #lost{} -> Lost
+            end
+    }.
+
+%% Start the job of `Entry`, or tell its submitter that the node has no room for it.
+-spec start_wrapper(#entry{}) -> {ok, {pid(), reference()}} | system_limit.
+start_wrapper(#entry{job = #{ref := Ref} = Job, submitter = Submitter} = Entry) ->
+    Start = fun() -> beamtalk_workspace_install_job:start_wrapper(Job) end,
+    case beamtalk_late_spawn:attempt(Start) of
+        {ok, _} = Started ->
+            Started;
+        system_limit ->
+            Submitter ! {Ref, beamtalk_workspace_install_job:no_room(), []},
+            untrack(Entry),
+            system_limit
+    end.
 
 %% Start the oldest queued edit when nothing runs. An entry whose submitter died
 %% is normally already gone (its monitor fired); skip one that raced. An edit whose
 %% process has no room on the node (BT-6917) is refused, and the queue goes on.
 -spec start_next(#state{}) -> #state{}.
-start_next(#state{running = Running} = State) when Running =/= undefined ->
+start_next(#state{running = Running, nested = Nested} = State) when
+    Running =/= undefined; map_size(Nested) > 0
+->
     State;
 start_next(#state{draining = [_ | _]} = State) ->
     State;
@@ -438,14 +513,10 @@ start_next(#state{queue = Queue} = State) ->
                 true ->
                     case Kind of
                         job ->
-                            #{ref := Ref} = Job = Entry#entry.job,
-                            Start = fun() -> beamtalk_workspace_install_job:start_wrapper(Job) end,
-                            case beamtalk_late_spawn:attempt(Start) of
+                            case start_wrapper(Entry) of
                                 {ok, {Wrapper, WMon}} ->
                                     State#state{queue = Rest, running = {Wrapper, WMon, Entry}};
                                 system_limit ->
-                                    Submitter ! {Ref, beamtalk_workspace_install_job:no_room(), []},
-                                    untrack(Entry),
                                     start_next(State#state{queue = Rest})
                             end;
                         {slot, From} ->
