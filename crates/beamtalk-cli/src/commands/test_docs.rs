@@ -216,9 +216,10 @@ fn has_bunit_tests(content: &str) -> bool {
 fn find_page_files(path: &Utf8Path, source: doc_blocks::Source) -> Result<Vec<Utf8PathBuf>> {
     match source {
         doc_blocks::Source::Markdown => util::find_files(path, &["md"]),
-        doc_blocks::Source::DocComments => beamtalk_core::file_walker::FileWalker::new()
-            .extensions(&["bt"])
-            .walk(path),
+        // Not into `_build`, where the dependencies' sources are checked out.
+        doc_blocks::Source::DocComments => {
+            beamtalk_core::file_walker::FileWalker::source_files().walk(path)
+        }
     }
 }
 

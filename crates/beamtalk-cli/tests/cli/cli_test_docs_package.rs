@@ -17,6 +17,11 @@ fn a_package_s_examples_use_its_own_classes() {
         dir.path(),
         &[
             ("beamtalk.toml", &manifest("shapes", "")),
+            // A dependency's checkout is not the package's to run.
+            (
+                "_build/deps/other/src/bad.bt",
+                "/// ```beamtalk\n/// 1 // => 2\n/// ```\nObject subclass: Bad\n",
+            ),
             (
                 "src/square.bt",
                 "/// ```beamtalk\n/// (Square side: 3) area // => 9\n/// ```\n\
@@ -35,7 +40,7 @@ fn a_package_s_examples_use_its_own_classes() {
 
     beamtalk()
         .current_dir(dir.path())
-        .args(["test-docs", "--doc-comments", "src"])
+        .args(["test-docs", "--doc-comments", "."])
         .assert()
         .failure()
         .stdout(contains("2 run (1 checked expressions passed), 1 not run"))
