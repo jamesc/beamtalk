@@ -145,7 +145,11 @@ write_shapes_json_writes_a_parseable_manifest_test() ->
         ),
         ?assertEqual(
             #{<<"1">> => <<"migrateFromV1:">>}, maps:get(<<"migrations">>, LeafJson)
-        )
+        ),
+        %% BT-7071: `--upgrade-from` compares these. `Array` inherits `count:`.
+        Inlined = maps:get(<<"inlined_methods">>, Decoded),
+        ?assertMatch(#{<<"Integer>>+">> := <<_, _/binary>>}, Inlined),
+        ?assertMatch(#{<<"Array>>count:">> := null}, Inlined)
     after
         file:delete(OutPath)
     end.

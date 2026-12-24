@@ -82,8 +82,9 @@ fn unknown_like(selector: &str) -> String {
         // No class defines it (`docs/beamtalk-language-features.md`).
         "->".to_string()
     } else if selector.contains(':') {
-        (0..selector.matches(':').count())
-            .map(|i| format!("zzUnknown{i}:"))
+        ('A'..='Z')
+            .take(selector.matches(':').count())
+            .flat_map(|part| ['z', 'z', part, ':'])
             .collect()
     } else {
         "zzUnknown".to_string()

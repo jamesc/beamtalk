@@ -18,6 +18,8 @@ and BT-7064 for that of a Queue.
 
 -include_lib("eunit/include/eunit.hrl").
 
+-export([changed_stdlib/3]).
+
 -define(SITE, 'bt@bt6689_pkg@bt6689_site').
 -define(SITE_SOURCE, <<
     "Object subclass: Bt6689Site\n"
@@ -186,6 +188,17 @@ site(Selector) ->
 %% Run `Fun` with the stdlib class in `Name`.bt loaded from its source with
 %% `From` replaced by `To`, then load the original module again.
 with_stdlib_change(Name, From, To, Fun) ->
+    {Module, Path, Original, Binary, _Classes} = changed_stdlib(Name, From, To),
+    try
+        load(Module, Path, Binary),
+        Fun()
+    after
+        load(Module, Path, Original)
+    end.
+
+%% The stdlib class in `Name`.bt compiled from its source with `From` replaced by
+%% `To`, next to the module that is installed.
+changed_stdlib(Name, From, To) ->
     Module = list_to_atom("bt@stdlib@" ++ Name),
     {Module, Original, Path} = code:get_object_code(Module),
     {ok, Source} = file:read_file(
@@ -193,15 +206,10 @@ with_stdlib_change(Name, From, To, Fun) ->
     ),
     Changed = binary:replace(Source, From, To),
     ?assert(From =:= To orelse Changed =/= Source),
-    {ok, Binary, _Classes, Module} = beamtalk_repl_compiler:compile_file(
+    {ok, Binary, Classes, Module} = beamtalk_repl_compiler:compile_file(
         binary_to_list(Changed), "stdlib/src/" ++ Name ++ ".bt", true, atom_to_binary(Module)
     ),
-    try
-        load(Module, Path, Binary),
-        Fun()
-    after
-        load(Module, Path, Original)
-    end.
+    {Module, Path, Original, Binary, Classes}.
 
 load(Module, Path, Binary) ->
     _ = code:purge(Module),

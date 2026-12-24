@@ -43,6 +43,11 @@ use super::closure::is_runtime_app;
 #[derive(Debug, Deserialize)]
 struct ShapesDoc {
     shapes: BTreeMap<String, ShapeEntry>,
+    /// `Class>>selector` → fingerprint of the stdlib methods that the
+    /// release's compiled code runs in place of a send (BT-7071); `None` where
+    /// the class inherits the method. Empty for an older `shapes.json`.
+    #[serde(default)]
+    inlined_methods: BTreeMap<String, Option<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -467,6 +472,8 @@ fn render_report(
         });
     }
 
+    let inlined_findings = changed_inlined_methods(prev, new);
+
     let error_count = migration_findings
         .iter()
         .chain(&unbumped_findings)
@@ -478,6 +485,7 @@ fn render_report(
         .iter()
         .chain(&unbumped_findings)
         .chain(&abi_findings)
+        .chain(&inlined_findings)
         .chain(&removed_findings)
         .filter(|f| f.severity == Severity::Warning)
         .count();
@@ -531,6 +539,16 @@ fn render_report(
         );
     }
 
+    if !inlined_findings.is_empty() {
+        out.push_str("\n  Stdlib methods that compiled code runs in place changed\n");
+        for f in &inlined_findings {
+            let _ = writeln!(out, "    {:<14}{}", f.class, f.severity.label());
+        }
+        out.push_str(
+            "    A running node refuses these modules: deploy this release by restarting the node.\n",
+        );
+    }
+
     if !removed_findings.is_empty() {
         out.push_str("\n  Removed classes\n");
         for f in &removed_findings {
@@ -566,6 +584,24 @@ fn render_report(
         text: out,
         has_error: error_count > 0,
     }
+}
+
+/// The methods the previous release's code runs in place and that the new one
+/// has with other source. A node that runs the previous release refuses exactly
+/// those (`beamtalk_inlined_method:check_load/2`), so its list decides.
+fn changed_inlined_methods(prev: &ShapesDoc, new: &ShapesDoc) -> Vec<Finding> {
+    if new.inlined_methods.is_empty() {
+        return Vec::new();
+    }
+    prev.inlined_methods
+        .iter()
+        .filter(|(method, code)| new.inlined_methods.get(*method).unwrap_or(&None) != *code)
+        .map(|(method, _)| Finding {
+            class: method.clone(),
+            detail: String::new(),
+            severity: Severity::Warning,
+        })
+        .collect()
 }
 
 /// `module_abi` as shown in the report: the number, or `none` for a module
@@ -659,7 +695,52 @@ mod tests {
                     )
                 })
                 .collect(),
+            inlined_methods: BTreeMap::new(),
         }
+    }
+
+    fn with_inlined(methods: &[(&str, Option<&str>)]) -> ShapesDoc {
+        let mut doc = doc(&[]);
+        doc.inlined_methods = methods
+            .iter()
+            .map(|(name, code)| ((*name).to_string(), code.map(str::to_string)))
+            .collect();
+        doc
+    }
+
+    #[test]
+    fn changed_inlined_methods_are_warnings() {
+        let prev = with_inlined(&[
+            ("List>>do:", Some("a")),
+            ("Integer>>+", Some("a")),
+            ("Set>>count:", None),
+            ("Block>>value", Some("a")),
+        ]);
+        let new = with_inlined(&[
+            ("List>>do:", Some("b")),
+            ("Integer>>+", Some("a")),
+            ("Set>>count:", Some("c")),
+            // Not run in place by the previous release: no such call site runs.
+            ("List>>newInPlace", Some("a")),
+        ]);
+        let changed: Vec<_> = changed_inlined_methods(&prev, &new)
+            .into_iter()
+            .map(|f| f.class)
+            .collect();
+        assert_eq!(changed, ["Block>>value", "List>>do:", "Set>>count:"]);
+        let report = render_report("orders", "1.3.0", "1.4.0", &prev, &new, None, None);
+        assert!(report.text.contains("List>>do:"));
+        assert!(report.text.contains("restarting the node"));
+        assert!(report.text.contains("0 errors, 3 warnings."));
+        assert!(!report.has_error);
+    }
+
+    #[test]
+    fn a_release_without_inlined_methods_is_not_compared() {
+        let listed = with_inlined(&[("List>>do:", Some("a"))]);
+        let older: ShapesDoc = serde_json::from_str(r#"{"schema":1,"shapes":{}}"#).unwrap();
+        assert!(changed_inlined_methods(&older, &listed).is_empty());
+        assert!(changed_inlined_methods(&listed, &older).is_empty());
     }
 
     #[test]
