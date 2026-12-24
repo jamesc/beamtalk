@@ -1051,8 +1051,8 @@ Two shapes carry the error together with a stacktrace: `{Class, Error, Stack}`, 
 stop reason of a generated actor whose `initialize` raised, and `{Error, Stack}`,
 what OTP makes of a raise in a callback. `Stack` tells them from a term of the same
 size that somebody stopped with (`{error, enoent, Path}`), which is the error itself.
-In the first one `Stack` can be the raw trace of `safe_dispatch`, which only generated
-code can turn into frames. A Beamtalk error keeps the frames there are, as one caught by `on:do:`
+In the first one `Stack` is the raw trace of `safe_dispatch`, which only generated code
+can turn into frames, if the actor was compiled before BT-6936. A Beamtalk error keeps the frames there are, as one caught by `on:do:`
 does; for an Erlang term they are dropped. `{'EXIT', Reason}` is what a supervisor
 makes of a start function that raised. Any other reason (`timeout`, a
 `{stop, Reason}` of a backing gen_server) is the error itself.

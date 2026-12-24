@@ -116,13 +116,13 @@ pub struct CompilerOptions {
     /// `beamtalk build` / `beamtalk lint` paths all get the check.
     pub skip_module_expression_lint: bool,
 
-    /// When true, the BEAM compile of a package build keeps all of `erlc`'s
-    /// optimisation passes (BT-5993). Default false is the dev profile, which
-    /// skips the SSA optimiser (`no_ssa_opt`): about half of the BEAM compile
-    /// time, with identical behaviour and slower generated code. Set by the
-    /// commands that produce a deliverable (`beamtalk release`, `beamtalk
-    /// escript`). It is part of the build provenance stamp, so switching
-    /// profiles rebuilds once.
+    /// When true, the generated code is what a release ships: it leaves out the
+    /// development check of constructors that run in the caller (ADR 0167 §4).
+    /// It does not change the options of the BEAM compile, which runs all of
+    /// `erlc`'s optimisation passes in every build (BT-7052). Set by
+    /// `--optimize` and by the commands that produce a deliverable (`beamtalk
+    /// release`, `beamtalk escript`). It is part of the build provenance stamp,
+    /// so switching it rebuilds once.
     pub optimize_beam: bool,
 
     /// The package name of the module being compiled (ADR 0071).

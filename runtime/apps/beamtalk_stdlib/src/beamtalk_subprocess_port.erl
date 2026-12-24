@@ -44,7 +44,7 @@ other while keeping both DRY.
 -type config() :: #{
     executable := binary(),
     args := [binary()],
-    env => #{binary() => binary()},
+    env => #{binary() => binary() | nil},
     clean_env => #{binary() => binary()},
     dir => binary()
 }.

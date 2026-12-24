@@ -9,6 +9,7 @@
 //! first write fails: nothing here depends on timing.
 
 use crate::cli_common;
+use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Output, Stdio};
 
 #[derive(Clone, Copy, Debug)]
@@ -105,6 +106,66 @@ fn build_still_builds_bt_6953() {
         0,
         |_, _| {},
     );
+}
+
+/// BT-6971: what the Erlang side of a build and of a release's launcher writes
+/// to a closed stderr is dropped, and the node ends with the status it would
+/// have had. A raise ends it with another.
+#[test]
+fn a_node_survives_a_closed_stderr_bt_6971() {
+    let cases: [(&str, &str, i32); 4] = [
+        (
+            "warnings of a build",
+            "beamtalk_compile_diagnostics:print_warnings(\
+             [{\"x.core\", [{none, erl_lint, {unused_var, 'X'}}]}]), halt(7).",
+            7,
+        ),
+        // Nothing to read: the worker ends with 0 once it has answered.
+        (
+            "a request the build worker refuses",
+            "beamtalk_build_worker:main().",
+            0,
+        ),
+        (
+            "the usage of a release's eval",
+            "beamtalk_release_launcher:eval_main().",
+            2,
+        ),
+        // No `vm.args`: the check refuses to start the release.
+        (
+            "a release that cannot start",
+            "beamtalk_release_launcher:tls_preflight_main().",
+            2,
+        ),
+    ];
+    let ebins: Vec<_> =
+        std::fs::read_dir(cli_common::project_root().join("runtime/_build/default/lib"))
+            .expect("the built runtime")
+            .map(|app| app.expect("app").path().join("ebin"))
+            .collect();
+    for (what, eval, status) in cases {
+        let env = beamtalk_cli::env::Env::from_process();
+        let mut cmd = beamtalk_process::erl::ErlCommand::program(&env).into_command();
+        cmd.arg("-noshell").arg("-pa").args(&ebins);
+        let mut child = cmd
+            .args(["-eval", eval])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(closed_pipe())
+            .spawn()
+            .expect("spawn erl");
+        let mut stdin = child.stdin.take().expect("stdin");
+        // The other nodes may be gone before they read it.
+        let _ = stdin.write_all(b"not a request.\n");
+        // The worker takes a stdin that ends before its answer for a dead parent.
+        let mut answer = String::new();
+        BufReader::new(child.stdout.take().expect("stdout"))
+            .read_line(&mut answer)
+            .expect("read stdout");
+        drop(stdin);
+        let status_code = child.wait().expect("wait").code();
+        assert_eq!(status_code, Some(status), "{what}: {answer}");
+    }
 }
 
 #[test]

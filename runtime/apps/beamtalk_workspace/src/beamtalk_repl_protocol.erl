@@ -49,6 +49,7 @@ requests, "type"-keyed responses) has been removed.
     %% The one place a warning list becomes JSON (BT-4449), shared with
     %% `beamtalk_repl_json`'s warning-carrying encoders.
     maybe_add_warnings/2,
+    warning_text/1,
     undefined_to_null/1,
     get_op/1,
     get_id/1,
@@ -590,6 +591,13 @@ maybe_add_warnings(Map, Warnings) ->
         true -> WithMessages#{<<"warning_details">> => [warning_detail(W) || W <- Warnings]};
         false -> WithMessages
     end.
+
+-doc "A warning as one text, for a channel that carries no `warning_details`.".
+-spec warning_text(warning()) -> binary().
+warning_text(#{message := Message, hint := Hint}) ->
+    <<Message/binary, "\nHint: ", Hint/binary>>;
+warning_text(Warning) ->
+    warning_message(Warning).
 
 -spec warning_message(warning()) -> binary().
 warning_message(#{message := Message}) -> Message;

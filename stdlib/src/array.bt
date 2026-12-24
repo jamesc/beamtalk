@@ -24,6 +24,14 @@
 /// ```
 sealed typed Collection(E) subclass: Array(E)
 
+  /// Create an empty Array.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Array new                        // => #[]
+  /// ```
+  class new -> Array(E) => (Erlang beamtalk_array) new
+
   /// Create an Array from a list of elements.
   ///
   /// ## Examples

@@ -74,9 +74,9 @@ pub(crate) fn build_flags(
     if stdlib_mode {
         flags.push("stdlib-mode");
     }
-    // BT-5993: the default (dev) profile skips erlc's SSA optimiser, so only
-    // the optimised profile is named and a default build keeps an empty flag
-    // string, as before.
+    // A default build adds the constructor check (ADR 0167 §4), an optimised one
+    // does not. Only the latter is named, so a default build keeps an empty flag
+    // string.
     if optimize_beam {
         flags.push("optimize-beam");
     }

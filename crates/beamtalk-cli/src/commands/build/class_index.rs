@@ -315,17 +315,18 @@ pub(crate) fn build_class_index(
 }
 
 /// The cross-file context Pass 2 hands `analyse_full`, for hashing.
-struct SurfaceInputs<'a> {
-    class_infos: &'a [beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo],
-    protocol_infos: &'a [beamtalk_core::semantic_analysis::protocol_registry::ProtocolInfo],
-    alias_infos: &'a [beamtalk_core::semantic_analysis::AliasInfo],
-    class_superclass_index: &'a HashMap<String, String>,
-    class_module_index: &'a HashMap<String, String>,
+pub(crate) struct SurfaceInputs<'a> {
+    pub(crate) class_infos: &'a [beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo],
+    pub(crate) protocol_infos:
+        &'a [beamtalk_core::semantic_analysis::protocol_registry::ProtocolInfo],
+    pub(crate) alias_infos: &'a [beamtalk_core::semantic_analysis::AliasInfo],
+    pub(crate) class_superclass_index: &'a HashMap<String, String>,
+    pub(crate) class_module_index: &'a HashMap<String, String>,
 }
 
 /// The analysis-surface hash and per-name surface keys for a package build,
 /// computed after trait flattening.
-fn analysis_surface(
+pub(crate) fn analysis_surface(
     inputs: &SurfaceInputs<'_>,
 ) -> (String, Option<super::surface_key::SurfaceKeys>) {
     // BT-4336: hashed after flattening, over the cross-file context Pass 2

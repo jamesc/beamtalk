@@ -337,7 +337,4 @@ sealed typed Value subclass: Result(T, E) native: beamtalk_result
   /// (Result ok: 42) printString       // => "Result ok: 42"
   /// (Result error: #x) printString    // => "Result error: #x"
   /// ```
-  printString -> String =>
-    self.isOk
-      ifTrue: ["Result ok: " ++ self.okValue printString]
-      ifFalse: ["Result error: " ++ self.errReason printString]
+  printString -> String => (Erlang beamtalk_container_print) result: self

@@ -2853,7 +2853,18 @@ fn e2e_plain_protocol_use_follows_the_dependency_order() {
 #[serial(e2e)]
 fn e2e_protocols_follow_their_files() {
     let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+    // The dependencies are in the project, which has two names: the build notes the one
+    // without the link in their code (BT-7025).
+    #[cfg(unix)]
+    let app = {
+        fs::create_dir(tmp_dir.path().join("real")).expect("create the directory");
+        std::os::unix::fs::symlink(tmp_dir.path().join("real"), tmp_dir.path().join("link"))
+            .expect("link to it");
+        tmp_dir.path().join("link/app")
+    };
+    #[cfg(not(unix))]
     let app = tmp_dir.path().join("app");
+    let deps = app.join("deps");
     let protocol = |name: &str, word: &str| {
         format!("Protocol define: {name}\n  greeting -> String => \"{word}\"\n")
     };
@@ -2865,7 +2876,7 @@ fn e2e_protocols_follow_their_files() {
             _ => "",
         };
         write_package(
-            &tmp_dir.path().join(dir),
+            &deps.join(dir),
             name,
             dependencies,
             &[("src/greets.bt", greets)],
@@ -2877,8 +2888,8 @@ fn e2e_protocols_follow_their_files() {
             &app,
             "e2e_app",
             &format!(
-                "e2e_one = {{ path = \"../{one}\" }}\ne2e_two = {{ path = \"../two\" }}\n\
-                 e2e_three = {{ path = \"../three\" }}\n"
+                "e2e_one = {{ path = \"deps/{one}\" }}\ne2e_two = {{ path = \"deps/two\" }}\n\
+                 e2e_three = {{ path = \"deps/three\" }}\n"
             ),
             &[
                 ("src/greets.bt", own.to_string()),
@@ -2922,11 +2933,11 @@ fn e2e_protocols_follow_their_files() {
     // gone. A live edit is still one of that package's protocol.
     let move_first = |from: &str, to: &str, word: &str| {
         write_dependency(to, "e2e_one", protocol("E2eGreets", word));
-        let two = tmp_dir.path().join("two/beamtalk.toml");
+        let two = deps.join("two/beamtalk.toml");
         let manifest = fs::read_to_string(&two).expect("read manifest");
         let manifest = manifest.replace(&format!("../{from}"), &format!("../{to}"));
         fs::write(&two, manifest).expect("write manifest");
-        fs::remove_dir_all(tmp_dir.path().join(from)).expect("remove the old directory");
+        fs::remove_dir_all(deps.join(from)).expect("remove the old directory");
     };
     let expect_one_text_of_each = |client: &mut ReplClient| {
         assert_eq!(
@@ -2977,6 +2988,17 @@ fn e2e_protocols_follow_their_files() {
 fn e2e_sync_reaches_the_users_of_a_changed_protocol() {
     for with_session in [true, false] {
         let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+        // The project has two names, as under the temporary directory of macOS: the
+        // workspace gets the one through the link, its working directory answers the other
+        // (BT-7025).
+        #[cfg(unix)]
+        let app = {
+            fs::create_dir(tmp_dir.path().join("real")).expect("create the directory");
+            std::os::unix::fs::symlink(tmp_dir.path().join("real"), tmp_dir.path().join("link"))
+                .expect("link to it");
+            tmp_dir.path().join("link/app")
+        };
+        #[cfg(not(unix))]
         let app = tmp_dir.path().join("app");
         let protocol = |name: &str, word: &str| {
             format!("Protocol define: {name}\n  greeting -> String => \"{word}\"\n")
@@ -3090,15 +3112,20 @@ fn e2e_sync_reaches_the_users_of_a_changed_protocol() {
         let report = run_sync(&mut client);
         assert_eq!(greetings(&mut client), all("back"), "{report}");
 
-        // A load of the one file.
-        write("src/greets.bt", &protocol("E2eHello", "load"));
-        client
-            .eval(&format!(
-                "Workspace load: \"{}\"",
-                app.join("src/greets.bt").display()
-            ))
-            .expect("load the protocol's file");
-        assert_eq!(greetings(&mut client), all("load"));
+        // A load of the one file, by either name. The last is the one that the relative path
+        // below does not resolve to.
+        let file = app.join("src/greets.bt");
+        #[cfg(unix)]
+        let real = file.canonicalize().expect("the name without the link");
+        #[cfg(not(unix))]
+        let real = file.clone();
+        for (word, file) in [("real", real), ("load", file)] {
+            write("src/greets.bt", &protocol("E2eHello", word));
+            client
+                .eval(&format!("Workspace load: \"{}\"", file.display()))
+                .expect("load the protocol's file");
+            assert_eq!(greetings(&mut client), all(word));
+        }
 
         // By a relative path, and the protocol is gone from it.
         write("src/greets.bt", &protocol("E2eOther", "other"));

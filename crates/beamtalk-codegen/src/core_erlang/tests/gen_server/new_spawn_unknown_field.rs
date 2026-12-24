@@ -56,7 +56,7 @@ fn test_actor_init_base_validates_init_args_leaf_only() {
     let init = extract_core_fn(&code, "'init'/1 = fun").expect("init/1 must be generated");
     assert!(
         init.contains(
-            "'beamtalk_class_instantiation':'check_init_args'\
+            "'beamtalk_class_instantiation':'check_spawn_args'\
              ('Counter', 'spawnWith:', DefaultState, InitArgs, ['$bt_init_ack'])"
         ),
         "init/1 must validate InitArgs against DefaultState. Got:\n{init}"
@@ -90,7 +90,7 @@ fn test_actor_init_subclass_validates_against_merged_state() {
     let init = extract_core_fn(&code, "'init'/1 = fun").expect("init/1 must be generated");
     assert!(
         init.contains(
-            "'beamtalk_class_instantiation':'check_init_args'\
+            "'beamtalk_class_instantiation':'check_spawn_args'\
              ('LoggingCounter', 'spawnWith:', MergedState, InitArgs, ['$bt_init_ack'])"
         ),
         "subclass init/1 must validate against MergedState. Got:\n{init}"
@@ -123,11 +123,11 @@ fn test_spawn_reraises_init_unknown_field_keeps_other_wraps() {
 
     let spawn = extract_core_fn(&code, "'spawn'/1 = fun").expect("spawn/1 must be generated");
     assert!(
-        spawn.contains("call 'beamtalk_error':'extract_beamtalk_error'(Reason, 4)"),
-        "spawn/1 must look for a beamtalk_error in the start reason. Got:\n{spawn}"
+        spawn.contains("case call 'beamtalk_error':'is_config_rejection'(Reason) of"),
+        "spawn/1 must ask whether init/1 rejected the caller's keys. Got:\n{spawn}"
     );
     assert!(
-        spawn.contains("<'true'> when 'true' -> call 'beamtalk_error':'raise'(InitErr)"),
+        spawn.contains("<'true'> when 'true' -> call 'beamtalk_error':'raise'(Reason)"),
         "spawn/1 must re-raise init/1's unknown_field unwrapped. Got:\n{spawn}"
     );
     assert!(

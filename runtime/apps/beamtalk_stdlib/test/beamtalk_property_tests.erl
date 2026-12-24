@@ -1217,9 +1217,14 @@ isolated_hung_worker_is_killed_test() ->
         end
     end,
     #{result := failed} = ?P:check(?P:byte(), Check, #{case_limit_ms => 50, max_evaluations => 3}),
+    %% The shrinker evaluates again, each time with a worker of its own.
+    Workers = [_ | _] = drain_workers(),
+    ?assertEqual([], [W || W <- Workers, is_process_alive(W)]).
+
+drain_workers() ->
     receive
-        {worker, Pid} -> ?assertEqual(false, is_process_alive(Pid))
-    after 1000 -> ?assert(false)
+        {worker, Pid} -> [Pid | drain_workers()]
+    after 0 -> []
     end.
 
 %% A worker that exits without answering is a raised exit, not a hang.

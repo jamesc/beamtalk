@@ -452,7 +452,7 @@ find stdlib/test -maxdepth 1 -name '*.bt' | wc -l
 
 **No workspace under `beamtalk test`:** the class-side facades (ADR 0129) are ordinary classes, so `Beamtalk`, `Transcript show:` (which falls back to Logger) and `SystemNavigation` work in BUnit. `Workspace` has no live workspace behind it there: `Workspace isAvailable` answers `false` and every other `Workspace` selector raises `no_workspace`. BUnit therefore checks `Workspace` selectors by reflection (`Workspace class includesSelector: #load:`); live behaviour belongs in `tests/repl-protocol/cases/*.btscript` (see `stdlib/test/workspace_test.bt`).
 
-**Test fixtures:** Place fixture classes in `stdlib/test/fixtures/`. All `.bt` files in this directory are automatically compiled and made available to all test files — no explicit loading needed. Just use the class name directly in your tests.
+**Test fixtures:** Place fixture classes in `stdlib/test/fixtures/`. All `.bt` files in this directory are automatically compiled and made available to all test files — no explicit loading needed. Just use the class name directly in your tests. The compiled fixtures are kept in `stdlib/test/_build/` between runs (BT-6869), so only the first run after a new compiler or a fresh checkout compiles all of them; later runs compile the fixtures that changed. See [Incremental Compilation](../beamtalk-tooling.md#incremental-compilation) for how that is decided.
 
 **Hazard — shared `Supervisor`/`DynamicSupervisor` fixtures:** `supervise` on a `Supervisor`/`DynamicSupervisor` subclass registers the running process under `{local, ClassName}` — one node-wide, name-registered singleton, not a per-test instance (`beamtalk_supervisor:startLink/1`). Since BUnit runs non-serial test classes concurrently, any two test classes that call `supervise`/`stop` on the *same* fixture class race: one test's teardown can `stop` the shared supervisor (and its children) out from under another test still using it, producing spurious "actor process has terminated" failures (BT-2729, BT-3379). If a test class touches a shared `Supervisor`/`DynamicSupervisor` fixture, declare `class serial -> Boolean => true` on it (see `SupervisorWhichTest` or `DynamicSupervisorDefaultsTest`) so it never runs concurrently with another class sharing that fixture.
 
@@ -678,7 +678,10 @@ config-load time for `beamtalk_runtime`, `beamtalk_workspace` and
 
 Do not pass `--app=...` in a recipe or workflow: EUnit's `{application, App}`
 spec alone never reaches a test-dir module with no `src/` counterpart, which
-is how ~50 suites were silently skipped before BT-3896. Do not wire a suite
+is how ~50 suites were silently skipped before BT-3896. The same holds for
+`beamtalk_stdlib`, which has no place in that list: run its suites with
+`rebar3 eunit --dir=apps/beamtalk_stdlib/test`, the set CI runs. `--app=beamtalk_stdlib`
+leaves out those with no `src/` counterpart (BT-6872). Do not wire a suite
 into another via `{module, ...}` generators either — it runs on its own.
 
 All of these suites share **one VM**, standalone suites after the companions.
