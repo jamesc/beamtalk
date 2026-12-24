@@ -71,7 +71,10 @@ def describe(pid):
 
 def main(argv):
     seconds, command = float(argv[0]), argv[1:]
-    child = subprocess.Popen(command, start_new_session=True)
+    # Without a handler these two end the script at once and leave the command running.
+    for stop in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(stop, lambda number, _frame: sys.exit(128 + number))
+    child = subprocess.Popen(command)
     try:
         return child.wait(timeout=seconds)
     except subprocess.TimeoutExpired:
@@ -82,7 +85,12 @@ def main(argv):
     finally:
         # On a hang, and when this script itself is stopped.
         if child.poll() is None:
-            os.killpg(child.pid, signal.SIGKILL)
+            # Each process, not the group: nextest may give a test binary a group of its own.
+            for pid in descendants(child.pid):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass  # it has ended
             child.wait()
 
 
