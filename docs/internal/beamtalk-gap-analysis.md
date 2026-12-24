@@ -459,9 +459,7 @@ case call 'module':'safe_dispatch'(Selector, Args, State) of
 
 **DDD Model Decision (ADR-3):** Each future is a BEAM process.
 
-**Current State:** ✅ **IMPLEMENTED** (beamtalk_future.erl)
-
-**Status:** ✅ Complete
+**Current State:** Removed (BT-6994). Sends are synchronous (ADR 0043).
 
 ---
 
