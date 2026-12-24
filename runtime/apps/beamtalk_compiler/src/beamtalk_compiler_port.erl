@@ -43,7 +43,7 @@ verification that BEAM can invoke the Rust compiler via a port.
     reindent_method_source/3,
     reindent_method_source/4,
     reshape_method_source/4,
-    complete_method_source/3,
+    complete_method_source/4,
     find_selector_send_spans/4,
     find_class_reference_spans/3,
     find_declaration_uses/5,
@@ -1910,14 +1910,24 @@ The complete method definition for `Source' patching `Selector' (BT-4911).
 which case the compiler synthesises the `Selector => ' header in front of it
 (after any leading comments). The same rule `compile_method' applies, exposed
 for callers that splice the definition into a file themselves rather than
-compiling it. Pure text transform: parse problems are not reported here, except
+compiling it. With `Standing', the text of the method that is replaced and whether
+`Source' is all there is to the new one, the result keeps the old one's `///' comment and
+`@expect' as `compile_method' does (`whole_method', BT-7103).
+Pure text transform: parse problems are not reported here, except
 that a keyword or binary method without its header has no complete definition
 and is `{error, missing_header, Message}` (BT-6902).
 """.
--spec complete_method_source(port(), binary(), binary()) ->
+-spec complete_method_source(port(), binary(), binary(), {binary(), boolean()} | undefined) ->
     {ok, binary()} | {error, missing_header | port_error | bad_argument, binary()}.
-complete_method_source(Port, Source, Selector) when is_binary(Source), is_binary(Selector) ->
-    Request = #{command => complete_method_source, source => Source, selector => Selector},
+complete_method_source(Port, Source, Selector, Standing) when
+    is_binary(Source), is_binary(Selector)
+->
+    Request0 = #{command => complete_method_source, source => Source, selector => Selector},
+    Request =
+        case Standing of
+            undefined -> Request0;
+            {Text, Whole} -> Request0#{standing => Text, whole_method => Whole}
+        end,
     port_roundtrip(
         Port,
         Request,
@@ -1926,7 +1936,7 @@ complete_method_source(Port, Source, Selector) when is_binary(Source), is_binary
         fun handle_complete_method_response/1,
         port
     );
-complete_method_source(_Port, _Source, _Selector) ->
+complete_method_source(_Port, _Source, _Selector, _Standing) ->
     {error, bad_argument, <<"complete_method_source: source and selector must be binary">>}.
 
 -spec handle_reindent_response(map()) -> {ok, binary()} | {error, port_error, binary()}.

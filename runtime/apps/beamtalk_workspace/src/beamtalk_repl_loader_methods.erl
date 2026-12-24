@@ -27,8 +27,16 @@ Single-method install, precheck and removal for the loader (`install_method/8,9`
     precheck_method/4,
     precheck_class_shape/2,
     capture_signature_removal/3,
-    splice_out_span/2
+    splice_out_span/2,
+    text_and_whole/1
 ]).
+
+-export_type([method_text/0]).
+
+%% The new text of a method. What the method has now and the text does not mention, its
+%% `///' comment and `@expect', is kept, unless `whole' says that the text is all there is
+%% to the method, as when an editor started from the full text, or an undo brings one back.
+-type method_text() :: binary() | {whole, binary()}.
 
 -doc """
 Install a single method into a class via the structured backend compile
@@ -45,7 +53,7 @@ patched class stays flushable + revertable.
 -spec install_method(
     binary(),
     binary(),
-    binary(),
+    method_text(),
     durable | ephemeral,
     binary(),
     human | agent,
@@ -76,7 +84,7 @@ on the wrong side. Otherwise identical to `install_method/8`.
 -spec install_method(
     binary(),
     binary(),
-    binary(),
+    method_text(),
     durable | ephemeral,
     binary(),
     human | agent,
@@ -132,7 +140,7 @@ install_method(
 -spec install_class_method(
     binary(),
     binary(),
-    binary(),
+    method_text(),
     durable | ephemeral,
     binary(),
     human | agent,
@@ -188,7 +196,7 @@ install_class_method(
 -spec install_method_with_source(
     binary(),
     binary(),
-    binary(),
+    method_text(),
     string(),
     durable | ephemeral,
     binary(),
@@ -212,9 +220,11 @@ install_method_with_source(
     IsClassMethod
 ) ->
     ClassSourceBin = unicode:characters_to_binary(ClassSource),
-    MethodSourceBin = unicode:characters_to_binary(MethodSource),
+    {Text, Whole} = text_and_whole(MethodSource),
+    MethodSourceBin = unicode:characters_to_binary(Text),
     {_Module, SourcePath} = beamtalk_repl_loader_support:patch_module_target(ClassNameBin),
-    Options = method_reload_options(ClassNameBin, SelectorBin, IsClassMethod),
+    Options0 = method_reload_options(ClassNameBin, SelectorBin, IsClassMethod),
+    Options = Options0#{whole_method => Whole},
     case beamtalk_repl_compiler:compile_method_reload(ClassSourceBin, MethodSourceBin, Options) of
         {ok, #{selector := Selector}} when Selector =/= SelectorBin ->
             %% The body declares a different selector than the caller asked to
@@ -269,6 +279,10 @@ install_method_with_source(
         {error, Reason} ->
             {error, Reason, <<>>, Warnings, State}
     end.
+
+-spec text_and_whole(method_text()) -> {binary(), boolean()}.
+text_and_whole({whole, Text}) -> {Text, true};
+text_and_whole(Text) -> {Text, false}.
 
 %% What the compiler needs to merge a method into a class's source. `selector`
 %% lets it synthesise the `selector => ' header for a bare body (BT-4911).

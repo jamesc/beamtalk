@@ -295,7 +295,16 @@ pub fn parse_method(tokens: Vec<Token>) -> (Option<crate::ast::MethodDefinition>
     let header_expect = expect_on_header_line(&tokens);
     let mut parser = Parser::new(tokens);
     parser.input = ParserInput::Method;
-    let method = parser.parse_method_definition();
+    // An `@expect` above the header is part of the method, as in a class body.
+    let pending = parser.parse_pending_declaration_expect();
+    let method = parser.parse_method_definition().map(|mut method| {
+        pending.apply_to(
+            &mut method.expect,
+            &mut method.doc_comment,
+            &mut method.comments,
+        );
+        method
+    });
 
     // The method is an edit unit of a class body, where an `@expect` on the
     // `=>` line is a declaration-level directive in the wrong place. Outside a
@@ -371,6 +380,7 @@ fn drop_cascaded_errors(diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
 /// - The last token is a keyword (`at:`), binary operator (`+`), assignment
 ///   (`:=`), cascade (`;`), return (`^`), or pipeline (`|>`) — all of which
 ///   expect a following expression
+/// - There is only a `///` comment, which belongs to the definition after it
 ///
 /// Extra closing delimiters (e.g., `]` alone) are treated as complete so
 /// the evaluator can report the syntax error rather than waiting forever.
@@ -399,8 +409,8 @@ enum InputScan {
     /// mid-expression: only more input can finish it.
     Incomplete,
     /// Balanced and not mid-expression, but kept incomplete only by a class
-    /// definition without methods or a protocol definition: a blank line
-    /// submits it.
+    /// definition without methods, a protocol definition or a `///` comment with
+    /// nothing after it: a blank line submits it.
     IncompleteUntilBlankLine,
 }
 
@@ -410,6 +420,16 @@ fn scan_input(source: &str) -> InputScan {
     }
 
     let tokens = lex_with_eof(source);
+
+    // Only a `///` comment so far: it belongs to the definition that follows (BT-7103).
+    if let [only] = tokens.as_slice()
+        && only
+            .leading_trivia()
+            .iter()
+            .any(super::Trivia::is_doc_comment)
+    {
+        return InputScan::IncompleteUntilBlankLine;
+    }
 
     let mut bracket_depth: i32 = 0; // [ ]
     let mut paren_depth: i32 = 0; // ( )
@@ -2803,9 +2823,20 @@ impl Parser {
     /// - `ClassName >> selector => body` (instance method)
     /// - `ClassName class >> selector => body` (class method)
     ///
+    /// either with an `@expect` on a line of its own above it.
+    ///
     /// We look ahead to detect `Identifier >>` followed by a method selector and `=>`.
     pub(super) fn is_at_standalone_method_definition(&self) -> bool {
         let mut offset = 0;
+        if matches!(self.current_kind(), TokenKind::AtExpect) {
+            offset += 1;
+            while self
+                .peek_token_at(offset)
+                .is_some_and(|t| !t.has_leading_newline())
+            {
+                offset += 1;
+            }
+        }
 
         // Must start with an uppercase identifier (class name) or a lowercase
         // identifier followed by `@` and an uppercase identifier (package-qualified,
