@@ -385,30 +385,29 @@ generation_moves_on_invalidate_test() ->
     ?assertNotEqual(Gen0, beamtalk_class_derived_cache:generation()).
 
 %% A writer that found no pause, and puts its generation only after one has begun, leaves none
-%% (BT-6956). Other puts make the writer wait for its turn, and it is suspended there. Not each
-%% round stops it at that point.
+%% (BT-6956). Other puts make the writer wait for its turn, and it is suspended there. Without
+%% the writer's second look at the pauses about three rounds in four end with a generation.
 pause_overtakes_a_write_test_() ->
     {setup, fun() -> spawn_link(fun() -> keep_putting(0) end) end,
         fun(Busy) ->
             unlink(Busy),
             exit(Busy, kill),
-            persistent_term:erase({?MODULE, busy})
+            persistent_term:erase({?MODULE, busy}),
+            %% A round that was cut off leaves its pause, and nothing is cached after it.
+            beamtalk_class_derived_cache:is_paused() andalso beamtalk_class_derived_cache:resume()
         end,
         fun() ->
             ok = beamtalk_class_derived_cache:new(),
-            lists:foreach(fun(_) -> pause_overtakes_a_write() end, lists:seq(1, 200)),
+            Waited = [pause_overtakes_a_write() || _ <- lists:seq(1, 20)],
+            ?assert(lists:member(true, Waited)),
             ?assertNot(beamtalk_class_derived_cache:is_paused())
         end}.
 
+%% Whether the writer was suspended while it waited to put its generation.
 pause_overtakes_a_write() ->
     Before = beamtalk_class_derived_cache:generation(),
     {Writer, Ref} = spawn_monitor(fun beamtalk_class_derived_cache:invalidate/0),
-    %% The write is done by a helper that the writer monitors.
-    Suspended =
-        case process_info(Writer, monitors) of
-            {monitors, [{process, Helper}]} -> suspended(Helper);
-            _ -> []
-        end,
+    Suspended = suspend_waiting(put_helper(Writer)),
     ok = beamtalk_class_derived_cache:pause(),
     [erlang:resume_process(Pid) || Pid <- Suspended],
     receive
@@ -418,7 +417,26 @@ pause_overtakes_a_write() ->
     ok = beamtalk_class_derived_cache:resume(),
     After = beamtalk_class_derived_cache:generation(),
     ?assert(is_integer(After)),
-    ?assertNotEqual(Before, After).
+    ?assertNotEqual(Before, After),
+    Suspended =/= [].
+
+%% The process that puts the generation for `Writer`, which monitors it.
+put_helper(Writer) ->
+    case process_info(Writer, monitors) of
+        {monitors, [{process, Helper}]} -> Helper;
+        {monitors, []} -> put_helper(Writer);
+        undefined -> none
+    end.
+
+%% The node suspends a process that waits for its turn to put.
+suspend_waiting(none) ->
+    [];
+suspend_waiting(Pid) ->
+    case process_info(Pid, status) of
+        {status, suspended} -> suspended(Pid);
+        {status, _} -> suspend_waiting(Pid);
+        undefined -> []
+    end.
 
 %% `badarg`: the process had ended before the call. `exited`: it ended while the call waited for it.
 suspended(Pid) ->

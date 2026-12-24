@@ -953,7 +953,7 @@ mod tests {
         record_unfinished_node(paths, &fixture.id, &info, &miette!("no port in time"));
         let detail = super::super::lifecycle::workspace_status(paths, Some(&fixture.id)).unwrap();
         assert_eq!((detail.port, detail.pid), (None, Some(pid)));
-        let err = super::super::stop_workspace(env, paths, Some(&fixture.id), false)
+        let err = super::super::stop_workspace(env, paths, Some(&fixture.id), false, None)
             .expect_err("the node does not answer")
             .to_string();
         assert!(err.contains("has not reported a port"), "{err}");
@@ -965,7 +965,7 @@ mod tests {
         assert_eq!((found.port, found.pid), (port, pid));
         assert_eq!(found.nonce.as_deref(), Some("late-nonce"));
 
-        super::super::stop_workspace(env, paths, Some(&fixture.id), true)
+        super::super::stop_workspace(env, paths, Some(&fixture.id), true, None)
             .expect("stop --force finds the node");
         assert!(!is_process_alive(pid), "the node was ended");
 
@@ -1065,7 +1065,7 @@ mod tests {
         assert_eq!(status(), WorkspaceStatus::Running);
         drop(listener);
         assert!(refusal().contains("does not answer"));
-        super::super::stop_workspace(env, paths, Some(&fixture.id), true)
+        super::super::stop_workspace(env, paths, Some(&fixture.id), true, None)
             .expect("stop --force finds the node");
         assert!(!is_process_alive(pid), "the node was ended");
         let _ = child.wait();

@@ -261,7 +261,7 @@ pub fn verify_server_versions(
 ) -> Result<(), String> {
     let versions = versions.ok_or_else(|| {
         format!(
-            "Workspace did not report versions (describe has no versions map) — \
+            "{NODE_WITHOUT_VERSIONS} (describe has no versions map) — \
              the node predates the version handshake. Client is beamtalk \
              {beamtalk_version}. {}",
             version_mismatch_remedy(beamtalk_version, None)
@@ -272,13 +272,53 @@ pub fn verify_server_versions(
     match (server_beamtalk, server_protocol) {
         (Some(bt), Some(p)) if bt == beamtalk_version && p == protocol_version => Ok(()),
         _ => Err(format!(
-            "Workspace version mismatch: node reports beamtalk {}, protocol {}; \
+            "{CLIENT_VERSION_MISMATCH} node reports beamtalk {}, protocol {}; \
              this client is beamtalk {beamtalk_version}, protocol {protocol_version}. {}",
             server_beamtalk.unwrap_or("<missing>"),
             server_protocol.unwrap_or("<missing>"),
             version_mismatch_remedy(beamtalk_version, server_beamtalk),
         )),
     }
+}
+
+/// How a node's own version-mismatch refusal starts
+/// (`beamtalk_ws_handler:check_client_versions/1`, a node of any version).
+const NODE_VERSION_MISMATCH: &str = "Version mismatch:";
+
+/// How [`verify_server_versions`]'s errors start.
+const CLIENT_VERSION_MISMATCH: &str = "Workspace version mismatch:";
+const NODE_WITHOUT_VERSIONS: &str = "Workspace did not report versions";
+
+/// `error`, a failed connection's message, with the workspace's unsaved edits
+/// added when it is a version mismatch (BT-7095): that message says to stop the
+/// node, and the edits go with it. Any other error is returned as it is.
+///
+/// The workspace is the one under `workspaces_root` that owns `cookie`. Its
+/// edits are read from disk, as the node has refused this client.
+#[must_use]
+pub fn with_unsaved_edits(
+    error: String,
+    workspaces_root: &std::path::Path,
+    cookie: &str,
+    port: u16,
+) -> String {
+    let reason = error
+        .strip_prefix(AUTH_REJECTED_PREFIX)
+        .map_or(error.as_str(), |rest| rest.trim_start_matches([':', ' ']));
+    let mismatch = [
+        NODE_VERSION_MISMATCH,
+        CLIENT_VERSION_MISMATCH,
+        NODE_WITHOUT_VERSIONS,
+    ]
+    .iter()
+    .any(|start| reason.starts_with(start));
+    if !mismatch {
+        return error;
+    }
+    beamtalk_workspace::workspace_with_cookie_in(workspaces_root, cookie, port)
+        .and_then(|id| beamtalk_workspace::workspace_dir_in(workspaces_root, &id).ok())
+        .and_then(|dir| beamtalk_workspace::unsaved_edits::unsaved_edits_notice(&dir))
+        .map_or_else(|| error.clone(), |notice| format!("{error}\n\n{notice}"))
 }
 
 /// The "what to do" half of a client-side version-mismatch message.
@@ -1490,5 +1530,38 @@ mod tests {
                 _ => panic!("{name}: a case names a nonce or an error"),
             }
         }
+    }
+
+    /// BT-7095: every way a version mismatch is reported gains the unsaved
+    /// edits of the workspace that owns the cookie; no other error does.
+    #[test]
+    fn a_version_mismatch_names_the_unsaved_edits() {
+        let root = tempfile::tempdir().unwrap();
+        for id in ["shop", "other"] {
+            let changes = root.path().join(id).join("changes");
+            std::fs::create_dir_all(&changes).unwrap();
+            std::fs::write(root.path().join(id).join("cookie"), format!("c-{id}")).unwrap();
+            let line = format!(
+                r#"{{"epoch":1,"intent":"durable","flushed":false,"class":"{id}","selector":"total"}}"#
+            );
+            std::fs::write(changes.join("changes.jsonl"), line).unwrap();
+        }
+        let add = |e: &str| with_unsaved_edits(e.to_string(), root.path(), "c-shop", 1);
+        // The words of a 0.9.0 node.
+        let node = format!(
+            "{AUTH_REJECTED_PREFIX}: Version mismatch: client is beamtalk 0.10.0 protocol 3, \
+             this workspace node is beamtalk 0.9.0 protocol 3."
+        );
+        for error in [
+            node,
+            verify_server_versions(None, "0.10.0", "3").unwrap_err(),
+            verify_server_versions(Some(&serde_json::json!({})), "0.10.0", "3").unwrap_err(),
+        ] {
+            let said = add(&error);
+            assert!(said.starts_with(&error), "{said}");
+            assert!(said.contains("1 unsaved edit:\n  shop >> total"), "{said}");
+        }
+        let refused = format!("{AUTH_REJECTED_PREFIX}: invalid cookie");
+        assert_eq!(add(&refused), refused);
     }
 }

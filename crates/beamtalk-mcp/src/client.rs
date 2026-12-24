@@ -219,8 +219,9 @@ impl ReplClient {
             })?;
 
         let nonce = expected_nonce(workspace_id.as_deref(), port)?;
-        let (session_id, request_jobs) = perform_auth_handshake(
+        let (session_id, request_jobs) = authenticate(
             &mut ws,
+            port,
             cookie,
             resume,
             nonce.as_deref(),
@@ -228,7 +229,6 @@ impl ReplClient {
             access.as_deref(),
         )
         .await?;
-        verify_server_versions(&mut ws).await?;
 
         let conn = Connection::start(ws, request_jobs, discard_pushes());
         let keepalive_abort = spawn_keepalive(Arc::clone(&conn)).abort_handle();
@@ -368,8 +368,10 @@ impl ReplClient {
             .map_err(|_| "Internal cookie state unavailable".to_string())?
             .clone();
         let nonce = expected_nonce(self.workspace_id.as_deref(), connect_port)?;
-        let (session_id, request_jobs) = perform_auth_handshake(
+        // A restarted node may run a different toolchain — this re-verifies (BT-4327).
+        let (session_id, request_jobs) = authenticate(
             &mut ws,
+            connect_port,
             &cookie,
             requested_session.as_deref(),
             nonce.as_deref(),
@@ -377,8 +379,6 @@ impl ReplClient {
             self.access.as_deref(),
         )
         .await?;
-        // A restarted node may run a different toolchain — re-verify (BT-4327).
-        verify_server_versions(&mut ws).await?;
 
         let resumed =
             requested_session.is_some() && requested_session.as_deref() == session_id.as_deref();
@@ -834,8 +834,9 @@ impl ReplClient {
             .await
             .map_err(|e| format!("Failed to open interrupt connection to {url}: {e:?}"))?;
         let nonce = expected_nonce(self.workspace_id.as_deref(), port)?;
-        perform_auth_handshake(
+        authenticate(
             &mut ws,
+            port,
             &cookie,
             None,
             nonce.as_deref(),
@@ -843,7 +844,6 @@ impl ReplClient {
             self.access.as_deref(),
         )
         .await?;
-        verify_server_versions(&mut ws).await?;
 
         let result = async {
             ws.send(Message::Text(
@@ -1144,6 +1144,34 @@ fn spawn_keepalive(conn: Arc<Connection>) -> tokio::task::JoinHandle<()> {
                 }
             }
         }
+    })
+}
+
+/// Authenticate on the workspace at `port` and check its versions. A node of
+/// another version is refused with the unsaved edits that stopping it would
+/// cost (BT-7095).
+async fn authenticate<S>(
+    ws: &mut tokio_tungstenite::WebSocketStream<S>,
+    port: u16,
+    cookie: &str,
+    resume: Option<&str>,
+    nonce: Option<&str>,
+    request_jobs: bool,
+    access: Option<&[String]>,
+) -> Result<(Option<String>, bool), String>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let authenticated = async {
+        let granted =
+            perform_auth_handshake(ws, cookie, resume, nonce, request_jobs, access).await?;
+        verify_server_versions(ws).await?;
+        Ok(granted)
+    }
+    .await;
+    authenticated.map_err(|e| match beamtalk_workspace::workspaces_base_dir() {
+        Ok(root) => handshake::with_unsaved_edits(e, &root, cookie, port),
+        Err(_) => e,
     })
 }
 

@@ -246,7 +246,7 @@ revert_e2e_test_() ->
 %% Start the heavy, node-global apps once for the whole suite (the compiler port
 %% + runtime). Stopping/restarting them per case is slow and flaky.
 suite_setup() ->
-    beamtalk_test_boot:compiler(),
+    ok = beamtalk_test_boot:compiler(),
     %% Boot the runtime and the real stdlib: the stdlib-policy tests assert the
     %% stdlib class `ErlangModule` is registered, which must not depend on an
     %% earlier suite having loaded it (BT-6276).
@@ -258,13 +258,12 @@ suite_setup() ->
     ok = beamtalk_capability:set(#{mode => workspace, include_compiler => true}),
     %% BT-4792: the runtime reaches the workspace pipeline through this callback.
     ok = beamtalk_workspace_callback:register(beamtalk_workspace_callback_impl),
-    ok.
+    beamtalk_test_boot:without_optimiser().
 
-suite_teardown(_) ->
+suite_teardown(Options) ->
     ok = beamtalk_workspace_callback:unregister(),
     ok = beamtalk_capability:clear(),
-    _ = application:stop(beamtalk_compiler),
-    ok.
+    ok = beamtalk_test_boot:stop_compiler(Options).
 
 %% Per-case: an isolated workspace (unique id + temp HOME/project) plus the
 %% changelog and meta gen_servers, with `project_path` pointing at the temp tree
@@ -292,14 +291,21 @@ case_setup() ->
         tmp => Tmp,
         unique => Unique,
         old_home => OldHome,
-        classes => []
+        classes => beamtalk_test_class:live_names()
     }.
 
-case_teardown(#{clog_pid := ClogPid, meta_pid := MetaPid, tmp := Tmp, old_home := OldHome}) ->
-    beamtalk_test_proc:shutdown(MetaPid),
-    beamtalk_test_proc:shutdown(ClogPid),
-    beamtalk_test_fs:restore_home(OldHome),
-    _ = file:del_dir_r(Tmp),
+%% Every class left behind makes each later load in this node slower (BT-7091).
+case_teardown(#{
+    clog_pid := ClogPid, meta_pid := MetaPid, tmp := Tmp, old_home := OldHome, classes := Classes
+}) ->
+    try
+        ok = beamtalk_test_class:remove_since(Classes)
+    after
+        beamtalk_test_proc:shutdown(MetaPid),
+        beamtalk_test_proc:shutdown(ClogPid),
+        beamtalk_test_fs:restore_home(OldHome),
+        _ = file:del_dir_r(Tmp)
+    end,
     ok.
 
 %%====================================================================
@@ -2756,6 +2762,8 @@ remove_method_allow_stdlib_removes_from_a_stdlib_class(#{tmp := Tmp, unique := U
     AfterAdd = beamtalk_runtime_api:local_class_methods(Class),
     Result = beamtalk_repl_eval:remove_method(ClassName, <<"probe">>, class, allow_stdlib),
     AfterRemove = beamtalk_runtime_api:local_class_methods(Class),
+    %% `case_teardown/1` cannot: a stdlib class refuses `removeFromSystem`.
+    ok = beamtalk_test_class:stop(Class),
     [
         ?_assert(lists:member(probe, AfterAdd)),
         ?_assertMatch({ok, _}, Result),
@@ -2880,6 +2888,8 @@ remove_selector_allow_stdlib_removes_from_a_stdlib_class(#{tmp := Tmp, unique :=
     BeforeRemove = beamtalk_runtime_api:local_class_methods(Class),
     Result = beamtalk_class_refactor:classRemoveSelector(Self, probe),
     AfterRemove = beamtalk_runtime_api:local_class_methods(Class),
+    %% `case_teardown/1` cannot: a stdlib class refuses `removeFromSystem`.
+    ok = beamtalk_test_class:stop(Class),
     [
         ?_assert(lists:member(probe, BeforeRemove)),
         ?_assertEqual(Self, Result),
