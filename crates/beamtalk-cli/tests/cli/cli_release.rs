@@ -1684,10 +1684,9 @@ fn release_launcher_foreground_ping_eval_rpc_stop_lifecycle_test() {
 }
 
 /// BT-6907: a node with output queued for a child that stopped reading it
-/// still exits, with status 255 because the output is lost; so does `eval`'s
-/// own node. `stop` does not
-/// say that the node has stopped before that: given too short a limit it fails
-/// and names the process.
+/// still exits, with status 255 because the output is lost. `stop` does not say that
+/// the node has stopped before that: given too short a limit it fails and names the
+/// process. The node of an `eval` exits too, with the program's own status (BT-6929).
 #[cfg(unix)]
 #[test]
 fn release_stop_ends_a_node_with_a_full_port_test() {
@@ -1763,7 +1762,7 @@ fn release_stop_ends_a_node_with_a_full_port_test() {
             .spawn()
             .expect("spawn bin/<name> eval"),
     );
-    assert_eq!(exit_code_within_a_minute(&mut eval), Some(255));
+    assert_eq!(exit_code_within_a_minute(&mut eval), Some(0));
 }
 
 /// The exit status of `node`, which must end well before the 120 s its full
