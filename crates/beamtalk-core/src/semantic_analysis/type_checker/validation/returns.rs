@@ -76,7 +76,7 @@ impl TypeChecker {
         let (ty, deps) = type_resolver::resolve_type_annotation_with_alias_deps_in(
             &declaring,
             &type_resolver::SubstitutionMap::new(),
-            None,
+            self.protocol_registry.as_deref(),
             self.alias_registry.as_deref(),
             Some(hierarchy),
         );
@@ -132,10 +132,10 @@ impl TypeChecker {
         //
         // All other arms — including `Generic` — go through the
         // central `resolve_type_annotation` resolver. ADR 0108:
-        // thread the alias registry (but not the protocol registry — this
-        // mirrors `Self::resolve_type_annotation`'s existing, unchanged
-        // scope) so a declared `-> RestartStrategy` return type expands to
-        // its structural union instead of an opaque unknown class.
+        // thread the alias registry so a declared `-> RestartStrategy`
+        // return type expands to its structural union instead of an opaque
+        // unknown class, and the protocol registry so `-> P1 & P2` keeps
+        // both (without it two unrelated names intersect to `Never`).
         let expected = match declared {
             TypeAnnotation::SelfType { .. } => {
                 type_resolver::receiver_type_for_class(class_name, hierarchy)
@@ -157,7 +157,7 @@ impl TypeChecker {
                 let (expected, deps) = type_resolver::resolve_type_annotation_with_alias_deps_in(
                     declared,
                     &type_resolver::SubstitutionMap::new(),
-                    None,
+                    self.protocol_registry.as_deref(),
                     self.alias_registry.as_deref(),
                     Some(hierarchy),
                 );
@@ -208,7 +208,9 @@ impl TypeChecker {
                     &expected,
                     site.span(method),
                 );
-                self.diagnostics.push(diag);
+                self.diagnostics.push(
+                    self.with_missing_protocol_methods(diag, body_type, &expected, hierarchy),
+                );
             }
             return;
         }
@@ -280,9 +282,12 @@ impl TypeChecker {
         };
         match &expected {
             // A recursive alias reference is judged by its unfolding (ADR
-            // 0164 §4) and shown by its name.
+            // 0164 §4) and shown by its name; a set operator (ADR 0102) by
+            // its operands, as for a parameter (BT-7114).
             InferredType::Known { .. }
             | InferredType::Singleton { .. }
+            | InferredType::Negation { .. }
+            | InferredType::Intersection { .. }
             | InferredType::AliasRef { .. } => {
                 // One structured judgement: the base class and, where both
                 // sides carry them, the type arguments (`Result(Array(Integer),
@@ -372,17 +377,11 @@ impl TypeChecker {
             // `check_class_object_return`), so `Meta` is unreachable in
             // practice; skip checking (like `Dynamic`) to stay safe should a
             // future annotation resolve to a metatype.
-            // A `Negation` (`Symbol \ #foo`) is a narrowed `Symbol`; skip like
-            // `Meta`/`Dynamic` (ADR 0102). An `Intersection` (`P1 & P2`, ADR
-            // 0102) declared return type has no single `Known` body
-            // shape to compare against here; skip conservatively too.
             // An unbound type variable accepts any body (BT-6314).
             InferredType::TypeVar { .. }
             | InferredType::Meta { .. }
             | InferredType::ProtocolMeta { .. }
             | InferredType::Dynamic(_)
-            | InferredType::Negation { .. }
-            | InferredType::Intersection { .. }
             // A shape is judged before this match (ADR 0147).
             | InferredType::Shape { .. } => {}
         }
@@ -409,7 +408,7 @@ impl TypeChecker {
         let (expected, _) = type_resolver::resolve_type_annotation_with_alias_deps_in(
             declared,
             &type_resolver::SubstitutionMap::new(),
-            None,
+            self.protocol_registry.as_deref(),
             self.alias_registry.as_deref(),
             Some(hierarchy),
         );
@@ -524,8 +523,7 @@ impl TypeChecker {
     /// type: [`assignable`] in the lenient mode, which compares the type
     /// arguments of a generic as well as its class. `expected == Never` is
     /// always a mismatch for a concrete value (a divergent declaration
-    /// requires a divergent body). A `Meta` / `Dynamic` / `Negation` /
-    /// `Intersection` / shape expected type has no reliable comparison here,
+    /// requires a divergent body). A `Meta` / `Dynamic` / shape expected type has no reliable comparison here,
     /// so it is treated as compatible (a conservative skip, not a false
     /// positive).
     pub(in crate::semantic_analysis::type_checker) fn body_fits_expected(
@@ -534,7 +532,10 @@ impl TypeChecker {
         cx: &TypeCx<'_>,
     ) -> bool {
         match expected {
-            InferredType::Known { .. } | InferredType::Singleton { .. } => {
+            InferredType::Known { .. }
+            | InferredType::Singleton { .. }
+            | InferredType::Negation { .. }
+            | InferredType::Intersection { .. } => {
                 assignable_in(body, expected, cx, Mode::Lenient)
             }
             InferredType::Union { members, .. } => members
@@ -550,23 +551,22 @@ impl TypeChecker {
             | InferredType::Meta { .. }
             | InferredType::ProtocolMeta { .. }
             | InferredType::Dynamic(_)
-            | InferredType::Negation { .. }
-            | InferredType::Intersection { .. }
             // A shape is judged by `shape_assignable` (ADR 0147).
             | InferredType::Shape { .. } => true,
         }
     }
 
     /// A body type against one member of a `Union` expected return type: the
-    /// lenient rule for a class or singleton member (type arguments included,
+    /// lenient rule for a class, singleton or set operator member (type arguments included,
     /// so `Result(Integer, Error)` does not fit `Result(String, Error) | Nil`
     /// merely by base class), and compatible for any other member, which
     /// can't be reasoned about precisely enough to warn.
     fn body_fits_union_member(body: &InferredType, member: &InferredType, cx: &TypeCx<'_>) -> bool {
         match member {
-            InferredType::Known { .. } | InferredType::Singleton { .. } => {
-                assignable_in(body, member, cx, Mode::Lenient)
-            }
+            InferredType::Known { .. }
+            | InferredType::Singleton { .. }
+            | InferredType::Negation { .. }
+            | InferredType::Intersection { .. } => assignable_in(body, member, cx, Mode::Lenient),
             _ => true,
         }
     }

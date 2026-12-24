@@ -8,4 +8,4 @@ DynamicSupervisor(Bt3965SlowStopper) subclass: Bt3965BrutalPool
 
   childClass => Bt3965SlowStopper
 
-  childShutdown -> Symbol => #brutalKill
+  childShutdown -> #brutalKill => #brutalKill

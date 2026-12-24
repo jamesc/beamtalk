@@ -35,7 +35,7 @@ use crate::source_analysis::Span;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::string_utils::edit_distance;
 
-use super::assignability::{argument_slot_assignable, class_slot_assignable};
+use super::assignability::{Mode, argument_slot_assignable, assignable_in, class_slot_assignable};
 use super::well_known::WellKnownClass;
 use super::{InferredType, TypeChecker, TypeStringContext, type_resolver};
 use crate::semantic_analysis::alias_registry::AliasDecl;
@@ -268,7 +268,7 @@ impl TypeChecker {
     /// Is `actual` assignable to `expected`, where a shape appears in either?
     ///
     /// `Ok(())` when it is — also (conservatively) for anything this function
-    /// cannot judge, such as `Dynamic`, class objects, or intersections.
+    /// cannot judge, such as `Dynamic` or a class object.
     pub(super) fn shape_assignable(
         actual: &InferredType,
         expected: &InferredType,
@@ -350,6 +350,16 @@ impl TypeChecker {
                 InferredType::Known { .. },
                 InferredType::Shape { .. } | InferredType::Known { .. },
             ) => Self::known_assignable(actual, expected, cx),
+            // A set operator (`P1 & P2`, `Symbol \ #a`) is judged by its
+            // operands, whatever the other side is (BT-7114).
+            (InferredType::Intersection { .. } | InferredType::Negation { .. }, _)
+            | (_, InferredType::Intersection { .. } | InferredType::Negation { .. }) => {
+                if assignable_in(actual, expected, cx, Mode::Lenient) {
+                    Ok(())
+                } else {
+                    Err(ShapeMismatch::Incompatible)
+                }
+            }
             // A shape against a class object / protocol metatype is a
             // mismatch; the reverse is judged by the callers' metatype paths.
             (InferredType::Shape { .. }, _)
@@ -357,7 +367,7 @@ impl TypeChecker {
             | (InferredType::Known { .. }, InferredType::Singleton { .. }) => {
                 Err(ShapeMismatch::Incompatible)
             }
-            // Intersections, negations, metatypes: not judged here.
+            // Metatypes: not judged here.
             _ => Ok(()),
         }
     }
@@ -504,11 +514,6 @@ impl TypeChecker {
         else {
             return Ok(());
         };
-        // Protocol conformance is structural, not nominal: leave it to the
-        // protocol-conformance checks, as the non-shape paths do.
-        if cx.hierarchy().is_protocol_class(ename) {
-            return Ok(());
-        }
         if !class_slot_assignable(aname, ename, cx) {
             return Err(ShapeMismatch::Incompatible);
         }
@@ -642,7 +647,8 @@ impl TypeChecker {
                     .and_then(|expr| mismatch.key_span_in(expr, expected))
                     .unwrap_or(span),
             );
-            self.diagnostics.push(diag);
+            self.diagnostics
+                .push(self.with_missing_protocol_methods(diag, actual, expected, hierarchy));
         }
         true
     }

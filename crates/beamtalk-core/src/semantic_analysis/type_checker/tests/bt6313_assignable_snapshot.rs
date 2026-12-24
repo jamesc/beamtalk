@@ -577,18 +577,13 @@ const EXPECTED: &[(&str, usize, usize)] = &[
         11,
     ),
     (
-        "A [shape_assignable] generic->class | rule=true assignable=false",
-        3,
-        0,
-    ),
-    (
         "A [shape_assignable] generic->metatype | rule=true assignable=false",
         9,
         0,
     ),
     (
         "A [shape_assignable] generic->union | rule=true assignable=false",
-        5,
+        4,
         0,
     ),
     (
@@ -599,11 +594,6 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     (
         "A [shape_assignable] metatype->union | rule=true assignable=false",
         18,
-        0,
-    ),
-    (
-        "A [shape_assignable] union->class | rule=true assignable=false",
-        6,
         0,
     ),
     (
@@ -637,18 +627,13 @@ const EXPECTED: &[(&str, usize, usize)] = &[
         11,
     ),
     (
-        "B [shape_assignable] generic->class | rule=true assignable=false",
-        3,
-        0,
-    ),
-    (
         "B [shape_assignable] generic->metatype | rule=true assignable=false",
         9,
         0,
     ),
     (
         "B [shape_assignable] generic->union | rule=true assignable=false",
-        5,
+        4,
         0,
     ),
     (
@@ -659,11 +644,6 @@ const EXPECTED: &[(&str, usize, usize)] = &[
     (
         "B [shape_assignable] metatype->union | rule=true assignable=false",
         18,
-        0,
-    ),
-    (
-        "B [shape_assignable] union->class | rule=true assignable=false",
-        6,
         0,
     ),
     (

@@ -6,4 +6,6 @@
 
 Bt6835FailingStart subclass: Bt6835BadargStart
 
-  initialize => (Erlang erlang) abs: #notANumber
+  initialize =>
+    @expect type "abs/1 of a symbol is the failure under test"
+    (Erlang erlang) abs: #notANumber

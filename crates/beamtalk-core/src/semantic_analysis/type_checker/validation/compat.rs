@@ -34,11 +34,11 @@ impl TypeChecker {
     /// Is a *declared* return type `actual` an acceptable refinement of a
     /// *declared* return type `expected` (BT-4175)?
     ///
-    /// The one covariance rule shared by every "a method stands in for another
-    /// signature" check: an instance method overriding an inherited one
-    /// (`check_override_return_compatibility`) and a class satisfying a
-    /// protocol requirement
-    /// ([`ProtocolRegistry::conformance_return_type_mismatches`]). Return
+    /// What a class satisfying a protocol requirement is judged by
+    /// ([`ProtocolRegistry::conformance_return_type_mismatches`]). An override
+    /// of an inherited method follows the same rule ([`return_refinement`])
+    /// with the checker's protocols and aliases in view
+    /// (`check_override_return_compatibility`). Return
     /// types are covariant, so `actual` must be assignable to `expected`:
     ///
     /// - a union `actual` is compatible iff *every* member is (so

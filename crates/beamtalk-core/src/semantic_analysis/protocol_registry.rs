@@ -857,6 +857,9 @@ impl ProtocolRegistry {
                 actual,
                 false, // protocol requirements are instance-side
                 hierarchy,
+                &mut |child, parent| {
+                    TypeChecker::is_return_type_refinement(child, parent, hierarchy)
+                },
             )
             .is_some_and(|w| {
                 TypeChecker::is_return_type_refinement(&w.parent_rt, &expected, hierarchy)
@@ -897,6 +900,9 @@ impl ProtocolRegistry {
                 &actual,
                 true,
                 hierarchy,
+                &mut |child, parent| {
+                    TypeChecker::is_return_type_refinement(child, parent, hierarchy)
+                },
             )
             .is_some_and(|w| {
                 TypeChecker::is_return_type_refinement(&w.parent_rt, &expected, hierarchy)

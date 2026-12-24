@@ -33,6 +33,7 @@ Object subclass: RuntimeFunShadow
   /// loaded as a binary instead.
   class ensureSupportOnPath =>
     (Erlang code is_loaded: #beamtalk_test_class_row) == false ifTrue: [
+      @expect type "code:lib_dir/1 finds the runtime in every test"
       libDir := Erlang filename dirname: (Erlang code lib_dir: #beamtalk_runtime)
       // `join/2`, not `join/1` on a list: a String nested in a list reaches
       // Erlang tagged, a top-level one is unwrapped.

@@ -179,7 +179,7 @@ methods:
 
 ```beamtalk
 Supervisor subclass: AppSupervisor
-  strategy -> Symbol => #oneForOne
+  strategy -> SupervisionStrategy => #oneForOne
   childSpecs => #(EventLogger, WorkerPool)
 ```
 
@@ -203,7 +203,7 @@ clean stop:
 
 ```beamtalk
 Actor subclass: TaskWorker
-  class supervisionPolicy -> Symbol => #transient
+  class supervisionPolicy -> RestartStrategy => #transient
   ...
 ```
 

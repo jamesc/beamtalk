@@ -332,6 +332,20 @@ map_type_list_of_char_test() ->
         beamtalk_spec_reader:map_type({type, 0, list, [{type, 0, char, []}]})
     ).
 
+map_type_list_with_char_elements_test() ->
+    %% `[char() | [char()]]`, one level of `io_lib:chars()`: as a parameter it
+    %% takes a String too, as a list without `char()` does not.
+    Char = {type, 0, char, []},
+    Deep = fun(List) -> {type, 0, List, [{type, 0, union, [Char, {type, 0, list, []}]}]} end,
+    ?assertEqual(
+        <<"String | List(Integer | List)">>, beamtalk_spec_reader:map_type(Deep(list))
+    ),
+    ?assertEqual(
+        <<"String | List(Integer | List)">>, beamtalk_spec_reader:map_type(Deep(nonempty_list))
+    ),
+    Other = {type, 0, list, [{type, 0, union, [{type, 0, integer, []}, {type, 0, atom, []}]}]},
+    ?assertEqual(<<"List(Integer | Symbol)">>, beamtalk_spec_reader:map_type(Other)).
+
 map_type_nonempty_list_of_char_test() ->
     %% `nonempty_list(char())` gets the same treatment.
     ?assertEqual(

@@ -24,11 +24,13 @@ macro_rules! fixture {
     };
 }
 
-const OTHER_FILES: [&str; 4] = [
+const OTHER_FILES: [&str; 6] = [
     fixture!("engine.bt"),
     fixture!("good.bt"),
     fixture!("bad.bt"),
     fixture!("proxy.bt"),
+    fixture!("other.bt"),
+    fixture!("engine_holder.bt"),
 ];
 const ENGINE_USER: &str = fixture!("engine_user.bt");
 

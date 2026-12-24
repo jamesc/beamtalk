@@ -94,7 +94,15 @@ UpgradePoint atOrigin x      // => 0
 
 ### "`…` does not conform to protocol `…`", "Missing required method(s) of …"
 
-A value without a protocol's methods is now also reported where 0.9.0 said nothing: passed to `self` or `super` in a class method, returned from a method that declares the protocol, or passed for a parameter such as `Engine | Nil`. Add the methods the message names, or correct the declared type. It is a warning, but **it stops the build of a package with `type = "error"`** under `[diagnostics]`. The setting of a dependency does not count when you build your own package.
+A value without a protocol's methods is now also reported where 0.9.0 said nothing: passed to `self` or `super` in a class method, returned from a method that declares the protocol, or passed for a parameter such as `Engine | Nil`. The same holds for the value under a key of a map shape (`#{#engine => Engine}`), for a declared `-> P1 & P2`, and for an override that swaps a class and its protocol the wrong way round. Add the methods the message names, or correct the declared type. It is a warning, but **it stops the build of a package with `type = "error"`** under `[diagnostics]`. The setting of a dependency does not count when you build your own package.
+
+### "`…` expects `Symbol | …`, got …" at an Erlang call
+
+An argument is now also checked when the `-spec` of the Erlang function gives a union (`file:pread/3` takes `IoDevice | Pid`). A value declared `Object` is too wide for it: declare the type the function wants, on the parameter or field that holds the value. If the call is right as it is, write `@expect type "reason"` above it. As above, it is a warning that stops the build of a package with `type = "error"`.
+
+### "Return type of `strategy` … is Symbol, incompatible with parent's SupervisionStrategy"
+
+An override may narrow the parent's return type, not widen it, and the names an alias stands for now count. Declare the parent's type (`strategy -> SupervisionStrategy => #oneForOne`, `class supervisionPolicy -> RestartStrategy => #permanent`) or leave the declaration out.
 
 ### "does not define `class withAll:`, which `Collection` declares abstract"
 

@@ -657,32 +657,25 @@ impl TypeChecker {
             || self.declared_may_be_shape(expected_declared))
         .then(|| self.resolve_declared_recording_aliases(expected_declared, class_subst))
         .filter(|resolved| resolved.contains_shape(&cx) || arg_ty.contains_shape(&cx));
-        // `handled`: the shape or set-operator rules took the argument;
-        // `set_operator_verdict`: `union_accepts` judged it, protocols
-        // included.
-        let (handled, set_operator_verdict) = if let Some(expected_resolved) = expected_resolved {
-            self.check_shape_arg(site, arg_ty, &expected_resolved, hierarchy);
-            (true, false)
-        } else {
-            let judged = self.check_set_operator_arg(
-                site,
-                arg_ty,
-                expected_declared,
-                class_subst,
-                hierarchy,
-            );
-            (judged, judged)
-        };
-        if !set_operator_verdict && self.intersection_has_union_operand(expected_declared) {
+        // Whether the shape or set-operator rules took the argument, the
+        // protocols of a distributed intersection included.
+        let distributed = self.intersection_has_union_operand(expected_declared);
+        if let Some(expected_resolved) = expected_resolved {
+            self.check_shape_arg(site, arg_ty, &expected_resolved, distributed, hierarchy);
+            return true;
+        }
+        let judged =
+            self.check_set_operator_arg(site, arg_ty, expected_declared, class_subst, hierarchy);
+        if !judged && distributed {
             self.check_distributed_protocols(site, arg_ty, expected_declared, hierarchy);
         }
-        handled
+        judged
     }
 
     /// The protocol operands of an intersection with a union operand
     /// (`(A | B) & P`), checked by structural conformance when the argument
-    /// check reached no verdict on it (the shape rules took the argument, or
-    /// the distributed union could not be judged). The protocol-conformance
+    /// check reached no verdict on it (the distributed union could not be
+    /// judged). The protocol-conformance
     /// pass always leaves such a parameter to this check (BT-5363), so this
     /// is the one place its protocols are reported in that case.
     fn check_distributed_protocols(
@@ -962,13 +955,16 @@ impl TypeChecker {
 
     /// A shape argument or parameter, judged structurally (ADR 0147).
     /// `expected_resolved` is the parameter type with the receiver's generic
-    /// params substituted. One argument of
+    /// params substituted. The protocols of a plain `A & P` are the
+    /// conformance pass's, as in [`Self::set_operator_accepts`]; those of a
+    /// `distributed` one (`(A | B) & P`) are judged here. One argument of
     /// [`Self::check_args_against_param_types`].
     fn check_shape_arg(
         &mut self,
         site: &ArgSite<'_>,
         arg_ty: &InferredType,
         expected_resolved: &InferredType,
+        distributed: bool,
         hierarchy: &ClassHierarchy,
     ) {
         let ArgSite {
@@ -981,7 +977,17 @@ impl TypeChecker {
         } = *site;
         let parts = self.cx_parts();
         let cx = parts.cx(hierarchy);
-        if let Err(mismatch) = Self::shape_assignable(arg_ty, expected_resolved, &cx) {
+        let verdict = match expected_resolved {
+            InferredType::Intersection { members, .. } if !distributed => members
+                .iter()
+                .filter(|m| {
+                    !matches!(m, InferredType::Known { class_name, .. }
+                        if cx.names_protocol(class_name))
+                })
+                .try_for_each(|m| Self::shape_assignable(arg_ty, m, &cx)),
+            _ => Self::shape_assignable(arg_ty, expected_resolved, &cx),
+        };
+        if let Err(mismatch) = verdict {
             let param_pos = i + 1;
             let actual_display = arg_ty
                 .display_for_diagnostic()
@@ -1004,6 +1010,7 @@ impl TypeChecker {
                     .and_then(|arg| mismatch.key_span_in(arg, expected_resolved))
                     .unwrap_or(span),
             );
+            diag = self.with_missing_protocol_methods(diag, arg_ty, expected_resolved, hierarchy);
             diag = Self::with_arg_origin_note(diag, site);
             self.diagnostics.push(diag);
         }

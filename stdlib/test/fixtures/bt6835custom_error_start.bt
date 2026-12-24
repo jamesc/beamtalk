@@ -6,7 +6,7 @@
 
 Bt6835FailingStart subclass: Bt6835CustomErrorStart
 
-  class supervisionPolicy -> Symbol => #temporary
+  class supervisionPolicy -> RestartStrategy => #temporary
 
   initialize => self open
 

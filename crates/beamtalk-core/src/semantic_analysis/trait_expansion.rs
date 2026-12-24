@@ -2003,8 +2003,8 @@ fn check_dropped_provision_overrides(
 /// type that isn't compatible — `assignable`'s
 /// nominal-chain rule for parameters, the same one
 /// `check_override_param_compatibility` uses for a method overriding an
-/// inherited one (ADR 0127 §8), and [`TypeChecker::is_return_type_refinement`]
-/// for the return type, shared with `check_override_return_compatibility`
+/// inherited one (ADR 0127 §8), and [`TypeChecker::declared_return_refines`]
+/// for the return type, the rule of `check_override_return_compatibility`
 /// (BT-4175).
 fn check_signature_override_compatibility(
     class: &ClassDefinition,
@@ -2032,13 +2032,9 @@ fn check_signature_override_compatibility(
         let dropped_name = dropped_ty.type_name();
         // Contravariant (BT-6320): the provision's parameter type fits the
         // class's, so the class-body method may widen it but not narrow it.
-        if !TypeChecker::declared_assignable(
-            &DeclaredType::from(dropped_ty),
-            &DeclaredType::from(own_ty),
-            hierarchy,
-            protocol_registry,
-        ) {
-            diagnostics.push(
+        let (own_ty, dropped_ty) = (DeclaredType::from(own_ty), DeclaredType::from(dropped_ty));
+        if !TypeChecker::declared_assignable(&dropped_ty, &own_ty, hierarchy, protocol_registry) {
+            diagnostics.push(TypeChecker::with_missing_declared_methods(
                 Diagnostic::warning(
                     format!(
                         "Parameter {} of `{selector}` in {} has type {own_name}, incompatible \
@@ -2053,19 +2049,21 @@ fn check_signature_override_compatibility(
                     "{} declares parameter type {dropped_name}",
                     protocol.name.name
                 )),
-            );
+                &dropped_ty,
+                &own_ty,
+                hierarchy,
+                protocol_registry,
+            ));
         }
     }
 
     if let (Some(own_rt), Some(dropped_rt)) = (&own_method.return_type, &dropped.return_type) {
         let own_name = own_rt.type_name();
         let dropped_name = dropped_rt.type_name();
-        if !TypeChecker::is_return_type_refinement(
-            &DeclaredType::from(own_rt),
-            &DeclaredType::from(dropped_rt),
-            hierarchy,
-        ) {
-            diagnostics.push(
+        let (own_rt, dropped_rt) = (DeclaredType::from(own_rt), DeclaredType::from(dropped_rt));
+        if !TypeChecker::declared_return_refines(&own_rt, &dropped_rt, hierarchy, protocol_registry)
+        {
+            diagnostics.push(TypeChecker::with_missing_declared_methods(
                 Diagnostic::warning(
                     format!(
                         "Return type of `{selector}` in {} is {own_name}, incompatible with {}'s \
@@ -2078,7 +2076,11 @@ fn check_signature_override_compatibility(
                     "{} declares return type {dropped_name}",
                     protocol.name.name
                 )),
-            );
+                &own_rt,
+                &dropped_rt,
+                hierarchy,
+                protocol_registry,
+            ));
         }
     }
 }

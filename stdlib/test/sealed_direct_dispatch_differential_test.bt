@@ -129,6 +129,7 @@ DispatchDifferentialCase subclass: SealedDirectDispatchDifferentialTest
     // The FFI coerces charlist arguments to Strings, which `beam_lib`
     // rejects, so the filename travels as an atom. The reply is
     // `Result ok: {Module, [{imports, Imports}]}`.
+    @expect type "code:which/1 answers a filename for a loaded module"
     reply := Erlang erlang
       apply: #beam_lib
       function: #chunks

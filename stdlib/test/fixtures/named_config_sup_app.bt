@@ -16,7 +16,7 @@
 
 Supervisor subclass: NamedConfigSupApp
 
-  strategy -> Symbol => #oneForOne
+  strategy -> SupervisionStrategy => #oneForOne
 
   childSpecs -> List =>
     ((NamedConfigSupConfig named: #bt3407_sup_cfg) unwrap) cfg

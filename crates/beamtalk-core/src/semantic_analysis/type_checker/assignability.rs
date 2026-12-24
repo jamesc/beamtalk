@@ -59,11 +59,13 @@ use ecow::EcoString;
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
+use crate::source_analysis::Diagnostic;
 
 use super::class_order::{Instance, class_is_below, classes_disjoint, instance_class_known};
 use super::diagnostic_facts::ClassObjectType;
 use super::shape_assignability::ShapeMismatch;
 use super::validation::UnionArgCompat;
+use super::well_known::WellKnownClass;
 use super::{InferredType, TypeChecker, TypeStringContext, type_resolver};
 use crate::semantic_analysis::type_checker::TypeCx;
 use crate::semantic_analysis::type_checker::type_context::{Assumed, Judgement};
@@ -89,6 +91,49 @@ impl TypeChecker {
             &read(expected),
             &TypeCx::alias_free(hierarchy, protocols),
             Mode::Lenient,
+        )
+    }
+}
+
+impl TypeChecker {
+    /// [`Self::declared_assignable`]'s counterpart for a declared return type:
+    /// does `actual` refine `expected` ([`return_refinement`]), a protocol
+    /// judged by conformance?
+    pub(crate) fn declared_return_refines(
+        actual: &DeclaredType,
+        expected: &DeclaredType,
+        hierarchy: &ClassHierarchy,
+        protocols: &ProtocolRegistry,
+    ) -> bool {
+        let read = |declared: &DeclaredType| {
+            resolve_declared_boundary(declared, hierarchy, None, Some(protocols), None).0
+        };
+        return_refinement(
+            &read(actual),
+            &read(expected),
+            &TypeCx::alias_free(hierarchy, protocols),
+        )
+    }
+
+    /// `diag`, which says that a value declared `actual` does not fit
+    /// `expected`, with the protocol methods it lacks named in the hint
+    /// (`with_missing_protocol_methods`), for the callers of
+    /// [`Self::declared_assignable`].
+    pub(crate) fn with_missing_declared_methods(
+        diag: Diagnostic,
+        actual: &DeclaredType,
+        expected: &DeclaredType,
+        hierarchy: &ClassHierarchy,
+        protocols: &ProtocolRegistry,
+    ) -> Diagnostic {
+        let read = |declared: &DeclaredType| {
+            resolve_declared_boundary(declared, hierarchy, None, Some(protocols), None).0
+        };
+        Self::with_missing_methods_in(
+            diag,
+            &read(actual),
+            &read(expected),
+            &TypeCx::alias_free(hierarchy, protocols),
         )
     }
 }
@@ -204,7 +249,11 @@ pub(super) fn assignable_in(
         | (Known { .. }, Singleton { .. })
         | (Singleton { .. }, Meta { .. } | ProtocolMeta { .. }) => false,
         (Union { members, .. }, _) => members.iter().all(|m| assignable_in(m, expected, cx, mode)),
-        (_, Union { members, .. }) => members.iter().any(|m| assignable_in(actual, m, cx, mode)),
+        (_, Union { members, .. }) => {
+            let fits =
+                |value: &InferredType| members.iter().any(|m| assignable_in(value, m, cx, mode));
+            fits(actual) || boolean_values(actual).is_some_and(|values| values.iter().all(fits))
+        }
         (Shape { .. }, _) | (_, Shape { .. }) => shape_arm(actual, expected, cx),
         (Negation { .. } | Intersection { .. }, _) | (_, Negation { .. } | Intersection { .. }) => {
             set_operator_arm(actual, expected, cx, mode)
@@ -253,6 +302,19 @@ pub(super) fn assignable_in(
             cx,
             mode,
         ),
+    }
+}
+
+/// `Boolean` split into the classes of its only two values: a union that takes
+/// each (`True | False | Symbol`, as an Erlang spec spells them) takes it.
+fn boolean_values(ty: &InferredType) -> Option<[InferredType; 2]> {
+    match ty {
+        InferredType::Known { class_name, .. }
+            if WellKnownClass::from_str(class_name) == Some(WellKnownClass::Boolean) =>
+        {
+            Some([InferredType::known("True"), InferredType::known("False")])
+        }
+        _ => None,
     }
 }
 
@@ -536,6 +598,12 @@ pub(super) fn erase_union_type_args(ty: &InferredType) -> InferredType {
                 provenance: provenance.clone(),
             }
         }
+        InferredType::Union { members, .. } => InferredType::union_of(
+            &members
+                .iter()
+                .map(erase_union_type_args)
+                .collect::<Vec<_>>(),
+        ),
         other => other.clone(),
     }
 }
@@ -577,13 +645,9 @@ fn shape_arm(actual: &InferredType, expected: &InferredType, cx: &TypeCx<'_>) ->
         .is_ok(),
         (Shape { .. }, InferredType::TypeVar { .. })
         | (InferredType::TypeVar { .. }, Shape { .. }) => true,
-        (Shape { .. }, Known { class_name, .. }) => {
-            // A protocol is judged by the conformance checks, not here.
-            hierarchy.is_protocol_class(class_name)
-                || actual.dictionary_view().is_some_and(|view| {
-                    assignable_in(&view, &erase_union_type_args(expected), cx, Mode::Lenient)
-                })
-        }
+        (Shape { .. }, Known { .. }) => actual.dictionary_view().is_some_and(|view| {
+            assignable_in(&view, &erase_union_type_args(expected), cx, Mode::Lenient)
+        }),
         (
             Known {
                 class_name,
@@ -843,11 +907,12 @@ pub(super) fn assignable_with_variance(
 /// declared return type `expected` (BT-4175)? The structured form of
 /// `is_return_type_refinement`.
 ///
-/// Conservative (`true`) for what the nominal walk cannot judge without a
-/// substitution context: a type variable, `Dynamic` (so `Self`), a protocol, a
-/// set operator or class object, anywhere inside either type. Otherwise a union actual needs
-/// every member, a union expected some member, and the rest is the lenient
-/// rule.
+/// Conservative (`true`) for what cannot be judged without a substitution
+/// context: a type variable, `Dynamic` (so `Self`) or a class object, anywhere
+/// inside either type. A protocol is judged by conformance, and a set operator
+/// by its operands, when `cx` has the protocols; without them both are left
+/// unjudged too. Otherwise a union actual needs every member, a union expected
+/// some member, and the rest is the lenient rule.
 pub(super) fn return_refinement(
     actual: &InferredType,
     expected: &InferredType,
@@ -859,15 +924,22 @@ pub(super) fn return_refinement(
                 class_name,
                 type_args,
                 ..
-            } => cx.names_protocol(class_name) || type_args.iter().any(|a| opaque(a, cx)),
+            } => {
+                (cx.protocols().is_none() && cx.names_protocol(class_name))
+                    || type_args.iter().any(|a| opaque(a, cx))
+            }
             InferredType::Union { members, .. } => members.iter().any(|m| opaque(m, cx)),
+            InferredType::Intersection { members, .. } => {
+                cx.protocols().is_none() || members.iter().any(|m| opaque(m, cx))
+            }
+            InferredType::Negation { base, excluded, .. } => {
+                cx.protocols().is_none() || opaque(base, cx) || opaque(excluded, cx)
+            }
             // `Self`/`Self class` resolve to `Dynamic`; a class object (`X class`)
             // is left to the callers' metatype rule, as the string rule's contract
             // says ("`X class` ... answers `true`").
             InferredType::TypeVar { .. }
             | InferredType::Dynamic(_)
-            | InferredType::Negation { .. }
-            | InferredType::Intersection { .. }
             | InferredType::Meta { .. }
             | InferredType::ProtocolMeta { .. } => true,
             _ => false,

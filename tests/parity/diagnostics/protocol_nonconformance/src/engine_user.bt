@@ -3,12 +3,19 @@
 
 /// `Bad` where the protocol `Engine`, defined in another file, is expected:
 /// each line marked `reported` gets one warning and no other line does.
-typed Value subclass: EngineUser
+type EngineConf = #{#engine => Engine}
+
+typed EngineHolder subclass: EngineUser
   field: engine :: Engine | Nil = nil
 
   take: e :: Engine -> Integer => e start: 1
   class classTake: e :: Engine -> Integer => e start: 1
   class classTakeNilable: e :: Engine | Nil -> Boolean => e isNil
+
+  viaBad: g :: Engine -> Integer => g start: 1 // reported
+  viaGood: g :: Engine -> Integer => g start: 1
+  make: _g :: Engine -> Bad => Bad new // reported
+  makeGood: _g :: Engine -> Good => Good new
 
   instanceSelf -> Integer => self take: Bad new // reported
   class classSelf -> Integer => self classTake: Bad new // reported
@@ -28,6 +35,11 @@ typed Value subclass: EngineUser
     e :: Engine := Bad new // reported
     self classTake: e
 
+  class conf: c :: EngineConf -> Integer => (c at: #engine) start: 1
+  class inConf -> Integer => self conf: #{#engine => Bad new} // reported
+  class bothResult -> Engine & Other => Bad new // reported
+
+  class goodInConf -> Integer => self conf: #{#engine => Good new}
   class good -> Integer => self classTake: Good new
   class goodNilable -> Boolean => self classTakeNilable: Good new
   class goodNil -> Boolean => self classTakeNilable: nil

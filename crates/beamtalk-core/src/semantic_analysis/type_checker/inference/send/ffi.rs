@@ -316,35 +316,27 @@ impl TypeChecker {
             if matches!(arg_ty, InferredType::Dynamic(_)) {
                 continue;
             }
-            // Skip Dynamic param types — anything is accepted
-            if matches!(param.type_, InferredType::Dynamic(_)) {
+            if !ffi_param_is_checked(&param.type_) {
                 continue;
             }
-
-            let (InferredType::Known { .. } | InferredType::Singleton { .. }) = &param.type_ else {
+            // Show the type arguments: `expects List, got List` hides which
+            // element type the spec wants (BT-6355).
+            let Some(expected_display) = param.type_.display_for_diagnostic() else {
                 continue;
             };
-            let Some(expected) = &param.type_.source_name() else {
-                continue;
-            };
+            let expected_display = abbreviate_display(&expected_display);
 
             let param_pos = i + 1;
             let fallback_label = format!("parameter {param_pos}");
             let param_label = param.keyword.as_deref().unwrap_or(&fallback_label);
-            // Render `UndefinedObject` as `Nil` in user-facing messages.
-            let expected_display = InferredType::class_name_for_diagnostic(expected.as_str());
-
-            // Show the type arguments: `expects List, got List` hides which
-            // element type the spec wants (BT-6355).
-            let expected_display = param
-                .type_
-                .display_for_diagnostic()
-                .map_or(expected_display, |shown| abbreviate_display(&shown));
             // Object is the root of the BT class hierarchy — any class is a
             // subtype. This arises when Erlang specs use beamtalk_object()
             // (which maps to Object) and the call site passes a concrete class.
-            let expected_is_object =
-                WellKnownClass::from_str(expected) == Some(WellKnownClass::Object);
+            let expected_is_object = matches!(
+                &param.type_,
+                InferredType::Known { class_name, .. }
+                    if WellKnownClass::from_str(class_name) == Some(WellKnownClass::Object)
+            );
 
             let diag = match arg_ty {
                 InferredType::Known { .. } | InferredType::Singleton { .. } => {
@@ -576,4 +568,21 @@ fn abbreviate_display(shown: &str) -> EcoString {
     }
     let cut: String = shown.chars().take(LIMIT).collect();
     ecow::eco_format!("{cut}…")
+}
+
+/// Whether an argument is compared with an Erlang parameter of type `param`.
+///
+/// A union or a set operator is judged like the classes in it (BT-7114).
+/// `Dynamic` accepts anything; a class object, a map shape or a type variable
+/// has no reliable comparison here.
+fn ffi_param_is_checked(param: &InferredType) -> bool {
+    matches!(
+        param,
+        InferredType::Known { .. }
+            | InferredType::Singleton { .. }
+            | InferredType::Union { .. }
+            | InferredType::Intersection { .. }
+            | InferredType::Negation { .. }
+            | InferredType::AliasRef { .. }
+    )
 }

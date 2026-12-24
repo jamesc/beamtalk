@@ -567,32 +567,32 @@ impl InferredType {
             // the union first — by this point neither operand is a `Union`
             // (those arms already matched), `Dynamic`/`Never`/`Object`
             // (matched even earlier), or a `Negation` (matched above too).
-            (Self::Intersection { members, .. }, _) => {
-                // Re-check pairwise disjointness before appending: without
-                // this, `Printable & Integer & String` would flatten to
-                // `Intersection{Integer, Printable, String}` instead of
-                // reducing to `Never` (`Integer ∩ String = Never`), violating
-                // the stored-intersection invariant.
-                for m in members {
-                    let pair = Self::intersect(m, b, provenance.clone(), cx);
-                    if matches!(pair, Self::Never) {
-                        return Self::Never;
-                    }
-                }
-                let mut merged = members.clone();
-                merged.push(b.clone());
-                Self::normalize_intersection(merged, provenance)
+            (_, Self::Intersection { members, .. }) if matches!(a, Self::Intersection { .. }) => {
+                members.iter().fold(a.clone(), |met, member| {
+                    Self::intersect(&met, member, provenance.clone(), cx)
+                })
             }
-            (_, Self::Intersection { members, .. }) => {
-                for m in members {
-                    let pair = Self::intersect(a, m, provenance.clone(), cx);
-                    if matches!(pair, Self::Never) {
-                        return Self::Never;
+            (Self::Intersection { members, .. }, other)
+            | (other, Self::Intersection { members, .. }) => {
+                // `other` meets every member: a disjoint pair empties the
+                // whole (`Printable & Integer & String` is `Never`), a pair
+                // that reduces to one type replaces both (`P1 & P2 & #foo` is
+                // `#foo` when a symbol conforms to both, BT-7114), and an
+                // irreducible pair keeps both.
+                let mut met = other.clone();
+                let mut kept = Vec::with_capacity(members.len() + 1);
+                for member in members {
+                    match Self::intersect(member, &met, provenance.clone(), cx) {
+                        Self::Never => return Self::Never,
+                        Self::Intersection { .. } => kept.push(member.clone()),
+                        reduced => met = reduced,
                     }
                 }
-                let mut merged = members.clone();
-                merged.push(a.clone());
-                Self::normalize_intersection(merged, provenance)
+                if kept.is_empty() {
+                    return met;
+                }
+                kept.push(met);
+                Self::normalize_intersection(kept, provenance)
             }
             // ADR 0147: a map shape is a `Dictionary`, so an `isKindOf:` /
             // type-pattern test against `Dictionary` (or one of its

@@ -12,7 +12,9 @@ use ecow::EcoString;
 
 use super::super::InferredType;
 use super::super::TypeChecker;
-use super::super::assignability::{Mode, assignable_in, resolve_declared_boundary};
+use super::super::assignability::{
+    Mode, assignable_in, resolve_declared_boundary, return_refinement,
+};
 use super::super::diagnostic_facts::OverrideReturnWidening;
 use super::super::inference::generics::SelfAppliedTarget;
 use super::super::type_resolver;
@@ -74,7 +76,13 @@ impl TypeChecker {
         }
     }
 
-    /// Check that a child method's parameter types are compatible with its parent's.
+    /// Check that a child method's parameter types are compatible with its
+    /// parent's: a parameter may take more than the parent's, never less, as a
+    /// caller holding a parent-typed receiver passes whatever the parent takes.
+    /// A protocol takes every class that conforms to it, so with `Good`
+    /// conforming to `Engine` a `:: Good` may become `:: Engine`, not the
+    /// other way round, and a class that does not conform may become neither
+    /// (BT-7114).
     pub(in super::super) fn check_override_param_compatibility(
         &mut self,
         method: &crate::ast::MethodDefinition,
@@ -134,7 +142,7 @@ impl TypeChecker {
             let compatible = assignable_in(&parent_r, &child_r, &self.cx(hierarchy), Mode::Lenient);
             if !compatible {
                 let param_pos = i + 1;
-                self.diagnostics.push(
+                let diag =
                     Diagnostic::warning(
                         format!(
                             "Parameter {param_pos} of '{selector}' in {class_name} has type {child_t}, incompatible with parent's {parent_t}"
@@ -142,8 +150,9 @@ impl TypeChecker {
                         method.span,
                     )
                     .with_category(DiagnosticCategory::Type)
-                    .with_hint(format!("Parent class {superclass} declares parameter type {parent_t}")),
-                );
+                    .with_hint(format!("Parent class {superclass} declares parameter type {parent_t}"));
+                self.diagnostics
+                    .push(self.with_missing_protocol_methods(diag, &parent_r, &child_r, hierarchy));
             }
         }
     }
@@ -156,7 +165,9 @@ impl TypeChecker {
     /// parent-typed receiver statically sees the parent's return type. Only
     /// explicit annotations on the child are compared (an unannotated
     /// override has nothing declared to contradict), and the rule is
-    /// [`Self::is_return_type_refinement`]. Warning severity, like the
+    /// [`return_refinement`], a protocol judged by conformance (`-> Good` for
+    /// a parent `-> Engine`, not `-> Engine` for a parent `-> Good`; BT-7114)
+    /// and an alias by what it stands for. Warning severity, like the
     /// parameter check (ADR 0025); suppress a deliberate widening with
     /// `@expect type` on the method.
     pub(in super::super) fn check_override_return_compatibility(
@@ -173,13 +184,33 @@ impl TypeChecker {
             return;
         };
         let selector = method.selector.name();
-        let Some(widening) = Self::override_return_widening(
+        let mut alias_deps = Vec::new();
+        let mut read = |declared: &DeclaredType| {
+            let (resolved, deps) = resolve_declared_boundary(
+                declared,
+                hierarchy,
+                self.alias_registry.as_deref(),
+                self.protocol_registry.as_deref(),
+                None,
+            );
+            alias_deps.extend(deps);
+            resolved
+        };
+        let widening = Self::override_return_widening(
             class_name,
             &selector,
             &own_rt,
             is_class_method,
             hierarchy,
-        ) else {
+            &mut |child, parent| {
+                return_refinement(&read(child), &read(parent), &self.cx(hierarchy))
+            },
+        );
+        let resolved = widening
+            .as_ref()
+            .map(|widening| (read(&widening.child_rt), read(&widening.parent_rt)));
+        self.referenced_aliases.extend(alias_deps);
+        let (Some(widening), Some((child, parent))) = (widening, resolved) else {
             return;
         };
         let OverrideReturnWidening {
@@ -187,7 +218,7 @@ impl TypeChecker {
             parent_rt,
             parent_class,
         } = widening;
-        self.diagnostics.push(
+        let diag =
             Diagnostic::warning(
                 format!(
                     "Return type of '{selector}' in {class_name} is {child_rt}, incompatible with parent's {parent_rt}"
@@ -197,8 +228,9 @@ impl TypeChecker {
             .with_category(DiagnosticCategory::Type)
             .with_hint(format!(
                 "{parent_class} declares return type {parent_rt}; an override may narrow it but not widen it"
-            )),
-        );
+            ));
+        self.diagnostics
+            .push(self.with_missing_protocol_methods(diag, &child, &parent, hierarchy));
     }
 
     /// `Self(arguments)` declared on `declaring_class`, as it resolves for
@@ -293,7 +325,8 @@ impl TypeChecker {
     /// `child_rt` does not refine the return type inherited from the
     /// superclass. `None` when there is no annotated inherited declaration,
     /// either side names a class type parameter (no substitution here), or
-    /// the override refines its parent. Shared with
+    /// the override refines its parent, which `refines(child, parent)` judges
+    /// in the caller's context. Shared with
     /// [`ProtocolRegistry::conformance_return_type_mismatches`], which leaves
     /// exactly these mismatches to the override site (BT-4175).
     pub(crate) fn override_return_widening(
@@ -302,6 +335,7 @@ impl TypeChecker {
         child_rt: &DeclaredType,
         is_class_method: bool,
         hierarchy: &ClassHierarchy,
+        refines: &mut dyn FnMut(&DeclaredType, &DeclaredType) -> bool,
     ) -> Option<OverrideReturnWidening> {
         let superclass = hierarchy.get_class(class_name)?.superclass.clone()?;
         let parent_method = Self::find_on_side(hierarchy, &superclass, selector, is_class_method)?;
@@ -326,11 +360,10 @@ impl TypeChecker {
             // The refinement rule passes any type naming a type variable
             // (`R` is opaque), so the classes are also compared with their
             // arguments erased: `String` is not a `Sub(R)` whatever `R` is.
-            if Self::is_return_type_refinement(&renamed, &expected, hierarchy)
-                && Self::is_return_type_refinement(
+            if refines(&renamed, &expected)
+                && refines(
                     &erase_type_arguments(&renamed),
                     &erase_type_arguments(&expected),
-                    hierarchy,
                 )
             {
                 return None;
@@ -351,7 +384,7 @@ impl TypeChecker {
             .collect();
         if child_rt.mentions_any(&type_params)
             || parent_rt.mentions_any(&type_params)
-            || Self::is_return_type_refinement(child_rt, &parent_rt, hierarchy)
+            || refines(child_rt, &parent_rt)
         {
             return None;
         }

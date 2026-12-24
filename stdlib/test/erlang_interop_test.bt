@@ -60,6 +60,7 @@ TestCase subclass: ErlangInteropTest
   // at the proxy boundary — never a raw `badarg` atom. `erlang:abs/1` on a
   // non-number raises error:badarg, which the proxy wraps as a type_error.
   testRawFfiBadargSurfacesAsStructuredError =>
+    @expect type "abs/1 of a symbol is the failure under test"
     kind := [(Erlang erlang) abs: #notanumber] on: TypeError do: [:e | e kind]
     self assert: kind equals: #type_error
 
@@ -67,6 +68,7 @@ TestCase subclass: ErlangInteropTest
     // Catchable not just as the specific TypeError but as the broad Exception
     // root, and the wrapped error is structurally identified (kind) and carries
     // a coherent String message — never a raw `badarg` atom leaking the host VM.
+    @expect type "abs/1 of a symbol is the failure under test"
     caught := [(Erlang erlang) abs: #notanumber] on: Exception do: [:e | e]
     self assert: caught kind equals: #type_error
     self assert: caught message class equals: String
