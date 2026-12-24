@@ -749,40 +749,16 @@ source (defined inline at the REPL rather than loaded from a file).
 -spec patch_protocol_provision(
     binary(),
     binary(),
-    binary(),
+    beamtalk_repl_loader_methods:method_text(),
     map(),
     [beamtalk_repl_protocol:warning()],
     beamtalk_repl_state:state()
 ) ->
     {ok, term(), binary(), [beamtalk_repl_protocol:warning()], beamtalk_repl_state:state()}
     | {error, term(), binary(), [beamtalk_repl_protocol:warning()], beamtalk_repl_state:state()}.
-patch_protocol_provision(ProtocolBin, SelectorBin, MethodSource0, Opts, Warnings, State) ->
-    %% `compile:source:' / MCP `save_method' pass a bare body; the edit below
-    %% splices the text into the protocol file and the ChangeLog records it, so
-    %% both need the complete `selector => ...' definition. The compiler owns
-    %% that rule (BT-4911) — a full definition comes back unchanged.
-    case beamtalk_compiler:complete_method_source(MethodSource0, SelectorBin) of
+patch_protocol_provision(ProtocolBin, SelectorBin, MethodText, Opts, Warnings, State) ->
+    case patch_protocol_provision_edit(ProtocolBin, SelectorBin, MethodText, Opts) of
         {ok, MethodSource} ->
-            patch_protocol_provision_headed(
-                ProtocolBin, SelectorBin, MethodSource, Opts, Warnings, State
-            );
-        {error, _Reason, Msg} ->
-            {error, {compile_error, Msg}, <<>>, Warnings, State}
-    end.
-
--spec patch_protocol_provision_headed(
-    binary(),
-    binary(),
-    binary(),
-    map(),
-    [beamtalk_repl_protocol:warning()],
-    beamtalk_repl_state:state()
-) ->
-    {ok, term(), binary(), [beamtalk_repl_protocol:warning()], beamtalk_repl_state:state()}
-    | {error, term(), binary(), [beamtalk_repl_protocol:warning()], beamtalk_repl_state:state()}.
-patch_protocol_provision_headed(ProtocolBin, SelectorBin, MethodSource, Opts, Warnings, State) ->
-    case patch_protocol_provision_edit(ProtocolBin, SelectorBin, MethodSource, Opts) of
-        ok ->
             Intent = maps:get(intent, Opts, durable),
             %% BT-5805: absent an explicit author, the evaluating process's own.
             {DefaultAuthor, DefaultKind} = beamtalk_refactor_support:current_author_context(),
@@ -804,15 +780,19 @@ patch_protocol_provision_headed(ProtocolBin, SelectorBin, MethodSource, Opts, Wa
             {error, Reason, <<>>, Warnings, State}
     end.
 
--spec patch_protocol_provision_edit(binary(), binary(), binary(), map()) -> ok | {error, term()}.
-patch_protocol_provision_edit(ProtocolBin, SelectorBin, MethodSource, Opts) ->
+%% Answers the text of the method as it is in the protocol now.
+-spec patch_protocol_provision_edit(
+    binary(), binary(), beamtalk_repl_loader_methods:method_text(), map()
+) -> {ok, binary()} | {error, term()}.
+patch_protocol_provision_edit(ProtocolBin, SelectorBin, MethodText, Opts) ->
     with_protocol_locked(ProtocolBin, fun() ->
-        patch_protocol_provision_edit_locked(ProtocolBin, SelectorBin, MethodSource, Opts)
+        patch_protocol_provision_edit_locked(ProtocolBin, SelectorBin, MethodText, Opts)
     end).
 
--spec patch_protocol_provision_edit_locked(binary(), binary(), binary(), map()) ->
-    ok | {error, term()}.
-patch_protocol_provision_edit_locked(ProtocolBin, SelectorBin, MethodSource, Opts) ->
+-spec patch_protocol_provision_edit_locked(
+    binary(), binary(), beamtalk_repl_loader_methods:method_text(), map()
+) -> {ok, binary()} | {error, term()}.
+patch_protocol_provision_edit_locked(ProtocolBin, SelectorBin, MethodText, Opts) ->
     case maps:get(is_class_method, Opts, false) of
         true ->
             {error, protocol_class_side_provision_error(ProtocolBin, SelectorBin)};
@@ -821,24 +801,52 @@ patch_protocol_provision_edit_locked(ProtocolBin, SelectorBin, MethodSource, Opt
                 {error, _} = Err ->
                     Err;
                 {ok, Path, Source} ->
-                    case patched_protocol_source(Source, ProtocolBin, SelectorBin, MethodSource) of
-                        {error, _} = Err ->
-                            Err;
-                        {ok, NewSource} ->
-                            Captures = protocol_user_captures(ProtocolBin, fun(UserBin) ->
-                                beamtalk_repl_loader_recheck:capture_signature_generation(#{
-                                    class_name => UserBin,
-                                    selector => SelectorBin,
-                                    is_class_method => false,
-                                    return_type => maps:get(return_type, Opts, <<"Dynamic">>),
-                                    param_types => maps:get(param_types, Opts, [])
-                                })
-                            end),
+                    maybe
+                        {ok, MethodSource} ?=
+                            provision_text(Source, ProtocolBin, SelectorBin, MethodText),
+                        {ok, NewSource} ?=
+                            patched_protocol_source(
+                                Source, ProtocolBin, SelectorBin, MethodSource
+                            ),
+                        Captures = protocol_user_captures(ProtocolBin, fun(UserBin) ->
+                            beamtalk_repl_loader_recheck:capture_signature_generation(#{
+                                class_name => UserBin,
+                                selector => SelectorBin,
+                                is_class_method => false,
+                                return_type => maps:get(return_type, Opts, <<"Dynamic">>),
+                                param_types => maps:get(param_types, Opts, [])
+                            })
+                        end),
+                        ok ?=
                             apply_protocol_edit(
                                 ProtocolBin, Path, NewSource, Captures, SelectorBin
-                            )
+                            ),
+                        {ok, MethodSource}
                     end
             end
+    end.
+
+%% `compile:source:' / MCP `save_method' pass a bare body; the edit splices the text into
+%% the protocol file and the ChangeLog records it, so both need the complete
+%% `selector => ...' definition, with what it does not mention of the method it replaces.
+%% The compiler owns that rule (BT-4911, BT-7103).
+-spec provision_text(
+    string(), binary(), binary(), beamtalk_repl_loader_methods:method_text()
+) -> {ok, binary()} | {error, term()}.
+provision_text(ProtocolSource, ProtocolBin, SelectorBin, MethodText) ->
+    {Text, Whole} = beamtalk_repl_loader_methods:text_and_whole(MethodText),
+    Standing =
+        case
+            beamtalk_compiler:resolve_method_span(
+                unicode:characters_to_binary(ProtocolSource), ProtocolBin, SelectorBin, instance
+            )
+        of
+            {ok, _Span, Old} -> {Old, Whole};
+            {error, _, _} -> undefined
+        end,
+    case beamtalk_compiler:complete_method_source(Text, SelectorBin, Standing) of
+        {ok, _} = Ok -> Ok;
+        {error, _Reason, Message} -> {error, {compile_error, Message}}
     end.
 
 -doc """
