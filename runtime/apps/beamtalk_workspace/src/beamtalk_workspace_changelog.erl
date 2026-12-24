@@ -880,12 +880,10 @@ since_loaded([Entry | Older], HadFile) ->
 
 -doc "Whether its class had a file when an entry was made, if the entry says so.".
 -spec had_file(entry()) -> boolean() | unknown.
-had_file(#entry{kind = 'rename-class', sites = [#{source_file := File} | _]}) ->
-    %% The first site is where the class is defined.
-    is_binary(File);
 had_file(#entry{kind = Kind}) when
     Kind =:= 'rename-class'; Kind =:= 'rename-method'; Kind =:= 'new-class'
 ->
+    %% A rename is an entry of every class that it rewrote.
     unknown;
 had_file(#entry{source_file = <<_/binary>>}) ->
     true;

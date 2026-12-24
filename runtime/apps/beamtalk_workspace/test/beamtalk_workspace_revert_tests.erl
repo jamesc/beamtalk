@@ -232,7 +232,8 @@ revert_e2e_test_() ->
             fun taking_back_an_edit_after_the_file_was_loaded_again/1,
             fun undoing_an_edit_from_before_the_file_was_loaded_is_refused/1,
             fun undoing_an_edit_from_before_a_new_definition_is_refused/1,
-            fun undoing_a_change_goes_back_to_the_file_loaded_before_it/1
+            fun undoing_a_change_goes_back_to_the_file_loaded_before_it/1,
+            fun a_rename_of_another_class_is_no_load/1
         ]}}.
 
 %% Start the heavy, node-global apps once for the whole suite (the compiler port
@@ -3313,6 +3314,26 @@ undoing_a_change_goes_back_to_the_file_loaded_before_it(#{tmp := Tmp, unique := 
         Change <- [tried, saved, removed, removed_class, defined, renamed, renamed_class],
         How <- [alone, as_set]
     ].
+
+%% The rename is of a class with a file, and is an entry of the class without one as well.
+a_rename_of_another_class_is_no_load(#{tmp := Tmp, unique := U}) ->
+    with_edit_servers(fun() ->
+        {Used, _Path, _Source} = saved_class(Tmp, "UsedByTyped" ++ U),
+        Name = typed_class("user" ++ U, <<"  go => ", Used/binary, " spawn\n  f => 1\n">>),
+        ok = trial_step(Tmp, Name, instance, {save, f, 2}),
+        _ = beamtalk_class_refactor:classRenameTo(
+            instance_self(Used), binary_to_atom(<<Used/binary, "New">>)
+        ),
+        Renamed = tracked_source(Name),
+        Older = pending_seqs(),
+        ok = trial_step(Tmp, Name, instance, {save, f, 3}),
+        Result = beamtalk_workspace_revert_set:revert_entries(pending_seqs() -- Older),
+        [
+            ?_assertNotEqual(nomatch, binary:match(Renamed, <<Used/binary, "New">>)),
+            ?_assertMatch({ok, #{left := []}}, Result),
+            ?_assertEqual(code_of(Renamed), code_of(tracked_source(Name)))
+        ]
+    end).
 
 %% Change the class, and answer its name now and what an undo names.
 later_change(Tmp, Name, Side, tried) ->
