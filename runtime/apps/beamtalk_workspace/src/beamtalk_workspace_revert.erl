@@ -471,10 +471,18 @@ check_name_not_taken(Entry, Together) ->
         not is_move(E),
         not lists:member(beamtalk_workspace_changelog:entry_seq(E), Known)
     ],
-    case Since of
-        [] -> check_not_in_another_file(Entry);
-        [_ | _] -> {error, name_was_taken_error(Entry)}
+    case {Since, lists:any(fun is_written_removal/1, Since)} of
+        {[], _} -> check_not_in_another_file(Entry);
+        {_, true} -> {error, removal_was_written_error(Entry)};
+        {_, false} -> {error, name_was_taken_error(Entry)}
     end.
+
+%% Whether `Entry` removed a class, and its file is deleted, so that no undo brings it back.
+-spec is_written_removal(beamtalk_workspace_changelog:entry()) -> boolean().
+is_written_removal(Entry) ->
+    beamtalk_workspace_changelog:entry_kind(Entry) =:= 'remove-class' andalso
+        beamtalk_workspace_changelog:entry_flushed(Entry) andalso
+        not beamtalk_workspace_changelog:entry_cancelled(Entry).
 
 %% Whether a rename left the name as it was and only moved the file.
 -spec is_move(beamtalk_workspace_changelog:entry()) -> boolean().
@@ -530,6 +538,40 @@ files_since([File | Files], Renames, Found) ->
         not lists:member(New, [File | Files] ++ Found)
     ],
     files_since(Next ++ Files, Renames, [File | Found]).
+
+%% The edits of a class retire when its removal is written. Only a rename can be left, for
+%% the other files that it changed (BT-7104).
+-spec removal_was_written_error(beamtalk_workspace_changelog:entry()) -> #beamtalk_error{}.
+removal_was_written_error(Entry) ->
+    Files = lists:usort([
+        File
+     || #{source_file := File} <- beamtalk_workspace_changelog:entry_open_sites(Entry)
+    ]),
+    Error = revert_state_error(
+        iolist_to_binary([
+            <<"revert: cannot undo the change of ">>,
+            edit_name(Entry),
+            <<": since then ">>,
+            beamtalk_workspace_changelog:entry_class(Entry),
+            <<" was removed, and its file is deleted">>
+        ])
+    ),
+    case Files of
+        [] ->
+            Error;
+        [_ | _] ->
+            beamtalk_error:with_hint(
+                Error,
+                iolist_to_binary([
+                    <<"What is left of the rename is in ">>,
+                    lists:join(<<", ">>, Files),
+                    <<
+                        ". Write it with `Workspace flushIncludingDestructive`, and then change "
+                        "the code there that uses the removed class"
+                    >>
+                ])
+            )
+    end.
 
 -spec name_was_taken_error(beamtalk_workspace_changelog:entry()) -> #beamtalk_error{}.
 name_was_taken_error(Entry) ->

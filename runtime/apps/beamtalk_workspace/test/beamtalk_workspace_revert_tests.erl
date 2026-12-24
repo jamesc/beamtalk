@@ -1697,6 +1697,8 @@ a_written_removal_after_a_class_rename(#{tmp := Tmp, unique := U}) ->
                          || E <- beamtalk_workspace_changelog:active_entries()
                         ]
                     ),
+                    WithUser andalso refused_after_written_removal(New, UserFile),
+                    %% What the refusal says to do.
                     ?assertMatch(
                         {ok, #{conflicts := [], skipped := []}},
                         beamtalk_workspace_flush:flush_including_destructive()
@@ -1712,6 +1714,21 @@ a_written_removal_after_a_class_rename(#{tmp := Tmp, unique := U}) ->
         }
      || Edit <- [{save, f, 9}, {try_it, f, 9}, {remove, f}], WithUser <- [false, true]
     ].
+
+%% The removal can't be undone any more, so neither refusal says to do that (BT-7104).
+refused_after_written_removal(Class, UserFile) ->
+    #beamtalk_error{message = {beamtalk_string, Alone}, hint = {beamtalk_string, Hint}} =
+        try
+            revert_row(Class, 'rename-class')
+        catch
+            error:#{error := Error} -> Error
+        end,
+    {ok, #{reverted := 0, left := [#{reason := AsSet}]}} =
+        beamtalk_workspace_revert_set:revert_entries(pending_seqs()),
+    ?assertNotEqual(nomatch, binary:match(Alone, <<"its file is deleted">>)),
+    ?assertEqual(Alone, AsSet),
+    ?assertNotEqual(nomatch, binary:match(Hint, list_to_binary(UserFile))),
+    ?assertNotEqual(nomatch, binary:match(Hint, <<"Workspace flushIncludingDestructive">>)).
 
 %% What is pending from before is of the class that had the name before.
 undoing_a_creation_leaves_the_removed_class_before_it(#{tmp := Tmp, unique := U}) ->
