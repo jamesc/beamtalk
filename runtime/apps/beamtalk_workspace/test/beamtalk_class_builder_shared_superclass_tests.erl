@@ -201,14 +201,17 @@ an_edit_behind_a_redefinition_finds_no_old_source() ->
         end)
     end),
     ok = wait_executor_queued(Patching, 200),
+    %% What the redefining process would do after its edit comes too late for the patch.
+    true = erlang:suspend_process(Redefining),
     Holder ! release,
-    receive
-        {redefined, Result} -> ?assertMatch({ok, _}, Result)
-    after 5000 -> error(never_redefined)
-    end,
     receive
         {found, Source} -> ?assertEqual(undefined, Source)
     after 5000 -> error(edit_never_ran)
+    end,
+    true = erlang:resume_process(Redefining),
+    receive
+        {redefined, Result} -> ?assertMatch({ok, _}, Result)
+    after 5000 -> error(never_redefined)
     end,
     beamtalk_test_proc:stop(Workspace).
 

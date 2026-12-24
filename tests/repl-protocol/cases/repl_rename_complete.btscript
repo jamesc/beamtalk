@@ -121,8 +121,17 @@ Object subclass: WholeUserG  class a => WholeG a. class b => WholeG b
 WholeG renameTo: #WholeH
 // => WholeH
 
-#(WholeH a, WholeH b, WholeUserG a, WholeUserG b)
-// => #(#WholeH, #WholeH, #WholeH, #WholeH)
+WholeH a
+// => #WholeH
+
+WholeH b
+// => #WholeH
+
+WholeUserG a
+// => #WholeH
+
+WholeUserG b
+// => #WholeH
 
 #(WholeSub, WholeUser, WholeC, WholeE, WholeF, WholeUserG, WholeH) do: [:c | c removeFromSystem]
 // => _
