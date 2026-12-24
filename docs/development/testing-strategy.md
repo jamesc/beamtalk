@@ -732,6 +732,12 @@ the two nodes (the runtime, workspace, compiler and test_support suites, or the
 stdlib suites), and `--skip-prepare` reuses the existing `_build/test` (debugging
 only). `--shard I/N` runs the modules `erlang:phash2(Module, N)` puts in shard I.
 
+`reverse`, `random` and `forward` stop a node when no module finishes for 5 minutes
+(`--module-limit SECONDS`). The report names that module and the last test it started, and lists
+the modules after it as not reached. There is no limit for the whole node, only the job's 45
+minutes: one of 900 s cut the suite off when it had grown past it (BT-7091). A node in
+the other modes has a limit as a whole (15 minutes, for node groups 12 to 30). The limit of a single test is EUnit's (§ Test timeouts).
+
 The check runs nightly only (owner decision 2026-12-23), through the composite action
 `.github/actions/beam-suite-order`:
 
@@ -1779,9 +1785,8 @@ even if an earlier one failed, and dumps epmd state and workspace startup logs o
 | `test-integration-b` | MCP (`just run-test-mcp`), workspace integration (`just run-test-integration`), parity (`just run-test-parity`), learning guide and reference pages (`just run-test-learn`) and the stdlib `///` examples (`just run-test-stdlib-docs`), these two only when the `learn` path gate is true (see Documentation Examples); on a pull request also the generated -spec attributes (`just run-dialyzer-specs`) |
 
 Both are `needs` of `ci-ok` and carry the `changes.outputs.code` gate of the
-single job they replaced; `scripts/ci/ci_tool/tests/test_ci_ok.py` checks both. The grouping is by measured suite time (REPL protocol 294 s, MCP 130 s,
-parity 151 s, workspace integration 93 s, learning guide 24 s; each job also
-spent about 5 min on its build before BT-6090), not the ADR's first draft. Locally,
+single job they replaced; `scripts/ci/ci_tool/tests/test_ci_ok.py` checks both. The grouping is by
+measured time: 5.2 and 4.9 minutes a job (median of 13 pull request runs, 2026-12-24). Locally,
 `just ci` still runs every suite. Timings: see ADR 0159 decision 9.
 
 ### Build once, run only (BT-6089, ADR 0159 step B)
