@@ -93,6 +93,22 @@ fn comments_around_an_expect_are_kept() {
     }
 }
 
+/// A `///` at the end of an `@expect` line, with or without a `.`, is no reason to refuse.
+#[test]
+fn a_doc_comment_behind_an_expect_is_formatted() {
+    for expect in [
+        "@expect type",
+        "@expect type.",
+        "@expect type, unused \"why\".",
+    ] {
+        for (before, after) in [("", "x := 1\n"), ("C >> one =>\n  ", "  self foo\n")] {
+            let source = format!("{before}{expect} /// note\n{after}");
+            let formatted = format_source(&source).unwrap_or_else(|e| panic!("{source}{e}"));
+            assert!(formatted.contains("/// note"), "{formatted}");
+        }
+    }
+}
+
 /// A `///` behind code stays a `///`, also where it is printed on a line of its own.
 #[test]
 fn a_doc_comment_behind_other_code_is_formatted_as_it_is() {

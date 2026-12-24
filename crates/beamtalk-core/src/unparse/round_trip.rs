@@ -332,11 +332,19 @@ fn comments_by_token(tokens: &[Token]) -> Vec<[Vec<MarkedComment<'_>>; 2]> {
                 .map(|trivia| trivia.iter().filter_map(comment_trivia).collect())
         })
         .collect();
-    for at in 0..tokens.len() {
-        let Some(length) = expect_line_length(&tokens[at..]) else {
+    let expects = (0..tokens.len()).filter(|&at| *tokens[at].kind() == TokenKind::AtExpect);
+    for at in expects {
+        // The printer drops a `.` at the end of the line, so it makes no difference.
+        let next_line = tokens[at + 1..]
+            .iter()
+            .position(|token| token.has_leading_newline() || token.kind().is_eof())
+            .map_or(tokens.len(), |offset| at + 1 + offset);
+        let period = usize::from(*tokens[next_line - 1].kind() == TokenKind::Period);
+        let line = &tokens[at..next_line - period];
+        if expect_line_length(line) != Some(line.len()) {
             continue;
-        };
-        for (marker, text) in &mut comments[at + length - 1][1] {
+        }
+        for (marker, text) in &mut comments[next_line - 1][1] {
             if *marker == "///" {
                 (*marker, *text) = ("//", &text[1..]);
             }
