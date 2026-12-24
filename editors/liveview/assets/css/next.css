@@ -153,7 +153,9 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 .work-form { flex: none; padding: 4px 16px 16px; }
 .work-form .cm-wrap { border: 1px solid var(--edge); border-radius: 14px; overflow: hidden; }
 .work-form .cm-wrap:has(.cm-focused) { border-color: var(--amberink); box-shadow: 0 0 0 1px var(--amberink); }
-.work-form .cm-content { min-height: 46px; padding-bottom: 0; }
+.work .work-form .cm-content { min-height: 33px; padding-bottom: 0; }
+.work .work-form .cm-activeLine { background: none; }
+.work .cm-placeholder { text-indent: 0; }
 .work-form .cm-scroller { max-height: 45vh; overflow-y: auto; }
 .work-do { display: flex; justify-content: flex-end; padding: 6px 8px 8px; }
 .round {
