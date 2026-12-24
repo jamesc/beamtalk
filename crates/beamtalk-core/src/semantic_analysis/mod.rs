@@ -2190,6 +2190,12 @@ fn run_structural_validators(
             &result.class_hierarchy,
             &mut result.diagnostics,
         );
+    } else {
+        validators::check_superclass_packages(
+            cx.written_module,
+            &result.class_hierarchy,
+            &mut result.diagnostics,
+        );
     }
 }
 

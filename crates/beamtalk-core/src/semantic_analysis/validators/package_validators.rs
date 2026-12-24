@@ -59,24 +59,49 @@ impl Qualifiers<'_> {
                 ),
             ));
         }
-        if !self
-            .hierarchy
-            .qualified_ref_names_other_class(&name.name, Some(&pkg.name))
-            || self.hierarchy.is_shadowed_class(&name.name)
-        {
-            return None;
-        }
-        let owner = self.hierarchy.get_class(&name.name)?.package.as_deref()?;
-        Some(
-            Diagnostic::error(
-                format!("Class '{qualified}' not found"),
-                pkg.span.merge(name.span),
-            )
-            .with_hint(format!(
-                "The class {0} is from package '{owner}', not '{1}'. Write {0} or {owner}@{0} for it",
-                name.name, pkg.name
-            )),
+        other_package_error(pkg, name, self.hierarchy)
+    }
+}
+
+/// The error for `pkg@name` when `hierarchy` knows the one class called `name`
+/// to be another package's.
+fn other_package_error(
+    pkg: &Identifier,
+    name: &Identifier,
+    hierarchy: &ClassHierarchy,
+) -> Option<Diagnostic> {
+    if !hierarchy.qualified_ref_names_other_class(&name.name, Some(&pkg.name))
+        || hierarchy.is_shadowed_class(&name.name)
+    {
+        return None;
+    }
+    let owner = hierarchy.get_class(&name.name)?.package.as_deref()?;
+    Some(
+        Diagnostic::error(
+            format!("Class '{}@{}' not found", pkg.name, name.name),
+            pkg.span.merge(name.span),
         )
+        .with_hint(format!(
+            "The class {0} is from package '{owner}', not '{1}'. Write {0} or {owner}@{0} for it",
+            name.name, pkg.name
+        )),
+    )
+}
+
+/// The part of [`check_package_qualifiers`] that needs no package set, for a
+/// class defined at the prompt or in a file outside a package: a superclass
+/// that is another package's class (BT-7121). The superclass is settled when
+/// the class is compiled, so unlike a reference in an expression it has no
+/// run-time check behind it.
+pub fn check_superclass_packages(
+    module: &Module,
+    hierarchy: &ClassHierarchy,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for class in &module.classes {
+        if let (Some(pkg), Some(superclass)) = (&class.superclass_package, &class.superclass) {
+            diagnostics.extend(other_package_error(pkg, superclass, hierarchy));
+        }
     }
 }
 
@@ -435,6 +460,24 @@ mod tests {
         ] {
             assert_eq!(class_name_errors(src), [""; 0], "for {src:?}");
         }
+    }
+
+    #[test]
+    fn a_superclass_is_checked_without_a_package_set() {
+        let errors = |src: &str| {
+            let mut diags = Vec::new();
+            check_superclass_packages(&parse_bt(src), &ClassHierarchy::with_builtins(), &mut diags);
+            diags
+                .iter()
+                .map(|d| d.message.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            errors("json@Value subclass: Foo\n  bar => 1"),
+            ["Class 'json@Value' not found"]
+        );
+        assert_eq!(errors("stdlib@Value subclass: Foo\n  bar => 1"), [""; 0]);
+        assert_eq!(errors("json@Unheard subclass: Foo\n  bar => 1"), [""; 0]);
     }
 
     #[test]
