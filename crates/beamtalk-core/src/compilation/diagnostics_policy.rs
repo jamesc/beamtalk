@@ -1038,14 +1038,13 @@ fn apply_expect_directives_impl(
                 }
             }
         }
-        // A compound `@expect a, b` is only reported stale when
-        // *none* of its categories could be validated as matching — if any
-        // category matched a real diagnostic, the directive earns its keep
-        // even though another listed category turned out unnecessary.
-        let all_unchecked = cats
+        // A compound `@expect a, b` that matched nothing is stale only when
+        // each of its categories could be judged: one that could not may be
+        // the one the directive is there for.
+        let any_unchecked = cats
             .iter()
-            .all(|cat| expect_category_unchecked(*cat, unchecked_categories, *contains_block));
-        if !matched && !all_unchecked {
+            .any(|cat| expect_category_unchecked(*cat, unchecked_categories, *contains_block));
+        if !matched && !any_unchecked {
             if matched_error {
                 // Say why the directive did nothing, instead of calling it stale.
                 error_targeting_directives.push(*directive_span);
@@ -1324,6 +1323,24 @@ mod tests {
                 .filter(|d| d.message.contains("stale @expect"))
                 .count();
             assert_eq!(stale, expected, "types read: {native_types_read}");
+        }
+    }
+
+    /// `build` cannot judge `dead_assignment` around a block, so it cannot
+    /// call a list naming it stale; `lint` can.
+    #[test]
+    fn a_list_naming_a_category_that_cannot_be_judged_is_not_stale() {
+        let source = "@expect dead_assignment, dnu\nflag ifTrue: [x := 1]\n";
+        let (module, _) = parse(lex_with_eof(source));
+        for (validate_lint_pass_expects, expected) in [(true, 1), (false, 0)] {
+            let overrides = DiagnosticsTable::new();
+            let mut options = finalize_opts(&overrides, None, PreChecks::default());
+            options.validate_lint_pass_expects = validate_lint_pass_expects;
+            let stale = finalize_diagnostics(&module, Vec::new(), options)
+                .into_iter()
+                .filter(|d| d.message.contains("stale @expect"))
+                .count();
+            assert_eq!(stale, expected, "lint ran: {validate_lint_pass_expects}");
         }
     }
 
