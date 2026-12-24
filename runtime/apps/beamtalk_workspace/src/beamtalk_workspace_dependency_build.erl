@@ -20,7 +20,8 @@ them under the project's build lock, as `beamtalk build` does.
 
 -doc """
 Build the dependencies of the project at `ProjectPath` with the command `Cli`.
-`{error, Output}` has what the command printed, or why it has no answer.
+`{error, Output}` has the end of what the command printed, its stderr last, or why it
+has no answer. A build that takes too long is killed.
 """.
 -spec run(file:filename(), file:filename()) -> ok | {error, binary()}.
 run(Cli, ProjectPath) ->
@@ -28,46 +29,24 @@ run(Cli, ProjectPath) ->
 
 -spec run(file:filename(), file:filename(), timeout()) -> ok | {error, binary()}.
 run(Cli, ProjectPath, TimeoutMs) ->
-    try
-        open_port({spawn_executable, Cli}, [
-            {args, ["deps", "build"]},
-            {cd, ProjectPath},
-            {env, [{"NO_COLOR", "1"}]},
-            binary,
-            exit_status,
-            hide,
-            stderr_to_stdout
-        ])
-    of
-        Port ->
-            Timer = erlang:start_timer(TimeoutMs, self(), dependency_build),
-            Result = await_build(Port, Timer, <<>>),
-            _ = erlang:cancel_timer(Timer),
-            ok = flush(Port, Timer),
-            Result
-    catch
-        error:Reason ->
-            {error, beamtalk_error:format_text("~ts could not be started: ~tp", [Cli, Reason])}
-    end.
-
--spec await_build(port(), reference(), binary()) -> ok | {error, binary()}.
-await_build(Port, Timer, Output) ->
-    receive
-        {Port, {data, Data}} ->
-            await_build(Port, Timer, tail(<<Output/binary, Data/binary>>));
-        {Port, {exit_status, 0}} ->
+    Options = #{
+        dir => beamtalk_native_text:from_native(ProjectPath),
+        env => #{<<"NO_COLOR">> => <<"1">>},
+        timeout => TimeoutMs,
+        max_output => ?MAX_BUILD_OUTPUT
+    },
+    Executable = beamtalk_native_text:from_native(Cli),
+    %% Not a port of its own: one that reports the exit status can lose the
+    %% output on Windows (BT-7118).
+    case beamtalk_exec_port:run(Executable, [<<"deps">>, <<"build">>], Options) of
+        {ok, 0, _, _} ->
             ok;
-        {Port, {exit_status, _}} ->
-            {error, string:trim(printable(Output))};
-        {timeout, Timer, dependency_build} ->
-            %% The command ends itself when it next writes to the closed port.
-            try port_close(Port) of
-                true -> ok
-            catch
-                %% It ended just now.
-                error:badarg -> ok
-            end,
-            {error, <<"the build did not finish in time">>}
+        {ok, _, Stdout, Stderr} ->
+            {error, string:trim(printable(tail(<<Stdout/binary, Stderr/binary>>)))};
+        {error, timeout} ->
+            {error, <<"the build did not finish in time">>};
+        {error, Reason} ->
+            {error, beamtalk_error:format_text("~ts could not be run: ~ts", [Cli, Reason])}
     end.
 
 -spec tail(binary()) -> binary().
@@ -82,13 +61,4 @@ printable(Output) ->
     case unicode:characters_to_binary(Output) of
         Text when is_binary(Text) -> Text;
         _ -> unicode:characters_to_binary(Output, latin1)
-    end.
-
--spec flush(port(), reference()) -> ok.
-flush(Port, Timer) ->
-    receive
-        {Port, _} -> flush(Port, Timer);
-        {'EXIT', Port, _} -> flush(Port, Timer);
-        {timeout, Timer, dependency_build} -> flush(Port, Timer)
-    after 0 -> ok
     end.

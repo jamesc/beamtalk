@@ -250,6 +250,108 @@ read_link_gives_up_on_a_helper_that_does_not_answer_test() ->
             end
     end.
 
+%% On Windows such a port can end before its output has been read (BT-7118).
+read_link_asks_no_port_for_an_exit_status_test() ->
+    ?assertEqual(
+        {{error, eio}, []},
+        beamtalk_test_open_port:lossy(fun() -> beamtalk_exec_port:read_link(<<"no_such_link">>) end)
+    ).
+
+read_link_believes_only_a_target_and_a_success_test_() ->
+    on_unix(fun() ->
+        [
+            ?assertEqual({Mode, Expected}, {
+                Mode,
+                with_read_link_mode(Mode, fun() -> beamtalk_exec_port:read_link(<<"link">>) end)
+            })
+         || {Mode, Expected} <- [
+                {"printf file.txt; exit 0", {ok, <<"file.txt">>}},
+                {"printf file; printf .txt; exit 0", {ok, <<"file.txt">>}},
+                {"exit 0", {error, eio}},
+                {"printf file.txt; exit 1", {error, eio}}
+            ]
+        ],
+        assert_no_port_message()
+    end).
+
+%% The real helper, but with `Script` as its `--read-link` mode.
+with_read_link_mode(Script, Fun) ->
+    Real = beamtalk_exec_port:find_exec_binary(),
+    with_helper(
+        ["case \"$1\" in --read-link=*) ", Script, " ;; esac; exec '", Real, "' \"$@\""], Fun
+    ).
+
+on_unix(Fun) ->
+    case os:type() of
+        {unix, _} -> [Fun];
+        _ -> []
+    end.
+
+with_helper(Script, Fun) ->
+    beamtalk_subprocess_test_helpers:with_exec_binary(
+        beamtalk_subprocess_test_helpers:script(Script), Fun
+    ).
+
+%%% ============================================================================
+%%% run/3 (BT-7118)
+%%% ============================================================================
+
+%% On every platform, with a program that ends right after its output.
+run_answers_the_output_and_the_exit_status_test() ->
+    Eval =
+        "Line = io:get_line(\"\"), io:put_chars(Line), "
+        "io:put_chars(standard_error, \"wrong\"), halt(3).",
+    ?assertEqual(
+        {ok, 3, <<"in">>, <<"wrong">>},
+        trimmed(
+            beamtalk_exec_port:run(erl(), [<<"-noshell">>, <<"-eval">>, list_to_binary(Eval)], #{
+                input => <<"in\n">>
+            })
+        )
+    ),
+    assert_no_port_message().
+
+trimmed({ok, Status, Stdout, Stderr}) ->
+    {ok, Status, string:trim(Stdout), string:trim(Stderr)}.
+
+erl() ->
+    unicode:characters_to_binary(os:find_executable("erl")).
+
+run_in_a_shell_test_() ->
+    Run = fun(Script, Options) ->
+        beamtalk_exec_port:run(<<"/bin/sh">>, [<<"-c">>, Script], Options)
+    end,
+    on_unix(fun() ->
+        ?assertEqual(
+            {ok, 0, <<"value">>, <<>>},
+            Run(<<"printf %s \"$BT7118\"">>, #{env => #{<<"BT7118">> => <<"value">>}})
+        ),
+        ?assertEqual(
+            {ok, 1, <<"cd">>, <<"yz">>},
+            Run(<<"printf abcd; printf xyz >&2; exit 1">>, #{max_output => 2})
+        ),
+        ?assertEqual({error, timeout}, Run(<<"exec sleep 60">>, #{timeout => 50})),
+        %% One that never stops writing.
+        ?assertEqual(
+            {error, timeout}, Run(<<"exec yes">>, #{timeout => 50, max_output => 10})
+        ),
+        assert_no_port_message()
+    end).
+
+run_answers_why_a_program_did_not_start_test() ->
+    {error, Reason} = beamtalk_exec_port:run(<<"no_such_program_bt7118">>, [], #{}),
+    ?assert(is_binary(Reason)).
+
+run_answers_that_the_helper_ended_test_() ->
+    on_unix(fun() ->
+        with_helper("exit 0", fun() ->
+            ?assertEqual(
+                {error, <<"beamtalk-exec ended before the program did">>},
+                beamtalk_exec_port:run(<<"program">>, [], #{input => <<"in">>})
+            )
+        end)
+    end).
+
 assert_no_port_message() ->
     %% sleep: asserts absence; the port's exit would follow its exit status.
     receive

@@ -99,6 +99,19 @@ killed (Unix: a SIGTERM handler, a watchdog process and, on Linux, a
 parent-death signal; Windows: a kill-on-close Job Object). On Unix this
 covers everything left in the child's process group, including background
 grandchildren, but not a process that started its own session (`setsid`).
+
+== Why not a plain port with `exit_status` ==
+
+On Windows a port opened with `exit_status` loses output (BT-7118). The spawn
+driver reports the exit when the process handle is signalled, whether or not
+the pipe has been read to its end, and then ends the port, which drops the rest.
+Adding `eof` does not help: that `eof` is sent at the exit too, and the end of
+the pipe is then not reported at all (`ready_input` in
+`erts/emulator/sys/win32/sys.c`). On Unix the driver reports the exit only at
+the end of the pipe. So to read a program's output on Windows, open the port
+with `eof` and without `exit_status`, as `OS run:` does, or, when the exit
+status matters too, use `run/3`: `exit` above is part of the helper's output, so
+it cannot overtake a child's.
 """.
 
 -export([
@@ -110,8 +123,11 @@ grandchildren, but not a process that started its own session (`setsid`).
     kill_child/2,
     write_stdin/3,
     close/1,
+    run/3,
     read_link/1
 ]).
+
+-export_type([run_options/0]).
 
 %% The guard process's own functions, spawned and woken by name.
 -export([guard_init/2, guard_loop/2]).
@@ -126,6 +142,14 @@ grandchildren, but not a process that started its own session (`setsid`).
 -endif.
 
 -include_lib("kernel/include/logger.hrl").
+
+-type run_options() :: #{
+    env => #{binary() => binary() | nil},
+    dir => binary(),
+    input => binary(),
+    timeout => timeout(),
+    max_output => pos_integer() | infinity
+}.
 
 -doc "Open a port to the exec binary, finding it automatically.".
 -spec open() -> port().
@@ -304,68 +328,155 @@ close(Port) ->
     port_close(Port).
 
 -doc """
+Run `Executable` with `Args` to its end and answer
+`{ok, ExitStatus, Stdout, Stderr}`, with all it wrote on every platform. No
+port and no message is left.
+
+`Options` may contain `env` and `dir` (see `spawn_child/5`) and:
+  `input => binary()`       — written to the program's stdin, which stays open
+  `timeout => timeout()`    — for the whole run, in milliseconds; the default is
+                              `infinity`. A program that takes longer is killed.
+  `max_output => Bytes`     — keep only the last `Bytes` of stdout and of stderr;
+                              the default is `infinity`
+
+Answers `{error, timeout}`, or `{error, Reason}` with a binary when the program
+or the helper could not be started or the helper ended early.
+""".
+-spec run(binary(), [binary()], run_options()) ->
+    {ok, integer(), binary(), binary()} | {error, timeout | binary()}.
+run(Executable, Args, Options) ->
+    Deadline = deadline(maps:get(timeout, Options, infinity)),
+    Max = maps:get(max_output, Options, infinity),
+    ChildId = 0,
+    try open() of
+        Port ->
+            try
+                ok = start_child(Port, ChildId, Executable, Args, maps:with([env, dir], Options)),
+                ok = write_input(Port, ChildId, Options),
+                collect_run(Port, ChildId, Deadline, Max, <<>>, <<>>)
+            after
+                close_and_flush(Port)
+            end
+    catch
+        error:{exec_not_found, Text} ->
+            {error, unicode:characters_to_binary(Text)};
+        %% `open_port/2` raises the posix reason, e.g. `eacces`.
+        error:Reason when is_atom(Reason) ->
+            {error, beamtalk_error:format_text("beamtalk-exec cannot be run: ~tp", [Reason])}
+    end.
+
+-spec write_input(port(), non_neg_integer(), run_options()) -> ok.
+write_input(Port, ChildId, #{input := Input}) ->
+    %% Closed already: `collect_run/6` finds the `exit_status`.
+    send_unless_closed(Port, #{command => write_stdin, child_id => ChildId, data => Input});
+write_input(_Port, _ChildId, _Options) ->
+    ok.
+
+-spec collect_run(
+    port(), non_neg_integer(), integer() | infinity, pos_integer() | infinity, binary(), binary()
+) ->
+    {ok, integer(), binary(), binary()} | {error, timeout | binary()}.
+collect_run(Port, ChildId, Deadline, Max, Stdout, Stderr) ->
+    case remaining(Deadline) of
+        %% Checked here too: `after 0` never fires for a program that keeps writing.
+        0 -> {error, timeout};
+        Remaining -> collect_run(Port, ChildId, Deadline, Max, Stdout, Stderr, Remaining)
+    end.
+
+collect_run(Port, ChildId, Deadline, Max, Stdout, Stderr, Remaining) ->
+    receive
+        {Port, {data, Packet}} ->
+            case binary_to_term(Packet, [safe]) of
+                {stdout, ChildId, Data} ->
+                    All = keep_end(<<Stdout/binary, Data/binary>>, Max),
+                    collect_run(Port, ChildId, Deadline, Max, All, Stderr);
+                {stderr, ChildId, Data} ->
+                    All = keep_end(<<Stderr/binary, Data/binary>>, Max),
+                    collect_run(Port, ChildId, Deadline, Max, Stdout, All);
+                {exit, ChildId, Status} ->
+                    {ok, Status, Stdout, Stderr};
+                {start_failed, ChildId, Why, Reason} when
+                    Why =:= not_found;
+                    Why =:= not_executable;
+                    Why =:= bad_directory;
+                    Why =:= failed
+                ->
+                    {error, Reason};
+                %% Every event is named here: `[safe]` refuses an atom that no
+                %% loaded module holds.
+                {Event, ChildId} when
+                    Event =:= started; Event =:= stdin_queued; Event =:= stdin_written
+                ->
+                    collect_run(Port, ChildId, Deadline, Max, Stdout, Stderr);
+                {stdin_failed, ChildId, _Reason} ->
+                    collect_run(Port, ChildId, Deadline, Max, Stdout, Stderr);
+                {error, ChildId, start, Reason} ->
+                    {error, Reason};
+                {error, ChildId, write_stdin, _Reason} ->
+                    collect_run(Port, ChildId, Deadline, Max, Stdout, Stderr)
+            end;
+        {Port, {exit_status, _}} ->
+            {error, <<"beamtalk-exec ended before the program did">>}
+    after Remaining -> {error, timeout}
+    end.
+
+-spec keep_end(binary(), pos_integer() | infinity) -> binary().
+keep_end(Output, Max) when is_integer(Max), byte_size(Output) > Max ->
+    binary:part(Output, byte_size(Output), -Max);
+keep_end(Output, _Max) ->
+    Output.
+
+-spec deadline(timeout()) -> integer() | infinity.
+deadline(infinity) -> infinity;
+deadline(Timeout) -> erlang:monotonic_time(millisecond) + Timeout.
+
+-spec remaining(integer() | infinity) -> timeout().
+remaining(infinity) -> infinity;
+remaining(Deadline) -> max(0, Deadline - erlang:monotonic_time(millisecond)).
+
+-doc """
 The target stored in the symbolic link `Path`, not followed: the bytes the
 helper's `--read-link` mode writes (UTF-8 on Windows). No port stays open.
 
 Answers `{error, enotsup}` when the helper is not installed, and
 `{error, eio}` when it cannot be started, cannot read the link, is too old to
 know the mode, or has not answered after 5 s.
+
+The mode runs as a child of a second helper (`run/3`): on Windows no port of its
+own answers both all of the output and the exit status.
 """.
 -spec read_link(binary()) -> {ok, binary()} | {error, enotsup | eio}.
 read_link(Path) ->
     read_link(Path, 5000).
 
--doc "`read_link/1` that waits up to `Timeout` milliseconds for each answer.".
+-doc "`read_link/1` that waits up to `Timeout` milliseconds for the answer.".
 -spec read_link(binary(), timeout()) -> {ok, binary()} | {error, enotsup | eio}.
 read_link(Path, Timeout) ->
-    try
-        open_port({spawn_executable, find_exec_binary()}, [
+    try find_exec_binary() of
+        Helper ->
             %% `=`: a path that starts with `-` is not an option.
-            {args, [beamtalk_native_text:to_native(<<"--read-link=", Path/binary>>)]},
-            binary,
-            exit_status,
-            hide,
-            use_stdio
-        ])
-    of
-        Port ->
-            Result = collect_output(Port, [], Timeout),
-            %% The port is linked: a caller that traps exits must not find its
-            %% `'EXIT'`. `unlink/1` first, so none can arrive after the receive.
-            true = unlink(Port),
-            receive
-                {'EXIT', Port, _} -> Result
-            after 0 -> Result
+            Args = [<<"--read-link=", Path/binary>>],
+            case run(beamtalk_native_text:from_native(Helper), Args, #{timeout => Timeout}) of
+                %% No link has an empty target.
+                {ok, 0, Target, _} when Target =/= <<>> -> {ok, Target};
+                _ -> {error, eio}
             end
     catch
-        error:{exec_not_found, _} -> {error, enotsup};
-        %% `open_port/2` raises the posix reason, e.g. `eacces`.
-        error:Reason when is_atom(Reason) -> {error, eio}
+        error:{exec_not_found, _} -> {error, enotsup}
     end.
 
 %%% Internal helpers
 
--doc """
-The output of a one-shot helper run, once it has exited. A helper silent for
-`Timeout` milliseconds is an error: its port is closed, and nothing it sent
-stays in the mailbox.
-""".
--spec collect_output(port(), [binary()], timeout()) -> {ok, binary()} | {error, eio}.
-collect_output(Port, Acc, Timeout) ->
-    receive
-        {Port, {data, Data}} -> collect_output(Port, [Data | Acc], Timeout);
-        {Port, {exit_status, 0}} -> {ok, iolist_to_binary(lists:reverse(Acc))};
-        {Port, {exit_status, _}} -> {error, eio}
-    after Timeout ->
-        %% `badarg`: it closed by itself just now.
-        try
-            port_close(Port)
-        catch
-            error:badarg -> true
-        end,
-        flush_port(Port),
-        {error, eio}
-    end.
+%% Close a port and drop what it sent.
+-spec close_and_flush(port()) -> ok.
+close_and_flush(Port) ->
+    try
+        port_close(Port)
+    catch
+        %% It closed by itself just now.
+        error:badarg -> true
+    end,
+    flush_port(Port).
 
 -spec flush_port(port()) -> ok.
 flush_port(Port) ->

@@ -18,6 +18,7 @@ run_test_() ->
                     fun answers_what_a_failed_build_printed/1,
                     fun keeps_the_end_of_a_long_output/1,
                     fun gives_up_on_a_build_that_hangs/1,
+                    fun asks_no_port_for_an_exit_status/1,
                     fun answers_a_command_that_cannot_start/1
                 ]};
         _ ->
@@ -61,6 +62,18 @@ gives_up_on_a_build_that_hangs(Dir) ->
         ?_assertEqual(nothing, receive_any())
     ].
 
+%% On Windows such a port can end before its output has been read, which leaves
+%% the error of a failed build empty (BT-7118). The packets of `beamtalk-exec`
+%% end with the exit, so its own port may ask.
+asks_no_port_for_an_exit_status(Dir) ->
+    Cli = command(Dir, "echo reason; exit 1"),
+    ?_assertEqual(
+        {{error, <<"reason">>}, []},
+        beamtalk_test_open_port:lossy(fun() ->
+            beamtalk_workspace_dependency_build:run(Cli, Dir)
+        end)
+    ).
+
 %% The port's messages do not stay in the caller's mailbox.
 receive_any() ->
     receive
@@ -70,4 +83,4 @@ receive_any() ->
 
 answers_a_command_that_cannot_start(Dir) ->
     {error, Output} = beamtalk_workspace_dependency_build:run(filename:join(Dir, "none"), Dir),
-    ?_assertNotEqual(nomatch, string:find(Output, "could not be started")).
+    ?_assertNotEqual(nomatch, string:find(Output, "could not be run")).
