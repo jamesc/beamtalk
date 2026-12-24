@@ -49,18 +49,18 @@ impl BoundedOutput {
 }
 
 /// Run `cmd` with stdin closed and stdout/stderr piped, and collect its output
-/// for at most `limit`. See the module docs.
+/// for at most `limit`. See the module docs. The child ends with this process
+/// ([`tether`](crate::tether)).
 ///
 /// # Errors
 ///
 /// Only if the child cannot be spawned.
 pub fn output_within(cmd: &mut Command, limit: Duration) -> io::Result<BoundedOutput> {
     let deadline = Instant::now() + limit;
-    let mut child = cmd
-        .stdin(Stdio::null())
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+        .stderr(Stdio::piped());
+    let (mut child, _tether) = crate::tether::spawn(cmd)?;
 
     let (eof_tx, eof_rx) = mpsc::channel::<()>();
     let pipes: [Option<Box<dyn Read + Send>>; 2] = [

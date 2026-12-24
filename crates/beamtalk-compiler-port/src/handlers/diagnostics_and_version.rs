@@ -108,14 +108,17 @@ pub(crate) fn handle_diagnostics(request: &Map) -> Term {
             );
         // A finding in a method that a protocol of another file provides has its
         // position in that file, not in the buffer.
-        diagnostics.retain(|d| {
-            d.provision.as_ref().is_none_or(|origin| {
-                module
-                    .protocols
-                    .iter()
-                    .any(|p| p.name.name == origin.protocol)
-            })
-        });
+        // An `@expect` in the protocol's method applies in every user, as in
+        // `beamtalk build`; it matches on spans, so before they are moved.
+        beamtalk_core::compilation::diagnostics_policy::apply_protocol_expect_directives(
+            package.protocol_defs(),
+            &mut diagnostics,
+        );
+        beamtalk_core::semantic_analysis::protocol_source::anchor_provision_diagnostics(
+            &mut diagnostics,
+            &module,
+            package.protocol_sources(),
+        );
         (diagnostics, analysis.result.referenced_aliases)
     };
 

@@ -323,6 +323,51 @@ to_binary_binary_test() ->
     ?assertEqual(<<"already binary">>, beamtalk_compiler_port:to_binary(<<"already binary">>)).
 
 %%% ---------------------------------------------------------------
+%%% start/1 — a compiler that can't start is noticed at once (BT-6928)
+%%% ---------------------------------------------------------------
+
+start_waits_for_the_compiler_to_answer_test() ->
+    {ok, Port} = start(compiler_binary()),
+    ?assert(is_port(Port)).
+
+start_names_a_missing_binary_test() ->
+    Path = filename:join(beamtalk_test_corpus:project_root(), "no-such-compiler"),
+    {error, Text} = start(Path),
+    ?assertEqual(
+        unicode:characters_to_binary([
+            "The compiler '", Path, "' can't be run: no such file or directory."
+        ]),
+        Text
+    ).
+
+start_names_a_program_that_is_no_compiler_test_() ->
+    [
+        {What, fun() ->
+            beamtalk_test_boot:with_compiler_script(Script, fun(Path) ->
+                ok = file:change_mode(Path, Mode),
+                ?assertEqual(
+                    {error,
+                        unicode:characters_to_binary(["The compiler '", Path, "' ", What, "."])},
+                    start(Path)
+                )
+            end)
+        end}
+     || {unix, _} <- [os:type()],
+        {What, Script, Mode} <- [
+            {"can't be run: permission denied", "exit 0", 8#644},
+            {"ended at once with status 3", "head -c 1 >/dev/null; exit 3", 8#755},
+            {"is not a Beamtalk compiler", "exec cat", 8#755}
+        ]
+    ].
+
+%% In a process of its own: `start/1' wants exits trapped.
+start(Path) ->
+    beamtalk_test_proc:in_fresh_process(fun() ->
+        process_flag(trap_exit, true),
+        beamtalk_compiler_port:start(Path)
+    end).
+
+%%% ---------------------------------------------------------------
 %%% find_compiler_binary/0 — binary discovery paths
 %%% ---------------------------------------------------------------
 

@@ -57,6 +57,8 @@ NOT_RUN = {
     "runtime/apps/beamtalk_test_support/test/beamtalk_test_support_helpers_tests.erl":
         "the test helpers put HOME back",
     "runtime/apps/beamtalk_workspace/test/beamtalk_release_launcher_tests.erl": "release launchers: nightly",
+    "runtime/apps/beamtalk_workspace/test/beamtalk_repl_eval_tests.erl":
+        "the OS only decides whether a script can stand in for the compiler: nightly",
     "runtime/apps/beamtalk_workspace/test/beamtalk_repl_json_tests.erl": "JSON encoding; a port only as a value",
     "runtime/apps/beamtalk_workspace/test/beamtalk_repl_ops_browse_tests.erl": "class browsing",
     "runtime/apps/beamtalk_workspace/test/beamtalk_repl_ops_edit_tests.erl":
@@ -67,6 +69,8 @@ NOT_RUN = {
         "edit ordering; a rename only swaps the file in",
     "runtime/apps/beamtalk_workspace/test/beamtalk_workspace_dependency_sync_tests.erl":
         "which code a sync loads; a file is only renamed to supply a module",
+    "runtime/apps/beamtalk_workspace/test/beamtalk_workspace_sup_tests.erl":
+        "the OS only decides whether a script can stand in for the compiler: nightly",
     "runtime/apps/beamtalk_workspace/test/beamtalk_workspace_sync_removal_tests.erl":
         "one link to a project; beamtalk_workspace_file_tests covers names on each platform",
 }
