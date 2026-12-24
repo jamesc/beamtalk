@@ -107,6 +107,7 @@ pub(super) fn is_starting(paths: &BeamtalkPaths, workspace_id: &str) -> bool {
     start_unfinished(paths, workspace_id)
         && workspace_dir(paths, workspace_id)
             .ok()
+            .filter(|dir| !startup_report::has_failed(dir))
             .and_then(|dir| {
                 std::fs::metadata(dir.join(STARTING_FILE))
                     .ok()?
@@ -549,7 +550,7 @@ const FAILED_START_EXIT_WAIT: Duration = Duration::from_secs(2);
 /// `stop --force`. One that comes up after all is found by its port
 /// ([`super::storage::get_node_info`] reads the port file while none is
 /// recorded). So is one that accepts connections but failed the health check:
-/// the next start reuses it, as it does any node that answers, and `stop` ends
+/// the next start reuses it once it has said that it started, and `stop` ends
 /// it. Best-effort: the start's own error is the one to report.
 fn record_unfinished_node(
     paths: &BeamtalkPaths,
@@ -1046,12 +1047,17 @@ mod tests {
             &found().unwrap(),
             Some(&fixture.id)
         ));
+        // The node said that its start failed, but goes on.
+        let said = dir.join(startup_report::STATUS_FILE);
+        std::fs::write(&said, "crash").unwrap();
+        assert_eq!(status(), WorkspaceStatus::Unresponsive);
+        std::fs::remove_file(&said).unwrap();
         // The start began longer ago than it may take.
         date(STARTING_FILE, earlier);
         assert_eq!(status(), WorkspaceStatus::Unresponsive);
         assert!(refusal().contains("has not finished starting"));
 
-        std::fs::write(dir.join(startup_report::STATUS_FILE), "ok").unwrap();
+        std::fs::write(&said, "ok").unwrap();
         assert_eq!(status(), WorkspaceStatus::Running);
         drop(listener);
         assert!(refusal().contains("does not answer"));

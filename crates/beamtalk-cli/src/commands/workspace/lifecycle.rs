@@ -471,7 +471,7 @@ impl std::fmt::Display for WorkspaceKind {
 pub enum WorkspaceStatus {
     /// The workspace BEAM node is alive and reachable.
     Running,
-    /// The node is starting and does not answer yet
+    /// The node is starting: its application is not up yet
     Starting,
     /// The workspace has no running BEAM node.
     Stopped,

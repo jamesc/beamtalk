@@ -90,6 +90,11 @@ pub(super) fn has_started(ws_dir: &Path) -> bool {
     matches!(read_status(ws_dir), Some(Status::Started))
 }
 
+/// Whether the node in `ws_dir` has said that its start failed.
+pub(super) fn has_failed(ws_dir: &Path) -> bool {
+    matches!(read_status(ws_dir), Some(Status::Ended(_)))
+}
+
 /// Wait until the node in `ws_dir` says it started.
 ///
 /// Fails with [`StartupEnded`] when it says it did not, or is gone. A node
