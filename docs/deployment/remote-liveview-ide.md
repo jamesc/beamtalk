@@ -69,8 +69,9 @@ for `/`. *Old screen* at the top goes back.
 - **Code:** browse classes and methods, with links on class names and sent messages;
   see who has and who sends a message; edit methods; create, rename and remove
   classes and methods; view the Erlang source behind a `native:` class. *Go to anything* (Ctrl-K or ⌘K) finds a class or a method.
-- **Objects:** look inside named objects and running actors, send them messages, stop
-  an actor, and see the processes and the transcript.
+- **Inspector:** see which actors are running, whether each is busy and how many messages
+  wait; look inside actors and named objects, see which messages they understand and send
+  them; stop an actor; see the processes and the transcript.
 - **Changes:** see what runs but is not on disk yet, save or undo it, see what changed
   in each file and commit it, and run all tests.
 - **The Workspace panel** beside every page runs code the way a chat does. Enter runs,
