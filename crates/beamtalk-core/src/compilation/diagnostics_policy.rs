@@ -648,7 +648,8 @@ pub fn compute_diagnostics_with_known_vars(
     );
     all_diagnostics.extend(analysis_result.result.diagnostics);
     // No `[diagnostics]` table on this path: opt-in lints stay off. Every
-    // `@expect` category is validated, as `apply_expect_directives` does.
+    // `@expect` category is validated, as `apply_expect_directives` does,
+    // those that need the native types too.
     finalize_diagnostics(
         module,
         all_diagnostics,
@@ -2368,5 +2369,33 @@ dnu = "error"
         ];
         apply_expect_directives(&module, &mut diags);
         assert!(diags.is_empty(), "{diags:?}");
+    }
+
+    /// A default-off lint is gone before `@expect` is applied, so it does not
+    /// keep an `@expect all` from being reported as stale.
+    #[test]
+    fn expect_does_not_count_a_default_off_lint() {
+        let src = "Object subclass: Foo\n  bar =>\n    @expect all\n    x foo\n";
+        let module = crate::test_helpers::test_support::parse_ok(src);
+        let start = u32::try_from(src.rfind("x foo").unwrap()).unwrap();
+        let lint = Diagnostic::lint("cast", Span::new(start, start + 5))
+            .with_category(DiagnosticCategory::NarrowingCast);
+        let out = finalize_diagnostics(
+            &module,
+            vec![lint],
+            FinalizeOptions {
+                overrides: &DiagnosticsTable::new(),
+                validate_lint_pass_expects: true,
+                unresolved_ffi_checked: true,
+                native_types_read: true,
+                source: None,
+                pre_checks: PreChecks::default(),
+            },
+        );
+        assert!(
+            out.iter().any(|d| d.message.contains("stale"))
+                && out.iter().all(|d| d.message != "cast"),
+            "{out:?}"
+        );
     }
 }
