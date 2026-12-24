@@ -29,7 +29,6 @@ Extracted from `beamtalk_object_class` for single-responsibility.
 -export([
     class_exists/1,
     whereis_class/1,
-    all_classes/0,
     all_class_names/0,
     live_class_entries/0,
     user_classes/0,
@@ -44,6 +43,7 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     drain_class_warnings_by_names/1,
     record_pending_load_error/2,
     drain_pending_load_errors_by_names/1,
+    pending_load_error/1,
     clear_pending_load_errors_by_names/1,
     validate_class_update/3,
     is_stdlib_module/1,
@@ -95,12 +95,9 @@ Extracted from `beamtalk_object_class` for single-responsibility.
 
 -ifdef(TEST).
 -export([
-    class_identity/1,
     prune_dead_class_pids/1,
     %% No production caller (BT-6486: an in-place rename moves the rows it snapshotted).
     rename_class_pids/2,
-    %% No production caller; definitions are test-only too (BT-4903).
-    loaded_class_names/0,
     drain_class_warnings_by_qualified_names/1
 ]).
 -endif.
@@ -133,7 +130,7 @@ class_exists(ClassName) ->
 
 -doc """
 Look up a class's process by its registered name. This is the raw process lookup: it
-sees a new class just before its row is there, which readers by name treat as no class. Ask `ensure_class/1` whether a class exists.
+sees a new class just before its row is there, which readers by name treat as no class. Ask `class_exists/1` whether a class exists.
 """.
 -spec whereis_class(class_name()) -> pid() | undefined.
 whereis_class(ClassName) ->
@@ -391,126 +388,34 @@ in_class_process() ->
     class_name_for_pid(self()) =/= not_found.
 
 -doc """
-Get all class processes on this node.
-
-The processes of the classes loaded on this node (`loaded_class_entries/0`): the
-live owners of its class-metadata rows, which are node-local ETS and so never
-name a peer's class. Listing a
-peer's class processes (BT-5192) would make each caller message (or block on)
-another node's classes; during a silent partition that stalls reflection for
-the call timeout per remote class. A class process is always started on the
-node that loads its module, so the owners are exactly this node's classes.
+The names of the classes on this node: those with a row (`class_exists/1`). The rows are
+node-local, so a connected peer's classes are never among them (BT-5192).
 """.
--spec all_classes() -> [pid()].
-all_classes() ->
-    [Pid || {_Name, Pid} <- loaded_class_entries()].
-
--doc "The names of the classes `all_classes/0` lists.".
 -spec all_class_names() -> [class_name()].
 all_class_names() ->
-    [Name || {Name, _Pid} <- loaded_class_entries()].
+    [Name || {Name, _Module} <- live_class_entries()].
 
 -doc """
-Fetch all live class entries from the registry.
-
-Returns a list of {Name, ModuleName, Pid} tuples for all registered class
-processes that are still alive. Dead processes (noproc, timeout) are silently
-filtered out. Returns [] if the metadata table does not exist.
-
-Sends no messages to local class processes (BT-3820): name and module come from the
-metadata ETS rows (`class_name_safe/1`, `module_name_safe/1`), and a dead local
-pid is dropped with `is_process_alive/1`. Only local, fully registered classes are
-returned for local members (a class that is being defined is skipped until it
-has a row). `all_classes/0` lists this node's classes only, so no
-remote class is ever resolved (BT-5192). This upholds the class-process
-invariant (a class process never makes a blocking call into another class
-process while handling a call); this function runs inside class handlers
-(protocol conformance, process navigation).
+Every class on this node with its module, in no particular order. One ETS read and no message,
+so it is safe anywhere (BT-3820).
 """.
--type class_entry() :: {atom(), module(), pid()}.
+-type class_entry() :: {class_name(), module()}.
 -spec live_class_entries() -> [class_entry()].
 live_class_entries() ->
-    ClassPids = all_classes(),
-    lists:filtermap(
-        fun(Pid) ->
-            %% BT-3820: ETS-backed reads only. A class process runs
-            %% class-side methods that reach this function (protocol
-            %% conformance, process navigation); a `gen_server:call`
-            %% per class here deadlocks two such classes against each
-            %% other until the 5s call timeout.
-            case class_identity(Pid) of
-                {ok, Name, Mod} -> {true, {Name, Mod, Pid}};
-                skip -> false
-            end
-        end,
-        ClassPids
-    ).
-
-%% Resolve a class pid's `{Name, Module}`. `skip` for a pid that is not a live,
-%% fully registered class.
-%%
-%% Local pids are resolved from the ETS metadata only (never a message), and
-%% skipped when:
-%%   * dead, including one killed untrappably whose reverse-index row survives
-%%     for auto-restart recovery;
-%%   * started, and not yet recorded by the registrar (`record_class_pid/2`) or without a
-%%     row -- it appears once the row is there.
-%% Liveness is best-effort: a class that dies right after the check is still
-%% reported, exactly as a class dying right after the old call-based read.
-%%
-%% A remote pid is skipped without a message (BT-5192): class enumeration is
-%% node-local (`all_classes/0` reads the node-local scope), so a remote pid
-%% only reaches here from a caller passing one in, and the node-local ETS rows
-%% cannot name it. Resolving it by `gen_server:call` cost one blocking call per
-%% peer class (5 s each while the peer was silently partitioned) and broke the
-%% class-process no-blocking-call invariant across nodes.
--spec class_identity(pid()) -> {ok, class_name(), module()} | skip.
-class_identity(Pid) when node(Pid) =:= node() ->
-    case is_process_alive(Pid) of
-        false ->
-            skip;
-        true ->
-            case class_name_for_pid(Pid) of
-                not_found ->
-                    skip;
-                {ok, Name} ->
-                    case beamtalk_class_metadata:lookup_module(Name) of
-                        {ok, Mod} -> {ok, Name, Mod};
-                        not_found -> skip
-                    end
-            end
-    end;
-class_identity(_RemotePid) ->
-    skip.
+    beamtalk_class_metadata:foldl_modules(fun(Entry, Acc) -> [Entry | Acc] end, []).
 
 -doc """
-Return all loaded user classes (those with a source file recorded).
-
-Excludes stdlib and ClassBuilder-created classes (they have no source file).
-Returns a list of class objects (`beamtalk_class_object:new/1`) for
-all user-defined classes that are still alive. Dead processes are silently
-filtered out. Returns [] if the metadata table does not exist.
+The class objects of the classes that have a source file, so without the standard library and
+the classes a `ClassBuilder` made.
 """.
 -type user_class_entry() :: beamtalk_class_object:class_object().
 -spec user_classes() -> [user_class_entry()].
 user_classes() ->
-    ClassPids = all_classes(),
-    lists:filtermap(
-        fun(Pid) ->
-            case class_identity(Pid) of
-                skip ->
-                    false;
-                {ok, ClassName, ModuleName} ->
-                    case beamtalk_reflection:source_file_from_module(ModuleName) of
-                        nil ->
-                            false;
-                        _SourceFile ->
-                            {true, beamtalk_class_object:new(ClassName)}
-                    end
-            end
-        end,
-        ClassPids
-    ).
+    [
+        beamtalk_class_object:new(Name)
+     || {Name, Module} <- live_class_entries(),
+        beamtalk_reflection:source_file_from_module(Module) =/= nil
+    ].
 
 -doc """
 The class object of the class that runs at `Pid`.
@@ -544,13 +449,14 @@ of the same name here, never a reference into the sending node.
 -spec resolve_class_object(class_name()) -> beamtalk_class_object:class_object() | undefined.
 resolve_class_object(ClassName) when is_atom(ClassName) ->
     case class_exists(ClassName) of
-        true -> beamtalk_class_object:new(ClassName);
-        false -> undefined
+        false -> undefined;
+        true -> beamtalk_class_object:new(ClassName)
     end.
 
 -doc """
 The backing Erlang module of a loaded class, or `undefined` when the class is
-unknown. Never raises. The one place that turns a class name into the module a `#beamtalk_object{}` for an actor needs.
+unknown. Never raises. The one place that turns a class
+name into the module a `#beamtalk_object{}` for an actor needs.
 """.
 -spec backing_module(class_name()) -> module() | undefined.
 backing_module(ClassName) ->
@@ -727,6 +633,19 @@ record_pending_load_error(ClassName, Error) ->
     ensure_pending_errors_table(),
     ets:insert(beamtalk_pending_load_errors, {ClassName, Error}),
     ok.
+
+-doc """
+The error parked for `ClassName` by the last load that was refused, left in place. A load that
+passes the `module_abi` gate clears it.
+""".
+-spec pending_load_error(atom()) -> {ok, #beamtalk_error{}} | none.
+pending_load_error(ClassName) ->
+    try ets:lookup(beamtalk_pending_load_errors, ClassName) of
+        [{_, Error}] -> {ok, Error};
+        [] -> none
+    catch
+        error:badarg -> none
+    end.
 
 -doc """
 Drain pending load errors for the given class names.
@@ -1517,17 +1436,6 @@ rename_target(Name) ->
 %%====================================================================
 %% Loaded-class enumeration
 %%====================================================================
-
--ifdef(TEST).
--doc """
-Return the set of currently-loaded class names (see `loaded_class_entries/0`).
-""".
--spec loaded_class_names() -> sets:set(class_name()).
-loaded_class_names() ->
-    sets:from_list(
-        [Name || {Name, _Pid} <- loaded_class_entries()], [{version, 2}]
-    ).
--endif.
 
 -doc """
 Return the live `{ClassName, Pid}` pairs of every loaded class: the owners of

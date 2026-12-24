@@ -239,10 +239,7 @@ activate_project_modules_registers_class_test_() ->
                         ok = beamtalk_workspace_bootstrap:activate_project_modules(
                             list_to_binary(ProjDir)
                         ),
-                        ?assertNotEqual(
-                            undefined,
-                            beamtalk_class_registry:whereis_class(ClassName)
-                        ),
+                        ?assert(beamtalk_class_registry:class_exists(ClassName)),
                         ?assertEqual({module, ModName}, code:ensure_loaded(ModName))
                     after
                         remove_temp_project_dir(ProjDir),
@@ -253,13 +250,7 @@ activate_project_modules_registers_class_test_() ->
         end}.
 
 cleanup_activation_test_class() ->
-    case beamtalk_class_registry:whereis_class('BT748ActivationFixture') of
-        undefined ->
-            ok;
-        Pid ->
-            gen_server:stop(Pid, normal, 1000),
-            beamtalk_test_wait:dead(Pid)
-    end.
+    beamtalk_test_class:stop_graceful('BT748ActivationFixture').
 
 purge_activation_fixture_module() ->
     beamtalk_test_module:unload('bt@BT748ActivationFixture'),
@@ -374,14 +365,8 @@ activate_project_modules_dependency_order_test_() ->
                             list_to_binary(ProjDir)
                         ),
                         %% Both classes must be registered
-                        ?assertNotEqual(
-                            undefined,
-                            beamtalk_class_registry:whereis_class(ParentClass)
-                        ),
-                        ?assertNotEqual(
-                            undefined,
-                            beamtalk_class_registry:whereis_class(ChildClass)
-                        )
+                        ?assert(beamtalk_class_registry:class_exists(ParentClass)),
+                        ?assert(beamtalk_class_registry:class_exists(ChildClass))
                     after
                         remove_temp_project_dir(ProjDir),
                         code:del_path(EbinDir)
@@ -428,13 +413,7 @@ sort_modules_by_dependency_test_() ->
 cleanup_bt745_classes() ->
     lists:foreach(
         fun(ClassName) ->
-            case beamtalk_class_registry:whereis_class(ClassName) of
-                undefined ->
-                    ok;
-                Pid ->
-                    gen_server:stop(Pid, normal, 1000),
-                    beamtalk_test_wait:dead(Pid)
-            end
+            beamtalk_test_class:stop_graceful(ClassName)
         end,
         ['BT745Parent', 'BT745Child']
     ).
@@ -609,7 +588,7 @@ store_bootstrap_class_source_missing_file_test_() ->
                         ok = beamtalk_workspace_bootstrap:activate_project_modules(
                             list_to_binary(ProjDir)
                         ),
-                        ?assertNotEqual(undefined, beamtalk_class_registry:whereis_class(ClassName))
+                        ?assert(beamtalk_class_registry:class_exists(ClassName))
                     after
                         remove_temp_project_dir(ProjDir),
                         code:del_path(EbinDir)
@@ -665,9 +644,7 @@ store_bootstrap_class_source_success_test_() ->
                         ok = beamtalk_workspace_bootstrap:activate_project_modules(
                             list_to_binary(ProjDir)
                         ),
-                        ?assertNotEqual(
-                            undefined, beamtalk_class_registry:whereis_class(ClassName)
-                        ),
+                        ?assert(beamtalk_class_registry:class_exists(ClassName)),
                         ?assertEqual(
                             "Object subclass: BT_SrcPresent.\n",
                             beamtalk_workspace_meta:get_class_source(<<"BT_SrcPresent">>)
@@ -723,13 +700,7 @@ compile_activation_fixture_with_source(ModName, ClassName, SourcePath) ->
     BeamBin.
 
 cleanup_test_source_class(ClassName) ->
-    case beamtalk_class_registry:whereis_class(ClassName) of
-        undefined ->
-            ok;
-        Pid ->
-            gen_server:stop(Pid, normal, 1000),
-            beamtalk_test_wait:dead(Pid)
-    end.
+    beamtalk_test_class:stop_graceful(ClassName).
 
 %%====================================================================
 %% `:sync` baseline seeded from the activated build

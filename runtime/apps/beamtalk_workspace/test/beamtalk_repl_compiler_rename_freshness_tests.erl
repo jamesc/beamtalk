@@ -10,7 +10,7 @@ invariant that `beamtalk_repl_compiler:build_class_module_index/0` relies
 on having, with no invalidation hook of its own.
 
 `build_class_module_index/0` rebuilds its `class_name -> module_name` map
-fresh from `beamtalk_runtime_api:all_classes/0` (the live class registry)
+fresh from `beamtalk_runtime_api:all_class_names/0` (the live class registry)
 on every call — there is no cross-request cache for a rename to go stale
 in. This test renames a live class via
 `beamtalk_class_refactor:classRenameTo/2` (ADR 0114) and
@@ -49,16 +49,7 @@ teardown(_ClassObj) ->
     ok = beamtalk_workspace_callback:unregister(),
     lists:foreach(
         fun(ClassName) ->
-            case beamtalk_class_registry:whereis_class(ClassName) of
-                undefined ->
-                    ok;
-                Pid when is_pid(Pid) ->
-                    try
-                        gen_server:stop(Pid, normal, 5000)
-                    catch
-                        _:_ -> ok
-                    end
-            end
+            beamtalk_test_class:stop_graceful(ClassName)
         end,
         ['Bt3443RenameFreshnessSource', 'Bt3443RenameFreshnessTarget']
     ),

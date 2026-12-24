@@ -590,7 +590,7 @@ impl CoreErlangGenerator {
             "<{'ok', _BindingVal}> when 'true' -> _BindingVal ",
             "<'error'> when 'true' -> ",
             "case ",
-            Self::registered_class_pid_doc(class_name),
+            Self::class_exists_doc(class_name),
             " of ",
             error_doc,
             "<_> when 'true' -> ",
@@ -599,26 +599,22 @@ impl CoreErlangGenerator {
         ]
     }
 
-    /// `call 'erlang':'whereis'('beamtalk_class_<Name>')`: the pid of the class
-    /// process named `class_name`, or `'undefined'`.
-    ///
-    /// BT-4295: the registered name is built at compile time
-    /// ([`util::class_registered_name`], pinned to
-    /// `beamtalk_class_registry:registry_name/1` by the shared conformance
-    /// fixture), so the lookup costs one `erlang:whereis/1` instead of
-    /// `whereis_class/1`'s per-use `binary_to_atom`. Only the *name* is
-    /// compile-time: the pid is looked up on every use, never baked, so a
-    /// restarted class process is found (ADR 0025 amendment §3).
+    /// `call 'beamtalk_class_registry':'class_exists'('<Name>')`: whether a class
+    /// has the name now, `'true'` or `'false'`. Asked on every use, never baked in.
     ///
     /// A class literal does not use it (ADR 0167 §2). Its users are the sites
     /// that ask whether the class is there: a REPL prompt's class name, an
     /// `on:do:` filter, the `isKindOf:` fast paths and a typed `class` send.
-    pub(in crate::core_erlang) fn registered_class_pid_doc(class_name: &str) -> Document<'static> {
-        docvec![
-            "call 'erlang':'whereis'(",
-            leaf::atom(util::class_registered_name(class_name)),
-            ")",
-        ]
+    ///
+    /// A `case` on it ends in a `<_>` clause: with `'true'` and `'false'` alone
+    /// `erlc` adds an `if_end`, which its own validator refuses inside some
+    /// `try` bodies (`ambiguous_catch_try_state`).
+    pub(in crate::core_erlang) fn class_exists_doc(class_name: &str) -> Document<'static> {
+        form::call(
+            "beamtalk_class_registry",
+            "class_exists",
+            [leaf::atom(class_name.to_string())],
+        )
     }
 
     /// BT-4769: `call 'persistent_term':'get'({'beamtalk_default_method',
@@ -669,8 +665,8 @@ impl CoreErlangGenerator {
     /// name atom as well as the class object, and reads only the name):
     ///
     /// ```erlang
-    /// case call 'erlang':'whereis'('beamtalk_class_Error') of
-    ///   <'undefined'> when 'true' -> <class_not_found raise>
+    /// case call 'beamtalk_class_registry':'class_exists'('Error') of
+    ///   <'false'> when 'true' -> <class_not_found raise>
     ///   <_> when 'true' -> 'Error'
     /// end
     /// ```
@@ -695,7 +691,7 @@ impl CoreErlangGenerator {
         let error_doc = self.class_not_found_error_doc(class_name);
         Some(docvec![
             "case ",
-            Self::registered_class_pid_doc(class_name),
+            Self::class_exists_doc(class_name),
             " of ",
             error_doc,
             "<_> when 'true' -> ",
@@ -733,7 +729,8 @@ impl CoreErlangGenerator {
 
     /// Generates Core Erlang code that raises a `class_not_found` error for undefined classes.
     ///
-    /// Returns the document fragment for the `<'undefined'>` case branch.
+    /// Returns the document fragment for the `<'false'>` branch of a
+    /// `case` on [`Self::class_exists_doc`].
     pub(in crate::core_erlang) fn class_not_found_error_doc(
         &mut self,
         class_name: &str,
@@ -743,7 +740,7 @@ impl CoreErlangGenerator {
         let hint = format!("Define {class_name} with: Object subclass: {class_name}");
 
         docvec![
-            "<'undefined'> when 'true' -> ",
+            "<'false'> when 'true' -> ",
             errors::BeamtalkErrorChain::new("class_not_found", leaf::atom(class_name.to_string()))
                 .hint(leaf::binary_lit(hint))
                 .build(

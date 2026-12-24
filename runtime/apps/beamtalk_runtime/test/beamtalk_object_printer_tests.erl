@@ -328,26 +328,20 @@ structural_from_state_nested_test() ->
 
 setup() ->
     beamtalk_test_boot:registry(),
-    %% The class processes alive now (real stdlib classes an earlier module left):
+    %% The classes there now (real stdlib classes an earlier module left):
     %% teardown stops only what these tests registered after this point. Stopping
-    %% every pg member took the stdlib down for the next module (BT-4962).
+    %% every class took the stdlib down for the next module (BT-4962).
     class_members().
 
 teardown(Before) ->
     lists:foreach(
-        fun(Pid) ->
-            try
-                gen_server:stop(Pid, normal, 1000)
-            catch
-                _:_ -> ok
-            end
-        end,
+        fun beamtalk_test_class:stop_graceful/1,
         class_members() -- Before
     ).
 
 class_members() ->
     try
-        beamtalk_class_registry:all_classes()
+        beamtalk_class_registry:all_class_names()
     catch
         _:_ -> []
     end.

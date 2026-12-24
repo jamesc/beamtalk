@@ -75,16 +75,7 @@ setup() ->
     }.
 
 teardown(#{proj_dir := ProjDir, changelog_ws := ChangelogWs}) ->
-    case beamtalk_class_registry:whereis_class('ReindentGadget') of
-        undefined ->
-            ok;
-        Pid when is_pid(Pid) ->
-            try
-                gen_server:stop(Pid, normal, 5000)
-            catch
-                _:_ -> ok
-            end
-    end,
+    beamtalk_test_class:stop_graceful('ReindentGadget'),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_changelog),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
     beamtalk_test_fs:release_changelog_workspace(ChangelogWs),

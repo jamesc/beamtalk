@@ -407,7 +407,7 @@ reclaim_class_owned_tables() ->
 %% child that registers a name equal to its id is the process registered under
 %% that name.
 runtime_healthy() ->
-    is_pid(beamtalk_class_registry:whereis_class('Object')) andalso
+    beamtalk_class_registry:class_exists('Object') andalso
         system_announcer_subscribed() andalso
         lists:all(
             fun

@@ -529,23 +529,20 @@ test_explicit_constructible_flag_wins() ->
 test_actor_registered_non_constructible() ->
     %% Actor has `new => self error: "..."` — compiler should have set
     %% isConstructible to false during registration.
-    ActorPid = beamtalk_class_registry:whereis_class('Actor'),
-    ?assertNotEqual(undefined, ActorPid),
-    ?assertEqual(false, beamtalk_object_class:is_constructible(ActorPid)).
+    ?assert(beamtalk_class_registry:class_exists('Actor')),
+    ?assertEqual(false, beamtalk_object_class:is_constructible('Actor')).
 
 test_counter_inherits_non_constructible() ->
     %% Counter is a subclass of Actor — should inherit non-constructible
     ok = beamtalk_test_class:ensure_counter_loaded(),
-    CounterPid = beamtalk_class_registry:whereis_class('Counter'),
-    ?assertNotEqual(undefined, CounterPid),
-    ?assertEqual(false, beamtalk_object_class:is_constructible(CounterPid)).
+    ?assert(beamtalk_class_registry:class_exists('Counter')),
+    ?assertEqual(false, beamtalk_object_class:is_constructible('Counter')).
 
 test_dictionary_registered_constructible() ->
     %% Dictionary is a value type (Object subclass) — should be constructible
     code:ensure_loaded('bt@stdlib@dictionary'),
-    DictPid = beamtalk_class_registry:whereis_class('Dictionary'),
-    ?assertNotEqual(undefined, DictPid),
-    ?assertEqual(true, beamtalk_object_class:is_constructible(DictPid)).
+    ?assert(beamtalk_class_registry:class_exists('Dictionary')),
+    ?assertEqual(true, beamtalk_object_class:is_constructible('Dictionary')).
 
 %%====================================================================
 %% abstract_class_error tests
@@ -1406,10 +1403,7 @@ test_new_compiled_map_without_new1() ->
 %% Register a module-less (builder-built) class via the ClassBuilder backing.
 %% FieldSpecs carries field => default; MethodSpecs carries selector => fun.
 register_builder_class(ClassName, Superclass, FieldSpecs, MethodSpecs) ->
-    case beamtalk_class_registry:whereis_class(ClassName) of
-        undefined -> ok;
-        Existing when is_pid(Existing) -> gen_server:stop(Existing, normal, 5000)
-    end,
+    beamtalk_test_class:stop_graceful(ClassName),
     State = #{
         className => ClassName,
         superclassRef => Superclass,
@@ -1426,10 +1420,7 @@ register_builder_class(ClassName, Superclass, FieldSpecs, MethodSpecs) ->
 register_builder_class_with_class_methods(
     ClassName, Superclass, FieldSpecs, MethodSpecs, ClassMethodSpecs
 ) ->
-    case beamtalk_class_registry:whereis_class(ClassName) of
-        undefined -> ok;
-        Existing when is_pid(Existing) -> gen_server:stop(Existing, normal, 5000)
-    end,
+    beamtalk_test_class:stop_graceful(ClassName),
     State = #{
         className => ClassName,
         superclassRef => Superclass,

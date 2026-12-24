@@ -808,9 +808,6 @@ class_of_object_by_name_test_() ->
             %% not cached), and never a gen_server call. Save and restore the row (in an
             %% after-clause, so it survives an assertion failure) since 'Integer' is a
             %% shared bootstrap class other tests in this suite depend on.
-            %% The row is put back whole, owner included (a re-insert would make
-            %% this test process the owner, and `Integer` would leave
-            %% `all_classes/0`).
             Saved = beamtalk_test_class_row:snapshot_tables(),
             beamtalk_test_class_row:delete('Integer'),
             try
@@ -1253,10 +1250,10 @@ print_string_beamtalk_object_instance() ->
 print_string_class_object() ->
     %% Class object (registered class name) prints as the display name
     ok = beamtalk_test_wait:class('Integer'),
-    case beamtalk_class_registry:whereis_class('Integer') of
-        undefined ->
+    case beamtalk_class_registry:class_exists('Integer') of
+        false ->
             error({class_not_registered, 'Integer'});
-        _Pid ->
+        true ->
             Obj = {?BT_CLASS_OBJECT_TAG, 'Integer'},
             Result = beamtalk_primitive:print_string(Obj),
             ?assert(is_binary(Result)),
@@ -1287,10 +1284,10 @@ display_string_beamtalk_object_instance() ->
 
 display_string_class_object() ->
     ok = beamtalk_test_wait:class('Integer'),
-    case beamtalk_class_registry:whereis_class('Integer') of
-        undefined ->
+    case beamtalk_class_registry:class_exists('Integer') of
+        false ->
             error({class_not_registered, 'Integer'});
-        _Pid ->
+        true ->
             Obj = {?BT_CLASS_OBJECT_TAG, 'Integer'},
             Result = beamtalk_primitive:display_string(Obj),
             ?assert(is_binary(Result)),

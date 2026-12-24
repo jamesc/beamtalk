@@ -51,7 +51,7 @@ stop_classes_without_app() ->
     end.
 
 -doc """
-Stop every live class process: this node's loaded classes (`all_classes/0`; never a
+Stop every live class process: this node's loaded classes (`loaded_class_entries/0`; never a
 connected peer's, BT-5192) and every registered class gen_server not in it. An
 earlier suite that stopped the runtime application leaves live class processes
 (still registered under their `beamtalk_class_<Name>` name) whose pid index is
@@ -62,7 +62,7 @@ a later bootstrap registers (BT-4934).
 stop_class_processes() ->
     Members =
         try
-            beamtalk_class_registry:all_classes()
+            [Pid || {_, Pid} <- beamtalk_class_registry:loaded_class_entries()]
         catch
             _:_ -> []
         end,

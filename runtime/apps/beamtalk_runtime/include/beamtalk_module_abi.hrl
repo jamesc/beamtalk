@@ -14,10 +14,12 @@
 %% module of ABI 4, which threads `State`, is refused rather than mixed in.
 %% ADR 0167 moved it to 6: a class object is `{'$beamtalk_class', Name}`, and a
 %% module of ABI 5 builds the older one with a pid behind the name.
+%% BT-6714 moved it to 7: a class has no process. A module of ABI 6 asks the VM
+%% for one by its registered name and would take every class for a missing one.
 
 -ifndef(BEAMTALK_MODULE_ABI_HRL).
 -define(BEAMTALK_MODULE_ABI_HRL, true).
 
--define(BT_MODULE_ABI, 6).
+-define(BT_MODULE_ABI, 7).
 
 -endif.

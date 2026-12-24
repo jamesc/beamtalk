@@ -32,7 +32,7 @@ main(_) ->
     ),
     timer:sleep(2000),
 
-    Classes = [N || {N, _M, _P} <- beamtalk_class_registry:live_class_entries()],
+    Classes = [N || {N, _M} <- beamtalk_class_registry:live_class_entries()],
     io:format("~n=== Workspace ===~n"),
     io:format("loaded classes: ~p~n", [length(Classes)]),
     report_shape(Classes),
@@ -225,7 +225,7 @@ fixture_is_relevant() ->
     ).
 
 pick_mid_class() ->
-    Classes = [N || {N, _M, _P} <- beamtalk_class_registry:live_class_entries()],
+    Classes = [N || {N, _M} <- beamtalk_class_registry:live_class_entries()],
     Candidates = [
         C
      || C <- Classes,
@@ -238,7 +238,7 @@ pick_mid_class() ->
     end.
 
 pick_unrelated(Changed, Related) ->
-    Classes = [N || {N, _M, _P} <- beamtalk_class_registry:live_class_entries()],
+    Classes = [N || {N, _M} <- beamtalk_class_registry:live_class_entries()],
     %% Exclude registered protocol names — a protocol-typed site takes the
     %% conforms_to/2 branch, not the hierarchy branch, so it is not a valid
     %% probe for "unrelated nominal class".

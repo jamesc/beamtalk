@@ -326,10 +326,7 @@ rename(Old, New) ->
     ok.
 
 remove(Name) ->
-    case beamtalk_class_registry:whereis_class(Name) of
-        undefined -> ok;
-        Pid -> beamtalk_test_proc:stop(Pid)
-    end.
+    beamtalk_test_class:stop_graceful(Name).
 
 restartable_source(Mod) ->
     "-module(" ++ atom_to_list(Mod) ++

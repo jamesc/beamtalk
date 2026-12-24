@@ -269,7 +269,7 @@ dispatch(allClasses, [], _Receiver) ->
     %% Return list of all registered classes as class objects
     [
         beamtalk_class_object:new(Name)
-     || {Name, _Mod, _Pid} <- beamtalk_class_registry:live_class_entries()
+     || {Name, _Mod} <- beamtalk_class_registry:live_class_entries()
     ];
 dispatch('classNamed:', [ClassName], _Receiver) when is_atom(ClassName) ->
     %% Look up a class by name, return wrapped class object or nil.

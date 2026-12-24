@@ -85,14 +85,14 @@ arg_to_string(Other) ->
     Other.
 
 -doc """
-Dispatch the entry method and halt with the implicit exit status.
+Dispatch the entry method `Selector` of the class `ClassName` and halt with the implicit exit status.
 
 Never returns: a normal return halts `0`, an uncaught error prints to stderr
 and halts `1`, and `Program exit: N` stops the node gracefully with status `N`.
 """.
--spec dispatch(pid(), atom(), list()) -> no_return().
-dispatch(ClassPid, Selector, Args) ->
-    dispatch(ClassPid, Selector, Args, #{}).
+-spec dispatch(atom(), atom(), list()) -> no_return().
+dispatch(ClassName, Selector, Args) ->
+    dispatch(ClassName, Selector, Args, #{}).
 
 -doc """
 `dispatch/3` with render options (`beamtalk run --raw-mfa`, ADR 0139 decision 4).
@@ -104,10 +104,10 @@ included, each frame as its display name beside its raw `module:function/arity`.
 The option is an argument, chosen by the one client that consumes the output;
 nothing is written to the application environment.
 """.
--spec dispatch(pid(), atom(), list(), map()) -> no_return().
-dispatch(ClassPid, Selector, Args, Opts) ->
+-spec dispatch(atom(), atom(), list(), map()) -> no_return().
+dispatch(ClassName, Selector, Args, Opts) ->
     ok = beamtalk_null_stdin:end_input_if_null(),
-    try beamtalk_class_dispatch:class_send(ClassPid, Selector, entry_args(Args)) of
+    try beamtalk_class_dispatch:class_send(ClassName, Selector, entry_args(Args)) of
         _Result -> halt_unless_stopping(0)
     catch
         throw:{beamtalk_script_exit, Code} ->

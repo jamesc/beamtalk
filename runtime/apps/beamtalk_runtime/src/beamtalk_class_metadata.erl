@@ -838,10 +838,8 @@ lookup_owner(Name) ->
 
 -doc """
 Every class this node runs, as `{Name, Pid}`: the rows whose owner (the class
-process that published it) is alive. This is the one answer to "which classes
-are loaded and who runs them": `beamtalk_class_registry:all_classes/0` and
-`loaded_class_entries/0` read it, so there is no separate membership list to
-keep in step with the row. A row whose owner crashed (its row is kept for
+process that published it) is alive, read by
+`beamtalk_class_registry:loaded_class_entries/0`. A row whose owner crashed (its row is kept for
 recovery) is skipped by liveness, a cheap local `is_process_alive/1`, never a
 message.
 """.

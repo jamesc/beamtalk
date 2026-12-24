@@ -687,7 +687,7 @@ conforming_classes(ProtocolName) ->
             try
                 AllClasses = [
                     Name
-                 || {Name, _Mod, _Pid} <-
+                 || {Name, _Mod} <-
                         beamtalk_class_registry:live_class_entries()
                 ],
                 Conforming = [C || C <- AllClasses, conforms_to(C, ProtocolName)],

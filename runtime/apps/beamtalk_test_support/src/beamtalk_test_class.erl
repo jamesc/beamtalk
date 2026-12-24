@@ -247,7 +247,7 @@ stop_instances_since(Key) ->
 -doc "The names of the classes that are live now, for `remove_since/1`.".
 -spec live_names() -> [atom()].
 live_names() ->
-    [Name || {Name, _Module, _Pid} <- beamtalk_class_registry:live_class_entries()].
+    [Name || {Name, _Module} <- beamtalk_class_registry:live_class_entries()].
 
 -doc """
 Remove every class that is live now and is not in `Before` (`live_names/0`), subclasses

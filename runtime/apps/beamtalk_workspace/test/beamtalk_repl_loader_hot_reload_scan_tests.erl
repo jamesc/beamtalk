@@ -169,7 +169,7 @@ hot_reload_scan_test_() ->
                                 %% Instances before the reload: plain, named, and a descendant.
                                 P1 = spawn_instance("HotScanParent"),
                                 ParentMod = beamtalk_runtime_api:module_name(
-                                    beamtalk_runtime_api:whereis_class('HotScanParent')
+                                    'HotScanParent'
                                 ),
                                 {ok, Named} = beamtalk_actor_registry:'spawnAs'(
                                     hot_scan_named, ParentMod, #{}

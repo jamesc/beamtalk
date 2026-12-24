@@ -416,9 +416,9 @@ impl Scan<'_> {
                     self.expr()
                 }
                 "case" => {
-                    // A read of a class's registered name (`case
-                    // whereis('beamtalk_class_X') of undefined -> raise
-                    // class_not_found; _ -> ..`: a class literal at the REPL's
+                    // A question whether a class exists (`case
+                    // class_exists('X') of false -> raise
+                    // class_not_found; true -> ..`: a class literal at the REPL's
                     // top level) runs no user code, and `is_trivial_subexpr`
                     // treats the operand as one that races with nothing. Every other `case` is the
                     // `max` of its scrutinee and clauses; a process-dictionary
@@ -426,7 +426,7 @@ impl Scan<'_> {
                     // is `READS` only because each call in it is a known read
                     // (`call_effect`), so a clause that runs code or `put`s
                     // makes it `RUNS`.
-                    let class_lookup = self.at_call_to("erlang", "whereis");
+                    let class_lookup = self.at_call_to("beamtalk_class_registry", "class_exists");
                     let scrutinee = self.expr();
                     self.eat_word("of");
                     let clauses = self.clauses("end");
@@ -696,8 +696,8 @@ mod tests {
     #[test]
     fn a_class_literal_races_with_nothing() {
         // ADR 0167 §2: a class literal is a constant term. At the REPL's top
-        // level it is a read of the class's registered name, just as quiet.
-        let looked_up = "case call 'erlang':'whereis'('beamtalk_class_A') of <'undefined'> when 'true' -> call 'erlang':'error'('x') <_> when 'true' -> {'$beamtalk_class', 'A'} end";
+        // level it asks whether the class exists, just as quiet.
+        let looked_up = "case call 'beamtalk_class_registry':'class_exists'('A') of <'false'> when 'true' -> call 'erlang':'error'('x') <_> when 'true' -> {'$beamtalk_class', 'A'} end";
         for class_ref in ["{'$beamtalk_class', 'A'}", looked_up] {
             let code = module(&format!("[call 'm':'send'(X), {class_ref}]"));
             assert!(found(&code).is_empty(), "{class_ref} races with nothing");

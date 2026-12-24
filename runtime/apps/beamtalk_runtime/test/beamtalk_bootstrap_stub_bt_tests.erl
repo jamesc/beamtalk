@@ -55,19 +55,15 @@ teardown_bootstrap(_) ->
 
 %% Bootstrap already registered the class; verify it is there.
 registered(Class) ->
-    Pid = beamtalk_class_registry:whereis_class(Class),
-    ?assertNotEqual(undefined, Pid),
-    ?assertEqual(Class, beamtalk_object_class:class_name(Pid)).
+    ?assert(beamtalk_class_registry:class_exists(Class)).
 
 %% Calling register_class again must not crash and the class must still be there.
 idempotent(Mod, Class) ->
     ok = Mod:register_class(),
-    Pid = beamtalk_class_registry:whereis_class(Class),
-    ?assertNotEqual(undefined, Pid).
+    ?assert(beamtalk_class_registry:class_exists(Class)).
 
 superclass(Class, Super) ->
-    Pid = beamtalk_class_registry:whereis_class(Class),
-    ?assertEqual(Super, beamtalk_object_class:superclass(Pid)).
+    ?assertEqual(Super, beamtalk_object_class:superclass(Class)).
 
 %%% ============================================================================
 %%% dispatch/4 and has_method/1 (BT-4806)

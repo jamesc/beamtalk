@@ -1963,9 +1963,7 @@ stop_terminates_children_test() ->
 
 %% The registered class object for a class started by `with_bt3963_class/3`.
 bt3962_class_self(ClassName) ->
-    beamtalk_class_registry:class_object_from_pid(
-        beamtalk_class_registry:whereis_class(ClassName)
-    ).
+    beamtalk_class_object:new(ClassName).
 
 linked_to_self(Pid) ->
     {links, Links} = erlang:process_info(self(), links),

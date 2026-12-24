@@ -381,7 +381,7 @@ Module:'__beamtalk_meta'() ->
         },
         process_bound_class_selectors => [new, 'new:', startLink, 'startLink:', spawn %% ...],
         threads_actor_state   => true,
-        module_abi            => 6,
+        module_abi            => 7,
         beamtalk_version      => <<"0.9.0-dev+b057876">>,
         otp_release           => <<"28-16.4">>
         %% plus defines_user_class_new0 and defines_user_class_new1 (both false here)
@@ -498,7 +498,9 @@ epmd (the Erlang port mapper) keeps running after `stop`, as it always does. On 
 `beamtalk release --upgrade-from <prev-release-dir-or-tarball>` compares the new release's `shapes.json` and `beamtalk-provenance.json` against a previous release and prints a compatibility report:
 
 - **Error** (non-zero exit): a `shapeVersion:` bump without a corresponding `migrateFromVN:` method
-- **Warning**: field changes without a version bump, or removed classes
+- **Warning**: field changes without a version bump, removed classes, or a changed `module_abi`
+
+An upgrade is a restart: stop the running release and start the new one. With a changed `module_abi` there is no other way, because a running node refuses a module of another ABI. The refusal changes nothing: the class keeps its code, and its actors keep running.
 
 Use this as a CI deploy gate to catch missing migration methods before production.
 

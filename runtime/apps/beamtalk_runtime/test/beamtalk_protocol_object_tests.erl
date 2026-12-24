@@ -111,10 +111,7 @@ register_creates_class() ->
         type_params => []
     },
     ok = beamtalk_protocol_registry:register_protocol(Proto),
-    %% Class process should now exist
-    Pid = beamtalk_class_registry:whereis_class('TestProto1'),
-    ?assertNotEqual(undefined, Pid),
-    ?assert(is_process_alive(Pid)).
+    ?assert(beamtalk_class_registry:class_exists('TestProto1')).
 
 protocol_class_is_sealed_abstract() ->
     Proto = #{
@@ -124,9 +121,8 @@ protocol_class_is_sealed_abstract() ->
         type_params => []
     },
     ok = beamtalk_protocol_registry:register_protocol(Proto),
-    Pid = beamtalk_class_registry:whereis_class('TestProto1'),
-    ?assert(beamtalk_object_class:is_sealed(Pid)),
-    ?assert(beamtalk_object_class:is_abstract(Pid)).
+    ?assert(beamtalk_object_class:is_sealed('TestProto1')),
+    ?assert(beamtalk_object_class:is_abstract('TestProto1')).
 
 protocol_class_superclass() ->
     Proto = #{
@@ -136,8 +132,7 @@ protocol_class_superclass() ->
         type_params => []
     },
     ok = beamtalk_protocol_registry:register_protocol(Proto),
-    Pid = beamtalk_class_registry:whereis_class('TestProto1'),
-    ?assertEqual('Protocol', beamtalk_object_class:superclass(Pid)).
+    ?assertEqual('Protocol', beamtalk_object_class:superclass('TestProto1')).
 
 protocol_in_live_entries() ->
     Proto = #{
@@ -148,7 +143,7 @@ protocol_in_live_entries() ->
     },
     ok = beamtalk_protocol_registry:register_protocol(Proto),
     Entries = beamtalk_class_registry:live_class_entries(),
-    Names = [Name || {Name, _Mod, _Pid} <- Entries],
+    Names = [Name || {Name, _Mod} <- Entries],
     ?assert(lists:member('TestProto2', Names)).
 
 required_methods_dispatch() ->
@@ -162,9 +157,8 @@ required_methods_dispatch() ->
         type_params => []
     },
     ok = beamtalk_protocol_registry:register_protocol(Proto),
-    Pid = beamtalk_class_registry:whereis_class('TestProto1'),
     %% As `Printable requiredMethods` does
-    Result = beamtalk_class_dispatch:class_send(Pid, requiredMethods, []),
+    Result = beamtalk_class_dispatch:class_send('TestProto1', requiredMethods, []),
     ?assert(lists:member('foo', Result)),
     ?assert(lists:member('bar:', Result)).
 
@@ -176,9 +170,8 @@ conforming_classes_dispatch() ->
         type_params => []
     },
     ok = beamtalk_protocol_registry:register_protocol(Proto),
-    Pid = beamtalk_class_registry:whereis_class('TestProto1'),
     %% conformingClasses returns a list (possibly empty in test context)
-    Result = beamtalk_class_dispatch:class_send(Pid, conformingClasses, []),
+    Result = beamtalk_class_dispatch:class_send('TestProto1', conformingClasses, []),
     ?assert(is_list(Result)).
 
 doc_propagation() ->
@@ -190,8 +183,7 @@ doc_propagation() ->
         doc => <<"A test protocol for rendering.">>
     },
     ok = beamtalk_protocol_registry:register_protocol(Proto),
-    Pid = beamtalk_class_registry:whereis_class('TestProtoWithDoc'),
-    Doc = beamtalk_object_class_read:class_doc_safe(Pid),
+    Doc = beamtalk_object_class_read:class_doc_safe('TestProtoWithDoc'),
     ?assertEqual(<<"A test protocol for rendering.">>, Doc).
 
 idempotent_reregistration() ->
@@ -202,11 +194,12 @@ idempotent_reregistration() ->
         type_params => []
     },
     ok = beamtalk_protocol_registry:register_protocol(Proto),
-    Pid1 = beamtalk_class_registry:whereis_class('TestProto1'),
-    %% Re-register — should not crash or create a second process
+    %% Re-register — should not crash or define a second class
     ok = beamtalk_protocol_registry:register_protocol(Proto),
-    Pid2 = beamtalk_class_registry:whereis_class('TestProto1'),
-    ?assertEqual(Pid1, Pid2).
+    ?assertEqual(
+        ['TestProto1'],
+        [N || N <- beamtalk_class_registry:all_class_names(), N =:= 'TestProto1']
+    ).
 
 %%% ============================================================================
 %%% protocol_name_from_class_self error cases

@@ -143,7 +143,7 @@ direct_call_ok_test_() ->
                 "beamtalk_runtime",
                 "test",
                 "fixtures",
-                "class_registered_name_conformance.json"
+                "class_object_conformance.json"
             ]),
             ?assert(length(Cases) > 0),
             lists:foreach(
