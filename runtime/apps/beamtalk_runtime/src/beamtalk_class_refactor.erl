@@ -1315,15 +1315,30 @@ install_class_rename(OldName, NewName, _Classification) ->
         NewPid ->
             %% BT-6479: a class object that holds `OldName` follows the rename by name.
             beamtalk_class_registry:record_rename(OldName, NewName),
-            case beamtalk_class_registry:whereis_class(OldName) of
-                undefined ->
-                    ok;
-                OldPid ->
-                    beamtalk_class_monitor:unwatch(OldName),
-                    gen_server:stop(OldPid)
-            end,
+            ok = retire_class(OldName),
             ok = beamtalk_class_lifecycle:purge_class_registries(OldName),
             NewPid
+    end.
+
+%% Take the renamed class's old name out of the class table. A class whose process is dead still
+%% has its row (BT-6714), and nothing else would drop it.
+-spec retire_class(atom()) -> ok.
+retire_class(OldName) ->
+    case beamtalk_class_registry:whereis_class(OldName) of
+        undefined ->
+            case beamtalk_class_registrar:remove_dead(OldName) of
+                ok ->
+                    beamtalk_class_publish:announce_class_lifecycle('ClassRemoved', OldName);
+                gone ->
+                    ok;
+                {alive, _Pid} ->
+                    retire_class(OldName);
+                {error, Reason} ->
+                    beamtalk_error:raise(beamtalk_class_registrar:request_error(OldName, Reason))
+            end;
+        OldPid ->
+            beamtalk_class_monitor:unwatch(OldName),
+            gen_server:stop(OldPid)
     end.
 
 -spec rename_install_incomplete_error(atom(), atom()) -> #beamtalk_error{}.

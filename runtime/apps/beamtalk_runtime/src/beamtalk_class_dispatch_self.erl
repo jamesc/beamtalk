@@ -108,8 +108,8 @@ process does not self-call its gen_server. `doc` reads the class doc's
 published copy, and a Beamtalk-bodied protocol method that sends to its
 receiver (`printString`) re-enters here (BT-4262). A protocol method that still
 messages the receiving class (the `doc:` and `setDocForMethod:to:` setters)
-cannot answer from inside that process: it raises the structured
-`dispatch_error` of `handle_class_self_call/2`, naming the outermost protocol
+cannot answer from inside that process: it raises a structured
+`dispatch_error`, naming the outermost protocol
 send, which may not be the call that actually messaged the class (a
 Beamtalk-bodied protocol method can reach it through an Erlang call of its
 own). Raises the structured

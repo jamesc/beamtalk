@@ -161,13 +161,16 @@ The edit that waits for the calling process, or `none` (BT-6714). A constructor 
 a constructor for an edit is such a process, also through another class's constructor. `pid` is
 the process the edit executor knows that edit by, and `rows` are those an interrupt of it
 cancels (`interrupt/1`).
+
+The callers can form a circle: two classes whose constructors make each other wait until one call
+times out, and then each owner is the other's caller. No edit waits in a circle.
 """.
 -spec waiting_edit() -> outer_edit() | none.
 waiting_edit() ->
-    waiting_edit(beamtalk_class_session:dispatch_caller_pid()).
+    waiting_edit(beamtalk_class_session:dispatch_caller_pid(), []).
 
--spec waiting_edit(pid() | undefined) -> outer_edit() | none.
-waiting_edit(Pid) when is_pid(Pid), node(Pid) =:= node() ->
+-spec waiting_edit(pid() | undefined, [pid()]) -> outer_edit() | none.
+waiting_edit(Pid, Seen) when is_pid(Pid), node(Pid) =:= node() ->
     %% One read: the process can die at any time.
     Keys = [?IN_JOB_KEY, ?EDIT_KEY, ?CALLER_KEY, ?WRAPPER_KEY, ?OUTER_ROWS_KEY],
     case erlang:process_info(Pid, [{dictionary, Key} || Key <- Keys]) of
@@ -180,10 +183,16 @@ waiting_edit(Pid) when is_pid(Pid), node(Pid) =:= node() ->
                 [_, true | _] ->
                     #{pid => Pid, rows => []};
                 _ ->
-                    waiting_edit(beamtalk_class_session:dispatch_caller_pid(Pid))
+                    case lists:member(Pid, Seen) of
+                        true ->
+                            none;
+                        false ->
+                            Caller = beamtalk_class_session:dispatch_caller_pid(Pid),
+                            waiting_edit(Caller, [Pid | Seen])
+                    end
             end
     end;
-waiting_edit(_) ->
+waiting_edit(_, _) ->
     none.
 
 -doc "Mark the calling process as running an edit's body (see `in_edit/0`).".

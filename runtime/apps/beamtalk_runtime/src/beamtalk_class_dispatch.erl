@@ -110,7 +110,7 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
 %% 0142 §1 rule 3), or the class is unknown or unready: see
 %% `class_send_dispatch/5`.
 %% `{test_run, ClassName}`: a run selector `TestCase` defines, answered by
-%% `beamtalk_class_dispatch_caller:run_tests/5` and never by its body.
+%% `beamtalk_class_dispatch_caller:run_tests/4` and never by its body.
 %% `{named_spawn, ClassName}`: `spawnAs:` or `spawnWith:as:` as `Actor` defines it, answered
 %% by `beamtalk_class_dispatch_caller:spawn_actor/4`, the start in the caller.
 %% `{class_chain, ClassName}`: no class in the chain defines it (the `Class`
@@ -151,7 +151,7 @@ default of the send's route. `Timeout` bounds:
   loading;
 - a constructor that runs in the class's constructor owner, and a `spawn`
   (`instantiation_call_timeout/1`, `beamtalk_class_dispatch_caller`);
-- a `TestCase` run (`beamtalk_class_dispatch_caller:run_tests/5`).
+- a `TestCase` run (`beamtalk_class_dispatch_caller:run_tests/4`).
 
 Any other class method runs in the caller and has no bound of its own. Supervisor starts
 (`supervise`, ...) keep their own route.
@@ -1327,7 +1327,7 @@ unwrap_class_call({error, Error}) ->
 Run the class method `Selector` of the class `ClassName`, its own or inherited, in the calling process
 and answer its reply, `{ok, Result}` or `{error, _}`, or `no_method` when the class side has
 none, so nothing ran. Nothing is raised. Never for a `TestCase` run selector, which has a
-route of its own (`beamtalk_class_dispatch_caller:run_tests/5`).
+route of its own (`beamtalk_class_dispatch_caller:run_tests/4`).
 """.
 -spec run_class_method(selector(), list(), class_name()) ->
     {ok, term()} | {error, term()} | no_method.
@@ -2009,7 +2009,7 @@ fnv1a_64(<<Byte, Rest/binary>>, Hash) ->
 Check if a class method selector is a test execution command.
 
 `runAll`, `run:` and `run:replay:` are `TestCase`'s: a send runs the tests from the
-caller (`beamtalk_class_dispatch_caller:run_tests/5`). `runAll:` and `run:method:` are
+caller (`beamtalk_class_dispatch_caller:run_tests/4`). `runAll:` and `run:method:` are
 `TestRunner`'s class methods (`TestCase` defines neither), which run in the caller like any
 other.
 """.

@@ -1681,9 +1681,7 @@ restart_compiled_class(ClassName, Module, Superclass, Meta, Generation) ->
     %% BT-4552: the dead incarnation's `{DeadPid, ClassName}` reverse-index
     %% row is kept, never deleted here. A class object is a value: any
     %% holder of the dead pid (a variable, an `allClasses` walk taken
-    %% just before the crash) recovers through
-    %% `beamtalk_class_dispatch:handle_class_crash_recovery/3`, which can
-    %% only name the class from this row. Deleting it on restart (the
+    %% just before the crash) can only be named from this row. Deleting it on restart (the
     %% eager `beamtalk_class_monitor` restart runs immediately on the
     %% crash) turned every such send into
     %% `Class 'unknown' not found`. Only the newest

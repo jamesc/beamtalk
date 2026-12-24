@@ -40,6 +40,7 @@ executor_test_() ->
         fun a_constructors_killed_wrapper_is_answered_for_at_once/1,
         fun an_interrupt_of_the_outer_edit_reaches_the_constructors_edit/1,
         fun a_constructors_edit_leaves_the_outer_callers_next_edit_alone/1,
+        fun an_edit_from_constructors_that_call_each_other_is_nobodys/1,
         fun a_restarted_executor_starts_a_constructors_edit/1,
         fun a_class_process_takes_the_slot_and_refuses_its_own_class/1,
         fun a_class_process_excludes_other_edits_while_it_runs/1,
@@ -465,6 +466,41 @@ a_constructors_edit_leaves_the_outer_callers_next_edit_alone(_) ->
         InnerJob ! release,
         ?assertEqual({ok, ok}, await_result(Inner)),
         _ = await_result(Caller)
+    end.
+
+%% Two constructor owners that each took a constructor of the other are each other's caller, and
+%% neither is in an edit: there is no outer edit to find, and the search for it ends.
+an_edit_from_constructors_that_call_each_other_is_nobodys(_) ->
+    fun() ->
+        Test = self(),
+        Owner = fun() ->
+            receive
+                {caller, Caller, Fun} -> beamtalk_class_session:with_caller(Caller, no_context, Fun)
+            end
+        end,
+        A = spawn_link(Owner),
+        B = spawn_link(Owner),
+        B !
+            {caller, A, fun() ->
+                Test ! b_called,
+                receive
+                    stop -> ok
+                end
+            end},
+        receive
+            b_called -> ok
+        end,
+        A ! {caller, B, fun() -> Test ! {found, beamtalk_workspace_install_job:waiting_edit()} end},
+        Found =
+            receive
+                {found, Answer} -> Answer
+            after 2000 ->
+                unlink(A),
+                exit(A, kill),
+                endless
+            end,
+        B ! stop,
+        ?assertEqual(none, Found)
     end.
 
 %% The new executor waits for the outer edit's job, which waits for the constructor.

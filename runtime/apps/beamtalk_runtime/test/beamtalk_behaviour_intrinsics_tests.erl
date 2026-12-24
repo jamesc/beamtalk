@@ -1127,14 +1127,8 @@ start_module_class(Name, Mod) ->
     }),
     Pid.
 
-spend_limit_and_kill(Name, Pid) ->
-    {Max, _Window} = beamtalk_class_restart_limit:limit(),
-    lists:foreach(fun(_) -> ok = beamtalk_class_restart_limit:record(Name) end, lists:seq(1, Max)),
-    ok = beamtalk_test_proc:kill_and_wait(Pid),
-    ?assertMatch({error, {restart_limit, _, _, _}}, beamtalk_class_restart_limit:check(Name)).
-
 make_down_class(Name, Mod) ->
-    spend_limit_and_kill(Name, start_module_class(Name, Mod)).
+    beamtalk_test_class:take_down(Name, start_module_class(Name, Mod)).
 
 remove_from_system_of_a_down_class_test_() ->
     {foreach, fun setup_workspace/0, fun teardown_workspace/1, [
@@ -1219,7 +1213,7 @@ remove_from_system_of_a_down_class_test_() ->
             Name = 'BT6480DownParent',
             ParentPid = start_module_class(Name, bt6480_down_parent),
             {_, ChildClass} = register_class_with_super('BT6480DownChild', Name, #{}, #{}),
-            spend_limit_and_kill(Name, ParentPid),
+            beamtalk_test_class:take_down(Name, ParentPid),
             ?assertBtError(
                 runtime_error, beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Name)
             ),
