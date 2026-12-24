@@ -285,7 +285,7 @@ If you kept the output of `bin/<name> rpc` or `remote_console` calls, look throu
 
 - **A class object is `{'$beamtalk_class', Name}`,** and a metaclass `{'$beamtalk_metaclass', Name}`. Both had a pid as a third element. A clause that matches the old tuple is skipped silently, so search your `.erl` files for `$beamtalk_class`.
 - **A class has no process.** You can't `link` or monitor one. Subscribe to `ClassLoaded` and `ClassRemoved` on `SystemAnnouncer current`, and send to a class with `beamtalk_native_api`.
-- **`binary_to_term` of data that holds a large `Set`:** call `beamtalk_set:upgrade/1` on the result.
+- **`binary_to_term` of data that holds a `Set` with more than 32 elements, or with both `1` and `1.0`:** call `beamtalk_set:upgrade/1` on the result.
 - **Rejecting options in the `init/1` of a `native:` actor:** mark the error with `beamtalk_error:as_config_rejection/1`. Otherwise the caller gets an `InstantiationError`.
 - `beamtalk_actor_sup` and `beamtalk_subprocess_sup` are gone. They never had children.
 
