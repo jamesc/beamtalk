@@ -1,0 +1,217 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+//! BT-7059: what a saved method or a compiled class warns about.
+
+use super::*;
+
+/// The messages of the warnings of a successful `response`.
+fn messages(response: &Term) -> Vec<String> {
+    assert_eq!(
+        response_status(response).as_deref(),
+        Some("ok"),
+        "{response:?}"
+    );
+    response_warnings(response)
+        .into_iter()
+        .map(|w| w.message)
+        .collect()
+}
+
+/// The warnings of saving `method` into `class_source`.
+fn save(class_source: &str, method: &str) -> Vec<String> {
+    messages(&handle_request(&Term::from(Map::from([
+        (atom("command"), atom("compile_method")),
+        (atom("class_source"), binary(class_source)),
+        (atom("method_source"), binary(method)),
+        (atom("is_class_method"), atom("false")),
+    ]))))
+}
+
+const UNSAVED: &str = "of `run` is not part of the method, so it is not saved";
+
+#[test]
+fn a_comment_above_a_saved_header_is_named() {
+    for class in ["Object subclass: C\n", "Object subclass: C\n  run => 0\n"] {
+        let warnings = save(class, "// why\nrun => 1");
+        assert_eq!(warnings.len(), 1, "{class:?}: {warnings:?}");
+        assert!(warnings[0].contains("`// why`"), "{warnings:?}");
+        assert!(warnings[0].contains(UNSAVED), "{warnings:?}");
+    }
+}
+
+#[test]
+fn a_comment_standing_above_the_method_is_not_reported() {
+    let class = "Object subclass: C\n  // why\n  run => 0\n";
+    assert_eq!(save(class, "// why\nrun => 1"), Vec::<String>::new());
+}
+
+#[test]
+fn doc_comments_and_body_comments_are_not_reported() {
+    let method = "/// Runs.\nrun =>\n  // why\n  1\n  // done";
+    assert_eq!(save("Object subclass: C\n", method), Vec::<String>::new());
+}
+
+#[test]
+fn a_doc_comment_after_the_body_is_named() {
+    let warnings = save(
+        "Object subclass: C\n",
+        "run =>\n  1\n  /// later\n  // and more",
+    );
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    for (warning, comment) in warnings.iter().zip(["`/// later`", "`// and more`"]) {
+        assert!(warning.contains(comment), "{warnings:?}");
+        assert!(warning.contains(UNSAVED), "{warnings:?}");
+    }
+}
+
+/// A comment the parser attaches to nothing is named whatever position it is in.
+#[test]
+fn a_comment_the_rewrite_cannot_place_is_named() {
+    let warnings = save("Object subclass: C\n", "run =>\n  \"a{1 // why\n}b\"");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("`// why` on line 2"), "{warnings:?}");
+
+    let response =
+        handle_compile_expression(&compile_expression_request("C >>  // where\n  run => 1"));
+    let warnings = messages(&response);
+    assert!(
+        warnings.iter().any(|w| w.contains("`// where`")),
+        "{warnings:?}"
+    );
+}
+
+/// A comment after a statement's `.` belongs to the statement.
+#[test]
+fn a_comment_after_a_period_is_saved() {
+    for method in [
+        "run =>\n  self a.  // one\n  self b.  // two",
+        "run =>\n  [\n    self a.  // one\n  ] value",
+    ] {
+        let warnings = save("Object subclass: C\n", method);
+        assert!(
+            !warnings.iter().any(|w| w.contains("is not saved")),
+            "{method:?}: {warnings:?}"
+        );
+    }
+}
+
+#[test]
+fn a_standalone_definition_names_the_comment_too() {
+    let response = handle_compile_expression(&compile_expression_request("// why\nC >> run => 1"));
+    let warnings = messages(&response);
+    assert!(warnings.iter().any(|w| w.contains(UNSAVED)), "{warnings:?}");
+}
+
+#[test]
+fn a_near_miss_divider_is_reported_by_every_compile_path() {
+    let class = "Object subclass: C\n  // == Running ==\n  run => 1\n";
+    for warnings in [
+        messages(&handle_compile(&compile_request(class))),
+        messages(&handle_compile_expression(&compile_expression_request(
+            class,
+        ))),
+        save("Object subclass: C\n", "run =>\n  // == Running ==\n  1"),
+    ] {
+        let near_misses = warnings
+            .iter()
+            .filter(|w| w.contains("section divider"))
+            .count();
+        assert_eq!(near_misses, 1, "{warnings:?}");
+    }
+}
+
+#[test]
+fn a_save_marks_the_warnings_of_the_other_methods() {
+    let class = "Object subclass: C\n  old => \"abc\" zzqxwv\n";
+    let warnings = save(class, "run => \"abc\" qqjkvw");
+    let about = |selector: &str| {
+        warnings
+            .iter()
+            .find(|w| w.contains(selector))
+            .unwrap_or_else(|| panic!("no warning about {selector}: {warnings:?}"))
+    };
+    assert!(
+        about("zzqxwv").starts_with("Elsewhere in `C`, not in the saved method: "),
+        "{warnings:?}"
+    );
+    assert!(!about("qqjkvw").contains("Elsewhere"), "{warnings:?}");
+}
+
+/// `C >> run => ...` is compiled here and then installed by `compile_method`,
+/// which reports the dividers of the method: not twice.
+#[test]
+fn a_standalone_definition_leaves_its_dividers_to_the_install() {
+    let response = handle_compile_expression(&compile_expression_request(
+        "C >> run =>\n  // == Running ==\n  1",
+    ));
+    let warnings = messages(&response);
+    assert!(
+        !warnings.iter().any(|w| w.contains("section divider")),
+        "{warnings:?}"
+    );
+}
+
+/// The comments that open a bare body are written in the body, so they are
+/// saved there, under the `///` block that documents the method.
+#[test]
+fn a_comment_opening_a_bare_body_is_saved_in_it() {
+    for (body, saved) in [
+        ("// why\nself run", "run =>\n  // why\n  self run"),
+        (
+            "  // why\n\n  // how\n  1",
+            "run =>\n  // why\n\n  // how\n  1",
+        ),
+        ("/// Runs.\n// why\n1", "/// Runs.\nrun =>\n  // why\n  1"),
+        // `////` is a line comment, not a doc comment.
+        ("// why\n//// ----\n1", "run =>\n  // why\n  //// ----\n  1"),
+    ] {
+        let response = handle_request(&Term::from(Map::from([
+            (atom("command"), atom("compile_method")),
+            (atom("class_source"), binary("Object subclass: C\n")),
+            (atom("method_source"), binary(body)),
+            (atom("selector"), binary("run")),
+            (atom("is_class_method"), atom("false")),
+        ])));
+        assert_eq!(
+            response_field_str(&response, "method_source").as_deref(),
+            Some(saved),
+            "{body:?}"
+        );
+        let warnings = messages(&response);
+        assert!(
+            !warnings.iter().any(|w| w.contains("is not saved")),
+            "{warnings:?}"
+        );
+    }
+}
+
+#[test]
+fn a_file_compile_says_the_line_of_a_near_miss_divider() {
+    let class = "Object subclass: C\n  // == Running ==\n  run => 1\n";
+    let response = handle_compile(&compile_request(class));
+    let lines: Vec<_> = response_warnings(&response)
+        .into_iter()
+        .map(|w| w.line)
+        .collect();
+    assert_eq!(lines, [Some(2)]);
+}
+
+/// A save re-wraps a long `///` paragraph; its words are all written, so it is
+/// not named. A word that is not written still is.
+#[test]
+fn a_reflowed_doc_comment_is_not_reported() {
+    let long = "word ".repeat(30);
+    for method in [
+        format!("/// {long}\nrun => 1"),
+        format!("/// {long}\n/// and more\n///\n/// last\nrun => 1"),
+    ] {
+        let warnings = save("Object subclass: C\n", &method);
+        assert!(
+            !warnings.iter().any(|w| w.contains("is not saved")),
+            "{method:?}: {warnings:?}"
+        );
+    }
+    let warnings = save("Object subclass: C\n", &format!("run => 1\n  /// {long}"));
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+}

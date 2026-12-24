@@ -63,6 +63,17 @@ impl Warning {
         }
     }
 
+    /// [`near_miss_divider_warnings`] of a compiled file, each with its line.
+    pub(crate) fn dividers_of_file(source: &str) -> Vec<Self> {
+        near_miss_dividers(source)
+            .iter()
+            .map(|d| Self {
+                line: Some(reported_place(d, source, &ProtocolSourceMap::new()).1),
+                ..Self::from_diagnostic(d)
+            })
+            .collect()
+    }
+
     /// The warnings and hints of a compiled file, each with its place. A lint
     /// is left out, as `beamtalk build` does.
     pub(crate) fn of_file(
@@ -110,10 +121,20 @@ impl From<&DiagInfo> for Warning {
     }
 }
 
-/// The warnings a method compile response carries, from its
-/// partitioned warning `DiagInfo`s.
-pub(crate) fn warnings_from_diag_infos(warnings: &[DiagInfo]) -> Vec<Warning> {
-    warnings.iter().map(Warning::from).collect()
+/// A warning for each near-miss section divider in `source`, the text being
+/// compiled (BT-7059). They are lint diagnostics, which
+/// [`partition_diagnostics`] and [`Warning::of_file`] leave out.
+pub(crate) fn near_miss_divider_warnings(source: &str) -> Vec<Warning> {
+    near_miss_dividers(source)
+        .iter()
+        .map(Warning::from_diagnostic)
+        .collect()
+}
+
+fn near_miss_dividers(source: &str) -> Vec<beamtalk_core::source_analysis::Diagnostic> {
+    let mut diagnostics = Vec::new();
+    beamtalk_core::near_miss_divider::check_near_miss_dividers(source, &mut diagnostics);
+    diagnostics
 }
 
 /// Collect warning/hint/lint diagnostics as [`Warning`]s for response construction.

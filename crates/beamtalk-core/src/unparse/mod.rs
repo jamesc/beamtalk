@@ -40,9 +40,9 @@ mod round_trip;
 mod signature_text;
 mod types;
 
-pub use round_trip::FormatError;
 #[cfg(any(test, feature = "test"))]
 pub(crate) use round_trip::debug_without_layout;
+pub use round_trip::{FormatError, unwritten_comments};
 pub use signature_text::{
     SignatureParam, SignatureRenderOptions, SignatureSelector, render_signature_text,
 };

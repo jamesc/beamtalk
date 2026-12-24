@@ -1,0 +1,198 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
+-module(beamtalk_workspace_flush_edit_rename_orders_tests).
+
+-moduledoc """
+Every short sequence of method edits and renames that `Workspace flush` can find pending
+(BT-6910, ADR 0082, ADR 0114). `beamtalk_workspace_flush_renamed_edits_tests` has the single
+cases. They are two modules so that two node groups share the work: a module's name decides
+its group (`eunit-isolation.escript`), and these two are apart in three groups (macOS) and in
+four (`test-runtime`), which a rename can change (BT-6978).
+
+`sequences/1` generates every valid sequence of adding, patching, removing and
+renaming over two method names, and of renaming the class once (three steps on the
+instance side, two on the class side), so each pair of edits occurs in each order, on
+each side. Every sequence is made on a class loaded from a real `.bt` file and flushed,
+and must keep the rules `beamtalk_workspace_flush_renamed_edits_tests` lists.
+""".
+
+-include_lib("eunit/include/eunit.hrl").
+
+-import(beamtalk_workspace_flush_test_helpers, [
+    accounted/1,
+    eval/1,
+    fixture/1,
+    in_steps/0,
+    load/2,
+    methods/2,
+    sequence_name/1,
+    start_text/2,
+    step/4,
+    text/3,
+    undo/3
+]).
+
+edit_rename_orders_test_() ->
+    fixture([
+        fun three_steps/1,
+        fun same_text_both_ways/1,
+        fun one_of_two_renames_written/1
+    ]).
+
+%% `same_text_both_ways/1` has the shorter ones. All at once, which goes on in steps where
+%% the conflicts say so. Without a rename they are `beamtalk_workspace_flush_edits_tests`'.
+three_steps(Ctx) ->
+    [
+        {sequence_name([Sequence]), fun() ->
+            written(Ctx, instance, Sequence, fun at_once/0)
+        end}
+     || [_, _, _] = Sequence <- sequences(3), lists:any(fun is_rename/1, Sequence)
+    ].
+
+is_rename({rename, _Old, _New}) -> true;
+is_rename(rename_class) -> true;
+is_rename({_Edit, _Selector}) -> false.
+
+%% Both ways of flushing leave the same text, down to the order of the methods.
+same_text_both_ways(Ctx) ->
+    [
+        {sequence_name([Side, Sequence]), fun() ->
+            ?assertEqual(
+                written(Ctx, Side, Sequence, fun beamtalk_workspace_flush_test_helpers:in_steps/0),
+                written(Ctx, Side, Sequence, fun at_once/0)
+            )
+        end}
+     || Side <- [instance, class], Sequence <- sequences(2)
+    ].
+
+%% Two renames of unrelated methods in one file. A flush by selector writes the one of
+%% `bbb` and leaves the other pending, with edits of `bbb` made before and after it.
+%% The edits are every sequence that the method allows, of up to two steps before that
+%% flush and one after it.
+one_of_two_renames_written(Ctx) ->
+    [
+        {sequence_name([Side, First, Before, After]), fun() ->
+            two_renames_case(Ctx, Side, First, Before, After)
+        end}
+     || {Side, Length} <- [{instance, 2}, {class, 1}],
+        First <- [aa, xx],
+        {Before, {Exists, Undo}} <- edit_sequences(Length, {true, none}),
+        %% Edits made before the other rename are written by this flush too, and a
+        %% written edit cannot be undone.
+        {After, _} <- edit_sequences(1, {Exists, maps:get(First, #{aa => none, xx => Undo})})
+    ].
+
+two_renames_case(#{project := Project, unique := U}, Side, First, Before, After) ->
+    beamtalk_workspace_changelog:clear(),
+    Class = "Two" ++ U ++ "x" ++ beamtalk_test_unique:id(),
+    Path = filename:join(Project, Class ++ ".bt"),
+    load(Path, text(Class, Side, [{"xx", "3"}, {"aa", "1"}])),
+    Renames = #{aa => {rename, aa, bbb}, xx => {rename, xx, yyy}},
+    [step(Class, Side, maps:get(M, Renames), 0) || M <- [First | [aa, xx] -- [First]]],
+    edits(Class, Side, Before, 10),
+    {ok, #{conflicts := []}} = beamtalk_workspace_flush:flush(bbb, true),
+    edits(Class, Side, After, 20),
+    Live = methods(Class, Side),
+    _ = in_steps(),
+    ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+    {ok, Text} = file:read_file(Path),
+    load(Path, Text),
+    ?assertEqual(Live, methods(Class, Side)).
+
+edits(Class, Side, Steps, Base) ->
+    lists:foreach(
+        fun
+            ({_, undo}) -> undo(Class, bbb, Side);
+            ({N, Kind}) -> step(Class, Side, {Kind, bbb}, Base + N)
+        end,
+        lists:enumerate(Steps)
+    ).
+
+%% Every sequence of up to `Length` edits of `bbb`, with the state after it: whether the
+%% method exists, and whether it did before the edit that can be undone (`none`).
+edit_sequences(0, State) ->
+    [{[], State}];
+edit_sequences(Length, {Exists, Undo} = State) ->
+    Steps =
+        [{save, {true, Exists}}] ++
+            [{remove, {false, true}} || Exists] ++
+            [{undo, {Undo, none}} || Undo =/= none],
+    [{[], State}] ++
+        [
+            {[Step | Rest], Last}
+         || {Step, After} <- Steps, {Rest, Last} <- edit_sequences(Length - 1, After)
+        ].
+
+%% Every sequence of one to `Length` steps that a class starting with only the
+%% method `aa` allows.
+sequences(Length) ->
+    sequences(Length, {[aa], [rename_class]}).
+
+sequences(0, _State) ->
+    [];
+sequences(Length, State) ->
+    lists:append([
+        [[Step] | [[Step | Rest] || Rest <- sequences(Length - 1, After)]]
+     || {Step, After} <- steps(State)
+    ]).
+
+steps({Methods, ClassRenames}) ->
+    [
+        {Step, {After, ClassRenames}}
+     || {Step, After} <-
+            [{{save, M}, lists:usort([M | Methods])} || M <- [aa, bbb]] ++
+                [{{remove, M}, Methods -- [M]} || M <- Methods] ++
+                [
+                    {{rename, M, New}, [New]}
+                 || [M] <- [Methods], New <- [aa, bbb] -- [M]
+                ]
+    ] ++ [{Step, {Methods, []}} || Step <- ClassRenames].
+
+%% Make the edits, flush, and answer the file's text with the class name taken out.
+written(#{project := Project, unique := U}, Side, Sequence, Flush) ->
+    beamtalk_workspace_changelog:clear(),
+    First = "Renamed" ++ U ++ "x" ++ beamtalk_test_unique:id(),
+    load(filename:join(Project, First ++ ".bt"), start_text(First, Side)),
+    Class = lists:foldl(
+        fun
+            ({_, rename_class}, Name) ->
+                New = "New" ++ Name,
+                eval([Name, " renameTo: #", New]),
+                New;
+            ({N, Step}, Name) ->
+                step(Name, Side, Step, 10 + N),
+                Name
+        end,
+        First,
+        lists:enumerate(Sequence)
+    ),
+    Live = methods(Class, Side),
+    lists:foreach(
+        fun(_Summary) -> ?assertEqual(Live, methods(Class, Side)) end,
+        Flush()
+    ),
+    ?assertEqual([], beamtalk_workspace_changelog:active_entries()),
+    ?assertEqual([Class ++ ".bt"], filelib:wildcard("*" ++ First ++ ".bt", Project)),
+    Path = filename:join(Project, Class ++ ".bt"),
+    {ok, Text} = file:read_file(Path),
+    load(Path, Text),
+    ?assertEqual(Live, methods(Class, Side)),
+    string:replace(Text, Class, "CLASS", all).
+
+%% An edit from before a rename in the same file has to be flushed first (ADR 0114);
+%% the flush says so and writes nothing.
+at_once() ->
+    case accounted(fun beamtalk_workspace_flush:flush_including_destructive/0) of
+        #{conflicts := []} = Summary ->
+            [Summary];
+        #{conflicts := [#{reason := Reason, detail := Detail} | _], files := []} = Summary ->
+            ?assert(
+                lists:member(Reason, [
+                    <<"mixed_rename_method_and_pending_edit">>,
+                    <<"mixed_rename_and_ordinary_edit">>
+                ])
+            ),
+            ?assertMatch({_, _}, binary:match(Detail, <<"Flush that first">>)),
+            [Summary | in_steps()]
+    end.

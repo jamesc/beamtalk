@@ -106,7 +106,8 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
     if !error_diags.is_empty() {
         return diagnostic_error_response(&error_diags, &source, package.protocol_sources());
     }
-    let warning_msgs = Warning::of_file(&all_diagnostics, &source, package.protocol_sources());
+    let mut warning_msgs = Warning::of_file(&all_diagnostics, &source, package.protocol_sources());
+    warning_msgs.extend(Warning::dividers_of_file(&source));
 
     // Same-file extensions were folded above, and a standalone method whose
     // target this file does not define was rejected with the other parse
