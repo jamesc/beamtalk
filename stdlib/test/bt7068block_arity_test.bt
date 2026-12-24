@@ -8,7 +8,10 @@
 TestCase subclass: Bt7068BlockArityTest
 
   noArguments => [1]
+
   threeArguments => [:a :b :c | a]
+
+  letters -> Dictionary(Symbol, Integer) => #{#a => 1}
 
   /// `aBlock` raises `arity_mismatch`: a block that expects `expected`
   /// arguments was called with `given`.
@@ -17,7 +20,9 @@ TestCase subclass: Bt7068BlockArityTest
       aBlock value
       nil
     ] on: Error do: [:x | x]
-    self assert: e kind equals: #arity_mismatch
+    self
+      assert: e kind
+      equals: #arity_mismatch
     self
       assert: e message
       equals: "Wrong number of arguments: block expects {expected} but was called with {given}"
@@ -25,20 +30,16 @@ TestCase subclass: Bt7068BlockArityTest
   /// `receiver selector: ... block`, with the block last, through `perform:`.
   perform: selector on: receiver with: arguments given: given =>
     self
-      arityError: [
-        receiver perform: selector withArguments: (arguments add: self noArguments)
-      ]
+      arityError: [receiver perform: selector withArguments: (arguments add: self noArguments)]
       expects: 0
       given: given
     self
-      arityError: [
-        receiver perform: selector withArguments: (arguments add: self threeArguments)
-      ]
+      arityError: [receiver perform: selector withArguments: (arguments add: self threeArguments)]
       expects: 3
       given: given
 
   testDictionaryLookups =>
-    d := #{#a => 1}
+    d := self letters
     none := self noArguments
     three := self threeArguments
     self arityError: [d at: #b ifAbsent: three] expects: 3 given: 0
@@ -48,14 +49,14 @@ TestCase subclass: Bt7068BlockArityTest
     self arityError: [d at: #b ifPresent: [:v | v] ifAbsent: three] expects: 3 given: 0
 
   testDictionaryLookupsWithALiteralBlock =>
-    d := #{#a => 1}
+    d := self letters
     self arityError: [d at: #b ifAbsent: [:p | 9]] expects: 1 given: 0
     self arityError: [d at: #a ifPresent: [9]] expects: 0 given: 1
     self arityError: [d at: #a ifPresent: [:v :w | 9]] expects: 2 given: 1
 
   // As with `ifTrue:ifFalse:`, a block that isn't run raises nothing.
   testABlockThatIsNotRun =>
-    d := #{#a => 1}
+    d := self letters
     self assert: (d at: #a ifAbsent: self threeArguments) equals: 1
     self assert: (d at: #b ifPresent: self threeArguments) equals: nil
     self assert: (d at: #a ifPresent: [:v | v] ifAbsent: self threeArguments) equals: 1
@@ -86,7 +87,8 @@ TestCase subclass: Bt7068BlockArityTest
     #(
       #do:, #collect:, #select:, #reject:, #detect:, #anySatisfy:, #allSatisfy:, #count:, #flatMap:,
       #takeWhile:, #dropWhile:, #groupBy:, #partition:
-    ) do: [:each | self perform: each on: list with: #() given: 1]
+    )
+      do: [:each | self perform: each on: list with: #() given: 1]
     self perform: #sort: on: list with: #() given: 2
     three := self threeArguments
     self
@@ -112,19 +114,36 @@ TestCase subclass: Bt7068BlockArityTest
   // reaches.
   testBlockMessagesThroughPerform =>
     three := self threeArguments
-    #(#whileTrue, #repeat, #value) do: [:each |
-      self arityError: [three perform: each withArguments: #()] expects: 3 given: 0
-    ]
-    self arityError: [three perform: #value: withArguments: #(1)] expects: 3 given: 1
-    self arityError: [three perform: #ensure: withArguments: #([1])] expects: 3 given: 0
-    self arityError: [three perform: #whileTrue: withArguments: #([1])] expects: 3 given: 0
+    #(#whileTrue, #repeat, #value)
+      do: [:each | self arityError: [three perform: each withArguments: #()] expects: 3 given: 0]
+    self
+      arityError: [three perform: #value: withArguments: #(1)]
+      expects: 3
+      given: 1
+    self
+      arityError: [three perform: #ensure: withArguments: #([1])]
+      expects: 3
+      given: 0
+    self
+      arityError: [three perform: #whileTrue: withArguments: #([1])]
+      expects: 3
+      given: 0
     self
       arityError: [three perform: #on:do: withArguments: #(Error, [:e | e signal])]
       expects: 3
       given: 0
-    self arityError: [self noArguments perform: #ensure: withArguments: #(three)] expects: 3 given: 0
-    self arityError: [[true] perform: #whileTrue: withArguments: #(three)] expects: 3 given: 0
-    self arityError: [[false] perform: #whileFalse: withArguments: #(three)] expects: 3 given: 0
+    self
+      arityError: [self noArguments perform: #ensure: withArguments: #(three)]
+      expects: 3
+      given: 0
+    self
+      arityError: [[true] perform: #whileTrue: withArguments: #(three)]
+      expects: 3
+      given: 0
+    self
+      arityError: [[false] perform: #whileFalse: withArguments: #(three)]
+      expects: 3
+      given: 0
 
   // A class with its own method of the name gets the block as it was written.
   testAnOwnMethodTakesItsOwnBlock =>
