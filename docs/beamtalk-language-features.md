@@ -8061,8 +8061,13 @@ after a flush and after a restart. Two things made before the rename still go by
 
 - a value (an instance of a `Value` class) holds the name of its class: what it answers is not
   defined until there is a new `Counter`, and then it is one;
-- an actor goes on running, belongs to the renamed class and is removed and updated with it,
+- an actor goes on running, belongs to the renamed class and is removed and updated with it
+  (also when the class is loaded again, from any file),
   but a reference to it from before the rename answers the old name to `class`.
+
+**No class is its own superclass.** A definition or a rename that would put a class below itself
+is refused with an error, and nothing changes. This counts the old name of a renamed class: after
+`Counter renameTo: #Tally`, `Counter subclass: Tally` names `Tally` itself.
 
 **A class that its file no longer defines stays.** When you change `Counter` to `Tally` in
 `counter.bt` and load the file, `Tally` is new and `Counter` is still there, unchanged. The load
@@ -9567,8 +9572,9 @@ The qualified name is the same class as the short name (`stdlib@Integer == Integ
 the subclass inherits exactly as it would from the short name. In a package
 (a directory with a `beamtalk.toml`), a qualifier that is neither the current package,
 `stdlib` nor a declared dependency is a compile error (`Unknown package 'json' in
-superclass reference 'json@Parser'`). A single file compiled with no manifest has no package
-set to check against, so the qualifier is not validated there.
+superclass reference 'json@Parser'`), and so is a class of another package (`Class
+'json@Parser' not found`). A single file compiled with no manifest has no package set, so an
+undeclared qualifier is not reported there.
 
 ### Visibility and Access Control (ADR 0071)
 

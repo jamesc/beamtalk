@@ -68,6 +68,7 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
     local_session_context/0,
     no_class_error/2,
     raise_undefined_class/1,
+    require_class_of_package/3,
     no_class_hint/2,
     process_bound_selectors/1,
     raise_class_gone/2,
@@ -1229,6 +1230,61 @@ raise_undefined_class(Name) ->
             beamtalk_error:new(class_not_found, Name), no_class_hint(Name, Define)
         )
     ).
+
+-doc """
+Raises `class_not_found` for `Package@Name` when the loaded class `Name` is not `Package`'s
+(BT-7121). A node has one class per name, so a send to the bare name would reach the other
+package's class.
+""".
+-spec require_class_of_package(binary(), atom(), atom()) -> ok.
+require_class_of_package(Package, Name, Selector) ->
+    case is_class_of_package(Name, Package) of
+        true ->
+            ok;
+        false ->
+            NotFound = beamtalk_error:format_text("Class '~ts@~ts' not found", [Package, Name]),
+            Message =
+                case Selector of
+                    undefined ->
+                        NotFound;
+                    _ ->
+                        beamtalk_error:format_text(
+                            "~ts (while resolving '~ts')", [NotFound, Selector]
+                        )
+                end,
+            Hint = beamtalk_error:format_text(
+                "The loaded class ~ts is not from package '~ts'", [Name, Package]
+            ),
+            Error = beamtalk_error:with_message(
+                beamtalk_error:new(class_not_found, Name, Selector), Message
+            ),
+            beamtalk_error:raise(beamtalk_error:with_hint(Error, Hint))
+    end.
+
+-doc """
+Whether the class `Name` is `Package`'s.
+
+A class whose module names no package was typed at the prompt or redefined with `ClassBuilder`: it
+is the root package's, or that of the package whose class it replaced. A dependency's protocol
+that is redefined at the prompt counts as the root package's. A name no class has is left to the
+send or reference that follows, which reports it.
+""".
+-spec is_class_of_package(atom(), binary()) -> boolean().
+is_class_of_package(Name, Package) ->
+    case beamtalk_class_metadata:lookup_module(Name) of
+        {ok, Module} ->
+            %% All protocols share one module, which names no package.
+            Defining = beamtalk_protocol_registry:defining_module(Name, Module),
+            case beamtalk_module_name:package_of(Defining) of
+                undefined ->
+                    beamtalk_package:root_package_name() =:= Package orelse
+                        lists:member(Name, beamtalk_package:classes(Package));
+                Owner ->
+                    Owner =:= Package
+            end;
+        not_found ->
+            true
+    end.
 
 -doc """
 The hint for a class name that no class has: `Otherwise`, unless its module was refused at load

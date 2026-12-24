@@ -572,15 +572,26 @@ inherited_value(Selector, Args, Self, ClassName) ->
         {value, _Owner, Module} ->
             Module:dispatch(Selector, Args, Self);
         _ ->
-            {ok, Super} = beamtalk_class_metadata:lookup_superclass(ClassName),
-            case resolve_owner(Super, Selector) of
-                {no_method, _Root} ->
-                    value_not_understood(Selector, Args, Self);
-                Outcome ->
-                    case act_on_outcome(Outcome, Selector, Args, Self, #{}, Super) of
-                        {reply, Result, _State} -> Result;
-                        {error, Error} -> beamtalk_exception_handler:reraise(Error)
-                    end
+            case beamtalk_class_metadata:lookup_superclass(ClassName) of
+                {ok, Super} ->
+                    inherited_value_walk(Selector, Args, Self, Super);
+                not_found ->
+                    %% The class went while one of its methods runs.
+                    beamtalk_exception_handler:reraise(
+                        beamtalk_error:new(class_not_found, ClassName, Selector)
+                    )
+            end
+    end.
+
+-spec inherited_value_walk(selector(), args(), bt_self(), class_name()) -> term().
+inherited_value_walk(Selector, Args, Self, Super) ->
+    case resolve_owner(Super, Selector) of
+        {no_method, _Root} ->
+            value_not_understood(Selector, Args, Self);
+        Outcome ->
+            case act_on_outcome(Outcome, Selector, Args, Self, #{}, Super) of
+                {reply, Result, _State} -> Result;
+                {error, Error} -> beamtalk_exception_handler:reraise(Error)
             end
     end.
 
