@@ -182,6 +182,28 @@ TestCase subclass: Bt7072NonBooleanConditionTest
     self condition: #dropWhile: raises: [self dropWhileAssigning]
     self condition: #partition: raises: [self partitionAssigning]
 
+  selectAssigningOn: receiver =>
+    n := 0
+    receiver select: [:e |
+      n := n + 1
+      self opaque: 1
+    ]
+
+  classNamedFor: receiver =>
+    [self selectAssigningOn: receiver] on: Error do: [:e | e errorClass]
+
+  /// The error names the receiver's class, whichever loop ran the block.
+  testReceiverClassWithABlockThatAssigns =>
+    self condition: #select: raises: [self selectAssigningOn: (Set withAll: #(1, 2))]
+    self assert: (self classNamedFor: #(1, 2)) equals: #List
+    self assert: (self classNamedFor: (Set withAll: #(1, 2))) equals: #Set
+    self assert: (self classNamedFor: (Array withAll: #(1, 2))) equals: #Array
+
+  testArbitraryFilter =>
+    self
+      condition: #filter:
+      raises: [(Arbitrary byte filter: [:n | self opaque: 1]) sample: 1 seed: 1]
+
   testArrayAndString =>
     a := Array withAll: #(1, 2)
     self condition: #select: on: a raises: [a select: [:e | self opaque: e]]

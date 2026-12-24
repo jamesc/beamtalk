@@ -930,8 +930,14 @@ gen_filter(_G, _P, 0, Src) ->
 gen_filter(G, P, Attempts, Src0) ->
     {V, Src1} = gen(G, Src0),
     case call_user(P, V, Src1) of
-        true -> {V, Src1};
-        _ -> gen_filter(G, P, Attempts - 1, Src1)
+        true ->
+            {V, Src1};
+        false ->
+            gen_filter(G, P, Attempts - 1, Src1);
+        Other ->
+            stop_raising(Src1, fun() ->
+                error(beamtalk_condition:not_boolean('Arbitrary', 'filter:', Other))
+            end)
     end.
 
 %% Call a block that must answer an Arbitrary (`bind:`, `recursive:base:`).
@@ -944,7 +950,7 @@ call_generator(F, V, Selector, Src) ->
 
 -spec not_a_generator(term(), atom(), term()) -> no_return().
 not_a_generator(Other, Selector, Src) ->
-    try
+    stop_raising(Src, fun() ->
         beamtalk_error:raise(
             beamtalk_error:bad_value(
                 'Arbitrary',
@@ -954,6 +960,13 @@ not_a_generator(Other, Selector, Src) ->
                 Other
             )
         )
+    end).
+
+%% End the case with what `Raise` raises, as for an error of the user's own block.
+-spec stop_raising(term(), fun(() -> no_return())) -> no_return().
+stop_raising(Src, Raise) ->
+    try
+        Raise()
     catch
         Class:Reason:Stack -> throw({?STOP, Src, {raised, Class, Reason, Stack}})
     end.

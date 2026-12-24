@@ -292,7 +292,7 @@ impl CoreErlangGenerator {
             exit_atom,
             "> when 'true' -> 'nil'",
             " ",
-            self.non_boolean_condition_clause("_CondBad", "Block", written),
+            self.non_boolean_condition_clause("_CondBad", leaf::atom("Block"), written),
             " end in ",
             // The loop's entry call is the frame the method making the send
             // reports (the body runs in the `letrec` fun).
@@ -735,7 +735,7 @@ impl CoreErlangGenerator {
             exit_arm_atom,
             exit_arm_tuple,
             " ",
-            self.non_boolean_condition_clause("_CondBad", "Block", written),
+            self.non_boolean_condition_clause("_CondBad", leaf::atom("Block"), written),
             " end "
         ];
 
@@ -1298,7 +1298,7 @@ impl CoreErlangGenerator {
                     exit_atom,
                     exit_stateacc,
                     " ",
-                    this.non_boolean_condition_clause("_CondBad", "Block", written),
+                    this.non_boolean_condition_clause("_CondBad", leaf::atom("Block"), written),
                     " end "
                 ]
             },
@@ -1415,7 +1415,7 @@ impl CoreErlangGenerator {
             " () <",
             exit_atom,
             "> when 'true' -> 'nil' ",
-            self.non_boolean_condition_clause("_CondBad", "Block", real_selector),
+            self.non_boolean_condition_clause("_CondBad", leaf::atom("Block"), real_selector),
             " end in ",
             // BT-4392: the loop's entry call carries the send's line, as in
             // `generate_while_simple`.

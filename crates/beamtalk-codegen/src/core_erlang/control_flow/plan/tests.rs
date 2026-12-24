@@ -26,6 +26,7 @@ fn make_plan(
         use_direct_params,
         use_tuple_acc,
         tuple_acc_gate_slots: 0,
+        fold_receiver: None,
         fold_acc_shape: FoldAccShape::Tuple,
         fallback_reason: StateAccFallbackReason::None,
         threaded_families: ThreadedFamilies::default(),

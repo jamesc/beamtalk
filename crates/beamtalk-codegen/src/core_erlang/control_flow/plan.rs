@@ -125,6 +125,10 @@ pub(in crate::core_erlang) struct ThreadingPlan {
     /// BT-4116: `Bare` iff the fold is a plain `do:` (no gate slots) threading
     /// exactly one local; see [`FoldAccShape`]. Only meaningful with `use_tuple_acc`.
     pub fold_acc_shape: FoldAccShape,
+    /// The variable that holds the fold's receiver as it was sent the message,
+    /// for the error of a condition that answers no Boolean (BT-7072). Set by
+    /// `generate_fold_over`; `None` for a loop.
+    pub fold_receiver: Option<String>,
     /// Why `StateAcc` fallback was chosen (if no optimized mode was selected).
     pub fallback_reason: StateAccFallbackReason,
     /// ADR 0122 Decision 2/3: the storage families
@@ -483,6 +487,7 @@ impl ThreadingPlan {
             use_tuple_acc,
             tuple_acc_gate_slots,
             fold_acc_shape,
+            fold_receiver: None,
             fallback_reason,
             threaded_families,
         }

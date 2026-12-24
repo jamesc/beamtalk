@@ -182,6 +182,15 @@ impl CoreErlangGenerator {
         }
     }
 
+    /// The clause for a predicate that answered no Boolean. The class it names
+    /// is the receiver's: a `Set` or an `Array` is folded here too.
+    fn condition_fallback(&mut self, cx: EpilogueCx<'_>) -> Document<'static> {
+        let receiver = cx.plan.fold_receiver.clone();
+        let receiver = receiver.expect("a fold that tests a condition knows its receiver");
+        let class = form::call("beamtalk_primitive", "class_of", [leaf::var(receiver)]);
+        self.non_boolean_condition_clause("_PredBad", class, cx.selector)
+    }
+
     /// `case Pred of <'a'> when 'true' -> … <'b'> when 'true' -> …
     /// <V> when 'true' -> error(not_boolean(…, V)) end` — the
     /// two-boolean-arm `case` every predicate epilogue is built from, arms
@@ -191,7 +200,7 @@ impl CoreErlangGenerator {
         cx: EpilogueCx<'_>,
         arms: [(bool, Document<'static>); 2],
     ) -> Document<'static> {
-        let fallback = self.non_boolean_condition_clause("_PredBad", "List", cx.selector);
+        let fallback = self.condition_fallback(cx);
         render_bool_case(leaf::var(cx.pv.to_string()), arms, fallback)
     }
 
@@ -214,7 +223,7 @@ impl CoreErlangGenerator {
             leaf::var(cx.pv.to_string())
         };
         let (carry, tail) = self.epilogue_tail(cx);
-        let fallback = self.non_boolean_condition_clause("_PredBad", "List", cx.selector);
+        let fallback = self.condition_fallback(cx);
         // BT-5117: typed, so the verifier counts the conses into `AccList`.
         // Test-only faults (BT-5117, BT-5190): the included item is consed
         // twice / not at all / in both arms / in the other arm, or the wrong

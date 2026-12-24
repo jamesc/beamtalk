@@ -1327,11 +1327,14 @@ fn test_reject_nested_in_direct_params_loop() {
         &code,
         &["'lists':'foldl'"],
     );
-    // negate=true: the fold body wraps the predicate with erlang:not.
+    // negate=true: the fold body swaps the predicate's two answers.
     assert_has(
-        "reject: (negate=true) in direct-params loop must emit erlang:not",
+        "reject: (negate=true) in direct-params loop must negate the predicate",
         &code,
-        &["call 'erlang':'not'"],
+        &[
+            "<'true'> when 'true' -> 'false' <'false'> when 'true' -> 'true'",
+            "'not_boolean'(call 'beamtalk_primitive':'class_of'(",
+        ],
     );
     // Direct-params outer loop rebuilds `StateAcc` exactly once at exit.
     assert_has(
@@ -1496,9 +1499,9 @@ fn test_count_nested_in_direct_params_loop() {
         &["'lists':'foldl'"],
     );
     assert_lacks(
-        "Mutation-threaded count: must NOT use lists:filter",
+        "Mutation-threaded count: must NOT pass its block as a closure",
         &code,
-        &["'beamtalk_condition':'filter'"],
+        &["'beamtalk_condition':'count'"],
     );
     assert_has(
         "Direct-params outer loop should rebuild StateAcc at exit",
