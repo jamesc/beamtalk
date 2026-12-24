@@ -1405,10 +1405,10 @@ default, with a warning.
 """.
 -spec class_setting(atom(), atom(), atom(), pos_integer()) -> pos_integer().
 class_setting(ClassName, Setting, MethodName, Default) ->
-    case beamtalk_class_registry:whereis_class(ClassName) of
-        undefined ->
+    case beamtalk_class_registry:class_exists(ClassName) of
+        false ->
             Default;
-        _Registered ->
+        true ->
             try beamtalk_object_class:class_send(ClassName, Setting, []) of
                 Raised -> resolve_class_setting(Raised, MethodName, Default, ?MAX_RECEIVE_AFTER_MS)
             catch

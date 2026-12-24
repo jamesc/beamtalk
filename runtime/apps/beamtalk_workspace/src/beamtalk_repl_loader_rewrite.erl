@@ -137,7 +137,7 @@ it only knows how to splice `new_text` into `class`'s current source at
 
 The ADR explicitly leaves open how to avoid leaving a rename half-applied in
 memory if rewriting confirmed site 5 of 10 fails partway through — before any
-flush happens, across N separate class gen_servers, with no OTP cross-process
+flush happens, across N separate classes, with no
 transaction primitive to roll back a hot-reloaded module once live actors may
 hold references to it (same precedent ADR 0082 already established). This
 function's answer, per the ADR's own steer:
@@ -1165,10 +1165,10 @@ restored_name_collision(_Entry, []) ->
 restored_name_collision(Entry, [OldNameBin]) ->
     case beamtalk_repl_errors:safe_to_existing_atom(OldNameBin) of
         {ok, OldName} ->
-            case beamtalk_class_registry:whereis_class(OldName) of
-                undefined ->
+            case beamtalk_class_registry:class_exists(OldName) of
+                false ->
                     ok;
-                _ ->
+                true ->
                     %% The current name is normally a live atom; without one,
                     %% name the restored class as the receiver.
                     Current =

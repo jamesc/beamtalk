@@ -558,9 +558,9 @@ hibernate_after_not_supported(Facade, Backing) ->
 
 -spec hibernate_after_declared_by(atom()) -> atom().
 hibernate_after_declared_by(Class) ->
-    case beamtalk_class_registry:whereis_class(Class) of
-        undefined -> Class;
-        _Pid -> beamtalk_hierarchy_docs:find_defining_class_method(Class, hibernateAfter)
+    case beamtalk_class_registry:class_exists(Class) of
+        false -> Class;
+        true -> beamtalk_hierarchy_docs:find_defining_class_method(Class, hibernateAfter)
     end.
 
 %% `StartArgs` are the arguments of the backing module's `start_link`, `Config` first.

@@ -11,7 +11,7 @@ owned by Rust (`ClassInfo::process_bound_class_selectors`) and reaches the
 runtime as `process_bound_class_selectors` in every compiled class's
 `__beamtalk_meta/0`. The runtime keeps no copy of the list, but
 `beamtalk_class_dispatch` routes part of it with hard-coded clauses (the
-`spawn`/`new` clauses of `class_send_plain/5` and the Supervisor guard of `class_send_to/5`).
+`spawn`/`new` clauses of `class_send_plain/4` and the Supervisor guard of `class_object_send/4`).
 This conformance test pins every selector those clauses name to the generated
 list, by reading the clauses' own abstract code, so a clause added in Erlang
 without the Rust list (or the reverse removal) fails here
@@ -22,9 +22,9 @@ selectors are not in the list (ADR 0167 §3).
 
 -include_lib("eunit/include/eunit.hrl").
 
-%% BT-5047: the hard-coded clauses are read from the three modules dispatch is split over.
+%% BT-5047: the hard-coded clauses are read from the two modules dispatch is split over.
 -define(DISPATCH_MODULES, [
-    beamtalk_class_dispatch, beamtalk_class_dispatch_self, beamtalk_class_dispatch_recovery
+    beamtalk_class_dispatch, beamtalk_class_dispatch_self
 ]).
 
 setup() ->
@@ -108,11 +108,11 @@ process_bound_selectors_test_() ->
                 beamtalk_class_metadata:lookup_process_bound_selectors('Object')
             )
         end},
-        {"class_send_plain/5's dedicated selector clauses are in the generated list", fun() ->
-            assert_pinned(class_send_plain, head_atoms(class_send_plain, 5, 3))
+        {"class_send_plain/4's dedicated selector clauses are in the generated list", fun() ->
+            assert_pinned(class_send_plain, head_atoms(class_send_plain, 4, 2))
         end},
-        {"class_send_to/5's Supervisor routing selectors start in the caller", fun() ->
-            Routed = guard_atoms(class_send_to, 5, 'Selector'),
+        {"class_object_send/4's Supervisor routing selectors start in the caller", fun() ->
+            Routed = guard_atoms(class_object_send, 4, 'Selector'),
             ?assertEqual(lists:sort(started_in_caller()), Routed)
         end},
         {"the spawn family, supervise and the test run selectors are not in the generated list",
