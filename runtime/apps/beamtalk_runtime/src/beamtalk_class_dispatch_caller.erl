@@ -181,7 +181,8 @@ supervised(Result) ->
 
 -doc """
 Run the constructor `Selector` of the class `ClassName` and answer its reply, `{ok, Result}`
-or `{error, _}` (`beamtalk_class_constructor:run/4`). A constructor that needs a process that
+or `{error, _}`, or `no_method` when `Kind` is `class_method` and the class has no such method
+(`beamtalk_class_constructor:run/4`). A constructor that needs a process that
 outlives the caller runs in the class's constructor owner, which is started when the class
 has none (`beamtalk_constructor_owner`); any other, and one that a constructor of the same
 class makes, runs here.
@@ -197,7 +198,7 @@ owner was killed may have run, so it is not sent again: it raises `class_unavail
     beamtalk_class_dispatch:selector(),
     list(),
     beamtalk_class_dispatch:call_timeout()
-) -> {ok, term()} | {error, term()}.
+) -> {ok, term()} | {error, term()} | no_method.
 construct(ClassName, Kind, Selector, Args, Timeout) ->
     Wait = construct_timeout(Kind, Selector, Timeout),
     Send = new_send(ClassName, Selector, Args, Timeout, Wait),
@@ -210,8 +211,8 @@ construct(ClassName, Kind, Selector, Args, Timeout) ->
 
 -doc """
 Run the class method `Selector`, which is no constructor, of the class `ClassName` in this
-process and answer its reply, `{ok, Result}` or `{error, _}` (`{error, not_found}` when the
-class has no such method).
+process and answer its reply, `{ok, Result}` or `{error, _}`, or `no_method` when the class has no such
+method.
 
 For a send that the owner memo does not settle (`beamtalk_class_dispatch:class_send/4`): the
 class may still be loading or be in a removal, which is waited for as for a constructor. `Timeout` bounds the wait for the load; running out of it
@@ -220,7 +221,7 @@ caller.
 """.
 -spec run_method(
     atom(), beamtalk_class_dispatch:selector(), list(), beamtalk_class_dispatch:call_timeout()
-) -> {ok, term()} | {error, term()}.
+) -> {ok, term()} | {error, term()} | no_method.
 run_method(ClassName, Selector, Args, Timeout) ->
     Wait = construct_timeout(class_method, Selector, Timeout),
     Send = new_send(ClassName, Selector, Args, Timeout, Wait),
@@ -253,7 +254,7 @@ owner_in_use(ClassName) ->
     end.
 
 -spec construct_resolved(beamtalk_class_constructor:kind(), #send{}, non_neg_integer()) ->
-    {ok, term()} | {error, term()}.
+    {ok, term()} | {error, term()} | no_method.
 construct_resolved(Kind, #send{class = ClassName, selector = Selector} = Send, Attempts) ->
     _ = settled_generation(ClassName, Selector),
     {_Module, IsAbstract} = loaded_class(Send),
@@ -261,7 +262,7 @@ construct_resolved(Kind, #send{class = ClassName, selector = Selector} = Send, A
 
 -spec construct_loaded(
     boolean(), beamtalk_class_constructor:kind(), #send{}, non_neg_integer()
-) -> {ok, term()} | {error, term()}.
+) -> {ok, term()} | {error, term()} | no_method.
 construct_loaded(IsAbstract, Kind, Send, Attempts) ->
     #send{class = ClassName, selector = Selector, args = Args} = Send,
     %% `run/4` refuses to instantiate an abstract class, but runs its class methods.
@@ -281,7 +282,7 @@ construct_loaded(IsAbstract, Kind, Send, Attempts) ->
 
 -spec construct_in(
     pid(), beamtalk_class_constructor:kind(), #send{}, non_neg_integer()
-) -> {ok, term()} | {error, term()}.
+) -> {ok, term()} | {error, term()} | no_method.
 construct_in(Owner, Kind, Send, Attempts) ->
     #send{class = ClassName, selector = Selector, args = Args, deadline = Deadline} = Send,
     case beamtalk_constructor_owner:is_owner_of(ClassName) of
@@ -311,15 +312,15 @@ construct_in(Owner, Kind, Send, Attempts) ->
     end.
 
 %% The reply, unless nothing ran because no class has the name any more.
--spec unless_gone({ok, term()} | {error, term()} | gone, #send{}) ->
-    {ok, term()} | {error, term()}.
+-spec unless_gone({ok, term()} | {error, term()} | no_method | gone, #send{}) ->
+    {ok, term()} | {error, term()} | no_method.
 unless_gone(gone, #send{class = ClassName, selector = Selector}) ->
     beamtalk_class_dispatch:raise_class_gone(ClassName, Selector);
 unless_gone(Reply, _Send) ->
     Reply.
 
 -spec construct_again(beamtalk_class_constructor:kind(), #send{}, non_neg_integer()) ->
-    {ok, term()} | {error, term()}.
+    {ok, term()} | {error, term()} | no_method.
 construct_again(_Kind, #send{class = ClassName, selector = Selector}, 0) ->
     beamtalk_class_dispatch:raise_class_gone(ClassName, Selector);
 construct_again(Kind, Send, Attempts) ->

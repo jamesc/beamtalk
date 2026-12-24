@@ -98,7 +98,8 @@ sealed typed Object subclass: Pid
   /// in `handleInfo:`. This is the same underlying call as
   /// `Actor>>monitor`, so the `DOWN` shape is uniform and one `handleInfo:`
   /// clause covers both. Monitoring a dead pid still delivers `DOWN`
-  /// (reason `#noproc`). Cancel with `Reference>>demonitor`.
+  /// (reason `#noproc`). Cancel with `Reference>>demonitor`. For a process
+  /// on this node the monitor is in place when this returns.
   ///
   /// ## Examples
   /// <!-- btskip: illustrative: `workerPid` is a placeholder receiver, not bound in the example -->

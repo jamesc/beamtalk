@@ -9,7 +9,7 @@
 %%
 %%   start_ms      wall time of application:ensure_all_started(beamtalk_runtime),
 %%                 which registers every stdlib class
-%%   classes       classes registered after start (loaded_class_entries/0)
+%%   classes       classes registered after start (all_class_names/0)
 %%   processes     processes on the node after start
 %%   registrar_ms  time beamtalk_class_registrar spent on requests during start,
 %%                 or -1 for a build from before it
@@ -37,7 +37,7 @@ run() ->
             false ->
                 -1
         end,
-    Classes = length(beamtalk_class_registry:loaded_class_entries()),
+    Classes = length(beamtalk_class_registry:all_class_names()),
     Processes = erlang:system_info(process_count),
     {LoadNs, Loaded} = load_dirs(os:getenv("BOOT_BENCH_LOAD", "")),
     io:format("~.2f\t~p\t~p\t~.2f\t~.2f\t~p~n", [

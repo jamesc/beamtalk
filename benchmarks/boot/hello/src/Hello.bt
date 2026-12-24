@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// The one-line program that `escript.sh` packs.
+Object subclass: Hello
+
+  class run -> Nil => Console printLine: "hello"

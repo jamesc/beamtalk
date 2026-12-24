@@ -1,0 +1,170 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// A block of the wrong arity, held in a variable, that a collection method
+/// runs raises the ordinary arity error, not an internal one (BT-7068). It is
+/// sent as an ordinary message, and through `perform:`, which reaches the
+/// method itself where the compiler lowers the message in place.
+TestCase subclass: Bt7068BlockArityTest
+
+  noArguments => [1]
+
+  threeArguments => [:a :b :c | a]
+
+  letters -> Dictionary(Symbol, Integer) => #{#a => 1}
+
+  /// `aBlock` raises `arity_mismatch`: a block that expects `expected`
+  /// arguments was called with `given`.
+  arityError: aBlock expects: expected given: given =>
+    e := [
+      aBlock value
+      nil
+    ] on: Error do: [:x | x]
+    self
+      assert: e kind
+      equals: #arity_mismatch
+    self
+      assert: e message
+      equals: "Wrong number of arguments: block expects {expected} but was called with {given}"
+
+  /// `receiver selector: ... block`, with the block last, through `perform:`.
+  perform: selector on: receiver with: arguments given: given =>
+    self
+      arityError: [receiver perform: selector withArguments: (arguments add: self noArguments)]
+      expects: 0
+      given: given
+    self
+      arityError: [receiver perform: selector withArguments: (arguments add: self threeArguments)]
+      expects: 3
+      given: given
+
+  testDictionaryLookups =>
+    d := self letters
+    none := self noArguments
+    three := self threeArguments
+    self arityError: [d at: #b ifAbsent: three] expects: 3 given: 0
+    self arityError: [d at: #a ifPresent: none] expects: 0 given: 1
+    self arityError: [d at: #a ifPresent: three] expects: 3 given: 1
+    self arityError: [d at: #a ifPresent: none ifAbsent: none] expects: 0 given: 1
+    self arityError: [d at: #b ifPresent: [:v | v] ifAbsent: three] expects: 3 given: 0
+
+  testDictionaryLookupsWithALiteralBlock =>
+    d := self letters
+    self arityError: [d at: #b ifAbsent: [:p | 9]] expects: 1 given: 0
+    self arityError: [d at: #a ifPresent: [9]] expects: 0 given: 1
+    self arityError: [d at: #a ifPresent: [:v :w | 9]] expects: 2 given: 1
+
+  // As with `ifTrue:ifFalse:`, a block that isn't run raises nothing.
+  testABlockThatIsNotRun =>
+    d := self letters
+    self assert: (d at: #a ifAbsent: self threeArguments) equals: 1
+    self assert: (d at: #b ifPresent: self threeArguments) equals: nil
+    self assert: (d at: #a ifPresent: [:v | v] ifAbsent: self threeArguments) equals: 1
+    self assert: (#() collect: self noArguments) equals: #()
+
+  testListMessages =>
+    none := self noArguments
+    list := #(3, 4)
+    self arityError: [list do: none] expects: 0 given: 1
+    self arityError: [list collect: none] expects: 0 given: 1
+    self arityError: [list select: none] expects: 0 given: 1
+    self arityError: [list reject: none] expects: 0 given: 1
+    self arityError: [list detect: none] expects: 0 given: 1
+    self arityError: [list detect: none ifNone: none] expects: 0 given: 1
+    self arityError: [list anySatisfy: none] expects: 0 given: 1
+    self arityError: [list allSatisfy: none] expects: 0 given: 1
+    self arityError: [list count: none] expects: 0 given: 1
+    self arityError: [list flatMap: none] expects: 0 given: 1
+    self arityError: [list takeWhile: none] expects: 0 given: 1
+    self arityError: [list dropWhile: none] expects: 0 given: 1
+    self arityError: [list groupBy: none] expects: 0 given: 1
+    self arityError: [list partition: none] expects: 0 given: 1
+    self arityError: [list inject: 0 into: none] expects: 0 given: 2
+    self arityError: [list sort: none] expects: 0 given: 2
+
+  testListMethods =>
+    list := #(3, 4)
+    #(
+      #do:, #collect:, #select:, #reject:, #detect:, #anySatisfy:, #allSatisfy:, #count:, #flatMap:,
+      #takeWhile:, #dropWhile:, #groupBy:, #partition:
+    )
+      do: [:each | self perform: each on: list with: #() given: 1]
+    self perform: #sort: on: list with: #() given: 2
+    three := self threeArguments
+    self
+      arityError: [list perform: #detect:ifNone: withArguments: #([:x | false], three)]
+      expects: 3
+      given: 0
+
+  testOtherCollections =>
+    none := self noArguments
+    self arityError: [#{#a => 1} do: none] expects: 0 given: 1
+    self arityError: [#{#a => 1} doWithKey: none] expects: 0 given: 2
+    self arityError: [#{#a => 1} keysAndValuesDo: none] expects: 0 given: 2
+    self arityError: [{1, 2} do: none] expects: 0 given: 1
+    self arityError: [(1 to: 3) collect: none] expects: 0 given: 1
+    self arityError: [(1 to: 3) select: none] expects: 0 given: 1
+    self arityError: [(Queue new enqueue: 1) do: none] expects: 0 given: 1
+    self arityError: [(Set withAll: #(1)) do: none] expects: 0 given: 1
+    self arityError: [(Array withAll: #(1)) collect: none] expects: 0 given: 1
+    self arityError: ["ab" do: none] expects: 0 given: 1
+    self arityError: ["ab" select: none] expects: 0 given: 1
+    self arityError: [(Binary fromBytes: #(7, 8)) do: none] expects: 0 given: 1
+
+  // These loop, or run a handler, in the block's own method, which `perform:`
+  // reaches.
+  testBlockMessagesThroughPerform =>
+    three := self threeArguments
+    #(#whileTrue, #repeat, #value)
+      do: [:each | self arityError: [three perform: each withArguments: #()] expects: 3 given: 0]
+    self
+      arityError: [three perform: #value: withArguments: #(1)]
+      expects: 3
+      given: 1
+    self
+      arityError: [three perform: #ensure: withArguments: #([1])]
+      expects: 3
+      given: 0
+    self
+      arityError: [three perform: #whileTrue: withArguments: #([1])]
+      expects: 3
+      given: 0
+    self
+      arityError: [three perform: #on:do: withArguments: #(Error, [:e | e signal])]
+      expects: 3
+      given: 0
+    self
+      arityError: [self noArguments perform: #ensure: withArguments: #(three)]
+      expects: 3
+      given: 0
+    self
+      arityError: [[true] perform: #whileTrue: withArguments: #(three)]
+      expects: 3
+      given: 0
+    self
+      arityError: [[false] perform: #whileFalse: withArguments: #(three)]
+      expects: 3
+      given: 0
+
+  // A block literal that takes a parameter it isn't given doesn't run, also where
+  // the compiler runs the other blocks in place: in a loop that assigns an outer
+  // variable, and in an actor's method that changes its state.
+  testALiteralInAConditionalDoesNotRun =>
+    ran := Bt7068Conditionals spawn
+    // With one parameter too many, a block may also be one that captures mutable
+    // state, and the error names both.
+    #(#ifTrue, #ifFalse, #and, #or, #ifTrueIfFalse, #ifFalseIfTrue, #selfSendReceiver)
+      do: [:each | self should: [ran perform: each] raise: #stateful_block_dispatch]
+    self should: [ran ifNil] raise: #arity_mismatch
+    self should: [ran ifNilIfNotNil] raise: #arity_mismatch
+    self assert: ran runs equals: 0
+
+  testTheOtherBlockOfAConditionalStillRuns =>
+    ran := Bt7068Conditionals spawn
+    self assert: ran otherBlock equals: 5
+    self assert: ran runs equals: 5
+
+  // A class with its own method of the name gets the block as it was written.
+  testAnOwnMethodTakesItsOwnBlock =>
+    own := Bt7068OwnCount new
+    self assert: (own count: self noArguments) equals: 1

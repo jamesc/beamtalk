@@ -45,7 +45,7 @@ typed PsSub subclass: PsLeaf
 fn class_side_super_self_through_one_and_two_levels() {
     assert_clean(
         "typed Object subclass: PsBase
-  class make -> Self => self basicNew
+  class make -> Self => self new
 
 typed PsBase subclass: PsSub
   class make -> Self => super make
@@ -166,7 +166,7 @@ typed PsBase subclass: PsSub
     );
     assert_body_returns(
         "typed Object subclass: PsBase
-  class make -> Self => self basicNew
+  class make -> Self => self new
 
 typed PsBase subclass: PsSub
   class name -> String => super make

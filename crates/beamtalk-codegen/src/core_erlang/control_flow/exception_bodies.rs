@@ -5,7 +5,7 @@
 //! body lowering (split from `exception_handling.rs`).
 
 use super::super::ensure_nlr_relay::EnsureCatchTriple;
-use super::super::intrinsics::STATEFUL_BLOCK_DISPATCH_HINT;
+use super::super::intrinsics::{STATEFUL_BLOCK_DISPATCH_HINT, other_arity_apply_doc};
 use super::super::threaded_expr::ProducerTail;
 use super::super::threaded_ir::{
     EnsureCleanup, FrameId, RebindFrame, RebindFrameKind, ThreadedStmt, TryRegion,
@@ -19,7 +19,7 @@ use crate::core_erlang::carrier::CarrierRef;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
-use beamtalk_cerl_doc::{join, leaf};
+use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Block, Expression};
 use beamtalk_core::construct_descriptors::Construct;
 
@@ -122,27 +122,6 @@ impl CoreErlangGenerator {
             .cloned()
             .unwrap_or_else(|| "Handler".to_string());
 
-        let runtime_module =
-            super::super::primitive_bindings::PrimitiveBindingTable::runtime_module_for_class(
-                class_name,
-            );
-        let params_doc = join(
-            [
-                leaf::var(ex_class_param.clone()),
-                leaf::var(handler_param.clone()),
-            ],
-            &Document::Str(", "),
-        );
-        let placeholder_branch = docvec![
-            "call ",
-            leaf::atom(runtime_module),
-            ":'dispatch'('onDo', [",
-            params_doc,
-            "], ",
-            Document::Str(self_var),
-            ")",
-        ];
-
         let tier1_try =
             self.generate_on_do_tier1_try(self_var, ex_class_param, handler_param, class_name);
 
@@ -155,7 +134,7 @@ impl CoreErlangGenerator {
             &Document::Str(self_var),
             tier1_try,
             self_stateful_error,
-            placeholder_branch,
+            other_arity_apply_doc(Document::Str(self_var), Document::Nil),
         )
     }
 
@@ -219,20 +198,6 @@ impl CoreErlangGenerator {
             .cloned()
             .unwrap_or_else(|| "CleanupBlock".to_string());
 
-        let runtime_module =
-            super::super::primitive_bindings::PrimitiveBindingTable::runtime_module_for_class(
-                class_name,
-            );
-        let placeholder_branch = docvec![
-            "call ",
-            leaf::atom(runtime_module),
-            ":'dispatch'('ensure', [",
-            leaf::var(cleanup_param.clone()),
-            "], ",
-            Document::Str(self_var),
-            ")",
-        ];
-
         let try_result_var = self.fresh_temp_var("TryResult");
         let result_var = self.fresh_temp_var("Result");
         let catch = self.ensure_structural_fallback_catch(&cleanup_param);
@@ -262,10 +227,10 @@ impl CoreErlangGenerator {
             STATEFUL_BLOCK_DISPATCH_HINT,
         );
         let cleanup_tier_check = arity_dispatch_doc(
-            &leaf::var(cleanup_param),
+            &leaf::var(cleanup_param.clone()),
             tier1_try,
             cleanup_stateful_error,
-            placeholder_branch.clone(),
+            other_arity_apply_doc(leaf::var(cleanup_param), Document::Nil),
         );
 
         let self_stateful_error = self.generate_stateful_block_dispatch_error(
@@ -277,7 +242,7 @@ impl CoreErlangGenerator {
             &Document::Str(self_var),
             cleanup_tier_check,
             self_stateful_error,
-            placeholder_branch,
+            other_arity_apply_doc(Document::Str(self_var), Document::Nil),
         )
     }
 

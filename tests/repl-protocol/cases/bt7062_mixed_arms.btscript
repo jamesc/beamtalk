@@ -66,3 +66,23 @@ false ifTrue: [x := 23] ifFalse: 3
 
 x
 // => 22
+
+// A block that takes a parameter it isn't given can't be run in place (BT-7068).
+true ifTrue: [:p | x := 24]
+// => ERROR: `x` is assigned in a block passed to `ifTrue:`
+
+true and: [:p | x := 24. true]
+// => ERROR: `x` is assigned in a block passed to `and:`
+
+// Nor when the variable it assigns is its own.
+true ifTrue: [:p | fresh := 24. fresh]
+// => ERROR: wrong number of arguments
+
+nil ifNil: [:p | fresh := 24. fresh]
+// => ERROR: Wrong number of arguments
+
+[:p | x := 24] ensure: [nil]
+// => ERROR: ensure: expects its receiver to be a block with 0 parameters, but got 1
+
+x
+// => 22

@@ -1,8 +1,10 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// BT-6570: owner of a live `super` send, version 1.
+// BT-6570, BT-7055 (class side): owner of a live `super` send, version 1.
 
 Value subclass: Bt6570LiveBase
+
+  class greet -> Symbol => #classV1
 
   greet -> Symbol => #baseV1

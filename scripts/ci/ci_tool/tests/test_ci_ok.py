@@ -108,9 +108,27 @@ class Structure(unittest.TestCase):
         jobs["changes"] = {}
         self.assertEqual(c.structure(jobs), ["`changes` must emit a `code` output"])
 
+    def test_a_called_workflow_cannot_hide_a_skipped_job(self):
+        desktop = "needs.changes.outputs.desktop == 'true'"
+        core_diff = "github.event_name == 'pull_request' && needs.changes.outputs.core == 'true'"
+        call = {"needs": "changes", "if": f"{desktop} ||\n ({core_diff})",
+                "with": {"desktop": "${{ %s }}" % desktop, "core": "${{ %s }}" % core_diff}}
+        inner = {"app": {"if": "inputs.desktop"}, "diff": {"if": "inputs.core"}}
+        self.assertEqual(c.called_problems("by-path", call, inner), [])
+        self.assertEqual(len(c.called_problems("by-path", {**call, "if": desktop}, inner)), 1)  # not called for `core`
+        for condition in (None, "inputs.typo", "inputs.desktop && false", desktop):
+            with self.subTest(condition):
+                self.assertEqual(len(c.called_problems("by-path", call, {**inner, "app": {"if": condition}})), 1)
+        ungated = {**call, "with": {**call["with"], "desktop": True}}
+        self.assertEqual(len(c.called_problems("by-path", ungated, inner)), 1)
+
     def test_real_workflow(self):
-        jobs = core.load_jobs(core.REPO_ROOT / ".github/workflows/ci.yml")
-        self.assertEqual(c.structure(jobs), [])
+        path = core.REPO_ROOT / ".github/workflows/ci.yml"
+        jobs = core.load_jobs(path)
+        called = {name: inner for name, job in jobs.items() if (inner := core.called_jobs(path, job)) is not None}
+        self.assertEqual({n: sorted(inner) for n, inner in called.items()},
+                         {"by-path": ["core-diff-modes", "test-desktop", "test-macos-os"]})
+        self.assertEqual(c.structure(jobs, called), [])
 
     def test_integration_halves_are_both_required_and_gated_alike(self):
         # BT-6077 (ADR 0159 step A): the integration suites run as two jobs.
@@ -175,7 +193,7 @@ class BuildOnce(unittest.TestCase):
 
     def test_the_jobs_that_test_a_download_are_the_expected_ones_and_ci_ok_needs_each(self):
         self.assertEqual(self.consumers, [
-            "test-beam", "test-dialyzer", "test-integration-a", "test-integration-b", "test-runtime", "test-rust",
+            "test-beam", "test-integration-a", "test-integration-b", "test-runtime", "test-rust",
         ])
         for name in self.consumers:
             self.assertIn(name, c.needs_of(self.jobs["ci-ok"]), name)
@@ -194,8 +212,7 @@ class BuildOnce(unittest.TestCase):
         run["build"]["result"] = "failure"
         for name in self.consumers:
             run[name]["result"] = "skipped"
-        # `test-dialyzer` is path-gated: its skip is stated by ci.yml, so only `build` names it red.
-        red = ["build: failure"] + [f"{n}: skipped" for n in self.consumers if not c.path_gated(self.jobs[n])]
+        red = ["build: failure"] + [f"{n}: skipped" for n in self.consumers]
         self.assertEqual(c.verdict(run, self.jobs), sorted(red))
         # A cancelled build (a superseded run) is red the same way.
         run["build"]["result"] = "cancelled"
@@ -215,8 +232,6 @@ class BuildOnce(unittest.TestCase):
         run = {j: {"result": "success"} for j in names}
         run["changes"] = {"result": "success", "outputs": {"code": "true"}}
         for name in self.consumers:
-            if c.path_gated(self.jobs[name]):
-                continue
             run[name]["result"] = "skipped"
             self.assertEqual(c.verdict(run, self.jobs), [f"{name}: skipped"], name)
             run[name]["result"] = "success"
@@ -239,19 +254,16 @@ class FullEnvironmentJobs(unittest.TestCase):
             self.assertNotIn(name, self.ci, f"{name} is a per-PR job in ci.yml again")
             self.assertNotIn(name, needed, f"ci-ok requires {name}")
 
-    def test_full_env_workflow_has_them_gated_on_the_ci_uat_label_for_a_pr(self):
+    def test_full_env_workflow_has_them_and_a_pr_starts_it_only_by_the_ci_uat_label(self):
         self.assertEqual(sorted(self.full), sorted(FULL_ENV_JOBS))
-        for name, job in self.full.items():
-            cond = str(job.get("if", ""))
-            self.assertIn("github.event_name != 'pull_request'", cond, name)
-            self.assertIn("'ci:uat'", cond, name)
+        self.assertNotIn("pull_request", core.on_block(core.load_workflow(ROOT / ".github/workflows/full-env.yml")))
+        self.assertIn("'ci:uat'", core.load_jobs(ROOT / ".github/workflows/by-label.yml")["full-env"]["if"])
 
     def test_nightly_runs_the_workflow_without_a_second_install_run(self):
         nightly = core.load_jobs(ROOT / ".github/workflows/nightly.yml")
         job = nightly["full-env"]
         self.assertEqual(job["uses"], "./.github/workflows/full-env.yml")
         self.assertIs(job["with"]["skip_install"], True)
-        self.assertIn("'ci:uat'", str(self.full["test-install"]["if"]))
         self.assertIn("skip_install", str(self.full["test-install"]["if"]))
 
 

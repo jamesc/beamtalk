@@ -32,6 +32,7 @@ same rule as `max`/`min`.
 
 -export([
     average/1,
+    block_of_arity/2,
     from_list_like/2,
     inject_into/3,
     maximum/1,
@@ -580,8 +581,11 @@ to_list(Self) when is_list(Self) ->
     Self;
 to_list(#{?BT_CLASS_TAG_KEY := 'Queue'} = Self) ->
     %% Native O(n) walk; the generic path below posts every element through
-    %% the caller's mailbox.
-    beamtalk_queue:asList(Self);
+    %% the caller's mailbox. BT-7064: as for an Interval, in place of `Queue>>do:`.
+    case beamtalk_inlined_method:is_replaced(queue_walk) of
+        false -> beamtalk_queue:asList(Self);
+        true -> to_list_by_do(Self)
+    end;
 to_list(#{?BT_CLASS_TAG_KEY := 'Interval', from := From, to := To, step := Step} = Self) ->
     %% BT-6595: `Interval>>asList`'s own native walk. The generic path below
     %% posts every element through the mailbox after a dispatched compare and
@@ -753,6 +757,24 @@ guard_writing_fold(Recv, Selector) ->
         _ ->
             refuse_not_stdlib(Class, Selector, Provider)
     end.
+
+-doc """
+The fun of `Arity` arguments that a primitive passes to an Erlang function for
+`Block`: `Block` itself, or, for a block of another arity, a fun that applies it
+to `Arity` arguments, which raises the ordinary arity error when it is called
+(BT-7068). An Erlang function that guards the arity of its fun would fail with a
+`function_clause` instead.
+
+Compiled code calls it for a block that is not of the declared arity
+(`with_blocks_of_declared_arity` in the code generator). What is no block is
+answered as it is.
+""".
+-spec block_of_arity(term(), 0..3) -> term().
+block_of_arity(Block, Arity) when not is_function(Block); is_function(Block, Arity) -> Block;
+block_of_arity(Block, 0) -> fun() -> Block() end;
+block_of_arity(Block, 1) -> fun(A) -> Block(A) end;
+block_of_arity(Block, 2) -> fun(A, B) -> Block(A, B) end;
+block_of_arity(Block, 3) -> fun(A, B, C) -> Block(A, B, C) end.
 
 -doc """
 The error of an inlined `Dictionary` message (`keysAndValuesDo:`, `doWithKey:`,

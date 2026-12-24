@@ -12,24 +12,16 @@ name: Core Diff
 # (BT-4609): label the PR `ci:core-diff` to get the report, or
 # `core-diff:enforce` to also fail on a real diff. Adding either label
 # starts a run; later pushes to a labelled PR re-run it.
+#
+# by-label.yml calls it for a PR that carries one of the two labels, with no `paths:` filter
+# (BT-4959): a PR labelled `ci:core-diff` that touched none of the listed paths started no
+# run, though it changed generated output from outside the codegen crate (BT-4940:
+# beamtalk-project, beamtalk-cli, beamtalk-compiler-port).
 on:
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened, labeled]
-    # BT-4959: no `paths:` filter. A `paths:` filter also applies to `labeled`
-    # events, so a PR labelled `ci:core-diff` that touched none of the listed
-    # paths started no run, though it changed generated output from outside
-    # the codegen crate (BT-4940: beamtalk-project, beamtalk-cli,
-    # beamtalk-compiler-port). Without a filter the workflow starts for every
-    # PR event and the label-gated `if:` on the job below decides whether
-    # anything runs, so a labelled PR always gets a core-diff run and an
-    # unlabelled one costs only a skipped job. Any crate or stdlib change
-    # that alters generated output is therefore covered.
+  workflow_call:
 
-# A label event for any other label must not cancel a real run, so it gets
-# its own group (and the job's `if:` skips it).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci:core-diff' && github.event.label.name != 'core-diff:enforce' && '-label-noop' || '' }}
+  group: core-diff-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -51,12 +43,6 @@ jobs:
   # fail this job. See docs/development/testing-strategy.md § Corpus
   # `.core` diff harness.
   core-diff:
-    if: >-
-      (contains(github.event.pull_request.labels.*.name, 'ci:core-diff') ||
-       contains(github.event.pull_request.labels.*.name, 'core-diff:enforce')) &&
-      (github.event.action != 'labeled' ||
-       github.event.label.name == 'ci:core-diff' ||
-       github.event.label.name == 'core-diff:enforce')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -88,7 +74,7 @@ jobs:
       # on `main`), so in practice that is one build per PR per base SHA:
       # every later push to the same PR hits, a second PR on the same base
       # does not. The key
-      # also carries this checkout's Justfile (its `core-diff-base-snapshot`
+      # also carries this checkout's Justfile and scripts/ci/core-diff.just (its `core-diff-base-snapshot`
       # recipe drives the build; the base's own recipes do the snapshotting
       # and normalising, and those are pinned by the SHA already) and
       # `.tool-versions` (the OTP this job installs, which compiles the base
@@ -102,7 +88,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
         with:
           path: target/core-diff/base
-          key: core-diff-base-${{ runner.os }}-${{ steps.base.outputs.sha }}-${{ hashFiles('Justfile', '.tool-versions') }}
+          key: core-diff-base-${{ runner.os }}-${{ steps.base.outputs.sha }}-${{ hashFiles('Justfile', 'scripts/ci/core-diff.just', '.tool-versions') }}
 
       # Informational like the rest of this job: a base build failure must
       # not go red on its own (`continue-on-error`), and it leaves no partial

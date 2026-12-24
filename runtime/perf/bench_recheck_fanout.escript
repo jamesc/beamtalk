@@ -248,8 +248,8 @@ run_round_typed(N, Cap) ->
         %% senders_of/2's hierarchy-relatedness test to run at all (see the
         %% moduledoc note above) — a small standalone hierarchy, not related
         %% to each other beyond both subclassing (the implicit) Object.
-        ok = beamtalk_class_metadata:insert(ChangedClass, undefined, undefined, none, undefined),
-        ok = beamtalk_class_metadata:insert(UnrelatedClass, undefined, undefined, none, undefined),
+        ok = beamtalk_test_class_row:insert(ChangedClass, undefined, undefined, none, undefined),
+        ok = beamtalk_test_class_row:insert(UnrelatedClass, undefined, undefined, none, undefined),
 
         beamtalk_compiler_server:register_class(ChangedClass, #{
             superclass => 'Object',

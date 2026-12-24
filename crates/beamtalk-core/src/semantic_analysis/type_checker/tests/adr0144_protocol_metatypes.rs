@@ -263,8 +263,8 @@ Object subclass: Caller
 
 #[test]
 fn new_infers_the_protocol_instance_type() {
-    // No `class new` requirement: `new` / `basicNew` answer `P` (an instance
-    // of some conformer), so binding it to an unrelated class is reported.
+    // No `class new` requirement: `new` answers `P` (an instance of some
+    // conformer), so binding it to an unrelated class is reported.
     let source = r"
 Protocol define: Shape
   area -> Integer
@@ -277,7 +277,6 @@ Object subclass: Square
 Object subclass: Caller
   run: s :: Shape class =>
     a :: Integer := s new
-    b :: Integer := s basicNew
     a
 ";
     let msgs = messages(&checker_diagnostics(source));
@@ -285,7 +284,7 @@ Object subclass: Caller
         .iter()
         .filter(|m| m.as_str() == "Type mismatch: declared as Integer, got Shape")
         .count();
-    assert_eq!(shape_mismatches, 2, "new / basicNew infer Shape: {msgs:#?}");
+    assert_eq!(shape_mismatches, 1, "new infers Shape: {msgs:#?}");
 }
 
 #[test]

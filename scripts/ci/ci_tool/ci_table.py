@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """`bt-ci ci-table`: the one table of what CI runs, and its readers (BT-6086, ADR 0159 decision 8).
 
-scripts/ci/ci-table.toml holds, per ci.yml job, its group, `needs`, the `changes`
+scripts/ci/ci-table.toml holds, per ci.yml job (those of a workflow it calls included), its group, `needs`, the `changes`
 outputs that gate it, its shard count and its `just` recipes, and the path gates
 (`[gate.*]`) a diff is matched against. Everything that needs one of those reads it
 here:
@@ -244,7 +244,7 @@ def run(args: argparse.Namespace) -> int:
             return core.EXIT_USAGE
         core.out("true" if gate_matches(table, args.gate, core.parse_changed_paths(sys.stdin)) else "false")
     else:
-        problems = check(table, core.load_jobs(root / core.CI_WORKFLOW), root)
+        problems = check(table, core.load_ci_jobs(root / core.CI_WORKFLOW), root)
         for p in problems:
             core.out(f"{TABLE}: {p}")
         return core.EXIT_FAIL if problems else core.EXIT_OK
