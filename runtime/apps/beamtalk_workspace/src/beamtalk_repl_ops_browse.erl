@@ -170,7 +170,7 @@ handle_term(<<"browse-native-source">>, Params, _Msg, _SessionPid) ->
                 ModuleName, beamtalk_repl_ops_browse_native:optional_selector(Params)
             );
         none ->
-            case validate_class_side(maps:merge(#{<<"side">> => <<"instance">>}, Params)) of
+            case validate_class_optional_side(Params) of
                 {ok, {ClassName, ClassSide}} ->
                     beamtalk_repl_ops_browse_native:browse_native_source(
                         ClassName,
@@ -1253,6 +1253,16 @@ validate_class_side(Params) ->
             end;
         {error, _} = Err ->
             Err
+    end.
+
+%% As `validate_class_side/1`, for the instance side when no `side` is given.
+-spec validate_class_optional_side(map()) ->
+    {ok, {atom(), boolean()}} | {error, binary()}.
+validate_class_optional_side(Params) ->
+    case {validate_class(Params), maps:is_key(<<"side">>, Params)} of
+        {{ok, ClassName}, false} -> {ok, {ClassName, false}};
+        {{ok, _}, true} -> validate_class_side(Params);
+        {{error, _} = Err, _} -> Err
     end.
 
 -spec validate_class_side_selector(map()) ->
