@@ -1242,8 +1242,9 @@ fn register_type_aliases(
     // `Timeout` class).
     let current_alias_names: std::collections::HashSet<&EcoString> =
         module.type_aliases.iter().map(|a| &a.name.name).collect();
-    if let Some(seeding) =
-        replayable_alias_seeding(module, package, exclude_own_classes, current_package)
+    if !package.alias_problems_left_to_the_build()
+        && let Some(seeding) =
+            replayable_alias_seeding(module, package, exclude_own_classes, current_package)
     {
         // The package's aliases were seeded once, for every file this file's own
         // declarations cannot affect: take that outcome, and leave in the
@@ -1274,6 +1275,7 @@ fn register_type_aliases(
         result.diagnostics.extend(
             diagnostics
                 .into_iter()
+                .filter(|seeded| !is_left_to_the_build(module, package, seeded))
                 .map(|seeded| seeded.diagnostic)
                 .filter(|d| !skips_alias_collision(package, d)),
         );
@@ -1355,13 +1357,30 @@ fn seed_package_aliases(
     (diagnostics, scanned)
 }
 
-/// Whether `diagnostic`, from seeding pre-loaded aliases, is one the caller
-/// leaves to the build, or a collision it reports ([`PackageContext::alias_collisions`]), so a file's analysis leaves it
+/// Whether `diagnostic` is a pre-loaded alias collision the caller reports
+/// itself ([`PackageContext::alias_collisions`]), so a file's analysis leaves it
 /// out: it is a fact about the package, not about the file being analysed.
 fn skips_alias_collision(package: &PackageContext, diagnostic: &Diagnostic) -> bool {
+    package.alias_collisions_reported_by_caller()
+        && diagnostic.subject == Some(DiagnosticSubject::PreLoadedAliasCollision)
+}
+
+/// Whether `seeded` is a problem that project files have without the analysed
+/// text, for a `package` that leaves those to the build. Kept: what is about a
+/// session alias (it has no file), and a clash with a class or protocol that
+/// `module` declares. A report about no one alias is a cycle among the loaded
+/// aliases; one that the text closes is reported when it is registered.
+fn is_left_to_the_build(
+    module: &Module,
+    package: &PackageContext,
+    seeded: &alias_registry::SeededDiagnostic,
+) -> bool {
     package.alias_problems_left_to_the_build()
-        || (package.alias_collisions_reported_by_caller()
-            && diagnostic.subject == Some(DiagnosticSubject::PreLoadedAliasCollision))
+        && !seeded.alias.as_ref().is_some_and(|alias| {
+            seeded.file.is_none()
+                || module.classes.iter().any(|class| class.name.name == *alias)
+                || module.protocols.iter().any(|p| p.name.name == *alias)
+        })
 }
 
 /// `diagnostics` (from registering `module`'s own aliases) without the

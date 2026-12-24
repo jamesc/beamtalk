@@ -336,14 +336,13 @@ impl RequestScope {
         if !self.uses_workspace_aliases() {
             return session_aliases;
         }
-        let Some(project) = self.workspace_root.as_deref().and_then(loaded_aliases) else {
+        let Some((own, project)) = self.workspace_root.as_deref().and_then(loaded_aliases) else {
             return session_aliases;
         };
-        let own = self.own_package();
         let visible = project
             .iter()
             .map(|alias| &alias.info)
-            .filter(|info| !info.is_internal || info.package.as_deref() == own.as_deref());
+            .filter(|info| !info.is_internal || info.package.as_deref().unwrap_or_default() == own);
         merge_aliases(session_aliases, visible)
     }
 
@@ -875,12 +874,15 @@ fn project_context_for_source(
 /// The aliases of the project at `root` as its files were last loaded: the
 /// memoized scan, without looking at the files again, because this runs for every
 /// line typed at the prompt. Loading a file checks them ([`resolve_project_context`]).
-fn loaded_aliases(root: &Utf8Path) -> Option<Vec<ProjectAlias>> {
+fn loaded_aliases(root: &Utf8Path) -> Option<(String, Vec<ProjectAlias>)> {
     let root = find_project_root(root.as_str())?;
-    if let Some(entry) = cache_lock().get(&root) {
-        return Some(entry.context.aliases.clone());
-    }
-    resolve_project_context(root, None).map(|context| context.aliases)
+    let cached = cache_lock().get(&root).map(|entry| entry.context.clone());
+    let context = match cached {
+        Some(context) => context,
+        None => resolve_project_context(root, None)?,
+    };
+    let package = context.analysis_project.package_name.clone();
+    Some((package.unwrap_or_default(), context.aliases))
 }
 
 /// Resolve `root`'s scope against its current fingerprints — reusing the

@@ -426,6 +426,19 @@ fn an_expression_at_the_prompt_has_the_project_aliases() {
     prompt_warnings(root, "type Num = Integer");
 }
 
+/// The `message` of every diagnostic in a `diagnostics` response.
+fn messages(response: &Term) -> Vec<String> {
+    response_diagnostics(response)
+        .expect("a diagnostics list")
+        .elements
+        .iter()
+        .filter_map(|diagnostic| match diagnostic {
+            Term::Map(m) => map_get(m, "message").and_then(term_to_string),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The run box checks its buffer with `diagnostics`, naming no file, and gets
 /// the names that evaluating it would have. A problem in the project's aliases,
 /// which the build reports, fails neither.
@@ -465,20 +478,51 @@ fn text_with_no_file_is_checked_as_at_the_prompt() {
         (atom("source"), binary(sends)),
         (atom("project_root"), binary(&root.to_string_lossy())),
     ]);
-    let response = handle_diagnostics(&request);
-    let messages: Vec<String> = response_diagnostics(&response)
-        .expect("a diagnostics list")
-        .elements
-        .iter()
-        .filter_map(|diagnostic| match diagnostic {
-            Term::Map(m) => map_get(m, "message").and_then(term_to_string),
-            _ => None,
-        })
-        .collect();
+    let messages = messages(&handle_diagnostics(&request));
     assert!(
         !messages
             .iter()
             .any(|m| m.contains("many:") || m.contains("Loop") || m.contains("collides")),
         "{messages:?}"
     );
+}
+
+/// Typed text that clashes with an alias, the session's or the project's, is
+/// still rejected in a project workspace (ADR 0108 § Namespace).
+#[test]
+fn a_typed_class_cannot_take_an_alias_name_in_a_project() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(
+        dir.path().join("beamtalk.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("src/types.bt"),
+        "type Num = Number | String\n",
+    )
+    .unwrap();
+
+    for (name, session) in [("Num", Vec::new()), ("Money", vec!["type Money = Integer"])] {
+        let request = Map::from([
+            (atom("command"), atom("diagnostics")),
+            (
+                atom("source"),
+                binary(&format!("Object subclass: {name}\n  one => 1\n")),
+            ),
+            (atom("project_root"), binary(&dir.path().to_string_lossy())),
+            (
+                atom("known_type_aliases"),
+                Term::from(List::from(
+                    session.into_iter().map(binary).collect::<Vec<_>>(),
+                )),
+            ),
+        ]);
+        let messages = messages(&handle_diagnostics(&request));
+        assert!(
+            messages.iter().any(|m| m.contains("collides with")),
+            "{name}: {messages:?}"
+        );
+    }
 }
