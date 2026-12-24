@@ -1139,20 +1139,11 @@ retire_reverted_entries(ClassNameBin, Seqs, Failure) ->
         {error, Error} -> beamtalk_error:raise(Error)
     end.
 
-%% A ChangeLog write failure here must never surface as a raw crash (or, worse,
-%% leave the entries silently pending although their effect has been undone).
-%% Mirrors `beamtalk_workspace_flush:complete_flush/6`'s handling of
-%% `mark_flushed/1`: catch a `gen_server` exit (unreachable/timeout) as well as an
-%% explicit `{error, _}`, and answer a structured error either way.
+%% A failed ChangeLog write must not leave the entries silently pending although their
+%% effect has been undone.
 -spec retire_entries(binary(), [non_neg_integer()], binary()) -> ok | {error, #beamtalk_error{}}.
 retire_entries(ClassNameBin, Seqs, Failure) ->
-    Result =
-        try
-            beamtalk_workspace_changelog:retire_entries(Seqs)
-        catch
-            exit:ExitReason -> {error, {changelog_unreachable, ExitReason}}
-        end,
-    case Result of
+    case beamtalk_workspace_changelog:retire_entries(Seqs) of
         ok ->
             ok;
         {error, Reason} ->
@@ -1239,13 +1230,17 @@ refuse_uses_of_undone_name(Entry) ->
 refuse_uses_since_rename(Rename, Class) ->
     Old = beamtalk_workspace_changelog:entry_old_class(Rename),
     [_Definition | Sites] = beamtalk_workspace_changelog:entry_sites(Rename),
+    %% The sites have the names from before the rename, and a use the present ones.
+    Renames = [Rename | renames_since(Rename)],
     Changed = [
-        {rename_owner(Owner, Old, Class), Selector, Side}
+        lists:foldl(fun renamed_use/2, {Owner, Selector, Side}, Renames)
      || #{method := #{class := Owner, selector := Selector, side := Side}} <- Sites
     ],
     %% An older build did not record the methods: then it can't be told which use is new.
     Known = length(Changed) =:= length(Sites),
-    case Known andalso lists:usort(beamtalk_class_refactor:class_uses(Class) -- Changed) of
+    case
+        Known andalso lists:usort(beamtalk_class_refactor:class_uses('revert:', Class) -- Changed)
+    of
         false ->
             ok;
         [] ->
@@ -1273,11 +1268,44 @@ refuse_uses_since_rename(Rename, Class) ->
             )
     end.
 
--spec rename_owner(binary(), binary(), binary()) -> binary().
-rename_owner(Old, Old, New) -> New;
-rename_owner(Owner, _Old, _New) -> Owner.
+-type use() :: {binary(), binary() | undefined, instance | class | undefined}.
 
--spec use_text({binary(), binary() | undefined, instance | class | undefined}) -> iodata().
+%% The renames made after `Rename` that were not undone, saved ones included, oldest first.
+-spec renames_since(beamtalk_workspace_changelog:entry()) ->
+    [beamtalk_workspace_changelog:entry()].
+renames_since(Rename) ->
+    Seq = beamtalk_workspace_changelog:entry_seq(Rename),
+    [
+        E
+     || E <- beamtalk_workspace_changelog:entries(),
+        beamtalk_workspace_changelog:entry_seq(E) > Seq,
+        beamtalk_workspace_kinds:rename(beamtalk_workspace_changelog:entry_kind(E)) =/= none,
+        not beamtalk_workspace_changelog:entry_cancelled(E)
+    ].
+
+%% What the method or declaration is called after `Rename`.
+-spec renamed_use(beamtalk_workspace_changelog:entry(), use()) -> use().
+renamed_use(Rename, {Owner, Selector, Side} = Use) ->
+    Class = beamtalk_workspace_changelog:entry_class(Rename),
+    case beamtalk_workspace_changelog:entry_kind(Rename) of
+        'rename-class' ->
+            case beamtalk_workspace_changelog:entry_old_class(Rename) of
+                Owner -> {Class, Selector, Side};
+                _Other -> Use
+            end;
+        'rename-method' ->
+            Renamed = {
+                Class,
+                beamtalk_workspace_changelog:entry_old_selector(Rename),
+                beamtalk_workspace_changelog:entry_side(Rename)
+            },
+            case Renamed of
+                Use -> {Owner, beamtalk_workspace_changelog:entry_selector(Rename), Side};
+                _Other -> Use
+            end
+    end.
+
+-spec use_text(use()) -> iodata().
 use_text({Owner, undefined, _}) -> [<<"the declaration of ">>, Owner];
 use_text({Owner, Selector, instance}) -> [Owner, <<">>">>, Selector];
 use_text({Owner, Selector, class}) -> [Owner, <<" class>>">>, Selector].

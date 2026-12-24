@@ -354,11 +354,12 @@ do_sync_project_clean(
             false -> tracked_protocols()
         end,
     DeletedBtCount = handle_deleted_files(DeletedBt),
-    RemovedProtocols = [
-        Removed
-     || {Name, _File} = Removed <- beamtalk_workspace_meta:removed_protocols(),
-        not beamtalk_repl_loader_protocol:is_protocol_name(Name)
-    ],
+    %% One that was loaded again by hand is settled.
+    {LoadedAgain, RemovedProtocols} = lists:partition(
+        fun({Name, _File}) -> beamtalk_repl_loader_protocol:is_protocol_name(Name) end,
+        beamtalk_workspace_meta:removed_protocols()
+    ),
+    ok = beamtalk_workspace_meta:forget_removed_protocols(LoadedAgain),
     ChangedInfos = [bt_file_info(P, Tracked) || P <- ChangedBt],
     Protocols = lists:usort(
         [N || #{defined := Defined} <- ChangedInfos, {protocol, N} <- Defined] ++

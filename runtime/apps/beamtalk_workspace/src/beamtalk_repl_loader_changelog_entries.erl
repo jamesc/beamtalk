@@ -1160,16 +1160,22 @@ protocol_removed(NameBin, Snapshot) ->
     ],
     case {Snapshot, beamtalk_workspace_changelog:retire_entries(Unsaved)} of
         {#{source_file := File}, Retired} ->
-            ok = beamtalk_workspace_meta:protocol_removed(NameBin, project_path(File)),
+            Noted = beamtalk_workspace_best_effort:run(
+                fun() -> beamtalk_workspace_meta:protocol_removed(NameBin, project_path(File)) end,
+                failed,
+                "Could not note that a protocol was removed (it is removed)",
+                #{protocol => NameBin}
+            ),
             {warning,
                 iolist_to_binary([
                     NameBin,
                     <<" is removed from the running system only: ">>,
                     File,
-                    <<
-                        " still declares it, and a sync loads it again. To remove it for good, "
-                        "delete it from that file too."
-                    >>,
+                    case Noted of
+                        ok -> <<" still declares it, and a sync loads it again.">>;
+                        failed -> <<" still declares it; load that file to have it back.">>
+                    end,
+                    <<" To remove it for good, delete it from that file too.">>,
                     [<<" Its unsaved edits are dropped.">> || Unsaved =/= [], Retired =:= ok],
                     unretired(Retired)
                 ])};

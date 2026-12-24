@@ -348,7 +348,7 @@ apply_rename(File, Text, Rename) ->
     {ok, [{non_neg_integer(), units()}]} | {conflict, map()} | {error, #beamtalk_error{}}.
 place_groups(_File, _Text, _Rename, []) ->
     {ok, []};
-place_groups(File, Text, Rename, [{#{start := Start} = Method, Sites} | Rest]) ->
+place_groups(File, Text, Rename, [{Method, Sites} | Rest]) ->
     case site_start(Text, Rename, Method) of
         {ok, Now} ->
             maybe

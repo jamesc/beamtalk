@@ -73,6 +73,7 @@ renamed_edits_test_() ->
             fun class_rename_with_uses_outside_classes/1,
             fun undo_of_a_class_rename_with_uses_outside_classes/1,
             fun undo_of_a_class_rename_with_later_users/1,
+            fun undo_of_a_class_rename_with_a_user_renamed_since/1,
             fun class_rename_with_field_after_a_method/1,
             fun method_rename_in_declarations/1,
             fun edits_after_a_move/1,
@@ -1570,6 +1571,34 @@ undo_of_a_class_rename_with_later_users(#{project := Project} = Ctx) ->
                 "USER class>>other"}
         ],
         Then <- [rename_back, take_it_out]
+    ].
+
+%% What the rename changed has another name by now, and is no later use.
+%% The new names are as long as the old ones: the undo looks for each use where the rename
+%% left it.
+undo_of_a_class_rename_with_a_user_renamed_since(#{project := Project} = Ctx) ->
+    [
+        {"undo, then " ++ Then, fun() ->
+            {Class, _Path} = start(Ctx#{unique := beamtalk_test_unique:id()}, instance),
+            New = "New" ++ Class,
+            User = "User" ++ Class,
+            Fill = fun(Of, Name) ->
+                string:replace(fill(Of, Name, User), "ELSE", "Else" ++ Class)
+            end,
+            Text =
+                "CLASS subclass: USER\n  made => CLASS new aa\n\n  class made => CLASS new aa\n",
+            load(filename:join(Project, User ++ ".bt"), fill(Text, Class, User)),
+            eval([Class, " renameTo: #", New]),
+            eval(Fill(Then, New)),
+            undo(New, 'rename-class', undefined),
+            ?assertEqual([{aa, 1}, {sum, 2}], methods(Class, instance)),
+            [?assertEqual(1, eval(Fill(Use, Class))) || Use <- Uses]
+        end}
+     || {Then, Uses} <- [
+            {"USER renameTo: #ELSE", ["ELSE new made", "ELSE made"]},
+            {"USER renameSelector: #made to: #make", ["USER new make", "USER made"]},
+            {"USER class renameSelector: #made to: #make", ["USER new made", "USER make"]}
+        ]
     ].
 
 fill(Text, Class, User) ->
