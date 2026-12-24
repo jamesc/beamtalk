@@ -415,3 +415,107 @@ fn corpus_receiver_span_walk_matches_syntactic_send_walk() {
         known_divergences_seen.len(),
     );
 }
+
+/// Saving a method keeps every comment written in it, and what is written back
+/// is the method's span again (BT-7059).
+///
+/// Adds a comment to every line of every method in the corpus, on a line of its
+/// own below it (between statements, inside them, and after the last one) and
+/// then at its end, runs the
+/// save pipeline, splices the result over the method, and requires the comment
+/// to be in the file and the re-resolved span to be exactly what was saved.
+#[test]
+fn corpus_saves_keep_a_comment_added_on_any_line() {
+    if !corpus_present() {
+        return;
+    }
+    let mut checked = 0usize;
+    let mut failures: Vec<String> = Vec::new();
+
+    for path in &corpus_files() {
+        let source = read_corpus_file(path);
+        let (module, _diags) = parse(lex_with_eof(&source));
+
+        for target in enumerate_methods(&module) {
+            let resolve = |module: &Module, source: &str| {
+                resolve_in_module(module, source, &target.class, &target.selector, target.side)
+            };
+            let Ok(span) = resolve(&module, &source) else {
+                continue;
+            };
+            let disk_slice = &source[span.as_range()];
+            let base = base_indent(disk_slice);
+            let lines: Vec<&str> = disk_slice.trim_end_matches('\n').split('\n').collect();
+            let header = lines
+                .iter()
+                .position(|l| !l.trim_start().starts_with("///"))
+                .unwrap_or(0);
+            for (after, own_line) in (header..lines.len()).flat_map(|i| [(i, true), (i, false)]) {
+                let mut edited: Vec<String> = lines.iter().map(|&l| l.to_string()).collect();
+                if own_line {
+                    // Indented as a body line, deeper than the header.
+                    let next = lines.get(after + 1).copied().unwrap_or(lines[after]);
+                    let indent = base_indent(next).len().max(base.len() + 2);
+                    edited.insert(after + 1, format!("{}// added here", " ".repeat(indent)));
+                } else {
+                    edited[after].push_str("  // added here");
+                }
+                let edited = edited.join("\n");
+
+                let (method, diagnostics) =
+                    parse_method(lex_with_eof(&dedent(&edited, base.len())));
+                let Some(method) = method.filter(|_| {
+                    !diagnostics
+                        .iter()
+                        .any(|d| d.severity == crate::source_analysis::Severity::Error)
+                }) else {
+                    // Not a place a comment can go.
+                    continue;
+                };
+                checked += 1;
+                let saved = match_trailing_newline(
+                    &reindent_method_source(base, &unparse_method(&method)),
+                    disk_slice,
+                );
+                let mut file = source.clone();
+                file.replace_range(span.as_range(), &saved);
+                let (reparsed, _) = parse(lex_with_eof(&file));
+                let problem = if !saved.contains("// added here") {
+                    "lost"
+                } else if resolve(&reparsed, &file).map(|s| &file[s.as_range()]) != Ok(&saved) {
+                    "outside the method's span afterwards"
+                } else {
+                    continue;
+                };
+                let in_header = !lines[..=after].iter().any(|l| {
+                    !l.trim_start().starts_with("//")
+                        && (l.trim_end().ends_with("=>") || l.contains(" => "))
+                });
+                failures.push(format!(
+                    "{}: {}.{} line {after} {own_line} header={in_header} ({problem}):\n{edited}\n--- saved ---\n{saved}",
+                    path.display(),
+                    target.class,
+                    target.selector,
+                ));
+            }
+        }
+    }
+
+    assert!(
+        failures.is_empty(),
+        "{} of {checked} saves lost or misplaced a comment ({} in bodies):\n{}",
+        failures.len(),
+        failures
+            .iter()
+            .filter(|f| !f.contains("header=true"))
+            .count(),
+        failures
+            .iter()
+            .filter(|f| !f.contains("header=true"))
+            .take(8)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    );
+    assert!(checked > 500, "expected >500 saves, ran {checked}");
+}
