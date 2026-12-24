@@ -7659,6 +7659,8 @@ Analogous to Smalltalk's `Smalltalk` global. Works everywhere, with no workspace
 | `erlangHelp: "module" selector: #fun` | `String` | Documentation for one function of an Erlang module |
 | `releaseInfo` | `Dictionary` | This node's release provenance; `#{#release => nil}` on a non-release node (never an error) |
 | `shapeManifest` | `Dictionary` | `className -> #{#version, #fields, #migrations}` for every registered project class (ADR 0125 §3.4) |
+| `codeMark` | `CodeMark` | A mark of the code loaded now; only for `codeChangedSince:` |
+| `codeChangedSince: mark` | `Boolean` | Whether code was loaded since the mark was taken |
 
 ```beamtalk
 Beamtalk version
@@ -7676,6 +7678,29 @@ Beamtalk help: Integer
 Beamtalk help: Integer selector: #+
 // => "== Integer >> + ==\n_"
 ```
+
+A long-running engine that holds processes or blocks can ask whether a reload may be behind a loss.
+Code that has been replaced twice is purged: a process still running it is ended, and a block made by
+it raises `badfun`. Take the mark no later than you start the process or obtain the block, and keep
+it as long as you hold that: one taken anew at each step can miss a reload.
+
+```beamtalk
+mark := Beamtalk codeMark
+Beamtalk codeChangedSince: mark
+// => false
+Object subclass: MarkProbe
+Beamtalk codeChangedSince: mark
+// => true
+```
+
+The mark moves before the load's own call returns: for every class load and removal, including a
+`code:load_file` or release upgrade of a compiled class, and for a native Erlang module that
+`Workspace` loads or removes. A native module loaded by other means does not move it. It may answer
+`true` although nothing you use changed, and is always `true` for a mark taken during a load. A mark
+means nothing on another node or after a restart.
+
+`aClass beamModuleName` answers the BEAM module that holds a class's compiled code, or `nil`. It is
+for tools; the compiler chooses the name.
 
 `Beamtalk` has no namespace-snapshot accessor. Use `Beamtalk classNamed:` / `Beamtalk allClasses`
 for the class registry, or `SystemNavigation` for queries over it.
