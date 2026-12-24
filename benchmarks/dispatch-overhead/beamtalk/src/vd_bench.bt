@@ -283,3 +283,27 @@ sealed Object subclass: VdBench
   class neverBig: l :: List(Integer) -> Integer =>
     l do: [:e | e > 99 ifTrue: [^e]]
     0
+
+  // === Class arms of a match: (BT-7097) ===
+  class red -> VdRed => VdRed new
+
+  class green -> VdGreen => VdGreen new
+
+  class gray -> VdGray => VdGray new
+
+  class teal -> VdTeal => VdTeal new
+
+  class matchClass: n :: Integer c: c -> Integer =>
+    last := 0
+    n timesRepeat: [last := VdBench pick: c]
+    last
+
+  class pick: c -> Integer =>
+    c match: [
+      _ :: VdRed -> 1;
+      _ :: VdGreen -> 2;
+      _ :: VdBlue -> 3;
+      _ :: VdPink -> 4;
+      _ :: VdGray -> 5;
+      _ -> 6
+    ]

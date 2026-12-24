@@ -1,0 +1,86 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7097: a `match:` decides the class of its value once for all its class arms. The
+// caller was compiled once, against the first version of each class, and answers right for
+// every version loaded after it.
+
+:load tests/repl-protocol/fixtures/bt7097_red_v1.bt
+// => Loaded: Bt7097Red
+
+:load tests/repl-protocol/fixtures/bt7097_green_v1.bt
+// => Loaded: Bt7097Green
+
+:load tests/repl-protocol/fixtures/bt7097_cool_v1.bt
+// => Loaded: Bt7097Cool
+
+:load tests/repl-protocol/fixtures/bt7097_blue.bt
+// => Loaded: Bt7097Blue
+
+:load tests/repl-protocol/fixtures/bt7097_picker.bt
+// => Loaded: Bt7097Picker
+
+red := Bt7097Red new
+// => _
+
+green := Bt7097Green new
+// => _
+
+blue := Bt7097Blue new
+// => _
+
+values := #(red, green, blue, 3)
+// => _
+
+values collect: [:v | Bt7097Picker pick: v]
+// => [1,2,3,0]
+
+#(Bt7097Picker pick: green unless: false, Bt7097Picker pick: green unless: true, Bt7097Picker pick: red unless: true)
+// => [1,3,2]
+
+// `Red` is no longer sealed and gets a subclass, which no arm names.
+:load tests/repl-protocol/fixtures/bt7097_red_v2.bt
+// => Loaded: Bt7097Red
+
+:load tests/repl-protocol/fixtures/bt7097_crimson.bt
+// => Loaded: Bt7097Crimson
+
+Bt7097Picker pick: Bt7097Crimson new
+// => 1
+
+values collect: [:v | Bt7097Picker pick: v]
+// => [1,2,3,0]
+
+// `Green` becomes a kind of `Red`: the arm for `Red` is the first that it matches.
+:load tests/repl-protocol/fixtures/bt7097_green_v2.bt
+// => Loaded: Bt7097Green
+
+values collect: [:v | Bt7097Picker pick: v]
+// => [1,1,3,0]
+
+#(Bt7097Picker pick: green unless: false, Bt7097Picker pick: green unless: true)
+// => [1,2]
+
+// The superclass of `Blue` becomes a kind of `Red`, and `Blue` with it.
+:load tests/repl-protocol/fixtures/bt7097_cool_v2.bt
+// => Loaded: Bt7097Cool
+
+values collect: [:v | Bt7097Picker pick: v]
+// => [1,1,1,0]
+
+// Back to the first versions.
+:load tests/repl-protocol/fixtures/bt7097_green_v1.bt
+// => Loaded: Bt7097Green
+
+:load tests/repl-protocol/fixtures/bt7097_cool_v1.bt
+// => Loaded: Bt7097Cool
+
+values collect: [:v | Bt7097Picker pick: v]
+// => [1,2,3,0]
+
+// A class that is gone: its values still have their tag.
+Bt7097Green removeFromSystem
+// => _
+
+values collect: [:v | Bt7097Picker pick: v]
+// => [1,2,3,0]

@@ -1,0 +1,5 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7097: the superclass of `Bt7097Blue`, loaded again below under another superclass.
+abstract Value subclass: Bt7097Cool
