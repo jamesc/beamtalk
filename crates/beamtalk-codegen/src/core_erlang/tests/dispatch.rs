@@ -146,7 +146,10 @@ fn test_generate_spawn_message_send() {
     assert_has(
         "spawn should use workspace-qualified module name",
         &output,
-        &["call 'bt@my_pkg@counter':'spawn'()"],
+        &[
+            &guarded_module("Counter", "bt@my_pkg@counter"),
+            ":'spawn'()",
+        ],
     );
 }
 
@@ -174,7 +177,10 @@ fn test_generate_spawn_with_message_send() {
     assert_has(
         "spawnWith: should generate spawn/1 call with package prefix",
         &output,
-        &["call 'bt@my_pkg@counter':'spawn'(42)"],
+        &[
+            &guarded_module("Counter", "bt@my_pkg@counter"),
+            ":'spawn'(42)",
+        ],
     );
 }
 
@@ -197,7 +203,10 @@ fn test_generate_spawn_monitored_message_send() {
     assert_has(
         "spawnMonitored should call spawn_monitored/0",
         &output,
-        &["call 'bt@my_pkg@counter':'spawn_monitored'()"],
+        &[
+            &guarded_module("Counter", "bt@my_pkg@counter"),
+            ":'spawn_monitored'()",
+        ],
     );
 
     let keyword = MessageSelector::Keyword(vec![KeywordPart::new(
@@ -212,7 +221,10 @@ fn test_generate_spawn_monitored_message_send() {
     assert_has(
         "spawnMonitoredWith: should call spawn_monitored/1",
         &output,
-        &["call 'bt@my_pkg@counter':'spawn_monitored'(42)"],
+        &[
+            &guarded_module("Counter", "bt@my_pkg@counter"),
+            ":'spawn_monitored'(42)",
+        ],
     );
     assert_lacks(
         "spawnMonitoredWith: must be a direct call",
@@ -273,7 +285,10 @@ fn test_generate_spawn_monitored_async_message_send() {
     assert_has(
         "spawnMonitoredAsync should call spawn_monitored_async/0",
         &output,
-        &["call 'bt@my_pkg@counter':'spawn_monitored_async'()"],
+        &[
+            &guarded_module("Counter", "bt@my_pkg@counter"),
+            ":'spawn_monitored_async'()",
+        ],
     );
 
     let keyword = MessageSelector::Keyword(vec![KeywordPart::new(
@@ -288,7 +303,10 @@ fn test_generate_spawn_monitored_async_message_send() {
     assert_has(
         "spawnMonitoredAsyncWith: should call spawn_monitored_async/1",
         &output,
-        &["call 'bt@my_pkg@counter':'spawn_monitored_async'(42)"],
+        &[
+            &guarded_module("Counter", "bt@my_pkg@counter"),
+            ":'spawn_monitored_async'(42)",
+        ],
     );
     assert_lacks(
         "spawnMonitoredAsyncWith: must be a direct call",
@@ -583,12 +601,15 @@ fn test_bt906_class_module_index_overrides_heuristic_for_spawn() {
     assert_has(
         "class_module_index must override the heuristic for actor spawn",
         &output,
-        &["call 'bt@gang_of_four@observer@event_bus':'spawn'()"],
+        &[
+            &guarded_module("EventBus", "bt@gang_of_four@observer@event_bus"),
+            ":'spawn'()",
+        ],
     );
     assert_lacks(
         "Heuristic module path must NOT appear when index is present",
         &output,
-        &["call 'bt@my_pkg@event_bus':'spawn'()"],
+        &["bt@my_pkg@event_bus"],
     );
 }
 
@@ -3449,7 +3470,7 @@ fn test_qualified_receiver_message_send_table() {
             "Worker",
             MessageSelector::Unary("spawn".into()),
             vec![],
-            "call 'bt@json@worker':'spawn'()",
+            "<'bt@json@worker'> when 'true' -> 'bt@json@worker' <_>",
         ),
         (
             "spawnWith: uses the fully-qualified BEAM module name",
@@ -3457,7 +3478,7 @@ fn test_qualified_receiver_message_send_table() {
             "Worker",
             MessageSelector::Keyword(vec![KeywordPart::new("spawnWith:", Span::new(12, 22))]),
             vec![Expression::Literal(Literal::Integer(42), Span::new(23, 25))],
-            "call 'bt@json@worker':'spawn'(42)",
+            ":'spawn'(42)",
         ),
         (
             "multi-word class name uses snake_case in the module name",
@@ -3465,7 +3486,7 @@ fn test_qualified_receiver_message_send_table() {
             "MyClass",
             MessageSelector::Unary("spawn".into()),
             vec![],
-            "call 'bt@utils@my_class':'spawn'()",
+            "<'bt@utils@my_class'> when 'true' -> 'bt@utils@my_class' <_>",
         ),
     ];
     for (label, package, class, selector, arguments, expected) in &cases {
@@ -3505,7 +3526,10 @@ fn test_unqualified_class_reference_unchanged() {
     assert_has(
         "Unqualified spawn should use package heuristic.",
         &output,
-        &["call 'bt@my_app@counter':'spawn'()"],
+        &[
+            &guarded_module("Counter", "bt@my_app@counter"),
+            ":'spawn'()",
+        ],
     );
 }
 

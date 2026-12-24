@@ -171,6 +171,7 @@ pub mod sentinel_tags;
 mod sequencing;
 mod spec_codegen;
 mod statement_kinds;
+mod superclass_module;
 mod supervisor_codegen;
 mod threaded_expr;
 mod threaded_ir;

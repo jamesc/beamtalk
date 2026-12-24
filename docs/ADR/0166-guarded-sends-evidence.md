@@ -71,6 +71,22 @@ p3 untyped receiver getter: o x                      x1 class-side self-send: se
   atomics:get/2
 ```
 
+## The check for a class that moved (BT-7099)
+
+`run.sh time 7 p1 p2 p4 s1 s2 s3 s5 --layouts 10`, twice each, in turn, on one 4-core cloud machine; median of 20 layouts (lowest). `run.sh count` shows one more `persistent_term:get/2` in each row but p4.
+
+| Row | Operation | Before, ns/op | After, ns/op |
+|---|---|--:|--:|
+| p1 | typed sealed Value getter `p x` | 9.1 (8.9) | 12.8 (12.2) |
+| p2 | typed open Value getter | 9.1 (8.8) | 13.0 (12.4) |
+| p4 | typed `Tuple at:` (a stdlib class, no check) | 10.4 (10.2) | 10.3 (10.2) |
+| s1 | sealed Value: `self x + self x` | 19.6 (18.8) | 24.5 (23.2) |
+| s2 | sealed Value: `self helper` | 11.2 (11.0) | 15.7 (15.0) |
+| s3 | open Value: `self helper` | 11.1 (10.5) | 15.6 (15.0) |
+| s5 | open Value: a method that does `super helper` | 83.6 (80.6) | 89.6 (84.4) |
+
+In s1 to s3 the check is in the typed send that calls the method; the `self` sends in it have none. A layout in which the key shares its hash bucket with others costs more: up to 20 ns more in the worst of the 20.
+
 ## The type checker already flows element types
 
 Compiling these into the harness package and reading the `.core`:

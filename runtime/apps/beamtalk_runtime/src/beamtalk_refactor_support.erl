@@ -54,6 +54,7 @@ verbatim.
 
 -export([
     site_classes/2,
+    unique_sites/1,
     refuse_in_own_constructor/2,
     raise_class_not_found/1,
     class_not_found_error/1,
@@ -771,6 +772,14 @@ log_rename_change(Fields, RewriteResult, {Author, AuthorKind}) ->
     note_changelog_result(
         beamtalk_workspace_callback:emit_rewrite_change_entry(Spec, RewriteResult)
     ).
+
+-doc """
+The sites of a rename with each place in a class's source once. A method's span is of whole
+lines, so two methods on one line both have every use on it (BT-7105).
+""".
+-spec unique_sites([map()]) -> [map()].
+unique_sites(Sites) ->
+    lists:uniq(fun(#{class := Class, span := Span}) -> {Class, Span} end, Sites).
 
 -doc """
 The classes a rewrite's sites belong to, the definition site's first when

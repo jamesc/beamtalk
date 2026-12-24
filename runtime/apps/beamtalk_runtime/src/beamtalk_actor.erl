@@ -402,7 +402,7 @@ decode/encode helpers and the pending-action helpers.
 -export([spawn_options/0, gen_start_options/1, refresh_spawn_options/0]).
 %% `class hibernateAfter` (BT-6858): read by every start path, and by a generated
 %% `start_link/1,2` and `'__beamtalk_hibernate_after'/0`.
--export([hibernate_after/1, hibernate_options/1]).
+-export([hibernate_after/1, inherited_hibernate_after/1, hibernate_options/1]).
 %% Compatibility for a `.beam` built before BT-4997 (generated init/terminate
 %% called this): not called by current generated code.
 -export([maybe_execute_telemetry/3]).
@@ -1432,6 +1432,18 @@ hibernate_after(Module) ->
     case declares_hibernate_after(Module) of
         true -> Module:'__beamtalk_hibernate_after'();
         false -> infinity
+    end.
+
+-doc """
+What `ClassName` inherits for `hibernate_after/1` when its superclass is not in the module it was
+compiled against (`beamtalk_superclass_module`): the value of the nearest superclass that has a
+module. A class made with `ClassBuilder` has none, and declares no time.
+""".
+-spec inherited_hibernate_after(atom()) -> timeout().
+inherited_hibernate_after(ClassName) ->
+    case beamtalk_class_instantiation:nearest_compiled_superclass(ClassName) of
+        {ok, Module, _ModuleLess} -> hibernate_after(Module);
+        none -> infinity
     end.
 
 %% The module may not be loaded yet, for the first start of its class. The code server
