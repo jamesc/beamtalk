@@ -458,7 +458,9 @@ comment and the `beamtalk new` template all say this.
     `beamtalk run`, in tests and in releases.
   - The runtime installs a dedicated handler, `beamtalk_transcript_log`: a
     `logger_std_h` on `standard_io` with template `[msg, "\n"]`, accepting
-    only the transcript domain.
+    only the transcript domain. *(Since BT-7140 its module is
+    `beamtalk_transcript_handler`, which writes in the process that prints:
+    `logger_std_h`'s overload protection dropped lines.)*
   - The default handler filters that domain out. The output is plain text,
     one line per event, with no report header.
   - Capturing, silencing or redirecting it is ordinary Logger
