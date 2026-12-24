@@ -141,10 +141,14 @@ export const CmEditor = {
     // keymap makes a new line on Shift-Enter. Ahead of the completion list's own
     // Enter, which `takeCompletion` stands in for.
     if (this.el.dataset.run === "true") {
+      // One press does one thing: a key held down neither runs what it has just
+      // completed nor runs the text twice.
+      let held = false
+      this.host.addEventListener("keydown", (event) => (held = event.repeat), true)
       const run = (view) => {
         const form = this.el.closest("form")
-        // A key held down would run the text again before the server has cleared it.
-        if (!form.classList.contains("phx-submit-loading")) form.requestSubmit()
+        // Nor does a second press, before the server has cleared the text.
+        if (!held && !form.classList.contains("phx-submit-loading")) form.requestSubmit()
         closeCompletion(view)
         return true
       }

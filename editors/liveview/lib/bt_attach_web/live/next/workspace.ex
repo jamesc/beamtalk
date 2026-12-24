@@ -217,7 +217,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
             data-wrap="true"
             data-run="true"
             data-placeholder="Write Beamtalk here"
-            data-label="Code to run. On a keyboard, Enter runs it and Shift-Enter makes a new line. To leave with the Tab key, press Escape first."
+            data-label="Code to run. Enter runs it and Shift-Enter makes a new line; on a touch device Enter makes a new line and Control-Enter runs. To leave with the Tab key, press Escape first."
           >
             <textarea id="work-src" name="code" class="cm-field" phx-update="ignore"></textarea>
             <div id="work-host" class="cm-host" phx-update="ignore"></div>
