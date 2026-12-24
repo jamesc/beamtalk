@@ -120,8 +120,7 @@ pub(crate) fn print_help() {
     outln!("  Node current actorsOf: Counter # All actors of a class");
     outln!();
     outln!("Actor message sends are synchronous and return the value directly;");
-    outln!("there is no `await`. Only a future made through FFI");
-    outln!("(`(Erlang beamtalk_future) new`) understands it.");
+    outln!("there is no `await`. Use `Parallel` to run work side by side.");
 }
 
 /// Display generated Core Erlang source.

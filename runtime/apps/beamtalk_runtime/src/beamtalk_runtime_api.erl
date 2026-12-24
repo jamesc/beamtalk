@@ -133,13 +133,6 @@ See `docs/development/erlang-guidelines.md` § Approved Cross-Context API.
 ]).
 
 %%% ===================================================================
-%%% Futures
-%%% ===================================================================
--export([
-    future_await/2
-]).
-
-%%% ===================================================================
 %%% Class Hierarchy Table
 %%% ===================================================================
 -export([
@@ -430,7 +423,7 @@ process_label(Value) ->
 primitive_class_of(Value) ->
     beamtalk_primitive:class_of(Value).
 
--doc "Canonical liveness-probed pid label (#Actor<>/#Dead<>/#Future<...>).".
+-doc "Canonical liveness-probed pid label (#Actor<>/#Dead<>).".
 -spec pid_label(pid()) -> binary().
 pid_label(Pid) ->
     beamtalk_primitive:pid_label(Pid).
@@ -469,14 +462,6 @@ failures_not_upgraded(Failures) ->
 -spec migration_failure_text(term()) -> binary().
 migration_failure_text(Reason) ->
     beamtalk_migration_status:failure_text(Reason).
-
-%%% ====================================================================
-%%% Future Delegators
-%%% ====================================================================
-
--spec future_await(beamtalk_future:future() | pid() | term(), timeout()) -> term().
-future_await(Future, Timeout) ->
-    beamtalk_future:await(Future, Timeout).
 
 %%% ====================================================================
 %%% Class Hierarchy Table Delegators

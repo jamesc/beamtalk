@@ -9,22 +9,7 @@
 //! `Integer`, `String`, etc.) that form the foundation of the Beamtalk type
 //! hierarchy. These are registered before any user-defined classes.
 //!
-//! Most class definitions are auto-generated from `stdlib/src/*.bt` by `beamtalk build-stdlib`.
-//! Only runtime-only classes without `.bt` source files (e.g., `Future`) are
-//! defined manually here.
-//!
-//! `Future` has no source file by deliberate design, not by omission:
-//! ADR 0043 makes actor message sends synchronous by
-//! default, so ordinary Beamtalk code no longer receives a `Future` from a
-//! message send, and `Parallel` (`stdlib/src/parallel.bt`) — not `Future` —
-//! is the fan-out/join combinator surface (`all:`/`any:`), chosen specifically
-//! to avoid reintroducing async/await "function coloring". `Future` survives
-//! only as an FFI-only library (`beamtalk_future.erl`, BT-5909): no message
-//! send, compiler intrinsic or dispatcher produces or understands a future,
-//! and a raw pid answers no `await`/`whenResolved:` protocol. BEAM interop
-//! code can still create one and call `beamtalk_future` directly. A real
-//! `Future.bt` would add metadata without changing dispatch behavior. No
-//! combinator ADR is planned.
+//! All of them are generated from `stdlib/src/*.bt` by `beamtalk build-stdlib`.
 
 use super::ClassInfo;
 #[cfg(test)]
@@ -42,12 +27,6 @@ mod generated;
 pub(super) fn builtin_method(selector: &str, arity: usize, defined_in: &str) -> MethodInfo {
     MethodInfo::synthesized(selector, defined_in, None, vec![None; arity], None)
 }
-
-/// Runtime-only built-in classes: no `stdlib/src/*.bt` source, so absent from
-/// the generated set. The single source for this list: Rust checks below use
-/// it, and `beamtalk build-stdlib` emits it into `beamtalk_generated_builtins.hrl`
-/// as `?BEAMTALK_RUNTIME_ONLY_BUILTIN_CLASSES` for `beamtalk_class_metadata.erl`.
-pub const RUNTIME_ONLY_BUILTIN_CLASSES: &[&str] = &["Future"];
 
 /// Built-in classes whose instances are recognised by their Erlang term shape
 /// at run time, not by a class tag a `native:` constructor writes (BT-4964).
@@ -67,13 +46,8 @@ pub const TERM_SHAPE_BUILTIN_CLASSES: &[&str] = &["String"];
 ///
 /// This is a fast O(1) check using a static set, suitable for hot paths
 /// like `merge()`, `remove_classes()`, and project index filtering.
-///
-/// Includes both generated stdlib classes (from `stdlib/src/*.bt`) and runtime-only
-/// built-ins like `Future`.
 pub(super) fn is_builtin_class(name: &str) -> bool {
-    // Runtime-only built-ins have no .bt source; all others (including Value)
-    // are in the generated set.
-    RUNTIME_ONLY_BUILTIN_CLASSES.contains(&name) || generated::is_generated_builtin_class(name)
+    generated::is_generated_builtin_class(name)
 }
 
 /// Returns true if `name` is a built-in class identified by term shape (see
@@ -84,77 +58,21 @@ pub(super) fn is_term_shape_builtin_class(name: &str) -> bool {
 
 /// Returns true if the given class name has runtime shadowing protection.
 ///
-/// Includes both generated stdlib classes and runtime-only built-ins
-/// (e.g., `Future`) that are protected from user shadowing.
-///
 /// Used by `check_stdlib_name_shadowing` to warn when user code tries to
 /// define a class with a name that shadows a protected built-in.
 pub(super) fn is_runtime_protected_class(name: &str) -> bool {
-    // Runtime-only built-ins are not in the generated set; all other protected
-    // classes (including Value) are covered by is_generated_builtin_class.
-    RUNTIME_ONLY_BUILTIN_CLASSES.contains(&name) || generated::is_generated_builtin_class(name)
+    generated::is_generated_builtin_class(name)
 }
 
 /// Returns true if `name` is a *generated* stdlib class — one with a real
 /// `stdlib/src/*.bt` source file, parsed by `beamtalk build-stdlib`.
-///
-/// Unlike [`is_builtin_class`], this deliberately excludes `Future`: `Future`
-/// has no `.bt` source and does not compile to a `bt@stdlib@{snake}`
-/// module (ADR 0016), so it is not a "known stdlib type" in the sense
-/// `beamtalk-codegen`'s `is_known_stdlib_type` needs (ADR 0119 step 0).
 pub(super) fn is_generated_builtin_class(name: &str) -> bool {
     generated::is_generated_builtin_class(name)
 }
 
-/// Returns all built-in class definitions.
-///
-/// Combines auto-generated definitions from `stdlib/src/*.bt` with runtime-only
-/// classes that have no source file (e.g., `Future`).
+/// Returns all built-in class definitions, generated from `stdlib/src/*.bt`.
 pub(super) fn builtin_classes() -> HashMap<EcoString, ClassInfo> {
-    let mut classes = generated::generated_builtin_classes();
-
-    // Future — runtime-only class (no stdlib/src/Future.bt source), by
-    // deliberate design; see the module doc comment above.
-    classes.insert(
-        "Future".into(),
-        ClassInfo {
-            name: "Future".into(),
-            // Runtime-only builtin (no .bt source): never synthesized.
-            auto_ctors: None,
-            superclass: Some("Object".into()),
-            is_sealed: true,
-            is_abstract: false,
-            is_typed: false,
-            is_internal: false,
-            package: None,
-            is_value: false,
-            is_native: false,
-            handle_scope: None,
-            surface_incomplete: false,
-            // Runtime-only: no `.bt` `new:` to inspect, so it runs in the constructor owner.
-            in_caller_constructors: Vec::new(),
-            // Runtime-only with no `.bt` module (native-backed): truthfully
-            // module-less. Static dispatch excludes `Future` via the builtin
-            // gate before reading this flag.
-            is_module_less: true,
-            state: vec![],
-            state_types: HashMap::new(),
-            state_has_default: HashMap::new(),
-            state_kinds: HashMap::new(),
-            initialize_assigns: std::collections::BTreeSet::new(),
-            has_dynamic_field_writer: false,
-            methods: vec![],
-            class_methods: vec![],
-            type_params: vec![],
-            superclass_type_args: vec![],
-        },
-    );
-
-    // Value is already present in the generated set (stdlib/src/value.bt).
-    // Do NOT insert it manually here — that would silently overwrite generated
-    // metadata (methods, state) if value.bt ever gains them (ADR 0042).
-
-    classes
+    generated::generated_builtin_classes()
 }
 
 /// Returns every stdlib type alias (`type Name = ...`), reconstructed from
@@ -212,9 +130,12 @@ mod tests {
         assert!(!object.is_internal, "a public stdlib class stays public");
     }
 
+    /// BT-6994: `Future` was a built-in without a source file; the name is free.
     #[test]
-    fn builtin_set_includes_future() {
-        assert!(super::is_builtin_class("Future"));
+    fn future_is_an_ordinary_class_name() {
+        assert!(!super::is_builtin_class("Future"));
+        assert!(!super::is_runtime_protected_class("Future"));
+        assert!(!super::builtin_classes().contains_key("Future"));
     }
 
     #[test]
@@ -236,14 +157,9 @@ mod tests {
     }
 
     #[test]
-    fn protected_set_includes_runtime_only_classes() {
-        assert!(super::is_runtime_protected_class("Future"));
-        assert!(super::is_runtime_protected_class("Value"));
-    }
-
-    #[test]
     fn protected_set_includes_generated_classes() {
         assert!(super::is_runtime_protected_class("Integer"));
+        assert!(super::is_runtime_protected_class("Value"));
         assert!(super::is_runtime_protected_class("String"));
     }
 
@@ -253,28 +169,12 @@ mod tests {
     }
 
     #[test]
-    fn builtin_classes_contains_future() {
-        let classes = super::builtin_classes();
-        assert!(
-            classes.contains_key("Future"),
-            "Future should be in builtin_classes()"
-        );
-    }
-
-    #[test]
     fn builtin_classes_contains_value() {
         let classes = super::builtin_classes();
         assert!(
             classes.contains_key("Value"),
             "Value should be in builtin_classes()"
         );
-    }
-
-    #[test]
-    fn future_is_sealed() {
-        let classes = super::builtin_classes();
-        let future = &classes["Future"];
-        assert!(future.is_sealed, "Future should be marked as sealed");
     }
 
     #[test]

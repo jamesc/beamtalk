@@ -41,7 +41,6 @@ pub(super) static ROUTING_ROWS: &[RoutingRow] = &[
 #[rustfmt::skip]
 pub(super) static RESERVED_TUPLE_TAGS: &[ReservedTupleTag] = &[
     ReservedTupleTag { tag: "beamtalk_string", size: 2 },
-    ReservedTupleTag { tag: "beamtalk_future", size: 2 },
     ReservedTupleTag { tag: "beamtalk_object", size: 4 },
     ReservedTupleTag { tag: "$beamtalk_class", size: 2 },
     ReservedTupleTag { tag: "$beamtalk_metaclass", size: 2 },

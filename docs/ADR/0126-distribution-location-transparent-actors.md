@@ -1476,6 +1476,10 @@ cross the wire per §5.1. Failures are `Error` values tagged `node_down`,
 
 ## Amendment (BT-4989): remote async sends are not supported
 
+> **Note (2026-12-24, BT-6994).** Async sends are deleted, local ones too, so
+> nothing raises this error any more. The rows and passages of this ADR about
+> futures and `async_send` are history.
+
 Phase 0.5 scenario (d) showed a remote async send resolving its future. That
 only worked against `test_actor_host`, a test-only receiver. No compiled actor
 ever decoded the 7-element `async` envelope: the generated `handle_cast/2`

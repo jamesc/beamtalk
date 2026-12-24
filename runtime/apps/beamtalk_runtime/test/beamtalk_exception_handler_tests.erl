@@ -70,8 +70,6 @@ kind_to_class_cases() ->
         {dispatch_error, 'RuntimeError'},
         {callback_failed, 'RuntimeError'},
         {actor_dead, 'RuntimeError'},
-        {future_expired, 'RuntimeError'},
-        {future_not_awaited, 'RuntimeError'},
         {internal_error, 'RuntimeError'},
         {user_error, 'Error'},
         {signal, 'Error'},
@@ -696,12 +694,6 @@ ensure_wrapped_3_exit_wraps_as_exit_error_test() ->
     #{error := Inner} = Result,
     ?assertEqual(erlang_exit, Inner#beamtalk_error.kind).
 
-ensure_wrapped_3_throw_wraps_as_throw_error_test() ->
-    Result = beamtalk_exception_handler:ensure_wrapped(throw, 1, []),
-    ?assertMatch(#{'$beamtalk_class' := 'ThrowError', error := _}, Result),
-    #{error := Inner} = Result,
-    ?assertEqual(erlang_throw, Inner#beamtalk_error.kind).
-
 ensure_wrapped_3_error_wraps_as_runtime_error_test() ->
     Result = beamtalk_exception_handler:ensure_wrapped(error, 1, []),
     ?assertMatch(#{'$beamtalk_class' := 'RuntimeError', error := _}, Result),
@@ -783,42 +775,10 @@ resignal_keeps_kind_that_class_to_kind_cannot_derive_test() ->
     ?assertEqual({beamtalk_string, <<"again">>}, Resignalled#beamtalk_error.message).
 
 %%% ===================================================================
-%%% ensure_wrapped/3 — future_rejected unwrapping
+%%% ensure_wrapped/3 — a thrown term
 %%% ===================================================================
 
-ensure_wrapped_3_throw_future_rejected_beamtalk_error_test() ->
-    %% future_rejected with a raw beamtalk_error should be unwrapped and wrapped
-    Inner = beamtalk_error:new(type_error, 'Future'),
-    Reason = {future_rejected, Inner},
-    Result = beamtalk_exception_handler:ensure_wrapped(throw, Reason, []),
-    ?assertMatch(#{'$beamtalk_class' := 'TypeError', error := _}, Result),
-    #{error := WrappedInner} = Result,
-    ?assertEqual(type_error, WrappedInner#beamtalk_error.kind).
-
-ensure_wrapped_3_throw_future_rejected_already_wrapped_test() ->
-    %% future_rejected with an already-wrapped map should pass through
-    Inner = beamtalk_error:new(does_not_understand, 'Integer'),
-    AlreadyWrapped = beamtalk_exception_handler:wrap(Inner),
-    Reason = {future_rejected, AlreadyWrapped},
-    Result = beamtalk_exception_handler:ensure_wrapped(throw, Reason, []),
-    ?assertMatch(#{'$beamtalk_class' := 'RuntimeError', error := _}, Result),
-    #{error := UnwrappedInner} = Result,
-    ?assertEqual(does_not_understand, UnwrappedInner#beamtalk_error.kind),
-    ?assertEqual('Integer', UnwrappedInner#beamtalk_error.class).
-
-ensure_wrapped_3_throw_future_rejected_error_tuple_test() ->
-    %% future_rejected with {error, WrappedMap} should also be unwrapped
-    Inner = beamtalk_error:new(runtime_error, 'Actor'),
-    AlreadyWrapped = beamtalk_exception_handler:wrap(Inner),
-    Reason = {future_rejected, {error, AlreadyWrapped}},
-    Result = beamtalk_exception_handler:ensure_wrapped(throw, Reason, []),
-    ?assertMatch(#{'$beamtalk_class' := 'RuntimeError', error := _}, Result),
-    #{error := UnwrappedInner} = Result,
-    ?assertEqual(runtime_error, UnwrappedInner#beamtalk_error.kind),
-    ?assertEqual('Actor', UnwrappedInner#beamtalk_error.class).
-
-ensure_wrapped_3_throw_non_future_wraps_as_throw_error_test() ->
-    %% Non-future_rejected throw becomes ThrowError
+ensure_wrapped_3_throw_wraps_as_throw_error_test() ->
     Result = beamtalk_exception_handler:ensure_wrapped(throw, some_reason, []),
     ?assertMatch(#{'$beamtalk_class' := 'ThrowError', error := _}, Result),
     #{error := Inner} = Result,
@@ -909,13 +869,6 @@ wrap_raw_ordering_type_error_symbol_test() ->
         >>},
         Inner#beamtalk_error.hint
     ).
-
-%% A future on the right is named, not awaited: the error path never blocks.
-wrap_raw_ordering_type_error_future_not_awaited_test() ->
-    Future = {beamtalk_future, self()},
-    Inner = classify({?BT_ORDERING_TYPE_ERROR_TAG, abc, '<', Future}),
-    ?assertEqual(type_error, Inner#beamtalk_error.kind),
-    ?assertMatch(#{got := 'Future'}, Inner#beamtalk_error.details).
 
 wrap_raw_badarg_no_context_is_argument_error_test() ->
     Inner = classify(badarg),
@@ -1373,29 +1326,6 @@ pass_throw_of_wrapped_map_raises_error_test() ->
         run_caught(fun() -> beamtalk_exception_handler:dispatch('pass', [], Ex) end),
     ?assertMatch(#{'$beamtalk_class' := _, error := _}, Raised).
 
-pass_rejected_future_throw_raises_error_test() ->
-    Err = beamtalk_error:new(type_error, 'String'),
-    Ex = beamtalk_exception_handler:ensure_wrapped(throw, {future_rejected, Err}, []),
-    ?assertMatch(#{erlang_class := error}, Ex),
-    ?assertMatch(
-        {error, #{error := Err}, []},
-        run_caught(fun() -> beamtalk_exception_handler:dispatch('pass', [], Ex) end)
-    ).
-
-pass_rejected_future_wrapped_throw_raises_error_test() ->
-    Inner = beamtalk_exception_handler:wrap(beamtalk_error:new(type_error, 'String')),
-    Ex1 = beamtalk_exception_handler:ensure_wrapped(throw, {future_rejected, Inner}, []),
-    Ex2 = beamtalk_exception_handler:ensure_wrapped(
-        throw, {future_rejected, {error, Inner}}, []
-    ),
-    [
-        ?assertMatch(
-            {error, #{'$beamtalk_class' := _}, []},
-            run_caught(fun() -> beamtalk_exception_handler:dispatch('pass', [], Ex) end)
-        )
-     || Ex <- [Ex1, Ex2]
-    ].
-
 pass_exit_nil_reason_keeps_exit_test() ->
     Ex = beamtalk_exception_handler:ensure_wrapped(exit, nil, []),
     ?assertMatch(
@@ -1653,25 +1583,6 @@ bs_fail_walks_only_what_the_message_shows_test_() ->
         ]
     ].
 
-%% A future nested in a container is never awaited by the formatter: the
-%% container is rendered with the bounded Erlang term format, so the error
-%% path cannot block (EUnit's 5 s default timeout would fail this test).
-bs_fail_nested_future_does_not_block_test() ->
-    Silent = spawn(fun() ->
-        receive
-            stop -> ok
-        end
-    end),
-    try
-        Inner = wrapped_failure(fun() ->
-            bs_sized([{beamtalk_future, Silent}], 8)
-        end),
-        ?assertEqual(argument_error, Inner#beamtalk_error.kind),
-        ?assertNotEqual(nomatch, binary:match(message_of(Inner), <<"beamtalk_future">>))
-    after
-        Silent ! stop
-    end.
-
 %% A segment the compiler did not annotate reports index 0: the message names
 %% its type and value but no position.
 bs_fail_unannotated_segment_omits_position_test() ->
@@ -1722,21 +1633,6 @@ bs_fail_other_badarg_is_unchanged_test() ->
 
 %% Hide a literal from the compiler's constant checks.
 id(X) -> X.
-
-%% BT-4837: a rejected future carries the callee's raise-site stack; awaiting it
-%% from another process keeps that stack rather than the awaiter's.
-ensure_wrapped_keeps_the_stack_of_a_rejected_future_test() ->
-    Raise = [{maps, get, 2, []}],
-    Await = [{beamtalk_future, await, 1, []}],
-    Rejected = (make_test_exception())#{raw_stacktrace => Raise},
-    Wrapped = beamtalk_exception_handler:ensure_wrapped(
-        throw, {future_rejected, Rejected}, Await
-    ),
-    ?assertEqual(Raise, maps:get(raw_stacktrace, Wrapped)),
-    Fresh = beamtalk_exception_handler:ensure_wrapped(
-        throw, {future_rejected, beamtalk_error:new(type_error, 'Object')}, Await
-    ),
-    ?assertEqual(Await, maps:get(raw_stacktrace, Fresh)).
 
 %% BT-4850: an exception that carries an empty stack (a self-send error wrapped by
 %% `beamtalk_error:raise/1`) takes the catch stack at the next `reraise/4`; one

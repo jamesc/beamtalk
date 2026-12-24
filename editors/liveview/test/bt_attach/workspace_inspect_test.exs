@@ -25,7 +25,6 @@ defmodule BtAttach.WorkspaceInspectTest do
         {"object handle", {:beamtalk_object, :Counter, :counter, pid}, {:ref, :object}},
         {"supervisor handle", {:beamtalk_supervisor, :AppSup, :app_sup, pid},
          {:ref, :supervisor}},
-        {"future handle", {:beamtalk_future, pid}, {:ref, :future}},
         {"bare pid", pid, {:ref, :pid}},
         {"integer", 42, {:scalar, :integer}},
         {"float", 3.14, {:scalar, :float}},
@@ -50,13 +49,12 @@ defmodule BtAttach.WorkspaceInspectTest do
 
     test "the four derived functions all agree with term_class/1" do
       # inspectable?/1 derives from term_class/1: every {:ref, _} is inspectable,
-      # nothing else is — futures and bare pids included (no longer "value").
+      # nothing else is — bare pids included (no longer "value").
       pid = self()
 
       refs = [
         {:beamtalk_object, :Counter, :counter, pid},
         {:beamtalk_supervisor, :AppSup, :app_sup, pid},
-        {:beamtalk_future, pid},
         pid
       ]
 
@@ -147,19 +145,8 @@ defmodule BtAttach.WorkspaceInspectTest do
       assert {:error, {:unreachable, _reason}} = Workspace.inspect_value(sup)
     end
 
-    test "a future degrades to a graceful minimal result, never :not_inspectable (BT-2635)" do
-      # A tagged future {:beamtalk_future, pid} is a live ref, so it must NOT be
-      # rejected as :not_inspectable. Deep future content (await/resolve) is a
-      # follow-up, so it degrades to a graceful minimal process-info snapshot —
-      # and without a live workspace node the RPC degrades to an empty field set
-      # ({:ok, %{}}), never a crash and never :not_inspectable.
-      future = {:beamtalk_future, self()}
-      assert {:ok, fields} = Workspace.inspect_value(future)
-      assert is_map(fields)
-    end
-
     test "a bare pid degrades to a graceful minimal result, never :not_inspectable (BT-2635)" do
-      # A bare pid is a live ref too. Like futures, its deep content is a
+      # A bare pid is a live ref too. Its deep content is a
       # follow-up, so it degrades to a minimal snapshot ({:ok, %{}} without a
       # live workspace) rather than :not_inspectable or a crash.
       assert {:ok, fields} = Workspace.inspect_value(self())

@@ -16,7 +16,7 @@ place. Each test checks after healing that the actor really did survive, so
 "node unreachable" is never confused with "dead":
 
 1. `kill` raises `node_down` (it answered `ok` before, as if the actor died).
-2. `stop`, sync and async, raises/rejects with `node_down` (it was
+2. `stop` raises `node_down` (it was
    `actor_dead` before).
 3. `isAlive` on a remote pid asks its node: `true` for a live actor, `false`
    for a dead one (it answered `true` for any remote pid before), and
@@ -56,9 +56,6 @@ partition_test_() ->
                 {"remote stop across a partition raises node_down; the actor survives", fun() ->
                     sync_stop_across_partition(Peer, PeerNode)
                 end},
-                {"remote async stop across a partition rejects with node_down", fun() ->
-                    async_stop_across_partition(Peer, PeerNode)
-                end},
                 {"remote isAlive asks the node: true for a live actor, false for a dead one",
                     fun() -> is_alive_asks_remote_node(PeerNode) end},
                 {"remote isAlive of a pid from an earlier node incarnation is false", fun() ->
@@ -66,9 +63,6 @@ partition_test_() ->
                 end},
                 {"remote isAlive across a partition raises node_down", fun() ->
                     is_alive_across_partition(Peer, PeerNode)
-                end},
-                {"remote async isAlive across a partition rejects with node_down", fun() ->
-                    async_is_alive_across_partition(Peer, PeerNode)
                 end},
                 {"remote supervisor isAlive asks the node", fun() ->
                     supervisor_is_alive_asks_remote_node(Peer, PeerNode)
@@ -157,27 +151,6 @@ sync_stop_across_partition(Peer, PeerNode) ->
         rpc:call(PeerNode, erlang, exit, [Pid, kill])
     end.
 
-async_stop_across_partition(Peer, PeerNode) ->
-    Pid = start_remote_counter(PeerNode),
-    try
-        across_partition(Peer, PeerNode, fun() ->
-            Future = beamtalk_future:new(),
-            ok = beamtalk_actor:async_send(Pid, stop, [], Future),
-            try beamtalk_future:await(Future, 10000) of
-                Result -> erlang:error({expected_rejection, Result})
-            catch
-                throw:{future_rejected, #beamtalk_error{} = E} ->
-                    ?assertEqual({node_down, stop}, {
-                        E#beamtalk_error.kind, E#beamtalk_error.selector
-                    }),
-                    ?assertMatch(#{node := PeerNode}, E#beamtalk_error.details)
-            end
-        end),
-        ?assert(remote_alive(PeerNode, Pid))
-    after
-        rpc:call(PeerNode, erlang, exit, [Pid, kill])
-    end.
-
 %%====================================================================
 %% 3. isAlive
 %%====================================================================
@@ -225,26 +198,6 @@ is_alive_across_partition(Peer, PeerNode) ->
             )
         end),
         ?assertEqual(true, beamtalk_actor:sync_send(Pid, isAlive, []))
-    after
-        rpc:call(PeerNode, erlang, exit, [Pid, kill])
-    end.
-
-async_is_alive_across_partition(Peer, PeerNode) ->
-    Pid = start_remote_counter(PeerNode),
-    try
-        across_partition(Peer, PeerNode, fun() ->
-            Future = beamtalk_future:new(),
-            ok = beamtalk_actor:async_send(Pid, isAlive, [], Future),
-            ?assertThrow(
-                {future_rejected, #beamtalk_error{
-                    kind = node_down, selector = isAlive, details = #{node := PeerNode}
-                }},
-                beamtalk_future:await(Future, 10000)
-            )
-        end),
-        Healed = beamtalk_future:new(),
-        ok = beamtalk_actor:async_send(Pid, isAlive, [], Healed),
-        ?assertEqual(true, beamtalk_future:await(Healed, 10000))
     after
         rpc:call(PeerNode, erlang, exit, [Pid, kill])
     end.

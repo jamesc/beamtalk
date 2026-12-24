@@ -13,8 +13,8 @@ The class lists tell the classes that come with Beamtalk from those of the proje
 -include_lib("eunit/include/eunit.hrl").
 
 -define(MINE, <<"Bt6975Mine">>).
-%% A bootstrap stub that stays, one that is replaced, a protocol, a plain class.
--define(BUILTIN, [<<"Future">>, <<"Class">>, <<"Printable">>, <<"Integer">>]).
+%% A class the bootstrap stubs first, a protocol, a plain class.
+-define(BUILTIN, [<<"Class">>, <<"Printable">>, <<"Integer">>]).
 
 origin_test_() ->
     {setup, fun setup/0, fun teardown/1, fun(Before) ->
@@ -36,7 +36,6 @@ setup() ->
     %% The suites of the protocols empty the protocol registry of the node.
     ok = beamtalk_test_boot:reload_stdlib_modules(),
     ok = beamtalk_test_boot:boot_real_stdlib('Printable'),
-    ok = beamtalk_test_wait:class('Future'),
     ok = beamtalk_test_wait:class('Integer'),
     Before = project_names(browse_classes()),
     {ok, _, _, _, _} = beamtalk_repl_eval:do_eval(

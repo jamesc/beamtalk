@@ -630,9 +630,6 @@ fn validate_map_field_names(
 /// only generated stdlib classes (from `lib/*.bt`) that have the `bt@stdlib@`
 /// module prefix and are actually protected at runtime.
 ///
-/// `Future` and `FileHandle` are also stdlib classes with
-/// `bt@stdlib@` prefixed modules, so they trigger shadowing warnings too.
-///
 /// This must NOT be called during stdlib compilation (`stdlib_mode = true`).
 /// Call it alongside `validate_primitives`, guarded by `!options.stdlib_mode`.
 pub fn check_stdlib_name_shadowing(module: &Module, diagnostics: &mut Vec<Diagnostic>) {
@@ -1517,18 +1514,14 @@ mod tests {
     use crate::source_analysis::Severity;
     use crate::test_helpers::test_support::parse_ok;
 
-    /// Future is a runtime-only built-in class, with no `.bt` source stub.
-    /// User-defined `Future` classes should trigger a stdlib shadowing warning.
+    /// `Future` is no built-in class (BT-6994), so a package may define its own.
     #[test]
-    fn future_class_triggers_shadowing_warning() {
+    fn future_class_name_is_free() {
         let module = parse_ok("Object subclass: Future\n  value => 1");
         assert_eq!(module.classes.len(), 1);
         let mut diagnostics = Vec::new();
         check_stdlib_name_shadowing(&module, &mut diagnostics);
-        assert!(
-            !diagnostics.is_empty() && diagnostics[0].severity == Severity::Warning,
-            "Expected warning for Future shadowing, got: {diagnostics:?}"
-        );
+        assert!(diagnostics.is_empty(), "got: {diagnostics:?}");
     }
 
     /// A class named `Integer` (generated stdlib) SHOULD trigger the warning.

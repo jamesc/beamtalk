@@ -587,8 +587,10 @@ fn render_report(
 }
 
 /// The methods the previous release's code runs in place and that the new one
-/// has with other source. A node that runs the previous release refuses exactly
-/// those (`beamtalk_inlined_method:check_load/2`), so its list decides.
+/// has with other source. A node that runs the previous release refuses those
+/// (`beamtalk_inlined_method:check_load/2`), so its list decides. A method that the
+/// new release no longer lists is reported too, although the node loads it if its
+/// source is the same.
 fn changed_inlined_methods(prev: &ShapesDoc, new: &ShapesDoc) -> Vec<Finding> {
     if new.inlined_methods.is_empty() {
         return Vec::new();

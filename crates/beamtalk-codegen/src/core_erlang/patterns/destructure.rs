@@ -272,7 +272,7 @@ impl CoreErlangGenerator {
                 // tuple fails the clause and raises `#pattern_mismatch` too,
                 // like a `match:` arm, never a raw `badarg` (BT-5831). A
                 // reserved tagged tuple of this size (an actor reference,
-                // `String`, future or supervisor handle) is rejected too,
+                // `String` or supervisor handle) is rejected too,
                 // as a `match:` tuple arm rejects it (BT-5853).
                 let tuple_var = self.fresh_temp_var("Tuple");
                 let accept = form::clause(
