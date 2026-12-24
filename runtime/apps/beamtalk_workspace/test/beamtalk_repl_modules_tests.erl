@@ -3,7 +3,6 @@
 %%% **DDD Context:** REPL Session Context
 
 -module(beamtalk_repl_modules_tests).
--beamtalk_path_sensitive(true).
 
 -moduledoc """
 EUnit tests for beamtalk_repl_modules (ADR 0157: module state is derived from
