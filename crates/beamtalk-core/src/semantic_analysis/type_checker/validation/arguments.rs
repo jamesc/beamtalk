@@ -686,9 +686,7 @@ impl TypeChecker {
             );
             (judged, judged)
         };
-        if !set_operator_verdict
-            && self.intersection_has_union_operand(expected_declared, &mut Vec::new())
-        {
+        if !set_operator_verdict && self.intersection_has_union_operand(expected_declared) {
             self.check_distributed_protocols(site, arg_ty, expected_declared, hierarchy);
         }
         handled
@@ -714,15 +712,7 @@ impl TypeChecker {
             .arg_exprs
             .and_then(|exprs| exprs.get(site.index))
             .map_or(site.span, Expression::span);
-        let mut protocols = Vec::new();
-        self.protocol_operands(
-            expected_declared,
-            hierarchy,
-            &registry,
-            &mut Vec::new(),
-            &mut protocols,
-        );
-        for protocol in protocols {
+        for protocol in self.protocol_operands(expected_declared, hierarchy, &registry) {
             self.check_protocol_argument_conformance(arg_ty, &protocol, span, hierarchy, &registry);
         }
     }
@@ -756,9 +746,7 @@ impl TypeChecker {
         // `(A | B) & P`) distributes, so the conformance pass cannot split
         // its protocols out and leaves it alone; judge them here. Any other
         // `&` keeps its protocol operands for that pass (BT-5360).
-        let distributed_intersection = if self
-            .intersection_has_union_operand(expected_declared, &mut Vec::new())
-        {
+        let distributed_intersection = if self.intersection_has_union_operand(expected_declared) {
             let cx = self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref());
             match &expected_resolved {
                 InferredType::Union { members, .. } => Self::union_accepts(arg_ty, members, &cx),
@@ -804,17 +792,22 @@ impl TypeChecker {
     /// member that is (an alias to) such a type expanded the same way.
     /// Records the aliases it expands; `None` when no set operator is
     /// spelled.
-    fn spelled_operator(&mut self, declared: &DeclaredType) -> Option<DeclaredType> {
-        self.spelled_operator_on_path(declared, &mut Vec::new())
-    }
-
-    /// [`Self::spelled_operator`], with `path` holding the aliases being
-    /// expanded: an alias cycle (`type T = T | Nil`) is a reported compile
-    /// error, and stopping at a repeat keeps this walk linear on one.
-    fn spelled_operator_on_path(
+    pub(in super::super) fn spelled_operator(
         &mut self,
         declared: &DeclaredType,
-        path: &mut Vec<EcoString>,
+    ) -> Option<DeclaredType> {
+        self.spelled_operator_seen(declared, &mut HashMap::new())
+    }
+
+    /// [`Self::spelled_operator`], with `seen` holding the answer for each
+    /// alias reference (as written) met before in this walk, so an alias
+    /// reached along many paths is expanded once. A reference being expanded
+    /// answers `None`: an alias cycle (`type T = T | Nil`) is a reported
+    /// compile error, and stopping at the repeat ends the walk on one.
+    fn spelled_operator_seen(
+        &mut self,
+        declared: &DeclaredType,
+        seen: &mut HashMap<EcoString, Option<DeclaredType>>,
     ) -> Option<DeclaredType> {
         match declared {
             DeclaredType::Difference { .. } | DeclaredType::Intersection { .. } => {
@@ -822,28 +815,34 @@ impl TypeChecker {
             }
             DeclaredType::Union(members) => {
                 let mut any = false;
-                let expanded = members
-                    .iter()
-                    .map(|m| {
-                        self.spelled_operator_on_path(m, path).map_or_else(
-                            || m.clone(),
-                            |op| {
-                                any = true;
-                                op
-                            },
-                        )
-                    })
-                    .collect();
+                let mut expanded: Vec<DeclaredType> = Vec::with_capacity(members.len());
+                for member in members {
+                    let operator = self.spelled_operator_seen(member, seen);
+                    any |= operator.is_some();
+                    // A union an alias expands to is flattened, each member
+                    // kept once: nested, its size would double per alias.
+                    let parts = match operator {
+                        Some(DeclaredType::Union(inner)) => inner,
+                        Some(other) => vec![other],
+                        None => vec![member.clone()],
+                    };
+                    for part in parts {
+                        if !expanded.contains(&part) {
+                            expanded.push(part);
+                        }
+                    }
+                }
                 any.then_some(DeclaredType::Union(expanded))
             }
             _ => {
-                let (name, expansion) = self.alias_expansion(declared)?;
-                if path.contains(&name) {
-                    return None;
+                let key = eco_format!("{declared}");
+                if let Some(operator) = seen.get(&key) {
+                    return operator.clone();
                 }
-                path.push(name);
-                let operator = self.spelled_operator_on_path(&expansion, path);
-                path.pop();
+                let (_, expansion) = self.alias_expansion(declared)?;
+                seen.insert(key.clone(), None);
+                let operator = self.spelled_operator_seen(&expansion, seen);
+                seen.insert(key, operator.clone());
                 operator
             }
         }

@@ -89,7 +89,9 @@ export function backendCompletion(requestCompletions) {
 
 // For an editor where Enter runs the text: take the chosen candidate, and answer
 // whether there was one to take. One that is already typed in full would change
-// nothing, so it is not taken and the same Enter runs.
+// nothing, so it is not taken and the same Enter runs. So does an Enter pressed
+// before the list has settled (it is new, or behind what was typed since): whoever
+// types on without looking means the text as it stands.
 export function takeCompletion(view) {
   const { state } = view
   const label = selectedCompletion(state)?.label

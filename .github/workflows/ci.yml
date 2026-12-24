@@ -11,7 +11,7 @@ name: CI
 # feed the corpus (BT-4554). build-corpus's docs_corpus_sources_trigger_full_ci
 # test enforces both. The other published pages with Beamtalk blocks (README.md,
 # docs/beamtalk-tooling.md, -agent-native-development.md, -native-erlang.md,
-# -syntax-rationale.md, -packages.md, docs/known-limitations.md) are put back
+# -syntax-rationale.md, -packages.md, -upgrading.md, docs/known-limitations.md) are put back
 # because `just test-learn` runs their blocks too (BT-6175). docs/repl-protocol.md (its generated op-table block is
 # checked by beamtalk-repl-protocol's op_table_doc test) and
 # docs/development/surface-parity.md (read by `just check-surface-drift`) are
@@ -42,6 +42,7 @@ on:
       - 'docs/beamtalk-syntax-rationale.md'
       - 'docs/known-limitations.md'
       - 'docs/beamtalk-packages.md'
+      - 'docs/beamtalk-upgrading.md'
       - 'README.md'
       - 'docs/repl-protocol.md'
       - 'docs/development/surface-parity.md'
