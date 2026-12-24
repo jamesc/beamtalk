@@ -1856,6 +1856,15 @@ point := Object classBuilder name: #P; superclass: Object; fields: #{ #x => 0, #
 point new: #{ #x => 3, #y => 4 }     // => P  // fields seeded from the map
 ```
 
+**Redefining a class.** `register` with the name of an existing class replaces it, also for
+code that is compiled already: its subclasses, and callers that name the class or have a parameter
+of its type, run the new methods from then on. `superclass:` can name another superclass than the
+class had; its subclasses then inherit from there. A superclass that is missing, or that is the class
+itself or below it, is refused and nothing changes. Loading the class from source takes it back.
+
+**Actors.** A `ClassBuilder` class below `Actor` or `Supervisor` can't be started, since it has no
+code to run a process: `spawn` raises an error. Define a class in source below it and spawn that one.
+
 **Metadata parity.** Optional setters bring a builder-defined class to `:help`
 parity with a file-defined one — `methodSignatures:` / `classMethodSignatures:`,
 `methodDocs:` / `classMethodDocs:`, `methodReturnTypes:` / `classMethodReturnTypes:`,
