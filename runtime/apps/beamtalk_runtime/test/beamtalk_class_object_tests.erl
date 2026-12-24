@@ -120,8 +120,6 @@ held_test_() ->
         {Title, fun() -> with_names(Test) end}
      || {Title, Test} <- [
             {"a reload keeps it equal and answers the new method", fun held_across_reload/2},
-            {"a crash and restart keep it equal, and a send recovers the class",
-                fun held_across_crash/2},
             {"after a rename every send raises class_not_found and names the new class",
                 fun held_across_rename/2},
             {"it follows no chain of renames", fun held_across_two_renames/2},
@@ -140,26 +138,6 @@ held_across_reload(Old, _New) ->
     assert_answers(1, Old, Old),
     {ok, _} = beamtalk_object_class:update_class(Old, info(2)),
     assert_answers(2, Old, Old).
-
-held_across_crash(Old, _New) ->
-    Mod = beamtalk_test_unique:atom("bt6712_restartable"),
-    ok = beamtalk_test_module:load(Mod, restartable_source(Mod)),
-    {ok, Pid} = beamtalk_class_registrar:register(Old, #{
-        module => Mod, superclass => 'Object', class_methods => #{}
-    }),
-    try
-        beamtalk_test_proc:kill_and_wait(Pid),
-        [
-            ?assertEqual(restartable, beamtalk_message_dispatch:send(Held, who, []))
-         || Held <- [beamtalk_class_object:new(Old), beamtalk_class_object:new_meta(Old)]
-        ],
-        ?assertEqual(
-            beamtalk_class_object:new(Old), beamtalk_class_registry:resolve_class_object(Old)
-        )
-    after
-        ok = remove(Old),
-        ok = beamtalk_test_module:unload(Mod)
-    end.
 
 held_across_rename(Old, New) ->
     ok = define(Old, 1),
@@ -326,17 +304,7 @@ rename(Old, New) ->
     ok.
 
 remove(Name) ->
-    beamtalk_test_class:stop_graceful(Name).
-
-restartable_source(Mod) ->
-    "-module(" ++ atom_to_list(Mod) ++
-        ").\n"
-        "-export(['__beamtalk_meta'/0, class_who/1]).\n"
-        "'__beamtalk_meta'() ->\n"
-        "    #{module_abi => " ++ integer_to_list(beamtalk_module_abi:abi()) ++
-        ",\n"
-        "      class_method_info => #{who => #{arity => 0, return_type => none}}}.\n"
-        "class_who(_ClassSelf) -> restartable.\n".
+    beamtalk_test_class:stop(Name).
 
 %%====================================================================
 %% Wire: current terms

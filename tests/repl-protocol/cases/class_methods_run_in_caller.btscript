@@ -1,9 +1,8 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// E2E for ADR 0142 (epic BT-4297, BT-4303): the class process only owns class
-// state. A class method of a class whose superclass chain declares no class
-// variables runs in the caller, so `self()` is the caller's and a block passed
+// E2E for ADR 0142 (epic BT-4297, BT-4303): a class method runs in
+// the caller, so `self()` is the caller's and a block passed
 // into it may send back to the same class. A literal send, a class held in a variable and `perform:` all agree. BUnit
 // coverage: stdlib/test/class_method_in_caller_test.bt.
 //
@@ -27,7 +26,7 @@ CmicProbe callerPid == Erlang erlang self
 
 // ===========================================================================
 // A BLOCK PASSED INTO A STATELESS CLASS METHOD MAY SEND BACK TO THE CLASS
-// (before ADR 0142: dispatch_error, from the class process calling itself)
+// (before ADR 0142: dispatch_error)
 // ===========================================================================
 
 CmicProbe each: #(1, 2) do: [:x | CmicProbe double: x]

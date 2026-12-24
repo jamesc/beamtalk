@@ -137,7 +137,7 @@ check_test_() ->
                     {ran_in, RanIn} -> ?assertEqual(Owner, RanIn)
                 end
             after
-                beamtalk_test_class:stop_graceful(Class)
+                beamtalk_test_class:stop(Class)
             end
         end}
     ]}.

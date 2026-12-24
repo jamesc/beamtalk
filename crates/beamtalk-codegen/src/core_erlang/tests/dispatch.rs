@@ -1612,7 +1612,7 @@ fn test_bt4075_self_error_in_class_method_guards_class_side_send() {
         &["'beamtalk_class_dispatch':'class_object_understands'("],
     );
     assert_has(
-        "class-method `self error:` must self-send, not go through the class process",
+        "class-method `self error:` must self-send, not be a class send",
         body,
         &["'beamtalk_class_dispatch':'class_self_send'("],
     );
@@ -3871,8 +3871,7 @@ fn test_class_method_explicit_class_reference_binds_the_named_class() {
 
 /// BT-4317: a class literal always denotes that class. `Base who` inside a
 /// class method of `Base` cases on the running receiver's tag: the own-class
-/// direct path when it is `Base` (no `gen_server:call` into the running
-/// class process), the ordinary literal class send to `Base` otherwise (an
+/// direct path when it is `Base` (no class send), the ordinary literal class send to `Base` otherwise (an
 /// inherited method running for a subclass), so `who` runs with
 /// `self == Base` either way. The argument is bound once ahead of the `case`
 /// and both arms read the same variable.
@@ -3903,7 +3902,7 @@ fn test_explicit_own_class_send_cases_on_the_receiver_tag() {
         ],
     );
     assert_lacks(
-        "the Base arm never sends to its own class process.",
+        "the Base arm never makes a class send.",
         own_arm,
         &["'class_send'"],
     );
@@ -4813,7 +4812,7 @@ fn test_explicit_ffi_class_new_bakes_direct_new() {
     super::assert_compiles_through_erlc("test", &code);
 
     // The verdict is sound only because `new/0` is the `class_new` delegate
-    // the class process's `{new, []}` handler would call: pin that shape for
+    // a dynamic `new` would call: pin that shape for
     // both accepted bodies, so a change to `generate_delegating_new` cannot
     // leave the verdict stale silently.
     let native = codegen_source(
@@ -4837,7 +4836,7 @@ fn test_explicit_ffi_class_new_bakes_direct_new() {
         );
     }
 
-    // A body that sends to `self` keeps the class process.
+    // A body that sends to `self` is not called directly.
     let basic = codegen_source("Object subclass: Tag\n\n  class new => self basicNew\n");
     assert_lacks(
         "`self basicNew` must not bake a direct `new` verdict.",
@@ -4902,7 +4901,7 @@ fn test_unproven_constructors_stay_process_bound() {
             "Object subclass: Tag\n\n  class new: x => (Erlang my_native) open: x\n\n  class startLink => (Erlang my_native) start_link\n\n  class startLink: x => (Erlang my_native) start_link: x\n",
         ),
         ["new:", "startLink", "startLink:"],
-        "a call nobody has looked at keeps the class process"
+        "a call nobody has looked at goes to the constructor owner"
     );
 }
 

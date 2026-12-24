@@ -129,13 +129,9 @@ test_fallthrough_absent_class() ->
 
     %% `subclasses` is a Behaviour method, answered only through the Class chain
     %% (unlike `yourself`, which the class-object protocol also answers itself).
-    ClassPid = beamtalk_class_registry:whereis_class('Class'),
-    ?assert(is_pid(ClassPid)),
-    ClassModule = beamtalk_object_class:module_name(ClassPid),
-    %% A normal stop takes 'Class' out of the class table; the `after` block registers it again.
+    ClassModule = beamtalk_object_class:module_name('Class'),
     try
-        ok = beamtalk_class_monitor:unwatch('Class'),
-        ok = gen_server:stop(ClassPid),
+        ok = beamtalk_test_class:stop('Class'),
         ?assertNot(beamtalk_class_registry:class_exists('Class')),
 
         %% Should raise does_not_understand, not crash
@@ -147,7 +143,7 @@ test_fallthrough_absent_class() ->
     after
         %% Re-register the real 'Class' (same module it had) so later tests
         %% and modules in the same VM are not affected. Skip the re-register
-        %% if the kill never took effect and 'Class' is still live.
+        %% if 'Class' is still there.
         case beamtalk_class_registry:class_exists('Class') of
             false -> ok = ClassModule:register_class();
             true -> ok

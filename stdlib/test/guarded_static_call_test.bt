@@ -16,8 +16,7 @@
 //
 // Fixtures: fixtures/gsc_patched.bt, fixtures/gsc_class_self.bt,
 // fixtures/gsc_ping.bt, fixtures/gsc_pong.bt, fixtures/gsc_warm_patched.bt,
-// fixtures/gsc_warm_parent.bt, fixtures/gsc_warm_child.bt,
-// fixtures/gsc_restart.bt.
+// fixtures/gsc_warm_parent.bt, fixtures/gsc_warm_child.bt.
 
 TestCase subclass: GuardedStaticCallTest
 
@@ -69,27 +68,3 @@ TestCase subclass: GuardedStaticCallTest
     // Removing it brings the compiled method back, through the static send too.
     self assert: GscWarmPatched answer equals: #compiled
     self assert: (self lookUp: #GscWarmPatched) answer equals: #compiled
-
-  // (e) After the class process is killed and the class monitor restarts it, the
-  // callee's `ClassSelf` is the same class object as before: a class object is its
-  // name (ADR 0167 §2). One held from before the kill equals it, and still answers.
-  testRestartedClassProcessKeepsTheClassSelf =>
-    oldPid := Erlang beamtalk_class_registry whereis_class: #GscRestart
-    held := self lookUp: #GscRestart
-    self assert: GscRestart me equals: held
-    Erlang erlang exit: oldPid with: #kill
-    newPid := self pidOf: #GscRestart other: oldPid tries: 500
-    self deny: newPid =:= oldPid
-    self assert: GscRestart me equals: held
-    self assert: held me equals: held
-    self assert: (self lookUp: #GscRestart) hash equals: held hash
-    self assert: held name equals: #GscRestart
-
-  // The registered pid of class `name` once it is a live pid other than
-  // `oldPid`, polling every 10 ms up to `tries` times.
-  pidOf: name :: Symbol other: oldPid tries: tries :: Integer =>
-    pid := Erlang beamtalk_class_registry whereis_class: name
-    ((Erlang erlang is_pid: pid) and: [pid =/= oldPid]) ifTrue: [^pid]
-    tries =:= 0 ifTrue: [^pid]
-    Erlang timer sleep: 10
-    self pidOf: name other: oldPid tries: tries - 1

@@ -32,14 +32,14 @@ stdlib_setup() ->
     %% their on_load `register_protocol/1` crashes on a missing ETS table.
     beamtalk_protocol_registry:init(),
     %% Cold-boot semantics: `boot_real_stdlib/1` reloads the stdlib modules when
-    %% an earlier suite left them loaded without their class processes or xref
+    %% an earlier suite left them loaded without their classes or xref
     %% rows, so the registration and xref-index assertions below see a real boot.
     %% A surviving class is not re-created by the reload, so its baked xref rows
     %% are not re-indexed after an earlier suite restarted the xref server.
     %% Stop the classes whose index rows `method_bearing_classes_indexed_test`
     %% asserts, so the reload registers them (and their rows) again.
     lists:foreach(
-        fun beamtalk_test_class:stop_graceful/1,
+        fun beamtalk_test_class:stop/1,
         ['Printable', 'TranscriptStream', 'Subprocess']
     ),
     ok = beamtalk_test_boot:reload_stdlib_modules(),
@@ -146,7 +146,7 @@ transcript_stream_class_registered_test() ->
     ?assert(beamtalk_class_registry:class_exists('TranscriptStream')).
 
 %% The backing-module reverse index (write side: beamtalk_class_metadata:publish/3,
-%% called from beamtalk_object_class:init/1) is populated from each class's
+%% called by beamtalk_class_registrar) is populated from each class's
 %% *real, compiled* `__beamtalk_meta/0` here —
 %% unlike the beamtalk_class_registry_tests.erl coverage, which passes a
 %% hand-built `meta` map directly in ClassInfo. `Subprocess` / `TranscriptStream`

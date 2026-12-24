@@ -136,7 +136,7 @@ setup() ->
 teardown(_) ->
     lists:foreach(
         fun(ClassName) ->
-            beamtalk_test_class:stop_graceful(ClassName)
+            beamtalk_test_class:stop(ClassName)
         end,
         ['Bt3278Widget', 'Bt3278WidgetRenamed', 'Bt3278WidgetSub', 'Bt3278WidgetUser']
     ),
@@ -154,25 +154,6 @@ widget_class_object() ->
 
 rename_to_success_test_() ->
     {setup, fun setup/0, fun teardown/1, fun rename_to_success/1}.
-
-%% BT-6714: a class whose process is down still has its row, so a rename takes that row away.
-rename_of_a_class_whose_process_is_down_test_() ->
-    {setup, fun setup/0, fun teardown/1, fun(#{widget_path := Path}) ->
-        Class = widget_class_object(),
-        ok = beamtalk_test_class:take_down(
-            'Bt3278Widget', beamtalk_class_registry:whereis_class('Bt3278Widget')
-        ),
-        Result = beamtalk_class_refactor:classRenameTo(Class, 'Bt3278WidgetRenamed'),
-        [
-            ?_assertMatch({?BT_CLASS_OBJECT_TAG, 'Bt3278WidgetRenamed'}, Result),
-            ?_assert(beamtalk_class_registry:class_exists('Bt3278WidgetRenamed')),
-            ?_assertNot(beamtalk_class_registry:class_exists('Bt3278Widget')),
-            ?_assertEqual(
-                list_to_binary(Path),
-                beamtalk_repl_loader_changelog_entries:class_source_file(<<"Bt3278WidgetRenamed">>)
-            )
-        ]
-    end}.
 
 rename_to_success(_Fixture) ->
     Result = beamtalk_class_refactor:classRenameTo(
@@ -408,7 +389,7 @@ setup_dynamic_with_reference() ->
         mode => run
     }),
     beamtalk_compiler_server:clear_classes(),
-    {ClassObj, _Pid} = register_dynamic_class('Bt3278DynSource'),
+    ClassObj = register_dynamic_class('Bt3278DynSource'),
     State0 = beamtalk_repl_state:new(),
     {ok, _UserClasses, _State1} = beamtalk_repl_loader:handle_load(
         UserPath, State0, beamtalk_repl_compiler:build_class_indexes()
@@ -418,7 +399,7 @@ setup_dynamic_with_reference() ->
 teardown_dynamic_with_reference(_Fixture) ->
     lists:foreach(
         fun(ClassName) ->
-            beamtalk_test_class:stop_graceful(ClassName)
+            beamtalk_test_class:stop(ClassName)
         end,
         ['Bt3278DynSource', 'Bt3278DynRenamed', 'Bt3278DynUser']
     ),
@@ -1079,7 +1060,7 @@ receive_tagged(Tag) ->
     end.
 
 stop_class(ClassName) ->
-    beamtalk_test_class:stop_graceful(ClassName).
+    beamtalk_test_class:stop(ClassName).
 
 %%====================================================================
 %% ADR 0114 Phase 4: `revert_rename_sites/2`

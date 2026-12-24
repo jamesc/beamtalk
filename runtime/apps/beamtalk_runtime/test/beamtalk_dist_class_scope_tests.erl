@@ -76,11 +76,8 @@ class_scope_test_() ->
 class_enumeration_excludes_peer_classes(PeerNode) ->
     ClassName = 'BT5192PeerOnlyClass',
     ClassInfo = #{superclass => none, methods => #{}, class_methods => #{}},
-    %% `start/2` puts the class under the peer's `beamtalk_class_sup`, so it
-    %% outlives the rpc process.
-    {ok, RemotePid} = rpc:call(PeerNode, beamtalk_object_class, start, [ClassName, ClassInfo]),
+    {ok, ClassName} = rpc:call(PeerNode, beamtalk_object_class, start, [ClassName, ClassInfo]),
     try
-        ?assertEqual(PeerNode, node(RemotePid)),
         %% Readiness: everything the peer joined before its probe has synced.
         await_peer_sync(PeerNode),
         ?assertNot(lists:member(ClassName, beamtalk_class_registry:all_class_names())),
@@ -88,13 +85,11 @@ class_enumeration_excludes_peer_classes(PeerNode) ->
         %% `user_classes/0` filters `all_class_names/0` (a peer class with no source
         %% file would be dropped by it either way, so it is covered through
         %% `all_class_names/0` above, not asserted separately).
-        %% SystemNavigation's per-class liveness probe never calls into a
-        %% peer's class process: before BT-5192 it answered the peer class's
-        %% name by `gen_server:call`.
+        %% SystemNavigation's per-class liveness probe asks this node.
         RemoteClassObj = {?BT_CLASS_OBJECT_TAG, 'BT5192PeerOnlyClass'},
         ?assertEqual(nil, beamtalk_behaviour_intrinsics:classLiveName(RemoteClassObj))
     after
-        rpc:call(PeerNode, gen_server, stop, [RemotePid])
+        rpc:call(PeerNode, beamtalk_class_registrar, remove, [ClassName])
     end.
 
 %%====================================================================
@@ -172,7 +167,7 @@ class_groups_not_replicated(PeerNode) ->
             await_sync_on(PeerNode),
             ?assertNot(rpc:call(PeerNode, beamtalk_class_registry, class_exists, [LocalName]))
         after
-            beamtalk_test_class:stop_graceful(LocalName)
+            beamtalk_test_class:stop(LocalName)
         end
     after
         RemoteSup ! stop,

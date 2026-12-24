@@ -6,7 +6,7 @@
 -moduledoc """
 EUnit tests for protocol class object creation (ADR 0068).
 
-Tests that `register_protocol/1` creates a sealed abstract class process
+Tests that `register_protocol/1` creates a sealed abstract class
 (subclass of Protocol) for each protocol, making protocols discoverable
 via `allClasses`, `:h`, and direct message sends like `Printable requiredMethods`.
 """.
@@ -31,37 +31,21 @@ setup() ->
         _ -> ets:delete_all_objects(beamtalk_protocol_registry)
     end,
     %% Ensure Protocol class exists (needed as superclass).
-    %% Track whether we created it so cleanup doesn't stop a pre-existing process.
-    {ProtocolPid, Created} =
-        case beamtalk_class_registry:whereis_class('Protocol') of
-            undefined ->
-                Class = beamtalk_test_class:start('Protocol', #{
-                    superclass => 'Object',
-                    is_sealed => true,
-                    is_abstract => true,
-                    meta => #{is_sealed => true, is_abstract => true}
-                }),
-                {Class, true};
-            Class ->
-                {Class, false}
-        end,
-    {ProtocolPid, Created}.
+    %% Track whether we created it so cleanup doesn't remove one that was there.
+    Created = not beamtalk_class_registry:class_exists('Protocol'),
+    Created andalso
+        beamtalk_test_class:start('Protocol', #{
+            superclass => 'Object',
+            is_sealed => true,
+            is_abstract => true,
+            meta => #{is_sealed => true, is_abstract => true}
+        }),
+    Created.
 
-cleanup({ProtocolPid, Created}) ->
-    %% Clean up test protocol class processes
+cleanup(Created) ->
+    %% Clean up test protocol classes
     lists:foreach(
-        fun(TestName) ->
-            case beamtalk_class_registry:whereis_class(TestName) of
-                undefined ->
-                    ok;
-                Pid ->
-                    try
-                        gen_server:stop(Pid)
-                    catch
-                        _:_ -> ok
-                    end
-            end
-        end,
+        fun beamtalk_test_class:stop/1,
         ['TestProto1', 'TestProto2', 'TestProtoWithDoc']
     ),
     %% Clean protocol registry
@@ -70,25 +54,17 @@ cleanup({ProtocolPid, Created}) ->
         _ -> ets:delete_all_objects(beamtalk_protocol_registry)
     end,
     %% Only stop Protocol if we created it in setup
-    case Created of
-        true ->
-            try
-                gen_server:stop(ProtocolPid)
-            catch
-                _:_ -> ok
-            end;
-        false ->
-            ok
-    end.
+    Created andalso beamtalk_test_class:stop('Protocol'),
+    ok.
 
 %%% ============================================================================
 %%% Test Generators
 %%% ============================================================================
 
 protocol_class_creation_test_() ->
-    {setup, fun setup/0, fun cleanup/1, fun({_ProtocolPid, _Created}) ->
+    {setup, fun setup/0, fun cleanup/1, fun(_) ->
         [
-            {"register_protocol creates a class process", fun register_creates_class/0},
+            {"register_protocol creates a class", fun register_creates_class/0},
             {"protocol class is sealed and abstract", fun protocol_class_is_sealed_abstract/0},
             {"protocol class superclass is Protocol", fun protocol_class_superclass/0},
             {"protocol class appears in live_class_entries", fun protocol_in_live_entries/0},
@@ -206,7 +182,7 @@ idempotent_reregistration() ->
 %%% ============================================================================
 
 protocol_name_from_class_self_test_() ->
-    {setup, fun setup/0, fun cleanup/1, fun({_ProtocolPid, _Created}) ->
+    {setup, fun setup/0, fun cleanup/1, fun(_) ->
         [
             {"a receiver that is not a class object raises error", fun() ->
                 BadObj = #beamtalk_object{class = 'NoSuffix', class_mod = test, pid = self()},

@@ -8,34 +8,12 @@
 -moduledoc """
 The removal marker of a class (BT-6427).
 
-`removeFromSystem` marks the class before it unwatches it. A lazy restart
-(`beamtalk_class_registry:restart_class/1`) does not take the class edit lock,
-so it can be part-way through (past its metadata check, name not yet registered)
-while the removal runs; the removal's scan for a replacement cannot see it, and
-when its `start/2` returns the removed class is live again, with a fresh
-metadata row, so the row cannot say that a removal happened.
-
-Each mark bumps a per-class generation that is never reset. A restart reads
-`generation/1` before its metadata check and calls `changed_since/2` after
-`start/2` returns: a removal that began, or finished, in between is seen, and the
-restart stops what it started. A restart that registers its name before the
-mark is set is found by the removal's own scan instead.
-
-The two reads alone let a removal return while a restart that read the
-generation before the mark is still in `start/2` (BT-6485): the removal's scan
-finds no name, the removal returns, and the restart registers the class a
-moment before `changed_since/2` makes it stop itself, so a lookup just after the
-removal answers a live class. A lazy restart therefore runs its
-`changed_since/2` check and its `start/2` under a per-class restart lock
-(`with_restart_lock/2`), and the removal waits for that lock once its mark is
-set (`await_restarts/1`). A restart that held the lock has registered its name
-(or failed) before the removal goes on, so the removal's scan finds it; one that
-takes the lock later sees the mark and starts nothing. The class monitor's eager
-restart takes no lock: the removal's synchronous `unwatch` already waits for it,
-and the lock holder itself calls the monitor (`watch/2` from `start/2`).
+`removeFromSystem` marks the class before it stops its actors and drops its row. A read that
+overlaps the removal, and one that waits for it to end, tell by the mark and by the class's
+generation, which each mark bumps and nothing resets.
 
 `in_progress/1` is true while a live process holds the mark; a mark whose
-process died is ignored, so a removal that crashed cannot block recovery for
+process died is ignored, so a removal that crashed blocks nobody for
 good. The marks live in a shared ETS table (the callers are arbitrary
 processes); the row is `{ClassName, Generation, Remover | none}`. A removal that drops
 the class's row records its generation under `{row_dropped, ClassName}` (`row_dropped/1`),
@@ -43,10 +21,8 @@ so a read can tell a removal that removed the class from one that raised after i
 (`removed_since/2`, BT-6518).
 
 `await_mark/3` is the one wait for a marked operation on a class (BT-6497), a removal
-(`await/1,2`) or a rename (`beamtalk_class_registry:mark_renaming/2`).
+(`await/1,2`) or a rename (`beamtalk_class_registry:mark_renaming/3`).
 """.
-
--include_lib("kernel/include/logger.hrl").
 
 -export([
     mark/1,
@@ -63,17 +39,11 @@ so a read can tell a removal that removed the class from one that raised after i
     wait_ms/0,
     ensure_table/0
 ]).
--export([with_restart_lock/2, await_restarts/1]).
 
 -define(TABLE, beamtalk_class_removals).
 -define(WAITERS, beamtalk_class_removal_waiters).
 %% The key of a class's row-dropped generation in `?TABLE` (`row_dropped/1`, BT-6518).
 -define(DROPPED(ClassName), {row_dropped, ClassName}).
-%% A removal waits this long for a restart in flight; a restart that
-%% hangs longer is left to stop itself (`changed_since/2` after `start/2`). The
-%% `class_restart_await` entry of `fifo_lock_timeout_ms` overrides it (tests).
--define(AWAIT_RESTARTS_MS, 5000).
-
 %% A marked operation on a class: the key of its waiters (`await_mark/3`, `wake/1`).
 -type mark() :: {removal | rename, atom()}.
 -export_type([mark/0]).
@@ -296,60 +266,6 @@ dropped_generation(ClassName) ->
     catch
         error:badarg -> 0
     end.
-
--doc """
-Run a lazy restart's check and start of `ClassName` (`Fun`) under the class's
-restart lock, so that `await_restarts/1` waits for it. The class monitor's own
-process runs `Fun` without the lock (see the moduledoc). The wait for the lock is
-unbounded, like the start itself, which `beamtalk_class_sup` already serialises;
-`{error, {restart_lock_unavailable, ClassName, lost}}` only if the lock table is
-lost.
-""".
--spec with_restart_lock(atom(), fun(() -> T)) ->
-    T | {error, {restart_lock_unavailable, atom(), term()}}.
-with_restart_lock(ClassName, Fun) ->
-    case whereis(beamtalk_class_monitor) =:= self() of
-        true ->
-            Fun();
-        false ->
-            case beamtalk_fifo_lock:with_lock(restart_lock(ClassName), infinity, Fun) of
-                {ok, Answer} -> Answer;
-                {error, Reason} -> {error, {restart_lock_unavailable, ClassName, Reason}}
-            end
-    end.
-
--doc """
-Wait until no lazy restart of `ClassName` is between its check and the end of its
-`start/2`. Called by a removal after `mark/1`: every restart that checked before
-the mark has then registered its name or failed, and every later one sees the
-mark. Bounded (5 s, or the `class_restart_await` entry of the `beamtalk_runtime`
-application variable `fifo_lock_timeout_ms`, `beamtalk_fifo_lock:configured_timeout/2`);
-on timeout the removal goes on and the late restart stops itself when it sees the
-mark.
-""".
--spec await_restarts(atom()) -> ok.
-await_restarts(ClassName) ->
-    case
-        beamtalk_fifo_lock:with_lock(
-            restart_lock(ClassName),
-            beamtalk_fifo_lock:configured_timeout(class_restart_await, ?AWAIT_RESTARTS_MS),
-            fun() -> ok end
-        )
-    of
-        {ok, ok} ->
-            ok;
-        {error, Reason} ->
-            ?LOG_WARNING(
-                "removeFromSystem: a restart of '~p' still in flight (~p); it stops itself",
-                [ClassName, Reason],
-                #{class => ClassName, domain => [beamtalk, runtime]}
-            ),
-            ok
-    end.
-
--spec restart_lock(atom()) -> {atom(), restart, atom()}.
-restart_lock(ClassName) ->
-    {?MODULE, restart, ClassName}.
 
 -doc """
 Create the marks table. `beamtalk_runtime_app` calls it at start so the app

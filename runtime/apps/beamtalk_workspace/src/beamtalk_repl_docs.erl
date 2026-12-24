@@ -212,7 +212,7 @@ Class-protocol fallthrough (Class→Behaviour→Object) is intentionally exclude
 methods like `allMethods`, `name`, `reload` are class-object methods and should
 only appear under `:h ClassName class selector`, not `:h ClassName selector`.
 """.
--spec resolve_method_obj(beamtalk_object_class_read:class_ref(), atom()) ->
+-spec resolve_method_obj(atom(), atom()) ->
     {ok, map(), atom()} | not_found.
 resolve_method_obj(Class, Selector) ->
     case instance_method_obj(Class, Selector) of
@@ -242,7 +242,7 @@ Try class-side lookup strategies for a class object (Integer foo, not 42 foo):
   1. Class-side methods (explicitly declared class methods, walked up hierarchy)
   2. Class-protocol fallthrough (Class→Behaviour→Object instance methods)
 """.
--spec resolve_class_side_method_obj(beamtalk_object_class_read:class_ref(), atom()) ->
+-spec resolve_class_side_method_obj(atom(), atom()) ->
     {ok, map(), atom()} | not_found.
 resolve_class_side_method_obj(Class, Selector) ->
     case beamtalk_runtime_api:compiled_method(Class, class, Selector) of
@@ -396,7 +396,7 @@ Get method signatures and docs with both sealed and internal flags.
 ADR 0071 Phase 5: Extended version that includes method visibility.
 """.
 -spec get_method_signatures_with_modifiers(
-    beamtalk_object_class_read:class_ref(), [atom()], map(), map()
+    atom(), [atom()], map(), map()
 ) ->
     [{atom(), binary(), binary() | none, boolean(), boolean()}].
 get_method_signatures_with_modifiers(Class, Selectors, SealedMap, InternalMap) ->
@@ -411,7 +411,7 @@ get_method_signatures_with_modifiers(Class, Selectors, SealedMap, InternalMap) -
     ).
 
 -doc "Get method signature and doc text from a class's runtime state.".
--spec get_method_doc_from_class(beamtalk_object_class_read:class_ref(), atom()) ->
+-spec get_method_doc_from_class(atom(), atom()) ->
     {binary(), binary() | none}.
 get_method_doc_from_class(Class, Selector) ->
     case beamtalk_runtime_api:compiled_method(Class, instance, Selector) of
@@ -430,7 +430,7 @@ Delegates to `beamtalk_hierarchy_docs:find_defining_class/2`, the
 implementation shared with `beamtalk_interface`'s programmatic reflection
 path (both apps depend on `beamtalk_runtime`).
 """.
--spec find_defining_class(beamtalk_object_class_read:class_ref(), atom()) -> atom().
+-spec find_defining_class(atom(), atom()) -> atom().
 find_defining_class(Class, Selector) ->
     beamtalk_hierarchy_docs:find_defining_class(Class, Selector).
 
@@ -442,7 +442,7 @@ exactly where the method is defined.
 
 Delegates to `beamtalk_hierarchy_docs:find_defining_class_method/2`.
 """.
--spec find_defining_class_method(beamtalk_object_class_read:class_ref(), atom()) -> atom().
+-spec find_defining_class_method(atom(), atom()) -> atom().
 find_defining_class_method(Class, Selector) ->
     beamtalk_hierarchy_docs:find_defining_class_method(Class, Selector).
 

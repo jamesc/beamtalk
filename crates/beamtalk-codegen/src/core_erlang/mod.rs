@@ -317,7 +317,7 @@ impl CoreErlangGenerator {
             Expression::Literal(lit, _) => Ok(Self::expression_literal_doc(lit)),
             Expression::Identifier(id) => self.generate_identifier(id),
             // BT-4074: a package qualifier (`pkg@Foo`) selects nothing at
-            // runtime — the class process is registered under the bare name —
+            // runtime — the class is registered under the bare name —
             // so a qualified reference yields the same canonical class object
             // as `Foo`.
             Expression::ClassReference { name, .. } => {
@@ -580,7 +580,7 @@ impl CoreErlangGenerator {
             return Self::class_object_tuple_doc(class_name);
         }
         let state_var = self.current_state_var();
-        let error_doc = self.class_not_found_error_doc(class_name);
+        let error_doc = Self::class_not_found_error_doc(class_name);
         docvec![
             "case call 'maps':'find'(",
             leaf::atom(class_name.to_string()),
@@ -688,7 +688,7 @@ impl CoreErlangGenerator {
             return None;
         }
         let class_name = name.name.as_str();
-        let error_doc = self.class_not_found_error_doc(class_name);
+        let error_doc = Self::class_not_found_error_doc(class_name);
         Some(docvec![
             "case ",
             Self::class_exists_doc(class_name),
@@ -730,29 +730,17 @@ impl CoreErlangGenerator {
     /// Generates Core Erlang code that raises a `class_not_found` error for undefined classes.
     ///
     /// Returns the document fragment for the `<'false'>` branch of a
-    /// `case` on [`Self::class_exists_doc`].
-    pub(in crate::core_erlang) fn class_not_found_error_doc(
-        &mut self,
-        class_name: &str,
-    ) -> Document<'static> {
-        let err0_var = self.fresh_var("CnfErr");
-        let err1_var = self.fresh_var("CnfErr");
-        let hint = format!("Define {class_name} with: Object subclass: {class_name}");
-
+    /// `case` on [`Self::class_exists_doc`]. The runtime writes the hint: it knows whether the
+    /// class's module was refused at load.
+    pub(in crate::core_erlang) fn class_not_found_error_doc(class_name: &str) -> Document<'static> {
         docvec![
             "<'false'> when 'true' -> ",
-            errors::BeamtalkErrorChain::new("class_not_found", leaf::atom(class_name.to_string()))
-                .hint(leaf::binary_lit(hint))
-                .build(
-                    vec![
-                        errors::ErrorBinding::plain(err0_var),
-                        errors::ErrorBinding::plain(err1_var.clone()),
-                    ],
-                    Document::Str(" "),
-                ),
-            "call 'beamtalk_error':'raise'(",
-            leaf::var(err1_var),
-            ") ",
+            form::call(
+                "beamtalk_class_dispatch",
+                "raise_undefined_class",
+                [leaf::atom(class_name.to_string())]
+            ),
+            " ",
         ]
     }
 }

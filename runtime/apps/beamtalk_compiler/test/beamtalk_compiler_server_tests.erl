@@ -419,7 +419,7 @@ remove_protocol_when_down() ->
 %% surface a runtime-seeded protocol only as a zero-method class-cache entry
 %% — the actual wire shape `beamtalk_protocol_registry:create_protocol_class/2`
 %% produces (no `superclass`, no `method_info`; see that function and
-%% `beamtalk_object_class:init/1`'s `CompilerMeta` handling) — defeating the
+%% `beamtalk_class_publish`'s `CompilerMeta` handling) — defeating the
 %% nominal-mismatch escape hatch and making every selector on
 %% a protocol-typed receiver look unresolved. Proves both halves: the false
 %% positives reproduce with only `class_hierarchy` seeded, and disappear

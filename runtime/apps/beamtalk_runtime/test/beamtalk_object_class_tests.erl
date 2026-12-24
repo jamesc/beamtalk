@@ -20,14 +20,10 @@ Tests class-side method dispatch, metaclass lookup, and class object behaviour.
 %%====================================================================
 
 setup() ->
-    %% pg + registry ETS tables (heir-owned, so they survive class process
-    %% death during crash recovery tests).
     beamtalk_test_boot:registry(),
-    %% BT-3810: class processes left registered by earlier test modules (e.g.
-    %% the stdlib `Counter` loaded by the dispatch/actor tests, which the
-    %% still-running beamtalk_class_monitor watches) must not leak into this
-    %% module. Stop them exactly as teardown does.
-    beamtalk_test_class_teardown:stop_class_processes(),
+    %% BT-3810: classes left by earlier test modules (e.g. the stdlib `Counter` loaded by
+    %% the dispatch/actor tests) must not leak into this module.
+    beamtalk_test_class_teardown:remove_classes(),
     %% Tests here send `new` and `new:` to classes.
     beamtalk_test_boot:constructor_owners().
 
@@ -38,89 +34,7 @@ teardown(StopOwners) ->
     catch
         _:_ -> ok
     end,
-    %% Terminate each class process and wait for them to die
-    %% gen_server will auto-unregister names when processes terminate
-    beamtalk_test_class_teardown:stop_class_processes(),
-
-    %% Force unregister any stragglers that didn't auto-unregister
-    %% (shouldn't be necessary with gen_server, but defensive cleanup)
-    lists:foreach(
-        fun(Name) ->
-            try
-                unregister(Name)
-            catch
-                _:_ -> ok
-            end
-        end,
-        [
-            beamtalk_class_StartLinkTestClass,
-            beamtalk_class_RegistryTestClass,
-            beamtalk_class_PgMembershipTestClass,
-            beamtalk_class_DuplicateTestClass,
-            beamtalk_class_CollisionTestClass,
-            beamtalk_class_TestClassA,
-            beamtalk_class_TestClassB,
-            beamtalk_class_Counter,
-            beamtalk_class_ProtoObject,
-            beamtalk_class_LoggingCounter,
-            beamtalk_class_CounterNoMethods,
-            beamtalk_class_RootTestClass,
-            beamtalk_class_TestParentClass,
-            beamtalk_class_TestChildClass,
-            beamtalk_class_TestArityParent,
-            beamtalk_class_CastIgnoreTest,
-            beamtalk_class_InfoTestClass,
-            beamtalk_class_TermTestClass,
-            beamtalk_class_HierRoot,
-            beamtalk_class_HierMid,
-            beamtalk_class_HierLeaf,
-            beamtalk_class_HierOrphan,
-            beamtalk_class_HierParent,
-            beamtalk_class_HierChild,
-            beamtalk_class_NewErrorTestClass,
-            beamtalk_class_DoubleWrapTestClass,
-            beamtalk_class_PrimTestInteger,
-            beamtalk_class_StdlibShadowTest,
-            beamtalk_class_MultiShadowInteger,
-            beamtalk_class_MultiShadowHelper,
-            beamtalk_class_SelfCallTestClass,
-            beamtalk_class_BT1185StaleSuper,
-            beamtalk_class_LocalCallTestClass,
-            beamtalk_class_LocalCallKwTestClass,
-            beamtalk_class_LocalCallDnuTestClass,
-            beamtalk_class_LocalCallCvarTestClass,
-            beamtalk_class_CrashRecoveryTest,
-            beamtalk_class_CrashRecoverySendTest,
-            beamtalk_class_SealedDefaultTest,
-            beamtalk_class_SealedTrueTest,
-            beamtalk_class_AbstractDefaultTest,
-            beamtalk_class_AbstractTrueTest,
-            beamtalk_class_InternalDefaultTest,
-            beamtalk_class_InternalVisTest,
-            beamtalk_class_DocDefaultTest,
-            beamtalk_class_DocSetGetTest,
-            beamtalk_class_MethodDocTest,
-            beamtalk_class_ConstructibleDefaultTest,
-            beamtalk_class_ConstructibleExplicitFalse,
-            beamtalk_class_ConstructibleExplicitTrue,
-            beamtalk_class_ConstructibleRenameNew,
-            beamtalk_class_ConstructibleRenameOld,
-            beamtalk_class_HandleInfoTest,
-            beamtalk_class_InstanceMethodsTest,
-            %% Additional coverage
-            beamtalk_class_BT1982LocalCM,
-            beamtalk_class_BT1982LocalIM,
-            beamtalk_class_BT1982PutMethod3,
-            beamtalk_class_BT1982SetClassVar,
-            beamtalk_class_BT1982AbstractNew,
-            beamtalk_class_BT1982HasMethodFb,
-            beamtalk_class_BT1982InhParent,
-            beamtalk_class_BT1982InhChild,
-            beamtalk_class_BT1982CodeChange,
-            beamtalk_class_BT1982HasClassNew,
-            beamtalk_class_BT3810GuardClass
-        ]
-    ),
+    beamtalk_test_class_teardown:remove_classes(),
     %% Clean up unified class metadata table entries
     try
         ets:delete_all_objects(beamtalk_class_metadata)
@@ -136,19 +50,13 @@ teardown(StopOwners) ->
     catch
         _:_ -> ok
     end,
-    %% Clean up pid reverse index entries
-    try
-        ets:delete_all_objects(beamtalk_class_pids)
-    catch
-        _:_ -> ok
-    end,
     StopOwners().
 
 %%====================================================================
 %% Fixture wrapper
 %%====================================================================
 
-%% Every group below starts and ends by stopping all class processes, the stdlib
+%% Every group below starts and ends by removing all classes, the stdlib
 %% ones included. Run them under one fixture that, once they are all done, leaves
 %% the runtime with the real stdlib registered again. A later module that relies
 %% on Object & co. (beamtalk_actor_tests has no setup of its own) then finds it
@@ -158,18 +66,17 @@ all_groups_test_() ->
         {generator, G}
      || G <- [
             fun start_link_group/0,
-            fun class_cast_ignored_group/0,
+            fun class_hierarchy_group/0,
             fun new_with_non_map_raises_type_error_group/0,
             fun new_on_primitive_not_double_wrapped_group/0,
             fun qualified_drain_isolates_packages_group/0,
             fun apply_class_info_corrects_stale_superclass_group/0,
             fun local_call_group/0,
-            fun crash_recovery_restart_group/0,
+            fun class_facts_group/0,
             fun bt1982_new_on_abstract_class_errors_group/0,
             fun bt1982_update_class_unknown_group/0,
-            fun bt1982_code_change_delegates_group/0,
-            fun method_xref_forwarded_on_class_creation_group/0,
-            fun safe_name_lookups_do_not_message_class_process_group/0
+            fun has_class_new_in_chain_group/0,
+            fun method_xref_forwarded_on_class_creation_group/0
         ]
     ]}.
 
@@ -187,9 +94,10 @@ start_link_group() ->
                 instance_methods => #{},
                 instance_variables => []
             },
-            {ok, Pid} = beamtalk_object_class:start_link('StartLinkTestClass', ClassInfo),
-            ?assert(is_pid(Pid)),
-            ?assert(is_process_alive(Pid))
+            ?assertEqual(
+                {ok, 'StartLinkTestClass'},
+                beamtalk_object_class:start('StartLinkTestClass', ClassInfo)
+            )
         end),
         ?_test(begin
             ClassInfo = #{
@@ -198,9 +106,7 @@ start_link_group() ->
                 superclass => none
             },
             _ = beamtalk_test_class:start('RegistryTestClass', ClassInfo),
-            RegPid = beamtalk_class_registry:whereis_class('RegistryTestClass'),
-            ?assert(is_pid(RegPid)),
-            ?assertEqual(RegPid, whereis(beamtalk_class_RegistryTestClass))
+            ?assert(beamtalk_class_registry:class_exists('RegistryTestClass'))
         end),
         ?_test(begin
             ClassInfo = #{
@@ -208,37 +114,10 @@ start_link_group() ->
                 module => test_class,
                 superclass => none
             },
-            {ok, _} = beamtalk_object_class:start_link('PgMembershipTestClass', ClassInfo),
+            {ok, _} = beamtalk_object_class:start('PgMembershipTestClass', ClassInfo),
             ?assert(
                 lists:member('PgMembershipTestClass', beamtalk_class_registry:all_class_names())
             )
-        end),
-        %% BT-3810 regression guard: stopping a class that `beamtalk_class_monitor` is
-        %% watching (every class started via `start/2` while the runtime tree is up)
-        %% must not let the monitor resurrect it. The class's ETS metadata is left in
-        %% place on purpose, so without the unwatch in
-        %% beamtalk_test_class_teardown:stop_class_process/1 the monitor's eager
-        %% restart succeeds and the class reappears under its registered name, which
-        %% is how 'Counter' leaked into methods_test_/0.
-        ?_test(begin
-            OwnMonitor = beamtalk_test_boot:ensure_server(beamtalk_class_monitor),
-            try
-                ClassInfo = #{
-                    name => 'BT3810GuardClass',
-                    module => test_class,
-                    superclass => none
-                },
-                {ok, Pid} = beamtalk_object_class:start('BT3810GuardClass', ClassInfo),
-                ?assert(is_process_alive(Pid)),
-                beamtalk_test_class_teardown:stop_class_processes(),
-                ?assertNot(is_process_alive(Pid)),
-                %% Give an (erroneous) eager restart ample time to land.
-                %% sleep: asserts nothing happens within a window (class 4)
-                timer:sleep(200),
-                ?assertEqual(undefined, whereis(beamtalk_class_BT3810GuardClass))
-            after
-                beamtalk_test_boot:stop_server(OwnMonitor)
-            end
         end),
         %%====================================================================
         %% Introspection Tests
@@ -264,8 +143,8 @@ start_link_group() ->
                 module => counter,
                 superclass => 'Object'
             },
-            {ok, Pid} = beamtalk_object_class:start_link('Counter', ClassInfo),
-            ?assertEqual('Object', beamtalk_object_class:superclass(Pid))
+            Class = beamtalk_test_class:start('Counter', ClassInfo),
+            ?assertEqual('Object', beamtalk_object_class:superclass(Class))
         end),
         ?_test(begin
             ClassInfo = #{
@@ -273,28 +152,8 @@ start_link_group() ->
                 module => proto_object,
                 superclass => none
             },
-            {ok, Pid} =
-                case beamtalk_object_class:start_link('ProtoObject', ClassInfo) of
-                    {ok, P} -> {ok, P};
-                    {error, {already_started, P}} -> {ok, P}
-                end,
-            ?assertEqual(none, beamtalk_object_class:superclass(Pid))
-        end),
-        ?_test(begin
-            ClassInfo = #{
-                name => 'Counter',
-                module => counter
-            },
-            {ok, Pid} = beamtalk_object_class:start_link('Counter', ClassInfo),
-            ?assertEqual('Counter', beamtalk_object_class:class_name(Pid))
-        end),
-        ?_test(begin
-            ClassInfo = #{
-                name => 'Beamtalk',
-                module => 'Beamtalk'
-            },
-            {ok, Pid} = beamtalk_object_class:start_link('Beamtalk', ClassInfo),
-            ?assertEqual('Beamtalk', beamtalk_object_class:class_name(Pid))
+            _ = beamtalk_object_class:start('ProtoObject', ClassInfo),
+            ?assertEqual(none, beamtalk_object_class:superclass('ProtoObject'))
         end),
         ?_test(begin
             ClassInfo = #{
@@ -473,7 +332,7 @@ start_link_group() ->
             _ = beamtalk_test_class:start('DuplicateTestClass', ClassInfo),
 
             %% Try to register the same name again
-            Result = beamtalk_object_class:start_link('DuplicateTestClass', ClassInfo),
+            Result = beamtalk_object_class:start('DuplicateTestClass', ClassInfo),
             ?assertMatch({error, _}, Result)
         end)
     ]}.
@@ -482,52 +341,11 @@ whereis_nonexistent_class_test() ->
     ?assertNot(beamtalk_class_registry:class_exists('NonexistentClass')).
 
 %%====================================================================
-%% Class pid cast tests (no cast protocol: every cast is ignored)
+%% ETS Class Hierarchy Tests
 %%====================================================================
 
-class_cast_ignored_group() ->
+class_hierarchy_group() ->
     {foreach, fun setup/0, fun teardown/1, [
-        ?_test(begin
-            ClassInfo = #{
-                name => 'CastIgnoreTest',
-                module => test_class,
-                superclass => none
-            },
-            {ok, ClassPid} = beamtalk_object_class:start_link('CastIgnoreTest', ClassInfo),
-
-            gen_server:cast(ClassPid, some_random_atom),
-            ok = beamtalk_test_wait:sync(ClassPid),
-            ?assert(is_process_alive(ClassPid))
-        end),
-        %%====================================================================
-        %% handle_info / terminate / code_change tests
-        %%====================================================================
-        ?_test(begin
-            ClassInfo = #{
-                name => 'InfoTestClass',
-                module => test_class,
-                superclass => none
-            },
-            {ok, ClassPid} = beamtalk_object_class:start_link('InfoTestClass', ClassInfo),
-
-            ClassPid ! random_info_message,
-            ok = beamtalk_test_wait:sync(ClassPid),
-            ?assert(is_process_alive(ClassPid))
-        end),
-        ?_test(begin
-            ClassInfo = #{
-                name => 'TermTestClass',
-                module => test_class,
-                superclass => none
-            },
-            {ok, ClassPid} = beamtalk_object_class:start_link('TermTestClass', ClassInfo),
-            gen_server:stop(ClassPid),
-            beamtalk_test_wait:dead(ClassPid),
-            ?assertNot(is_process_alive(ClassPid))
-        end),
-        %%====================================================================
-        %% ETS Class Hierarchy Tests
-        %%====================================================================
         %% Test that class registration populates the hierarchy ETS table
         ?_test(begin
             %% Register root, then child with superclass
@@ -698,7 +516,7 @@ new_with_non_map_raises_type_error_group() ->
                 superclass => none,
                 instance_methods => #{}
             },
-            {ok, ClassPid} = beamtalk_object_class:start_link('NewErrorTestClass', ClassInfo),
+            Class = beamtalk_test_class:start('NewErrorTestClass', ClassInfo),
 
             %% class_send new: with integer (not a map) should raise
             %% a singly-wrapped Exception with type_error kind.
@@ -709,16 +527,7 @@ new_with_non_map_raises_type_error_group() ->
                 type_error,
                 _,
                 'new:',
-                beamtalk_object_class:class_send(ClassPid, 'new:', [42])
-            ),
-
-            %% Class process must survive the error
-            ?assert(is_process_alive(ClassPid)),
-
-            %% Class still responds to normal queries
-            ?assertEqual(
-                'NewErrorTestClass',
-                gen_server:call(ClassPid, class_name)
+                beamtalk_object_class:class_send(Class, 'new:', [42])
             )
         end),
         %% Test that the error from new: is singly-wrapped — the inner 'error'
@@ -1117,28 +926,12 @@ qualified_drain_isolates_packages_group() ->
         end)
     ]}.
 
-%% A process that is no class has no methods, the sender's own included.
-send_to_a_process_that_is_no_class_test_() ->
-    [
-        {atom_to_list(Selector), fun() ->
-            ?assertBtError(
-                class_not_found,
-                _,
-                Selector,
-                beamtalk_class_dispatch:class_send(self(), Selector, Args)
-            )
-        end}
-     || {Selector, Args} <- [
-            {new, []}, {'new:', [#{}]}, {spawn, []}, {'spawnWith:', [#{}]}, {foo, []}
-        ]
-    ].
-
 %%====================================================================
 %% ADR 0057: apply_class_info/2 superclass correction tests
 %%====================================================================
 
-%% Regression test: apply_class_info/2 must update the gen_server superclass
-%% field and the ETS hierarchy table when Meta contains a corrected superclass.
+%% Regression test: apply_class_info/2 must update the superclass in
+%% the class's row when Meta contains a corrected superclass.
 %% This simulates the bootstrap stub → compiled stdlib module transition:
 %% the stub registers 'BT1185StaleSuper' with placeholder superclass 'Object',
 %% then update_class is called carrying meta => #{superclass => 'Behaviour'}
@@ -1171,10 +964,9 @@ apply_class_info_corrects_stale_superclass_group() ->
             },
             {ok, _} = beamtalk_object_class:update_class('BT1185StaleSuper', UpdateInfo),
 
-            %% gen_server state must now hold the corrected superclass
+            %% The row must now hold the corrected superclass
             ?assertEqual('Behaviour', beamtalk_object_class_read:superclass_safe(Class)),
 
-            %% ETS hierarchy table must also be updated
             ?assertEqual(
                 {ok, 'Behaviour'},
                 beamtalk_class_metadata:lookup_superclass('BT1185StaleSuper')
@@ -1302,67 +1094,11 @@ test_local_call_passes_receiver() ->
     ?assertEqual(Obj, beamtalk_object_class:local_call(Obj, lcSelf, [])).
 
 %%====================================================================
-%% Class Process Crash Detection and Recovery
+%% Facts of a class's row
 %%====================================================================
 
-%% Test that killing a class process and looking it up via restart_class
-%% produces a new live process.
-crash_recovery_restart_group() ->
+class_facts_group() ->
     {foreach, fun setup/0, fun teardown/1, [
-        ?_test(begin
-            ClassInfo = #{
-                name => 'CrashRecoveryTest',
-                module => beamtalk_class_bt,
-                superclass => 'Object',
-                instance_methods => #{},
-                class_methods => #{}
-            },
-            {ok, Pid1} = beamtalk_object_class:start('CrashRecoveryTest', ClassInfo),
-            ?assert(is_process_alive(Pid1)),
-
-            %% BT-4748: start/2 registers the class with beamtalk_class_monitor,
-            %% whose 'DOWN' handler restarts a killed class eagerly (BT-4622).
-            %% That would race the "not yet restarted" assertions below, so
-            %% unwatch (synchronous; no-op if the monitor is not running) to
-            %% keep the manual restart_class/1 path the one under test.
-            ok = beamtalk_class_monitor:unwatch('CrashRecoveryTest'),
-
-            %% Kill the class process (simulates crash)
-            MRef = monitor(process, Pid1),
-            exit(Pid1, kill),
-            ?awaitMessage({'DOWN', MRef, process, Pid1, _}, 1000),
-            ?assertNot(is_process_alive(Pid1)),
-
-            %% whereis_class returns undefined for the dead process
-            ?assertEqual(undefined, beamtalk_class_registry:whereis_class('CrashRecoveryTest')),
-
-            %% Pid reverse index should still have the mapping
-            ?assertMatch(
-                {ok, 'CrashRecoveryTest'},
-                beamtalk_class_registry:class_name_for_pid(Pid1)
-            ),
-
-            %% restart_class should bring it back
-            {ok, Pid2} = beamtalk_class_registry:restart_class('CrashRecoveryTest'),
-            ?assert(is_process_alive(Pid2)),
-            ?assertNotEqual(Pid1, Pid2),
-
-            %% Class is registered again
-            ?assertEqual(Pid2, beamtalk_class_registry:whereis_class('CrashRecoveryTest')),
-
-            %% Class name is accessible on the restarted process
-            ?assertEqual('CrashRecoveryTest', beamtalk_object_class:class_name(Pid2))
-        end),
-        %% Test that class_name_for_pid returns not_found for unknown pids.
-        ?_assertEqual(
-            not_found,
-            beamtalk_class_registry:class_name_for_pid(list_to_pid("<0.99999.0>"))
-        ),
-        %% Test that restart_class fails gracefully when the module table has no entry.
-        ?_assertMatch(
-            {error, {no_module_for_class, 'NonexistentClass'}},
-            beamtalk_class_registry:restart_class('NonexistentClass')
-        ),
         %%% ============================================================================
         %%% is_sealed / is_abstract / is_internal Tests
         %%% ============================================================================
@@ -1374,8 +1110,8 @@ crash_recovery_restart_group() ->
                 instance_methods => #{},
                 class_methods => #{}
             },
-            {ok, Pid} = beamtalk_object_class:start_link(ClassInfo),
-            ?assertNot(beamtalk_object_class:is_sealed(Pid))
+            Class = beamtalk_test_class:start(maps:get(name, ClassInfo), ClassInfo),
+            ?assertNot(beamtalk_object_class:is_sealed(Class))
         end),
         ?_test(begin
             ClassInfo = #{
@@ -1386,8 +1122,8 @@ crash_recovery_restart_group() ->
                 class_methods => #{},
                 meta => #{is_sealed => true}
             },
-            {ok, Pid} = beamtalk_object_class:start_link(ClassInfo),
-            ?assert(beamtalk_object_class:is_sealed(Pid))
+            Class = beamtalk_test_class:start(maps:get(name, ClassInfo), ClassInfo),
+            ?assert(beamtalk_object_class:is_sealed(Class))
         end),
         ?_test(begin
             ClassInfo = #{
@@ -1397,8 +1133,8 @@ crash_recovery_restart_group() ->
                 instance_methods => #{},
                 class_methods => #{}
             },
-            {ok, Pid} = beamtalk_object_class:start_link(ClassInfo),
-            ?assertNot(beamtalk_object_class:is_abstract(Pid))
+            Class = beamtalk_test_class:start(maps:get(name, ClassInfo), ClassInfo),
+            ?assertNot(beamtalk_object_class:is_abstract(Class))
         end),
         ?_test(begin
             ClassInfo = #{
@@ -1409,8 +1145,8 @@ crash_recovery_restart_group() ->
                 class_methods => #{},
                 meta => #{is_abstract => true}
             },
-            {ok, Pid} = beamtalk_object_class:start_link(ClassInfo),
-            ?assert(beamtalk_object_class:is_abstract(Pid))
+            Class = beamtalk_test_class:start(maps:get(name, ClassInfo), ClassInfo),
+            ?assert(beamtalk_object_class:is_abstract(Class))
         end),
         ?_test(begin
             ClassInfo = #{
@@ -1420,8 +1156,8 @@ crash_recovery_restart_group() ->
                 instance_methods => #{},
                 class_methods => #{}
             },
-            {ok, Pid} = beamtalk_object_class:start_link(ClassInfo),
-            ?assertNot(beamtalk_object_class:is_internal(Pid))
+            Class = beamtalk_test_class:start(maps:get(name, ClassInfo), ClassInfo),
+            ?assertNot(beamtalk_object_class:is_internal(Class))
         end),
         ?_test(begin
             ClassInfo = #{
@@ -1432,8 +1168,8 @@ crash_recovery_restart_group() ->
                 class_methods => #{},
                 meta => #{visibility => internal}
             },
-            {ok, Pid} = beamtalk_object_class:start_link(ClassInfo),
-            ?assert(beamtalk_object_class:is_internal(Pid))
+            Class = beamtalk_test_class:start(maps:get(name, ClassInfo), ClassInfo),
+            ?assert(beamtalk_object_class:is_internal(Class))
         end),
         %%% ============================================================================
         %%% Doc Accessor Tests (ADR 0033)
@@ -1446,8 +1182,8 @@ crash_recovery_restart_group() ->
                 instance_methods => #{},
                 class_methods => #{}
             },
-            {ok, Pid} = beamtalk_object_class:start_link(ClassInfo),
-            ?assertEqual(none, beamtalk_object_class_read:class_doc_safe(Pid))
+            Class = beamtalk_test_class:start(maps:get(name, ClassInfo), ClassInfo),
+            ?assertEqual(none, beamtalk_object_class_read:class_doc_safe(Class))
         end),
         ?_test(begin
             ClassInfo = #{
@@ -1457,9 +1193,11 @@ crash_recovery_restart_group() ->
                 instance_methods => #{},
                 class_methods => #{}
             },
-            {ok, Pid} = beamtalk_object_class:start_link(ClassInfo),
+            Class = beamtalk_test_class:start(maps:get(name, ClassInfo), ClassInfo),
             ok = beamtalk_class_registrar:set_doc('DocSetGetTest', <<"A documented class.">>),
-            ?assertEqual(<<"A documented class.">>, beamtalk_object_class_read:class_doc_safe(Pid))
+            ?assertEqual(
+                <<"A documented class.">>, beamtalk_object_class_read:class_doc_safe(Class)
+            )
         end),
         ?_test(begin
             ClassInfo = #{
@@ -1471,12 +1209,14 @@ crash_recovery_restart_group() ->
                 },
                 class_methods => #{}
             },
-            {ok, Pid} = beamtalk_object_class:start_link(ClassInfo),
+            Class = beamtalk_test_class:start(maps:get(name, ClassInfo), ClassInfo),
             ok = beamtalk_class_registrar:set_method_doc(
                 'MethodDocTest', 'doSomething', <<"Does something.">>
             ),
             %% Verify method doc is embedded in method lookup result
-            Result = beamtalk_object_class_read:compiled_method_safe(Pid, instance, 'doSomething'),
+            Result = beamtalk_object_class_read:compiled_method_safe(
+                Class, instance, 'doSomething'
+            ),
             ?assertEqual(<<"Does something.">>, maps:get('__doc__', Result))
         end),
         %%% ============================================================================
@@ -1490,9 +1230,9 @@ crash_recovery_restart_group() ->
                 instance_methods => #{},
                 class_methods => #{}
             },
-            {ok, Pid} = beamtalk_object_class:start_link(ClassInfo),
+            Class = beamtalk_test_class:start(maps:get(name, ClassInfo), ClassInfo),
             %% Default is_constructible is undefined, resolved lazily
-            Result = beamtalk_object_class:is_constructible(Pid),
+            Result = beamtalk_object_class:is_constructible(Class),
             ?assert(is_boolean(Result))
         end),
         %% An explicit `is_constructible` in ClassInfo (what `ClassBuilder
@@ -1509,11 +1249,11 @@ crash_recovery_restart_group() ->
                         class_methods => #{},
                         is_constructible => Explicit
                     },
-                    {ok, Pid} = beamtalk_object_class:start_link(ClassInfo),
+                    Class = beamtalk_test_class:start(maps:get(name, ClassInfo), ClassInfo),
                     ?assertEqual(
                         {ok, Explicit}, beamtalk_class_metadata:lookup_is_constructible(Name)
                     ),
-                    ?assertEqual(Explicit, beamtalk_object_class:is_constructible(Pid))
+                    ?assertEqual(Explicit, beamtalk_object_class:is_constructible(Class))
                 end,
                 [{'ConstructibleExplicitFalse', false}, {'ConstructibleExplicitTrue', true}]
             )
@@ -1528,37 +1268,19 @@ crash_recovery_restart_group() ->
                 class_methods => #{},
                 is_constructible => true
             },
-            {ok, Pid} = beamtalk_object_class:start_link(ClassInfo),
+            _ = beamtalk_test_class:start(maps:get(name, ClassInfo), ClassInfo),
             ?assertEqual(
                 {ok, true},
                 beamtalk_class_metadata:lookup_is_constructible('ConstructibleRenameOld')
             ),
-            {ok, Pid} = beamtalk_object_class:rename(
+            {ok, Renamed} = beamtalk_object_class:rename(
                 'ConstructibleRenameOld', 'ConstructibleRenameNew'
             ),
             ?assertEqual(
                 {ok, true},
                 beamtalk_class_metadata:lookup_is_constructible('ConstructibleRenameNew')
             ),
-            ?assertEqual(true, beamtalk_object_class:is_constructible(Pid))
-        end),
-        %%% ============================================================================
-        %%% handle_info ignores unknown messages
-        %%% ============================================================================
-        ?_test(begin
-            ClassInfo = #{
-                name => 'HandleInfoTest',
-                module => test_class,
-                superclass => 'Object',
-                instance_methods => #{},
-                class_methods => #{}
-            },
-            {ok, Pid} = beamtalk_object_class:start_link(ClassInfo),
-            %% Send arbitrary info message — should be ignored
-            Pid ! {some_random_message, 42},
-            %% Process should still be alive once it has handled the message
-            ok = beamtalk_test_wait:sync(Pid),
-            ?assert(is_process_alive(Pid))
+            ?assertEqual(true, beamtalk_object_class:is_constructible(Renamed))
         end),
         %%% ============================================================================
         %%% get_instance_methods Tests
@@ -1575,8 +1297,8 @@ crash_recovery_restart_group() ->
                 instance_methods => Methods,
                 class_methods => #{}
             },
-            {ok, Pid} = beamtalk_object_class:start_link(ClassInfo),
-            ReturnedMethods = beamtalk_object_class_read:local_instance_method_infos_safe(Pid),
+            Class = beamtalk_test_class:start(maps:get(name, ClassInfo), ClassInfo),
+            ReturnedMethods = beamtalk_object_class_read:local_instance_method_infos_safe(Class),
             ?assertEqual(lists:sort(maps:keys(Methods)), lists:sort(maps:keys(ReturnedMethods)))
         end),
         %%% ============================================================================
@@ -1634,9 +1356,7 @@ crash_recovery_restart_group() ->
         end)
     ]}.
 
-%% new/1 and new/2 constructor entry points go through {new, Args} handle_call (0% → covered).
-%% Abstract class refuses construction — exercises the handle_call({new, []}, ... is_abstract=true)
-%% branch.
+%% new/1 and new/2 refuse an abstract class.
 bt1982_new_on_abstract_class_errors_group() ->
     {foreach, fun setup/0, fun teardown/1, [
         ?_test(begin
@@ -1659,7 +1379,7 @@ bt1982_new_on_abstract_class_errors_group() ->
                 beamtalk_object_class:new('BT1982AbstractNew', [#{}])
             )
         end),
-        %% has_method/2 fallback: when the gen_server reports nil, we fall back to the
+        %% has_method/2 fallback: when the row has no such method, we fall back to the
         %% module's has_method/1 export (uncovered fallback path).
         ?_test(begin
             ClassInfo = #{
@@ -1672,7 +1392,7 @@ bt1982_new_on_abstract_class_errors_group() ->
             },
             Class = beamtalk_test_class:start('BT1982HasMethodFb', ClassInfo),
             ?assertNot(beamtalk_object_class:has_method(Class, 'neverDefined')),
-            %% Positive case: method present in gen_server state.
+            %% Positive case: method present in the row.
             ok = beamtalk_test_class_row:install_instance_fun(Class, 'ping', fun() -> pong end),
             ?assert(beamtalk_object_class:has_method(Class, 'ping'))
         end)
@@ -1685,25 +1405,8 @@ bt1982_update_class_unknown_group() ->
         beamtalk_object_class:update_class('BT1982NoSuchUpdate', #{})
     ).
 
-%% code_change/3 delegates to beamtalk_hot_reload.
-bt1982_code_change_delegates_group() ->
+has_class_new_in_chain_group() ->
     {foreach, fun setup/0, fun teardown/1, [
-        ?_test(begin
-            ClassInfo = #{
-                name => 'BT1982CodeChange',
-                module => test_class,
-                superclass => 'Object',
-                instance_methods => #{},
-                class_methods => #{}
-            },
-            {ok, Pid} = beamtalk_object_class:start_link('BT1982CodeChange', ClassInfo),
-            %% Trigger code_change via sys:change_code (OTP hot-reload entry).
-            %% If beamtalk_hot_reload:code_change/3 is not exported in this
-            %% test env we accept {error, _}; the goal is coverage of our
-            %% code_change/3 callback body.
-            _Result = sys:change_code(Pid, beamtalk_object_class, 0, []),
-            ?assert(is_process_alive(Pid))
-        end),
         %% has_class_new_in_chain/3 returns true when the class's own module exports
         %% class_new:/2. Uses a dynamically-compiled module exporting class_new:/2.
         ?_test(begin
@@ -2022,45 +1725,5 @@ method_xref_forwarded_on_class_creation_group() ->
             ),
             Info = beamtalk_xref:method_info('XrefRedefClass', false, realMethod),
             ?assertEqual(indexed, maps:get(source_status, Info))
-        end)
-    ]}.
-
-%%====================================================================
-%% BT-3820: name/module lookups that must not queue behind a busy class
-%%====================================================================
-
-safe_name_lookups_do_not_message_class_process_group() ->
-    {foreach, fun setup/0, fun teardown/1, [
-        ?_test(begin
-            ClassInfo = #{
-                name => 'SafeLookupTestClass',
-                module => safe_lookup_test_class,
-                superclass => 'Object',
-                instance_methods => #{},
-                instance_variables => []
-            },
-            {ok, Pid} = beamtalk_object_class:start_link('SafeLookupTestClass', ClassInfo),
-            ok = sys:suspend(Pid),
-            try
-                ?assertEqual(
-                    'SafeLookupTestClass', beamtalk_object_class_read:class_name_safe(Pid)
-                ),
-                ?assertEqual(
-                    safe_lookup_test_class, beamtalk_object_class:module_name_safe(Pid)
-                ),
-                %% The unsafe form really does block on a suspended
-                %% process -- the failure shape from BT-3820.
-                ?assertExit(
-                    {timeout, {gen_server, call, [Pid, class_name, 100]}},
-                    gen_server:call(Pid, class_name, 100)
-                )
-            after
-                ok = sys:resume(Pid)
-            end,
-            %% Once resumed the ETS-backed and call-backed answers agree.
-            ?assertEqual(
-                beamtalk_object_class:class_name(Pid),
-                beamtalk_object_class_read:class_name_safe(Pid)
-            )
         end)
     ]}.

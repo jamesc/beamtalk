@@ -17,8 +17,8 @@ so that compiled class `on_load` hooks can find it before user modules load.
 Registers 'ClassBuilder' during bootstrap (after Metaclass, before Actor)
 using the same mechanism as `beamtalk_class_bt.erl` and
 `beamtalk_metaclass_bt.erl`. ClassBuilder is an Actor subclass per the ADR
-design, but can be registered with superclass 'Actor' before Actor's own
-class process exists — the class system uses lazy superclass resolution.
+design, but can be registered with superclass 'Actor' before Actor is
+defined — the class system uses lazy superclass resolution.
 
 Bootstrap sequence after this change:
   ProtoObject → Object → Behaviour → Class → Metaclass → ClassBuilder → Actor

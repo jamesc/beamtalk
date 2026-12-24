@@ -2173,7 +2173,7 @@ A raised FFI `error:` is catchable as `Error`: `TypeError` for `badarg`, `Runtim
 
 **Re-raising unchanged: `pass` vs `signal` (BT-4057).** `e signal` on a caught exception raises a fresh `error` with a new stacktrace, so a caught `ExitError` or `ThrowError` comes back out as an error. `e pass` re-raises with the original Erlang class (`error`, `exit` or `throw`), reason and call sites, so an outer handler (or the process) sees the original failure: `exit: #normal` still ends the process normally. It re-raises the stacktrace captured when the exception was caught, with each frame's argument values reduced to its arity, as `e stackTrace` shows them. On an exception that was never caught (`Exception new pass`), `pass` behaves like `signal`.
 
-**Where a class-side signal raises (BT-4115, BT-4270).** `Error signal: m`, `MyError signal`, `Error signal: m reason: r` and `Exception signalKind:class:selector:hint:` sent to a class *literal* raise in the calling process: when the compiler sees that the class method resolves to one of `Exception`'s class-side signal primitives, which need nothing from the class but its name, the call site raises through the primitive directly instead of going through the class's process. The exception is the same as a dynamic send (`cls signal: m`) raises. The shortcut is checked at run time, with the same static call key as other static class sends ([ADR 0142](ADR/0142-class-process-owns-only-class-state.md) §2, BT-4316): it is taken only while the send still resolves to `Exception`'s compiled primitive. A `class signal:` override (in a subclass, or added later by hot reload) or a runtime class-method fun that replaces it takes the ordinary class send instead, so the override runs, also from call sites compiled before it. An override on an *ancestor* of the receiving class counts as that ancestor's method, so it takes the ordinary class send too, and runs with the receiving class as `self` (BT-4307). `e stackTrace` builds its `StackFrame` objects each time it is read, not when the exception is caught, so class names are resolved at read time.
+**Where a class-side signal raises (BT-4115, BT-4270).** `Error signal: m`, `MyError signal`, `Error signal: m reason: r` and `Exception signalKind:class:selector:hint:` sent to a class *literal* raise in the calling process: when the compiler sees that the class method resolves to one of `Exception`'s class-side signal primitives, which need nothing from the class but its name, the call site raises through the primitive directly, without a class send. The exception is the same as a dynamic send (`cls signal: m`) raises. The shortcut is checked at run time, with the same static call key as other static class sends ([ADR 0142](ADR/0142-class-process-owns-only-class-state.md) §2, BT-4316): it is taken only while the send still resolves to `Exception`'s compiled primitive. A `class signal:` override (in a subclass, or added later by hot reload) or a runtime class-method fun that replaces it takes the ordinary class send instead, so the override runs, also from call sites compiled before it. An override on an *ancestor* of the receiving class counts as that ancestor's method, so it takes the ordinary class send too, and runs with the receiving class as `self` (BT-4307). `e stackTrace` builds its `StackFrame` objects each time it is read, not when the exception is caught, so class names are resolved at read time.
 
 <!-- btskip: does not run as written: shutdown -->
 ```beamtalk
@@ -4878,7 +4878,7 @@ Non-local return (`^`) *does* cross the boundary: the signal is relayed back and
 
 For state shared between callers, use an Actor, `AtomicCounter`, `Ets` or `PersistentTerm`; see [A class has no state](#a-class-has-no-state-adr-0153).
 
-**Hot-patching and direct calls.** A literal send of a class method the class itself defines compiles to a *guarded* direct call: it reads one `persistent_term` key for that call target, holding the class reference the method receives, which the runtime installs only while the class's direct-call flag holds (`beamtalk_class_shadow_flags:direct_call_ok/2`, which a runtime class-method fun on the class turns off: the fun, not the compiled method, answers), a dynamic send would run that same compiled method in the caller, the method is still exported and the class process is alive; otherwise it falls back to the ordinary class send, which answers what a dynamic send answers. An inherited method sent to a literal receiver takes the dynamic path, which also runs in the caller, so no call site names a superclass module. Reloading a class, re-parenting it, `removeSelector:`, a runtime class-method fun or the class process going down all erase the flag and those keys, so code compiled earlier follows the change without being recompiled. A reload erases them while the old code is still current, so a static send of a method the reload dropped answers what a dynamic send answers, never `undef`. The key also names the class, so after `renameTo:` (or when a removed class's module name is reused) a call site that still names the old class does not reach the new one. A descendant's flag is erased just after an ancestor's change is written, so for a moment a descendant's static send can still run in the caller: the same window a reload has for its own new code.
+**Hot-patching and direct calls.** A literal send of a class method the class itself defines compiles to a *guarded* direct call: it reads one `persistent_term` key for that call target, holding the class reference the method receives, which the runtime installs only while the class's direct-call flag holds (`beamtalk_class_shadow_flags:direct_call_ok/2`, which a runtime class-method fun on the class turns off: the fun, not the compiled method, answers), a dynamic send would run that same compiled method in the caller and the method is still exported; otherwise it falls back to the ordinary class send, which answers what a dynamic send answers. An inherited method sent to a literal receiver takes the dynamic path, which also runs in the caller, so no call site names a superclass module. Reloading a class, re-parenting it, `removeSelector:`, a runtime class-method fun or the removal of the class all erase the flag and those keys, so code compiled earlier follows the change without being recompiled. A reload erases them while the old code is still current, so a static send of a method the reload dropped answers what a dynamic send answers, never `undef`. The key also names the class, so after `renameTo:` (or when a removed class's module name is reused) a call site that still names the old class does not reach the new one. A descendant's flag is erased just after an ancestor's change is written, so for a moment a descendant's static send can still run in the caller: the same window a reload has for its own new code.
 
 The `new`/`new:` direct-construction verdicts of `Value` classes are still baked into each compiled module. If a class gains a class-side `new:`, the runtime logs a warning naming every subclass that still builds `new:` directly and so bypasses the new override (BT-4126). Recompile the code the warning names. A release upgrade recompiles everything, so this only affects targeted hot-patches.
 
@@ -5391,7 +5391,7 @@ http := (ServerSupervisor spawnWith: cfg as: #http_server) unwrap
 
 Names are atoms: take them from a bounded, statically known set ([ADR 0079](ADR/0079-named-actor-registration.md)), never from runtime data.
 
-- **Starts run in the caller and are unlinked.** All of these start the tree in the calling process — never in the class's process — and then unlink it, like `Actor spawn`: a supervisor that exhausts its restart intensity dies alone, without taking its caller or its class down. Configuration may therefore send to its own class while the tree starts, also when one of that class's own class methods makes the start (`class make => self spawnWith: …`). The exception is a start inside a class-side `startLink` or `startLink:`, which runs in the class's constructor owner: configuration must not send `new`, `new:`, `startLink` or `startLink:` to the class then, because the owner is busy with the start. To tie a supervisor's lifetime to something, nest it (below) or `stop` it.
+- **Starts run in the caller and are unlinked.** All of these start the tree in the calling process and then unlink it, like `Actor spawn`: a supervisor that exhausts its restart intensity dies alone, without taking its caller down. Configuration may therefore send to its own class while the tree starts, also when one of that class's own class methods makes the start (`class make => self spawnWith: …`). The exception is a start inside a class-side `startLink` or `startLink:`, which runs in the class's constructor owner: configuration must not send `new`, `new:`, `startLink` or `startLink:` to the class then, because the owner is busy with the start. To tie a supervisor's lifetime to something, nest it (below) or `stop` it.
 - **`initialize` runs once per top-level start** (each `supervise` that started the instance, each spawn), in the caller; never for a nested instance or an OTP restart.
 - **Discoverable.** `Node current supervisors` and `Node current processes` list an anonymous top-level instance while it runs and drop it after `stop`.
 
@@ -6795,9 +6795,7 @@ for an edit of a new class that a filter picked without the class itself.
 A flush and an edit never run at the same time. An edit sent while a flush is running
 waits, and the next flush writes it; a flush waits for the edits sent before it. That is
 short: 200 changed methods in 50 files take about 60 ms, and each renamed class adds
-about 57 ms or more, because it is compiled under its new path. An edit or a flush sent by
-a class process waits for at most 4.5 seconds and then raises an error that the workspace
-is busy, with nothing changed or written; send it again.
+about 57 ms or more, because it is compiled under its new path.
 
 Edits made to a class from `newClass:at:` before its first flush are written with
 it: the file gets the class as you last left it.
@@ -7012,12 +7010,8 @@ returned instead of the receiver.
 
 > **Process semantics note.** Like every `Behaviour` tower primitive,
 > `removeSelector:ifAbsent:` runs in the *caller's* process (the Class →
-> Behaviour chain-walk fallthrough), not the receiver class's gen_server. The
-> `absentBlock` messaging the receiver class back is an ordinary cross-process
-> send — no `dispatch_error` restriction applies here (unlike a block argument
-> received by a locally-defined class method of a class that keeps its class
-> process; see
-> [Passing Blocks Through Class Methods](#passing-blocks-through-class-methods)).
+> Behaviour chain-walk fallthrough), and so does the `absentBlock`; see
+> [Passing Blocks Through Class Methods](#passing-blocks-through-class-methods).
 
 **`removeSelector:` needs the class's recorded source.** On a stdlib class (or
 any class with no recorded source) it raises `runtime_error` ("Class source not
@@ -7888,8 +7882,8 @@ continue their current message; the next dispatch uses the new code.
 
 #### `removeFromSystem` — removing a whole class (BT-785, ADR 0113)
 
-`removeFromSystem` tears a class down entirely: stops its live actors, stops
-the class gen_server, purges the BEAM module, and purges every derived
+`removeFromSystem` tears a class down entirely: stops its live actors and
+what its constructors made, purges the BEAM module, and purges every derived
 registry (xref, protocol conformance, compiler cache, workspace
 source). It is a hard, unconditional refusal for stdlib classes and
 classes with subclasses — there is no in-memory-but-non-flushable

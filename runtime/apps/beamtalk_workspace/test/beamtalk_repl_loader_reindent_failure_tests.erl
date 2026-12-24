@@ -75,7 +75,7 @@ setup() ->
     }.
 
 teardown(#{proj_dir := ProjDir, changelog_ws := ChangelogWs}) ->
-    beamtalk_test_class:stop_graceful('ReindentGadget'),
+    beamtalk_test_class:stop('ReindentGadget'),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_changelog),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
     beamtalk_test_fs:release_changelog_workspace(ChangelogWs),

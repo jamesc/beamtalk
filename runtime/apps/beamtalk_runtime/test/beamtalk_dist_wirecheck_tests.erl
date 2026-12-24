@@ -37,8 +37,8 @@ Two simplifications from the full ADR machinery, deliberate for a spike:
     already the raw `{'$bt_nlr', ...}` tuple at this layer, so a compiled
     class adds toolchain weight without changing what's being proven.
   - (e) uses a minimal stand-in "class" gen_server
-    (`test_wirecheck_fakeclass.erl`) registered the same way a real class
-    is (`beamtalk_class_registry:registry_name/1`) rather than booting the
+    (`test_wirecheck_fakeclass.erl`) registered under a name
+    of its own (`test_wirecheck_fakeclass:registry_name/1`) rather than booting the
     full compiled stdlib `Counter` class on both peers.
 """.
 
@@ -315,7 +315,7 @@ Prototype of the §5.1 by-name resolve: looked up on the *receiving* (local)
 node's class registry.
 
 `beamtalk_behaviour_intrinsics:atom_to_class_object/1` is the real runtime's
-equivalent of exactly this — `whereis_class/1` + `module_name` +
+equivalent of exactly this — `class_exists/1` + `module_name` +
 `class_object_tag/1` — but it is not `-export`ed (only called from within
 that module), so a real by-name resolver has the same "no public entry
 point" gap `spawn_via_erpc/2`'s doc notes for (a)'s `safe_spawn_named/3`.
@@ -330,7 +330,7 @@ resolve_class_ref(Obj) ->
     Obj.
 
 class_object_for(ClassName) ->
-    case beamtalk_class_registry:whereis_class(ClassName) of
+    case whereis(test_wirecheck_fakeclass:registry_name(ClassName)) of
         undefined ->
             nil;
         ClassPid ->

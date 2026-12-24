@@ -595,7 +595,12 @@ fn test_standalone_class_reference_validates_undefined_classes() {
         &code,
         "call 'beamtalk_class_registry':'class_exists'('NonExistentClass')",
     );
-    assert_has(&code, "'class_not_found', 'NonExistentClass'");
+    // The runtime builds the error: only it knows whether the class is missing
+    // because its module was refused at load.
+    assert_has(
+        &code,
+        "call 'beamtalk_class_dispatch':'raise_undefined_class'('NonExistentClass')",
+    );
     assert_lacks(&code, "resolve_class_reference");
 }
 

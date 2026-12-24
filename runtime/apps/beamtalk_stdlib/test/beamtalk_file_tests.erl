@@ -2059,9 +2059,8 @@ open_mode_rejects_directory_test() ->
     end.
 
 open_mode_rejects_fifo_test() ->
-    %% The reason the guard exists: readAll on a FIFO never reaches eof, and
-    %% because the open runs in the File class process a wedged read would take
-    %% every other File operation in the node with it.
+    %% The reason the guard exists: readAll on a FIFO never reaches eof, so
+    %% the reader would wait for ever.
     case os:type() of
         {unix, _} ->
             Fifo = bt_path("test_open_mode_fifo"),
@@ -2327,7 +2326,7 @@ open_mode_direct_call_plain_process_owns_handle_test() ->
 
 %% Class gen_server shape: the running process is long-lived and the caller is
 %% mirrored in. Same owner as the direct call for the same caller, and the
-%% descriptor dies with the caller, not with the (still alive) class process.
+%% descriptor dies with the caller, not with another process.
 open_mode_dispatched_call_caller_owns_handle_test() ->
     with_registry(fun() ->
         Path = open_mode_path("dispatched"),
@@ -2366,7 +2365,7 @@ open_mode_direct_call_session_outlives_worker_test() ->
         end
     end).
 
-%% REPL shape through the class gen_server: session and caller both mirrored.
+%% REPL shape through a class send: session and caller both mirrored.
 %% The session wins, exactly as on the direct path.
 open_mode_dispatched_call_session_wins_test() ->
     with_registry(fun() ->

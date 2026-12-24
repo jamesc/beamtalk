@@ -38,7 +38,7 @@ pub(super) enum Escape {
     /// or the lookup is not in a producer position).
     Lookup(EcoString),
     /// An argument of a process-bound class-side selector (`new:`,
-    /// `startLink:`, ...), which runs in the class's process rather than the
+    /// `startLink:`, ...), which can run in the class's constructor owner rather than the
     /// caller's (ADR 0153). Every other class method runs in the caller.
     ClassMethod(EcoString),
     /// An argument of an Erlang FFI send (`Erlang <module> <selector>`): the

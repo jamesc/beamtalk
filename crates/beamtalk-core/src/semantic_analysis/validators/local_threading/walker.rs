@@ -1152,8 +1152,8 @@ impl<'d> Walker<'d> {
     /// Whether `expr` is a collection-message send (a `Fold`-family
     /// [`local_threading_construct`]: `do:`, `collect:`, `inject:into:`, ...)
     /// to `self` or `super` in an actor instance method or a class-side method
-    /// (BT-3935: `self` is the class, whose own class-side `do:` runs in the
-    /// class process and is reached only by a dispatched send). Codegen never lowers
+    /// (BT-3935: `self` is the class, whose own class-side `do:`
+    /// is reached only by a dispatched send). Codegen never lowers
     /// it in place: it is a dispatched self-send, so its block literal is
     /// passed to the actor's own method and escapes. Its writes were carried
     /// only by the callee's ADR 0128 opaque-callable fold, which ADR 0133
@@ -1338,7 +1338,7 @@ impl<'d> Walker<'d> {
     }
 
     /// How a block argument of an ordinary send of `selector` to `receiver`
-    /// escapes: to a class method that runs in the class's process (a class
+    /// escapes: to a class method that runs in the class's constructor owner (a class
     /// reference receiver, or `self` in a class method, unless the method runs
     /// in the caller, ADR 0142: `ClassHierarchy::class_reference_send_runs_in_caller`
     /// for a class reference, which a shadowed name never does (BT-4283), and
