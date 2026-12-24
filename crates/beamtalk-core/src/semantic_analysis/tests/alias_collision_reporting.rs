@@ -203,3 +203,27 @@ fn a_clash_between_two_project_files_stays_on_the_declaring_file() {
     assert_eq!(collisions.len(), 1);
     assert_eq!(collisions[0].file.as_deref(), Some("src/b.bt"));
 }
+
+/// A session alias has no file, so its clash with a typed class has no span in
+/// the text to use either: it is marked at the typed name, with or without a
+/// workspace.
+#[test]
+fn a_session_alias_clash_is_marked_at_the_typed_class_name() {
+    let session = AliasRegistry::extract_alias_infos(&parse_bt("\n\ntype Widget = Integer\n"));
+    let package = PackageContext::new().with_aliases(session);
+    let module = parse_bt("Object subclass: Widget\n  go => 1\n");
+    let typed = module.classes[0].name.span;
+    for package in [
+        package.clone().with_alias_problems_left_to_the_build(),
+        package,
+    ] {
+        let ctx = AnalysisContext::default().with_package(&package);
+        let diagnostics = analyse_full(&module, ctx).diagnostics.clone();
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.message.contains("`Widget`") && d.span == typed),
+            "{diagnostics:?}"
+        );
+    }
+}
