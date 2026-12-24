@@ -55,6 +55,21 @@ import { backendLint, lintQuery, refreshLint } from "./cm_lint"
 import { gotoDefinition, gotoQuery } from "./cm_goto"
 import { wrapUnderIndent } from "./cm_wrap"
 
+// A browser can refuse storage, or have no room: the text is then only on the page.
+function readUnsent(key) {
+  try {
+    return window.sessionStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function writeUnsent(key, text) {
+  try {
+    window.sessionStorage.setItem(key, text)
+  } catch {}
+}
+
 export const CmEditor = {
   mounted() {
     this.field = this.el.querySelector("textarea")
@@ -128,7 +143,7 @@ export const CmEditor = {
       extensions.unshift(keymap.of([{ key: "Mod-Enter", run }]))
       // What is not run yet is still there after the page is loaded again.
       this.unsent = `unsent:${this.el.id}`
-      this.field.value = sessionStorage.getItem(this.unsent) || this.field.value
+      this.field.value = readUnsent(this.unsent) || this.field.value
       this.handleEvent("work_set", ({ text }) => {
         this.view.dispatch({
           changes: { from: 0, to: this.view.state.doc.length, insert: text },
@@ -215,7 +230,7 @@ export const CmEditor = {
   // change tracking (phx-change / phx-debounce) and form submit see it.
   syncField(update) {
     this.field.value = update.state.doc.toString()
-    if (this.unsent) sessionStorage.setItem(this.unsent, this.field.value)
+    if (this.unsent) writeUnsent(this.unsent, this.field.value)
     this.field.dispatchEvent(new Event("input", { bubbles: true }))
   },
 
