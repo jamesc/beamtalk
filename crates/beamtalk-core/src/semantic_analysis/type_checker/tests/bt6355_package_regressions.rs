@@ -8,24 +8,13 @@
 
 use super::common::*;
 
-fn type_messages(source: &str) -> Vec<String> {
-    let module = parse_ok(source);
-    crate::semantic_analysis::analyse(&module)
-        .result
-        .diagnostics
-        .into_iter()
-        .filter(|d| matches!(d.category, Some(DiagnosticCategory::Type)))
-        .map(|d| d.message.to_string())
-        .collect()
-}
-
 /// `beamtalk-catalina`: `Socket upgrade: x options:` takes `Transport class`,
 /// and the caller holds the transport as an `Object`. A value typed `Object`
 /// (or `Behaviour`, or `Class`) can hold a class object, so the lenient rule
 /// lets it through; an `Integer` cannot.
 #[test]
 fn an_object_value_may_be_the_class_object_a_metatype_parameter_asks_for() {
-    let msgs = type_messages(
+    let msgs = analyse_type_messages(
         "Object subclass: Transport\n  ping => 1\n\
          Object subclass: Probe\n  \
            take: t :: Transport class => t\n  \
@@ -48,7 +37,7 @@ fn an_object_value_may_be_the_class_object_a_metatype_parameter_asks_for() {
 /// at the cast.
 #[test]
 fn a_map_literal_merged_with_a_shape_is_cast_by_an_annotated_local() {
-    let msgs = type_messages(
+    let msgs = analyse_type_messages(
         "type Opts = #{\n  ?#headers => List(List(String)),\n  ?#body => String,\n  \
            ?#timeout => Integer,\n  ?#max => Integer | #unlimited\n}\n\
          Value subclass: Probe\n  \
@@ -66,7 +55,7 @@ fn a_map_literal_merged_with_a_shape_is_cast_by_an_annotated_local() {
 /// still a mismatch: only a union in the expected slot is left unjudged.
 #[test]
 fn a_shape_with_the_wrong_plain_value_type_is_still_rejected() {
-    let msgs = type_messages(
+    let msgs = analyse_type_messages(
         "Value subclass: Probe\n  \
            take: d :: Dictionary(Symbol, Integer) => d\n  \
            run: s :: #{#a => String} => self take: s\n",
@@ -163,7 +152,7 @@ fn an_ffi_union_argument_is_judged_like_its_members() {
 /// still compared (a `Dictionary`'s key slot next to a union value slot).
 #[test]
 fn a_union_slot_is_gradual_but_its_neighbours_are_judged() {
-    let msgs = type_messages(
+    let msgs = analyse_type_messages(
         "Value subclass: Probe\n  \
            take: d :: Dictionary(Integer, Integer | Nil) => d\n  \
            ok: s :: #{#a => Integer} => self take: s\n",
@@ -177,7 +166,7 @@ fn a_union_slot_is_gradual_but_its_neighbours_are_judged() {
 /// plain value slot still does.
 #[test]
 fn the_shape_union_slot_leniency_covers_a_declared_dictionary_parameter() {
-    let msgs = type_messages(
+    let msgs = analyse_type_messages(
         "Value subclass: Probe\n  \
            take: d :: Dictionary(Symbol, Integer | Nil) => d\n  \
            lenient: s :: #{#a => String} => self take: s\n  \
@@ -192,7 +181,7 @@ fn the_shape_union_slot_leniency_covers_a_declared_dictionary_parameter() {
 /// one slot still judges its union slot (BT-6355 review).
 #[test]
 fn a_tuple_with_a_shape_slot_still_judges_its_union_slot() {
-    let msgs = type_messages(
+    let msgs = analyse_type_messages(
         "Value subclass: Probe\n  \
            take: t :: Tuple(#{#a => Integer}, Integer | Nil) => t\n  \
            bad: t :: Tuple(#{#a => Integer}, String) => self take: t\n  \
@@ -208,7 +197,7 @@ fn a_tuple_with_a_shape_slot_still_judges_its_union_slot() {
 /// no protocol, so it was never checked.
 #[test]
 fn a_generic_protocol_parameter_is_conformance_checked() {
-    let msgs = type_messages(
+    let msgs = analyse_type_messages(
         "Protocol define: Pair(T)\n  first -> T\n\n\
          Object subclass: Good\n  first => 1\n\n\
          Object subclass: Bad\n  other => 1\n\n\

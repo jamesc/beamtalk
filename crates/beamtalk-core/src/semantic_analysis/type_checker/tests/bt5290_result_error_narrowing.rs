@@ -10,19 +10,6 @@
 
 use super::common::*;
 
-fn type_messages(source: &str) -> Vec<String> {
-    let (_, parse_diags) =
-        crate::source_analysis::parse(crate::source_analysis::lex_with_eof(source));
-    assert!(
-        parse_diags.is_empty(),
-        "fixture must parse: {parse_diags:?}"
-    );
-    type_diags(source)
-        .iter()
-        .map(|d| d.message.to_string())
-        .collect()
-}
-
 fn return_mismatches(diags: &[String]) -> Vec<&String> {
     diags
         .iter()
