@@ -7,10 +7,13 @@ back as `edge` or `nightly`, which the packages' CI and beamtalk-uat install. So
 the one the tag points to. The same commit may be published again, and so may one that is no ancestor
 (newer, or on another line of history). No tag yet passes; a failing `gh api` call does not.
 
-Limit: a publish moves the tag last, after the assets. When one fails in between, the release holds the newer
-assets under the older tag until the next publish, and a build between the two still passes here.
+A publish moves the tag last, after the assets, so the tag names the last build that was published completely. When
+one fails in between, a build older than the failed one but newer than the tag still passes. That is on purpose: it
+replaces a half-published release with a complete one, and the failed build can be published again after it.
 
-Usage: bt-ci rolling-not-older --repo OWNER/NAME --tag edge --sha SHA
+`--same` is for a job that adds to a published release or reports its files: the tag must point to that very commit.
+
+Usage: bt-ci rolling-not-older --repo OWNER/NAME --tag edge --sha SHA [--same]
 """
 
 import argparse
@@ -54,11 +57,17 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--repo", required=True, help="OWNER/NAME")
     parser.add_argument("--tag", required=True, help="the rolling release's tag")
     parser.add_argument("--sha", required=True, help="the commit about to be published")
+    parser.add_argument("--same", action="store_true", help="the release must have this very commit")
 
 
 def _execute(args: argparse.Namespace, run: Runner) -> int:
     try:
         published = _gh(run, f"repos/{args.repo}/git/ref/tags/{args.tag}", ".object.sha")
+        if args.same and published != args.sha:
+            print(f"::error::`{args.tag}` has {published or 'no build'}, not {args.sha}, which this job belongs to. "
+                  f"The run that published it sends its own files; to publish `{args.tag}` again, start its workflow "
+                  "on main.", file=sys.stderr)
+            return core.EXIT_FAIL
         if published is None:
             print(f"`{args.tag}` does not exist yet, nothing to be older than.")
             return core.EXIT_OK

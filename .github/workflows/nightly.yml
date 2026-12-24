@@ -45,8 +45,11 @@ on:
 
 concurrency:
   # Per ref: a branch dispatch must not cancel main's nightly (or the reverse).
+  # On main one run at a time, to its end: a re-run or a dispatch waits for a running
+  # nightly. So no other run changes the `nightly` release between a run's publish, its
+  # IDE archives and its uat dispatch (BT-7065).
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -905,6 +908,8 @@ jobs:
   # Runs once the IDE job has finished, pass or fail, so the payload lists
   # whichever IDE archives got attached; it only needs the core publish to
   # have succeeded (BT-5325).
+  # Re-run on its own after a newer nightly was published, it would list that build's
+  # files under this commit, so it refuses then (BT-7065).
   notify-uat:
     needs: [publish-nightly, liveview-ide]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.publish-nightly.result == 'success' }}
@@ -922,6 +927,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          python3 scripts/ci/bt-ci rolling-not-older --repo "${GITHUB_REPOSITORY}" --tag nightly --sha "${GITHUB_SHA}" --same
           SHORT_SHA="$(git rev-parse --short HEAD)"
           payload="$(scripts/ci/uat-dispatch-payload.sh nightly \
             "$(cat VERSION)-nightly+${SHORT_SHA}" nightly "${GITHUB_SHA}")"

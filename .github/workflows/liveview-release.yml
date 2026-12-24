@@ -166,6 +166,16 @@ jobs:
           RELEASE_PUBLISH_MODE: ${{ vars.RELEASE_PUBLISH_MODE }}
         run: scripts/ci/publish-guard.sh "LiveView IDE nightly archive publish" rolling
 
+      # Re-run on its own after a newer nightly was published, this job would put its
+      # older archives over that build's (BT-7065). Once is enough: nightly.yml has one
+      # run at a time on main, so the release does not change while this one builds.
+      - name: Check the rolling release still has this commit
+        if: ${{ inputs.attach && inputs.rolling }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: python3 scripts/ci/bt-ci rolling-not-older --repo "${GITHUB_REPOSITORY}" --tag "${RELEASE_TAG}" --sha "$(git rev-parse HEAD)" --same
+
       # The IDE version tracks the repo VERSION file (BT-2514), matching the
       # version mix.exs embeds in the release — so the archive name agrees with
       # what `bin/bt_attach version` reports. `version` overrides only the
