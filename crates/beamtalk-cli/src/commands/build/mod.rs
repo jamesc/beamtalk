@@ -417,7 +417,8 @@ fn flush_provision_on_error<T>(
     options: &beamtalk_core::CompilerOptions,
 ) -> Result<T> {
     if result.is_err() {
-        ctx.provision_sink
+        let _ = ctx
+            .provision_sink
             .flush(ctx.hierarchy.package.protocol_sources(), options);
     }
     result
@@ -540,7 +541,7 @@ fn execute_build_passes(
         stub_diagnostics,
     )?;
 
-    compile_ctx
+    let repeated = compile_ctx
         .provision_sink
         .flush(compile_ctx.hierarchy.package.protocol_sources(), options);
 
@@ -550,6 +551,7 @@ fn execute_build_passes(
         &mut compiled,
         &changes,
         &file_module_pairs,
+        &repeated,
     )?;
 
     Ok(BuildPassesResult {
@@ -746,6 +748,7 @@ impl<'a> Pass2Files<'a, '_> {
         // A replayed provision diagnostic joins the other users' so it is
         // still reported once, against the protocol's file.
         self.compile_ctx.provision_sink.report(
+            file.as_str(),
             cached_diags,
             self.compile_ctx.hierarchy.package.protocol_sources(),
             self.options,
@@ -818,6 +821,7 @@ fn finish_pass2(
     compiled: &mut Pass2Compiled<'_>,
     changes: &changes::ChangeDetectionResult,
     file_module_pairs: &[(Utf8PathBuf, String, Utf8PathBuf)],
+    repeated_provisions: &[beamtalk_core::source_analysis::Diagnostic],
 ) -> Result<beamtalk_core::source_analysis::DiagnosticSummary> {
     let total_files = file_module_pairs.len();
     // BT-5074: the erlc worker writes beams one module at a time, so a batch
@@ -869,9 +873,9 @@ fn finish_pass2(
     changes::record_beam_output_hashes(&build_env.build_dir, file_module_pairs, &mut hashes);
     crate::commands::build_cache::save_beam_hash_cache(&build_env.build_dir, &hashes);
 
-    let all_build_diags = crate::diagnostic::dedupe_provision_diagnostics(std::mem::take(
-        &mut compiled.all_build_diags,
-    ));
+    let mut all_build_diags = std::mem::take(&mut compiled.all_build_diags);
+    crate::diagnostic::remove_repeated_provisions(&mut all_build_diags, repeated_provisions);
+    let all_build_diags = crate::diagnostic::dedupe_provision_diagnostics(all_build_diags);
     Ok(
         beamtalk_core::source_analysis::DiagnosticSummary::from_diagnostics(
             &all_build_diags,

@@ -127,6 +127,54 @@ pub fn provision_report_target<'a>(
     })
 }
 
+/// A finding that a run reports in the file it is analysing.
+#[derive(Debug, Clone)]
+pub struct ReportedFinding {
+    path: std::path::PathBuf,
+    span: crate::source_analysis::Span,
+    message: EcoString,
+}
+
+impl ReportedFinding {
+    /// The findings of `diagnostics` that lie in the file at `path` itself.
+    pub fn of_file<'a>(
+        path: &'a str,
+        diagnostics: &'a [Diagnostic],
+    ) -> impl Iterator<Item = Self> + 'a {
+        let own = diagnostics.iter().filter(|d| d.provision.is_none());
+        own.map(move |d| Self {
+            path: comparable_path(path),
+            span: d.span,
+            message: d.message.clone(),
+        })
+    }
+}
+
+fn comparable_path(path: &str) -> std::path::PathBuf {
+    crate::paths::canonicalize(path).unwrap_or_else(|_| path.into())
+}
+
+/// Takes out of `provisions` what `reported` already has: the file that declares
+/// a protocol is checked too, and a finding in its method is reported once (ADR
+/// 0127 §3). Returns what it took out, for a caller that counts findings.
+#[must_use]
+pub fn take_reported_provisions(
+    provisions: &mut Vec<Diagnostic>,
+    reported: &[ReportedFinding],
+    protocol_sources: &ProtocolSourceMap,
+) -> Vec<Diagnostic> {
+    let (taken, kept) = std::mem::take(provisions).into_iter().partition(|d| {
+        provision_report_target(d, protocol_sources).is_some_and(|(path, _)| {
+            let path = comparable_path(&path);
+            reported
+                .iter()
+                .any(|r| r.span == d.span && r.message == d.message && r.path == path)
+        })
+    });
+    *provisions = kept;
+    taken
+}
+
 /// For a surface that can only place a finding in `module`'s own text (an
 /// editor buffer: the LSP and the `diagnostics` request): a finding in a
 /// provision whose protocol `module` does not declare is moved to the `uses:`
