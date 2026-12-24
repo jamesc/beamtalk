@@ -363,7 +363,6 @@ that domain so nothing prints twice. Idempotent.
 -spec install_transcript_handler() -> ok.
 install_transcript_handler() ->
     HandlerConfig = #{
-        config => #{type => standard_io},
         filter_default => stop,
         filters => [
             {?TRANSCRIPT_DEFAULT_FILTER, {
@@ -372,7 +371,7 @@ install_transcript_handler() ->
         ],
         formatter => {logger_formatter, #{template => [msg, "\n"]}}
     },
-    case logger:add_handler(?TRANSCRIPT_HANDLER, logger_std_h, HandlerConfig) of
+    case logger:add_handler(?TRANSCRIPT_HANDLER, beamtalk_transcript_handler, HandlerConfig) of
         ok ->
             ok;
         {error, {already_exist, _}} ->
