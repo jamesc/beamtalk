@@ -198,28 +198,14 @@ fn generate_string_misc_bif(selector: &str, params: &[String]) -> Option<Documen
         "isBlank" => Some(Document::Str("call 'beamtalk_string':'is_blank'(Self)")),
         "isDigit" => Some(Document::Str("call 'beamtalk_string':'is_digit'(Self)")),
         "isAlpha" => Some(Document::Str("call 'beamtalk_string':'is_alpha'(Self)")),
-        "asInteger" => Some(docvec![
-            "call 'erlang':'binary_to_integer'(",
-            unwrap_self(),
-            ")"
-        ]),
+        "asInteger" => Some(Document::Str("call 'beamtalk_string':'as_integer'(Self)")),
         // BT-4544: radix-aware counterpart to `asInteger` (raises like it —
         // use `Integer parse:radix:` for the `Result`-based version).
         "asIntegerRadix:" => {
             let radix = param(params, 0, "_Radix");
-            Some(docvec![
-                "call 'erlang':'binary_to_integer'(",
-                unwrap_self(),
-                ", ",
-                leaf::var(radix.to_string()),
-                ")"
-            ])
+            Some(call_self_p0("beamtalk_string", "as_integer", radix))
         }
-        "asFloat" => Some(docvec![
-            "call 'erlang':'binary_to_float'(",
-            unwrap_self(),
-            ")"
-        ]),
+        "asFloat" => Some(Document::Str("call 'beamtalk_string':'as_float'(Self)")),
         "asAtom" => Some(docvec![
             "call 'erlang':'binary_to_atom'(",
             unwrap_self(),
@@ -576,19 +562,19 @@ mod tests {
                     "test_as_integer",
                     "asInteger",
                     &[],
-                    "call 'erlang':'binary_to_integer'(call 'beamtalk_primitive':'string_to_binary'(Self))",
+                    "call 'beamtalk_string':'as_integer'(Self)",
                 ),
                 (
                     "test_as_float",
                     "asFloat",
                     &[],
-                    "call 'erlang':'binary_to_float'(call 'beamtalk_primitive':'string_to_binary'(Self))",
+                    "call 'beamtalk_string':'as_float'(Self)",
                 ),
                 (
                     "test_as_integer_radix",
                     "asIntegerRadix:",
                     &["Radix"],
-                    "call 'erlang':'binary_to_integer'(call 'beamtalk_primitive':'string_to_binary'(Self), Radix)",
+                    "call 'beamtalk_string':'as_integer'(Self, Radix)",
                 ),
                 (
                     "test_as_atom",

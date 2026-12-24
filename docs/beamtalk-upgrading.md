@@ -241,6 +241,8 @@ An `on:do:` handler for the old class or kind no longer catches these:
 | What happens | 0.9 | 0.10 |
 |--------------|-----|------|
 | `nil ++ "a"`, `nil % 2` | `type_error` (a `TypeError`) | `does_not_understand` (a `RuntimeError`) |
+| `"12a" asInteger`, `asFloat` or `asIntegerRadix:`: the text is no number | `argument_error` (a `RuntimeError`) | `parse_error` (an `Error`) |
+| `asIntegerRadix:` with a radix outside 2 to 36 | `argument_error` (a `RuntimeError`) | `invalid_argument` (an `Error`) |
 | A block with the wrong number of parameters given to `sort:`, `detect:`, `groupBy:` and others | `type_error` | `arity_mismatch` |
 | A block that assigns an outer variable, sent with `keysAndValuesDo:`, `doWithKey:`, `at:ifAbsent:`, `at:ifPresent:` or `at:ifPresent:ifAbsent:` to something that isn't a `Dictionary` | `type_error` | `stateful_block_dispatch` or `does_not_understand` |
 | A `throw` or an exit in a class method, sent to a class held in a variable | `RuntimeError` | `ThrowError`, `ExitError` |
@@ -281,6 +283,7 @@ In a source file, `x class == Foo` answers `false` where no class `Foo` exists, 
 
 - Output to a pipe or a file is UTF-8. Remove any conversion from Latin-1.
 - `beamtalk run Class selector`, `beamtalk test`, escripts and a release's `eval` write log events of `warning` and above to stderr.
+- `"1,5" asFloat` raises an error; it answered `1.5`. Write `"1.5"`.
 - `DateTime now asString` has milliseconds: `…T10:15:30.123Z`.
 - `OS run:` runs the whole command line. It ran only the first command.
 - `File deleteAll: "link/"` is refused for a symbolic link. Write `"link"`.
