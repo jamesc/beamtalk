@@ -500,9 +500,16 @@ pub(in crate::core_erlang) enum ValueRef {
 impl ValueRef {
     /// `true` if evaluating this value can neither raise nor have an effect,
     /// so a consumer that discards it emits nothing for it. A `Doc` is opaque
-    /// (an arbitrary expression), so it is never pure.
+    /// (an arbitrary expression), so it is never pure. Every variant is named:
+    /// a new one has to say which it is.
     pub(in crate::core_erlang) fn is_pure(&self) -> bool {
-        !matches!(self, ValueRef::Doc(_))
+        match self {
+            ValueRef::Version(_)
+            | ValueRef::Var(_)
+            | ValueRef::Literal(_)
+            | ValueRef::CarrierValue(_) => true,
+            ValueRef::Doc(_) => false,
+        }
     }
 }
 

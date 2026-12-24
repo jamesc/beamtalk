@@ -625,6 +625,31 @@ fn compile_method_places_an_error_in_a_provided_method_in_the_protocols_file() {
     );
 }
 
+/// A file's warning in a method that the protocol provides names the protocol's
+/// file and the line there too (BT-6983).
+#[test]
+fn compile_places_a_warning_in_a_provided_method_in_the_protocols_file() {
+    let ranked = format!("{RANKED_SOURCE}\n\n  odd -> Integer => 3 zzqxwv");
+    let request = Map::from([
+        (atom("command"), atom("compile")),
+        (atom("source"), binary(VERSION_SOURCE)),
+        (atom("module_name"), binary("bt@version")),
+        (
+            atom("protocol_sources"),
+            protocol_source_list(&[("Ranked", &ranked, Some("src/ranked.bt"))]),
+        ),
+    ]);
+    let warnings = response_warnings(&handle_compile(&request));
+    let found = warnings
+        .iter()
+        .find(|w| w.message.contains("zzqxwv"))
+        .unwrap_or_else(|| panic!("no such warning: {warnings:?}"));
+    assert_eq!(
+        (found.file.as_deref(), found.line),
+        (Some("src/ranked.bt"), Some(6))
+    );
+}
+
 /// A class typed at the REPL prompt goes through `compile_expression`.
 #[test]
 fn inline_class_flattens_a_carried_protocol() {

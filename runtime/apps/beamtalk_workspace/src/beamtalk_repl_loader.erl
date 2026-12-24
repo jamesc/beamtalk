@@ -109,7 +109,8 @@ handle_load_source(SourceBin, Label, State) ->
     beamtalk_repl_loader_support:run_edit_of(
         unicode:characters_to_binary(Label),
         fun() ->
-            PrebuiltIndexes = beamtalk_repl_compiler:build_class_indexes(),
+            Indexes = beamtalk_repl_compiler:build_class_indexes(),
+            PrebuiltIndexes = Indexes#{report_warnings => true},
             install_compiled(
                 beamtalk_repl_compiler:compile_file(
                     Source, Label, false, undefined, PrebuiltIndexes

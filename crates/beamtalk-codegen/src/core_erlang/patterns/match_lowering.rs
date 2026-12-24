@@ -34,8 +34,8 @@ use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{
-    Block, Expression, ExpressionStatement, MatchArm, MessageSelector, Pattern, WellKnownSelector,
-    guard_operator_bif,
+    Block, Expression, ExpressionStatement, Literal, MatchArm, MessageSelector, Pattern,
+    WellKnownSelector, guard_operator_bif,
 };
 use beamtalk_core::source_analysis::Span;
 
@@ -260,59 +260,63 @@ impl CoreErlangGenerator {
             });
         let threading = producer.or(state_threading.as_ref());
 
-        let inner_doc =
-            if has_array_arm || has_type_arm || has_segmented_binary_arm || has_binary_arm {
-                self.generate_match_chain(&match_var, arms, threading)?
-            } else {
-                // All arms use native Core Erlang patterns (literals, variables, tuples, maps).
-                let mut parts: Vec<Document<'static>> = Vec::new();
-                parts.push(docvec!["case ", leaf::var(match_var.clone()), " of "]);
-                for (i, arm) in arms.iter().enumerate() {
-                    if i > 0 {
-                        parts.push(Document::Str(" "));
+        let (guard_literals, inner_doc) = self.with_hoisted_guard_literals(|this| {
+            Ok(
+                if has_array_arm || has_type_arm || has_segmented_binary_arm || has_binary_arm {
+                    this.generate_match_chain(&match_var, arms, threading)?
+                } else {
+                    // All arms use native Core Erlang patterns (literals, variables, tuples, maps).
+                    let mut parts: Vec<Document<'static>> = Vec::new();
+                    parts.push(docvec!["case ", leaf::var(match_var.clone()), " of "]);
+                    for (i, arm) in arms.iter().enumerate() {
+                        if i > 0 {
+                            parts.push(Document::Str(" "));
+                        }
+                        let mut nested = Vec::new();
+                        let pattern_doc =
+                            this.generate_pattern_guarded(&arm.pattern, &mut nested)?;
+                        parts.push(Document::Str("<"));
+                        parts.push(pattern_doc);
+                        parts.push(Document::Str(">"));
+                        this.push_scope();
+                        Self::collect_pattern_variables(&arm.pattern, |name, core_var| {
+                            this.bind_var(name, core_var);
+                        });
+                        let guard_doc = this.native_arm_guard(&match_var, arm, nested)?;
+                        parts.push(Document::Str(" when "));
+                        parts.push(guard_doc);
+                        parts.push(Document::Str(" -> "));
+                        let body_doc = this.generate_match_arm_body(&arm.body, threading)?;
+                        parts.push(body_doc);
+                        this.pop_scope();
                     }
-                    let mut nested = Vec::new();
-                    let pattern_doc = self.generate_pattern_guarded(&arm.pattern, &mut nested)?;
-                    parts.push(Document::Str("<"));
-                    parts.push(pattern_doc);
-                    parts.push(Document::Str(">"));
-                    self.push_scope();
-                    Self::collect_pattern_variables(&arm.pattern, |name, core_var| {
-                        self.bind_var(name, core_var);
+                    // BT-3943: no arm may match — raise a structured `#pattern_mismatch`
+                    // rather than the compiler's implicit raw `case_clause`
+                    // (`internal_error`). Skipped when an unguarded wildcard/variable
+                    // arm already makes the `case` exhaustive (the clause would be dead).
+                    let exhaustive = arms.iter().any(|arm| {
+                        arm.guard.is_none()
+                            && matches!(arm.pattern, Pattern::Wildcard(_) | Pattern::Variable(_))
                     });
-                    let guard_doc = self.native_arm_guard(&match_var, arm, nested)?;
-                    parts.push(Document::Str(" when "));
-                    parts.push(guard_doc);
-                    parts.push(Document::Str(" -> "));
-                    let body_doc = self.generate_match_arm_body(&arm.body, threading)?;
-                    parts.push(body_doc);
-                    self.pop_scope();
-                }
-                // BT-3943: no arm may match — raise a structured `#pattern_mismatch`
-                // rather than the compiler's implicit raw `case_clause`
-                // (`internal_error`). Skipped when an unguarded wildcard/variable
-                // arm already makes the `case` exhaustive (the clause would be dead).
-                let exhaustive = arms.iter().any(|arm| {
-                    arm.guard.is_none()
-                        && matches!(arm.pattern, Pattern::Wildcard(_) | Pattern::Variable(_))
-                });
-                if !exhaustive {
-                    let no_match_var = self.fresh_temp_var("NoMatch");
-                    let raise = self.pattern_mismatch_raise_doc(
-                        &match_var,
-                        "match:",
-                        "no match: arm matches the value",
-                    );
-                    parts.push(docvec![
-                        " <",
-                        leaf::var(no_match_var),
-                        "> when 'true' -> ",
-                        raise
-                    ]);
-                }
-                parts.push(Document::Str(" end"));
-                Document::Vec(parts)
-            };
+                    if !exhaustive {
+                        let no_match_var = this.fresh_temp_var("NoMatch");
+                        let raise = this.pattern_mismatch_raise_doc(
+                            &match_var,
+                            "match:",
+                            "no match: arm matches the value",
+                        );
+                        parts.push(docvec![
+                            " <",
+                            leaf::var(no_match_var),
+                            "> when 'true' -> ",
+                            raise
+                        ]);
+                    }
+                    parts.push(Document::Str(" end"));
+                    Document::Vec(parts)
+                },
+            )
+        })?;
 
         let doc = docvec![
             base_seed,
@@ -321,6 +325,7 @@ impl CoreErlangGenerator {
             " = ",
             value_doc.clone(),
             " in ",
+            guard_literals,
             inner_doc
         ];
         Ok(if threading.is_some() {
@@ -1169,6 +1174,38 @@ impl CoreErlangGenerator {
         Ok(Document::Vec(parts))
     }
 
+    /// Runs `lower`, the lowering of a `match:`'s arms, and answers the `let`s
+    /// of the large literals in their guards ahead of its result. The caller
+    /// puts them before the arms.
+    ///
+    /// A large string is written as one Core Erlang string, which is a call
+    /// until erlc folds it (`leaf::embedded_text`), and a guard allows no such
+    /// call. A variable bound to it is allowed, and erlc puts the literal back
+    /// into the guard (BT-6895).
+    fn with_hoisted_guard_literals<T>(
+        &mut self,
+        lower: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<(Document<'static>, T)> {
+        let outer = self.hoisted_guard_literals.replace(Vec::new());
+        let result = lower(self);
+        let hoisted = std::mem::replace(&mut self.hoisted_guard_literals, outer);
+        Ok((Document::Vec(hoisted.unwrap_or_default()), result?))
+    }
+
+    /// A literal in a guard: a variable bound ahead of the `match:` for one
+    /// that holds a large string, the literal itself for any other.
+    fn guard_literal_doc(&mut self, lit: &Literal) -> Document<'static> {
+        if self.hoisted_guard_literals.is_none() || !Self::literal_holds_large_text(lit) {
+            return Self::literal_doc(lit);
+        }
+        let var = self.fresh_temp_var("GuardText");
+        let binding = form::let_prefix(leaf::var(var.clone()), Self::expression_literal_doc(lit));
+        if let Some(hoisted) = &mut self.hoisted_guard_literals {
+            hoisted.push(binding);
+        }
+        leaf::var(var)
+    }
+
     /// Generates a Core Erlang guard expression.
     ///
     /// Core Erlang guards only allow a restricted set of BIFs:
@@ -1178,7 +1215,7 @@ impl CoreErlangGenerator {
         expr: &Expression,
     ) -> Result<Document<'static>> {
         match expr {
-            Expression::Literal(lit, _) => Ok(Self::literal_doc(lit)),
+            Expression::Literal(lit, _) => Ok(self.guard_literal_doc(lit)),
             // Parentheses are transparent in guards (and in segment sizes,
             // which lower through this function): `when: [(x + 1) > 2]`.
             Expression::Parenthesized { expression, .. } => {

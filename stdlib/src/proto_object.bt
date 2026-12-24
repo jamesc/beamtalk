@@ -102,9 +102,14 @@ abstract nil subclass: ProtoObject
   ///
   /// The timeout (in milliseconds or `#infinity`) limits the wait for an actor's
   /// answer. A method of a value or of a class runs in the sender and is never
-  /// cut off, so the timeout does not limit it. The exceptions are a class's
-  /// constructors (`new`, `new:`, `startLink`, `startLink:`): when one runs in
-  /// the class's constructor owner, the timeout limits the wait for it.
+  /// cut off, so the timeout does not limit it. Three kinds of class send are the
+  /// exceptions, and raise `timeout`:
+  ///
+  /// - a constructor (`new`, `new:`, `startLink`, `startLink:`) that runs in the
+  ///   class's constructor owner;
+  /// - a start of an actor (`spawn`, `spawnWith:`, `spawnAs:`, `spawnWith:as:`).
+  ///   The actor may go on starting;
+  /// - a test run of a `TestCase` class (`runAll`, `run:`). The tests go on.
   ///
   /// ## Examples
   /// ```beamtalk

@@ -185,3 +185,14 @@ fn a_comment_opening_a_bare_body_is_saved_in_it() {
         );
     }
 }
+
+#[test]
+fn a_file_compile_says_the_line_of_a_near_miss_divider() {
+    let class = "Object subclass: C\n  // == Running ==\n  run => 1\n";
+    let response = handle_compile(&compile_request(class));
+    let lines: Vec<_> = response_warnings(&response)
+        .into_iter()
+        .map(|w| w.line)
+        .collect();
+    assert_eq!(lines, [Some(2)]);
+}

@@ -178,6 +178,7 @@ pub(super) fn unsaved_comment_warnings(
                  by editing the file"
                     .to_string(),
             ),
+            ..Warning::default()
         })
         .collect()
 }

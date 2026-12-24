@@ -35,11 +35,12 @@ dictionary_setup() ->
     beamtalk_test_boot:wait_for_class('Dictionary', 50),
     ok.
 
-%% The generic `to_list/1` tests post through a Set's `do:`: wait for the
-%% `Set` class as well as the `Interval` canary.
+%% The `to_list/1` tests send `do:` to these: wait for them as well as the
+%% `Interval` canary.
 set_setup() ->
-    stdlib_setup(),
+    dictionary_setup(),
     beamtalk_test_boot:wait_for_class('Set', 50),
+    beamtalk_test_boot:wait_for_class('Bag', 50),
     ok.
 
 stdlib_teardown(_) -> ok.
@@ -121,9 +122,9 @@ inject_into_count_test() ->
 %%% ============================================================================
 %%%
 %%% These tests exercise the non-list branches of to_list/1: an Interval's
-%%% native walk (BT-6595), and the generic branch, which dispatches `do:` on the
-%%% receiver via beamtalk_primitive:send/3 (a Set here). Requires stdlib to be
-%%% loaded so that Set (a Collection subclass) can respond to do:.
+%%% native walk (BT-6595), that of a Set and of a Bag (BT-6656), and the generic
+%%% branch, which dispatches `do:` on the receiver via beamtalk_primitive:send/3
+%%% (a Dictionary here). Requires stdlib to be loaded so that they can respond to do:.
 
 to_list_non_list_test_() ->
     {setup, fun set_setup/0, fun stdlib_teardown/1, [
@@ -134,7 +135,15 @@ to_list_non_list_test_() ->
             fun to_list_interval_reductions_test/0},
         {"to_list on Interval agrees with the Interval's own do:",
             fun to_list_interval_agrees_with_do_test/0},
-        {"to_list on Set dispatches do:", fun to_list_set_test/0},
+        {"to_list on Set lists its elements", fun to_list_set_test/0},
+        {"to_list on Set and Bag agrees with their own do:",
+            fun to_list_set_and_bag_agree_with_do_test/0},
+        {"to_list on Set and Bag does not dispatch per element",
+            fun to_list_set_and_bag_reductions_test/0},
+        {"to_list on a Bag with a count that is no Integer raises as do: does",
+            fun to_list_bad_bag_test/0},
+        {"Interval do: does not dispatch per element", fun interval_do_does_not_dispatch_test/0},
+        {"to:by:do: with a held block", fun to_by_do_held_block_test/0},
         {"inject_into on Interval sums the range", fun inject_into_interval_test/0},
         {"to_list leaves unrelated mailbox messages untouched",
             fun to_list_preserves_mailbox_test/0},
@@ -159,7 +168,9 @@ to_list_empty_interval_test() ->
 make_interval(From, To, Step) ->
     #{'$beamtalk_class' => 'Interval', from => From, to => To, step => Step}.
 
-%% A Set takes the generic branch: no clause of its own.
+make_bag(Counts) ->
+    #{'$beamtalk_class' => 'Bag', counts => Counts}.
+
 make_set(Elements) ->
     beamtalk_set:from_list(Elements).
 
@@ -191,18 +202,22 @@ to_list_interval_agrees_with_do_test() ->
     lists:foreach(
         fun({F, T, S}) ->
             Interval = make_interval(F, T, S),
-            Ref = make_ref(),
-            Owner = self(),
-            Block = fun(Each) ->
-                Owner ! {Ref, Each},
-                ok
-            end,
-            beamtalk_primitive:send(Interval, 'do:', [Block]),
-            ViaDo = drain_ref(Ref, []),
+            ViaDo = passed_to_block(Interval, 'do:', []),
             ?assertEqual({F, T, S, ViaDo}, {F, T, S, beamtalk_collection:to_list(Interval)})
         end,
         Cases
     ).
+
+%% What `Receiver` passes to the block that is the last argument of `Selector`.
+passed_to_block(Receiver, Selector, Args) ->
+    Ref = make_ref(),
+    Owner = self(),
+    Block = fun(Each) ->
+        Owner ! {Ref, Each},
+        ok
+    end,
+    ?assertEqual(nil, beamtalk_primitive:send(Receiver, Selector, Args ++ [Block])),
+    drain_ref(Ref, []).
 
 drain_ref(Ref, Acc) ->
     receive
@@ -212,6 +227,73 @@ drain_ref(Ref, Acc) ->
 
 to_list_set_test() ->
     ?assertEqual([1, 2, 3], beamtalk_collection:to_list(make_set([1, 2, 3]))).
+
+%% BT-6656: the walks stand in for `Set>>do:` and `Bag>>do:`. 1 and 1.0 are two
+%% elements, and 100 is past the size where a Set and a map change their form.
+to_list_set_and_bag_agree_with_do_test() ->
+    lists:foreach(
+        fun(Elements) ->
+            Set = make_set(Elements),
+            ?assertEqual(passed_to_block(Set, 'do:', []), beamtalk_collection:to_list(Set)),
+            Counts = maps:from_list([{E, I rem 4} || {I, E} <- lists:enumerate(Elements)]),
+            Bag = make_bag(Counts),
+            Listed = beamtalk_collection:to_list(Bag),
+            ?assertEqual(passed_to_block(Bag, 'do:', []), Listed),
+            ?assertEqual(lists:sum(maps:values(Counts)), length(Listed))
+        end,
+        [[], [1], [1.0, 1, a, nil, [2]], lists:seq(1, 100)]
+    ),
+    ?assertEqual([a], beamtalk_collection:to_list(make_bag(#{a => 1, b => -1}))).
+
+%% As `to_list_interval_reductions_test/0`: the generic branch costs several
+%% times as many reductions an element.
+to_list_set_and_bag_reductions_test() ->
+    Set = make_set(lists:seq(1, 10000)),
+    Bag = make_bag(#{a => 5000, b => 5000}),
+    ?assert(to_list_reductions(Set) < 10000),
+    ?assert(to_list_reductions(Bag) < 40000).
+
+to_list_reductions(Collection) ->
+    {reductions, Before} = erlang:process_info(self(), reductions),
+    10000 = length(beamtalk_collection:to_list(Collection)),
+    {reductions, After} = erlang:process_info(self(), reductions),
+    After - Before.
+
+to_list_bad_bag_test() ->
+    ?assertBtError(
+        does_not_understand, beamtalk_collection:to_list(make_bag(#{a => <<"two">>}))
+    ).
+
+%% BT-6656: `runToBy:step:do:` is one loop, not a send per element.
+interval_do_does_not_dispatch_test() ->
+    Dispatch = {'bt@stdlib@integer', dispatch, 3},
+    Interval = make_interval(1, 1000),
+    1 = erlang:trace_pattern(Dispatch, true, [call_count]),
+    try
+        nil = beamtalk_primitive:send(Interval, 'do:', [fun(E) -> E end]),
+        {call_count, Calls} = erlang:trace_info(Dispatch, call_count),
+        ?assert(Calls < 100)
+    after
+        erlang:trace_pattern(Dispatch, false, [call_count])
+    end.
+
+%% The steps `runToBy:step:do:` makes for `to:by:do:`, Float ones included.
+to_by_do_held_block_test() ->
+    lists:foreach(
+        fun({From, To, Step, Expected}) ->
+            Passed = passed_to_block(From, 'to:by:do:', [To, Step]),
+            ?assert(Passed =:= Expected)
+        end,
+        [
+            {1, 7, 3, [1, 4, 7]},
+            {1, 2, 0.5, [1, 1.5, 2.0]},
+            {1, 3.5, 1, [1, 2, 3]},
+            {3, 1, -1, [3, 2, 1]},
+            {-1, -2, -0.5, [-1, -1.5, -2.0]},
+            {1, 0, 1, []},
+            {0, 1, -1, []}
+        ]
+    ).
 
 inject_into_interval_test() ->
     Interval = make_interval(1, 10),

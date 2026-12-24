@@ -226,8 +226,8 @@ fn append_and_extract_agree_on_slot_positions_for_both_families_together() {
     );
     assert_eq!(
         render_extracted(&stmts),
-        "let State1 = call 'erlang':'element'(2, Tuple) in \
-         let Self1 = call 'erlang':'element'(3, Tuple) in "
+        "let State1 = ( call 'erlang':'element'(2, Tuple) -| ['compiler_generated'] ) in \
+         let Self1 = ( call 'erlang':'element'(3, Tuple) -| ['compiler_generated'] ) in "
     );
 }
 
@@ -248,7 +248,7 @@ fn extract_state_only_shape() {
     );
     assert_eq!(
         render_extracted(&stmts),
-        "let State1 = call 'erlang':'element'(2, Tuple) in "
+        "let State1 = ( call 'erlang':'element'(2, Tuple) -| ['compiler_generated'] ) in "
     );
 }
 
@@ -269,8 +269,8 @@ fn extract_state_and_self_vt_shape() {
     );
     assert_eq!(
         render_extracted(&stmts),
-        "let State1 = call 'erlang':'element'(2, Tuple) in \
-         let Self1 = call 'erlang':'element'(3, Tuple) in "
+        "let State1 = ( call 'erlang':'element'(2, Tuple) -| ['compiler_generated'] ) in \
+         let Self1 = ( call 'erlang':'element'(3, Tuple) -| ['compiler_generated'] ) in "
     );
 }
 
@@ -297,8 +297,8 @@ fn extract_family_slots_honors_a_nonzero_base_arity() {
     );
     assert_eq!(
         render_extracted(&stmts),
-        "let State1 = call 'erlang':'element'(3, Tuple) in \
-         let Self1 = call 'erlang':'element'(4, Tuple) in "
+        "let State1 = ( call 'erlang':'element'(3, Tuple) -| ['compiler_generated'] ) in \
+         let Self1 = ( call 'erlang':'element'(4, Tuple) -| ['compiler_generated'] ) in "
     );
 }
 
@@ -321,8 +321,8 @@ fn extract_family_slots_orders_state_first_whatever_the_input_order() {
     );
     assert_eq!(
         render_extracted(&stmts),
-        "let State1 = call 'erlang':'element'(2, Tuple) in \
-         let Self1 = call 'erlang':'element'(3, Tuple) in "
+        "let State1 = ( call 'erlang':'element'(2, Tuple) -| ['compiler_generated'] ) in \
+         let Self1 = ( call 'erlang':'element'(3, Tuple) -| ['compiler_generated'] ) in "
     );
 }
 

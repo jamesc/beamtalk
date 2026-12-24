@@ -57,6 +57,8 @@ plain map shaped the same way) carrying at least `className` (Symbol) and
     entry's audit history is preserved);
   - an *add* (`'new-class'`, or a brand-new method) — removes what was added and
     retires its pending entries, so a later flush does not write it;
+  - trial edits (`tryCompile:source:`) over a saved change that is still pending —
+    brings back what was saved, which stays pending, and retires the trials (BT-6979);
   - a `'remove-class'` removal — recompiles and reinstalls the whole class
     from `prev_source_ref`, reusing the `newClass:at:` install path (ADR 0113);
   - a `'rename-class'`/`'rename-method'` — restores every rewritten site
@@ -327,6 +329,15 @@ revert_in_edit(ClassNameBin, SelectorAtom, TargetSide, AuthorKind) ->
             ok = refuse_when_name_was_taken(Entry),
             ok = refuse_edit_with_later_rename(Entry),
             install_revert_patch(ClassNameBin, SelectorAtom, PrevBody, Side, AuthorKind);
+        {revert_trials, [Newest | _] = Trials} ->
+            %% Trials are thrown away. The saved change under them is live again and
+            %% stays pending; nothing new is recorded (BT-6979).
+            ok = refuse_when_name_was_taken(Newest),
+            ok = refuse_edit_with_later_rename(Newest),
+            case beamtalk_workspace_revert_set:undo_edits(ClassNameBin, Trials) of
+                ok -> class_object_for(ClassNameBin);
+                {error, Error} -> beamtalk_error:raise(Error)
+            end;
         {remove, Entry} ->
             %% An *add* revert: the pre-patch state was "absent", so undo the add
             %% by removing the method or the new class. The kind tells us which.
@@ -1378,10 +1389,10 @@ class_object_for(ClassNameBin) ->
         undefined ->
             nil;
         Atom ->
-            case beamtalk_runtime_api:ensure_class(Atom) of
-                undefined ->
+            case beamtalk_runtime_api:class_exists(Atom) of
+                false ->
                     nil;
-                _ClassPid ->
+                true ->
                     beamtalk_class_object:new(Atom)
             end
     end.

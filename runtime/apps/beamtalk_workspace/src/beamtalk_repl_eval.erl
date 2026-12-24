@@ -371,7 +371,7 @@ lookup_alias(Name, State) ->
 -spec is_loaded_class(binary()) -> boolean().
 is_loaded_class(Name) ->
     try binary_to_existing_atom(Name, utf8) of
-        Atom -> beamtalk_class_registry:whereis_class(Atom) =/= undefined
+        Atom -> beamtalk_class_registry:class_exists(Atom)
     catch
         error:badarg -> false
     end.
@@ -547,7 +547,7 @@ do_dispatch(ClassNameBin, SelectorBin, Argv, Subscriber, State) ->
 %% The receiver name must be a registered class, dispatched class-side. That
 %% includes the class-side facades `Beamtalk`, `Workspace` and `Transcript`
 %% (ADR 0129): there are no singleton instances to resolve.
--type entry_receiver() :: {class, pid()}.
+-type entry_receiver() :: {class, atom()}.
 -spec resolve_entry(binary(), binary(), beamtalk_repl_errors:class_not_found_context()) ->
     {ok, entry_receiver(), atom()} | {error, #beamtalk_error{}}.
 resolve_entry(ClassNameBin, SelectorBin, Context) ->
@@ -567,9 +567,9 @@ resolve_entry(ClassNameBin, SelectorBin, Context) ->
 resolve_entry_receiver(ClassNameBin) ->
     case beamtalk_repl_errors:safe_to_existing_atom(ClassNameBin) of
         {ok, Name} ->
-            case beamtalk_runtime_api:ensure_class(Name) of
-                undefined -> error;
-                ClassPid -> {ok, {class, ClassPid}}
+            case beamtalk_runtime_api:class_exists(Name) of
+                false -> error;
+                true -> {ok, {class, Name}}
             end;
         {error, _} ->
             error
@@ -577,8 +577,8 @@ resolve_entry_receiver(ClassNameBin) ->
 
 %% Send a resolved entry class-side; the method runs in this process.
 -spec send_entry(entry_receiver(), atom(), list()) -> term().
-send_entry({class, ClassPid}, Selector, Args) ->
-    beamtalk_class_dispatch:class_send(ClassPid, Selector, Args).
+send_entry({class, ClassName}, Selector, Args) ->
+    beamtalk_class_dispatch:class_send(ClassName, Selector, Args).
 
 %% True when the selector is the arity-1 keyword form (`main:`), i.e. it ends in
 %% a single trailing colon — the CLI validates the shape, so a non-empty binary
@@ -1292,10 +1292,10 @@ stdlib_class_module(ClassNameBin) ->
     case beamtalk_repl_errors:safe_to_existing_atom(ClassNameBin) of
         {ok, ClassName} ->
             try
-                case beamtalk_runtime_api:whereis_class(ClassName) of
-                    undefined ->
+                case beamtalk_runtime_api:class_exists(ClassName) of
+                    false ->
                         none;
-                    _Registered ->
+                    true ->
                         Module = beamtalk_protocol_registry:defining_module(
                             ClassName, beamtalk_runtime_api:module_name(ClassName)
                         ),

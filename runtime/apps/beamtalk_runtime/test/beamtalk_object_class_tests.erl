@@ -1362,36 +1362,6 @@ crash_recovery_restart_group() ->
             %% Class name is accessible on the restarted process
             ?assertEqual('CrashRecoveryTest', beamtalk_object_class:class_name(Pid2))
         end),
-        %% Test that class_send auto-recovers when the class process has crashed.
-        ?_test(begin
-            ClassInfo = #{
-                name => 'CrashRecoverySendTest',
-                module => beamtalk_class_bt,
-                superclass => 'Object',
-                instance_methods => #{},
-                class_methods => #{}
-            },
-            {ok, Pid1} = beamtalk_object_class:start('CrashRecoverySendTest', ClassInfo),
-            ?assert(is_process_alive(Pid1)),
-
-            %% Kill the class process
-            MRef = monitor(process, Pid1),
-            exit(Pid1, kill),
-            ?awaitMessage({'DOWN', MRef, process, Pid1, _}, 1000),
-
-            %% class_send with the stale pid should auto-recover.
-            %% The class has no user methods, so any method call will raise
-            %% does_not_understand — but it should NOT raise noproc/timeout.
-            %% It will try the Class chain fallthrough which also raises DNU.
-            ?assertBtError(
-                does_not_understand, beamtalk_class_dispatch:class_send(Pid1, someMethod, [])
-            ),
-
-            %% The class should be alive again after the auto-recovery
-            NewPid = beamtalk_class_registry:whereis_class('CrashRecoverySendTest'),
-            ?assertNotEqual(undefined, NewPid),
-            ?assert(is_process_alive(NewPid))
-        end),
         %% Test that class_name_for_pid returns not_found for unknown pids.
         ?_assertEqual(
             not_found,

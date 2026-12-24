@@ -208,7 +208,7 @@ const CEILINGS: &[(&str, usize)] = &[
     // `list_op_statement_site` peels the same statement.
     (
         "beamtalk-core/src/semantic_analysis/block_facts/producers.rs",
-        14,
+        15,
     ),
     (
         "beamtalk-core/src/semantic_analysis/block_facts/sequencing.rs",

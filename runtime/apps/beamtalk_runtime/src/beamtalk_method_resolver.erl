@@ -190,9 +190,8 @@ resolve_with_hierarchy(ClassName, Selector) ->
             Method
     end.
 
-%% A name is looked up with `ensure_available/1`, which raises for a class that is down and
-%% waits for one that is being removed, and then read from its row. A class removed in between
-%% has no row: it is not found, as one that never was.
+%% A class removed between the look-up of its name and the read of its row is not found, as one
+%% that never was.
 -spec resolve_by_name(fun((atom(), selector()) -> compiled_method() | 'nil'), atom(), selector()) ->
     compiled_method() | 'nil'.
 resolve_by_name(Read, ClassName, Selector) ->
@@ -204,10 +203,10 @@ resolve_by_name(Read, ClassName, Selector) ->
 -spec find_by_name(fun((atom(), selector()) -> compiled_method() | 'nil'), atom(), selector()) ->
     {ok, compiled_method() | 'nil'} | class_not_found.
 find_by_name(Read, ClassName, Selector) ->
-    case beamtalk_class_registry:ensure_available(ClassName) of
-        undefined ->
+    case beamtalk_class_registry:class_exists(ClassName) of
+        false ->
             class_not_found;
-        _Available ->
+        true ->
             try
                 {ok, Read(ClassName, Selector)}
             catch
@@ -260,9 +259,8 @@ method_step(ClassName, Selector) ->
     end.
 
 -doc """
-`ClassName`'s immediate superclass, or `none` if there is no superclass or it is
-not registered. A superclass that is down is unavailable, not absent (BT-6490):
-it raises.
+`ClassName`'s immediate superclass, or `none` if there is no superclass or no
+class has its name.
 """.
 -spec available_superclass(atom()) -> atom() | none.
 available_superclass(ClassName) ->
@@ -270,8 +268,8 @@ available_superclass(ClassName) ->
         none ->
             none;
         SuperName ->
-            case beamtalk_class_registry:ensure_available(SuperName) of
-                undefined -> none;
-                _Available -> SuperName
+            case beamtalk_class_registry:class_exists(SuperName) of
+                false -> none;
+                true -> SuperName
             end
     end.

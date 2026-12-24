@@ -231,6 +231,9 @@ pub struct CoreErlangGenerator {
     /// value-type / actor / supervisor class entry and for extension targets.
     pub(in crate::core_erlang) current_class_field_types:
         std::collections::HashMap<String, crate::core_erlang::field_types::FieldTypeFact>,
+    /// The bindings of the large literals in the `when:` guards of the `match:`
+    /// being lowered ([`Self::with_hoisted_guard_literals`]); `None` outside one.
+    pub(in crate::core_erlang) hoisted_guard_literals: Option<Vec<Document<'static>>>,
     /// ADR 0118 phase 1a: sub-expressions `threaded_expression`'s
     /// sequencing rule (`threaded_prelude.rs`) has already compiled — each one's value
     /// (a sequencing temp, or a state-effecting producer's pure result
@@ -703,6 +706,7 @@ impl CoreErlangGenerator {
             current_method_param_types: std::collections::HashMap::new(),
             current_class_field_types: std::collections::HashMap::new(),
             precompiled_subexprs: std::collections::HashMap::new(),
+            hoisted_guard_literals: None,
             current_send_span: None,
             local_producer_sites: std::collections::HashSet::new(),
             repl_map_vars: std::collections::HashSet::new(),

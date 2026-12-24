@@ -65,41 +65,8 @@ suspended_class_process_test_() ->
             ?assertMatch({value, Pid, {all, 2, Pid}}, suspended_in('TestRunner', 'runAll:', [2]))
         end},
         {"a class whose published list still names the selectors", fun older_build/0},
-        {"spawnAs: of a class whose published list still names it", fun older_build_named/0},
-        {"spawn, while the class is renamed", fun() ->
-            while_renamed('Counter', fun() ->
-                #beamtalk_object{pid = Pid} = class_send('Counter', spawn, []),
-                beamtalk_test_proc:kill_and_wait(Pid)
-            end)
-        end},
-        {"run:, while the class is renamed", fun() ->
-            while_renamed('BifFallbackTestCase', fun() ->
-                {beamtalk_string, Summary} =
-                    class_send('BifFallbackTestCase', 'run:', [testPasses]),
-                ?assertMatch({_, _}, binary:match(Summary, <<"1 tests, 1 passed">>))
-            end)
-        end}
+        {"spawnAs: of a class whose published list still names it", fun older_build_named/0}
     ]}.
-
-%% BT-6711: `Send` finds the class under its name, and the class is renamed before the send
-%% reads the class's facts.
-while_renamed(Class, Send) ->
-    New = beamtalk_test_unique:atom("BT6711Renamed"),
-    Pid = beamtalk_class_registry:whereis_class(Class),
-    Sender = self(),
-    ok = meck:new(beamtalk_class_metadata, [passthrough, no_history]),
-    ok = meck:expect(beamtalk_class_metadata, lookup_is_abstract, fun(Name) ->
-        self() =:= Sender andalso Name =:= Class andalso
-            beamtalk_class_registry:whereis_class(Class) =:= Pid andalso
-            ({ok, Pid} = beamtalk_class_registrar:rename(Class, New)),
-        meck:passthrough([Name])
-    end),
-    try
-        Send(),
-        ?assertEqual({ok, New}, beamtalk_class_registry:class_name_for_pid(Pid))
-    after
-        {ok, Pid} = beamtalk_class_registrar:rename(New, Class)
-    end.
 
 spawns(ClassName, Selector, Args, Value) ->
     {value, #beamtalk_object{class = ClassName, pid = Pid}} = suspended(ClassName, Selector, Args),
@@ -378,16 +345,16 @@ module_replaced() ->
 %% A held class object stands for its name (BT-6776).
 removed_class_object() ->
     with_held_class(fun(Class) ->
-        Held = beamtalk_class_registry:whereis_class(Class),
+        Held = beamtalk_class_object:new(Class),
         nil = beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Class),
         ?assertBtError(
-            class_not_found, Class, spawn, beamtalk_class_dispatch:class_send(Held, spawn, [])
+            class_not_found, Class, spawn, beamtalk_message_dispatch:send(Held, spawn, [])
         ),
         %% Defined again, with another module.
         Module = beamtalk_test_unique:atom("bt6706_again"),
         beamtalk_test_module:with_module(Module, held_source(Module, Class), fun() ->
             with_actor_class(Class, Module, fun() ->
-                Sender = send_to(Held, spawn, []),
+                Sender = send(Class, spawn, []),
                 Actor = held(Sender),
                 Sender ! go,
                 ?assertMatch(

@@ -31,6 +31,7 @@ See `docs/development/erlang-guidelines.md` § Approved Cross-Context API.
 -export([
     all_classes/0,
     all_class_names/0,
+    class_exists/1,
     whereis_class/1,
     ensure_class/1,
     user_classes/0,
@@ -176,6 +177,11 @@ all_classes() ->
 all_class_names() ->
     beamtalk_class_registry:all_class_names().
 
+-doc "Whether a class with this name exists.".
+-spec class_exists(atom()) -> boolean().
+class_exists(ClassName) ->
+    beamtalk_class_registry:class_exists(ClassName).
+
 -spec whereis_class(atom()) -> pid() | undefined.
 whereis_class(ClassName) ->
     beamtalk_class_registry:whereis_class(ClassName).
@@ -243,12 +249,11 @@ remove_class_unrecorded(ClassName) ->
 -spec remove_class(atom(), fun((atom()) -> nil)) -> {ok, module()} | {error, #beamtalk_error{}}.
 remove_class(ClassName, Remove) ->
     try
-        %% Look up the module name inside the protected block to catch races
-        %% where the class dies between whereis_class/1 and module_name/1.
+        %% In the protected block: the class can be removed between the two reads.
         ModuleName =
-            case beamtalk_class_registry:whereis_class(ClassName) of
-                undefined -> undefined;
-                _Registered -> beamtalk_object_class_read:named_module(ClassName)
+            case beamtalk_class_registry:class_exists(ClassName) of
+                false -> undefined;
+                true -> beamtalk_object_class_read:named_module(ClassName)
             end,
         nil = Remove(ClassName),
         {ok, ModuleName}

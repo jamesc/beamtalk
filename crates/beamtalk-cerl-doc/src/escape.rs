@@ -16,15 +16,15 @@ pub fn escape_core_erlang_string(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-/// Escapes the UTF-8 bytes of `s` for a Core Erlang double-quoted string whose
-/// characters are those bytes (`0..=255`).
+/// Escapes `bytes` for a Core Erlang double-quoted string whose characters are
+/// those bytes (`0..=255`).
 ///
 /// The result is printable ASCII on one line: every other byte is a
 /// three-digit octal escape, so a digit after it cannot be read as part of it.
 #[must_use]
-pub fn escape_core_erlang_bytes(s: &str) -> String {
-    let mut result = String::with_capacity(s.len() + s.len() / 8);
-    for byte in s.bytes() {
+pub fn escape_core_erlang_bytes(bytes: &[u8]) -> String {
+    let mut result = String::with_capacity(bytes.len() + bytes.len() / 8);
+    for &byte in bytes {
         match byte {
             b'\\' => result.push_str("\\\\"),
             b'"' => result.push_str("\\\""),
@@ -156,14 +156,14 @@ mod tests {
 
     #[test]
     fn test_escape_core_erlang_bytes() {
-        assert_eq!(escape_core_erlang_bytes(""), "");
-        assert_eq!(escape_core_erlang_bytes("a\\\"b\nc"), "a\\\\\\\"b\\nc");
+        assert_eq!(escape_core_erlang_bytes(b""), "");
+        assert_eq!(escape_core_erlang_bytes(b"a\\\"b\nc"), "a\\\\\\\"b\\nc");
         // Three octal digits always, so a digit that follows stays a digit.
         assert_eq!(
-            escape_core_erlang_bytes("\u{0}1\t2\u{7f}3"),
+            escape_core_erlang_bytes(b"\x001\t2\x7f3"),
             "\\0001\\0112\\1773"
         );
-        assert_eq!(escape_core_erlang_bytes("é9"), "\\303\\2519");
+        assert_eq!(escape_core_erlang_bytes("é9".as_bytes()), "\\303\\2519");
     }
 
     #[test]

@@ -26,7 +26,7 @@ for each class, and one that was saved by then is left alone.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
--export([changeLogRevertAll/1, revert_entries/1]).
+-export([changeLogRevertAll/1, revert_entries/1, undo_edits/2]).
 
 -ifdef(TEST).
 -export([undo_unit/1, message/1]).
@@ -90,6 +90,29 @@ revert_entries(Seqs) ->
     beamtalk_repl_loader_support:edit_module_classes(
         Classes, fun() -> revert_in_edit(Seqs) end, fun(Busy) -> {error, Busy} end
     ).
+
+-doc """
+Undo `Edits`, all of one method of the class, for `beamtalk_workspace_revert`, which runs
+this in its own edit. What was there before them comes back, with its pending entry.
+""".
+-spec undo_edits(binary(), [entry(), ...]) -> ok | {error, #beamtalk_error{}}.
+undo_edits(ClassNameBin, [Edit | _] = Edits) ->
+    case undo_unit(by_seq(Edits)) of
+        {_Undone, []} ->
+            ok;
+        {_Undone, [{_, Reason} | _]} ->
+            {error,
+                ?REVERT:revert_state_error(
+                    iolist_to_binary([
+                        <<"revert: cannot undo the change of ">>,
+                        ClassNameBin,
+                        <<">>">>,
+                        ?LOG:entry_selector(Edit),
+                        <<": ">>,
+                        Reason
+                    ])
+                )}
+    end.
 
 -spec revert_in_edit([non_neg_integer()]) -> {ok, summary()} | {error, #beamtalk_error{}}.
 revert_in_edit(Seqs) ->

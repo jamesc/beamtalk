@@ -793,13 +793,44 @@ compile_file_via_port(Source, Path, StdlibMode, ModuleNameOverride) ->
 
 %% Compile file via beamtalk_compiler with pre-built class indexes.
 %% Pass `use_runtime_indexes` to derive indexes from the runtime registry.
-compile_file_via_port(Source, Path, StdlibMode, ModuleNameOverride, PrebuiltIndexes) ->
+%% With `report_warnings => true` among them, the compiler's warnings go to whoever
+%% collects this process's (`beamtalk_refactor_support:collect_changelog_warnings/1`):
+%% the file is compiled because it was asked for, not as part of another change.
+compile_file_via_port(Source, Path, StdlibMode, ModuleNameOverride, Indexes) ->
+    {Report, PrebuiltIndexes} =
+        case Indexes of
+            #{report_warnings := R} -> {R, maps:remove(report_warnings, Indexes)};
+            _ -> {false, Indexes}
+        end,
     case
         compile_file_with_warnings(Source, Path, StdlibMode, ModuleNameOverride, PrebuiltIndexes)
     of
-        {ok, Binary, ClassNames, ModuleName, _Warnings} -> {ok, Binary, ClassNames, ModuleName};
-        Other -> Other
+        {ok, Binary, ClassNames, ModuleName, Warnings} ->
+            Report andalso report_file_warnings(Path, Warnings),
+            {ok, Binary, ClassNames, ModuleName};
+        {ok, protocol_definition, _Info, Warnings} = Protocol ->
+            Report andalso report_file_warnings(Path, Warnings),
+            Protocol;
+        Error ->
+            Error
     end.
+
+-spec report_file_warnings(string(), [beamtalk_repl_protocol:warning()]) -> ok.
+report_file_warnings(Path, Warnings) ->
+    beamtalk_refactor_support:note_warnings([file_warning(Path, W) || W <- Warnings]).
+
+-spec file_warning(string(), beamtalk_repl_protocol:warning()) -> binary().
+file_warning(Path, #{message := Message, line := Line} = Warning) ->
+    File = maps:get(file, Warning, beamtalk_native_text:from_native(Path)),
+    Place = [<<" in ">>, File, <<" at line ">>, integer_to_binary(Line)],
+    beamtalk_repl_protocol:warning_text(Warning#{message := iolist_to_binary([Message, Place])});
+file_warning(Path, Warning) ->
+    %% Not from a place in the source: the code generator's.
+    iolist_to_binary([
+        beamtalk_repl_protocol:warning_text(Warning),
+        <<" in ">>,
+        beamtalk_native_text:from_native(Path)
+    ]).
 
 compile_file_with_warnings(Source, Path, StdlibMode, ModuleNameOverride, PrebuiltIndexes) ->
     SourceBin = beamtalk_repl_loader_support:encode_source(Source),

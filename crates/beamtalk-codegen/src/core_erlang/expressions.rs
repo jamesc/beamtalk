@@ -60,7 +60,8 @@ impl CoreErlangGenerator {
 
     /// [`Self::literal_doc`] for a literal in **expression** position: a large
     /// string, alone or in a list, is written as one string (BT-6786). A
-    /// pattern or guard takes `literal_doc`, which holds no call.
+    /// pattern takes `literal_doc`, which holds no call; a guard names a variable
+    /// bound to this (`guard_literal_doc`).
     pub(super) fn expression_literal_doc(lit: &Literal) -> Document<'static> {
         match lit {
             Literal::String(s) => leaf::tagged_string_expr(s),
@@ -68,6 +69,16 @@ impl CoreErlangGenerator {
                 Self::list_literal_doc(elements, Self::expression_literal_doc)
             }
             _ => Self::literal_doc(lit),
+        }
+    }
+
+    /// Whether [`Self::expression_literal_doc`] writes `lit` other than
+    /// [`Self::literal_doc`] does.
+    pub(super) fn literal_holds_large_text(lit: &Literal) -> bool {
+        match lit {
+            Literal::String(s) => s.len() >= leaf::LARGE_TEXT_BYTES,
+            Literal::List(elements) => elements.iter().any(Self::literal_holds_large_text),
+            _ => false,
         }
     }
 
@@ -182,13 +193,7 @@ impl CoreErlangGenerator {
             return (None, leaf::binary_segments(text));
         }
         let var = self.fresh_temp_var("interpText");
-        let binding = docvec![
-            "let ",
-            leaf::var(var.clone()),
-            " = ",
-            leaf::embedded_text(text),
-            " in "
-        ];
+        let binding = form::let_prefix(leaf::var(var.clone()), leaf::embedded_text(text));
         (Some(binding), leaf::binary_var_segment(var))
     }
 

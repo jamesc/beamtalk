@@ -977,14 +977,11 @@ atomically at one moment between its call and its return, so that the results ma
 sequential order. An answer that no order produces is a runtime bug. A choice between orders that
 are each valid is a contract decision, not a bug: label it `needs-spec` and ask.
 
-**Class registry contract.** On one node, every single-class operation (define, redefine, remove, lookup, and each reflection read) is linearizable: it appears to take effect at one instant between its call and its return, and an answer no sequential order of the concurrent operations could produce is a bug. The object is the class *name*, with its process, row and indexes together; a class object denotes whichever class holds that name now. A crash of a class process is itself an operation: it resets the class to its module's compiled state, or removes it once the restart limit is spent. An operation interrupted by a crash takes effect entirely or not at all, and an operation that answers an error has had no effect. Compound operations retry at most once and then answer a typed error. Reads that span several classes (superclass walks) are linearizable per step and are not a snapshot of the hierarchy. Nothing is promised across nodes: each node's registry is its own, and a class reference from another node resolves by name locally.
+**Class registry contract.** On one node, every single-class operation (define, redefine, remove, lookup, and each reflection read) is linearizable: it appears to take effect at one instant between its call and its return, and an answer no sequential order of the concurrent operations could produce is a bug. The object is the class *name*, with its process, row and indexes together; a class object denotes whichever class holds that name now. A crash of a class process is itself an operation: a restart resets the class to its module's compiled state, and a class without a module is removed. An operation interrupted by a crash takes effect entirely or not at all, and an operation that answers an error has had no effect. Compound operations retry at most once and then answer a typed error. Reads that span several classes (superclass walks) are linearizable per step and are not a snapshot of the hierarchy. Nothing is promised across nodes: each node's registry is its own, and a class reference from another node resolves by name locally.
 
-A class whose restart limit is spent is **down**: it has a row and no process. The name resolvers
-(`lookup`, `resolve`) answer `undefined`, as `ensure_class/1` documents. A read or send that
-reaches it, also up a superclass chain, answers the restart-limit error; `recover_class/1` answers
-that error (not `not_registered`) and `update_class/2` answers `class_unavailable` with the
-restart-limit reason. What `define` of a down class answers is undecided (BT-6471) and `remove` of
-one leaves its restart history behind (BT-6470, a bug), so the model generates neither.
+A class exists exactly when it has a row (`beamtalk_class_registry:class_exists/1`, BT-6714). A
+read or send looks at the row only, so a kill of the class's process changes no answer, and a send
+to the old name of a class that is being renamed answers as before the rename or `class_not_found`.
 
 **The registrar and the constructor owners.** Every write of a class (define, redefine, rename,
 document, remove) is one request to `beamtalk_class_registrar`, and a row is one insert, so no reader
@@ -1010,9 +1007,8 @@ The house fixes, one per shape:
   (BT-6430), and a class killed while `start/2` runs its `init/1` (BT-6433). A wrapper in a test
   may retry only where the contract says the caller is expected to, and cites it.
 - **Resolve by name at the point of use.** Do not hold a pid across a step. Take the name, and
-  resolve it where the call is made, through the recovering resolver. For example a send by name
-  to a crashed class (BT-6250), `canUnderstand:` from a name (BT-6431), and a read through a class
-  object after the class crashed and was restarted (BT-6432). The model treats a kill and its
+  resolve it where the call is made. For example `canUnderstand:` from a name (BT-6431), and a read through a class
+  object after the class was defined again (BT-6432). The model treats a kill and its
   restart as one step only for a caller that does this; a caller that holds a pid is two commands,
   resolve and then use, with a kill allowed between.
 
@@ -1554,6 +1550,8 @@ the builtins table) but stay in the source, so editing a marker changes neither 
 
 Run both and commit both files.
 
+`just test-example-docs` runs the `///` examples of every package under `examples/` the same way, with the package built and its classes loaded (BT-7040). It runs nightly only (`nightly.yml`, job `eunit-one-node`), not on pull requests.
+
 ## CI Pipeline
 
 The [CI workflow](../../.github/workflows/ci.yml) runs on every PR:
@@ -1656,10 +1654,12 @@ jobs whose result depends on the OTP version; every other suite runs on the OTP 
 the newest waiting one, as `edge.yml` does. A running run is never cancelled. When merges land faster than a
 run takes, the ones in between get no run of their own: theirs ends as `cancelled` without starting a job. So
 a run tests a range of commits, and a red `main` means "since the last green commit"; `ci-triage.yml` names
-that range. In the six test workflows a re-run of an old push run gets a group of its own, so it doesn't replace the
-newest waiting merge. `edge.yml` is the exception: its publishes must stay in one queue, so a re-run of an old
-edge run can still replace the newest waiting one, and a re-run of its publish job puts the older build back.
-Don't re-run an old edge run; dispatch `edge.yml` on `main` instead.
+that range. A re-run of an old push run gets a group of its own, so it doesn't replace the newest waiting merge.
+In `edge.yml` the publishes of all runs still go one at a time. A publish whose
+commit is older than the one `edge` has now fails (`bt-ci rolling-not-older`, BT-7043), so re-running an old edge
+run can't put its build back; to publish `edge` again, dispatch `edge.yml` on `main`. A re-run uses the workflow
+file of its own commit, so don't re-run an edge run from before this check (2026-12-24). The check reads the tag, which a publish moves
+last: after a publish that failed between the assets and the tag, a build between the two still passes (BT-7065).
 To test one commit of it, dispatch the workflow on a branch or tag at that commit
 (`gh workflow run ci.yml --ref <tag or branch>`; a dispatch does not take a bare SHA): it is keyed on its
 commit, so a push neither replaces it nor waits for it. A release does not need the push run: `window-gate`
@@ -2047,6 +2047,7 @@ fully type-annotated (`python3 -m mypy --strict ci_tool --exclude ci_tool/tests`
 | `bt-ci ci-ok verdict ci.yml` / `bt-ci ci-ok check [ci.yml]` | the `ci-ok` verdict from `$NEEDS` (which skips count as green) and the structural check that `ci-ok` needs every job and every job is gated | `ci_ok.py` |
 | `bt-ci code-filter [ci.yml]` | prints `true` when a changed path (stdin) is code for `ci.yml` | `ci_code_filter.py`, `path_filter.py` |
 | `bt-ci promote-verify verify\|waiver-payload\|recheck\|file-bug` | verifies a release candidate before `promote.yml` promotes it (`just test-promote-verify`) | `promote_verify.py` |
+| `bt-ci rolling-not-older --repo OWNER/NAME --tag TAG --sha SHA` | the commit is not older than the one the rolling tag has now; `edge.yml` and `nightly.yml` run it in the step that publishes (BT-7043) | (new) |
 | `bt-ci version-ahead --repo OWNER/NAME` | `VERSION` is strictly ahead of every published release; `nightly.yml` and `edge.yml` run it before publishing (`just test-version-ahead`) | `check_version_ahead.py` |
 | `bt-ci otp-window-green REPO SHA` | the commit passed the three BEAM suites on every OTP in `otp-support.toml`; `release.yml`'s `window-gate` runs it | `otp_window_green.py` |
 | `bt-ci ci-recipes` | `just ci` runs what `ci.yml` runs (`ci-recipes.toml`; `just check-ci-recipes`) | `check_ci_recipes.py` |
@@ -2087,6 +2088,7 @@ list cannot go stale. Counts of tracked top-level entries: 99 before BT-6054, 80
 | `package_release.py`, `test_package_release.py` | the logic of the reusable `package-release.yml` (version-change detection, tag check, registry entry writer; BT-6218); the tests pin it, the workflow's shape and a fixture shared with `publish.rs`; `just test-ci-ok` runs them |
 | `package_deps_bump.py`, `test_package_deps_bump.py` | the script behind the reusable `package-deps-bump.yml` workflow (BT-6217): it runs in a package repo's job, not in this repo's CI, and is tested against a fixture project with a fake runner |
 | `claude_review_ranges.py`, `test_claude_review_ranges.py` | the diffs `claude-review.yml` gives the reviewer (BT-6861); one file with no imports from `ci_tool`, because the package repositories carry copies of that workflow; `just test-ci-ok` runs the tests |
+| `dump_if_hung.py`, `test_dump_if_hung.py` | runs a command and, if it is still running after a limit, prints what its processes wait for and fails; `check-rust-partition.sh` lists a nextest archive with it |
 | `core_diff_normalise.py`, `test_core_diff_normalise.py` | a data normaliser for the corpus `.core` diff |
 | `check-lint-parity.py`, `check-pins.py`, `check_docs_refs.py`, `check_env_docs.py`, `lint-unchecked-params.py`, `unchecked-reason-spellings.txt`, `check_long_lines.py`, `check_adr_status.py`, `test_check_adr_status.py`, `lint_retired_syntax.py`, `test_lint_retired_syntax.py`, `lint_duplicate_tests.py`, `test_lint_duplicate_tests.py`, `check_generated.py`, `test_check_generated.py`, `check_release_binaries.py`, `test_check_release_binaries.py` | lints of repository content (lint levels, tool pins, `long-line` findings in the stdlib and examples, doc references, environment variables, ADR status against the ADR index, retired Beamtalk syntax in docs, tests with identical bodies, files with a `GENERATED` header against their generator, the installer's binary list against `release-binaries.txt`; `unchecked-reason-spellings.txt` is the fixture the unchecked lint and the formatter's doc reflow both read). They read no workflow and decide no job or release, so they are outside the gating group; a candidate for a later port |
 | `corpus-gate.sh`, `publish-guard.sh`, `publish-mode.sh`, `determine-version.sh`, `test-publish-guard.sh`, `test-determine-version.sh` | gating logic in bash, each with a bash test or a `test_merge_queue.py` pin. Not ported: a rewrite of the release path from bash to Python is a separate decision, so these are the open follow-ups of BT-6054 |

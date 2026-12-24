@@ -849,13 +849,11 @@ defmodule BtAttachWeb.Live.ClassModals do
   defp dispatch_new_class(socket, name, superclass, source, path) do
     case Facade.dispatch(:new_class, %{source: source, path: path}, RequestContext.build(socket)) do
       {:ok, created_path, warnings} ->
-        # The class is live but its ChangeLog entry was not recorded, so `flush`
-        # will not write the file: say so beside the success status.
-        socket = created_class(socket, name, created_path)
-
-        assign(socket,
-          save_result: Warnings.append(socket.assigns.save_result, warnings)
-        )
+        # The class is live, but the compiler warns, or its ChangeLog entry was not
+        # recorded, so `flush` will not write the file.
+        socket
+        |> created_class(name, created_path)
+        |> assign(:reload_warning, Warnings.block(warnings))
 
       {:ok, created_path} ->
         created_class(socket, name, created_path)

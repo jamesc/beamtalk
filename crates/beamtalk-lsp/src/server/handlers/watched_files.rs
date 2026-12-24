@@ -17,7 +17,7 @@
 //! No file watcher is added to the server itself: the client does the
 //! watching and this only reacts to what it reports.
 
-use crate::server::config::preload_dirs;
+use crate::server::config::{PreloadDir, preload_dirs};
 use crate::server::convert::uri_to_path;
 use crate::server::lock::{LockRecover, RwLockRecover};
 use beamtalk_language_service::LanguageService;
@@ -280,7 +280,7 @@ impl Backend {
             tokio::task::spawn_blocking(move || {
                 preload_dirs(&affected_roots(&candidates, &created_dirs, &roots))
                     .into_iter()
-                    .filter_map(|d| Utf8PathBuf::from_path_buf(d).ok())
+                    .filter_map(|d| Utf8PathBuf::from_path_buf(d.dir).ok())
                     .collect::<Vec<_>>()
             })
             .await
@@ -336,10 +336,10 @@ fn affected_roots(
             let dirs = preload_dirs(std::slice::from_ref(*root));
             paths
                 .iter()
-                .any(|p| p.starts_with(root) || dirs.iter().any(|d| p.starts_with(d)))
+                .any(|p| p.starts_with(root) || dirs.iter().any(|d| d.covers(p)))
                 || created_dirs
                     .iter()
-                    .any(|c| root.starts_with(c) || dirs.iter().any(|d| d.starts_with(c)))
+                    .any(|c| root.starts_with(c) || dirs.iter().any(|d| d.dir.starts_with(c)))
         })
         .cloned()
         .collect()
@@ -382,11 +382,11 @@ struct CreatedDirWalk {
 /// (BT-5188): all of it when it lies inside a preloaded directory, else only
 /// the preloaded directories inside it (a whole package renamed into place),
 /// else nothing — so an unrelated tree is never walked.
-fn walk_targets(dir: &std::path::Path, preload: &[std::path::PathBuf]) -> Vec<std::path::PathBuf> {
-    if let Some(covering) = preload.iter().find(|p| dir.starts_with(p)) {
+fn walk_targets(dir: &std::path::Path, preload: &[PreloadDir]) -> Vec<std::path::PathBuf> {
+    if let Some(covering) = preload.iter().find(|p| p.covers(dir)) {
         // Inside a skipped directory (`src/node_modules/x`) the preload
         // would not look, so neither does this walk.
-        let skipped = dir.strip_prefix(covering).is_ok_and(|rel| {
+        let skipped = dir.strip_prefix(&covering.dir).is_ok_and(|rel| {
             rel.components()
                 .any(|c| c.as_os_str().to_str().is_some_and(is_skipped_dir))
         });
@@ -398,8 +398,8 @@ fn walk_targets(dir: &std::path::Path, preload: &[std::path::PathBuf]) -> Vec<st
     }
     preload
         .iter()
-        .filter(|p| p.starts_with(dir))
-        .cloned()
+        .filter(|p| p.dir.starts_with(dir))
+        .map(|p| p.dir.clone())
         .collect()
 }
 
@@ -413,7 +413,7 @@ fn is_skipped_dir(name: &str) -> bool {
 /// found and by entries visited; hitting either cap is logged.
 fn walk_created_dirs(
     created_dirs: &[Utf8PathBuf],
-    preload: &[std::path::PathBuf],
+    preload: &[PreloadDir],
     max_files: usize,
     max_entries: usize,
 ) -> CreatedDirWalk {
@@ -481,6 +481,7 @@ fn resolve_actions(
         MAX_CREATED_DIR_FILES,
         MAX_CREATED_DIR_ENTRIES,
     );
+    // What the preload does not cover is dropped below.
     for f in walk.files {
         if !open.contains(&f) && seen.insert(f.clone()) {
             candidates.push((f, false));
@@ -489,7 +490,7 @@ fn resolve_actions(
     candidates
         .into_iter()
         .filter(|(p, _)| {
-            indexed.contains(p) || preload.iter().any(|dir| p.as_std_path().starts_with(dir))
+            indexed.contains(p) || preload.iter().any(|dir| dir.covers(p.as_std_path()))
         })
         .filter_map(|(path, deleted)| read_action(path, deleted))
         .collect()
@@ -535,7 +536,12 @@ mod tests {
         let scratch = root.join("scratch");
         fs::create_dir_all(&scratch).expect("dir");
         fs::write(scratch.join("x.bt"), "Object subclass: X\n").expect("x");
-        let walk = walk_created_dirs(&[utf8(scratch)], &[root.join("src")], 10, 10);
+        let walk = walk_created_dirs(
+            &[utf8(scratch)],
+            &[PreloadDir::own(root.join("src"))],
+            10,
+            10,
+        );
         assert_eq!(walk.visited, 0, "nothing outside the preload is visited");
         assert!(walk.files.is_empty());
     }
@@ -549,7 +555,12 @@ mod tests {
         fs::create_dir_all(root.join("scratch")).expect("scratch");
         fs::write(root.join("src").join("a.bt"), "").expect("a");
         fs::write(root.join("scratch").join("s.bt"), "").expect("s");
-        let walk = walk_created_dirs(&[utf8(root.clone())], &[root.join("src")], 10, 10);
+        let walk = walk_created_dirs(
+            &[utf8(root.clone())],
+            &[PreloadDir::own(root.join("src"))],
+            10,
+            10,
+        );
         assert_eq!(walk.files, vec![utf8(root.join("src").join("a.bt"))]);
         assert_eq!(walk.visited, 1);
     }
@@ -565,7 +576,7 @@ mod tests {
             fs::write(src.join(format!("n{i}.txt")), "").expect("txt");
         }
         fs::write(src.join("a.bt"), "").expect("a");
-        let walk = walk_created_dirs(&[utf8(src.clone())], &[src], 10, 5);
+        let walk = walk_created_dirs(&[utf8(src.clone())], &[PreloadDir::own(src)], 10, 5);
         assert_eq!(walk.visited, 5, "stops after the entry cap");
         assert!(walk.truncated, "truncation is reported");
     }
@@ -584,7 +595,12 @@ mod tests {
         std::os::unix::fs::symlink(elsewhere.join("shared.bt"), src.join("link.bt"))
             .expect("file link");
         std::os::unix::fs::symlink(&elsewhere, src.join("dirlink")).expect("dir link");
-        let walk = walk_created_dirs(&[utf8(src.clone())], std::slice::from_ref(&src), 10, 10);
+        let walk = walk_created_dirs(
+            &[utf8(src.clone())],
+            &[PreloadDir::own(src.clone())],
+            10,
+            10,
+        );
         assert_eq!(walk.files, vec![utf8(src.join("link.bt"))]);
     }
 
@@ -595,8 +611,56 @@ mod tests {
         let deep = root.join("src").join("node_modules").join("pkg");
         fs::create_dir_all(&deep).expect("dir");
         fs::write(deep.join("x.bt"), "").expect("x");
-        let walk = walk_created_dirs(&[utf8(deep)], &[root.join("src")], 10, 10);
+        let walk = walk_created_dirs(&[utf8(deep)], &[PreloadDir::own(root.join("src"))], 10, 10);
         assert!(walk.files.is_empty());
         assert_eq!(walk.visited, 0);
+    }
+
+    /// A dependency without `src/` is its whole directory, but its tests are not
+    /// source: the watcher takes what the preload takes, for a changed file and in a
+    /// created directory.
+    #[test]
+    fn the_tests_of_a_dependency_without_src_are_not_indexed() {
+        let ws = unique_temp_dir("dep-tests-not-indexed");
+        let (app, dep) = (ws.join("app"), ws.join("dep"));
+        fs::create_dir_all(app.join("src")).expect("app");
+        fs::create_dir_all(dep.join("test")).expect("dep");
+        fs::write(
+            app.join("beamtalk.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n\
+             [dependencies]\ndep = { path = \"../dep\" }\n",
+        )
+        .expect("manifest");
+        fs::write(
+            dep.join("beamtalk.toml"),
+            "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n",
+        )
+        .expect("manifest");
+        let (source, test) = (dep.join("lib.bt"), dep.join("test").join("lib_test.bt"));
+        fs::write(&source, "Object subclass: Lib\n").expect("source");
+        fs::write(&test, "TestCase subclass: LibTest\n").expect("test");
+
+        let updated = |changed: &[&std::path::PathBuf], created: &[&std::path::PathBuf]| {
+            let changed = changed.iter().map(|p| (utf8((*p).clone()), false));
+            let created: Vec<_> = created.iter().map(|p| utf8((*p).clone())).collect();
+            resolve_actions(
+                changed.collect(),
+                &HashSet::new(),
+                &created,
+                &HashSet::new(),
+                std::slice::from_ref(&app),
+            )
+            .into_iter()
+            .map(|action| match action {
+                Action::Update(path, _) | Action::Remove(path) => {
+                    path.file_name().expect("name").to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(updated(&[&source, &test], &[]), ["lib.bt"]);
+        assert_eq!(updated(&[], &[&dep]), ["lib.bt"]);
+        assert!(updated(&[], &[&dep.join("test")]).is_empty());
+        let _ = fs::remove_dir_all(&ws);
     }
 }

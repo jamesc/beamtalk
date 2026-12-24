@@ -565,3 +565,103 @@ fn findings_of_other_passes_in_a_provision_are_tagged() {
         );
     }
 }
+
+/// Two users in one buffer (the editor shows this, though one class per file is
+/// the rule) are both named, for a sealed override and for a validator's
+/// finding alike.
+#[test]
+fn two_users_of_a_provision_in_one_file_are_both_named() {
+    for (body, needle) in [("greet => 2", "sealed"), ("probe => nope", "nope")] {
+        let defs = protocol_defs(&format!(
+            "Protocol define: Greets\n  name -> String\n\n  {body}\n"
+        ));
+        let diagnostics = analyse_user(
+            "Object subclass: Base\n  sealed greet => 1\n\n\
+             Base subclass: Alpha\n  uses: Greets\n  name -> String => \"a\"\n\n\
+             Base subclass: Beta\n  uses: Greets\n  name -> String => \"b\"\n",
+            &defs,
+        );
+        let found: Vec<_> = diagnostics
+            .into_iter()
+            .filter(|d| d.message.contains(needle))
+            .collect();
+        assert!(
+            found.iter().all(|d| d.provision.is_some()),
+            "{body}: {found:?}"
+        );
+        let mut users: Vec<_> = found
+            .iter()
+            .flat_map(|d| d.provision.iter().flat_map(|p| p.users.clone()))
+            .collect();
+        users.sort();
+        users.dedup();
+        assert_eq!(users.len(), 2, "{body}: {found:?}");
+    }
+}
+
+/// A sealed override names the users that are at fault, and only those, also
+/// when the sealing class is in another file.
+#[test]
+fn a_sealed_override_names_the_users_at_fault() {
+    let defs = protocol_defs("Protocol define: Greets\n  greet => 2\n");
+    let users = |names: &str, superclass: &str| {
+        format!("{superclass} subclass: {names}\n  uses: Greets\n\n")
+    };
+    let cases = [
+        // Only the second user overrides a sealed method.
+        (
+            format!(
+                "Object subclass: Base\n  sealed greet => 1\n\n{}{}",
+                users("Alpha", "Object"),
+                users("Beta", "Base")
+            ),
+            vec!["Beta"],
+        ),
+        // The users have different sealing ancestors.
+        (
+            format!(
+                "Object subclass: One\n  sealed greet => 1\n\n\
+                 Object subclass: Two\n  sealed greet => 1\n\n{}{}",
+                users("Alpha", "One"),
+                users("Beta", "Two")
+            ),
+            vec!["Alpha", "Beta"],
+        ),
+    ];
+    for (source, expected) in cases {
+        assert_eq!(
+            sealed_users(&analyse_user(&source, &defs)),
+            expected,
+            "{source}"
+        );
+    }
+
+    let base = parse_clean("Object subclass: Base\n  sealed greet => 1\n");
+    let classes = ClassHierarchy::extract_class_infos(&base);
+    let package = crate::semantic_analysis::PackageContext::new()
+        .with_protocol_defs(defs.clone())
+        .with_classes(classes);
+    let module = parse_clean(&format!(
+        "{}{}",
+        users("Alpha", "Object"),
+        users("Beta", "Base")
+    ));
+    let diagnostics = analyse_full(&module, AnalysisContext::default().with_package(&package))
+        .result
+        .diagnostics;
+    assert_eq!(sealed_users(&diagnostics), vec!["Beta"]);
+}
+
+/// The users that the sealed-override errors name, sorted; every error names one.
+fn sealed_users(diagnostics: &[Diagnostic]) -> Vec<String> {
+    let mut users: Vec<String> = diagnostics
+        .iter()
+        .filter(|d| d.message.contains("sealed method"))
+        .flat_map(|d| {
+            let origin = d.provision.as_ref().unwrap_or_else(|| panic!("{d:?}"));
+            origin.users.iter().map(ToString::to_string)
+        })
+        .collect();
+    users.sort();
+    users
+}

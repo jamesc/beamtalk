@@ -181,16 +181,20 @@ Accepts raw Beamtalk values from `spawnWith:`: the `args` field may be a
 Beamtalk Array (tagged map) which is coerced to an Erlang list. The `env`
 field has its `$beamtalk_class` key stripped if present.
 """.
--spec init(config()) -> {ok, map()} | {stop, term()}.
+-spec init(config()) -> {ok, map()} | {stop | error, term()}.
 init(Config) ->
     ok = beamtalk_logging_config:set_domain(stdlib),
     try beamtalk_subprocess_port:validate_config('Subprocess', [], Config) of
         #{executable := Executable, args := Args} = ValidConfig ->
             Options = maps:with([env, clean_env, dir], ValidConfig),
-            Port = beamtalk_exec_port:open(),
-            ChildId = 0,
-            beamtalk_exec_port:start_child(Port, ChildId, Executable, Args, Options),
-            start_state(Executable, Port, ChildId, Options)
+            case beamtalk_subprocess_port:open_exec('Subprocess') of
+                {ok, Port} ->
+                    ChildId = 0,
+                    beamtalk_exec_port:start_child(Port, ChildId, Executable, Args, Options),
+                    start_state(Executable, Port, ChildId, Options);
+                {error, Missing} ->
+                    {error, Missing}
+            end
     catch
         %% A bad `spawnWith:` config is the caller's error, not a failed start.
         error:#{error := #beamtalk_error{} = Err} ->

@@ -27,6 +27,7 @@ beamtalk deps outdated      # List registry dependencies with a newer release (-
 # Development
 beamtalk repl               # Interactive REPL (connects to workspace)
 beamtalk test               # Run test suite
+beamtalk test-docs --doc-comments src  # Run the /// examples
 
 # Type coverage (ADR 0077)
 beamtalk type-coverage              # Per-class coverage report
@@ -48,7 +49,7 @@ beamtalk generate native MyActor # Generate skeleton gen_server from a native: A
 
 For full details on `beamtalk.toml`, dependencies, lockfiles, qualified names, and collision detection, see the [Package Management](beamtalk-packages.md) guide.
 
-**`beamtalk build --escript`** packs the project, all of its dependencies (path, git, registry and native, transitive ones included) and the Beamtalk runtime into one executable file. The machine that runs it needs Erlang/OTP, not Beamtalk. Files in a package's `priv/` cannot be used from inside it: a native library (`.so`, `.dll`, `.dylib`) fails the build, and any other file is a warning that names the package and the file. A link in `priv/` to a directory outside its package fails the build too. Use `beamtalk release` for a program that needs them.
+**`beamtalk build --escript`** packs the project, all of its dependencies (path, git, registry and native, transitive ones included) and the Beamtalk runtime into one executable file. The machine that runs it needs Erlang/OTP, not Beamtalk. Files in a package's `priv/` cannot be used from inside it: a native library (`.so`, `.dll`, `.dylib`) fails the build, and any other file is a warning that names the package and the file. A link in `priv/` to a directory outside its package fails the build too. Use `beamtalk release` for a program that needs them. `Subprocess` and `ReactiveSubprocess` start programs through the helper `beamtalk-exec`, which is not in the file: they need Beamtalk on the `PATH` of the machine that runs it, and answer an error `Result` that says so without it. The build warns and names each place that uses them, in the project and in its dependencies. Use `OS run:` in an escript: it needs no helper, but does less. It runs one shell command line and waits for its end (30 seconds, or the `timeout:` given), answers what the command wrote to standard output (UTF-8 text, at most 10 MB), and reports no exit status. It cannot write to the command's input, read its output line by line, or set its environment or directory, and text you do not control must not go into the command line.
 
 ### Project Types
 
@@ -161,6 +162,10 @@ Beamtalk uses content-hash-based change detection to avoid redundant work (BT-31
 - **`--warnings-as-errors` with cached diagnostics** — `build --warnings-as-errors` judges replayed cached diagnostics against the current run's options (BT-5045). A second `build --warnings-as-errors` after a plain `build` of the same sources fails on warnings, even though the files were not recompiled.
 - **Test fixtures (BT-6869)** — `beamtalk test` keeps the compiled `test/fixtures/*.bt` in `_build/dev/test_fixtures/ebin/` and decides with the same hashes, consulted signatures and provenance stamp which of them to compile again. Every run still loads all fixtures, so a test can find one by its name at run time. Outside a package (as in the repository's `stdlib/test`), the `_build/` is made next to the `fixtures/` directory. A run copies the compiled fixtures before it starts, so two runs in one checkout don't affect each other. With `BEAMTALK_NO_BUILD_LOCK=1` no fixture is kept, and every run compiles all of them.
 
+### Running `///` Examples
+
+`beamtalk test-docs --doc-comments src` runs the ` ```beamtalk ` blocks of the `///` comments in every `.bt` file below `src`. A block with a `// =>` line is an example: it runs in a session of its own and each `// =>` is compared with what the REPL prints (`_` matches anything, and a second `//` adds a note). In a package (a `beamtalk.toml` above the file) the package and its dependencies are built first, as for `beamtalk test`, so examples use their classes without loading anything. To leave a block out, put `/// <!-- btskip: reason -->` on the line before its fence.
+
 ### Diagnostic Summary (BT-2014)
 
 At the end of a successful build, `beamtalk build` prints a summary of non-error diagnostics grouped by category and severity. This lets you track typing progress at a glance:
@@ -182,7 +187,9 @@ When walking a directory, `beamtalk lint` — like `fmt` and MCP lint — skips 
 
 A `.beamtalk-lint-exempt` file in the linted directory lists subdirectory names (one per line, `#` comments) whose diagnostics are suppressed: they are not printed, not counted, and do not affect the exit code. The exempted directories still feed cross-file context — resolution and type information — so they do not create false positives in the files that are reported. This is CLI-only; MCP `lint` does not read the file.
 
-`beamtalk lint` also loads FFI type signatures from the build cache (`_build/type_cache/`) so that lint and build agree on Erlang FFI return types. Cache entries are validated against live `.beam` file mtimes and against the producing compiler's Erlang→Beamtalk type-mapping stamp (BT-2852) — if the underlying module has been recompiled since the cache was written, or the entry was written by a `beamtalk` build with different type-mapping logic, the stale entry is skipped and lint falls back to untyped-FFI inference. If the project has never been built, lint proceeds without a cache (matching its pre-cache behaviour).
+`beamtalk lint` types calls to Erlang functions from the `-spec`s of the installed Erlang/OTP, the package's own Erlang modules and its dependencies, as `beamtalk build` does, and needs no build first. What it reads is cached in `_build/type_cache/`, checked against the `.beam` files.
+
+If some of these types cannot be read, for example because `erl` does not start, `beamtalk lint`, `beamtalk type-coverage` and MCP `lint` stop with an error that gives the reason: without the types they would report correct calls and miss wrong ones. `beamtalk build`, `check` and `test` print the same text as a warning and go on, and the language server shows it as a message.
 
 ### `long-line` lint (BT-6344)
 

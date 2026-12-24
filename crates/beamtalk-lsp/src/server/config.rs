@@ -218,34 +218,65 @@ fn fetched_dependency_checkouts(root: &Path) -> Vec<DependencyCheckout> {
     out.sort_unstable_by(|a, b| a.root.cmp(&b.root));
     out
 }
-/// The source directories of every dependency of `root` found on disk
-/// ([`root_dependencies`]).
-pub(in crate::server) fn dependency_src_dirs(root: &Path) -> Vec<PathBuf> {
-    root_dependencies(root)
-        .into_iter()
-        .map(|dep| dep.src.into_std_path_buf())
-        .collect()
+/// A directory [`collect_preload_files`] walks, and which of its files it takes.
+#[derive(Debug, Clone)]
+pub(in crate::server) struct PreloadDir {
+    pub(in crate::server) dir: PathBuf,
+    /// The root of the dependency whose source this is. Such a directory can be the
+    /// whole dependency, with its tests and stubs, which are no source of it.
+    dependency: Option<camino::Utf8PathBuf>,
 }
+
+impl PreloadDir {
+    /// `src/` or `test/` of a workspace root: every file counts.
+    pub(in crate::server) fn own(dir: PathBuf) -> Self {
+        Self {
+            dir,
+            dependency: None,
+        }
+    }
+
+    fn of_dependency(dep: DependencyCheckout) -> Self {
+        Self {
+            dir: dep.src.into_std_path_buf(),
+            dependency: Some(dep.root),
+        }
+    }
+
+    /// Whether the preload takes `path`, or looks into it if it is a directory.
+    pub(in crate::server) fn covers(&self, path: &Path) -> bool {
+        path.starts_with(&self.dir)
+            && match (&self.dependency, camino::Utf8Path::from_path(path)) {
+                (Some(root), Some(path)) => is_project_source(root, path),
+                _ => true,
+            }
+    }
+}
+
 /// The directories [`collect_preload_files`] walks for `roots`: each root's
 /// `src/` and `test/`, and each dependency's source directory (path
 /// dependencies included). Reads each root's manifest, so call it off the
 /// async executor for many roots.
-pub(in crate::server) fn preload_dirs(roots: &[PathBuf]) -> Vec<PathBuf> {
+pub(in crate::server) fn preload_dirs(roots: &[PathBuf]) -> Vec<PreloadDir> {
     roots
         .iter()
         .flat_map(|root| {
             [root.join("src"), root.join("test")]
+                .map(PreloadDir::own)
                 .into_iter()
-                .chain(dependency_src_dirs(root))
+                .chain(
+                    root_dependencies(root)
+                        .into_iter()
+                        .map(PreloadDir::of_dependency),
+                )
         })
         .collect()
 }
-/// Whether `path` lies in a directory [`collect_preload_files`] walks for
-/// some workspace root ([`preload_dirs`]).
-/// Must stay in lockstep with that walk: it decides which closed files keep
-/// their on-disk index entry in `did_close`.
+/// Whether [`collect_preload_files`] takes `path` for some workspace root
+/// ([`preload_dirs`]). It decides which closed files keep their on-disk index
+/// entry in `did_close`.
 pub(in crate::server) fn preload_covers(path: &Path, roots: &[PathBuf]) -> bool {
-    preload_dirs(roots).iter().any(|dir| path.starts_with(dir))
+    preload_dirs(roots).iter().any(|dir| dir.covers(path))
 }
 /// [`collect_preload_files_within`] with a whole fresh [`PRELOAD_MAX_FILES`]
 /// budget — the walk's behaviour in isolation, for tests.
@@ -376,11 +407,9 @@ fn walk_dependency_sources(
 ) {
     for root in roots {
         for dep in root_dependencies(root) {
-            let found = walk.files_in(dep.src.as_std_path());
-            user_paths.extend(found.into_iter().filter(|path| {
-                camino::Utf8Path::from_path(path)
-                    .is_none_or(|path| is_project_source(&dep.root, path))
-            }));
+            let source = PreloadDir::of_dependency(dep);
+            let found = walk.files_in(&source.dir);
+            user_paths.extend(found.into_iter().filter(|path| source.covers(path)));
         }
     }
 }

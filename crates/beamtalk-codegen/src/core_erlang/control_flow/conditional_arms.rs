@@ -401,8 +401,8 @@ impl CoreErlangGenerator {
             frame,
             ..
         } = cx;
-        let thread_scope = self.thread_ahead(expr, stmts, frame)?;
         if is_last {
+            let thread_scope = self.thread_ahead(expr, stmts, frame)?;
             let result_var = self.fresh_temp_var("BranchResult");
             let expr_doc = self.expression_doc(expr)?;
             self.finish_precompiled_scope(thread_scope)?;
@@ -417,7 +417,7 @@ impl CoreErlangGenerator {
                 span,
             ));
             *last_result = Some(ValueRef::Var(result_var));
-        } else {
+        } else if let Some(thread_scope) = self.thread_ahead_discarded(expr, stmts, frame)? {
             let seq_var = self.fresh_temp_var("seq");
             let expr_doc = self.expression_doc(expr)?;
             self.finish_precompiled_scope(thread_scope)?;
@@ -508,15 +508,18 @@ impl CoreErlangGenerator {
         } = cx;
         let tv = self.threaded_expression(expr, frame)?;
         stmts.extend(tv.prelude);
+        if !is_last {
+            let doc = self.discarded_value_doc(&tv.value);
+            stmts.push(ThreadedStmt::Statement(doc, span));
+            return Ok(());
+        }
         let value_doc = self.threaded_value_doc(&tv.value);
-        let var = self.fresh_temp_var(if is_last { "BranchResult" } else { "seq" });
+        let var = self.fresh_temp_var("BranchResult");
         stmts.push(ThreadedStmt::Statement(
             docvec!["let ", leaf::var(var.clone()), " = ", value_doc, " in "],
             span,
         ));
-        if is_last {
-            *last_result = Some(ValueRef::Var(var));
-        }
+        *last_result = Some(ValueRef::Var(var));
         Ok(())
     }
 

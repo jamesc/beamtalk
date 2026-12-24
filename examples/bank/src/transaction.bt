@@ -9,7 +9,7 @@
 ///
 /// ## Examples
 /// ```beamtalk
-/// txn := Transaction amount: 250 from: "Alice" to: "Bob" status: "completed" timestamp: nil
+/// txn := Transaction amount: 250 from: "Alice" to: "Bob" timestamp: nil status: "completed"
 /// txn amount   // => 250
 /// txn status   // => "completed"
 /// ```

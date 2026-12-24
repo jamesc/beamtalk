@@ -219,6 +219,27 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".empty button", "Load the project")
     end
 
+    test "loading the project shows the compiler's warnings, each with its hint", %{conn: conn} do
+      Stub.set_project(%{name: "bank"})
+      Stub.set_browse_classes([%{"name" => "Object", "source_origin" => "stdlib"}])
+
+      Stub.put_eval_result(
+        {:ok, %{errors: [], unchangedCount: 0}, "",
+         [
+           %{message: "Unresolved class `Nowhere` in src/a.bt at line 10", hint: "Not defined."},
+           %{message: "Integer does not understand 'foo' in src/a.bt at line 9", hint: nil}
+         ]}
+      )
+
+      view = open(conn, "/next")
+      view |> element(".empty button", "Load the project") |> render_click()
+      render_async(view)
+
+      assert view |> element(".outcome .amber") |> render() =~
+               "Warning: Unresolved class `Nowhere` in src/a.bt at line 10\nHint: Not defined.\n" <>
+                 "Warning: Integer does not understand"
+    end
+
     for {what, reply} <- [
           {"that fails", {:error, "no project here", "", []}},
           {"with errors", {:ok, %{errors: [%{path: "a.bt"}], unchangedCount: 0}, "", []}}
@@ -788,6 +809,16 @@ defmodule BtAttachWeb.NextLiveTest do
       refute has_element?(view, "#structure-form")
     end
 
+    test "a new class shows the compiler's warnings on lines of their own", %{conn: conn} do
+      Stub.put_save_warnings(["Unresolved class `Nowhere`", "Unused variable x"])
+      view = open(conn, "/next")
+      view |> element(".list button", "New class") |> render_click()
+      view |> form("#structure-form", name: "EventStore", superclass: "Object") |> render_submit()
+
+      assert view |> element(".amber.lines[role=status]") |> render() =~
+               "when you save.\nWarning: Unresolved class `Nowhere`\nWarning: Unused variable x"
+    end
+
     test "what is not a class name never reaches the workspace", %{conn: conn} do
       view = open(conn, "/next")
       view |> element(".list button", "New class") |> render_click()
@@ -829,6 +860,19 @@ defmodule BtAttachWeb.NextLiveTest do
       view |> element(".tab", "Code") |> render_click()
       assert has_element?(view, "h1", "Counter")
       refute has_element?(view, "[role=status]", "increment is removed.")
+    end
+
+    test "a removed protocol is not said to have a file to delete under Changes", %{conn: conn} do
+      Stub.set_browse_classes([%{"name" => "Printable", "source_origin" => "project"}])
+      Stub.put_save_warnings(["src/printable.bt still declares it"])
+      view = open(conn, "/next/code/Printable")
+      remove = element(view, "button[phx-value-what=class]", "Remove")
+      assert render(remove) =~ "brings it back when it is loaded"
+      refute render(remove) =~ "under Changes"
+
+      render_click(remove)
+      said = view |> element(".good.lines[role=status]") |> render()
+      assert said =~ "Printable is removed.\nWarning: src/printable.bt still declares it"
     end
 
     test "that a class was removed is not said again on a later visit", %{conn: conn} do
@@ -1509,6 +1553,13 @@ defmodule BtAttachWeb.NextLiveTest do
       assert {:git_revert_file, "src/counter.bt", "v1"} in Stub.calls()
       assert {:reload_file, "src/counter.bt"} in Stub.calls()
       assert has_element?(view, ".good", "is thrown away")
+
+      Stub.set_reload_file({:ok, ["Counter"], ["Unused variable x in src/counter.bt at line 3"]})
+      ask.()
+      view |> element(".ask button", "Throw it away") |> render_click()
+
+      assert view |> element(".good.lines", "is thrown away") |> render() =~
+               "\nWarning: Unused variable x in src/counter.bt at line 3"
 
       Stub.set_reload_file({:error, :no})
       ask.()

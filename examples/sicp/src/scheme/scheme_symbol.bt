@@ -21,7 +21,7 @@ typed Value subclass: SchemeSymbol
   ///
   /// ## Examples
   /// ```beamtalk
-  /// SchemeSymbol withName: "car"   // => a SchemeSymbol
+  /// SchemeSymbol withName: "car"   // => car   // a SchemeSymbol
   /// ```
   class withName: n :: String -> SchemeSymbol => SchemeSymbol symName: n
 

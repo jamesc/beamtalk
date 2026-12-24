@@ -757,10 +757,11 @@ them `tprof` answers `badarg` and `eprof` crashes with
 `runtime/apps/beamtalk_stdlib/test/beamtalk_otp_profiler_tests.erl`.
 
 ```erlang
-%% Ad-hoc: time one Beamtalk dispatch call (MFA form profiles just it).
+%% Ad-hoc: time one Beamtalk dispatch call. Without a `pattern`, tprof measures
+%% every function of every loaded module, whatever is called.
 {Class, {call_time, Entries}} = tprof:profile(
     'bt@stdlib@integer', dispatch, ['class', [], 5],
-    #{type => call_time, report => return}).
+    #{type => call_time, report => return, pattern => {'bt@stdlib@integer', '_', '_'}}).
 
 %% Whole-expression: trace everything the fun calls; use start_profiling/
 %% stop_profiling/analyze to also print the per-function table.
@@ -770,6 +771,9 @@ them `tprof` answers `badarg` and `eprof` crashes with
 
 Notes:
 
+- On OTP 29, reading `call_time` takes about 70 µs per function (OTP 28: 1 µs), so without a
+  `pattern` a node with 35,000 loaded functions needs about 2.5 s for it. To find out which
+  functions are called, start with `call_count`, which is fast on both.
 - Beamtalk functions show up under their compiled module names
   (`bt@package@module`), e.g. `bt@stdlib@integer:dispatch/3` — value-type
   methods additionally appear as `methodName/1` entries on the same module.
@@ -865,7 +869,7 @@ code.
 Examples:
 
 ```text
-Send 'foo:' at line 23: dynamic dispatch (receiver: Dynamic (unannotated parameter) [dynamic]; reason: untyped)
+Send 'foo:' at line 23: dynamic dispatch (receiver: Dynamic (unannotated parameter) [dynamic]; reason: untyped; implementors: 2)
 Send 'asHex' at line 12: dynamic dispatch (receiver: String [Object, declared]; reason: builtin — String: the dynamic path answers 'asHex' outside bt@stdlib@string)
 Send 'start' at line 40: dynamic dispatch (receiver: AppSupervisor [Object, declared]; reason: supervisor — AppSupervisor instances are Supervisor handles (beamtalk_supervisor tuples))
 ```

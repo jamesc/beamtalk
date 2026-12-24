@@ -712,25 +712,7 @@ fn build_root_class_corpus_lists_only_its_own_classes() {
 #[test]
 fn build_rejects_overriding_a_method_sealed_in_another_file_or_dependency() {
     let root = tempfile::tempdir().expect("create tempdir");
-    let write_package = |name: &str, deps: &str, files: &[(&str, &str)]| {
-        let dir = root.path().join(name);
-        std::fs::create_dir_all(dir.join("src")).unwrap();
-        std::fs::write(
-            dir.join("beamtalk.toml"),
-            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n{deps}"),
-        )
-        .unwrap();
-        for (file, source) in files {
-            std::fs::write(dir.join("src").join(file), source).unwrap();
-        }
-        dir
-    };
-    let run = |dir: &std::path::Path, command: &str| {
-        cli_common::beamtalk()
-            .current_dir(dir)
-            .arg(command)
-            .assert()
-    };
+    let write_package = |name, deps, files| write_package(root.path(), name, deps, files);
 
     write_package(
         "sealeddep",
@@ -784,9 +766,85 @@ fn build_rejects_overriding_a_method_sealed_in_another_file_or_dependency() {
     }
 }
 
+/// BT-6731: whether a dependency's class can add fields at run time reaches the
+/// package that uses it, through the dependency's compiled metadata. A subclass
+/// of one that can is not checked for undeclared fields; of one that cannot, it is.
+#[test]
+fn undeclared_field_check_knows_which_dependency_classes_can_add_fields() {
+    let root = tempfile::tempdir().expect("create tempdir");
+    write_package(
+        root.path(),
+        "fielddep",
+        "",
+        &[
+            (
+                "dep_open.bt",
+                "Actor subclass: DepOpen\n  state: n :: Integer = 0\n  \
+                 fill => self fieldAt: #extra put: 1\n",
+            ),
+            (
+                "dep_closed.bt",
+                "Actor subclass: DepClosed\n  state: n :: Integer = 0\n  fill => self.n := 1\n",
+            ),
+        ],
+    );
+    let consumer = write_package(
+        root.path(),
+        "consumer",
+        "\n[dependencies]\nfielddep = { path = \"../fielddep\" }\n",
+        &[(
+            "open_sub.bt",
+            "DepOpen subclass: OpenSub\n  extra => self.extra\n",
+        )],
+    );
+    for command in ["build", "check", "lint"] {
+        run(&consumer, command).success();
+    }
+
+    std::fs::write(
+        consumer.join("src/closed_sub.bt"),
+        "DepClosed subclass: ClosedSub\n  extra => self.extra\n",
+    )
+    .unwrap();
+    for command in ["build", "check"] {
+        run(&consumer, command)
+            .failure()
+            .stderr(contains("unknown field `extra` on `ClosedSub`"))
+            .stderr(contains("on `OpenSub`").not());
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+/// Writes the package `name`, with `deps` after its `[package]` table and `files` in `src`.
+fn write_package(
+    root: &std::path::Path,
+    name: &str,
+    deps: &str,
+    files: &[(&str, &str)],
+) -> std::path::PathBuf {
+    let dir = root.join(name);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("beamtalk.toml"),
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n{deps}"),
+    )
+    .unwrap();
+    for (file, source) in files {
+        std::fs::write(dir.join("src").join(file), source).unwrap();
+    }
+    dir
+}
+
+/// Runs `beamtalk <command>` in the package at `dir`.
+fn run(dir: &std::path::Path, command: &str) -> assert_cmd::assert::Assert {
+    cli_common::beamtalk()
+        .current_dir(dir)
+        .arg(command)
+        .assert()
+}
 
 fn find_first_beam(root: &std::path::Path) -> Option<std::path::PathBuf> {
     let mut stack = vec![root.to_path_buf()];
@@ -1493,4 +1551,32 @@ fn a_native_dependency_named_after_the_project_directory_builds() {
     assert!(ebin.join("bt6828_own.beam").is_file());
     assert!(ebin.join("bt6828_dep.beam").is_file());
     build().stderr(contains("native Erlang file").not());
+}
+
+/// A replayed warning from a protocol's method is shown when it fails the
+/// build (ADR 0127 §3).
+#[test]
+fn build_shows_the_replayed_provision_warning_that_fails_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    crate::cli_common::write_files(
+        dir.path(),
+        &[
+            ("beamtalk.toml", &crate::cli_common::manifest("pr", "")),
+            (
+                "src/greets.bt",
+                "Protocol define: Greets\n  greet -> Integer => \"hello\"\n",
+            ),
+            ("src/alpha.bt", "Object subclass: Alpha\n  uses: Greets\n"),
+        ],
+    );
+    let build = |args: &[&str]| {
+        crate::cli_common::beamtalk()
+            .current_dir(dir.path())
+            .args(args)
+            .assert()
+    };
+    build(&["build"]).success();
+    build(&["build", "--warnings-as-errors"])
+        .failure()
+        .stderr(predicates::str::contains("declares return type Integer"));
 }

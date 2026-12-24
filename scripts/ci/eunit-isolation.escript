@@ -106,6 +106,7 @@ main_orders(Mode, Opts) ->
         case maps:get(order, Opts, undefined) of
             undefined ->
                 {RuntimeMods, StdlibMods} = module_set(),
+                check_names(RuntimeMods ++ StdlibMods, Only),
                 Part = maps:get(part, Opts, all),
                 Shard = maps:get(shard, Opts, all),
                 [
@@ -270,6 +271,16 @@ only(Mods, all) ->
 only(Mods, Names) ->
     [M || M <- Mods, lists:member(M, Names) orelse lists:member(M ++ "_tests", Names)].
 
+%% A name that is no suite would otherwise be left out without a word, and the
+%% run would pass with fewer tests than were asked for.
+check_names(_Mods, all) ->
+    ok;
+check_names(Mods, Names) ->
+    case [N || N <- Names, only(Mods, [N]) =:= []] of
+        [] -> ok;
+        Unknown -> fail("--only names no EUnit suite: " ++ lists:join(", ", Unknown))
+    end.
+
 %%% ── preparation ──────────────────────────────────────────────────────────
 
 %% Compile the rebar3 `test` profile (src with -DTEST, test dirs, meck) and the
@@ -308,6 +319,7 @@ main_groups(Opts) ->
     N = maps:get(groups, Opts, default_groups()),
     N >= 1 orelse fail("--groups must be at least 1"),
     {RuntimeMods, StdlibMods} = module_set(),
+    check_names(RuntimeMods ++ StdlibMods, maps:get(only, Opts, all)),
     All = lists:sort(only(RuntimeMods, maps:get(only, Opts, all)) ++ only(StdlibMods, maps:get(only, Opts, all))),
     Groups0 = [{I, [M || M <- All, group_of(M, N) =:= I]} || I <- lists:seq(0, N - 1)],
     Groups =

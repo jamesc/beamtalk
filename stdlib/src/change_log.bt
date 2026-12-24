@@ -155,9 +155,14 @@ sealed typed Value subclass: ChangeLog
   ///   - a `#'class-def'` text that replaced a whole class: the class gets back
   ///     the source and the file it had before, with its methods
   ///
-  /// Undo goes back to what was last saved, not to the previous edit: undoing a
-  /// `tryCompile:source:` made over an unflushed `compile:source:` undoes both,
-  /// and undoing a text that replaced a whole class undoes the later ones too.
+  /// Undoing a `tryCompile:source:` throws away the trial, and any trials of the
+  /// method just before it. When a `compile:source:` or another kept change is
+  /// waiting for a flush under them, that is what comes back, and it stays
+  /// pending. Otherwise the method goes back to what the file has.
+  ///
+  /// Undoing any other change goes back to what the file has, not to the previous
+  /// edit: undoing the second of two unflushed `compile:source:` undoes both, and
+  /// undoing a text that replaced a whole class undoes the later ones too.
   ///
   /// Only re-installing a method's prior body emits a new ChangeEntry. The
   /// original entry stays in `allEntries`, so the audit history is intact.

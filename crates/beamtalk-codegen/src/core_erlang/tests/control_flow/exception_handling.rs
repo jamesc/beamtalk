@@ -68,7 +68,7 @@ fn test_value_type_field_write_in_ensure_try_body_threads_self_out() {
          mutated Self1. Got:\n{code}"
     );
     assert!(
-        code.contains("let Self1 = call 'erlang':'element'(3,"),
+        code.contains("let Self1 = ( call 'erlang':'element'(3,"),
         "the post-construct rebind must extract the threaded Self from tuple slot 3. \
          Got:\n{code}"
     );
@@ -143,7 +143,7 @@ fn test_value_type_ensure_cleanup_chains_from_try_bodys_self() {
         .expect("field writes in both an ensure: try body and its cleanup must compile");
 
     assert!(
-        code.contains("let Self = call 'erlang':'element'(3,"),
+        code.contains("let Self = ( call 'erlang':'element'(3,"),
         "the success arm must re-seed the version-0 `Self` from the try tuple's \
          trailing slot before running the cleanup. Got:\n{code}"
     );
@@ -226,7 +226,7 @@ fn test_value_type_chained_ensure_constructs_seed_each_arm_from_live_self() {
          first construct's threaded Self1. Got:\n{code}"
     );
     assert!(
-        code.contains("let Self2 = call 'erlang':'element'(3,"),
+        code.contains("let Self2 = ( call 'erlang':'element'(3,"),
         "the second construct's own rebind must advance to Self2. Got:\n{code}"
     );
     assert!(

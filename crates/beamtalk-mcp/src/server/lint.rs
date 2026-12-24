@@ -141,6 +141,13 @@ pub(crate) fn compute_diagnostic_summary(path: &str) -> serde_json::Value {
             }
         });
     let (dependencies, resolved_registry) = offline_inputs(&sources, &source_files);
+    if let Err(message) = resolved_registry.require_complete() {
+        return serde_json::json!({
+            "error": format!("{message}\nNothing was checked."),
+            "files_checked": 0,
+            "total": 0,
+        });
+    }
     let native_type_registry = resolved_registry.registry.map(std::sync::Arc::new);
 
     // Pass 2: analyse each file and collect diagnostics + coverage.
@@ -326,6 +333,10 @@ pub(crate) fn run_lint_structured(path: &str) -> LintResult {
         },
     );
     let (dependencies, resolved_registry) = offline_inputs(&sources, &source_files);
+    // As `beamtalk lint`: no verdict without all types.
+    if let Err(message) = resolved_registry.require_complete() {
+        return lint_error(path, format!("{message}\nNothing was checked."));
+    }
     push_stub_reports(&resolved_registry.reports, &mut warnings);
     let native_type_registry = resolved_registry.registry.map(std::sync::Arc::new);
 
