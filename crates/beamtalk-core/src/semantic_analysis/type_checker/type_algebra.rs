@@ -11,7 +11,7 @@ use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::source_analysis::Span;
 use ecow::{EcoString, eco_format};
 
-use super::assignability::{Mode, assignable_in};
+use super::assignability::{Mode, assignable_in, boolean_values};
 use super::class_order::{Instance, class_is_below};
 use super::types::{DynamicReason, InferredType, TypeProvenance};
 use crate::semantic_analysis::type_checker::TypeCx;
@@ -784,7 +784,8 @@ impl InferredType {
     ///   B)` ⇒ `Negation{A, B}` when `B` is a strict subclass of `A` (the
     ///   class-hierarchy analogue of `Symbol \ #foo`); ⇒ `Never` when `A <: B`
     ///   (every instance of `A` is also a `B`); ⇒ `A` unchanged when
-    ///   hierarchy-unrelated (nothing to remove). Without a hierarchy, or when
+    ///   hierarchy-unrelated (nothing to remove). `Boolean \ True` is
+    ///   `False`, and the other way round. Without a hierarchy, or when
     ///   either operand is a singleton (never a hierarchy entry — that is the
     ///   dedicated `Symbol \ #foo` arm above), falls through to the structural
     ///   default. `excluded` stays a single class (never a union of classes —
@@ -863,6 +864,13 @@ impl InferredType {
                 if an != bn && hierarchy.is_some() =>
             {
                 let h = hierarchy.unwrap_or_else(|| unreachable!("checked by guard above"));
+                // `Boolean` has two values: without one it is the other
+                // (BT-7113).
+                if let Some([yes, no]) = boolean_values(a)
+                    && (yes == *b || no == *b)
+                {
+                    return if yes == *b { no } else { yes };
+                }
                 if class_is_below(Instance::Class(bn), Instance::Class(an), h) {
                     // `B <: A` (proper, since `an != bn`).
                     Self::make_negation(a.clone(), b.clone(), provenance)

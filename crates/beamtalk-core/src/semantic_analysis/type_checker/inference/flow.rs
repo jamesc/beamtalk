@@ -12,7 +12,7 @@
 //! detection ([`Self::block_diverges`]) that narrowing depends on.
 
 use crate::ast::{
-    Expression, MapPatternDefault, MatchArm, MessageSelector, Pattern, WellKnownSelector,
+    Expression, Literal, MapPatternDefault, MatchArm, MessageSelector, Pattern, WellKnownSelector,
 };
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
@@ -652,27 +652,26 @@ impl TypeChecker {
                 normal @ InferredType::Union { .. } => Self::non_nil_type(&normal, cx),
                 _ => ty.clone(),
             },
-            InferredType::Union { .. } => {
-                let provenance = crate::semantic_analysis::type_checker::TypeProvenance::Inferred(
-                    Span::default(),
-                );
-                // `P = UndefinedObject | Nil` (both nil spellings).
-                let nil = InferredType::simple_union(&["nil", "Nil"]);
-                // `nil`/`Nil` are matched by exact equality, not subclassing,
-                // so the subtraction stays structural (no hierarchy).
-                let stripped =
-                    InferredType::difference(ty, &nil, provenance, &cx.without_hierarchy());
+            InferredType::Union { .. } => match Self::without_nil(ty, cx) {
                 // Nil-only union collapses to `Never`; soften to `Dynamic`.
-                if matches!(stripped, InferredType::Never) {
-                    InferredType::Dynamic(DynamicReason::Unknown)
-                } else {
-                    stripped
-                }
-            }
+                InferredType::Never => InferredType::Dynamic(DynamicReason::Unknown),
+                stripped => stripped,
+            },
             // If the variable is not a union, narrowing away nil for a non-union
             // type means it stays the same (we can't make it "more non-nil").
             _ => ty.clone(),
         }
+    }
+
+    /// `ty` without `nil`: `Never` when nothing else is in it.
+    fn without_nil(ty: &InferredType, cx: &TypeCx<'_>) -> InferredType {
+        let provenance =
+            crate::semantic_analysis::type_checker::TypeProvenance::Inferred(Span::default());
+        // `P = UndefinedObject | Nil` (both nil spellings).
+        let nil = InferredType::simple_union(&["nil", "Nil"]);
+        // `nil`/`Nil` are matched by exact equality, not subclassing, so the
+        // subtraction stays structural (no hierarchy).
+        InferredType::difference(ty, &nil, provenance, &cx.without_hierarchy())
     }
 
     /// [`Self::resolve_narrowing_variable_type`] with this checker's alias and
@@ -902,9 +901,9 @@ impl TypeChecker {
     /// expression as the union of its arm body types — the
     /// `Expression::Match` arm of `infer_expr`'s dispatch.
     ///
-    /// `Never`-typed arms are eliminated from the union. A `nil` arm and an
-    /// unguarded `binding :: ClassName` arm each narrow the scrutinee's
-    /// residual type for subsequent arms (ADR 0107 Phase A).
+    /// `Never`-typed arms are eliminated from the union. An unguarded arm
+    /// narrows the scrutinee's residual type for subsequent arms (ADR 0107
+    /// Phase A, [`Self::left_by_pattern`]).
     #[allow(clippy::too_many_arguments)] // split from infer_expr's dispatch, mirrors its arity
     pub(in crate::semantic_analysis::type_checker) fn infer_match(
         &mut self,
@@ -1056,20 +1055,21 @@ impl TypeChecker {
                     if matches!(arm.pattern, Pattern::Nil(_)) {
                         residual_scrutinee_ty =
                             Self::non_nil_type(&residual_scrutinee_ty, &self.structural_cx());
-                    } else if let Pattern::Type { class, .. } = &arm.pattern {
-                        // Unguarded `Type` arm guarantees coverage of
-                        // `ClassName` — subsequent arms see the
-                        // scrutinee narrowed by `\ ClassName` (ADR
-                        // 0102 §5 nominal-class difference), mirroring
-                        // `isKindOf:`'s false-branch narrowing.
-                        residual_scrutinee_ty = InferredType::difference(
+                    } else {
+                        let left = Self::left_by_pattern(
                             &residual_scrutinee_ty,
-                            &InferredType::known(class.name.clone()),
-                            crate::semantic_analysis::type_checker::TypeProvenance::Inferred(
-                                Span::default(),
-                            ),
+                            &arm.pattern,
                             &self.cx(hierarchy),
                         );
+                        // No value is left for the arms after a type pattern
+                        // that covers the scrutinee. After any other pattern
+                        // that does, they keep the type they had, so that
+                        // their bodies are still checked.
+                        if matches!(arm.pattern, Pattern::Type { .. })
+                            || !matches!(left, InferredType::Never)
+                        {
+                            residual_scrutinee_ty = left;
+                        }
                     }
                 }
                 // BT-4458: an arm whose body is a bare `^expr` never produces a
@@ -1088,6 +1088,83 @@ impl TypeChecker {
             InferredType::Dynamic(DynamicReason::AmbiguousControlFlow)
         } else {
             InferredType::union_of(&arm_types)
+        }
+    }
+
+    /// The type of the values of type `ty` that an unguarded arm with
+    /// `pattern` leaves to the arms after it: `Never` when it matches them all,
+    /// `ty` when what it matches cannot be taken off (a number, a list).
+    ///
+    /// - a type pattern takes off its class, like `isKindOf:`'s false branch
+    ///   (ADR 0102 §5); that is also how a Boolean literal is matched
+    ///   (`_ :: True`)
+    /// - `nil` and a symbol take off that one value
+    /// - a tuple pattern takes off something only where a single element
+    ///   decides whether it matches, every other one matching each value of
+    ///   its own type: then that element is what a tuple left over lacks
+    ///   (BT-7113). With two such elements either may be the one that differs,
+    ///   and nothing is known about a tuple left over.
+    fn left_by_pattern(ty: &InferredType, pattern: &Pattern, cx: &TypeCx<'_>) -> InferredType {
+        // ADR 0164 §4: a recursive alias is matched on its head-normal form, and
+        // keeps its name where nothing is taken off.
+        if let Some(normal) = cx.head_normal_if_alias(ty) {
+            let left = Self::left_by_pattern(&normal, pattern, cx);
+            return if left == normal { ty.clone() } else { left };
+        }
+        let without = |taken: &InferredType| {
+            let provenance =
+                crate::semantic_analysis::type_checker::TypeProvenance::Inferred(Span::default());
+            InferredType::difference(ty, taken, provenance, cx)
+        };
+        match pattern {
+            Pattern::Wildcard(_) | Pattern::Variable(_) => InferredType::Never,
+            Pattern::Nil(_) => Self::without_nil(ty, cx),
+            Pattern::Type { class, .. } => without(&InferredType::known(class.name.clone())),
+            Pattern::Literal(Literal::Symbol(name), _) => {
+                without(&InferredType::singleton(name.clone()))
+            }
+            Pattern::Tuple { elements, .. } => match ty {
+                InferredType::Union { members, .. } => {
+                    let left: Vec<InferredType> = members
+                        .iter()
+                        .map(|member| Self::left_by_pattern(member, pattern, cx))
+                        .filter(|left| !matches!(left, InferredType::Never))
+                        .collect();
+                    // `union_of` reads an empty list as "nothing known".
+                    if left.is_empty() {
+                        InferredType::Never
+                    } else {
+                        InferredType::union_of(&left)
+                    }
+                }
+                InferredType::Known {
+                    class_name,
+                    type_args,
+                    provenance,
+                } if Self::tuple_arity(ty) == Some(elements.len()) => {
+                    let mut deciding = type_args
+                        .iter()
+                        .zip(elements)
+                        .map(|(position, element)| Self::left_by_pattern(position, element, cx))
+                        .enumerate()
+                        .filter(|(_, left)| !matches!(left, InferredType::Never));
+                    match (deciding.next(), deciding.next()) {
+                        (None, _) => InferredType::Never,
+                        (Some((index, left)), None) => {
+                            let mut type_args = type_args.clone();
+                            type_args[index] = left;
+                            InferredType::Known {
+                                class_name: class_name.clone(),
+                                type_args,
+                                provenance: provenance.clone(),
+                            }
+                        }
+                        (Some(_), Some(_)) => ty.clone(),
+                    }
+                }
+                _ => ty.clone(),
+            },
+            _ => ty.clone(),
         }
     }
 

@@ -6165,7 +6165,7 @@ rejects it. An arm that assigns a local bound before the match threads the write
 back (see What Works and What Doesn't). Bind the match's answer instead:
 `timeout := value match: [...]`.
 
-**Type patterns** test the runtime class of the scrutinee and bind the value to the named variable, narrowed to that class. Subsequent arms see the scrutinee type narrowed by difference (e.g. after a `s :: String` arm, the remaining arms see the type minus `String`).
+**Type patterns** test the runtime class of the scrutinee and bind the value to the named variable, narrowed to that class. Subsequent arms see the scrutinee type narrowed by difference (e.g. after a `s :: String` arm, the remaining arms see the type minus `String`). The same holds for `nil`, a symbol or a type pattern inside a tuple pattern, where the other elements match anything: with `pair :: Tuple(Symbol, String | Nil)`, an arm `{e, path}` after `{_, nil}` binds `path` as a `String`. An arm with a `when:` guard narrows nothing, and neither does one where two elements decide (`{#a, nil}` lets `{#b, nil}` through).
 
 **Supported classes (ADR 0107):** a class without subclasses is tested for its exact class. Supported classes: `String`, `Integer`, `Float`, `List`, `Dictionary`, `Boolean` (uses the `is_boolean/1` BIF; `True`/`False` use exact atom guards — all three are stdlib primitives tested by a BIF/atom guard rather than a user-class hierarchy check), `True`, `False`, `Symbol`, `Nil`, `UndefinedObject`, `Block`, `Pid`, `Reference`, `Port`, `Bitstring` (ADR 0141: `is_bitstring` and not `is_binary`, so it never matches a `Binary`), user-defined `Value` subclasses, `Actor` subclasses, and `Supervisor`/`DynamicSupervisor` subclasses (BT-2870).
 

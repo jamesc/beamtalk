@@ -56,12 +56,14 @@ impl TypeChecker {
         F: Fn(&InferredType, &EcoString) -> bool,
     {
         // Skip the whole union if any member is non-`Known` (Dynamic/Union/Meta/
-        // Never) — we can't reason about those conservatively.
+        // Never) — we can't reason about those conservatively. What is left of
+        // a class (`Symbol \ #a`) is judged like the class (BT-7113).
         if members.iter().any(|m| {
             !matches!(
                 m,
                 InferredType::Known { .. }
                     | InferredType::Singleton { .. }
+                    | InferredType::Negation { .. }
                     | InferredType::TypeVar { .. }
             )
         }) {
@@ -81,14 +83,16 @@ impl TypeChecker {
     }
 
     /// The class a union member's conformance is judged on: its own class
-    /// (type arguments aside), `Symbol` for a symbol singleton. Only called on
+    /// (type arguments aside), `Symbol` for a symbol singleton, the class
+    /// something was taken off for a `\` type. Only called on
     /// the members [`Self::classify_union_members_with`] passes (classes,
-    /// singletons, type variables).
+    /// singletons, `\` types, type variables).
     pub(in super::super) fn conformance_class(member: &InferredType) -> &str {
         match member {
             InferredType::Known { class_name, .. } => class_name,
             InferredType::Singleton { .. } => "Symbol",
             InferredType::TypeVar { name, .. } => name,
+            InferredType::Negation { base, .. } => Self::conformance_class(base),
             _ => "",
         }
     }

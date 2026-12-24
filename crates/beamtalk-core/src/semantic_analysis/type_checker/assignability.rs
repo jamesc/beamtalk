@@ -307,7 +307,7 @@ pub(super) fn assignable_in(
 
 /// `Boolean` split into the classes of its only two values: a union that takes
 /// each (`True | False | Symbol`, as an Erlang spec spells them) takes it.
-fn boolean_values(ty: &InferredType) -> Option<[InferredType; 2]> {
+pub(super) fn boolean_values(ty: &InferredType) -> Option<[InferredType; 2]> {
     match ty {
         InferredType::Known { class_name, .. }
             if WellKnownClass::from_str(class_name) == Some(WellKnownClass::Boolean) =>
@@ -477,6 +477,7 @@ pub(super) fn argument_slot_assignable(
                 m,
                 InferredType::Known { .. }
                     | InferredType::Singleton { .. }
+                    | InferredType::Negation { .. }
                     | InferredType::TypeVar { .. }
                     | InferredType::AliasRef { .. }
             )

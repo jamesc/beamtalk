@@ -1,0 +1,198 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+//! BT-7113: after an arm of a `match:` without a guard, whose tuple pattern
+//! matches by one element alone, the arms after it see that element without
+//! what the arm matched: `{e, path}` after `{e, nil}` binds no `Nil`. An arm
+//! with a guard, or with two elements that decide, narrows nothing.
+
+use super::common::*;
+
+/// The messages about `t match: [arms]` for `t :: scrutinee`.
+fn messages(scrutinee: &str, arms: &str) -> Vec<String> {
+    type_messages(&format!(
+        "typed Object subclass: ZzMatch\n  \
+         class run: t :: {scrutinee} -> Integer =>\n    t match: [\n      {arms}\n    ]\n\n  \
+         class str: s :: String -> Integer => 1\n  \
+         class sym: s :: Symbol -> Integer => 1\n  \
+         class int: i :: Integer -> Integer => i\n  \
+         class err: s :: #error -> Integer => 1\n  \
+         class pair: t :: Tuple(Symbol, String) -> Integer => 1\n"
+    ))
+}
+
+fn assert_silent(scrutinee: &str, arms: &str) {
+    let found = messages(scrutinee, arms);
+    assert!(found.is_empty(), "`{scrutinee}`, `{arms}`: {found:?}");
+}
+
+/// Exactly one message, which ends in `got`.
+fn assert_got(scrutinee: &str, arms: &str, got: &str) {
+    let found = messages(scrutinee, arms);
+    assert!(
+        matches!(found.as_slice(), [one] if one.ends_with(&format!("got {got}"))),
+        "`{scrutinee}`, `{arms}`: {found:?}"
+    );
+}
+
+const PAIR: &str = "Tuple(Symbol, String | Nil)";
+
+#[test]
+fn nil_is_taken_off_the_element() {
+    assert_silent(PAIR, "{e, nil} -> 0; {e, path} -> self str: path");
+    assert_silent(PAIR, "{_, nil} -> 0; {_, path} -> self str: path");
+    // The scrutinee is the same tuple.
+    assert_silent(PAIR, "{_, nil} -> 0; _ -> self pair: t");
+    // Only the arms after it know: the arm before still sees `Nil`.
+    assert_got(
+        PAIR,
+        "{e, path} when: [e =:= #a] -> self str: path; {_, nil} -> 0; {_, p} -> self str: p",
+        "String | Nil",
+    );
+}
+
+#[test]
+fn what_is_left_is_still_checked() {
+    assert_got(PAIR, "{_, nil} -> 0; {_, path} -> self int: path", "String");
+    assert_got(PAIR, "{_, nil} -> 0; {e, _} -> self str: e", "Symbol");
+}
+
+#[test]
+fn a_symbol_is_taken_off_the_element() {
+    let status = "Tuple(#ok | #error, Integer)";
+    assert_silent(status, "{#ok, n} -> n; {e, _} -> self err: e");
+    assert_got(status, "{#error, n} -> n; {e, _} -> self err: e", "#ok");
+}
+
+#[test]
+fn a_boolean_is_taken_off_the_element() {
+    let flag = "Tuple(Integer | Boolean, Symbol)";
+    assert_silent(
+        flag,
+        "{_ :: True, _} -> 1; {_ :: False, _} -> 0; {n, _} -> self int: n",
+    );
+    assert_got(
+        flag,
+        "{_ :: True, _} -> 1; {n, _} -> self str: n",
+        "Integer | False",
+    );
+}
+
+#[test]
+fn a_guarded_arm_narrows_nothing() {
+    assert_got(
+        PAIR,
+        "{e, nil} when: [e =:= #a] -> 0; {_, path} -> self str: path",
+        "String | Nil",
+    );
+}
+
+#[test]
+fn an_arm_with_two_deciding_elements_narrows_nothing() {
+    // `{#b, nil}` gets past the first arm.
+    assert_got(
+        PAIR,
+        "{#a, nil} -> 0; {_, path} -> self str: path",
+        "String | Nil",
+    );
+    assert_got(
+        "Tuple(Integer, String | Nil)",
+        "{1, nil} -> 0; {_, path} -> self str: path",
+        "String | Nil",
+    );
+    // Nor does it for the element that is no longer the only one.
+    assert_got(
+        "Tuple(#ok | #error, String | Nil)",
+        "{#ok, nil} -> 0; {e, _} -> self err: e",
+        "#ok | #error",
+    );
+}
+
+#[test]
+fn an_element_its_type_already_decides_does_not_count() {
+    let tagged = "Tuple(#ok, String | Nil)";
+    assert_silent(tagged, "{#ok, nil} -> 0; {#ok, path} -> self str: path");
+}
+
+#[test]
+fn a_covered_member_of_a_union_of_tuples_is_gone() {
+    let either = "Tuple(#ok, Integer) | Tuple(#error, String)";
+    assert_silent(
+        either,
+        "{#ok, n :: Integer} -> n; {_, why} -> self str: why",
+    );
+    assert_got(
+        either,
+        "{#ok, 1} -> 1; {_, why} -> self str: why",
+        "Integer | String",
+    );
+}
+
+#[test]
+fn a_pattern_of_another_length_narrows_nothing() {
+    assert_got(
+        "Tuple(Symbol, String | Nil) | Tuple(Symbol, Integer, Nil)",
+        "{_, _, nil} -> 0; {_, 1, _} -> 0; _ -> self str: t",
+        "Tuple(Symbol, String | Nil)",
+    );
+}
+
+#[test]
+fn a_nested_tuple_is_narrowed_the_same_way() {
+    let nested = "Tuple(Symbol, Tuple(Integer, String | Nil))";
+    assert_silent(
+        nested,
+        "{_, {_, nil}} -> 0; {_, {_, path}} -> self str: path",
+    );
+    assert_got(
+        nested,
+        "{_, {1, nil}} -> 0; {_, {_, path}} -> self str: path",
+        "String | Nil",
+    );
+}
+
+#[test]
+fn a_recursive_alias_element_is_narrowed_and_keeps_its_name() {
+    let after = |arm: &str| {
+        super::common::messages(&format!(
+            "type Tree = Nil | Integer | List(Tree)\n\n\
+             typed Object subclass: ZzMatch\n  \
+             class run: t :: Tuple(Tree, Integer) -> Integer =>\n    \
+             t match: [{arm} -> 0; {{rest, _}} -> self str: rest]\n\n  \
+             class str: _s :: String -> Integer => 1\n"
+        ))
+    };
+    let found = after("{nil, _}");
+    assert!(
+        matches!(found.as_slice(), [one] if one.ends_with("got Integer | List(Tree)")),
+        "{found:?}"
+    );
+    let found = after("{_, 1}");
+    assert!(
+        matches!(found.as_slice(), [one] if one.contains("got Tree")),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn what_is_left_of_a_class_is_judged_in_a_union() {
+    assert_got(
+        "Tuple(Symbol | Integer, Integer)",
+        "{#a, _} -> 0; {e, _} -> self str: e",
+        "Symbol \\ #a | Integer",
+    );
+    assert_got(
+        "Tuple(Symbol | Integer, Integer)",
+        "{#a, _} -> 0; {e, _} -> self sym: e",
+        "Symbol \\ #a | Integer",
+    );
+}
+
+#[test]
+fn an_arm_after_a_full_match_is_still_checked() {
+    assert_got(
+        PAIR,
+        "{_, _} -> 0; {_, path} -> self int: path",
+        "String | Nil",
+    );
+}

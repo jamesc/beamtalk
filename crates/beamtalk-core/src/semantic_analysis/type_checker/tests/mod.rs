@@ -135,6 +135,7 @@ mod bt7030_raw_generic_superclass;
 mod bt7042_builtin_getters;
 mod bt7096_removed_methods;
 mod bt7111_package_protocol_conformance;
+mod bt7113_match_narrows_tuple_elements;
 mod bt7114_protocols_in_more_places;
 mod bt7116_context_knows_protocols;
 mod cast_and_sync_send;
