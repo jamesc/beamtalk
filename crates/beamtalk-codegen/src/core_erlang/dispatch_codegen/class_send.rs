@@ -171,15 +171,27 @@ impl CoreErlangGenerator {
     ) -> Result<Document<'static>> {
         let raw_selector = selector.name().to_string();
 
-        // nullary `new` on an eligible Value builds via a direct
-        // `Module:'new'()` call, behind the same static call key as every
-        // other guarded class send (BT-4409). (`new:` stays on `class_send`:
-        // its chain verdict is decided at run time, on the dynamic path.)
+        // `new` and `new:` on an eligible Value build via a direct call of the
+        // module's `new/0` or `new/1`, behind the same static call key as every
+        // other guarded class send (BT-4409, ADR 0170 §2).
         if raw_selector == "new"
             && arguments.is_empty()
             && let Some(module_name) = self.direct_new0_module(class_name)
         {
-            return Ok(self.guarded_direct_new_doc(class_name, module_name));
+            return Ok(self.guarded_direct_new_doc(class_name, module_name, None));
+        }
+        if raw_selector == "new:"
+            && arguments.len() == 1
+            && let Some(module_name) = self.direct_new1_module(class_name)
+        {
+            let is_map_literal = matches!(
+                arguments,
+                ClassSendArgs::Exprs([Expression::MapLiteral { .. }])
+            );
+            let (args_preamble, mut arg_refs) = self.thread_class_send_args_bound(arguments)?;
+            let arg = (arg_refs.remove(0), is_map_literal);
+            let call_doc = self.guarded_direct_new_doc(class_name, module_name, Some(arg));
+            return Ok(self.close_prelude(&args_preamble, call_doc, "DirectNew"));
         }
 
         if let Some((module_name, primitive)) =
@@ -441,36 +453,61 @@ impl CoreErlangGenerator {
     /// `direct_call_ok/2`: no class-side extension, no ADR 0084 runtime fun),
     /// so a later extension or
     /// runtime-fun `new` is honoured through the fallback.
+    ///
+    /// `argument` is that of `new:` (ADR 0170 §2), a variable or literal, and whether it is
+    /// written as a map: then the key is `{Module, 'new:', Tag}` and the hit arm calls
+    /// `Module:new/1`. The dynamic path answers an argument that is no map, so one that may
+    /// be something else is tested first:
+    ///
+    /// ```erlang
+    ///   <_> when 'true' -> case call 'erlang':'is_map'(Arg) of
+    ///       <'true'> when 'true' -> call 'bt@point':'new'(Arg)
+    ///       <'false'> when 'true' -> call 'beamtalk_object_class':'class_send'('Point', 'new:', [Arg])
+    ///     end
+    /// ```
     fn guarded_direct_new_doc(
         &mut self,
         class_name: &str,
         module_name: String,
+        argument: Option<(Document<'static>, bool)>,
     ) -> Document<'static> {
         let class_self_var = self.fresh_temp_var("StaticSelf");
+        let selector = if argument.is_some() { "new:" } else { "new" };
         let key_doc = docvec![
             "{",
             leaf::atom(module_name.clone()),
             ", ",
-            leaf::atom("new".to_string()),
+            leaf::atom(selector.to_string()),
             ", ",
             leaf::atom(crate::core_erlang::util::metaclass_tag(class_name)),
             "}"
         ];
-        let direct_call = self.annotate_current_send_call(docvec![
-            "call ",
-            leaf::atom(module_name),
-            ":",
-            leaf::atom("new".to_string()),
-            "()"
-        ]);
+        let arity = usize::from(argument.is_some());
+        let arg = argument.as_ref().map(|(arg, _)| arg.clone());
+        let direct_call =
+            self.annotate_current_send_call(form::call(module_name, "new", arg.clone()));
+        let hit_doc = match argument {
+            Some((arg, false)) => {
+                let fallback = self.class_send_call_doc(class_name, selector, arg.clone());
+                form::case_of(
+                    form::call("erlang", "is_map", [arg]),
+                    [
+                        form::clause([leaf::atom("true")], None, direct_call, form::Layout::Flat),
+                        form::clause([leaf::atom("false")], None, fallback, form::Layout::Flat),
+                    ],
+                    form::Layout::Flat,
+                )
+            }
+            _ => direct_call,
+        };
         self.keyed_static_send_doc(
             class_name,
-            "new",
+            selector,
             &key_doc,
             &class_self_var,
-            Document::Nil,
-            0,
-            direct_call,
+            arg.unwrap_or(Document::Nil),
+            arity,
+            hit_doc,
         )
     }
 
@@ -556,7 +593,7 @@ impl CoreErlangGenerator {
     /// (which may read `class_self_var`, the key's class reference) when it
     /// is present, else the dynamic `class_send` fallback. `fun_arity` is the
     /// arity of the function the key names (`ClassSelf` included, except for
-    /// a constructor key's `new/0`, BT-4409).
+    /// a constructor key's `new/0` and `new/1`, BT-4409).
     #[allow(clippy::too_many_arguments)] // One shape, three hit kinds: the parts are all distinct.
     fn keyed_static_send_doc(
         &mut self,
@@ -729,5 +766,16 @@ impl CoreErlangGenerator {
     fn direct_new0_module(&self, class_name: &str) -> Option<String> {
         self.class_reference_direct_call_info(class_name)
             .and_then(|info| info.direct_new0.then(|| info.module_name.to_string()))
+    }
+
+    /// The same for a literal `new:` (ADR 0170 §2). Not for a class with a `class new` of its
+    /// own: what that answers need not be a map, so the runtime never gives out its key, and
+    /// the call site would ask on every send.
+    fn direct_new1_module(&self, class_name: &str) -> Option<String> {
+        let info = self.class_reference_direct_call_info(class_name)?;
+        let has_own_new = self
+            .pattern_class_hierarchy()
+            .is_some_and(|hierarchy| hierarchy.defines_user_class_new0(class_name));
+        (info.direct_new1 && !has_own_new).then(|| info.module_name.to_string())
     }
 }

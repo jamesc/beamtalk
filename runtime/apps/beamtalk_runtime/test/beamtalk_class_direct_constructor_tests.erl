@@ -1006,6 +1006,53 @@ static_new_key_test_() ->
                 beamtalk_test_class:stop(Class)
             end
         end},
+        {"a static new: key follows the look-up of new:, own and inherited", fun() ->
+            NoUserNew = #{defines_user_class_new0 => false, defines_user_class_new1 => false},
+            Parent = beamtalk_test_class:start('BT7082Parent', class_info(NoUserNew)),
+            Child = start_subclass('BT7082Child', 'BT7082Parent', NoUserNew),
+            Key = {?HELPER, 'new:', beamtalk_class_registry:class_object_tag(Child)},
+            Target = fun() ->
+                beamtalk_class_shadow_flags:static_call_target(Key, Child, 'new:', 1)
+            end,
+            Installed = fun() -> beamtalk_class_shadow_flags:static_call_key_value(Key) end,
+            Ref = beamtalk_class_object:new(Child),
+            Warm = fun() ->
+                ?assertEqual(Ref, Target()),
+                ?assertEqual(Ref, Installed())
+            end,
+            Gone = fun() ->
+                ?assertEqual(false, Installed()),
+                ?assertEqual(false, Target())
+            end,
+            try
+                Warm(),
+                %% An ancestor gets a `new:`, by a reload and at run time, and loses it.
+                ok = reload_with(Parent, ?NEW1_HELPER, NoUserNew#{
+                    class_method_info => ?USER_NEW1, defines_user_class_new1 => true
+                }),
+                Gone(),
+                ok = reload_with(Parent, ?HELPER, NoUserNew),
+                Warm(),
+                ok = beamtalk_test_class_row:install_class_fun(
+                    Parent, 'new:', fun(_Self, Init) -> Init end
+                ),
+                Gone(),
+                removed = beamtalk_object_class:remove_class_method(Parent, 'new:'),
+                Warm(),
+                %% The class becomes abstract, and is not any more.
+                ok = beamtalk_test_class_row:put_facts(Child, #{is_abstract => true}),
+                Gone(),
+                ok = beamtalk_test_class_row:put_facts(Child, #{is_abstract => false}),
+                Warm(),
+                %% What its own `class new` answers need not be a map.
+                ok = reload_with(Child, ?HELPER, (?OWN_NEW([new]))#{
+                    defines_user_class_new1 => false
+                }),
+                Gone()
+            after
+                [beamtalk_test_class:stop(Name) || Name <- [Child, Parent]]
+            end
+        end},
         {"a key naming another module or an unregistered class is declined", fun() ->
             Name = 'BT4409OtherMod',
             Class = beamtalk_test_class:start(Name, class_info(#{direct_constructors => [new]})),

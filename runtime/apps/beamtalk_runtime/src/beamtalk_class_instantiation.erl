@@ -31,6 +31,8 @@ Called by `beamtalk_object_class` gen_server handle_call clauses.
 -compile(
     {inline, [
         plain_constructor/2,
+        selector_of/1,
+        constructor_selector/1,
         plain_new/2,
         run_plain_new/2,
         run_unchecked_new/2,

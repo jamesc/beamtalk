@@ -657,9 +657,9 @@ builds_directly(new, ClassName) ->
     end;
 builds_directly('new:', ClassName) ->
     %% The generated `new/1` merges into what `new/0` answers. For a class with a `class new`
-    %% of its own that need not be a map (`Reference`).
+    %% of its own that need not be a map (`Reference`). One that it inherits is not in its `new/0`.
     constructor_answer(ClassName, 'new:') =:= allocator andalso
-        constructor_answer(ClassName, new) =:= allocator.
+        constructor_answer(ClassName, new) =/= own.
 
 -doc """
 What `new` or `new:` sent to the class runs (ADR 0170 §1), by the one class-side look-up
