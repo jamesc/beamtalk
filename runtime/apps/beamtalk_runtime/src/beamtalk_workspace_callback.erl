@@ -39,7 +39,8 @@ the workspace's compile-and-install pipeline. This module is that seam:
     compile_method/7,
     precheck_method/4,
     remove_method/4,
-    emit_remove_change_entry/5,
+    method_text_before/3,
+    emit_remove_change_entry/6,
     rewrite_sites/2,
     validate_sites/2,
     emit_rewrite_change_entry/2,
@@ -78,8 +79,9 @@ the workspace's compile-and-install pipeline. This module is that seam:
 -callback remove_method(
     binary(), atom() | binary(), instance | class, refuse_stdlib | allow_stdlib
 ) -> {ok, binary()} | {error, term()}.
+-callback method_text_before(binary(), atom() | binary(), instance | class) -> map().
 -callback emit_remove_change_entry(
-    binary(), atom() | binary(), instance | class, binary(), human | agent
+    binary(), atom() | binary(), instance | class, map(), binary(), human | agent
 ) -> emit_result().
 -callback rewrite_sites(map() | undefined, [map()]) -> {ok, map()} | {error, term()}.
 -callback validate_sites(map() | undefined, [map()]) -> ok | {error, term()}.
@@ -191,11 +193,16 @@ precheck_method(ClassNameBin, Selector, Source, Side) ->
 remove_method(ClassNameBin, Selector, Side, StdlibPolicy) ->
     invoke(remove_method, [ClassNameBin, Selector, Side, StdlibPolicy]).
 
+-spec method_text_before(binary(), atom() | binary(), instance | class) ->
+    map() | no_workspace().
+method_text_before(ClassNameBin, Selector, Side) ->
+    invoke(method_text_before, [ClassNameBin, Selector, Side]).
+
 -spec emit_remove_change_entry(
-    binary(), atom() | binary(), instance | class, binary(), human | agent
+    binary(), atom() | binary(), instance | class, map(), binary(), human | agent
 ) -> emit_result() | no_workspace().
-emit_remove_change_entry(ClassNameBin, Selector, Side, Author, AuthorKind) ->
-    invoke(emit_remove_change_entry, [ClassNameBin, Selector, Side, Author, AuthorKind]).
+emit_remove_change_entry(ClassNameBin, Selector, Side, Before, Author, AuthorKind) ->
+    invoke(emit_remove_change_entry, [ClassNameBin, Selector, Side, Before, Author, AuthorKind]).
 
 -spec rewrite_sites(map() | undefined, [map()]) -> {ok, map()} | {error, term()} | no_workspace().
 rewrite_sites(DefinitionSite, ReferenceSites) ->

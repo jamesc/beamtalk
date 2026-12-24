@@ -75,7 +75,7 @@ every_emitter_warns_when_append_fails_test_() ->
             )
         end},
         {"remove-method", fun() ->
-            E:emit_remove_change_entry(<<"C5084">>, inc, instance, <<"a">>, human)
+            E:emit_remove_change_entry(<<"C5084">>, inc, instance, #{}, <<"a">>, human)
         end},
         {"remove-class", fun() ->
             E:emit_remove_class_change_entry(<<"C5084">>, #{}, <<"a">>, human)

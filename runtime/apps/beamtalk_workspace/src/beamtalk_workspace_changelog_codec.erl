@@ -61,9 +61,11 @@ entry_to_json(#entry{} = E) ->
         <<"cancelled">> => E#entry.cancelled,
         <<"after_rename">> => null_or(E#entry.after_rename)
     },
-    %% Only a `'class-def'` line, or a cancelled one, has these: more `null`s on
+    %% Only a `'class-def'` line, a new method of a class without a file, or a cancelled
+    %% line has these: more `null`s on
     %% every line would be paid for by every edit.
     Undo = #{
+        <<"prev_absent">> => E#entry.prev_absent,
         <<"undo_source_ref">> => E#entry.undo_source_ref,
         <<"undo_source_file">> => E#entry.undo_source_file,
         <<"undo_module">> => E#entry.undo_module,
@@ -91,6 +93,7 @@ entry_from_json(Line) ->
         side = decode_side(maps:get(<<"side">>, Map, null)),
         source_ref = from_null(maps:get(<<"source_ref">>, Map, null)),
         prev_source_ref = from_null(maps:get(<<"prev_source_ref">>, Map, null)),
+        prev_absent = from_null(maps:get(<<"prev_absent">>, Map, null)),
         undo_source_ref = from_null(maps:get(<<"undo_source_ref">>, Map, null)),
         undo_source_file = from_null(maps:get(<<"undo_source_file">>, Map, null)),
         undo_module = from_null(maps:get(<<"undo_module">>, Map, null)),

@@ -33,7 +33,6 @@ external-drift check and the structured revert errors.
     check_name_not_taken/2,
     live_source/1,
     method_text/4,
-    rewrote/3,
     no_prior_body_error/0,
     revert_state_error/1,
     revert_type_error/1,
@@ -646,8 +645,11 @@ earlier_definition(ClassNameBin) ->
         {Undone, Edited} = lists:partition(
             fun beamtalk_workspace_changelog:entry_cancelled/1, Touched
         ),
-        {edited, []} ?= {edited, different_methods(Edited, Live, Earlier)},
-        {undone, []} ?= {undone, different_methods(Undone, Live, Earlier)},
+        Lost = fun(Entries) ->
+            different_methods(changed_since(lists:last(Replacements), Entries, Live), Live, Earlier)
+        end,
+        {edited, []} ?= {edited, Lost(Edited)},
+        {undone, []} ?= {undone, Lost(Undone)},
         {ok, Earlier, Home,
             lists:usort([
                 beamtalk_workspace_changelog:entry_seq(E)
@@ -658,6 +660,25 @@ earlier_definition(ClassNameBin) ->
         {undone, Methods} -> {error, undone_since_error(ClassNameBin, Methods)};
         [_ | _] -> {error, no_longer_same_class_error(ClassNameBin)};
         {error, _} = Error -> Error
+    end.
+
+%% `Entries` without those made since `Replacement` that leave the method as that
+%% definition has it, because they were undone: it goes away with the definition.
+-spec changed_since(
+    beamtalk_workspace_changelog:entry(), [beamtalk_workspace_changelog:entry()], binary()
+) -> [beamtalk_workspace_changelog:entry()].
+changed_since(Replacement, Entries, Live) ->
+    case beamtalk_workspace_changelog:read_source_body(Replacement) of
+        {ok, Text} ->
+            Seq = beamtalk_workspace_changelog:entry_seq(Replacement),
+            [
+                E
+             || E <- Entries,
+                beamtalk_workspace_changelog:entry_seq(E) < Seq orelse
+                    different_methods([E], Live, Text) =/= []
+            ];
+        {error, _} ->
+            Entries
     end.
 
 -spec undo_source(beamtalk_workspace_changelog:entry()) ->
@@ -747,21 +768,8 @@ touched_by_going_back(First, File) ->
         E
      || E <- beamtalk_workspace_changelog:entries(),
         beamtalk_workspace_changelog:changed_code_since(E, Seq),
-        names(E, ClassNameBin) orelse rewrote(E, ClassNameBin, Files)
+        names(E, ClassNameBin) orelse beamtalk_workspace_changelog:rewrote(E, ClassNameBin, Files)
     ].
-
-%% Whether a rename rewrote the class, which it names, or one of `Files`: the class
-%% may have had another name then.
--spec rewrote(beamtalk_workspace_changelog:entry(), binary(), [binary()]) -> boolean().
-rewrote(Entry, ClassNameBin, Files) ->
-    case beamtalk_workspace_changelog:entry_sites(Entry) of
-        undefined -> false;
-        Sites -> lists:any(fun(Site) -> is_site_of(Site, ClassNameBin, Files) end, Sites)
-    end.
-
-is_site_of(#{class := ClassNameBin}, ClassNameBin, _Files) -> true;
-is_site_of(#{source_file := File}, _ClassNameBin, Files) -> lists:member(File, Files);
-is_site_of(_NoFile, _ClassNameBin, _Files) -> false.
 
 -spec is_definition(beamtalk_workspace_changelog:entry()) -> boolean().
 is_definition(Entry) ->
@@ -1300,9 +1308,7 @@ remove_reverted_method(ClassNameBin, SelectorAtom, Side, Entry) ->
     Removed = beamtalk_repl_loader_support:edit_module_classes(
         [ClassNameBin],
         fun() ->
-            Seqs = beamtalk_workspace_changelog:pending_target_seqs(
-                beamtalk_workspace_changelog:shadow_key(Entry)
-            ),
+            Seqs = undone_with(Entry),
             case beamtalk_repl_eval:remove_method(ClassNameBin, SelectorAtom, Side) of
                 {ok, _ClassName} ->
                     retire_undone_add(ClassNameBin, SelectorAtom, Seqs);
@@ -1319,6 +1325,23 @@ remove_reverted_method(ClassNameBin, SelectorAtom, Side, Entry) ->
             class_object_for(ClassNameBin);
         {error, Reason} ->
             beamtalk_error:raise(ensure_revert_error(Reason, ClassNameBin, SelectorAtom))
+    end.
+
+%% The entries that undoing the add `Entry` takes back. An edit from before the class was
+%% replaced as a whole is not one: undoing the replacement brings it back.
+-spec undone_with(beamtalk_workspace_changelog:entry()) -> [non_neg_integer()].
+undone_with(Entry) ->
+    Pending = beamtalk_workspace_changelog:pending_target_seqs(
+        beamtalk_workspace_changelog:shadow_key(Entry)
+    ),
+    Since = beamtalk_workspace_changelog:edits_since_defined(
+        beamtalk_workspace_changelog:entry_class(Entry),
+        beamtalk_workspace_changelog:entry_selector(Entry),
+        beamtalk_workspace_changelog:entry_side(Entry)
+    ),
+    case [beamtalk_workspace_changelog:entry_seq(E) || E <- Since] of
+        [] -> Pending;
+        Seqs -> [Seq || Seq <- Pending, lists:member(Seq, Seqs)]
     end.
 
 -spec retire_undone_add(binary(), atom(), [non_neg_integer()]) ->

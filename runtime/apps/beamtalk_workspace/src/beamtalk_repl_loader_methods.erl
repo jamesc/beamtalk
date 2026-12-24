@@ -247,6 +247,9 @@ install_method_with_source(
                 intent => Intent,
                 author => Author,
                 author_kind => AuthorKind,
+                before => ?ENTRIES:method_text_before(
+                    ClassNameBin, Selector, ?ENTRIES:patch_side(IsClassMethod), ClassSourceBin
+                ),
                 return_type => ReturnType,
                 param_types => ParamTypes
             },
@@ -582,7 +585,7 @@ unavailable, the selector cannot be located, or the recompile/reload fails (the
 live image is unchanged in the error cases). The removal does NOT itself emit a
 ChangeEntry — the caller curtails the original add entry separately (a
 `revert:`-of-an-add), or, for `removeSelector:` (ADR 0112 Phase 3),
-calls `emit_remove_change_entry/5` afterward.
+calls `emit_remove_change_entry/6` afterward.
 """.
 -spec remove_method(binary(), atom() | binary(), instance | class) ->
     {ok, binary()} | {error, term()}.

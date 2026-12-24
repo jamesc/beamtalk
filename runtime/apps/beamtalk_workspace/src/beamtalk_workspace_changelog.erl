@@ -123,6 +123,9 @@ release nodes do not start a workspace, so this code is a no-op there.
     find_revert_target/2,
     find_revert_target/3,
     method_before/1,
+    recorded_text_before/3,
+    edits_since_defined/3,
+    rewrote/3,
     %% ADR 0114: per-site body persistence for the shared
     %% multi-site rewrite mechanism — see this function's doc.
     store_site_body/1
@@ -227,6 +230,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     side => side(),
     source => binary() | undefined,
     prev_source => binary() | undefined,
+    prev_absent => true | undefined,
     %% A ref from `store_site_body/1`, not a body.
     undo_source_ref => binary() | undefined,
     undo_source_file => binary() | undefined,
@@ -766,6 +770,8 @@ method_in_file(#entry{class = Class, selector = Selector} = Entry) ->
 
 -spec recorded_before(entry()) ->
     {ok, binary(), entry()} | {remove, entry()} | {error, no_prev_source}.
+recorded_before(#entry{prev_absent = true} = Entry) ->
+    {remove, Entry};
 recorded_before(#entry{prev_source_ref = undefined} = Entry) ->
     %% No recorded prior body. Either the method existed on disk before
     %% the patch (a modify, whose unflushed disk body IS its pre-patch
@@ -779,6 +785,70 @@ recorded_before(Entry) ->
         {ok, Body} -> {ok, Body, Entry};
         {error, _} -> recover_prev_from_disk(Entry)
     end.
+
+-doc """
+What the newest unsaved edit of a method recorded about the method before it, while that
+still holds: the class was not defined anew since, and no rename changed the method.
+`unknown` when there is no such edit, or it recorded nothing (BT-6989).
+""".
+-spec recorded_text_before(binary(), binary(), side()) -> {ok, binary()} | absent | unknown.
+recorded_text_before(Class, Selector, Side) ->
+    case edits_since_defined(Class, Selector, Side) of
+        [] ->
+            unknown;
+        [Newest | _] ->
+            case beamtalk_workspace_renamed_text:renames_after(Newest, active_entries()) of
+                [] -> recorded_text_before(Newest);
+                [_ | _] -> unknown
+            end
+    end.
+
+-spec recorded_text_before(entry()) -> {ok, binary()} | absent | unknown.
+recorded_text_before(#entry{prev_absent = true}) ->
+    absent;
+recorded_text_before(Entry) ->
+    case read_prev_source_body(Entry) of
+        {ok, _} = Found -> Found;
+        {error, _} -> unknown
+    end.
+
+-doc """
+The unsaved edits of a method, newest first, since its class was last created, renamed,
+removed or replaced as a whole.
+""".
+-spec edits_since_defined(binary(), binary(), side()) -> [entry()].
+edits_since_defined(Class, Selector, Side) ->
+    NewestFirst = lists:reverse(lists:keysort(#entry.seq, active_entries())),
+    SinceDefined = lists:takewhile(fun(E) -> not defines(E, Class) end, NewestFirst),
+    [
+        E
+     || E <- SinceDefined,
+        E#entry.class =:= Class,
+        E#entry.selector =:= Selector,
+        E#entry.kind =/= 'rename-method',
+        entry_side(E) =:= Side
+    ].
+
+-spec defines(entry(), binary()) -> boolean().
+defines(#entry{kind = 'class-def', source_file = File, class = Class}, Class) ->
+    File =:= undefined;
+defines(#entry{kind = Kind, class = Name, old_class = OldName}, Class) ->
+    lists:member(Kind, ['new-class', 'remove-class', 'rename-class']) andalso
+        lists:member(Class, [Name, OldName]).
+
+-doc """
+Whether a rename rewrote the class, which it names, or one of `Files`: the class may
+have had another name then.
+""".
+-spec rewrote(entry(), binary(), [binary()]) -> boolean().
+rewrote(#entry{sites = undefined}, _Class, _Files) ->
+    false;
+rewrote(#entry{sites = Sites}, Class, Files) ->
+    lists:any(fun(Site) -> is_site_of(Site, Class, Files) end, Sites).
+
+is_site_of(#{class := Class}, Class, _Files) -> true;
+is_site_of(#{source_file := File}, _Class, Files) -> lists:member(File, Files);
+is_site_of(_NoFile, _Class, _Files) -> false.
 
 %% Whether a revert selector names `Entry`. An entry of a whole class stores no
 %% selector, so its kind names it. Several kinds can be pending for one class name
@@ -1594,6 +1664,7 @@ do_append(RawInput, State) ->
         side = maps:get(side, Input, undefined),
         source_ref = SourceRef,
         prev_source_ref = PrevSourceRef,
+        prev_absent = maps:get(prev_absent, Input, undefined),
         undo_source_ref = maps:get(undo_source_ref, Input, undefined),
         undo_source_file = maps:get(undo_source_file, Input, undefined),
         undo_module = maps:get(undo_module, Input, undefined),
