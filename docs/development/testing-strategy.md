@@ -312,7 +312,7 @@ There is deliberately **no lexer snapshot**: the lexer is covered by unit and pr
 
 **Codegen tests are targeted, not whole-file (BT-6050).** A whole-module Core Erlang snapshot is 20-170 KB, almost all of it runtime boilerplate every module shares. Almost any codegen change rewrote dozens of them, nobody could read the diff, and they were accepted unread. A case therefore does one of:
 
-- **Targeted assertions** (preferred): `test-package-compiler/tests/compiler_tests/targeted.rs` has a function per case that extracts the function or `dispatch/4` clause the case exists to pin (`Core::function`, `Core::dispatch_clause`) and asserts its shape by name, with `assert_has` / `assert_lacks` / `assert_in_order` and a message that says which behaviour broke. `test_{case}_compiles` still proves the whole module goes through `erlc`.
+- **Targeted assertions** (preferred): `test-package-compiler/tests/compiler_tests/targeted.rs` has a function per case that extracts the function the case exists to pin (`Core::function`, `Core::actor_method`) and asserts its shape by name, with `assert_has` / `assert_lacks` / `assert_in_order` and a message that says which behaviour broke. `test_{case}_compiles` still proves the whole module goes through `erlc`.
 - **A snapshot of one function** (`snapshot_function`, named `{case}_codegen_{label}.snap`) when the exact text is the point.
 - **erlc-compiles only**, for a case whose subject is parsing or analysis; its `_parser` / `_semantic` snapshot is the pin.
 

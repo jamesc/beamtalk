@@ -328,7 +328,7 @@ impl CoreErlangGenerator {
         }
         // BT-4244: a non-Boolean receiver sends the message (the shared
         // fallback), answering the locals and `Self` unchanged.
-        let provable = self.condition_is_provably_boolean(receiver);
+        let provable = self.case_condition_is_boolean(receiver);
         let fallback_pieces = if provable {
             None
         } else {

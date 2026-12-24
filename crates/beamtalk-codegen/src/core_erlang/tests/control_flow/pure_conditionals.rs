@@ -179,22 +179,20 @@ fn if_false_if_true_pure_inlines_like_if_true_if_false() {
 
 /// BT-4991: an `ifFalse: [^x]` guard is rewritten by `guard_returns` into a
 /// synthesised `ifTrue:ifFalse:` whose arms sit in the reverse of their source
-/// order. A non-Boolean receiver must still be sent `ifTrue:ifFalse:` (the
-/// guard's own two-branch form), never `ifFalse:ifTrue:`: only a send written
-/// `ifFalse:ifTrue:` is marked, so an unmarked send's fallback is never
-/// swapped, whatever order its arms are in.
+/// order. A non-Boolean receiver is sent the guard's own `ifFalse:`, by
+/// `beamtalk_guard_return`, and never a two-branch selector.
 #[test]
-fn guard_return_fallback_still_sends_if_true_if_false() {
+fn guard_return_sends_its_own_selector_only() {
     let src = "Value subclass: Probe\n  early: x =>\n    x ifFalse: [^#early]\n    #late\n";
     let code = codegen_named(src, "bt@probe_guard_return_fallback");
     let compact: String = code.chars().filter(|c| !c.is_whitespace()).collect();
     assert!(
-        compact.contains("'ifTrue:ifFalse:',[fun()->'late',fun()->'early']"),
-        "guard fallback must send `ifTrue:ifFalse:` with the arms as synthesised. Got:\n{code}"
+        compact.contains("call'beamtalk_guard_return':'if_false'("),
+        "Got:\n{code}"
     );
     assert!(
-        !compact.contains("'ifFalse:ifTrue:'"),
-        "a guard return must never send `ifFalse:ifTrue:`. Got:\n{code}"
+        !compact.contains("'ifTrue:ifFalse:',[") && !compact.contains("'ifFalse:ifTrue:'"),
+        "a guard return must send neither two-branch selector. Got:\n{code}"
     );
 }
 
