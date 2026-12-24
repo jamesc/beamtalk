@@ -778,3 +778,62 @@ fn undeclared_methods_that_decide_no_condition_do_not_matter() {
     );
     assert_no_nlr_frame(&code);
 }
+
+#[test]
+fn condition_of_a_guessed_boolean_type_keeps_the_frame() {
+    // A union with nil, a `Dynamic` and an answer from Erlang are not proved
+    // to be Booleans.
+    for (case, method) in [
+        (
+            "a union with nil, declared",
+            "go: b :: Boolean | Nil =>\n    b ifTrue: [^self run: 1]\n    0",
+        ),
+        (
+            "a union with nil, answered",
+            "go: n :: Integer =>\n    (self maybe: n) ifTrue: [^self run: 1]\n    0",
+        ),
+        (
+            "a Dynamic, tested in a guard around it",
+            "go: x :: Dynamic =>\n    (x isKindOf: Boolean) ifTrue: [x ifTrue: [^self run: 1]]\n    0",
+        ),
+        (
+            "an Erlang answer",
+            "go: x =>\n    (Erlang erlang is_integer: x) ifTrue: [^self run: 1]\n    0",
+        ),
+        (
+            "an Erlang answer in an annotated local",
+            "go: x =>\n    ok :: Boolean := Erlang erlang binary_to_term: x\n    ok ifTrue: [^self run: 1]\n    0",
+        ),
+    ] {
+        let code = codegen_checked(
+            &format!(
+                "sealed Object subclass: U\n  run: n => n\n  \
+                 maybe: n :: Integer -> Boolean | Nil => n > 0 ifTrue: [true] ifFalse: [nil]\n  \
+                 {method}\n"
+            ),
+            "guards",
+        );
+        assert!(code.contains("make_ref"), "{case}\n{code}");
+    }
+}
+
+#[test]
+fn unchecked_or_narrowed_condition_is_decided_by_the_helper() {
+    // Typed `Boolean` by an annotation nothing checks, and by the answer to
+    // the sealed `isKindOf:`: the first may be wrong, and neither is trusted
+    // with a bare `case`.
+    for method in [
+        "go: x :: Boolean -> Integer @unchecked(x) =>\n    x ifTrue: [^self run: 1]\n    0",
+        "go: x :: Dynamic =>\n    (x isKindOf: Boolean) ifFalse: [^0]\n    x ifTrue: [^self run: 1]\n    0",
+    ] {
+        let code = codegen_checked(
+            &format!("sealed Object subclass: U\n  run: n => n\n  {method}\n"),
+            "guards",
+        );
+        assert_no_nlr_frame(&code);
+        assert!(
+            code.contains("call 'beamtalk_guard_return':'if_true'("),
+            "{method}\n{code}"
+        );
+    }
+}

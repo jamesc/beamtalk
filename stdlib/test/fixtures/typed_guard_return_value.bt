@@ -98,3 +98,24 @@ Value subclass: TypedGuardReturnValue
   whenClaimed: x =>
     (self claim: x) ifTrue: [^self tag: #tagged]
     #late
+
+  // Conditions the checker cannot prove to be Booleans.
+  whenUnion: b :: Boolean | Nil =>
+    b ifTrue: [^self tag: #tagged]
+    #late
+
+  whenNarrowed: x :: Dynamic =>
+    (x isKindOf: Boolean) ifFalse: [^self tag: #notBoolean]
+    x ifTrue: [^self tag: #tagged]
+    #late
+
+  /// unchecked(x): the tests pass values that are not Booleans.
+  whenUnchecked: x :: Boolean @unchecked(x) =>
+    x ifTrue: [^self tag: #tagged]
+    #late
+
+  /// Erlang answers whatever `x` is, and the annotation is not checked.
+  whenFromErlang: x =>
+    ok :: Boolean := Erlang erlang hd: #(x)
+    ok ifTrue: [^self tag: #tagged]
+    #late

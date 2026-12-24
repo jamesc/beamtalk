@@ -55,6 +55,27 @@ TestCase subclass: TypedGuardReturnTest
       self should: [r whenClaimed: nil] raise: #does_not_understand
     ]
 
+  // Hides the type of `x`, so that a wrong argument compiles without a warning.
+  untyped: x -> Dynamic => x
+
+  testConditionWithAnUnprovedType =>
+    v := TypedGuardReturnValue new
+    self assert: (v whenUnion: true) equals: #tagged
+    self assert: (v whenUnion: false) equals: #late
+    self should: [v whenUnion: nil] raise: #does_not_understand
+    self assert: (v whenNarrowed: true) equals: #tagged
+    self assert: (v whenNarrowed: false) equals: #late
+    self assert: (v whenNarrowed: 3) equals: #notBoolean
+    self assert: (v whenUnchecked: true) equals: #tagged
+    self assert: (v whenUnchecked: false) equals: #late
+    self assert: (v whenUnchecked: (self untyped: NonBooleanCondCalling new)) equals: #tagged
+    self assert: (v whenUnchecked: (self untyped: NonBooleanCondIgnoring new)) equals: #late
+    self should: [v whenUnchecked: (self untyped: 3)] raise: #does_not_understand
+    self assert: (v whenFromErlang: true) equals: #tagged
+    self assert: (v whenFromErlang: false) equals: #late
+    self assert: (v whenFromErlang: NonBooleanCondCalling new) equals: #tagged
+    self should: [v whenFromErlang: 3] raise: #does_not_understand
+
   testEnsureAroundAGuardedMethodRuns =>
     a := TypedGuardReturnActor spawn
     self assert: ([a countDown: 3] ensure: [a note: 100]) equals: #done
