@@ -25,6 +25,7 @@ defmodule BtAttachWeb.Live.Next.Code do
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.SourceLines
   alias BtAttachWeb.Live.RequestContext
+  alias BtAttachWeb.Live.Warnings
 
   # How many senders or implementors an open method lists before "All N".
   @refs_shown 6
@@ -640,7 +641,7 @@ defmodule BtAttachWeb.Live.Next.Code do
           {:saved, class, side, target, accepted(socket, key)}
 
         {:ok, _class, warnings} ->
-          text = Enum.join(["Accepted." | warnings], " ")
+          text = "Accepted.\n" <> Warnings.block(warnings)
           note = %{key: {class, side, target}, text: text}
           {:saved, class, side, target, socket |> accepted(key) |> assign(:edit_note, note)}
 

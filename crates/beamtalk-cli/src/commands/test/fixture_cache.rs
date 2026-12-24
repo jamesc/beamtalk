@@ -29,7 +29,7 @@ use std::fs;
 use tracing::{debug, info};
 
 use super::canonical_path;
-use crate::beam_compiler::{BeamProfile, CompileContext};
+use crate::beam_compiler::CompileContext;
 use crate::commands::build::compile_loop::SourceUnit;
 use crate::commands::build::{
     BuildGraphEdges, CachedAst, IncrementalCompile, SurfaceInputs, analysis_surface,
@@ -43,9 +43,6 @@ use crate::commands::build_stamp::{
 use crate::commands::dir_lock::{ProjectBuildLock, lock_project_build, locking_disabled};
 use crate::commands::fixture::FixtureCompiler;
 use crate::commands::util::{content_hash_of, protocol_hashes};
-
-/// Test files are compiled fully optimised too.
-const FIXTURE_PROFILE: BeamProfile = BeamProfile::Optimized;
 
 /// The fixture files as the class indexes were built from them. The hash a
 /// fixture is recorded under and the text that is compiled come from this one
@@ -98,7 +95,7 @@ pub(super) fn provide_fixtures(
         return Ok(());
     };
     let (options, compile_ctx) = fixtures.compile_inputs(first_file);
-    let edges = fixture_edges(&options, FIXTURE_PROFILE, &compile_ctx, surface, sources);
+    let edges = fixture_edges(&options, &compile_ctx, surface, sources);
     let compile_in = |dir: &Utf8Path, force: bool, sources: &mut FixtureSources| {
         let files: Vec<Utf8PathBuf> = units.iter().map(|(file, _, _)| file.clone()).collect();
         let mut changes = detect_changes(&files, dir, units, force, &sources.hashes, &edges);
@@ -110,7 +107,6 @@ pub(super) fn provide_fixtures(
                 options: &options,
                 compile_ctx: &compile_ctx,
                 edges: &edges,
-                beam_profile: FIXTURE_PROFILE,
             },
             &mut changes,
             &mut sources.asts,
@@ -210,7 +206,6 @@ fn remove_if_present(path: &Utf8Path) -> Result<()> {
 /// everything else is the same for all fixtures and is folded into every key.
 fn fixture_edges(
     options: &beamtalk_core::CompilerOptions,
-    beam_profile: BeamProfile,
     compile_ctx: &CompileContext<'_>,
     surface: &SurfaceInputs<'_>,
     sources: &FixtureSources,
@@ -218,7 +213,7 @@ fn fixture_edges(
     let package = &compile_ctx.hierarchy.package;
     let (analysis_surface_hash, surface_keys) = analysis_surface(surface);
     let shared = fold_native_registry(
-        shared_inputs(options, beam_profile, compile_ctx),
+        shared_inputs(options, compile_ctx),
         compile_ctx.native_type_registry.as_deref(),
     );
     BuildGraphEdges {
@@ -238,7 +233,6 @@ fn fixture_edges(
 /// rebuild (the manifest) or reports them outside any file (alias collisions).
 fn shared_inputs(
     options: &beamtalk_core::CompilerOptions,
-    beam_profile: BeamProfile,
     compile_ctx: &CompileContext<'_>,
 ) -> String {
     let mut known_packages: Option<Vec<&String>> = options
@@ -253,7 +247,7 @@ fn shared_inputs(
         .package
         .alias_collisions(options.current_package.as_deref());
     let inputs = format!(
-        "{:?}\n{:?}\n{known_packages:?}\n{collisions:?}\n{beam_profile:?}\n{}",
+        "{:?}\n{:?}\n{known_packages:?}\n{collisions:?}\n{}",
         options.current_package,
         options.knowledge_scope,
         build_worker_hash(),
@@ -291,8 +285,8 @@ mod tests {
     use std::sync::Arc;
 
     /// What no name in a fixture's source leads to must be in every key: the
-    /// FFI signatures, the project's Erlang modules, what the manifest says of
-    /// packages, and the BEAM profile.
+    /// FFI signatures, the project's Erlang modules and what the manifest says
+    /// of packages.
     #[test]
     fn a_changed_shared_input_changes_the_key_of_every_fixture() {
         let hierarchy = ClassHierarchyContext::default();
@@ -310,34 +304,22 @@ mod tests {
                 optimize_beam: false,
             },
         };
-        let profile_key =
-            |profile, change: &dyn Fn(&mut CompilerOptions, &mut CompileContext<'_>)| {
-                let (mut options, mut ctx) = compiler.compile_inputs(Utf8Path::new("a.bt"));
-                change(&mut options, &mut ctx);
-                let none = HashMap::new();
-                let surface = SurfaceInputs {
-                    class_infos: &[],
-                    protocol_infos: &[],
-                    alias_infos: &[],
-                    class_superclass_index: &none,
-                    class_module_index: &none,
-                };
-                fixture_edges(
-                    &options,
-                    profile,
-                    &ctx,
-                    &surface,
-                    &FixtureSources::default(),
-                )
-                .stub_inputs_hash
-            };
         let key = |change: &dyn Fn(&mut CompilerOptions, &mut CompileContext<'_>)| {
-            profile_key(BeamProfile::Optimized, change)
+            let (mut options, mut ctx) = compiler.compile_inputs(Utf8Path::new("a.bt"));
+            change(&mut options, &mut ctx);
+            let none = HashMap::new();
+            let surface = SurfaceInputs {
+                class_infos: &[],
+                protocol_infos: &[],
+                alias_infos: &[],
+                class_superclass_index: &none,
+                class_module_index: &none,
+            };
+            fixture_edges(&options, &ctx, &surface, &FixtureSources::default()).stub_inputs_hash
         };
 
         let keys = [
             key(&|_, _| {}),
-            profile_key(BeamProfile::Dev, &|_, _| {}),
             key(&|options, _| options.current_package = Some("mine".into())),
             key(&|options, _| options.known_packages = Some(["dep".into()].into())),
             key(&|options, _| {

@@ -1529,6 +1529,8 @@ For the same reason, **declaring `hash` is a compile error**, on either side of 
 
 Several selectors are compiled inline, so a direct send never asks an actor: `yourself`, `class`, `hash`, `isNil`, `notNil`, `ifNil:`, `respondsTo:`, `=:=`, `=/=`, `==` and `/=`. Sent to an actor through `perform:`, they are answered the same way, from the reference you hold. This works for a stopped or unreachable actor too.
 
+So a class can't define one of them either, nor `ifNotNil:`, `ifNil:ifNotNil:` or `ifNotNil:ifNil:`: the method would only be reached by `perform:`. It is a compile error in the same places as `hash`, and so is a field of a value class that would get such a getter (`field: class`) or constructor (`field: ifNil`). A protocol may still *require* one. A proxy is no exception: `aProxy class` answers the proxy's own class. Give the method its own name, such as `targetClass`.
+
 <!-- btskip: does not run as written: `hash` cannot be defined -->
 ```beamtalk
 Value subclass: Money
@@ -3414,7 +3416,8 @@ error: Describable provides `printString`, which AuditRecord would otherwise
 `printString` and `displayString` inherited from `Object`/`Value` are
 exempt (they're cosmetic defaults every class is expected to replace); every
 other inherited selector — including `equals:` — needs `overriding:`. A trait
-cannot provide `hash`, which [no class may define](#hash-cannot-be-defined).
+cannot provide `hash`, `isNil` or another selector that the compiler answers
+itself, which [no class may define](#hash-cannot-be-defined).
 
 Two traits providing the same selector to one class is a compile error
 unless the class defines that selector itself or one `uses:` line excludes

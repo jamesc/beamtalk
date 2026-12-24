@@ -24,6 +24,7 @@ use crate::dependencies::read_manifest_dependencies;
 use beamtalk_core::compilation::{DependencyMap, DependencySource};
 use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
 use std::collections::{HashSet, VecDeque};
+use std::path::{Path, PathBuf};
 
 /// `<project_root>/_build/deps` — where `beamtalk build` checks out git and
 /// registry dependencies (`_build/deps/<name>/`).
@@ -132,7 +133,8 @@ pub fn path_dep_within_checkout(checkout_root: &Utf8Path, dep_root: &Utf8Path) -
 }
 
 /// The first symbolic link under a fetched package's `checkout_root` (its
-/// `.git` directory aside) that resolves outside the checkout, or dangles.
+/// `.git` directory aside) that leads outside the checkout. A link that
+/// dangles inside it is harmless and passes.
 ///
 /// The file-level half of [`path_dep_within_checkout`] (BT-5402): a committed
 /// `src -> /home/me/project/src` would otherwise compile an outside directory
@@ -152,10 +154,7 @@ pub fn escaping_symlink_in_checkout(checkout_root: &Utf8Path) -> Option<Utf8Path
                 continue;
             };
             if file_type.is_symlink() {
-                let inside = path
-                    .canonicalize()
-                    .is_ok_and(|target| target.starts_with(&real_root));
-                if !inside {
+                if !link_stays_inside(path.as_std_path(), &real_root) {
                     return Some(
                         path.strip_prefix(checkout_root)
                             .unwrap_or(path)
@@ -168,6 +167,56 @@ pub fn escaping_symlink_in_checkout(checkout_root: &Utf8Path) -> Option<Utf8Path
         }
     }
     None
+}
+
+/// Whether `link` leads to a place inside `real_root` (canonical).
+///
+/// A link that leads to nothing (it dangles, or is a loop) is followed by hand
+/// and must stay inside with every step: what it passes through outside is not
+/// the package's, and could make it lead anywhere later.
+fn link_stays_inside(link: &Path, real_root: &Path) -> bool {
+    /// More links in one path than any system follows (Linux: 40).
+    const MAX_LINKS: u32 = 64;
+
+    if let Ok(target) = link.canonicalize() {
+        return target.starts_with(real_root);
+    }
+    let (Some(parent), Some(name)) = (link.parent(), link.file_name()) else {
+        return false;
+    };
+    // Where the steps so far lead, with every link in it resolved, so that `..`
+    // means its parent.
+    let Ok(mut at) = parent.canonicalize() else {
+        return false;
+    };
+    let mut steps = vec![PathBuf::from(name)];
+    let mut links = 0;
+    while let Some(step) = steps.pop() {
+        if step.as_os_str() == ".." {
+            at.pop();
+        } else {
+            // An absolute step replaces `at`.
+            let next = at.join(&step);
+            if let Ok(target) = next.read_link() {
+                links += 1;
+                if links > MAX_LINKS {
+                    return true;
+                }
+                steps.extend(
+                    target
+                        .components()
+                        .rev()
+                        .map(|c| PathBuf::from(c.as_os_str())),
+                );
+            } else {
+                at = next;
+            }
+        }
+        if !at.starts_with(real_root) {
+            return false;
+        }
+    }
+    true
 }
 
 /// The directory holding a dependency's Beamtalk source: its `src/`, or the
@@ -596,6 +645,46 @@ mod tests {
             escaping_symlink_in_checkout(&checkout),
             Some(Utf8PathBuf::from("src/inner/out"))
         );
+    }
+
+    /// BT-6746: a link that leads to nothing is judged by where it leads. Each
+    /// case is a checkout of its own with the links `(at, target)`.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_nothing_is_refused_only_when_it_leads_outside() {
+        type Links = &'static [(&'static str, &'static str)];
+        let cases: &[(&str, Links, bool)] = &[
+            ("beside", &[("src/a", "missing")], true),
+            ("up, inside", &[("src/inner/a", "../missing.yaml")], true),
+            ("dangling chain", &[("src/a", "b"), ("src/b", "../c")], true),
+            ("loop", &[("src/a", "b"), ("src/b", "a")], true),
+            ("own loop", &[("src/a", "a")], true),
+            ("up, outside", &[("src/a", "../../missing")], false),
+            ("absolute", &[("src/a", "/bt6746/missing")], false),
+            (
+                "outside through a second link",
+                &[("src/a", "inner/b"), ("src/inner/b", "../../../missing")],
+                false,
+            ),
+            // `up` is the checkout itself, so `up/..` is its parent and not
+            // `src`, as the text of the path has it.
+            (
+                "outside through a directory link",
+                &[("src/up", ".."), ("src/a", "up/../missing")],
+                false,
+            ),
+            ("outside and back", &[("src/a", "../../pkg/missing")], false),
+        ];
+        for (label, links, allowed) in cases {
+            let temp = tempfile::tempdir().unwrap();
+            let checkout = utf8(&temp).join("pkg");
+            fs::create_dir_all(checkout.join("src/inner")).unwrap();
+            for (at, target) in *links {
+                std::os::unix::fs::symlink(target, checkout.join(at)).unwrap();
+            }
+            let found = escaping_symlink_in_checkout(&checkout);
+            assert_eq!(found.is_none(), *allowed, "{label}: {found:?}");
+        }
     }
 
     #[test]

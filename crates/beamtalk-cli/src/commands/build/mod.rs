@@ -31,7 +31,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use miette::Result;
 use tracing::{debug, error, info, instrument};
 
-use crate::beam_compiler::{BeamProfile, ClassHierarchyContext, CompileContext};
+use crate::beam_compiler::{ClassHierarchyContext, CompileContext};
 use crate::commands::deps::toolchain::explain_manifest_error;
 use compile_loop::{
     CompileSession, SourceUnit, UnitCompiled, UnitPlan, UnitSink, compile_package_sources,
@@ -526,11 +526,6 @@ fn execute_build_passes(
             options,
             compile_ctx: &compile_ctx,
             edges: &edges,
-            beam_profile: if options.optimize_beam {
-                BeamProfile::Optimized
-            } else {
-                BeamProfile::Dev
-            },
         },
         &mut changes,
         &mut cached_asts,
@@ -558,7 +553,6 @@ pub(crate) struct IncrementalCompile<'a, 'c> {
     pub(crate) options: &'a beamtalk_core::CompilerOptions,
     pub(crate) compile_ctx: &'a CompileContext<'c>,
     pub(crate) edges: &'a BuildGraphEdges,
-    pub(crate) beam_profile: BeamProfile,
 }
 
 /// Compile what [`detect_changes`] found changed among `work.pairs` to
@@ -884,7 +878,6 @@ fn finish_pass2(
         work.what,
         output_dir,
         &compiled.core_files,
-        work.beam_profile,
         compiled_count,
         unchanged_count,
         total_files,

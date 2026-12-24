@@ -27,8 +27,8 @@ where
 /// The warnings an editing op's `{value, Map}` reply carries in
 /// `value.warnings` (`save-method`, `save-class`, `remove-method`,
 /// `remove-class`, `rename-class`, `rename-method`): a `ChangeLog` entry that
-/// could not be recorded, so a later `flush` will not write it, or, for a save,
-/// the compiler's warnings of the code. Empty when there are none.
+/// could not be recorded, so a later `flush` will not write it, and for
+/// a save the compiler's warnings. Empty when there are none.
 #[must_use]
 pub fn changelog_warnings(value: Option<&serde_json::Value>) -> Vec<&str> {
     value

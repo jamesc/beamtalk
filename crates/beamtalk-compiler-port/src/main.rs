@@ -11,6 +11,9 @@
 //!
 //! Supports commands: `compile_expression`, `compile`, `diagnostics`, `version`.
 
+// A write to a closed stderr is dropped, not a panic: `beamtalk_process::errln!`.
+#![warn(clippy::print_stdout, clippy::print_stderr)]
+
 mod decode;
 mod diagnostics;
 mod handlers;
@@ -22,7 +25,7 @@ use std::io;
 
 use beamtalk_core::compilation::format_settings::load_line_length_for_root;
 use beamtalk_core::unparse::{LineLength, with_line_length};
-use beamtalk_etf::{self as etf, map_get, term_to_bool, term_to_string};
+use beamtalk_etf::{self as etf, map_get, term_to_bool, term_to_bytes, term_to_string};
 use clap::{ArgAction, Parser};
 use tracing_subscriber::{self, EnvFilter};
 
@@ -58,6 +61,10 @@ fn handle_request(request_term: &Term) -> Term {
         _ => return error_response(&["Missing or invalid 'command' field".to_string()]),
     };
 
+    if let Err(response) = check_text_fields(map) {
+        return response;
+    }
+
     // This match arm's string literals are the Rust half of the
     // compiler-port wire vocabulary; `beamtalk_compiler.erl` (fanning out
     // through `beamtalk_compiler_server`/`beamtalk_compiler_port`) is the
@@ -83,6 +90,24 @@ fn handle_request(request_term: &Term) -> Term {
     // writes to that file. A request with no path (a REPL expression, a
     // scratch buffer) and a stdlib compile use the default.
     with_line_length(request_line_length(map), || dispatch_command(command, map))
+}
+
+/// Refuses a `module_name` or `source_path` that is not text. The handlers read
+/// both as optional, so one of another type would count as absent and the module
+/// get its default name (BT-6971). A path may be any bytes, a module name not.
+fn check_text_fields(request: &Map) -> Result<(), Term> {
+    let is_name = |term| term_to_string(term).is_some();
+    let is_path = |term| term_to_bytes(term).is_some();
+    let bad = if !map_get(request, "module_name").is_none_or(is_name) {
+        "module_name"
+    } else if !map_get(request, "source_path").is_none_or(is_path) {
+        "source_path"
+    } else {
+        return Ok(());
+    };
+    Err(error_response(&[format!(
+        "Invalid '{bad}': expected a Binary (binary() in Erlang)"
+    )]))
 }
 
 /// The line length for a request: its `source_path`'s project's `[format]
@@ -201,7 +226,7 @@ fn run() {
             Ok(Some(data)) => data,
             Ok(None) => break, // EOF — port closed
             Err(e) => {
-                eprintln!("Failed to read packet: {e}");
+                beamtalk_process::errln!("Failed to read packet: {e}");
                 break;
             }
         };
@@ -228,12 +253,12 @@ fn run() {
         match response.encode(&mut buf) {
             Ok(()) => {
                 if let Err(e) = etf::write_packet(&mut stdout, &buf) {
-                    eprintln!("Failed to write response: {e}");
+                    beamtalk_process::errln!("Failed to write response: {e}");
                     break;
                 }
             }
             Err(e) => {
-                eprintln!("Failed to encode response: {e}");
+                beamtalk_process::errln!("Failed to encode response: {e}");
                 break;
             }
         }

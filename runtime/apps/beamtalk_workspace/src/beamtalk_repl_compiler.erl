@@ -32,7 +32,6 @@ Uses the beamtalk_compiler OTP application (ADR 0022) exclusively.
     compile_file/4,
     compile_file/5,
     compile_class_file/3,
-    warning_text/1,
     compile_for_codegen/3,
     compile_file_for_codegen/2,
     compile_method_reload/3,
@@ -824,15 +823,14 @@ report_file_warnings(Path, Warnings) ->
 file_warning(Path, #{message := Message, line := Line} = Warning) ->
     File = maps:get(file, Warning, beamtalk_native_text:from_native(Path)),
     Place = [<<" in ">>, File, <<" at line ">>, integer_to_binary(Line)],
-    warning_text(Warning#{message := iolist_to_binary([Message, Place])});
+    beamtalk_repl_protocol:warning_text(Warning#{message := iolist_to_binary([Message, Place])});
 file_warning(Path, Warning) ->
     %% Not from a place in the source: the code generator's.
-    iolist_to_binary([warning_text(Warning), <<" in ">>, beamtalk_native_text:from_native(Path)]).
-
--doc "A compiler warning as one text, with its hint on a line of its own.".
--spec warning_text(beamtalk_repl_protocol:warning()) -> binary().
-warning_text(Text) when is_binary(Text) -> Text;
-warning_text(Warning) -> format_diagnostic_text(maps:with([message, hint], Warning)).
+    iolist_to_binary([
+        beamtalk_repl_protocol:warning_text(Warning),
+        <<" in ">>,
+        beamtalk_native_text:from_native(Path)
+    ]).
 
 compile_file_with_warnings(Source, Path, StdlibMode, ModuleNameOverride, PrebuiltIndexes) ->
     SourceBin = beamtalk_repl_loader_support:encode_source(Source),
@@ -1023,8 +1021,9 @@ apply_source_path(Options, Path) when is_list(Path) ->
         true -> Options#{source_path => beamtalk_native_text:from_native(Path)};
         false -> Options
     end;
-apply_source_path(Options, _) ->
-    Options.
+apply_source_path(Options, NotAPath) ->
+    %% The compiler refuses what is not text (BT-6971).
+    Options#{source_path => NotAPath}.
 
 -doc """
 Wrap compiler calls with shared error handling for exit/error/throw.
