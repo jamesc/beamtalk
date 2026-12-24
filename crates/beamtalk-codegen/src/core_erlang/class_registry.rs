@@ -147,8 +147,12 @@ impl CoreErlangGenerator {
             // ADR 0087 Phase 2: Per-method cross-reference index baked
             // into register_class/0. Forwarded to beamtalk_xref synchronously at
             // class-load time by beamtalk_class_facts:new/2.
-            let method_xref_doc =
-                self.build_method_xref_list(class, &instance_methods, &class_method_refs);
+            let method_xref_doc = self.build_method_xref_list(
+                class,
+                &instance_methods,
+                &class_method_refs,
+                synthesize_supervision_spec,
+            );
 
             // Per-instance-variable declaration-line index, the
             // state-var analogue of `method_xref_doc` above.
@@ -185,7 +189,13 @@ impl CoreErlangGenerator {
             // shows them uniformly — reusing the existing resolver, no new read path.
             // A no-op for non-`Value` classes and value classes with no auto-
             // accessors (returns empty entry lists).
-            let synth = Self::build_synthetic_value_accessor_metadata(class);
+            let mut synth = Self::build_synthetic_value_accessor_metadata(class);
+            // An actor's synthesized `supervisionSpec` is documented the same way.
+            if synthesize_supervision_spec {
+                let (sig, doc) = Self::synthetic_supervision_spec_metadata(&class.name.name);
+                synth.class_sigs.push(sig);
+                synth.class_docs.push(doc);
+            }
             let method_sigs_doc = Self::extend_selector_map_doc(
                 method_sigs_doc,
                 instance_methods.is_empty(),
