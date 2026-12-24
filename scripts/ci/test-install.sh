@@ -55,6 +55,10 @@ case "$url" in
         [ "$wfmt" = '%{redirect_url}' ] && printf '%s' "${FAKE_REDIRECT:-}"
         exit 0 ;;
 esac
+# A download that takes until the test says so.
+if [ -n "${FAKE_HOLD:-}" ]; then
+    case "$url" in *.tar.gz) echo up > "$FAKE_HOLD.up"; read -r _ < "$FAKE_HOLD.go" ;; esac
+fi
 src="$FAKE_RELEASE_DIR/$(basename "$url")"
 [ -f "$src" ] || exit 22
 cp "$src" "$out"
@@ -610,6 +614,21 @@ stop_node
 run_install "$P"; rc=$?
 [ $rc -eq 0 ]
 check "with the workspace stopped the install goes on" $?
+
+mkfifo "$T/hold.up" "$T/hold.go"
+echo mine > "$P/lib/beamtalk/lib/new.beam"
+export FAKE_HOLD="$T/hold"
+run_install "$P" & INSTALL=$!
+unset FAKE_HOLD
+read -r _ < "$T/hold.up"
+start_node "$P" "/home/me/my shop"
+echo go > "$T/hold.go"
+wait "$INSTALL"; rc=$?
+stop_node
+[ $rc -ne 0 ] && grep -q "/home/me/my shop  (workspace abc123" "$T/out" &&
+    [ "$(cat "$P/lib/beamtalk/lib/new.beam")" = mine ] &&
+    [ -z "$(find "$P" -maxdepth 1 -name '.beamtalk-*.*')" ]
+check "a workspace started during the download stops the install before a change" $?
 
 # The Windows way of asking, with a stand-in for Git Bash's tools.
 mkdir -p "$T/winbin"
