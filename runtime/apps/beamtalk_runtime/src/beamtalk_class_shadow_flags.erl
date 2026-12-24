@@ -142,8 +142,7 @@ takes no `ClassSelf`, so the stored class reference is only the "installed"
 witness. `new` is process-bound, so `in_caller_owner/2` never names it;
 instead the key needs the dynamic `new` path's own answer,
 `beamtalk_class_dispatch:lookup_direct_constructor(ClassName, new, [])`, to be
-`{ok, Module}` (the class's baked `direct_constructors` lists `new`, it has no
-runtime fun, `direct_call_ok/2` holds and `Module` exports `new/0`), so the
+`{ok, Module}` (the look-up of `new` allows a direct call, the class has no runtime fun, `direct_call_ok/2` holds and `Module` exports `new/0`), so the
 static and dynamic paths ask one question. A change to the baked set erases the
 class's keys (`beamtalk_class_metadata:publish/3`), as do the
 erasers above; a later runtime-fun `new` is

@@ -30,7 +30,7 @@ Called by `beamtalk_object_class` gen_server handle_call clauses.
 %% BT-5986: the verdict read is on every compiled `new`; keep it a local fetch.
 -compile(
     {inline, [
-        plain_constructor/1,
+        plain_constructor/2,
         plain_new/2,
         run_plain_new/2,
         run_unchecked_new/2,
@@ -51,7 +51,8 @@ Called by `beamtalk_object_class` gen_server handle_call clauses.
     class_self_new/3,
     class_self_new_declared/3,
     new_declared/4,
-    plain_constructor/1,
+    basic_new/2,
+    plain_constructor/2,
     declared_fast/2,
     class_self_spawn/3,
     class_self_spawn/4,
@@ -844,7 +845,7 @@ class_self_new(ClassName, Module, Args) ->
     %% BT-5986: one derived verdict read decides whether the class-level checks
     %% below can be skipped; anything but `{plain, Module}` for the module the
     %% call site resolved takes the unchanged slow path.
-    case plain_constructor(ClassName) of
+    case plain_constructor(ClassName, selector_of(Args)) of
         {plain, Module} ->
             case plain_new(Module, Args) of
                 {ok, Instance} -> Instance;
@@ -924,12 +925,12 @@ new_declared(ClassName, Module, Keys, InitMap) when is_map(InitMap) ->
 
 -doc """
 BT-6058: `{fast, Module}` when, as of the current derived-cache generation,
-`ClassName` has a plain-constructor verdict (`plain_constructor/1`) and every
+`ClassName` has a plain-constructor verdict for `new:` (`plain_constructor/2`) and every
 atom in `Keys` is one of its declared fields (`declared_fields/2`'s walk); else
 `slow`.
 
 Cached per `{ClassName, Keys}`, so a hit is two `persistent_term:get`. Every input is written by a path that already invalidates the
-cache (see `plain_constructor/1` and the `declared_fields/2` walk), so a hot
+cache (see `plain_constructor/2` and the `declared_fields/2` walk), so a hot
 reload or redefinition that removes a key's field makes the next call `slow`,
 and one that adds it makes it `fast`. A class whose declared fields cannot be
 walked (`not_found`) or that has no plain verdict is never cached. Whether
@@ -948,7 +949,7 @@ declared_fast(ClassName, Keys) ->
 -spec compute_declared_fast(class_name(), [atom()]) -> {fast, module()} | slow.
 compute_declared_fast(ClassName, Keys) ->
     beamtalk_class_derived_cache:fetch({declared_fast, ClassName, Keys}, fun() ->
-        case plain_constructor(ClassName) of
+        case plain_constructor(ClassName, 'new:') of
             {plain, Module} ->
                 case declared_fields_fetch(ClassName) of
                     {ok, Declared} ->
@@ -965,54 +966,57 @@ compute_declared_fast(ClassName, Keys) ->
     end).
 
 -doc """
-BT-5986: the per-class "plain constructor" verdict, `{plain, Module}` or `slow`.
+BT-5986: the "plain constructor" verdict of a class and `new` or `new:`, `{plain, Module}` or
+`slow`.
 
-`{plain, Module}` says that, as of the current `beamtalk_class_derived_cache`
-generation, `Module` is the class's own module, the class has no
-runtime-installed class-method fun (ADR 0084) and no ancestor defines a user
-class-side `new` (`beamtalk_class_metadata:inherits_user_class_new/1`). A
-compiled `new`/`new:` on such a class needs none of the per-object checks
-`class_self_new_slow/3` makes (module resolution, module-loaded probe,
-constructibility, user-`new` walk): it calls `Module:new/0,1`, which still
-validates the init map (`check_init_args/5`). The `slow` verdict is cached
-too; a class with no metadata row is not (`nocache`), so a later registration
-is seen at once.
+`{plain, Module}` says that, as of the current `beamtalk_class_derived_cache` generation,
+`Module` is the class's own module and the selector reaches no user's method except the class's
+own compiled `class new` (`beamtalk_class_dispatch:constructor_answer/2`, ADR 0170 §1). A
+compiled `self new`/`self new:` on such a class needs none of the per-object work of
+`class_self_new_slow/3`: it calls `Module:new/0,1`, which still validates the init map
+(`check_init_args/5`). The `slow` verdict is cached too; a class with no metadata row is not
+(`nocache`), so a later registration is seen at once.
 
-Every input is a `beamtalk_class_metadata` write that already invalidates the
-derived cache (module, superclass and the user-`new` facts by `publish/3`, removal by
-`delete/1`; a runtime fun by `publish_update/2`), so a hot reload,
-redefinition, removal or newly installed constructor flips the verdict on the
-next call. Facts the generation does not track (whether `Module` is loaded and
-exports `new/0,1`) are re-checked by `plain_new/2` on every call.
+Every input is a `beamtalk_class_metadata` write, which invalidates the derived cache, so a hot
+reload, redefinition, removal or newly installed constructor flips the verdict on the next call.
+Facts the generation does not track (whether `Module` is loaded and exports `new/0,1`) are
+checked by `plain_new/2` on every call.
 """.
--spec plain_constructor(class_name()) -> {plain, module()} | slow.
-plain_constructor(ClassName) ->
+-spec plain_constructor(class_name(), new | 'new:') -> {plain, module()} | slow.
+plain_constructor(ClassName, Selector) ->
     %% The warm-tier hit is read here, by BIFs only (`beamtalk_class_derived_cache.hrl`);
     %% a miss is the ordinary `fetch/2`.
     ?DERIVED_CACHE_WARM(
-        {plain_constructor, ClassName},
+        {plain_constructor, ClassName, Selector},
         Verdict,
         Verdict,
-        compute_plain_constructor(ClassName)
+        compute_plain_constructor(ClassName, Selector)
     ).
 
--spec compute_plain_constructor(class_name()) -> {plain, module()} | slow.
-compute_plain_constructor(ClassName) ->
-    beamtalk_class_derived_cache:fetch({plain_constructor, ClassName}, fun() ->
+-spec compute_plain_constructor(class_name(), new | 'new:') -> {plain, module()} | slow.
+compute_plain_constructor(ClassName, Selector) ->
+    beamtalk_class_derived_cache:fetch({plain_constructor, ClassName, Selector}, fun() ->
         case beamtalk_class_metadata:lookup_module(ClassName) of
             {ok, Module} when is_atom(Module) ->
-                Plain =
-                    not beamtalk_class_shadow_flags:is_shadowed(ClassName) andalso
-                        not beamtalk_class_metadata:inherits_user_class_new(ClassName),
                 {cache,
-                    case Plain of
-                        true -> {plain, Module};
-                        false -> slow
+                    case beamtalk_class_dispatch:constructor_answer(ClassName, Selector) of
+                        user -> slow;
+                        _ -> {plain, Module}
                     end};
             _ ->
                 {nocache, slow}
         end
     end).
+
+-spec selector_of(list()) -> new | 'new:'.
+selector_of([]) -> new;
+selector_of([_]) -> 'new:'.
+
+%% The constructor whose verdict names the module of a send that instantiates the class. The
+%% spawn family has none of its own.
+-spec constructor_selector(atom()) -> new | 'new:'.
+constructor_selector('new:') -> 'new:';
+constructor_selector(_Selector) -> new.
 
 %% The fast `new`: the same calls `handle_new_compiled/4` makes for `[]` and
 %% `[Map]`, with the same exported-function probes and error wrapping.
@@ -1049,31 +1053,34 @@ run_plain_new(Module, Args) ->
 
 -spec class_self_new_slow(class_name(), atom(), list()) -> term().
 class_self_new_slow(ClassName, Module, Args) ->
-    %% BT-4738: `self new` follows the same rule as `Sub new` (BT-4479): a class
-    %% with no `new` of its own runs the nearest ancestor's user `class new`, in
-    %% this process (a gen_server call back into the class would deadlock).
-    %% Fail-open: with no such `new` to run, build the synthesized constructor.
-    InheritedNew =
-        case Args of
-            [] ->
-                case beamtalk_class_metadata:inherits_user_class_new(ClassName) of
-                    true -> beamtalk_class_dispatch:inherited_class_new(ClassName);
-                    false -> skip
-                end;
-            _ ->
-                skip
-        end,
-    case InheritedNew of
-        {ok, Instance} ->
-            Instance;
-        skip ->
-            case handle_new(Args, ClassName, Module) of
-                {ok, Result} ->
-                    Result;
-                {error, Error} ->
-                    Wrapped = beamtalk_exception_handler:ensure_wrapped(Error),
-                    error(Wrapped)
-            end
+    Selector = selector_of(Args),
+    case beamtalk_class_dispatch:constructor_answer(ClassName, Selector) of
+        user ->
+            %% BT-4738: the method that `Sub new` runs, here in this process.
+            ClassSelf = beamtalk_class_object:new(ClassName),
+            beamtalk_class_dispatch:class_self_send(ClassSelf, Selector, Args);
+        _ ->
+            new_or_raise(Args, ClassName, Module)
+    end.
+
+-spec new_or_raise(list(), class_name(), atom()) -> term().
+new_or_raise(Args, ClassName, Module) ->
+    case handle_new(Args, ClassName, Module) of
+        {ok, Result} -> Result;
+        {error, Error} -> error(beamtalk_exception_handler:ensure_wrapped(Error))
+    end.
+
+-doc """
+What `Value`'s own `new` (`Args` is `[]`) and `new:` do: build the instance of the class with
+its generated constructor (ADR 0170 §1). No look-up is made: this is where the look-up of the
+receiving class, or a `super new`, has ended.
+""".
+-spec basic_new(class_name(), list()) -> term().
+basic_new(ClassName, Args) ->
+    Module = resolve_module_or_raise(ClassName, selector_of(Args)),
+    case plain_new(Module, Args) of
+        {ok, Instance} -> Instance;
+        slow -> new_or_raise(Args, ClassName, Module)
     end.
 
 -doc """
@@ -1364,7 +1371,7 @@ metadata was visible: a bug worth surfacing loudly.
 """.
 -spec resolve_module_or_raise(class_name(), atom()) -> module().
 resolve_module_or_raise(ClassName, Selector) ->
-    case plain_constructor(ClassName) of
+    case plain_constructor(ClassName, constructor_selector(Selector)) of
         %% BT-5986: the verdict's module is the metadata row's module, so a
         %% warm class resolves without the metadata read.
         {plain, Module} ->

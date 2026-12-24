@@ -145,12 +145,8 @@ TestCase subclass: ConstructorRoutesTest
       selector: #new:
       fun: [:classSelf :arg | #(#live, classSelf, arg)]
     [
-      #(map, 5) do: [:arg |
-        self
-          assert: ((self sendsOfNew: cls with: arg) at: #literal put: [CtorRouteValueChild new: arg]
-          )
-          answer: #(#live, cls, arg)
-      ]
+      #(map, 5)
+        do: [:arg | self assert: (self literalAndSends: cls with: arg) answer: #(#live, cls, arg)]
     ]
       ensure: [CtorRouteValue class removeSelector: #new:]
     self assert: (self literalAndSends: cls with: map) answer: changed

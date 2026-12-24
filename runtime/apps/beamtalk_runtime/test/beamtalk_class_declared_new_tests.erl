@@ -50,7 +50,7 @@ declared_new_test_() ->
             fun module_without_unchecked_falls_back/0},
         {"the keyword-constructor entry takes the fast path and falls back the same way",
             fun new_declared_fast_and_fallback/0},
-        {"a class with an ancestor's user class new is never fast", fun slow_class_never_fast/0}
+        {"a class with an ancestor's user class new: is never fast", fun slow_class_never_fast/0}
     ]}.
 
 %%====================================================================
@@ -168,9 +168,11 @@ slow_class_never_fast() ->
     try
         with_class(Parent, #{a => 1}, fun() ->
             ?assertEqual({fast, ?CLASS}, beamtalk_class_instantiation:declared_fast(?CLASS, [a])),
-            ok = beamtalk_test_class_row:put_facts(Parent, #{defines_user_class_new0 => true}),
+            ok = beamtalk_test_class_row:put_facts(Parent, #{
+                selectors => ['new:'], defines_user_class_new1 => true
+            }),
             ?assertEqual(slow, beamtalk_class_instantiation:declared_fast(?CLASS, [a])),
-            ok = beamtalk_test_class_row:put_facts(Parent, #{defines_user_class_new0 => false}),
+            ok = beamtalk_test_class_row:put_facts(Parent, #{defines_user_class_new1 => false}),
             ?assertEqual({fast, ?CLASS}, beamtalk_class_instantiation:declared_fast(?CLASS, [a]))
         end)
     after

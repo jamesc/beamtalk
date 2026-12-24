@@ -50,12 +50,14 @@ names: foreign modules (`lists`, `gen_server`, supervisor callbacks) are the
 common miss, and a miss that bypassed the cache would copy the whole map. The
 rows are bounded by the distinct module atoms asked about and flushed by the
 next class write),
-`{direct_constructor, ClassName, Selector}`,
+`{constructor_answer, ClassName, Selector}` (what a send of `new` or `new:` runs,
+`beamtalk_class_dispatch:constructor_answer/2`, ADR 0170),
+`{direct_constructor, ClassName, Selector}`, `{plain_constructor, Class, Selector}`,
 `{json_mapping, Class}` (a `JsonMappable` class's validated `JsonMapping`,
 `beamtalk_json_mapping:cached/2`, BT-5191)).
 `chain_has_user_new1` is whether an ancestor of `Class` defines a user
 class-side `new:` (`beamtalk_class_metadata:chain_has_user_new1/1`, BT-4409);
-`direct_constructor` is the dynamic `new`/`new:` verdict built on it
+`direct_constructor` is the verdict for a direct call of `new`/`new:`
 (`beamtalk_class_dispatch:lookup_direct_constructor/3`): the class, its tag
 and the module whose `new/0`/`new/1` may build in the caller, or `error`,
 before the per-send `direct_call_ok/2` and export checks.
