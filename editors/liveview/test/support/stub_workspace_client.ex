@@ -1271,6 +1271,18 @@ defmodule BtAttachWeb.StubWorkspaceClient do
      }}
   end
 
+  # A file in Latin-1: its bytes arrive as they are on disk.
+  def browse_native_source("Latin", _selector, _side) do
+    {:value, headless} = browse_native_source("Headless", nil, "instance")
+
+    {:value,
+     Map.merge(headless, %{
+       "class" => "Latin",
+       "backing_module" => "latin",
+       "content" => "%% coding: latin-1\n%% caf\xE9\n-module(latin).\n"
+     })}
+  end
+
   def browse_native_source("Headless", _selector, _side) do
     # `.beam`-only build: the Erlang op returns the `null` atom for the absent
     # source path / content / clause, delivered as `:null` over distribution —
