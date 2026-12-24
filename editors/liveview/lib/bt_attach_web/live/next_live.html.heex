@@ -141,13 +141,13 @@
       <div class="group">
         <h2 class="head">Named values</h2>
         <.link
-          :for={name <- Objects.values(@names)}
+          :for={name <- Objects.values(@names, @actors)}
           patch={Paths.object([name.name])}
           class={["item", match?(%{path: [root | _]} when root == name.name, @object) && "on"]}
         >
           <span class="mono">{name.name}</span><span class="note">{name.what}</span>
         </.link>
-        <p :if={Objects.values(@names) == []} class="mute pad small">None.</p>
+        <p :if={Objects.values(@names, @actors) == []} class="mute pad small">None.</p>
       </div>
     </nav>
 
@@ -447,11 +447,11 @@
             </div>
             <p :if={more > 0} class="mute small">and {more} more</p>
           </div>
-          <div :if={Objects.values(@names) != []}>
+          <div :if={Objects.values(@names, @actors) != []}>
             <h2 class="part">Named values</h2>
             <div class="rows" id="named">
               <.link
-                :for={name <- Objects.values(@names)}
+                :for={name <- Objects.values(@names, @actors)}
                 patch={Paths.object([name.name])}
                 class="slot three"
               >
@@ -466,7 +466,7 @@
         <section :if={@place == :object and match?(%{gone: true}, @object)}>
           <h1 class="mono">{Enum.join(@object.path, " / ")}</h1>
           <p :if={@object[:busy]}>
-            {hd(@object.path)} is busy, so what it holds cannot be read yet.
+            {@object.waits_for} is busy, so what it holds cannot be read yet.
           </p>
           <p :if={!@object[:busy]}>
             It is not there any more. It stopped, or the name now means something else.

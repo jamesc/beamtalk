@@ -120,7 +120,8 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   end
 
   def object(_term, code) do
-    case Regex.run(~r/\A\s*([a-z]\w*)\s*(?::=.*)?\.?\s*\z/s, code) do
+    # A full stop with more behind it may start another statement, whose value this is.
+    case Regex.run(~r/\A\s*([a-z]\w*)\s*(?::=(?:(?!\.\s+\S).)*)?\.?\s*\z/s, code) do
       [_, name] when name not in ~w(true false nil self super) -> Paths.object([name])
       _ -> nil
     end

@@ -108,7 +108,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
   end
 
   defp print_values(socket) do
-    named = Enum.take(values(socket.assigns.names), @rows_shown)
+    named = Enum.take(values(socket.assigns.names, socket.assigns.actors), @rows_shown)
     printed = rendered(for value <- named, do: {:term, value.term})
     assign(socket, :values, named |> Enum.map(& &1.name) |> Enum.zip(printed) |> Map.new())
   end
@@ -121,9 +121,11 @@ defmodule BtAttachWeb.Live.Next.Objects do
     {shown, length(more)}
   end
 
-  @doc "The names that lead to something other than a running actor."
-  def values(names),
-    do: Enum.reject(names, &match?({:beamtalk_object, _, _, pid} when is_pid(pid), &1.term))
+  @doc "The names that the running actors are not listed by: values, and an actor's second name."
+  def values(names, actors) do
+    listed = MapSet.new(actors, & &1.name)
+    Enum.reject(names, &(&1.name in listed))
+  end
 
   @doc "The page of a running actor: by its name when it has one."
   def path(actor), do: Paths.object([actor.name || actor.root])
@@ -173,9 +175,8 @@ defmodule BtAttachWeb.Live.Next.Objects do
   end
 
   # What a busy actor holds, once it is free.
-  defp read_waiting(%{assigns: %{object: %{busy: true, path: path}}} = socket) do
-    if busy_root(socket.assigns, path), do: socket, else: show(socket, path)
-  end
+  defp read_waiting(%{assigns: %{object: %{busy: true, path: path}}} = socket),
+    do: show(socket, path)
 
   defp read_waiting(socket), do: socket
 
@@ -202,58 +203,74 @@ defmodule BtAttachWeb.Live.Next.Objects do
         do: socket,
         else: assign(socket, sent: nil, name_error: nil)
 
-    socket = settle(socket, path, 2)
+    case reach(socket, path, 2) do
+      {socket, {:ok, term, through}} ->
+        socket |> assign(:object, describe(socket, path, term, through)) |> watch(term)
 
-    case {busy_root(socket.assigns, path), socket.assigns.object} do
-      {nil, _shown} ->
-        case walk(socket, path) do
-          {:ok, term} -> socket |> assign(:object, describe(socket, path, term)) |> watch(term)
-          :gone -> socket |> assign(:object, %{path: path, gone: true}) |> watch(nil)
-        end
+      {socket, :gone} ->
+        socket |> assign(:object, %{path: path, gone: true}) |> watch(nil)
 
-      {%{pid: pid}, %{path: ^path, gone: false, root: pid} = shown} ->
+      {socket, {:busy, actor, name, through}} ->
+        show_busy(socket, path, actor, name, through)
+    end
+  end
+
+  # `name` is the step of `path` that leads to the busy actor.
+  defp show_busy(socket, path, %{pid: pid, term: term}, name, through) do
+    shown = socket.assigns.object
+
+    cond do
+      match?(%{path: ^path, gone: false}, shown) and pid in shown.through ->
         assign(socket, :object, %{shown | busy: true})
 
-      {%{term: term}, _shown} when tl(path) == [] ->
+      length(through) == length(path) ->
         unread = {[], "It is busy, so what it holds cannot be read yet."}
-        object = %{describe(socket, path, term, unread) | busy: true}
+        object = %{describe(socket, path, term, through, unread) | busy: true}
         socket |> assign(:object, object) |> watch(term)
 
-      _ ->
-        socket |> assign(:object, %{path: path, gone: true, busy: true}) |> watch(nil)
+      true ->
+        socket
+        |> assign(:object, %{path: path, gone: true, busy: true, waits_for: name})
+        |> watch(nil)
     end
   end
 
-  # An actor answers what it holds between two messages, so a busy one is not asked:
-  # the page would wait, and so would one more message in the queue of an actor that
-  # is stuck. One that is only at work is free again in a moment.
-  defp settle(socket, path, tries) do
-    if tries > 0 and busy_root(socket.assigns, path) != nil do
-      Process.sleep(30)
-      socket |> load_actors() |> settle(path, tries - 1)
-    else
-      socket
-    end
-  end
+  # An actor answers what it holds between two messages, so a busy one is not asked,
+  # wherever on the path it is: the page would wait, and so would one more message in
+  # the queue of an actor that is stuck. One that is only at work is free in a moment.
+  defp reach(socket, path, tries) do
+    case walk(socket, path) do
+      {:busy, _, _, _} when tries > 0 ->
+        Process.sleep(30)
+        socket |> load_actors() |> reach(path, tries - 1)
 
-  # The actor that `path` starts at, if it is busy now.
-  defp busy_root(assigns, [root | _]) do
-    with {:ok, term} <- root(assigns, root),
-         %{doing: doing} = actor when doing != nil <- running(assigns.actors, term),
-         do: actor,
-         else: (_ -> nil)
+      found ->
+        {socket, found}
+    end
   end
 
   def leave(socket), do: socket |> assign(object: nil, sent: nil, name_error: nil) |> watch(nil)
 
+  # The object at the end of the path, with what is on the way: a pid, or nil, a step.
   defp walk(socket, [root | steps]) do
-    with {:ok, term} <- root(socket.assigns, root) do
-      Enum.reduce_while(steps, {:ok, term}, fn step, {:ok, term} ->
+    with {:ok, term} <- root(socket.assigns, root), do: walk(socket, term, root, steps, [])
+  end
+
+  defp walk(socket, term, name, steps, through) do
+    through = [pid(term) | through]
+
+    case {running(socket.assigns.actors, term), steps} do
+      {%{doing: doing} = actor, _} when doing != nil ->
+        {:busy, actor, name, through}
+
+      {_, []} ->
+        {:ok, term, through}
+
+      {_, [step | steps]} ->
         case Enum.find(elem(parts(socket, term), 0), &(&1.name == step)) do
-          %{term: next, open: true} -> {:cont, {:ok, next}}
-          _ -> {:halt, :gone}
+          %{term: next, open: true} -> walk(socket, next, step, steps, through)
+          _ -> :gone
         end
-      end)
     end
   end
 
@@ -275,9 +292,10 @@ defmodule BtAttachWeb.Live.Next.Objects do
     end
   end
 
-  defp describe(socket, path, term), do: describe(socket, path, term, parts(socket, term))
+  defp describe(socket, path, term, through),
+    do: describe(socket, path, term, through, parts(socket, term))
 
-  defp describe(socket, [root | _] = path, term, {parts, note}) do
+  defp describe(socket, [root | _] = path, term, through, {parts, note}) do
     values = parts |> Enum.map(& &1.shown) |> rendered()
     [what] = whats([term])
 
@@ -285,7 +303,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
       path: path,
       gone: false,
       busy: false,
-      root: with({:ok, root} <- root(socket.assigns, root), do: pid(root)),
+      through: through,
       term: term,
       about: about(socket, term, what),
       crumbs: crumbs(path),
@@ -363,16 +381,18 @@ defmodule BtAttachWeb.Live.Next.Objects do
   Whether an answer could take the place of the object it came from: a value, unlike
   an actor, never changes, so `c add: 1` answers another one and leaves `c` as it was.
   """
-  def new_value?(%{actor: false, receiver: name} = object, %{answer: {:ok, answer, what}})
+  def new_value?(%{actor: false, receiver: name} = object, %{answer: {:ok, answer, what}} = sent)
       when name != nil,
-      do: answer != object.term and what == object.what
+      # Only while the name still means the object that was asked.
+      do: sent.to === object.term and answer !== object.term and what == object.what
 
   def new_value?(_object, _sent), do: false
 
   @doc "What came back from a message to the object on the page."
   def sent(socket, outcome, message, answer) do
     answer = with {:ok, term} <- answer, do: {:ok, term, [term] |> whats() |> hd()}
-    assign(socket, :sent, Map.merge(outcome, %{code: message, answer: answer}))
+    sent = %{code: message, answer: answer, to: socket.assigns.object[:term]}
+    assign(socket, :sent, Map.merge(outcome, sent))
   end
 
   @doc "Give the answer the name of the object it came from."
@@ -385,11 +405,27 @@ defmodule BtAttachWeb.Live.Next.Objects do
     end
   end
 
-  @doc "Give the actor on the page a name."
-  def name_actor(%{assigns: %{object: %{actor: true, receiver: nil, term: term}}} = socket, name),
-    do: name(socket, String.trim(name), term)
+  @doc """
+  Give the actor on the page a name, and answer the name when it has it. A name that
+  means something else is refused: that may have no other name.
+  """
+  def name_actor(%{assigns: %{object: %{actor: true, receiver: nil, term: term}}} = socket, name) do
+    name = String.trim(name)
 
-  def name_actor(socket, _name), do: socket
+    case Enum.find(socket.assigns.names, &(&1.name == name)) do
+      nil ->
+        socket = name(socket, name, term)
+        {socket, if(socket.assigns.name_error == nil, do: name)}
+
+      %{term: ^term} ->
+        {socket, name}
+
+      _other ->
+        {assign(socket, :name_error, "#{name} already means something else here."), nil}
+    end
+  end
+
+  def name_actor(socket, _name), do: {socket, nil}
 
   defp name(%{assigns: %{session_pid: pid}} = socket, name, term) do
     ctx = RequestContext.build(socket)

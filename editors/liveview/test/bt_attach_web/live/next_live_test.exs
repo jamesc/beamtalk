@@ -1272,6 +1272,38 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, "#send-form")
     end
 
+    test "an actor inside another one is named as well, but takes no name from another object",
+         %{conn: conn} do
+      {outer, outer_row} = actor("Bank")
+      {inner, inner_row} = actor("Counter", 2)
+      Stub.put_actors([outer_row, inner_row])
+      Stub.put_bindings([{"b", outer}, {"n", 41}])
+      Stub.seed_inspect_value("Bank", %{"worker" => inner})
+      view = open(conn, "/next/objects/b/worker")
+
+      view |> form("#name-form", name: "n") |> render_submit()
+      assert has_element?(view, ".send", "n already means something else here.")
+      refute Enum.any?(Stub.calls(), &match?({:name_term, _, _}, &1))
+
+      view |> form("#name-form", name: "w") |> render_submit()
+      assert {:name_term, "w", inner} in Stub.calls()
+      assert_patch(view, "/next/objects/w")
+      assert has_element?(view, "#send-form")
+    end
+
+    test "every name is listed: a second one, and one of a stopped actor", %{conn: conn} do
+      {term, row} = actor("Counter")
+      {stopped, _row} = actor("Clock", 2)
+      Stub.put_actors([row])
+      Stub.put_bindings([{"a", term}, {"b", term}, {"old", stopped}])
+      view = open(conn, "/next/objects")
+      assert [running] = code(view, "#running .slot")
+      assert running =~ "a"
+      assert [_, _] = code(view, "#named .slot")
+      assert has_element?(view, ~s|#named a[href="/next/objects/b"]|)
+      assert has_element?(view, ~s|#named a[href="/next/objects/old"]|)
+    end
+
     test "actors with something to do come first, and stay in place", %{conn: conn} do
       {_, idle} = actor("Counter")
       {busy_term, busy} = actor("Clock", 2)
@@ -1342,6 +1374,33 @@ defmodule BtAttachWeb.NextLiveTest do
       assert asked.() == before
     end
 
+    test "a busy actor inside another one is not asked either", %{conn: conn} do
+      {outer, outer_row} = actor("Bank")
+      {inner, inner_row} = actor("Counter", 2)
+      busy = Map.merge(inner_row, %{queue_depth: 0, doing: "timer:sleep/1"})
+      Stub.put_bindings([{"b", outer}])
+      Stub.seed_inspect_value("Bank", %{"worker" => inner})
+      Stub.seed_inspect_value("Counter", %{"value" => 3})
+      asked = fn -> Enum.count(Stub.calls(), &(&1 == {:inspect, inner})) end
+      Stub.put_actors([outer_row, busy])
+
+      view = open(conn, "/next/objects/b/worker")
+      assert has_element?(view, "section", "cannot be read yet")
+      assert has_element?(view, ".does", "Busy")
+      assert has_element?(open(conn, "/next/objects/b/worker/value"), "p", "worker is busy")
+      assert asked.() == 0
+
+      Stub.put_actors([outer_row, inner_row])
+      send(view.pid, :next_actors)
+      assert has_element?(view, ".slot", "3")
+
+      Stub.put_actors([outer_row, busy])
+      before = asked.()
+      send(view.pid, :next_object)
+      assert has_element?(view, "p", "This is what it held before")
+      assert asked.() == before
+    end
+
     test "what the actors do is not read on another page", %{conn: conn} do
       view = open(conn, "/next")
       before = Enum.count(Stub.calls(), &(&1 == :actors))
@@ -1386,6 +1445,21 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".printed", "6")
     end
 
+    test "an answer is not kept over what the name means since", %{conn: conn} do
+      Stub.put_bindings([{"n", 5}])
+      Stub.put_eval_results(%{"n + 1" => {:ok, 6, "", []}})
+      view = open(conn, "/next/objects/n")
+      view |> form("#send-form", message: "+ 1") |> render_submit()
+      render_async(view)
+      assert has_element?(view, "#new-value")
+
+      Stub.put_bindings([{"n", 50}])
+      send(view.pid, :next_object)
+      refute has_element?(view, "#new-value")
+      render_click(view, "keep_answer")
+      refute Enum.any?(Stub.calls(), &match?({:name_term, _, _}, &1))
+    end
+
     test "a result that has a name leads to its page", %{conn: conn} do
       Stub.put_bindings([{"n", 5}])
       view = open(conn, "/next")
@@ -1394,6 +1468,10 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ~s|.entry:nth-child(2) .value a[href="/next/objects/n"]|)
       refute has_element?(view, ".entry:nth-child(3) .value a")
       refute has_element?(view, ".entry:nth-child(4) .value a")
+
+      # Statements that ran as one: the value is the last one's.
+      assert Work.object(1.5, "n := 1.5") == "/next/objects/n"
+      assert Work.object(2, "n := 1. m := 2") == nil
     end
 
     test "what is run is listed with its value, or the error", %{conn: conn} do

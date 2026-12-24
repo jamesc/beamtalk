@@ -420,15 +420,10 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_event("name_object", %{"name" => name}, %{assigns: %{role: :owner}} = socket)
       when is_binary(name) do
-    socket = Objects.name_actor(socket, name)
-
-    # Its page is now the one of its name.
-    case socket.assigns.object do
-      %{path: path} ->
-        {:noreply, push_patch(socket, to: Paths.object(Objects.by_name(socket.assigns, path)))}
-
-      nil ->
-        {:noreply, socket}
+    case Objects.name_actor(socket, name) do
+      {socket, nil} -> {:noreply, socket}
+      # Its page is now the one of its name.
+      {socket, name} -> {:noreply, push_patch(socket, to: Paths.object([name]))}
     end
   end
 

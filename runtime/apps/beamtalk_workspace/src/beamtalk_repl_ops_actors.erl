@@ -214,11 +214,19 @@ with_process(#{pid := Pid} = Actor) ->
     Actor#{pid_text => list_to_binary(pid_to_list(Pid)), queue_depth => Depth, doing => Doing}.
 
 %% A process's status does not tell: an actor that waits for the answer of another
-%% one is `waiting` as well, but takes no message.
+%% one is `waiting` as well, but takes no message. A `native:` actor may be a
+%% `gen_statem`, which waits in `loop_receive` before OTP 28.
 -spec doing(term()) -> binary() | null.
-doing({gen_server, Loop, _}) when Loop =:= loop; Loop =:= loop_hibernate -> null;
-doing({erlang, hibernate, _}) -> null;
-doing(Function) -> beamtalk_log_format:format_mfa_or(Function, null).
+doing({Behaviour, Loop, _}) when
+    (Behaviour =:= gen_server orelse Behaviour =:= gen_statem) andalso
+        (Loop =:= loop orelse Loop =:= loop_receive orelse
+            Loop =:= loop_hibernate orelse Loop =:= loop_wakeup)
+->
+    null;
+doing({erlang, hibernate, _}) ->
+    null;
+doing(Function) ->
+    beamtalk_log_format:format_mfa_or(Function, null).
 
 %% BT-5199: reply only once the actor is gone, so a client that reads `actors`
 %% right after the reply (the VS Code and LiveView "Kill actor" actions do)
