@@ -202,7 +202,7 @@ pub fn local_threading_construct(expr: &Expression) -> Option<LocalThreadingCons
         })
     };
     let mut blocks: Vec<&Block> = Vec::new();
-    let mut inlined = !block_pair_not_inlined(selector, arguments);
+    let mut inlined = !blocks_not_inlined(selector, arguments);
     let family = match selector {
         MessageSelector::Keyword(_) => {
             if is_exception_selector(&sel) {
@@ -270,20 +270,21 @@ pub fn local_threading_construct(expr: &Expression) -> Option<LocalThreadingCons
     }
 }
 
-/// BT-7062: whether a send of `selector` with `arguments` has two blocks that
-/// codegen inlines together or not at all
-/// ([`blocks_inline_as_a_pair`](crate::ast::normalize::blocks_inline_as_a_pair))
-/// and one of them is no block literal, or takes another number of arguments
-/// next to a write ([`writes_next_to_another_arity`](crate::ast::normalize::writes_next_to_another_arity)),
-/// so both are closures. The
-/// rule behind [`LocalThreadingConstruct::inlined`] and the ADR 0133 escape
+/// Whether codegen can't inline a conditional or a `do:separatedBy:`, so its
+/// blocks are closures. Either it has two blocks, which codegen inlines
+/// together or not at all
+/// ([`blocks_inline_as_a_pair`](crate::ast::normalize::blocks_inline_as_a_pair)),
+/// and one is no block literal (BT-7062), or a block takes another number of
+/// arguments than the send passes it and one assigns a variable
+/// ([`writes_with_another_arity`](crate::ast::normalize::writes_with_another_arity)).
+/// The rule behind [`LocalThreadingConstruct::inlined`] and the ADR 0133 escape
 /// check for these sends, as [`exception_send_inlined`] is for
 /// `on:do:`/`ensure:`.
 #[must_use]
-pub fn block_pair_not_inlined(selector: &MessageSelector, arguments: &[Expression]) -> bool {
-    crate::ast::normalize::blocks_inline_as_a_pair(selector)
-        && (!arguments.iter().all(|a| matches!(a, Expression::Block(_)))
-            || crate::ast::normalize::writes_next_to_another_arity(selector, arguments))
+pub fn blocks_not_inlined(selector: &MessageSelector, arguments: &[Expression]) -> bool {
+    (crate::ast::normalize::blocks_inline_as_a_pair(selector)
+        && !arguments.iter().all(|a| matches!(a, Expression::Block(_))))
+        || crate::ast::normalize::writes_with_another_arity(selector, arguments)
 }
 
 /// BT-4430: whether codegen inlines the `on:do:`/`ensure:` send of `selector`

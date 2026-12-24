@@ -133,7 +133,7 @@
 //! a value that is no block, or a block of another arity, raises the same error.
 //! A literal of another arity that itself assigns a variable is left as it is:
 //! it can't be inlined, nor its write threaded, so it is an escaping block
-//! ([`writes_next_to_another_arity`]).
+//! ([`writes_with_another_arity`]).
 //!
 //! The send evaluates its receiver and then its arguments, once, before any
 //! block runs. Reading a variable or a field when the arm runs is the same;
@@ -534,18 +534,27 @@ fn is_literal_if_false_if_true(node: &Expression) -> bool {
         && receiver_takes_inline_conditional(receiver)
 }
 
-/// The number of values a send of `selector` passes to each of its two blocks,
-/// for the sends whose lowering inlines both blocks or neither
-/// ([`blocks_inline_as_a_pair`]). `None` for any other selector.
-fn block_pair_arities(selector: &MessageSelector) -> Option<[usize; 2]> {
+/// The number of values a send of `selector` passes to each of its blocks, for
+/// the conditionals and `do:separatedBy:`: the sends whose receiver may be of a
+/// class with a method of that name, so that a literal of another arity is no
+/// error by itself. `None` for any other selector. (A loop's or a collection
+/// message's literal of another arity is a compile error whether it writes or
+/// not: `method_validators`.)
+fn passed_block_arities(selector: &MessageSelector) -> Option<&'static [usize]> {
     let selector = selector.name();
     if selector == IF_FALSE_IF_TRUE {
-        return Some([0, 0]);
+        return Some(&[0, 0]);
     }
     match Construct::from_selector(&selector)? {
-        Construct::IfTrueIfFalse => Some([0, 0]),
-        Construct::IfNilIfNotNil => Some([0, 1]),
-        Construct::IfNotNilIfNil | Construct::DoSeparatedBy => Some([1, 0]),
+        Construct::And
+        | Construct::Or
+        | Construct::IfTrue
+        | Construct::IfFalse
+        | Construct::IfNil => Some(&[0]),
+        Construct::IfNotNil => Some(&[1]),
+        Construct::IfTrueIfFalse => Some(&[0, 0]),
+        Construct::IfNilIfNotNil => Some(&[0, 1]),
+        Construct::IfNotNilIfNil | Construct::DoSeparatedBy => Some(&[1, 0]),
         _ => None,
     }
 }
@@ -561,16 +570,16 @@ fn block_pair_arities(selector: &MessageSelector) -> Option<[usize; 2]> {
 /// literal stands for a block value there.
 #[must_use]
 pub fn blocks_inline_as_a_pair(selector: &MessageSelector) -> bool {
-    block_pair_arities(selector).is_some()
+    passed_block_arities(selector).is_some_and(|arities| arities.len() == 2)
 }
 
-/// Whether `argument` is a literal that the lowering of a two-block send can
-/// inline in a position whose block gets `arity` values. An `ifNotNil:` block
-/// may ignore the value, and one with more than one parameter is a compile
-/// error of its own (`BlockArityMismatch`).
+/// Whether `argument` is a literal that the lowering of `selector` can inline
+/// in a position whose block gets `arity` values. An `ifNotNil:` block may
+/// ignore the value.
 fn inlines_with_arity(selector: &MessageSelector, argument: &Expression, arity: usize) -> bool {
     matches!(argument, Expression::Block(b)
-        if b.parameters.len() == arity || (arity == 1 && !is_do_separated_by(selector)))
+        if b.parameters.len() == arity
+            || (arity == 1 && b.parameters.is_empty() && !is_do_separated_by(selector)))
 }
 
 /// Whether `argument` is a literal block that assigns a variable.
@@ -578,13 +587,14 @@ fn is_writing_literal(argument: &Expression) -> bool {
     matches!(argument, Expression::Block(b) if assigns_a_variable(b))
 }
 
-/// Whether a two-block send ([`blocks_inline_as_a_pair`]) has two literal
-/// blocks of which one assigns a variable and one takes another number of
-/// arguments than the send passes it. Running that one raises `arity_mismatch`,
-/// so the send can't be inlined, and the write can't be threaded.
+/// Whether a conditional or a `do:separatedBy:` ([`passed_block_arities`]) has
+/// only literal blocks, of which one assigns a variable and one (the same, or
+/// the other) takes another number of arguments than the send passes it.
+/// Running that one raises `arity_mismatch`, so the send can't be inlined, and
+/// the write can't be threaded.
 #[must_use]
-pub fn writes_next_to_another_arity(selector: &MessageSelector, arguments: &[Expression]) -> bool {
-    let Some(arities) = block_pair_arities(selector) else {
+pub fn writes_with_another_arity(selector: &MessageSelector, arguments: &[Expression]) -> bool {
+    let Some(arities) = passed_block_arities(selector) else {
         return false;
     };
     arguments.iter().all(|a| matches!(a, Expression::Block(_)))
@@ -592,7 +602,7 @@ pub fn writes_next_to_another_arity(selector: &MessageSelector, arguments: &[Exp
         && !arguments
             .iter()
             .zip(arities)
-            .all(|(argument, arity)| inlines_with_arity(selector, argument, arity))
+            .all(|(argument, &arity)| inlines_with_arity(selector, argument, arity))
 }
 
 fn is_do_separated_by(selector: &MessageSelector) -> bool {
@@ -633,7 +643,7 @@ fn is_block_value_name(name: &str) -> bool {
 /// as a literal block (a cascade's first message aside, which the caller
 /// excludes): one that is not a literal the lowering can inline, next to a
 /// literal that assigns a variable. Not a literal that assigns one itself:
-/// [`writes_next_to_another_arity`].
+/// [`writes_with_another_arity`].
 fn block_value_arm(node: &Expression) -> Option<usize> {
     let Expression::MessageSend {
         receiver,
@@ -645,7 +655,9 @@ fn block_value_arm(node: &Expression) -> Option<usize> {
     else {
         return None;
     };
-    let arities = block_pair_arities(selector)?;
+    let &[first_arity, second_arity] = passed_block_arities(selector)? else {
+        return None;
+    };
     // `super` is no value that a hidden temporary could hold.
     if selector.is_ordinary_send() || matches!(receiver.unwrap_parens(), Expression::Super(_)) {
         return None;
@@ -655,8 +667,8 @@ fn block_value_arm(node: &Expression) -> Option<usize> {
     };
     let writes = (is_writing_literal(first), is_writing_literal(second));
     match (
-        inlines_with_arity(selector, first, arities[0]),
-        inlines_with_arity(selector, second, arities[1]),
+        inlines_with_arity(selector, first, first_arity),
+        inlines_with_arity(selector, second, second_arity),
     ) {
         (true, false) if writes == (true, false) => Some(1),
         (false, true) if writes == (false, true) => Some(0),
