@@ -195,6 +195,15 @@ json@Object new
 3 isKindOf: json@Integer
 // => ERROR: Class 'json@Integer' not found
 
+stdlib@Printable
+// => Printable
+
+stdlib@Printable requiredMethods
+// => #(#asString, #printString)
+
+json@Printable
+// => ERROR: Class 'json@Printable' not found
+
 json@Object subclass: NotOfJson
 // => ERROR: Class 'json@Object' not found
 

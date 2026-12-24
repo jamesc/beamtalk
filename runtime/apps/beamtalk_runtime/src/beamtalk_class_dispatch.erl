@@ -1244,7 +1244,9 @@ left to the send or reference that follows, which reports it.
 is_class_of_package(Name, Package) ->
     case beamtalk_class_metadata:lookup_module(Name) of
         {ok, Module} ->
-            case beamtalk_module_name:package_of(Module) of
+            %% All protocols share one module, which names no package.
+            Defining = beamtalk_protocol_registry:defining_module(Name, Module),
+            case beamtalk_module_name:package_of(Defining) of
                 undefined ->
                     beamtalk_package:root_package_name() =:= Package orelse
                         lists:member(Name, beamtalk_package:classes(Package));

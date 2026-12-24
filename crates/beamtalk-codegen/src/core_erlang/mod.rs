@@ -716,7 +716,7 @@ impl CoreErlangGenerator {
         if known_owner == Some(package.name.as_str()) && !self.is_shadowed_class(class_name) {
             return None;
         }
-        Some(form::call(
+        let call = form::call(
             "beamtalk_class_dispatch",
             "require_class_of_package",
             [
@@ -724,7 +724,8 @@ impl CoreErlangGenerator {
                 leaf::atom(class_name.to_string()),
                 leaf::atom(selector.unwrap_or("undefined").to_string()),
             ],
-        ))
+        );
+        Some(self.annotate_call_node_with_line(call, expr.span()))
     }
 
     /// `reference` behind its [`Self::package_check_doc`], if it needs one.

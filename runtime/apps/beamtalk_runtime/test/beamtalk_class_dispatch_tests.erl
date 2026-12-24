@@ -2043,6 +2043,19 @@ require_class_of_package_test_() ->
                 require(<<"json">>, 'Integer', undefined)
             )
         end},
+        {"a protocol is of the package that declares it", fun() ->
+            ?assertEqual(ok, require(<<"stdlib">>, 'Printable', undefined)),
+            beamtalk_test_boot:with_app_env(
+                beamtalk_runtime, root_package, <<"bt7121_app">>, fun() ->
+                    ?assertBtError(
+                        class_not_found,
+                        'Printable',
+                        undefined,
+                        require(<<"bt7121_app">>, 'Printable', undefined)
+                    )
+                end
+            )
+        end},
         {"a class typed at the prompt is the root package's", fun() ->
             with_class_of_no_package(fun(Class) ->
                 beamtalk_test_boot:with_app_env(
