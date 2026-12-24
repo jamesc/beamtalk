@@ -36,8 +36,8 @@ send only has to end as a send can end: with an answer of some method of the poo
 understood. The check at the end of the case, when nothing runs, finds a key that a race left.
 
 The classes are modules that register from `-on_load`, as compiled classes do, with the call
-sites of `class_reference.rs` and `class_send.rs` written out here. `site/3`, `constant_site/4`
-and `kind_site/2` have to follow the compiler.
+sites of `class_reference.rs` and `class_send.rs` written out here. `site/3` and `kind_site/2`
+have to follow the compiler.
 
 `beamtalk_class_registry_model_tests` is the model of the registry itself: rows, held class
 objects, constructors, a killed registrar. Not modelled here either: `new` (the key
@@ -200,10 +200,16 @@ compile_variant(Name, Module, Methods) ->
         end,
     {Module, Beam} = beamtalk_test_module:compile([
         io_lib:format("-module(~p).\n-on_load(register_class/0).\n", [Module]),
-        io_lib:format("-export(['__beamtalk_meta'/0, class_viaSelf/1~s]).\n", [
+        io_lib:format("-export(['__beamtalk_meta'/0, '$handle_undefined_function'/2, class_viaSelf/1~s]).\n", [
             [io_lib:format(", ~p/1", [function(Sel)]) || Sel <- maps:keys(Methods)]
         ]),
         io_lib:format("'__beamtalk_meta'() -> ~0p.\n", [Meta]),
+        %% As the compiler generates it: a call of a method that a reload took away is a send.
+        io_lib:format(
+            "'$handle_undefined_function'(F, Args) ->\n"
+            "  beamtalk_class_dispatch:undefined_class_function(~p, ~p, F, Args).\n",
+            [Module, Name]
+        ),
         io_lib:format("register_class() -> ~p:registers(~p).\n", [?MODULE, Name]),
         ViaSelf,
         [
@@ -442,8 +448,11 @@ look_up(Name, Sel) ->
                 {{ok, #{block := Fun}}, _} ->
                     {'fun', Fun};
                 {error, #{Sel := _}} ->
-                    {ok, Module} = beamtalk_class_metadata:lookup_module(Name),
-                    compiled(Module, Name, Sel);
+                    case beamtalk_class_metadata:lookup_module(Name) of
+                        {ok, Module} -> compiled(Module, Name, Sel);
+                        %% Removed since the first read, in a parallel case.
+                        not_found -> class_not_found
+                    end;
                 {error, #{}} ->
                     look_up(Super, Sel)
             end;
