@@ -1,6 +1,3 @@
-%% Copyright 2026 James Casey
-%% SPDX-License-Identifier: Apache-2.0
-
 -module(prog_h).
 -export([main/0]).
 str(B) -> {beamtalk_string, B}.
@@ -18,7 +15,7 @@ main() ->
     Mal = case lists:member("mal", Which) of false -> none; true ->
         S = beamtalk_object_class:class_send('MalSession', 'of:', [{'$beamtalk_class', 'StepAMal'}]),
         beamtalk_message_dispatch:send(S, 'rep:', [str(<<"(def! fib (fn* (n) (if (< n 2) n (+ (fib (- n 1)) (fib (- n 2))))))">>)]), S end,
-    Fs = [bench("trees", 'BinaryTrees', 'report:', 10), bench("nbody", 'Nbody', 'report:', 5000),
+    Fs = [bench("trees", 'BinaryTrees', 'report:', 10), bench("nbody", 'NBody', 'report:', 5000),
           bench("fannkuch", 'FannkuchRedux', 'report:', 7), bench("spectral", 'SpectralNorm', 'report:', 40),
           bench("mandel", 'Mandelbrot', 'render:', 48), bench("fasta", 'Fasta', 'report:', 5000),
           bench("pidigits", 'PiDigits', 'report:', 300),

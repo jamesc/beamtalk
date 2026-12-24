@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-# Copyright 2026 James Casey
-# SPDX-License-Identifier: Apache-2.0
 """run.py [-l layouts] [-w 'vm walker'] name[=dir] ...  interleaved: every layout runs every variant"""
 import sys,os,subprocess,statistics as st,glob,argparse,json
 H=os.path.dirname(os.path.abspath(__file__)); S=os.path.dirname(H)
