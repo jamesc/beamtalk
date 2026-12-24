@@ -2721,6 +2721,7 @@ undoing_a_set_does_not_bring_back_what_was_undone_since(#{tmp := Tmp, unique := 
     [
         ?_assertMatch({ok, #{reverted := 0, left := [_]}}, Result),
         ?_assertNot(lists:member(g, live_methods(Name))),
+        ?_assertNot(lists:member(f, live_methods(Name))),
         ?_assertEqual([undefined], pending_selectors())
     ].
 
@@ -3747,36 +3748,37 @@ undoing_a_change_goes_back_to_the_file_loaded_before_it(#{tmp := Tmp, unique := 
         {
             lists:flatten(io_lib:format("~p ~p", [Side, Before])),
             fun() ->
-                beamtalk_workspace_changelog:clear(),
                 Tag = lists:concat(["Older", U, Side, Before]),
                 {Name, Path, _} = saved_class(Tmp, Tag),
                 Text = iolist_to_binary([
                     <<"Value subclass: ">>, Name, <<"\n">>, on_side(Side), <<"f => 1\n">>
                 ]),
                 ok = file:write_file(Path, Text),
-                ok = redefine(Name, evaluated(Before, Side)),
-                _ = [ok = trial_step(Tmp, Name, Side, edit_step(Before)) || Before =/= defined],
-                %% One class for all changes: each starts with a load of the file, so what is
-                %% pending from the change before it is older than the file, as `Before` is.
+                %% One class for all changes, as making one for each took most of the time.
+                %% Each starts with an empty log and does `Before` again.
                 [
                     begin
+                        beamtalk_workspace_changelog:clear(),
+                        ok = redefine(Name, evaluated(Before, Side)),
+                        Before =:= defined orelse
+                            (ok = trial_step(Tmp, Name, Side, edit_step(Before))),
                         {ok, _} = beamtalk_repl_loader_reload:reload_class_file(Path),
                         Older = pending_seqs(),
                         {Now, Target} = later_change(Tmp, Name, Side, Change),
                         ok = undo_later(How, Now, Side, Target, pending_seqs() -- Older),
+                        Live = code_of(tracked_source(Name)),
+                        {ok, _} = beamtalk_workspace_flush:flush_including_destructive(),
+                        {ok, Written} = file:read_file(Path),
                         ?assertEqual(
-                            {Change, How, code_of(Text)},
-                            {Change, How, code_of(tracked_source(Name))}
+                            {Change, How, code_of(Text), code_of(Text)},
+                            {Change, How, Live, code_of(Written)}
                         )
                     end
                  || Change <- [
                         tried, saved, removed, removed_class, defined, renamed, renamed_class
                     ],
                     How <- [alone, as_set]
-                ],
-                {ok, _} = beamtalk_workspace_flush:flush_including_destructive(),
-                {ok, Written} = file:read_file(Path),
-                ?assertEqual(code_of(Text), code_of(Written))
+                ]
             end
         }
      || Side <- [instance, class],
