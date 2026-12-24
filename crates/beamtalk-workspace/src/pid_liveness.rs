@@ -262,6 +262,75 @@ pub fn proc_start_time(pid: u32) -> Option<u64> {
     }
 }
 
+/// Whether the process that runs as `pid` now is the one that had this PID at `then`:
+/// it had started by then. For a PID written to a file by its own process, without a
+/// start time: one that got the PID later started after the file was written.
+///
+/// `false` when it can't be told: no such process, or its start time is unknown.
+#[must_use]
+pub fn was_running_at(pid: u32, then: std::time::SystemTime) -> bool {
+    is_process_alive(pid) && proc_started_at(pid).is_some_and(|started| started <= then)
+}
+
+/// [`proc_start_time`] as wall-clock time.
+fn proc_started_at(pid: u32) -> Option<std::time::SystemTime> {
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    use std::time::{Duration, SystemTime};
+
+    #[cfg(target_os = "linux")]
+    {
+        // Clock ticks since boot, including suspend.
+        let ticks = proc_start_time(pid)?;
+        // SAFETY: sysconf(3) with a standard name.
+        let per_second = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok()?;
+        let after_boot = Duration::from_millis(ticks.checked_mul(1000)?.checked_div(per_second)?);
+        // SAFETY: all-zero is a valid `timespec`, which clock_gettime(2) fills.
+        let mut now: libc::timespec = unsafe { std::mem::zeroed() };
+        // SAFETY: `now` is a valid, writable `timespec`.
+        if unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &raw mut now) } != 0 {
+            return None;
+        }
+        let since_boot = Duration::new(
+            u64::try_from(now.tv_sec).ok()?,
+            u32::try_from(now.tv_nsec).ok()?,
+        );
+        SystemTime::now().checked_sub(since_boot.checked_sub(after_boot)?)
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        SystemTime::UNIX_EPOCH.checked_add(Duration::from_micros(proc_start_time(pid)?))
+    }
+
+    #[cfg(windows)]
+    {
+        // 100 ns units since 1601; the Unix epoch is this many later.
+        const UNIX_EPOCH: u64 = 116_444_736_000_000_000;
+        let since_epoch = proc_start_time(pid)?.checked_sub(UNIX_EPOCH)?;
+        SystemTime::UNIX_EPOCH.checked_add(Duration::from_micros(since_epoch / 10))
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// Wait until the process `pid`, started at `start_time`, has ended
+/// ([`has_ended`]); `false` when it is still running after `timeout`.
+#[must_use]
+pub fn wait_until_ended(pid: u32, start_time: Option<u64>, timeout: std::time::Duration) -> bool {
+    let deadline = std::time::Instant::now() + timeout;
+    while !has_ended(pid) && still_same_process(pid, start_time) {
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    true
+}
+
 /// Pure comparison shared by the desktop broker's orphan sweep and every kill path's
 /// pre-kill identity re-check: is `actual` consistent with `expected`?
 ///
@@ -570,6 +639,20 @@ mod tests {
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
+    /// BT-6908
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
+    fn a_process_was_running_only_since_its_start() {
+        let own = std::process::id();
+        let now = std::time::SystemTime::now();
+        assert!(was_running_at(own, now));
+        assert!(!was_running_at(
+            own,
+            now - std::time::Duration::from_hours(24)
+        ));
+        assert!(!was_running_at(u32::MAX, now));
+    }
+
     #[test]
     fn nonexistent_pid_has_no_start_time() {
         assert!(proc_start_time(4_194_304).is_none());

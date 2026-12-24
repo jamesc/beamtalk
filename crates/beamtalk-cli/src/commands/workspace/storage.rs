@@ -329,11 +329,14 @@ pub fn read_workspace_cookie(paths: &BeamtalkPaths, workspace_id: &str) -> Resul
 /// A node whose start timed out before it reported its port is recorded with
 /// port 0 (BT-6894). Its port and nonce are then taken from the port file it
 /// writes once it is up, so a node that was only slow is found like any other.
+/// One that nobody has recorded yet is found by its PID file ([`unrecorded_node`]).
 pub fn get_node_info(paths: &BeamtalkPaths, workspace_id: &str) -> Result<Option<NodeInfo>> {
     let node_info_path = workspace_dir(paths, workspace_id)?.join("node.info");
     let content = match fs::read_to_string(&node_info_path) {
         Ok(c) => c,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return unrecorded_node(paths, workspace_id);
+        }
         Err(e) => {
             return Err(miette!(
                 "Failed to read node info {}: {e}",
@@ -349,6 +352,35 @@ pub fn get_node_info(paths: &BeamtalkPaths, workspace_id: &str) -> Result<Option
         info.nonce = nonce;
     }
     Ok(Some(info))
+}
+
+/// The running node of a start that ended before it recorded the node: its CLI was
+/// killed (BT-6908). The `starting` file says that a start did not finish, and the node
+/// itself wrote its PID.
+fn unrecorded_node(paths: &BeamtalkPaths, workspace_id: &str) -> Result<Option<NodeInfo>> {
+    let dir = workspace_dir(paths, workspace_id)?;
+    let Ok(written) = fs::metadata(dir.join("pid")).and_then(|file| file.modified()) else {
+        return Ok(None);
+    };
+    let Some(pid) = super::process::read_pid_file(paths, workspace_id)? else {
+        return Ok(None);
+    };
+    // Read before the check, so that it is the start time of the process checked.
+    let start_time = read_proc_start_time(pid);
+    if !dir.join("starting").exists()
+        || !beamtalk_workspace::pid_liveness::was_running_at(pid, written)
+    {
+        return Ok(None);
+    }
+    let (port, nonce) = read_port_file(paths, workspace_id)?.unwrap_or((0, None));
+    Ok(Some(NodeInfo {
+        node_name: beamtalk_workspace::workspace_node_name(workspace_id),
+        port,
+        pid,
+        start_time,
+        nonce,
+        bind_addr: None,
+    }))
 }
 
 /// Save node info for a workspace.

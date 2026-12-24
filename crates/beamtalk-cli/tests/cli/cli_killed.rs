@@ -209,6 +209,44 @@ fn a_service_outlives_its_command_and_a_killed_repl_bt_7038() {
     assert_eq!(nodes[0], nodes[1], "the workspace node was replaced");
 }
 
+/// A workspace whose `beamtalk` is killed while the node still starts can be stopped.
+#[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "requires beamtalk binary and erlang runtime (boots a live workspace, slow)"
+)]
+fn a_node_whose_start_was_killed_can_be_stopped_bt_6908() {
+    cli_common::require_built_stdlib();
+    let project = cli_common::fixture_project();
+    let dir = project.path();
+    let home = tempfile::tempdir().expect("home");
+    let name = format!("bt6908_{}", std::process::id());
+    let pid_file = home.path().join("workspaces").join(&name).join("pid");
+    let mut create = Started::with(dir, &["workspace", "create", &name], |cmd| {
+        cmd.env("BEAMTALK_HOME", home.path());
+    });
+    let node = create.wait_for("the node did not start", || {
+        std::fs::read_to_string(&pid_file)
+            .ok()?
+            .trim()
+            .parse::<u32>()
+            .ok()
+    });
+    create.kill();
+
+    let mut stop = cli_common::beamtalk_std();
+    stop.current_dir(dir)
+        .env("BEAMTALK_HOME", home.path())
+        .args(["workspace", "stop", &name, "--force"]);
+    let out = cli_common::output_within(stop, LIMIT).expect("stop");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!is_process_alive(node), "the node was ended");
+}
+
 /// The build tools. Unix-only: the programs that block are shell scripts. On Windows
 /// the same call (`beamtalk_process::tether`) uses a kill-on-close job, tested in
 /// `winjob`.

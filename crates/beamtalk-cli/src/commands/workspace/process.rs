@@ -382,7 +382,8 @@ pub fn start_detached_node(
     let start_time = read_proc_start_time(pid);
 
     // The port and nonce are filled in once the node reports them; the bind
-    // address is stored for reconnection.
+    // address is stored for reconnection. Recorded at once, so that the node can be
+    // found if this process is killed while it waits (BT-6908).
     let starting = NodeInfo {
         node_name,
         port: config.port,
@@ -391,6 +392,7 @@ pub fn start_detached_node(
         nonce: None,
         bind_addr: config.bind_addr.map(|a| a.to_string()),
     };
+    record_running_node(paths, workspace_id, &starting);
 
     let node_info = wait_for_node_ready(
         paths,
@@ -495,8 +497,8 @@ fn wait_for_node_ready(
 /// counts as left running.
 const FAILED_START_EXIT_WAIT: Duration = Duration::from_secs(2);
 
-/// Keep a node whose start failed, but whose process is still running, on
-/// record in `node.info` (BT-6894).
+/// Keep a node whose start failed on record in `node.info` as long as its process is
+/// still running (BT-6894).
 ///
 /// Without it no command knows the process: `stop` said "not running" and the
 /// next start "already in use". With it, a node that does not answer is shown
@@ -518,9 +520,17 @@ fn record_unfinished_node(
     } else {
         super::node_state::recorded_process_alive(node_info)
     };
-    if !still_running {
-        return;
+    if still_running {
+        record_running_node(paths, workspace_id, node_info);
+    } else if let Err(e) = workspace_dir(paths, workspace_id)
+        .and_then(|dir| remove_file_if_exists(&dir.join("node.info")))
+    {
+        errln!("warning: {e}");
     }
+}
+
+/// Record a node that has not been seen to serve its port, best-effort.
+fn record_running_node(paths: &BeamtalkPaths, workspace_id: &str, node_info: &NodeInfo) {
     let mut node_info = node_info.clone();
     // Without a port file the node has reported no port. The one it was asked
     // for may belong to another server, so 0 ("not known yet") is recorded.
@@ -850,7 +860,7 @@ fn build_workspace_eval_cmd(
 /// Returns `Ok(None)` if the file does not yet exist (node still starting up).
 /// Returns `Err` for permission or other unexpected IO failures so the caller
 /// surfaces a precise error rather than a generic timeout message.
-fn read_pid_file(paths: &BeamtalkPaths, workspace_id: &str) -> Result<Option<u32>> {
+pub(super) fn read_pid_file(paths: &BeamtalkPaths, workspace_id: &str) -> Result<Option<u32>> {
     let pid_path = workspace_dir(paths, workspace_id)?.join("pid");
     let content = match std::fs::read_to_string(&pid_path) {
         Ok(c) => c,
@@ -926,6 +936,44 @@ mod tests {
             !node_info_path.exists(),
             "a node that is gone is not recorded"
         );
+    }
+
+    /// BT-6908: a CLI killed before it recorded the node it started leaves the PID that
+    /// the node wrote. A process that got this PID later is not that node.
+    #[cfg(unix)]
+    #[test]
+    fn a_node_whose_start_was_cut_off_is_found_by_its_pid_file() {
+        let env = &Env::from_process();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let port = crate::commands::test_support::closed_port();
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id();
+        let fixture =
+            crate::commands::test_support::WorkspaceFixture::new(paths, "cut-off", port, pid);
+        let dir = workspace_dir(paths, &fixture.id).unwrap();
+        for file in ["node.info", "port"] {
+            remove_file_if_exists(&dir.join(file)).unwrap();
+        }
+        let found = || super::super::storage::get_node_info(paths, &fixture.id).unwrap();
+        let pid_file = std::fs::File::create(dir.join("pid")).unwrap();
+        std::fs::write(dir.join("pid"), pid.to_string()).unwrap();
+        assert!(found().is_none(), "no start is unfinished");
+
+        std::fs::write(dir.join("starting"), "").unwrap();
+        let earlier = std::time::SystemTime::now() - Duration::from_hours(1);
+        pid_file.set_modified(earlier).unwrap();
+        assert!(found().is_none(), "the process is younger than the file");
+
+        pid_file.set_modified(std::time::SystemTime::now()).unwrap();
+        assert_eq!(found().map(|info| (info.pid, info.port)), Some((pid, 0)));
+        super::super::stop_workspace(env, paths, Some(&fixture.id), true)
+            .expect("stop --force finds the node");
+        assert!(!is_process_alive(pid), "the node was ended");
+        let _ = child.wait();
     }
 
     // --- ws_health_delay_ms ---

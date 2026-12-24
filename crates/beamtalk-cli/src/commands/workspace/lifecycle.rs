@@ -325,7 +325,11 @@ pub fn get_or_start_workspace(
         // epmd query errors proves nothing, so try the start instead.
         && beamtalk_workspace::epmd::is_registered(&node_name).unwrap_or(false)
     {
-        return Err(node_name_in_use_error(&workspace_id, &node_name));
+        // It may be this workspace's own, from a start that was killed: such a node can
+        // have written its PID only now.
+        let own = get_node_info(paths, &workspace_id)?
+            .and_then(|info| unresponsive_node_error(&workspace_id, &info));
+        return Err(own.unwrap_or_else(|| node_name_in_use_error(&workspace_id, &node_name)));
     }
 
     // Start new detached node, retrying if epmd still holds a stale registration
