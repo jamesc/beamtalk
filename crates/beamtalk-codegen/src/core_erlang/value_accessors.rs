@@ -15,6 +15,7 @@
 //! (metadata + xref), which is what created the `methods.rs` ↔
 //! `value_type_codegen.rs` import cycle.
 
+use super::superclass_module::SuperclassModule;
 use super::{CoreErlangGenerator, selector_mangler::MAX_ATOM_BYTES};
 use crate::core_erlang::sentinel_tags;
 use beamtalk_cerl_doc::docvec;
@@ -43,7 +44,7 @@ pub(super) enum KeywordInheritance {
     /// From the parent's `new/0`. `fields` is every field the parent has as of
     /// this compilation, `None` when the parent class is not known.
     Parent {
-        module: String,
+        module: SuperclassModule,
         fields: Option<Vec<String>>,
     },
     /// From the class's own user-written class-side `new`, through
@@ -275,10 +276,7 @@ impl CoreErlangGenerator {
         let own_instance = match inheritance {
             None => Self::tagged_map_doc(class_name, &own),
             Some(KeywordInheritance::Parent { module, fields }) => docvec![
-                form::let_header(
-                    leaf::var("ParentState"),
-                    form::call(module.clone(), "new", []),
-                ),
+                form::let_header(leaf::var("ParentState"), module.new_call()),
                 "\n    ",
                 Self::inheriting_instance_doc(class_name, fields.as_deref(), &own),
             ],

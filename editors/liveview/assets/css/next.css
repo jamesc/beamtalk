@@ -275,6 +275,10 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 .rows { margin-top: 8px; border-bottom: 1px solid var(--line); }
 .slot { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 16px; align-items: center; min-height: 28px; padding: 3px 0; border-top: 1px solid var(--line); }
 .slot > *, .proc > * { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.slot.three { grid-template-columns: 150px 130px minmax(0, 1fr); }
+.short { max-height: 1.6em; overflow: hidden; }
+.does { display: flex; flex-wrap: wrap; gap: 0 14px; padding-top: 2px; }
+.messages summary { padding: 4px 0; color: var(--mute); cursor: pointer; }
 a.slot:hover { background: var(--side); }
 .printed { padding-top: 6px; font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .after { padding-top: 10px; }
@@ -343,5 +347,7 @@ a.slot:hover { background: var(--side); }
   .sec { grid-template-columns: minmax(0, 1fr); }
   .sec > h2 { padding-top: 0; }
   .slot { grid-template-columns: 110px minmax(0, 1fr); }
+  .slot.three { grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; }
+  .slot.three > :last-child { grid-column: 1 / -1; }
   .field, .edit .cm-scroller { font-size: 16px; }
 }

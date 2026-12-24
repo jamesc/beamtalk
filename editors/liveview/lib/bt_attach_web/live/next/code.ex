@@ -252,6 +252,25 @@ defmodule BtAttachWeb.Live.Next.Code do
     end
   end
 
+  @doc """
+  The messages an instance of `class` understands, as `{class, selectors}` groups:
+  its own, then those of each superclass that has any the ones before it have not.
+  """
+  def messages(rows, class, ctx) do
+    {groups, _known} =
+      Enum.map_reduce([class | Enum.reverse(ancestors(rows, class))], MapSet.new(), fn from,
+                                                                                       known ->
+        own =
+          for(s <- protocol_sections(from, "instance", ctx), m <- s.methods, do: m.selector)
+          |> Enum.reject(&(&1 in known))
+          |> Enum.sort()
+
+        {{from, own}, MapSet.union(known, MapSet.new(own))}
+      end)
+
+    Enum.reject(groups, fn {_class, selectors} -> selectors == [] end)
+  end
+
   defp headings(class, ctx) do
     case Facade.dispatch(:browse_categories, %{class: class}, ctx) do
       {:value, %{"has_dividers" => true, "categories" => categories}} when is_list(categories) ->

@@ -664,15 +664,30 @@ fn parse_doc_comment_on_class_method() {
 // === is_input_complete tests ===
 
 #[test]
-fn a_doc_comment_alone_waits_for_its_definition() {
+fn a_doc_comment_or_an_expect_waits_for_its_definition() {
     use crate::source_analysis::needs_blank_line_to_complete;
-    for source in ["/// New doc.", "/// New doc.\n/// More."] {
+    for source in [
+        "/// New doc.",
+        "/// New doc.\n/// More.",
+        "@expect unused",
+        "@expect unused, type \"why\" // more",
+        "/// New doc.\n@expect unused",
+        "@expect unused\n/// New doc.",
+    ] {
         assert!(!is_input_complete(source), "{source:?}");
         assert!(needs_blank_line_to_complete(source), "{source:?}");
         assert!(is_input_complete(&format!("{source}\nCart >> one => 1")));
         assert!(is_input_complete(&format!("{source}\n3 + 4")));
     }
-    assert!(is_input_complete("// Not a doc comment."));
+    for source in [
+        "// Not a doc comment.",
+        "@expect type. 3 + 4",
+        "/// New doc.\n@expect type 3 + 4",
+        // An error: waiting would only delay it.
+        "@expect",
+    ] {
+        assert!(is_input_complete(source), "{source:?}");
+    }
 }
 
 #[test]

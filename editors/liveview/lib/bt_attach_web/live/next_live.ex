@@ -23,6 +23,7 @@ defmodule BtAttachWeb.NextLive do
   require Logger
 
   import BtAttachWeb.Live.Next.Components
+  import BtAttachWeb.Live.ShellComponents, only: [logout: 1]
 
   alias BtAttach.Facade
   alias BtAttach.Workspace
@@ -250,11 +251,12 @@ defmodule BtAttachWeb.NextLive do
   defp read(socket, :changes, _params),
     do: socket |> Changes.load() |> Changes.load_git() |> title("Changes")
 
-  defp read(socket, _objects, _params), do: title(socket, "Objects")
+  defp read(socket, _objects, _params),
+    do: socket |> Objects.show_all() |> Objects.follow() |> title("Inspector")
 
   # An actor with a name has one page, whichever way it was opened.
   defp read_object(socket, path, path),
-    do: socket |> Objects.show(path) |> title(List.last(path))
+    do: socket |> Objects.show(path) |> Objects.follow() |> title(List.last(path))
 
   defp read_object(socket, _path, named),
     do: push_patch(socket, to: Paths.object(named), replace: true)
@@ -414,6 +416,18 @@ defmodule BtAttachWeb.NextLive do
     end
   end
 
+  def handle_event("keep_answer", _params, %{assigns: %{role: :owner}} = socket),
+    do: {:noreply, Objects.keep_answer(socket)}
+
+  def handle_event("name_object", %{"name" => name}, %{assigns: %{role: :owner}} = socket)
+      when is_binary(name) do
+    case Objects.name_actor(socket, name) do
+      {socket, nil} -> {:noreply, socket}
+      # Its page is now the one of its name.
+      {socket, name} -> {:noreply, push_patch(socket, to: Paths.object([name]))}
+    end
+  end
+
   def handle_event("stop", _params, %{assigns: %{running: running, session_pid: pid}} = socket)
       when running != nil and is_pid(pid) do
     # Also said while the text is split and between two statements, when there is
@@ -538,7 +552,8 @@ defmodule BtAttachWeb.NextLive do
         {:synced, {code, {:ok, Workspace.render_term(term)}, output, warnings}}
 
       {:ok, term, output, warnings} ->
-        {{code, Work.object(term)}, {:ok, Workspace.render_term(term)}, output, warnings}
+        {{code, Work.object(term, code), term}, {:ok, Workspace.render_term(term)}, output,
+         warnings}
 
       {:error, _reason, output, warnings} = error ->
         {code, {:error, FacadeError.render_eval_error(error)}, output, warnings}
@@ -564,7 +579,11 @@ defmodule BtAttachWeb.NextLive do
     do: handle_async(:run, {:ok, outcome}, assign(socket, :synced, true))
 
   def handle_async(:run, {:ok, {ran, result, output, warnings}}, socket) do
-    {code, object} = with code when is_binary(code) <- ran, do: {code, nil}
+    {code, object, answer} =
+      case ran do
+        {code, object, term} -> {code, object, {:ok, term}}
+        code -> {code, nil, nil}
+      end
 
     outcome = %{
       code: code,
@@ -583,7 +602,7 @@ defmodule BtAttachWeb.NextLive do
       case socket.assigns.running do
         {:send, path, message} ->
           if match?(%{path: ^path}, socket.assigns.object),
-            do: assign(socket, :sent, %{outcome | code: message}),
+            do: Objects.sent(socket, outcome, message, answer),
             else: socket
 
         # Loading the project is not something the person wrote; what is wrong is shown.
@@ -669,6 +688,7 @@ defmodule BtAttachWeb.NextLive do
     do: {:noreply, Objects.changed(socket, pid)}
 
   def handle_info(:next_object, socket), do: {:noreply, Objects.refresh(socket)}
+  def handle_info(:next_actors, socket), do: {:noreply, Objects.read_actors(socket)}
 
   def handle_info({:test_runs_unstopped, _runs} = message, socket),
     do: TestRunner.handle_info(message, socket)
@@ -987,6 +1007,49 @@ defmodule BtAttachWeb.NextLive do
     """
   end
 
+  attr :actor, :map, required: true
+
+  defp actor_state(assigns) do
+    ~H"""
+    <span class={["state", Objects.state(@actor) != "Idle" && "amber"]}>{Objects.state(@actor)}</span>
+    """
+  end
+
+  attr :class, :string, required: true
+  attr :selectors, :list, required: true
+  attr :send, :boolean, required: true, doc: "whether there is a box to put a message in"
+
+  # The messages that a class adds. Picked, one is written into the box, ready for
+  # its arguments; without a box it leads to its code.
+  defp messages(assigns) do
+    ~H"""
+    <div class="flow">
+      <%= for selector <- @selectors do %>
+        <button
+          :if={@send}
+          type="button"
+          class="sel mono"
+          phx-click={JS.dispatch("bt:write", to: "#send-form .cm-wrap", detail: message(selector))}
+        >{selector}</button>
+        <.link :if={!@send} patch={Paths.method(@class, "instance", selector)} class="sel mono">{selector}</.link>
+      <% end %>
+    </div>
+    """
+  end
+
+  # The text of a message without its arguments, and where the first one goes.
+  defp message(selector) do
+    case String.split(selector, ":", trim: true) do
+      [_ | _] = parts when binary_part(selector, byte_size(selector), -1) == ":" ->
+        %{text: Enum.map_join(parts, " ", &(&1 <> ": ")), at: byte_size(hd(parts)) + 2}
+
+      _ ->
+        # An operator takes an argument too.
+        text = if selector =~ ~r/^\w/, do: selector, else: selector <> " "
+        %{text: text, at: String.length(text)}
+    end
+  end
+
   attr :outcome, :map, required: true
 
   # What running a line of code gave.
@@ -995,7 +1058,10 @@ defmodule BtAttachWeb.NextLive do
     <div class="outcome mono" role="status">
       <span :if={@outcome.code != ""} class="mute">{@outcome.code}</span>
       <span :if={@outcome[:output]} class="out">{@outcome.output}</span>
-      <span :if={@outcome[:value]} class="value">{@outcome.value}</span>
+      <.link :if={@outcome[:value] && @outcome[:object]} patch={@outcome.object} class="value link">
+        {@outcome.value}
+      </.link>
+      <span :if={@outcome[:value] && !@outcome[:object]} class="value">{@outcome.value}</span>
       <span :if={@outcome[:error]} class="bad">{@outcome.error}</span>
       <span :if={@outcome[:warnings]} class="amber">{@outcome.warnings}</span>
     </div>

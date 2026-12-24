@@ -149,12 +149,9 @@ impl CoreErlangGenerator {
             // SAFETY: has_parent_init is true only when current_class.is_some(),
             // so this expect cannot fail unless there's a logic error
             let class = current_class.expect("has_parent_init implies current_class is Some");
-            let parent_module = {
-                // ADR 0016: Use the same module naming logic as
-                // superclass_module_name() which handles stdlib (bt@stdlib@*),
-                // package (bt@{pkg}@*), and legacy (bt@*) modules
-                self.compiled_module_name(class.superclass_name())
-            };
+            let parent = self
+                .superclass_module(class)
+                .expect("a parent actor module implies a superclass");
 
             // Get this class's own state fields
             let own_state_fields = self.generate_own_state_fields(module)?;
@@ -190,7 +187,7 @@ impl CoreErlangGenerator {
                                     ],
                                 ),
                                 case_block(
-                                    form::call(parent_module, "init", [leaf::var("_ParentArgs")]),
+                                    parent.init_call(&leaf::var("_ParentArgs")),
                                     [
                                         arm(
                                             [form::tuple([

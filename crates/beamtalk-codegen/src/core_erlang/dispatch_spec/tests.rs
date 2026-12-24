@@ -4,6 +4,7 @@
 use super::{
     DispatchSpec, SuperclassDelegation, class_has_catch_all_dnu, generate_has_method_from_spec,
 };
+use crate::core_erlang::superclass_module::SuperclassModule;
 use crate::core_erlang::tests::bare;
 use crate::core_erlang::value_accessors::AutoSlotMethods;
 use beamtalk_core::ast::{
@@ -11,6 +12,14 @@ use beamtalk_core::ast::{
     MessageSelector, MethodDefinition, ParameterDefinition,
 };
 use beamtalk_core::source_analysis::Span;
+
+fn stdlib_actor() -> SuperclassModule {
+    SuperclassModule {
+        class_name: "Counter".to_string(),
+        superclass: "Actor".to_string(),
+        module: "bt@stdlib@actor".to_string(),
+    }
+}
 
 fn s() -> Span {
     Span::new(0, 0)
@@ -111,7 +120,7 @@ fn dnu_spec_short_circuits_regardless_of_other_fields() {
         &["ignoredMethod".to_string()],
         &DispatchSpec {
             reflection: &["class"],
-            superclass: Some(SuperclassDelegation::Static("bt@stdlib@actor")),
+            superclass: Some(SuperclassDelegation::Static(&stdlib_actor())),
             dnu: true,
             auto_slots: None,
             emit_local_probe: false,
@@ -155,7 +164,7 @@ fn subclass_delegates_to_superclass_module_on_false() {
         &["increment".to_string()],
         &DispatchSpec {
             reflection: &[],
-            superclass: Some(SuperclassDelegation::Static("bt@stdlib@actor")),
+            superclass: Some(SuperclassDelegation::Static(&stdlib_actor())),
             dnu: false,
             auto_slots: None,
             emit_local_probe: false,

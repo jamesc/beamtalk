@@ -125,19 +125,19 @@ fn sealed_value_keyword_send_binds_args_once() {
         &["<~{'$beamtalk_class' := "],
     );
     // Exactly one `let` binding per operand: the single argument temp is
-    // bound once and read twice (direct args list + fallback args
-    // list), the receiver temp once and read three times (tag pattern,
-    // direct call, fallback send). Any inlining or double
+    // bound once and read three times (direct args list, and the fallback for
+    // another tag and for a class that left its module), the receiver temp once
+    // and read four times (tag pattern, direct call, both fallbacks). Any inlining or double
     // binding changes these counts.
     assert_eq!(
         code.matches("TTaggedArg").count(),
-        3,
-        "argument should be bound once and read twice. Got:\n{code}"
+        4,
+        "argument should be bound once and read three times. Got:\n{code}"
     );
     assert_eq!(
         code.matches("TTaggedRecv").count(),
-        4,
-        "receiver should be bound once and read three times. Got:\n{code}"
+        5,
+        "receiver should be bound once and read four times. Got:\n{code}"
     );
     super::assert_compiles_through_erlc("test", &code);
 }

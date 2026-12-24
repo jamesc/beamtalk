@@ -418,32 +418,22 @@ main_ends_the_node_when_a_worker_crashes_test_() ->
         end
     end}.
 
+%% Not a port of its own, which can lose the output on Windows (BT-7118).
 run_main(Request) ->
-    Port = open_port({spawn_executable, os:find_executable("erl")}, [
-        {args, [
-            "-noshell",
-            "-pa",
-            filename:join(code:lib_dir(beamtalk_compiler), "ebin"),
-            "-s",
-            "beamtalk_build_worker",
-            "main"
-        ]},
-        exit_status,
-        stderr_to_stdout,
-        binary
-    ]),
-    {os_pid, OsPid} = erlang:port_info(Port, os_pid),
-    port_command(Port, unicode:characters_to_binary(Request)),
-    collect_port(Port, OsPid, <<>>).
-
-collect_port(Port, OsPid, Acc) ->
-    receive
-        {Port, {data, Data}} -> collect_port(Port, OsPid, <<Acc/binary, Data/binary>>);
-        {Port, {exit_status, Status}} -> {Status, Acc}
-    after 4000 ->
-        _ = os:cmd("kill -9 " ++ integer_to_list(OsPid)),
-        {still_running, Acc}
-    end.
+    Args = [
+        "-noshell",
+        "-pa",
+        filename:join(code:lib_dir(beamtalk_compiler), "ebin"),
+        "-s",
+        "beamtalk_build_worker",
+        "main"
+    ],
+    {ok, Status, Stdout, Stderr} = beamtalk_exec_port:run(
+        unicode:characters_to_binary(os:find_executable("erl")),
+        [unicode:characters_to_binary(Arg) || Arg <- Args],
+        #{input => unicode:characters_to_binary(Request), timeout => 4000}
+    ),
+    {Status, <<Stdout/binary, Stderr/binary>>}.
 
 %% Paths outside Latin-1 (`~s` raised badarg on them, BT-6945). The directory
 %% does not exist: a node with Latin-1 file names could not create it.

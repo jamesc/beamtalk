@@ -28,6 +28,10 @@ sealed typed Object subclass: OS
   /// rules. On Windows a path with a space needs double quotes, as in
   /// `type "my file.txt"`; single quotes mean nothing there.
   ///
+  /// The call answers once the command's stdout is closed. A process the command
+  /// leaves running in the background is waited for unless its output goes
+  /// somewhere else.
+  ///
   /// Never build the string from text you do not control: a `;`, `&`, `|`, `$`
   /// or `%` in it is shell syntax. Pass such text as an argument of
   /// `Subprocess open:args:`, which starts the program without a shell.
