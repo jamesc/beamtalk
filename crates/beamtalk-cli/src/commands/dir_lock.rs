@@ -183,7 +183,10 @@ impl Drop for ProjectBuildLock {
 /// beamtalk processes are not serialised.
 pub(crate) const NO_BUILD_LOCK_ENV: &str = "BEAMTALK_NO_BUILD_LOCK";
 
-fn locking_disabled(env: &Env) -> bool {
+/// Whether this process runs without beamtalk's file locks
+/// ([`NO_BUILD_LOCK_ENV`]). What only a lock keeps consistent must not be used
+/// then.
+pub(crate) fn locking_disabled(env: &Env) -> bool {
     env.var_os(NO_BUILD_LOCK_ENV)
         .is_some_and(|v| !v.is_empty() && v != "0")
 }

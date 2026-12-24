@@ -24,10 +24,11 @@ where
     Option::<Vec<T>>::deserialize(deserializer).map(Option::unwrap_or_default)
 }
 
-/// The `ChangeLog` warnings an editing op's `{value, Map}` reply carries in
+/// The warnings an editing op's `{value, Map}` reply carries in
 /// `value.warnings` (`save-method`, `save-class`, `remove-method`,
-/// `remove-class`, `rename-class`, `rename-method`): an entry that could not be
-/// recorded, so a later `flush` will not write it. Empty when there are none.
+/// `remove-class`, `rename-class`, `rename-method`): a `ChangeLog` entry that
+/// could not be recorded, so a later `flush` will not write it, and for
+/// `save-method` the compiler's warnings. Empty when there are none.
 #[must_use]
 pub fn changelog_warnings(value: Option<&serde_json::Value>) -> Vec<&str> {
     value

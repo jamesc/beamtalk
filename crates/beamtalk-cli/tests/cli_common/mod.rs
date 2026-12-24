@@ -567,7 +567,7 @@ pub fn write_fixture_project(root: &Path) {
 
 /// Turn the shared library fixture into a releasable service: an
 /// `[application]` section naming a root supervisor, plus that supervisor
-/// class. Returns the release name/version declared in its manifest.
+/// class.
 #[allow(dead_code)]
 pub fn make_releasable(project: &Path) {
     std::fs::write(

@@ -181,8 +181,8 @@ enum Command {
         #[arg(long)]
         raw_mfa: bool,
 
-        /// Compile with full BEAM optimisation. Script and
-        /// service modes default to the fast dev profile, as `build` does.
+        /// Build as a release does. Script and service modes default to a
+        /// development build, as `build` does.
         #[command(flatten)]
         optimize: commands::OptimizeFlag,
     },
@@ -875,7 +875,7 @@ fn dispatch_command(
             }
             if escript {
                 let project_root = camino::Utf8PathBuf::from(&path);
-                // An escript is a deliverable: full BEAM optimisation (BT-5993).
+                // An escript is a deliverable: no development checks.
                 let options = beamtalk_core::CompilerOptions {
                     optimize_beam: true,
                     ..options
@@ -913,7 +913,7 @@ fn dispatch_command(
             no_include_erts,
             upgrade_from,
         } => {
-            // A release is a deliverable: full BEAM optimisation (BT-5993).
+            // A release is a deliverable: no development checks.
             let options = beamtalk_core::CompilerOptions {
                 optimize_beam: true,
                 ..Default::default()
@@ -1256,7 +1256,7 @@ mod tests {
 
     #[test]
     fn optimize_flag_parses_on_build_run_and_test_only() {
-        // BT-6099: opt-in full BEAM optimisation; off unless asked for.
+        // BT-6099: leaves out the checks of a development build; off unless asked for.
         let opt = |args: &[&str]| match Cli::try_parse_from(args).expect("parses").command {
             Some(
                 Command::Build { optimize, .. }

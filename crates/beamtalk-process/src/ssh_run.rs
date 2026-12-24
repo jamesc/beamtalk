@@ -13,7 +13,8 @@
 //!    with the parser's message and [`EXIT_USAGE`], before anything runs);
 //! 2. builds the argument vector with [`ssh::ssh_argv`];
 //! 3. spawns `ssh` as a child with stdin, stdout and stderr handed over
-//!    explicitly (`beamtalk-mcp` has disinherited its startup handles,
+//!    explicitly (in [`SshMode::Stdio`], stdin is relayed and stdout guarded,
+//!    see [`StdoutGuard`]) (`beamtalk-mcp` has disinherited its startup handles,
 //!    BT-5376; `Stdio::inherit()` gives this one child fresh inheritable
 //!    copies on Windows);
 //! 4. waits for it with `SIGINT` (Unix) or console Ctrl-C (Windows) caught
@@ -29,13 +30,14 @@
 use crate::errln;
 use crate::exit_code::shell_exit_code;
 use crate::ssh::{self, RemoteProgram, SSH_COMMAND_VAR, SshAddress, SshError, SshMode};
-use crate::ssh_stdout_guard::{Fed, JUNK_TIMEOUT, LoginOutput, StdoutGuard};
+use crate::ssh_stdout_guard::{Fed, InitializeWatch, JUNK_TIMEOUT, LoginOutput, StdoutGuard};
 use beamtalk_env::Env;
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Exit status for an address or remote program refused before `ssh` runs:
@@ -113,7 +115,7 @@ pub fn run_remote(
     tracing::debug!(?argv, "running ssh");
     let guard = run.mode == SshMode::Stdio;
     let waited = if guard {
-        spawn_and_wait_guarded(&argv, JUNK_TIMEOUT)
+        spawn_and_wait_guarded(&argv, JUNK_TIMEOUT, io::stdin(), &mut io::stdout())
     } else {
         spawn_and_wait(&argv)
     };
@@ -178,15 +180,24 @@ fn spawn_and_wait(argv: &[OsString]) -> io::Result<Waited> {
 /// Like [`spawn_and_wait`], but `ssh`'s stdout goes through a [`StdoutGuard`]
 /// until the remote's first MCP message starts: whole junk lines are skipped
 /// with a warning, and junk that corrupts or delays the first message stops
-/// `ssh` and is reported. Stdin and stderr are handed over as they are.
-fn spawn_and_wait_guarded(argv: &[OsString], junk_timeout: Duration) -> io::Result<Waited> {
+/// `ssh` and is reported: on stderr by the caller, and on `output` as the
+/// JSON-RPC error reply to the client's `initialize`, when it has sent one.
+/// `input` is relayed to `ssh` to learn that request's id; stderr is handed
+/// over as it is. An `ssh` that has exited ends the wait even while another
+/// process still holds its stdout open (a `ProxyCommand`).
+fn spawn_and_wait_guarded(
+    argv: &[OsString],
+    junk_timeout: Duration,
+    input: impl Read + Send + 'static,
+    output: &mut impl Write,
+) -> io::Result<Waited> {
     let (program, rest) = argv
         .split_first()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "empty ssh command"))?;
     let mut command = Command::new(program);
     command
         .args(rest)
-        .stdin(Stdio::inherit())
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
     let watch = InterruptWatch::install();
@@ -195,6 +206,11 @@ fn spawn_and_wait_guarded(argv: &[OsString], junk_timeout: Duration) -> io::Resu
         .stdout
         .take()
         .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "ssh stdout was not captured"))?;
+    let remote_in = child
+        .stdin
+        .take()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "ssh stdin was not captured"))?;
+    let initialize_id = relay_input(input, remote_in);
     let (tx, rx) = mpsc::channel::<Vec<u8>>();
     let reader = std::thread::spawn(move || {
         let mut buf = [0u8; 8192];
@@ -210,12 +226,16 @@ fn spawn_and_wait_guarded(argv: &[OsString], junk_timeout: Duration) -> io::Resu
         }
     });
     let mut guard = StdoutGuard::new();
-    let mut stdout = io::stdout();
     let mut failure = None;
     loop {
+        // Read before the wait: a quiet wait after the exit has drained what
+        // ssh wrote.
+        let exited = child.try_wait()?.is_some();
+        let next = rx.recv_timeout(Duration::from_millis(100));
         let now = Instant::now();
-        let next = match rx.recv_timeout(Duration::from_millis(100)) {
+        let next = match next {
             Ok(chunk) => guard.feed(&chunk, now),
+            Err(RecvTimeoutError::Timeout) if exited => break,
             Err(RecvTimeoutError::Timeout) => guard
                 .check_timeout(now, junk_timeout)
                 .map(|()| Fed::default()),
@@ -227,7 +247,7 @@ fn spawn_and_wait_guarded(argv: &[OsString], junk_timeout: Duration) -> io::Resu
                     errln!("{warning}");
                 }
                 if !fed.forward.is_empty()
-                    && (stdout.write_all(&fed.forward).is_err() || stdout.flush().is_err())
+                    && (output.write_all(&fed.forward).is_err() || output.flush().is_err())
                 {
                     // The MCP client went away: end ssh like a closed pipe would.
                     let _ = child.kill();
@@ -241,6 +261,12 @@ fn spawn_and_wait_guarded(argv: &[OsString], junk_timeout: Duration) -> io::Resu
             }
         }
     }
+    if let (Some(login), Some(id)) = (&failure, initialize_id.get()) {
+        // Best effort: the client that went away has stderr and the status.
+        let _ = output
+            .write_all(login.jsonrpc_reply(id).as_bytes())
+            .and_then(|()| output.flush());
+    }
     let status = child.wait()?;
     // Not joined: a descendant of a killed ssh (a ProxyCommand) can hold the
     // pipe open, and the reader ends on its own once `rx` is gone.
@@ -250,6 +276,39 @@ fn spawn_and_wait_guarded(argv: &[OsString], junk_timeout: Duration) -> io::Resu
         Some(output) => Waited::LoginOutput(output),
         None => Waited::Exited(shell_exit_code(status), watch.interrupted()),
     })
+}
+
+/// Copy `input` to `ssh`'s stdin on a thread of its own, until either ends.
+/// Returns where the id of the client's `initialize` request appears, set
+/// before the request is passed on. The thread is not joined: it may be
+/// blocked reading a client that says nothing more, and the process exits.
+fn relay_input(
+    mut input: impl Read + Send + 'static,
+    mut remote_in: impl Write + Send + 'static,
+) -> Arc<OnceLock<serde_json::Value>> {
+    let initialize_id = Arc::new(OnceLock::new());
+    let found = Arc::clone(&initialize_id);
+    std::thread::spawn(move || {
+        let mut watch = InitializeWatch::default();
+        let mut buf = [0u8; 8192];
+        loop {
+            let n = match input.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            };
+            if found.get().is_none()
+                && let Some(id) = watch.feed(&buf[..n])
+            {
+                let _ = found.set(id);
+            }
+            if remote_in.write_all(&buf[..n]).is_err() || remote_in.flush().is_err() {
+                break;
+            }
+        }
+    });
+    initialize_id
 }
 
 /// Set by the Ctrl-C handler [`InterruptWatch`] installs.
@@ -460,7 +519,13 @@ mod tests {
         let argv: Vec<OsString> = vec!["sh".into(), dir.path().join("stub.sh").into()];
         drop(env);
         let started = Instant::now();
-        let waited = spawn_and_wait_guarded(&argv, Duration::from_millis(300)).unwrap();
+        let waited = spawn_and_wait_guarded(
+            &argv,
+            Duration::from_millis(300),
+            io::empty(),
+            &mut Vec::new(),
+        )
+        .unwrap();
         match waited {
             Waited::LoginOutput(output) => assert_eq!(output.first_bytes, "hello"),
             Waited::Exited(..) => panic!("expected the login output to be reported"),
@@ -479,5 +544,75 @@ mod tests {
             "echo hello\nprintf '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\\n'\n",
         );
         assert_eq!(run_stub(&env), 0);
+    }
+
+    /// Run `script` as the guarded `ssh`, with `input` from the client.
+    #[cfg(unix)]
+    fn run_guarded(dir: &tempfile::TempDir, script: &str, input: &'static str) -> (Waited, String) {
+        let path = dir.path().join("stub.sh");
+        std::fs::write(&path, script).unwrap();
+        let argv: Vec<OsString> = vec!["sh".into(), path.into()];
+        let mut output = Vec::new();
+        // A junk timeout no test waits out: each must end for another reason.
+        let waited = spawn_and_wait_guarded(
+            &argv,
+            Duration::from_hours(1),
+            input.as_bytes(),
+            &mut output,
+        )
+        .unwrap();
+        (waited, String::from_utf8(output).unwrap())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_descendant_holding_stdout_does_not_delay_the_exit() {
+        // A `ProxyCommand` that outlives ssh keeps the pipe open.
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("holder.pid");
+        let script = format!(
+            "printf hello\nsleep 60 &\necho $! > {}\nexit 3\n",
+            pid_file.display()
+        );
+        let started = Instant::now();
+        let (waited, _) = run_guarded(&dir, &script, "");
+        let elapsed = started.elapsed();
+        let holder: libc::pid_t = std::fs::read_to_string(pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        // SAFETY: ends the `sleep` this test started.
+        unsafe { libc::kill(holder, libc::SIGKILL) };
+        assert!(matches!(waited, Waited::Exited(3, _)));
+        assert!(elapsed < Duration::from_secs(30), "{elapsed:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_client_that_sent_initialize_gets_the_hint_as_a_jsonrpc_error() {
+        // The stub answers only after it has read the request, as a server does.
+        let dir = tempfile::tempdir().unwrap();
+        let (waited, output) = run_guarded(
+            &dir,
+            "read request\nprintf 'hello{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\\n'\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n",
+        );
+        let Waited::LoginOutput(login) = waited else {
+            panic!("expected the login output to be reported");
+        };
+        let reply: serde_json::Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(reply["jsonrpc"], "2.0");
+        assert_eq!(reply["id"], 1);
+        assert_eq!(reply["error"]["message"], login.message());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_client_that_sent_nothing_gets_no_reply() {
+        let dir = tempfile::tempdir().unwrap();
+        let (waited, output) = run_guarded(&dir, "printf 'hello{\"jsonrpc\":\"2.0\"}\\n'\n", "");
+        assert!(matches!(waited, Waited::LoginOutput(_)));
+        assert_eq!(output, "");
     }
 }
