@@ -23,48 +23,60 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   @shown_lines 400
   @shown_chars 20_000
 
+  # What is listed. `pending` is what runs now, and `pending_rest` the statements
+  # typed after it, which run next. All of it is kept with the session.
+  @listed [:entries, :entries_dropped, :pending, :pending_rest]
+
   def init_assigns,
-    do: %{entries: [], entries_dropped: 0, work_open: true, pending: nil, stopping: false}
+    do: %{
+      entries: [],
+      entries_dropped: 0,
+      pending: nil,
+      pending_rest: [],
+      work_open: true,
+      # The row of statements ends with the one that runs now.
+      work_stopped: false
+    }
 
   @doc """
-  Add what a run gave at the end of the list. `:rest` holds the statements typed
-  after it that did not run.
+  Add what a run gave at the end of the list; nothing runs then. `rest` are the
+  statements typed after it that will not run.
   """
-  def add(socket, outcome) do
-    entry = Map.put(outcome, :id, System.unique_integer([:positive, :monotonic]))
+  def add(socket, outcome, rest) do
+    entry =
+      Map.merge(outcome, %{rest: rest, id: System.unique_integer([:positive, :monotonic])})
+
     all = socket.assigns.entries ++ [entry]
     dropped = max(length(all) - @kept, 0)
 
     socket
-    |> assign(entries: Enum.drop(all, dropped), pending: nil)
+    |> assign(entries: Enum.drop(all, dropped), pending: nil, pending_rest: [])
     |> update(:entries_dropped, &(&1 + dropped))
     |> keep()
   end
 
-  @doc "List `code` as what runs now."
-  def pending(socket, code), do: socket |> assign(:pending, code) |> keep()
+  @doc "List `code` as what runs now, with `rest` to run after it."
+  def pending(socket, code, rest),
+    do: socket |> assign(pending: code, pending_rest: rest) |> keep()
+
+  @doc "End what runs now, if anything does, without a result."
+  def lost(%{assigns: %{pending: nil}} = socket), do: socket
+
+  def lost(%{assigns: %{pending: code, pending_rest: rest}} = socket) do
+    error = "The connection was lost while this ran, so its result is not known."
+    add(socket, %{code: code, error: error}, rest)
+  end
 
   def clear(socket), do: socket |> assign(entries: [], entries_dropped: 0) |> keep()
 
   @doc "The text to edit again: what was run, and what did not run because of it."
-  def text(entry), do: Enum.join([entry.code | entry[:rest] || []], "\n")
+  def text(entry), do: Enum.join([entry.code | entry.rest], "\n")
 
   @doc "On a session taken up again, list what its last screen listed."
   def resume(%{assigns: %{entries: [], pending: nil, token: token}} = socket) do
     case SessionRegistry.work_stash(token) do
-      nil ->
-        socket
-
-      %{pending: nil} = work ->
-        assign(socket, work)
-
-      %{pending: code} = work ->
-        socket
-        |> assign(work)
-        |> add(%{
-          code: code,
-          error: "The connection was lost while this ran, so its result is not known."
-        })
+      nil -> socket
+      work -> socket |> assign(work) |> lost()
     end
   end
 
@@ -72,11 +84,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
 
   defp keep(%{assigns: assigns} = socket) do
     if connected?(socket),
-      do:
-        SessionRegistry.stash_work(
-          assigns.token,
-          Map.take(assigns, [:entries, :entries_dropped, :pending])
-        )
+      do: SessionRegistry.stash_work(assigns.token, Map.take(assigns, @listed))
 
     socket
   end
@@ -172,7 +180,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
             />
             <.given :if={entry[:error]} class="bad" text={entry.error} />
             <.given :if={entry[:warnings]} class="amber" text={entry.warnings} />
-            <p :if={entry[:rest] not in [nil, []]} class="note mute small">
+            <p :if={entry.rest != []} class="note mute small">
               {not_run(length(entry.rest))}
             </p>
           </div>

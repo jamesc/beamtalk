@@ -8,6 +8,7 @@ defmodule BtAttachWeb.NextLiveTest do
   """
   use BtAttachWeb.ConnCase, async: false
 
+  import ExUnit.CaptureLog
   import Phoenix.LiveViewTest
 
   alias BtAttachWeb.Live.Next.Workspace, as: Work
@@ -23,6 +24,7 @@ defmodule BtAttachWeb.NextLiveTest do
 
       receive do
         ^gate -> Stub.eval(pid, code)
+        {^gate, :crash} -> raise "crashed"
       end
     end
   end
@@ -1261,6 +1263,79 @@ defmodule BtAttachWeb.NextLiveTest do
       refute_receive {:evaluating, "b", _}, 50
     end
 
+    test "Stop while the text is still being split runs nothing of it", %{conn: conn} do
+      gate = gate_eval()
+      test = self()
+
+      Stub.put_statements(fn _code ->
+        send(test, {:splitting, self()})
+        receive do: (^gate -> {:ok, ["a", "b"]})
+      end)
+
+      view = open(conn, "/next")
+      view |> form("#print-form", code: "a\nb") |> render_submit()
+      assert_receive {:splitting, worker}
+      view |> element("#work-stop") |> render_click()
+      send(worker, gate)
+      render_async(view)
+      assert has_element?(view, ".entry:last-child .bad", "Stopped before it ran.")
+      assert has_element?(view, ".entry:last-child", "The statement after it did not run.")
+      refute_receive {:evaluating, _, _}, 50
+    end
+
+    # The Objects view asks its own question about stopping (`:stopping`).
+    test "opening an actor while statements run, and Stop there, touch only the run",
+         %{conn: conn} do
+      gate = gate_eval()
+      {term, row} = actor("Counter")
+      Stub.put_bindings([{"c", term}])
+      Stub.put_actors([row])
+      view = open(conn, "/next")
+      view |> form("#print-form", code: "a\nb\nc") |> render_submit()
+      assert_receive {:evaluating, "a", worker}
+      render_patch(view, "/next/objects/c")
+      send(worker, gate)
+      assert_receive {:evaluating, "b", worker}
+
+      view |> element("#work-stop") |> render_click()
+      refute has_element?(view, ".ask")
+      send(worker, gate)
+      render_async(view)
+      assert has_element?(view, ".entry:last-child", "The statement after it did not run.")
+
+      view |> element("button", "Stop it…") |> render_click()
+      view |> form("#print-form", code: "d") |> render_submit()
+      assert has_element?(view, ".ask")
+    end
+
+    test "when the session dies the statements that were left are kept", %{conn: conn} do
+      gate = gate_eval()
+      view = open(conn, "/next")
+      view |> form("#print-form", code: "a\nb\nc") |> render_submit()
+      assert_receive {:evaluating, "a", worker}
+      lose_session(view)
+      send(worker, gate)
+      render_async(view)
+      assert [entry] = :sys.get_state(view.pid).socket.assigns.entries
+      assert entry.error =~ "The connection was lost"
+      assert Work.text(entry) == "a\nb\nc"
+    end
+
+    test "when the evaluation crashes the statements that were left are kept", %{conn: conn} do
+      gate = gate_eval()
+      view = open(conn, "/next")
+      view |> form("#print-form", code: "a\nb") |> render_submit()
+      assert_receive {:evaluating, "a", worker}
+
+      capture_log(fn ->
+        send(worker, {gate, :crash})
+        render_async(view)
+      end)
+
+      assert has_element?(view, ".entry .bad", "The evaluation ended unexpectedly.")
+      assert has_element?(view, ".entry", "The statement after it did not run.")
+    end
+
     test "a workspace that cannot split a text runs it as one", %{conn: conn} do
       Stub.put_statements({:error, :unknown_op})
       view = open(conn, "/next")
@@ -1287,13 +1362,14 @@ defmodule BtAttachWeb.NextLiveTest do
       assert_receive {:evaluating, "a", worker}
       send(worker, gate)
       render_async(view)
-      view |> form("#print-form", code: "b") |> render_submit()
+      view |> form("#print-form", code: "b\nc\nd") |> render_submit()
       assert_receive {:evaluating, "b", _worker}
 
       # The new screen can be there before the old one has ended.
       again = open(conn, "/next")
       assert has_element?(again, ".entry:nth-child(1) .value", "stub-result")
       assert has_element?(again, ".entry:nth-child(2) .bad", "The connection was lost")
+      assert has_element?(again, ".entry:nth-child(2)", "The 2 statements after it did not run.")
       assert has_element?(again, "#work-run")
 
       again |> element("button[aria-label='Clear the list']") |> render_click()

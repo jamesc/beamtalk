@@ -396,8 +396,9 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_event("stop", _params, %{assigns: %{running: running, session_pid: pid}} = socket)
       when running != nil and is_pid(pid) do
-    # Also said between two statements, when there is nothing to interrupt.
-    socket = assign(socket, :stopping, true)
+    # Also said while the text is split and between two statements, when there is
+    # nothing to interrupt.
+    socket = assign(socket, :work_stopped, true)
 
     case Facade.dispatch(:interrupt, %{session_pid: pid}, RequestContext.build(socket)) do
       :ok ->
@@ -405,8 +406,8 @@ defmodule BtAttachWeb.NextLive do
 
       other ->
         socket
-        |> Work.add(%{code: "", error: Code.error_text(other)})
-        |> Work.pending(socket.assigns.pending)
+        |> Work.add(%{code: "", error: Code.error_text(other)}, [])
+        |> Work.pending(socket.assigns.pending, socket.assigns.pending_rest)
         |> then(&{:noreply, &1})
     end
   end
@@ -475,14 +476,14 @@ defmodule BtAttachWeb.NextLive do
       socket
     else
       ctx = RequestContext.build(socket)
+      socket = assign(socket, running: kind, work_stopped: false)
 
-      socket
-      |> assign(running: kind, stopping: false)
-      |> then(&if(kind == :print, do: Work.pending(&1, code), else: &1))
-      |> start_async(:run, fn ->
-        [first | rest] = if kind == :print, do: statements(pid, code, ctx), else: [code]
-        {evaluate(pid, kind, first, ctx), rest}
-      end)
+      if kind == :print,
+        do:
+          socket
+          |> Work.pending(code, [])
+          |> start_async(:run, fn -> {:statements, statements(pid, code, ctx)} end),
+        else: start_async(socket, :run, fn -> evaluate(pid, kind, code, ctx) end)
     end
   end
 
@@ -493,8 +494,8 @@ defmodule BtAttachWeb.NextLive do
     ctx = RequestContext.build(socket)
 
     socket
-    |> Work.pending(code)
-    |> start_async(:run, fn -> {evaluate(pid, :print, code, ctx), rest} end)
+    |> Work.pending(code, rest)
+    |> start_async(:run, fn -> evaluate(pid, :print, code, ctx) end)
   end
 
   # A workspace that cannot tell runs the text as one piece.
@@ -523,10 +524,21 @@ defmodule BtAttachWeb.NextLive do
   end
 
   @impl true
-  def handle_async(:run, {:ok, {{:synced, outcome}, rest}}, socket),
-    do: handle_async(:run, {:ok, {outcome, rest}}, assign(socket, :synced, true))
+  # The session it ran in is gone, and the list says so already.
+  def handle_async(:run, _result, %{assigns: %{running: nil}} = socket), do: {:noreply, socket}
 
-  def handle_async(:run, {:ok, {{ran, result, output, warnings}, rest}}, socket) do
+  def handle_async(:run, {:ok, {:statements, [code | rest]}}, socket) do
+    if socket.assigns.work_stopped,
+      do:
+        {:noreply,
+         socket |> Work.add(%{code: code, error: "Stopped before it ran."}, rest) |> ran()},
+      else: {:noreply, run_next(socket, [code | rest])}
+  end
+
+  def handle_async(:run, {:ok, {:synced, outcome}}, socket),
+    do: handle_async(:run, {:ok, outcome}, assign(socket, :synced, true))
+
+  def handle_async(:run, {:ok, {ran, result, output, warnings}}, socket) do
     {code, object} = with code when is_binary(code) <- ran, do: {code, nil}
 
     outcome = %{
@@ -538,10 +550,9 @@ defmodule BtAttachWeb.NextLive do
       warnings: Warnings.block(warnings)
     }
 
-    # Stop, a mistake or a lost workspace ends the row of statements.
-    goes_on? =
-      rest != [] and outcome.error == nil and not socket.assigns.stopping and
-        socket.assigns.running == :print
+    # Stop or a mistake ends the row of statements.
+    rest = socket.assigns.pending_rest
+    goes_on? = rest != [] and outcome.error == nil and not socket.assigns.work_stopped
 
     socket =
       case socket.assigns.running do
@@ -555,7 +566,7 @@ defmodule BtAttachWeb.NextLive do
           socket
 
         _print ->
-          Work.add(socket, Map.put(outcome, :rest, if(goes_on?, do: [], else: rest)))
+          Work.add(socket, outcome, if(goes_on?, do: [], else: rest))
       end
 
     if goes_on?, do: {:noreply, run_next(socket, rest)}, else: {:noreply, ran(socket)}
@@ -567,10 +578,10 @@ defmodule BtAttachWeb.NextLive do
     {:noreply,
      socket
      |> assign(running: nil, loading: false)
-     |> Work.add(%{
-       code: socket.assigns.pending || "",
-       error: "The evaluation ended unexpectedly."
-     })}
+     |> Work.add(
+       %{code: socket.assigns.pending || "", error: "The evaluation ended unexpectedly."},
+       socket.assigns.pending_rest
+     )}
   end
 
   def handle_async(name, result, socket) when name in [:test_op, :test_discover],
@@ -641,13 +652,15 @@ defmodule BtAttachWeb.NextLive do
     if ref == socket.assigns[:session_monitor],
       do:
         {:noreply,
-         assign(socket,
+         socket
+         |> assign(
            attached: false,
            lost: true,
            session_pid: nil,
            running: nil,
            loading: false
-         )},
+         )
+         |> Work.lost()},
       else: {:noreply, socket}
   end
 

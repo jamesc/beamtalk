@@ -1737,10 +1737,15 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   # BT-7041: a statement on each line, or what `put_statements/1` says. The real
   # rule is the compiler's.
-  def statements(_pid, code),
-    do: get(:statements) || {:ok, String.split(code, "\n", trim: true)}
+  def statements(_pid, code) do
+    case get(:statements) do
+      nil -> {:ok, String.split(code, "\n", trim: true)}
+      split when is_function(split) -> split.(code)
+      reply -> reply
+    end
+  end
 
-  @doc "Test helper: what every later `statements/2` answers."
+  @doc "Test helper: what every later `statements/2` answers, or a function of the text."
   def put_statements(reply), do: put(:statements, reply)
 
   # BT-4583: with a `source_path` the stub answers one info diagnostic naming
