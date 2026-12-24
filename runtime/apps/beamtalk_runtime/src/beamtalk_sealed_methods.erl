@@ -12,8 +12,9 @@ The compiler reports an override in every class it compiles
 (`ClassHierarchy::check_sealed_rules`, Rust). Two cases never reach it:
 
 * A class built by a `ClassBuilder` has no source to compile:
-  `check_builder/4` refuses it. It also refuses `hash` on either side, which no
-  class may define, whatever its ancestors are (BT-6774).
+  `check_builder/4` refuses it. It also refuses, on either side and
+  whatever its ancestors are, the selectors that the compiler answers itself
+  (`compiler_answered/0`), such as `hash` and `isNil` (BT-6774, BT-6845).
 * A class that is already loaded, whose ancestor is reloaded with a method that
   has become sealed. The reload must not fail and the running override keeps
   answering, so `warn_newly_sealed/4` only names the classes to change.
@@ -27,24 +28,34 @@ the ancestor sealed the method, and a node must still be able to load it.
 
 -export([check_builder/4, warn_newly_sealed/4]).
 
+-ifdef(TEST).
+-export([compiler_answered/0]).
+-endif.
+
 -type class_name() :: atom().
 -type selector() :: atom().
 -type side() :: beamtalk_class_metadata:side().
 -type methods() :: #{selector() => map()}.
 
 -doc """
-`ok` unless one of the builder's instance or class-side selectors is `hash`, or
-is sealed in an ancestor. An ancestor that is not loaded is no error.
+`ok` unless one of the builder's instance or class-side selectors is answered by
+the compiler, or is sealed in an ancestor. An ancestor that is not loaded is no error.
 """.
 -spec check_builder(class_name(), class_name(), [selector()], [selector()]) ->
     ok | {error, #beamtalk_error{}}.
 check_builder(ClassName, SuperclassName, InstanceSelectors, ClassSelectors) ->
     Sides = [{instance, InstanceSelectors}, {class, ClassSelectors}],
-    %% `hash` first, and from the selectors alone: it is refused also where no
-    %% sealed `Object>>hash` is found above the class.
-    case [Side || {Side, Selectors} <- Sides, lists:member(hash, Selectors)] of
-        [Side | _] ->
-            {error, hash_error(ClassName, Side)};
+    %% These first, and from the selectors alone: they are refused also where no
+    %% sealed method is found above the class.
+    Answered = [
+        {Side, Selector}
+     || {Side, Selectors} <- Sides,
+        Selector <- compiler_answered(),
+        lists:member(Selector, Selectors)
+    ],
+    case Answered of
+        [{Side, Selector} | _] ->
+            {error, answered_error(ClassName, Side, Selector)};
         [] ->
             Overrides = [
                 {Side, Selector, Owner}
@@ -70,9 +81,31 @@ override_error(ClassName, Side, Selector, Owner) ->
     ),
     refusal(Side, Hint, #{class => ClassName, selector => Selector, sealed_in => Owner}).
 
-%% Says why, as the compiler's error does (BT-6774).
--spec hash_error(class_name(), side()) -> #beamtalk_error{}.
-hash_error(ClassName, Side) ->
+%% The selectors that the compiler answers itself, so that a class's own method
+%% would never be used (`MessageSelector::is_answered_by_compiler`, Rust).
+%% `actor_reference_selectors_conformance.json` pins the two lists to each other.
+-spec compiler_answered() -> [selector()].
+compiler_answered() ->
+    [
+        hash,
+        yourself,
+        class,
+        isNil,
+        notNil,
+        'respondsTo:',
+        'ifNil:',
+        'ifNotNil:',
+        'ifNil:ifNotNil:',
+        'ifNotNil:ifNil:',
+        '=:=',
+        '=/=',
+        '==',
+        '/='
+    ].
+
+%% Says why, as the compiler's error does.
+-spec answered_error(class_name(), side(), selector()) -> #beamtalk_error{}.
+answered_error(ClassName, Side, hash) ->
     Hint = io_lib:format(
         "class ~ts cannot define `hash`: `x hash` is compiled to Erlang's own "
         "`phash2`, and `Dictionary`, `Set` and `List>>unique` compare values "
@@ -80,7 +113,15 @@ hash_error(ClassName, Side) ->
         "its own, such as `cacheKey`, or store the data in one normal form",
         [ClassName]
     ),
-    refusal(Side, Hint, #{class => ClassName, selector => hash}).
+    refusal(Side, Hint, #{class => ClassName, selector => hash});
+answered_error(ClassName, Side, Selector) ->
+    Hint = io_lib:format(
+        "class ~ts cannot define `~ts`: the compiler answers it itself, without "
+        "asking the object, so this method would never be used. Give it a name "
+        "of its own",
+        [ClassName, Selector]
+    ),
+    refusal(Side, Hint, #{class => ClassName, selector => Selector}).
 
 -spec refusal(side(), io_lib:chars(), map()) -> #beamtalk_error{}.
 refusal(Side, Hint, Details) ->
