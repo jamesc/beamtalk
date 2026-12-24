@@ -18,7 +18,7 @@ profile, and `src/` is compiled in the default profile and dialyzed.
 A *model module* is a plain `proper_statem` callback module
 (`initial_state/0`, `command/1`, `precondition/2`, `next_state/3`,
 `postcondition/3`) that builds its generators through the wrappers below, so it
-includes no PropEr header. Two optional callbacks:
+includes no PropEr header. Optional callbacks:
 
 - `reset/0` runs before every case, and before every re-run while shrinking
   (the per-case fixture reset of ADR 0162, decision 2).
@@ -28,6 +28,8 @@ includes no PropEr header. Two optional callbacks:
   overlaps another case.
 - `real_time_order/0` returns `true` to make the parallel property check
   real-time order as well (BT-6436, see below).
+- `midway/3` and `finish/3` describe a command that readers may see half done (see "Real-time
+  order").
 - `pull_request_enabled/0` returns `true` once the model's sequential property
   may run on a pull request (stage 1, phase 3 adds it). Without it, `check/2`
   skips and says so.
@@ -70,6 +72,12 @@ a depth-first search over the branches with memoised dead ends. A failure is
 when none does. The recorded times are wider than the true interval (taken just
 outside the call), so an overlap is never reported as an order: the check can miss a
 violation, it cannot invent one.
+
+A command takes effect at one instant, unless the model exports `midway/3` and `finish/3`.
+`midway(State, Result, Call)` answers `at_once`, or `{midway, State1}` for a command that the
+contract lets readers see half done: other branches' commands may then be placed at `State1`,
+until `finish(State1, Result, Call)` answers the state after it. Both instants lie between the
+command's call and its return.
 
 ## Counterexample file
 
@@ -954,7 +962,7 @@ search(Module, State, Env, Branches, RealTime, Dead) ->
         true ->
             {true, Dead};
         false ->
-            Key = {[length(B) || B <- Branches], State},
+            Key = {[{length(B), is_begun(B)} || B <- Branches], State},
             case maps:is_key(Key, Dead) of
                 true -> {false, Dead};
                 false -> try_heads(Module, State, Env, Branches, RealTime, Dead, Key, 1)
@@ -972,9 +980,14 @@ try_heads(Module, State, Env, Branches, RealTime, Dead, Key, I) ->
                 true ->
                     try_heads(Module, State, Env, Branches, RealTime, Dead, Key, I + 1);
                 false ->
-                    case apply_op(Module, State, Env, Op) of
-                        {ok, State2, Env2} ->
-                            Branches2 = replace_nth(I, Rest, Branches),
+                    case step(Module, State, Env, Op) of
+                        {Progress, State2, Env2} ->
+                            Left =
+                                case Progress of
+                                    done -> Rest;
+                                    midway -> [Op#{begun => true} | Rest]
+                                end,
+                            Branches2 = replace_nth(I, Left, Branches),
                             case search(Module, State2, Env2, Branches2, RealTime, Dead) of
                                 {true, _} = Done ->
                                     Done;
@@ -1000,14 +1013,28 @@ returned_before(#{s0 := S0, n := N}, Branches) ->
         Branches
     ).
 
-apply_op(Module, State, Env, #{n := N, call := {set, _, {call, M, F, A}}, res := Res}) ->
+is_begun([#{begun := true} | _]) -> true;
+is_begun(_) -> false.
+
+%% One instant of an operation: the whole of it (`done`), or the first of the two that
+%% `Module:midway/3` gives it.
+step(Module, State, Env, #{n := N, call := {set, _, {call, M, F, A}}, res := Res} = Op) ->
     Call = {call, proper_symb:eval(Env, M), proper_symb:eval(Env, F), proper_symb:eval(Env, A)},
-    case Module:postcondition(State, Call, Res) of
+    case is_begun([Op]) orelse Module:postcondition(State, Call, Res) of
         true ->
-            Env2 = [{N, Res} | Env],
-            {ok, proper_symb:eval(Env2, Module:next_state(State, Res, Call)), Env2};
+            Env2 = lists:keystore(N, 1, Env, {N, Res}),
+            {Progress, State2} = progress(Module, State, Res, Call, is_begun([Op])),
+            {Progress, proper_symb:eval(Env2, State2), Env2};
         false ->
             error
+    end.
+
+progress(Module, State, Res, Call, true) ->
+    {done, Module:finish(State, Res, Call)};
+progress(Module, State, Res, Call, false) ->
+    case erlang:function_exported(Module, midway, 3) andalso Module:midway(State, Res, Call) of
+        {midway, _} = Midway -> Midway;
+        _ -> {done, Module:next_state(State, Res, Call)}
     end.
 
 replace_nth(I, New, List) ->

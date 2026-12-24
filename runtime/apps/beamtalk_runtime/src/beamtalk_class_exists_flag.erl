@@ -13,11 +13,13 @@ Compiled code asks whether a class exists on entry to `on: X do:`, for a typed `
 `isKindOf: X` (`beamtalk_class_registry:class_exists/1`). The flag answers in about 20 ns, the row
 in about 110.
 
-**A set flag implies a row.** `beamtalk_class_metadata` sets it when the class is published and clears it
+**A set flag implies a row, while the class table exists.** `beamtalk_class_metadata` sets it when the class is published and clears it
 before it drops the row, and only `beamtalk_class_registrar` writes and drops rows. The row stays the
 only truth: a flag that is not set says nothing, and the reader asks the row. So a registrar that is
 killed between a row and its flag leaves a class that exists and is a little slower to ask for, and
-the next registrar sets the flag (`sync/1`).
+the next registrar sets the flag (`sync/1`). The flags outlive the table: from the stop of the runtime
+until it starts again they answer for classes that are gone, and `beamtalk_class_metadata:new/0`
+clears them.
 
 **Cost of a write.** A flag is written once when a class is first defined, not when it is redefined,
 and cleared when the class is removed or renamed. The value is an atom, so neither makes the processes
