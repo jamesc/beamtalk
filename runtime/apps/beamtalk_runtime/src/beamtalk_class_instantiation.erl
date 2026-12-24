@@ -684,9 +684,12 @@ handle_new_compiled(Args, ClassName, Module) ->
                 [] ->
                     erlang:apply(Module, new, []);
                 [InitMap] when is_map(InitMap) ->
-                    case erlang:function_exported(Module, new, 1) of
+                    case
+                        erlang:function_exported(Module, '__new_unchecked', 1) orelse
+                            erlang:function_exported(Module, new, 1)
+                    of
                         true ->
-                            erlang:apply(Module, new, [InitMap]);
+                            new_with(ClassName, Module, InitMap);
                         false ->
                             erlang:apply(Module, new, [])
                     end;
@@ -709,6 +712,34 @@ handle_new_compiled(Args, ClassName, Module) ->
     catch
         error:Error ->
             {error, Error}
+    end.
+
+-doc """
+BT-7018 prototype (ADR 0170 §1): `Foo new: InitMap` for a class whose `new:` is no user's
+method. A module with `'__new_unchecked'/1` gets the one shared check-and-merge over its
+`new/0`; any other keeps its own `new/1` (`Dictionary` answers its argument, a primitive raises).
+A module with no `new/0` was compiled before ADR 0170 with an instance method `new`, which is its
+`new/1`: its instance is the generic one, as `new` answers for it.
+""".
+-spec new_with(class_name(), module(), map()) -> term().
+new_with(ClassName, Module, InitMap) ->
+    case erlang:function_exported(Module, '__new_unchecked', 1) of
+        true ->
+            Defaults = Module:new(),
+            Checked = check_init_args(ClassName, 'new:', Defaults, InitMap, []),
+            maps:merge(Defaults, Checked);
+        false ->
+            case erlang:function_exported(Module, new, 0) of
+                true -> Module:new(InitMap);
+                false -> generic_with(ClassName, InitMap)
+            end
+    end.
+
+-spec generic_with(class_name(), map()) -> map().
+generic_with(ClassName, InitMap) ->
+    case handle_new_generic([InitMap], ClassName) of
+        {ok, Instance} -> Instance;
+        {error, Error} -> error(Error)
     end.
 
 %%====================================================================

@@ -59,6 +59,7 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
     class_side_dispatch_found/6,
     find_class_side_method_from_class/2,
     find_class_super_method/2,
+    constructor_answer/2,
     try_class_chain_fallthrough/3,
     require_not_removed/3,
     class_method_call_timeout/1,
@@ -632,19 +633,59 @@ compute_direct_constructor_owner(ClassName, Selector) ->
 
 -spec direct_constructor_owner_of(class_name(), selector()) -> {ok, atom(), module()} | error.
 direct_constructor_owner_of(ClassName, Selector) ->
-    case beamtalk_class_metadata:lookup_direct_constructor(ClassName, Selector) of
-        {ok, Module} ->
-            case
-                (Selector =:= 'new:' andalso
-                    beamtalk_class_metadata:chain_has_user_new1(ClassName)) orelse
-                    (Selector =:= new andalso
-                        beamtalk_class_metadata:inherits_user_class_new(ClassName))
-            of
-                true -> error;
-                false -> {ok, receiver_tag(ClassName), Module}
+    maybe
+        {ok, Module} ?= beamtalk_class_metadata:lookup_module(ClassName),
+        {ok, false} ?= beamtalk_class_metadata:lookup_is_abstract(ClassName),
+        true ?= constructor_answer(ClassName, Selector) =/= user,
+        true ?= Selector =:= new orelse new1_is_the_merge(ClassName),
+        {ok, receiver_tag(ClassName), Module}
+    else
+        _ -> error
+    end.
+
+%% Whether the class's `new/1` is the generated constructor of `new:`, over a `new/0` that
+%% allocates. Not when the class has an instance method `new` (which compiles to `new/1`) or
+%% a `class new` of its own (whose answer need not be a map: `Reference`). Unknown is no.
+-spec new1_is_the_merge(class_name()) -> boolean().
+new1_is_the_merge(ClassName) ->
+    beamtalk_class_metadata:lookup_defines_user_class_new0(ClassName) =/= true andalso
+        case beamtalk_class_metadata:lookup_instance_methods(ClassName) of
+            {ok, Selectors} -> not lists:member(new, Selectors);
+            not_found -> false
+        end.
+
+-doc """
+BT-7018 prototype (ADR 0170 §1, §2): what a send of `new` or `new:` to the class runs, by the
+one class-side look-up. `allocator`: no user's method is found (the look-up ends at `Value`'s
+own, at `Actor`'s, whose generated functions raise the same, or at nothing). `proven_own`: the
+class's own `class new`, proven to run in the caller, which its `new/0` calls. `user`: any other.
+""".
+-spec constructor_answer(class_name(), selector()) -> allocator | proven_own | user.
+constructor_answer(ClassName, Selector) ->
+    beamtalk_class_derived_cache:fetch({constructor_answer, ClassName, Selector}, fun() ->
+        Answer = compute_constructor_answer(ClassName, Selector),
+        case beamtalk_class_metadata:is_published(ClassName) of
+            true -> {cache, Answer};
+            false -> {nocache, Answer}
+        end
+    end).
+
+-spec compute_constructor_answer(class_name(), selector()) -> allocator | proven_own | user.
+compute_constructor_answer(ClassName, Selector) ->
+    case find_class_side_method(Selector, ClassName, ClassName) of
+        not_found ->
+            allocator;
+        {method, 'Value', _} ->
+            allocator;
+        {method, 'Actor', _} ->
+            allocator;
+        {method, ClassName, _} when Selector =:= new ->
+            case beamtalk_class_metadata:lookup_direct_constructor(ClassName, new) of
+                {ok, _} -> proven_own;
+                error -> user
             end;
-        error ->
-            error
+        {method, _, _} ->
+            user
     end.
 
 -doc """

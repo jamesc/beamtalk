@@ -49,16 +49,10 @@ needs_owner(class_method, ClassName, Selector) ->
             not_found -> false;
             {method, _, _} -> not is_proven(ClassName, Selector)
         end;
-needs_owner(instantiate, ClassName, new) ->
-    is_shadowed(ClassName, new) orelse
-        beamtalk_class_metadata:inherits_user_class_new(ClassName) orelse
-        (beamtalk_class_metadata:lookup_defines_user_class_new0(ClassName) =/= false andalso
-            not beamtalk_class_metadata:is_module_less(ClassName));
-needs_owner(instantiate, ClassName, 'new:') ->
-    is_shadowed(ClassName, 'new:') orelse
-        beamtalk_class_metadata:chain_has_user_new1(ClassName) orelse
-        (beamtalk_class_metadata:lookup_defines_user_class_new1(ClassName) =/= false andalso
-            not beamtalk_class_metadata:is_module_less(ClassName)).
+needs_owner(instantiate, ClassName, Selector) ->
+    %% BT-7018 prototype: `new` and `new:` like any constructor.
+    beamtalk_class_dispatch:constructor_answer(ClassName, Selector) =:= user andalso
+        not is_proven(ClassName, Selector).
 
 %% The compiler's verdict. `new` is always on the published process-bound list; its verdict
 %% is the `new` entry of `direct_constructors`.
@@ -89,12 +83,31 @@ run(class_method, Selector, Args, ClassName) ->
         Reply -> Reply
     end;
 run(instantiate, Selector, Args, ClassName) ->
+    %% BT-7018 prototype: an abstract class refuses the send, as before; then the one look-up.
     case beamtalk_class_metadata:lookup_is_abstract(ClassName) of
         {ok, true} ->
             {error, beamtalk_class_instantiation:abstract_class_error(ClassName, Selector)};
         _ ->
-            instantiate(Selector, Args, ClassName)
+            case beamtalk_class_dispatch:constructor_answer(ClassName, Selector) of
+                user ->
+                    case beamtalk_class_dispatch:run_class_method(Selector, Args, ClassName) of
+                        no_method -> allocate(Args, ClassName);
+                        Reply -> Reply
+                    end;
+                _ ->
+                    allocate(Args, ClassName)
+            end
     end.
+
+-spec allocate(list(), class_name()) -> {ok, term()} | {error, term()} | gone.
+allocate(Args, ClassName) ->
+    Module =
+        case beamtalk_class_metadata:lookup_module(ClassName) of
+            {ok, Published} -> Published;
+            not_found -> undefined
+        end,
+    beamtalk_class_metadata:is_code_loaded(ClassName, Module) orelse code:ensure_loaded(Module),
+    unless_gone(ClassName, fun() -> generated(Args, ClassName, Module) end).
 
 %% `Answer()`, for an answer that follows from facts the class does not have, unless they are
 %% missing because no class has the name.
@@ -105,46 +118,6 @@ unless_gone(ClassName, Answer) ->
         false -> gone
     end.
 
--spec instantiate(atom(), list(), class_name()) -> {ok, term()} | {error, term()} | gone.
-instantiate(Selector, Args, ClassName) ->
-    Module =
-        case beamtalk_class_metadata:lookup_module(ClassName) of
-            {ok, Published} -> Published;
-            not_found -> undefined
-        end,
-    %% The class can have moved to a module that is still loading since the send was made, and
-    %% `has_class_side/3` asks what that module exports. This waits for the load.
-    beamtalk_class_metadata:is_code_loaded(ClassName, Module) orelse code:ensure_loaded(Module),
-    case has_class_side(Selector, ClassName, Module) of
-        true ->
-            case beamtalk_class_dispatch:run_class_method(Selector, Args, ClassName) of
-                no_method ->
-                    unless_gone(ClassName, fun() ->
-                        case Selector of
-                            %% The fact was stale: the generated constructor.
-                            new ->
-                                generated(Args, ClassName, Module);
-                            'new:' ->
-                                {error, beamtalk_error:new(does_not_understand, ClassName, 'new:')}
-                        end
-                    end);
-                Reply ->
-                    Reply
-            end;
-        false ->
-            unless_gone(ClassName, fun() -> generated(Args, ClassName, Module) end)
-    end.
-
-%% Whether a class method answers the send, and not the generated constructor: an ADR 0084
-%% runtime fun of the class (BT-4409); for `new`, the `new` a class with none of its own
-%% inherits (BT-4479; its own is what the generated `new/0` calls); for `new:`, one
-%% anywhere in the chain (`List new: #(1, 2, 3)`).
--spec has_class_side(atom(), class_name(), module() | undefined) -> boolean().
-has_class_side(new, ClassName, _Module) ->
-    is_shadowed(ClassName, new) orelse beamtalk_class_metadata:inherits_user_class_new(ClassName);
-has_class_side('new:', ClassName, Module) ->
-    is_shadowed(ClassName, 'new:') orelse has_class_new_in_chain(ClassName, Module).
-
 %% The `new/0` or `new/1` the compiler generated, or the generic instance of a class with no
 %% module. `handle_new/3` answers an `error`; the rest is caught here.
 -spec generated(list(), class_name(), module() | undefined) -> {ok, term()} | {error, term()}.
@@ -153,55 +126,4 @@ generated(Args, ClassName, Module) ->
         beamtalk_class_instantiation:handle_new(Args, ClassName, Module)
     catch
         _Class:Reason -> {error, Reason}
-    end.
-
--doc """
-Whether an ADR 0084 runtime class-method fun of `ClassName` answers the constructor
-`Selector` (BT-4409). The raw shadow flag (`beamtalk_class_shadow_flags:is_shadowed/1`, one
-`persistent_term` read) pre-screens the common unshadowed class. Only the class's own funs
-count: an ancestor's `new:` fun is found by `beamtalk_class_metadata:chain_has_user_new1/1`.
-""".
--spec is_shadowed(class_name(), atom()) -> boolean().
-is_shadowed(ClassName, Selector) ->
-    beamtalk_class_shadow_flags:is_shadowed(ClassName) andalso
-        beamtalk_class_metadata:lookup_class_method_fun(ClassName, Selector) =/= error.
-
--doc """
-Check whether `class_new:/2` is exported anywhere in the superclass chain.
-
-Walks the ETS hierarchy table from `ClassName` upward.  Returns `true` as soon as
-a module exporting `class_new:'/2` is found, `false` if none is found in the chain.
-This correctly supports inherited `class new:` constructors: a subclass that does
-not override `class new:` will still route through the parent's implementation.
-
-We use `function_exported/3` rather than checking the `classMethods` metadata map
-because the metadata includes auto-generated `new:` entries for all classes,
-making it impossible to distinguish user-defined from auto-generated with a map
-key check alone.
-""".
--spec has_class_new_in_chain(class_name(), atom()) -> boolean().
-has_class_new_in_chain(ClassName, Module) ->
-    %% Each ancestor's module comes from its published row. An ancestor with no row (gone)
-    %% ends the chain.
-    StepFun = fun
-        (Name, 0) ->
-            step_class_new(Module, Name);
-        (Name, _Depth) ->
-            case beamtalk_class_metadata:lookup_module(Name) of
-                {ok, AncestorModule} -> step_class_new(AncestorModule, Name);
-                not_found -> not_found
-            end
-    end,
-    beamtalk_hierarchy:walk_ancestors(ClassName, StepFun, ?MAX_HIERARCHY_DEPTH) =:= {found, true}.
-
--spec step_class_new(atom(), class_name()) -> beamtalk_hierarchy:step_result(true).
-step_class_new(Module, Name) ->
-    case erlang:function_exported(Module, 'class_new:', 2) of
-        true ->
-            {found, true};
-        false ->
-            case beamtalk_class_metadata:lookup_superclass(Name) of
-                {ok, Super} -> {next, Super};
-                not_found -> {next, none}
-            end
     end.

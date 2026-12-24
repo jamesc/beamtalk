@@ -183,6 +183,22 @@ impl CoreErlangGenerator {
             return Ok(self.guarded_direct_new_doc(class_name, module_name));
         }
 
+        // BT-7018 prototype (ADR 0170 §2): a literal `Foo new: aMap`.
+        if raw_selector == "new:"
+            && arguments.len() == 1
+            && let Some(module_name) = self.direct_new1_module(class_name)
+        {
+            let is_map_literal = matches!(
+                arguments,
+                ClassSendArgs::Exprs([Expression::MapLiteral { .. }])
+            );
+            let (args_preamble, mut arg_refs) = self.thread_class_send_args_bound(arguments)?;
+            let arg = arg_refs.remove(0);
+            let call_doc =
+                self.guarded_direct_new_with_doc(class_name, module_name, arg, is_map_literal);
+            return Ok(self.close_prelude(&args_preamble, call_doc, "DirectNewWith"));
+        }
+
         if let Some((module_name, primitive)) =
             self.caller_safe_signal_target(class_name, &raw_selector)
         {
@@ -474,6 +490,53 @@ impl CoreErlangGenerator {
         )
     }
 
+    /// BT-7018 prototype (ADR 0170 §2): a literal `Foo new: arg`, keyed
+    /// `{Module, 'new:', Tag}` as [`Self::guarded_direct_new_doc`] keys `new`. The hit
+    /// calls the class's own `new/1`; an argument not known to be a map is
+    /// tested first and otherwise takes the dynamic path.
+    fn guarded_direct_new_with_doc(
+        &mut self,
+        class_name: &str,
+        module_name: String,
+        arg: Document<'static>,
+        is_map_literal: bool,
+    ) -> Document<'static> {
+        let class_self_var = self.fresh_temp_var("StaticSelf");
+        let key_doc = docvec![
+            "{",
+            leaf::atom(module_name.clone()),
+            ", ",
+            leaf::atom("new:".to_string()),
+            ", ",
+            leaf::atom(crate::core_erlang::util::metaclass_tag(class_name)),
+            "}"
+        ];
+        let direct_call =
+            self.annotate_current_send_call(form::call(module_name, "new", [arg.clone()]));
+        let hit_doc = if is_map_literal {
+            direct_call
+        } else {
+            let fallback = self.class_send_call_doc(class_name, "new:", arg.clone());
+            form::case_of(
+                form::call("erlang", "is_map", [arg.clone()]),
+                [
+                    form::clause([leaf::atom("true")], None, direct_call, form::Layout::Flat),
+                    form::clause([leaf::atom("false")], None, fallback, form::Layout::Flat),
+                ],
+                form::Layout::Flat,
+            )
+        };
+        self.keyed_static_send_doc(
+            class_name,
+            "new:",
+            &key_doc,
+            &class_self_var,
+            arg,
+            1,
+            hit_doc,
+        )
+    }
+
     /// BT-4270: a class-literal send that resolves to one of `Exception`'s
     /// caller-safe signal primitives ([`Self::caller_safe_signal_target`])
     /// raises in the caller, as BT-4115 made it, but only behind a static
@@ -711,5 +774,11 @@ impl CoreErlangGenerator {
     fn direct_new0_module(&self, class_name: &str) -> Option<String> {
         self.class_reference_direct_call_info(class_name)
             .and_then(|info| info.direct_new0.then(|| info.module_name.to_string()))
+    }
+
+    /// The same for a literal `new:` (BT-7018 prototype).
+    fn direct_new1_module(&self, class_name: &str) -> Option<String> {
+        self.class_reference_direct_call_info(class_name)
+            .and_then(|info| info.direct_new1.then(|| info.module_name.to_string()))
     }
 }

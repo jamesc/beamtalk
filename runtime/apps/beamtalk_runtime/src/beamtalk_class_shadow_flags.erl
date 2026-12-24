@@ -677,6 +677,15 @@ static_call_ref({Module, new, _Tag}, ClassName, new, 0) ->
         {ok, Module} -> beamtalk_class_object:new(ClassName);
         _ -> false
     end;
+static_call_ref({Module, 'new:', _Tag}, ClassName, 'new:', 1) ->
+    %% BT-7018 prototype: the key of a literal `Foo new: aMap`, asked as for `new`.
+    case
+        beamtalk_class_registry:class_exists(ClassName) andalso
+            beamtalk_class_dispatch:lookup_direct_constructor(ClassName, 'new:', [#{}])
+    of
+        {ok, Module} -> beamtalk_class_object:new(ClassName);
+        _ -> false
+    end;
 static_call_ref(Key, ClassName, Selector, Arity) ->
     {Module, FunName, Tag} = key_target(Key),
     case
