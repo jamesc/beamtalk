@@ -74,6 +74,10 @@ fn a_type_that_needs_parentheses_is_reported_at_the_type() {
             "List(Integer) | Symbol \\ #foo",
             "union",
         ),
+        ("String | nil", "String | nil", "union"),
+        ("Integer | String | nil", "Integer | String | nil", "union"),
+        ("Tuple | false", "Tuple | false", "union"),
+        ("nil | true", "nil | true", "union"),
         ("Symbol \\ #foo", "Symbol \\ #foo", "difference"),
         (
             "Printable & Comparable",
@@ -221,6 +225,22 @@ fn the_body_goes_on_after_a_broken_line() {
     ));
     assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
     assert_eq!(module.classes[0].methods[0].body.len(), 3);
+}
+
+#[test]
+fn a_line_at_column_0_is_not_part_of_a_broken_standalone_method() {
+    for broken in ["1 2", ")", "x := [1 ))", "[1] ] foo"] {
+        let source = format!("U >> a => {broken}\nTranscript show: 1\n");
+        let (module, diagnostics) = parse(lex_with_eof(&source));
+        assert!(!diagnostics.is_empty(), "{broken}");
+        assert_eq!(module.method_definitions.len(), 1, "{broken}");
+        assert_eq!(
+            module.method_definitions[0].method.body.len(),
+            1,
+            "{broken}"
+        );
+        assert_eq!(module.expressions.len(), 1, "{broken}");
+    }
 }
 
 #[test]

@@ -3,7 +3,7 @@
 
 //! Type-annotation parsing and the `skip_*` type lookahead (split from `declarations.rs`).
 
-use crate::ast::{Identifier, ShapeField, TypeAnnotation};
+use crate::ast::{ConstantValue, Identifier, ShapeField, TypeAnnotation};
 use crate::source_analysis::{Span, Token, TokenKind};
 
 use super::declarations::is_comma;
@@ -560,10 +560,12 @@ impl Parser {
             if operators > 0 && matches!(self.peek_at(end), Some(TokenKind::Pipe)) {
                 type_end = Some(end);
             }
-            // The name of a type starts with a capital, a variable does not:
-            // the last `|` before one is the separator.
+            // The name of a type starts with a capital or is `nil`, `true` or
+            // `false`; a variable's is neither: the last `|` before one is the
+            // separator.
             if matches!(self.peek_at(end + 1), Some(TokenKind::Identifier(name))
-                if name.starts_with(char::is_lowercase))
+                if name.starts_with(char::is_lowercase)
+                    && ConstantValue::from_pseudo_variable(name).is_none())
             {
                 return type_end;
             }

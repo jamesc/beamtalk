@@ -495,6 +495,12 @@ impl Parser {
             && self.is_at_member_boundary()
     }
 
+    /// Whether the current token starts a line without indentation, which is
+    /// outside any method body.
+    fn is_at_column_0(&self) -> bool {
+        self.current_token().leading_indent() == Some(0)
+    }
+
     /// Skips what is left on the line after a statement of a method body that
     /// nothing can follow, with the groups it opens (BT-7098). Reports its first
     /// token, unless the statement was `reported`. A line of the body after it
@@ -660,6 +666,9 @@ impl Parser {
                 if self.current_kind().is_closing_bracket() || self.check(&TokenKind::Semicolon) {
                     self.skip_rest_of_statement(true);
                 }
+                if self.is_at_column_0() {
+                    break;
+                }
                 // Otherwise, synchronize stopped at a newline or period, so continue parsing
                 continue;
             }
@@ -700,7 +709,7 @@ impl Parser {
                 // If the next token is at column 0 (no indentation), it's a
                 // top-level expression, not part of this method body. This allows
                 // trailing expressions after inline class definitions.
-                if self.current_token().leading_indent() == Some(0) {
+                if self.is_at_column_0() {
                     break;
                 }
                 // Newline acts as implicit statement separator
@@ -716,6 +725,9 @@ impl Parser {
                 let reported = self.has_error_since(errors_mark);
                 self.skip_rest_of_statement(reported);
                 self.match_token(&TokenKind::Period);
+                if self.is_at_column_0() {
+                    break;
+                }
             }
         }
 
