@@ -1722,10 +1722,10 @@ fn sealed_value_typed_class_is_inlined_behind_the_tag_guard() {
         &["maps':'get'('$beamtalk_class', _TClassRecv"],
     );
     assert_has(
-        "a tag match should look the class pid up by its compile-time registered name",
+        "a tag match should ask whether the class exists",
         &code,
         &[
-            "<'SealedWidget'> when 'true' -> case call 'erlang':'whereis'('beamtalk_class_SealedWidget') of",
+            "<'SealedWidget'> when 'true' -> case call 'beamtalk_class_registry':'class_exists'('SealedWidget') of",
         ],
     );
     assert_has(
@@ -1734,7 +1734,7 @@ fn sealed_value_typed_class_is_inlined_behind_the_tag_guard() {
         &["{'$beamtalk_class', 'SealedWidget'}"],
     );
     // Miss arms: the inner tag mismatch, the non-map arm and a removed class
-    // (`whereis` answers 'undefined') each fall back to the dynamic call.
+    // (`class_exists/1` answers 'false') each fall back to the dynamic call.
     assert_eq!(
         code.matches("call 'beamtalk_primitive':'class_of_object'(_TClassRecv")
             .count(),

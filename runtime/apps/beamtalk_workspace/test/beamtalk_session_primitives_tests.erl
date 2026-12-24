@@ -513,15 +513,14 @@ remove_key_workspace_unknown_binary_key_returns_nil_test() ->
 class_current_sees_caller_session_context() ->
     Pid = start_session(<<"prim-class-current">>),
     ok = beamtalk_test_wait:class('Session', 1000),
-    ClassPid = beamtalk_class_registry:whereis_class('Session'),
     %% A caller with seeded context gets a Session value back.
     Session = dispatch_class_method_with_context(
-        ClassPid, current, [], Pid, <<"prim-class-current">>
+        'Session', current, [], Pid, <<"prim-class-current">>
     ),
     ?assertMatch(#{'$beamtalk_class' := 'Session'}, Session),
     ?assertEqual(<<"prim-class-current">>, maps:get(id, Session)),
     %% A caller without one gets nil, not the prior id.
-    NilSession = dispatch_class_method_no_context(ClassPid, current, []),
+    NilSession = dispatch_class_method_no_context('Session', current, []),
     ?assertEqual(nil, NilSession),
     beamtalk_repl_shell:stop(Pid).
 
@@ -542,9 +541,8 @@ class_current_malformed_context_degrades() ->
     ?assertEqual(nil, current_with_context(not_a_pair)).
 
 current_with_context(Context) ->
-    ClassPid = beamtalk_class_registry:whereis_class('Session'),
     beamtalk_class_session:with_caller(self(), Context, fun() ->
-        beamtalk_object_class:class_send(ClassPid, current, [])
+        beamtalk_object_class:class_send('Session', current, [])
     end).
 
 %%====================================================================

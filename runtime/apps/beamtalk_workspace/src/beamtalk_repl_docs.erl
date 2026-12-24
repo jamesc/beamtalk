@@ -55,10 +55,10 @@ Returns `{ok, FormattedBinary}` or `{error, Reason}`.
 format_class_docs('Metaclass') ->
     {ok, format_metaclass_docs()};
 format_class_docs(ClassName) ->
-    case beamtalk_runtime_api:ensure_class(ClassName) of
-        undefined ->
+    case beamtalk_runtime_api:class_exists(ClassName) of
+        false ->
             {error, {class_not_found, ClassName}};
-        _Registered ->
+        true ->
             try
                 Superclass = beamtalk_runtime_api:superclass(ClassName),
                 IsSealed = beamtalk_runtime_api:is_sealed(ClassName),
@@ -142,10 +142,10 @@ Returns `{ok, FormattedBinary}` or `{error, Reason}`.
 format_method_doc('Metaclass', SelectorBin) ->
     format_metaclass_method_doc(SelectorBin);
 format_method_doc(ClassName, SelectorBin) ->
-    case beamtalk_runtime_api:ensure_class(ClassName) of
-        undefined ->
+    case beamtalk_runtime_api:class_exists(ClassName) of
+        false ->
             {error, {class_not_found, ClassName}};
-        _Registered ->
+        true ->
             case safe_to_existing_atom(SelectorBin) of
                 {error, badarg} ->
                     {error, {method_not_found, ClassName, SelectorBin}};
@@ -175,10 +175,10 @@ Returns `{ok, FormattedBinary}` or `{error, Reason}`.
 format_method_doc_class_side('Metaclass', SelectorBin) ->
     format_metaclass_method_doc(SelectorBin);
 format_method_doc_class_side(ClassName, SelectorBin) ->
-    case beamtalk_runtime_api:ensure_class(ClassName) of
-        undefined ->
+    case beamtalk_runtime_api:class_exists(ClassName) of
+        false ->
             {error, {class_not_found, ClassName}};
-        _Registered ->
+        true ->
             case safe_to_existing_atom(SelectorBin) of
                 {error, badarg} ->
                     {error, {method_not_found, ClassName, SelectorBin}};
@@ -234,8 +234,8 @@ instance_method_obj(Class, Selector) when is_atom(Class) ->
         {ok, MethodObj} -> MethodObj;
         class_not_found -> beamtalk_error:raise(beamtalk_error:new(class_not_found, Class))
     end;
-instance_method_obj(ClassPid, Selector) ->
-    beamtalk_method_resolver:resolve(ClassPid, Selector).
+instance_method_obj(Class, Selector) ->
+    beamtalk_method_resolver:resolve(Class, Selector).
 
 -doc """
 Try class-side lookup strategies for a class object (Integer foo, not 42 foo):
@@ -249,10 +249,10 @@ resolve_class_side_method_obj(Class, Selector) ->
         ClassMethodObj when is_map(ClassMethodObj) ->
             {ok, ClassMethodObj, find_defining_class_method(Class, Selector)};
         nil ->
-            case beamtalk_runtime_api:whereis_class('Class') of
-                undefined ->
+            case beamtalk_runtime_api:class_exists('Class') of
+                false ->
                     not_found;
-                _ ->
+                true ->
                     case beamtalk_method_resolver:resolve('Class', Selector) of
                         ClassProtoObj when is_map(ClassProtoObj) ->
                             {ok, ClassProtoObj, find_class_protocol_defining_class(Selector)};
@@ -367,9 +367,9 @@ help:` uses, the browser pane and `:help` never disagree on a method's docs.
 
 `Doc` is `null` when the resolved method carries no `__doc__`; `Signature` falls
 back to the selector name (never `null` on a hit). Both are `null` when the
-method cannot be resolved at all (missing / timed-out class process).
+method cannot be resolved at all (it is missing, or its class is).
 """.
--spec method_doc_signature_resolved(beamtalk_object_class_read:class_ref(), boolean(), atom()) ->
+-spec method_doc_signature_resolved(atom(), boolean(), atom()) ->
     {binary() | null, binary() | null}.
 method_doc_signature_resolved(Class, ClassSide, Selector) ->
     Resolve =
@@ -384,10 +384,7 @@ method_doc_signature_resolved(Class, ClassSide, Selector) ->
         not_found ->
             {null, null}
     catch
-        error:#{error := #beamtalk_error{kind = class_not_found}} -> {null, null};
-        %% `beamtalk_repl_ops_browse` still gives the pid (BT-6714).
-        exit:{timeout, _} -> {null, null};
-        exit:{noproc, _} -> {null, null}
+        error:#{error := #beamtalk_error{kind = class_not_found}} -> {null, null}
     end.
 
 -spec doc_to_null(binary() | none) -> binary() | null.
@@ -461,9 +458,9 @@ exact defining class.
 """.
 -spec find_class_protocol_defining_class(atom()) -> atom().
 find_class_protocol_defining_class(Selector) ->
-    case beamtalk_runtime_api:whereis_class('Class') of
-        undefined -> 'Class';
-        _Registered -> find_defining_class('Class', Selector)
+    case beamtalk_runtime_api:class_exists('Class') of
+        false -> 'Class';
+        true -> find_defining_class('Class', Selector)
     end.
 
 -doc "Group inherited methods by defining class.".

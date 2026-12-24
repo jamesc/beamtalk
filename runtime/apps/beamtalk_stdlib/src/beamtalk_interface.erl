@@ -63,7 +63,7 @@ Called via `(Erlang beamtalk_interface) allClasses`.
 allClasses() ->
     [
         beamtalk_class_object:new(Name)
-     || {Name, _Mod, _Pid} <- beamtalk_class_registry:live_class_entries()
+     || {Name, _Mod} <- beamtalk_class_registry:live_class_entries()
     ].
 
 -doc """

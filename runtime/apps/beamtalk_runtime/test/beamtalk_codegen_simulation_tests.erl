@@ -1426,15 +1426,15 @@ setup_super_test_classes() ->
 
     %% Load modules and register classes explicitly
     {module, 'bt@counter'} = code:ensure_loaded('bt@counter'),
-    case beamtalk_class_registry:whereis_class('Counter') of
-        undefined -> 'bt@counter':register_class();
-        _ -> ok
+    case beamtalk_class_registry:class_exists('Counter') of
+        false -> 'bt@counter':register_class();
+        true -> ok
     end,
 
     {module, 'bt@logging_counter'} = code:ensure_loaded('bt@logging_counter'),
-    case beamtalk_class_registry:whereis_class('LoggingCounter') of
-        undefined -> 'bt@logging_counter':register_class();
-        _ -> ok
+    case beamtalk_class_registry:class_exists('LoggingCounter') of
+        false -> 'bt@logging_counter':register_class();
+        true -> ok
     end,
     ok.
 

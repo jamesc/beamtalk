@@ -89,7 +89,7 @@ assert_refused(Selector, Owner, State) ->
         beamtalk_class_builder:register(State),
     ?assertMatch(#{class := ?SUB, selector := Selector, sealed_in := Owner}, Details),
     ?assertNotEqual(nomatch, binary:match(Hint, atom_to_binary(Owner))),
-    ?assertEqual(undefined, beamtalk_class_registry:whereis_class(?SUB)).
+    ?assertNot(beamtalk_class_registry:class_exists(?SUB)).
 
 builder_refuses_an_instance_override() ->
     with_chain(fun() ->
@@ -124,7 +124,7 @@ assert_hash_refused(State) ->
         beamtalk_class_builder:register(State),
     ?assertEqual(#{class => ?SUB, selector => hash}, Details),
     ?assertNotEqual(nomatch, binary:match(Hint, <<"cacheKey">>)),
-    ?assertEqual(undefined, beamtalk_class_registry:whereis_class(?SUB)).
+    ?assertNot(beamtalk_class_registry:class_exists(?SUB)).
 
 %% BT-6845: the list is the fixture that `actor_reference_selectors_drift.rs`
 %% checks against what the compiler inlines.

@@ -603,7 +603,7 @@ send_to_subclass_after_kill_of_ancestor_test_() ->
             ])
         ),
         beamtalk_test_wait:sync(beamtalk_class_monitor),
-        ?assertEqual(undefined, beamtalk_class_registry:whereis_class('BT0162RegC')),
+        ?assertNot(beamtalk_class_registry:class_exists('BT0162RegC')),
         ?assertEqual(does_not_understand, send('BT0162RegB', alpha, static)),
         ?assertEqual(does_not_understand, send('BT0162RegB', alpha, dynamic)),
         %% A backed ancestor's static-call map after its restart serves the new
@@ -615,7 +615,7 @@ send_to_subclass_after_kill_of_ancestor_test_() ->
         ?assertEqual({ran, patched, 'BT0162RegA', alpha}, send('BT0162RegB', alpha, static)),
         ok = kill('BT0162RegA'),
         beamtalk_test_wait:until(fun() ->
-            is_pid(beamtalk_class_registry:whereis_class('BT0162RegA'))
+            beamtalk_class_registry:class_exists('BT0162RegA')
         end),
         beamtalk_test_wait:sync(beamtalk_class_monitor),
         ?assertEqual({ran, compiled, 'BT0162RegA', alpha}, send('BT0162RegB', alpha, static)),
@@ -1930,7 +1930,7 @@ nothing_left() ->
             owners => [N || N <- ?NAMES, beamtalk_constructor_owner:owners(N) =/= []],
             tables => [T || T <- ets:all(), ets:info(T, name) =:= ?MADE],
             renames => beamtalk_class_registry:unfinished_renames(),
-            processes => [N || N <- ?NAMES, beamtalk_class_registry:whereis_class(N) =/= undefined]
+            processes => [N || N <- ?NAMES, beamtalk_class_registry:class_exists(N)]
         }
     end,
     None = #{owners => [], tables => [], renames => [], processes => []},
@@ -3088,7 +3088,7 @@ define_killed(Name, Sels) ->
 
 define_killed_armed(Name, Sels) ->
     quiesce(Name),
-    IsThere = beamtalk_class_registry:whereis_class(Name) =/= undefined,
+    IsThere = beamtalk_class_registry:class_exists(Name),
     IsThere orelse arm_kill(Name),
     Info = info(Name, Sels),
     try write(doc_of(Info), fun() -> beamtalk_class_registrar:register(Name, Info) end) of
@@ -3115,7 +3115,7 @@ quiesce(Name) ->
     ok = await_registrar(),
     beamtalk_test_wait:sync(beamtalk_class_monitor),
     await_class(Name, quiesce, fun() ->
-        is_pid(beamtalk_class_registry:whereis_class(Name)) orelse
+        beamtalk_class_registry:class_exists(Name) orelse
             beamtalk_class_metadata:lookup_owner(Name) =:= not_found orelse
             begin
                 %% BY DESIGN (BT-6711): a class process that dies before a registrar that was killed

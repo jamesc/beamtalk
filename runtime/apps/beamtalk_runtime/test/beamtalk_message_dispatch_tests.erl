@@ -57,7 +57,7 @@ actor_dead_raises_error() ->
     ?assertBtError(actor_dead, beamtalk_message_dispatch:send(Obj, 'getValue', [])).
 
 class_object_returns_value() ->
-    ?assert(is_pid(beamtalk_class_registry:whereis_class('Object'))),
+    ?assert(beamtalk_class_registry:class_exists('Object')),
     ClassObj = beamtalk_class_object:new('Object'),
     Result = beamtalk_message_dispatch:send(ClassObj, name, []),
     ?assertEqual('Object', Result).
@@ -223,7 +223,7 @@ cast_metaclass_returns_ok() ->
 
 cast_class_object_returns_ok() ->
     %% Cast to a class object is silently ignored
-    ?assert(is_pid(beamtalk_class_registry:whereis_class('Object'))),
+    ?assert(beamtalk_class_registry:class_exists('Object')),
     ClassObj = beamtalk_class_object:new('Object'),
     ?assertEqual(ok, beamtalk_message_dispatch:cast(ClassObj, name, [])).
 
@@ -312,10 +312,9 @@ metaclass_dispatch_via_primitive() ->
     %% ADR 0036: Metaclass objects dispatch synchronously via beamtalk_primitive:send.
     %% Metaclass is a special class tag that bypasses actor gen_server dispatch.
     %% Use the real Object class pid, tagged as Metaclass so dispatch routes correctly.
-    ClassPid = beamtalk_class_registry:whereis_class('Object'),
-    ?assert(is_pid(ClassPid)),
+    ?assert(beamtalk_class_registry:class_exists('Object')),
     MetaObj = beamtalk_class_object:new_meta(
-        beamtalk_object_class_read:class_name_safe(ClassPid)
+        beamtalk_object_class_read:class_name_safe('Object')
     ),
     %% Sending 'name' to a Metaclass-tagged object goes through primitive dispatch
     %% which calls metaclass_object_send and returns the metaclass name.
@@ -326,10 +325,9 @@ metaclass_dispatch_via_primitive() ->
 
 send4_metaclass_ignores_timeout() ->
     %% send/4 with Metaclass receiver falls through to beamtalk_primitive:send
-    ClassPid = beamtalk_class_registry:whereis_class('Object'),
-    ?assert(is_pid(ClassPid)),
+    ?assert(beamtalk_class_registry:class_exists('Object')),
     MetaObj = beamtalk_class_object:new_meta(
-        beamtalk_object_class_read:class_name_safe(ClassPid)
+        beamtalk_object_class_read:class_name_safe('Object')
     ),
     Result = beamtalk_message_dispatch:send(MetaObj, name, [], 5000),
     ?assertEqual('Object class', Result).
@@ -348,7 +346,7 @@ send4_class_object_delegates() ->
     %% send/4 on a class object delegates to beamtalk_object_class:class_send/4
     %% (`name` answers from the Class chain in the caller, so the timeout,
     %% which bounds only what a send waits for, never applies; BT-4556).
-    ?assert(is_pid(beamtalk_class_registry:whereis_class('Object'))),
+    ?assert(beamtalk_class_registry:class_exists('Object')),
     ClassObj = beamtalk_class_object:new('Object'),
     Result = beamtalk_message_dispatch:send(ClassObj, name, [], 5000),
     ?assertEqual('Object', Result).

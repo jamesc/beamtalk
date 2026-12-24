@@ -747,7 +747,7 @@ loader_teardown(Proj) ->
     ok.
 
 live_class_names() ->
-    [Name || {Name, _Module, _Pid} <- beamtalk_class_registry:live_class_entries()].
+    [Name || {Name, _Module} <- beamtalk_class_registry:live_class_entries()].
 
 %% The tests load many uniquely named classes (and protocols); left running they
 %% stay registered with their xref rows and show up in later modules' global
@@ -785,9 +785,8 @@ write_bt_under(Proj, SubDir, Name, Source) ->
 
 %% The BEAM module a class is currently registered to (what a patch must keep).
 current_module_of(ClassName) ->
-    Pid = beamtalk_class_registry:whereis_class(ClassName),
-    ?assert(is_pid(Pid)),
-    beamtalk_object_class:module_name(Pid).
+    ?assert(beamtalk_class_registry:class_exists(ClassName)),
+    beamtalk_object_class:module_name(ClassName).
 
 %% The tracked source of protocol `Name`.
 protocol_source(Name) ->
@@ -797,10 +796,9 @@ protocol_source(Name) ->
 %% The live `__source__' of a method, as the IDE reads it back after a save
 %% (same channel `browse_method_source' uses: a `{method, Selector}' class call).
 stored_method_source(ClassName, Selector) ->
-    Pid = beamtalk_class_registry:whereis_class(ClassName),
-    ?assert(is_pid(Pid)),
+    ?assert(beamtalk_class_registry:class_exists(ClassName)),
     #{'__source__' := Src} = beamtalk_object_class_read:compiled_method_safe(
-        Pid, instance, Selector
+        ClassName, instance, Selector
     ),
     Src.
 
@@ -1176,13 +1174,12 @@ t_install_method_concurrent_writers(_Proj) ->
         binary:match(Source, <<Sel/binary, " =>">>) =:= nomatch
     ],
     ?assertEqual([], Missing),
-    Pid = beamtalk_class_registry:whereis_class('InstallRace'),
     NotLive = [
         Sel
      || {Sel, _} <- Results,
         not is_map(
             beamtalk_object_class_read:compiled_method_safe(
-                Pid, instance, binary_to_atom(Sel, utf8)
+                'InstallRace', instance, binary_to_atom(Sel, utf8)
             )
         )
     ],
@@ -1330,8 +1327,7 @@ t_load_over_running_old_code_names_the_ended() ->
         end)
     end,
     ?assertMatch({{ok, _}, []}, Reload("1")),
-    ClassPid = beamtalk_class_registry:whereis_class('OldCodeWaiter'),
-    Actor = beamtalk_object_class:class_send(ClassPid, spawn, []),
+    Actor = beamtalk_object_class:class_send('OldCodeWaiter', spawn, []),
     ActorPid = Actor#beamtalk_object.pid,
     {ok, compiled, Binary, Classes, Module} =
         beamtalk_repl_loader_reload:compile_reload_source_by_path(
@@ -1379,7 +1375,7 @@ t_load_over_running_old_code_names_the_ended() ->
     receive
         {'DOWN', Stuck, process, _, _} -> ok
     end,
-    Replacement = beamtalk_object_class:class_send(ClassPid, spawn, []),
+    Replacement = beamtalk_object_class:class_send('OldCodeWaiter', spawn, []),
     ?assertEqual(3, beamtalk_message_dispatch:send(Replacement, answer, [])),
     beamtalk_test_proc:stop(Replacement#beamtalk_object.pid).
 
@@ -1436,7 +1432,7 @@ t_remove_from_system_vs_save_method() ->
         ),
         ?assertMatch({ok, _, _, _, _}, Saved),
         ?assertEqual(nil, Removed),
-        ?assertEqual(undefined, beamtalk_class_registry:whereis_class('RemoveRace')),
+        ?assertNot(beamtalk_class_registry:class_exists('RemoveRace')),
         ?assertEqual(undefined, beamtalk_workspace_meta:get_class_source(<<"RemoveRace">>))
     after
         beamtalk_workspace_callback:uninstall()
@@ -1498,7 +1494,7 @@ t_remove_from_system_busy_is_structured() ->
                 beamtalk_behaviour_intrinsics:classRemoveFromSystemByName('BusyRemove')
             )
         end),
-        ?assert(is_pid(beamtalk_class_registry:whereis_class('BusyRemove')))
+        ?assert(beamtalk_class_registry:class_exists('BusyRemove'))
     after
         beamtalk_workspace_callback:uninstall()
     end.
@@ -1681,7 +1677,7 @@ t_interrupt_reaches_a_load_in_the_writer() ->
         ?assertEqual(cancelled, beamtalk_workspace_install_job:interrupt(Loader)),
         Job ! go,
         ?assertMatch({raised, error, install_interrupted, _}, race_result(Loader)),
-        ?assertEqual(undefined, beamtalk_class_registry:whereis_class(list_to_atom(Name))),
+        ?assertNot(beamtalk_class_registry:class_exists(list_to_atom(Name))),
         ?assertEqual(undefined, beamtalk_workspace_meta:get_class_source(list_to_binary(Name)))
     after
         meck:unload(beamtalk_repl_compiler)
@@ -1817,8 +1813,7 @@ save_race_method(Class, State) ->
 assert_has_method(ClassAtom, ClassBin, Selector) ->
     Source = unicode:characters_to_binary(beamtalk_workspace_meta:get_class_source(ClassBin)),
     ?assertNotEqual(nomatch, binary:match(Source, <<(atom_to_binary(Selector))/binary, " ">>)),
-    Pid = beamtalk_class_registry:whereis_class(ClassAtom),
-    ?assert(is_map(beamtalk_object_class_read:compiled_method_safe(Pid, instance, Selector))).
+    ?assert(is_map(beamtalk_object_class_read:compiled_method_safe(ClassAtom, instance, Selector))).
 
 %% Run `First` until it calls `GateMod:GateFun` (its first call of it), park it
 %% there, then run `Second` until it either finishes or waits for class `Key`'s
@@ -1982,8 +1977,7 @@ t_install_method_accumulation_preserves_siblings(_Proj) ->
     Two = stored_method_source('InstallAccum', methodTwo),
     ?assert(binary:match(Two, <<"self.v + 20">>) =/= nomatch),
     %% The class state survived the accumulation (still has the `v` ivar).
-    Pid = beamtalk_class_registry:whereis_class('InstallAccum'),
-    ?assert(lists:member(v, beamtalk_runtime_api:instance_variables(Pid))).
+    ?assert(lists:member(v, beamtalk_runtime_api:instance_variables('InstallAccum'))).
 
 t_revert_recovers_prev_from_disk(_Proj) ->
     Proj = live_project_dir(),
@@ -2465,8 +2459,7 @@ t_kill_job_during_hot_reload(Proj) ->
     {ok, _, State1} = beamtalk_repl_loader:handle_load(
         Path, State0, beamtalk_repl_compiler:build_class_indexes()
     ),
-    ClassPid0 = beamtalk_class_registry:whereis_class(NameAtom),
-    Actors = [beamtalk_class_dispatch:class_send(ClassPid0, spawn, []) || _ <- [1, 2]],
+    Actors = [beamtalk_class_dispatch:class_send(NameAtom, spawn, []) || _ <- [1, 2]],
     MethodInfo = #{
         class_name => NameBin,
         selector => <<"doubled">>,
@@ -2517,8 +2510,7 @@ t_kill_job_before_load_discards(Proj) ->
             MethodInfo, [], Name ++ " >> doubled => self v * 2", State1
         )
     end),
-    ClassPid = beamtalk_class_registry:whereis_class(NameAtom),
-    ?assertNot(beamtalk_object_class:has_method_local(ClassPid, doubled)),
+    ?assertNot(beamtalk_object_class:has_method_local(NameAtom, doubled)),
     ?assertEqual(SourceBefore, beamtalk_workspace_meta:get_class_source(NameBin)),
     ?assertEqual(length(EntriesBefore), length(class_changelog_entries(NameBin))),
     ?assertEqual([], beamtalk_workspace_install_journal:entries()),
@@ -2528,7 +2520,7 @@ t_kill_job_before_load_discards(Proj) ->
     ),
     ?assert(
         beamtalk_object_class:has_method_local(
-            beamtalk_class_registry:whereis_class(NameAtom), tripled
+            NameAtom, tripled
         )
     ).
 
@@ -2637,7 +2629,7 @@ kill_path_protocol_load(Proj, Point) ->
         beamtalk_repl_loader:handle_load(Path, State0, beamtalk_repl_compiler:build_class_indexes())
     end),
     ?assertEqual([], beamtalk_workspace_install_journal:entries()),
-    ?assert(is_pid(beamtalk_class_registry:whereis_class(NameAtom))),
+    ?assert(beamtalk_class_registry:class_exists(NameAtom)),
     ?assertEqual(
         Source, unicode:characters_to_binary(protocol_source(NameBin))
     ),
@@ -2662,7 +2654,7 @@ kill_path_protocol_reload(Proj, Point) ->
         beamtalk_repl_loader_reload:reload_class_file(Path)
     end),
     ?assertEqual([], beamtalk_workspace_install_journal:entries()),
-    ?assert(is_pid(beamtalk_class_registry:whereis_class(NameAtom))),
+    ?assert(beamtalk_class_registry:class_exists(NameAtom)),
     ?assertEqual(
         New, unicode:characters_to_binary(protocol_source(NameBin))
     ).
@@ -2692,7 +2684,7 @@ kill_path_rewrite(Proj, Point) ->
     New = class_def(Name, "  w => 1\n"),
     assert_recovered(NameBin, NameAtom, w, New),
     ?assertNot(
-        beamtalk_object_class:has_method_local(beamtalk_class_registry:whereis_class(NameAtom), v)
+        beamtalk_object_class:has_method_local(NameAtom, v)
     ),
     ?assertEqual(length(EntriesBefore), length(class_changelog_entries(NameBin))).
 
@@ -2718,9 +2710,8 @@ kill_path_save_class(Point) ->
 %% The journal is empty and the live class, stored source agree.
 assert_recovered(NameBin, NameAtom, Selector, ExpectedSource) ->
     ?assertEqual([], beamtalk_workspace_install_journal:entries()),
-    ClassPid = beamtalk_class_registry:whereis_class(NameAtom),
-    ?assert(is_pid(ClassPid)),
-    ?assert(beamtalk_object_class:has_method_local(ClassPid, Selector)),
+    ?assert(beamtalk_class_registry:class_exists(NameAtom)),
+    ?assert(beamtalk_object_class:has_method_local(NameAtom, Selector)),
     ?assertEqual(ExpectedSource, stored_source(NameBin)).
 
 %% Park the install of `NameBin` at `Point`, kill the caller, let the install
@@ -2751,10 +2742,9 @@ kill_mid_install(Proj, Point, Victim) ->
             MethodInfo, [], Name ++ " >> doubled => self v * 2", State1
         )
     end),
-    ClassPid = beamtalk_class_registry:whereis_class(NameAtom),
     ?assertEqual([], beamtalk_workspace_install_journal:entries()),
     %% Loaded code has the method, and the stored source and ChangeLog agree.
-    ?assert(beamtalk_object_class:has_method_local(ClassPid, doubled)),
+    ?assert(beamtalk_object_class:has_method_local(NameAtom, doubled)),
     SourceAfter = beamtalk_workspace_meta:get_class_source(NameBin),
     ?assertNotEqual(SourceBefore, SourceAfter),
     ?assertNotEqual(nomatch, string:find(SourceAfter, "doubled")),
@@ -2764,9 +2754,8 @@ kill_mid_install(Proj, Point, Victim) ->
     {ok, _, _, _, _} = beamtalk_repl_loader_methods:install_method(
         NameBin, <<"tripled">>, <<"tripled => self v * 3">>, durable, <<"test">>, human, [], State1
     ),
-    ClassPid2 = beamtalk_class_registry:whereis_class(NameAtom),
-    ?assert(beamtalk_object_class:has_method_local(ClassPid2, tripled)),
-    ?assert(beamtalk_object_class:has_method_local(ClassPid2, doubled)).
+    ?assert(beamtalk_object_class:has_method_local(NameAtom, tripled)),
+    ?assert(beamtalk_object_class:has_method_local(NameAtom, doubled)).
 
 %% Run `Install` in a spawned caller, park whoever reaches `Point` for the class
 %% `NameBin`/`NameAtom` (`store`: the start of `set_class_source/2`; `activate`:
@@ -2950,7 +2939,7 @@ t_interrupt_after_commit_reports_landed(Proj) ->
     ?assertNotEqual(nomatch, string:find(Msg, <<"already been installed">>)),
     ?assert(
         beamtalk_object_class:has_method_local(
-            beamtalk_class_registry:whereis_class(NameAtom), doubled
+            NameAtom, doubled
         )
     ).
 
@@ -2962,7 +2951,7 @@ t_interrupt_before_commit_installs_nothing(Proj) ->
     ?assertEqual(#{}, Err#beamtalk_error.details),
     ?assertNot(
         beamtalk_object_class:has_method_local(
-            beamtalk_class_registry:whereis_class(NameAtom), doubled
+            NameAtom, doubled
         )
     ).
 

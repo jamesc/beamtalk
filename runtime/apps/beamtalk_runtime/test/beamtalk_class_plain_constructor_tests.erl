@@ -189,10 +189,7 @@ with_class(Class, Fun, Parent) ->
     end.
 
 register_class(Class, Parent) ->
-    case beamtalk_class_registry:whereis_class(Class) of
-        undefined -> ok;
-        Existing -> gen_server:stop(Existing, normal, 5000)
-    end,
+    beamtalk_test_class:stop_graceful(Class),
     {ok, Pid} = beamtalk_class_builder:register(#{
         className => Class,
         superclassRef => Parent,

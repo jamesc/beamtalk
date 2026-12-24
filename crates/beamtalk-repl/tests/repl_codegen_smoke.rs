@@ -572,7 +572,10 @@ fn test_standalone_class_reference_uses_dynamic_module_name() {
     // binding shadows the class), then the class registry inline — no runtime
     // resolver.
     assert_has(&code, "call 'maps':'find'('Point', ");
-    assert_has(&code, "call 'erlang':'whereis'('beamtalk_class_Point')");
+    assert_has(
+        &code,
+        "call 'beamtalk_class_registry':'class_exists'('Point')",
+    );
     assert_lacks(&code, "resolve_class_reference");
     // ADR 0167 §2: the class object is `{'$beamtalk_class', 'Point'}`.
     assert_has(&code, "{'$beamtalk_class', 'Point'}");
@@ -590,7 +593,7 @@ fn test_standalone_class_reference_validates_undefined_classes() {
     assert_has(&code, "call 'maps':'find'('NonExistentClass', ");
     assert_has(
         &code,
-        "call 'erlang':'whereis'('beamtalk_class_NonExistentClass')",
+        "call 'beamtalk_class_registry':'class_exists'('NonExistentClass')",
     );
     assert_has(&code, "'class_not_found', 'NonExistentClass'");
     assert_lacks(&code, "resolve_class_reference");
@@ -680,7 +683,10 @@ fn test_qualified_class_reference_standalone() {
     let code = repl_expression_code("json@Parser", "repl_eval");
 
     // Registry lookup uses the short class name
-    assert_has(&code, "call 'erlang':'whereis'('beamtalk_class_Parser')");
+    assert_has(
+        &code,
+        "call 'beamtalk_class_registry':'class_exists'('Parser')",
+    );
 
     // BT-4074: the class object carries the canonical name, not a qualified one
     assert_has(&code, "{'$beamtalk_class', 'Parser'}");

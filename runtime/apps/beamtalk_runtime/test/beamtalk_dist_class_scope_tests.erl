@@ -15,8 +15,8 @@ only. Class enumeration reads node-local ETS rows and the
 `beamtalk_supervisor_instances` group lives in the node-local scope
 (`beamtalk_local_pg`), which no peer replicates:
 
-1. `all_classes/0`, `live_class_entries/0` and `user_classes/0` on this node
-   list none of the peer's class processes (before BT-5192 they listed them and
+1. `all_class_names/0`, `live_class_entries/0` and `user_classes/0` on this node
+   list none of the peer's classes (before BT-5192 they listed them and
    resolved each with a blocking `gen_server:call`), and `SystemNavigation`'s
    liveness probe (`beamtalk_behaviour_intrinsics:classLiveName/1`) does not call into a
    peer's class process.
@@ -83,27 +83,16 @@ class_enumeration_excludes_peer_classes(PeerNode) ->
         ?assertEqual(PeerNode, node(RemotePid)),
         %% Readiness: everything the peer joined before its probe has synced.
         await_peer_sync(PeerNode),
-        ?assertNot(lists:member(RemotePid, beamtalk_class_registry:all_classes())),
-        ?assertEqual(
-            [],
-            [
-                E
-             || {_, _, Pid} = E <- beamtalk_class_registry:live_class_entries(),
-                node(Pid) =/= node()
-            ]
-        ),
-        %% `user_classes/0` filters `all_classes/0` (a peer class with no source
+        ?assertNot(lists:member(ClassName, beamtalk_class_registry:all_class_names())),
+        ?assertNot(lists:keymember(ClassName, 1, beamtalk_class_registry:live_class_entries())),
+        %% `user_classes/0` filters `all_class_names/0` (a peer class with no source
         %% file would be dropped by it either way, so it is covered through
-        %% `all_classes/0` above, not asserted separately).
+        %% `all_class_names/0` above, not asserted separately).
         %% SystemNavigation's per-class liveness probe never calls into a
         %% peer's class process: before BT-5192 it answered the peer class's
         %% name by `gen_server:call`.
         RemoteClassObj = {?BT_CLASS_OBJECT_TAG, 'BT5192PeerOnlyClass'},
-        ?assertEqual(nil, beamtalk_behaviour_intrinsics:classLiveName(RemoteClassObj)),
-        %% And every member listed is this node's own.
-        ?assertEqual(
-            [], [P || P <- beamtalk_class_registry:all_classes(), node(P) =/= node()]
-        )
+        ?assertEqual(nil, beamtalk_behaviour_intrinsics:classLiveName(RemoteClassObj))
     after
         rpc:call(PeerNode, gen_server, stop, [RemotePid])
     end.
@@ -160,7 +149,8 @@ class_groups_not_replicated(PeerNode) ->
         %% Sanity: the peer lists both in its own (node-local) groups.
         ?assert(
             lists:member(
-                RemoteClass, rpc:call(PeerNode, beamtalk_class_registry, all_classes, [])
+                'BT5729PeerClass',
+                rpc:call(PeerNode, beamtalk_class_registry, all_class_names, [])
             )
         ),
         ?assert(
@@ -168,21 +158,22 @@ class_groups_not_replicated(PeerNode) ->
         ),
         await_peer_sync(PeerNode),
         %% Nothing of the peer's reached this node, in any scope it could be in.
+        ?assertNot(beamtalk_class_registry:class_exists('BT5729PeerClass')),
         Here = [
-            beamtalk_class_registry:all_classes(),
             pg:get_members(?INSTANCES_GROUP),
             pg:get_members(beamtalk_local_pg:scope(), ?INSTANCES_GROUP)
         ],
-        ?assertEqual([[], [], []], [[P || P <- Ps, node(P) =:= PeerNode] || Ps <- Here]),
+        ?assertEqual([[], []], [[P || P <- Ps, node(P) =:= PeerNode] || Ps <- Here]),
 
-        %% Here → peer: this node's own classes (the runtime's stub classes at
-        %% least) never reach the peer's view.
-        Local = beamtalk_class_registry:all_classes(),
-        ?assertNotEqual([], Local),
-        await_sync_on(PeerNode),
-        There = [rpc:call(PeerNode, beamtalk_class_registry, all_classes, [])],
-        Node = node(),
-        ?assertEqual([[]], [[P || P <- Ps, node(P) =:= Node] || Ps <- There])
+        %% Here → peer: a class of this node never reaches the peer's view.
+        LocalName = beamtalk_test_unique:atom("Bt5729LocalClass"),
+        LocalName = beamtalk_test_class:start(LocalName, ClassInfo),
+        try
+            await_sync_on(PeerNode),
+            ?assertNot(rpc:call(PeerNode, beamtalk_class_registry, class_exists, [LocalName]))
+        after
+            beamtalk_test_class:stop_graceful(LocalName)
+        end
     after
         RemoteSup ! stop,
         rpc:call(PeerNode, gen_server, stop, [RemoteClass])

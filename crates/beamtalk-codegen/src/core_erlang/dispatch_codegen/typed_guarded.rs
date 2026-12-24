@@ -1228,10 +1228,10 @@ impl CoreErlangGenerator {
     ///     <'true'> when 'true' ->
     ///         case call 'maps':'get'('$beamtalk_class', R, 'undefined') of
     ///             <'Pt'> when 'true' ->
-    ///                 case call 'erlang':'whereis'('beamtalk_class_Pt') of
-    ///                     <'undefined'> when 'true' ->
+    ///                 case call 'beamtalk_class_registry':'class_exists'('Pt') of
+    ///                     <'false'> when 'true' ->
     ///                         call 'beamtalk_primitive':'class_of_object'(R)
-    ///                     <Pid> when 'true' ->
+    ///                     <_> when 'true' ->
     ///                         {'$beamtalk_class', 'Pt'}
     ///                 end
     ///             <NoMatch> when 'true' -> call 'beamtalk_primitive':'class_of_object'(R)
@@ -1244,8 +1244,7 @@ impl CoreErlangGenerator {
     /// On a tag match this is the tuple `class_of_object_by_name/1` derives
     /// (`resolve_class_object/1`): `{'$beamtalk_class', Name}` (ADR 0158
     /// D2, ADR 0167 §2). The name is looked up live on every evaluation: a removed
-    /// class (`whereis` answers
-    /// `'undefined'`) and every guard miss take the dynamic call, so a lying
+    /// class and every guard miss take the dynamic call, so a lying
     /// annotation, a subclass instance or a future changes nothing.
     pub(in crate::core_erlang) fn generate_typed_class_of(
         &mut self,
@@ -1255,16 +1254,13 @@ impl CoreErlangGenerator {
         let mut seq = self.sequence_call(&[receiver], "Obj")?;
         let receiver_doc = seq.next();
         let receiver_var = self.fresh_temp_var("TClassRecv");
-        let pid_var = self.fresh_temp_var("TClassPid");
         let fallback_doc = Self::class_of_object_call_doc(leaf::var(receiver_var.clone()));
         let class_object_doc = docvec![
             "case ",
-            Self::registered_class_pid_doc(&target.class_name),
-            " of <'undefined'> when 'true' -> ",
+            Self::class_exists_doc(&target.class_name),
+            " of <'false'> when 'true' -> ",
             fallback_doc.clone(),
-            " <",
-            leaf::var(pid_var),
-            "> when 'true' -> ",
+            " <_> when 'true' -> ",
             Self::class_object_tuple_doc(&target.class_name),
             " end",
         ];

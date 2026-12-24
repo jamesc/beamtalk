@@ -481,7 +481,6 @@ a_name_is_read_from_the_row_without_a_process_test_() ->
             class_method_return_types => #{}
         }),
         try
-            ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
             [
                 ?assertEqual({Reader, Expected}, {Reader, Read(Name)})
              || {Reader, Read, Expected} <- by_name_readers()

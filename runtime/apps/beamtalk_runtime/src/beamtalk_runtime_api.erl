@@ -29,11 +29,8 @@ See `docs/development/erlang-guidelines.md` § Approved Cross-Context API.
 %%% Class Registry
 %%% ===================================================================
 -export([
-    all_classes/0,
     all_class_names/0,
     class_exists/1,
-    whereis_class/1,
-    ensure_class/1,
     user_classes/0,
     inherits_from/2,
     class_object_tag/1,
@@ -169,27 +166,13 @@ See `docs/development/erlang-guidelines.md` § Approved Cross-Context API.
 %%% Class Registry Delegators
 %%% ====================================================================
 
--spec all_classes() -> [pid()].
-all_classes() ->
-    beamtalk_class_registry:all_classes().
-
 -spec all_class_names() -> [atom()].
 all_class_names() ->
     beamtalk_class_registry:all_class_names().
 
--doc "Whether a class with this name exists.".
 -spec class_exists(atom()) -> boolean().
 class_exists(ClassName) ->
     beamtalk_class_registry:class_exists(ClassName).
-
--spec whereis_class(atom()) -> pid() | undefined.
-whereis_class(ClassName) ->
-    beamtalk_class_registry:whereis_class(ClassName).
-
-%% The recovering lookup (BT-6250): restarts a crashed class whose row survives.
--spec ensure_class(atom()) -> pid() | undefined.
-ensure_class(ClassName) ->
-    beamtalk_class_registry:ensure_class(ClassName).
 
 -spec user_classes() -> [beamtalk_class_registry:user_class_entry()].
 user_classes() ->

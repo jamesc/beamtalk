@@ -157,12 +157,12 @@ await_down([{Ref, Pid} | Rest] = All, Deadline) ->
 -spec class(atom()) -> ok.
 class(ClassName) -> class(ClassName, ?DEFAULT_TIMEOUT_MS).
 
--doc "Block until `ClassName` is registered as a live class process.".
+-doc "Block until the class `ClassName` exists.".
 -spec class(atom(), non_neg_integer()) -> ok.
 class(ClassName, TimeoutMs) ->
     try
         until(
-            fun() -> beamtalk_class_registry:whereis_class(ClassName) =/= undefined end,
+            fun() -> beamtalk_class_registry:class_exists(ClassName) end,
             TimeoutMs
         )
     catch

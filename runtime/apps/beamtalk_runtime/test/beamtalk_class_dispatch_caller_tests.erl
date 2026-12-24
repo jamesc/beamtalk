@@ -174,12 +174,11 @@ native_supervised() ->
 
 native_supervised_with_timeout() ->
     with_native("beamtalk_actor:safe_spawn_linked(?MODULE, C)", fun(Class) ->
-        ClassPid = beamtalk_class_registry:whereis_class(Class),
         %% White-box: the mark `start_child_via_class_method/4` sets around a factory.
         put(?BT_SUPERVISOR_SPAWN_CONTEXT_KEY, true),
         try
             #beamtalk_object{pid = Pid} = beamtalk_class_dispatch:class_send(
-                ClassPid, spawn, [], 4000
+                Class, spawn, [], 4000
             ),
             {links, Links} = process_info(self(), links),
             ?assert(lists:member(Pid, Links)),
@@ -505,14 +504,14 @@ bounds_test_() ->
         {"an explicit timeout bounds a spawn", fun spawn_timeout/0},
         {"a named spawn that times out stops its actor", fun named_spawn_timeout/0},
         {"a spawn with an explicit timeout answers and raises as one without", fun() ->
-            Pid = beamtalk_class_registry:whereis_class('Counter'),
             #beamtalk_object{pid = Actor} = beamtalk_class_dispatch:class_send(
-                Pid, spawn, [], 4000
+                'Counter', spawn, [], 4000
             ),
             ?assert(is_process_alive(Actor)),
             beamtalk_test_proc:kill_and_wait(Actor),
             ?assertBtError(
-                type_error, beamtalk_class_dispatch:class_send(Pid, 'spawnWith:', [notAMap], 4000)
+                type_error,
+                beamtalk_class_dispatch:class_send('Counter', 'spawnWith:', [notAMap], 4000)
             )
         end},
         {"a run that outlasts its timeout", fun run_timeout/0},
@@ -521,12 +520,11 @@ bounds_test_() ->
 
 spawn_timeout() ->
     with_actor_class('Bt6706Slow', beamtalk_slow_spawn_test_helper, fun() ->
-        ClassPid = beamtalk_class_registry:whereis_class('Bt6706Slow'),
         ?assertBtError(
             timeout,
             'Bt6706Slow',
             spawn,
-            beamtalk_class_dispatch:class_send(ClassPid, spawn, [], 50)
+            beamtalk_class_dispatch:class_send('Bt6706Slow', spawn, [], 50)
         )
     end).
 
@@ -534,14 +532,13 @@ named_spawn_timeout() ->
     Name = beamtalk_test_unique:atom("caller_spawn"),
     Test = self(),
     with_actor_class('Bt6706Slow', test_init_ack_actor, fun() ->
-        ClassPid = beamtalk_class_registry:whereis_class('Bt6706Slow'),
         {Sender, Ref} = spawn_monitor(fun() ->
             Args = [#{mode => slow_initialize, delay => 4000}, Name],
             ?assertBtError(
                 timeout,
                 'Bt6706Slow',
                 'spawnWith:as:',
-                beamtalk_class_dispatch:class_send(ClassPid, 'spawnWith:as:', Args, 300)
+                beamtalk_class_dispatch:class_send('Bt6706Slow', 'spawnWith:as:', Args, 300)
             ),
             Test ! timed_out
         end),
@@ -569,12 +566,11 @@ run_timeout() ->
             Test ! replied
         end)
     end),
-    ClassPid = beamtalk_class_registry:whereis_class('BifFallbackTestCase'),
     ?assertBtError(
         timeout,
         'BifFallbackTestCase',
         runAll,
-        beamtalk_class_dispatch:class_send(ClassPid, runAll, [], 50)
+        beamtalk_class_dispatch:class_send('BifFallbackTestCase', runAll, [], 50)
     ),
     [Runner] = [
         Pid
@@ -590,12 +586,11 @@ run_killed() ->
     ok = meck:expect(beamtalk_test_case, spawn_test_execution, fun(_, _, _, _, _, _) ->
         spawn(fun() -> exit(kill_me) end)
     end),
-    ClassPid = beamtalk_class_registry:whereis_class('BifFallbackTestCase'),
     ?assertBtError(
         test_execution_failed,
         'BifFallbackTestCase',
         'run:',
-        beamtalk_class_dispatch:class_send(ClassPid, 'run:', [testPasses])
+        beamtalk_class_dispatch:class_send('BifFallbackTestCase', 'run:', [testPasses])
     ).
 
 %%% ============================================================================
@@ -618,7 +613,7 @@ class_object(Name) ->
 
 class_send(Name, Selector, Args) ->
     beamtalk_class_dispatch:class_send(
-        beamtalk_class_registry:whereis_class(Name), Selector, Args
+        Name, Selector, Args
     ).
 
 %% The result of a send made while the class process is suspended.

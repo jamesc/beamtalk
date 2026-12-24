@@ -63,10 +63,10 @@ Native-module browsing for the system browser (ADR 0096, ADR 0056): native modul
 %% is editable in a future R/W phase, stdlib/dependency never).
 -spec browse_native_source(atom(), atom() | undefined) -> beamtalk_repl_ops:op_result().
 browse_native_source(ClassName, Selector) ->
-    case beamtalk_runtime_api:ensure_class(ClassName) of
-        undefined ->
+    case beamtalk_runtime_api:class_exists(ClassName) of
+        false ->
             beamtalk_repl_ops_browse_support:not_found_error(<<"browse-native-source">>, ClassName);
-        _Registered ->
+        true ->
             ModName = beamtalk_runtime_api:module_name(ClassName),
             NativeMeta = native_meta_of(ModName),
             case beamtalk_class_registry:meta_backing_module(NativeMeta) of
@@ -473,7 +473,7 @@ honest empty state.
 The candidate class names come from `beamtalk_class_metadata`'s
 backing-module reverse index — an O(1) ETS `lookup/2` keyed by `Module`,
 populated at class registration/reload time — instead of walking every loaded
-class via `all_classes/0` and probing `erlang:function_exported/3` on each.
+class via `all_class_names/0` and probing `erlang:function_exported/3` on each.
 """.
 -spec delegate_callers_of_native_module(atom()) -> [beamtalk_xref:native_caller_row()].
 delegate_callers_of_native_module(none) ->
@@ -504,10 +504,10 @@ delegate_callers_of_native_module(Module) when is_atom(Module) ->
 -spec delegate_rows_for_class_name(atom(), atom()) -> [beamtalk_xref:native_caller_row()].
 delegate_rows_for_class_name(ClassName, Module) ->
     try
-        case beamtalk_runtime_api:ensure_class(ClassName) of
-            undefined ->
+        case beamtalk_runtime_api:class_exists(ClassName) of
+            false ->
                 [];
-            _Registered ->
+            true ->
                 ModName = beamtalk_runtime_api:module_name(ClassName),
                 case beamtalk_class_registry:meta_backing_module(native_meta_of(ModName)) of
                     Module ->

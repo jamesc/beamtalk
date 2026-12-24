@@ -390,8 +390,8 @@ fn every_audited_lowering_annotates_its_dispatch_call() {
     );
 }
 
-/// The class send is the node the issue names: `class_send` sits inside the
-/// `whereis_class` `let`, and carries the send's own line.
+/// The class send is the node the issue names: `class_send` carries the send's
+/// own line.
 #[test]
 fn a_class_send_annotates_the_class_send_node() {
     let src = concat!(

@@ -538,9 +538,9 @@ start_planted_inbox() ->
     %% `inspect` is inherited, so it is resolved through the class. The module's
     %% `on_load` registered it once; an earlier suite may have cleared it.
     {module, _} = code:ensure_loaded('bt@secret_inbox_server'),
-    case beamtalk_class_registry:whereis_class('SecretInboxServer') of
-        undefined -> ok = 'bt@secret_inbox_server':register_class();
-        _ -> ok
+    case beamtalk_class_registry:class_exists('SecretInboxServer') of
+        false -> ok = 'bt@secret_inbox_server':register_class();
+        true -> ok
     end,
     Pid = element(4, 'bt@secret_inbox_server':spawn()),
     ok = sys:log(Pid, true),

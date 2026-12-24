@@ -140,7 +140,7 @@ class_start_stop_wait_test() ->
         }),
         ?assertEqual(ok, beamtalk_test_wait:class(Name)),
         ?assertEqual(Name, Class),
-        ?assertEqual(ok, beamtalk_test_class:stop(Class)),
+        ?assertEqual(ok, beamtalk_test_class:stop_graceful(Class)),
         ?assertError({class_not_registered, Name}, beamtalk_test_wait:class(Name, 30))
     after
         Teardown()

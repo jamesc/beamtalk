@@ -3409,7 +3409,7 @@ fn test_qualified_class_name_only_reference_uses_bare_name() {
     assert_has(
         "qualified filter must resolve to the bare class name",
         &output,
-        &["'beamtalk_class_ParseError'", "-> 'ParseError'"],
+        &["'class_exists'('ParseError')", "-> 'ParseError'"],
     );
     assert_lacks(
         "no package-qualified atom may be emitted.",
@@ -4067,7 +4067,7 @@ fn test_testcase_class_self_send_keeps_the_guard_call() {
 #[test]
 fn class_self_send_read_key_matches_derived_key_fixture() {
     let path = crate::core_erlang::tests::repo_root()
-        .join("runtime/apps/beamtalk_runtime/test/fixtures/class_registered_name_conformance.json");
+        .join("runtime/apps/beamtalk_runtime/test/fixtures/class_object_conformance.json");
     let raw = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("read fixture {}: {e}", path.display()));
     let cases: Vec<serde_json::Value> =
@@ -4581,7 +4581,7 @@ fn test_direct_constructor_codegen_table() {
             selector: MessageSelector::Unary("new".into()),
             arguments: vec![],
             has: &["call 'beamtalk_object_class':'class_send'('Pt', 'new', [])"],
-            lacks: &[":'new'()", "whereis"],
+            lacks: &[":'new'()", "class_exists"],
             counts: &[],
         },
         // `Pt x: 1 y: 2` on an eligible Value uses the generic guarded direct-call shape
@@ -4591,7 +4591,7 @@ fn test_direct_constructor_codegen_table() {
         // class reference; a miss asks the runtime, which installs it only while the guard
         // holds. The direct call is the case's last arm, in tail position, passed the
         // key's value as `ClassSelf`; no `try` wraps it. The hit path calls nothing else:
-        // no flag read, no `function_exported/3`, no `whereis`.
+        // no flag read, no `function_exported/3`, no `class_exists/1`.
         DirectCtorCase {
             label: "eligible keyword constructor calls class_x:y:/3 behind a static call key",
             keyword: Some("x:y:"),
@@ -4617,7 +4617,7 @@ fn test_direct_constructor_codegen_table() {
                 "direct_call_ok",
                 "function_exported",
                 "try ",
-                "whereis",
+                "class_exists",
             ],
             counts: &[("call 'bt@test@pt':'class_x:y:'(", 1)],
         },

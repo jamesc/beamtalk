@@ -68,7 +68,7 @@ main(_) ->
 part_a_real_hierarchy_shape() ->
     io:format("~n=== Part A: real hierarchy shape (loaded stdlib) ===~n", []),
     Classes = beamtalk_class_registry:live_class_entries(),
-    ClassNames = [Name || {Name, _Mod, _Pid} <- Classes],
+    ClassNames = [Name || {Name, _Mod} <- Classes],
     io:format("Workspace: ~p loaded classes~n", [length(ClassNames)]),
 
     NonLeaf = [

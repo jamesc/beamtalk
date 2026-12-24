@@ -75,7 +75,7 @@ main(_) ->
     %% `Classes` list `part_a`-style surveys already use), so the hierarchy
     %% walk has real ancestor/descendant structure to traverse rather than a
     %% synthetic single-class fixture.
-    {ChangedClassName, _Mod, _Pid} = hd(Classes),
+    {ChangedClassName, _Mod} = hd(Classes),
     Senders1Iters = 1000,
     {Senders1Us, Senders1Count} = time_avg(
         fun() -> length(beamtalk_xref:senders_of(Selector)) end, Senders1Iters

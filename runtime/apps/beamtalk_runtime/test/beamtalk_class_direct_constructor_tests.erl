@@ -1031,8 +1031,7 @@ explicit_class_new1_test_() ->
 
 %% What a class-side send answers, or the class and kind of what it raises.
 outcome(Class, Selector, Args) ->
-    Pid = beamtalk_class_registry:whereis_class(Class),
-    try beamtalk_class_dispatch:class_send(Pid, Selector, Args) of
+    try beamtalk_class_dispatch:class_send(Class, Selector, Args) of
         V -> {returned, V}
     catch
         Kind:#{error := #beamtalk_error{kind = ErrKind}} -> {Kind, ErrKind};

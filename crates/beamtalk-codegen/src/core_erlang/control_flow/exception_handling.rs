@@ -1235,7 +1235,7 @@ mod tests {
     }
 
     /// BT-4295: a literal `on:do:` filter is passed by name — one
-    /// compile-time-named `whereis` keeps `class_not_found`, and no
+    /// `class_exists/1` keeps `class_not_found`, and no
     /// class-object tuple is built.
     #[test]
     fn test_on_do_literal_filter_is_name_only() {
@@ -1247,8 +1247,8 @@ mod tests {
         ] {
             let code = codegen(src);
             assert!(
-                code.contains("case call 'erlang':'whereis'('beamtalk_class_Error') of"),
-                "the filter must look the class up by its registered name. Got:\n{code}"
+                code.contains("case call 'beamtalk_class_registry':'class_exists'('Error') of"),
+                "the filter must ask whether the class exists. Got:\n{code}"
             );
             assert!(
                 code.contains("'class_not_found', 'Error'"),
@@ -1259,9 +1259,7 @@ mod tests {
                 "the filter must be the class name atom. Got:\n{code}"
             );
             assert!(
-                !code.contains("'Error class'")
-                    && !code.contains("module_name_safe")
-                    && !code.contains("whereis_class"),
+                !code.contains("'Error class'") && !code.contains("module_name_safe"),
                 "a name-only filter must build no class object. Got:\n{code}"
             );
         }
@@ -1273,7 +1271,7 @@ mod tests {
         let src = "Object subclass: Srv\n  run: cls =>\n    [42] on: cls do: [:e | 0]\n";
         let code = codegen(src);
         assert!(
-            !code.contains("'erlang':'whereis'"),
+            !code.contains("'class_exists'"),
             "a variable filter must not be looked up by name. Got:\n{code}"
         );
     }
