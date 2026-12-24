@@ -200,9 +200,12 @@ compile_variant(Name, Module, Methods) ->
         end,
     {Module, Beam} = beamtalk_test_module:compile([
         io_lib:format("-module(~p).\n-on_load(register_class/0).\n", [Module]),
-        io_lib:format("-export(['__beamtalk_meta'/0, '$handle_undefined_function'/2, class_viaSelf/1~s]).\n", [
-            [io_lib:format(", ~p/1", [function(Sel)]) || Sel <- maps:keys(Methods)]
-        ]),
+        io_lib:format(
+            "-export(['__beamtalk_meta'/0, '$handle_undefined_function'/2, class_viaSelf/1~s]).\n",
+            [
+                [io_lib:format(", ~p/1", [function(Sel)]) || Sel <- maps:keys(Methods)]
+            ]
+        ),
         io_lib:format("'__beamtalk_meta'() -> ~0p.\n", [Meta]),
         %% As the compiler generates it: a call of a method that a reload took away is a send.
         io_lib:format(
