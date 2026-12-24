@@ -142,7 +142,7 @@ pub fn erlang_header() -> String {
     let _ = write!(
         header,
         "\n%% The hint for a String method sent to a Binary.\n\
-         -define(BT_BINARY_IS_NOT_A_STRING, <<\"{BINARY_IS_NOT_A_STRING}\">>).\n\n-endif.\n"
+         -define(BT_BINARY_IS_NOT_A_STRING,\n    <<\"{BINARY_IS_NOT_A_STRING}\">>\n).\n\n-endif.\n"
     );
     header
 }

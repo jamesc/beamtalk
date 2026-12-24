@@ -24,6 +24,8 @@
 }).
 
 %% The hint for a String method sent to a Binary.
--define(BT_BINARY_IS_NOT_A_STRING, <<"a Binary is raw bytes, not a String; convert it first with 'asString' (answers a Result) or 'asStringUnchecked'">>).
+-define(BT_BINARY_IS_NOT_A_STRING,
+    <<"a Binary is raw bytes, not a String; convert it first with 'asString' (answers a Result) or 'asStringUnchecked'">>
+).
 
 -endif.
