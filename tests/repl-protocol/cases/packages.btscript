@@ -199,7 +199,7 @@ stdlib@Printable
 // => Printable
 
 stdlib@Printable requiredMethods
-// => #(#asString, #printString)
+// => ["#asString","#printString"]
 
 json@Printable
 // => ERROR: Class 'json@Printable' not found

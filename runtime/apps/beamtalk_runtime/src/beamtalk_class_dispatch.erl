@@ -1237,8 +1237,9 @@ require_class_of_package(Package, Name, Selector) ->
 Whether the class `Name` is `Package`'s.
 
 A class whose module names no package was typed at the prompt or redefined with `ClassBuilder`: it
-is the root package's, or that of the package whose class it replaced. A name no class has is
-left to the send or reference that follows, which reports it.
+is the root package's, or that of the package whose class it replaced. A dependency's protocol
+that is redefined at the prompt counts as the root package's. A name no class has is left to the
+send or reference that follows, which reports it.
 """.
 -spec is_class_of_package(atom(), binary()) -> boolean().
 is_class_of_package(Name, Package) ->
