@@ -1,0 +1,5 @@
+evm     base                             230 ns/call  [228..233]  d=     +0 (+0%)
+evmr    base                             234 ns/call  [232..235]  d=     +0 (+0%)
+ewalker base                             213 ns/call  [213..216]  d=     +0 (+0%)
+ewalkerrbase                             216 ns/call  [215..217]  d=     +0 (+0%)
+disturbed repetitions discarded: 26
