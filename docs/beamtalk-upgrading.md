@@ -92,6 +92,10 @@ UpgradePoint atOrigin x      // => 0
 
 `-> Self class` means the receiver's own class. If the method always answers another class, declare that one: `species -> List class => List`.
 
+### "`…` does not conform to protocol `…`", "Missing required method(s) of …"
+
+A value without a protocol's methods is now also reported where 0.9.0 said nothing: passed to `self` or `super` in a class method, returned from a method that declares the protocol, or passed for a parameter such as `Engine | Nil`. Add the methods the message names, or correct the declared type. It is a warning, but **it stops the build of a package with `type = "error"`** under `[diagnostics]`. The setting of a dependency does not count when you build your own package.
+
 ### "does not define `class withAll:`, which `Collection` declares abstract"
 
 `collect:`, `select:` and `reject:` on your own `Collection` subclass now answer your class, and need to know how to build it. This is only a warning, but these messages fail at run time until you add it:
