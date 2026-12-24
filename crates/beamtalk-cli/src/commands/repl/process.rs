@@ -338,15 +338,18 @@ fn read_port_within(child: &mut Child, limit: Duration) -> Result<u16> {
     };
 
     let _ = child.kill();
-    // A program the node had started can hold the pipe open, so this does not wait
-    // for its end for long.
-    let mut said = Vec::new();
-    while let Some(Ok(line)) = stderr
-        .as_ref()
-        .map(|lines| lines.recv_timeout(Duration::from_secs(1)))
-    {
-        said.push(line);
-    }
+    // A program the node had started can hold the pipe open and go on writing, so this
+    // ends after a second.
+    let deadline = std::time::Instant::now() + Duration::from_secs(1);
+    let said: Vec<String> = stderr
+        .iter()
+        .flat_map(|lines| {
+            std::iter::from_fn(|| {
+                let left = deadline.checked_duration_since(std::time::Instant::now())?;
+                lines.recv_timeout(left).ok()
+            })
+        })
+        .collect();
     Err(miette!("The BEAM node {what}.\n{}", said.join("\n")))
 }
 
@@ -460,13 +463,20 @@ mod tests {
     #[test]
     fn a_node_that_is_not_ready_in_time_is_killed_and_says_why() {
         let mut child = std::process::Command::new("sh")
-            .args(["-c", "echo 'no compiler' >&2; sleep 5 & exec sleep 100"])
+            .args([
+                "-c",
+                "echo 'no compiler' >&2; \
+                 (i=0; while [ $i -lt 50 ]; do echo more; sleep 0.1; i=$((i+1)); done) >&2 & \
+                 exec sleep 100",
+            ])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .expect("spawn failed");
 
+        let started = std::time::Instant::now();
         let err = read_port_within(&mut child, Duration::from_millis(500)).unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(4), "it waited");
         assert!(err.to_string().contains("was not ready"), "got: {err}");
         assert!(err.to_string().contains("no compiler"), "got: {err}");
         let status = child.wait().expect("wait");

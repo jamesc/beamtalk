@@ -96,6 +96,22 @@ fn every_way_to_start_a_workspace_names_the_missing_compiler_bt_6928() {
     }
 }
 
+/// As installed in a directory that is not on `PATH`.
+#[test]
+fn test_docs_uses_the_compiler_beside_the_command() {
+    let project = tempfile::tempdir().expect("tempdir");
+    let page = "```beamtalk\n1 + 1 // => 2\n```\n";
+    std::fs::write(project.path().join("page.md"), page).expect("write page");
+    let out = cli_common::beamtalk_std()
+        .current_dir(project.path())
+        .env_remove("BEAMTALK_COMPILER_PORT_BIN")
+        .env("PATH", path_without_compiler())
+        .args(["test-docs", "page.md"])
+        .output()
+        .expect("run beamtalk");
+    assert!(out.status.success(), "{out:?}");
+}
+
 /// A program may never compile anything, so it runs, and says what it lacks.
 #[test]
 fn a_program_runs_without_its_compiler_bt_6928() {
