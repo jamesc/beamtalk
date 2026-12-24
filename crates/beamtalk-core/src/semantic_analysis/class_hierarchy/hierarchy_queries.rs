@@ -762,8 +762,8 @@ impl ClassHierarchy {
     ///
     /// The body must be a single statement that is
     ///
-    /// - a direct `(Erlang mod) fn` FFI call whose arguments are all literals
-    ///   or the method's own parameters, `mod:fn` being on the curated safe
+    /// - a direct `(Erlang mod) fn` FFI call whose arguments are all literals,
+    ///   `self` or the method's own parameters, `mod:fn` being on the curated safe
     ///   table (`RESOURCE_FREE_FFI`, `class_process_ffi_validators.rs`);
     /// - `self delegate` on a `native:` class (lowered to
     ///   `beamtalk_erlang_proxy:native_call/5`), when the backing module's
@@ -771,15 +771,14 @@ impl ClassHierarchy {
     ///   can do anything;
     /// - (not `new`) its own selector primitive (`class withAll: list =>
     ///   @primitive`);
-    /// - (not `new`) a send to `self`, with literal or parameter arguments, of
+    /// - (not `new`) a send to `self`, with such arguments, of
     ///   one of the class's own class methods that already runs in the caller
     ///   ([`Self::is_direct_call_eligible`]: not process-bound) and whose own
     ///   body is one of the three shapes above: `List class new: elements =>
     ///   self withAll: elements`. The target's body is checked, not just its
     ///   routing, and never another class's, so the verdict cannot go stale
     ///   when another class is reloaded. A forward to a forward is not
-    ///   recognised. `new` is excluded because its direct path is the `new/0`
-    ///   delegate, whose `self` is `undefined`.
+    ///   recognised. `new` has no forward shape.
     ///
     /// A `Value` class without its own explicit constructor (`Random` has one)
     /// is not classified here: its synthesized `new`/`new:` are the verdict of
@@ -867,7 +866,7 @@ impl ClassHierarchy {
         if resource_free_ffi_body(class, method) {
             return true;
         }
-        // `new/0` calls the method with an `undefined` self (see
+        // `new` has only the two shapes above (see
         // `explicit_class_constructor_builds_in_caller`).
         if is_new {
             return false;
@@ -1447,13 +1446,15 @@ pub(super) enum KeywordDecision {
 /// caller ([`ClassHierarchy::in_caller_constructors_of`]).
 const IN_CALLER_CONSTRUCTORS: &[&str] = &["new:", "startLink", "startLink:"];
 
-/// An argument of a constructor's call that reads nothing: a literal, or one of
-/// `method`'s own parameters
+/// An argument of a constructor's call that reads nothing: a literal, `self`
+/// (the class object, already in hand), or one of `method`'s own parameters
 /// (`ClassHierarchy::explicit_class_constructor_builds_in_caller`).
 fn plain_argument(method: &MethodDefinition, arg: &Expression) -> bool {
     match arg {
         Expression::Literal(..) => true,
-        Expression::Identifier(id) => method.parameters.iter().any(|p| p.name.name == id.name),
+        Expression::Identifier(id) => {
+            arg.is_self() || method.parameters.iter().any(|p| p.name.name == id.name)
+        }
         _ => false,
     }
 }

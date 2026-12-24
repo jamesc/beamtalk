@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// A class whose own `new` answers a value that is not a Dictionary, so `new:`
+// has nothing to set (BT-7078). Used by constructor_process_test.bt.
+
+Object subclass: NonMapConstructorProbe
+
+  class new => (Erlang erlang) make_ref

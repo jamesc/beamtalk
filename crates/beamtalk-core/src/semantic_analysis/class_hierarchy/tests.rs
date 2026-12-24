@@ -2798,6 +2798,19 @@ fn explicit_class_new_ffi_forward_builds_in_caller() {
 }
 
 #[test]
+fn explicit_class_new_forward_passing_self_builds_in_caller() {
+    // The `Announcer new` shape (stdlib/src/announcer.bt). `self` is the class
+    // object: passing it reads nothing.
+    assert!(bt4464_explicit_new_verdict(
+        "Object subclass: Bus\n  class new -> Self => (Erlang beamtalk_announcements) newAnnouncer: self\n"
+    ));
+    // Passing `self` does not put an unlisted function on the list.
+    assert!(!bt4464_explicit_new_verdict(
+        "Object subclass: Bus\n  class new => (Erlang my_native) open: self\n"
+    ));
+}
+
+#[test]
 fn explicit_class_new_native_self_delegate_builds_in_caller() {
     // The `Queue new` / `Random new` shape.
     assert!(bt4464_explicit_new_verdict(
@@ -3041,7 +3054,7 @@ fn explicit_constructors_of_stdlib_and_examples_audit() {
             ("Actor new", false),
             ("Actor new:", false),
             // BT-4479: passes `self`, so a subclass's instances carry its name.
-            ("Announcer new", false),
+            ("Announcer new", true),
             ("Arbitrary new", false),
             ("Array new", true),
             ("Array new:", true),
