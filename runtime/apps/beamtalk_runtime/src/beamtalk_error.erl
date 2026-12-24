@@ -957,7 +957,7 @@ maybe_enrich_dnu_hint(#beamtalk_error{class = 'Binary', selector = Selector} = E
     is_atom(Selector), Selector =/= undefined
 ->
     %% BT-6919: text read from Erlang is often a raw binary, which is not a String.
-    case class_understands('String', Selector) of
+    case understands_as_string(Selector) of
         true ->
             Error#beamtalk_error{
                 hint = beamtalk_primitive:string_from_binary(?BT_BINARY_IS_NOT_A_STRING)
@@ -994,7 +994,7 @@ removed_method_hint(Class, Selector, Default) ->
 
 -spec enrich_class_side_hint(#beamtalk_error{}) -> #beamtalk_error{}.
 enrich_class_side_hint(#beamtalk_error{selector = Selector} = Error) ->
-    case class_understands('Class', Selector) of
+    try beamtalk_dispatch:responds_to(Selector, 'Class') of
         true ->
             SelBin = atom_to_binary(Selector, utf8),
             Hint = iolist_to_binary([
@@ -1009,14 +1009,16 @@ enrich_class_side_hint(#beamtalk_error{selector = Selector} = Error) ->
             };
         false ->
             Error
+    catch
+        _:_ -> Error
     end.
 
-%% False too when the class registry is unavailable.
--spec class_understands(atom(), atom()) -> boolean().
-class_understands(Class, Selector) ->
+-spec understands_as_string(atom()) -> boolean().
+understands_as_string(Selector) ->
     try
-        beamtalk_dispatch:responds_to(Selector, Class)
+        beamtalk_primitive:responds_to(beamtalk_primitive:string_from_binary(<<>>), Selector)
     catch
+        %% The class registry is unavailable.
         _:_ -> false
     end.
 

@@ -677,7 +677,10 @@ impl TypeChecker {
 
         if !hierarchy.resolves_selector(effective_class, selector) {
             // Nothing checks that an Erlang function keeps to its `-spec`.
-            let certain = !matches!(receiver_ty.provenance(), Some(super::super::TypeProvenance::Extracted));
+            let certain = !matches!(
+                receiver_ty.provenance(),
+                Some(super::super::TypeProvenance::Extracted)
+            );
             self.emit_unknown_selector_warning(
                 class_name,
                 effective_class,

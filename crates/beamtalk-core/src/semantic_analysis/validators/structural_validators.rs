@@ -1027,6 +1027,38 @@ mod tests {
         );
     }
 
+    /// BT-7096: the name other languages use for it, too far away for the
+    /// edit distance.
+    #[test]
+    fn test_unknown_type_any_suggests_dynamic() {
+        assert_eq!(
+            unknown_type_messages("Object subclass: Bar\n  m: x :: Any -> Integer => 3\n"),
+            vec!["unknown type `Any` (did you mean `Dynamic`?)".to_string()]
+        );
+        assert_eq!(
+            unknown_type_messages(
+                "Value subclass: Any\nObject subclass: Bar\n  m: x :: Any -> Integer => 3\n"
+            ),
+            Vec::<String>::new()
+        );
+    }
+
+    /// BT-7096: the name of a removed class says what replaced it, in an
+    /// expression and in a type.
+    #[test]
+    fn test_removed_class_says_what_to_use() {
+        let hint = removed_class("Future").unwrap().hint();
+        let span = Span::new(0, 6);
+        for diag in [
+            unresolved_class_diagnostic("Future", span),
+            unknown_type_diagnostic("Future", None, span),
+        ] {
+            assert_eq!(diag.hint.as_deref(), Some(hint.as_str()));
+        }
+        let other = unresolved_class_diagnostic("Futur", span).hint.unwrap();
+        assert!(!other.contains("removed"), "{other}");
+    }
+
     /// BT-6523: state, class-side, return and standalone-method positions.
     #[test]
     fn test_unknown_type_in_every_declaration_position() {

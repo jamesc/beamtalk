@@ -132,6 +132,7 @@ mod bt6815_inherited_alias_type_args;
 mod bt6847_number_results;
 mod bt7030_raw_generic_superclass;
 mod bt7042_builtin_getters;
+mod bt7096_removed_methods;
 mod cast_and_sync_send;
 mod destructure_and_extension;
 mod dynamic_and_blocks;

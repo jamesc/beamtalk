@@ -18,6 +18,7 @@ use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType, Me
 use crate::semantic_analysis::number_coercion::NumberResult;
 use crate::semantic_analysis::protocol_registry::ProtocolMethodRequirement;
 use crate::semantic_analysis::receiver_knowledge;
+use crate::semantic_analysis::removed_names::{RemovedMethod, removed_method};
 use crate::semantic_analysis::type_checker::inference::generics::SelfAppliedTarget;
 use crate::semantic_analysis::type_checker::known_remote;
 use crate::semantic_analysis::type_checker::narrowing::extract::extract_variable_name;
