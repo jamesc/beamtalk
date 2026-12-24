@@ -77,6 +77,16 @@ rdcX delta
 RdcOld spawn gamma
 // => #gamma2
 
+// Removing the new class of the old name stops its own actors only.
+Object classBuilder name: #RdcOld; superclass: Actor; register
+// => RdcOld
+
+RdcOld removeFromSystem
+// => _
+
+rdcX delta
+// => #delta2
+
 // === No class is below itself: every such definition is refused, and changes nothing ===
 
 Value subclass: RdcA  a => #a
@@ -146,7 +156,7 @@ rdcY a
 RdcLow spawn a
 // => 5
 
-#(RdcLow, RdcMid, RdcG, RdcE, RdcC, RdcB, RdcD, RdcOld, RdcNew) do: [:c | c removeFromSystem]
+#(RdcLow, RdcMid, RdcG, RdcE, RdcC, RdcB, RdcD, RdcNew) do: [:c | c removeFromSystem]
 // => _
 
 Workspace changes clear

@@ -1434,9 +1434,12 @@ foldl_modules(Fun, Acc0) ->
 foldl_code_modules(Fun, Acc0) ->
     fold_rows(
         fun
-            (#class_metadata{module = undefined}, Acc) -> Acc;
-            (#class_metadata{name = N, module = M, left_module = undefined}, Acc) -> Fun({N, M}, Acc);
-            (#class_metadata{name = N, left_module = M}, Acc) -> Fun({N, M}, Acc)
+            (#class_metadata{module = undefined}, Acc) ->
+                Acc;
+            (#class_metadata{name = N, module = M, left_module = undefined}, Acc) ->
+                Fun({N, M}, Acc);
+            (#class_metadata{name = N, left_module = M}, Acc) ->
+                Fun({N, M}, Acc)
         end,
         Acc0
     ).
