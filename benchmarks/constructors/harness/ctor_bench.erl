@@ -14,17 +14,24 @@
 rows() ->
     [
         {"baseline", 200000, 'class_baseline:', []},
-        {"Foo new, literal class: today", 200000, 'class_newLiteral:', []},
-        {"Foo new, literal class: today, again (noise)", 200000, 'class_newLiteral:', []},
-        {"Foo new, class in a variable: today", 100000, 'class_newVariable:c:', [point]},
+        {"Foo new, literal class", 200000, 'class_newLiteral:', []},
+        {"Foo new, literal class, again (noise)", 200000, 'class_newLiteral:', []},
+        {"Foo new, class in a variable", 100000, 'class_newVariable:c:', [point]},
         {"Foo new, class in a variable: as an ordinary class method", 100000, 'class_makeVariable:c:', [proto]},
         {"Foo new, literal class: ordinary class method, no direct build", 100000, 'class_makeLiteral:', []},
-        {"Foo new, literal class, two user Values deep: today", 200000, 'class_newSubLiteral:', []},
-        {"Foo new: #{..}, literal class: today", 100000, 'class_newWithLiteral:', []},
-        {"Foo new: #{..}, literal class: ADR", 100000, 'class_protoNewWithLiteral:', []},
-        {"Foo new: #{..}, class in a variable: today", 100000, 'class_newWithVariable:c:', [point]},
+        {"Foo new, literal class, two user Values deep", 200000, 'class_newSubLiteral:', []},
+        {"Foo new: #{..}, literal class", 100000, 'class_newWithLiteral:', []},
+        {"Foo new: #{..}, class in a variable", 100000, 'class_newWithVariable:c:', [point]},
         {"Foo new: #{..}, class in a variable: as an ordinary class method", 100000, 'class_makeWithVariable:c:', [proto]},
-        {"Foo x: 1 y: 2, literal class: today", 200000, 'class_keywordLiteral:', []},
+        {"Foo x: 1 y: 2, literal class", 200000, 'class_keywordLiteral:', []},
+        {"Set new (own class new), literal class", 100000, 'class_setLiteral:', []},
+        {"Set new (own class new), class in a variable", 100000, 'class_newVariable:c:', [set]},
+        {"Announcer new (own class new), literal class", 50000, 'class_announcerLiteral:', []},
+        {"Announcer new (own class new), class in a variable", 50000, 'class_newVariable:c:', [announcer]},
+        {"Dictionary new: #{..}, literal class", 100000, 'class_dictionaryWithLiteral:', []},
+        {"Dictionary new: #{..}, class in a variable", 100000, 'class_newWithVariable:c:', [dictionary]},
+        {"self new, through a class method", 100000, 'class_selfNew:', []},
+        {"self new: #{..}, through a class method", 100000, 'class_selfNewWith:', []},
         {"spawn + stop, literal class: today", 8000, 'class_spawnLiteral:', []},
         {"spawn + stop, literal class: today, again (noise)", 8000, 'class_spawnLiteral:', []},
         {"spawn + stop, literal class: ADR, thin spawn/0", 8000, 'class_protoSpawnThin:', []},
@@ -78,6 +85,9 @@ measure({_, N, Fun, Args0}) ->
     receive {Pid, Sample} -> Sample end.
 
 fixture(point) -> class('CbPoint');
+fixture(set) -> class('Set');
+fixture(announcer) -> class('Announcer');
+fixture(dictionary) -> class('Dictionary');
 fixture(proto) -> class('CbProto');
 fixture(counter) -> class('CbCounter').
 

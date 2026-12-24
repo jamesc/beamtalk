@@ -3,13 +3,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """usage: size_variants.py TODAY_DIR THIN_DIR NONE_DIR
 
-Every .core file of TODAY_DIR with its constructor functions made thin, as ADR 0170
-proposes, and with none left but `new/0`.
+Every .core file of TODAY_DIR with thin `spawn*` functions, as ADR 0170 §3 proposes, and
+with no constructor function left but `new/0`.
 """
 import pathlib
 import sys
 
-from thin import SPAWN, replace_function, thin_actor, thin_value
+from thin import SPAWN, replace_function, thin_actor
 
 today, thin, none = map(pathlib.Path, sys.argv[1:])
 counts = {"spawn functions": 0, "other": 0}
@@ -21,7 +21,7 @@ for path in sorted(today.glob("*.core")):
     if actor:
         small, removed = thin_actor(text, module, module), [(n, a) for n, _ in SPAWN for a in (0, 1)] + [("new", 0), ("new", 1)]
     else:
-        small, removed = thin_value(text, module, module), [("new", 1), ("__new_unchecked", 1)]
+        small, removed = text, [("new", 1), ("__new_unchecked", 1)]
     (thin / path.name).write_text(small)
     for name, arity in removed:
         small = replace_function(small, name, arity, None)

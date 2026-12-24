@@ -1,6 +1,6 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
-"""What ADR 0170 does to one module's constructor functions, as Core Erlang text."""
+"""What ADR 0170 §3 does to one actor module's functions, as Core Erlang text."""
 import re
 
 SPAWN = [("spawn", "plain"), ("spawn_monitored", "monitored"), ("spawn_monitored_async", "monitored_async")]
@@ -18,16 +18,6 @@ def replace_function(text, name, arity, new):
         rf"^'{name}'/{arity} =.*?(?=^'[^'\n]+'/\d+ ?=|^end\b)", lambda _: repl, body, count=1, flags=re.S | re.M)
     assert n == 1, (name, arity)
     return head + "\n" + body
-
-
-def thin_value(text, module, cls):
-    # Only a checked `new/1` has the unchecked twin (BT-6058), which stays. The others
-    # raise or answer their argument, and keep their bodies.
-    if "'__new_unchecked'/1" not in text.split("\n", 1)[0]:
-        return text
-    return replace_function(
-        text, "new", 1,
-        f"fun (Args) -> call 'ctor_proto':'new_with'('{cls}', 'new:', apply 'new'/0 (), Args)")
 
 
 def thin_actor(text, module, cls):

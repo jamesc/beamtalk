@@ -12,12 +12,12 @@ import pathlib
 import re
 import sys
 
-from thin import thin_actor, thin_value
+from thin import thin_actor
 
 src, out = map(pathlib.Path, sys.argv[1:])
 out.mkdir(parents=True, exist_ok=True)
 PRE = "bt@constructors@"
-POINT, COUNTER = f"'{PRE}cb_point'", f"'{PRE}cb_counter'"
+COUNTER = f"'{PRE}cb_counter'"
 
 
 def read(name):
@@ -42,10 +42,8 @@ def in_function(text, fun, edit):
 
 # The call sites.
 bench = read("cb_bench")
-new, spawn = f"call {POINT}:'new'()", f"call {COUNTER}:'spawn'()"
+spawn = f"call {COUNTER}:'spawn'()"
 for fun, old, repl in [
-    ("class_protoNewWithLiteral:", new,
-     f"call 'ctor_proto':'new_with'('CbPoint', 'new:', call {POINT}:'new'(), ~{{'x' => 1, 'y' => 2}}~)"),
     ("class_protoSpawnThin:", spawn, f"call {COUNTER}:'spawn_thin'()"),
     ("class_protoSpawnByModule:", spawn, f"call 'ctor_proto':'spawn_instance'('CbCounter', {COUNTER}, ~{{}}~)"),
     ("class_protoSpawnByClass:", spawn, "call 'ctor_proto':'spawn_instance'('CbCounter', ~{}~)"),
@@ -67,10 +65,7 @@ base, n = re.subn(
 assert n == 2, n
 write("cb_proto_base", base)
 
-# The modules as the compiler would emit them after the change (`after/`), for
-# compat.sh: thin `new/1` and `spawn` functions. `new/0` stays.
+# The actor as the compiler would emit it with thin `spawn` functions (`after/`), for compat.sh.
 after = out.parent / "after"
 after.mkdir(exist_ok=True)
-for name, cls in [("cb_point", "CbPoint"), ("cb_point3", "CbPoint3")]:
-    (after / f"{PRE}{name}.core").write_text(thin_value(read(name), f"{PRE}{name}", cls))
 (after / f"{PRE}cb_counter.core").write_text(thin_actor(read("cb_counter"), f"{PRE}cb_counter", "CbCounter"))

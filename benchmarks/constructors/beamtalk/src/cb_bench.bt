@@ -48,14 +48,32 @@ sealed Object subclass: CbBench
     n timesRepeat: [last := CbPoint x: 1 y: 2]
     last
 
-  class protoNewLiteral: n :: Integer =>
+  // === a class's own `class new`, proven to run in the caller ===
+
+  class setLiteral: n :: Integer =>
     last := nil
-    n timesRepeat: [last := CbPoint new]
+    n timesRepeat: [last := Set new]
     last
 
-  class protoNewWithLiteral: n :: Integer =>
+  class announcerLiteral: n :: Integer =>
     last := nil
-    n timesRepeat: [last := CbPoint new]
+    n timesRepeat: [last := Announcer new]
+    last
+
+  class dictionaryWithLiteral: n :: Integer =>
+    last := nil
+    n timesRepeat: [last := Dictionary new: #{#x => 1, #y => 2}]
+    last
+
+  // === `self new`, `self new:` ===
+  class selfNew: n :: Integer =>
+    last := nil
+    n timesRepeat: [last := CbPoint viaSelf]
+    last
+
+  class selfNewWith: n :: Integer =>
+    last := nil
+    n timesRepeat: [last := CbPoint viaSelfWith]
     last
 
   // === the ADR's ordinary `new` and `new:` (CbProtoBase) ===

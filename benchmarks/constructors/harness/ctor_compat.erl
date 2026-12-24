@@ -2,7 +2,8 @@
 %% SPDX-License-Identifier: Apache-2.0
 
 %% Which mixes of module and runtime generations work while code is loaded hot
-%% (ADR 0170). `today` is the module as compiled now, `after` as rewrite.py emits it.
+%% (ADR 0170). `today` is the module as compiled now; `after` comes from rewrite.py or from another toolchain
+%% (compat.sh). Loading a module here is a hot reload: it registers the class again.
 -module(ctor_compat).
 
 -export([run/1]).
@@ -16,16 +17,15 @@
 
 run([Today, After]) ->
     ctor_bench:boot(),
-    New = filename:dirname(After),
-    Both = [{new_caller, New}, {caller, Today}, {point, Today}, {point3, Today}, {counter, Today}],
+    Both = [{caller, Today}, {point, Today}, {point3, Today}, {counter, Today}],
     [scenario(Name, lists:foldl(fun({K, V}, A) -> lists:keystore(K, 1, A, {K, V}) end, Both, Change))
      || {Name, Change} <- [
             {"all today", []},
             {"classes reloaded after the change, caller compiled before", [{point, After}, {point3, After}, {counter, After}]},
             {"only the parent class after the change", [{point, After}]},
             {"only the subclass after the change", [{point3, After}]},
-            {"new call sites, classes from before the change", [{caller, New}]},
-            {"everything after the change", [{caller, New}, {point, After}, {point3, After}, {counter, After}]}
+            {"new call sites, classes from before the change", [{caller, After}]},
+            {"everything after the change", [{caller, After}, {point, After}, {point3, After}, {counter, After}]}
         ]],
     entry_cost(Today, After),
     ok.
@@ -37,9 +37,6 @@ scenario(Name, Modules) ->
     Point = beamtalk_class_registry:resolve_class_object('CbPoint'),
     Counter = beamtalk_class_registry:resolve_class_object('CbCounter'),
     check("CbPoint new", fun() -> ?BENCH:'class_newLiteral:'(Self, 3) end, fun(?P(0, 0)) -> true end),
-    %% Only a caller compiled after the change has this call site.
-    proplists:get_value(caller, Modules) =:= proplists:get_value(new_caller, Modules) andalso
-        check("CbPoint new: #{..}, new call site", fun() -> ?BENCH:'class_protoNewWithLiteral:'(Self, 3) end, fun(?P(1, 2)) -> true end),
     check("CbPoint new: #{..}", fun() -> ?BENCH:'class_newWithLiteral:'(Self, 3) end, fun(?P(1, 2)) -> true end),
     check("c new", fun() -> ?BENCH:'class_newVariable:c:'(Self, 3, Point) end, fun(?P(0, 0)) -> true end),
     check("c new: #{..}", fun() -> ?BENCH:'class_newWithVariable:c:'(Self, 3, Point) end, fun(?P(1, 2)) -> true end),
@@ -96,7 +93,7 @@ entry_cost(Today, After) ->
             load(Module, Today),
             A = Time(F),
             load(Module, After),
-            io:format("Erlang `~ts`: ~.1f ns today, ~.1f ns thin (best of 7)~n", [Label, A, Time(F)])
+            io:format("Erlang `~ts`: ~.1f ns today, ~.1f ns after (best of 7)~n", [Label, A, Time(F)])
         end
      || {Label, Module, _, F} <- Rows
     ].
