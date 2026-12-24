@@ -443,8 +443,7 @@ fn test_generate_spawn_function() {
         &[
             "call 'beamtalk_class_instantiation':'check_spawn_args'",
             "call 'maps':'merge'(DefaultState, CheckedArgs)",
-            "call 'beamtalk_actor':'take_init_ack'(FinalState, 'initialized')",
-            "{'ok', AckState}",
+            "call 'beamtalk_actor_initialize':'init_result'('Counter', FinalState, 'false')",
         ],
     );
 }

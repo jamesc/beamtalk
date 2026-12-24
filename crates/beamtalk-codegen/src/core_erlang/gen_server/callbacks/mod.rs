@@ -79,16 +79,6 @@ fn noreply(state: Document<'static>) -> Document<'static> {
     form::tuple([leaf::atom("noreply"), state])
 }
 
-/// ADR 0078: Identifies a single class's `initialize` method in the
-/// auto-chained dispatch sequence emitted by `generate_handle_continue`.
-#[derive(Debug, Clone)]
-pub(in crate::core_erlang) struct InitializeChainEntry {
-    /// Compiled Erlang module name for this class (e.g. `"bt@caching_database_actor"`).
-    /// The `safe_dispatch` call targets this module so dispatch starts at the
-    /// class's own table rather than walking from the leaf.
-    pub module_name: String,
-}
-
 /// ADR 0078: A typed-no-default state field annotated with the class
 /// that declared it, so post-initialize diagnostics can name the owning class
 /// rather than always the leaf.
@@ -208,9 +198,7 @@ fn clean_state_let(
 
 /// The Core Erlang variable names of one pdict install / uninstall bracket
 /// around a `safe_dispatch` (BT-4888): the `State` the install replaced, the
-/// uninstall's result, and the call-stack erase's result. The re-entrant
-/// self-send brackets use one fixed set; each `handle_continue` chain entry
-/// needs its own, because its brackets nest in one function body.
+/// uninstall's result, and the call-stack erase's result.
 struct PdictVars {
     old: String,
     restore: String,
@@ -227,20 +215,10 @@ impl PdictVars {
             clear: "_ClearStack".to_string(),
         }
     }
-
-    /// The bracket around chain entry `idx`'s `initialize` in
-    /// `generate_handle_continue`.
-    fn chain_step(idx: &str) -> Self {
-        Self {
-            old: format!("_OldPdict{idx}"),
-            restore: format!("_RestorePdict{idx}"),
-            clear: format!("_ClearStack{idx}"),
-        }
-    }
 }
 
-/// The pieces that vary between the three "log the error, then stop" arms
-/// of the generated `init/1` (BT-4887).
+/// The pieces of the generated uninitialized-field check's "log the error, then
+/// stop" arm.
 struct LogAndStop<'a> {
     /// Variable bound to `beamtalk_error:format_safe/1,2`'s message.
     msg_var: String,
@@ -248,33 +226,27 @@ struct LogAndStop<'a> {
     class_name_var: String,
     /// The class module whose `class_name/0` is called.
     module_name: &'a str,
-    /// The arguments of `format_safe` (one error, or `{Type, Reason}, Stack`).
+    /// The argument of `format_safe`.
     format_safe_args: Document<'static>,
     /// The logger's `'reason'` value.
     reason: Document<'static>,
-    /// The logger's optional `'stacktrace'` value.
-    stacktrace: Option<Document<'static>>,
     /// The first element after `'stop'`.
     stop_reason: Document<'static>,
     /// The state element of the `{'stop', Reason, State}` tuple.
     stop_state: Document<'static>,
 }
 
-/// BT-4887: the one "`format_safe` + `class_name` + `logger:error` + `{'stop', …}`"
-/// arm shared by the generated `init/1`'s uninitialized-field check and its
-/// two `{'error', …}` result clauses.
+/// BT-4887: the "`format_safe` + `class_name` + `logger:error` + `{'stop', …}`"
+/// arm of the generated uninitialized-field check.
 fn log_and_stop_arm(arm: LogAndStop<'_>) -> Document<'static> {
-    let mut log_entries = vec![
+    let log_entries = vec![
         (leaf::atom("class"), leaf::var(arm.class_name_var.clone())),
         (leaf::atom("reason"), arm.reason),
+        (
+            leaf::atom("domain"),
+            Document::Str("['beamtalk'|['runtime'|[]]]"),
+        ),
     ];
-    if let Some(stack) = arm.stacktrace {
-        log_entries.push((leaf::atom("stacktrace"), stack));
-    }
-    log_entries.push((
-        leaf::atom("domain"),
-        Document::Str("['beamtalk'|['runtime'|[]]]"),
-    ));
     let log_map = form::map_literal(log_entries);
     let stop = form::tuple([leaf::atom("stop"), arm.stop_reason, arm.stop_state]);
     let log = bind(
@@ -342,51 +314,11 @@ mod tests {
     // cross-file `ClassInfo` path — see the `inherited_typed_no_default_fields`
     // tests below.
 
-    // --- user_defined_initialize_chain (no-hierarchy fallback) ---
+    // --- class_or_ancestor_overrides_terminate (BT-3596, no-hierarchy fallback) ---
 
-    fn class_with_initialize(name: &str) -> ClassDefinition {
-        let init_method = MethodDefinition::new(
-            MessageSelector::Unary("initialize".into()),
-            Vec::new(),
-            Vec::new(),
-            s(),
-        );
-        ClassDefinition::new(id(name), id("Actor"), Vec::new(), vec![init_method], s())
-    }
-
-    fn class_without_initialize(name: &str) -> ClassDefinition {
+    fn class_without_methods(name: &str) -> ClassDefinition {
         ClassDefinition::new(id(name), id("Actor"), Vec::new(), Vec::new(), s())
     }
-
-    #[test]
-    fn user_defined_initialize_chain_no_hierarchy_with_initialize() {
-        let generator = CoreErlangGenerator::new("my_actor");
-        let module = module_with_class(class_with_initialize("MyActor"));
-        let chain = generator.user_defined_initialize_chain(&module, "MyActor");
-        assert_eq!(chain.len(), 1);
-        assert_eq!(
-            chain[0].module_name,
-            generator.compiled_module_name("MyActor")
-        );
-    }
-
-    #[test]
-    fn user_defined_initialize_chain_no_hierarchy_without_initialize() {
-        let generator = CoreErlangGenerator::new("my_actor");
-        let module = module_with_class(class_without_initialize("MyActor"));
-        let chain = generator.user_defined_initialize_chain(&module, "MyActor");
-        assert!(chain.is_empty());
-    }
-
-    #[test]
-    fn user_defined_initialize_chain_no_hierarchy_unknown_leaf_class() {
-        let generator = CoreErlangGenerator::new("my_actor");
-        let module = module_with_class(class_with_initialize("MyActor"));
-        let chain = generator.user_defined_initialize_chain(&module, "UnknownClass");
-        assert!(chain.is_empty());
-    }
-
-    // --- class_or_ancestor_overrides_terminate (BT-3596, no-hierarchy fallback) ---
 
     fn class_with_terminate(name: &str) -> ClassDefinition {
         let terminate_method = MethodDefinition::new(
@@ -417,7 +349,7 @@ mod tests {
     #[test]
     fn class_or_ancestor_overrides_terminate_no_hierarchy_without_override() {
         let generator = CoreErlangGenerator::new("my_actor");
-        let module = module_with_class(class_without_initialize("MyActor"));
+        let module = module_with_class(class_without_methods("MyActor"));
         assert!(!generator.class_or_ancestor_overrides_terminate(&module, "MyActor"));
     }
 

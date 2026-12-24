@@ -15,9 +15,9 @@ use beamtalk_cerl_doc::{Document, INDENT, leaf, line, nest};
 use beamtalk_core::ast::{ClassDefinition, Expression, Module, SlotKind};
 
 use super::{
-    CommittedStateKeys, INTERNAL_STATE_KEYS, InheritedTypedField, InitializeChainEntry,
-    InternalStateKey, LogAndStop, arm, arm_inline, bind, case_block, clean_state_let,
-    log_and_stop_arm, noreply, skip_initialize_case,
+    CommittedStateKeys, INTERNAL_STATE_KEYS, InheritedTypedField, InternalStateKey, LogAndStop,
+    arm, arm_inline, bind, case_block, clean_state_let, log_and_stop_arm, noreply,
+    skip_initialize_case,
 };
 
 impl CoreErlangGenerator {
@@ -83,26 +83,13 @@ impl CoreErlangGenerator {
         // When true, we'll call the parent's init to inherit state fields
         let has_parent_init = current_class.is_some_and(Self::has_parent_actor_module);
 
-        // Check if the class defines an initialize method.
-        // If so, dispatch it at the end of init/1 — but only when not called
-        // as a parent state-building helper. The __skip_initialize__ flag in
-        // InitArgs suppresses dispatch when a child's init calls us as a helper.
-        //
-        // ADR 0078: Also defer to handle_continue when any *ancestor*
-        // class defines initialize — handle_continue auto-chains each ancestor's
-        // initialize parent-first. And defer when any class in the chain has
-        // typed-no-default fields so the post-initialize validation runs.
-        let chain_has_initialize = current_class.is_some_and(|c| {
-            !self
-                .user_defined_initialize_chain(module, &c.name.name)
-                .is_empty()
-        });
-        let chain_has_typed_no_default = current_class.is_some_and(|c| {
+        // Fields that `handle_continue/2` checks after the `initialize` chain:
+        // they need that step even when no class defines `initialize`.
+        let has_field_check = current_class.is_some_and(|c| {
             !self
                 .inherited_typed_no_default_fields(module, &c.name.name)
                 .is_empty()
         });
-        let has_initialize = chain_has_initialize || chain_has_typed_no_default;
 
         // BT-3596: trap exits only for classes whose effective `terminate:`
         // is overridden somewhere in the hierarchy — see
@@ -132,17 +119,7 @@ impl CoreErlangGenerator {
         // report class names via lookup_class/1.
         let class_name = current_class.map_or_else(|| module_name.clone(), |c| c.name.name.clone());
 
-        // Generate the init return — either plain {ok, State} or
-        // dispatch initialize first, then return {ok, NewState} / {stop, Error}.
-        // When has_initialize is true, we wrap the dispatch in a guard that
-        // checks __skip_initialize__ in InitArgs, so parent helpers skip it.
-        // Lifecycle start telemetry is emitted here, guarded by
-        // __skip_initialize__ so parent helper calls don't double-fire.
-        let init_return = if has_initialize {
-            Self::init_initialize_guarded_doc(&class_name)
-        } else {
-            Self::init_plain_return_doc(&class_name)
-        };
+        let init_return = Self::init_return_doc(&class_name, has_field_check);
 
         if has_parent_init {
             // Call parent's init to get inherited state, then merge with our state
@@ -547,75 +524,16 @@ impl CoreErlangGenerator {
         )
     }
 
-    /// Generate a plain init return with lifecycle telemetry.
+    /// The end of `init/1`.
     ///
-    /// For classes WITHOUT `initialize`, emits lifecycle start telemetry
-    /// guarded by `__skip_initialize__` so parent helper calls don't double-fire.
-    /// When called as a parent helper (flag is 'true'), skips telemetry and
-    /// returns `{ok, State}` directly.
-    fn init_plain_return_doc(class_name: &str) -> Document<'static> {
+    /// Called as the state helper of a subclass (`__skip_initialize__`), it
+    /// answers the state alone. As the actor's own `init/1` it answers
+    /// `beamtalk_actor_initialize:init_result/3`, which announces the start and,
+    /// when there is an `initialize` to run or a field to check, defers to
+    /// `handle_continue/2`. Which classes define `initialize` is read there at
+    /// each start, never fixed here (BT-7119).
+    fn init_return_doc(class_name: &str, has_field_check: bool) -> Document<'static> {
         docvec![
-            // Guard telemetry behind __skip_initialize__ to avoid
-            // double-fire when called as parent state-building helper
-            "in ",
-            skip_initialize_case(
-                arm(
-                    [leaf::atom("true")],
-                    bind(
-                        leaf::var("CleanState"),
-                        form::call(
-                            "maps",
-                            "remove",
-                            [
-                                leaf::atom(sentinel_tags::SKIP_INITIALIZE),
-                                leaf::var("FinalState")
-                            ],
-                        ),
-                        form::tuple([leaf::atom("ok"), leaf::var("CleanState")]),
-                    ),
-                ),
-                arm(
-                    [leaf::atom("false")],
-                    Self::lifecycle_call_let(
-                        "lifecycle_started",
-                        "_TelStart",
-                        class_name,
-                        Vec::new(),
-                        // BT-3992: strip the starter's initialize-ack
-                        // target and ack at once — no `initialize` step
-                        // follows, so startup ends here.
-                        bind(
-                            leaf::var("AckState"),
-                            form::call(
-                                "beamtalk_actor",
-                                "take_init_ack",
-                                [leaf::var("FinalState"), leaf::atom("initialized")],
-                            ),
-                            form::tuple([leaf::atom("ok"), leaf::var("AckState")]),
-                        ),
-                    ),
-                ),
-            ),
-        ]
-    }
-
-    /// Generate the guarded initialize dispatch block for init/1.
-    ///
-    /// Checks `__skip_initialize__` in `InitArgs` — when a child's init calls
-    /// us as a parent state helper, it sets this flag to prevent double dispatch.
-    /// When called as the outermost init (by OTP), the flag is absent and
-    /// initialize is deferred to `handle_continue`.
-    ///
-    /// Uses OTP's `handle_continue` pattern instead of dispatching
-    /// initialize inline. This ensures the `gen_server` message loop is running
-    /// when initialize executes, so self-sends don't deadlock. OTP guarantees
-    /// no messages arrive before `handle_continue` runs.
-    ///
-    /// Also emits lifecycle start telemetry in the non-helper branch.
-    fn init_initialize_guarded_doc(class_name: &str) -> Document<'static> {
-        docvec![
-            "%% BT-1417/BT-1541: Defer initialize to handle_continue unless called as a parent helper",
-            line(),
             "in ",
             skip_initialize_case(
                 arm(
@@ -636,42 +554,14 @@ impl CoreErlangGenerator {
                 ),
                 arm(
                     [leaf::atom("false")],
-                    // Strip the flag from state before returning
-                    bind(
-                        leaf::var("CleanState1"),
-                        form::call(
-                            "maps",
-                            "remove",
-                            [
-                                leaf::atom(sentinel_tags::SKIP_INITIALIZE),
-                                leaf::var("FinalState")
-                            ],
-                        ),
-                        // Emit lifecycle start telemetry before returning
-                        Self::lifecycle_call_let(
-                            "lifecycle_started",
-                            "_TelStart",
-                            class_name,
-                            Vec::new(),
-                            // BT-3992: strip the starter's initialize-ack
-                            // target and keep it for handle_continue's
-                            // `initialize` step, which acks once it succeeds.
-                            bind(
-                                leaf::var("AckState"),
-                                form::call(
-                                    "beamtalk_actor",
-                                    "take_init_ack",
-                                    [leaf::var("CleanState1"), leaf::atom("initializing")],
-                                ),
-                                // Return {ok, State, {continue, initialize}} to defer
-                                // initialize dispatch to handle_continue where the loop is running
-                                form::tuple([
-                                    leaf::atom("ok"),
-                                    leaf::var("AckState"),
-                                    form::tuple([leaf::atom("continue"), leaf::atom("initialize")]),
-                                ]),
-                            ),
-                        ),
+                    form::call(
+                        "beamtalk_actor_initialize",
+                        "init_result",
+                        [
+                            leaf::atom(class_name.to_owned()),
+                            leaf::var("FinalState"),
+                            leaf::atom(if has_field_check { "true" } else { "false" }),
+                        ],
                     ),
                 ),
             ),
@@ -776,7 +666,6 @@ impl CoreErlangGenerator {
                                     module_name: &self.module_name,
                                     format_safe_args: leaf::var(err_var1.clone()),
                                     reason: leaf::var(err_var1.clone()),
-                                    stacktrace: None,
                                     // The exception object: Beamtalk code reads this
                                     // reason in `onExit:` and `#DOWN`.
                                     stop_reason: form::call(
@@ -808,69 +697,6 @@ impl CoreErlangGenerator {
         )
     }
 
-    /// ADR 0078: Returns the list of user-defined initializers to run
-    /// for a class, parent-first.
-    ///
-    /// Each entry identifies a class in the inheritance chain (leaf last) that
-    /// defines its own `initialize` method. Root classes (`Actor`, `Object`,
-    /// `ProtoObject`) are excluded because their `initialize` is a no-op default
-    /// — running them would generate unnecessary dispatch calls.
-    ///
-    /// Uses the compile-time `ClassHierarchy` snapshot so cross-file ancestors
-    /// are visible. When the hierarchy is unavailable (e.g. generator
-    /// constructed standalone without `generate_module_with_warnings`), falls
-    /// back to the leaf class's own `initialize` method if the AST defines one
-    /// so single-class initialization still runs.
-    pub(in crate::core_erlang) fn user_defined_initialize_chain(
-        &self,
-        module: &Module,
-        leaf_class: &str,
-    ) -> Vec<InitializeChainEntry> {
-        let Some(hierarchy) = self.class_hierarchy.as_ref() else {
-            // Fallback: AST only, leaf class initialize.
-            return module
-                .classes
-                .iter()
-                .find(|c| c.name.name == leaf_class)
-                .filter(|c| c.methods.iter().any(|m| m.selector.name() == "initialize"))
-                .map(|c| {
-                    vec![InitializeChainEntry {
-                        module_name: self.compiled_module_name(&c.name.name),
-                    }]
-                })
-                .unwrap_or_default();
-        };
-
-        // Build the chain parent-first: leaf's superclass_chain returns
-        // immediate ancestors first (Actor, Object, ProtoObject at the end
-        // after user classes). Reverse to put the root ancestor first, then
-        // append the leaf.
-        let mut ordered: Vec<ecow::EcoString> = hierarchy
-            .superclass_chain(leaf_class)
-            .into_iter()
-            .rev()
-            .collect();
-        ordered.push(ecow::EcoString::from(leaf_class));
-
-        let mut out = Vec::new();
-        for name in ordered {
-            // Skip root no-op initialize owners — Actor's `initialize` is a
-            // no-op per ADR 0078 and we don't generate a dispatch for it.
-            if matches!(name.as_str(), "Actor" | "Object" | "ProtoObject") {
-                continue;
-            }
-            let defines_initialize = hierarchy
-                .get_class(name.as_str())
-                .is_some_and(|info| info.methods.iter().any(|m| m.selector == "initialize"));
-            if !defines_initialize {
-                continue;
-            }
-            let module_name = self.compiled_module_name(name.as_str());
-            out.push(InitializeChainEntry { module_name });
-        }
-        out
-    }
-
     /// BT-3596: Returns true when `leaf_class`, or an ancestor other than
     /// `Actor`/`Object`/`ProtoObject`, defines its own `terminate:` method —
     /// i.e. overrides `Actor`'s no-op default `terminate:`.
@@ -885,7 +711,7 @@ impl CoreErlangGenerator {
     /// parent-EXIT path in the generated `gen_server` loop call
     /// `terminate/2` before exiting.
     ///
-    /// Same AST-only fallback as `user_defined_initialize_chain`: when the
+    /// When the
     /// compile-time `ClassHierarchy` snapshot is unavailable, falls back to
     /// the leaf class's own AST methods so single-class compilation (e.g.
     /// the REPL, or a generator built without `generate_module_with_warnings`)

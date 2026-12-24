@@ -9,96 +9,55 @@ use super::*;
 
 // ── initialize chain codegen coverage ────────────────────────────
 
-/// When an Actor defines an `initialize` method, `init/1`
-/// must NOT call it inline. Instead it emits a `__skip_initialize__` guard
-/// and returns `{'ok', CleanState1, {'continue', 'initialize'}}` so OTP
-/// invokes `handle_continue/2` after the message loop starts, avoiding
-/// deadlock on self-sends from within initialize.
+/// `init/1` never calls `initialize` inline. As a subclass's state helper
+/// (`__skip_initialize__`) it answers the state alone, else
+/// `beamtalk_actor_initialize:init_result/3`, which defers the chain to
+/// `handle_continue/2`, so that a send to `self` in `initialize` cannot deadlock.
 #[test]
-fn test_actor_with_initialize_defers_to_handle_continue() {
-    let src = concat!(
-        "Actor subclass: Counter\n",
-        "  state: value = 0\n\n",
-        "  initialize =>\n",
-        "    self.value := 10\n\n",
-        "  getValue => self.value\n",
+fn test_actor_init_defers_initialize_to_the_runtime() {
+    let code = codegen_named(
+        concat!(
+            "Actor subclass: Counter\n",
+            "  state: value = 0\n\n",
+            "  initialize =>\n",
+            "    self.value := 10\n\n",
+            "  getValue => self.value\n",
+        ),
+        "counter",
     );
-    let code = codegen_named(src, "counter");
-
-    // init/1 must contain the __skip_initialize__ guard so that when
-    // a subclass calls this as a parent state-builder, initialize is not
-    // dispatched a second time.
     assert_has(
-        "init/1 must guard against double-dispatch with __skip_initialize__",
+        "init/1 answers the state alone to a subclass, and else defers",
         &code,
-        &["'__skip_initialize__'"],
+        &[
+            "'__skip_initialize__', FinalState",
+            "{'ok', CleanState}",
+            "call 'beamtalk_actor_initialize':'init_result'('Counter', FinalState, 'false')",
+        ],
     );
-
-    // The non-helper branch must return {ok, State, {continue, initialize}} to
-    // hand off to handle_continue.
     assert_has(
-        "init/1 must return {continue, initialize} to defer initialize dispatch",
+        "handle_continue/2 runs the chain",
         &code,
-        &["{'continue', 'initialize'}"],
-    );
-
-    // The CleanState variants strip the flag from state before returning.
-    assert_has(
-        "init/1 must strip __skip_initialize__ flag from FinalState",
-        &code,
-        &["'__skip_initialize__', FinalState"],
+        &[
+            "'handle_continue'/2 = fun (Continue, State) ->",
+            "<'initialize'> when 'true' ->",
+            "call 'beamtalk_actor_initialize':'run'('Counter', State)",
+            "{'noreply', InitCleanState}",
+        ],
     );
 }
 
-/// ADR 0078: When an Actor defines `initialize`, `handle_continue/2`
-/// must build a pdict-stash + `safe_dispatch` loop so each class in the
-/// initialize chain gets a chance to run. Verifies the pdict stash/restore,
-/// the `safe_dispatch` call, and the final `noreply` return.
+/// BT-7119: which classes define `initialize` is read when the actor starts. So the
+/// generated callbacks are the same with and without one.
 #[test]
-fn test_handle_continue_dispatches_initialize_chain() {
-    let src = concat!(
-        "Actor subclass: Counter\n",
-        "  state: value = 0\n\n",
-        "  initialize =>\n",
-        "    self.value := 10\n\n",
-        "  getValue => self.value\n",
-    );
-    let code = codegen_named(src, "counter");
-
-    // The callback function must be present.
-    assert_has(
-        "handle_continue/2 must be generated",
-        &code,
-        &["'handle_continue'/2 = fun (Continue, State) ->"],
-    );
-
-    // The <'initialize'> pattern dispatches the chain.
-    assert_has(
-        "handle_continue/2 must match on 'initialize' continuation",
-        &code,
-        &["<'initialize'> when 'true' ->"],
-    );
-
-    // pdict stash/restore brackets every safe_dispatch call to
-    // preserve re-entrant self-send semantics inside initialize.
-    assert!(
-        code.contains("call 'beamtalk_actor_state':'install'(")
-            && code.contains("call 'beamtalk_actor_state':'uninstall'("),
-        "handle_continue/2 must install/uninstall the actor-state cell for re-entrant sends. Got:\n{code}"
-    );
-
-    // The chain dispatches initialize via safe_dispatch on the class module.
-    assert_has(
-        "handle_continue/2 must dispatch 'initialize' via safe_dispatch",
-        &code,
-        &["'safe_dispatch'('initialize',"],
-    );
-
-    // On success (the reply arm), the outer result is a noreply continuation.
-    assert_has(
-        "handle_continue/2 must return noreply on successful initialize",
-        &code,
-        &["'noreply'"],
+fn test_initialize_chain_is_not_fixed_in_the_generated_code() {
+    let callbacks = |src: &str| {
+        let code = codegen_named(src, "leaf");
+        ["'init'/1 = fun", "'handle_continue'/2 = fun"]
+            .map(|start| extract_core_fn(&code, start).expect(start).to_string())
+    };
+    assert_eq!(
+        callbacks("Mid subclass: Leaf\n  initialize => nil\n"),
+        callbacks("Mid subclass: Leaf\n  other => nil\n")
     );
 }
 
@@ -233,8 +192,7 @@ fn test_init_actor_with_declared_shape_version_writes_real_value() {
 // `beamtalk_core::semantic_analysis::requires_definite_assignment`'s Union
 // nilability (ADR 0124 §7 A1), type_annotation_display
 // Singleton/Generic/SelfType/SelfClass/ClassOf variants,
-// user_defined_initialize_chain fallback when class_hierarchy is None,
-// and inherited_typed_no_default_fields fallback.
+// and the inherited_typed_no_default_fields fallback when class_hierarchy is None.
 // (Function names rather than line numbers so these references don't drift as
 // callbacks.rs evolves.)
 //
@@ -244,7 +202,7 @@ fn test_init_actor_with_declared_shape_version_writes_real_value() {
 //   inherited_typed_no_default_fields that calls
 //   requires_definite_assignment and type_annotation_display.
 // - Tests 7-15: direct CoreErlangGenerator unit tests (class_hierarchy = None)
-//   to exercise the no-hierarchy fallback paths in both functions.
+//   to exercise the no-hierarchy fallback path.
 
 /// Shared helper: a single-class Actor Module with one typed-no-default state field.
 fn make_actor_typed_no_default(field_name: &str, ty: TypeAnnotation) -> Module {
@@ -269,7 +227,7 @@ fn make_actor_typed_no_default(field_name: &str, ty: TypeAnnotation) -> Module {
 #[test]
 fn test_actor_typed_union_nil_field_is_nilable() {
     // requires_definite_assignment Union branch: Union([Integer, Nil]) is nilable.
-    // The field is excluded from typed-no-default so no initialize continuation emitted.
+    // The field is excluded from typed-no-default so init/1 announces no field check.
     let s = Span::new(0, 0);
     let union_nil = TypeAnnotation::union(
         vec![
@@ -282,10 +240,10 @@ fn test_actor_typed_union_nil_field_is_nilable() {
     let result = generate_module(&module, CodegenOptions::new("bt@test_actor"));
     assert!(result.is_ok(), "Codegen should succeed: {result:?}");
     let code = result.unwrap();
-    assert_lacks(
-        "Nil-union field is nilable so no initialize continuation is needed",
+    assert_has(
+        "Nil-union field is nilable so there is no field to check after initialize",
         &code,
-        &["{'continue', 'initialize'}"],
+        &["'init_result'('TestActor', FinalState, 'false')"],
     );
     // Positive guard (symmetric with test 2): a nilable field must NOT emit the
     // typed-no-default validation. Without this, the negative assertion above
@@ -416,51 +374,6 @@ fn test_actor_typed_class_of_field_triggers_validation() {
         "ClassOf-typed field should trigger typed-no-default validation",
         &code,
         &["'uninitialized_state_error'"],
-    );
-}
-
-#[test]
-fn test_user_defined_initialize_chain_fallback_with_initialize() {
-    // user_defined_initialize_chain fallback: class_hierarchy is
-    // None, actor defines initialize → fallback returns chain containing the leaf.
-    let src = concat!(
-        "Actor subclass: TestActor\n",
-        "  state: value = 0\n\n",
-        "  initialize =>\n",
-        "    self.value := 42\n",
-    );
-    let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
-    let (module, _) = beamtalk_core::source_analysis::parse(tokens);
-    let generator = crate::core_erlang::CoreErlangGenerator::new("bt@test_actor");
-    let chain = generator.user_defined_initialize_chain(&module, "TestActor");
-    assert_eq!(
-        chain.len(),
-        1,
-        "Fallback should return one entry for the initialize method"
-    );
-    assert_eq!(
-        chain[0].module_name,
-        generator.compiled_module_name("TestActor"),
-        "Chain entry should target the leaf class's module"
-    );
-}
-
-#[test]
-fn test_user_defined_initialize_chain_fallback_without_initialize() {
-    // user_defined_initialize_chain fallback: class_hierarchy is
-    // None, no initialize method → fallback returns empty chain.
-    let src = concat!(
-        "Actor subclass: TestActor\n",
-        "  state: value = 0\n",
-        "  getValue => self.value\n",
-    );
-    let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
-    let (module, _) = beamtalk_core::source_analysis::parse(tokens);
-    let generator = crate::core_erlang::CoreErlangGenerator::new("bt@test_actor");
-    let chain = generator.user_defined_initialize_chain(&module, "TestActor");
-    assert!(
-        chain.is_empty(),
-        "No initialize method should produce an empty fallback chain"
     );
 }
 
@@ -726,9 +639,9 @@ fn test_actor_with_parent_init_and_initialize_defers_to_handle_continue() {
         &["'__skip_initialize__'"],
     );
     assert_has(
-        "init/1 must return {continue, initialize} to defer initialize",
+        "init/1 must defer initialize to the runtime",
         &code,
-        &["{'continue', 'initialize'}"],
+        &["'init_result'('LoggingInitCounter', FinalState, 'false')"],
     );
 
     // handle_continue must exist and dispatch initialize.
@@ -738,9 +651,9 @@ fn test_actor_with_parent_init_and_initialize_defers_to_handle_continue() {
         &["'handle_continue'/2"],
     );
     assert_has(
-        "handle_continue must dispatch initialize via safe_dispatch",
+        "handle_continue must run the initialize chain",
         &code,
-        &["'safe_dispatch'('initialize'"],
+        &["call 'beamtalk_actor_initialize':'run'('LoggingInitCounter', State)"],
     );
 }
 
@@ -873,17 +786,17 @@ fn test_cross_file_ancestor_nil_typed_fields_excluded_from_validation() {
     );
 
     // Because BaseActor ≠ Actor/Object (has_parent_init=true) AND reqField is a
-    // typed-no-default field (has_initialize=true via chain_has_typed_no_default),
-    // init/1 must call the parent and defer to handle_continue.
+    // typed-no-default field, init/1 must call the parent and always defer to
+    // handle_continue.
     assert_has(
         "init/1 must call parent bt@base_actor:init/1 for has_parent_init path",
         &code,
         &["'bt@base_actor':'init'("],
     );
     assert_has(
-        "init/1 must return {continue, initialize} to defer post-initialize check",
+        "init/1 must ask for the post-initialize check",
         &code,
-        &["{'continue', 'initialize'}"],
+        &["FinalState, 'true')"],
     );
 }
 

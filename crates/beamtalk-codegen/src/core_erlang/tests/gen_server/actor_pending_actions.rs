@@ -117,11 +117,11 @@ fn test_handle_continue_runs_queued_continuation_like_a_cast() {
     );
 }
 
-/// BT-3992: startup ends when `initialize` returns. `init/1` hands the
-/// starter's ack target to `take_init_ack/2` (`'initializing'`, since an
-/// `initialize` step follows), and `handle_continue/2` passes its final
-/// result — after the pending actions were applied, so a `self stopWith:` in
-/// `initialize` still fails the start — through `ack_initialized/2`.
+/// BT-3992: startup ends when `initialize` returns. `init/1` ends in
+/// `beamtalk_actor_initialize:init_result/3`, which takes the starter's ack
+/// target, and `handle_continue/2` passes its final result — after the pending
+/// actions were applied, so a `self stopWith:` in `initialize` still fails the
+/// start — through `ack_initialized/2`.
 #[test]
 fn test_initialize_step_acks_starter_after_pending_actions() {
     let code = codegen_named(
@@ -132,15 +132,6 @@ fn test_initialize_step_acks_starter_after_pending_actions() {
             "  bump => self.value := self.value + 1\n",
         ),
         "acker",
-    );
-    let init = extract_core_fn(&code, "'init'/1 = fun").expect("init/1");
-    assert!(
-        init.contains("call 'beamtalk_actor':'take_init_ack'(CleanState1, 'initializing')"),
-        "Got:\n{init}"
-    );
-    assert!(
-        init.contains("{'ok', AckState, {'continue', 'initialize'}}"),
-        "Got:\n{init}"
     );
     let cont = extract_core_fn(&code, "'handle_continue'/2 = fun").expect("handle_continue/2");
     let apply = cont
