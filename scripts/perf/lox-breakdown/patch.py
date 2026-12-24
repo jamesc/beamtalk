@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-# Copyright 2026 James Casey
-# SPDX-License-Identifier: Apache-2.0
 """patch.py out_variant switch,switch,...   patch every hot .core and compile it as the build does"""
 import re,sys,os,glob,subprocess,collections
 H=os.path.dirname(os.path.abspath(__file__)); S=os.path.dirname(H); PKG=os.environ.get('PKG','lox'); EB=f'{S}/{PKG}/_build/dev/ebin'
@@ -10,6 +8,8 @@ fields={}
 for f in glob.glob(f'{S}/{PKG}/src/**/*.bt',recursive=True):
     t=open(f).read(); m=re.search(r'Value subclass: (\w+)',t)
     if m: fields[m.group(1)]=set(re.findall(r'^\s*field: (\w+)',t,re.M))
+# dropping the self check or a class-arm miss is right only when the class has no subclasses
+if PKG!='lox' and {'self','kind'}&set(sw): sys.exit('self and kind need sealed classes; only lox has them')
 n=collections.Counter(); uid=[0]
 def bal(s,i):
     """end of the parenthesised group opening at s[i], skipping quoted atoms/strings"""
@@ -62,6 +62,7 @@ def case_end(s,i):
             d-=1
             if d==0: return m.end()
 def patch(mod,s):
+    if 'swapown' in sw: s=sub('swapown',r"call 'persistent_term':'get'\('\w+ class', 'false'\)",lambda m:swapped("'true'",m.group(0)),s)
     if 'swapmoved' in sw: s=sub('swapmoved',rf"call 'persistent_term':'get'\('\$bt_superclass_module:[^']*', ({A})\)",lambda m:swapped(m.group(1),m.group(0)),s)
     if 'swapchain' in sw: s=sub('swapchain',rf"(call 'persistent_term':'get'\(\{{'beamtalk_superclass_chain', {A}\}}, 'undefined'\)) of <({A})>",lambda m:swapped(m.group(2),m.group(1))+f" of <{m.group(2)}>",s)
     if 'swapstatic' in sw: s=sub('swapstatic',r"case call 'persistent_term':'get'\('(\w+) class static calls', ~\{\}~\) of <~\{\{[^}]*?\} := (_StaticRef@\d+)\}~> when 'true' -> \2 <_> when 'true' -> (call 'beamtalk_class_shadow_flags':'static_call_target'\((?:[^()]*)\)) end",lambda m:swapped("{'$beamtalk_class', '%s'}"%m.group(1),m.group(0)),s)
