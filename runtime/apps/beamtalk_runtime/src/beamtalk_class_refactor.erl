@@ -71,6 +71,7 @@ which checks the new name before it turns it into an atom (BT-5728), and
     classRenameTo/2,
     classRenameTo/3,
     refuse_uses_outside_classes/2,
+    class_uses/1,
     %% ADR 0114 Phase 4: `Workspace changes revert:`'s `'rename-class'` undo needs the
     %% SAME identity-move-then-retire sequence `classRenameTo/2`'s own forward path
     %% uses (`beamtalk_repl_loader:finish_rename_class_revert/1` calls this directly;
@@ -834,6 +835,21 @@ definition_rewrite_site(OldNameBin, NewNameBin, #{source_file := SourceFile}) ->
 definition_rewrite_site(_OldNameBin, _NewNameBin, _Classification) ->
     %% Dynamic class: no backing source (ChangeLog schema's sites[0] = null).
     undefined.
+
+-doc """
+Each use of the class `ClassNameBin` in the loaded classes that a rename of it would
+change now, as the method it is in. One in a class declaration has no selector and no
+side. The class's own header is not among them.
+""".
+-spec class_uses(binary()) ->
+    [{binary(), binary() | undefined, instance | class | undefined}].
+class_uses(ClassNameBin) ->
+    [
+        {Owner, Selector, Side}
+     || #{method := #{class := Owner, selector := Selector, side := Side}} <-
+            reference_rewrite_sites(binary_to_atom(ClassNameBin), ClassNameBin) ++
+                declaration_rewrite_sites(ClassNameBin, ClassNameBin)
+    ].
 
 %% What takes the name of a class away: a rename, or the undo of one.
 -type renaming() :: 'renameTo:' | 'revert:'.

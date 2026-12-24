@@ -72,6 +72,7 @@ renamed_edits_test_() ->
             fun definition_after_a_class_rename/1,
             fun class_rename_with_uses_outside_classes/1,
             fun undo_of_a_class_rename_with_uses_outside_classes/1,
+            fun undo_of_a_class_rename_with_later_users/1,
             fun class_rename_with_field_after_a_method/1,
             fun method_rename_in_declarations/1,
             fun edits_after_a_move/1,
@@ -1514,6 +1515,65 @@ undo_of_a_class_rename_with_uses_outside_classes(Ctx) ->
         end}
      || {Kind, Word, Text} <- uses_outside_classes(), Kind =/= same_file
     ].
+
+%% A class that began to use the new name after the rename is not among what the undo
+%% changes, so its use would name no class (BT-7028).
+undo_of_a_class_rename_with_later_users(#{project := Project} = Ctx) ->
+    [
+        {lists:flatten(io_lib:format("undo, ~s, then ~p", [Tag, Then])), fun() ->
+            {Class, _Path} = start(Ctx, instance),
+            New = "New" ++ Class,
+            User = "User" ++ Class,
+            eval([Class, " renameTo: #", New]),
+            Named = list_to_binary(fill(Name, New, User)),
+            Make = fun(Text) ->
+                case How of
+                    file -> load(filename:join(Project, User ++ ".bt"), fill(Text, New, User));
+                    prompt -> eval(fill(Text, New, User))
+                end
+            end,
+            _ = Make("Value subclass: USER\n  other => 1\n  class other => 1\n"),
+            _ = Make(Text0),
+            Answer = eval(fill(Use, New, User)),
+            Pending = pending_seqs(),
+            {error, Error} = revert(New, 'rename-class', undefined),
+            [
+                ?assertMatch({{_, _}, _}, {binary:match(message(Error), Part), message(Error)})
+             || Part <- [<<"Cannot undo the rename">>, Named]
+            ],
+            ?assertEqual(Answer, eval(fill(Use, New, User))),
+            ?assertEqual([{aa, 1}, {sum, 2}], methods(New, instance)),
+            ?assertEqual(Pending, pending_seqs()),
+            case Then of
+                rename_back ->
+                    _ = eval([New, " renameTo: #", Class]),
+                    ?assertEqual(Answer, eval(fill(Use, Class, User)));
+                take_it_out ->
+                    _ = Make("Value subclass: USER\n  other => 1\n  class other => 1\n"),
+                    undo(New, 'rename-class', undefined)
+            end,
+            ?assertEqual([{aa, 1}, {sum, 2}], methods(Class, instance))
+        end}
+     || {Tag, How, Text0, Use, Name} <- [
+            {"a file", file, "Value subclass: USER\n  made => CLASS new aa\n", "USER new made",
+                "USER>>made"},
+            {"a file, class side", file, "Value subclass: USER\n  class made => CLASS new aa\n",
+                "USER made", "USER class>>made"},
+            {"a subclass", file, "CLASS subclass: USER\n", "USER new aa",
+                "the declaration of USER"},
+            {"a field", file, "Value subclass: USER\n  field: made :: Integer = CLASS new aa\n",
+                "USER new made", "the declaration of USER"},
+            {"a class at the prompt", prompt, "Value subclass: USER\n  made => CLASS new aa\n",
+                "USER new made", "USER>>made"},
+            {"an edit", prompt, "USER >> other => CLASS new aa", "USER new other", "USER>>other"},
+            {"an edit, class side", prompt, "USER class >> other => CLASS new aa", "USER other",
+                "USER class>>other"}
+        ],
+        Then <- [rename_back, take_it_out]
+    ].
+
+fill(Text, Class, User) ->
+    lists:flatten(string:replace(string:replace(Text, "CLASS", Class, all), "USER", User, all)).
 
 uses_outside_classes() ->
     [

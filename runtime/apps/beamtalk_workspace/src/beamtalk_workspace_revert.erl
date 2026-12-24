@@ -1226,9 +1226,61 @@ refuse_uses_of_undone_name(Entry) ->
         beamtalk_workspace_changelog:entry_kind(Entry) =:= 'rename-class' andalso
             beamtalk_workspace_changelog:entry_old_class(Entry) =/= Class
     of
-        true -> beamtalk_class_refactor:refuse_uses_outside_classes('revert:', Class);
-        false -> ok
+        true ->
+            ok = beamtalk_class_refactor:refuse_uses_outside_classes('revert:', Class),
+            refuse_uses_since_rename(Entry, Class);
+        false ->
+            ok
     end.
+
+%% The undo changes back what the rename changed. A class that was loaded or edited since,
+%% and uses the present name, is not part of that: its use would name no class.
+-spec refuse_uses_since_rename(beamtalk_workspace_changelog:entry(), binary()) -> ok.
+refuse_uses_since_rename(Rename, Class) ->
+    Old = beamtalk_workspace_changelog:entry_old_class(Rename),
+    [_Definition | Sites] = beamtalk_workspace_changelog:entry_sites(Rename),
+    Changed = [
+        {rename_owner(Owner, Old, Class), Selector, Side}
+     || #{method := #{class := Owner, selector := Selector, side := Side}} <- Sites
+    ],
+    %% An older build did not record the methods: then it can't be told which use is new.
+    Known = length(Changed) =:= length(Sites),
+    case Known andalso lists:usort(beamtalk_class_refactor:class_uses(Class) -- Changed) of
+        false ->
+            ok;
+        [] ->
+            ok;
+        Since ->
+            beamtalk_error:raise(
+                beamtalk_error:with_hint(
+                    revert_state_error(
+                        iolist_to_binary([
+                            <<"Cannot undo the rename: ">>,
+                            Class,
+                            <<" is used since by ">>,
+                            lists:join(<<", ">>, [use_text(Use) || Use <- Since]),
+                            <<". Nothing was changed.">>
+                        ])
+                    ),
+                    iolist_to_binary([
+                        <<"Rename it back instead, which changes them too: `">>,
+                        Class,
+                        <<" renameTo: #">>,
+                        Old,
+                        <<"`. Or take the class out of them first.">>
+                    ])
+                )
+            )
+    end.
+
+-spec rename_owner(binary(), binary(), binary()) -> binary().
+rename_owner(Old, Old, New) -> New;
+rename_owner(Owner, _Old, _New) -> Owner.
+
+-spec use_text({binary(), binary() | undefined, instance | class | undefined}) -> iodata().
+use_text({Owner, undefined, _}) -> [<<"the declaration of ">>, Owner];
+use_text({Owner, Selector, instance}) -> [Owner, <<">>">>, Selector];
+use_text({Owner, Selector, class}) -> [Owner, <<" class>>">>, Selector].
 
 %% BT-6910: a flush wrote the rename in some of its files and failed on another. An undo
 %% changes no file, so the written ones would keep the new name with nothing pending.
