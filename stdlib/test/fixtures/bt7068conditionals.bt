@@ -1,0 +1,65 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Conditionals with a block literal that takes a parameter it isn't given
+/// (BT-7068). A block that ran would have counted itself in `runs`.
+Actor subclass: Bt7068Conditionals
+  state: runs :: Integer = 0
+
+  runs -> Integer => self.runs
+
+  yes: flag => flag
+
+  count =>
+    self.runs := self.runs + 1
+    true
+
+  ifTrue =>
+    sum := 0
+    #(1) do: [:e |
+      sum := sum + e
+      (self yes: true) ifTrue: [:p |
+        own := self count
+        own printString
+      ]
+    ]
+    sum
+
+  ifFalse =>
+    sum := 0
+    #(1) do: [:e |
+      sum := sum + e
+      (self yes: false) ifFalse: [:p |
+        own := self count
+        own printString
+      ]
+    ]
+    sum
+
+  and =>
+    (self yes: true) and: [:p |
+      own := self count
+      own
+    ]
+
+  or =>
+    (self yes: false) or: [:p |
+      own := self count
+      own
+    ]
+
+  ifNil => (self yes: nil) ifNil: [:p | self.runs := self.runs + 1]
+
+  ifTrueIfFalse =>
+    (self yes: true) ifTrue: [:p | self.runs := self.runs + 1] ifFalse: [self.runs := 9]
+
+  ifFalseIfTrue =>
+    (self yes: false) ifFalse: [:p | self.runs := self.runs + 1] ifTrue: [self.runs := 9]
+
+  ifNilIfNotNil =>
+    (self yes: nil) ifNil: [:p | self.runs := self.runs + 1] ifNotNil: [:v | self.runs := 9]
+
+  selfSendReceiver => (self yes: true) ifTrue: [:p | self count]
+
+  otherBlock =>
+    (self yes: true) ifTrue: [self.runs := 5] ifFalse: [:p | self count]

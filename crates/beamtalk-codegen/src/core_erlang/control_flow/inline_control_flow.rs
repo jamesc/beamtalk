@@ -59,16 +59,21 @@ impl CoreErlangGenerator {
             }
             (
                 Some(
-                    Construct::IfTrue | Construct::IfFalse | Construct::IfNotNil | Construct::IfNil,
+                    construct @ (Construct::IfTrue
+                    | Construct::IfFalse
+                    | Construct::IfNotNil
+                    | Construct::IfNil),
                 ),
                 [Expression::Block(block)],
-            ) => self.conditional_needs_mutation_threading(receiver, &[block]),
+            ) => self.conditional_needs_mutation_threading(construct, receiver, &[block]),
             (
                 Some(
-                    Construct::IfTrueIfFalse | Construct::IfNilIfNotNil | Construct::IfNotNilIfNil,
+                    construct @ (Construct::IfTrueIfFalse
+                    | Construct::IfNilIfNotNil
+                    | Construct::IfNotNilIfNil),
                 ),
                 [Expression::Block(b0), Expression::Block(b1)],
-            ) => self.conditional_needs_mutation_threading(receiver, &[b0, b1]),
+            ) => self.conditional_needs_mutation_threading(construct, receiver, &[b0, b1]),
             _ => false,
         }
     }

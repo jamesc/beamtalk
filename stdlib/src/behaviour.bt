@@ -451,6 +451,19 @@ abstract Object subclass: Behaviour
 
   // === Source file and reload (ADR 0040 Phase 2) ===
 
+  /// The name of the BEAM module that holds this class's compiled code, or nil.
+  ///
+  /// For tools that work with the Erlang code loaded in the node. The name is
+  /// chosen by the compiler; do not build one by hand. It may be nil, and
+  /// classes made with `ClassBuilder` can share a module.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Integer beamModuleName class   // => Symbol
+  /// ```
+  sealed beamModuleName -> Symbol | Nil =>
+    (Erlang beamtalk_behaviour_intrinsics) classBeamModuleName: self
+
   /// Return the path of the source file this class was compiled from, or nil.
   ///
   /// Returns nil for stdlib classes, bootstrap classes, and classes created

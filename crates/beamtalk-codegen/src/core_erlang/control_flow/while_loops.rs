@@ -25,7 +25,9 @@
 //! `case` is the tail of a `letrec`-bound `fun` entered via `apply`, a separate
 //! BEAM function from any enclosing `try`.
 
-use super::super::intrinsics::{STATEFUL_BLOCK_DISPATCH_HINT, validate_block_arity_exact};
+use super::super::intrinsics::{
+    STATEFUL_BLOCK_DISPATCH_HINT, other_arity_apply_doc, validate_block_arity_exact,
+};
 use super::super::threaded_ir::{
     self, BindOp, FrameId, RenderCtx, StateAccFallbackReason, ThreadedStmt, ThreadingMode,
     ValueRef, VersionPrefix, VersionedVar,
@@ -1324,7 +1326,6 @@ impl CoreErlangGenerator {
     /// `generate_block_value_structural_fallback`'s single-receiver case.
     pub(in crate::core_erlang) fn generate_while_structural_fallback(
         &mut self,
-        intrinsic_name: &str,
         negate: bool,
         real_selector: &str,
         body: bool,
@@ -1344,25 +1345,8 @@ impl CoreErlangGenerator {
                 .unwrap_or_else(|| "BodyBlock".to_string())
         });
 
-        let runtime_module =
-            super::super::primitive_bindings::PrimitiveBindingTable::runtime_module_for_class(
-                class_name,
-            );
-        let placeholder_args = match &body_param {
-            Some(param) => leaf::var(param.clone()),
-            None => Document::Str(""),
-        };
-        let placeholder_branch = docvec![
-            "call ",
-            leaf::atom(runtime_module),
-            ":'dispatch'(",
-            leaf::atom(intrinsic_name),
-            ", [",
-            placeholder_args,
-            "], ",
-            Document::Str(self_var),
-            ")",
-        ];
+        // What is neither tier is a block of another arity.
+        let other_arity = other_arity_apply_doc(Document::Str(self_var), Document::Nil);
 
         let (continue_atom, exit_atom) = if negate {
             ("'false'", "'true'")
@@ -1402,7 +1386,6 @@ impl CoreErlangGenerator {
             Some(body_param) => self.while_fallback_body_tier_check(
                 &body_param,
                 tier1_loop,
-                placeholder_branch.clone(),
                 real_selector,
                 class_name,
             ),
@@ -1423,20 +1406,19 @@ impl CoreErlangGenerator {
             ", 1) of <'true'> when 'true' -> ",
             self_stateful_error,
             " <'false'> when 'true' -> ",
-            placeholder_branch,
+            other_arity,
             " end end",
         ]
     }
 
     /// The body half of [`Self::generate_while_structural_fallback`]'s tier
     /// check: `tier1_loop` when the body block `body_param` is Tier 1, the
-    /// `stateful_block_dispatch` error when it is Tier 2, `placeholder_branch`
-    /// for a non-block body.
+    /// `stateful_block_dispatch` error when it is Tier 2, the ordinary arity
+    /// error for a block of another arity.
     fn while_fallback_body_tier_check(
         &mut self,
         body_param: &str,
         tier1_loop: Document<'static>,
-        placeholder_branch: Document<'static>,
         real_selector: &str,
         class_name: &str,
     ) -> Document<'static> {
@@ -1445,6 +1427,7 @@ impl CoreErlangGenerator {
             class_name,
             STATEFUL_BLOCK_DISPATCH_HINT,
         );
+        let other_arity = other_arity_apply_doc(leaf::var(body_param.to_string()), Document::Nil);
         docvec![
             "case call 'erlang':'is_function'(",
             leaf::var(body_param.to_string()),
@@ -1455,7 +1438,7 @@ impl CoreErlangGenerator {
             ", 1) of <'true'> when 'true' -> ",
             body_stateful_error,
             " <'false'> when 'true' -> ",
-            placeholder_branch,
+            other_arity,
             " end end",
         ]
     }
@@ -1474,17 +1457,7 @@ impl CoreErlangGenerator {
             "Self"
         };
 
-        let runtime_module =
-            super::super::primitive_bindings::PrimitiveBindingTable::runtime_module_for_class(
-                class_name,
-            );
-        let placeholder_branch = docvec![
-            "call ",
-            leaf::atom(runtime_module),
-            ":'dispatch'('repeat', [], ",
-            Document::Str(self_var),
-            ")",
-        ];
+        let other_arity = other_arity_apply_doc(Document::Str(self_var), Document::Nil);
 
         let tier1_loop = self.repeat_loop_doc(self_var);
 
@@ -1503,7 +1476,7 @@ impl CoreErlangGenerator {
             ", 1) of <'true'> when 'true' -> ",
             stateful_error,
             " <'false'> when 'true' -> ",
-            placeholder_branch,
+            other_arity,
             " end end",
         ]
     }

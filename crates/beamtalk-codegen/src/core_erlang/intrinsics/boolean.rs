@@ -134,8 +134,11 @@ impl CoreErlangGenerator {
                     // x) and: [y]) ifTrue:`) via the same walker
                     // `compile_conditional_receiver` emits with. See that function's doc
                     // comment for how the receiver position threads it.
-                    let needs_threading =
-                        self.conditional_needs_mutation_threading(receiver, &[block]);
+                    let needs_threading = self.conditional_needs_mutation_threading(
+                        Construct::IfTrue,
+                        receiver,
+                        &[block],
+                    );
                     if needs_threading {
                         // Set repl_loop_mutated so the REPL unpacks {Result, State}
                         if self.is_repl_mode() {
@@ -157,8 +160,11 @@ impl CoreErlangGenerator {
                 if let Expression::Block(block) = &arguments[0] {
                     // inline when a nested list op mutates an outer local (see IfTrue).
                     // also inline for a self-send receiver (see IfTrue above).
-                    let needs_threading =
-                        self.conditional_needs_mutation_threading(receiver, &[block]);
+                    let needs_threading = self.conditional_needs_mutation_threading(
+                        Construct::IfFalse,
+                        receiver,
+                        &[block],
+                    );
                     if needs_threading {
                         if self.is_repl_mode() {
                             self.set_repl_loop_mutated(true);
@@ -182,8 +188,11 @@ impl CoreErlangGenerator {
                     // inline when either branch has a nested list op mutating an
                     // outer local (see IfTrue).
                     // also inline for a self-send receiver (see IfTrue above).
-                    let needs_threading = self
-                        .conditional_needs_mutation_threading(receiver, &[true_block, false_block]);
+                    let needs_threading = self.conditional_needs_mutation_threading(
+                        Construct::IfTrueIfFalse,
+                        receiver,
+                        &[true_block, false_block],
+                    );
                     if needs_threading {
                         if self.is_repl_mode() {
                             self.set_repl_loop_mutated(true);
@@ -317,7 +326,11 @@ impl CoreErlangGenerator {
             Some(WellKnownSelector::IfTrue) if arguments.len() == 1 => {
                 if let Expression::Block(block) = &arguments[0]
                     && block.parameters.is_empty()
-                    && !self.conditional_needs_mutation_threading(receiver, &[block])
+                    && !self.conditional_needs_mutation_threading(
+                        Construct::IfTrue,
+                        receiver,
+                        &[block],
+                    )
                 {
                     return Some(PureBooleanShape::Solo(SoloBoolean::IfTrue, block));
                 }
@@ -325,7 +338,11 @@ impl CoreErlangGenerator {
             Some(WellKnownSelector::IfFalse) if arguments.len() == 1 => {
                 if let Expression::Block(block) = &arguments[0]
                     && block.parameters.is_empty()
-                    && !self.conditional_needs_mutation_threading(receiver, &[block])
+                    && !self.conditional_needs_mutation_threading(
+                        Construct::IfFalse,
+                        receiver,
+                        &[block],
+                    )
                 {
                     return Some(PureBooleanShape::Solo(SoloBoolean::IfFalse, block));
                 }
@@ -335,8 +352,11 @@ impl CoreErlangGenerator {
                     (&arguments[0], &arguments[1])
                     && true_block.parameters.is_empty()
                     && false_block.parameters.is_empty()
-                    && !self
-                        .conditional_needs_mutation_threading(receiver, &[true_block, false_block])
+                    && !self.conditional_needs_mutation_threading(
+                        Construct::IfTrueIfFalse,
+                        receiver,
+                        &[true_block, false_block],
+                    )
                 {
                     return Some(PureBooleanShape::IfTrueIfFalse(true_block, false_block));
                 }
@@ -391,7 +411,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         block: &Block,
     ) -> bool {
-        self.conditional_needs_mutation_threading(receiver, &[block])
+        self.conditional_needs_mutation_threading(Construct::And, receiver, &[block])
     }
 
     /// ADR 0118 phase 0: the one gate behind `ifTrue:`, `ifFalse:`,
@@ -407,13 +427,19 @@ impl CoreErlangGenerator {
     /// statement calls out collapses to one function, callable (and thus
     /// testable for agreement — see `threading_gates_agree_on_fixture_set`)
     /// instead of four `let` bindings.
+    ///
+    /// Never with a block that takes another number of arguments than
+    /// `construct` passes it (BT-7068): such a block must not run, so the send
+    /// goes out with its blocks as closures and raises `arity_mismatch`.
     pub(in crate::core_erlang) fn conditional_needs_mutation_threading(
         &self,
+        construct: Construct,
         receiver: &Expression,
         blocks: &[&Block],
     ) -> bool {
-        self.conditional_blocks_need_threading(blocks)
-            || self.conditional_receiver_needs_threading(receiver)
+        !beamtalk_core::ast::normalize::conditional_has_block_of_another_arity(construct, blocks)
+            && (self.conditional_blocks_need_threading(blocks)
+                || self.conditional_receiver_needs_threading(receiver))
     }
 
     /// The block half of [`Self::conditional_needs_mutation_threading`]: does
