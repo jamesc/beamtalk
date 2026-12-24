@@ -51,3 +51,24 @@ TestCase subclass: RemovedClassHandleTest
     self assert: (held includesSelector: #probe) equals: true
     self assert: held answer equals: 2
     self assert: held new probe equals: 2
+
+  // BT-7069: compiled code asks on every use whether the class is there, so the
+  // same two sends answer for a class that is loaded, removed and loaded again.
+  testSendsThatNameAClassFollowItsLoadsAndRemovals =>
+    @expect unresolved_class
+    filter := [[Error signal: "passes"] on: Bt7069LateError do: [:_e | #caught]]
+    @expect unresolved_class
+    kind := [3 isKindOf: Bt7069LateError]
+    self assertRemoved: filter named: "Bt7069LateError"
+    self assertRemoved: kind named: "Bt7069LateError"
+    #(1, 2) do: [:_round |
+      late := Error classBuilder name: #Bt7069LateError;
+        superclass: Error;
+        register
+      self.probes := self.probes add: late
+      self assert: (self errorFrom: filter) message equals: "passes"
+      self assert: kind value equals: false
+      late removeFromSystem
+      self assertRemoved: filter named: "Bt7069LateError"
+      self assertRemoved: kind named: "Bt7069LateError"
+    ]

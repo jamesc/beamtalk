@@ -99,7 +99,8 @@ Extracted from `beamtalk_object_class` for single-responsibility.
 -doc """
 Whether a class has the name `ClassName`: its row is there (`beamtalk_class_metadata`).
 
-One ETS read, and no message, so it is safe anywhere. A class that is being defined exists once
+One `persistent_term` read when it has (`beamtalk_class_metadata:is_published/1`), and no message,
+so it is safe anywhere. A class that is being defined exists once
 its row is written, one that is being removed until its row is dropped, and one that is being
 renamed under both names until the old row goes. It does not follow a finished rename:
 `current_name/1` does.

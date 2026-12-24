@@ -288,6 +288,7 @@ init([]) ->
 -spec ensure_tables() -> ok.
 ensure_tables() ->
     ok = beamtalk_class_metadata:new(),
+    ok = beamtalk_class_metadata:sync_exists_flags(),
     ok = beamtalk_class_registry:ensure_rename_tables(),
     beamtalk_class_registry:ensure_static_call_keys_table().
 
