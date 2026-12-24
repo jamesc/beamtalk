@@ -1014,6 +1014,13 @@ for the `ClassName ⇄ bt@[pkg@]snake_case` convention (ADR 0016).
 """.
 -spec resolve_module(atom()) -> atom().
 resolve_module(ClassName) ->
+    case beamtalk_class_metadata:lookup_module(ClassName) of
+        %% The module its name gives may be another class's (a renamed one).
+        {ok, Module} when Module =/= ClassName -> Module;
+        _ -> resolve_module_by_name(ClassName)
+    end.
+
+resolve_module_by_name(ClassName) ->
     SnakeName = beamtalk_module_name:camel_to_snake(atom_to_list(ClassName)),
     % elp:fixme W0023 intentional atom creation
     UserModule = list_to_atom("bt@" ++ SnakeName),

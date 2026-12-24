@@ -605,3 +605,109 @@ fn class_methods_the_runtime_answers_itself_stay_class_sends_when_inherited() {
         );
     }
 }
+
+// --- a class that is not in the module its name gives (BT-6614) -----------
+
+/// The spawn of `RnX` in a unit whose index holds `entries`.
+fn rn_x_spawn(entries: &[(&str, &str)]) -> String {
+    rn_x_spawn_in("bt@main", None, entries)
+}
+
+/// The spawn of `RnX`, or `package@RnX`, in the unit `module`.
+fn rn_x_spawn_in(module: &str, package: Option<&str>, entries: &[(&str, &str)]) -> String {
+    let mut generator = CoreErlangGenerator::new(module);
+    generator.set_class_module_index(
+        entries
+            .iter()
+            .map(|(class, module)| ((*class).to_string(), (*module).to_string()))
+            .collect(),
+    );
+    let receiver = Expression::ClassReference {
+        name: Identifier::new("RnX", Span::new(0, 3)),
+        package: package.map(|name| Identifier::new(name, Span::new(0, 3))),
+        span: Span::new(0, 3),
+    };
+    generator
+        .generate_message_send(&receiver, &MessageSelector::Unary("spawn".into()), &[])
+        .expect("codegen should succeed")
+        .to_pretty_string()
+}
+
+#[test]
+fn spawn_pins_only_the_usual_module_of_a_known_class() {
+    let usual = rn_x_spawn(&[("RnX", "bt@rn_x")]);
+    assert!(usual.contains("call 'bt@rn_x':'spawn'("), "Got:\n{usual}");
+
+    // `bt@rn_x` may be the module of another class, a renamed one.
+    for entries in [
+        &[("RnY", "bt@rn_x")][..],
+        &[("RnY", "bt@rn_x"), ("RnX", "bt@rn_x__2")],
+        &[("RnX", "bt@other")],
+    ] {
+        let looked_up = rn_x_spawn(entries);
+        assert!(
+            looked_up.contains(&format!("{RUNTIME_MODULE_LOOKUP}'RnX', 'spawn', 'actor')")),
+            "{entries:?} must look the module up. Got:\n{looked_up}"
+        );
+    }
+}
+
+/// At the prompt every class is filed under the unit's own key, not the package's.
+#[test]
+fn qualified_spawn_pins_only_the_usual_module_of_a_known_class() {
+    const PROMPT: &str = "beamtalk_repl_eval_1";
+    let lookup = format!("{RUNTIME_MODULE_LOOKUP}'RnX', 'spawn', 'actor')");
+    for unit in [PROMPT, "bt@pkg@main"] {
+        let usual = rn_x_spawn_in(unit, Some("pkg"), &[("RnX", "bt@pkg@rn_x")]);
+        assert!(
+            usual.contains("call 'bt@pkg@rn_x':'spawn'("),
+            "Got:\n{usual}"
+        );
+        for entries in [
+            &[("RnY", "bt@pkg@rn_x")][..],
+            &[("RnY", "bt@pkg@rn_x"), ("RnX", "bt@pkg@rn_x__2")],
+        ] {
+            let looked_up = rn_x_spawn_in(unit, Some("pkg"), entries);
+            assert!(
+                looked_up.contains(&lookup),
+                "{unit}, {entries:?} must look the module up. Got:\n{looked_up}"
+            );
+        }
+    }
+    // The renamed class may have the module of the package's name, whatever module the class
+    // itself is in.
+    for module in ["bt@rn_x", "bt@pkg@sub@rn_x"] {
+        let looked_up = rn_x_spawn_in(PROMPT, Some("pkg"), &[("RnX", module)]);
+        assert!(looked_up.contains(&lookup), "{module}. Got:\n{looked_up}");
+    }
+    // A class of a dependency that the index of a build does not cover.
+    let pinned = rn_x_spawn_in("bt@other@main", Some("pkg"), &[("RnY", "bt@other@rn_y")]);
+    assert!(
+        pinned.contains("call 'bt@pkg@rn_x':'spawn'("),
+        "Got:\n{pinned}"
+    );
+}
+
+/// `RnY` compiled into the module it had as `RnX`: everything the class says
+/// about itself goes to that module, the `initialize` of a new actor too.
+#[test]
+fn renamed_class_calls_its_own_module() {
+    let source = "Actor subclass: RnY\n  state: n = 0\n  initialize => self.n := 1\n  \
+                  class make => RnY spawn\n";
+    let (module, diagnostics) =
+        beamtalk_core::source_analysis::parse(beamtalk_core::source_analysis::lex_with_eof(source));
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    for entries in [vec![], vec![("RnX", "bt@rn_x")]] {
+        let index = entries
+            .into_iter()
+            .map(|(class, module): (&str, &str)| (class.to_string(), module.to_string()))
+            .collect();
+        let code = generate_module(
+            &module,
+            CodegenOptions::new("bt@rn_x").with_class_module_index(index),
+        )
+        .expect("codegen should succeed");
+        assert!(!code.contains("'bt@rn_y'"), "Got:\n{code}");
+        assert!(code.contains("call 'bt@rn_x':'spawn'("), "Got:\n{code}");
+    }
+}

@@ -1,0 +1,5 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7097: only possible once `Bt7097Red` is no longer sealed.
+Bt7097Red subclass: Bt7097Crimson

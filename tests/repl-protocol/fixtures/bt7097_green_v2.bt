@@ -1,0 +1,5 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-7097: the class of `bt7097_green_v1.bt`, now a kind of `Bt7097Red`.
+Bt7097Red subclass: Bt7097Green

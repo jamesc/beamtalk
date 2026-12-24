@@ -1543,9 +1543,10 @@ class_module_loaded(ClassNameBin, ValidatedModules) ->
         ClassAtom ->
             Candidates =
                 case beamtalk_class_metadata:lookup_module(ClassAtom) of
+                    %% The name's own module may be another class's (a renamed one).
                     {ok, LiveModule} -> [LiveModule];
-                    not_found -> []
-                end ++ [beamtalk_module_name:to_module_atom(ClassAtom)],
+                    not_found -> [beamtalk_module_name:to_module_atom(ClassAtom)]
+                end,
             first_validated_module(Candidates, ValidatedModules)
     end.
 
