@@ -21,6 +21,9 @@ of a file in a package whose class header was changed. The rule is:
 - So does a class that is loaded again from the file its module came from. A renamed class
   whose rename was written to disk has a file that gives another module than the one its
   actors run.
+- So does a class whose module a running actor runs. A process can't change to another module,
+  so the actor would keep the old code. This is a class that was typed at the prompt and is
+  loaded from a file now, or whose file is in another directory.
 - `check/3` is the same rule at the install, for a source compiled before the edit began.
 
 The names exist in a running workspace only. `beamtalk build` compiles each file into its usual
@@ -158,7 +161,15 @@ stays(Usual, Usual, _Path) ->
 stays(Module, Usual, Path) ->
     is_numbered(Module, Usual) orelse
         (Path =/= undefined andalso Path =/= "" andalso
-            same_package(Module, Usual) andalso source_file(Module) =:= absolute(Path)).
+            same_package(Module, Usual) andalso source_file(Module) =:= absolute(Path)) orelse
+        (may_share(package(Module), package(Usual)) andalso
+            % elp:fixme W0023 intentional atom creation
+            beamtalk_actor_scan:is_running(binary_to_atom(Module, utf8))).
+
+%% The module of a class typed at the prompt names no package. The class is one of the project's.
+may_share(undefined, _) -> true;
+may_share(_, undefined) -> true;
+may_share(Package, Other) -> Package =:= Other.
 
 is_numbered(Module, Usual) ->
     Size = byte_size(Usual),

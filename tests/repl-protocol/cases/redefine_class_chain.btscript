@@ -1,0 +1,122 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// What a redefinition does to running actors and to the chain of superclasses
+// (found by the random sessions of BT-6614).
+
+Workspace changes clear
+// => _
+
+// === An actor from before a rename gets what is loaded into the class later ===
+
+Actor subclass: RdcOld  state: b = 1. m => #old
+// => _
+
+rdcX := RdcOld spawn
+// => _
+
+RdcOld renameTo: #RdcNew
+// => RdcNew
+
+Actor subclass: RdcNew  state: b = 1. state: c = 2. beta => #beta. c => self.c
+// => _
+
+rdcX beta
+// => #beta
+
+rdcX c
+// => 2
+
+rdcX m
+// => ERROR: does not understand 'm'
+
+RdcNew spawn beta
+// => #beta
+
+// A new class under the old name has a module of its own.
+Actor subclass: RdcOld  gamma => #gamma
+// => _
+
+RdcOld spawn gamma
+// => #gamma
+
+rdcX gamma
+// => ERROR: does not understand 'gamma'
+
+rdcX beta
+// => #beta
+
+// === No class is below itself: every such definition is refused, and changes nothing ===
+
+Value subclass: RdcA  a => #a
+// => _
+
+RdcA subclass: RdcB  b => #b
+// => _
+
+RdcB subclass: RdcC  c => #c
+// => _
+
+RdcC subclass: RdcA  a => #changed
+// => ERROR: can't be the superclass of
+
+RdcA superclass
+// => Value
+
+RdcC new a
+// => #a
+
+// The old name of a renamed class stands for the class.
+RdcA renameTo: #RdcD
+// => RdcD
+
+RdcA subclass: RdcD  a => #changed
+// => ERROR: 'RdcA' was renamed to 'RdcD'
+
+RdcD superclass
+// => Value
+
+RdcC new a
+// => #a
+
+// The circle closes at a class that was missing: by a definition, and by a rename.
+RdcF subclass: RdcE  e => #e
+// => _
+
+RdcE subclass: RdcF  f => #f
+// => ERROR: can't be the superclass of
+
+Object classBuilder name: #RdcG; superclass: RdcE; register
+// => RdcG
+
+RdcG renameTo: #RdcF
+// => ERROR: can't be the superclass of
+
+RdcG superclass
+// => RdcE
+
+// === A running actor gains a field of a ClassBuilder superclass with its default ===
+
+Object classBuilder name: #RdcMid; superclass: Actor; fields: #{#fa => 5}; register
+// => RdcMid
+
+Actor subclass: RdcLow  state: fb = 1. a => #none
+// => _
+
+rdcY := RdcLow spawn
+// => _
+
+RdcMid subclass: RdcLow  state: fb = 1. a => self.fa
+// => _
+
+rdcY a
+// => 5
+
+RdcLow spawn a
+// => 5
+
+#(RdcLow, RdcMid, RdcG, RdcE, RdcC, RdcB, RdcD, RdcOld, RdcNew) do: [:c | c removeFromSystem]
+// => _
+
+Workspace changes clear
+// => _

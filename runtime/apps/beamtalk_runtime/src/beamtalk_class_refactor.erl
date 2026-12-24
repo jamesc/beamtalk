@@ -1409,6 +1409,8 @@ install_class_rename(OldName, NewName, row) ->
     case beamtalk_object_class:rename(OldName, NewName) of
         {ok, NewName} ->
             ok;
+        {error, #beamtalk_error{} = Refused} ->
+            beamtalk_error:raise(Refused);
         {error, Reason} ->
             Error0 = beamtalk_error:new(runtime_error, OldName),
             Msg = beamtalk_error:format_text(
