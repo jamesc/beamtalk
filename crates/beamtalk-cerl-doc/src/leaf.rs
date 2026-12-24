@@ -272,9 +272,16 @@ pub fn binary_lit(s: impl AsRef<str>) -> Document<'static> {
 /// ```
 #[must_use]
 pub fn embedded_text(s: impl AsRef<str>) -> Document<'static> {
+    embedded_bytes(s.as_ref().as_bytes())
+}
+
+/// [`embedded_text`] of raw `bytes`, which need not be UTF-8: a string literal
+/// encoded for a `utf16` or `utf32` segment.
+#[must_use]
+pub fn embedded_bytes(bytes: &[u8]) -> Document<'static> {
     docvec![
         "call 'erlang':'list_to_binary'(\"",
-        Document::Owned(escape_core_erlang_bytes(s.as_ref())),
+        Document::Owned(escape_core_erlang_bytes(bytes)),
         "\")"
     ]
 }
@@ -289,7 +296,8 @@ pub const LARGE_TEXT_BYTES: usize = 256;
 /// from there on. erlc folds both to the same BEAM literal.
 ///
 /// The large form is a call until erlc folds it, so a pattern, a map-pattern
-/// key, a guard and `'__beamtalk_meta'/0` take [`binary_lit`] at every size.
+/// key and `'__beamtalk_meta'/0` take [`binary_lit`] at every size, and a guard
+/// names a variable bound to it.
 ///
 /// ```text
 /// expression_binary_lit("hi") => #{#<104>(…),#<105>(…)}#
