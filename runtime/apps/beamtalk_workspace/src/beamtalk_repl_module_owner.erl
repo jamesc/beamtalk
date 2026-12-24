@@ -21,7 +21,7 @@ of a file in a package whose class header was changed. The rule is:
 - So does a class that is loaded again from the file its module came from. A renamed class
   whose rename was written to disk has a file that gives another module than the one its
   actors run.
-- So does a class whose module a running actor runs. A process can't change to another module,
+- So does a class whose module a running actor runs (BT-7130). A process can't change to another module,
   so the actor would keep the old code. This is a class that was typed at the prompt and is
   loaded from a file now, or whose file is in another directory.
 - `check/3` is the same rule at the install, for a source compiled before the edit began.

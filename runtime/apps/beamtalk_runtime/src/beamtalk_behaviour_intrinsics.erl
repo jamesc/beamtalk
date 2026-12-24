@@ -2108,7 +2108,7 @@ collect_meta_map(Key, Fallback) ->
         {cont, maps:merge(Own, Acc)}
     end.
 
-%% ClassBuilder takes each field with its default.
+%% BT-7132: ClassBuilder takes each field with its default.
 -spec builder_fields_have_defaults(atom()) -> #{atom() => true}.
 builder_fields_have_defaults(ClassName) ->
     maps:from_keys(row_fact(fields, ClassName), true).

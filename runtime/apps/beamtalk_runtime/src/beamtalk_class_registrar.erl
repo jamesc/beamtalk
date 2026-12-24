@@ -538,7 +538,7 @@ with_current_superclass(#{superclass := Superclass} = View) ->
         not_found -> View
     end.
 
-%% Every row's superclass passes here, so no chain of superclasses is ever a circle. In one,
+%% BT-7131: every row's superclass passes here, so no chain of superclasses is ever a circle. In one,
 %% `init/1` of an actor calls that of its superclass without end, until the node is out of
 %% memory. The chain is followed by name, so it also ends at a class that is not there yet:
 %% `A` below a missing `B` keeps `B` from being defined below `A`.

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // What a redefinition does to running actors and to the chain of superclasses
-// (found by the random sessions of BT-6614).
+// (BT-7130, BT-7131, BT-7132).
 
 Workspace changes clear
 // => _
