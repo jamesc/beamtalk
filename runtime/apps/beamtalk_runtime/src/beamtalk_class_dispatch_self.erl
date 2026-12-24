@@ -27,9 +27,10 @@ class-self send makes the same number of calls as before the split.
 ]).
 
 -doc """
-The class-method chain step shared by `class_self_dispatch_local/4`,
-`class_self_send/3` and `class_super_dispatch/4`: each does its own chain
-lookup first, then applies the lookup result here, or falls through to the class-object protocol.
+The class-method chain step shared by `class_self_dispatch_local/4` and `class_self_send/3`:
+each does its own chain lookup first, then applies the lookup result here, or falls through to
+the class-object protocol. `class_super_dispatch/4` comes here only when it has no remembered
+method to run (`beamtalk_class_dispatch:class_super_method/2`).
 """.
 -spec class_self_dispatch_chain(
     beamtalk_class_dispatch:class_name(),

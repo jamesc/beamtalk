@@ -104,14 +104,14 @@ on_every_route(Raise, Atom, Extra) ->
 raising(Raise, Atom, 0) -> fun(_Self) -> erlang:Raise(Atom) end;
 raising(Raise, Atom, 1) -> fun(_Self, _Arg) -> erlang:Raise(Atom) end.
 
-%% The error carries the term itself, and a throw is a `ThrowError`.
+%% The error carries the term itself, and its class says how it was raised.
 assert_raised(Raise, Atom, Send) ->
     try Send() of
         Value -> ?assertEqual({raised, Raise, Atom}, Value)
     catch
         error:#{?BT_CLASS_TAG_KEY := Tag, error := #beamtalk_error{details = Details}} ->
             ?assertMatch(#{reason := Atom}, Details),
-            ?assertEqual(Raise =:= throw, Tag =:= 'ThrowError')
+            ?assertEqual(maps:get(Raise, #{throw => 'ThrowError', exit => 'ExitError'}), Tag)
     end.
 
 constructors() ->

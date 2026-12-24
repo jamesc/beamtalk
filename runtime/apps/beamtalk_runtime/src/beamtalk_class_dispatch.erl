@@ -1461,19 +1461,16 @@ outcome_reply({error, #beamtalk_error{}} = Reply) ->
     Reply;
 outcome_reply({error, undef_in_body}) ->
     {error, undef};
-%% An `error` carries the stacktrace of the process that ran the method inside
-%% the wrapped exception (`raw_stacktrace`), so the caller's trace shows where
-%% it happened (BT-4829); an exception that already has one keeps it. So does a
-%% `throw`, as a `ThrowError` that names the thrown term: raw, `timeout` or
-%% `noproc` would read as the runtime's own reason (BT-6959). An `exit` keeps its
-%% raw reason, which the caller wraps, and so does the script exit, which the
-%% caller throws again (`class_reply/1`).
+%% The script exit stays raw: the caller throws it again (`class_reply/1`).
 outcome_reply({error, {raised, throw, {beamtalk_script_exit, _} = ScriptExit, _ST}}) ->
     {error, ScriptExit};
-outcome_reply({error, {raised, Class, Error, ST}}) when Class =:= error; Class =:= throw ->
-    {error, beamtalk_exception_handler:ensure_wrapped(Class, Error, ST)};
-outcome_reply({error, {raised, _ErrClass, Error, _ST}}) ->
-    {error, Error}.
+%% Any other raise is wrapped here, where its class is known, as it is on the instance
+%% side: a raw `timeout` or `noproc` that a body threw or exited with would read as the
+%% runtime's own reason (BT-6959). The wrapped exception also carries the stacktrace of
+%% the process that ran the method (`raw_stacktrace`), so the caller's trace shows where
+%% it happened (BT-4829); an exception that already has one keeps it.
+outcome_reply({error, {raised, Class, Error, ST}}) ->
+    {error, beamtalk_exception_handler:ensure_wrapped(Class, Error, ST)}.
 
 %% ADR 0110: `{nlr_relay, Nlr, ST}` is a foreign `^` (non-local
 %% return) relaying out of the class method — the relayed NLR tuple plus its
