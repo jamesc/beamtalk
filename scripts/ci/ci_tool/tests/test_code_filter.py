@@ -29,6 +29,7 @@ FORMER_PULL_REQUEST_PATHS = [
     "docs/beamtalk-syntax-rationale.md",
     "docs/known-limitations.md",
     "docs/beamtalk-packages.md",
+    "docs/beamtalk-upgrading.md",
     "README.md",
     "docs/repl-protocol.md",
     "docs/development/surface-parity.md",
