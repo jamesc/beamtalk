@@ -777,6 +777,22 @@
         ]
       }
     },
+    "statements": {
+      "op": "statements",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "statements": [
+            "a := 1",
+            "a + 1"
+          ]
+        }
+      }
+    },
     "test": {
       "op": "test",
       "response": {

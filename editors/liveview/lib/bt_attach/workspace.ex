@@ -1028,6 +1028,20 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
+  The parts of `code` to evaluate one after the other in one session, for the
+  result of each (`statements` op, BT-7041). Parses only: nothing is run.
+  """
+  @spec statements(pid(), String.t()) :: {:ok, [String.t()]} | {:error, term()}
+  def statements(session_pid, code) when is_pid(session_pid) and is_binary(code) do
+    case request_op("statements", %{"code" => code}, session_pid, @rpc_timeout) do
+      {:value, %{"statements" => [_ | _] = statements}} -> {:ok, statements}
+      {:error, reason} -> {:error, reason}
+      {:badrpc, reason} -> {:error, {:unreachable, reason}}
+      other -> {:error, {:unexpected_reply, other}}
+    end
+  end
+
+  @doc """
   Discover loaded `TestCase` subclasses + their test selectors via the
   `list-tests` op (BT-2557) — the cockpit test-runner pane's catalogue.
 

@@ -10,7 +10,22 @@ defmodule BtAttachWeb.NextLiveTest do
 
   import Phoenix.LiveViewTest
 
+  alias BtAttachWeb.Live.Next.Workspace, as: Work
   alias BtAttachWeb.StubWorkspaceClient, as: Stub
+
+  # `eval` tells the test that it began, and answers when the test says so.
+  defmodule Gated do
+    use BtAttachWeb.StubClientOverrides
+
+    def eval(pid, code) do
+      {test, gate} = Application.fetch_env!(:bt_attach, :next_eval_gate)
+      send(test, {:evaluating, code, self()})
+
+      receive do
+        ^gate -> Stub.eval(pid, code)
+      end
+    end
+  end
 
   defmodule Unreachable do
     use BtAttachWeb.StubClientOverrides
@@ -117,6 +132,28 @@ defmodule BtAttachWeb.NextLiveTest do
   defp open(conn, path) do
     {:ok, view, _html} = live(conn, path)
     view
+  end
+
+  # Run `code` in the Workspace panel, to the end of its last statement.
+  defp run_code(view, code) do
+    view |> form("#print-form", code: code) |> render_submit()
+    settle(view)
+  end
+
+  defp settle(view) do
+    render_async(view)
+    if has_element?(view, "#work-stop"), do: settle(view), else: view
+  end
+
+  defp evals, do: for({:eval, code} <- Enum.reverse(Stub.calls()), do: code)
+
+  # From here on an evaluation waits until it is sent what this answers.
+  defp gate_eval do
+    gate = make_ref()
+    Application.put_env(:bt_attach, :next_eval_gate, {self(), gate})
+    Application.put_env(:bt_attach, :workspace_client, Gated)
+    on_exit(fn -> Application.delete_env(:bt_attach, :next_eval_gate) end)
+    gate
   end
 
   # End the session, and wait until the page has heard of it: a killed process is
@@ -1171,6 +1208,112 @@ defmodule BtAttachWeb.NextLiveTest do
       render_async(view)
       assert has_element?(view, ".entry:last-child .bad")
       assert has_element?(view, ".entry:first-child .value", "stub-result")
+    end
+
+    test "statements typed together run in order, each with its own result", %{conn: conn} do
+      Stub.put_eval_results(%{
+        "a := 1" => {:ok, 1, "hello\n", []},
+        "a + 1" => {:ok, 2, "", [%{message: "odd", hint: nil}]}
+      })
+
+      view = open(conn, "/next")
+      run_code(view, "a := 1\na + 1")
+      assert evals() == ["a := 1", "a + 1"]
+      assert has_element?(view, ".entry:nth-child(1) .value", "1")
+      assert has_element?(view, ".entry:nth-child(1) .out", "hello")
+      assert has_element?(view, ".entry:nth-child(2) .value", "2")
+      assert has_element?(view, ".entry:nth-child(2) .amber", "odd")
+      refute has_element?(view, ".entry:nth-child(3)")
+      refute has_element?(view, ".entry .note")
+    end
+
+    test "the statements after one that fails do not run, and can be edited again", %{conn: conn} do
+      Stub.put_eval_results(%{"b" => {:error, "no such name", "", []}})
+      view = open(conn, "/next")
+      run_code(view, "a\nb\nc\nd")
+      assert evals() == ["a", "b"]
+      assert has_element?(view, ".entry:last-child .bad", "no such name")
+      assert has_element?(view, ".entry:last-child", "The 2 statements after it did not run.")
+
+      view |> element(".entry:last-child .again") |> render_click()
+      assert_push_event(view, "work_set", %{text: "b\nc\nd"})
+    end
+
+    test "Stop ends the statement that runs and those after it", %{conn: conn} do
+      gate = gate_eval()
+      view = open(conn, "/next")
+      view |> form("#print-form", code: "a\nb") |> render_submit()
+      assert_receive {:evaluating, "a", worker}
+      assert has_element?(view, "#entry-now", "a")
+      refute has_element?(view, "#work-run")
+
+      # What is written meanwhile stays in the box.
+      assert_push_event(view, "work_set", %{text: ""})
+      view |> form("#print-form", code: "later") |> render_submit()
+      refute_push_event(view, "work_set", %{}, 50)
+
+      view |> element("#work-stop") |> render_click()
+      send(worker, gate)
+      render_async(view)
+      assert has_element?(view, "#work-run")
+      refute has_element?(view, "#entry-now")
+      assert has_element?(view, ".entry:last-child", "The statement after it did not run.")
+      refute_receive {:evaluating, "b", _}, 50
+    end
+
+    test "a workspace that cannot split a text runs it as one", %{conn: conn} do
+      Stub.put_statements({:error, :unknown_op})
+      view = open(conn, "/next")
+      run_code(view, "a := 1\na + 1")
+      assert evals() == ["a := 1\na + 1"]
+    end
+
+    test "the list is still there after a lost connection, with what ran then", %{conn: conn} do
+      gate = gate_eval()
+      # Where the registry asks whether the session is still alive.
+      node = System.get_env("BT_WORKSPACE_NODE")
+      System.put_env("BT_WORKSPACE_NODE", to_string(node()))
+
+      on_exit(fn ->
+        if node,
+          do: System.put_env("BT_WORKSPACE_NODE", node),
+          else: System.delete_env("BT_WORKSPACE_NODE")
+      end)
+
+      token = "tab-#{System.unique_integer([:positive])}"
+      conn = put_connect_params(conn, %{"workspace_token" => token})
+      view = open(conn, "/next")
+      view |> form("#print-form", code: "a") |> render_submit()
+      assert_receive {:evaluating, "a", worker}
+      send(worker, gate)
+      render_async(view)
+      view |> form("#print-form", code: "b") |> render_submit()
+      assert_receive {:evaluating, "b", _worker}
+
+      # The new screen can be there before the old one has ended.
+      again = open(conn, "/next")
+      assert has_element?(again, ".entry:nth-child(1) .value", "stub-result")
+      assert has_element?(again, ".entry:nth-child(2) .bad", "The connection was lost")
+      assert has_element?(again, "#work-run")
+
+      again |> element("button[aria-label='Clear the list']") |> render_click()
+      refute has_element?(open(conn, "/next"), ".entry")
+    end
+
+    test "a very long result is cut", %{conn: conn} do
+      lines = Enum.map_join(1..10_000, "\n", &"line #{&1}")
+      Stub.put_eval_result({:ok, 1, lines, []})
+      view = open(conn, "/next")
+      run_code(view, "a")
+      out = view |> element(".entry .out") |> render()
+      assert out =~ "line 400"
+      refute out =~ "line 401"
+      assert has_element?(view, ".entry .note", "Only the beginning is shown.")
+
+      # In characters, not in the middle of one.
+      assert {cut, true} = Work.shown(String.duplicate("é", 30_000))
+      assert cut == String.duplicate("é", 20_000)
+      assert Work.shown("short") == {"short", false}
     end
 
     test "a run brings the page beside it up to date, once it has ended", %{conn: conn} do

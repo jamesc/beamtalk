@@ -17,6 +17,9 @@ Extracted from beamtalk_repl_server.
 
 -include_lib("kernel/include/logger.hrl").
 
+%% How long the `statements` op waits for the compiler.
+-define(STATEMENTS_TIMEOUT_MS, 5000).
+
 %% Export internals for white-box testing of the binding-lookup pipeline.
 -ifdef(TEST).
 -export([
@@ -35,7 +38,7 @@ Extracted from beamtalk_repl_server.
 -endif.
 
 -doc """
-Handle complete/describe/show-codegen/methods/inherited-methods/list-classes/
+Handle complete/describe/statements/show-codegen/methods/inherited-methods/list-classes/
 test/test-all/cancel-tests/erlang-help/erlang-complete ops for the WebSocket transport —
 encodes the term result to JSON at the edge.
 """.
@@ -50,7 +53,7 @@ Returns `{completions, [binary()]}`, `{docs, binary()}`,
 `{codegen, CoreErlang, Warnings}`, `{methods, Methods, StateVars}`,
 `{inherited_methods, Methods}`, `{class_list, [ClassInfo]}`,
 `{test_results, TestResult}`, `{describe, Ops, Versions}`, `{value, JsonValue}`
-(`list-tests`, `reload-findings`), or `{error, #beamtalk_error{}}` —
+(`list-tests`, `reload-findings`, `statements`), or `{error, #beamtalk_error{}}` —
 no JSON in this path.
 """.
 -spec handle_term(binary(), map(), beamtalk_repl_protocol:protocol_msg(), pid()) ->
@@ -61,6 +64,8 @@ handle_term(<<"hover">>, Params, Msg, SessionPid) ->
     handle_hover(Params, Msg, SessionPid);
 handle_term(<<"diagnostics">>, Params, Msg, SessionPid) ->
     handle_diagnostics(Params, Msg, SessionPid);
+handle_term(<<"statements">>, Params, _Msg, _SessionPid) ->
+    {value, #{<<"statements">> => statements(maps:get(<<"code">>, Params, <<>>))}};
 handle_term(<<"reload-findings">>, _Params, _Msg, _SessionPid) ->
     handle_reload_findings();
 handle_term(<<"erlang-complete">>, Params, _Msg, _SessionPid) ->
@@ -260,6 +265,15 @@ session_options(SessionPid) ->
         known_vars => beamtalk_repl_compiler:known_vars(eval_bindings(SessionPid)),
         known_type_aliases => get_session_alias_sources(SessionPid)
     }.
+
+%% The parts of `Code` to `eval` one after the other. All of it as one part when the
+%% compiler gives no answer: the `eval` of it then says what is wrong.
+-spec statements(binary()) -> [binary()].
+statements(Code) ->
+    case beamtalk_compiler:statement_texts(Code, ?STATEMENTS_TIMEOUT_MS) of
+        {ok, Statements} -> Statements;
+        {error, _} -> [Code]
+    end.
 
 -spec handle_reload_findings() -> beamtalk_repl_ops:op_result().
 handle_reload_findings() ->

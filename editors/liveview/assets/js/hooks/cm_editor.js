@@ -117,12 +117,18 @@ export const CmEditor = {
     if (!readOnly) extensions.push(highlightActiveLine())
     if (this.el.dataset.wrap === "true") extensions.push(wrapUnderIndent())
     if (placeholderText) extensions.push(placeholderExt(placeholderText))
+    if (this.el.dataset.label) {
+      extensions.push(EditorView.contentAttributes.of({ "aria-label": this.el.dataset.label }))
+    }
     if (this.inlineResults) extensions.push(inlineResultsField)
     // The Workspace panel of /next (BT-7041): ⌘/Ctrl-Enter runs. Bound here and
     // ahead of the default keymap, which would put a blank line in instead.
     if (this.el.dataset.run === "true") {
       const run = () => (this.el.closest("form").requestSubmit(), true)
       extensions.unshift(keymap.of([{ key: "Mod-Enter", run }]))
+      // What is not run yet is still there after the page is loaded again.
+      this.unsent = `unsent:${this.el.id}`
+      this.field.value = sessionStorage.getItem(this.unsent) || this.field.value
       this.handleEvent("work_set", ({ text }) => {
         this.view.dispatch({
           changes: { from: 0, to: this.view.state.doc.length, insert: text },
@@ -209,6 +215,7 @@ export const CmEditor = {
   // change tracking (phx-change / phx-debounce) and form submit see it.
   syncField(update) {
     this.field.value = update.state.doc.toString()
+    if (this.unsent) sessionStorage.setItem(this.unsent, this.field.value)
     this.field.dispatchEvent(new Event("input", { bubbles: true }))
   },
 

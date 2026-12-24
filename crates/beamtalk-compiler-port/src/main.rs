@@ -45,7 +45,7 @@ use handlers::{
     handle_parse_errors, handle_project_alias_declarations, handle_reindent_method_source,
     handle_replace_class_definition, handle_reshape_method_source, handle_resolve_class_span,
     handle_resolve_completion_type, handle_resolve_method_insertion, handle_resolve_method_span,
-    handle_scan_source_dependencies, handle_version,
+    handle_scan_source_dependencies, handle_statement_texts, handle_version,
 };
 use respond::error_response;
 
@@ -135,6 +135,7 @@ fn dispatch_command(command: &str, map: &Map) -> Term {
         "resolve_completion_type" => handle_resolve_completion_type(map),
         "find_all_sends_in_source" => handle_find_all_sends_in_source(map),
         "find_names_in_source" => handle_find_names_in_source(map),
+        "statement_texts" => handle_statement_texts(map),
         "find_field_readers_in_source" => handle_find_field_readers_in_source(map),
         "find_field_writers_in_source" => handle_find_field_writers_in_source(map),
         "find_ffi_sites_in_source" => handle_find_ffi_sites_in_source(map),

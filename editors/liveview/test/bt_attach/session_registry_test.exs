@@ -119,6 +119,22 @@ defmodule BtAttach.SessionRegistryTest do
     assert SessionRegistry.window_stash(reg, "tab-stash") == nil
   end
 
+  test "stash_work keeps what the owner lists, for every later resume (BT-7041)", %{reg: reg} do
+    SessionRegistry.register(reg, "tab-work", "phoenix-work", fake_session(), "a")
+    assert SessionRegistry.work_stash(reg, "tab-work") == nil
+    assert :ok = SessionRegistry.stash_work(reg, "tab-work", [1])
+    assert SessionRegistry.work_stash(reg, "tab-work") == [1]
+
+    # A screen that no longer owns the session is not heard.
+    Task.await(Task.async(fn -> SessionRegistry.stash_work(reg, "tab-work", [2]) end))
+    assert SessionRegistry.work_stash(reg, "tab-work") == [1]
+
+    assert :ok = SessionRegistry.stash_work(reg, nil, [3])
+    assert :ok = SessionRegistry.stash_work(reg, "unknown", [3])
+    assert SessionRegistry.work_stash(reg, "unknown") == nil
+    assert SessionRegistry.work_stash(reg, nil) == nil
+  end
+
   test "stash_doc persists the doc-block state that doc_stash reads once on resume (BT-2570)",
        %{reg: reg} do
     pid = fake_session()

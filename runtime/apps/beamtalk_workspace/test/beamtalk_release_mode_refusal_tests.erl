@@ -88,6 +88,7 @@ compiler_ops_refused_without_compiler_test_() ->
             {<<"load-project">>, #{}},
             {<<"show-codegen">>, #{<<"code">> => <<"3 + 4">>}},
             {<<"diagnostics">>, #{<<"code">> => <<"3 +">>}},
+            {<<"statements">>, #{<<"code">> => <<"3 + 4">>}},
             %% BT-5203: the editing writes LiveView and MCP share.
             {<<"save-method">>, #{
                 <<"class">> => <<"Counter">>,

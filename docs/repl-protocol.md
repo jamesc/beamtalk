@@ -997,6 +997,7 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `complete` | `code` | `cursor` | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `hover` | `code` | `before`, `suffix`, `class`, `side` | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `diagnostics` | `code` | `mode`, `source_path` | `compiler` | `read` | `beamtalk_repl_ops_dev` |
+| `statements` | `code` | — | `compiler` | `read` | `beamtalk_repl_ops_dev` |
 | `show-codegen` | — | `code`, `class`, `selector` | `compiler` | `read` | `beamtalk_repl_ops_dev` |
 | `erlang-help` | `module` | `function` | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `erlang-complete` | — | `prefix`, `module` | `always` | `read` | `beamtalk_repl_ops_dev` |
@@ -1069,6 +1070,12 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `subscribe-logs` | — | `level` | `always` | `read` | `beamtalk_ws_handler` |
 | `unsubscribe-logs` | — | — | `always` | `read` | `beamtalk_ws_handler` |
 <!-- op-table:end -->
+
+`statements` answers `{"statements": [text, …]}`: the parts of `code` to `eval`
+one after the other, in one session, for the result of each. Together they do what
+`code` does, except that what comes before a part that fails has run. A text that
+does not parse or holds a definition is one part, and so is everything from a
+statement with a `^` that would end the evaluation.
 
 `diagnostics` with no `source_path` and `mode` `expression` (the default) checks
 `code` as the session would evaluate it: names bound in the session or with
@@ -1184,7 +1191,7 @@ contract; the table gives the shape per operation family.
 | Workspace state | `flush`, `changes`, `info` | `{value, Map}`: a `FlushResult` summary · `#{entries, truncated, pending_truncated, dirty}` (at most 500 ChangeLog entries, oldest first; past 500 pending entries are kept first, then the newest others, and `truncated` is `true`; `pending_truncated` is `true` when a pending one may be missing; `dirty` lists every changed selector by class) · `#{version, node, workspace_id, settings, project}`, wire-shaped (binary keys, `null` for absent); `project` is `#{name}`, or `null` without a package |
 | Git | `git-status`, `git-diff`, `git-log`, `git-stage`, `git-unstage`, `git-commit`, `git-revert-file` | `{value, Map}`, wire-shaped: a status, a diff pair, a commit list, or the path / `committed` echoed back |
 | Process navigation | `children`, `process-info`, `process-tree`, `process-tree-system`, `nodes` | `{children, #{children, truncated}}` (rows keep a live `handle` over distribution; `encode/2` sends its stable id) · `{value, #{pid, alive, ...}}` · `{value, #{nodes => [Row], truncated}}` (process trees) · `{value, [Row]}` (`nodes`) |
-| Developer reads | `complete`, `erlang-complete`, `hover`, `erlang-help`, `diagnostics`, `describe`, `methods`, `inherited-methods`, `list-classes`, `show-codegen`, `test`, `test-all`, `list-tests`, `load-tests`, `cancel-tests` | `{completions, [binary()]}` · `{docs, binary()}` · `{diagnostics, [map()]}` · `{describe, Ops, Versions}` · `{methods, Methods, StateVars}` · `{inherited_methods, Methods}` · `{class_list, [ClassInfo]}` · `{codegen, CoreErlang, Warnings}` · `{test_results, TestResult}` · `{value, JsonValue}` |
+| Developer reads | `complete`, `erlang-complete`, `hover`, `erlang-help`, `diagnostics`, `statements`, `describe`, `methods`, `inherited-methods`, `list-classes`, `show-codegen`, `test`, `test-all`, `list-tests`, `load-tests`, `cancel-tests` | `{completions, [binary()]}` · `{docs, binary()}` · `{diagnostics, [map()]}` · `{describe, Ops, Versions}` · `{methods, Methods, StateVars}` · `{inherited_methods, Methods}` · `{class_list, [ClassInfo]}` · `{codegen, CoreErlang, Warnings}` · `{test_results, TestResult}` · `{value, JsonValue}` |
 | Browse and navigation | `browse-*`, `nav-query`, `nav-symbols`, `reload-findings`, `export-traces` | `{value, JsonValue}` |
 
 The complete tag table is in `beamtalk_repl_ops`'s module doc and `op_result()`

@@ -90,6 +90,8 @@ defmodule BtAttach.SessionRegistry do
       :reap_tag,
       :window_stash,
       :doc_stash,
+      # What `/next`'s Workspace panel listed last (BT-7041).
+      :work_stash,
       # BT-5805: the ChangeLog author the session was started with (the
       # signed-in user). A checkout by any other author misses, so a session
       # never records one user's edits under another's name.
@@ -219,6 +221,25 @@ defmodule BtAttach.SessionRegistry do
   def doc_stash(server \\ __MODULE__, token)
   def doc_stash(_server, token) when not is_binary(token), do: nil
   def doc_stash(server, token), do: GenServer.call(server, {:take_doc_stash, token})
+
+  @doc """
+  Keep what the Workspace panel of `/next` lists, for the screen that resumes
+  `token`'s session (BT-7041).
+
+  Called at every change, not in `terminate/2`: after a dropped connection the
+  new LiveView can be there before the old one ends. Only the LiveView that owns
+  the session is heard, so the old one cannot overwrite what the new one lists.
+  """
+  @spec stash_work(GenServer.server(), term(), term()) :: :ok
+  def stash_work(server \\ __MODULE__, token, work)
+  def stash_work(_server, token, _work) when not is_binary(token), do: :ok
+  def stash_work(server, token, work), do: GenServer.call(server, {:stash_work, token, work})
+
+  @doc "What `stash_work/2` kept for `token`, or `nil`. It stays kept."
+  @spec work_stash(GenServer.server(), term()) :: term() | nil
+  def work_stash(server \\ __MODULE__, token)
+  def work_stash(_server, token) when not is_binary(token), do: nil
+  def work_stash(server, token), do: GenServer.call(server, {:work_stash, token})
 
   @doc """
   Mark `token`'s session releasable: schedule a grace-period reap.
@@ -357,6 +378,25 @@ defmodule BtAttach.SessionRegistry do
 
       :error ->
         {:reply, nil, state}
+    end
+  end
+
+  @impl true
+  def handle_call({:stash_work, token, work}, {caller, _ref}, state) do
+    case state.entries do
+      %{^token => %Entry{owner_pid: ^caller} = entry} ->
+        {:reply, :ok, put_entry(state, token, %Entry{entry | work_stash: work})}
+
+      _ ->
+        {:reply, :ok, state}
+    end
+  end
+
+  @impl true
+  def handle_call({:work_stash, token}, _from, state) do
+    case state.entries do
+      %{^token => %Entry{work_stash: work}} -> {:reply, work, state}
+      _ -> {:reply, nil, state}
     end
   end
 

@@ -130,15 +130,39 @@ kbd { font: inherit; font-size: 12px; opacity: .8; }
 .work-in[hidden] { display: none; }
 .work-log { flex: 1; min-height: 0; overflow-y: auto; padding: 0 16px 12px; display: flex; flex-direction: column; gap: 14px; }
 .work-log > :first-child { margin-top: auto; }
-.entry-code { display: flex; gap: 12px; align-items: start; padding: 6px 12px; border-radius: 8px; background: var(--pick); }
-.entry-code .bt-code { flex: 1; min-width: 0; }
-.entry-code .again { flex: none; min-height: 23px; font-size: 12.5px; }
-.entry .out, .entry .value, .entry .bad, .entry .amber { margin: 6px 0 0; padding: 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.entry .link { min-height: 0; }
-.work-form { flex: none; display: grid; gap: 10px; padding: 4px 16px 16px; }
-.work-form > * { min-width: 0; }
-.work .cm-wrap .cm-content { min-height: 66px; }
-.work-form .cm-scroller { max-height: 40vh; overflow-y: auto; }
+.entry-code { display: flex; gap: 4px; align-items: start; padding: 6px 6px 6px 12px; border-radius: 8px; background: var(--pick); }
+.ran { flex: 1; min-width: 0; }
+.icon { flex: none; width: 32px; height: 32px; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; color: var(--mute); }
+.icon:hover { color: var(--ink); background: var(--pick); }
+.entry-code .again { margin: -4px 0; }
+.entry-code .again:hover { background: var(--side); }
+@media (hover: hover) {
+  .entry-code .again { opacity: 0; }
+  .entry:hover .again, .again:focus-visible { opacity: 1; }
+}
+.entry .given, .entry .note { margin: 6px 0 0; padding: 0 12px; }
+.entry .ran .note { padding: 0; }
+.given { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow-y: auto; }
+.entry .link { display: inline; min-height: 0; }
+/* Most runs are over before this would show. */
+.entry .now { animation: later .4s step-end; }
+@keyframes later { from { visibility: hidden; } }
+
+/* The box code is written in, with its one button inside. The space on the left of
+   the button is kept free for *Ask* (ADR 0169). */
+.work-form { flex: none; padding: 4px 16px 16px; }
+.work-form .cm-wrap { border: 1px solid var(--edge); border-radius: 14px; overflow: hidden; }
+.work-form .cm-wrap:has(.cm-focused) { border-color: var(--amberink); box-shadow: 0 0 0 1px var(--amberink); }
+.work-form .cm-content { min-height: 46px; padding-bottom: 0; }
+.work-form .cm-scroller { max-height: 45vh; overflow-y: auto; }
+.work-do { display: flex; justify-content: flex-end; padding: 6px 8px 8px; }
+.round {
+  width: 32px; height: 32px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  background: var(--amber); color: var(--onamber);
+}
+.round:hover { filter: brightness(.95); }
+.round.stop { background: var(--ink); color: var(--bg); }
+.work-form .cm-wrap:has(.cm-placeholder) .round:not(.stop) { background: var(--pick); color: var(--mute); }
 
 /* The list on the left */
 .list .group { padding-top: 14px; }
@@ -290,6 +314,8 @@ a.slot:hover { background: var(--side); }
   .work.folded .work-bar { flex-direction: row; padding: 0 16px; }
   .work.folded .fold { writing-mode: horizontal-tb; }
   .work-bar .last { display: block; }
+  .work-form .cm-scroller { max-height: 20dvh; font-size: 16px; }
+  .round, .icon { width: 40px; height: 40px; }
   .list { display: none; border-right: 0; }
   .list-open .list { display: block; }
   .list-open .page { display: none; }

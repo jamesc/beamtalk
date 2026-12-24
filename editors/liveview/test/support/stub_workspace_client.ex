@@ -279,7 +279,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def eval(_pid, code) do
     record({:eval, code})
 
-    case get(:eval_result) || extract_class_name(code) do
+    case Map.get(get(:eval_results) || %{}, code) || get(:eval_result) || extract_class_name(code) do
       reply when tuple_size(reply) == 4 ->
         reply
 
@@ -294,6 +294,9 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   @doc "Test helper: the four-element reply every later `eval/2` gives."
   def put_eval_result(reply) when tuple_size(reply) == 4, do: put(:eval_result, reply)
+
+  @doc "Test helper: the reply `eval/2` gives for each of these texts."
+  def put_eval_results(replies) when is_map(replies), do: put(:eval_results, replies)
 
   @doc """
   Test helper (BT-2619): drop all eval-defined classes so a subsequent
@@ -1731,6 +1734,14 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   # `BtAttachWeb.Live.SystemBrowser`'s `diagnostics` event has something to
   # dispatch to without a real workspace node.
   def diagnostics(_pid, _code, _mode), do: {:ok, []}
+
+  # BT-7041: a statement on each line, or what `put_statements/1` says. The real
+  # rule is the compiler's.
+  def statements(_pid, code),
+    do: get(:statements) || {:ok, String.split(code, "\n", trim: true)}
+
+  @doc "Test helper: what every later `statements/2` answers."
+  def put_statements(reply), do: put(:statements, reply)
 
   # BT-4583: with a `source_path` the stub answers one info diagnostic naming
   # the path, so a LiveView test can see which file the request was scoped to.

@@ -5,30 +5,80 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   @moduledoc """
   The Workspace panel of `/next` (BT-7041): where code is written and run, and the
   list of what was run. It stays beside every view, so it never changes because
-  another place is opened.
+  another place is opened, and the list is kept with the tab's session, so it is
+  still there after a lost connection or a reload.
   """
 
   use BtAttachWeb, :html
 
   import BtAttachWeb.Live.Next.Components, only: [code: 1]
+  import Phoenix.LiveView, only: [connected?: 1]
 
+  alias BtAttach.SessionRegistry
   alias BtAttachWeb.Live.Next.Paths
   alias BtAttachWeb.Live.Next.SourceLines
 
-  # The most entries the list keeps.
+  # The most entries the list keeps, and the most of one text it shows.
   @kept 200
+  @shown_lines 400
+  @shown_chars 20_000
 
-  def init_assigns, do: %{entries: [], entries_dropped: 0, work_open: true}
+  def init_assigns,
+    do: %{entries: [], entries_dropped: 0, work_open: true, pending: nil, stopping: false}
 
-  @doc "Add what a run gave at the end of the list."
+  @doc """
+  Add what a run gave at the end of the list. `:rest` holds the statements typed
+  after it that did not run.
+  """
   def add(socket, outcome) do
     entry = Map.put(outcome, :id, System.unique_integer([:positive, :monotonic]))
     all = socket.assigns.entries ++ [entry]
     dropped = max(length(all) - @kept, 0)
 
     socket
-    |> assign(:entries, Enum.drop(all, dropped))
+    |> assign(entries: Enum.drop(all, dropped), pending: nil)
     |> update(:entries_dropped, &(&1 + dropped))
+    |> keep()
+  end
+
+  @doc "List `code` as what runs now."
+  def pending(socket, code), do: socket |> assign(:pending, code) |> keep()
+
+  def clear(socket), do: socket |> assign(entries: [], entries_dropped: 0) |> keep()
+
+  @doc "The text to edit again: what was run, and what did not run because of it."
+  def text(entry), do: Enum.join([entry.code | entry[:rest] || []], "\n")
+
+  @doc "On a session taken up again, list what its last screen listed."
+  def resume(%{assigns: %{entries: [], pending: nil, token: token}} = socket) do
+    case SessionRegistry.work_stash(token) do
+      nil ->
+        socket
+
+      %{pending: nil} = work ->
+        assign(socket, work)
+
+      %{pending: code} = work ->
+        socket
+        |> assign(work)
+        |> add(%{
+          code: code,
+          error: "The connection was lost while this ran, so its result is not known."
+        })
+    end
+  end
+
+  def resume(socket), do: keep(socket)
+
+  defp keep(%{assigns: assigns} = socket) do
+    if connected?(socket),
+      do:
+        SessionRegistry.stash_work(
+          assigns.token,
+          Map.take(assigns, [:entries, :entries_dropped, :pending])
+        )
+
+    socket
   end
 
   @doc "The address of the object a run answered, when it answered a running actor."
@@ -45,6 +95,7 @@ defmodule BtAttachWeb.Live.Next.Workspace do
   attr :dropped, :integer, required: true
   attr :open, :boolean, required: true
   attr :running, :any, required: true
+  attr :pending, :string, required: true
 
   def panel(assigns) do
     ~H"""
@@ -68,29 +119,66 @@ defmodule BtAttachWeb.Live.Next.Workspace do
         <button
           :if={@open and @entries != []}
           type="button"
-          class="link end"
+          class="icon end"
           phx-click="work_clear"
+          title="Clear the list"
+          aria-label="Clear the list"
         >
-          Clear
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">
+            <path
+              d="M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2ZM3.8 3.8l8.4 8.4"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.4"
+            />
+          </svg>
         </button>
       </div>
       <div class="work-in" id="work-in" hidden={!@open}>
         <div class="work-log" id="work-log" phx-hook="WorkLog" role="log" aria-label="What was run">
-          <p :if={@dropped > 0} class="mute small">{@dropped} older entries were dropped.</p>
-          <p :if={@entries == []} class="mute">
+          <p :if={@dropped > 0} class="mute small">{dropped(@dropped)}</p>
+          <p :if={@entries == [] and @pending == nil} class="mute">
             What you run is listed here, with its result.
           </p>
           <div :for={entry <- @entries} id={"entry-#{entry.id}"} class="entry">
-            <div class="entry-code">
-              <.code lines={SourceLines.split(entry.code)} />
-              <button type="button" class="link again" phx-click="work_again" phx-value-id={entry.id}>
-                Edit again
+            <div :if={entry.code != ""} class="entry-code">
+              <.source text={entry.code} />
+              <button
+                type="button"
+                class="icon again"
+                phx-click="work_again"
+                phx-value-id={entry.id}
+                title="Edit again"
+                aria-label="Edit again"
+              >
+                <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16">
+                  <path
+                    d="M10.8 2.7l2.5 2.5L5.6 13H3v-2.6zM9 4.5L11.5 7"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.4"
+                    stroke-linejoin="round"
+                  />
+                </svg>
               </button>
             </div>
-            <pre :if={entry[:output]} class="out mono">{entry.output}</pre>
-            <p :if={entry[:value]} class="value mono" phx-no-format><span class="mute" aria-hidden="true">→ </span><.link :if={entry[:object]} patch={entry.object} class="link">{entry.value}</.link><span :if={!entry[:object]}>{entry.value}</span></p>
-            <p :if={entry[:error]} class="bad mono">{entry.error}</p>
-            <p :if={entry[:warnings]} class="amber mono lines">{entry.warnings}</p>
+            <.given :if={entry[:output]} class="out" text={entry.output} />
+            <.given
+              :if={entry[:value]}
+              class="value"
+              text={entry.value}
+              to={entry[:object]}
+              mark="→ "
+            />
+            <.given :if={entry[:error]} class="bad" text={entry.error} />
+            <.given :if={entry[:warnings]} class="amber" text={entry.warnings} />
+            <p :if={entry[:rest] not in [nil, []]} class="note mute small">
+              {not_run(length(entry.rest))}
+            </p>
+          </div>
+          <div :if={@pending} id="entry-now" class="entry">
+            <div class="entry-code"><.source text={@pending} /></div>
+            <p class="note now mute">Running…</p>
           </div>
         </div>
         <form id="print-form" class="work-form" phx-submit="print">
@@ -102,20 +190,105 @@ defmodule BtAttachWeb.Live.Next.Workspace do
             data-wrap="true"
             data-run="true"
             data-placeholder="Write Beamtalk here"
+            data-label="Code to run. To leave with the Tab key, press Escape first."
           >
             <textarea id="work-src" name="code" class="cm-field" phx-update="ignore"></textarea>
             <div id="work-host" class="cm-host" phx-update="ignore"></div>
+            <div class="work-do">
+              <button
+                :if={@running == nil}
+                id="work-run"
+                type="submit"
+                class="round"
+                title="Run (⌘↵ or Ctrl+↵)"
+                aria-label="Run (⌘↵ or Ctrl+↵)"
+              >
+                <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
+                  <path d="M4 2.2v9.6L12 7z" fill="currentColor" />
+                </svg>
+              </button>
+              <button
+                :if={@running != nil}
+                id="work-stop"
+                type="button"
+                class="round stop"
+                phx-click="stop"
+                title="Stop"
+                aria-label="Stop"
+              >
+                <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
+                  <rect x="3" y="3" width="8" height="8" rx="1.5" fill="currentColor" />
+                </svg>
+              </button>
+            </div>
           </div>
-          <div class="line">
-            <button :if={@running == nil} type="submit" class="btn go">Run <kbd>⌘↵</kbd></button>
-            <button :if={@running != nil} type="button" class="btn" phx-click="stop">Stop</button>
-            <span :if={@running != nil} class="mute" role="status">Running…</span>
-          </div>
+          <span class="sr" role="status">{if @running != nil, do: "Running"}</span>
         </form>
       </div>
     </section>
     """
   end
+
+  attr :text, :string, required: true
+
+  defp source(assigns) do
+    {text, cut?} = shown(assigns.text)
+    assigns = assign(assigns, lines: SourceLines.split(text), cut?: cut?)
+
+    ~H"""
+    <div class="ran">
+      <.code lines={@lines} />
+      <.cut :if={@cut?} />
+    </div>
+    """
+  end
+
+  attr :text, :string, required: true
+  attr :class, :string, required: true
+  attr :mark, :string, default: nil
+  attr :to, :string, default: nil
+
+  # One thing a run gave. A long one is cut: the page has to stay usable.
+  defp given(assigns) do
+    {text, cut?} = shown(assigns.text)
+    assigns = assign(assigns, text: text, cut?: cut?)
+
+    ~H"""
+    <p class={["given mono", @class]} phx-no-format><span :if={@mark} class="mute" aria-hidden="true">{@mark}</span><.link :if={@to} patch={@to} class="link">{@text}</.link><span :if={!@to}>{@text}</span></p>
+    <.cut :if={@cut?} />
+    """
+  end
+
+  defp cut(assigns), do: ~H|<p class="note mute small">Only the beginning is shown.</p>|
+
+  @doc false
+  def shown(text) do
+    # By bytes first: counting the characters of a very long text is slow too.
+    start = binary_part(text, 0, min(byte_size(text), 4 * @shown_chars))
+
+    start =
+      start
+      |> :unicode.characters_to_binary()
+      |> case do
+        whole when is_binary(whole) -> whole
+        {_, valid, _} -> valid
+      end
+      |> String.slice(0, @shown_chars)
+
+    start =
+      case start |> String.split("\n", parts: @shown_lines + 1) |> Enum.split(@shown_lines) do
+        {_all, []} -> start
+        {lines, _more} -> Enum.join(lines, "\n")
+      end
+
+    {start, byte_size(start) < byte_size(text)}
+  end
+
+  defp dropped(1), do: "One older entry was dropped."
+  defp dropped(count), do: "#{count} older entries were dropped."
+
+  defp not_run(1), do: "The statement after it did not run."
+  defp not_run(count), do: "The #{count} statements after it did not run."
 
   # What the folded panel says: the latest run on one line.
   defp last(nil), do: nil
@@ -125,5 +298,5 @@ defmodule BtAttachWeb.Live.Next.Workspace do
     Enum.map_join([entry.code, result], "  →  ", &first_line/1)
   end
 
-  defp first_line(text), do: text |> String.split("\n") |> hd()
+  defp first_line(text), do: text |> String.split("\n", parts: 2) |> hd() |> String.slice(0, 200)
 end
