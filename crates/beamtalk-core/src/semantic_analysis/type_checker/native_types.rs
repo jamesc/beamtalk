@@ -269,8 +269,8 @@ impl SpecTable {
 /// (integer), `params` (list of `#{name, type}` maps), `return_type` (binary).
 ///
 /// Entries carrying `export_only => true` (and no type keys) name an exported
-/// function that has no `-spec` (BT-4574). They are recorded with
-/// [`NativeTypeRegistry::register_module_exports`], not as signatures, so they
+/// function that has no `-spec` (BT-4574). They are kept apart from the
+/// signatures, as [`NativeTypeRegistry::register_module_exports`] does, so they
 /// add no type information — only "this function is exported", which the
 /// stub drift check needs.
 pub fn parse_specs_line(line: &str, registry: &mut NativeTypeRegistry) -> Option<String> {

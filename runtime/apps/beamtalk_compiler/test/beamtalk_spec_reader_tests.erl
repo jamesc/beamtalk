@@ -1518,8 +1518,8 @@ extract_specs_multiple_export_attrs_test() ->
     ],
     Result = beamtalk_spec_reader:extract_specs_from_forms(Forms),
     ?assertEqual(2, length(Result)),
-    Names = lists:sort([maps:get(name, S) || S <- Result]),
-    ?assertEqual([<<"bar">>, <<"foo">>], Names).
+    %% By name, not in the order of the file.
+    ?assertEqual([<<"bar">>, <<"foo">>], [maps:get(name, S) || S <- Result]).
 
 %% No export attributes means no specs are returned.
 extract_specs_no_exports_returns_empty_test() ->

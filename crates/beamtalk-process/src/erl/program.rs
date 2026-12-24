@@ -69,47 +69,33 @@ pub fn erl_program(env: &Env) -> OsString {
 
 /// Resolve the real `erl` for `path`, cheapest source first: an installed
 /// `erl` on `PATH` (no shim), then the version manager's own answer
-/// ([`erl_behind_shim`], BT-5243), and only then `probe`, which boots a VM.
+/// ([`managed_erl`], BT-5243), and only then `probe`, which boots a VM.
 fn resolve_erl_in(path: &OsStr, probe: impl FnOnce() -> Option<OsString>) -> Option<OsString> {
     installed_erl_in(path)
-        .or_else(|| erl_behind_shim(path).map(PathBuf::into_os_string))
+        .or_else(|| managed_erl(path).map(PathBuf::into_os_string))
         .or_else(probe)
 }
 
 /// How long a version manager gets to answer `which erl`.
 const SHIM_HINT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// The `erl` that the version manager's shim on `path` runs here, by the manager's
-/// own answer to `which erl`, without booting a VM (BT-5243).
-///
-/// The answer depends on the directory, the environment and the manager's
-/// configuration, so it is kept for this process only. `None` is kept too: a
-/// manager that gave no usable answer is not asked, or waited for, again.
+/// The `erl` that a version manager's shim runs here, by the manager's own answer to
+/// `which erl`, without booting a VM (BT-5243). `None` unless the first `erl` on `path`
+/// is a shim that says which manager it belongs to.
 pub fn erl_behind_shim(path: &OsStr) -> Option<PathBuf> {
-    static ANSWERS: std::sync::Mutex<Vec<(OsString, Option<PathBuf>)>> =
-        std::sync::Mutex::new(Vec::new());
-    // Held while the manager is asked, so that it is asked once.
-    let mut answers = ANSWERS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((_, answer)) = answers.iter().find(|(asked, _)| asked == path) {
-        return answer.clone();
-    }
-    let answer = shim_managers(path).iter().find_map(|m| which_erl(m));
-    answers.push((path.to_os_string(), answer.clone()));
-    answer
+    which_erl(&shim_owner(&find_on_path(path, "erl")?)?)
 }
 
-/// The manager whose shim the `erl` on `path` is. If the shim does not tell, every
-/// manager on `path`.
-fn shim_managers(path: &OsStr) -> Vec<PathBuf> {
-    if let Some(owner) = find_on_path(path, "erl").and_then(|erl| shim_owner(&erl)) {
-        return vec![owner];
+/// [`erl_behind_shim`], or what the managers on `path` answer if the `erl` there does
+/// not say whose it is.
+fn managed_erl(path: &OsStr) -> Option<PathBuf> {
+    match find_on_path(path, "erl").and_then(|erl| shim_owner(&erl)) {
+        Some(owner) => which_erl(&owner),
+        None => ["mise", "asdf"]
+            .into_iter()
+            .filter_map(|manager| find_on_path(path, manager))
+            .find_map(|manager| which_erl(&manager)),
     }
-    ["mise", "asdf"]
-        .into_iter()
-        .filter_map(|manager| find_on_path(path, manager))
-        .collect()
 }
 
 /// The version manager that runs the shim `erl`, if the shim says so: a mise shim
@@ -137,11 +123,30 @@ pub fn small_script(path: &Path) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
 
-/// What `manager` answers to `which erl`. Trusted only when it is an absolute,
-/// existing, executable file named `erl` under a `bin/` directory. Any failure
-/// (non-zero exit, timeout, bad path) is `None`, so the caller falls back to the
-/// boot probe.
+/// What `manager` answers to `which erl`.
+///
+/// The answer depends on the directory, the environment and the manager's
+/// configuration, so it is kept for this process only. `None` is kept too: a
+/// manager that gave no usable answer is not asked, or waited for, again.
 fn which_erl(manager: &Path) -> Option<PathBuf> {
+    static ANSWERS: std::sync::Mutex<Vec<(PathBuf, Option<PathBuf>)>> =
+        std::sync::Mutex::new(Vec::new());
+    // Held while the manager is asked, so that it is asked once.
+    let mut answers = ANSWERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, answer)) = answers.iter().find(|(asked, _)| asked == manager) {
+        return answer.clone();
+    }
+    let answer = ask_which_erl(manager);
+    answers.push((manager.to_path_buf(), answer.clone()));
+    answer
+}
+
+/// The answer is trusted only when it is an absolute, existing, executable file
+/// named `erl` under a `bin/` directory. Any failure (non-zero exit, timeout, bad
+/// path) is `None`, so the caller falls back to the boot probe.
+fn ask_which_erl(manager: &Path) -> Option<PathBuf> {
     let mut cmd = Command::new(manager);
     cmd.args(["which", "erl"]);
     // Bounded: a grandchild holding the pipe must not stall us either.
@@ -471,7 +476,7 @@ mod tests {
         for (answer, usable) in [("@ERL@", true), ("nothing", false)] {
             let shim = fake_shim("mise", &format!("echo asked >> \"$0.log\"\necho {answer}"));
             for _ in 0..2 {
-                assert_eq!(erl_behind_shim(&shim.path).is_some(), usable);
+                assert_eq!(managed_erl(&shim.path).is_some(), usable);
             }
             let log = std::fs::read_to_string(Path::new(&shim.path).join("mise.log")).unwrap();
             assert_eq!(log, "asked\n");

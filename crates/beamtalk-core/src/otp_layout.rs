@@ -375,6 +375,38 @@ mod tests {
         );
     }
 
+    /// An `erl` that is no shim runs its own OTP, whatever a manager on `PATH` has.
+    #[cfg(unix)]
+    #[test]
+    fn locate_asks_no_manager_about_an_erl_that_is_no_shim() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let executable = |name: &str, body: &str| {
+            let path = tmp.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+        let other_root = tmp.path().join("managed");
+        make_root(&other_root, "28", "16.4", STD_APPS).unwrap();
+        let managed_erl = executable(
+            "managed/bin/erl",
+            &format!("ROOTDIR=\"{}\"", other_root.display()),
+        );
+        let manager = executable("manager/mise", &format!("echo '{}'", managed_erl.display()));
+
+        // Upgraded in place, so its layout does not tell which version runs.
+        let own = tmp.path().join("own");
+        make_root(&own, "27", "15.0", STD_APPS).unwrap();
+        std::fs::create_dir_all(own.join("erts-15.1")).unwrap();
+        let own_erl = executable("own/bin/erl", &format!("ROOTDIR=\"{}\"", own.display()));
+
+        let path =
+            std::env::join_paths([own_erl.parent().unwrap(), manager.parent().unwrap()]).unwrap();
+        assert_eq!(locate_erl_root_in(Some(&path)), None);
+    }
+
     #[test]
     fn locate_none_without_erl_or_path() {
         let tmp = tempfile::tempdir().unwrap();
