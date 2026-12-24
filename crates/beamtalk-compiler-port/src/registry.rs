@@ -115,7 +115,6 @@ pub(crate) fn load_native_type_registry_from(
     if let Some(registry) = beamtalk_core::ffi_type_specs::load_type_cache_registry(&cache_dir) {
         tracing::debug!(
             modules = registry.module_count(),
-            functions = registry.function_count(),
             "Loaded native type registry from _build/type_cache/"
         );
         registry

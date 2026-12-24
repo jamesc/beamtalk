@@ -69,38 +69,96 @@ pub fn erl_program(env: &Env) -> OsString {
 
 /// Resolve the real `erl` for `path`, cheapest source first: an installed
 /// `erl` on `PATH` (no shim), then the version manager's own answer
-/// ([`shim_hint_in`], BT-5243), and only then `probe`, which boots a VM.
+/// ([`managed_erl`], BT-5243), and only then `probe`, which boots a VM.
 fn resolve_erl_in(path: &OsStr, probe: impl FnOnce() -> Option<OsString>) -> Option<OsString> {
     installed_erl_in(path)
-        .or_else(|| shim_hint_in(path))
+        .or_else(|| managed_erl(path).map(PathBuf::into_os_string))
         .or_else(probe)
 }
 
 /// How long a version manager gets to answer `which erl`.
 const SHIM_HINT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// Ask `mise which erl` / `asdf which erl` (found on `path`) where the shim's
-/// Erlang is, without booting a VM (BT-5243). The answer is trusted only when
-/// it is an absolute, existing, executable file named `erl` under a `bin/`
-/// directory. Any failure (no such manager, non-zero exit, timeout, bad path)
-/// is `None`, so the caller falls back to the boot probe.
-fn shim_hint_in(path: &OsStr) -> Option<OsString> {
-    ["mise", "asdf"].into_iter().find_map(|manager| {
-        let exe = find_on_path(path, manager)?;
-        let mut cmd = Command::new(exe);
-        cmd.args(["which", "erl"]);
-        // Bounded: a grandchild holding the pipe must not stall us either.
-        let out = crate::bounded_output::output_within(&mut cmd, SHIM_HINT_TIMEOUT).ok()?;
-        if !(out.is_complete() && out.status.is_some_and(|s| s.success())) {
-            return None;
-        }
-        let line = String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .next()?
-            .trim()
-            .to_owned();
-        valid_erl_hint(Path::new(&line)).then(|| OsString::from(line))
+/// The `erl` that a version manager's shim runs here, by the manager's own answer to
+/// `which erl`, without booting a VM (BT-5243). `None` unless the first `erl` on `path`
+/// is a shim that says which manager it belongs to.
+pub fn erl_behind_shim(path: &OsStr) -> Option<PathBuf> {
+    which_erl(&shim_owner(&find_on_path(path, "erl")?)?)
+}
+
+/// [`erl_behind_shim`], or what the managers on `path` answer if the `erl` there does
+/// not say whose it is.
+fn managed_erl(path: &OsStr) -> Option<PathBuf> {
+    match find_on_path(path, "erl").and_then(|erl| shim_owner(&erl)) {
+        Some(owner) => which_erl(&owner),
+        None => ["mise", "asdf"]
+            .into_iter()
+            .filter_map(|manager| find_on_path(path, manager))
+            .find_map(|manager| which_erl(&manager)),
+    }
+}
+
+/// The version manager that runs the shim `erl`, if the shim says so: a mise shim
+/// is a link to mise itself, and an asdf shim is a script that ends in
+/// `exec <asdf> exec "erl" "$@"`.
+fn shim_owner(erl: &Path) -> Option<PathBuf> {
+    let real = std::fs::canonicalize(erl).ok()?;
+    if real.file_stem()? == "mise" {
+        return Some(real);
+    }
+    small_script(erl)?.lines().find_map(|line| {
+        let (asdf, rest) = line.trim().strip_prefix("exec ")?.split_once(" exec ")?;
+        let asdf = PathBuf::from(asdf.trim_matches('"'));
+        let runs_erl = rest.split_whitespace().next()?.trim_matches('"') == "erl";
+        (runs_erl && asdf.is_absolute() && asdf.file_name()? == "asdf").then_some(asdf)
     })
+}
+
+/// The text of a launcher script. It is small; never read a native binary whole.
+#[must_use]
+pub fn small_script(path: &Path) -> Option<String> {
+    if std::fs::metadata(path).ok()?.len() > 64 * 1024 {
+        return None;
+    }
+    std::fs::read_to_string(path).ok()
+}
+
+/// What `manager` answers to `which erl`.
+///
+/// The answer depends on the directory, the environment and the manager's
+/// configuration, so it is kept for this process only. `None` is kept too: a
+/// manager that gave no usable answer is not asked, or waited for, again.
+fn which_erl(manager: &Path) -> Option<PathBuf> {
+    static ANSWERS: std::sync::Mutex<Vec<(PathBuf, Option<PathBuf>)>> =
+        std::sync::Mutex::new(Vec::new());
+    // Held while the manager is asked, so that it is asked once.
+    let mut answers = ANSWERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, answer)) = answers.iter().find(|(asked, _)| asked == manager) {
+        return answer.clone();
+    }
+    let answer = ask_which_erl(manager);
+    answers.push((manager.to_path_buf(), answer.clone()));
+    answer
+}
+
+/// The answer is trusted only when it is an absolute, existing, executable file
+/// named `erl` under a `bin/` directory. Any failure (non-zero exit, timeout, bad
+/// path) is `None`, so the caller falls back to the boot probe.
+fn ask_which_erl(manager: &Path) -> Option<PathBuf> {
+    let mut cmd = Command::new(manager);
+    cmd.args(["which", "erl"]);
+    // Bounded: a grandchild holding the pipe must not stall us either.
+    let out = crate::bounded_output::output_within(&mut cmd, SHIM_HINT_TIMEOUT).ok()?;
+    if !(out.is_complete() && out.status.is_some_and(|s| s.success())) {
+        return None;
+    }
+    let answer = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .next()
+        .map(|line| PathBuf::from(line.trim()))?;
+    valid_erl_hint(&answer).then_some(answer)
 }
 
 /// Why starting `program` failed, for the user (BT-6617).
@@ -372,6 +430,56 @@ mod tests {
             let resolved = resolve_erl_in(&shim.path, || Some(OsString::from("probed")));
             assert_eq!(resolved, Some(OsString::from("probed")), "{body}");
             assert!(started.elapsed() < SHIM_HINT_TIMEOUT * 3, "{body}");
+        }
+    }
+
+    /// With both managers on `PATH`, the one whose shim is found is asked: the
+    /// other one may have another Erlang.
+    #[cfg(unix)]
+    #[test]
+    fn the_manager_that_owns_the_shim_is_asked() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mise = fake_shim("mise", r#"echo "@ERL@""#);
+        let asdf = fake_shim("asdf", r#"echo "@ERL@""#);
+        let program = |shim: &FakeShim, name: &str| Path::new(&shim.path).join(name);
+        let path_with = |shims: &Path| {
+            std::env::join_paths([shims, Path::new(&mise.path), Path::new(&asdf.path)]).unwrap()
+        };
+
+        let mise_shims = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(program(&mise, "mise"), mise_shims.path().join("erl")).unwrap();
+        assert_eq!(
+            erl_behind_shim(&path_with(mise_shims.path())),
+            Some(mise.real_erl.clone())
+        );
+
+        let asdf_shims = tempfile::tempdir().unwrap();
+        let shim = asdf_shims.path().join("erl");
+        let script = format!(
+            "#!/usr/bin/env bash\n# asdf-plugin: erlang 28.0\n\
+             exec {} exec \"erl\" \"$@\" # asdf_allow: ' asdf '\n",
+            program(&asdf, "asdf").display()
+        );
+        std::fs::write(&shim, script).unwrap();
+        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            erl_behind_shim(&path_with(asdf_shims.path())),
+            Some(asdf.real_erl.clone())
+        );
+    }
+
+    /// A build needs the answer several times; the manager is asked once, also when
+    /// its answer is of no use.
+    #[cfg(unix)]
+    #[test]
+    fn a_manager_is_asked_once() {
+        for (answer, usable) in [("@ERL@", true), ("nothing", false)] {
+            let shim = fake_shim("mise", &format!("echo asked >> \"$0.log\"\necho {answer}"));
+            for _ in 0..2 {
+                assert_eq!(managed_erl(&shim.path).is_some(), usable);
+            }
+            let log = std::fs::read_to_string(Path::new(&shim.path).join("mise.log")).unwrap();
+            assert_eq!(log, "asked\n");
         }
     }
 

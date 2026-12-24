@@ -586,11 +586,7 @@ impl Backend {
         };
 
         if registry.module_count() > 0 {
-            debug!(
-                "Loaded {} modules ({} functions) from type cache",
-                registry.module_count(),
-                registry.function_count()
-            );
+            debug!("Loaded {} modules from type cache", registry.module_count());
             let mut svc = self.service.write_recover();
             svc.set_native_types(registry);
         }

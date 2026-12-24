@@ -236,13 +236,16 @@ jobs:
 
       # GitHub refuses to move the tag to a commit whose workflow files changed again on
       # main. Asked before any file is touched; the newer commit's run publishes then, so it
-      # is a notice and the steps below are skipped (BT-5742).
+      # is a notice and the steps below are skipped (BT-5742). The branch `rolling-edge` keeps
+      # the files on a branch from here to the tag move.
       - name: Check the edge tag can move to this commit
         id: tag
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci/bt-ci tag-can-move --repo "${GITHUB_REPOSITORY}" --tag edge --sha "${GITHUB_SHA}" --superseded-ok
+        run: |
+          python3 scripts/ci/bt-ci hold-workflow-files --repo "${GITHUB_REPOSITORY}" --tag edge --sha "${GITHUB_SHA}"
+          python3 scripts/ci/bt-ci tag-can-move --repo "${GITHUB_REPOSITORY}" --tag edge --sha "${GITHUB_SHA}" --superseded-ok
 
       - name: Publish rolling edge release
         if: steps.tag.outputs.can-move == 'true'

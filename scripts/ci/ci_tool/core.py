@@ -33,9 +33,9 @@ class GhError(Exception):
     """GitHub could not be asked."""
 
 
-def gh_api(run: GhRunner, path: str, jq: str) -> str | None:
-    """What `gh api path --jq jq` prints; None for a 404."""
-    result = run(["gh", "api", path, "--jq", jq], capture_output=True, text=True)
+def gh_api(run: GhRunner, path: str, jq: str, *options: str) -> str | None:
+    """What `gh api path --jq jq` prints; None for a 404. `options` are more arguments for gh, for a write."""
+    result = run(["gh", "api", path, "--jq", jq, *options], capture_output=True, text=True)
     if result.returncode == 0:
         return str(result.stdout).strip()
     status = gh_http_status(result.stderr)

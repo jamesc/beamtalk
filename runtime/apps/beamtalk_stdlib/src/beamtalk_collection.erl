@@ -580,8 +580,11 @@ to_list(Self) when is_list(Self) ->
     Self;
 to_list(#{?BT_CLASS_TAG_KEY := 'Queue'} = Self) ->
     %% Native O(n) walk; the generic path below posts every element through
-    %% the caller's mailbox.
-    beamtalk_queue:asList(Self);
+    %% the caller's mailbox. BT-7064: as for an Interval, in place of `Queue>>do:`.
+    case beamtalk_inlined_method:is_replaced(queue_walk) of
+        false -> beamtalk_queue:asList(Self);
+        true -> to_list_by_do(Self)
+    end;
 to_list(#{?BT_CLASS_TAG_KEY := 'Interval', from := From, to := To, step := Step} = Self) ->
     %% BT-6595: `Interval>>asList`'s own native walk. The generic path below
     %% posts every element through the mailbox after a dispatched compare and

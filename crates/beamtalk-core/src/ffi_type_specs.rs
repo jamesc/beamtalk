@@ -705,7 +705,6 @@ fn extract_beam_specs_with_cache(
     if cache_misses.is_empty() {
         info!(
             modules = registry.module_count(),
-            functions = registry.function_count(),
             "Type specs loaded from cache (zero .beam files read)"
         );
         return Ok(registry);
@@ -746,7 +745,6 @@ fn extract_beam_specs_with_cache(
 
     info!(
         modules = registry.module_count(),
-        functions = registry.function_count(),
         cache_hits = cache_hit_count,
         extracted = new_lines.len(),
         "Type spec extraction complete"
@@ -1301,7 +1299,7 @@ pub fn discover_otp_beam_files() -> Result<OtpDiscovery> {
         return Ok(cached);
     }
     // BT-5990: read the OTP tree from disk; boot `erl` only when that cannot
-    // be done with confidence (a version-manager shim, an unusual layout).
+    // be done with confidence (an unusual layout).
     let discovery = match discover_from_filesystem() {
         Some(d) => d,
         None => probe_otp_installation()?,
@@ -1879,7 +1877,6 @@ pub fn extract_type_specs(
     registry.merge(dep_registry);
     info!(
         modules = registry.module_count(),
-        functions = registry.function_count(),
         "Extracted Erlang FFI type specs"
     );
 
@@ -2673,6 +2670,14 @@ mod tests {
         let Some(root) = probe_root_dir() else {
             return; // no Erlang in this test environment
         };
+        // The root found without starting `erl` is the one `erl` reports, behind a
+        // version manager's shim too.
+        if let Some(located) = crate::otp_layout::locate_erl_root() {
+            assert_eq!(
+                std::fs::canonicalize(located).unwrap(),
+                std::fs::canonicalize(&root).unwrap()
+            );
+        }
         let probed = probe_otp_installation().unwrap();
         assert!(probed.discovered, "probe must succeed when erl runs");
         let fast = discovery_from_root(&root)

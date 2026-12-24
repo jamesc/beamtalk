@@ -47,6 +47,7 @@ and can be queried by other components (e.g., idle monitor).
 %% File mtime tracking for incremental load-project.
 -export([set_file_mtime/2, get_file_mtimes/0, remove_file_mtime/1]).
 -export([stale_uses/0, sync_started/1, changed_protocols/1, sync_finished/2]).
+-export([protocol_removed/2, removed_protocols/0, forget_removed_protocols/1]).
 -export([get_package_name/0]).
 -export([set_project_root_if_not_project/1]).
 %% ADR 0082 Phase 4: workspace-scoped boolean settings (autoflush).
@@ -97,6 +98,8 @@ and can be queried by other components (e.g., idle monitor).
     | {load_again, beamtalk_workspace_project_files:file_stamp()}.
 %% A class that still has the methods of an older version of a protocol it uses.
 -type stale_use() :: {Class :: atom(), Protocol :: binary()}.
+%% A protocol and the file that declares it.
+-type removed_protocol() :: {Name :: binary(), File :: string()}.
 -type file_mtimes() :: #{string() => file_mtime()}.
 
 -doc """
@@ -142,6 +145,8 @@ defines the protocol.
     file_mtimes :: file_mtimes(),
     %% What a project sync has still to compile again.
     stale_uses = [] :: [stale_use()],
+    %% Removed in the workspace, while the file still declares them.
+    removed_protocols = [] :: [removed_protocol()],
     %% By project, while its sync has not finished: the protocols from before it, and the
     %% names of those that changed in syncs before it that did not finish.
     protocols_before = #{} :: #{string() => {#{term() => protocol_source()}, [binary()]}},
@@ -176,7 +181,9 @@ defines the protocol.
     loaded_modules => [atom()]
 }.
 
--export_type([init_metadata/0, metadata/0, file_mtime/0, file_mtimes/0, stale_use/0]).
+-export_type([
+    init_metadata/0, metadata/0, file_mtime/0, file_mtimes/0, stale_use/0, removed_protocol/0
+]).
 
 %%% Public API
 
@@ -439,6 +446,25 @@ sync_started(Project) ->
 -spec changed_protocols(string()) -> [binary()].
 changed_protocols(Project) ->
     sync_call({changed_protocols, Project}, []).
+
+-doc """
+The protocol `Name` of `File` was removed in the workspace. The next sync loads the file
+again, though it has not changed.
+""".
+-spec protocol_removed(binary(), string()) -> ok.
+protocol_removed(Name, File) ->
+    sync_call({protocol_removed, {Name, File}}, ok).
+
+-doc "The protocols that were removed in the workspace, until a sync has seen to them.".
+-spec removed_protocols() -> [removed_protocol()].
+removed_protocols() ->
+    sync_call(removed_protocols, []).
+
+-spec forget_removed_protocols([removed_protocol()]) -> ok.
+forget_removed_protocols([]) ->
+    ok;
+forget_removed_protocols(Protocols) ->
+    sync_call({forget_removed_protocols, Protocols}, ok).
 
 -doc "The sync of `Project` is complete, and `Uses` are still to be compiled again.".
 -spec sync_finished(string(), [stale_use()]) -> ok.
@@ -1005,6 +1031,20 @@ handle_call({sync_started, Project}, _From, State) ->
 handle_call({changed_protocols, Project}, _From, State) ->
     #state{protocols_before = Before, protocol_sources = Now} = State,
     {reply, changed_names(maps:get(Project, Before, {Now, []}), Now), State};
+handle_call({protocol_removed, {_, File} = Protocol}, _From, State) ->
+    Mtimes =
+        case State#state.file_mtimes of
+            #{File := {load_again, _}} = Marked -> Marked;
+            #{File := Stamp} = Loaded -> Loaded#{File := {load_again, Stamp}};
+            Others -> Others
+        end,
+    Removed = lists:usort([Protocol | State#state.removed_protocols]),
+    {reply, ok, State#state{file_mtimes = Mtimes, removed_protocols = Removed}};
+handle_call(removed_protocols, _From, State) ->
+    {reply, State#state.removed_protocols, State};
+handle_call({forget_removed_protocols, Protocols}, _From, State) ->
+    Left = State#state.removed_protocols -- Protocols,
+    {reply, ok, State#state{removed_protocols = Left}};
 handle_call({sync_finished, Project, Uses}, _From, State) ->
     Before = maps:remove(Project, State#state.protocols_before),
     {reply, ok, State#state{protocols_before = Before, stale_uses = Uses}};

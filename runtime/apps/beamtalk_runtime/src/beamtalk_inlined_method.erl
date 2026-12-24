@@ -51,7 +51,10 @@ This is the counterpart of `beamtalk_default_method`, which watches for a class
     {set_walk, 'Set', instance, 'do:'},
     {bag_walk, 'Bag', instance, 'do:'},
     {bag_walk, 'Dictionary', instance, 'doWithKey:'},
-    {bag_walk, 'Integer', instance, 'timesRepeat:'}
+    {bag_walk, 'Integer', instance, 'timesRepeat:'},
+    %% The same for a Queue (BT-7064), whose `do:` is `self asList do:`.
+    {queue_walk, 'Queue', instance, 'do:'},
+    {queue_walk, 'Queue', instance, 'asList'}
 ]).
 
 -doc "Whether a method the lowering `Family` stands in for has been replaced on this node.".

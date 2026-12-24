@@ -53,8 +53,10 @@ proptest! {
             "bar",
             false,
             "bar => self",
+            "bar => self",
             &type_str,
             std::slice::from_ref(&type_str),
+            &[],
             &[],
         );
 

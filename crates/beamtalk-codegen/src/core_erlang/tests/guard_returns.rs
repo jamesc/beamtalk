@@ -54,6 +54,42 @@ fn object_method_guard_has_no_try() {
     );
 }
 
+/// The rest of the method is the second arm of a rewritten guard's `case`,
+/// whose condition is decided: there is no non-Boolean clause with another copy
+/// of it (BT-7056), whether or not the rest writes state or locals.
+#[test]
+fn the_rest_after_guards_is_compiled_once() {
+    for (kind, class, rest) in [
+        ("pure", "Object subclass: G", "#theRest"),
+        (
+            "actor",
+            "Actor subclass: G\n  state: n = 0",
+            "self.n := #theRest",
+        ),
+        ("local", "Object subclass: G", "y := #theRest. y"),
+    ] {
+        let code = codegen_checked(
+            &format!(
+                "{class}\n\
+                 \x20 go: x =>\n\
+                 \x20   x > 0 ifTrue: [^1]\n\
+                 \x20   x < 0 ifFalse: [^2]\n\
+                 \x20   x ifTrue: [^3]\n\
+                 \x20   {}\n",
+                rest.replace(". ", "\n    ")
+            ),
+            "guards",
+        );
+        assert_no_nlr_frame(&code);
+        assert_eq!(
+            code.matches("call 'beamtalk_guard_return':'if_").count(),
+            3,
+            "{kind}:\n{code}"
+        );
+        assert_eq!(code.matches("'theRest'").count(), 1, "{kind}:\n{code}");
+    }
+}
+
 #[test]
 fn value_method_guard_has_no_try() {
     let code = codegen_checked(

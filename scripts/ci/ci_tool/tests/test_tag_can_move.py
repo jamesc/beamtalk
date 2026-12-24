@@ -33,7 +33,10 @@ def ask(*options, main, branches=None, tag="old", compare="behind", new=NEW, bro
         if broken and broken in path:
             code, err = 1, "gh: Server Error (HTTP 502)"
         elif "/contents/" in path:
-            text = "".join(f"{blob} {p}\n" for p, blob in trees[unquote(path.split("?ref=")[1])].items())
+            ref = unquote(path.split("?ref=")[1])
+            if ref not in trees and ref == "refs/heads/rolling-edge":
+                return subprocess.CompletedProcess(cmd, 1, "", "gh: Not Found (HTTP 404)")
+            text = "".join(f"{blob} {p}\n" for p, blob in trees[ref].items())
         elif "/git/ref/" in path:
             code, text, err = (0, tag, "") if tag else (1, "", "gh: Not Found (HTTP 404)")
         elif "/branches?" in path:
@@ -71,6 +74,11 @@ class TagCanMove(unittest.TestCase):
         self.assertEqual(ask(main=NEWER, branches={"a": OLD, "claude/x": NEW})[0], 0)
         many = {f"b{i}": OLD for i in range(tag_can_move.PER_PAGE)}
         self.assertEqual(ask(main=NEWER, branches={**many, "last": NEW})[0], 0)
+
+    def test_the_branch_that_holds_the_files_is_asked_before_the_others(self):
+        code, _, _, paths = ask(main=NEWER, branches={"a": OLD, "rolling-edge": NEW})
+        self.assertEqual(code, 0)
+        self.assertFalse([p for p in paths if "/branches?" in p])
 
     def test_a_workflow_that_the_move_does_not_change_is_not_asked_for(self):
         self.assertEqual(ask(main=NEWER, new=OLD)[0], 0)
