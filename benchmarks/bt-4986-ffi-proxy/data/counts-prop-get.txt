@@ -1,0 +1,75 @@
+Compiled native deps via rebar3 (3 package(s), 3 ebin dir(s))
+All 3 files unchanged — nothing to compile
+== buccaneer get, per request on one keep-alive connection
+reductions (connection process, 200 untraced requests)      2474.3
+function calls (connection process, 50 traced requests)    1537.4
+
+watched, calls per request
+        1.00  erlang:throw/1
+        9.00  erlang:erase/1
+        0.00  erlang:erase/0
+       21.00  erlang:put/2
+        0.00  erlang:get/0
+        0.00  erlang:get/1
+        1.00  erlang:get_keys/0
+        0.00  erlang:get_keys/1
+        1.00  erlang:iolist_size/1
+        0.00  erlang:byte_size/1
+        5.00  erlang:make_ref/0
+       12.00  erlang:function_exported/3
+        1.00  erlang:monotonic_time/1
+        3.00  ets:lookup/2
+        2.00  ets:whereis/1
+        0.00  persistent_term:get/1
+      136.00  persistent_term:get/2
+        1.00  lists:subtract/2
+        3.00  erlang:decode_packet/3
+       25.00  beamtalk_erlang_proxy:apply_with_coercion/6
+       19.00  beamtalk_erlang_proxy:direct_call/4
+        4.00  beamtalk_result:ok/1
+        3.00  bt@buccaneer@exchange:load/1
+        2.00  bt@buccaneer@exchange:'store:'/2
+        6.00  bt@buccaneer@exchange:key/1
+        0.00  bt@buccaneer@exchange:commit/1
+
+functions in modules *, top 40 by calls per request
+      136.00  persistent_term:get/2
+       53.00  beamtalk_primitive:deep_unwrap_strings/1
+       39.00  bt@stdlib@tuple:dispatch/3
+       36.00  bt@stdlib@tuple:'at:'/2
+       33.00  maps:put/3
+       32.00  bt@buccaneer@exchange_state:dispatch/3
+       25.00  beamtalk_erlang_proxy:coerce_ffi_result/3
+       25.00  beamtalk_erlang_proxy:apply_with_coercion/6
+       25.00  beamtalk_erlang_proxy:'-unwrap_string_args/1-lc$^0/1-0-'/1
+       21.00  erlang:put/2
+       19.00  beamtalk_erlang_proxy:direct_call/4
+       18.00  beamtalk_string:'-ascii_lowercase/1-lbc$^0/2-0-'/2
+       16.00  beamtalk_erlang_proxy:unwrap_string_arg/1
+       16.00  beamtalk_actor_state:take/0
+       15.00  lists:foldl_1/3
+       15.00  beamtalk_actor_state:store/1
+       14.00  erlang:atom_to_binary/2
+       14.00  bt@buccaneer@headers:'-class_getHeader:name:/3-anonymous-1-'/3
+       13.00  bt@buccaneer@http1@http1socket:dispatch/3
+       13.00  beamtalk_actor:'-strip_local_temps/1-lc$^0/1-0-'/1
+       12.00  maps:fold_1/4
+       12.00  lists:member/2
+       12.00  erlang:function_exported/3
+       12.00  bt@stdlib@list:dispatch/3
+       12.00  beamtalk_tagged_map:is_local_temp_key/1
+       11.00  maps:try_next/2
+       11.00  bt@stdlib@string:dispatch/3
+       11.00  bt@stdlib@result:dispatch/3
+       11.00  beamtalk_class_instantiation:'-check_init_args/5-fun-0-'/5
+       10.00  beamtalk_string:byte_per_grapheme/1
+       10.00  beamtalk_class_registry:class_exists/1
+       10.00  beamtalk_class_metadata:is_published/1
+       10.00  beamtalk_class_exists_flag:is_set/1
+        9.00  erlang:erase/1
+        9.00  beamtalk_primitive:string_from_binary/1
+        9.00  beamtalk_erlang_proxy:unwrap_string_args/1
+        9.00  beamtalk_class_derived_cache:fetch/2
+        8.00  erlang:system_info/1
+        8.00  erlang:process_info/2
+        8.00  bt@buccaneer@connection_handler:safe_dispatch/4

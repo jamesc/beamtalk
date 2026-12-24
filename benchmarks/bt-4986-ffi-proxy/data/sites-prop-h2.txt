@@ -1,0 +1,32 @@
+Compiled native deps via rebar3 (3 package(s), 3 ebin dir(s))
+All 3 files unchanged — nothing to compile
+== h2 per request
+   94.00 {deep_unwrap_strings,{beamtalk_primitive,deep_unwrap_strings,1}}
+   28.00 coerce_ffi_result
+   28.00 apply_with_coercion
+   23.00 direct_call
+    5.00 native_call
+    4.00 '-unwrap_string_args/1-lc$^0/1-0-'
+    2.00 unwrap_string_arg
+    2.00 unwrap_string_args
+    1.00 {deep_unwrap_strings,{beamtalk_erlang_proxy,apply_with_coercion,6}}
+    1.00 {deep_unwrap_strings,{beamtalk_binary,iolist_bytes,2}}
+-- sites: count target(argkinds) mode <- caller
+    5.00 beamtalk_process_ops:dictGet [atom] beamtalk <- {bt@stdlib@process_dictionary,'class_at:',2}
+    4.00 beamtalk_persistent_term:getOrPut [atom,'fun'] beamtalk <- {bt@hpack@hpacktable,class_staticIndex,1}
+    3.00 beamtalk_process_ops:dictGet [{tuple,2,buccaneer_exchange}] beamtalk <- {bt@stdlib@process_dictionary,'class_at:',2}
+    2.00 beamtalk_process_ops:dictPut [{tuple,2,buccaneer_exchange},{bt,'ExchangeState'}] beamtalk <- {bt@stdlib@process_dictionary,'class_at:put:',3}
+    1.00 erlang:spawn_monitor ['fun'] stock <- {bt@buccaneer@connection_handler,'__method_h2SpawnOne:proto:socket:',5}
+    1.00 erlang:iolist_size [{tuple,2,beamtalk_string}] stock <- {bt@buccaneer@socket_helpers,'class_iodataSizeOrNil:',2}
+    1.00 beamtalk_result:ok [{bt,'HTTP2Stream'}] beamtalk <- {bt@buccaneer@pipeline,'class_runInner:span:handler:transport:metadata:options:',7}
+    1.00 beamtalk_result:ok [atom] beamtalk <- {bt@buccaneer@http2@http2stream,'contentLength:',2}
+    1.00 beamtalk_result:ok [atom] beamtalk <- {bt@buccaneer@http2@http2protocol,'headContentLength:',2}
+    1.00 beamtalk_process_ops:makeRef [] beamtalk <- {bt@buccaneer@exchange,'class_open:',2}
+    1.00 beamtalk_process_ops:makeRef [] beamtalk <- {bt@buccaneer@buccaneer_telemetry,'class_startSpan:measurements:metadata:',4}
+    1.00 beamtalk_process_ops:dictPut [atom,bin] beamtalk <- {bt@stdlib@process_dictionary,'class_at:put:',3}
+    1.00 beamtalk_process_ops:dictPut [atom,atom] beamtalk <- {bt@stdlib@process_dictionary,'class_at:put:',3}
+    1.00 beamtalk_process_ops:dictErase [{tuple,2,buccaneer_exchange}] beamtalk <- {bt@stdlib@process_dictionary,'class_erase:',2}
+    1.00 beamtalk_process_ops:dictErase [atom] beamtalk <- {bt@stdlib@process_dictionary,'class_erase:',2}
+    1.00 beamtalk_primitive:deep_unwrap_strings [bin] beamtalk <- {bt@catalina@transports@tcptransport,'class_send:data:',3}
+    1.00 beamtalk_ets:named [atom] beamtalk <- {bt@buccaneer@clock,'class_cachedDateIn:',2}
+    1.00 beamtalk_ets:at [{bt,'Ets'},atom] beamtalk <- {bt@buccaneer@clock,'class_dateHeaderIn:',2}

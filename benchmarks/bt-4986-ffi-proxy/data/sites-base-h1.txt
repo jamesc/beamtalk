@@ -1,0 +1,39 @@
+Compiled native deps via rebar3 (3 package(s), 3 ebin dir(s))
+All 3 files unchanged — nothing to compile
+== h1 per request
+   52.00 {deep_unwrap_strings,{beamtalk_primitive,deep_unwrap_strings,1}}
+   31.00 '-unwrap_string_args/1-lc$^0/1-0-'
+   27.00 coerce_ffi_result
+   27.00 apply_with_coercion
+   21.00 direct_call
+   20.00 unwrap_string_arg
+   11.00 unwrap_string_args
+    6.00 native_call
+    2.00 coerce_result
+    2.00 coerce_charlist_result
+    1.00 {deep_unwrap_strings,{beamtalk_erlang_proxy,apply_with_coercion,6}}
+    1.00 coerce_result_no_charlist
+    1.00 returns_raw_results
+-- sites: count target(argkinds) mode <- caller
+    3.00 beamtalk_process_ops:dictGet [{tuple,2,buccaneer_exchange}] beamtalk <- {bt@stdlib@process_dictionary,'class_at:',2}
+    2.00 erlang:decode_packet [atom,bin,list] stock <- {bt@buccaneer@http1@http1socket,'doReadHeaders:count:packetSize:maxCount:',5}
+    2.00 beamtalk_process_ops:dictPut [{tuple,2,buccaneer_exchange},{bt,'ExchangeState'}] beamtalk <- {bt@stdlib@process_dictionary,'class_at:put:',3}
+    2.00 beamtalk_process_ops:dictGet [atom] beamtalk <- {bt@stdlib@process_dictionary,'class_at:',2}
+    1.00 lists:subtract [list,list] stock <- {bt@buccaneer@http1@http1handler,clearProcessDictionary,1}
+    1.00 inet:setopts [port,list] stock <- {bt@catalina@transports@tcptransport,'class_setopts:options:',3}
+    1.00 gen_tcp:send [port,list] stock <- {bt@catalina@transports@tcptransport,'class_send:data:',3}
+    1.00 erlang:put [atom,atom] stock <- {bt@buccaneer@http1@http1socket,'send:',2}
+    1.00 erlang:iolist_size [{tuple,2,beamtalk_string}] stock <- {bt@buccaneer@socket_helpers,'class_iodataSizeOrNil:',2}
+    1.00 erlang:get_keys [] stock <- {bt@buccaneer@http1@http1handler,clearProcessDictionary,1}
+    1.00 erlang:erase [atom] stock <- {bt@buccaneer@http1@http1socket,readHeaders,1}
+    1.00 erlang:erase [atom] stock <- {bt@buccaneer@http1@http1handler,'eraseKey:',2}
+    1.00 erlang:decode_packet [atom,bin,list] stock <- {bt@buccaneer@http1@http1socket,doReadRequestLine,1}
+    1.00 beamtalk_result:ok [{tuple,2,beamtalk_string}] beamtalk <- {bt@buccaneer@pipeline,'class_hostFromHeader:version:headers:',4}
+    1.00 beamtalk_result:ok [{bt,'HTTP1Socket'}] beamtalk <- {bt@buccaneer@pipeline,'class_runInner:span:handler:transport:metadata:options:',7}
+    1.00 beamtalk_result:ok [atom] beamtalk <- {bt@buccaneer@http1@http1socket,'transferEncodingOf:',2}
+    1.00 beamtalk_result:ok [atom] beamtalk <- {bt@buccaneer@http1@http1socket,'contentLengthOf:',2}
+    1.00 beamtalk_process_ops:makeRef [] beamtalk <- {bt@buccaneer@exchange,'class_open:',2}
+    1.00 beamtalk_process_ops:dictErase [{tuple,2,buccaneer_exchange}] beamtalk <- {bt@stdlib@process_dictionary,'class_erase:',2}
+    1.00 beamtalk_primitive:deep_unwrap_strings [list] beamtalk <- {bt@catalina@transports@tcptransport,'class_send:data:',3}
+    1.00 beamtalk_ets:named [atom] beamtalk <- {bt@buccaneer@clock,'class_cachedDateIn:',2}
+    1.00 beamtalk_ets:at [{bt,'Ets'},atom] beamtalk <- {bt@buccaneer@clock,'class_dateHeaderIn:',2}
