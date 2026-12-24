@@ -796,7 +796,9 @@ frame_parts(#{module := Module, function := Function} = Frame, Cwd) ->
     File =
         case frame_file(Module, maps:get(file, Frame, nil)) of
             nil -> nil;
-            Path -> beamtalk_native_text:from_native(format_file_path(Module, Path, Cwd))
+            Bytes ->
+                Shown = beamtalk_native_text:to_native(beamtalk_native_text:shown_path(Bytes)),
+                beamtalk_native_text:from_native(format_file_path(Module, Shown, Cwd))
         end,
     Base = #{kind => Kind, file => File, line => Line},
     case Kind of
@@ -932,7 +934,8 @@ frame_source_path(#{module := Module} = Frame) ->
     case frame_file(Module, maps:get(file, Frame, nil)) of
         nil ->
             nil;
-        Path ->
+        Bytes ->
+            Path = beamtalk_native_text:to_path(Bytes),
             %% BT-4940: a frame's own `file` is the package-relative path the
             %% compiler embedded; the snippet reader needs the file on disk.
             %% A stdlib module embeds a bare file name with no package above
@@ -951,14 +954,12 @@ frame_source_path(#{module := Module} = Frame) ->
 frame_source_path(_) ->
     nil.
 
--spec frame_file(atom(), binary() | nil) -> string() | nil.
+%% The bytes of the name, which need not be UTF-8.
+-spec frame_file(atom(), binary() | nil) -> binary() | nil.
 frame_file(_Module, File) when is_binary(File), File =/= <<>> ->
-    beamtalk_native_text:to_native(File);
+    File;
 frame_file(Module, _) when is_atom(Module), Module =/= undefined ->
-    case beamtalk_reflection:source_file_from_module(Module) of
-        nil -> nil;
-        Path -> beamtalk_native_text:to_native(Path)
-    end;
+    beamtalk_reflection:source_file_bytes_from_module(Module);
 frame_file(_, _) ->
     nil.
 

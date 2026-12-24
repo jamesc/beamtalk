@@ -27,6 +27,24 @@ from_native_latin1_replaces_a_surrogate_test() ->
         beamtalk_native_text:from_native([16#65E5, 16#D800], latin1)
     ).
 
+%% BT-6867.
+to_path_names_the_same_bytes_test() ->
+    ?assertEqual("plain.bt", beamtalk_native_text:to_path(<<"plain.bt">>)),
+    [
+        ?assertEqual(Name, beamtalk_native_text:from_native(beamtalk_native_text:to_path(Name)))
+     || Name <- [<<"caf", 16#E9/utf8>>, <<"caf", 16#E9>>, <<"caf", 16#C3>>]
+    ].
+
+shown_path_escapes_what_is_not_utf8_test() ->
+    [
+        ?assertEqual(Shown, beamtalk_native_text:shown_path(Name))
+     || {Name, Shown} <- [
+            {<<"caf", 16#E9/utf8, ".bt">>, <<"caf", 16#E9/utf8, ".bt">>},
+            {<<"caf", 16#E9, "/", 16#E9/utf8, 255>>, <<"caf\\xE9/", 16#E9/utf8, "\\xFF">>},
+            {<<"cut", 16#C3>>, <<"cut\\xC3">>}
+        ]
+    ].
+
 from_native_keeps_a_raw_name_test() ->
     ?assertEqual(<<"bad", 255>>, beamtalk_native_text:from_native(<<"bad", 255>>, utf8)).
 

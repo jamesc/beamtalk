@@ -393,18 +393,27 @@ latin1_frame_source_path() ->
 non_utf8_root_keeps_the_source_path_for_opening_test_() ->
     case os:type() of
         {win32, _} -> [];
-        _ -> {timeout, 60, fun non_utf8_root_keeps_the_source_path/0}
+        _ ->
+            [
+                {timeout, 60,
+                    {Flag, fun() -> non_utf8_root_keeps_the_source_path(Flag, ToPath) end}}
+             || {Flag, ToPath} <- [
+                    {"+fnl", fun binary_to_list/1},
+                    %% The characters of a string would be encoded again (BT-6867).
+                    {"+fnu", fun(Bytes) -> Bytes end}
+                ]
+            ]
     end.
 
-%% `caf\xE9`, a Latin-1 directory name, on a `LANG=C` node. The root is never
-%% created on disk (macOS refuses such a name): a workspace resolves a missing
-%% file under its root.
-non_utf8_root_keeps_the_source_path() ->
+%% `caf\xE9`, a Latin-1 directory name, on a `LANG=C` node and on a UTF-8 one. The
+%% root is never created on disk (macOS refuses such a name): a workspace resolves a
+%% missing file under its root.
+non_utf8_root_keeps_the_source_path(Flag, ToPath) ->
     Base = beamtalk_test_fs:tmp_dir("bt6752_latin1_root"),
     Root = <<(unicode:characters_to_binary(Base))/binary, "/caf", 16#E9>>,
     Source = <<Root/binary, "/src/a.bt">>,
     Mod = bt6752_non_utf8_root_mod,
-    Peer = start_latin1_peer(),
+    Peer = start_peer(Flag),
     try
         ok = peer:call(Peer, application, set_env, [
             beamtalk_runtime, workspace_project_root, Root
@@ -423,8 +432,25 @@ non_utf8_root_keeps_the_source_path() ->
         ),
         ?assertEqual(nil, peer:call(Peer, beamtalk_reflection, source_file_from_module, [Mod])),
         ?assertEqual(
-            binary_to_list(Source),
+            ToPath(Source),
             peer:call(Peer, beamtalk_module_activation, extract_source_path, [Mod])
+        ),
+        %% A stack trace opens the file by its bytes and shows them escaped.
+        ?assertEqual(
+            Source,
+            peer:call(Peer, beamtalk_stack_frame, frame_source_path, [#{module => Mod}])
+        ),
+        ?assertEqual(
+            Source,
+            peer:call(Peer, beamtalk_stack_frame, frame_source_path, [
+                #{module => Mod, file => Source}
+            ])
+        ),
+        ?assertMatch(
+            #{file := <<"src/na\\xEFve.bt">>},
+            peer:call(Peer, beamtalk_stack_frame, frame_parts, [
+                #{module => Mod, function => f, arity => 0, file => <<"src/na", 16#EF, "ve.bt">>}
+            ])
         )
     after
         peer:stop(Peer),

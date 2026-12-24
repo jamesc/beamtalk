@@ -44,7 +44,7 @@ pub(crate) fn collect_beam_module_names(ebin_dir: &Utf8Path) -> Result<Vec<Strin
     {
         let entry = entry.into_diagnostic()?;
         let path = Utf8PathBuf::from_path_buf(entry.path())
-            .map_err(|_| miette::miette!("Non-UTF-8 path in '{}'", ebin_dir))?;
+            .map_err(|p| miette::miette!(beamtalk_process::utf8_path::not_utf8(&p)))?;
 
         if path.extension() == Some("beam")
             && let Some(stem) = path.file_stem()
@@ -443,9 +443,8 @@ pub(crate) fn find_project_root() -> Result<Utf8PathBuf> {
         .into_diagnostic()
         .wrap_err("Failed to determine current directory")?;
 
-    let project_root = Utf8PathBuf::from_path_buf(cwd).map_err(|p| {
-        miette::miette!("Current directory path is not valid UTF-8: {}", p.display())
-    })?;
+    let project_root = Utf8PathBuf::from_path_buf(cwd)
+        .map_err(|p| miette::miette!(beamtalk_process::utf8_path::not_utf8(&p)))?;
 
     let manifest_path = project_root.join("beamtalk.toml");
     if !manifest_path.exists() {
@@ -721,7 +720,7 @@ pub(crate) fn core_output_dir(env: &Env) -> Result<(Utf8PathBuf, CoreOutputDir)>
         .into_diagnostic()
         .wrap_err("Failed to create temporary directory")?;
     let path = Utf8PathBuf::from_path_buf(temp_dir.path().to_path_buf())
-        .map_err(|_| miette::miette!("Non-UTF-8 temp directory path"))?;
+        .map_err(|p| miette::miette!(beamtalk_process::utf8_path::not_utf8(&p)))?;
     Ok((path, CoreOutputDir::Temp(temp_dir)))
 }
 

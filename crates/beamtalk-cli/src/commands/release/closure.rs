@@ -413,7 +413,7 @@ fn runtime_app_source_ebins(
 
 fn to_utf8(path: &std::path::Path) -> Result<Utf8PathBuf> {
     Utf8PathBuf::from_path_buf(path.to_path_buf())
-        .map_err(|p| miette::miette!("Runtime path '{}' is not valid UTF-8", p.display()))
+        .map_err(|p| miette::miette!(beamtalk_process::utf8_path::not_utf8(&p)))
 }
 
 /// Derive an app name from a `_build/deps/<name>/ebin` path (the directory

@@ -789,7 +789,7 @@ compile_class_source(ClassBin, ClassAtom) ->
     CompilePath =
         if
             SourcePath =:= "unknown" -> undefined;
-            true -> SourcePath
+            true -> beamtalk_native_text:to_native(beamtalk_native_text:shown_path(SourcePath))
         end,
     SourceResult =
         case beamtalk_workspace_meta:get_class_source(ClassBin) of
@@ -825,7 +825,7 @@ compile_class_source(ClassBin, ClassAtom) ->
                     runtime_error,
                     ClassAtom,
                     beamtalk_error:format_text("Cannot read source file ~ts: ~tp", [
-                        SourcePath, Reason
+                        beamtalk_native_text:shown_path(SourcePath), Reason
                     ])
                 )}
     end.
@@ -1374,7 +1374,7 @@ literal string `"unknown"` in that case; we normalise to JSON null.
 list_classes_source_file(ModName) ->
     case beamtalk_repl_modules:resolve_source_path(ModName) of
         "unknown" -> null;
-        Path -> beamtalk_native_text:from_native(Path)
+        Path -> beamtalk_native_text:shown_path(Path)
     end.
 
 -doc """

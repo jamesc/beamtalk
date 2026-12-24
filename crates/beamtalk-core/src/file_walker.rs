@@ -330,7 +330,7 @@ impl FileWalker {
     /// wrong extension, or if a directory cannot be read (when `strict_errors` is true).
     pub fn walk_pathbuf(&self, path: &std::path::Path) -> miette::Result<Vec<std::path::PathBuf>> {
         let utf8 = camino::Utf8Path::from_path(path)
-            .ok_or_else(|| miette::miette!("Non-UTF-8 path '{}'", path.display()))?;
+            .ok_or_else(|| miette::miette!(beamtalk_process::utf8_path::not_utf8(path)))?;
         Ok(self
             .walk(utf8)?
             .into_iter()
@@ -422,7 +422,7 @@ impl FileWalker {
             };
 
             let entry_path = Utf8PathBuf::from_path_buf(entry.path())
-                .map_err(|_| miette::miette!("Non-UTF-8 path in '{}'", dir))?;
+                .map_err(|p| miette::miette!(beamtalk_process::utf8_path::not_utf8(&p)))?;
 
             let canonical_entry = canonical_dir.map(|dir| dir.join(entry.file_name()));
             let is_ignored = |is_dir: bool| {

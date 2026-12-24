@@ -176,7 +176,7 @@ fn prepare_workspace_paths(
     let project_path = get_workspace_metadata(paths, workspace_id)?.project_path;
     let project_path_str = project_path
         .to_str()
-        .ok_or_else(|| miette!("Project path contains invalid UTF-8: {:?}", project_path))?;
+        .ok_or_else(|| miette!(beamtalk_process::utf8_path::not_utf8(&project_path)))?;
     let project_path_str = escape_erlang_string(project_path_str);
 
     // If a `starting` tombstone is present, a previous startup was interrupted
@@ -209,18 +209,15 @@ fn prepare_workspace_paths(
     let pid_file_path = workspace_dir(paths, workspace_id)?.join("pid");
     let pid_file_path_str = pid_file_path
         .to_str()
-        .ok_or_else(|| miette!("PID file path contains invalid UTF-8: {:?}", pid_file_path))?;
+        .ok_or_else(|| miette!(beamtalk_process::utf8_path::not_utf8(&pid_file_path)))?;
     let pid_file_path_str = escape_erlang_string(pid_file_path_str);
 
     // Compute the startup log path so the eval command's try/catch can write
     // crash diagnostics from within the VM (bypassing -detached's fd redirect).
     let startup_log_path = workspace_dir(paths, workspace_id)?.join("startup.log");
-    let startup_log_path_str = startup_log_path.to_str().ok_or_else(|| {
-        miette!(
-            "Startup log path contains invalid UTF-8: {:?}",
-            startup_log_path
-        )
-    })?;
+    let startup_log_path_str = startup_log_path
+        .to_str()
+        .ok_or_else(|| miette!(beamtalk_process::utf8_path::not_utf8(&startup_log_path)))?;
     let startup_log_path_str = escape_erlang_string(startup_log_path_str);
 
     // Format bind address as Erlang tuple for cowboy socket_opts

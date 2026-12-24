@@ -289,6 +289,14 @@ do_sync_project_clean(
     %% `beamtalk test` CLI compiles native/test/ into _build/dev/native_test/ebin/.
     AllErlFiles = beamtalk_workspace_project_files:find_erl_files(NativeDir, IncludeTests),
     AllFiles = AllErlFiles ++ AllBtFiles,
+    LeftOut = [
+        <<"Not loaded: ", (beamtalk_native_text:shown_path(File))/binary,
+            " is not valid UTF-8. File and folder names must be valid UTF-8: rename it.">>
+     || File <- beamtalk_workspace_project_files:left_out(
+            [filename:join(AbsPath, "src"), NativeDir] ++
+                [filename:join(AbsPath, "test") || IncludeTests]
+        )
+    ],
     PreviousMtimes =
         case beamtalk_workspace_meta:get_file_mtimes() of
             {ok, Mtimes} -> Mtimes;
@@ -525,7 +533,7 @@ do_sync_project_clean(
         classes => ClassNames,
         errors => Errors,
         dep_errors => DepErrorMsgs,
-        warnings => DepWarnings ++ CollisionWarnings ++ BroughtBack ++ LoadWarnings,
+        warnings => LeftOut ++ DepWarnings ++ CollisionWarnings ++ BroughtBack ++ LoadWarnings,
         dependencies => ReloadedDeps,
         summary => build_incremental_summary(
             AttemptedCount, TotalFiles, UnchangedCount, DeletedCount, FailedCount, ReloadedDeps

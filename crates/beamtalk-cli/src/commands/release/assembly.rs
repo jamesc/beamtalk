@@ -632,7 +632,7 @@ pub(crate) fn absolutize(path: &Utf8Path) -> Result<Utf8PathBuf> {
         .into_diagnostic()
         .wrap_err("Failed to read the current directory")?;
     Utf8PathBuf::from_path_buf(absolute)
-        .map_err(|p| miette::miette!("Current directory '{}' is not valid UTF-8", p.display()))
+        .map_err(|p| miette::miette!(beamtalk_process::utf8_path::not_utf8(&p)))
 }
 
 /// Probe the building machine's ERTS root directory and version via a
@@ -1340,7 +1340,7 @@ pub(crate) fn resolve_long_path(path: &Utf8Path) -> Result<Utf8PathBuf> {
         _ => stripped,
     };
     Utf8PathBuf::from_path_buf(std::path::PathBuf::from(lowercased_drive))
-        .map_err(|p| miette::miette!("Resolved path '{}' is not valid UTF-8", p.display()))
+        .map_err(|p| miette::miette!(beamtalk_process::utf8_path::not_utf8(&p)))
 }
 
 /// Every other platform: a no-op. Only Windows's default-short-name

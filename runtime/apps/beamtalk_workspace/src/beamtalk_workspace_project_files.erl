@@ -16,6 +16,7 @@ Split out of `beamtalk_workspace_project_sync` (BT-5048) as the leaf below `beam
 
 -export([
     find_bt_files/1,
+    left_out/1,
     find_erl_files/2,
     scan_bt_file/1,
     scan_bt_source/2,
@@ -44,6 +45,36 @@ find_bt_files(Dir) ->
             [];
         true ->
             filelib:fold_files(Dir, ".*\\.bt$", true, fun(F, Acc) -> [F | Acc] end, [])
+    end.
+
+-doc """
+The `.bt` and `.erl` files below `Dirs` whose names, or whose folders' names, are not
+valid UTF-8. `find_bt_files/1` and `find_erl_files/2` don't find those: `file:list_dir/1`
+leaves such names out (BT-6867). In a VM with Latin-1 file names it answers them, so they
+are looked for by their bytes in both.
+""".
+-spec left_out([file:filename_all()]) -> [binary()].
+left_out(Dirs) ->
+    lists:sort(lists:append([left_out(beamtalk_native_text:from_native(D), true) || D <- Dirs])).
+
+-spec left_out(binary(), boolean()) -> [binary()].
+left_out(Dir, Utf8) ->
+    case file:list_dir_all(Dir) of
+        {ok, Names} ->
+            lists:append([
+                left_out(filename:join(Dir, Name), Name, Utf8 andalso beamtalk_primitive:is_utf8(Name))
+             || Raw <- Names, Name <- [beamtalk_native_text:from_native(Raw)]
+            ]);
+        {error, _} ->
+            []
+    end.
+
+-spec left_out(binary(), binary(), boolean()) -> [binary()].
+left_out(Path, Name, Utf8) ->
+    case lists:member(filename:extension(Name), [<<".bt">>, <<".erl">>]) of
+        true when Utf8 -> [];
+        true -> [Path];
+        false -> left_out(Path, Utf8)
     end.
 
 -doc """
