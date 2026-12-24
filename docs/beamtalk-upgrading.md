@@ -92,6 +92,10 @@ UpgradePoint atOrigin x      // => 0
 
 `-> Self class` means the receiver's own class. If the method always answers another class, declare that one: `species -> List class => List`.
 
+### "`…` does not conform to protocol `…`", "Missing required method(s) of …"
+
+A value without a protocol's methods is now also reported where 0.9.0 said nothing: passed to `self` or `super` in a class method, returned from a method that declares the protocol, or passed for a parameter such as `Engine | Nil`. Add the methods the message names, or correct the declared type. It is a warning, but **it stops the build of a package with `type = "error"`** under `[diagnostics]`. The setting of a dependency does not count when you build your own package.
+
 ### "does not define `class withAll:`, which `Collection` declares abstract"
 
 `collect:`, `select:` and `reject:` on your own `Collection` subclass now answer your class, and need to know how to build it. This is only a warning, but these messages fail at run time until you add it:
@@ -134,6 +138,10 @@ A condition kept in a variable does not see what the loop body assigns. Write it
 - "empty type parameter list": drop the `()`.
 - "type alias `My_type` maps to the same Erlang type name …": rename one of the two aliases.
 - "body returns Number" for `3 + n`: the type of arithmetic now comes from both operands. Declare `n :: Integer`, or the result `-> Number`.
+
+### "expected end of statement, found …"
+
+A method body has something left on a line after a complete statement, such as `a => 1 2`. In the last method of a class this was accepted before, and what was left over was not part of the method. Remove what is left over, or put `.` or a new line between two statements.
 
 ### "This project needs a newer Beamtalk than the one running"
 

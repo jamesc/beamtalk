@@ -1,0 +1,5 @@
+---
+source: test-package-compiler/tests/compiler_tests.rs
+expression: refusal
+---
+Codegen failed for 'error_recovery_broken_block': unsupported feature: expression error: Unexpected token: expected expression, found ] at offset 750

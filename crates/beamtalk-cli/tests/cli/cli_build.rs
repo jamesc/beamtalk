@@ -638,6 +638,53 @@ fn build_does_not_show_a_dependencys_warnings() {
         .stderr(contains("definitely_unknown_xyz").not());
 }
 
+/// BT-7111: a dependency's own `[diagnostics]` table does not apply when it is
+/// built for another package. A library with `type = "error"` that gets a new
+/// type warning from a newer compiler fails its own build, but not the builds
+/// of the packages that depend on it: they cannot change its source.
+#[test]
+fn a_dependencys_diagnostics_table_does_not_fail_its_users_builds() {
+    let root = tempfile::tempdir().expect("create tempdir");
+    let package = |name: &str, manifest: &str, file: &str, source: &str| {
+        let dir = root.path().join(name);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("beamtalk.toml"),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n{manifest}"),
+        )
+        .unwrap();
+        std::fs::write(dir.join("src").join(file), source).unwrap();
+        dir
+    };
+    let library = package(
+        "strictlib",
+        "[diagnostics]\ntype = \"error\"\n",
+        "chooser.bt",
+        "typed Value subclass: Chooser\n  \
+           class first -> Comparable => Chooser new\n",
+    );
+    let consumer = package(
+        "consumer",
+        "[dependencies]\nstrictlib = { path = \"../strictlib\" }\n",
+        "main.bt",
+        "Object subclass: Main\n  run => 1\n",
+    );
+    let mismatch = "declares return type Comparable";
+
+    cli_common::beamtalk()
+        .current_dir(&library)
+        .arg("build")
+        .assert()
+        .failure()
+        .stderr(contains(mismatch));
+    cli_common::beamtalk()
+        .current_dir(&consumer)
+        .args(["build", "--warnings-as-errors"])
+        .assert()
+        .success()
+        .stderr(contains(mismatch).not());
+}
+
 /// BT-4387: the root package's `class_corpus.json` lists only the root's own
 /// classes. MCP loads it alongside every `_build/deps/*/class_corpus.json`,
 /// so a dependency class listed by the root too would appear twice.

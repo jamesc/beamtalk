@@ -137,6 +137,9 @@ const CLASS_METHOD_FFI: &[ClassMethodFfi] = &[
 /// that takes a fun (`lists:sort/2`) does not belong here.
 const RESOURCE_FREE_FFI: &[(&str, &str)] = &[
     // Backing functions of the stdlib's own constructors.
+    // `Announcer new`: a `make_ref` in a tagged map; the bus keeps nothing
+    // for an announcer until something subscribes to it.
+    ("beamtalk_announcements", "newAnnouncer"),
     ("beamtalk_array", "new"),
     // Named counters belong to the runtime, not to their creator (BT-6707).
     ("beamtalk_atomic_counter", "new"),

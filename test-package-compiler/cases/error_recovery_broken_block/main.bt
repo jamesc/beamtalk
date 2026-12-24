@@ -1,0 +1,22 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Test error recovery: a broken block in a method body (BT-7098)
+// Each error is reported in its own method, and the methods after it are parsed
+
+typed Object subclass: Main
+  // A union type of a block parameter needs parentheses
+  class union: xs :: List(Integer | String) -> List(String) =>
+    xs collect: [:c :: Integer | String | c printString]
+
+  // Something that no statement ends with
+  class stray: xs :: List(Integer) -> List(Integer) => xs collect: [:c | c | 1]
+
+  // No closing bracket
+  class open: xs :: List(Integer) -> List(Integer) => xs collect: [:c | c + 1
+
+  // No argument
+  class missing: xs :: List(Integer) -> List(Integer) => xs collect: [:c | c max: ]
+
+  // Nothing is wrong here
+  class sound: x :: Integer -> Integer => x match: [1 -> 2; _ -> 3]

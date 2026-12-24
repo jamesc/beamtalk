@@ -62,7 +62,7 @@ mod field_assignment;
 mod self_dispatch;
 mod spawn;
 mod super_send;
-mod typed_guarded;
+pub(in crate::core_erlang) mod typed_guarded;
 
 pub(in crate::core_erlang) use spawn::SpawnTargetKind;
 pub(in crate::core_erlang) use typed_guarded::{

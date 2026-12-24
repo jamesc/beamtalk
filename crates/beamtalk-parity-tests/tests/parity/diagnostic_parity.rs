@@ -21,6 +21,7 @@
 //! | `sealed_subclass`            | Sealed subclass error |
 //! | `stdlib_mode`                | package-mode cross-file lookup |
 //! | `protocol_cross_file`        | cross-file Protocol use |
+//! | `protocol_nonconformance`    | cross-file protocol conformance (BT-7111) |
 //! | `mixed_diagnostics`          | type / dnu / lint mix |
 //! | `unreadable_target`          | unreadable target file (Unix only) |
 //! | `unreadable_package`         | unreadable extraction file (Unix only) |
@@ -274,6 +275,21 @@ fn corpus_cases() -> Vec<CorpusCase> {
             },
             unreadable_files: &[],
             why: "BT-1950: cross-file Protocol use must resolve on every surface",
+        },
+        CorpusCase {
+            name: "protocol_nonconformance",
+            lsp_target: "src/engine_user.bt",
+            lint_target: "",
+            // One per line of `engine_user.bt` marked `reported`.
+            expected: ExpectedCounts {
+                cli_lint: 12,
+                mcp_lint: 12,
+                mcp_summary: 12,
+                lsp: 12,
+            },
+            unreadable_files: &[],
+            why: "BT-7111: a class that misses a protocol of another file is reported on \
+                  every surface, in every position the protocol is named",
         },
         CorpusCase {
             name: "mixed_diagnostics",

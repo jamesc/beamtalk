@@ -88,6 +88,7 @@ created the tables that their `-on_load` writes to. Releases use `-mode interact
     create/2,
     update/2,
     rename/2,
+    reparent_subclasses_of/2,
     remove_class_method/2,
     set_doc/2,
     set_method_doc/3,
@@ -109,6 +110,7 @@ created the tables that their `-on_load` writes to. Releases use `-mode interact
     | {create, facts()}
     | {update, facts()}
     | {rename, class_name(), class_name()}
+    | {reparent_subclasses, class_name(), class_name()}
     | {remove_class_method, class_name(), selector()}
     | {set_doc, class_name(), term()}
     | {set_method_doc, class_name(), selector(), term()}
@@ -189,6 +191,15 @@ Rename the class `OldName` to `NewName`. See
     {ok, class_name()} | {error, class_not_found | {already_registered, class_name()} | term()}.
 rename(OldName, NewName) ->
     call({rename, OldName, NewName}).
+
+-doc """
+Make `NewName` the superclass of the classes whose superclass is `OldName`, after a rename
+that defined the class again under `NewName`. The subclasses with a source were compiled
+again with it; this is for the others, which have only their row (BT-7105).
+""".
+-spec reparent_subclasses_of(class_name(), class_name()) -> ok | {error, term()}.
+reparent_subclasses_of(OldName, NewName) ->
+    call({reparent_subclasses, OldName, NewName}).
 
 -doc """
 Remove the class-side runtime fun `Selector` (a `ClassBuilder classMethods:` fun). A send
@@ -404,6 +415,8 @@ run({update, #{name := Name} = Facts}) ->
         true -> update_class(Facts);
         false -> {error, class_not_found}
     end;
+run({reparent_subclasses, OldName, NewName}) ->
+    reparent_subclasses(OldName, NewName);
 run({rename, OldName, NewName}) ->
     case {class_exists(OldName), class_exists(NewName)} of
         {false, _} -> {error, class_not_found};
@@ -623,7 +636,7 @@ move_class(OldName, NewName) ->
     Uses = beamtalk_protocol_registry:used_protocols(OldName),
     ok = beamtalk_class_publish:publish_class(
         create,
-        View#{name := NewName},
+        moved_view(View, OldName, NewName),
         moved_meta(Row),
         maps:get(is_constructible, Row),
         %% The index keeps no rows under the new name, so the row holds none to rebuild.
@@ -635,12 +648,24 @@ move_class(OldName, NewName) ->
     ok = beamtalk_protocol_registry:register_uses(NewName, Uses),
     %% BT-6544: before the old row goes, so a walk up from a subclass finds a row at
     %% either name.
+    ok = reparent_subclasses(OldName, NewName),
+    true = beamtalk_class_metadata:delete(OldName),
+    settle_rename(OldName).
+
+%% A class made with ClassBuilder has its own name for a module
+%% (`beamtalk_class_metadata:is_module_less/1`).
+-spec moved_view(view(), class_name(), class_name()) -> view().
+moved_view(#{module := OldName} = View, OldName, NewName) ->
+    View#{name := NewName, module := NewName};
+moved_view(View, _OldName, NewName) ->
+    View#{name := NewName}.
+
+-spec reparent_subclasses(class_name(), class_name()) -> ok.
+reparent_subclasses(OldName, NewName) ->
     lists:foreach(
         fun(Subclass) -> beamtalk_class_metadata:reparent(Subclass, OldName, NewName) end,
         beamtalk_class_metadata:match_subclasses(OldName)
-    ),
-    true = beamtalk_class_metadata:delete(OldName),
-    settle_rename(OldName).
+    ).
 
 %% What is left under the old name once its row is gone. ADR 0167 §4: what the class's
 %% constructors made follows it. Here and not in the caller of the rename: a class that is

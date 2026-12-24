@@ -12,7 +12,7 @@ use crate::semantic_analysis::string_utils::edit_distance;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Span};
 use ecow::{EcoString, eco_format};
 
-use super::super::assignability::{Mode, assignable_in, class_only};
+use super::super::assignability::{Mode, class_only};
 use super::super::diagnostic_facts::ClassObjectType;
 use super::super::type_resolver;
 use super::super::well_known::WellKnownClass;
@@ -131,17 +131,21 @@ impl TypeChecker {
                     } else {
                         format!("Expected {declared_display} but assigning {value_display}")
                     };
-                    self.diagnostics.push(
-                        Diagnostic::warning(
-                            format!(
-                                "Type mismatch: field `{}` declared as {declared_display}, got {value_display}",
-                                field.name
-                            ),
-                            span,
-                        )
-                        .with_category(DiagnosticCategory::Type)
-                        .with_hint(hint),
-                    );
+                    let diag = Diagnostic::warning(
+                        format!(
+                            "Type mismatch: field `{}` declared as {declared_display}, got {value_display}",
+                            field.name
+                        ),
+                        span,
+                    )
+                    .with_category(DiagnosticCategory::Type)
+                    .with_hint(hint);
+                    self.diagnostics.push(self.with_missing_protocol_methods(
+                        diag,
+                        value_ty,
+                        &declared_resolved,
+                        hierarchy,
+                    ));
                 }
             }
             InferredType::Union { members, .. } => {
@@ -209,6 +213,12 @@ impl TypeChecker {
                     )
                     .with_hint(format!("Some members of the union are not compatible with {declared_display}: {list}"))
                 };
+                let diag = self.with_missing_protocol_methods(
+                    diag,
+                    value_ty,
+                    &declared_resolved,
+                    hierarchy,
+                );
                 self.diagnostics
                     .push(diag.with_category(DiagnosticCategory::Type));
             }
@@ -773,80 +783,68 @@ impl TypeChecker {
             .as_ref()
             .and_then(|registry| registry.resolve_display_name(declared_ty))
             .unwrap_or_else(|| InferredType::class_name_for_diagnostic(declared_ty.as_str()));
-        let value_type_text = value_ty.source_name();
-        match &value_ty {
-            InferredType::Known { .. } | InferredType::Singleton { .. }
-                if !assignable_in(
-                    &class_only(&value_ty),
-                    &declared_resolved,
-                    &self.cx(hierarchy),
-                    Mode::Strict,
-                ) =>
-            {
-                let value_type = value_type_text.clone().unwrap_or_default();
-                let value_display = InferredType::class_name_for_diagnostic(value_type.as_str());
-                self.diagnostics.push(
-                    Diagnostic::warning(
-                        format!(
-                            "type mismatch for state key `{slot_name}` on `{class_name}`: declared {declared_display}, got {value_display}"
-                        ),
-                        value_expr.span(),
-                    )
-                    .with_category(DiagnosticCategory::Type)
-                    .with_subject(Self::state_key_subject(class_name, slot_name))
-                    .with_hint(format!(
-                        "Expected {declared_display} for `{slot_name}`, got {value_display}"
-                    )),
-                );
+        // A protocol-typed slot is judged by structural conformance, as an
+        // assignment to it is (`check_field_assignment`).
+        let accepts = |value: &InferredType| {
+            Self::slot_accepts(
+                value,
+                &declared_resolved,
+                &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
+            )
+        };
+        let (value_display, hint) = match &value_ty {
+            InferredType::Known { .. } | InferredType::Singleton { .. } => {
+                if accepts(&class_only(&value_ty)) {
+                    return;
+                }
+                let value_type = value_ty.source_name().unwrap_or_default();
+                let display = InferredType::class_name_for_diagnostic(value_type.as_str());
+                let hint = format!("Expected {declared_display} for `{slot_name}`, got {display}");
+                (display, hint)
             }
             InferredType::Union { members, .. } => {
                 let Some((compat, total, incompatible)) =
-                    Self::classify_union_members_with(members, |member, _| {
-                        assignable_in(
-                            member,
-                            &declared_resolved,
-                            &self.cx(hierarchy),
-                            Mode::Strict,
-                        )
-                    })
+                    Self::classify_union_members_with(members, |member, _| accepts(member))
                 else {
                     return; // Contains Dynamic — skip.
                 };
                 if compat == total {
                     return;
                 }
-                let union_display = value_ty
+                let display = value_ty
                     .display_for_diagnostic()
                     .unwrap_or_else(|| EcoString::from("Dynamic"));
-                let list = incompatible
-                    .iter()
-                    .map(|m| InferredType::class_name_for_diagnostic(m.as_str()))
-                    .collect::<Vec<_>>()
-                    .join(", ");
                 // Mirror `check_field_assignment_type`: when no member is
                 // compatible, say so plainly rather than "some members".
                 let hint = if compat == 0 {
-                    format!("No member of {union_display} is compatible with {declared_display}")
+                    format!("No member of {display} is compatible with {declared_display}")
                 } else {
+                    let list = incompatible
+                        .iter()
+                        .map(|m| InferredType::class_name_for_diagnostic(m.as_str()))
+                        .collect::<Vec<_>>()
+                        .join(", ");
                     format!(
-                        "Some members of {union_display} are not compatible with {declared_display}: {list}"
+                        "Some members of {display} are not compatible with {declared_display}: {list}"
                     )
                 };
-                self.diagnostics.push(
-                    Diagnostic::warning(
-                        format!(
-                            "type mismatch for state key `{slot_name}` on `{class_name}`: declared {declared_display}, got {union_display}"
-                        ),
-                        value_expr.span(),
-                    )
-                    .with_category(DiagnosticCategory::Type)
-                    .with_subject(Self::state_key_subject(class_name, slot_name))
-                    .with_hint(hint),
-                );
+                (display, hint)
             }
             // Dynamic / Never / Meta / Negation / Intersection value — skip.
-            _ => {}
-        }
+            _ => return,
+        };
+        let diag = Diagnostic::warning(
+            format!(
+                "type mismatch for state key `{slot_name}` on `{class_name}`: declared {declared_display}, got {value_display}"
+            ),
+            value_expr.span(),
+        )
+        .with_category(DiagnosticCategory::Type)
+        .with_subject(Self::state_key_subject(class_name, slot_name))
+        .with_hint(hint);
+        let diag =
+            self.with_missing_protocol_methods(diag, &value_ty, &declared_resolved, hierarchy);
+        self.diagnostics.push(diag);
     }
 
     /// Find the declared state slot closest (by edit distance) to `target`, for
@@ -980,19 +978,23 @@ impl TypeChecker {
                     // Render `UndefinedObject` as `Nil` in user-facing messages.
                     let value_display =
                         InferredType::class_name_for_diagnostic(value_type.as_str());
-                    self.diagnostics.push(
-                        Diagnostic::warning(
-                            format!(
-                                "Type mismatch: state `{}` declared as {declared_display}, default is {value_display}",
-                                decl.name.name
-                            ),
-                            decl.span,
-                        )
-                        .with_category(DiagnosticCategory::Type)
-                        .with_hint(format!(
-                            "Default value type {value_display} is not compatible with {declared_display}"
-                        )),
-                    );
+                    let diag = Diagnostic::warning(
+                        format!(
+                            "Type mismatch: state `{}` declared as {declared_display}, default is {value_display}",
+                            decl.name.name
+                        ),
+                        decl.span,
+                    )
+                    .with_category(DiagnosticCategory::Type)
+                    .with_hint(format!(
+                        "Default value type {value_display} is not compatible with {declared_display}"
+                    ));
+                    self.diagnostics.push(self.with_missing_protocol_methods(
+                        diag,
+                        &inferred,
+                        &resolved_declared,
+                        hierarchy,
+                    ));
                 }
                 InferredType::Union { members, .. } => {
                     // BT-4454: class-object members are judged by the slot
@@ -1072,6 +1074,12 @@ impl TypeChecker {
                             "Some members of the union are not compatible with {declared_display}: {list}"
                         ))
                     };
+                    let diag = self.with_missing_protocol_methods(
+                        diag,
+                        &inferred,
+                        &resolved_declared,
+                        hierarchy,
+                    );
                     self.diagnostics
                         .push(diag.with_category(DiagnosticCategory::Type));
                 }

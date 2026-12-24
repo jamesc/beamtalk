@@ -217,6 +217,24 @@ pub(in crate::core_erlang) enum TypedSendTarget {
     Union(Vec<TypedSendTarget>),
 }
 
+/// The class `type_map` records for `expr` with a provenance dispatch trusts:
+/// the rule behind [`CoreErlangGenerator::trusted_static_class`], for a pass
+/// that runs before generation (`guard_returns`).
+pub(in crate::core_erlang) fn trusted_instance_class<'t>(
+    type_map: &'t beamtalk_core::semantic_analysis::TypeMap,
+    expr: &Expression,
+) -> Option<&'t ecow::EcoString> {
+    let (class_name, provenance) = type_map.get(expr.span())?.instance_class()?;
+    matches!(
+        provenance,
+        TypeProvenance::Declared(_)
+            | TypeProvenance::Inferred(_)
+            | TypeProvenance::Substituted(_)
+            | TypeProvenance::Aliased { .. }
+    )
+    .then_some(class_name)
+}
+
 impl CoreErlangGenerator {
     /// Character-typed-receiver dispatch —
     /// `HANDLERS`' first (and only) entry that ever fires on
@@ -376,22 +394,7 @@ impl CoreErlangGenerator {
         &self,
         receiver: &Expression,
     ) -> std::result::Result<&ecow::EcoString, StaysDynamic> {
-        let (class_name, provenance) = self
-            .type_map
-            .get(receiver.span())
-            .ok_or(StaysDynamic::Untyped)?
-            .instance_class()
-            .ok_or(StaysDynamic::Untyped)?;
-        if !matches!(
-            provenance,
-            TypeProvenance::Declared(_)
-                | TypeProvenance::Inferred(_)
-                | TypeProvenance::Substituted(_)
-                | TypeProvenance::Aliased { .. }
-        ) {
-            return Err(StaysDynamic::Untyped);
-        }
-        Ok(class_name)
+        trusted_instance_class(&self.type_map, receiver).ok_or(StaysDynamic::Untyped)
     }
 
     /// BT-4069, BT-4293: resolves a receiver's trusted static class that is

@@ -250,19 +250,24 @@ impl CoreErlangGenerator {
     /// calls and direct constructors targeting the stale module. The unit's
     /// own emitted module is authoritative for its own class.
     ///
-    /// Only an *existing, disagreeing* index entry is overridden: with no
-    /// entry the registry-miss derivation already applies, and adding one
-    /// would change naming for harness modules whose `module_name` does not
-    /// follow the `bt@…` convention.
+    /// So would the derivation from the name, for a class without an entry
+    /// whose module is not the one its name gives: a renamed class is compiled
+    /// into the module it had (`RnY` in `bt@rn_x`), and a new `RnX` gets
+    /// `bt@rn_x__2` while that module is taken (BT-6614).
+    ///
+    /// A harness module whose `module_name` does not follow the `bt@…`
+    /// convention keeps the derived name when it has no entry.
     pub(in crate::core_erlang) fn register_own_class_module(&mut self, class_name: &str) {
         use beamtalk_core::semantic_analysis::ModuleName;
         self.class_context_mut().own_class_name = Some(class_name.into());
         let pkg = self.own_package_id();
-        let disagrees = self
+        let indexed = self
             .class_module_registry()
             .module_for_class(&pkg, class_name)
-            .is_some_and(|indexed| indexed.as_str() != self.module_name.as_str());
-        if !disagrees {
+            .is_some();
+        if self.compiled_module_name(class_name) == self.module_name.as_str()
+            || !(indexed || self.module_name.starts_with("bt@"))
+        {
             return;
         }
         let module = ModuleName::Generated(self.module_name.to_string());

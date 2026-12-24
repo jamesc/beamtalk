@@ -589,6 +589,33 @@ impl TypeChecker {
         (!blocked).then_some(facts)
     }
 
+    /// Reports an annotated local (`x :: T := value`) whose value does not fit
+    /// its annotation. Detection stays here; rendering the resulting fact as a
+    /// diagnostic is `validation/`'s job.
+    fn check_annotated_assignment(
+        &mut self,
+        value: &Expression,
+        inferred: &InferredType,
+        declared: &InferredType,
+        span: Span,
+        hierarchy: &ClassHierarchy,
+    ) {
+        let Some(mismatch) = Self::detect_assignment_type_mismatch(
+            inferred,
+            declared,
+            &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
+        ) else {
+            return;
+        };
+        // ADR 0147: a literal value points at the offending key.
+        let span = mismatch
+            .shape_mismatch
+            .as_ref()
+            .and_then(|m| m.key_span_in(value, declared))
+            .unwrap_or(span);
+        self.emit_assignment_type_mismatch(&mismatch, inferred, declared, hierarchy, span);
+    }
+
     /// Infer an assignment `target := value` (optionally `target :: Type :=
     /// value`) — the `Expression::Assignment` arm of `infer_expr`'s dispatch.
     ///
@@ -651,22 +678,7 @@ impl TypeChecker {
         // of the inferred type. Emit a warning if the RHS has a known
         // (non-Dynamic) type that is incompatible with the annotation.
         let ty = if let Some(declared) = declared_ann {
-            // Detection (is this RHS type actually incompatible
-            // with the declared annotation?) stays here; rendering the
-            // resulting fact as a diagnostic is `validation/`'s job.
-            if let Some(mismatch) = Self::detect_assignment_type_mismatch(
-                &inferred_ty,
-                &declared,
-                &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
-            ) {
-                // ADR 0147: a literal value points at the offending key.
-                let span = mismatch
-                    .shape_mismatch
-                    .as_ref()
-                    .and_then(|m| m.key_span_in(value, &declared))
-                    .unwrap_or(span);
-                self.emit_assignment_type_mismatch(&mismatch, span);
-            }
+            self.check_annotated_assignment(value, &inferred_ty, &declared, span, hierarchy);
             declared
         } else {
             inferred_ty

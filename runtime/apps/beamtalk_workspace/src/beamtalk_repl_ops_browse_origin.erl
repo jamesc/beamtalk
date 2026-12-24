@@ -271,9 +271,10 @@ declared_protocol(_Info) ->
 ) -> binary().
 protocol_from_source(_Selector, _Provenance, synthetic, ClassSide) ->
     %% Synthetic methods are compiler-generated: value-type field accessors
-    %% (ADR 0087, instance-side, bucketed "accessing" by construction) and the
-    %% class-side keyword constructor (`Point x: 1 y: 2`, BT-6196, bucketed
-    %% "instance creation" via the `class_side => true` branch). (The actor
+    %% (ADR 0087, instance-side, bucketed "accessing" by construction), the
+    %% class-side keyword constructor (`Point x: 1 y: 2`, BT-6196) and an
+    %% actor's `supervisionSpec` (BT-7092), both bucketed "instance creation"
+    %% via the `class_side => true` branch. (The actor
     %% constructors `new`/`new:`/`spawn`/`spawn:` are real, source-backed —
     %% hence `indexed`, not `synthetic` — class methods on `Actor`, not
     %% synthetic entries.) Classify by

@@ -1,0 +1,40 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// `Bad` where the protocol `Engine`, defined in another file, is expected:
+/// each line marked `reported` gets one warning and no other line does.
+typed Value subclass: EngineUser
+  field: engine :: Engine | Nil = nil
+
+  take: e :: Engine -> Integer => e start: 1
+  class classTake: e :: Engine -> Integer => e start: 1
+  class classTakeNilable: e :: Engine | Nil -> Boolean => e isNil
+
+  instanceSelf -> Integer => self take: Bad new // reported
+  class classSelf -> Integer => self classTake: Bad new // reported
+  class classSelfLiteral -> Integer => self classTake: 3 // reported
+  class named -> Integer => EngineUser classTake: Bad new // reported
+  class nilable -> Boolean => self classTakeNilable: Bad new // reported
+  class slot -> EngineUser => EngineUser engine: Bad new // reported
+  functionalUpdate -> EngineUser => self withEngine: Bad new // reported
+  result -> Engine => Bad new // reported
+  class classResult -> Engine => Bad new // reported
+  nilableResult -> Engine | Nil => Bad new // reported
+  early: b :: Boolean -> Engine =>
+    b ifTrue: [^Bad new] // reported
+    Good new
+
+  class local -> Integer =>
+    e :: Engine := Bad new // reported
+    self classTake: e
+
+  class good -> Integer => self classTake: Good new
+  class goodNilable -> Boolean => self classTakeNilable: Good new
+  class goodNil -> Boolean => self classTakeNilable: nil
+  goodUpdate -> EngineUser => self withEngine: Good new
+  class goodResult -> Engine => Good new
+  class goodNilableResult -> Engine | Nil => Good new
+  class proxy -> Integer => self classTake: Proxy new
+  class proxyResult -> Engine => Proxy new
+  class unknown: x :: Dynamic -> Integer => self classTake: x
+  class unknownResult: x :: Dynamic -> Engine => x
